@@ -363,6 +363,14 @@ export class RuntimeCoordinator implements Coordinator {
     return a?.status === "running" && this.amendmentFits(a, text);
   }
 
+  markReviewDelivery(id: string, rework: boolean): void {
+    const node = this.store.get(id);
+    if (node?.status !== "running" || !node.reviewAttempt) return;
+    node.reviewAttempt.sideEffects = true;
+    node.reviewAttempt.withholdResult ||= rework;
+    this.store.update(node);
+  }
+
   recordLiveAmendment(id: string, text: string): boolean {
     this.ready();
     const a = this.store.get(id);
@@ -761,7 +769,7 @@ export class RuntimeCoordinator implements Coordinator {
     const settled = input.settled ?? [];
     const asked = input.asked ?? [];
     const root = a.parentId === undefined;
-    const limited = resumed ? settled.flatMap(child => child.status === "failed" && child.usageLimit ? [{ child, limit: child.usageLimit }] : []) : [];
+    const limited = resumed || input.reviewContinuation ? settled.flatMap(child => child.status === "failed" && child.usageLimit ? [{ child, limit: child.usageLimit }] : []) : [];
     // Only work a limit stopped waits here: every other turn starts in the same tick, as callers rely on.
     const limits = limited.length === 0 ? [] : await Promise.all(limited.map(async ({ child, limit }) => ({
       who: this.host.names(view(child, a), node).assignee,

@@ -354,6 +354,72 @@ describe("RuntimeCoordinator: the requesting turn and its tree", () => {
     } finally { w.coordinator.close(); }
   });
 
+  it("carries a capped review through a card wait without consuming reports or opening the publication gate", async () => {
+    const w = world();
+    try {
+      const root = "parked-review";
+      w.host.chiefs.add(chief.threadId);
+      begun(w, chief, root, "Review", { supervisorMode: true });
+      const work = send(w, chief, root, undefined, tester, "Write the draft").node;
+      const runs = () => w.host.runs.filter(run => run.node.id === root);
+      w.host.script = node => {
+        if (node.id !== root) return undefined;
+        switch (runs().at(-1)?.composed.turn) {
+          case "resume": return { ok: false, text: "draft", cap: { note: "Continue review." }, evidence: { supervisorRelay: "rework" } };
+          case "continued": return { ok: false, text: "", cards: { question: "Approve this step?", ids: ["test-card"] } };
+          default: return { ok: true, text: "Done" };
+        }
+      };
+      ended(w, root);
+      for (let i = 0; i < 4; i++) { w.coordinator.tick(); await flush(); }
+      expect(w.coordinator.status(root)?.assignment).toMatchObject({
+        status: "needs_input", reviewAttempt: { reports: [work.id], sideEffects: true, withholdResult: true },
+      });
+      expect(w.coordinator.status(root)?.assignment.reviewedReports).toBeUndefined();
+      expect(w.coordinator.answerRoot(root, "Approved")).toBe(true);
+      w.coordinator.tick();
+      await flush();
+      const answered = runs().at(-1)!;
+      expect(answered.composed).toMatchObject({ turn: "answered", reviewingResults: true, withholdReviewResult: true });
+      expect(answered.text).toContain("Approved");
+      expect(answered.text).toContain(`report on assignment ${work.id}`);
+      expect(w.coordinator.status(root)?.assignment.reviewAttempt).toBeUndefined();
+    } finally { w.coordinator.close(); }
+  });
+
+  it("does not replay a capped review that already took action if the server restarts during its continuation", async () => {
+    const data = mkdtempSync(join(tmpdir(), "omb-active-review-restart-"));
+    const w = world(undefined, {}, data);
+    const root = "review-cut";
+    try {
+      w.host.chiefs.add(chief.threadId);
+      begun(w, chief, root, "Review", { supervisorMode: true });
+      const report = send(w, chief, root, undefined, tester, "Write the report").node;
+      w.host.script = node => {
+        if (node.id !== root) return undefined;
+        if (w.host.runs.at(-1)?.composed.turn === "resume") {
+          w.coordinator.enqueue(chief, root, root, builder, "One-way notice", { mode: "notify", reply: "none" });
+          return { ok: false, text: "draft", cap: { note: "Continue." } };
+        }
+        return "hold";
+      };
+      ended(w, root);
+      for (let i = 0; i < 3; i++) { w.coordinator.tick(); await flush(); }
+      expect(w.coordinator.status(root)?.assignment).toMatchObject({
+        status: "running", reviewAttempt: { reports: [report.id], sideEffects: true },
+      });
+      expect(w.coordinator.status(root)?.assignment.continuation).toBeUndefined();
+      w.coordinator.close();
+      const restarted = world(undefined, {}, data);
+      try {
+        for (let i = 0; i < 4; i++) { restarted.coordinator.tick(); await flush(); }
+        expect(restarted.host.runs.filter(run => run.node.id === root)).toHaveLength(0);
+        expect(restarted.coordinator.status(root)?.assignment).toMatchObject({ status: "failed", outcome: "interrupted" });
+        expect(restarted.coordinator.status(root)?.assignment.reviewAttempt).toBeUndefined();
+      } finally { restarted.coordinator.close(); }
+    } finally { w.coordinator.close(); await removeTempDir(data); }
+  });
+
   it("creates the root under the generation, runs the child with the envelope, and resumes the root with the child's report", async () => {
     const w = world((node) => node.botId === "builder" ? { ok: true, text: "Built it on branch csv-export." } : undefined);
     w.host.levels.builder = { level: "edits", driverKind: "claudeAgent" };

@@ -23,6 +23,12 @@ export function settleParkedFiles(
   return { land, discard };
 }
 
+export function supervisorFileDisposition(step: { accepted: boolean; continues: boolean; stopped: boolean; rework: boolean }): "publish" | "hold" | "discard" {
+  if (step.stopped || step.rework) return "discard";
+  if (step.accepted) return "publish";
+  return step.continues ? "hold" : "discard";
+}
+
 /** Where a thread's turn parks its files until it settles. */
 export function parkedFilesKey(threadId: string, turnId?: string): string {
   return `${threadId}:${turnId ?? "active"}`;

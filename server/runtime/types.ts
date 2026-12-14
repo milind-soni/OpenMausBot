@@ -113,6 +113,7 @@ export interface Assignment {
   /** Failed review attempts per child report; separate from successfully reviewed reports. */
   reviewFailures?: Record<string, number>;
   supervisorMode?: true;
+  reviewAttempt?: ReviewAttempt;
   /** The requester's own completion criterion, if it gave one. */
   doneWhen?: string;
   /** A root that is one step of a room goal run (the run's id): it neither parks nor continues in
@@ -174,7 +175,7 @@ export interface Assignment {
   cards?: string[];
   /** The next execution continues the last one in place: after a step cap,
    * or a wait the host could not hold (a computer seat). Cleared at dispatch. */
-  continuation?: { note: string; handoffPath?: string; count: number; review?: ReviewAttempt };
+  continuation?: { note: string; handoffPath?: string; count: number };
   /** While a node continues in place, for the loop guard: `stale` counts consecutive continuations
    * with no successful tool call; `errors` holds the last three tool error texts. */
   guard?: { stale: number; errors: string[] };

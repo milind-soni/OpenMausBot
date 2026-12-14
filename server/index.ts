@@ -87,7 +87,7 @@ import { createPersonStop } from "./host/person-stop.ts";
 import { createTurnOrder } from "./host/turn-order.ts";
 import { createQueuedNotes, createWaitWords } from "./host/wait-words.ts";
 import { applyToolItemUpdate, createToolTurnMessages, startToolActivity } from "./host/tool-turn-messages.ts";
-import { landTurnFiles, parkedFilesKey, settleParkedFiles, takeParkedFiles, type ParkedTurnAttachment } from "./host/turn-attachments.ts";
+import { landTurnFiles, parkedFilesKey, settleParkedFiles, supervisorFileDisposition, takeParkedFiles, type ParkedTurnAttachment } from "./host/turn-attachments.ts";
 import { createReplyVoiceNotes } from "./host/reply-voice-notes.ts";
 import { runtimeRequestCardFields } from "./request-card.ts";
 import type { DirectApp, DirectSendInput, DirectSendReceipt } from "./direct-send.ts";
@@ -1980,6 +1980,11 @@ function reconcileParkedNode(node: HandoffView): boolean {
   return false;
 }
 
+function directCoordinationCards(node: HandoffView) {
+  return resumableCards(node.threadId, node.createdAt, node.groupId ? node.botId : undefined)
+    .filter(card => !coordinator.active().some(other => other.id !== node.id && other.threadId === node.threadId && other.status === "waiting" && other.cards?.includes(card.id)));
+}
+
 /** A goal run's step ends plainly: the run routes its own steps, so the runtime never runs a step a second time. */
 function hostTurnResult(node: HandoffView | undefined, generation: string, outcome: DirectTurnOutcome): DirectTurnOutcome {
   const seat = computerParks.get(generation);
@@ -1987,7 +1992,7 @@ function hostTurnResult(node: HandoffView | undefined, generation: string, outco
   if (!node) return outcome;
   const result: DirectTurnOutcome = { ...outcome, evidence: { ...outcome.evidence, ...turnEvidence(turnRows(node)) } };
   if (outcome.ok && !node.groupId) signInSettle.verified(node.botId, node.threadId);
-  const cards = resumableCards(node.threadId, node.createdAt, node.groupId ? node.botId : undefined).filter((card) => !coordinator.active().some((other) => other.id !== node.id && other.threadId === node.threadId && other.status === "waiting" && other.cards?.includes(card.id)));
+  const cards = directCoordinationCards(node);
   if (result.stalled) stopCards(node.threadId, new Set(cards.map((card) => card.id)));
   if (node.goalRunId) return result;
   if (seat) {
@@ -2297,6 +2302,17 @@ const pendingCancelledProviderHandshakes = new PendingTurnCancellations();
 
 const turnAttachmentsByTurn = new Map<string, Array<ParkedTurnAttachment>>();
 const turnAttachmentKey = parkedFilesKey;
+const heldSupervisorFiles = new Map<string, { threadId: string; files: ParkedTurnAttachment[] }>();
+
+function takeSupervisorFiles(rootId: string): ParkedTurnAttachment[] {
+  const pending = heldSupervisorFiles.get(rootId);
+  heldSupervisorFiles.delete(rootId);
+  return pending?.files ?? [];
+}
+
+function discardSupervisorFiles(rootId: string): void {
+  for (const file of takeSupervisorFiles(rootId)) deleteAttachment(file.path);
+}
 
 function parkTurnAttachment(threadId: string, turnId: string | undefined, file: ParkedTurnAttachment): void {
   const key = turnAttachmentKey(threadId, turnId);
@@ -2306,6 +2322,9 @@ function parkTurnAttachment(threadId: string, turnId: string | undefined, file: 
 }
 
 function purgeTurnAttachmentsForThread(threadId: string): void {
+  for (const [rootId, pending] of heldSupervisorFiles) {
+    if (pending.threadId === threadId) discardSupervisorFiles(rootId);
+  }
   for (const [key, attachments] of turnAttachmentsByTurn) {
     if (!key.startsWith(`${threadId}:`)) continue;
     turnAttachmentsByTurn.delete(key);
@@ -3859,7 +3878,11 @@ function runRootTurn(node: HandoffView, bot: BotRecord, signal: AbortSignal, com
       unattended: isUnattended(bot.id, node.threadId),
       coordination: { id: node.id, resumed: false, settle: finish },
       ...(node.supervisorMode && composed.reviewingResults ? { supervisorReviewingResults: true, withholdReviewResult: composed.withholdReviewResult } : {}),
-      onDispatchError: error => { forgetDispatchReview(node.threadId, node.id); finish({ ok: false, text: error }); },
+      onDispatchError: (error, phase) => {
+        if (phase === "running" && rejectLiveSupervisorReview(node.threadId, node.id)) return;
+        forgetDispatchReview(node.threadId, node.id);
+        finish({ ok: false, text: error });
+      },
     }).catch(error => { forgetDispatchReview(node.threadId, node.id); finish({ ok: false, text: String(error) }); });
   });
 }
@@ -3926,6 +3949,11 @@ const handedLines: HandedLineDeps | undefined = CLOUD_TEAM ? undefined : { store
       for (const id of groupIds) {
         const group = store.group(id);
         if (group) broadcast({ kind: "group", group: publicGroupState(group) });
+      }
+      for (const [rootId, pending] of heldSupervisorFiles) {
+        if (!directThreadIds.has(pending.threadId)) continue;
+        const node = coordinator.node(rootId);
+        if (!node || ENDED.has(node.status)) discardSupervisorFiles(rootId);
       }
       for (const threadId of directThreadIds) {
         settleTrackedRequest(threadId);
@@ -4058,8 +4086,15 @@ const handedLines: HandedLineDeps | undefined = CLOUD_TEAM ? undefined : { store
           origin: actingPeople.handedOrigin(coordinator.node(node.rootId)?.origin ?? OUTSIDE, node.id),
           unattended: isUnattended(bot.id, node.threadId),
           coordination: { id: node.id, resumed, settle: finish },
-          ...(resumed && !node.parentId && node.supervisorMode ? { supervisorReviewingResults: composed.reviewingResults === true } : {}),
-          onDispatchError: error => { forgetDispatchReview(node.threadId, node.id); finish({ ok: false, text: error }); },
+          ...(resumed && !node.parentId && node.supervisorMode ? {
+            supervisorReviewingResults: composed.reviewingResults === true,
+            withholdReviewResult: composed.withholdReviewResult,
+          } : {}),
+          onDispatchError: (error, phase) => {
+            if (phase === "running" && rejectLiveSupervisorReview(node.threadId, node.id)) return;
+            forgetDispatchReview(node.threadId, node.id);
+            finish({ ok: false, text: error });
+          },
         }).catch(error => { forgetDispatchReview(node.threadId, node.id); finish({ ok: false, text: String(error) }); });
       });
       return runRoomNode(node, group, bot, signal, parent, (operation, result, coordination) =>
@@ -5589,13 +5624,25 @@ function forgetDispatchReview(threadId: string, rootId: string) {
   if (!review || review.root === rootId) {
     supervisorReviews.delete(threadId);
     reviewAnswerThreads.delete(threadId);
+    discardSupervisorFiles(rootId);
   }
+}
+function rejectLiveSupervisorReview(threadId: string, rootId: string): boolean {
+  const review = activeSupervisorReview(threadId);
+  if (!review?.reviewingResults || review.root !== rootId) return false;
+  review.withholdResult = true;
+  return true;
+}
+function supervisorReviewHasRework(review: NonNullable<ReturnType<typeof activeSupervisorReview>>): boolean {
+  return review.withholdResult || review.relay === "rework"
+    || coordinator.children(review.root).some(child => !review.before.has(child.id) && child.reply !== "none");
 }
 function acceptedSupervisorReview(event: Extract<RuntimeEvent, { type: "turn.completed" }>): boolean {
   const review = activeSupervisorReview(event.threadId);
-  return Boolean(review?.reviewingResults && !review.withholdResult && review.relay !== "rework" && event.ok && event.stopReason !== "interrupted"
-    && !personStops.stopped(event.threadId, event.turnId)
-    && !coordinator.children(review.root).some(child => !review.before.has(child.id) && child.reply !== "none"));
+  if (!review?.reviewingResults || !event.ok || event.stopReason === "interrupted"
+    || personStops.stopped(event.threadId, event.turnId) || supervisorReviewHasRework(review)) return false;
+  const root = coordinator.node(review.root);
+  return !!root && !parkedSeats.has(review.root) && directCoordinationCards(root).length === 0;
 } const firstHourHooks = createFirstHourHooks({ dataDir: DATA_DIR, personal: Boolean(CLOUD_PERSONAL) });
 const activityNotice = (threadId: string, text: string) => { store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: `notice: ${text}`, ok: true } }); }; const noTerminal = createNoTerminal({ cloudHome: CLOUD_PERSONAL, lines: (threadId) => store.messagesFor(threadId), run: (runId) => routines?.runById(runId), language: threadLanguage, notice: activityNotice,
   cloudDesktop: (bot: BotRecord) => bot.computer !== "off" && bot.cloudBackend !== "vps" && boat.boatConfigured(cfg) && canWorkOnCloud(cloudEngine(registry.get(bot.modelSelection.instanceId))) && !computerPlaceRefusal("box") && !cloudPlaceRefusal(cloudEngine(registry.get(bot.modelSelection.instanceId), bot.modelSelection.model), "works-on", bot.name) && !computerToolsRefusal(toolScopeForTurn(bot.id), "works-on", bot.name),
@@ -6405,9 +6452,27 @@ bus.subscribe((event: RuntimeEvent) => {
     lastReply.set(event.threadId, spoken.text);
   };
   const landParkedFiles = () => {
+    if (supervisorReview?.reviewingResults && event.type !== "turn.completed") return;
     const { files, strays } = takeParkedFiles(turnAttachmentsByTurn, event.threadId, event.turnId);
     if (strays.length) console.warn(`[turn-files] thread=${event.threadId} turn=${event.turnId ?? "none"} took files parked under ${strays.join(", ")}`);
-    const { land, discard } = supervisorReview?.reviewingResults && !supervisorAccepted
+    const review = supervisorReview?.reviewingResults ? supervisorReview : undefined;
+    let discardReview = false;
+    if (review && event.type === "turn.completed") {
+      files.unshift(...takeSupervisorFiles(review.root));
+      const node = coordinator.node(review.root);
+      const continues = turnStops.read(event.threadId, completedTurnId)?.handoffPath !== undefined
+        || parkedSeats.has(review.root) || (node && !ENDED.has(node.status) && directCoordinationCards(node).length > 0);
+      const disposition = supervisorFileDisposition({
+        accepted: supervisorAccepted, continues: Boolean(continues), rework: supervisorReviewHasRework(review),
+        stopped: event.stopReason === "interrupted" || personStops.stopped(event.threadId, completedTurnId),
+      });
+      if (disposition === "hold") {
+        if (files.length) heldSupervisorFiles.set(review.root, { threadId: event.threadId, files });
+        return;
+      }
+      discardReview = disposition === "discard";
+    }
+    const { land, discard } = discardReview
       ? { land: [], discard: files }
       : settleParkedFiles(files, (text) => redactSecretsInText(text, eventBotId), Boolean(goalCoordinatorTurn || ambiguousCoordinatorText));
     for (const file of discard) deleteAttachment(file.path);
@@ -7493,7 +7558,7 @@ async function beginTurn(
     relayed?: boolean;
     dataContext?: DataContext; mentions?: string[]; /** Slugs of the connected apps the person @-tagged in this message. */ apps?: string[];
     app?: DirectApp;
-    onDispatchError?: (message: string) => void;
+    onDispatchError?: (message: string, phase?: "running") => void;
     compactOnly?: boolean;
     automaticRecoveryAttempted?: boolean;
     automaticRecoveryIndex?: number; peerLimitResent?: boolean; // already the one resend of a bot-to-bot turn on the backup AI
@@ -7520,9 +7585,9 @@ async function beginTurn(
       ...opts,
       runOn: continuingRoutine.runOn, automationRunId: continuingRoutine.id,
       automationSource: continuingRoutine.triggerSource ?? (continuingRoutine.manual ? "manual" : "schedule"),
-      onDispatchError: (message) => {
+      onDispatchError: (message, phase) => {
         routines?.failThread(threadId, message, { cause: "refused" });
-        onDispatchError?.(message);
+        onDispatchError?.(message, phase);
       },
     };
   }
@@ -7994,7 +8059,7 @@ async function beginTurn(
           // Claude settles the interrupt below as exit_before_result; the completion fold must not report it a second time.
           resourceOwner.lazyClaimFailureReported = true;
         }
-        opts?.onDispatchError?.(message);
+        opts?.onDispatchError?.(message, "running");
         void interruptDirectThread(bot.id, threadId, SYSTEM_STOP.dispatch).catch(() => {});
       };
 
@@ -11991,7 +12056,7 @@ const roomReactionNotes = createRoomReactionNotes({ store }), { react, note } = 
 }); const internalReactionRoutes = createInternalReactionRoutes({ group: (threadId) => store.groupByThread(threadId), eligible: roomPostEligibility, note });
 const publishedPages = createPublishedPages({ dataDir: DATA_DIR, cloudHome: CLOUD_HOME, selfHosted: !CLOUD_HOME && !HOSTED_WORKSPACE && utilityParentPort === undefined, patch: (threadId, messageId, text, publishedPage) => void store.patchMessage(threadId, messageId, { text, publishedPage }), liveRoots: (botId, threadId) => liveRoots(threadId, botId), pageOrigin: () => publicUrl() ?? `http://127.0.0.1:${PORT}`, sessionLive: (id) => sessions.isLive(id), paused: () => workspaceMaintenance.active || moveFreeze.frozen(), apps: { chat: chatApps, store } }); ROUTES.push(createReactionRoutes({ react, reactorFor, cloudGuestSendRefusal }), publishedPages.routes, createBotLibraryRoutes({ bot: (id) => store.bot(id), visibleFor: (auth) => visibleTo(viewerFor(auth)), pages: () => publishedPages.store.list() }), savedSteps.routes, createPlacesElsewhereRoutes({ elsewhere: placesElsewhere, owner: (auth) => !sharedMembership() && !HOSTED_WORKSPACE && (auth.kind === "loopback" || ownHome.owner(auth) || (CLOUD_PERSONAL && cloudOwnerSession(auth))) }));
 // `let` slots are read per request.
-const engineEnvironments = () => [process.env, ...Object.values(providerConfigs()).map((instance) => instanceEnvironment(process.env, instance))].flatMap((env) => engineHomes.everyHome(env)); const folderCleanup = CLOUD_HOME && (deleteTimeCleanup(process.env, true, () => true) || orphanSweepMode() !== "off" || idleReclaimMode() !== "off") ? createConversationFolderCleanup({ dataDir: DATA_DIR, records: () => store, heldText: () => routines ? JSON.stringify([cfg, routines.listRoutines()]) : null, mentions: (words) => threadsMentioning(join(DATA_DIR, "messages.db"), words), paused: () => (moveFreeze.frozen() ? "frozen after a move" : workspaceMaintenance.active ? "a backup is being made or restored" : null), processFolders: linuxProcessPaths, processPaths: linuxProcessPaths }) : undefined; const keptAttachments = () => { const routineFiles = routines?.attachmentPaths(); return routineFiles && calendarCalls ? keptAttachmentNames([...store.bots.map((bot) => bot.avatarUrl), cfg.profile?.avatarUrl, ...teamHost.people.avatarUrls()], [workspaceBannerStore.current()?.name, ...routineFiles, ...calendarCalls.list().flatMap((call) => call.attachments?.map((file) => file.path) ?? []), ...[...turnAttachmentsByTurn.values()].flat().map((file) => file.path)]) : null; }; createDeleteLeftovers({ dataDir: DATA_DIR, store, checkpointsQuiet: checkpoints.quiet, references: attachmentReferences, keptAttachments, deleteAttachments: (names) => deleteAttachments(names.map((name) => join(ATTACHMENTS_DIR, name))), engineFolders: () => engineSessionFolders(DATA_DIR, engineEnvironments()), layers: memoryLayerRecords, folders: deleteTimeCleanup(process.env, Boolean(folderCleanup), () => folderCleanup!) }); startEngineSessionSweep({ cloudHome: CLOUD_HOME !== null, env: process.env, dataDir: DATA_DIR, bots: () => store.bots, folders: () => engineSessionFolders(DATA_DIR, engineEnvironments()), environments: engineEnvironments, paused: () => moveFreeze.frozen() || workspaceMaintenance.active, turnsRunning: () => store.bots.some((bot) => botHasActiveTurn(bot.id)) || store.groups.some(groupIsWorking) || Boolean(routines?.hasActiveRuns()) });
+const engineEnvironments = () => [process.env, ...Object.values(providerConfigs()).map((instance) => instanceEnvironment(process.env, instance))].flatMap((env) => engineHomes.everyHome(env)); const folderCleanup = CLOUD_HOME && (deleteTimeCleanup(process.env, true, () => true) || orphanSweepMode() !== "off" || idleReclaimMode() !== "off") ? createConversationFolderCleanup({ dataDir: DATA_DIR, records: () => store, heldText: () => routines ? JSON.stringify([cfg, routines.listRoutines()]) : null, mentions: (words) => threadsMentioning(join(DATA_DIR, "messages.db"), words), paused: () => (moveFreeze.frozen() ? "frozen after a move" : workspaceMaintenance.active ? "a backup is being made or restored" : null), processFolders: linuxProcessPaths, processPaths: linuxProcessPaths }) : undefined; const keptAttachments = () => { const routineFiles = routines?.attachmentPaths(); return routineFiles && calendarCalls ? keptAttachmentNames([...store.bots.map((bot) => bot.avatarUrl), cfg.profile?.avatarUrl, ...teamHost.people.avatarUrls()], [workspaceBannerStore.current()?.name, ...routineFiles, ...calendarCalls.list().flatMap((call) => call.attachments?.map((file) => file.path) ?? []), ...[...turnAttachmentsByTurn.values()].flat().map((file) => file.path), ...[...heldSupervisorFiles.values()].flatMap(row => row.files.map(file => file.path))]) : null; }; createDeleteLeftovers({ dataDir: DATA_DIR, store, checkpointsQuiet: checkpoints.quiet, references: attachmentReferences, keptAttachments, deleteAttachments: (names) => deleteAttachments(names.map((name) => join(ATTACHMENTS_DIR, name))), engineFolders: () => engineSessionFolders(DATA_DIR, engineEnvironments()), layers: memoryLayerRecords, folders: deleteTimeCleanup(process.env, Boolean(folderCleanup), () => folderCleanup!) }); startEngineSessionSweep({ cloudHome: CLOUD_HOME !== null, env: process.env, dataDir: DATA_DIR, bots: () => store.bots, folders: () => engineSessionFolders(DATA_DIR, engineEnvironments()), environments: engineEnvironments, paused: () => moveFreeze.frozen() || workspaceMaintenance.active, turnsRunning: () => store.bots.some((bot) => botHasActiveTurn(bot.id)) || store.groups.some(groupIsWorking) || Boolean(routines?.hasActiveRuns()) });
 ROUTES.push(createThreadRoutes({
   threadGuards: threadPages.guardsFor,
   groupFor: personRooms.groupForAuth, ...(botOrders ? { botOrderFor: (auth: RequestAuth, bots: readonly BotRecord[]) => { const person = botOrders.personOf(auth); return person ? botOrders.ordered(person, bots) : bots; } } : {}),
@@ -13675,6 +13740,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
                 const review = activeSupervisorReview(address.threadId);
                 if (review?.reviewingResults && review.generation === generation) {
                   review.relay = call.rework || review.relay === "rework" ? "rework" : "delivered";
+                  try { coordinator.markReviewDelivery(review.root, review.relay === "rework"); }
+                  catch (error) { console.warn("Could not persist delivered review action", error); }
                 }
               }
               receipts.push(relayed);

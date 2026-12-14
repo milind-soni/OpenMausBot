@@ -132,7 +132,21 @@ export class Runtime {
         let stop: string | null;
         const handedOut = childrenSince(this.store, n).length > 0;
         const outward = handedOut ? [] : this.outwardOf(n);
-        if (handedOut) {
+        if (n.reviewAttempt && (n.reviewAttempt.sideEffects || handedOut || outward.length)) {
+          const attempt = n.reviewAttempt;
+          delete n.reviewAttempt;
+          const children = awaited(this.store.children(n.id));
+          const rework = attempt.withholdResult || childrenSince(this.store, n).some(child => child.reply !== "none");
+          if (rework) n.reviewedReports = [...new Set([...(n.reviewedReports ?? []), ...attempt.reports])];
+          else n.reviewFailures = { ...n.reviewFailures, ...Object.fromEntries(attempt.reports.map(id => [id, MAX_REVIEW_ATTEMPTS])) };
+          if (children.some(child => !isTerminal(child)) || this.reportsToReview(n, children).length) {
+            n.status = "waiting"; n.restart = "cut"; n.lastActivityAt = now;
+            this.store.update(n, { kind: "restart_reconciled", at: now, detail: "waiting: interrupted review already acted" });
+            this.touch(n);
+          } else {
+            this.settle(n, "failed", "interrupted", "The review was interrupted after taking action. It was not repeated.");
+          }
+        } else if (handedOut) {
           n.status = "waiting"; n.restart = "cut"; n.lastActivityAt = now;
           this.store.update(n, { kind: "restart_reconciled", at: now, detail: "waiting: cut after handing out work" });
           this.touch(n);
@@ -458,7 +472,7 @@ export class Runtime {
     try {
       const children = this.store.children(n.id);
       const work = awaited(children);
-      const continuedReview = this.progressiveReview(n) ? n.continuation?.review : undefined;
+      const continuedReview = this.progressiveReview(n) ? n.reviewAttempt : undefined;
       const settled = this.progressiveReview(n)
         ? continuedReview ? work.filter(c => continuedReview.reports.includes(c.id) && isTerminal(c)) : resumed ? this.reportsToReview(n, work) : []
         : work.filter(isTerminal);
@@ -498,6 +512,7 @@ export class Runtime {
     }
     n.status = "running"; n.startedAt = now; n.executions += 1; n.lastActivityAt = now;
     delete n.continuation; delete n.cards;
+    if (review) n.reviewAttempt = review; else delete n.reviewAttempt;
     if (carrying.length) n.carrying = carrying; else delete n.carrying;
     if (root.id !== n.id) root.lastActivityAt = now;
     if (root.budgets) { root.budgets.executions += 1; root.budgets.total = (root.budgets.total ?? 0) + 1; }
@@ -596,10 +611,14 @@ export class Runtime {
     if (!this.lastThrew && problem) { this.settle(n, "failed", "refused", problem); return; }
     if (result.evidence) n.evidence = result.evidence;
     const root = n.parentId ? this.store.get(n.rootId) : n;
-    const review = live?.review;
+    const review = n.reviewAttempt ?? live?.review;
     const handoffs = review ? childrenSince(this.store, n) : [];
     const sideEffects = review !== undefined && (review.sideEffects || handoffs.length > 0
       || result.evidence?.supervisorRelay !== undefined || (result.evidence?.outward?.length ?? 0) > 0 || this.outwardOf(n).length > 0);
+    if (review && (result.kind === "continue" || result.kind === "needs_input")) {
+      n.reviewAttempt = { ...review, sideEffects, withholdResult: review.withholdResult
+        || handoffs.some(child => child.reply !== "none") || result.evidence?.supervisorRelay === "rework" };
+    } else delete n.reviewAttempt;
     if (result.kind === "continue") {
       // The count comes from events because dispatch deletes n.continuation.
       n.result = review ? "" : clip(result.text, RESULT_MAX);
@@ -611,10 +630,7 @@ export class Runtime {
         return;
       }
       n.status = "queued"; n.lastActivityAt = now;
-      n.continuation = { note: result.note, ...(result.handoffPath ? { handoffPath: result.handoffPath } : {}), count: continuations(this.store, n.id) + 1,
-        ...(review ? { review: { ...review, sideEffects, withholdResult: review.withholdResult
-          || handoffs.some(child => child.reply !== "none") || result.evidence?.supervisorRelay === "rework" } } : {}),
-      };
+      n.continuation = { note: result.note, ...(result.handoffPath ? { handoffPath: result.handoffPath } : {}), count: continuations(this.store, n.id) + 1 };
       if (root && root.id !== n.id) root.lastActivityAt = now;
       this.store.transaction(() => {
         this.store.update(n, { kind: "continued", at: now, detail: `queued: ${clip(result.note, DETAIL_MAX)}` });
@@ -842,6 +858,7 @@ export class Runtime {
   }
 
   private settle(n: Assignment, status: TerminalStatus, outcome: Outcome, detail?: string, ownTurn = false): void {
+    delete n.reviewAttempt;
     if (isTerminal(n)) return;
     const now = this.clock.now();
     n.status = status; n.outcome = outcome; n.finishedAt = now; n.lastActivityAt = now;

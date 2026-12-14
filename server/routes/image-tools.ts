@@ -201,7 +201,7 @@ export async function generateImageForTurn(raw: unknown, deps: ImageToolDeps, ed
     if (target) {
       const saved = await placeFile(target, SAVED_IMAGE_EXTENSIONS[image.mime], image.bytes);
       card.done({ ...details, savedAs: saved }, stored);
-      return { status: 201, body: { text: `Saved ${saved}, made by ${by}. It is a working file: the person sees a small picture of it in the chat. Show it at full size with attach_file when it is the result they asked for.` } };
+      return { status: 201, body: { text: `Saved ${saved}, made by ${by}. It is a working file: ${card.heldForReview ? "no preview is posted during review." : "the person sees a small picture of it in the chat."} Show it at full size with attach_file when it is the result they asked for.` } };
     }
     card.done(details, stored);
     return { status: 201, body: { text: `Image made by ${by}. ${card.heldForReview ? "It is held for the reviewed reply; do not attach it again." : "The person sees it in the chat now, so do not attach, link or describe it again."}` } };
