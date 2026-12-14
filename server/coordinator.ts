@@ -161,10 +161,10 @@ export interface CoordinatorHost {
   names(node: HandoffView, parent?: HandoffView): EnvelopeNames;
   /** `restored` shows the question again only if the first showing never happened; a root parked on its own cards shows nothing more. */
   park(node: HandoffView, question: string, restored?: boolean): void;
-  /** The bot that handed this work on answers its delegates' questions itself, whatever the level: it asked for them
-   * (`delegateQuestions: "me"`), it is not the asker, it can take a turn for this one, and it has not answered this work
-   * once already. Absent, false or a throw: the person. */
-  answersDelegates?(node: HandoffView, requester: HandoffView): boolean;
+  /** Below Full access the bot that handed this work on answers a question its delegate asks at `level` when it could have
+   * decided it itself: its own level is at least `level`, it may reach that thread, it is not the asker, it can take a
+   * turn for this one, and it has not answered this work once already. Absent, false or a throw: the person. */
+  answersDelegates?(node: HandoffView, requester: HandoffView, level: Level): boolean;
   /** Handed-off work has waited a day on the person; it closes at `closesAt` if nobody answers. Called once for each wait. */
   remind?(node: HandoffView, closesAt: number): void;
   /** `node` resumes after `child`, handed off by it, was refused by its AI's usage limit: whether `node`'s conversation is

@@ -1,10 +1,12 @@
 // Who answers a bot's question. At Full access a question asked with an ask tool in work handed on that the
 // person started is not put to them: the bot takes its default, or hands a real choice to its requester.
-// Otherwise a question waits for the person, and an answer counts wherever it is given, also when their Chief or another
+// Below Full access the bot that handed the work on answers a question it could have decided itself (its own level is
+// at least the asker's, and the question is no sign-in, payment, secret, outward send or publishing), and the thread
+// says it did. Otherwise a question waits for the person, and an answer counts wherever it is given, also when their Chief or another
 // bot passes it on to the bot that asks, naming the question it answers. What the bot that handed work on sends to the
 // thread that work runs in goes into that work: it answers the question the work waits on, or reaches its running turn.
 // A Chief may also answer, for the person, a question a teammate it manages puts to them in a thread the Chief did not open.
-import type { ApprovalMode } from "../../shared/approval-mode.ts";
+import { levelWithin, type ApprovalMode } from "../../shared/approval-mode.ts";
 import type { AskQuestion } from "../../shared/ask-question.ts";
 import type { HandoffView } from "../coordinator.ts";
 import { peerDeliveryReceipt, type PeerDeliveryReceipt } from "../peer-delivery.ts";
@@ -49,6 +51,8 @@ export interface QuestionRoutingDeps {
   recordBotAnswer(id: string, botId: string): void;
   /** The turn in `threadId` is driven from the far side (a guest, the bot API or a linked place): nothing is answered for the person there. */
   farSide(threadId: string): boolean;
+  /** The level `botId`'s conversation in `threadId` runs at: what it may decide without asking the person. */
+  levelOf(botId: string, threadId: string): ApprovalMode;
 }
 
 const ENDED: ReadonlySet<HandoffView["status"]> = new Set(["completed", "failed", "cancelled"]);
@@ -64,14 +68,35 @@ interface Waiting {
 export function createQuestionRouting(deps: QuestionRoutingDeps) {
   const { store } = deps;
 
-  /** Security: fails closed to asking the person so a routing read error never drops a question or breaks a turn. */
-  function answersDelegates(node: HandoffView, requester: HandoffView): boolean {
+  /** The running work `botId` does in `threadId` that a bot handed on, and the node of the turn that handed it on. */
+  function handedOn(botId: string, threadId: string): { node?: HandoffView; requester?: HandoffView } {
+    const node = deps.active().find((n) => n.threadId === threadId && n.botId === botId && n.status === "running" && n.parentId !== undefined);
+    return { node, requester: node?.parentId ? deps.node(node.parentId) : undefined };
+  }
+
+  /** The name of the bot that handed on the work `botId` runs in `threadId`: the thread says it, not the person, decides. */
+  function decider(botId: string, threadId: string): string | undefined {
     try {
-      if (deps.farSide(node.threadId)) return false;
+      const { requester } = handedOn(botId, threadId);
+      return requester ? store.bot(requester.botId)?.name : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Whether the bot that handed this work on answers, instead of the person, a question its delegate asks at `level`:
+   * it could have decided it itself. Its own conversation's level is at least the asker's, so an answer never carries
+   * more than it may do without asking the person; it may reach the asker's thread; it is not the asker; it can take a
+   * turn now; and it has not answered this work once already. What the question asks is screened by its callers (no
+   * sign-in, payment, secret, outward send or publishing). Security: fails closed to asking the person, so a read error
+   * never drops a question or breaks a turn. */
+  function answersDelegates(node: HandoffView, requester: HandoffView, level: ApprovalMode): boolean {
+    try {
+      if (deps.farSide(node.threadId) || !deps.mayReach(requester.threadId, node.threadId)) return false;
       if (node.reply === "none" || node.botId === requester.botId || ENDED.has(requester.status)) return false;
       if (deps.parkedFor(requester.botId).some(parked => parked.id === requester.id) || deps.hasLive(requester.threadId)) return false;
       if (deps.answeredByBot(node.id)) return false;
-      return store.bot(requester.botId)?.delegateQuestions === "me";
+      return levelWithin(level, deps.levelOf(requester.botId, requester.threadId));
     } catch {
       return false;
     }
@@ -87,16 +112,16 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
       || (!input.asks?.length && (input.choices?.length ?? 0) > 0) || words.some(personOnly)) return undefined;
     let who = "your requester";
     try {
-      const node = deps.active().find((n) => n.threadId === input.threadId && n.botId === input.botId && n.status === "running" && n.parentId !== undefined);
-      const requester = node?.parentId ? deps.node(node.parentId) : undefined;
+      const { node, requester } = handedOn(input.botId, input.threadId);
       if (!node || !requester || node.origin?.kind === "outside" || deps.keptPrivate(node, requester)) return undefined;
-      if (input.level !== "full" && (words.some(outwardOnly) || offered.some(outwardChoice) || !answersDelegates(node, requester))) return undefined;
+      if (input.level !== "full" && (words.some(outwardOnly) || offered.some(outwardChoice) || !answersDelegates(node, requester, input.level))) return undefined;
       who = store.bot(requester.botId)?.name ?? "your requester";
     } catch {
       return undefined;
     }
-    const why = input.level === "full" ? "at this level nobody is interrupted" : `@${who} answers this, not the person`;
-    return `Not asked: ${why}. Take the sensible default yourself, carry on, and say in one plain line what you chose. If you truly cannot choose, end your turn with NEEDS INPUT:, the question and Default: your pick, and @${who} decides.`;
+    // Below Full access the requester decides, not the asker: the question goes to it as a NEEDS INPUT turn.
+    if (input.level !== "full") return `Not asked: @${who} handed you this work and decides this, not the person. End your turn with NEEDS INPUT:, the question and Default: your pick, and @${who} answers it; do only what does not depend on the answer first.`;
+    return `Not asked: at this level nobody is interrupted. Take the sensible default yourself, carry on, and say in one plain line what you chose. If you truly cannot choose, end your turn with NEEDS INPUT:, the question and Default: your pick, and @${who} decides.`;
   }
 
   const signInsOnly = (node: HandoffView): boolean => {
@@ -232,5 +257,5 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
       detail: `answered its question "${question}" for the person; it carries on with your answer, and the person can still give their own in that thread` });
   }
 
-  return { notAsked, relay, answerForPerson, waitingForPerson, answersDelegates };
+  return { notAsked, decider, relay, answerForPerson, waitingForPerson, answersDelegates };
 }

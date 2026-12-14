@@ -771,8 +771,8 @@ export class RuntimeCoordinator implements Coordinator {
     return { kind: "needs_input", question, ...decide, ...evidence(result) };
   }
 
-  /** Below Full access the bot that handed this work on answers its question when it asked for its delegates' questions and
-   * can take this one now: it is not the asker, it is not itself parked on a question or a card, and it has not answered
+  /** Below Full access the bot that handed this work on answers its question when it could have decided it itself (its own
+   * level is at least this work's) and can take this one now: it is not the asker, it is not itself parked on a question or a card, and it has not answered
    * this work once already. Otherwise the person is asked, so nothing waits on a bot that cannot answer, and a read that
    * throws asks the person rather than failing the turn. Security: a bot is not the person's authority for an outward
    * send or for making private material public, so those stay on the person path whatever the bot asked for. */
@@ -781,7 +781,7 @@ export class RuntimeCoordinator implements Coordinator {
     if (parent.assignee.botId === a.assignee.botId || (!parent.parentId && parent.reply === "poll")) return false;
     try {
       if (this.answeredByBot(a.id)) return false;
-      return this.host.answersDelegates?.(node, this.project(parent)) === true;
+      return this.host.answersDelegates?.(node, this.project(parent), a.level) === true;
     } catch (error) {
       this.log(`requesterAnswers(${a.id}) threw: ${String(error)}`);
       return false;

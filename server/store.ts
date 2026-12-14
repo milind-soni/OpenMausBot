@@ -1447,9 +1447,10 @@ export class Store {
     }
     const wideningToolScope = Object.hasOwn(patch, "toolScope") && toolScopeWidens(bot.toolScope, patch.toolScope);
     const nextToolScope = patch.toolScope;
-    const wideningDelegateQuestions = patch.delegateQuestions === "me" && bot.delegateQuestions !== "me", nextDelegateQuestions = patch.delegateQuestions;
-    if (wideningToolScope) { patch = { ...patch }; delete patch.toolScope; }
-    if (wideningDelegateQuestions) { patch = { ...patch }; delete patch.delegateQuestions; }
+    if (wideningToolScope) {
+      patch = { ...patch };
+      delete patch.toolScope;
+    }
     const toAsk = patch.modelSelection ? (bot.tasks ?? []).filter((task) => task.modelSelection === undefined &&
       this.switchNeedsAsk(id, task.threadId, bot.modelSelection, patch.modelSelection!)) : [];
     // Revocations take effect in memory even when the disk write fails.
@@ -1464,10 +1465,10 @@ export class Store {
       if (target) { target.unread = Boolean(patch.unread); if (target.snoozedUntil === 0 && target.unread) target.snoozedUntil = undefined; }
     }
     if (bot.tasks?.length) bot.unread = bot.tasks.some(taskCountsAsBotUnread);
-    if (wideningToolScope || wideningDelegateQuestions) {
+    if (wideningToolScope) {
       // New authority goes live only after its durable save succeeds.
-      this.saveBots(this.bots.map((candidate) => candidate === bot ? { ...bot, ...(wideningToolScope ? { toolScope: nextToolScope } : {}), ...(wideningDelegateQuestions ? { delegateQuestions: nextDelegateQuestions } : {}) } : candidate));
-      if (wideningToolScope) bot.toolScope = nextToolScope; if (wideningDelegateQuestions) bot.delegateQuestions = nextDelegateQuestions;
+      this.saveBots(this.bots.map((candidate) => candidate === bot ? { ...bot, toolScope: nextToolScope } : candidate));
+      bot.toolScope = nextToolScope;
     } else this.saveBotThread(id, undefined, "now");
     this.emit({ type: "bot", botId: id });
     return bot;

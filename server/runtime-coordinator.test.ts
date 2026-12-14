@@ -2290,10 +2290,11 @@ describe("RuntimeCoordinator: who answers a teammate's question", () => {
     expect(w.host.runs.find(run => run.node.id === node.id)?.text).toContain("If something genuinely needs Milind");
   });
 
-  it("below Full access hands the question to the bot that handed the work on, when that bot answers its delegates' questions, and goes on with the asker's default when it sends no answer", async () => {
+  it("below Full access hands the question to the bot that handed the work on, when that bot could decide it itself, and goes on with the asker's default when it sends no answer", async () => {
     const w = world(asks("Two formats would work.\nNEEDS INPUT: CSV or Excel?\nDefault: CSV"));
     w.host.levels.builder = { level: "ask" };
-    w.host.answersDelegates = () => true;
+    const asked: string[] = [];
+    w.host.answersDelegates = (_node, _requester, level) => { asked.push(level); return true; };
     const { node } = send(w, chief, "gen-1", undefined, builder, "Export the report");
     ended(w, "gen-1");
     w.coordinator.tick(); await flush();
@@ -2307,6 +2308,7 @@ describe("RuntimeCoordinator: who answers a teammate's question", () => {
     const answered = w.host.runs.filter(run => run.node.id === node.id).at(-1)!;
     expect(answered.node).toMatchObject({ answer: "CSV", answeredBy: { kind: "default" } });
     expect(w.coordinator.node(node.id)?.status).toBe("completed");
+    expect(asked, "the host weighs the asker's level against the requester's own").toEqual(["ask"]);
   });
 
   it("takes that bot's own answer over the default, and says which bot gave it", async () => {

@@ -919,29 +919,6 @@ describe("PATCH /api/bots/:id This computer vs AI that needs Full access", () =>
   });
 });
 
-describe("PATCH /api/bots/:id delegate questions", () => {
-  it("takes only \"me\" or \"person\", and keeps what it took", async () => {
-    const { store, bot, patch } = fixture();
-
-    expect((await patch(bot.id, { delegateQuestions: "chief" })).status).toBe(400);
-    expect(store.bot(bot.id)?.delegateQuestions).toBeUndefined();
-
-    expect((await patch(bot.id, { delegateQuestions: "me" })).status).toBe(200);
-    expect(new Store(() => sonnet).bot(bot.id)?.delegateQuestions).toBe("me");
-
-    expect((await patch(bot.id, { delegateQuestions: "person" })).status).toBe(200);
-    expect(new Store(() => sonnet).bot(bot.id)?.delegateQuestions).toBe("person");
-  });
-
-  it("leaves the opt-in off when its save fails", async () => {
-    const { store, bot, patch } = fixture();
-    vi.spyOn(store as unknown as { saveBots: (bots?: unknown) => void }, "saveBots").mockImplementation(() => { throw new Error("disk full"); });
-
-    await expect(patch(bot.id, { delegateQuestions: "me" })).rejects.toThrow("disk full");
-    expect(store.bot(bot.id)?.delegateQuestions).toBeUndefined();
-  });
-});
-
 describe("PATCH /api/bots/:id from the owner's paired phone", () => {
   const phone = { headers: { "x-openmausbot-companion": "1" } };
   const engine = (instanceId: string) => ({ instanceId, driverKind: "claudeAgent", enabled: true, adapter: { capabilities: {} } }) as unknown as ProviderInstance;

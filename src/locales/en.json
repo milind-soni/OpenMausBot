@@ -311,6 +311,7 @@
   "server.reports.dropped": "A bug report from this conversation could not reach the MausBot team for a week, so it was dropped. Type @devs again to send a new one.",
   "server.reports.fixed": "Fixed in {version}. Want to try again?",
   "server.questions.notAsked": "Not asked (Full access): {question}",
+  "server.questions.toRequester": "Asked {name}, not you: {question}",
   "server.warmSummary.summarized": "summarized this conversation while it was idle; the latest messages carry on word for word",
   "server.compaction.thrashing": "Auto-compact ran, but the conversation filled right back up — a file that was read or a tool's output is likely too large for the context window. Start a fresh conversation, or read in smaller chunks.",
   "server.runs.didNotFinish": "This run didn't finish.",
