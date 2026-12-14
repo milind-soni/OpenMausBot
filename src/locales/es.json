@@ -5345,7 +5345,6 @@
   "widget.days.none": "No se eligió ningún día",
   "teamMemory.loadedSummary": "{loaded} de {total} notas aceptadas se cargan automáticamente. Los bots pueden seguir buscando en las demás notas. Fija las reglas esenciales para que se carguen primero.",
   "teamMemory.reload": "Recargar lo último",
-  "teamMemory.unsaved": "Tu borrador sin guardar: {text}",
   "teamMemory.loaded": "Cargada",
   "teamMemory.searchable": "Buscable",
   "teamMemory.history": "Versiones anteriores",

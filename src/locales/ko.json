@@ -6384,7 +6384,6 @@
   "teamMemory.waiting": "나를 기다리는 중",
   "bot.soul.placeholder": "이 봇이 누구인지, 절대 어기지 않는 규칙이 무엇인지 적으세요. 짧게 쓰고, 단계별 절차는 스킬로 만드세요.",
   "teamMemory.reload": "최신 내용 다시 불러오기",
-  "teamMemory.unsaved": "저장하지 않은 초안: {text}",
   "teamMemory.loaded": "불러옴",
   "teamMemory.searchable": "검색 가능",
   "teamMemory.history": "이전 버전",

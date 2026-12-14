@@ -4702,7 +4702,6 @@
   "widget.days.none": "Chưa chọn ngày nào",
   "teamMemory.loadedSummary": "{loaded}/{total} ghi chú đã chấp nhận được tải tự động. Bot vẫn có thể tìm kiếm các ghi chú khác. Hãy ghim các quy tắc thiết yếu để chúng được tải trước.",
   "teamMemory.reload": "Tải lại bản mới nhất",
-  "teamMemory.unsaved": "Bản nháp chưa lưu của bạn: {text}",
   "teamMemory.loaded": "Đã tải",
   "teamMemory.searchable": "Có thể tìm kiếm",
   "teamMemory.history": "Các phiên bản trước",
