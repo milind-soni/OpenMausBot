@@ -69,7 +69,7 @@ export function writeTurnHandoff(input: HandoffInput): string | null {
         if (input.messages[i].role === "assistant" && typeof c === "string" && c.trim()) { last = c; break; }
       }
     }
-    L.push(last ? last.slice(0, 6000) : "(none)", "");
+    L.push(last ? keepBothEnds(last, 6000) : "(none)", "");
     L.push("## Instructions for whoever continues this task", "");
     L.push("1. Read this file completely.");
     L.push("2. Re-verify the current state of every file, branch, and PR mentioned above before acting - it may be stale.");
@@ -80,6 +80,13 @@ export function writeTurnHandoff(input: HandoffInput): string | null {
   } catch {
     return null;
   }
+}
+
+/** A long answer keeps its start and its end, where it stopped, and says how much lies between them. */
+function keepBothEnds(text: string, limit: number): string {
+  if (text.length <= limit) return text;
+  const half = Math.floor(limit / 2);
+  return `${text.slice(0, half)}\n… ${text.length - half * 2} characters left out …\n${text.slice(-half)}`;
 }
 
 /** Matched from the start of the failure, so a provider's error text ("HTTP 429: Rate limit reached") never reads as a spent budget. */

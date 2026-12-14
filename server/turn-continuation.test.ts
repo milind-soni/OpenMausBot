@@ -100,6 +100,21 @@ describe("writeTurnHandoff", () => {
     expect(text).toContain("part 1 part 2 part 3");
   });
 
+  it("keeps where a long answer stopped when the handoff clips it", () => {
+    withTempDataDir();
+    const parts = Array.from({ length: 9 }, (_, index) => `part ${index + 1} ${"x".repeat(990)}`);
+    const path = writeTurnHandoff({
+      threadId: "clipped", turnId: "turn", toolCalls: 0, task: "Write long answer",
+      lastAssistantText: parts.join(" "),
+      messages: [],
+    });
+    const text = readFileSync(path!, "utf8");
+    expect(text).toContain("part 1 ");
+    expect(text).toContain("part 9 ");
+    expect(text).toContain("characters left out");
+    expect(text).not.toContain("part 5 ");
+  });
+
   it("returns an absolute handoff when OMB_DATA_DIR is relative", () => {
     const dir = withTempDataDir();
     process.env.OMB_DATA_DIR = relative(process.cwd(), dir);
