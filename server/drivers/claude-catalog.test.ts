@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,6 +13,32 @@ const scratchDirs: string[] = [];
 afterEach(() => {
   for (const dir of scratchDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
+
+const accountCatalogFile = (org: string, account: string) =>
+  `${org}-${createHash("sha256").update(account).digest("hex").slice(0, 12)}-cc.json`;
+
+function writeAccountCatalog(
+  configDir: string,
+  fileName: string,
+  models: unknown[],
+  fetchedAt = 1_700_000_000_000,
+  overrides: Record<string, unknown> = {},
+) {
+  const folder = join(configDir, "cache", "model-catalog");
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, fileName), JSON.stringify({
+    version: 2,
+    fetchedAt,
+    catalog: { surface: "cc", config: { models } },
+    ...overrides,
+  }));
+}
+
+function scratchHome(prefix: string): string {
+  const home = mkdtempSync(join(tmpdir(), prefix));
+  scratchDirs.push(home);
+  return home;
+}
 
 describe("readClaudeModelCatalog", () => {
   it("returns the official models when settings are missing", () => {
@@ -181,6 +208,95 @@ describe("readClaudeModelCatalog", () => {
     );
 
     expect(readClaudeModelCatalog({ HOME: home })).toEqual(STATIC_CLAUDE_MODELS);
+  });
+
+  it("lists models only the signed-in account's catalog offers, beside the built-in list", () => {
+    const home = scratchHome("omb-claude-account-");
+    const org = "11111111-2222-3333-4444-555555555555";
+    const account = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+    writeFileSync(join(home, ".claude.json"), JSON.stringify({
+      oauthAccount: { organizationUuid: org, accountUuid: account },
+    }));
+    writeAccountCatalog(join(home, ".claude"), accountCatalogFile(org, account), [
+      { id: "claude-sonnet-5-5", name: "Sonnet 5.5", short_name: "Sonnet", section: "main" },
+      {
+        id: "claude-mythos-9-1",
+        name: "Mythos 9.1",
+        short_name: "Mythos",
+        section: "main",
+        runtime: { max_input_tokens: 1_000_000 },
+      },
+      { id: "claude-opus-3-9", short_name: "Opus 3.9", section: "overflow" },
+    ]);
+
+    const catalog = readClaudeModelCatalog({ HOME: home });
+    expect(catalog.default).toBe(STATIC_CLAUDE_MODELS.default);
+    expect(catalog.options.slice(0, STATIC_CLAUDE_MODELS.options.length)).toEqual(STATIC_CLAUDE_MODELS.options);
+    expect(catalog.options.slice(STATIC_CLAUDE_MODELS.options.length)).toEqual([
+      { id: "claude-mythos-9-1", label: "Mythos 9.1", contextWindow: 1_000_000 },
+      { id: "claude-opus-3-9", label: "Opus 3.9" },
+    ]);
+  });
+
+  it("never lists another account's catalog, signed in or not", () => {
+    const models = [{ id: "claude-mythos-9-1", name: "Mythos 9.1", section: "main" }];
+    const signedIn = scratchHome("omb-claude-other-account-");
+    const org = "11111111-2222-3333-4444-555555555555";
+    writeFileSync(join(signedIn, ".claude.json"), JSON.stringify({
+      oauthAccount: { organizationUuid: org, accountUuid: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" },
+    }));
+    writeAccountCatalog(join(signedIn, ".claude"), accountCatalogFile(org, "ffffffff-0000-1111-2222-333333333333"), models);
+    writeAccountCatalog(join(signedIn, ".claude"), accountCatalogFile("99999999-8888-7777-6666-555555555555", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"), models);
+    expect(readClaudeModelCatalog({ HOME: signedIn })).toEqual(STATIC_CLAUDE_MODELS);
+
+    const signedOut = scratchHome("omb-claude-signed-out-");
+    writeAccountCatalog(join(signedOut, ".claude"), accountCatalogFile(org, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"), models);
+    expect(readClaudeModelCatalog({ HOME: signedOut })).toEqual(STATIC_CLAUDE_MODELS);
+  });
+
+  it("reads the account catalog from CLAUDE_CONFIG_DIR, newest first for an organization", () => {
+    const home = scratchHome("omb-claude-config-dir-");
+    const configDir = join(home, "claude-account");
+    const org = "11111111-2222-3333-4444-555555555555";
+    mkdirSync(configDir, { recursive: true });
+    writeFileSync(join(configDir, ".claude.json"), JSON.stringify({ oauthAccount: { organizationUuid: org } }));
+    writeAccountCatalog(configDir, `${org}-aaaaaaaaaaaa-cc.json`, [
+      { id: "claude-mythos-9-0", name: "Mythos 9.0", section: "main" },
+    ], 1_700_000_000_000);
+    writeAccountCatalog(configDir, `${org}-bbbbbbbbbbbb-cc.json`, [
+      { id: "claude-mythos-9-1", name: "Mythos 9.1", section: "main" },
+    ], 1_700_000_100_000);
+
+    const catalog = readClaudeModelCatalog({ HOME: home, CLAUDE_CONFIG_DIR: configDir });
+    expect(catalog.options.slice(STATIC_CLAUDE_MODELS.options.length)).toEqual([
+      { id: "claude-mythos-9-1", label: "Mythos 9.1" },
+    ]);
+  });
+
+  it("ignores a catalog it cannot read and entries that are not account models", () => {
+    const home = scratchHome("omb-claude-bad-catalog-");
+    const org = "11111111-2222-3333-4444-555555555555";
+    const account = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+    writeFileSync(join(home, ".claude.json"), JSON.stringify({
+      oauthAccount: { organizationUuid: org, accountUuid: account },
+    }));
+    const fileName = accountCatalogFile(org, account);
+    writeAccountCatalog(join(home, ".claude"), fileName, [
+      { id: "claude-mythos-9-1", name: "Mythos 9.1", section: "main" },
+    ], 1_700_000_000_000, { version: 3 });
+    expect(readClaudeModelCatalog({ HOME: home })).toEqual(STATIC_CLAUDE_MODELS);
+
+    writeAccountCatalog(join(home, ".claude"), fileName, [
+      { id: "opus", name: "Opus", section: "main" },
+      { id: "not-a-claude-model", name: "Other", section: "main" },
+      { id: "claude-hidden-9", name: "Hidden", section: "main", disabled: true },
+      { id: "claude-mythos-9-1", name: "Mythos 9.1", section: "main" },
+      { id: "claude-mythos-9-1", name: "Mythos again", section: "main" },
+    ]);
+    const catalog = readClaudeModelCatalog({ HOME: home });
+    expect(catalog.options.slice(STATIC_CLAUDE_MODELS.options.length)).toEqual([
+      { id: "claude-mythos-9-1", label: "Mythos 9.1" },
+    ]);
   });
 });
 

@@ -19,6 +19,7 @@ import { botSettingsFor, folderSettingsEnv, withBotSettings } from "./claude-bot
 import { claudeBilling, claudeCallUsage } from "./claude-billing.ts";
 import { claudeAuthFailure, claudeAuthRecovery, claudeOAuthExpired, readRefusalFrame, refusedSignedOut, type RefusalRead } from "./claude-auth-recovery.ts"; import { sumNativeTurnResults, type NativeTurnResult } from "./claude-turn-result.ts"; import { AWS_CREDENTIAL_ENV_KEYS, bedrockResultError, withBedrockCredentialError } from "./claude-bedrock-aws.ts";
 import { CLAUDE_MODEL_ID, STATIC_CLAUDE_MODELS, claudeModelExtras, currentEngineCatalog, endpointContextWindowsField, endpointModelCatalog, withCliVersionGate } from "./claude-model-extras.ts";
+import { readClaudeAccountModels } from "./claude-account-catalog.ts";
 import { claudeOwnMcpOverHttp, withLoopbackNoProxy } from "./own-mcp-http.ts"; import { claudeAgentsMount, claudeToolSearchOn, claudeToolSearchSetting } from "./claude-tool-search.ts"; import { claudeDisabledNativeSkillRules, unusableBuiltIns } from "./claude-unusable-tools.ts"; import { claudeNativeDenies } from "./claude-tool-scope.ts"; import { shellOff } from "./shell-off.ts"; import { EMAIL_READ_TOOL_NAMES } from "../../shared/email.ts";
 import { claudeElicitations } from "./claude-elicitation.ts"; import { claudePrestartTools, type ClaudePrestartTools } from "./claude-prestart.ts"; import { claudeStartup, withMcpClock } from "./claude-startup.ts"; import { spawnContractDiff } from "./claude-spawn-contract.ts"; import { liveContextBreakdown } from "./claude-context-usage.ts";
 import { claudeCostSnapshot, readCostHistory, recordCostState, restoredCostBase, turnCostFromRunningTotal } from "./claude-cost-history.ts";
@@ -233,12 +234,13 @@ async function resolveClaudeTurnModel(
   return resolveInjectId(model, await probeLocalInjects(env)) ?? model;
 }
 
-/** Extra ids from ~/.claude/settings.json's extraModels. Its `model` is Claude Code's last-used
- *  slug, not a catalog entry. */
+/** The built-in list, the signed-in account's own catalog beside it, and extra ids from
+ *  ~/.claude/settings.json. Its `model` is Claude Code's last-used slug, not a catalog entry. */
 export function readClaudeModelCatalog(env: Record<string, string | undefined> = process.env) {
+  const configDir = resolveClaudeConfigDir(undefined, env);
   let settings: Record<string, unknown> = {};
   try {
-    settings = JSON.parse(readFileSync(join(resolveClaudeConfigDir(undefined, env), "settings.json"), "utf8")) as Record<string, unknown>;
+    settings = JSON.parse(readFileSync(join(configDir, "settings.json"), "utf8")) as Record<string, unknown>;
   } catch {
     settings = {};
   }
@@ -246,6 +248,11 @@ export function readClaudeModelCatalog(env: Record<string, string | undefined> =
   const { extras, envModel } = claudeModelExtras(settings, env);
   const official = currentEngineCatalog("claude"), options = official.options.map((option) => ({ ...option }));
   const seen = new Set(options.map((option) => option.id));
+  for (const accountModel of readClaudeAccountModels(env, configDir)) {
+    if (seen.has(accountModel.id)) continue;
+    seen.add(accountModel.id);
+    options.push(accountModel);
+  }
   for (const extra of extras) {
     if (seen.has(extra.id)) continue;
     seen.add(extra.id);
