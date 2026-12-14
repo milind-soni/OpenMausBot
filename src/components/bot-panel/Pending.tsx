@@ -16,21 +16,22 @@ const KINDS = {
   wait: { icon: Hourglass, line: "botPanel.pending.waitUntil" },
 } as const;
 
-/** What the bot has set to happen later (check-backs and waits), read again whenever a turn of it starts or ends. */
-function usePending(bot: Bot): BotPendingItem[] | "error" {
+function usePending(bot: Bot): { items: BotPendingItem[] | "error"; reload: () => void } {
   const [items, setItems] = useState<BotPendingItem[] | "error">([]);
+  const [attempt, setAttempt] = useState(0);
+  // bot.busy stays true while any conversation works, so one starting or ending under another needs its own key.
+  const working = (bot.tasks ?? []).filter((task) => task.busy || task.activity === "working").map((task) => task.threadId).join();
   useEffect(() => {
     let current = true;
-    api<{ items: BotPendingItem[] }>(`/api/bots/${encodeURIComponent(bot.id)}/pending`, { background: true })
-      .then((body) => { if (current) setItems(body.items); }, () => { if (current) setItems("error"); });
+    api<{ items?: BotPendingItem[] }>(`/api/bots/${encodeURIComponent(bot.id)}/pending`, { background: true })
+      .then((body) => { if (current) setItems(body.items ?? []); }, () => { if (current) setItems("error"); });
     return () => { current = false; };
-  }, [bot.id, bot.busy]);
-  return items;
+  }, [bot.id, bot.busy, working, attempt]);
+  return { items, reload: () => setAttempt((n) => n + 1) };
 }
 
-/** The bot's check-backs and waits still to come, soonest first; each opens its conversation. Hidden while nothing waits. */
 export function PendingCard({ bot }: { bot: Bot }) {
-  const items = usePending(bot);
+  const { items, reload } = usePending(bot);
   const advanced = useAdvancedMode();
   const phone = !useMediaQuery(SIDEBAR_INLINE, true);
   const dispatch = useStoreDispatch();
@@ -45,7 +46,10 @@ export function PendingCard({ bot }: { bot: Bot }) {
       <ListHeading>{title}</ListHeading>
       <div data-panel-card-surface="" className={cn("py-1", panelCardSurfaceCls(advanced))}>
         {items === "error"
-          ? <div role="alert" className="px-3.5 py-2 text-[13px] leading-[1.35] text-danger">{t("botPanel.pending.loadError")}</div>
+          ? <div role="alert" className="px-3.5 py-2 text-[13px] leading-[1.35] text-danger">
+            {t("botPanel.pending.loadError")}{" "}
+            <button type="button" data-panel-pending-retry="" className="cursor-pointer text-accent-text hover:underline focus-visible:underline" onClick={reload}>{t("common.tryAgain")}</button>
+          </div>
           : items.map((item) => {
             const when = checkBackWhen(item.at);
             const chat = bot.tasks?.find((task) => task.threadId === item.threadId)?.title;

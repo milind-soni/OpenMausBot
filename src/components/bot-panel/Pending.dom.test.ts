@@ -1,5 +1,4 @@
 // @vitest-environment happy-dom
-// The bot panel lists what the bot has set to happen later, and each line opens its conversation.
 import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
@@ -87,9 +86,25 @@ describe("Waiting to happen", () => {
     await vi.waitFor(() => expect(host.innerHTML).toBe(""));
   });
 
-  it("says when the list could not load", async () => {
+  it("reads the list again when one conversation starts or ends while another keeps the bot busy", async () => {
+    const busy = (working: string[]) => ({ ...scout, busy: true, tasks: scout.tasks!.map((task) => ({ ...task, busy: working.includes(task.threadId) })) }) as Bot;
+    fixture.reply = Promise.resolve({ items: [] });
+    render(busy(["t1"]));
+    render(busy(["t1", "t2"]));
+    fixture.reply = Promise.resolve({ items });
+    render(busy(["t1"]));
+    expect(fixture.paths).toHaveLength(3);
+    await vi.waitFor(() => expect(rows()).toHaveLength(2));
+  });
+
+  it("says when the list could not load, and tries again on request", async () => {
     fixture.reply = Promise.reject(new Error("offline"));
     render();
-    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toBe("Couldn't load what this bot has waiting."));
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toBe("Couldn't load what this bot has waiting. Try again"));
+    fixture.reply = Promise.resolve({ items });
+    flushSync(() => (host.querySelector("[data-panel-pending-retry]") as HTMLElement).click());
+    expect(fixture.paths).toHaveLength(2);
+    await vi.waitFor(() => expect(rows()).toHaveLength(2));
+    expect(host.querySelector('[role="alert"]')).toBeNull();
   });
 });
