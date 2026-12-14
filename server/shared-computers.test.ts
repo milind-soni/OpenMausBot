@@ -454,6 +454,9 @@ describe("owner partition (audit H1, H2)", () => {
     const newer = { ...registration({ computer: true }), name: "Other desk" };
     broker.register(newer, { session: "laptop", person: alice.person }, other);
     expect(broker.lenders(alice.person, again.id)).toEqual({ sessions: [] });
+    // Still spared once that computer is away too (paused): its record still lends under that session.
+    broker.disconnect(newer.id, "laptop", other, true);
+    expect(broker.lenders(alice.person, again.id)).toEqual({ sessions: [] });
     broker.close();
     rmSync(dir, { recursive: true, force: true });
   });
