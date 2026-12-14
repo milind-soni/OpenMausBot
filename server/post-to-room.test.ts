@@ -26,6 +26,7 @@ let mentionerDump = "";
 let holdRelease = "";
 let stderr = "";
 const OUTSIDE_BOT = "Outside Bot";
+const TITLE_FAILS = "this post's title can't be saved";
 
 interface ApiResult {
   status: number;
@@ -227,6 +228,7 @@ beforeAll(async () => {
       OMB_WEBHOOK_PORT: String(WEBHOOK_PORT),
       FAKE_CLAUDE_DUMP: fakeClaudeDump,
       OMB_TEST_INTERNAL_CAPABILITY_KEY: TEST_CAPABILITY_KEY,
+      OMB_TEST_POST_TITLE_FAILS: TITLE_FAILS,
       ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}),
     },
     stdio: ["ignore", "pipe", "pipe"],
@@ -507,6 +509,26 @@ describe("post_to_room", () => {
     expect(line?.title).not.toContain("AKIAABCDEFGHIJKLMNOP");
   }, hostTimeout(40_000));
 
+  it("keeps a post whose thread title can't be saved: its thread is unread and the receipt opens it", async () => {
+    const poster = await makeBot("Untitled Poster", "Untitled");
+    const listener = await makeBot("Untitled Reader", "Untitled");
+    const room = await makeRoom("Untitled room", [poster.id, listener.id], "Untitled");
+
+    const posted = await post(poster.id, poster.threadId, room.id, TITLE_FAILS);
+    expect(posted.status, JSON.stringify(posted.body)).toBe(201);
+    await expect.poll(() => stderr).toContain("a post's thread kept no title: OMB_TEST_POST_TITLE_FAILS");
+
+    const after = await roomNow(room.id);
+    const line = after?.tasks?.find((task) => task.threadId !== room.threadId);
+    expect(line?.unread).toBe(true);
+    expect(line?.title ?? "").not.toMatch(/title can't be saved/i);
+    expect((await messagesOf(line!.threadId)).map((message) => message.text)).toEqual([TITLE_FAILS]);
+    expect(after?.unread).toBe(true);
+    const receipt = (await messagesOf(poster.threadId)).find((message) => message.comm?.groupId === room.id);
+    expect(receipt?.tool?.ok, "the receipt never settled").toBe(true);
+    expect(receipt?.comm?.threadId, "the receipt does not open the post's thread").toBe(line?.threadId);
+  }, hostTimeout(40_000));
+
   it("opens a new current thread when the person archived the room's current one, so the post stays visible", async () => {
     const poster = await makeBot("Desk Poster", "Archived room");
     const listener = await makeBot("Desk Reader", "Archived room");
@@ -706,6 +728,41 @@ describe("post_to_room", () => {
     expect(reopened.status, JSON.stringify(reopened.body)).toBe(201);
     expect((await roomMessagesOf(room.id)).filter((message) => message.role === "bot")).toHaveLength(3);
   }, hostTimeout(40_000));
+
+  it("keeps the ceiling shut when a room routine's prompt opens a thread after the bots' posts", async () => {
+    const one = await makeBot("Routine One", "Routine room");
+    const two = await makeBot("Routine Two", "Routine room");
+    const room = await makeRoom("Routine room", [one.id, two.id], "Routine room");
+
+    expect((await post(one.id, one.threadId, room.id, "first")).status).toBe(201);
+    expect((await post(two.id, two.threadId, room.id, "second")).status).toBe(201);
+    expect((await post(one.id, one.threadId, room.id, "third")).status).toBe(429);
+
+    const created = await api("POST", "/api/routines", {
+      name: "Room check", prompt: "Morning check", target: "room-message", groupId: room.id, botId: one.id, runOn: "maus",
+      schedule: { type: "once", at: Date.now() + 86_400_000 },
+    });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    const routineId = str(field(created.body, "routine", "id"));
+    expect((await api("POST", `/api/routines/${routineId}/run`)).status).toBeLessThan(300);
+    let runThread = "";
+    await expect.poll(async () => {
+      const runs = (await api("GET", "/api/routines")).body.runs;
+      const run = Array.isArray(runs) ? runs.find((r) => field(r as Record<string, unknown>, "routineId") === routineId) as Record<string, unknown> | undefined : undefined;
+      runThread = str(run?.threadId);
+      return runThread ? (await messagesOf(runThread)).some((message) => message.role === "user" && message.text === "Morning check") : false;
+    }, { timeout: hostTimeout(20_000) }).toBe(true);
+    expect(runThread, "the routine wrote into the room's current thread").not.toBe(room.threadId);
+    await expect.poll(async () => {
+      const { bots } = (await api("GET", "/api/bots?messages=0")).body;
+      return Array.isArray(bots) && bots.every((bot) => !field(bot as Record<string, unknown>, "busy"));
+    }, { timeout: hostTimeout(10_000) }).toBe(true);
+    await api("DELETE", `/api/routines/${routineId}`);
+
+    const stillShut = await post(two.id, two.threadId, room.id, "after the routine");
+    expect(stillShut.status, JSON.stringify(stillShut.body)).toBe(429);
+    expect(str(stillShut.body.error)).toMatch(/ask the user/i);
+  }, hostTimeout(60_000));
 
   it("counts the person who asked for the post, in the bot's own conversation, as present", async () => {
     const asked = await makeBot("Asked One", "Asked");
