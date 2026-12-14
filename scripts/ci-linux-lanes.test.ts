@@ -25,8 +25,8 @@ describe("Linux lanes", () => {
     ]);
     expect(lanes[0]).toEqual({
       name: "vitest (ubuntu-latest, shard 1/8)",
-      env: { OMB_VITEST_RETRY_LOG: "/t/retries.jsonl", OMB_VITEST_E2E: "all", OMB_VITEST_SUBSET: "", OMB_VITEST_SKIP: "", OMB_VITEST_WORKERS: 4, OMB_TEST_WORKER_BASE: "0" },
-      commands: ["pnpm exec vitest run  --shard=1/8 --reporter=default --reporter=github-actions", "pnpm broker:test && pnpm test:electron"],
+      env: { OMB_VITEST_RETRY_LOG: "/t/retries.jsonl", OMB_VITEST_E2E: "all", OMB_VITEST_SUBSET: "", OMB_VITEST_SKIP: "", OMB_VITEST_WORKERS: 4, OMB_VITEST_SHARD: 1, OMB_VITEST_SHARDS: 8, OMB_TEST_WORKER_BASE: "0" },
+      commands: ['pnpm exec vitest run $OMB_VITEST_SUBSET --shard="$OMB_VITEST_SHARD/$OMB_VITEST_SHARDS" --reporter=default --reporter=github-actions', "pnpm broker:test && pnpm test:electron"],
     });
     expect(lanes.slice(1, 8).every((lane) => lane.commands.length === 1)).toBe(true);
     // One loopback for every lane: each lane's workers come after the workers of the lanes before it.
@@ -37,7 +37,7 @@ describe("Linux lanes", () => {
     const entry = { os: "ubuntu-latest", part: "docs tests", shard: 1, shards: 1, files: "a.test.ts b.test.ts", e2e: "all", node_tests: false, workers: 4 };
     const base = (lane: { env: Record<string, unknown> }, at: string) => ({ ...lane, env: { ...lane.env, OMB_TEST_WORKER_BASE: at } });
     expect(lanesFor({ vitest: [entry], evals: false, packaged_server: false }, "/r")).toEqual([base(vitestLane(entry, "/r"), "0")]);
-    expect(vitestLane(entry, "/r").commands).toEqual(["pnpm exec vitest run a.test.ts b.test.ts --shard=1/1 --reporter=default --reporter=github-actions"]);
+    expect(vitestLane(entry, "/r").commands).toEqual(['pnpm exec vitest run $OMB_VITEST_SUBSET --shard="$OMB_VITEST_SHARD/$OMB_VITEST_SHARDS" --reporter=default --reporter=github-actions']);
     expect(lanesFor({ vitest: [], evals: true, packaged_server: false }, "/r")).toEqual([base(EVALS_LANE, "0")]);
   });
 

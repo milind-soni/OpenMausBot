@@ -11,9 +11,9 @@ import { fileURLToPath } from "node:url";
 export function vitestLane(entry, retryLog) {
   return {
     name: `vitest (ubuntu-latest, ${entry.part})`,
-    env: { OMB_VITEST_RETRY_LOG: retryLog, OMB_VITEST_E2E: entry.e2e, OMB_VITEST_SUBSET: entry.files, OMB_VITEST_SKIP: entry.skip ?? "", OMB_VITEST_WORKERS: entry.workers },
+    env: { OMB_VITEST_RETRY_LOG: retryLog, OMB_VITEST_E2E: entry.e2e, OMB_VITEST_SUBSET: entry.files, OMB_VITEST_SKIP: entry.skip ?? "", OMB_VITEST_WORKERS: entry.workers, OMB_VITEST_SHARD: entry.shard, OMB_VITEST_SHARDS: entry.shards },
     commands: [
-      `pnpm exec vitest run ${entry.files} --shard=${entry.shard}/${entry.shards} --reporter=default --reporter=github-actions`,
+      `pnpm exec vitest run $OMB_VITEST_SUBSET --shard="$OMB_VITEST_SHARD/$OMB_VITEST_SHARDS" --reporter=default --reporter=github-actions`,
       ...(entry.node_tests ? ["pnpm broker:test && pnpm test:electron"] : []),
     ],
   };

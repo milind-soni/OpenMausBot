@@ -262,7 +262,11 @@ jobs:
           OMB_VITEST_SUBSET: ${{ matrix.files }}
           OMB_VITEST_SKIP: ${{ matrix.skip }}
           OMB_VITEST_WORKERS: ${{ matrix.workers }}
-        run: pnpm exec vitest run ${{ matrix.files }} --shard=${{ matrix.shard }}/${{ matrix.shards }} --reporter=default --reporter=github-actions
+          OMB_VITEST_SHARD: ${{ matrix.shard }}
+          OMB_VITEST_SHARDS: ${{ matrix.shards }}
+        # Matrix values reach the shell through the environment, never as ${{ }} text in the script:
+        # the file list is the one value split into words, on purpose.
+        run: pnpm exec vitest run $OMB_VITEST_SUBSET --shard="$OMB_VITEST_SHARD/$OMB_VITEST_SHARDS" --reporter=default --reporter=github-actions
       - name: Report flaky tests that needed a retry
         # Known flakes (scripts/testing/ci-retry-list.json) get two retries in
         # CI. A pass after a retry is still listed in the job summary, so the
