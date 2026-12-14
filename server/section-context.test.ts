@@ -52,6 +52,16 @@ describe("section context", () => {
     expect(() => writeSectionContext("Work", "é".repeat(SECTION_CONTEXT_MAX_BYTES))).toThrow("capped");
   });
 
+  it("re-reads the file when something outside this module rewrites it", () => {
+    writeSectionContext("Work", "first", 1);
+    expect(readSections()).toEqual(["Work"]);
+    writeFileSync(SECTION_CONTEXTS_FILE, JSON.stringify({ version: 1, contexts: { Later: { text: "second", updatedAt: 2 } } }));
+    expect(readSections()).toEqual(["Later"]);
+    expect(readSectionContext("Later")).toEqual({ text: "second", updatedAt: 2 });
+    rmSync(SECTION_CONTEXTS_FILE, { force: true });
+    expect(readSections()).toEqual([]);
+  });
+
   it("persists atomically in a private file and ignores malformed disk data", () => {
     writeSectionContext("Work", "safe", 1);
     expect(existsSync(SECTION_CONTEXTS_FILE)).toBe(true);
