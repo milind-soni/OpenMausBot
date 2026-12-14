@@ -46,6 +46,8 @@ export interface CodexInstructionReceipt {
   sections?: Record<string, string>;
   /** `sections` of the block the thread was launched with, when it differs; compaction returns the thread to it. */
   launchedSections?: Record<string, string>;
+  /** Label and opening words of each section text above, by its digest, so an update can point the model at the earlier text. */
+  openings?: Record<string, [string, string]>;
 }
 
 export interface SyncCodexInstructionsOptions {
@@ -97,7 +99,40 @@ const sectionDigest = (value: string) => digest(value).slice(0, 16);
 const isSectionDigests = (value: unknown): value is Record<string, string> =>
   Boolean(value) && typeof value === "object" && !Array.isArray(value) && Object.values(value as object).every((entry) => typeof entry === "string" && /^[0-9a-f]{16}$/.test(entry));
 
+const isOpenings = (value: unknown): value is Record<string, [string, string]> =>
+  Boolean(value) && typeof value === "object" && !Array.isArray(value) &&
+  Object.values(value as object).every((entry) => Array.isArray(entry) && entry.length === 2 && entry.every((part) => typeof part === "string"));
+
 const NATIVE_RULES_SEPARATOR = "\n\n";
+const OPENING_CHARS = 100;
+
+function opening(text: string): string {
+  const trimmed = text.trim().replace(/\s+/g, " ");
+  if (trimmed.length <= OPENING_CHARS) return trimmed;
+  const cut = trimmed.slice(0, OPENING_CHARS);
+  const space = cut.lastIndexOf(" ");
+  return space > OPENING_CHARS / 2 ? cut.slice(0, space) : cut;
+}
+
+/** Openings of the sections this block and the launched one hold, so the next update can quote what it replaces. */
+function sectionOpenings(
+  instructions: string,
+  layout: SyncCodexInstructionsOptions["layout"],
+  previous: CodexInstructionReceipt | null,
+  keep: Array<Record<string, string> | undefined>,
+): Record<string, [string, string]> | undefined {
+  if (!layout) return undefined;
+  const all: Record<string, [string, string]> = { ...previous?.openings };
+  let offset = 0;
+  for (const [id, length, label] of layout) {
+    const text = instructions.slice(offset, offset + length);
+    offset += length;
+    if (text.trim() !== "") all[sectionDigest(text)] = [label ?? id, opening(text)];
+  }
+  const wanted = new Set(keep.flatMap((sections) => Object.values(sections ?? {})));
+  const kept = Object.fromEntries(Object.entries(all).filter(([key]) => wanted.has(key)));
+  return Object.keys(kept).length > 0 ? kept : undefined;
+}
 
 export function codexStableLayout(stable: string, layout: SyncCodexInstructionsOptions["layout"]): SyncCodexInstructionsOptions["layout"] {
   return layout && layout.reduce((total, [, length]) => total + length, 0) === stable.length ? layout : undefined;
@@ -128,17 +163,19 @@ function changedSections(before: Record<string, string> | undefined, after: Reco
 
 const EMPTY_SECTION = sectionDigest("");
 const SECTIONS_PREFIX = "The following updates the developer instruction block supplied by OpenMausBot. Only the sections named below changed: "
-  + "each replaces that section's earlier text, and every other part of the latest block, its native configured rules included, still applies. "
+  + "each one replaces or withdraws the earlier text it quotes, and every other part of the latest block, its native configured rules included, still applies. "
   + "Other Codex instructions and permissions still apply.";
 
-/** The changed sections alone, when the receipt and layout can name them, their order held and some unchanged text is left
- * out; otherwise undefined and the whole block is sent. */
+/** The changed sections alone, when the receipt and layout can name them, their order held, the earlier text of each
+ * quotable and some unchanged text left out; otherwise undefined and the whole block is sent. The block itself has no
+ * headings, so each part quotes the opening of the text it replaces or withdraws. */
 function sectionsUpdate(
   instructions: string,
   layout: SyncCodexInstructionsOptions["layout"],
   roster: string,
   before: Record<string, string> | undefined,
   after: Record<string, string> | undefined,
+  openings: Record<string, [string, string]> | undefined,
 ): string | undefined {
   if (!layout || !before || !after || before["native-rules"] !== after["native-rules"]) return undefined;
   const kept = (from: Record<string, string>, other: Record<string, string>) => Object.keys(from).filter((id) => id in other).join("\n");
@@ -150,13 +187,20 @@ function sectionsUpdate(
     const text = instructions.slice(offset, offset + length);
     offset += length;
     if (roster !== "" && text === roster) continue;
-    const name = label ? `"${label}" (${id})` : `"${id}"`;
-    if (before[id] === after[id]) skipped ||= text.trim() !== "";
-    else if (text.trim() !== "") parts.push(`## Section ${name} now reads:\n${text.trim()}`);
-    else if (before[id] !== undefined && before[id] !== EMPTY_SECTION) parts.push(`## Section ${name} no longer applies. Disregard what the earlier block said under it.`);
+    if (before[id] === after[id]) { skipped ||= text.trim() !== ""; continue; }
+    const earlier = before[id] !== undefined && before[id] !== EMPTY_SECTION ? openings?.[before[id]] : undefined;
+    if (before[id] !== undefined && before[id] !== EMPTY_SECTION && !earlier) return undefined;
+    const name = `"${label ?? earlier?.[0] ?? id}"`;
+    if (text.trim() !== "") parts.push(earlier
+      ? `## ${name} section: the earlier text that began "${earlier[1]}" is replaced and now reads:\n${text.trim()}`
+      : `## ${name} section, new:\n${text.trim()}`);
+    else if (earlier) parts.push(`## ${name} section is withdrawn: the earlier text that began "${earlier[1]}" no longer applies. Disregard it.`);
   }
   for (const id of Object.keys(before)) {
-    if (!(id in after) && id !== "native-rules" && before[id] !== EMPTY_SECTION) parts.push(`## Section "${id}" no longer applies. Disregard what the earlier block said under it.`);
+    if (id in after || id === "native-rules" || before[id] === EMPTY_SECTION) continue;
+    const earlier = openings?.[before[id]];
+    if (!earlier) return undefined;
+    parts.push(`## "${earlier[0]}" section is withdrawn: the earlier text that began "${earlier[1]}" no longer applies. Disregard it.`);
   }
   return skipped && parts.length > 0 ? `${SECTIONS_PREFIX}\n\n${parts.join("\n\n")}` : undefined;
 }
@@ -195,6 +239,7 @@ function parseReceipt(raw: string | undefined): CodexInstructionReceipt | null {
           ...(isNonNegativeInt(record.injected) ? { injected: record.injected } : {}),
           ...(isSectionDigests(record.sections) ? { sections: record.sections } : {}),
           ...(isSectionDigests(record.launchedSections) ? { launchedSections: record.launchedSections } : {}),
+          ...(isOpenings(record.openings) ? { openings: record.openings } : {}),
         };
       }
     }
@@ -244,6 +289,7 @@ export function noteCodexCompaction(key: string, nativeThreadId: string): void {
       ...(previous.launchedLength !== undefined ? { launchedLength: previous.launchedLength } : {}),
       ...(launchedSections ? { sections: launchedSections } : {}),
       ...(previous.launchedInstructions !== undefined && launchedSections ? { launchedSections } : {}),
+      ...(previous.openings ? { openings: previous.openings } : {}),
     };
     mkdirSync(join(DATA_DIR, "codex-instructions"), { recursive: true });
     writeFileAtomic(path, JSON.stringify(compacted), { mode: 0o600 });
@@ -281,7 +327,7 @@ export async function syncCodexInstructions(
   const hadRoster = typeof previous?.roster === "string" && previous.roster !== EMPTY_DIGEST;
   const legacyUnchanged = previous !== null && previous.roster === undefined && roster !== "" && previous.instructions === fullFingerprint;
   const instructionsChanged = resumed && previous?.instructions !== fingerprint && !legacyUnchanged;
-  const sectionsOnly = instructionsChanged ? sectionsUpdate(instructions, options?.layout, roster, previous?.sections, sections) : undefined;
+  const sectionsOnly = instructionsChanged ? sectionsUpdate(instructions, options?.layout, roster, previous?.sections, sections, previous?.openings) : undefined;
   const fullBlock = "The following replaces the previous developer instruction block supplied by OpenMausBot, including its native configured rules and bot-specific instructions. Other Codex instructions and permissions still apply.\n\n"
     + (instructions || "No OpenMausBot bot-specific instructions remain.");
   const replacement = sectionsOnly !== undefined && sectionsOnly.length < fullBlock.length ? sectionsOnly : fullBlock;
@@ -342,6 +388,7 @@ export async function syncCodexInstructions(
     : undefined;
   const launchedLength = configUpdated ? instructions.length : previous?.launchedLength;
   const launchedSections = configUpdated ? sections : previous?.launchedInstructions !== undefined ? previous.launchedSections : previous?.sections;
+  const openings = sectionOpenings(instructions, options?.layout, previous, [sections, launchedSections]);
   const nextInjected = !resumed ? instructions.length : instructionsChanged ? injected + replacement.length : injected;
   const acknowledgedRoster = rosterDeliveredInDeveloper ? (trackingRoster ? rosterFingerprint : undefined) : previous?.roster;
   // A fresh thread carries its block through thread/start instead of inject_items, so it counts toward the same total.
@@ -354,6 +401,7 @@ export async function syncCodexInstructions(
     ...(launchedLength !== undefined ? { launchedLength } : {}),
     ...(sections ? { sections } : {}),
     ...(launchedSections && launchedInstructions !== undefined && launchedInstructions !== fingerprint ? { launchedSections } : {}),
+    ...(openings ? { openings } : {}),
   };
   const launchedChanged =
     (launchedInstructions !== undefined && launchedInstructions !== fingerprint ? launchedInstructions : undefined) !== previous?.launchedInstructions ||

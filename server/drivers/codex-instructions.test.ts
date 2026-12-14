@@ -575,24 +575,47 @@ describe("Codex section updates", () => {
     const { result, sent, log } = await run(key, true, bot(hint, " Skills: a at rev 2."));
     expect(persona.length).toBeGreaterThan(CODEX_INJECTED_CHAR_LIMIT / 2);
     expect(result.resetSession).toBe(false);
-    expect(sent).toContain('## Section "Skills index" (skills) now reads:\nSkills: a at rev 2.');
+    expect(sent).toContain('## "Skills index" section: the earlier text that began "Skills: a at rev 1." is replaced and now reads:\nSkills: a at rev 2.');
     expect(sent).not.toContain("You are Kiwi.");
     expect(sent).not.toContain("Full access is on");
     expect(log).toHaveBeenCalledWith(expect.objectContaining({ instructions: "inject", changed: ["skills"], length: sent!.length }));
   });
 
-  it("withdraws a Full access section explicitly and adds it back by its own text", async () => {
+  it("withdraws a Full access section by quoting the earlier text and adds it back by its own text", async () => {
     const key = randomUUID();
     await run(key, false, bot(hint, " Skills: a."));
     const off = await run(key, true, bot("", " Skills: a."));
     expect(off.result.resetSession).toBe(false);
-    expect(off.sent).toContain('## Section "Full access" (just-do-it) no longer applies. Disregard what the earlier block said under it.');
-    expect(off.sent).not.toContain("Full access is on");
+    expect(off.sent).toContain('## "Full access" section is withdrawn: the earlier text that began "Full access is on: carry on without asking." no longer applies. Disregard it.');
     const on = await run(key, true, bot(hint, " Skills: a."));
     expect(on.result.resetSession).toBe(false);
-    expect(on.sent).toContain('## Section "Full access" (just-do-it) now reads:\nFull access is on: carry on without asking.');
+    expect(on.sent).toContain('## "Full access" section, new:\nFull access is on: carry on without asking.');
     const same = await run(key, true, bot(hint, " Skills: a."));
     expect(same.request).not.toHaveBeenCalled();
+  });
+
+  it("quotes a section that left the prompt by the label and opening it had, and quotes only the opening of a long one", async () => {
+    const key = randomUUID();
+    const long = ` Full access is on: ${"keep going without stopping to ask. ".repeat(10)}`;
+    await run(key, false, bot(long, " Skills: a."));
+    const dropped: Array<[string, string, string]> = [["persona", "Identity", persona], ["roster", "Team roster", ""], ["skills", "Skills index", " Skills: a."]];
+    const { sent, result } = await run(key, true, dropped);
+    expect(result.resetSession).toBe(false);
+    expect(sent).toMatch(/^## "Full access" section is withdrawn: the earlier text that began "Full access is on: keep going[^"]{1,90}" no longer applies\. Disregard it\.$/m);
+    expect(sent).not.toContain(long.trim());
+  });
+
+  it("sends the whole block when the receipt cannot quote the earlier text of a changed section", async () => {
+    const key = randomUUID();
+    const small = (access: string, skills: string): Array<[string, string, string]> => [["persona", "Identity", "You are Kiwi. ".repeat(200)], ["just-do-it", "Full access", access], ["skills", "Skills index", skills]];
+    await run(key, false, small(hint, " Skills: a."));
+    const path = receiptPath(key, "native");
+    const { openings: _dropped, ...older } = JSON.parse(readFileSync(path, "utf8"));
+    writeFileSync(path, JSON.stringify(older), { mode: 0o600 });
+    const { sent } = await run(key, true, small("", " Skills: a."));
+    expect(sent).toMatch(/^The following replaces the previous developer instruction block/);
+    const next = await run(key, true, small("", " Skills: b."));
+    expect(next.sent).toMatch(/^The following updates the developer instruction block/);
   });
 
   it("still fuses many updates at the cap once their own total crosses it", async () => {
