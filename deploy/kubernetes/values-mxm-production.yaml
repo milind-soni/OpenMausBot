@@ -15,3 +15,9 @@ entraOidc:
 
 emailOtp:
   enabled: false
+
+wonderworkBroker:
+  enabled: true
+  url: "http://wonderwork:8000"
+  serviceSecretName: wonderwork-mausbot-service
+  serviceSecretKey: service-secret
