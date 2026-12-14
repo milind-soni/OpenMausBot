@@ -101,9 +101,9 @@ export function PlaceListTop({ list, simple, dispatch, children }: { list: Place
   const { here } = list;
   const shown = list.grouped && (!list.searching || here.count > 0);
   return <>
-    {/* Simple's Everyone row leaves room above this header; Advanced's recent chats end in a row, so it keeps the space
-      every other place's header has. */}
-    {shown && <div data-place-group={here.own.key} className="flex flex-col">{header(list, here, simple, dispatch, simple)}</div>}
+    {/* Simple's Everyone row leaves room above this header, and search results start right under the field; Advanced's
+      recent chats end in a row, so there it keeps the space every other place's header has. */}
+    {shown && <div data-place-group={here.own.key} className="flex flex-col">{header(list, here, simple, dispatch, simple || list.searching)}</div>}
     {list.grouped && list.ownShown && children}
   </>;
 }
