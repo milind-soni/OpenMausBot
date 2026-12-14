@@ -14218,5 +14218,18 @@
   "settings.voice.languagesMany": "cerca de 100 idiomas",
   "settings.voice.languagesEuropean": "25 idiomas europeus",
   "settings.voice.parakeetCredit": "da NVIDIA, CC BY 4.0",
-  "settings.voice.retry": "Tentar de novo"
+  "settings.voice.retry": "Tentar de novo",
+  "point.recording.chip": "Gravação {time}",
+  "point.recording.steps": "Etapas: {count}",
+  "point.recording.removeStep": "Remover a etapa {label} em {time}",
+  "point.recording.noSteps": "Nenhuma etapa gravada",
+  "point.recording.step.click": "Clicou em {what}",
+  "point.recording.step.clickHere": "Clicou aqui",
+  "point.recording.step.type": "Digitou {what}",
+  "point.recording.step.key": "Pressionou {what}",
+  "point.recording.step.scroll": "Rolou a tela",
+  "point.recording.step.app": "Mudou para {what}",
+  "point.recording.step.point": "Apontou para {what}",
+  "point.recording.step.pointHere": "Apontou aqui",
+  "native.point.stopRecording": "Parar"
 }

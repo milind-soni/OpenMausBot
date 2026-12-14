@@ -5450,5 +5450,18 @@
   "automations.missedRuns.many": "{count} geplante Läufe wurden in den letzten 7 Tagen verpasst, weil dieser Computer im Ruhezustand war oder {app} nicht lief.",
   "automations.missedRuns.cloud": "Eine Cloud führt deine Automationen aus, während dieser Computer aus ist.",
   "automations.missedRuns.addCloud": "Eine Cloud hinzufügen",
-  "automations.missedRuns.notNow": "Jetzt nicht"
+  "automations.missedRuns.notNow": "Jetzt nicht",
+  "point.recording.chip": "Aufnahme {time}",
+  "point.recording.steps": "Schritte: {count}",
+  "point.recording.removeStep": "Schritt {label} bei {time} entfernen",
+  "point.recording.noSteps": "Keine Schritte aufgezeichnet",
+  "point.recording.step.click": "{what} geklickt",
+  "point.recording.step.clickHere": "Hier geklickt",
+  "point.recording.step.type": "{what} eingegeben",
+  "point.recording.step.key": "{what} gedrückt",
+  "point.recording.step.scroll": "Gescrollt",
+  "point.recording.step.app": "Zu {what} gewechselt",
+  "point.recording.step.point": "Auf {what} gezeigt",
+  "point.recording.step.pointHere": "Hierhin gezeigt",
+  "native.point.stopRecording": "Stopp"
 }

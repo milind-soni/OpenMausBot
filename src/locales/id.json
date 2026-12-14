@@ -13861,5 +13861,18 @@
   "settings.voice.languagesMany": "sekitar 100 bahasa",
   "settings.voice.languagesEuropean": "25 bahasa Eropa",
   "settings.voice.parakeetCredit": "oleh NVIDIA, CC BY 4.0",
-  "settings.voice.retry": "Coba lagi"
+  "settings.voice.retry": "Coba lagi",
+  "point.recording.chip": "Rekaman {time}",
+  "point.recording.steps": "Langkah: {count}",
+  "point.recording.removeStep": "Hapus langkah {label} pada {time}",
+  "point.recording.noSteps": "Tidak ada langkah yang terekam",
+  "point.recording.step.click": "Mengeklik {what}",
+  "point.recording.step.clickHere": "Mengeklik di sini",
+  "point.recording.step.type": "Mengetik {what}",
+  "point.recording.step.key": "Menekan {what}",
+  "point.recording.step.scroll": "Menggulir",
+  "point.recording.step.app": "Beralih ke {what}",
+  "point.recording.step.point": "Menunjuk {what}",
+  "point.recording.step.pointHere": "Menunjuk ke sini",
+  "native.point.stopRecording": "Berhenti"
 }

@@ -13550,5 +13550,18 @@
   "settings.voice.languagesMany": "約100言語",
   "settings.voice.languagesEuropean": "ヨーロッパの25言語",
   "settings.voice.parakeetCredit": "NVIDIA製、CC BY 4.0",
-  "settings.voice.retry": "再試行"
+  "settings.voice.retry": "再試行",
+  "point.recording.chip": "録画 {time}",
+  "point.recording.steps": "ステップ: {count}",
+  "point.recording.removeStep": "{time} のステップ {label} を削除",
+  "point.recording.noSteps": "記録されたステップはありません",
+  "point.recording.step.click": "{what} をクリック",
+  "point.recording.step.clickHere": "ここをクリック",
+  "point.recording.step.type": "{what} と入力",
+  "point.recording.step.key": "{what} を押下",
+  "point.recording.step.scroll": "スクロール",
+  "point.recording.step.app": "{what} に切り替え",
+  "point.recording.step.point": "{what} を指し示した",
+  "point.recording.step.pointHere": "ここを指し示した",
+  "native.point.stopRecording": "停止"
 }

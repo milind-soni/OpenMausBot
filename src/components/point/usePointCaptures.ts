@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { addCapture, type PointCapture } from "@/lib/point-chat";
+import { addCapture, type PointCapture, type PointRecording } from "@/lib/point-chat";
 import { clipSaid } from "../../../shared/screen-pick";
+import { clipDemonstration } from "../../../shared/demonstration";
 import type { PointCardBridge, PointCardMessage } from "../../../shared/point-and-ask";
 
 export const PICTURE_WAIT_MS = 10_000;
@@ -13,6 +14,18 @@ export function usePointCaptures(bridge: PointCardBridge) {
   const words = useRef(new Map<number, Extract<PointCardMessage, { kind: "words" }>["value"]>());
   const retired = useRef(new Set<number>());
   const received = useRef(0);
+  const recordingNow = useRef<PointRecording | null>(null);
+  const [recording, publishRecording] = useState<PointRecording | null>(null);
+  const setRecording = useCallback((next: PointRecording | null) => {
+    const old = recordingNow.current;
+    if (old && old !== next) {
+      if (old.video && old.video !== next?.video) URL.revokeObjectURL(old.video);
+      for (const frame of old.frames) if (!next?.frames.some((each) => each.url === frame.url)) URL.revokeObjectURL(frame.url);
+    }
+    recordingNow.current = next;
+    publishRecording(next);
+    bridge.retain?.([...current.current.map(capture => capture.id), ...(next ? [next.id] : [])], received.current);
+  }, [bridge]);
   const set = useCallback((next: PointCapture[]) => {
     for (const old of current.current) {
       if (old.picture && !next.some(capture => capture.picture?.url === old.picture!.url)) URL.revokeObjectURL(old.picture.url);
@@ -25,15 +38,40 @@ export function usePointCaptures(bridge: PointCardBridge) {
     for (const id of [...retired.current].slice(0, -64)) retired.current.delete(id);
     current.current = next;
     publish(next);
-    bridge.retain?.(next.map(capture => capture.id), received.current);
+    bridge.retain?.([...next.map(capture => capture.id), ...(recordingNow.current ? [recordingNow.current.id] : [])], received.current);
   }, [bridge]);
   const remove = useCallback((id: number) => { set(current.current.filter(capture => capture.id !== id)); setLimited(false); }, [set]);
-  const clear = useCallback(() => { set([]); words.current.clear(); setLimited(false); }, [set]);
+  const clear = useCallback(() => { set([]); setRecording(null); words.current.clear(); setLimited(false); }, [set, setRecording]);
+  /** One step out of the recording, and its frame with it. */
+  const removeStep = useCallback((index: number) => {
+    const now = recordingNow.current;
+    if (!now?.pick.steps[index]) return;
+    const picture = now.pick.steps[index]!.picture;
+    setRecording({ ...now, pick: { ...now.pick, steps: now.pick.steps.filter((_, at) => at !== index) }, frames: now.frames.filter((frame) => frame.name !== picture) });
+  }, [setRecording]);
   useEffect(() => () => {
     for (const timer of pending.current.values()) clearTimeout(timer);
     for (const capture of current.current) if (capture.picture) URL.revokeObjectURL(capture.picture.url);
+    const left = recordingNow.current;
+    if (left?.video) URL.revokeObjectURL(left.video);
+    for (const frame of left?.frames ?? []) URL.revokeObjectURL(frame.url);
   }, []);
   const heard = useCallback((message: PointCardMessage): string | null => {
+    if (message.kind === "recording") {
+      const value = message.value;
+      received.current = Math.max(received.current, value.id);
+      if (recordingNow.current?.id === value.id) return null;
+      const named = new Set(value.pick.steps.flatMap((step) => (step.picture ? [step.picture] : [])));
+      setRecording({
+        id: value.id, pick: clipDemonstration(value.pick), app: value.app,
+        frames: value.frames.filter((frame) => named.has(frame.name)).map((frame) => {
+          const bytes = new Uint8Array(frame.bytes);
+          return { name: frame.name, bytes, url: URL.createObjectURL(new Blob([bytes], { type: "image/jpeg" })) };
+        }),
+        video: value.video ? URL.createObjectURL(new Blob([new Uint8Array(value.video)], { type: "video/mp4" })) : null,
+      });
+      return null;
+    }
     if (message.kind === "capture") {
       const value = message.value;
       received.current = Math.max(received.current, value.id);
@@ -74,5 +112,5 @@ export function usePointCaptures(bridge: PointCardBridge) {
     }
     return null;
   }, [bridge, set]);
-  return { captures, current, limited, heard, remove, clear, set, pending: captures.some(each => !each.picture && !each.missing) };
+  return { captures, current, recording, setRecording, removeStep, limited, heard, remove, clear, set, pending: captures.some(each => !each.picture && !each.missing) };
 }
