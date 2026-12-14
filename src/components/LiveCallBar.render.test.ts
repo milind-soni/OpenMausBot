@@ -188,9 +188,9 @@ describe("LiveCallSettings", () => {
     const unset = withBot();
     expect(unset).toContain("Voice for Atlas");
     expect(unset).toContain("Default voice");
-    expect(unset).toMatch(/<option value="" selected="">Same as the default<\/option>/);
+    expect(unset).toMatch(/<option value="" selected="">Use default \(Marin\)<\/option>/);
     expect(withBot("cedar")).toMatch(/<option value="cedar" selected="">/);
-    expect(withBot("Kore")).toMatch(/<option value="" selected="">Same as the default<\/option>/);
+    expect(withBot("Kore")).toMatch(/<option value="" selected="">Use default \(Marin\)<\/option>/);
     const plain = render(createElement(LiveCallSettings, { onClose: vi.fn() }));
     expect(plain).not.toContain("Voice for");
     expect(plain).not.toContain("Default voice");

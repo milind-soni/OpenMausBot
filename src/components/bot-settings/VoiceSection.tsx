@@ -7,6 +7,8 @@ import { Select } from "../Select";
 import { BotLiveVoiceSelect } from "../BotLiveVoiceSelect";
 import { Switch } from "../SettingsPrimitives";
 import { VoiceSettings } from "../VoiceSettings";
+import { LIVE_SERVICE, VoiceScopeTag } from "../VoiceDefaultsSetting";
+import { liveDefaultVoice } from "@/lib/voice-defaults";
 import type { useBotSettingsDerived } from "./useBotSettingsDerived";
 import { useBotEditor } from "./BotEditorContext";
 import { sameFields, useStoreSelector } from "@/state/store-select";
@@ -37,16 +39,16 @@ export function VoiceSection({
       {!draft && (canChooseService || liveVoicePicker) && (
         <div data-live-call-voice className="flex flex-col gap-2 rounded-xl bg-card p-4 text-[13px]">
           <div>
-            <div className="text-[15px] font-medium text-ink">{t("voice.liveCall.title")}</div>
-            <div className="mt-0.5 text-ink-secondary">{t("voice.liveCall.help")}</div>
+            <div className="text-[15px] font-medium text-ink">{t("voice.scope.liveTitle")}</div>
+            <div className="mt-0.5 text-ink-secondary">{t("voice.liveCall.help")} {t("voice.defaults.where")}</div>
           </div>
           {canChooseService && <label className="flex items-center justify-between gap-2">
-            <span className="text-ink-secondary">{t("call.live.provider")}</span>
+            <span className="flex items-center gap-1.5 text-ink-secondary">{t("call.live.provider")}<VoiceScopeTag /></span>
             <Select size="sm" value={override?.provider ?? ""} onChange={(event) => {
               const provider = event.target.value;
               patch({ liveOverride: provider === "fish" || provider === "openai" ? { provider } : null });
             }}>
-              <option value="">{t("voice.liveCall.workspaceProvider")}</option>
+              <option value="">{live ? t("voice.useDefault", { name: t(LIVE_SERVICE[live.provider ?? "openai"]) }) : t("voice.liveCall.workspaceProvider")}</option>
               <option value="openai">{t("call.live.provider.openai")}</option>
               <option value="fish">{t("call.live.provider.fish")}</option>
             </Select>
@@ -64,7 +66,9 @@ export function VoiceSection({
               }} />
             <span className="text-[12px] text-ink-tertiary">{t("voice.liveCall.fishAgentHelp")}</span>
           </label>}
-          {liveVoicePicker && <BotLiveVoiceSelect bot={bot} gemini={provider === "gemini"} onChange={(liveVoice) => patch({ liveVoice })} />}
+          {liveVoicePicker && <BotLiveVoiceSelect bot={bot} gemini={provider === "gemini"} tag={<VoiceScopeTag />}
+            defaultVoice={live && (provider === "gemini") === (live.provider === "gemini") ? liveDefaultVoice(live).voice : undefined}
+            onChange={(liveVoice) => patch({ liveVoice })} />}
           <div className="text-[12px] text-ink-tertiary">{t("call.live.voiceNext")}</div>
         </div>
       )}
