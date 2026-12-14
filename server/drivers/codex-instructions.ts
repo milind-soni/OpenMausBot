@@ -52,8 +52,8 @@ export interface SyncCodexInstructionsOptions {
   roster?: string;
   /** True when this turn passed `developerInstructions` to `thread/start` or `thread/resume` (updating what survives compaction). */
   configUpdated?: boolean;
-  /** Id and length of each section of the stable prompt, in order, as `instructions` starts with them. */
-  layout?: ReadonlyArray<readonly [string, number]>;
+  /** Id, length and label of each section of the stable prompt, in order, as `instructions` starts with them. */
+  layout?: ReadonlyArray<readonly [string, number, string?]>;
   /** Told about every block sent again or reset, and why. */
   log?: (record: CodexInstructionUpdate) => void;
 }
@@ -113,6 +113,41 @@ function changedSections(before: Record<string, string> | undefined, after: Reco
   const changed = ids.filter((id) => before[id] !== after[id]);
   if (changed.length > 0) return changed;
   return Object.keys(before).join("\n") !== Object.keys(after).join("\n") ? ["order"] : ["unknown"];
+}
+
+const EMPTY_SECTION = sectionDigest("");
+const SECTIONS_PREFIX = "The following updates the developer instruction block supplied by OpenMausBot. Only the sections named below changed: "
+  + "each replaces that section's earlier text, and every other part of the latest block, its native configured rules included, still applies. "
+  + "Other Codex instructions and permissions still apply.";
+
+/** The changed sections alone, when the receipt and layout can name them, their order held and some unchanged text is left
+ * out; otherwise undefined and the whole block is sent. */
+function sectionsUpdate(
+  instructions: string,
+  layout: SyncCodexInstructionsOptions["layout"],
+  roster: string,
+  before: Record<string, string> | undefined,
+  after: Record<string, string> | undefined,
+): string | undefined {
+  if (!layout || !before || !after || before["native-rules"] !== after["native-rules"]) return undefined;
+  const kept = (from: Record<string, string>, other: Record<string, string>) => Object.keys(from).filter((id) => id in other).join("\n");
+  if (kept(before, after) !== kept(after, before)) return undefined;
+  const parts: string[] = [];
+  let skipped = false;
+  let offset = 0;
+  for (const [id, length, label] of layout) {
+    const text = instructions.slice(offset, offset + length);
+    offset += length;
+    if (roster !== "" && text === roster) continue;
+    const name = label ? `"${label}" (${id})` : `"${id}"`;
+    if (before[id] === after[id]) skipped ||= text.trim() !== "";
+    else if (text.trim() !== "") parts.push(`## Section ${name} now reads:\n${text.trim()}`);
+    else if (before[id] !== undefined && before[id] !== EMPTY_SECTION) parts.push(`## Section ${name} no longer applies. Disregard what the earlier block said under it.`);
+  }
+  for (const id of Object.keys(before)) {
+    if (!(id in after) && id !== "native-rules" && before[id] !== EMPTY_SECTION) parts.push(`## Section "${id}" no longer applies. Disregard what the earlier block said under it.`);
+  }
+  return skipped && parts.length > 0 ? `${SECTIONS_PREFIX}\n\n${parts.join("\n\n")}` : undefined;
 }
 
 const receiptPath = (key: string, nativeThreadId: string) =>
@@ -234,8 +269,10 @@ export async function syncCodexInstructions(
   const hadRoster = typeof previous?.roster === "string" && previous.roster !== EMPTY_DIGEST;
   const legacyUnchanged = previous !== null && previous.roster === undefined && roster !== "" && previous.instructions === fullFingerprint;
   const instructionsChanged = resumed && previous?.instructions !== fingerprint && !legacyUnchanged;
-  const replacement = "The following replaces the previous developer instruction block supplied by OpenMausBot, including its native configured rules and bot-specific instructions. Other Codex instructions and permissions still apply.\n\n"
+  const sectionsOnly = instructionsChanged ? sectionsUpdate(instructions, options?.layout, roster, previous?.sections, sections) : undefined;
+  const fullBlock = "The following replaces the previous developer instruction block supplied by OpenMausBot, including its native configured rules and bot-specific instructions. Other Codex instructions and permissions still apply.\n\n"
     + (instructions || "No OpenMausBot bot-specific instructions remain.");
+  const replacement = sectionsOnly !== undefined && sectionsOnly.length < fullBlock.length ? sectionsOnly : fullBlock;
   // A fresh session starts with the whole block, so it only helps when that block fits.
   const resetSession = canReset && instructionsChanged && injected + replacement.length > CODEX_INJECTED_CHAR_LIMIT && instructions.length <= CODEX_INJECTED_CHAR_LIMIT;
   const logUpdate = (instructions: CodexInstructionUpdate["instructions"]) => options?.log?.({
@@ -279,7 +316,7 @@ export async function syncCodexInstructions(
     logUpdate("inject");
   }
   const trackingRoster = roster !== "" || previous?.roster !== undefined || previous?.launchedRoster !== undefined;
-  const rosterDeliveredInDeveloper = !resumed || instructionsChanged || legacyUnchanged;
+  const rosterDeliveredInDeveloper = !resumed || (instructionsChanged && replacement === fullBlock) || legacyUnchanged;
   const deliverRoster = !rosterDeliveredInDeveloper && (
     previous?.roster !== undefined ? previous.roster !== rosterFingerprint : roster !== ""
   );

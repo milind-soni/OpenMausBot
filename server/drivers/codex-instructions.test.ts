@@ -523,6 +523,92 @@ describe("Codex instruction update records", () => {
   });
 });
 
+describe("Codex section updates", () => {
+  const hint = " Full access is on: carry on without asking.";
+  const layoutOf = (parts: Array<[string, string, string]>): Array<[string, number, string]> => parts.map(([id, label, text]) => [id, text.length, label]);
+  const turn = (parts: Array<[string, string, string]>) => ({ text: parts.map(([, , text]) => text).join(""), layout: layoutOf(parts) });
+  const persona = "You are Kiwi. ".repeat(4_300);
+  const bot = (access: string, skills: string, roster = ""): Array<[string, string, string]> => [
+    ["persona", "Identity", persona], ["just-do-it", "Full access", access], ["roster", "Team roster", roster], ["skills", "Skills index", skills],
+  ];
+  const run = async (key: string, resumed: boolean, parts: Array<[string, string, string]>, request = vi.fn().mockResolvedValue({}), roster = "") => {
+    const next = turn(parts);
+    const log = vi.fn();
+    const result = await syncCodexInstructions(key, "native", next.text, "", resumed, request, false, true, { layout: next.layout, roster, log });
+    return { result, request, log, sent: request.mock.calls.at(-1)?.[1].items[0].content[0].text as string | undefined };
+  };
+
+  it("sends only a changed skills index, so a bot near the cap keeps its session", async () => {
+    const key = randomUUID();
+    await run(key, false, bot(hint, " Skills: a at rev 1."));
+    const { result, sent, log } = await run(key, true, bot(hint, " Skills: a at rev 2."));
+    expect(persona.length).toBeGreaterThan(CODEX_INJECTED_CHAR_LIMIT / 2);
+    expect(result.resetSession).toBe(false);
+    expect(sent).toContain('## Section "Skills index" (skills) now reads:\nSkills: a at rev 2.');
+    expect(sent).not.toContain("You are Kiwi.");
+    expect(sent).not.toContain("Full access is on");
+    expect(log).toHaveBeenCalledWith(expect.objectContaining({ instructions: "inject", changed: ["skills"], length: sent!.length }));
+  });
+
+  it("withdraws a Full access section explicitly and adds it back by its own text", async () => {
+    const key = randomUUID();
+    await run(key, false, bot(hint, " Skills: a."));
+    const off = await run(key, true, bot("", " Skills: a."));
+    expect(off.result.resetSession).toBe(false);
+    expect(off.sent).toContain('## Section "Full access" (just-do-it) no longer applies. Disregard what the earlier block said under it.');
+    expect(off.sent).not.toContain("Full access is on");
+    const on = await run(key, true, bot(hint, " Skills: a."));
+    expect(on.result.resetSession).toBe(false);
+    expect(on.sent).toContain('## Section "Full access" (just-do-it) now reads:\nFull access is on: carry on without asking.');
+    const same = await run(key, true, bot(hint, " Skills: a."));
+    expect(same.request).not.toHaveBeenCalled();
+  });
+
+  it("still fuses many updates at the cap once their own total crosses it", async () => {
+    const key = randomUUID();
+    await run(key, false, bot(hint, " Skills: rev 0."));
+    let resets = 0;
+    for (let rev = 1; rev <= 200; rev++) {
+      const { result } = await run(key, true, bot(rev % 2 ? "" : hint, ` Skills: rev ${rev}. ${"s".repeat(500)}`));
+      if (result.resetSession) { resets++; break; }
+    }
+    expect(resets).toBe(1);
+  });
+
+  it("delivers a roster change in-turn alongside a section update", async () => {
+    const key = randomUUID();
+    const rosterV1 = "\n[TEAM ROSTER]\nBot A [id: a]\n[/TEAM ROSTER]";
+    const rosterV2 = "\n[TEAM ROSTER]\nBot A [id: a]\nBot B [id: b]\n[/TEAM ROSTER]";
+    const first = await run(key, false, bot(hint, " Skills: a.", rosterV1), undefined, rosterV1);
+    first.result.commitVolatile?.();
+    const next = await run(key, true, bot(hint, " Skills: b.", rosterV2), undefined, rosterV2);
+    expect(next.sent).not.toContain("Bot B");
+    expect(next.result).toMatchObject({ deliverRoster: true, resetSession: false });
+  });
+
+  it("sends the whole block when sections moved, the native rules changed, or nothing unchanged would be left out", async () => {
+    const key = randomUUID();
+    await run(key, false, bot(hint, " Skills: a."));
+    const moved: Array<[string, string, string]> = [["skills", "Skills index", " Skills: b."], ["persona", "Identity", persona], ["just-do-it", "Full access", hint], ["roster", "Team roster", ""]];
+    const prefix = (await replacementLength("")) - "No OpenMausBot bot-specific instructions remain.".length;
+    const reordered = await run(key, true, moved);
+    expect(reordered.result.resetSession).toBe(true);
+    expect(reordered.log).toHaveBeenCalledWith(expect.objectContaining({ instructions: "reset", length: prefix + turn(moved).text.length }));
+
+    const native = randomUUID();
+    const parts = bot(hint, " Skills: a.");
+    const plain = turn(parts);
+    await syncCodexInstructions(native, "native", plain.text, "", false, vi.fn(), false, true, { layout: plain.layout });
+    const request = vi.fn().mockResolvedValue({});
+    await syncCodexInstructions(native, "native", codexDeveloperInstructions({ developer_instructions: "Native rules." }, turn(bot(hint, " Skills: b.")).text), "", true, request, false, false, { layout: plain.layout });
+    expect(request.mock.calls[0][1].items[0].content[0].text).toContain("The following replaces the previous developer instruction block");
+
+    const lone = randomUUID();
+    await run(lone, false, [["soul", "Rules", "Be brief."]]);
+    expect((await run(lone, true, [["soul", "Rules", "Be thorough."]])).sent).toContain("The following replaces the previous developer instruction block");
+  });
+});
+
 async function replacementLength(instructions: string): Promise<number> {
   const request = vi.fn().mockResolvedValue({});
   const key = randomUUID();
