@@ -10,10 +10,8 @@ import {
 import { MAX_FILES, MAX_PATH_BYTES } from "./digest.ts";
 import { KEPT_FILES_MS, type DigestFiles } from "../shared/digest.ts";
 
-// A kept version past these bounds is gone, and its files can no longer be put back.
 export const KEEP_PER_FOLDER = 30;
 export const KEEP_MS = KEPT_FILES_MS;
-/** How long the end of a turn waits to keep its version before it settles without one. */
 const KEEP_WAIT_MS = 3_000;
 const FOLDER_FILE = "folder";
 function keptKey(key: string): string {
@@ -30,8 +28,7 @@ async function keptVersions(cwd: string, env: NodeJS.ProcessEnv): Promise<KeptVe
   });
 }
 
-/** Records `hash` under `key`, replacing what `key` kept before, then drops kept versions older than KEEP_MS and all but
- * the newest KEEP_PER_FOLDER, never `spare`. Must run inside the shadow's queue. */
+/** Must run inside the shadow's queue. */
 async function keepInQueue(cwd: string, env: NodeJS.ProcessEnv, key: string, hash: string, at: number, signal?: AbortSignal, spare?: string): Promise<void> {
   const ref = `${KEPT_REFS}${at}-${keptKey(key)}`;
   await runGit(["update-ref", ref, hash], cwd, env, signal);
@@ -103,9 +100,15 @@ export async function isKept(botId: string, key: string, now: () => number = Dat
   return (await gitAvailable()) && (await findKept(botId, key, now())) !== null;
 }
 
+/** `git check-ignore` exits 1 when none of its paths is ignored. */
+function noneIgnored(e: unknown): string {
+  if ((e as { exitCode?: unknown }).exitCode === 1) return "";
+  throw e;
+}
+
 /** Of `paths` (relative to the folder), those a put-back from `source` may write: each path the snapshot just taken
- * carries (so the undo has it), and each path `source` carries that is not in the folder at all. A file the snapshot
- * leaves out (excluded, ignored, too big) is never overwritten, and nothing inside a nested repo is touched. */
+ * carries (so the undo has it), and each path `source` carries that is not in the folder at all and not ignored now. A
+ * file the snapshot leaves out (excluded, ignored, too big) is never overwritten, and nothing inside a nested repo is touched. */
 async function restorable(worktree: string, env: NodeJS.ProcessEnv, source: string, paths: string[], signal?: AbortSignal): Promise<string[]> {
   const asked = [...new Set(paths)].filter((path) => path !== "" && !/[\n\0]/.test(path));
   if (asked.length === 0) return [];
@@ -115,6 +118,8 @@ async function restorable(worktree: string, env: NodeJS.ProcessEnv, source: stri
     return [entry.slice(tab + 1), entry.slice(0, tab).split(" ")[0]!] as const;
   }));
   const kinds = (await runGit(["cat-file", "--batch-check=%(objecttype)"], worktree, env, signal, asked.map((path) => `${source}:${path}\n`).join(""))).split("\n");
+  const absent = asked.filter((path, index) => !indexed.has(path) && kinds[index] === "blob");
+  const ignored = new Set(absent.length === 0 ? [] : (await runGit(["check-ignore", "--no-index", "-z", "--stdin"], worktree, env, signal, absent.join("\0")).catch(noneIgnored)).split("\0"));
   const inNestedRepo = (path: string) => {
     const parts = path.split("/");
     return parts.slice(0, -1).some((_, index) => existsSync(join(worktree, ...parts.slice(0, index + 1), ".git")));
@@ -122,7 +127,7 @@ async function restorable(worktree: string, env: NodeJS.ProcessEnv, source: stri
   return asked.filter((path, index) => {
     if (indexed.get(path) === "160000" || kinds[index] === "commit" || inNestedRepo(path)) return false;
     if (indexed.has(path)) return true;
-    return kinds[index] === "blob" && lstatSync(join(worktree, path), { throwIfNoEntry: false }) === undefined;
+    return kinds[index] === "blob" && !ignored.has(path) && lstatSync(join(worktree, path), { throwIfNoEntry: false }) === undefined;
   });
 }
 
@@ -150,12 +155,11 @@ export async function putBack(botId: string, key: string, undoKey: string, paths
   const { worktree, shadow, env, target } = found;
   try {
     yieldCollection(shadow, worktree);
-    // The folder's lock, held to the end: a turn that starts meanwhile takes its pre-turn snapshot after the files are back.
     return await serialize(shadow, () => serializeWorktree(worktree, signal, async (): Promise<PutBack> => {
       if (options.idle && !options.idle()) return { ok: false, reason: "busy" };
       const at = now();
       const versions = await keptVersions(worktree, env);
-      if (!versions.some((version) => version.ref === target.ref)) return { ok: false, reason: "gone" };
+      if (at - target.at > KEEP_MS || !versions.some((version) => version.ref === target.ref)) return { ok: false, reason: "gone" };
       const current = await commitAll(worktree, env, shadow, await prepare(worktree, env, shadow, signal), `before putting back ${key.slice(0, 8)}`, undefined, signal);
       if (!current) return { ok: false, reason: "failed" };
       const saved = !options.replaceUndo && versions.some((version) => version.key === keptKey(undoKey) && at - version.at <= KEEP_MS);

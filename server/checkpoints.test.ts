@@ -1036,22 +1036,58 @@ describe("keep and putBack", () => {
     expect(await isKept(bot, "later", () => start + KEEP_MS + 1_000)).toBe(true);
   });
 
-  it("puts back a file whose name holds a tab, and leaves a path inside a repo made since the turn alone", async () => {
+  it.skipIf(process.platform === "win32")("puts back a file whose name holds a tab", async () => {
     const { bot, cwd } = workspace();
     writeFileSync(join(cwd, "a\tb.txt"), "before");
+    const before = await snapshot(bot, cwd, "turn");
+    writeFileSync(join(cwd, "a\tb.txt"), "after");
+    expect(await keep(bot, cwd, "turn-1", before!)).toBe(true);
+    expect(await putBack(bot, "turn-1", "undo-1", ["a\tb.txt"])).toEqual({ ok: true });
+    expect(readFileSync(join(cwd, "a\tb.txt"), "utf8")).toBe("before");
+  });
+
+  it("leaves a path inside a repo made since the turn alone", async () => {
+    const { bot, cwd } = workspace();
+    writeFileSync(join(cwd, "a.txt"), "before");
     mkdirSync(join(cwd, "lib"));
     writeFileSync(join(cwd, "lib", "old.txt"), "old");
     const before = await snapshot(bot, cwd, "turn");
-    writeFileSync(join(cwd, "a\tb.txt"), "after");
+    writeFileSync(join(cwd, "a.txt"), "after");
     rmSync(join(cwd, "lib", "old.txt"));
     expect(await keep(bot, cwd, "turn-1", before!)).toBe(true);
     userGit(join(cwd, "lib"), "init");
     writeFileSync(join(cwd, "lib", "inner.txt"), "inner");
     userGit(join(cwd, "lib"), "add", "-A");
     userGit(join(cwd, "lib"), "commit", "-m", "inner commit");
-    expect(await putBack(bot, "turn-1", "undo-1", ["a\tb.txt", "lib/old.txt"])).toEqual({ ok: true });
-    expect(readFileSync(join(cwd, "a\tb.txt"), "utf8")).toBe("before");
+    expect(await putBack(bot, "turn-1", "undo-1", ["a.txt", "lib/old.txt"])).toEqual({ ok: true });
+    expect(readFileSync(join(cwd, "a.txt"), "utf8")).toBe("before");
     expect(existsSync(join(cwd, "lib", "old.txt"))).toBe(false);
+  });
+
+  it("brings back a deleted file only while it is not ignored", async () => {
+    const { bot, cwd } = workspace();
+    writeFileSync(join(cwd, "a.txt"), "A");
+    writeFileSync(join(cwd, "b.txt"), "B");
+    const before = await snapshot(bot, cwd, "turn");
+    rmSync(join(cwd, "a.txt"));
+    rmSync(join(cwd, "b.txt"));
+    expect(await keep(bot, cwd, "turn-1", before!)).toBe(true);
+    writeFileSync(join(cwd, ".gitignore"), "a.txt\n");
+    expect(await putBack(bot, "turn-1", "undo-1", ["a.txt", "b.txt"])).toEqual({ ok: true });
+    expect(existsSync(join(cwd, "a.txt"))).toBe(false);
+    expect(readFileSync(join(cwd, "b.txt"), "utf8")).toBe("B");
+  });
+
+  it("answers gone when the kept version expires while the put-back waits for the folder", async () => {
+    const { bot, cwd } = workspace();
+    writeFileSync(join(cwd, "a.txt"), "A");
+    const before = await snapshot(bot, cwd, "turn");
+    writeFileSync(join(cwd, "a.txt"), "B");
+    const start = Date.now();
+    expect(await keep(bot, cwd, "turn-1", before!, () => start)).toBe(true);
+    const clock = [start + KEEP_MS];
+    expect(await putBack(bot, "turn-1", "undo-1", ["a.txt"], { now: () => clock.shift() ?? start + KEEP_MS + 1 })).toEqual({ ok: false, reason: "gone" });
+    expect(readFileSync(join(cwd, "a.txt"), "utf8")).toBe("B");
   });
 
   it("keeps the first undo version across a retry, leaves the turn's version for Undo, and changes nothing while busy", async () => {

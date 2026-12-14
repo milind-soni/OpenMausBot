@@ -7,7 +7,7 @@ import type { LocaleKey } from "@/locales";
 import { formatDuration } from "@/lib/usage-trace";
 import { api } from "@/state/api";
 import type { Message } from "@/state/store";
-import { KEPT_FILES_MS } from "../../shared/digest";
+import { KEPT_FILES_MS, type DigestFiles } from "../../shared/digest";
 import { traceRootId } from "../../shared/usage-trace";
 import { EXCERPT_SUMMARY_HEADER } from "../../shared/wire";
 import { TraceDialog } from "./lazy-screens";
@@ -19,51 +19,48 @@ const WORK_KEY: Record<"noFiles" | "oneFile" | "files", Record<"oneTool" | "tool
 };
 const one = (count: number | string) => String(count) === "1";
 
-type PutBackState = { step: "confirm" | "working" } | { step: "idle"; error?: string };
-
-/** A kept turn's files, put back as they were before it, with an Undo while they are back. */
-function PutBackFiles({ botId, threadId, turnId, putBack }: { botId: string; threadId: string; turnId: string; putBack: boolean }) {
-  const [state, setState] = useState<PutBackState>({ step: "idle" });
-  // What the last answer said, while the digest still says what it said before that answer.
-  const [answered, setAnswered] = useState<{ back: boolean; was: boolean } | null>(null);
-  // Once the digest moves on from what it said before the answer, it is authoritative again.
-  if (answered !== null && answered.was !== putBack) setAnswered(null);
-  const back = answered !== null && answered.was === putBack ? answered.back : putBack;
+/** `answered` holds for the `files` it was asked from, until the digest changes. */
+function PutBackFiles({ botId, threadId, turnId, files, onError }: { botId: string; threadId: string; turnId: string; files: DigestFiles; onError: (error: string | null) => void }) {
+  const [step, setStep] = useState<"idle" | "confirm" | "working">("idle");
+  const [answered, setAnswered] = useState<{ back: boolean; files: DigestFiles } | null>(null);
+  if (answered !== null && answered.files !== files) setAnswered(null);
+  const back = answered?.files === files ? answered.back : files.putBack === true;
   const run = async (undo: boolean) => {
-    setState({ step: "working" });
+    setStep("working");
+    onError(null);
     try {
       await api(`/api/bots/${botId}/turns/${turnId}/put-back-files`, { method: "POST", body: JSON.stringify({ threadId, ...(undo ? { undo: true } : {}) }) });
-      setAnswered({ back: !undo, was: putBack });
-      setState({ step: "idle" });
+      setAnswered({ back: !undo, files });
     } catch (e) {
-      setState({ step: "idle", error: e instanceof Error ? e.message : String(e) });
+      onError(e instanceof Error ? e.message : String(e));
     }
+    setStep("idle");
   };
   const link = "shrink-0 text-accent hover:underline";
   return (
     <span className="flex flex-wrap items-center gap-x-2 text-[12px] text-ink-secondary" data-testid="put-back-files">
-      {state.step === "idle" && !back && <button type="button" className={link} onClick={() => setState({ step: "confirm" })}>{t("chat.putBackFiles")}</button>}
-      {state.step === "confirm" && (
+      {step === "idle" && !back && <button type="button" className={link} onClick={() => setStep("confirm")}>{t("chat.putBackFiles")}</button>}
+      {step === "confirm" && (
         <>
           <span>{t("chat.putBackFilesConfirm")}</span>
           <button type="button" className={link} onClick={() => void run(false)} data-testid="put-back-files-confirm">{t("chat.putBackFilesYes")}</button>
-          <button type="button" className={link} onClick={() => setState({ step: "idle" })}>{t("files.cancel")}</button>
+          <button type="button" className={link} onClick={() => setStep("idle")}>{t("files.cancel")}</button>
         </>
       )}
-      {state.step === "working" && <span>{t("chat.putBackFilesWorking")}</span>}
-      {state.step === "idle" && back && (
+      {step === "working" && <span>{t("chat.putBackFilesWorking")}</span>}
+      {step === "idle" && back && (
         <>
           <span>{t("chat.putBackFilesDone")}</span>
           <button type="button" className={link} onClick={() => void run(true)}>{t("approval.applied.undo")}</button>
         </>
       )}
-      {state.step === "idle" && state.error && <span role="alert">{state.error}</span>}
     </span>
   );
 }
 
 export const DigestChip = memoInLocale(function DigestChip({ message, canPutBack = false }: { message: Message; canPutBack?: boolean }) {
   const [tracing, setTracing] = useState(false);
+  const [putBackError, setPutBackError] = useState<string | null>(null);
   const digest = message.digest;
   if (!digest) return null;
   const files = digest.files ? digest.files.changed.length + digest.files.added.length + digest.files.deleted.length + (digest.files.truncated ?? 0) : null;
@@ -86,7 +83,8 @@ export const DigestChip = memoInLocale(function DigestChip({ message, canPutBack
           {t("trace.view")}
         </button>
       </span>
-      {canPutBack && digest.files?.kept && !digest.files.truncated && (digest.files.putBack || Date.now() - digest.at <= KEPT_FILES_MS) && <PutBackFiles botId={digest.botId} threadId={digest.threadId} turnId={digest.turnId} putBack={digest.files.putBack === true} />}
+      {canPutBack && digest.files?.kept && !digest.files.truncated && (digest.files.putBack || Date.now() - digest.at <= KEPT_FILES_MS) && <PutBackFiles botId={digest.botId} threadId={digest.threadId} turnId={digest.turnId} files={digest.files} onError={setPutBackError} />}
+      {canPutBack && putBackError && <span role="alert" className="text-[12px] text-ink-secondary">{putBackError}</span>}
       {tracing && <TraceDialog id={traceRootId(digest.threadId, digest.turnId)} at={digest.at} onClose={() => setTracing(false)} />}
     </div>
   );

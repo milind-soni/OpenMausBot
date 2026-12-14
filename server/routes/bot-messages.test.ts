@@ -1248,7 +1248,6 @@ describe("putting a turn's files back", () => {
     const calls: unknown[][] = [];
     const { store, bot, threadId, putBackFiles } = await fixture({ putBackFiles: async (...args: unknown[]) => { calls.push(args); return { ok: true }; } });
     const kept = digestOf(store, threadId, bot.id, "turn-kept", { kept: true });
-    // The turn's own file list is written once under this command; a put-back must not count as its repeat.
     store.patchMessage(threadId, kept.id, { digest: kept.digest }, { kind: "digest.files", key: `${threadId}:turn-kept` });
     digestOf(store, threadId, bot.id, "turn-not-kept", {});
     digestOf(store, threadId, bot.id, "turn-cut", { kept: true, truncated: 3 });
