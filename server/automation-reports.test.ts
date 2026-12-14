@@ -796,6 +796,61 @@ describe("automation reports", () => {
     expect(f.notified).toEqual([]);
   });
 
+  it.each([
+    { kind: "signin", text: "Sign in", signIn: { url: "https://example.com", site: "example.com", place: "browser" } },
+    { kind: "connector", connector: { slug: "gmail", label: "Gmail", description: "", status: "required", resumeKey: "resume-key-1" } },
+    { kind: "secret", secret: { target: "xaiApiKey", label: "xAI API key", description: "", placeholder: "", helpUrl: "", requestKey: "secret-1" } },
+  ] as const)("stops saying a copied $kind line needs the person when that card settles after the person took over", (waiting) => {
+    const f = fixture();
+    const run = f.finished(null, "Dashboard check", { status: "waiting" });
+    const original = f.store.appendMessage(run.threadId!, { role: "bot", ...waiting } as Parameters<typeof f.store.appendMessage>[1]);
+    const [line] = f.lines();
+    expect(line?.automation).toMatchObject({ copyOf: original.id, needsYou: true });
+    f.store.patchTask(f.bot.id, run.threadId!, { routineRunId: undefined });
+
+    if (waiting.kind === "signin") f.store.patchMessage(run.threadId!, original.id, { signIn: { ...waiting.signIn, done: true } });
+    else if (waiting.kind === "connector") f.store.patchMessage(run.threadId!, original.id, { connector: { ...waiting.connector, status: "connected" } });
+    else f.store.patchMessage(run.threadId!, original.id, { secret: { ...waiting.secret, provided: true } });
+
+    expect(f.lines()).toHaveLength(1);
+    expect(f.lines()[0]!.automation).not.toHaveProperty("needsYou");
+    expect(f.notified).toEqual([]);
+  });
+
+  it("keeps saying a copied sign-in line needs the person while that sign-in still waits after the takeover", () => {
+    const f = fixture();
+    const run = f.finished(null, "Dashboard check", { status: "waiting" });
+    const signIn = { url: "https://example.com", site: "example.com", place: "browser" } as const;
+    const original = f.store.appendMessage(run.threadId!, { role: "bot", kind: "signin", text: "Sign in", signIn });
+    f.store.patchTask(f.bot.id, run.threadId!, { routineRunId: undefined });
+
+    f.store.patchMessage(run.threadId!, original.id, { signIn: { ...signIn, reason: "the dashboard is behind a login" } });
+
+    expect(f.lines()[0]!.automation).toMatchObject({ needsYou: true });
+  });
+
+  it("clears a copied sign-in line whose sign-in settled while the server was down, on startup", () => {
+    const f = fixture();
+    const run = f.finished(null, "Dashboard check", { status: "waiting" });
+    const signIn = { url: "https://example.com", site: "example.com", place: "browser" } as const;
+    const original = f.store.appendMessage(run.threadId!, { role: "bot", kind: "signin", text: "Sign in", signIn });
+    const stillWaiting = f.store.appendMessage(run.threadId!, { role: "bot", kind: "connector", connector: { slug: "gmail", label: "Gmail", description: "", status: "required", resumeKey: "resume-key-2" } });
+    f.store.patchTask(f.bot.id, run.threadId!, { routineRunId: undefined });
+    f.offline();
+    f.store.patchMessage(run.threadId!, original.id, { signIn: { ...signIn, done: true } });
+    f.online();
+    expect(f.lines().map((line) => line.automation?.needsYou)).toEqual([true, true]);
+
+    const restarted = f.create();
+    restarted.flush();
+
+    const [settledLine, waitingLine] = f.lines();
+    expect(settledLine!.automation?.copyOf).toBe(original.id);
+    expect(settledLine!.automation).not.toHaveProperty("needsYou");
+    expect(waitingLine!.automation).toMatchObject({ copyOf: stillWaiting.id, needsYou: true });
+    expect(f.notified).toEqual([]);
+  });
+
   it("reconciles only matching, already copied questions on startup", () => {
     const f = fixture();
     const run = f.finished(null, "Inbox brief", { status: "waiting" });
