@@ -8,6 +8,7 @@ import type { SessionRegistry, SessionRecord } from "./sessions.ts";
 
 export const LITELLM_INSTANCE_ID = "litellm";
 export const LITELLM_BASE_URL = "http://litellm.litellm.svc.cluster.local:4000/v1";
+export const WONDERWORK_BROKER_BASE_URL = "http://wonderwork:8000";
 const BROKER_PATH = "/internal/mausbot/litellm-key";
 const BROKER_AUDIENCE = "wonderwork-mausbot-litellm-broker";
 const TOKEN_TTL_SECONDS = 60;
@@ -135,10 +136,10 @@ function brokerBase(raw: string | undefined): string {
   if (!raw) throw new PersonalLiteLLMError(503, "Personal credential service is not configured.");
   let url: URL;
   try { url = new URL(raw); } catch { throw new PersonalLiteLLMError(503, "Personal credential service has an invalid address."); }
-  if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) {
-    throw new PersonalLiteLLMError(503, "Personal credential service requires an HTTPS address.");
+  if (url.username || url.password || url.search || url.hash || url.href.replace(/\/+$/, "") !== WONDERWORK_BROKER_BASE_URL) {
+    throw new PersonalLiteLLMError(503, `Personal credential service requires exactly ${WONDERWORK_BROKER_BASE_URL}.`);
   }
-  return raw.replace(/\/+$/, "");
+  return WONDERWORK_BROKER_BASE_URL;
 }
 
 function validId(value: string): boolean {

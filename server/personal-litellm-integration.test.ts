@@ -31,7 +31,7 @@ async function instance() {
 }
 
 beforeEach(() => {
-  process.env.WONDERWORK_INTERNAL_URL = "https://wonderwork.test";
+  process.env.WONDERWORK_INTERNAL_URL = "http://wonderwork:8000";
   process.env.WONDERWORK_MAUSBOT_SERVICE_SECRET = "fixture-service-secret";
   process.env.OPENAI_COMPAT_API_KEY = "forbidden-shared-key";
 });
@@ -48,7 +48,7 @@ describe("personal LiteLLM", () => {
     const upstreamUrls: string[] = [];
     vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
       const address = String(url);
-      if (address.includes("wonderwork.test")) {
+      if (address === "http://wonderwork:8000/internal/mausbot/litellm-key") {
         const body = JSON.parse(String(init?.body));
         const user = users.find((entry) => entry.tenantId === body.tenantId)!;
         return Response.json({ secret: user.key, baseUrl: LITELLM_BASE_URL, keyId: "default", updatedAt: 1_794_417_014 }, { headers: { "cache-control": "no-store" } });
@@ -90,7 +90,7 @@ describe("personal LiteLLM", () => {
     const requests: Array<{ url: string; key: string; redirect: RequestInit["redirect"]; body: any }> = [];
     vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
       const address = String(url);
-      if (address.includes("wonderwork.test")) return Response.json({ secret: users[0]!.key, baseUrl: LITELLM_BASE_URL, keyId: "default", updatedAt: 1 }, { headers: { "cache-control": "no-store" } });
+      if (address === "http://wonderwork:8000/internal/mausbot/litellm-key") return Response.json({ secret: users[0]!.key, baseUrl: LITELLM_BASE_URL, keyId: "default", updatedAt: 1 }, { headers: { "cache-control": "no-store" } });
       if (address.endsWith("/models")) return Response.json({ data: [{ id: "model-A" }] });
       const body = JSON.parse(String(init?.body));
       requests.push({ url: address, key: String((init!.headers as Record<string, string>).authorization), redirect: init?.redirect, body });
@@ -120,7 +120,7 @@ describe("personal LiteLLM", () => {
     const { people } = sessionsFixture();
     const keys: string[] = [];
     vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
-      if (String(url).includes("wonderwork.test")) return Response.json({ secret: users[0]!.key, baseUrl: LITELLM_BASE_URL, keyId: "default", updatedAt: 1 }, { headers: { "cache-control": "no-store" } });
+      if (String(url) === "http://wonderwork:8000/internal/mausbot/litellm-key") return Response.json({ secret: users[0]!.key, baseUrl: LITELLM_BASE_URL, keyId: "default", updatedAt: 1 }, { headers: { "cache-control": "no-store" } });
       if (String(url).endsWith("/models")) return Response.json({ data: [{ id: "model-A" }] });
       keys.push(String((init!.headers as Record<string, string>).authorization));
       return Response.json({ choices: [{ message: { content: "ok" }, finish_reason: "stop" }] });
@@ -137,7 +137,7 @@ describe("personal LiteLLM", () => {
     const { people } = sessionsFixture();
     let brokerCalls = 0, completions = 0;
     vi.stubGlobal("fetch", vi.fn(async (url: string) => {
-      if (String(url).includes("wonderwork.test")) {
+      if (String(url) === "http://wonderwork:8000/internal/mausbot/litellm-key") {
         brokerCalls++;
         return Response.json({ secret: brokerCalls === 1 ? "old-key" : "new-key", baseUrl: LITELLM_BASE_URL, keyId: "default", updatedAt: brokerCalls }, { headers: { "cache-control": "no-store" } });
       }
@@ -155,7 +155,7 @@ describe("personal LiteLLM", () => {
     const { people } = sessionsFixture();
     let brokerCalls = 0, completions = 0;
     vi.stubGlobal("fetch", vi.fn(async (url: string) => {
-      if (String(url).includes("wonderwork.test")) {
+      if (String(url) === "http://wonderwork:8000/internal/mausbot/litellm-key") {
         brokerCalls++;
         return Response.json({ secret: "revoked-key", baseUrl: LITELLM_BASE_URL, keyId: "default", updatedAt: 1 }, { headers: { "cache-control": "no-store" } });
       }
@@ -191,7 +191,7 @@ describe("personal LiteLLM", () => {
     const audit: unknown[] = [];
     configurePersonalLiteLLM(sessions, (entry) => audit.push(entry));
     vi.stubGlobal("fetch", vi.fn(async (url: string) => {
-      if (String(url).includes("wonderwork.test")) return Response.json({ secret: users[0]!.key, baseUrl: LITELLM_BASE_URL, keyId: "default", updatedAt: 1 }, { headers: { "cache-control": "no-store" } });
+      if (String(url) === "http://wonderwork:8000/internal/mausbot/litellm-key") return Response.json({ secret: users[0]!.key, baseUrl: LITELLM_BASE_URL, keyId: "default", updatedAt: 1 }, { headers: { "cache-control": "no-store" } });
       if (String(url).endsWith("/models")) return Response.json({ data: [{ id: "model-A" }] });
       completions++;
       return Response.json({ choices: [{ message: { content: "unexpected" } }] });
@@ -224,7 +224,7 @@ describe("personal LiteLLM", () => {
     });
     const keys: string[] = [];
     vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
-      if (String(url).includes("wonderwork.test")) return Response.json({ secret: users[0]!.key, baseUrl: LITELLM_BASE_URL, keyId: "default", updatedAt: 1 }, { headers: { "cache-control": "no-store" } });
+      if (String(url) === "http://wonderwork:8000/internal/mausbot/litellm-key") return Response.json({ secret: users[0]!.key, baseUrl: LITELLM_BASE_URL, keyId: "default", updatedAt: 1 }, { headers: { "cache-control": "no-store" } });
       if (String(url).endsWith("/models")) return Response.json({ data: [{ id: "model-A" }] });
       keys.push(String((init!.headers as Record<string, string>).authorization));
       return Response.json({ choices: [{ message: { content: "ok" }, finish_reason: "stop" }] });
@@ -250,7 +250,7 @@ describe("personal LiteLLM", () => {
     configurePersonalLiteLLM(sessions, undefined, (context) => acting.requester(context.threadId!, context.generation!) === context.person);
     let brokerCalls = 0, completions = 0;
     vi.stubGlobal("fetch", vi.fn(async (url: string) => {
-      if (String(url).includes("wonderwork.test")) {
+      if (String(url) === "http://wonderwork:8000/internal/mausbot/litellm-key") {
         brokerCalls++;
         return Response.json({ secret: users[0]!.key, baseUrl: LITELLM_BASE_URL, keyId: "default", updatedAt: 1 }, { headers: { "cache-control": "no-store" } });
       }
@@ -277,7 +277,7 @@ describe("personal LiteLLM", () => {
     const { people } = sessionsFixture();
     let completionInit: RequestInit | undefined, completionCalls = 0;
     vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
-      if (String(url).includes("wonderwork.test")) return Response.json({ secret: users[0]!.key, baseUrl: LITELLM_BASE_URL, keyId: "default", updatedAt: 1 }, { headers: { "cache-control": "no-store" } });
+      if (String(url) === "http://wonderwork:8000/internal/mausbot/litellm-key") return Response.json({ secret: users[0]!.key, baseUrl: LITELLM_BASE_URL, keyId: "default", updatedAt: 1 }, { headers: { "cache-control": "no-store" } });
       if (String(url).endsWith("/models")) return Response.json({ data: [{ id: "model-A" }] });
       completionCalls++;
       completionInit = init;
@@ -294,7 +294,7 @@ describe("personal LiteLLM", () => {
     const { people } = sessionsFixture();
     let completions = 0;
     vi.stubGlobal("fetch", vi.fn(async (url: string) => {
-      if (String(url).includes("wonderwork.test")) return Response.json({ secret: users[0]!.key, baseUrl: LITELLM_BASE_URL, keyId: "default", updatedAt: 1 }, { headers: { "cache-control": "no-store" } });
+      if (String(url) === "http://wonderwork:8000/internal/mausbot/litellm-key") return Response.json({ secret: users[0]!.key, baseUrl: LITELLM_BASE_URL, keyId: "default", updatedAt: 1 }, { headers: { "cache-control": "no-store" } });
       if (String(url).endsWith("/models")) return Response.json({ data: [{ id: "model-A" }] });
       completions++;
       return Response.json({ choices: [{ message: { content: "unexpected" } }] });
@@ -309,7 +309,7 @@ describe("personal LiteLLM", () => {
     const { people } = sessionsFixture();
     let completions = 0;
     vi.stubGlobal("fetch", vi.fn(async (url: string) => {
-      if (String(url).includes("wonderwork.test")) return Response.json({ secret: users[0]!.key, baseUrl: LITELLM_BASE_URL, keyId: "default", updatedAt: 1 }, { headers: { "cache-control": "no-store" } });
+      if (String(url) === "http://wonderwork:8000/internal/mausbot/litellm-key") return Response.json({ secret: users[0]!.key, baseUrl: LITELLM_BASE_URL, keyId: "default", updatedAt: 1 }, { headers: { "cache-control": "no-store" } });
       if (String(url).endsWith("/models")) return Response.json({ data: [{ id: "model-A" }] });
       completions++;
       if (completions === 1) return Response.json({ choices: [{ message: { content: `leaked ${users[0]!.key}` }, finish_reason: "stop" }] });
