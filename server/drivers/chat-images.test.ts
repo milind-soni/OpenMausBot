@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { assertImageTransport, CHAT_IMAGE_BUDGET, chatImageBudget, chatImage, chatUserContent, UNREADABLE_CLIP_NOTE } from "./chat-images.ts";
+import { LITELLM_BASE_URL } from "../personal-litellm.ts";
 
 describe("chat image transport and retained budget", () => {
   it("rejects encoded text and mismatched MIME claims while preserving a PNG", () => {
@@ -21,10 +22,21 @@ describe("chat image transport and retained budget", () => {
     expect(() => retain([{ type: "image_url", image_url: { url: "x" } }])).toThrow("cannot be retained");
     expect(() => chatImageBudget()([part])).not.toThrow();
   });
-  it.each(["https://api.example.com/v1", "http://localhost:8000/v1", "http://127.0.0.1:8000/v1", "http://[::1]:8000/v1"])("allows encrypted or loopback transport: %s", url => {
+  it.each(["https://api.example.com/v1", "http://localhost:8000/v1", "http://127.0.0.1:8000/v1", "http://[::1]:8000/v1", LITELLM_BASE_URL, `${LITELLM_BASE_URL}/`])("allows encrypted, loopback, or the exact personal Service transport: %s", url => {
     expect(() => assertImageTransport(url)).not.toThrow();
   });
-  it.each(["http://api.example.com/v1", "http://localhost.example.com/v1", "http://192.168.1.4/v1", "ftp://localhost/v1"])("refuses remote cleartext or unsupported transport: %s", url => {
+  it.each([
+    "http://api.example.com/v1",
+    "http://localhost.example.com/v1",
+    "http://192.168.1.4/v1",
+    "http://other.other.svc.cluster.local:4000/v1",
+    "http://litellm.litellm.svc.cluster.local:4001/v1",
+    "http://litellm.litellm.svc.cluster.local.evil.test:4000/v1",
+    "http://user@litellm.litellm.svc.cluster.local:4000/v1",
+    "http://litellm.litellm.svc.cluster.local:4000/v1?key=secret",
+    "http://litellm.litellm.svc.cluster.local:4000/v1#fragment",
+    "ftp://localhost/v1",
+  ])("refuses remote cleartext, lookalikes, or unsupported transport: %s", url => {
     expect(() => assertImageTransport(url)).toThrow("require HTTPS");
   });
 });
