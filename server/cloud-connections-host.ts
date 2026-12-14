@@ -4,7 +4,7 @@
 import { hostname } from "node:os";
 import { join } from "node:path";
 
-import { answerConnection, connectionFingerprints, launchersOnPath, listConnections, releaseConnection, signInDigest } from "./cloud-connections.ts";
+import { answerConnection, connectionFingerprints, heldKeys, launchersOnPath, listConnections, releaseConnection, signInDigest } from "./cloud-connections.ts";
 import { createConnectionPrompt, type ConnectionPromptAppFor, type ConnectionPromptBot } from "./cloud-connections-prompt.ts";
 import { createStayedNotices, type StayedNoticesDeps } from "./cloud-connections-stayed.ts";
 import { movedFrom } from "./cloud-send-arrived.ts";
@@ -70,7 +70,7 @@ export function createCloudConnectionsHost(deps: CloudConnectionsHostDeps) {
       ...(deps.ownHome ? { ownHome: deps.ownHome } : {}),
       ...(deps.cloudHome?.team ? { personalRefusal: (what: string) => personalConnectionRefusal(deps.cloudHome!.team!, what) } : {}),
       async list() {
-        return { computer, connections: await connections(), engines: await deps.engines().catch((): string[] => []), commands: programs(), ...(deps.cloudHome?.team ? {} : { vaultKeys: true as const }),
+        return { computer, connections: await connections(), heldKeys: heldKeys(deps.config()), engines: await deps.engines().catch((): string[] => []), commands: programs(), ...(deps.cloudHome?.team ? {} : { vaultKeys: true as const }),
           ...(deps.cloudHome === null && !managedService() ? { managedApps: false as const } : {}) };
       },
       adoptShare: adoptComposioShare,
