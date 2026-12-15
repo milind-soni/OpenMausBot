@@ -35,7 +35,6 @@ export const parseRoomWorkThread = (threadId: string): { linked: string; groupId
   const found = ROOM_THREAD.exec(threadId);
   return found ? { linked: found[1]!, groupId: found[2]!, threadId: found[3]! } : null;
 };
-/** How many bot-to-bot @mention steps one room message may lead to, in a room here and in a linked room. */
 export const ROOM_MENTION_HOPS = 6;
 /** The root a room turn hangs from carries how many members' answers led to it, so two bots cannot call each other for ever. */
 const ROOM_ROOT = /^link-room-(\d)-/u;
