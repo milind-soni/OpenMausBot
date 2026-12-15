@@ -13130,5 +13130,7 @@
   "point.recording.step.app": "สลับไปที่ {what}",
   "point.recording.step.point": "ชี้ไปที่ {what}",
   "point.recording.step.pointHere": "ชี้ที่นี่",
-  "native.point.stopRecording": "หยุด"
+  "native.point.stopRecording": "หยุด",
+  "point.chip.area": "พื้นที่หนึ่ง",
+  "native.menu.pointAt": "ชี้ไปที่บางอย่าง"
 }
