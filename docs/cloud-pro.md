@@ -2889,6 +2889,15 @@ checkout source and settled payments for revenue and trial-to-paid reporting.
 The legacy `cloud_checkout_opened` event also counts browser sign-in launches
 and account links. Keep it separate from the new funnel.
 
+Someone who already has a Cloud buys the next one in another flow. From a
+dialog entry (`app_whats_new_team` or `app_team_menu` for a plan holder)
+`cloud_funnel` records `entered`, `screen` with `stage=has-cloud` and
+`closed`; the rail's ＋ → Buy a Cloud (`app_menu`) records no `cloud_funnel`
+step. Their plan, checkout and ready steps are `cloud_add_another`, which
+carries the same `source`. Links that open the Team checkout on the Cloud
+website directly (What's new's Start a Team, the account menu's Create a
+team) carry `src` in the address only.
+
 ## This computer's bots move to your Cloud
 
 Once the Cloud is ready (and the Admin's `moves` switch lets this account
