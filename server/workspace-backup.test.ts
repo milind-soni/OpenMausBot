@@ -401,6 +401,11 @@ describe("encrypted full workspace backups", () => {
         writeFileSync(join(root, path), root === source ? "SOURCE_SAVED_SECRET" : "DESTINATION_SAVED_SECRET");
       }
     }
+    const grants = [`vm-homes/${"a".repeat(64)}.folders.json`, `vm-homes/${"b".repeat(64)}.folders.json.123.abc-def.tmp`];
+    for (const grant of grants) {
+      writeFileSync(join(source, grant), "SOURCE_SAVED_SECRET");
+      writeFileSync(join(target, grant), "[]");
+    }
     mkdirSync(join(source, "attachments"));
     writeFileSync(join(source, "attachments", "user-note.txt"), "A user-pasted secret is not silently redacted.");
     writeFileSync(join(source, "vm-home", "project.txt"), "ordinary managed VM file");
@@ -414,7 +419,7 @@ describe("encrypted full workspace backups", () => {
     const manifest = readJson(join(staging, "manifest.json"));
     expect(manifest).not.toHaveProperty("credentials");
     expect(manifest.summary).not.toHaveProperty("includesCredentials");
-    for (const path of authPaths) expect(existsSync(join(staging, "data", path))).toBe(false);
+    for (const path of [...authPaths, ...grants]) expect(existsSync(join(staging, "data", path))).toBe(false);
     for (const entry of manifest.entries) if (entry.type === "file") expect(readFileSync(join(staging, "data", entry.path), "utf8")).not.toContain("SOURCE_SAVED_SECRET");
     commitPendingWorkspaceRestore(target, staged.id);
     applyPendingWorkspaceRestore(target);

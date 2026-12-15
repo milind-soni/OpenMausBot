@@ -770,7 +770,7 @@ function prepareRestore(dataDir: string, id: string, manifest: Manifest): string
   const vmHomes = join(dataDir, "vm-homes");
   if (entryExists(vmHomes)) {
     if (!lstatSync(vmHomes).isDirectory()) throw new Error("Stop managed desktops and repair the VM home directory before restoring.");
-    for (const name of readdirSync(vmHomes)) if (validRelative(name)) browserHomes.push(`vm-homes/${name}`);
+    for (const name of readdirSync(vmHomes)) if (validRelative(name) && !excludedWorkspaceAuthPath(`vm-homes/${name}`)) browserHomes.push(`vm-homes/${name}`);
   }
   for (const home of browserHomes) {
     const homePath = join(dataDir, home);

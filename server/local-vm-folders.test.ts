@@ -68,7 +68,9 @@ it("refuses sensitive and overlapping shares without replacing the previous list
   await expect(saveDesktopFolders(target, [{ path, editable: "false" }])).rejects.toThrow();
   await expect(saveDesktopFolders(SHARED_LOCAL_VM_TARGET, choices)).rejects.toThrow();
   expect(await savedFolders(target)).toEqual(saved);
-  await forgetDesktopFolders(target);
+  await expect(forgetDesktopFolders(target, async (_, args) => ({ stdout: args[0] === "ps" ? "existing" : "unix:///tmp/test.sock" }))).rejects.toThrow();
+  expect(await savedFolders(target)).toEqual(saved);
+  await forgetDesktopFolders(target, async (_, args) => ({ stdout: args[0] === "ps" ? "" : "unix:///tmp/test.sock" }));
   expect(await savedFolders(target)).toEqual([]);
   expect(existsSync(path)).toBe(true);
 });

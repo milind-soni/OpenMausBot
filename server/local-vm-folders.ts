@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { lstat, mkdir, readFile, realpath, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
@@ -15,7 +16,15 @@ function location(target: LocalVmTarget) {
   return join(dirname(target.workspaceDir), target.label + ".folders.json");
 }
 
-export async function forgetDesktopFolders(target: LocalVmTarget) {
+export function hasDesktopFolderRecord(target: LocalVmTarget) {
+  return existsSync(location(target));
+}
+
+export async function forgetDesktopFolders(target: LocalVmTarget, runner: CommandRunner) {
+  if (!hasDesktopFolderRecord(target)) return;
+  if (!(await localDocker(runner))) throw new Error("Start local Docker before deleting this bot");
+  const { stdout } = await runner("docker", ["ps", "-aq", "--filter", "name=^/" + target.containerName + "$"]);
+  if (stdout.trim()) throw new Error("Remove this bot's private desktop before deleting the bot");
   await rm(location(target), { force: true });
 }
 
