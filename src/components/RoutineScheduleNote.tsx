@@ -1,8 +1,8 @@
-import { brandStatus } from "@/lib/brand";
 import { buyOfferAllowed, type CloudPlanView } from "@/lib/cloud-plan";
 import { t } from "@/lib/i18n";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { localDesktopPage } from "./onboarding/WelcomeGate";
+import { useCloudOffered } from "./automations/cloud-offered";
 import { useCloudPlan } from "./ProIntroduction";
 
 export type SchedulePlace = { kind: "cloud" } | { kind: "server" } | { kind: "local"; next: "add-cloud" | "open-cloud" | null };
@@ -20,9 +20,10 @@ export function RoutineScheduleNote() {
   const cloudHome = useStoreSelector((s) => s.config?.cloudHome === true);
   const dispatch = useStoreDispatch();
   const plan = useCloudPlan();
+  const offered = useCloudOffered(plan);
   const local = localDesktopPage() && window.ogb?.remoteClient?.active !== true;
   const place = schedulePlace({ cloudHome, local, plan: plan?.view ?? null,
-    ready: plan?.account?.machine?.status === "ready", offersAllowed: brandStatus().source !== "file" });
+    ready: plan?.account?.machine?.status === "ready", offersAllowed: offered });
   const link = "text-left underline underline-offset-2 hover:text-ink";
   const openCloud = () => { if (window.confirm(t("routines.scheduleNote.leave"))) void window.ogb?.cloudAccount?.connectHome().catch(() => {}); };
   return <p data-routine-schedule-note={place.kind === "local" ? place.next ?? "local" : place.kind} className="text-[11px] leading-relaxed text-ink-secondary">

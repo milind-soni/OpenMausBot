@@ -6,9 +6,10 @@ The renderer uses a synthetic screenshot and a bridge stand-in; it never records
 the desktop or opens the microphone.
 
 ```sh
-pnpm exec vitest run src/components/point/PointPopup.test.ts src/components/point/PointPopup.lifecycle.test.ts src/lib/browser-picks.capture.test.ts src/lib/point-chat.test.ts src/lib/point-delivery.test.ts src/lib/point-picture.test.ts server/pointed-screen.test.ts server/routes/tasks-quiet.test.ts electron/point-protocol.test.mjs
+pnpm exec vitest run src/components/point/PointPopup.test.ts src/components/point/PointPopup.lifecycle.test.ts src/lib/browser-picks.capture.test.ts src/lib/browser-picks.recording.test.ts src/lib/point-chat.test.ts src/lib/point-delivery.test.ts src/lib/point-picture.test.ts server/pointed-screen.test.ts server/pointed-demonstration.test.ts server/routes/bot-messages-apps.test.ts server/routes/tasks-quiet.test.ts electron/point-protocol.test.mjs
 OMB_VITEST_E2E=all OMB_VITEST_SKIP='' pnpm exec vitest run scripts/testing/point-and-tell.e2e.test.ts
-node --test electron/point-main.node-test.mjs electron/point-route.node-test.mjs electron/point-voice.node-test.mjs
+node --test electron/point-main.node-test.mjs electron/point-route.node-test.mjs electron/point-voice.node-test.mjs electron/point-recording.node-test.mjs
+swift test --package-path native/pointer
 node --experimental-strip-types scripts/verify-point-and-tell.ts
 ```
 
@@ -32,6 +33,13 @@ The targeted tests cover:
   a newer capture still travelling to the renderer.
 - Voice permission and download failures, with cancellation remaining quiet and
   temporary recordings removed.
+- Recordings: the timeline's caps (200 steps of 200 characters, 4,000 characters
+  of narration, 10 frames), password typing kept as "(hidden)" in the helper,
+  Electron and the server, no frame taken while a password field has the keys,
+  files read only from inside the recording's own folder and deleted once read,
+  narration left out when no local model is installed or the mic is refused or
+  taken, routing to the message box or the input, step removal taking its frame,
+  and a send carrying only the frames it attached.
 
 The Electron fixture mounts the production popup in StrictMode, uses the real
 fixture API and fake-engine reply, and verifies Midnight and Daylight at 1440 and

@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 
 import { PROVIDER_CREDENTIAL_ENV, stripControlPlaneEnv, stripCredentialEnv, WORKSPACE_CREDENTIAL_ENV } from "../../config.ts";
 import { openStartupModelCatalog, startupRefreshNow } from "../../startup-model-catalog.ts";
-import { acpModelCatalog } from "./model-catalog.ts";
+import { acpModelCatalog, type CatalogContext } from "./model-catalog.ts";
 import { acpDiscoveryProblem } from "./custom-model-catalog.ts";
 import { decodeInjectId } from "../local-inject.ts";
 import { DeviceAuthController, deviceAuthInstanceSurface, type DeviceSignIn } from "../device-auth.ts";
@@ -30,9 +30,9 @@ import { acpMissingSession, retryTransient, transientEntityNotFoundBackoff } fro
 import { readSessionReport } from "./session-reports.ts";
 import { promptTokenUsage } from "./prompt-usage.ts";
 import { advertisedCommands, deliverAcpImageSteer, turnAnswers, turnSteering, type AcpSteerSupport } from "./steer.ts";
-import { pickSessionModel, SessionModelControls, type AcpModelSelection } from "./session-model-controls.ts"; import { currentModeUpdateId, readSessionModes, withSessionMode, type AcpSessionModes } from "./session-modes.ts";
+import { pickSessionModel, receiveConfigOptionUpdate, SessionModelControls, type AcpModelSelection } from "./session-model-controls.ts";
+import { currentModeUpdateId, readSessionModes, withSessionMode, type AcpSessionModes } from "./session-modes.ts";
 import { probeAcpVersion } from "./version-probe.ts"; import { engineHomes } from "../../engine-homes/engine-homes.ts"; import { apiKeyAccount } from "./api-key-account.ts";
-
 export function skipSubscriptionAuthForLocalInject(model: string | undefined): boolean {
   return Boolean(decodeInjectId(model));
 }
@@ -123,6 +123,8 @@ export interface AcpSupport extends AcpDriverHooks, QuietHints {
   ): ModelCatalog | Promise<ModelCatalog>;
   /** Some managed agents are not probed at app startup; their Refresh is the only lookup. */
   resolveModelsOnCreate?: boolean;
+  /** Lifetime of the account whose last-good models may stand in for a failed read. */
+  modelCatalogContext?(environment: Record<string, string | undefined>): CatalogContext;
   modelConfigMtimeMs?(environment: Record<string, string | undefined>): number | undefined;
   /** Native-protocol log label, e.g. "grok.acp". */
   nativeSource: string;
@@ -345,11 +347,13 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         support.transformEnv?.(env, activeConfig, instanceId, input.environment);
         return withEngineTelemetryChoice(env);
       };
+      const modelContext = support.modelCatalogContext;
       const catalog = acpModelCatalog({
         instanceId,
+        prepare: modelContext && (() => { const env = childEnv(); return { env, context: modelContext(env) }; }),
         fixed: support.models,
         startFromSaved: Boolean(support.resolveModels) && support.resolveModelsOnCreate === false,
-        resolve: support.resolveModels && ((fresh) => { const env = childEnv(); return support.resolveModels!(env, config, instanceId, fresh, spawnAllowEnv(input.environment, env, support.credentialEnv)); }),
+        resolve: support.resolveModels && ((fresh, env = childEnv()) => support.resolveModels!(env, config, instanceId, fresh, spawnAllowEnv(input.environment, env, support.credentialEnv))),
         explain: (error) => acpDiscoveryProblem(error, support.classifyError) });
       const refreshModels = (fresh?: boolean) => catalog.refresh(fresh);
       let startupModelRefresh: Promise<void> | null = null, startupSaved = false;
@@ -357,7 +361,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         startupModelRefresh = (await openStartupModelCatalog({
           instanceId,
           use: (saved) => { catalog.models = saved; startupSaved = true; },
-          current: () => catalog.models,
+          current: () => catalog.startupModels,
           refresh: refreshModels,
           modelConfigMtimeMs: () => support.modelConfigMtimeMs?.(childEnv()),
         }))?.pending ?? null;
@@ -688,10 +692,8 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           session.commands = advertisedCommands(p.update) ?? session.commands;
           const updatedModeId = currentModeUpdateId(p.update); if (updatedModeId && (!p.sessionId || p.sessionId === session.sessionId)) { session.modeVersion += 1; session.sessionConfigResult = withSessionMode(session.sessionConfigResult, updatedModeId); return; }
           const current = session.current;
-          if (support.modelVariants && p.update?.sessionUpdate === "config_option_update") {
-            if (current && !current.state.settled && session.sessionId && p.sessionId === session.sessionId) current.receiveModelVariants(p.update);
-            else session.appliedConfig.clear(); // a change between turns is not read: the next turn sends its values again
-            return;
+          if (p.update?.sessionUpdate === "config_option_update" && (support.modelVariants || (!current && support.selectModel))) {
+            return receiveConfigOptionUpdate(session, p.sessionId, p.update);
           }
           if (current && ["agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan"].includes(p.update?.sessionUpdate)) {
             current.state.startupActivity = true; if (current.state.promptSent) { current.acknowledge(); clocks.get(current.turnId)?.firstUpdate(Date.now()); }
@@ -1279,6 +1281,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
             } const promptOutcome = await support.promptOutcome?.(instanceId, sessionId), promptTokens = await support.promptTokens?.(session.env, sessionId);
             if (state.settled || state.stopped || session.closing) throw new Error("turn stopped");
             if (session.dead) return; if (expectedModeId !== undefined && readSessionModes(session.sessionConfigResult)?.currentModeId !== expectedModeId) throw new Error(`${support.displayName} changed mode before the prompt`);
+            modelControls.reportRetainedVariants();
             state.promptSent = true; clock.promptSent(Date.now());
             if (!support.promptUnreachedModel) acknowledge();
             const promptIdleMs = promptIdleTimeoutMs();

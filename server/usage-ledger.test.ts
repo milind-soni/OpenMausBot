@@ -80,21 +80,24 @@ describe("usage ledger files", () => {
     expect(rows[1]).not.toHaveProperty("costSource");
   });
 
-  it("persists subscription or metered billing without altering costSource and resolves row plan state", async () => {
+  it("persists subscription, metered or local billing without altering costSource and resolves row plan state", async () => {
     appendUsage(dataDir, row({ at: "2026-09-03T10:00:00.000Z", billing: "subscription", costSource: "reported" }));
     appendUsage(dataDir, row({ at: "2026-09-03T11:00:00.000Z", billing: "metered" }));
-    appendUsage(dataDir, row({ at: "2026-09-03T12:00:00.000Z", billing: "other" as UsageRow["billing"] }));
+    appendUsage(dataDir, row({ at: "2026-09-03T12:00:00.000Z", billing: "local" }));
+    appendUsage(dataDir, row({ at: "2026-09-03T13:00:00.000Z", billing: "other" as UsageRow["billing"] }));
     await flushUsageLedger(dataDir);
     const rows = readUsage(dataDir, { from: new Date("2026-09-01T00:00:00Z"), to: new Date("2026-09-30T23:59:59Z") });
     expect(rows[0]).toMatchObject({ billing: "subscription", costSource: "reported" });
     expect(rows[1]).toMatchObject({ billing: "metered", costSource: "reported" });
-    expect(rows[2]).not.toHaveProperty("billing");
+    expect(rows[2]).toMatchObject({ billing: "local", costSource: "reported" });
+    expect(rows[3]).not.toHaveProperty("billing");
 
     const cache = new Map<string, boolean>();
     const asked: string[] = [];
     const onPlan = (id: string) => { asked.push(id); return id === "claude"; };
     expect(isOnPlanRow({ instanceId: "openai", billing: "subscription" }, onPlan, cache)).toBe(true);
     expect(isOnPlanRow({ instanceId: "claude", billing: "metered" }, onPlan, cache)).toBe(false);
+    expect(isOnPlanRow({ instanceId: "local", billing: "local" }, onPlan, cache)).toBe(false);
     expect(isOnPlanRow({ instanceId: "claude" }, onPlan, cache)).toBe(true);
     expect(isOnPlanRow({ instanceId: "claude" }, onPlan, cache)).toBe(true);
     expect(asked).toEqual(["claude"]);
@@ -409,5 +412,22 @@ describe("usage summaries", () => {
     expect(clerk).toMatchObject({ costUsd: 0.2, estimatedUsd: 0.2 });
     expect(summary.groups.find((g) => g.label === "Scout")!.estimatedUsd).toBeNull();
     expect(summarizeUsage([rows[1]!], "bot").total).toMatchObject({ costUsd: null, estimatedUsd: null, unpriced: 1 });
+  });
+
+  it("deduplicates turns by threadId and turnId within total, groups, and segments while keeping row counts without turnId", () => {
+    const split = [
+      { ...row({ botId: "b1", botName: "Scout", threadId: "t1", instanceId: "claude", driverKind: "claudeAgent", model: "claude-sonnet-5-5", costUsd: 0.01 }), at: "2026-09-01T10:00:00.000Z", turnId: "turn-1", input: 12, cachedInput: 2, output: 5 },
+      { ...row({ botId: "b1", botName: "Scout", threadId: "t1", instanceId: "claude", driverKind: "claudeAgent", model: "claude-haiku-5-5", costUsd: 0.02 }), at: "2026-09-01T10:00:00.000Z", turnId: "turn-1", input: 120, cachedInput: 20, output: 20 },
+      { ...row({ botId: "b1", botName: "Scout", threadId: "t1", instanceId: "claude", driverKind: "claudeAgent", model: "claude-sonnet-5-5", costUsd: 0.03 }), at: "2026-09-01T11:00:00.000Z" },
+    ];
+    const byBot = summarizeUsage(split, "bot", null, "model");
+    expect(byBot.total).toMatchObject({ turns: 2, input: 1332, output: 325, cachedInput: 922 });
+    expect(byBot.total.costUsd).toBeCloseTo(0.06, 12);
+    expect(byBot.groups[0]).toMatchObject({ key: "bot:b1", turns: 2 });
+    expect(byBot.groups[0]!.segments?.find((segment) => segment.label === "claude-sonnet-5-5")).toMatchObject({ turns: 2 });
+    expect(byBot.groups[0]!.segments?.find((segment) => segment.label === "claude-haiku-5-5")).toMatchObject({ turns: 1 });
+    const byModel = summarizeUsage(split, "model");
+    expect(byModel.total.turns).toBe(2);
+    expect(byModel.groups.map((group) => [group.label, group.turns])).toEqual([["claude-sonnet-5-5", 2], ["claude-haiku-5-5", 1]]);
   });
 });

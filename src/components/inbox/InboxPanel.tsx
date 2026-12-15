@@ -58,7 +58,8 @@ export const InboxPanel = memo(function InboxPanel({ overlay = false }: { overla
     else closeInbox();
   };
   const reading = panel.reading ? view?.rows.find((row) => row.id === panel.reading) : undefined;
-  const { held, marked, pick, undo } = useInboxHold(view, panel.reading);
+  const openThread = useStoreSelector((state) => inboxOpenThread(state), sameJson);
+  const { held, marked, pick, undo } = useInboxHold(view, panel.reading, openThread?.threadId ?? null);
   /** An ask waits for an answer here and a message waits for a reply, so those open in the panel; finished work opens
    * the conversation it came from, at the message it is about. */
   const open = (row: InboxRow) => {
@@ -133,7 +134,6 @@ export const InboxPanel = memo(function InboxPanel({ overlay = false }: { overla
   const showMyWorkTabs = simpleDesk ? myWorkAll.length > 0 : Boolean(team) || myWorkAll.length > 0;
   const fixes = inboxFixes(team?.needsYou, view).length;
   const count = forYouCount(view) + fixes;
-  const openThread = useStoreSelector((state) => inboxOpenThread(state), sameJson);
   const tabs = !reading && showMyWorkTabs;
   const tabCount = (value: number, which: string) => value > 0 && <span data-inbox-view-count={which} className="tabular-nums text-ink-tertiary">{value}</span>;
   const headline = <h2 className="text-[24px] font-medium leading-7 text-ink">{count === 0 ? threads.unread === 0 ? t("inbox.headline.none") : threads.unread === 1 ? t("inbox.headline.unreadOne") : t("inbox.headline.unreadMany", { count: threads.unread }) : count === 1 ? t("inbox.headline.one") : t("inbox.headline.many", { count })}</h2>;

@@ -19,7 +19,7 @@ import type { ModelSelection, RequestOutcome, SteerOutcome } from "../contracts.
 import { parseDataContext, type DataContext } from "../data-context.ts";
 import { OPEN_PAGE_BAD, openPageBlock } from "../open-page.ts";
 import { BROWSER_PAGE_BAD, browserPageBlock } from "../browser-page.ts";
-import { carriesFileComment, preparePointed } from "../pointed.ts";
+import { carriesDemonstration, carriesFileComment, preparePointed } from "../pointed.ts";
 import type { Handoffs } from "../delta-context.ts";
 import type { OneOnOneGoals } from "../host/one-on-one-goals.ts";
 import type { ProviderRegistry } from "../harness/registry.ts";
@@ -45,6 +45,7 @@ import { engineSessionOutdated, startFresh } from "../fresh-start.ts";
 import { parseMentionPicks } from "../../shared/room-mentions.ts";
 import { pinnedClientThreadGuard } from "./pinned-client-thread.ts";
 import { refusalBody, refusalText, userError } from "../user-errors.ts";
+import { createPutBackTurnFiles, type PutBackFiles } from "./put-back-files.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 import type { ReviewReport } from "../skill-review.ts";
 import { refineFocus } from "../review-signals.ts";
@@ -99,6 +100,8 @@ export interface BotMessageRouteDeps {
   requestedTaskBot(botId: string, rawThreadId: unknown): BotRecord;
   botForThread(botId: string, threadId: string): BotRecord | null;
   threadBusy(botId: string, threadId: string): boolean;
+  /** Puts a kept turn's files back (checkpoints.putBack by default). */
+  putBackFiles?: PutBackFiles;
   botAtThreadCapacity(botId: string): boolean;
   parksBehindCoordination(botId: string, threadId: string): boolean;
   activeGroupTurnForBot(botId: string, threadId?: string): { group: GroupRecord; threadId: string } | null;
@@ -210,6 +213,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
     deliverLateQuestionAnswer, stopThreadForPerson, cancelDirectTurnDispatch, revokeInternalCapabilitiesForThread,
     cancelGroupTurnOperations, closeOpenApprovals, harnessCardOutcome, pressRecords, serverPress, relayedReaction, answeredIn, fromPhone, notePhoneSend, goals,
   } = deps; const owners = routeRunOwners(deps.runOwners, deps.runActor);
+  const putBackTurnFiles = createPutBackTurnFiles(store, deps.putBackFiles);
   const pinnedClientThread = pinnedClientThreadGuard(store);
   /** Security: a bot's own shell must never approve its own card, so a local request counts only from the desktop app, or
    * from a browser while every bot is idle. */
@@ -271,7 +275,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       const textRefused = pressed || fromAnApp ? null : messageTextRefusal(body.text);
       if (textRefused) return json(res, 400, { error: textRefused });
       const typed = pressed || fromAnApp ? "" : relayed ?? String(body.text ?? "").trim();
-      if (!pressed && !fromAnApp && !typed && !carriesFileComment(body.pointed)) return json(res, 400, { error: "text required" });
+      if (!pressed && !fromAnApp && !typed && !carriesFileComment(body.pointed) && !carriesDemonstration(body.pointed)) return json(res, 400, { error: "text required" });
       const bot = store.bot(m[1]);
       if (!bot) return json(res, 404, { error: "no such bot" });
       requirePinnedClientThread(bot.id, body.threadId);
@@ -697,6 +701,19 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       store.patchTask(bot.id, bot.threadId, { rewound: true });
       return json(res, 200, { activeLeafId: leaf });
     }
+    m = path.match(/^\/api\/bots\/([\w-]+)\/turns\/([\w-]+)\/put-back-files$/);
+    if (m && method === "POST") {
+      const body = await readBody(req);
+      requirePinnedClientThread(m[1], body?.threadId);
+      const bot = requestedTaskBot(m[1], body.threadId);
+      const notYours = cloudThreadRefusal(auth, bot.threadId);
+      if (notYours) return json(res, 403, { error: notYours });
+      // Any turn may be writing in the same folder: a room's bots share one.
+      const anyBotBusy = () => store.bots.some((other) => other.busy || activeGroupTurnForBot(other.id) || store.tasks(other.id).some((task) => threadBusy(other.id, task.threadId)));
+      const answer = await putBackTurnFiles(bot, m[2]!, body.undo === true, anyBotBusy);
+      return json(res, answer.status, answer.body);
+    }
+
     m = path.match(/^\/api\/bots\/([\w-]+)\/respond$/);
     if (m && method === "POST") {
       const body = await readBody(req);

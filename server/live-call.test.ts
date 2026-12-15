@@ -10,6 +10,7 @@ import {
   createLiveSession,
   DEFAULT_LIVE_VOICE,
   LIVE_MODEL,
+  OPENAI_LIVE_MODEL,
   liveAttachUrl,
   liveBaseUrl,
   liveErrorMessage,
@@ -52,7 +53,8 @@ describe("createLiveSession", () => {
     expect((init!.headers as Record<string, string>).authorization).toBe("Bearer sk-live-secret");
     const body = JSON.parse(String(init?.body));
     expect(body.transport).toEqual({ type: "webrtc", sdp: OFFER });
-    expect(body.session.model).toBe(LIVE_MODEL);
+    expect(body.session.model).toBe(OPENAI_LIVE_MODEL);
+    expect(OPENAI_LIVE_MODEL).toBe("gpt-live-1.1");
     expect(body.session).not.toHaveProperty("wake_policy");
     expect(body.session).not.toHaveProperty("idle_timeout_s");
     expect(body.session.delegation).toEqual({ type: "client" });

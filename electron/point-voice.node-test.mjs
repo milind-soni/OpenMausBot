@@ -18,6 +18,8 @@ export function harness({ installed = true, chosen = installed, mic = "authorize
   const models = {
     inUse: () => inUse, chosen: () => chosen, close() {},
     install: (id) => { installs.push(id); return new Promise((resolve, reject) => { models.cancelInstall = () => resolve(false); models.failInstall = () => reject(new Error("offline")); models.finishInstall = () => { inUse = { id, engine: "whisper", folder: `/models/${id}` }; resolve(true); }; }); },
+    /** Another model chosen in Settings while the first use downloads. */
+    useOther: () => { inUse = { id: "whisper-small", engine: "whisper", folder: "/models/whisper-small" }; },
     state: () => ({ inUse: inUse?.id ?? null, models: installs.length && !inUse ? [{ id: "whisper-base", installing: { done: 50, total: 200 } }] : [] }),
     use() {}, remove() {}, cancel() {},
   };
@@ -226,19 +228,26 @@ test("voice failures are actionable while a cancelled download stays quiet", asy
   }
 });
 
-test("a recording waiting past the download's time limit is let go quietly while the download goes on", async () => {
-  const waits = [];
-  const h = harness({ installed: false, chosen: false, setTimer: (run, ms) => { if (ms > 60_000) waits.push(run); return setTimeout(() => {}, 0).unref(); } });
-  try {
-    h.voice.event({ type: "trail", at: 1, startedAt: 0.9 }); await tick();
-    h.voice.captured({ id: 1, what: "trail", path: PATH }, 1); h.recorded();
-    const file = h.started[0].options.record;
-    await tick();
-    assert.equal(waits.length, 1);
-    waits[0]();
-    await tick(); await tick();
-    assert.deepEqual(h.errors, [], "no failure while the download still runs");
-    assert.equal(existsSync(file), false);
-    assert.notEqual(h.preparing.at(-1), null, "the download's progress is still shown");
-  } finally { h.voice.close(); h.done(); }
+test("a recording waiting past the download's time limit is let go quietly while the download goes on; a later failure is still said", async () => {
+  for (const [failed, other] of [[false, false], [true, false], [true, true]]) {
+    const waits = [];
+    const h = harness({ installed: false, chosen: false, setTimer: (run, ms) => { if (ms > 60_000) waits.push(run); return setTimeout(() => {}, 0).unref(); } });
+    try {
+      h.voice.event({ type: "trail", at: 1, startedAt: 0.9 }); await tick();
+      h.voice.captured({ id: 1, what: "trail", path: PATH }, 1); h.recorded();
+      const file = h.started[0].options.record;
+      await tick();
+      assert.equal(waits.length, 1);
+      waits[0]();
+      await tick(); await tick();
+      assert.deepEqual(h.errors, [], "no failure while the download still runs");
+      assert.equal(existsSync(file), false);
+      assert.notEqual(h.preparing.at(-1), null, "the download's progress is still shown");
+      if (other) h.models.useOther();
+      if (failed) h.models.failInstall(); else h.models.cancelInstall();
+      await tick(); await tick();
+      assert.deepEqual(h.errors, failed && !other ? ["download"] : [], "a failure after the wait is said once; a cancel, or another model chosen meanwhile, stays quiet");
+      assert.equal(h.preparing.at(-1), null);
+    } finally { h.voice.close(); h.done(); }
+  }
 });
