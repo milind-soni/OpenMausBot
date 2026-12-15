@@ -454,6 +454,9 @@ describe("owner partition (audit H1, H2)", () => {
     const newer = { ...registration({ computer: true }), name: "Other desk" };
     broker.register(newer, { session: "laptop", person: alice.person }, other);
     expect(broker.lenders(alice.person, again.id)).toEqual({ sessions: [] });
+    await vi.advanceTimersByTimeAsync(40_001);
+    expect(broker.known(alice.person).find((known) => known.id === newer.id)).toMatchObject({ online: false, lent: true });
+    expect(broker.lenders(alice.person, newer.id)).toEqual({ sessions: [] });
     broker.disconnect(newer.id, "laptop", other, true);
     expect(broker.lenders(alice.person, again.id)).toEqual({ sessions: [] });
     expect(broker.lenders(alice.person, newer.id)).toEqual({ sessions: [] });
