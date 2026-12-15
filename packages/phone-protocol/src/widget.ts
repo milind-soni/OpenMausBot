@@ -621,6 +621,7 @@ export function widgetTakesOther(node: WidgetNode): boolean {
 export function parseWidgetInput(value: unknown): ParsedWidgetInput {
   let raw = value;
   if (typeof raw === "string") {
+    if (raw.length > WIDGET_LIMITS.bytes) return { ok: false, error: `widget: is ${raw.length} characters of JSON; keep it under ${WIDGET_LIMITS.bytes}.` };
     try {
       raw = JSON.parse(raw);
     } catch {

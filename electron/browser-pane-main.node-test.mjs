@@ -201,6 +201,21 @@ test("refuses a partition outside the pane pattern, and a profile without an egr
   assert.equal(electron.sessions.size, 0);
 });
 
+test("refuses to create a tab for non-web schemes", async () => {
+  const { send, posted, electron } = setup();
+  send({ op: "open", browser: "bot:a", partition: PARTITION, egress: 41000, downloads: DOWNLOADS, identity: "native" });
+  await tick();
+  send({ op: "create", browser: "bot:a", req: 2, url: "file:///etc/passwd" });
+  send({ op: "create", browser: "bot:a", req: 3, url: "data:text/html,<script>1</script>" });
+  send({ op: "create", browser: "bot:a", req: 4, url: "javascript:alert(1)" });
+  await tick();
+  assert.equal(posted.filter((message) => message.op === "created").length, 0);
+  assert.equal(electron.views.length, 0);
+  const refused = posted.filter((message) => message.op === "answer" && [2, 3, 4].includes(message.req));
+  assert.equal(refused.length, 3);
+  assert.ok(refused.every((message) => typeof message.error?.message === "string" && message.error.message.length > 0));
+});
+
 test("creates a sandboxed view per tab, attaches its debugger and relays its CDP both ways", async () => {
   const { send, last, electron, posted } = setup();
   send({ op: "open", browser: "bot:a", partition: PARTITION, egress: 41000, downloads: DOWNLOADS, identity: "native" });
@@ -614,6 +629,7 @@ test("writes an import's cookies into the pane partition and counts what Chromiu
   // A cookie Chromium would not hold, or another partition, never reaches cookies.set.
   send({ op: "set-cookies", req: 8, partition: "persist:someone-else", cookies: [cookie] });
   send({ op: "set-cookies", req: 9, partition: PARTITION, cookies: [{ ...cookie, value: "x".repeat(5000) }] });
+  send({ op: "set-cookies", req: 10, cookies: [cookie] });
   await tick();
   assert.equal(last("cookies-set").req, 7);
   const said = JSON.stringify([logged, posted.filter((message) => message.op !== "set-cookies")]);

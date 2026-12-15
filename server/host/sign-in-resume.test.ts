@@ -100,6 +100,77 @@ describe("createSignInResume", () => {
     expect(w.sent, "a second sign-in event has nothing left to send").toHaveLength(2);
   });
 
+  it("says which message it holds to send again, and when it lets one go unsent", async () => {
+    const w = world();
+    const held = vi.fn(), released = vi.fn();
+    const resume = createSignInResume({ ...w.deps, held, released });
+    const first = w.stuck("t-kai");
+    resume.waiting(first.wait);
+    expect(held).toHaveBeenLastCalledWith(first.wait);
+    w.tick(10);
+    const again = { ...first.wait, failedAt: first.wait.failedAt + 10 };
+    resume.waiting(again);
+    expect(released).toHaveBeenCalledWith(first.wait);
+    expect(held).toHaveBeenLastCalledWith(again);
+    w.row("t-kai", { role: "user", kind: "text", text: "never mind" });
+    w.tick(10);
+    await resume.signedIn("claude");
+    expect(w.sent).toEqual([]);
+    expect(released).toHaveBeenLastCalledWith(again);
+
+    const sent = vi.fn();
+    const rosa = w.stuck("t-rosa");
+    const quiet = createSignInResume({ ...w.deps, held, released: sent });
+    quiet.waiting(rosa.wait);
+    w.tick(10);
+    await quiet.signedIn("claude");
+    expect(w.sent).toHaveLength(1);
+    expect(sent, "a message sent again was never let go").not.toHaveBeenCalled();
+
+    const broken = w.stuck("t-broken");
+    const failing = createSignInResume({ ...w.deps, held, released, retry: async () => { throw new Error("no room"); } });
+    failing.waiting(broken.wait);
+    w.tick(10);
+    await failing.signedIn("claude");
+    expect(released, "a message that could not be sent again is let go").toHaveBeenLastCalledWith(broken.wait);
+
+    const late = w.stuck("t-late");
+    const expiring = createSignInResume({ ...w.deps, held, released });
+    expiring.waiting(late.wait);
+    w.tick(RESUME_WINDOW_MS + 1);
+    await expiring.signedIn("claude");
+    expect(released).toHaveBeenLastCalledWith(late.wait);
+
+    const ends: Array<{ ms: number; run: () => void }> = [];
+    const quietly = w.stuck("t-quiet");
+    const unattended = createSignInResume({ ...w.deps, held, released, expireAfter: (ms, run) => { ends.push({ ms, run }); } });
+    unattended.waiting(quietly.wait);
+    expect(ends.map((end) => end.ms)).toEqual([RESUME_WINDOW_MS]);
+    w.tick(RESUME_WINDOW_MS + 1);
+    ends[0]!.run();
+    expect(released, "the resume window ends with no sign-in at all").toHaveBeenLastCalledWith(quietly.wait);
+    expect(unattended.holds("t-quiet")).toBe(false);
+  });
+
+  it("still holds, sends and forgets messages when marking their rows fails", async () => {
+    const w = world();
+    const lines: string[] = [];
+    const broken = () => { throw new Error("disk full"); };
+    const resume = createSignInResume({ ...w.deps, held: broken, released: broken, log: (line) => lines.push(line) });
+    const kai = w.stuck("t-kai");
+    expect(() => resume.waiting(kai.wait)).not.toThrow();
+    expect(resume.holds("t-kai")).toBe(true);
+    w.tick(10);
+    await resume.signedIn("claude");
+    expect(w.sent.map(({ message }) => message.text)).toEqual(["Draft the plan"]);
+    const late = w.stuck("t-late");
+    resume.waiting(late.wait);
+    w.tick(RESUME_WINDOW_MS + 1);
+    await resume.signedIn("claude");
+    expect(resume.holds("t-late"), "an expired wait is dropped though its row could not be marked").toBe(false);
+    expect(lines.some((line) => line.includes("disk full"))).toBe(true);
+  });
+
   it("does nothing while the AI itself does not say it is signed in, and acts on the next sign-in", async () => {
     const w = world();
     const resume = createSignInResume(w.deps);

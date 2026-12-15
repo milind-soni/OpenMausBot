@@ -34,6 +34,7 @@ export function turnStdioMcpServers(turn: SendTurnInput, options: { schemaProfil
   add("browser", turn.integrations?.browser);
   add("data", turn.integrations?.data);
   add("email", turn.integrations?.email);
+  add("icloudcalendar", turn.integrations?.icloudcalendar);
   add("device", turn.integrations?.device);
   // Cua connections expose Cua Driver's own MCP server; a cloud turn runs on its boat, so none is mounted.
   add("computer", turn.integrations?.localComputer);
@@ -115,7 +116,7 @@ function stdioBearer(env: Record<string, unknown>, depth: number): string | null
   return null;
 }
 
-const HARNESS_KINDS = ["browser", "computer", "data", "email", "device"] as const;
+const HARNESS_KINDS = ["browser", "computer", "data", "email", "device", "icloudcalendar"] as const;
 
 /** OpenMausBot's own server behind a stdio proxy, as its HTTP endpoint on this server; null for any other server (the
  * person's, or one wrapped in a tool-selection gate). */

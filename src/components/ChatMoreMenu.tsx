@@ -1,5 +1,5 @@
 import { useMemo, useState, type JSX } from "react";
-import { Bug, Copy, Cpu, Download, Gauge, GraduationCap, List, ListChecks, Monitor, MoreHorizontal, RotateCcw, Search, SquarePen, Star, UserPlus, UserRound, Users } from "lucide-react";
+import { Bug, Copy, Cpu, Download, Gauge, GraduationCap, List, ListChecks, Monitor, MoreHorizontal, Pin, PinOff, RotateCcw, Search, SquarePen, Star, UserPlus, UserRound, Users } from "lucide-react";
 import { currentTaskBot, openBotThread, visibleMessages, type Bot } from "@/state/store";
 import { skillReviewEnabled } from "@/lib/feature-flags";
 import { useAdvancedMode } from "@/lib/interface-mode";
@@ -168,6 +168,12 @@ export function useChatMoreItems(profile: Bot, phoneHeader = false): { items: Si
       disabled: isMain,
       title: isMain ? t("sidebar.bot.simple.isMainThread") : undefined,
       onSelect: () => threadRowActions(profile.id, dispatch).onSetMain({ threadId: bot.threadId }),
+    } satisfies SidebarMenuItem] : []),
+    ...(openTask && !placed && !bot.switchingTo && profile.yourAccess !== "view" ? [{
+      key: "pin-thread",
+      label: t(openTask.pinned === true ? "chat.unpinThread" : "chat.pinThread"),
+      icon: openTask.pinned === true ? <PinOff size={16} /> : <Pin size={16} />,
+      onSelect: () => threadRowActions(profile.id, dispatch).onPin(openTask, openTask.pinned !== true),
     } satisfies SidebarMenuItem] : []),
     ...shareItems,
     {

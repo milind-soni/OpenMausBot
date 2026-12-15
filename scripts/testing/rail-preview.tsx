@@ -30,7 +30,7 @@ import "../../src/styles.css";
 // ?framecolor=today|app paints the frame in another colour to compare: the grey it had, or the app's own. ?frame=off is
 // the window with its frame turned off (macOS's traffic lights back in the sidebar's corner; Windows' own title bar, as
 // after the app started again), and ?framepending a Windows window whose frame was just turned off, until the app
-// starts again. ?settings=frame opens Settings at the window frame's switch. Each page starts with the sidebar at its
+// starts again. ?settings=frame opens Settings at the window frame's switch, ?settings=themes at the theme picker, open. Each page starts with the sidebar at its
 // own width.
 const params = new URLSearchParams(location.search);
 setAnalyticsEnabled(false);
@@ -225,7 +225,7 @@ if (params.has("railpage")) {
     // Windows' own title bar is drawn outside the page; this stands in for it, above the page.
     const bar = document.createElement("div");
     bar.setAttribute("aria-hidden", "true");
-    const dark = ["midnight", "foundry", "graphite", "dusk", "halloween", "diwali", "aurora"].includes(params.get("skin") ?? "midnight");
+    const dark = ["midnight", "foundry", "graphite", "dusk", "halloween", "diwali", "aurora", "classic-midnight"].includes(params.get("skin") ?? "midnight");
     bar.style.cssText = `position:fixed;inset:0 0 auto 0;height:31px;display:flex;align-items:center;z-index:100;font:12px "Segoe UI",sans-serif;padding-left:12px;${dark ? "background:#202020;color:#fff" : "background:#f3f3f3;color:#000"}`;
     bar.innerHTML = `<span style="flex:1">MausBot</span>${["\u2013", "\u2610", "\u2715"].map((glyph) => `<span style="width:46px;text-align:center">${glyph}</span>`).join("")}`;
     document.body.append(bar);
@@ -251,6 +251,8 @@ if (params.has("railpage")) {
       .then(() => {
         if (settings === "general") return document.querySelector("[data-settings-block='appearance']")?.scrollIntoView({ block: "start" });
         if (settings === "frame") return document.querySelector("[data-window-frame-switch]")?.scrollIntoView({ block: "center" });
+        // Settings → Appearance with the theme picker open, its tiles in view.
+        if (settings === "themes") return click("[data-settings-themes]").then(() => setTimeout(() => document.querySelector("[data-settings-block='themes']")?.scrollIntoView({ block: "center" }), 300));
         // The rail's switch closes the picture, with the sidebar's own rows above it.
         if (settings === "strip") return document.querySelector("[data-rail-switch]")?.scrollIntoView({ block: "end" });
         const shown = document.querySelector("[data-place-look], [data-place-picture]");
