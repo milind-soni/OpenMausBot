@@ -205,8 +205,8 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     return newest?.automation?.failed === true;
   };
 
-  const copyForPatch = (threadId: string, executionThreadId: string, originalId: string) =>
-    store.messagesFor(threadId).find((message) => message.automation?.executionThreadId === executionThreadId && message.automation.copyOf === originalId);
+  const matchesSource = (executionThreadId: string, originalId: string) => (message: Message) =>
+    message.automation?.executionThreadId === executionThreadId && message.automation.copyOf === originalId;
   const copyOf = (run: RoutineRun, threadId: string, originalId: string) =>
     store.messagesFor(threadId).find((message) => message.automation?.runId === run.id && message.automation.copyOf === originalId);
 
@@ -396,8 +396,10 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     if (change.type === "message.patch" && message.kind === "widget" && !message.automation) {
       const run = deps.routines()?.runForThread(change.threadId);
       const target = run?.target === "bot" ? destination(run) : null;
-      const copy = target && copyForPatch(target.threadId, change.threadId, message.id);
-      if (copy && !copy.widget?.settled) store.patchMessage(target.threadId, copy.id, { text: message.text, widget: { ...message.widget! } });
+      if (!target) return;
+      for (const copy of store.messagesFor(target.threadId).filter(matchesSource(change.threadId, message.id))) {
+        if (copy.kind === "widget" && !copy.widget?.settled) store.patchMessage(target.threadId, copy.id, { text: message.text, widget: { ...message.widget! } });
+      }
       return;
     }
     const option = message.kind === "options" && Boolean(message.card?.requestId);
@@ -418,7 +420,7 @@ export function createAutomationReports(deps: AutomationReportDeps) {
       }
       return;
     }
-    const copy = copyForPatch(target.threadId, change.threadId, message.id);
+    const copy = store.messagesFor(target.threadId).find(matchesSource(change.threadId, message.id));
     if (!copy) return;
     if (settled) {
       settleOptionCopy(target.threadId, change.threadId, copy, settled);

@@ -719,6 +719,34 @@ describe("automation reports", () => {
       expect(copy()).toMatchObject({ text: "Pick a day", widget: { settled: { label: "8 PM" } } });
     });
 
+    it("updates every unpressed copy of a widget when reports wait behind a busy chat", () => {
+      const f = fixture();
+      f.busy.add(f.main);
+      const first = f.finished("First report.");
+      f.reports.runSettled(first, `turn-${first.id}`);
+      const later = f.finished(null, "Inbox brief", { threadId: first.threadId });
+      f.store.patchTask(f.bot.id, later.threadId!, { routineRunId: later.id });
+      const original = show(f, later);
+      f.reports.runSettled(later, `turn-${later.id}`);
+      expect(f.added()).toHaveLength(0);
+      f.busy.delete(f.main);
+      f.reports.flush();
+
+      const copies = () => f.added().filter((message) => message.automation?.copyOf === original.id);
+      expect(copies().map((copy) => copy.automation?.runId)).toEqual([first.id, later.id]);
+      f.store.patchMessage(later.threadId!, original.id, { text: "Pick a day", widget: { ...widget("Pick a day"), rev: 1 } });
+      expect(copies().map((copy) => copy.text)).toEqual(["Pick a day", "Pick a day"]);
+
+      const pressed = copies()[0]!;
+      const settled = { ref: "a", label: "8 PM", tone: "submit", at: 1 } as const;
+      f.store.patchMessage(f.main, pressed.id, { widget: { ...pressed.widget!, settled } });
+      f.store.patchMessage(later.threadId!, original.id, { text: "Pick later", widget: { ...widget("Pick later"), rev: 2 } });
+      expect(copies()).toMatchObject([
+        { text: "Pick a day", widget: { rev: 1, settled } },
+        { text: "Pick later", widget: { rev: 2 } },
+      ]);
+    });
+
     it("keeps an earlier run's copy in step after a later run reuses its conversation", () => {
       const f = fixture();
       const run = f.finished("Done.");
