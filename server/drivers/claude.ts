@@ -437,8 +437,9 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       if (config.managed || config.endpointModels) return;
       try {
         const resolved = await withClaudeAccountModels(mergeLocalInject(readClaudeModelCatalog(catalogEnv), catalogEnv), { cli: config.cli, env: catalogEnv, hardened: botBox.hardensServerReads() });
-        if (resolved.options.length) models = withCliVersionGate(resolved, "claude", cliVersion); else unconfirmedModelCatalog(models);
+        if (resolved !== null && resolved.options.length) models = withCliVersionGate(resolved, "claude", cliVersion);
         await orgBlocks.refresh(true);
+        if (resolved === null || !resolved.options.length) unconfirmedModelCatalog(models);
       } catch { unconfirmedModelCatalog(models); }
       try { writeStartupModelCache(instanceId, models); } catch {}
     };

@@ -5,10 +5,16 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { DATA_DIR } from "../config.ts";
-import { readStartupModelCache, startupModelCachePath, writeStartupModelCache } from "../startup-model-catalog.ts";
+import { readStartupModelCache, readStartupModelCacheEntry, startupModelCachePath, writeStartupModelCache } from "../startup-model-catalog.ts";
 import { ClaudeDriver, readClaudeModelCatalog, STATIC_CLAUDE_MODELS } from "./claude.ts";
 import { mergeClaudeAccountModels } from "./claude-model-extras.ts";
 import { withClaudeAccountModels } from "./claude-sign-in.ts";
+
+/** A box above the small line, whatever machine runs the tests: the small box's own paths are tested with explicit sizes. */
+vi.mock("../box-memory.ts", async (original) => ({
+  ...await original<typeof import("../box-memory.ts")>(),
+  boxMemory: () => ({ bytes: 16 * 1024 ** 3, cgroupLimit: null }),
+}));
 
 const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "testing", "fake-claude-cli.ts");
 
@@ -322,11 +328,11 @@ describe("withClaudeAccountModels", () => {
     await expect(withClaudeAccountModels(Promise.resolve(catalog), { ...missing, small: true })).resolves.toBe(catalog);
   });
 
-  it("keeps the catalog when the account read cannot finish", async () => {
+  it("answers null when the account read cannot finish, separate from an empty answer", async () => {
     const catalog = { default: "a", options: [{ id: "a", label: "a" }] };
     await expect(
-      withClaudeAccountModels(Promise.resolve(catalog), { cli: join(tmpdir(), "omb-no-such-claude"), env: { ...process.env }, timeoutMs: 1_000 }),
-    ).resolves.toBe(catalog);
+      withClaudeAccountModels(Promise.resolve(catalog), { cli: join(tmpdir(), "omb-no-such-claude"), env: { ...process.env, OPENMAUSBOT_READ_ACCOUNT_MODELS: "1" }, timeoutMs: 1_000 }),
+    ).resolves.toBeNull();
   });
 });
 
@@ -353,6 +359,71 @@ describe("ClaudeDriver account model catalog", () => {
       expect(option).toEqual({ id: "claude-account-fable", label: "Claude Account Fable", custom: true });
       expect(instance.models.options.some((candidate) => candidate.id === "sonnet")).toBe(false);
       expect(instance.models.default).toBe(STATIC_CLAUDE_MODELS.default);
+    } finally {
+      await instance.dispose();
+    }
+  });
+
+  it("keeps the list it had when the account read fails, and saves it unconfirmed", async () => {
+    const home = mkdtempSync(join(tmpdir(), "omb-claude-models-failed-read-"));
+    scratchDirs.push(home);
+    vi.stubEnv("OPENMAUSBOT_READ_ACCOUNT_MODELS", "1");
+    const instance = await ClaudeDriver.create({
+      instanceId: "claude-models-failed-read",
+      displayName: "Claude",
+      environment: { HOME: home },
+      enabled: true,
+      config: { ...ClaudeDriver.defaultConfig(), cli: join(tmpdir(), "omb-no-such-claude") },
+    });
+    try {
+      await instance.startupModelRefresh;
+      const before = instance.models;
+      await instance.refreshModels!();
+      expect(instance.models).toEqual(before);
+      expect(readStartupModelCacheEntry("claude-models-failed-read")?.checkedAt).toBe(0);
+    } finally {
+      await instance.dispose();
+    }
+  });
+
+  it("follows the account's later answers: an empty one removes its models, a failed read keeps them", async () => {
+    const home = mkdtempSync(join(tmpdir(), "omb-claude-models-flip-"));
+    scratchDirs.push(home);
+    // The driver's read env is captured at create(), so a shim hands the fake each refresh's answer from a file.
+    const answers = join(home, "models.json");
+    const shim = join(home, "fake-claude.sh");
+    writeFileSync(shim, [
+      "#!/bin/sh",
+      `rows="$(cat ${JSON.stringify(answers)})"`,
+      `[ "$rows" = "EXIT" ] && exit 3`,
+      `FAKE_CLAUDE_MODELS="$rows" exec ${JSON.stringify(FAKE_CLI)} "$@"`,
+      "",
+    ].join("\n"), { mode: 0o755 });
+    const fable = { value: "claude-account-fable", resolvedModel: "claude-account-fable", displayName: "Claude Account Fable", description: "fixture" };
+    writeFileSync(answers, JSON.stringify([fable]));
+    vi.stubEnv("OPENMAUSBOT_READ_ACCOUNT_MODELS", "1");
+    const instance = await ClaudeDriver.create({
+      instanceId: "claude-models-flip",
+      displayName: "Claude",
+      environment: { HOME: home },
+      enabled: true,
+      config: { ...ClaudeDriver.defaultConfig(), cli: shim },
+    });
+    try {
+      await instance.startupModelRefresh;
+      const listed = () => instance.models.options.some((option) => option.id === "claude-account-fable");
+      await instance.refreshModels!();
+      expect(listed()).toBe(true);
+      writeFileSync(answers, "[]");
+      await instance.refreshModels!();
+      expect(listed()).toBe(false);
+      writeFileSync(answers, JSON.stringify([fable]));
+      await instance.refreshModels!();
+      expect(listed()).toBe(true);
+      writeFileSync(answers, "EXIT");
+      await instance.refreshModels!();
+      expect(listed()).toBe(true);
+      expect(readStartupModelCacheEntry("claude-models-flip")?.checkedAt).toBe(0);
     } finally {
       await instance.dispose();
     }
