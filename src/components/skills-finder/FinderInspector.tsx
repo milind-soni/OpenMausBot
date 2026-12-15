@@ -1,8 +1,9 @@
-import { AlertTriangle, Copy, FilePlus2, FolderOpen, Pencil, Save, Trash2, X } from "lucide-react";
-import { useEffect, useState, type PointerEvent } from "react";
+import { AlertTriangle, Code, Copy, Eye, FilePlus2, FolderOpen, Pencil, Save, Trash2, X } from "lucide-react";
+import { useEffect, useRef, useState, type PointerEvent } from "react";
 
 import { t } from "@/lib/i18n";
 import type { WorkspaceSkillItem } from "../../../shared/workspace-skills";
+import { MarkdownEditor, MarkdownView } from "../MarkdownEditor";
 import { Switch } from "../SettingsPrimitives";
 import { readSkillFileApi } from "./finder-api";
 import { SkillFileTree } from "./SkillFileTree";
@@ -72,12 +73,18 @@ export function FinderInspector({
   const [addingFile, setAddingFile] = useState(false);
   const [newFileName, setNewFileName] = useState("");
   const [error, setError] = useState("");
+  const [rawView, setRawView] = useState<boolean | null>(null);
+  const shownFile = useRef("");
+  shownFile.current = `${skill.id}:${selectedFile}`;
 
   useEffect(() => {
     let alive = true;
     setLoading(true);
     setError("");
     setEditing(false);
+    setRawView(null);
+    setContent("");
+    setDraft("");
     void readSkillFileApi(skill.id, selectedFile)
       .then((text) => {
         if (!alive) return;
@@ -95,6 +102,8 @@ export function FinderInspector({
     return () => { alive = false; };
   }, [skill.id, selectedFile]);
 
+  const isMarkdown = /\.(?:md|markdown)$/i.test(selectedFile);
+  const sourceShown = rawView ?? !skill.editable;
   const enabledHere = botContextId ? skill.enabled && !skill.botOff.includes(botContextId) : skill.enabled;
 
   const plugin = skill.plugin;
@@ -102,14 +111,17 @@ export function FinderInspector({
   const pluginOnHere = botContextId !== undefined && pluginSkillsOn.some((item) => !item.botOff.includes(botContextId));
 
   const save = async () => {
+    const saved = shownFile.current;
     setSaving(true);
     setError("");
     try {
       await onSaveFile(skill, selectedFile, draft);
-      setContent(draft);
-      setEditing(false);
+      if (shownFile.current === saved) {
+        setContent(draft);
+        setEditing(false);
+      }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t("skills.error.update"));
+      if (shownFile.current === saved) setError(cause instanceof Error ? cause.message : t("skills.error.update"));
     } finally {
       setSaving(false);
     }
@@ -276,6 +288,17 @@ export function FinderInspector({
         <section className="flex min-h-0 flex-1 flex-col gap-1.5">
           <div className="flex items-center justify-between">
             <span className="truncate text-[12px] font-medium text-ink-secondary">{selectedFile}</span>
+            {isMarkdown && !editing && !loading && (
+              <button
+                type="button"
+                aria-label={t(sourceShown ? "chat.showRenderedMarkdown" : "chat.showRawMarkdown")}
+                title={t(sourceShown ? "chat.showRenderedMarkdown" : "chat.showRawMarkdown")}
+                onClick={() => setRawView(!sourceShown)}
+                className="ms-auto me-1 flex items-center rounded-md p-1 text-ink-secondary hover:bg-ink/[0.06] hover:text-ink"
+              >
+                {sourceShown ? <Eye size={14} aria-hidden="true" /> : <Code size={14} aria-hidden="true" />}
+              </button>
+            )}
             {skill.editable && !editing && (
               <button
                 type="button"
@@ -312,6 +335,10 @@ export function FinderInspector({
           </div>
           {loading ? (
             <div className="rounded-xl bg-inset p-3 text-[12px] text-ink-tertiary">{t("skills.loading")}</div>
+          ) : editing && isMarkdown ? (
+            <MarkdownEditor value={draft} onChange={setDraft} onSave={() => void save()} ariaLabel={selectedFile} disabled={saving} />
+          ) : isMarkdown && !sourceShown ? (
+            <MarkdownView text={content} className="min-h-[160px] flex-1 overflow-auto" />
           ) : editing ? (
             <textarea
               dir="auto"

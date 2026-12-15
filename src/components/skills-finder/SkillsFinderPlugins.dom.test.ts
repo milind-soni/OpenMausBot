@@ -37,7 +37,9 @@ beforeEach(() => {
     const { pathname } = new URL(input, "http://x");
     const method = init?.method ?? "GET";
     requests.push(`${method} ${pathname}`);
-    const body = pathname.endsWith("/import") ? { skills: [], plugin: REVIEW } : { skills: [SKILL], computerLocations: [], linkedFolders: [], localAvailable: false };
+    const body = pathname.endsWith("/import") ? { skills: [], plugin: REVIEW }
+      : pathname.endsWith("/file") ? { content: "" }
+        : { skills: [SKILL], computerLocations: [], linkedFolders: [], localAvailable: false };
     return new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
   }));
   host = document.body.appendChild(document.createElement("div"));

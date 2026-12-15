@@ -336,6 +336,7 @@ and use it everywhere, rather than styling a one-off.
 | A switch | `Switch` from `src/components/SettingsPrimitives.tsx` |
 | Settings rows | `SettingsGroup`, `SettingRow`, `SettingsDisclosureRow` |
 | Bot panel rows | `src/components/bot-panel/rows.tsx` (`NavRow`, `SwitchRow`, `Segmented`, `ItemRow` and more) |
+| A Markdown file or note you edit | `MarkdownEditor` (formatting toolbar, Edit and Preview) and `MarkdownView` for the drawn text, both from `src/components/MarkdownEditor.tsx`; the format logic is in `src/lib/markdown-format.ts` |
 | A keyboard shortcut hint | `ShortcutHint` |
 | Copy to clipboard | `copyText` from `src/lib/copy-text.ts` |
 
