@@ -67,6 +67,21 @@ test("a capture becomes the screen pick a send carries, counted from its display
   assert.deepEqual(Object.keys(screenPick({ ...CAPTURE, what: "spot", path: undefined, app: undefined, windowTitle: undefined, element: undefined })).sort(), ["display", "kind", "point", "what"]);
 });
 
+test("a box dragged with the area keys becomes an area pick whose picture is the box alone", () => {
+  const boxed = { ...CAPTURE, what: "area", path: undefined, point: { x: -1700, y: 60 }, display: { x: -1920, y: -180, width: 1920, height: 1080 }, area: { x: -1800, y: 0, width: 200, height: 120 } };
+  const event = parsePointerLine(line(boxed));
+  assert.deepEqual(event.area, { x: -1800, y: 0, width: 200, height: 120 });
+  assert.equal(event.path, undefined);
+  const pick = screenPick(event);
+  assert.equal(pick.what, "area");
+  assert.deepEqual(pick.area, { x: 120, y: 180, width: 200, height: 120 });
+  assert.deepEqual(pick.pictureRect, pick.area, "the picture covers the box only");
+  for (const bad of [{ ...boxed, area: undefined }, { ...boxed, area: { x: 0, y: 0, width: 0, height: 10 } }, { ...boxed, area: { x: 0, y: 0, width: 10 } }]) {
+    assert.equal(parsePointerLine(line(bad)), null);
+  }
+  assert.equal(parsePointerLine(line({ ...CAPTURE, area: { x: 0, y: 0, width: 10, height: 10 } })).area, undefined, "only an area carries a box");
+});
+
 test("the input opens under what was pointed at, its left edge on it, else above; inside the work area", () => {
   const { inset, gap } = POINT_CARD;
   const size = { width: 300, height: 76 };
@@ -87,6 +102,9 @@ test("the input sits under a small element let go over, else under the trail, el
   assert.deepEqual(captureAnchor(CAPTURE), CAPTURE.element.rect);
   assert.deepEqual(captureAnchor({ ...CAPTURE, element: { rect: { x: 0, y: 0, width: 1400, height: 800 } } }), { x: 100, y: 190, width: 40, height: 22 });
   assert.deepEqual(captureAnchor({ ...CAPTURE, path: undefined, element: undefined }), { x: 136, y: 208, width: 8, height: 34 });
+  const area = { x: 300, y: 200, width: 400, height: 250 };
+  assert.deepEqual(captureAnchor({ ...CAPTURE, what: "area", path: undefined, point: { x: 500, y: 325 }, area, element: { role: "AXButton", rect: { x: 480, y: 315, width: 60, height: 20 } } }), area,
+    "the input sits by the box dragged, never over it");
 });
 
 test("development switches never reach a packaged app, and a picture is only taken from its own folder", () => {
@@ -219,7 +237,7 @@ test("a helper that cannot be found or built is asked for again later", async ()
 });
 
 function harness({ flag = true, available = true, trusted = false, localVoice = null, speech = null } = {}) {
-  const h = { requests: [], windows: [], opened: 0, logs: [], links: [], external: [], screenPane: 0, trusted, available, flag, tmp: mkdtempSync(path.join(os.tmpdir(), "omb-point-harness-")) };
+  const h = { requests: [], windows: [], opened: 0, logs: [], links: [], external: [], screenPane: 0, menus: 0, trusted, available, flag, tmp: mkdtempSync(path.join(os.tmpdir(), "omb-point-harness-")) };
   const { spawn, spawned } = fakeSpawn();
   const clock = fakeTimers();
   h.spawned = spawned;
@@ -269,7 +287,7 @@ function harness({ flag = true, available = true, trusted = false, localVoice = 
     openLink: link => h.links.push(link),
     openExternal: link => h.external.push(link),
     openScreenRecording: () => { h.screenPane += 1; },
-    tmpdir: h.tmp, env: {}, packaged: true,
+    tmpdir: h.tmp, env: {}, packaged: true, changed: () => { h.menus += 1; },
     ...(localVoice ? { localVoice, speech: speech ?? { start() {}, stop() {}, finish() {}, busy: () => false } } : {}),
   });
   h.helper = () => spawned.at(-1)?.proc;
@@ -314,6 +332,28 @@ test("the flag is read again while this computer's server is starting, then only
   assert.equal(h.requests.length, 10);
   assert.equal(h.spawned.length, 1);
   assert.equal(h.clock.timers.length, 0);
+  h.point.close();
+});
+
+test("the app's menu offers Point at something only while Show and tell runs, and it shows the crosshair without the keys", async () => {
+  const h = harness({ flag: false });
+  h.point.start();
+  await settle();
+  assert.equal(h.point.running(), false);
+  assert.equal(h.menus, 0, "the menu is not built again for nothing");
+  h.point.pointAt();
+  assert.equal(h.spawned.length, 0);
+  await h.point.set(true);
+  await settle();
+  assert.equal(h.point.running(), true);
+  assert.equal(h.menus, 1);
+  h.point.pointAt();
+  assert.deepEqual(JSON.parse(h.helper().written.at(-1)), { type: "point-at" });
+  h.available = false;
+  h.point.refresh();
+  await settle();
+  assert.equal(h.point.running(), false);
+  assert.equal(h.menus, 2, "going away takes it off the menu");
   h.point.close();
 });
 
