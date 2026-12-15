@@ -19,6 +19,8 @@ export const USER_ERROR = {
   "serverError.auth.desktopOrPaired": "forbidden: this change must come from the desktop app or a paired device",
   "serverError.auth.sharedServerServiceOnly":
     "forbidden: on this shared server a local request without a session may only use the service routes; sign in to change settings, people or access",
+  "serverError.auth.slackRelayTokenRequired":
+    "forbidden: this shared server's Slack worker routes need a relay token; set the x-openmausbot-relay-token header",
   "serverError.auth.proxyPair": "forbidden: this request came through a proxy (pair this device to use the server remotely)",
   "serverError.auth.loopbackPair": "forbidden: loopback host required (pair this device to use the server remotely)",
   "serverError.auth.lacksScope": "forbidden: this session lacks the {scope} scope",
