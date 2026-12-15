@@ -99,7 +99,8 @@ export function installTalk({ ipcMain, localOnly, localOrHome, BrowserWindow, ap
       try {
         panel = createTalkPanel({ t, BrowserWindow, screen, nativeImage, iconPath, theme, onOpen: logged("open", () => session.open()), onDismiss: logged("dismiss", () => session.dismiss()) });
         session = createTalkSession({
-          speech,
+          // The installed local model hears the talk shortcut too, through the same Speech helper's mic.
+          speech: voice ?? speech,
           server: createTalkServer({ request, prefs, starting, serverKey: () => (packaged ? dataDir() : devUrl) ?? "local" }),
           panel,
           voiceInUse: () => speech.busy() || callPresence.active(),

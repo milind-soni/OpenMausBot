@@ -87,6 +87,7 @@ export type AddCloudView =
     supported: boolean;
     canAdd: boolean;
     blocked?: import("./cloud-account.mjs").CloudAddBlock;
+    /** What may be bought, a team plan's trial as adding one starts it (see `trialUnknown`). */
     offer: import("./cloud-home.mjs").CloudOffer | null;
     /** How many Clouds of their own they have: the next one is suggested as "Cloud {count + 1}". */
     count: number;
