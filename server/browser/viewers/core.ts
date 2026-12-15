@@ -24,6 +24,7 @@ import type { HoldLimits } from "../hold.ts";
 import type { Tab } from "../tabs.ts";
 import { ACCEPT_OF, chooseOption, cursorAt, editableAt, selectAt, type SelectPopup } from "./popups.ts";
 import { DrawnView, type FrameMetadata } from "./drawn-view.ts";
+import { answerPick, type PagePick } from "./pick.ts";
 import { ViewerHold } from "./hold.ts"; import { covered } from "./cover.ts";
 import { fitsScreen, MIN_WINDOW_WIDTH, requestedSize, VIEWPORT_PRESETS, viewportFor, ZOOM_LIMITS, zoomedLayout, type ViewportSetting } from "./viewport.ts";
 
@@ -56,6 +57,7 @@ export type ViewerOutput =
   | { type: "status"; connected: boolean; screencasting: boolean; viewportWidth: number; viewportHeight: number }
   | { type: "clipboard"; text: string } | { type: "extensions"; extensions: InstalledExtension[] }
   | { type: "probe"; x: number; y: number; editable: boolean }
+  | { type: "picked"; id: string; pick: PagePick | null }
   | { type: "pointer"; phase: "move" | "click"; x: number; y: number; sequence: number }
   | { type: "fileChooser"; id: string; multiple: boolean; accept: string }
   | { type: "fileChooserClosed"; id: string }
@@ -112,8 +114,7 @@ export interface HubHost {
   showTab(tab: Tab): Promise<void>;
   download(id: string): Download | undefined;
   extensions(options?: ExtensionsOptions): InstalledExtension[]; // installed in this browser's profile with a page to open; empty where OMB keeps none
-  pinExtension(id: string, pinned: boolean): void; // the person's toolbar pins, kept in the profile's folder
-  desktop?(): boolean; // its window fills a display the person sees as it is, so no viewer sizes it
+  pinExtension(id: string, pinned: boolean): void; desktop?(): boolean; // toolbar pins, kept in the profile's folder; desktop: its window fills a display the person sees as it is, so no viewer sizes it
 }
 
 const num = (value: unknown, fallback = 0) => (typeof value === "number" && Number.isFinite(value) ? value : fallback);
@@ -816,6 +817,9 @@ export class ViewerHub {
       }
       case "frameCap":
         await viewer.setFrameCap(message.maxWidth, message.maxHeight);
+        return;
+      case "pick":
+        await answerPick(viewer, message, () => this.#hold.hides(viewer));
         return;
     }
     const tab = this.host.active();

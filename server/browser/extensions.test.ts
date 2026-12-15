@@ -186,7 +186,7 @@ describe("extension inputs", () => {
   function fake() {
     const events: string[] = [];
     const opened: string[] = [];
-    const tab = { navigate: async (url: string) => { opened.push(url); } };
+    const tab = { navigate: async (url: string) => { opened.push(url); return { url, status: null }; } };
     const host = {
       extensions: ({ icons = true }: ExtensionsOptions = {}) => {
         events.push(icons ? "list with icons" : "list");

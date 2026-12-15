@@ -9,6 +9,7 @@ import { writeFileAtomic } from "./atomic.ts";
 import type { InstanceConfigMap, ModelCatalog, ProviderInstance, RuntimeEvent, TextGenerationOptions } from "./contracts.ts";
 import type { ProviderRegistry } from "./harness/registry.ts";
 import type { ServiceCredential } from "./included-services.ts";
+import { TRIAL_CREDIT_NAME } from "../shared/trial-credit.ts";
 import { TRIAL_CREDIT_REFUSED, trialCreditEnds, trialCreditFailure, trialCreditRefusal, type TrialCreditEnd } from "./trial-credit.ts";
 
 export const CLOUD_CREDIT_INSTANCE = "trial-credit";
@@ -45,7 +46,7 @@ export function parseCreditModels(body: unknown): CreditModel[] {
 export function cloudCreditInstanceConfig(credential: ServiceCredential, models: readonly CreditModel[]): InstanceConfigMap {
   return {
     [CLOUD_CREDIT_INSTANCE]: {
-      driver: "openai-compat", displayName: "Trial credit · Claude", icon: CLOUD_CREDIT_ICON,
+      driver: "openai-compat", displayName: TRIAL_CREDIT_NAME, icon: CLOUD_CREDIT_ICON,
       config: { url: credential.api, apiKeyEnv: CREDIT_KEY_ENV, provider: "", model: models[0]!.id, managedModels: models.map(model => model.id) },
       environment: { [CREDIT_KEY_ENV]: credential.token },
     },

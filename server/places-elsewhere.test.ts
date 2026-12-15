@@ -156,6 +156,13 @@ describe("when the app couldn't read a place lately", () => {
     expect(many.roster("roster")).toMatch(/^- In the person's other places, not reachable from here \(if asked for one, say where it lives\): Bot 0, .*Bot 9 \(on Work laptop\); Ledger, Quill \(on Garage server\); and 3 more$/u);
   });
 
+  it("list_rooms says where unsynced rooms may live without claiming they exist", () => {
+    const here = createPlacesElsewhere({ dataDir: dataDir() });
+    expect(here.roomsHint()).toBe("");
+    here.write({ v: 1, self: { name: "Garage server", kind: "server" }, places: [LAPTOP, { ...CLOUD, away: true }] });
+    expect(here.roomsHint()).toBe("Rooms on another of the person's places (Work laptop) are not synced or reachable from here. Ask a bot on that place to list or post in them; an absent room here does not mean it does not exist elsewhere.");
+  });
+
   it("the roster line in the system prompt stays the same bytes as time passes, and never names a team's bots", () => {
     let now = 10 * HOUR;
     const here = createPlacesElsewhere({ dataDir: dataDir(), now: () => now });

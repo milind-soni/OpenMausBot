@@ -63,7 +63,7 @@ export function readRowStatus(row: FinishedThread, work?: WorkStatus | null): st
   return work?.label ?? t("inbox.settled.read");
 }
 
-export function FinishedThreads({ rows, faces, now, current, onOpen, work }: {
+export function FinishedThreads({ rows, faces, now, current, onOpen, work, className = "mx-1.5 mb-2" }: {
   /** Each work thread's status, by thread (use-room-work.ts). */
   work?: ReadonlyMap<string, WorkStatus>;
   /** From finishedThreads: the read conversations, without the ones the pinned section at the top already shows. */
@@ -75,13 +75,11 @@ export function FinishedThreads({ rows, faces, now, current, onOpen, work }: {
   /** The conversation the chat window has open, marked like a selected sidebar row. */
   current?: OpenThread;
   onOpen(row: FinishedThread): void;
+  className?: string;
 }) {
   if (!rows.length) return null;
   return (
-    <section data-inbox-finished aria-label={t("inbox.settled.readTitle")} className="border-t border-hairline/40 px-1.5 py-1.5">
-      <div className="flex items-center gap-1 px-2 py-0.5">
-        <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-ink-secondary">{t("inbox.settled.readTitle")}</span>
-      </div>
+    <section data-inbox-finished aria-label={t("inbox.settled.readTitle")} className={cn(className, "rounded-2xl bg-success/[0.07] p-1")}>
       {rows.map((row) => {
         const name = attentionOwnerName(row);
         const at = threadRecency(row.task);
@@ -96,7 +94,7 @@ export function FinishedThreads({ rows, faces, now, current, onOpen, work }: {
             <AttentionFace entry={row} faces={faces} Icon={CheckCircle2} iconClass="text-ink-tertiary" />
             <span className="min-w-0 flex-1">
               <span className="block truncate">{title}</span>
-              <span className="block truncate text-[11px] text-ink-secondary">
+              <span className="block truncate text-[12px] leading-4 text-ink-secondary">
                 {threadRowDetail(name, row.task, status)} · <time data-finished-when dateTime={new Date(at).toISOString()} title={formatUpdatedAt(at)}>{threadUpdatedLabel(at, now)}</time>
               </span>
             </span>

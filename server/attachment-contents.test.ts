@@ -76,22 +76,60 @@ describe("withAttachmentContents", () => {
     expect(run(text)).toBe(text);
   });
 
-  it("lists what it cannot inline, and inlines none of it", () => {
+  it("lists what it cannot inline, inlines none of it, and says why for each", () => {
     zip([
       { name: "big.txt", data: "x".repeat(17 * 1024) },
       { name: "locked.txt", data: "secret", flags: 1 },
       { name: "binary.dat", data: Buffer.from([0x41, 0, 0x42]) },
-      { name: "latin1.txt", data: Buffer.from([0xe9, 0x74, 0xe9]) },
+      { name: "controls.bin", data: Buffer.from([0xe9, 0x01, 0x02]) },
       { name: "bomb.txt", data: "0".repeat(1_000_000), declaredBytes: 100 },
     ]);
     const [contents] = envelopes(run(tag(ZIP)));
     expect(contents.files).toEqual([
-      { path: "big.txt", bytes: 17 * 1024 },
-      { path: "locked.txt", bytes: 6 },
-      { path: "binary.dat", bytes: 3 },
-      { path: "latin1.txt", bytes: 3 },
-      { path: "bomb.txt", bytes: 100 },
+      { path: "big.txt", bytes: 17 * 1024, skipped: expect.stringMatching(/over 16 KB/) },
+      { path: "locked.txt", bytes: 6, skipped: expect.stringMatching(/can't be opened here/) },
+      { path: "binary.dat", bytes: 3, skipped: expect.stringMatching(/^Not text/) },
+      { path: "controls.bin", bytes: 3, skipped: expect.stringMatching(/^Not text/) },
+      { path: "bomb.txt", bytes: 100, skipped: expect.stringMatching(/can't be opened here/) },
     ]);
+    expect(contents.note).toMatch(/says why in `skipped`/);
+  });
+
+  it("reads the text Windows saves as ANSI or Unicode, not only UTF-8", () => {
+    const words = "Teste 1: faça login e verifique a configuração.\n";
+    zip([
+      { name: "testes/teste1.txt", data: Buffer.from(words, "latin1") },
+      { name: "testes/teste2.txt", data: Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(words, "utf16le")]) },
+      { name: "testes/teste3.txt", data: Buffer.concat([Buffer.from([0xfe, 0xff]), Buffer.from(words, "utf16le").swap16()]) },
+      { name: "testes/teste4.txt", data: words },
+    ]);
+    const [contents] = envelopes(run(tag(ZIP)));
+    expect(contents.files.map(({ text, encoding }: { text?: string; encoding?: string }) => [text, encoding])).toEqual([
+      [words, "windows-1252"], [words, "utf-16le"], [words, "utf-16be"], [words, undefined],
+    ]);
+    writeFileSync(join(uploads, "11111111-2222-4333-8444-555555555555.txt"), Buffer.from(words, "latin1"));
+    expect(envelopes(run(tag("11111111-2222-4333-8444-555555555555.txt")))[0]).toEqual(expect.objectContaining({ text: words, encoding: "windows-1252" }));
+  });
+
+  it("keeps Windows-1252 text inside the budget once it grows into UTF-8", () => {
+    writeFileSync(join(uploads, "11111111-2222-4333-8444-555555555555.txt"), Buffer.alloc(64 * 1024, 0xe9));
+    zip([{ name: "late.txt", data: "LATE" }]);
+    const [txt, late] = envelopes(run(`${tag("11111111-2222-4333-8444-555555555555.txt")}\n${tag(ZIP)}`));
+    expect(late.files).toEqual([{ path: "late.txt", bytes: 4, text: "LATE" }]);
+    expect(txt.truncated).toBe(true);
+    expect(txt.text).toMatch(/^é+$/);
+    const zipSpent = Buffer.byteLength("late.txt") + 32 + Buffer.byteLength("LATE");
+    expect(Buffer.byteLength(txt.text)).toBe(64 * 1024 - zipSpent - ((64 * 1024 - zipSpent) % 2));
+  });
+
+  it("says a member's text was left out when the message's budget is spent", () => {
+    zip(Array.from({ length: 7 }, (_, index) => ({ name: `teste${index + 1}.txt`, data: `${index + 1}`.repeat(12_000) })));
+    const [contents] = envelopes(run(tag(ZIP)));
+    const inlined = contents.files.filter((file: { text?: string }) => file.text !== undefined);
+    const left = contents.files.filter((file: { skipped?: string }) => file.skipped);
+    expect(inlined.length).toBeGreaterThan(0);
+    expect(left.map((file: { path: string }) => file.path)).toEqual(["teste6.txt", "teste7.txt"]);
+    expect(left[0].skipped).toMatch(/already carries 64 KB/);
   });
 
   it("lists the first entries and counts the rest", () => {

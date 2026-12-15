@@ -33,6 +33,9 @@ describe("engine library", () => {
     expect(engineReady(instance({ snapshot: { state: "available", authenticated: false } }))).toBe(false);
     expect(engineReady(instance({ access: "custom", snapshot: { state: "available", authenticated: false } }))).toBe(true);
     expect(engineReady(instance({ access: "custom", snapshot: { state: "unavailable", authenticated: true } }))).toBe(false);
+    const minimax = instance({ instanceId: "minimax", driverKind: "minimax", access: "custom", install: { settings: "connections" }, snapshot: { state: "available", authenticated: false } });
+    expect(engineReady(minimax)).toBe(false);
+    expect(engineReady({ ...minimax, snapshot: { state: "available", authenticated: true } })).toBe(true);
   });
 
   it("keeps an installed Cline engine in setup until its provider is configured", () => {

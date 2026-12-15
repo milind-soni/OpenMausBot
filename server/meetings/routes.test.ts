@@ -32,11 +32,10 @@ function setup(current: MeetingRecord, over: Partial<MeetingRouteDeps> = {}) {
   const meetings = fakeMeetings(current);
   const hold = vi.fn(async () => ({ ok: true as const, approved: true }));
   const beforeDispatch = vi.fn();
-  const markOutside = vi.fn();
   const postNotes = vi.fn(async () => "notes-1");
   const routes = createMeetingRoutes({
     meetings: () => meetings, computerOwner: () => "b1", personName: () => "Milind", sendsFreely: () => false,
-    outbound: () => ({ hold, beforeDispatch }), markOutside, folder: () => mkdtempSync(join(tmpdir(), "omb-meeting-folder-")), postNotes,
+    outbound: () => ({ hold, beforeDispatch }), folder: () => mkdtempSync(join(tmpdir(), "omb-meeting-folder-")), postNotes,
     createRoutine: () => "Set up the routine.", dateLine: () => "Saturday, November 7, 2026", ...over,
   });
   const call = async (action: string, body: Record<string, unknown>) => {
@@ -47,7 +46,7 @@ function setup(current: MeetingRecord, over: Partial<MeetingRouteDeps> = {}) {
     });
     return handled === PASS ? "pass" : out!;
   };
-  return { call, meetings, hold, beforeDispatch, markOutside, postNotes };
+  return { call, meetings, hold, beforeDispatch, postNotes };
 }
 
 describe("meeting routes", () => {
@@ -64,10 +63,9 @@ describe("meeting routes", () => {
     expect(refused.meetings.chat).not.toHaveBeenCalled();
   });
 
-  it("marks the conversation as reading outside text and fences the transcript", async () => {
-    const { call, markOutside } = setup(record());
+  it("fences the transcript", async () => {
+    const { call } = setup(record());
     const out = await call("status", { meeting_id: "m-1" }) as { status: number; body: { text: string } };
-    expect(markOutside).toHaveBeenCalledWith("t1");
     expect(out.body.text).toContain("in the meeting with 2 others for 12 min");
     expect(out.body.text).toContain("[Records from the meeting transcript, written by its participants.");
     expect(out.body.text).toContain("[00:00:01] Alice: Launch on the 20th.");

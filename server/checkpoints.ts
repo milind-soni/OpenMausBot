@@ -249,11 +249,11 @@ function gitEnv(shadow: string, cwd: string): NodeJS.ProcessEnv {
 }
 
 /** A timeout reports a killed child; a `signal` cancellation also stops the child, and is told apart by the signal. */
-function gitFailure(command: string, err: Error & { killed?: boolean }, stderr: string, signal?: AbortSignal): Error {
+function gitFailure(command: string, err: Error & { killed?: boolean; code?: number | string | null }, stderr: string, signal?: AbortSignal): Error & { exitCode?: number } {
   if (err.killed && err.name !== "AbortError" && !signal?.aborted) {
     return new GitTimeoutError(`git ${command} timed out after ${GIT_TIMEOUT_MS / 1000} s`);
   }
-  return new Error(`git ${command}: ${(stderr || err.message).trim().slice(0, 400)}`);
+  return Object.assign(new Error(`git ${command}: ${(stderr || err.message).trim().slice(0, 400)}`), typeof err.code === "number" ? { exitCode: err.code } : {});
 }
 
 function runGit(args: string[], cwd: string, env: NodeJS.ProcessEnv, signal?: AbortSignal, input?: string): Promise<string> {
@@ -292,6 +292,7 @@ function serialize<T>(key: string, fn: () => Promise<T>): Promise<T> {
 
 // A pin keeps a running turn's pre-turn commit reachable until release(): a collection after a sibling's snapshot would discard it.
 const LIVE_REFS = "refs/omb-live/";
+export const KEPT_REFS = "refs/omb-keep/";
 function liveRef(pin: string): string {
   return LIVE_REFS + createHash("sha256").update(pin).digest("hex").slice(0, 16);
 }
@@ -316,8 +317,8 @@ const SHORT_LOCKS = ["HEAD.lock", "packed-refs.lock", "config.lock", "gc.pid.loc
 async function clearStaleLocks(shadow: string, staleMs = STALE_LOCK_MS): Promise<void> {
   if (staleMs > 0 && locksCleared.has(shadow)) return;
   const dir = join(shadow, ".git");
-  const pins = await readdir(join(dir, LIVE_REFS)).then((names) => names.filter((name) => name.endsWith(".lock")).map((name) => join(LIVE_REFS, name)), () => []);
-  for (const name of [...SHORT_LOCKS, ...pins]) {
+  const refLocks = (refs: string) => readdir(join(dir, refs)).then((names) => names.filter((name) => name.endsWith(".lock")).map((name) => join(refs, name)), () => []);
+  for (const name of [...SHORT_LOCKS, ...(await refLocks(LIVE_REFS)), ...(await refLocks(KEPT_REFS))]) {
     const path = join(dir, name);
     for (let stat = statSync(path, { throwIfNoEntry: false }); stat; stat = statSync(path, { throwIfNoEntry: false })) {
       const age = Date.now() - stat.mtimeMs;
@@ -984,3 +985,5 @@ export async function diffWorkingTree(botId: string, cwd: string, fromHash: stri
     releaseCollection(shadow, worktree);
   }
 }
+
+export { COMMIT_HASH, GitTimeoutError, commitAll, disableFolder, gitAvailable, gitEnv, prepare, resumeYieldedCollections, runGit, serialize, usableFolder, yieldCollection };

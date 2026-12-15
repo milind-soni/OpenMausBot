@@ -49,6 +49,14 @@ describe("readClaudeModelCatalog", () => {
     expect(STATIC_CLAUDE_MODELS.default).toBe("claude-sonnet-5-5");
   });
 
+  it("offers the older 4-series models after the current ones, so they sit behind Show all", () => {
+    const ids = STATIC_CLAUDE_MODELS.options.map((option) => option.id);
+    const older = ["claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6", "claude-opus-4-5", "claude-sonnet-4-6"];
+    expect(ids.slice(-older.length)).toEqual(older);
+    expect(STATIC_CLAUDE_MODELS.options.find((option) => option.id === "claude-opus-4-8")).toEqual({ id: "claude-opus-4-8", label: "Claude Opus 4.8" });
+    expect(STATIC_CLAUDE_MODELS.options.find((option) => option.id === "claude-sonnet-4-6")).toEqual({ id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6" });
+  });
+
   it("lists ANTHROPIC_MODEL from the instance environment when settings are missing", () => {
     const home = mkdtempSync(join(tmpdir(), "omb-claude-missing-home-"));
     scratchDirs.push(home);

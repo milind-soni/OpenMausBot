@@ -128,7 +128,12 @@ function refresh(dataDir: string, read: Read, now: Date): Read {
   try {
     fd = openSync(file, "r");
     const bytes = Buffer.alloc(size - read.size);
-    const got = readSync(fd, bytes, 0, bytes.length, read.size);
+    let got = 0;
+    while (got < bytes.length) {
+      const count = readSync(fd, bytes, got, bytes.length - got, read.size + got);
+      if (count === 0) break;
+      got += count;
+    }
     read.size += countLines(read, bytes.subarray(0, got));
     read.mtimeMs = mtimeMs;
     return read;
@@ -154,7 +159,7 @@ export function usageTotals(dataDir: string, now = new Date()): UsageTotals {
 }
 
 /** Counts a booked row from memory until its append lands, so the next cap check already sees it. */
-export function noteUsage(dataDir: string, row: Pick<UsageRow, "at" | "threadId" | "botId" | "costUsd" | "input" | "output" | "cachedInput">, written: Promise<boolean>): void {
+export function noteUsage(dataDir: string, row: Pick<UsageRow, "at" | "threadId" | "botId" | "model" | "costUsd" | "input" | "output" | "cachedInput">, written: Promise<boolean>): void {
   const entry = entryOf(row);
   if (!entry.usd && !entry.tokens) return;
   const key = usageRowKey(row);

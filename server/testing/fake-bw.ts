@@ -9,7 +9,7 @@ import type { BwResult, BwRun } from "../host/bitwarden-cli.ts";
 export interface FakeBwItem {
   id: string; name: string; type: 1 | 2; notes?: string | null; collectionIds?: string[];
   fields?: Array<{ name: string; value: string; type: 0 | 1 | 2 }>;
-  login?: { uris?: Array<{ uri: string }>; username?: string | null; password?: string | null; totp?: string | null };
+  login?: { uris?: Array<{ uri: string; match?: number | null }>; username?: string | null; password?: string | null; totp?: string | null };
 }
 
 export interface FakeBwAccount { clientId: string; clientSecret: string; password: string; email: string; items: FakeBwItem[] }

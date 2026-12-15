@@ -61,6 +61,38 @@ describe("extractCode", () => {
     expect(extractCode("Code", "Your code is 483920 (reference 1234567)", 6)).toEqual({ kind: "code", code: "483920" });
     expect(extractCode("Code", "Your code is 483920", 4)).toEqual({ kind: "none" });
   });
+
+  it("keeps a year-shaped sign-in code when the code word names it", () => {
+    expect(extractCode("Sign-in", "Your verification code is 2026.")).toEqual({ kind: "code", code: "2026" });
+    expect(extractCode("PIN", "Your one-time PIN is 1999.")).toEqual({ kind: "code", code: "1999" });
+    expect(extractCode("Sign-in", "Your verification code is 2026.", 4)).toEqual({ kind: "code", code: "2026" });
+    expect(extractCode("登录通知", "您的验证码为：2026。")).toEqual({ kind: "code", code: "2026" });
+    expect(extractCode("Código", "Seu código de verificação é 2026")).toEqual({ kind: "code", code: "2026" });
+  });
+
+  it("does not treat a sentence-ending period after a code word as a year label", () => {
+    expect(extractCode("Sign-in", "Enter the code. 2026 is our anniversary year. Your code is 483920.")).toEqual({
+      kind: "code",
+      code: "483920",
+    });
+  });
+
+  it("still ignores a year that only has a code word after it", () => {
+    expect(extractCode("Welcome", "Welcome to 2026. Your code is below.").kind).toBe("none");
+  });
+
+  it("does not let a subject code word label a year in the body ahead of the real code", () => {
+    expect(extractCode("Your sign-in code", "Welcome to 2026. Your code is 483920.")).toEqual({ kind: "code", code: "483920" });
+  });
+
+  it("does not let a year elsewhere on the same line as a real code make the mail ambiguous", () => {
+    expect(extractCode("Sign-in", "Your code is 483920. It expires at the end of 2026.")).toEqual({ kind: "code", code: "483920" });
+    expect(extractCode("Sign-in", "Your code is 483920 and the offer ends in 2026.")).toEqual({ kind: "code", code: "483920" });
+    expect(extractCode("Sign-in", "Enter this code to sign in. Thanks for being with us since 2019. 483920")).toEqual({
+      kind: "code",
+      code: "483920",
+    });
+  });
 });
 
 describe("senderDomain", () => {
