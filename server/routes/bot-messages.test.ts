@@ -1341,7 +1341,8 @@ describe("putting a turn's files back", () => {
     const request = store.appendMessage(threadId, { role: "user", kind: "text", text: "Tidy the report" });
     const step = digestOf(store, threadId, bot.id, "turn-latest", { kept: true });
     store.patchMessage(threadId, step.id, { requestMessageId: request.id });
-    expect(await edit(request.id, { threadId, text: request.text, redoTurnId: "turn-latest" })).toMatchObject({ status: 409, body: { error: "only the latest step can be redone" } });
+    expect(await edit(request.id, { threadId, text: request.text, redoTurnId: "turn-latest" })).toMatchObject({ status: 409, body: { error: "the step's files were put back, but the chat changed meanwhile, so it was not run again — Undo on the step reverses the put back" } });
+    expect(store.messagesFor(threadId).find((msg) => msg.id === step.id)?.digest?.files).toMatchObject({ putBack: true });
     expect(state.started).toEqual([]);
   });
 

@@ -60,6 +60,7 @@ export const USER_ERROR = {
   "serverError.chat.busyEdit": "the thread is working — stop it before editing",
   "serverError.chat.busyVersion": "the thread is working — stop it before switching versions",
   "serverError.chat.notLatestStep": "only the latest step can be redone",
+  "serverError.chat.redoFilesBackNotRun": "the step's files were put back, but the chat changed meanwhile, so it was not run again — Undo on the step reverses the put back",
   "serverError.files.botBusy": "a bot is working — wait for it to finish before putting files back",
   "serverError.files.notKept": "this turn's files were not kept",
   "serverError.files.alreadyPutBack": "these files are already put back",

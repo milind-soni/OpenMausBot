@@ -60,6 +60,5 @@ export async function redoStep(store: Pick<Store, "activePath">, putBackTurnFile
   const answer = await putBackTurnFiles(bot, turnId, false, anyBotBusy);
   if (answer.status !== 200) return answer;
   // The person may have switched versions, or a turn started, while the files went back; startTurn below marks this thread busy.
-  if (!latestStep()) return notLatest;
-  return threadBusy() ? { status: 409, body: userError("serverError.chat.busyEdit") } : null;
+  return latestStep() && !threadBusy() ? null : { status: 409, body: userError("serverError.chat.redoFilesBackNotRun") };
 }
