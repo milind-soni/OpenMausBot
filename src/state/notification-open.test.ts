@@ -223,6 +223,27 @@ describe("live updates during a thread switch", () => {
     expect(ids()).toEqual(heldUnread ? ["question", "reply"] : ["question", "reply", "later"]);
   });
 
+  it.each([false, true])("keeps the snapshot reply unless a later branch is selected (later switch: %s)", async (switchAgain) => {
+    const threadId = "left-behind";
+    const finish = await begin(threadId, true);
+    const branch = { ...reply, id: "B", at: 30 };
+    const child = { ...reply, id: "C", parentId: "B", at: 40 };
+    stream().send({ kind: "message", threadId, message: branch });
+    stream().send({ kind: "thread", threadId, activeLeafId: "B" });
+    stream().send({ kind: "message", threadId, message: child });
+    flush();
+    expect(ids()).toEqual(["question", "B", "C"]);
+    const snapshot = json({ bot: { ...server, messages: [question, reply, branch, child], activeLeafId: "C" } });
+    if (switchAgain) {
+      stream().send({ kind: "thread", threadId, activeLeafId: reply.id });
+      stream().send({ kind: "message", threadId, message: child });
+      flush();
+    }
+    await finish(snapshot);
+    expect(scoutNow().messages.map((message) => message.id)).toEqual(["question", "reply", "B", "C"]);
+    expect(ids()).toEqual(switchAgain ? ["question", "reply"] : ["question", "B", "C"]);
+  });
+
   it("replays patches and the selected branch in order without duplicating messages", async () => {
     const threadId = "left-behind";
     const finish = await begin(threadId);

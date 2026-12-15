@@ -1,6 +1,6 @@
 import { branchLeafFrom, branchPath } from "../../shared/conversation-branch";
 import { botShowsUnread } from "@/lib/bot-unread";
-import type { AppState, Bot, Group, Message, Task } from "./store";
+import type { Action, AppState, Bot, Group, Message, Task } from "./store";
 
 export function switchedBot(previous: Bot, snapshot: Bot): Bot {
   return {
@@ -10,6 +10,19 @@ export function switchedBot(previous: Bot, snapshot: Bot): Bot {
     messages: snapshot.messages ?? [], hasMore: snapshot.hasMore,
     awaitingThreadSnapshot: false, switchingTo: undefined,
   };
+}
+
+export function replaySwitchEvents(state: AppState, snapshot: Bot, frames: AppState["backgroundThreadEvents"][string], reduce: (state: AppState, action: Action) => AppState): AppState {
+  const snapshotPath = new Set(branchPath(snapshot.messages ?? [], snapshot.activeLeafId).map((message) => message.id));
+  let replayedBranch = false;
+  for (const frame of frames) {
+    if (frame.type === "threadActive") replayedBranch = true;
+    if (frame.type === "messageAdded" && snapshotPath.delete(frame.message.id) && replayedBranch
+      && frame.message.parentId && frame.message.parentId === state.bots.find((bot) => bot.id === snapshot.id)?.activeLeafId) {
+      state = reduce(state, { type: "threadActive", threadId: frame.threadId, activeLeafId: frame.message.id });
+    } else state = reduce(state, frame);
+  }
+  return state;
 }
 
 export function reconcileSwitchRead(bot: Bot, atStart: Task | undefined, current: Task | undefined, shown: boolean): Bot {
