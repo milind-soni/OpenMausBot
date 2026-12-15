@@ -1941,10 +1941,16 @@ describe("a code block far from the screen", () => {
 describe("an inline local image in one part of a message", () => {
   beforeAll(async () => { await ensureChatKatex(); });
 
-  const intros = ["", "See $$x^2$$ now.\n\n", "See $$x^2$$ now.\r\n\r\n"];
-  it.each(intros)("uses the image offset in the whole message after %j", async (intro) => {
+  const options = "$$\nx^2\n\n- total\n\n$$\nOptions\n\n+ Plan 1\n+ Plan 2\n$$\nz\n$$\n\n";
+  it.each([
+    ["", "", ""],
+    ["See $$x^2$$ now.\n\n", "", "x^2"],
+    ["See $$x^2$$ now.\r\n\r\n", "", "x^2"],
+    [options, "\n\n$$", "x^2 - total"],
+    [options.replaceAll("\n", "\r\n"), "\r\n\r\n$$", "x^2 - total"],
+  ])("uses the image offset in the whole message after %j", async (intro, tail, formula) => {
     const image = "![Chart](file:///work/chart.png)";
-    const part = intro + image;
+    const part = intro + image + tail;
     const message = `Numbers:\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n${part}`;
     const host = document.createElement("div");
     document.body.append(host);
@@ -1958,7 +1964,7 @@ describe("an inline local image in one part of a message", () => {
       await vi.waitFor(() => expect(host.querySelector("img")?.getAttribute("src")).toBe(
         `/api/threads/thread-1/messages/message-1/file?preview=1&ref=${message.indexOf(image)}`,
       ));
-      if (intro) expect(host.querySelector("annotation")?.textContent).toBe("x^2");
+      if (formula) expect(host.querySelector("annotation")?.textContent?.trim().replace(/\s+/g, " ")).toBe(formula);
     } finally {
       await act(async () => root.unmount());
       host.remove();

@@ -267,6 +267,32 @@ describe("a reply's Markdown while it streams", () => {
     check(reply);
   });
 
+  it.each(["a", "\\frac{a}{b}"])("keeps the products in a single closed display starting with %s", async (start) => {
+    await ensureChatKatex();
+    const text = "$$\n" + start + "\n\n+ ab xy\n+ cd xy\n\n$$";
+    draw(text, true);
+    expect(host.querySelector(".katex-display annotation")?.textContent?.trim().replace(/\s+/g, " ")).toBe(start + " + ab xy + cd xy");
+    expect(host.querySelector("li")).toBeNull();
+    whole(text);
+  });
+
+  it.each(["z", "ab xy"])("keeps paired displays and their list when a third starts after %s", async (last) => {
+    await ensureChatKatex();
+    const closed = "$$\nx^2\n\n- total\n\n$$\nA\n\n+ 1\n$$\n" + last + "\n$$";
+    for (const tail of ["", "\n\n$$", "\n\n$$\na", "\n\n$$\na\n$$\n\n$$"]) {
+      const text = closed + tail;
+      draw(text, true);
+      const math = host.querySelectorAll(".katex-display annotation");
+      expect(Array.from(math, (node) => node.textContent?.trim().replace(/\s+/g, " "))).toEqual(
+        tail.includes("a\n$$") ? ["x^2 - total", last, "a"] : ["x^2 - total", last],
+      );
+      expect(host.querySelector("li")?.textContent).toBe("1");
+      whole(text);
+    }
+  });
+
+
+
   it("keeps a list before an uppercase variable and its sum", async () => {
     await ensureChatKatex();
     const text = "$$\nx^2\n\n- item\n\n$$\nZ\n\n+ 1\n+ 2\n$$";
