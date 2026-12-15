@@ -70,7 +70,7 @@ export interface HandoffView {
   outcome?: Outcome;
   outcomeDetail?: string;
   question?: string;
-  /** Parked at Full access on a question its requester answers, not the person (`Assignment.decide`). */
+  /** Parked on a question its requester answers, not the person (`Assignment.decide`). */
   decide?: { default?: string };
   /** The answer its next turn carries, and who gave it when the person did not. */
   answer?: string;
@@ -163,8 +163,10 @@ export interface CoordinatorHost {
   park(node: HandoffView, question: string, restored?: boolean): void;
   /** Below Full access the bot that handed this work on answers a question its delegate asks at `level` when it could have
    * decided it itself: its own level is at least `level`, it may reach that thread, it is not the asker, it can take a
-   * turn for this one, and it has not answered this work once already. Absent, false or a throw: the person. */
-  answersDelegates?(node: HandoffView, requester: HandoffView, level: Level): boolean;
+   * turn for this one, and it has not answered this work once already. Security: only `question` as the turn asked it
+   * with an ask tool whose request reads as one plain question (its type known from the request, not its words); a typed
+   * question of unknown type is the person's. Absent, false or a throw: the person. */
+  answersDelegates?(node: HandoffView, requester: HandoffView, level: Level, question: string): boolean;
   /** Handed-off work has waited a day on the person; it closes at `closesAt` if nobody answers. Called once for each wait. */
   remind?(node: HandoffView, closesAt: number): void;
   /** `node` resumes after `child`, handed off by it, was refused by its AI's usage limit: whether `node`'s conversation is
@@ -229,6 +231,9 @@ export interface Coordinator {
   answerNode(id: string, text: string, by?: Answerer): boolean;
   /** A bot already answered a question this work was parked on, or the live question card its turn waited on. */
   answeredByBot(id: string): boolean;
+  /** A question of this work that its requester was to decide went to the person instead, as it was left unanswered:
+   * "waiting" while the work still waits on that question, "settled" once it moved on. */
+  wentToPerson(id: string): "waiting" | "settled" | undefined;
   /** A bot answered the live question card this work's turn waited on; the turn took the answer and goes on running. */
   recordBotAnswer(id: string, botId: string): void;
   answerRoot(id: string, text: string): boolean;

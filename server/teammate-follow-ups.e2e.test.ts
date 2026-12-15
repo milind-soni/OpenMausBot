@@ -19,9 +19,9 @@ import { spareServers } from "./testing/spare-server.ts";
 const SETTLED = "Your downstream room requests have settled.";
 const REPORT_FROM_MIRA = "[From @Mira (bot) · report on assignment";
 const QUESTION_FROM_MIRA = "[From @Mira (bot) · question on assignment";
-// Mira's question is one only the person may authorize below Full access (making the tag public): a question Clive could
-// decide itself would go to Clive, not the person (docs/runtime-contract.md).
-const ASKED = "which repository? The tag gets published there.";
+// Mira's question is a typed NEEDS INPUT line, which carries no type of its own: below Full access it waits on the person,
+// not on Clive.
+const ASKED = "which repository?";
 
 
 type Row = Record<string, any>;

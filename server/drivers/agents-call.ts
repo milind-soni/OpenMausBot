@@ -807,6 +807,9 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     const memoryHits = Array.isArray(r.memoryHits) ? r.memoryHits.filter(jsonRecord) : [];
     const teamHits = Array.isArray(r.teamHits) ? r.teamHits.filter(jsonRecord) : [];
     const memoryBlock = memorySearchText(memoryHits, teamHits);
+    if (args.scope === "team" && r.teamMemoryDisabled === true && !teamHits.length) {
+      return { text: "Memory is off for this bot, so team memory cannot be read or searched." };
+    }
     const asked = q ? `matches "${q}"` : `is there since ${since}${until ? ` until ${until}` : ""}`;
     if (!hits.length && !memoryHits.length && !teamHits.length) {
       return { text: q

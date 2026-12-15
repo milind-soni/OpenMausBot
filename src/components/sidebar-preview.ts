@@ -60,16 +60,19 @@ function quotedLine(messages: readonly Message[], last: Message, advanced: boole
   return last;
 }
 
+/** A question, approval or proposal card by what it asks, or by how it was settled; MausBot's intro by its first line, as each mode's intro says it. */
+function optionCardPreview(last: Message, name: string, chiefOfStaff: boolean, advanced: boolean): string {
+  if (last.helperIntro) return t(advanced ? "helperIntro.title" : chiefOfStaff ? "helperIntro.hello" : "helperIntro.hi.helper", { name });
+  const card = last.card!;
+  return (card.requestId && card.tool && !card.questionRequest && approvalCardOutcome(card)) || card.title;
+}
+
 /** The conversation's newest line as a preview shows it, whatever the bot is doing now. */
 export function lastLine(bot: Bot, visible: Message[], instances: InstanceInfo[], advanced: boolean): string {
   const newest = lastPreviewable(visible);
   if (!newest) return "";
   const last = quotedLine(visible, newest, advanced);
-  if (last.kind === "options" && last.card) {
-    // MausBot's intro by its first line, as each mode's intro says it.
-    if (last.helperIntro) return t(advanced ? "helperIntro.title" : bot.chiefOfStaff ? "helperIntro.hello" : "helperIntro.hi.helper", { name: bot.name });
-    return (last.card.requestId && last.card.tool && !last.card.questionRequest && approvalCardOutcome(last.card)) || last.card.title;
-  }
+  if (last.kind === "options" && last.card) return optionCardPreview(last, bot.name, Boolean(bot.chiefOfStaff), advanced);
   if (last.kind === "activity" && last.tool) return activityPreview(last.tool, botEngine(bot, instances), last.dataResult, advanced);
   if (last.kind === "connector" && last.connector) return sidebarConnectorPreview(last.connector, t);
   if (last.kind === "routine.run" && last.routineRun) return automationRunPreview(last.routineRun);
@@ -115,7 +118,9 @@ export function groupPreview(group: Group, bots: Bot[], instances: InstanceInfo[
       ? sidebarGoalRunPreview(last.goalRun)
       : last.kind === "connector" && last.connector
         ? sidebarConnectorPreview(last.connector, t)
-        : (last.text ?? "");
+        : last.kind === "options" && last.card
+          ? optionCardPreview(last, last.from?.name ?? "", false, advanced)
+          : (last.text ?? "");
   const readable = plainPreviewText(citationPreviewText(text));
   if (last.role === "user") return t("sidebar.preview.you", { text: readable });
   return last.from ? `${last.from.name}: ${readable}` : readable;
