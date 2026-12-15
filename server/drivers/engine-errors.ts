@@ -3,7 +3,7 @@
 // sentence keeps the words classifyError (retry.ts) reads, so retries, account switching and health codes are unchanged.
 import type { ServerText } from "../../shared/server-text.ts";
 import { TRIAL_CREDIT_NAME } from "../../shared/trial-credit.ts";
-import { noticeFailure } from "../chat-notices.ts";
+import { noticeFailure, noticePlan } from "../chat-notices.ts";
 import { redactSecretsInText } from "../redact.ts";
 import { hostTimeZone } from "../turn-clock.ts";
 import { toolCountLimitFromError } from "../tool-count-limit.ts";
@@ -130,7 +130,7 @@ export function engineFailure(
   const code = http ? `HTTP ${http}` : null;
   if (what === "usage_limit") {
     const params = { provider, detail: detail(says) };
-    const ours = provider === TRIAL_CREDIT_NAME;
+    const ours = provider === TRIAL_CREDIT_NAME || !noticePlan();
     if (resetsAt) {
       let zone = timeZone ?? hostTimeZone();
       try { new Intl.DateTimeFormat("en-US", { timeZone: zone }); } catch { zone = "UTC"; }

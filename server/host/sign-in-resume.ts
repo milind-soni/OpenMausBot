@@ -89,6 +89,15 @@ export function createSignInResume(deps: SignInResumeDeps) {
   const queuedPasses = new Map<string, Promise<void>>();
   const rechecks = new Map<string, { ms: number; armed: boolean; unanswered: number }>();
 
+  /** A hook only rewords a row: its failure never stops a resume pass, a prune or a refused turn's clean-up. */
+  const hook = (which: "held" | "released", wait: SignInWait): void => {
+    try {
+      deps[which]?.(wait);
+    } catch (error) {
+      log(`sign-in resume: could not mark ${wait.threadId}'s message ${which}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+
   const releaseWaitActivity = (wait: SignInWait): void => {
     if (waiting.some((other) => other.botId === wait.botId && other.threadId === wait.threadId)) return;
     if (deps.busy(wait.botId, wait.threadId)) return;
@@ -103,7 +112,7 @@ export function createSignInResume(deps: SignInResumeDeps) {
     waiting = waiting.filter((wait) => {
       if (at - wait.failedAt < RESUME_WINDOW_MS) return true;
       expired.push(wait);
-      deps.released?.(wait);
+      hook("released", wait);
       return false;
     });
     notices = notices.filter((notice) => at - notice.at < NOTICE_TTL_MS);
@@ -227,7 +236,7 @@ export function createSignInResume(deps: SignInResumeDeps) {
         }
       }
       waiting = waiting.filter((other) => other !== wait);
-      if (!sent) deps.released?.(wait);
+      if (!sent) hook("released", wait);
       if (!message) releaseWaitActivity(wait);
       save();
     }
@@ -268,8 +277,8 @@ export function createSignInResume(deps: SignInResumeDeps) {
       const replaced = waiting.filter((other) => !sending.has(other) && other.botId === wait.botId && other.threadId === wait.threadId);
       waiting = waiting.filter((other) => !replaced.includes(other)).concat(wait);
       save();
-      for (const other of replaced) deps.released?.(other);
-      deps.held?.(wait);
+      for (const other of replaced) hook("released", other);
+      hook("held", wait);
       expireLater(wait);
       return signedInSince(wait.selection.instanceId, wait.failedAt) ? pass(wait.selection.instanceId) : undefined;
     },

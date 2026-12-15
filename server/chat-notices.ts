@@ -26,6 +26,9 @@ export const CHAT_NOTICE = {
   "chat.notice.claudeLimitResets": "Your Claude {limit} is used up. It resets {resets}. This is Claude's limit, not your {app} plan. For now, {meanwhile}.",
   "chat.notice.claudeLimitSaid": "Your Claude {limit} is used up (Claude says: \"{said}\"). This is Claude's limit, not your {app} plan. For now, {meanwhile}.",
   "chat.notice.claudeLimit": "Your Claude {limit} is used up. This is Claude's limit, not your {app} plan. For now, {meanwhile}.",
+  "chat.notice.claudeLimitNoPlanResets": "Your Claude {limit} is used up. It resets {resets}. For now, {meanwhile}.",
+  "chat.notice.claudeLimitNoPlanSaid": "Your Claude {limit} is used up (Claude says: \"{said}\"). For now, {meanwhile}.",
+  "chat.notice.claudeLimitNoPlan": "Your Claude {limit} is used up. For now, {meanwhile}.",
   "chat.notice.part.fiveHourLimit": "5-hour limit",
   "chat.notice.part.weeklyLimit": "weekly limit",
   "chat.notice.part.weeklyOpusLimit": "weekly Opus limit",
@@ -138,6 +141,8 @@ export const CHAT_NOTICE = {
   "chat.notice.engineSignedOut": "{name} is signed out.",
   "chat.notice.cloudNotSignedIn": "{name} isn't signed in on My Cloud yet.",
   "chat.notice.cloudNotSignedInResends": "{name} isn't signed in on My Cloud yet. Once you sign in, your message is sent again by itself.",
+  "chat.notice.teamCloudNotSignedIn": "{name} isn't signed in on {team} yet.",
+  "chat.notice.teamCloudNotSignedInResends": "{name} isn't signed in on {team} yet. Once you sign in, your message is sent again by itself.",
   "chat.notice.engineOwnSignIn": "{name} runs on each person's own Claude subscription here. Sign in with your own Claude account in Settings → AI, or ask an admin to connect a Claude API key.",
   "chat.notice.engineOwnSignInShared": "Team chats can't use a personal Claude plan. Add a Claude API key for the team, or chat with this bot privately.",
   "chat.notice.failoverSignedInAgain": "{engine} is signed in again, so this conversation is back on {engine}.",
@@ -190,11 +195,20 @@ export const CHAT_NOTICE = {
 export type ChatNoticeKey = keyof typeof CHAT_NOTICE;
 
 let product = "MausBot";
+let plan = true;
 
 /** The product's name a notice's `{app}` stands for, once the brand is read. */
 export function setNoticeProduct(name: string): void {
   product = name;
 }
+
+/** Whether this server is used on a plan of the product's: a Cloud, a hosted workspace or the desktop app. A server its
+ * operator runs has none, so a limit's words never set it apart from one. */
+export function setNoticePlan(has: boolean): void {
+  plan = has;
+}
+
+export const noticePlan = (): boolean => plan;
 
 /** `params` with the product's name, when `key`'s words name it: a client and a phone then word it as the server did. */
 export function productParams<Params extends ServerTextParams>(key: ChatNoticeKey, params?: Params): Params | undefined {

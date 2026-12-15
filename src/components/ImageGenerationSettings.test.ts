@@ -255,6 +255,14 @@ describe("Image generation settings", () => {
     expect(asked).toMatchObject({ row: "modelgo" });
   });
 
+  it("does not offer OpenAI image models that OpenAI has shut down", async () => {
+    await mount({ configured: true, ready: true, primary: { provider: "openai", model: "gpt-image-2.6-flare", configured: true }, fallback: null });
+    const ids = options("Base provider model").map(([, id]) => id);
+    expect(ids).toEqual(expect.arrayContaining(["gpt-image-2.6-sunburst", "gpt-image-2.6-flare", "gpt-image-2"]));
+    expect(ids).not.toContain("gpt-image-1");
+    expect(ids).not.toContain("gpt-image-1-mini");
+  });
+
   it("offers no Test before the provider is connected", async () => {
     const view = await mount({ configured: false, ready: false, primary: { provider: "openai", model: "gpt-image-2", configured: false }, fallback: null });
     expect([...view.querySelectorAll("button")].some((item) => item.textContent === "Test")).toBe(false);
