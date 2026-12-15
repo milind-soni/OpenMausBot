@@ -89,7 +89,6 @@ it("materializes only granted, unshadowed library skills, retaining the old list
   expect(library.librarySkillsForBot(bot, [...assigned, "i-private-only"], owned, dataDir)
     .find((skill) => skill.name === "i-private-only")).toMatchObject({ enabled: false });
 
-  // No persistent permission or integrity cache: external edits must disable an eligible skill immediately.
   writeFileSync(skillFile("h-tampered"), "Changed after review.");
   writeFileSync(join(library.librarySkillDirectory(root, "j-side-file"), "references", "guide.md"), "Changed after review.");
   expect(resolve()).toEqual(baseline());
