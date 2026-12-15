@@ -3,6 +3,7 @@ import type { PointedItem } from "../../shared/file-comment.js";
 import type { FollowUp } from "../../shared/follow-up.js";
 import type { BrowserPick } from "../../shared/browser-pick.js";
 import type { ScreenPick } from "../../shared/screen-pick.js";
+import type { DemonstrationPick } from "../../shared/demonstration.js";
 import { isAttachment, type Attachment } from "./composer-attachments.js";
 
 const KEY = "omb-drafts";
@@ -33,7 +34,7 @@ export interface FailedComposerSend {
   mentions?: string[];
   followUp?: FollowUp;
   /** The page parts, browser picks and file comments the send carried; a retry carries the same. */
-  pointed?: Array<PointedItem | BrowserPick | ScreenPick>;
+  pointed?: Array<PointedItem | BrowserPick | ScreenPick | DemonstrationPick>;
   /** The ids of the file comments in `pointed`, in their file's list. */
   commentIds?: string[];
 }
@@ -402,6 +403,12 @@ export function replaceDraftAttachment(
   setDraftAttachments(store, id, attachments);
   for (const listener of restoreListeners.get(id) ?? []) listener(draft);
   return true;
+}
+
+export function removeDraftPicture(id: string, name: string): void {
+  for (const attachment of getDraftAttachments(getStore(), id)) {
+    if (attachment.kind === "image" && attachment.name === name) replaceDraftAttachment(id, attachment.id, null);
+  }
 }
 
 export function changeDraftAttachmentPending(id: string, pending: boolean): void {

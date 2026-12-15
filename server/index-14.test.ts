@@ -1,5 +1,6 @@
 // Part 14 of the server's HTTP API suite; the fixture (one server per file) is server/testing/index-fixture.ts.
 import { EMAIL_TOOLS } from "./email/tools.ts";
+import { ICLOUD_CALENDAR_TOOLS } from "./icloud-calendar/tools.ts";
 import { readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -285,8 +286,9 @@ describe("harness HTTP API", () => {
           { name: "GMAIL_SEND_EMAIL", description: "Send an email" },
         ],
         slack: [{ name: "SLACK_POST_MESSAGE", description: "a".repeat(240) }],
-        // Email's tools are listed wherever a mailbox can be connected here, so grants can be set before connecting.
+        // Email's and iCloud Calendar's tools are listed wherever they can be connected here, so grants can be set before connecting.
         email: EMAIL_TOOLS.map(({ name, description }) => ({ name, description })),
+        icloudcalendar: ICLOUD_CALENDAR_TOOLS.map(({ name, description }) => ({ name, description })),
       },
     });
   });

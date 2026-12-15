@@ -86,6 +86,48 @@ describe("writeTurnHandoff", () => {
     expect(text).toContain("Tokens this turn: 10 in / 20 out");
   });
 
+  it("prefers lastAssistantText over the final assistant entry in messages", () => {
+    withTempDataDir();
+    const path = writeTurnHandoff({
+      threadId: "coalesced", turnId: "turn", toolCalls: 0, task: "Write long answer",
+      lastAssistantText: "part 1 part 2 part 3",
+      messages: [
+        { role: "assistant", content: "part 1" },
+        { role: "assistant", content: "part 2" },
+      ],
+    });
+    const text = readFileSync(path!, "utf8");
+    expect(text).toContain("part 1 part 2 part 3");
+  });
+
+  it("keeps where a long answer stopped when the handoff clips it", () => {
+    withTempDataDir();
+    const parts = Array.from({ length: 9 }, (_, index) => `part ${index + 1} ${"x".repeat(990)}`);
+    const path = writeTurnHandoff({
+      threadId: "clipped", turnId: "turn", toolCalls: 0, task: "Write long answer",
+      lastAssistantText: parts.join(" "),
+      messages: [],
+    });
+    const text = readFileSync(path!, "utf8");
+    expect(text).toContain("part 1 ");
+    expect(text).toContain("part 9 ");
+    expect(text).toContain("characters left out");
+    expect(text).not.toContain("part 5 ");
+  });
+
+  it("never cuts an answer inside a surrogate pair", () => {
+    withTempDataDir();
+    const path = writeTurnHandoff({
+      threadId: "emoji", turnId: "turn", toolCalls: 0, task: "Write long answer",
+      lastAssistantText: `${"a".repeat(2999)}😀${"b".repeat(3000)}`,
+      messages: [],
+    });
+    const text = readFileSync(path!, "utf8");
+    expect(text).not.toContain("\uFFFD");
+    expect(text).toContain("a".repeat(2999));
+    expect(text).toContain("b".repeat(3000));
+  });
+
   it("returns an absolute handoff when OMB_DATA_DIR is relative", () => {
     const dir = withTempDataDir();
     process.env.OMB_DATA_DIR = relative(process.cwd(), dir);
@@ -108,6 +150,7 @@ describe("classifyContinuable", () => {
     ["budget cap message", "error", "Stopped after 64 steps without a final answer. The steps so far already ran, so ask only for what's left.", "cap"],
     ["legacy limit message", "error", "model-call limit reached before a final response", "cap"],
     ["tool-call cap message", "error", "Stopped after 200 tool calls without a final answer. The steps so far already ran, so ask only for what's left.", "cap"],
+    ["output continuation cap", "error", "The reply was still cut at the output limit after 8 continuations; the turn was stopped.", "cap"],
     ["provider rate limit (429)", "error", "upstream HTTP 429: {\"error\":{\"message\":\"Rate limit reached\"}}", null],
     ["provider quota", "error", "upstream HTTP 429: {\"error\":{\"message\":\"Monthly usage limit reached\"}}", null],
     ["provider body quoting the cap", "error", "upstream HTTP 500: Stopped after 3 steps without a final answer", null],

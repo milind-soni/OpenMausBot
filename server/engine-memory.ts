@@ -7,7 +7,7 @@ import type { ChildProcess } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { chatNotice, noticeFailure } from "./chat-notices.ts";
 import { newEventId, newId, TurnAuthenticationRefusedError, TurnNotStartedError, TurnUsageLimitRefusedError, type ProviderAdapter, type ProviderInstance, type RuntimeEvent, type RuntimeEventListener } from "./contracts.ts";
-import { readCgroupMemory } from "./process-limits.ts";
+import { MemoryPressureWatch, readHostMemory, type HostMemory, type MemoryPressureReport } from "./memory-pressure.ts";
 import { roomWaitCode, type RoomWaitCode } from "../shared/room-wait.ts";
 import { namesOwnCause, shortageCode, type ShortageCode } from "./process-shortage.ts";
 import {
@@ -15,6 +15,8 @@ import {
   type TurnsSetting,
 } from "./process-room.ts";
 import { quietWatch, type TurnWatch } from "./turn-watch.ts";
+
+export { readHostMemory, type HostMemory };
 
 const MB = 1024 * 1024;
 const PAGE_BYTES = 4096;
@@ -63,38 +65,7 @@ export const ENGINE_PROCESS_KINDS: ReadonlySet<string> = new Set(["claudeAgent",
 /** Chat-runtime engines (openai-chat.ts) have no process of their own, but each turn starts its MCP servers, each a Node process. */
 export const CHAT_RUNTIME_KINDS: ReadonlySet<string> = new Set(["openai-compat", "cerebras", "greenference", "grok", "groq", "meta", "minimax", "mistral", "modelgo"]);
 
-export interface HostMemory {
-  totalBytes: number; availableBytes: number; swapFreeBytes: number; oomKills: number | null; fullStall10: number | null;
-  /** "host": `fullStall10` is the whole machine's, read for a cgroup that has no stall of its own (cgroup v1), not this
-   * server's. Absent: its own. */
-  stallScope?: "host";
-}
-
 const procText = (path: string) => readFileSync(path, "utf8");
-
-/** /proc/meminfo, the kernel's OOM kill count and memory stall; null where there is no /proc (not Linux). /proc/meminfo is
- * the whole machine's even inside a container, so under a cgroup limit below the machine's memory the limit, what counts
- * against it and the cgroup's own OOM kills and stall are what is reported, and swap, which the limit may not allow, is not
- * counted on. */
-export function readHostMemory(read: (path: string) => string = procText): HostMemory | null {
-  const host = readMachineMemory(read);
-  if (!host) return null;
-  const cgroup = readCgroupMemory((path) => { try { return read(path); } catch { return null; } });
-  if (!cgroup || cgroup.limitBytes >= host.totalBytes) return host;
-  return { totalBytes: cgroup.limitBytes, availableBytes: Math.max(0, Math.min(host.availableBytes, cgroup.limitBytes - cgroup.usedBytes)), swapFreeBytes: 0,
-    oomKills: cgroup.oomKills ?? host.oomKills, fullStall10: cgroup.fullStall10 ?? host.fullStall10, ...(cgroup.fullStall10 === null && host.fullStall10 !== null ? { stallScope: "host" as const } : {}) };
-}
-
-function readMachineMemory(read: (path: string) => string): HostMemory | null {
-  let meminfo: string;
-  try { meminfo = read("/proc/meminfo"); } catch { return null; }
-  const field = (name: string) => { const found = new RegExp(`^${name}:\\s+(\\d+) kB$`, "m").exec(meminfo); return found ? Number(found[1]) * 1024 : null; };
-  const totalBytes = field("MemTotal"), availableBytes = field("MemAvailable");
-  if (totalBytes === null || availableBytes === null) return null;
-  const number = (path: string, pattern: RegExp) => { try { const found = pattern.exec(read(path)); return found ? Number(found[1]) : null; } catch { return null; } };
-  return { totalBytes, availableBytes, swapFreeBytes: field("SwapFree") ?? 0,
-    oomKills: number("/proc/vmstat", /^oom_kill (\d+)$/m), fullStall10: number("/proc/pressure/memory", /^full avg10=([\d.]+)/m) };
-}
 
 /** A process's proportional set size: each page it shares counts as its share among the processes sharing it. Null where
  * /proc/<pid>/smaps_rollup can't be read (a kernel before 4.14, another user's process). */
@@ -300,6 +271,8 @@ export class EngineMemory {
   private readonly processes: ProcessBudget | null;
   private serverTurns: { at: number; most: number | undefined } | null = null;
   private idleSweep: (() => void) | null = null;
+  /** Memory pressure, watched only: it never holds an engine here (memory-pressure.ts). */
+  private readonly pressureWatch: MemoryPressureWatch;
 
   constructor(options: EngineMemoryOptions) {
     this.enabled = options.enabled;
@@ -315,6 +288,7 @@ export class EngineMemory {
     this.log = options.log ?? ((line) => console.warn(`memory: ${line}`));
     this.tickMs = options.tickMs ?? TICK_MS;
     this.tell = quietWatch((line) => this.log(line), this.now);
+    this.pressureWatch = new MemoryPressureWatch({ now: () => this.now(), log: (line) => this.log(line) });
   }
 
   useBrowsers(browsers: EngineBrowsers): void { this.browsers = browsers; }
@@ -564,6 +538,7 @@ export class EngineMemory {
           if (start === "turn") { this.active.add(threadId); return true; }
           const room = this.room(start, threadId, tasks);
           if (room === "admit") {
+            if (this.pressureWatch.holding() && (this.othersBusy(threadId) > 0 || this.idle() !== null)) this.pressureWatch.wouldHaveWaited();
             this.reserved.set(threadId, { at: this.now(), start, tasks, browser: this.browserStarts(threadId) });
             this.arm();
             return true;
@@ -628,6 +603,11 @@ export class EngineMemory {
   dayPressure(): RoomReport { return this.ledger.read(this.now(), this.waitingSince.values()); }
   /** The last day's pressure and the counts since start (`boot`), as the health report carries them. */
   roomReport(): RoomReport & { boot: BootPressure } { return { ...this.dayPressure(), boot: this.ledger.boot() }; }
+  /** Memory pressure now and since start, from a fresh reading, with the idle engines kept: numbers only. */
+  pressureReport(): MemoryPressureReport & { idleEngines: number } {
+    this.pressureWatch.look(this.read());
+    return { ...this.pressureWatch.report(), idleEngines: [...this.engines.values()].filter((engine) => !engine.stopping && !this.working(engine).length).length };
+  }
 
   /** Every couple of seconds while an engine or a bot's browser runs: notes short memory against the running turns, and
    * makes room before the machine runs out: an idle engine first (and, thrashing, the unused browsers with it), then the
@@ -639,6 +619,7 @@ export class EngineMemory {
     const memory = this.read();
     if (!memory) return;
     if ((memory.fullStall10 ?? 0) >= STALL_PERCENT) this.ledger.note(this.now(), "stalled");
+    this.pressureWatch.look(memory);
     // The kernel's OOM killer just stopped something (a bot's process: oom-score.ts): its memory comes back first.
     if (this.kernelKilled(memory.oomKills)) return;
     const free = this.free(memory), count = this.busy();
@@ -765,6 +746,7 @@ export class EngineMemory {
   private room(start: "process" | "session", threadId: string, tasks: number): "admit" | "wait" | Engine {
     const memory = this.read();
     if (!memory) return this.crowded(start, threadId, 0, false, tasks) ? this.idle() ?? (this.othersBusy(threadId) === 0 ? "admit" : "wait") : "admit";
+    this.pressureWatch.look(memory);
     const groups = this.groups(), at = this.now();
     const live = [...this.engines.entries()].filter(([, engine]) => !engine.stopping);
     const measured = live.filter(([, engine]) => at - engine.startedAt >= SETTLED_MS).map(([pid]) => groups.get(pid)).filter((bytes) => bytes !== undefined);

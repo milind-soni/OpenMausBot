@@ -7,7 +7,7 @@ import { pageOf } from "./place-page.mjs";
 export const POINT_TAKEN_WAIT_MS = 400;
 
 /**
- * `toCard`: { capture(event, view), picture(view) }. `cardOpen()`: an open input keeps every capture. `onMain(id)`: the
+ * `toCard`: { capture(event, view, kind), picture(view) }; `kind` is "capture" or "recording". `cardOpen()`: an open input keeps every capture. `onMain(id)`: the
  * window took it. `log(line)`: one line per capture saying where it went and why, nothing of what it holds.
  */
 export function createPointRoute({ BrowserWindow, origin, cardOpen, toCard, onMain = () => {}, log = () => {}, setTimer = setTimeout, clearTimer = clearTimeout, wait = POINT_TAKEN_WAIT_MS }) {
@@ -15,6 +15,7 @@ export function createPointRoute({ BrowserWindow, origin, cardOpen, toCard, onMa
   const heard = new WeakSet();
   /** Where each recent capture went, for the words heard after it: "card", or the window that took it. */
   const went = new Map();
+  const fallbacks = new Map();
   const sent = (id, where) => {
     went.set(id, where);
     for (const old of [...went.keys()].slice(0, -32)) went.delete(old);
@@ -41,6 +42,10 @@ export function createPointRoute({ BrowserWindow, origin, cardOpen, toCard, onMa
     pageOf(win).on("ipc-message", (_event, channel, id, taken) => {
       if (channel !== "point:taken") return;
       const route = routes.get(id);
+      if (taken === true && fallbacks.get(id) === win) {
+        if (!win.isDestroyed?.()) pageOf(win).send("point:main", "drop", { id });
+        return;
+      }
       if (route?.win !== win) return;
       if (route.state === "asking") decide(id, route, taken === true, taken === true ? "the window's message box took it" : "the window has no single bot's message box showing");
       // Too late: the input has it already, so the window drops the chip it added.
@@ -61,12 +66,16 @@ export function createPointRoute({ BrowserWindow, origin, cardOpen, toCard, onMa
     clearTimer(route.timer);
     route.state = taken ? "main" : "card";
     sent(id, taken ? route.win : "card");
-    if (route.words) words(route.words);
-    log(`point capture ${id}: ${taken ? "the app's window" : "the input"} (${why})`);
+    log(`point ${route.kind} ${id}: ${taken ? "the app's window" : "the input"} (${why})`);
     if (taken) onMain(id);
-    else toCard.capture(route.event, route.view);
+    else {
+      fallbacks.set(id, route.win);
+      for (const old of [...fallbacks.keys()].slice(0, -32)) fallbacks.delete(old);
+      toCard.capture(route.event, route.view, route.kind);
+    }
+    if (route.words) words(route.words);
     if (route.picture) deliver(id, route, route.picture);
-    else if (!taken) setTimer(() => { if (routes.get(id) === route && route.state === "card" && !route.picture) routes.delete(id); }, wait * 25);
+    else if (!taken || route.kind !== "capture") routes.delete(id);
   }
 
   function deliver(id, route, picture) {
@@ -77,29 +86,40 @@ export function createPointRoute({ BrowserWindow, origin, cardOpen, toCard, onMa
   }
 
   return {
-    capture(event, view) {
+    /** A capture, or a finished recording (`kind` "recording"), which has no picture or words to follow. */
+    capture(event, view, kind = "capture") {
       if (cardOpen()) {
-        log(`point capture ${view.id}: the input (it is open)`);
+        log(`point ${kind} ${view.id}: the input (it is open)`);
         sent(view.id, "card");
-        toCard.capture(event, view);
+        toCard.capture(event, view, kind);
         return;
       }
       const front = frontWindow();
       if (!front.win) {
-        log(`point capture ${view.id}: the input (${front.why})`);
+        log(`point ${kind} ${view.id}: the input (${front.why})`);
         sent(view.id, "card");
-        toCard.capture(event, view);
+        toCard.capture(event, view, kind);
         return;
       }
       hear(front.win);
-      const route = { win: front.win, event, view, state: "asking", picture: null, timer: null };
+      const route = { win: front.win, event, view, kind, state: "asking", picture: null, timer: null };
+      if (routes.size >= 32) {
+        const [oldId, old] = routes.entries().next().value;
+        if (old.state === "asking") decide(oldId, old, false, "capture queue full");
+        clearTimer(old.timer);
+        routes.delete(oldId);
+      }
       routes.set(view.id, route);
       route.timer = setTimer(() => { if (route.state === "asking") decide(view.id, route, false, `no answer in ${wait} ms`); }, wait);
-      pageOf(front.win).send("point:main", "capture", view);
+      pageOf(front.win).send("point:main", kind, view);
     },
     picture(view) {
       const route = routes.get(view.id);
-      if (!route) toCard.picture(view);
+      if (!route) {
+        const where = went.get(view.id);
+        if (where === "card") toCard.picture(view);
+        else if (where && !where.isDestroyed?.() && local(where)) pageOf(where).send("point:main", "picture", view);
+      }
       else if (route.state === "asking") route.picture = view;
       else deliver(view.id, route, view);
     },
@@ -108,6 +128,7 @@ export function createPointRoute({ BrowserWindow, origin, cardOpen, toCard, onMa
       for (const route of routes.values()) clearTimer(route.timer);
       routes.clear();
       went.clear();
+      fallbacks.clear();
     },
   };
 }
