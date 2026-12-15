@@ -475,8 +475,10 @@ export async function fileAttachmentFromFile(file: File, anyType = false): Promi
   return fileAttachment(saved.name || file.name, saved.path, saved.bytes);
 }
 
-export function pasteAttachment(text: string): PasteAttachment {
+/** Windows clipboards and files end lines with CRLF; a textarea keeps only LF, so a paste shown in the chat box must too. */
+export function pasteAttachment(raw: string): PasteAttachment {
   const id = newId();
+  const text = raw.replace(/\r\n?/g, "\n");
   return { kind: "paste", id, text, size: byteLength(text), lines: countLines(text) };
 }
 

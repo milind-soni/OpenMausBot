@@ -4,7 +4,8 @@ import { type MentionPeer } from "@/lib/mentions";
 import { MentionText } from "./MentionText";
 
 const TEXT_LAYOUT = ["font-family", "font-size", "font-weight", "font-style", "font-stretch", "font-feature-settings", "font-variation-settings",
-  "letter-spacing", "word-spacing", "line-height", "text-indent", "tab-size", "padding-top", "padding-right", "padding-bottom", "padding-left"] as const;
+  "letter-spacing", "word-spacing", "line-height", "text-indent", "tab-size", "padding-top", "padding-right", "padding-bottom", "padding-left",
+  "scrollbar-width", "scrollbar-gutter"] as const;
 // A theme can bring its own font (data-theme with --font-sans on the root), so it counts too.
 const ROOT_TEXT_SETTINGS = ["data-skin", "data-theme", "data-font", "data-chat-text-size"];
 const MAX_LINES = 6;
@@ -93,11 +94,9 @@ export function MentionTextarea({ inputRef, peers, everyone = false, wrapperClas
     const style = getComputedStyle(input);
     const line = parseFloat(style.lineHeight) || 24;
     metrics.current = { line, oneRow: line + (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0) };
-    const width = `${input.clientWidth}px`;
     for (const layer of [mirrorRef.current, ghostRef.current]) {
       if (!layer) continue;
       for (const property of TEXT_LAYOUT) layer.style.setProperty(property, style.getPropertyValue(property));
-      layer.style.width = width;
     }
     fittedHeight.current = null;
     fitHeight(true);
@@ -127,7 +126,10 @@ export function MentionTextarea({ inputRef, peers, everyone = false, wrapperClas
     return () => { observer.disconnect(); settings.disconnect(); };
   }, [inputRef, relayout]);
   return <div data-composing={composing || undefined} data-ghost={ghostShown ? "" : undefined} className={cn("mention-editor relative min-w-0 flex-1 self-center", wrapperClassName)}>
-    <div ref={mirrorRef} dir={props.dir} aria-hidden="true" className="mention-editor-mirror pointer-events-none absolute inset-0 overflow-hidden">
+    {/* clientWidth rounds to whole pixels (CSSOM), so at 125% or 150% display scaling a copied width can be a fraction
+        wider than the field and wrap a line later. The mirror takes the field's box from layout instead, and scrolls on
+        the same axis so a classic scrollbar narrows both alike. */}
+    <div ref={mirrorRef} dir={props.dir} aria-hidden="true" className="mention-editor-mirror pointer-events-none absolute inset-0 overflow-x-hidden overflow-y-auto">
       <MentionText text={String(props.value ?? "")} peers={peers} everyone={everyone} />{"\n"}
     </div>
     {ghostShown ? <div ref={ghostRef} dir={props.dir} className="mention-editor-ghost pointer-events-none absolute inset-0 overflow-hidden">{ghost}</div> : null}
