@@ -165,17 +165,14 @@ describe("Codex at Full access", () => {
     }
   });
 
-  it("is not held back on a Windows server, where the floor is not applied", async () => {
-    const warnings = vi.spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      floorOn("win32");
-      const turn = await ask("t-codex-windows", WIPE);
-      await recorder!.until((event) => event.type === "turn.completed");
-      expect(opened()).toEqual([]);
-      expect(turn.decision()).toEqual({ decision: "accept" });
-    } finally {
-      warnings.mockRestore();
-    }
+  it("raises a never-list command as a request on a Windows server too", async () => {
+    floorOn("win32");
+    const turn = await ask("t-codex-windows", WIPE);
+    const request = await recorder!.until((event) => event.type === "request.opened");
+    expect(request).toMatchObject({ requestType: "permission", tool: "shell", command: { command: WIPE, cwd: scratch } });
+    expect(await instance!.adapter.respondToRequest("t-codex-windows", request.requestId!, { behavior: "deny" })).toBe("rejected");
+    await recorder!.until((event) => event.type === "turn.completed");
+    expect(turn.decision()).toEqual({ decision: "decline" });
   });
 
   it("goes on answering every other command by itself", async () => {
@@ -219,17 +216,15 @@ describe("an ACP agent", () => {
     expect(answer()).toBe("allow-once");
   });
 
-  it("repeats a kept allow even for a never-list command on a Windows server, where the floor is not applied", async () => {
-    const warnings = vi.spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      floorOn("win32");
-      await create({ fullAuto: false }, WIPE);
-      const turnId = await askTwice("t-acp-windows");
-      await recorder!.until((event) => event.type === "turn.completed" && event.turnId === turnId);
-      expect(opened()).toHaveLength(1);
-    } finally {
-      warnings.mockRestore();
-    }
+  it("asks again for a never-list command on a Windows server, however it was kept", async () => {
+    floorOn("win32");
+    await create({ fullAuto: false }, WIPE);
+    const turnId = await askTwice("t-acp-windows");
+    const again = await recorder!.until((event) => event.type === "request.opened" && event.turnId === turnId);
+    expect(again).toMatchObject({ requestType: "permission", tool: "shell", command: { command: WIPE } });
+    await instance!.adapter.respondToRequest("t-acp-windows", again.requestId!, { behavior: "deny" });
+    await recorder!.until((event) => event.type === "turn.completed" && event.turnId === turnId);
+    expect(opened()).toHaveLength(2);
   });
 
   it("does not put a command line on a question, whatever its input holds", async () => {

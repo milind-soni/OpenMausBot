@@ -16,11 +16,9 @@
 // only; what Windows makes of those ALLOWED rows is pinned in NOT_CLEAR, which
 // lists what reading every line twice costs there.
 //
-// THE WINDOWS ROWS ARE NOT USED BY THE GATE YET. server/safety-floor-gate.ts
-// applies the floor on macOS and Linux only: reading every line as two shells
-// leaves too many ordinary Windows commands unread. The win32 rows keep the
-// Windows reading tested through the platform argument, for the piece that
-// will know which shell a request is for.
+// The Windows rows are used by the gate on Windows. A command that one of the
+// two readings cannot finish is not clear there, so the gate holds it for a
+// person instead of approving it automatically.
 //
 // One exception to "POSIX only" on macOS and Linux: PowerShell 7 runs there,
 // so what follows `pwsh -c` / `powershell -Command` is read both as a POSIX

@@ -141,20 +141,17 @@ describe("the safety floor in the chat runtime", () => {
     expect(await f.decisions()).toEqual([]);
   });
 
-  it("is not applied on a Windows server: Full access answers every call, as with the setting off", async () => {
-    const warnings = vi.spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      bindSafetyFloor(() => ({ safetyFloor: { enabled: true } }), undefined, "win32");
-      const f = await fixture([WIPE]);
-      await f.start({ approvalMode: "full" });
-      expect(await f.completed()).toMatchObject({ ok: true });
-      expect(f.handed()).toEqual([WIPE]);
-      expect(f.cards()).toEqual([]);
-      expect(f.notices()).toEqual([]);
-      expect(await f.decisions()).toEqual([]);
-    } finally {
-      warnings.mockRestore();
-    }
+  it("refuses a never-list command on a Windows server", async () => {
+    bindSafetyFloor(() => ({ safetyFloor: { enabled: true } }), undefined, "win32");
+    const f = await fixture([WIPE]);
+    await f.start({ approvalMode: "full" });
+    expect(await f.completed()).toMatchObject({ ok: false, denials: ["shell_exec"] });
+    expect(f.handed()).toEqual([]);
+    expect(f.cards()).toEqual([]);
+    expect(f.notices()).toEqual([BLOCKED]);
+    expect(await f.decisions()).toEqual([
+      expect.objectContaining({ botId: "bot-floor", tool: "shell_exec", decision: "auto-denied", source: "safety-floor", rule: "delete-root" }),
+    ]);
   });
 
   it("refuses a never-list command at Full access, and still runs everything else", async () => {
