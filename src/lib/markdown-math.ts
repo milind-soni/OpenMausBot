@@ -87,7 +87,7 @@ function startsNewDisplay(parts: string[], index: number, boundary: "ambiguous" 
   const paired = (parts.length - index) % 2 === 0;
   if (paired && nextPair) return false;
   if (!TRAILING_BLANK.test(parts[index])) return false;
-  if (/[=^]/.test(next) && !TRAILING_BLANK.test(next)) return true;
+  if (WORDS.test(parts[index]) && /[=^]/.test(next) && !TRAILING_BLANK.test(next)) return true;
   if (!after.trim() && parts[index + 3] !== undefined) return true;
   if (boundary === "words") return !/^\p{L}{3,}$/u.test(next.trim());
   if (boundary === "multiple" && !after.trim() && !/^\p{L}{2,}$/u.test(next.trim())) return true;
