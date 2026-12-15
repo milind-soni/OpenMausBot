@@ -7,7 +7,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { connectorCallsIn, heldCallsIn } from "../shared/outbound.ts";
 import type { Notification } from "../shared/notification.ts";
 import { flushDecisionLog, readDecisions } from "./decision-log.ts";
-import { appToolForGrant, asksEveryTime, createOutboundHold, heldWithoutAsking, sendsWithoutAsking, UNATTENDED_CANNOT_FETCH, type OutboundHold, type OutboundHoldDeps } from "./outbound-hold.ts";
+import { ownWindowSendStarting } from "./own-window-sends.ts";
+import { personKey } from "./person-key.ts";
+import { selfHostedAppOwner, appToolForGrant, asksEveryTime, createOutboundHold, heldWithoutAsking, sendsWithoutAsking, UNATTENDED_CANNOT_FETCH, type OutboundHold, type OutboundHoldDeps } from "./outbound-hold.ts";
 import { SCRIPT_CANNOT_ASK, SCRIPT_CANNOT_FETCH, scriptThreadId } from "./routine-script-thread.ts";
 import { CODE_SHOWN_MAX, OutboundRequestService } from "./outbound-requests.ts";
 
@@ -232,6 +234,44 @@ describe("Full access with no sending rule of its own", () => {
     await expect(next).resolves.toMatchObject({ ok: false });
     // At dispatch an unapproved one is stopped, whatever the level or the rule.
     expect(() => held.hold.beforeDispatch({ bot: held.input.bot, threadId: "t1", tool: calls[0]!.slug, calls, opaque, fullAccess: true, approved: false })).toThrow(/approval/);
+  });
+
+  it("keeps a self-hosted guest on one-time approval even when the owner saved the tool", async () => {
+    const admin = { id: "owner", scopes: ["admin"] as ["admin"] };
+    const guest = { id: "guest", scopes: ["client"] as ["client"], audience: "guest" as const };
+    const request = { generation: "turn", generations: new Set(["turn"]), messageId: "line" };
+    const line = { id: "line", role: "user", at: 1, sender: { id: personKey(admin) } };
+    const name = "GOOGLEDRIVE_DOWNLOAD_FILE", key = "app-tool:" + name;
+    const held = setup({ ...bot(undefined), alwaysAllow: [key] });
+    held.deps.personalAppScope = id => selfHostedAppOwner(id, request, [line], () => [admin, guest]);
+    const input = { ...held.input, tool: name, calls: heldCallsIn(name, {}), appTool: name, active: () => true };
+    expect(await held.hold.hold(input)).toMatchObject({ remembered: key });
+    const joined = { ...line, id: "another", at: 2, sender: { id: personKey(guest) } };
+    expect(selfHostedAppOwner("t1", request, [line, joined], () => [admin, guest])).toBe(false);
+    expect(selfHostedAppOwner("t1", request, [line], () => [guest])).toBe(false);
+    line.sender.id = personKey(guest);
+    expect(() => held.hold.beforeDispatch({ ...input, approved: false, remembered: key })).toThrow(/approval/);
+    const pending = held.hold.hold(input);
+    const card = held.appended[0]!.message.card!;
+    expect(card.allowKey).toBeUndefined();
+    held.outboundRequests.resolve({ threadId: "t1", requestId: String(card.requestId), behavior: "allow" });
+    await expect(pending).resolves.toEqual({ ok: true, approved: true });
+    expect(() => held.hold.beforeDispatch({ ...input, approved: true })).not.toThrow();
+  });
+
+  it("requires a live personal requester or a verified desktop send", () => {
+    const request = { generation: "turn", generations: new Set(["turn"]), messageId: "line" };
+    const line = { id: "line", role: "user", at: 1, sendId: "send", text: "example" };
+    const eligible = () => selfHostedAppOwner("t1", request, [line], () => []);
+    expect(eligible()).toBe(false);
+    const finish = ownWindowSendStarting("t1", line.sendId, line.text);
+    try {
+      expect(eligible()).toBe(true);
+      request.generations.clear();
+      expect(eligible()).toBe(false);
+    } finally {
+      finish(false);
+    }
   });
 
   it.each(["GOOGLEDRIVE_DOWNLOAD_FILE", "COMPOSIO_REMOTE_WORKBENCH"])("remembers only this bot's %s and checks again before dispatch", async (name) => {

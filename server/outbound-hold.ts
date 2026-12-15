@@ -11,6 +11,25 @@ import type { BotRecord, GroupRecord, Store } from "./store.ts";
 import { turnWaitedOnPerson } from "./waiting-on-person.ts";
 import { serverLine } from "./server-lines.ts";
 import { isScriptThread, SCRIPT_CANNOT_ASK, SCRIPT_CANNOT_FETCH } from "./routine-script-thread.ts";
+import { onlyTheirs, type ActingLine, type DirectRequest } from "./host/acting-person.ts";
+import { ownWindowLine } from "./own-window-sends.ts";
+import { personKey } from "./person-key.ts";
+import type { SessionRecord } from "./sessions.ts";
+
+type AppSession = Pick<SessionRecord, "id" | "email" | "scopes" | "audience" | "token">;
+
+export function selfHostedAppOwner(threadId: string, request: DirectRequest | undefined,
+  messages: readonly (ActingLine & Parameters<typeof ownWindowLine>[1])[], sessions: () => readonly AppSession[]): boolean {
+  if (!request?.messageId || request.stopped || request.automation !== undefined || !request.generations.has(request.generation)) return false;
+  const line = messages.find(message => message.id === request.messageId);
+  if (!line || line.role !== "user" || line.peerAsk || line.relayed || line.steered || line.aside) return false;
+  const person = line.sender?.id;
+  if (!onlyTheirs(messages, person ?? "", line.at)) return false;
+  if (!person) return ownWindowLine(threadId, line);
+  const matching = sessions().filter(session => personKey(session) === person);
+  return matching.length > 0 && matching.every(session => !session.token && session.audience !== "guest" &&
+    (session.scopes.includes("admin") || session.audience === "own"));
+}
 
 /** How long a "Send on your behalf?" card waits on the person before it times out. */
 export const OUTBOUND_HOLD_MS = 9 * 60_000;
