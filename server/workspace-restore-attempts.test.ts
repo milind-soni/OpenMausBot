@@ -187,6 +187,25 @@ describe("a restore installed at start", () => {
     expect(readFileSync(join(target, "note.txt"), "utf8")).toBe("a file written since");
   });
 
+  it("an earlier restore's committed journal never makes a new restore that stopped before its own journal need attention", async () => {
+    const { target, root, id } = await waiting();
+    const earlier = "33333333-3333-4333-8333-333333333333";
+    json(join(root, "restore-journal.json"), { id: earlier, phase: "committed", existing: [], incoming: [] });
+    const failed = new Error("stopped after its safety folder, before its journal");
+    expect(() => start(target, () => { mkdirSync(join(root, `safety-${id}`, "data"), { recursive: true }); throw failed; })).toThrow(failed);
+    expect(readRestoreSetAside(target)?.reason).not.toBe("attention");
+    expect(existsSync(join(root, "pending-restore.json"))).toBe(true);
+    // The next start takes the path it would have without that journal: an empty safety copy is a preparation that never
+    // moved anything, so the request is dropped and the workspace opens as it was.
+    expect(start(target)).toMatchObject({ restored: false, rolledBack: true, id });
+    expect(readRestoreSetAside(target)).toMatchObject({ id, reason: "failed", error: RESTORE_ROLLED_BACK_TEXT });
+    expect(existsSync(join(root, "pending-restore.json"))).toBe(false);
+    expect(readFileSync(join(target, "note.txt"), "utf8")).toBe("original workspace");
+    expect(readdirSync(join(root, `safety-${id}`, "data"))).toEqual([]);
+    expect(readJson(join(root, "restore-journal.json"))).toEqual({ id: earlier, phase: "committed", existing: [], incoming: [] });
+    expect(readFileSync(join(root, id, "staged", "data", "note.txt"), "utf8")).toBe("restored workspace");
+  });
+
   it("an attempts record left over once the copy began, or with nothing waiting, is cleared", async () => {
     const { target, root, id } = await waiting();
     stopped(root, id, 1);

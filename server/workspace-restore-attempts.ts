@@ -76,7 +76,7 @@ export function startPendingWorkspaceRestore(dataDir: string, { limit = RESTORE_
     if (existsSync(journalFile)) {
       const journal = readJson(journalFile);
       if (!record(journal) || !["applying", "committed", "rolled-back"].includes(String(journal.phase)) || journal.phase === "applying") return true;
-      if (journal.phase === "committed" && existsSync(pendingFile)) return true;
+      if (journal.phase === "committed" && journal.id === id && existsSync(pendingFile)) return true;
     }
     try { return existsSync(pendingFile) && job !== null && readdirSync(join(root, `safety-${id}`, "data")).length > 0; } catch { return false; }
   };
