@@ -153,9 +153,11 @@ export function offerPlan(offer: CloudOffer, chosen?: string | null): CloudOffer
   return offer.plans.find(plan => plan.tier === chosen) ?? offer.plans.find(plan => plan.tier === offer.recommended) ?? offer.plans[0]!;
 }
 
+export const isTeamTier = (tier: string): boolean => CLOUD_TEAM_TIERS.includes(tier);
+
 /** The plans sold to one person: a Team plan's trial is the team's, said on its own card and nowhere else. */
 function personalPlans(offer: CloudOffer): CloudOfferPlan[] {
-  return offer.plans.filter(plan => !CLOUD_TEAM_TIERS.includes(plan.tier));
+  return offer.plans.filter(plan => !isTeamTier(plan.tier));
 }
 
 export function offerTrialDays(offer: CloudOffer | null | undefined): number | null {
