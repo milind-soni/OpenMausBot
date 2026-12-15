@@ -1,4 +1,4 @@
-// Section-shared facts proposed by bots or added by admins; bot proposals apply immediately (with Undo) unless held as pending, and secrets are masked before storing.
+// Secrets are masked before storing section-shared facts.
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { z } from "zod";
