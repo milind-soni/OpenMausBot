@@ -1282,6 +1282,9 @@ export function useIndexServer(options: { starterChief?: boolean } = {}): void {
         USERPROFILE: home,
         OMB_PORT: String(PORT),
         OMB_WEBHOOK_PORT: String(WEBHOOK_PORT),
+        // The fixture picked these ports: a child that relocates would have the
+        // driver's checks answered by a foreign server, so it must fail instead.
+        OMB_PORT_PINNED: "1",
         OMB_EXTRA_PATH: fakeDockerDir,
         OMB_BOAT_API: `http://127.0.0.1:${boatStubPort}`,
         OMB_COMPOSIO_API: `http://127.0.0.1:${boatStubPort}/api/v3.1`,
