@@ -39,7 +39,7 @@ import { TurnPresence } from "./TurnPresence";
 import { showToolCallsEnabled } from "@/lib/feature-flags";
 import { stateForBot } from "@/lib/mascot";
 import { flatPreview, peerLine, peerPreview, peerRequest } from "@/lib/peer-message"; import { PeerCompactRow, PeerLabel, PeerMessagesContext, PeerOpenedActions } from "./PeerExchange"; import { earlierAnswers } from "@/lib/check-rounds";
-import { lastRequests, redoTurn } from "@/lib/automation-note"; import { automationNoteRow } from "./AutomationNoteRow"; import { teammateNamed } from "./RoomClusterLabel";
+import { lastRequests } from "@/lib/automation-note"; import { useRunAgain, type RedoStep } from "@/lib/run-again"; import { automationNoteRow } from "./AutomationNoteRow"; import { teammateNamed } from "./RoomClusterLabel";
 import { regenerateTarget, showWorkingDots } from "@/lib/turn-tail";
 import { lastNonReceipt } from "@/lib/receipts";
 import { useTurnLive } from "@/state/turn-status"; import { isLiveReply, StreamingReplyContext, streamedReply, useHasLiveReply, useLiveRow, useLiveTranscriptLayout } from "@/state/live-reply"; import { useTurnNow } from "./NowCard"; import { useThreadRoutineRun } from "@/state/older-routine-runs";
@@ -430,8 +430,7 @@ const MessagesList = memo(function MessagesList({
   editingId,
   lastBotTextId,
   emergingId,
-  canRetryLast,
-  redoTurnId,
+  canRetryLast, redo,
   engine,
   unreadDividerId,
   unreadDividerFading,
@@ -439,7 +438,6 @@ const MessagesList = memo(function MessagesList({
   onCancelEdit,
   onSubmitEdit,
   onRegenerate,
-  onRedoStep,
   onReply,
 }: {
   messages: Message[];
@@ -454,9 +452,7 @@ const MessagesList = memo(function MessagesList({
   editingId: string | null;
   lastBotTextId: string | undefined;
   emergingId?: string | null;
-  canRetryLast: boolean;
-  /** The latest step, when its request is the person's latest: Redo this step reruns it from its files. */
-  redoTurnId: string | undefined;
+  canRetryLast: boolean; redo: RedoStep | undefined;
   engine: InstanceInfo | undefined;
   unreadDividerId: string | null;
   unreadDividerFading: boolean;
@@ -464,7 +460,6 @@ const MessagesList = memo(function MessagesList({
   onCancelEdit: () => void;
   onSubmitEdit: (id: string, text: string) => void;
   onRegenerate: () => void;
-  onRedoStep: () => void;
   onReply: (message: Message) => void;
 }) {
   const { botId, threadId, botName, botColor, bots, hasMore, focus, showToolCalls, locale, dispatch, canReact, simple = false } = useChatRows(), busy = use(ChatBusyContext);
@@ -554,7 +549,7 @@ const MessagesList = memo(function MessagesList({
               return <ActivityChip message={m} place={place} subagents={subagentsFor(m)} />;
             }
             case "digest": case "subagent":
-              return showToolCalls && m.kind === "digest" ? <DigestChip message={m} canPutBack={canReact} onRedo={canRetryLast && redoTurnId !== undefined && m.turnId === redoTurnId ? onRedoStep : undefined} /> : null;
+              return showToolCalls && m.kind === "digest" ? <DigestChip message={m} canPutBack={canReact} onRedo={canRetryLast && redo && m.turnId === redo.turnId ? redo.run : undefined} /> : null;
             case "compaction":
               return <CompactionChip message={m} onNewChat={m.id === lookups.newChatHintId && canReact ? () => dispatch({ type: "newTask", botId }) : undefined} />;
             case "screen":
@@ -757,17 +752,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
     setBusySince(bot.busy ? bot.turnStartedAt ?? Date.now() : null);
   }, [bot.busy, bot.id, bot.threadId, bot.turnStartedAt]);
 
-  const regenerate = useCallback(() => {
-    if (lastUserMessage?.text && !bot.busy && !lastUserMessage.id.startsWith("optimistic-")) {
-      dispatch({ type: "editMessage", botId: bot.id, threadId: bot.threadId, messageId: lastUserMessage.id, text: lastUserMessage.text });
-    }
-  }, [lastUserMessage, bot.busy, bot.id, bot.threadId, dispatch]);
-  const redoTurnId = useMemo(() => redoTurn(messages), [messages]);
-  const redoStep = useCallback(() => {
-    if (redoTurnId && lastUserMessage?.text && !bot.busy) {
-      dispatch({ type: "editMessage", botId: bot.id, threadId: bot.threadId, messageId: lastUserMessage.id, text: lastUserMessage.text, redoTurnId });
-    }
-  }, [redoTurnId, lastUserMessage, bot.busy, bot.id, bot.threadId, dispatch]);
+  const { regenerate, redo } = useRunAgain(messages, lastUserMessage, bot, dispatch);
 
   const currentLink = profile.tasks?.find((task) => task.threadId === bot.threadId)?.link;
   const threadLink = useMemo(() => mayWrite
@@ -932,7 +917,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
               lastBotTextId={lastBotTextId}
               emergingId={popping}
               canRetryLast={!bot.busy && Boolean(lastUserMessage) && sharedRun.mayAct(lastUserMessage?.sender)}
-              redoTurnId={redoTurnId}
+              redo={redo}
               engine={state.instances.find((i) => i.instanceId === bot.modelSelection.instanceId)}
               unreadDividerId={unreadDivider.messageId}
               unreadDividerFading={unreadDivider.fading}
@@ -940,7 +925,6 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
               onCancelEdit={cancelEdit}
               onSubmitEdit={submitEdit}
               onRegenerate={regenerate}
-              onRedoStep={redoStep}
               onReply={selectReply}
             />
           </TranscriptImageQueueProvider></PagePaneContext></ChatBusyContext></LiveToolsContext></TeamMemorySavesContext></ChatRowsContext.Provider>

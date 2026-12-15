@@ -39,9 +39,12 @@ export function createPutBackTurnFiles(store: Pick<Store, "messagesFor" | "patch
 type PutBackTurnFiles = ReturnType<typeof createPutBackTurnFiles>;
 
 /** Redo a step: only the latest step on the path, rerun from its own request, with its kept files put back first (a cut-short
- * list is refused). The refusal to answer, or null when the rerun may go ahead. */
+ * list is refused). The refusal to answer, or null when the rerun may go ahead. `notYours` is the Put files back route's own
+ * refusal: in a shared conversation the request's writer may run it again, but only someone who may change the
+ * conversation may put its files back. */
 export async function redoStep(store: Pick<Store, "activePath">, putBackTurnFiles: PutBackTurnFiles, bot: BotRecord, turnId: string, requestId: string,
-  anyBotBusy: () => boolean, threadBusy: () => boolean): Promise<{ status: number; body: object } | null> {
+  anyBotBusy: () => boolean, threadBusy: () => boolean, notYours: string | null = null): Promise<{ status: number; body: object } | null> {
+  if (notYours) return { status: 403, body: { error: notYours } };
   const latestStep = () => {
     const path = store.activePath(bot.threadId);
     const at = path.findLastIndex((msg) => msg.kind === "digest");

@@ -676,11 +676,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       const rerunInstance = registry.get(rerunSelection.instanceId)!;
       const rerunRefusal = policyModelRefusal(rerunInstance);
       if (rerunRefusal) return json(res, 409, { error: rerunRefusal });
-      // Redo puts files back first, so it takes the Put files back route's own check too: in a shared conversation the
-      // request's writer may run it again, but only someone who may change the conversation may put its files back.
-      const redoNotYours = typeof body.redoTurnId === "string" ? cloudThreadRefusal(auth, bot.threadId) : null;
-      if (redoNotYours) return json(res, 403, { error: redoNotYours });
-      const redoRefused = typeof body.redoTurnId === "string" ? await redoStep(store, putBackTurnFiles, bot, body.redoTurnId, messageId, anyBotBusy, () => threadBusy(bot.id, bot.threadId)) : null;
+      const redoRefused = typeof body.redoTurnId === "string" ? await redoStep(store, putBackTurnFiles, bot, body.redoTurnId, messageId, anyBotBusy, () => threadBusy(bot.id, bot.threadId), cloudThreadRefusal(auth, bot.threadId)) : null;
       if (redoRefused) return json(res, redoRefused.status, redoRefused.body);
       // The same words again on a caller's line: the caller's message again, never the person's own.
       const apiRetry = source.via === "api" && text === source.text?.trim() ? await deps.botApiRetry?.(bot.id, bot.threadId, source, sendId) : null;
