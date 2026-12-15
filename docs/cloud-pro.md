@@ -2487,7 +2487,8 @@ launch: What's new comes first, and the card waits for a later one.
    website's Get Team with this slide's tag (the staging Admin's site for an app
    on staging), and for someone with a plan of their own, whom that page would
    only tell to write in, the Add a Cloud dialog with `source:
-   app_whats_new_team`, which lists the Team plan. A browser that won't open
+   app_whats_new_team`, which opens at the Team plan while the offer sells it. The account menu's **Create a
+   team** starts the same with its own tag, `app_team_menu`. A browser that won't open
    keeps the popup up and says so. Every
    button, Not now, its X, Escape (while focus is inside) and a click outside
    end it for good; until then it comes back on a later launch. It takes focus
@@ -2847,7 +2848,7 @@ screen's note.
   nothing was charged; `404`/`405`/`501` is an Admin before the route.
   `source` is one of `app_card`, `app_howto`, `app_menu`, `app_settings`,
   `app_routines`, `app_pages`, `app_whats_new_pro`, `app_whats_new_team`,
-  `app_onboarding`, `update_popup`, `cloud_popup`, `app_missed_runs` (main refuses any other, and any plan the
+  `app_onboarding`, `update_popup`, `cloud_popup`, `app_missed_runs`, `app_team_menu` (main refuses any other, and any plan the
   offer doesn't sell).
 - **Interest** `POST /api/cloud/desktop/interest` `{kind: "another_cloud"}` → `{ok: true}`.
 - Every signed-in request carries this app's version in `x-openmausbot-version`.

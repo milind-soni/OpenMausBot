@@ -18,6 +18,9 @@ const ACCOUNT = /^[\w.:@-]{1,200}$/u;
 /** At most this many automations, sign-ins and things that did not arrive are kept by name; the rest are counted. */
 export const NAMED_MAX = 50;
 const LEFT_MAX = 8;
+/** My Cloud that did not say it knows a copy, or did not answer, is asked again after this long; one that said yes is not
+ * asked again while the app runs. */
+export const KNOWS_AGAIN_MS = 60 * 60_000;
 
 const names = (value) => list(value).filter((name) => typeof name === "string" && name.trim()).map((name) => name.trim().slice(0, 120)).slice(0, NAMED_MAX);
 const whole = (value) => (Number.isSafeInteger(value) && value > 0 ? value : 0);
@@ -90,9 +93,11 @@ export function copyStopped(error, t = nativeText.englishText.t) {
 function leftOf(outcome, report, t) {
   const out = new Map(), named = new Set();
   for (const entry of list(outcome?.result?.failed)) {
-    if (typeof entry?.key === "string") named.add(entry.key);
-    const error = sentence(entry?.error);
-    if (typeof entry?.label === "string" && entry.label && !out.has(entry.label)) out.set(entry.label, error && NETWORK_TEXT.test(error) ? t("serverError.place.offline") : error ?? t("native.cloud.stayed.notArrived"));
+    if (typeof entry?.label !== "string" || !entry.label) continue;
+    // Only a thing said here by name stands for its key: one with no label adds no line, so the check still says it.
+    if (typeof entry.key === "string") named.add(entry.key);
+    const error = sentence(entry.error);
+    if (!out.has(entry.label)) out.set(entry.label, error && NETWORK_TEXT.test(error) ? t("serverError.place.offline") : error ?? t("native.cloud.stayed.notArrived"));
   }
   if (report?.ok !== true) {
     const unnamed = (ids) => list(ids).filter((id) => !named.has(id));
@@ -127,10 +132,11 @@ function leftOf(outcome, report, t) {
  * `frozen`: this computer's server is frozen for a move. `bots`: how many bots here a person could copy. `counts`: what a copy would carry now, counted, for the offer. `asks`: whether
  * the offer may come up by itself (false with several accounts here, or while the person keeps this computer's bots
  * here); the button in Settings works either way. `release`: signs the copy's session out. `knows`: whether My Cloud
- * says it knows a copy (`copyChief`), asked only while it is awake; the offer comes up only on a yes.
+ * says it knows a copy (`copyChief`), asked only while it is awake (null when not asked); the offer comes up only on a
+ * yes, and a no or a failure is asked again at most once an hour (`knowsCopy`).
  */
 export function createCloudCopy({ store, send, cloud, blocked, held = () => false, moveStarts = async () => false, frozen, bots, counts = async () => null, asks = () => true, knows = async () => true, release = async () => {}, onChange = () => {}, now = Date.now, log = () => {}, t = nativeText.englishText.t }) {
-  let running = null, step = null, offering = false, closed = false;
+  let running = null, step = null, offering = false, closed = false, knew = null;
 
   const read = () => { try { return parseCopyState(store.read()); } catch { return parseCopyState(null); } };
   const write = (change) => { const next = { ...read(), ...change }; try { store.write(next); } catch (error) { log(`cloud copy: its state was not saved (${error?.message ?? error})`); } return next; };
@@ -147,19 +153,33 @@ export function createCloudCopy({ store, send, cloud, blocked, held = () => fals
     write({ started: null, last: { account: kept.started.account, at: now(), ok: false, error: t("native.cloud.copy.cutShort") } });
   }
 
-  /** Whether the offer comes up: asked again after every change of account or of My Cloud, never while a copy runs. */
+  /** Whether My Cloud says it knows a copy: a yes is kept for this run, a no or no answer for an hour. A question left
+   * unasked (My Cloud asleep) keeps nothing. Looks that overlap share one question. */
+  async function knowsCopy({ account, origin }) {
+    const kept = knew?.account === account && knew.origin === origin ? knew : null;
+    if (kept && (kept.yes || now() - kept.at < KNOWS_AGAIN_MS)) return kept.asking ?? kept.yes;
+    const asking = knows().then((answer) => (answer === null ? null : answer === true), () => false);
+    const entry = knew = { account, origin, at: now(), yes: false, asking };
+    const answer = await asking;
+    if (knew === entry) knew = answer === null ? null : { account, origin, at: entry.at, yes: answer };
+    return answer === true;
+  }
+
+  /** Whether the offer comes up: asked again after every change of account or of My Cloud, never while a copy runs, nor
+   * over a copy's failed line, which says why until it is closed or another copy starts. */
   async function look() {
     if (closed) return;
     settleCutShort();
     const mine = target();
+    const failed = () => { const last = lastOf(mine.account); return Boolean(last && !last.ok && !last.seen); };
     let next = false;
-    if (mine && !running && !blocked() && asks() && !read().asked[mine.account]) {
+    if (mine && !running && !blocked() && asks() && !read().asked[mine.account] && !failed()) {
       // A Cloud that would refuse the copy (one from before copies, or one asleep or not answering, which may be) is
       // not offered one: the offer waits for it.
       next = !(await moveStarts().catch(() => true)) && !(await frozen().catch(() => true)) && (await bots().catch(() => 0)) > 0
-        && (await knows().catch(() => null)) === true;
-      // A move may have begun while this asked: its line says what happens then, never the offer beside it.
-      if (closed || running || blocked()) next = false;
+        && (await knowsCopy(mine)) === true;
+      // A move or a copy may have begun while this asked: its line says what happens then, never the offer beside it.
+      if (closed || running || blocked() || failed()) next = false;
     }
     if (next !== offering) { offering = next; publish(); }
   }
