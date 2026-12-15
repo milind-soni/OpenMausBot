@@ -123,9 +123,9 @@ function countedCall(event: RuntimeEvent): CountedCall | null {
     if (event.tool === "other" && /^Run mcp_[\w.-]+$/.test(event.summary ?? "")) return null;
     const notice = shown(callKey(event.tool, event.summary));
     const command = event.commandLine ?? event.command?.command;
-    if (event.tool !== "shell" || !command?.trim()) return notice;
+    if ((event.tool !== "shell" && event.tool !== "Bash") || !command?.trim()) return notice;
     return {
-      key: `shell-command:${JSON.stringify([command, event.command?.cwd])}`,
+      key: `${event.tool}-command:${JSON.stringify([command, event.command?.cwd])}`,
       tool: event.tool,
       args: notice?.args ?? "command",
     };

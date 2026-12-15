@@ -153,17 +153,17 @@ describe("loop guard, setting off", () => {
     ]);
   });
 
-  it("counts shell permission requests by the full command and working directory", () => {
+  it.each(["shell", "Bash"])("counts %s permission requests by the full command and working directory", (tool) => {
     const summary = `printf '%s' "${"x".repeat(186)}`;
     const r = rig({ settings: { enabled: false } });
-    times(5, (index) => r.ask("shell", summary, T, { commandLine: `${summary}${index}"` }));
-    times(5, (index) => r.ask("shell", summary, T, { command: { command: `${summary}"`, cwd: `/fixture/${index}` } }));
-    times(5, (index) => r.ask("shell", summary, T, { commandLine: `${summary}${" ".repeat(index)}!"` }));
+    times(5, (index) => r.ask(tool, summary, T, { commandLine: `${summary}${index}"` }));
+    times(5, (index) => r.ask(tool, summary, T, { command: { command: `${summary}"`, cwd: `/fixture/${index}` } }));
+    times(5, (index) => r.ask(tool, summary, T, { commandLine: `${summary}${" ".repeat(index)}!"` }));
     expect(r.notices()).toEqual([]);
 
-    times(20, () => r.ask("shell", summary, T, { command: { command: `${summary}!"`, cwd: "/fixture" } }));
+    times(20, () => r.ask(tool, summary, T, { command: { command: `${summary}!"`, cwd: "/fixture" } }));
     expect(r.notices()).toEqual([5, 10, 20].map((count) =>
-      `Same call repeated ${count}× — shell: ${summary.slice(0, 80)}… — it may be stuck`));
+      `Same call repeated ${count}× — ${tool}: ${summary.slice(0, 80)}… — it may be stuck`));
   });
 
   it("counts MCP calls by their input when the permission summary only names the tool", () => {
