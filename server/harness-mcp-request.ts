@@ -22,7 +22,7 @@ const RECOVERY: Record<HarnessMcpKind, string> = {
   data: " The tables already loaded are unchanged; check with data_describe or SHOW TABLES before repeating a load, and do not repeat a statement whose result is uncertain.",
   email: " A send may or may not have gone; look in the Sent folder (EMAIL_SEARCH_MESSAGES) before repeating one.",
   device: PHONE_RECOVERY,
-  icloudcalendar: " Reading a calendar changes nothing; try once more, then tell the person what failed.",
+  icloudcalendar: " Reading a calendar changes nothing, so try a read once more; an event being added or changed may already be saved, so list the events before trying that again, then tell the person what failed.",
 };
 
 export function parseHarnessMcpKind(value: unknown): HarnessMcpKind | null {

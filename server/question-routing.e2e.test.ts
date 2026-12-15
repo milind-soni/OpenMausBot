@@ -211,7 +211,7 @@ describe("Ask for approval: a question only the person may authorize waits for t
   };
 
   it("settles Dachs's question with Marco's answer passed on by Fuchs: no new task, the card and its inbox copy follow, and Needs you clears", async () => {
-    const question = "Soll ich den Abschlusstext so an den Kunden senden?";
+    const question = "Welche Formulierung soll der Abschlusstext bekommen?";
     const work = await parkedQuestion("AF1", question);
     expect((await needsYou()).filter((item) => item.kind === "question").map((item) => item.text)).toEqual([question]);
     const tasksBefore = ((await bots()).find((bot) => bot.id === dachs.id)!.tasks ?? []).length;
@@ -233,7 +233,7 @@ describe("Ask for approval: a question only the person may authorize waits for t
   }, hostTimeout(180_000));
 
   it("keeps a waiting question across a restart without posting it again: one card, one inbox line, no second notification; the answer after it reaches Dachs", async () => {
-    const question = "Soll ich den Abschlusstext mit Datum an den Kunden schicken?";
+    const question = "Soll der Abschlusstext das Datum nennen?";
     const work = await parkedQuestion("AF2", question);
     const count = async () => ({
       cards: (await messages(work)).filter((line) => line.card?.subtitle === question).length,
@@ -283,19 +283,22 @@ describe("Ask for approval: a question only the person may authorize waits for t
     await until(idle);
   }, hostTimeout(240_000));
 
-  it("puts Dachs's question to Fuchs, not Marco, when Fuchs could decide it itself: Fuchs's answer settles it, the card says Fuchs answered, and Marco is asked nothing", async () => {
+  it("puts Dachs's question, asked with its question tool, to Fuchs, not Marco, when Fuchs could decide it itself: Fuchs's answer settles it, the card says Fuchs answered, and Marco is asked nothing", async () => {
     const question = "Welche Formulierung soll der Abschlusstext bekommen?";
     script(fuchs.id, handOn("DQ1", dachs, "DQ1-BRIEF: Prüfe den Abschlusstext."), done("DQ1"),
       { key: "DQ1-L-ASKED", match: ["yours to answer", "DQ1-JOB"], steps: [{ arguments: { bot_ids: [dachs.id], message: "Kurz und freundlich." } }], reply: "DQ1-L-ASKED: weitergegeben." });
     script(dachs.id,
       { key: "DQ1-B2", match: ["DQ1-BRIEF", "@Fuchs answered"], reply: "DQ1-B2: erledigt." },
-      { key: "DQ1-B", match: ["DQ1-BRIEF"], reply: `Geprüft.\nNEEDS INPUT: ${question}` });
+      { key: "DQ1-B", match: ["DQ1-BRIEF"], timeoutMs: 120_000, steps: [{ server: "ogb", tool: "ask_user", arguments: { question } }],
+        reply: `Geprüft.\nNEEDS INPUT: ${question}` });
     const before = (await notes()).length;
     await say(fuchs, inbox, "DQ1-JOB: Lass Dachs den Abschlusstext prüfen.");
     await until(async () => (await messages(inbox)).some((line) => line.text === "DQ1-L-DONE: fertig."), 90_000);
 
     expect(keys(fuchs.id, "DQ1"), "Fuchs hears the question once, then the result").toEqual(["DQ1-L", "DQ1-L-ASKED", "DQ1-L-DONE"]);
     expect(told(dachs.id, "DQ1-B2")).toContain('@Fuchs answered: \\"Kurz und freundlich.\\"');
+    expect((await messages((await workThread())!)).some((line) => [`Asked Fuchs, not you: ${question}`, `Fuchs gefragt, nicht dich: ${question}`].includes(line.tool?.name ?? "")),
+      "the ask went to Fuchs, not to a card").toBe(true);
     const card = (await messages((await workThread())!)).findLast((line) => line.card?.requestId?.startsWith("needs-input-"))!.card!;
     expect(card, "the thread shows who decided").toMatchObject({ subtitle: question, answered: "answer", answeredText: "Kurz und freundlich.", answeredBy: { kind: "bot", name: "Fuchs" } });
     const since = (await notes()).slice(0, (await notes()).length - before);

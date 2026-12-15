@@ -59,8 +59,14 @@ export interface SignInResumeDeps {
   personWaiting?(threadId: string): boolean;
   /** Sends `message` again as its conversation's Retry does. */
   retry(wait: SignInWait, message: Message): Promise<unknown>;
+  /** `wait`'s message is now held to send again once its AI is signed in. */
+  held?(wait: SignInWait): void;
+  /** `wait`'s message was held, and is no longer: it will not be sent again by itself. */
+  released?(wait: SignInWait): void;
   now?: () => number;
   after?: (ms: number, run: () => void) => void;
+  /** Runs `run` once a wait's resume window has ended. */
+  expireAfter?: (ms: number, run: () => void) => void;
   log?: (line: string) => void;
 }
 
@@ -74,6 +80,7 @@ export function createSignInResume(deps: SignInResumeDeps) {
   const now = deps.now ?? Date.now;
   const log = deps.log ?? ((line: string) => console.warn(line));
   const after = deps.after ?? ((ms: number, run: () => void) => { setTimeout(run, ms).unref?.(); });
+  const expireAfter = deps.expireAfter ?? ((ms: number, run: () => void) => { setTimeout(run, ms).unref?.(); });
   let waiting: SignInWait[] = [];
   let notices: SignedOutNotice[] = [];
   const sending = new Set<SignInWait>();
@@ -96,6 +103,7 @@ export function createSignInResume(deps: SignInResumeDeps) {
     waiting = waiting.filter((wait) => {
       if (at - wait.failedAt < RESUME_WINDOW_MS) return true;
       expired.push(wait);
+      deps.released?.(wait);
       return false;
     });
     notices = notices.filter((notice) => at - notice.at < NOTICE_TTL_MS);
@@ -122,6 +130,16 @@ export function createSignInResume(deps: SignInResumeDeps) {
     }
     prune();
   }
+
+  /** A wait the resume window ends drops then, whether or not anything says the AI is signed in by that time. */
+  const expireLater = (wait: SignInWait): void => {
+    expireAfter(Math.max(0, wait.failedAt + RESUME_WINDOW_MS - now()), () => {
+      const expired = prune();
+      for (const gone of expired) releaseWaitActivity(gone);
+      if (expired.length) save();
+    });
+  };
+  for (const wait of waiting) expireLater(wait);
 
   const save = (): void => {
     if (!deps.file) return;
@@ -196,10 +214,12 @@ export function createSignInResume(deps: SignInResumeDeps) {
         parked = true;
         continue;
       }
+      let sent = false;
       if (message) {
         sending.add(wait);
         try {
           await deps.retry(wait, message);
+          sent = true;
         } catch (error) {
           log(`sign-in resume: could not send ${wait.threadId}'s message again: ${error instanceof Error ? error.message : String(error)}`);
         } finally {
@@ -207,6 +227,7 @@ export function createSignInResume(deps: SignInResumeDeps) {
         }
       }
       waiting = waiting.filter((other) => other !== wait);
+      if (!sent) deps.released?.(wait);
       if (!message) releaseWaitActivity(wait);
       save();
     }
@@ -244,8 +265,12 @@ export function createSignInResume(deps: SignInResumeDeps) {
      * carried it on. */
     waiting(wait: SignInWait): Promise<void> | undefined {
       if (waiting.some((other) => other.botId === wait.botId && other.threadId === wait.threadId && other.failedAt > wait.failedAt)) return undefined;
-      waiting = waiting.filter((other) => sending.has(other) || other.botId !== wait.botId || other.threadId !== wait.threadId).concat(wait);
+      const replaced = waiting.filter((other) => !sending.has(other) && other.botId === wait.botId && other.threadId === wait.threadId);
+      waiting = waiting.filter((other) => !replaced.includes(other)).concat(wait);
       save();
+      for (const other of replaced) deps.released?.(other);
+      deps.held?.(wait);
+      expireLater(wait);
       return signedInSince(wait.selection.instanceId, wait.failedAt) ? pass(wait.selection.instanceId) : undefined;
     },
     /** A signed-out notice row a conversation shows. */

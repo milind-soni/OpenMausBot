@@ -676,12 +676,12 @@ describe("Apps pop-up", () => {
     expect(vi.mocked(api).mock.calls).toEqual([["/api/connectors/suggestions/pick", { method: "POST" }]]);
   });
 
-  it("offers the partner's card third in Suggested, in place of the last suggestion, until it connects", () => {
+  it("offers the partner's card first in Suggested, above every suggestion, in place of the last one, until it connects", () => {
     fixture.overrides.set(SUGGESTIONS, { cards: ["notion", "gmail", "linear", "jira", "asana", "trello"].map(card), pick: "available" });
     const suggested = (html: string) => html.slice(html.indexOf('data-apps-section="apps-section-suggested"'), html.indexOf('id="apps-grid-title"'));
     let { html } = render();
     expect(suggested(html).match(/data-app-tile="[^"]*"|data-suggested-partner="[^"]*"/g)).toEqual([
-      'data-app-tile="notion"', 'data-app-tile="gmail"', 'data-suggested-partner="adplug"', 'data-app-tile="linear"', 'data-app-tile="jira"', 'data-app-tile="asana"',
+      'data-suggested-partner="adplug"', 'data-app-tile="notion"', 'data-app-tile="gmail"', 'data-app-tile="linear"', 'data-app-tile="jira"', 'data-app-tile="asana"',
     ]);
     fixture.overrides.set(HOSTED_CONNECTED, { ...Object.fromEntries(HOSTED_MCP_APPS.map((app) => [app.id, false])), adplug: true });
     ({ html } = render());
