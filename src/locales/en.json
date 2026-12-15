@@ -2457,6 +2457,7 @@
   "point.send": "Send",
   "point.chip.spot": "A spot",
   "point.chip.trail": "A trail",
+  "point.chip.area": "An area",
   "point.chip.remove": "Remove {label}",
   "point.picture.ask": "Add a picture of your screen?",
   "point.picture.allow": "Allow",

@@ -8342,5 +8342,6 @@
   "point.recording.step.app": "Переход в {what}",
   "point.recording.step.point": "Указано на {what}",
   "point.recording.step.pointHere": "Указано сюда",
-  "native.point.stopRecording": "Остановить"
+  "native.point.stopRecording": "Остановить",
+  "point.chip.area": "Область"
 }

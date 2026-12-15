@@ -67,6 +67,21 @@ test("a capture becomes the screen pick a send carries, counted from its display
   assert.deepEqual(Object.keys(screenPick({ ...CAPTURE, what: "spot", path: undefined, app: undefined, windowTitle: undefined, element: undefined })).sort(), ["display", "kind", "point", "what"]);
 });
 
+test("a box dragged with the area keys becomes an area pick whose picture is the box alone", () => {
+  const boxed = { ...CAPTURE, what: "area", path: undefined, point: { x: -1700, y: 60 }, display: { x: -1920, y: -180, width: 1920, height: 1080 }, area: { x: -1800, y: 0, width: 200, height: 120 } };
+  const event = parsePointerLine(line(boxed));
+  assert.deepEqual(event.area, { x: -1800, y: 0, width: 200, height: 120 });
+  assert.equal(event.path, undefined);
+  const pick = screenPick(event);
+  assert.equal(pick.what, "area");
+  assert.deepEqual(pick.area, { x: 120, y: 180, width: 200, height: 120 });
+  assert.deepEqual(pick.pictureRect, pick.area, "the picture covers the box only");
+  for (const bad of [{ ...boxed, area: undefined }, { ...boxed, area: { x: 0, y: 0, width: 0, height: 10 } }, { ...boxed, area: { x: 0, y: 0, width: 10 } }]) {
+    assert.equal(parsePointerLine(line(bad)), null);
+  }
+  assert.equal(parsePointerLine(line({ ...CAPTURE, area: { x: 0, y: 0, width: 10, height: 10 } })).area, undefined, "only an area carries a box");
+});
+
 test("the input opens under what was pointed at, its left edge on it, else above; inside the work area", () => {
   const { inset, gap } = POINT_CARD;
   const size = { width: 300, height: 76 };

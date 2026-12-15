@@ -13597,5 +13597,6 @@
   "point.recording.step.app": "{what} に切り替え",
   "point.recording.step.point": "{what} を指し示した",
   "point.recording.step.pointHere": "ここを指し示した",
-  "native.point.stopRecording": "停止"
+  "native.point.stopRecording": "停止",
+  "point.chip.area": "範囲"
 }
