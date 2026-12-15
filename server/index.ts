@@ -9084,7 +9084,8 @@ const teamMemoryRequests = createTeamMemoryRequests({ teamMemory, store, section
 const outsideWrites = createOutsideWrites({ store, notify, language: (threadId) => threadLanguage(threadId), decide: (row) => appendDecision(DATA_DIR, row),
   writeMemory: (botId, threadId, change) => { const written = botMemoryUpdate(teamHost.layer(botId, threadId), change, { source: memorySourceLabel({ room: store.groupByThread(threadId), task: store.taskByThread(teamHost.baseBotId(botId), threadId), threadId }), aboutMe: null, prefer: null }); return written.ok ? null : written.error; } });
 const outboundRequests = new OutboundRequestService();
-const outboundHold = createOutboundHold({ store, dataDir: DATA_DIR, outboundRequests, holdMs: OUTBOUND_HOLD_MS, connectorThread, activeGroupTurnForBot, notify, isUnattended, threadLanguage, activeRoutineRunForThread });
+const outboundHold = createOutboundHold({ store, dataDir: DATA_DIR, outboundRequests, holdMs: OUTBOUND_HOLD_MS, connectorThread, activeGroupTurnForBot, notify, isUnattended, threadLanguage, activeRoutineRunForThread,
+  personalAppScope: id => !linkLimits.held(id) && !sharedMembership() && !cloudGuestDriven(id) });
 
 const { resolveAndSendTrust } = createTrustAnswers({ store, dataDir: DATA_DIR, teamMemoryRequests, outsideWrites, outboundRequests });
 
@@ -14286,8 +14287,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         const held: OutboundHoldAnswer = outboundTool
           ? await outboundHold.hold({
             bot: currentSender, threadId: internalCapability.threadId, tool: outboundTool, calls: files.cardCalls(outboundCalls), opaque, fullAccess,
-            appTool: !linkApps && !sharedMembership() && !cloudGuestDriven(internalCapability.threadId) && turnOrigin(internalCapability).kind === "user"
-              ? appToolForGrant(name, connectorCalls, Boolean(files.upload)) : undefined,
+            appTool: !linkApps && turnOrigin(internalCapability).kind === "user" ? appToolForGrant(name, connectorCalls, Boolean(files.upload)) : undefined,
             active: () => internalCapabilityIsActive(internalCapability),
           })
           : { ok: true, approved: false };

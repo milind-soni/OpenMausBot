@@ -223,20 +223,18 @@ export function createBotSettingsRoutes(deps: BotSettingsRouteDeps): RouteHandle
       const allowKey = typeof body.allowKey === "string" ? body.allowKey : "";
       const bot = requestedTaskBot(m[1], body.threadId);
       if (!allowKey) return json(res, 400, { error: "allowKey required" });
+      const appGrant = allowKey.startsWith("app-tool:");
+      if (appGrant && !canManageCommandAllowlist(auth)) return json(res, 403, userError("serverError.chat.ownerOrAdmin"));
+      const liveRequests = appGrant ? new Set(deps.pendingOutbound?.(bot.threadId)) : null;
       const pending = store.messagesFor(bot.threadId).find((message) =>
         message.card?.requestId &&
         !message.card.answered &&
         message.card.dismissed !== true &&
-        message.card.allowKey === allowKey
+        message.card.allowKey === allowKey &&
+        (!liveRequests || (message.card.outboundRequest && liveRequests.has(message.card.requestId)))
       );
       if (!pending) {
-        return json(res, 409, { error: "that grant is not on a pending approval for this bot" });
-      }
-      if (allowKey.startsWith("app-tool:")) {
-        if (!canManageCommandAllowlist(auth)) return json(res, 403, userError("serverError.chat.ownerOrAdmin"));
-        if (!pending.card?.outboundRequest || !deps.pendingOutbound?.(bot.threadId).includes(pending.card.requestId!)) {
-          return json(res, 409, userError("serverError.chat.questionGone"));
-        }
+        return json(res, 409, appGrant ? userError("serverError.chat.questionGone") : { error: "that grant is not on a pending approval for this bot" });
       }
       // A standing grant is an approval: only those who may approve the card may remember it.
       const refusal = cardAnswerRefusal(auth, bot.threadId, pending.card!.requestId!, "allow");

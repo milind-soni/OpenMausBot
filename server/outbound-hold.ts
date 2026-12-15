@@ -31,6 +31,7 @@ export interface OutboundHoldDeps {
   threadLanguage?: (threadId: string) => string | undefined;
   /** Scheduled runs have an active routine even when the thread has no unattended mark. */
   activeRoutineRunForThread: (threadId: string) => { manual: boolean; byPerson?: boolean } | null;
+  personalAppScope(threadId: string): boolean;
   isUnattended?: (botId: string, threadId: string) => boolean;
 }
 
@@ -118,7 +119,7 @@ export function createOutboundHold(deps: OutboundHoldDeps): OutboundHold {
         // Nor is anyone watching a routine's run: no rule lets a file fetch go by itself, so it is refused now rather than after the card times out.
         if (fetchesFile && deps.isUnattended?.(currentSender.id, threadId)) return refuseOutbound(UNATTENDED_CANNOT_FETCH);
         const owner = connectorThread(currentSender.id, threadId);
-        const allowKey = appTool && outboundCalls.length === 1 && (fileOnly || runsCode) && owner && !owner.group && !deps.activeRoutineRunForThread(threadId)
+        const allowKey = appTool && deps.personalAppScope(threadId) && outboundCalls.length === 1 && (fileOnly || runsCode) && owner && !owner.group && !deps.activeRoutineRunForThread(threadId)
           && !deps.isUnattended?.(currentSender.id, threadId) ? `app-tool:${appTool}` : undefined;
         const saved = allowKey && store.bot(currentSender.id)?.alwaysAllow;
         if (allowKey && Array.isArray(saved) && saved.includes(allowKey)) return { ok: true, approved: false, remembered: allowKey };
@@ -178,7 +179,7 @@ export function createOutboundHold(deps: OutboundHoldDeps): OutboundHold {
     },
     beforeDispatch({ bot: fresh, threadId, tool: outboundTool, calls = [], opaque, fullAccess, approved, remembered }) {
       // A one-time answer covers this request. A standing grant must still exist when the relay is ready.
-      const rule = remembered && Array.isArray(fresh.alwaysAllow) && fresh.alwaysAllow.includes(remembered)
+      const rule = remembered && deps.personalAppScope(threadId) && Array.isArray(fresh.alwaysAllow) && fresh.alwaysAllow.includes(remembered)
         ? remembered : sendsWithoutAsking(fresh.outbound, fullAccess, opaque, asksEveryTime(calls));
       if (rule) {
         appendDecision(DATA_DIR, { threadId, botId: fresh.id, botName: fresh.name, tool: outboundTool, decision: "auto-approved", source: "outbound", rule });

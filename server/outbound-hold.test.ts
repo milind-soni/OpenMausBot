@@ -59,6 +59,7 @@ function setup(bot: HoldBot) {
     dataDir,
     outboundRequests,
     holdMs: 1_000,
+    personalAppScope: () => true,
     activeRoutineRunForThread: () => null,
     connectorThread: () => ({ group: undefined }),
     activeGroupTurnForBot: () => null,
@@ -250,6 +251,10 @@ describe("Full access with no sending rule of its own", () => {
     expect(held.appended).toHaveLength(1);
     const dispatch = { ...input, threadId: "t2", approved: false, remembered: key };
     held.hold.beforeDispatch(dispatch);
+    held.deps.personalAppScope = () => false;
+    expect(() => held.hold.beforeDispatch(dispatch)).toThrow(/approval/);
+    expect(() => held.hold.beforeDispatch({ ...dispatch, remembered: undefined, approved: true })).not.toThrow();
+    held.deps.personalAppScope = () => true;
     await flushDecisionLog(held.dataDir);
     expect(readDecisions(held.dataDir, 10)).toContainEqual(expect.objectContaining({ decision: "auto-approved", rule: key }));
     const other = held.hold.hold({ ...input, bot: { ...sender, id: "other", alwaysAllow: [] } });
