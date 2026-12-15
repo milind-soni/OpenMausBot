@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
@@ -44,6 +45,15 @@ it("steps every row above the person's newest message back, and keeps the latest
   });
 
   await act(async () => root.render(createElement(BotEditorStore, { value, children: createElement(ChatView, { bot }) })));
+
+  const style = document.createElement("style");
+  style.textContent = readFileSync("src/hierarchy.css", "utf8");
+  document.head.append(style);
+  onTestFinished(() => style.remove());
+  const history = host.querySelector<HTMLElement>('[data-mid="m0"] > *')!;
+  const resting = getComputedStyle(history);
+  expect(resting.opacity).toBe("0.6");
+  expect(resting.transition).not.toMatch(/opacity|all/);
 
   const earlier = [...host.querySelectorAll<HTMLElement>("[data-mid]")].filter((row) => row.hasAttribute("data-earlier")).map((row) => row.dataset.mid);
   expect(earlier).toEqual(["m0", "m1", "m2"]);
