@@ -510,6 +510,9 @@ export const CLIENT_ALLOW: ReadonlyArray<{
   { methods: ["POST"], path: /^\/api\/routines\/[\w-]+\/run$/ },
   { methods: ["POST"], path: /^\/api\/routine-runs\/[\w-]+\/(?:cancel|seen)$/ },
   { methods: ["POST"], path: /^\/api\/routine-runs\/seen-all$/ },
+  // Pinned home-screen widgets of the chats this viewer reads; only someone who may edit the bot removes one (routes/home-widgets.ts).
+  { methods: ["GET"], path: /^\/api\/home-widgets$/ },
+  { methods: ["DELETE"], path: /^\/api\/home-widgets\/hw[A-Za-z0-9]{6,32}$/ },
   // webhook list is secret-free; creating or rotating one is not
   { methods: ["GET"], path: /^\/api\/webhooks$/ },
   // app-event automations: the list carries no credential; creating or changing one is the owner's
