@@ -509,13 +509,13 @@ export function LiveBrowser({ bot, signIn, page }: { bot: Bot; signIn?: BrowserS
       menu={<>{stream ? <>{you ? <PinnedExtensions
         ready={connected}
         extensions={extensions}
-        onOpen={(id) => clientRef.current?.send({ type: "openExtension", id, popup: true })}
+        onOpen={(id) => interact({ type: "openExtension", id, popup: true })}
       /> : null}<ExtensionsMenu
         ready={connected && you}
         extensions={extensions}
         onList={() => clientRef.current?.send({ type: "extensions" })}
-        onOpen={(id) => clientRef.current?.send({ type: "openExtension", id })}
-        onPin={(id, pinned) => clientRef.current?.send({ type: "pinExtension", id, pinned })}
+        onOpen={(id) => interact({ type: "openExtension", id })}
+        onPin={(id, pinned) => interact({ type: "pinExtension", id, pinned })}
       /></> : null}<MoreMenu
         stream={stream}
         ready={connected && you}
