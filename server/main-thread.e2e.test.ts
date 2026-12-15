@@ -231,19 +231,24 @@ it("keeps the main thread an install already had across an update, then moves it
     expect(await main()).toBe(second);
 
     await api("PATCH", `/api/bots/${bot.id}/tasks/${second}`, { archivedAt: Date.now() });
-    expect(await main(), "the oldest open conversation the person started takes over").toBe(first);
+    expect(await main(), "the last written conversation takes over after archive").toBe(third);
     await api("PATCH", `/api/bots/${bot.id}/tasks/${second}`, { archivedAt: null });
     await write(second);
-    expect(await main(), "reopening the old main thread moves nothing").toBe(first);
+    expect(await main(), "reopening and writing in the old main thread moves nothing").toBe(third);
 
     await api("PATCH", `/api/bots/${bot.id}`, { mainThreadChoice: third });
     expect(await main()).toBe(third);
     await api("PATCH", `/api/bots/${bot.id}/tasks/${third}`, { archivedAt: Date.now() });
-    expect(await main()).toBe(first);
+    expect(await main()).toBe(second);
     await api("PATCH", `/api/bots/${bot.id}/tasks/${third}`, { archivedAt: null });
-    expect(await main()).toBe(first);
-    await api("DELETE", `/api/bots/${bot.id}/tasks/${first}`);
-    expect(await main(), "deleting it moves it once more").toBe(second);
+    expect(await main()).toBe(second);
+    await api("POST", `/api/bots/${bot.id}/tasks/${first}`);
+    await api("DELETE", `/api/bots/${bot.id}/tasks/${second}`);
+    expect(await main(), "deleting the main skips the untouched oldest chat").toBe(third);
+    await server.stop();
+    expect(saved().mainThreadKept).toMatchObject({ id: third });
+    await server.start();
+    expect(await main()).toBe(third);
   } finally {
     await server.close();
   }
@@ -412,7 +417,7 @@ it("shows the main thread the person chose in an older version, not the one save
     expect(await main(), "the person's later choice").toBe(oldest);
 
     await api("PATCH", `/api/bots/${bot.id}/tasks/${oldest}`, { archivedAt: Date.now() });
-    expect(await main(), "the oldest open conversation takes over").toBe(written);
+    expect(await main(), "the last written open conversation takes over").toBe(written);
     await api("PATCH", `/api/bots/${bot.id}/tasks/${oldest}`, { archivedAt: null });
     expect(await main(), "reopening the choice moves nothing").toBe(written);
     await api("POST", `/api/bots/${bot.id}/tasks/${bystander}`);
