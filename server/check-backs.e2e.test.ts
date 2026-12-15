@@ -120,3 +120,31 @@ it("sets a check-back through the real tool call on a bot at Ask, with no card a
     await fixture.close();
   }
 }, 120_000);
+
+
+it("keeps an exact check-back timestamp in the real tool reply, chat line and saved record", async () => {
+  const due = new Date(Date.now() + 2 * 60 * 60_000);
+  due.setUTCSeconds(45, 123);
+  const when = due.toISOString();
+  const fixture = await launchVerificationServer({
+    FAKE_CLAUDE_TOOL_CALLS: JSON.stringify([{ server: "agents", name: "check_back", input: { when, note: "check the precise scheduled time" } }]),
+  });
+  try {
+    const response = await fetch(`${fixture.info.url}/api/bots`, {
+      method: "POST", headers: { "content-type": "application/json", origin: fixture.info.url }, body: JSON.stringify({ name: "Precision" }),
+    });
+    expect(response.status).toBe(201);
+    const { bot } = await response.json() as { bot: { id: string; threadId: string } };
+    await runControlOmb(["doctor", "--url", fixture.info.url]);
+    await runControlOmb(["send", "--bot", bot.id, "--task", bot.threadId, "--text", `Check back at ${when}`, "--url", fixture.info.url]);
+    await runControlOmb(["wait", "--bot", bot.id, "--timeout", "60", "--url", fixture.info.url]);
+    const result = await fetch(`${fixture.info.url}/api/threads/${bot.threadId}/messages?limit=100`);
+    expect(result.status).toBe(200);
+    const { messages } = await result.json() as { messages: Array<{ checkBack?: { dueAt: number } }> };
+    expect(messages.filter((row) => row.checkBack).map((row) => row.checkBack?.dueAt)).toEqual([due.getTime()]);
+    const saved = JSON.parse(readFileSync(join(fixture.info.dataDir, "check-backs.json"), "utf8"));
+    expect(saved.checkBacks.map((record: { dueAt: number }) => record.dueAt)).toEqual([due.getTime()]);
+  } finally {
+    await fixture.close();
+  }
+}, 120_000);

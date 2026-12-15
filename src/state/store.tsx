@@ -19,7 +19,7 @@ import { DATA_ROUTES, type DataSheet, type DataTable } from "../../shared/data-s
 import type { NotificationLogEntry } from "../../shared/notification";
 import { isNotificationFeedAction, reduceNotificationFeed, type NotificationFeedAction } from "./notification-feed";
 import { bumpThreadUpdatedAt, mergeTaskStamps, rewindThreadUpdatedAt } from "./thread-stamps";
-import { botOpensTo, closeTrayUnlessShown, closeUnpinnedTray, focusSwitchedWait, openBot, openThread, visibleNotificationThread, withRememberedTrayPin } from "./thread-navigation";
+import { botOpensTo, closeTrayUnlessShown, closeUnpinnedTray, dropPendingSwitch, focusSwitchedWait, openBot, openThread, visibleNotificationThread, withRememberedTrayPin } from "./thread-navigation";
 import { patchGroupTask } from "./thread-edits"; import { unreadBeyondFrame, wholeBotFrame } from "./bot-thread-frame";
 import type { EngineInstall } from "./engine-install"; import { holdRestoredUnread, launchNavigation } from "./read-visible";
 import { leafAfterOptimisticRollback, optimisticMessageId, optimisticUserMessage, sendArrived, sendReconciled } from "./optimistic-send";
@@ -70,7 +70,7 @@ export { formatTime } from "@/lib/clock-time";
 import { createBotPatchQueue, flushWhenLeaving, keepaliveFits, type BotUpdatePatch } from "./bot-patch-queue"; import { createNewTaskOnce } from "./new-task-once"; import { createNewChat, reduceNewChat, type NewChatAction, type NewChat } from "./new-chat";
 import { liveCallFromFrame, nextLiveCallLookup } from "./live-call";
 import { isNoAiRefusal, useChatErrorClear } from "./chat-error";
-import { openLiveEvents, placeFrames, publishLiveFrame, publishMissedFrames, withoutScreenPixels } from "@/lib/live-events"; import { keptPlaceBots } from "@/lib/place-chat";
+import { openLiveEvents, placeFrames, publishLiveFrame, publishMissedFrames, withoutScreenPixels } from "@/lib/live-events"; import { isPlaceId, keptPlaceBots } from "@/lib/place-chat";
 import { unlessRefused } from "@/lib/admin-scope";
 import { olderRunsSince, ROUTINE_RUNS_WINDOW_MS, trimRoutineRuns, withOlderRoutineRuns } from "./routine-runs";
 import { reconcileSnapshotQueues, rememberConsumedQueueId, replaceBotQueues } from "./queue-receipts";
@@ -256,7 +256,7 @@ export interface ThreadOpener {
   botId: string;
   name: string;
   delegationId?: string;
-  at: number; burstId?: string; /** The opener's conversation this was opened from; "work" closes once its result is back. */ threadId?: string; kind?: "pair" | "work"; /** start_thread: the conversation it was opened from. */ parentThreadId?: string;
+  at: number; burstId?: string; /** The opener's conversation this was opened from; "work" closes once its result is back. */ threadId?: string; kind?: "pair" | "work"; /** start_thread: the conversation it was opened from. */ parentThreadId?: string; /** start_thread helper: kept off the default list. */ helper?: true;
 }
 
 export type RoomThreadOwner = import("../../shared/room-threads").RoomThreadOwner;
@@ -270,7 +270,7 @@ export interface TaskUsage {
   input: number;
   output: number;
   cachedInput?: number;
-  costUsd: number | null;
+  costUsd: number | null; billing?: "metered" | "subscription" | "local" | "mixed";
   turns: number;
   lastTurn?: { input: number; output: number; cachedInput?: number; costUsd: number | null };
   context?: { tokens: number; window?: number };
@@ -331,7 +331,7 @@ export interface Bot extends DefaultBotFields, Pick<WireBot, "mascotFaceColor" |
   browser?: boolean;
   recordBrowserSteps?: boolean;
   memoryUpkeep?: boolean; memoryLearnAboutMe?: boolean;
-  cacheKeepWarm?: boolean | null;
+  cacheKeepWarm?: boolean | null; maxThreads?: number | null;
   helperModel?: boolean; checkWork?: import("../../shared/check-work").CheckWork | null;
   mcpServers?: string[] | null;
   browserProfile?: string | null;
@@ -434,7 +434,7 @@ export interface InstanceInfo extends InstanceEndpointInfo {
     account?: { email?: string; organization?: string; method?: "login" | "api-key" | "token"; plan?: string; signInEndsAt?: string };
     version?: string | null;
     update?: { title: string; message: string; command?: string; serverInstall?: false };
-    billing?: "metered" | "subscription";
+    billing?: "metered" | "subscription" | "local";
     warning?: { title: string; message: string }; ollama?: import("../../shared/local-model").OllamaProblem;
   };
   /** What one tiny test message through this AI showed, for its current sign-in; absent until one is sent. */
@@ -473,7 +473,7 @@ export type AppSettingsSection = SettingsPageId
   | "engines" | "companion" | "remote" | "computer" | "logins" | "botAccess" | "activity" | "backups" | "workspaces"
   | "skills" | "import" | "updates" | "phone" | "notifications";
 export type SettingsPageId = "overview" | "devices" | "ai" | "bots" | "desktops" | "vault" | "usage" | "transfer" | "storage" | "data" | "people"
-  | "installations" | "account" | "plan" | "app" | "general" | "appearance" | "privacy" | "features";
+  | "installations" | "account" | "plan" | "app" | "general" | "voice" | "appearance" | "privacy" | "features";
 
 export type BotSettingsSection =
   | "overview"
@@ -670,7 +670,7 @@ export type Action =
       sendId?: string;
       replyToId?: string;
       threadId?: string;
-      dataContext?: import("../../shared/data-context").DataContext; pointed?: Array<import("../../shared/file-comment").PointedItem | import("../../shared/browser-pick").BrowserPick>; openPage?: import("../lib/open-page").OpenPage; mode?: "chat" | "goal";
+      dataContext?: import("../../shared/data-context").DataContext; pointed?: Array<import("../../shared/file-comment").PointedItem | import("../../shared/browser-pick").BrowserPick | import("../../shared/screen-pick").ScreenPick | import("../../shared/demonstration").DemonstrationPick>; openPage?: import("../lib/open-page").OpenPage; mode?: "chat" | "goal";
       followUp?: import("../../shared/follow-up").FollowUp; mentions?: string[]; apps?: string[]; onError?: () => void;
     }
   | { type: "pendingQueued"; threadId: string; queueId: string; text: string; reason?: SteerQueueReason }
@@ -679,7 +679,7 @@ export type Action =
   | { type: "steerQueued"; botId: string; queueId: string; threadId?: string; onError?: () => void; onSettled?: () => void }
   | { type: "cancelGroupQueued"; groupId: string; threadId: string; queueId: string; onCancelled?: () => void }
   | { type: "steerGroupQueued"; groupId: string; queueId: string; threadId?: string; quiet?: boolean; onError?: () => void; onSettled?: () => void }
-  | { type: "editMessage"; botId: string; messageId: string; text: string; threadId?: string; sendId?: string }
+  | { type: "editMessage"; botId: string; messageId: string; text: string; threadId?: string; sendId?: string; /** Redo this step: its files go back first (server/routes/put-back-files.ts). */ redoTurnId?: string }
   | { type: "switchBranch"; botId: string; messageId: string; threadId?: string }
   | { type: "threadActive"; threadId: string; activeLeafId: string }
   | { type: "loadOlderMessages"; threadId: string } | { type: "trimHeldMessages"; threadId: string; keepFromId?: string }
@@ -1684,7 +1684,7 @@ function reduceApp(state: AppState, action: Action): AppState {
     case "regenerateTaskTitle":
       return state;
     case "newTask":
-      return action.cwd !== undefined ? state : { ...closeUnpinnedTray(state), selectedId: action.botId, activeView: "chat" };
+      return action.cwd !== undefined ? dropPendingSwitch(state, action.botId) : { ...closeUnpinnedTray(dropPendingSwitch(state, action.botId)), selectedId: action.botId, activeView: "chat" };
     case "switchTask": {
       const { [action.threadId]: _old, ...backgroundThreadEvents } = state.backgroundThreadEvents;
       return updateBot({ ...closeTrayUnlessShown(state, action.botId, action.threadId), backgroundThreadEvents, selectedId: action.botId, forkPanel: null, activeView: "chat", revealThread: { threadId: action.threadId, nonce: (state.revealThread?.nonce ?? 0) + 1 } }, action.botId,
@@ -1886,8 +1886,8 @@ type TrustedApprovalBridge = {
   ): Promise<BotAnnouncement>;
 };
 
-export function desktopApprovalBridge(): TrustedApprovalBridge | undefined {
-  if (typeof window === "undefined" || !window.ogb?.approvals) return undefined;
+export function desktopApprovalBridge(botId?: string): TrustedApprovalBridge | undefined {
+  if (typeof window === "undefined" || !window.ogb?.approvals || (botId !== undefined && isPlaceId(botId))) return undefined;
   return desktopCapabilitiesNow().host.packaged ? window.ogb.approvals : undefined;
 }
 
@@ -2054,7 +2054,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     () =>
       createBotPatchQueue({
         send: (botId, patch, signal, currentBot, leaving) =>
-          persistBotUpdate(botId, patch, signal, api, desktopApprovalBridge(), currentBot, leaving),
+          persistBotUpdate(botId, patch, signal, api, desktopApprovalBridge(botId), currentBot, leaving),
         reconcile: (botId, signal) => readOneBot(botId, MESSAGE_PAGE_SIZE, signal),
         onAuthoritative: (bot, optimisticOverlay) => {
           rawDispatch({ type: "botPatched", bot: withTaskWrites({ ...bot, ...optimisticOverlay }) });
@@ -2132,9 +2132,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         ? [...taskWrites.values()].filter((write) => write.botId === botId) : [];
       const promise = Promise.all([previous?.promise, ...defaults.map((write) => write.promise)].map((save) => save?.catch(() => {})))
         .then(() => saveOrChatAlone(patch, (sent) => {
-          const askBridge = sent.resetApprovalToAsk ? askResetBridge() : undefined;
+          const askBridge = sent.resetApprovalToAsk && !isPlaceId(botId) ? askResetBridge() : undefined;
           return askBridge ? askBridge.setMode(botId, "ask", { threadId, modelSelection: sent.modelSelection, updateBotDefault: Boolean(sent.updateBotDefault) })
-            : persistTaskApproval(botId, threadId, sent, desktopApprovalBridge());
+            : persistTaskApproval(botId, threadId, sent, desktopApprovalBridge(botId));
         }, wrapped));
       const execution = Promise.all([previous?.execution, promise]);
       void execution.catch(() => {});
@@ -2213,7 +2213,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           const routine = stateRef.current.routines.find((candidate) => candidate.id === action.routineId);
           if (!routine) return [];
           const ids = new Set([routine.botId]);
-          if (routine.target === "room-goal" && routine.groupId) {
+          if (routine.target !== "bot" && routine.groupId) {
             const group = stateRef.current.groups.find((candidate) => candidate.id === routine.groupId);
             for (const memberId of group?.memberIds ?? []) ids.add(memberId);
           }
@@ -2361,7 +2361,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           void waitForExecutionSettings(executionBotsBeforeAction, threadId)
             .then(() => api(`/api/bots/${action.botId}/messages/${action.messageId}/edit`, {
               method: "POST",
-              body: JSON.stringify({ text: action.text.trim(), threadId, sendId }),
+              body: JSON.stringify({ text: action.text.trim(), threadId, sendId, ...(action.redoTurnId ? { redoTurnId: action.redoTurnId } : {}) }),
             }))
             .then((body) => {
               if (body?.message && threadId) {
@@ -2650,7 +2650,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           const mode = approvalModeFor(bot);
           const current = approvalModeFor(currentTaskBot(bot, action.threadId));
           const acknowledgeLocalAuto = action.acknowledgeLocalAuto === true;
-          const bridge = desktopApprovalBridge();
+          const bridge = desktopApprovalBridge(action.botId);
           const viaBridge = mode === "custom" || current === "custom" || (mode === "full" && bridge !== undefined);
           const refreshed = viaBridge
             ? bridge

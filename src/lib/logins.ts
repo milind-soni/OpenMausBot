@@ -102,9 +102,9 @@ export async function cardSaveTarget(ref: CardRef): Promise<{ site: string; sign
   return await api<{ site: string; signInHost?: string }>(`${cardSavePath(ref)}?threadId=${encodeURIComponent(ref.threadId)}`);
 }
 
-export async function saveLoginFromCard(ref: CardRef, fields: LoginFieldsInput, signInHost?: string): Promise<void> {
+export async function saveLoginFromCard(ref: CardRef, fields: LoginFieldsInput, signInHost?: string, note?: string): Promise<void> {
   await api(cardSavePath(ref), {
     method: "POST",
-    body: JSON.stringify({ threadId: ref.threadId, username: fields.username, password: fields.password, ...(fields.totp.trim() ? { totp: fields.totp } : {}), ...(signInHost ? { signInHost } : {}) }),
+    body: JSON.stringify({ threadId: ref.threadId, username: fields.username, password: fields.password, ...(fields.totp.trim() ? { totp: fields.totp } : {}), ...(signInHost ? { signInHost } : {}), ...(note?.trim() ? { note } : {}) }),
   });
 }

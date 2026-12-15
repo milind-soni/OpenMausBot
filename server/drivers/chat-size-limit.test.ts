@@ -8,7 +8,7 @@ import type { SendTurnInput } from "../contracts.ts";
 import { recordEvents } from "../testing/events.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { requestTooLargeMessage } from "../../shared/request-too-large.ts";
-import { IMAGE_OMITTED, refusesRequestSize, shareThatFits, smallerResend, TOOL_OUTPUT_OMITTED, TOOL_OUTPUT_SHORTENED } from "./chat-size-limit.ts";
+import { IMAGE_OMITTED, refusedWindow, refusesRequestSize, shareThatFits, smallerResend, TOOL_OUTPUT_OMITTED, TOOL_OUTPUT_SHORTENED } from "./chat-size-limit.ts";
 import type { OpenAIChatMessage } from "./openai-chat.ts";
 import { RETRY_MAX_ATTEMPTS } from "./retry.ts";
 import { OpenAICompatDriver } from "./openai-compat.ts";
@@ -17,12 +17,15 @@ const NGINX_413 = "<html>\r\n<head><title>413 Request Entity Too Large</title></
 const CONTEXT_CODE = '{"error":{"code":"context_length_exceeded","message":"This model\'s maximum context length is 262142 tokens. Your messages resulted in 555619 tokens."}}';
 const CONTEXT_TYPE = '{"error":{"type":"context_length_exceeded","message":"prompt is too long: 300000 tokens > 262144 maximum"}}';
 const LLAMA_CPP = '{"error":{"code":400,"message":"request (98312 tokens) exceeds the available context size (98304 tokens), try increasing it","type":"exceed_context_size_error","n_prompt_tokens":98312,"n_ctx":98304}}';
+/** Strata 0.1.77's chat-completions path: a generic 400 whose counts live in the message. */
+const STRATA = '{"error":{"type":"invalid_request_error","message":"request exceeds the context window: prompt (131446 tokens) leaves no room to answer in the context (131072); requests are never truncated"}}';
+const STRATA_SMALL_PROMPT = STRATA.replace("131446", "131000");
+const STRATA_GENERIC_400 = '{"error":{"type":"invalid_request_error","message":"invalid model: nope"}}';
 const SIZE_REFUSALS = [
   { name: "HTTP 413", status: 413, body: NGINX_413 },
   { name: "HTTP 400 error.code", status: 400, body: CONTEXT_CODE },
   { name: "HTTP 400 error.type", status: 400, body: CONTEXT_TYPE },
-];
-const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jBv0AAAAASUVORK5CYII=";
+];const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jBv0AAAAASUVORK5CYII=";
 const image = (bytes: number) => ({ type: "image_url" as const, image_url: { url: `data:image/png;base64,${"A".repeat(bytes)}` } });
 const bytesOf = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 
@@ -36,6 +39,7 @@ describe("refusesRequestSize", () => {
     [400, CONTEXT_CODE],
     [400, CONTEXT_TYPE],
     [400, LLAMA_CPP],
+    [400, STRATA],
   ])("reads HTTP %i %j as a size refusal", (status, body) => {
     expect(refusesRequestSize(status, body)).toBe(true);
   });
@@ -50,7 +54,9 @@ describe("refusesRequestSize", () => {
     [400, '{"error":{"code":"context_length_exceeded_extra"}}'],
     [400, '{"error":{"type":"context_length_exceeded_extra"}}'],
     [400, '{"error":{"message":"exceed_context_size_error"}}'],
+    [400, STRATA_GENERIC_400],
     [500, LLAMA_CPP],
+    [500, STRATA],
     [400, "null"],
     [400, "[]"],
     [400, '{"error":'],
@@ -74,8 +80,14 @@ describe("shareThatFits", () => {
     expect(shareThatFits('{"error":{"type":"exceed_context_size_error","n_prompt_tokens":100,"n_ctx":100}}')).toBeCloseTo(0.8);
   });
 
+  it("reads Strata's window and prompt counts out of the refusal message", () => {
+    expect(refusedWindow(STRATA)).toBe(131072);
+    expect(shareThatFits(STRATA)).toBeCloseTo(131072 / 131446 * 0.8, 4);
+    expect(shareThatFits(STRATA_SMALL_PROMPT)).toBeUndefined();
+  });
+
   it.each([
-    CONTEXT_CODE, CONTEXT_TYPE, NGINX_413, "",
+    CONTEXT_CODE, CONTEXT_TYPE, NGINX_413, "", STRATA_GENERIC_400, STRATA_SMALL_PROMPT,
     '{"error":{"type":"exceed_context_size_error","n_prompt_tokens":99,"n_ctx":100}}',
     '{"error":{"type":"exceed_context_size_error","n_prompt_tokens":"98312","n_ctx":"98304"}}',
     '{"error":{"type":"exceed_context_size_error","n_prompt_tokens":98312,"n_ctx":0}}',

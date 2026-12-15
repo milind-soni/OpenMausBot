@@ -235,7 +235,7 @@ describe("what is for sale, as the Admin says", () => {
     const terms = (trialDays: number) => planCards({ plans: [{ tier: "team", amount: 4000, trialDays, allowances }], recommended: "team" })[0]!.terms;
     expect(terms(1)).toBe("Free for 1 day, then $40/month + tax");
     expect(terms(3)).toBe("Free for 3 days, then $40/month + tax");
-    const badge = (trialDays: number) => cloudIntroView({ plans: [{ tier: "team", amount: 4000, trialDays }], recommended: "team" })!.badge;
+    const badge = (trialDays: number) => cloudIntroView({ plans: [{ tier: "pro", amount: 4000, trialDays }], recommended: "pro" })!.badge;
     expect(badge(1)).toBe("Free for 1 day");
     expect(badge(3)).toBe("Free for 3 days");
     setLocale("de");
@@ -267,6 +267,23 @@ describe("what is for sale, as the Admin says", () => {
     expect(offerPlan(OFFER).tier).toBe("pro"); expect(offerPlan(OFFER, "max").tier).toBe("max"); expect(offerPlan(OFFER, "team").tier).toBe("pro");
     expect(moneyBackLine(OFFER)).toBe("14-day money-back on every plan.");
     expect(moneyBackLine({ ...OFFER, refundDays: undefined })).toBeNull();
+  });
+
+  it("a trial only Team or Business has is never offered as one's own: no trial days, no intro card, no Team price", () => {
+    const team: CloudOfferPlan = { tier: "team", label: "Team", amount: 4000, trialDays: 3 };
+    const business: CloudOfferPlan = { tier: "business", label: "Business", amount: 900, trialDays: 14 };
+    const teamOnly: CloudOffer = { ...noTrial(OFFER), plans: [...noTrial(OFFER).plans, team, business] };
+    expect(offerTrialDays(teamOnly)).toBeNull();
+    expect(offerTrialDays({ ...teamOnly, recommended: "team" }), "even when the Admin recommends Team").toBeNull();
+    expect(cloudIntroView(teamOnly)).toBeNull();
+    expect(offerTrialDays({ plans: [team], recommended: "team" }), "an offer of Team alone").toBeNull();
+    expect(planCards(teamOnly).find(card => card.tier === "team")!.terms, "Team's own card keeps its trial").toBe("Free for 3 days, then $40/month + tax");
+    const both: CloudOffer = { ...OFFER, plans: [...PLANS, team, business] };
+    expect(offerTrialDays(both)).toBe(7);
+    expect(offerTrialDays({ ...both, recommended: "business" }), "a personal plan's days, not Business's").toBe(7);
+    expect(cloudIntroView(both)).toMatchObject({ badge: "Free for 7 days", price: "Then from $15/month + tax. Cancel any time." });
+    const proOnly: CloudOffer = { ...both, plans: both.plans.map(plan => plan.tier === "starter" ? { ...plan, trialDays: undefined } : plan) };
+    expect(cloudIntroView(proOnly)!.price, "the cheapest personal plan with the trial, never Business's price").toBe("Then from $49/month + tax. Cancel any time.");
   });
 
   it("the account's own terms are the same as those shown only with the same price and the same trial for that plan", () => {

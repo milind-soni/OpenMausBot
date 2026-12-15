@@ -50,11 +50,11 @@ description: Write the changelog entry for a release in this project's house sty
 
 Two switches decide how much a bot may do on its own: **Settings → You and your bots → Early features**, in Advanced mode.
 
-- **Bots may write their own skills** is on by default. A bot can save a procedure you just walked it through, and you can type `/learn` with a short description in a chat to have it turn the current conversation into a skill. Every new or changed skill appears in the conversation as one plain line with **Details** and **Undo**; it applies at once, at every approval level.
+- **Bots may write their own skills** is on by default. A bot can save a procedure you just walked it through; ask it in plain words, such as "save what we just did as a skill", to have it turn the current conversation into a skill. Every new or changed skill appears in the conversation as one plain line with **Details** and **Undo**; it applies at once, at every approval level.
 - When you tell a bot how a kind of task should be done from now on ("from now on, structure meeting recaps in this order: decisions first, then next steps, who is doing what, a due date on every action item"), it writes that into the skill for the task in the same reply, in your own words and order, and does the current task that way. Correct it later ("also put risks last") and it edits that same skill. Such a rule is kept only in the skill, not in the bot's memory, and in a new chat the bot reads the skill before it answers that kind of request.
 - **Learn skills automatically** is off by default. When it is on, a bot that has run enough tool steps in a conversation reviews that conversation in the background and may create or improve a skill. The review uses the bot's own AI and counts toward spend limits, and each change still shows in the chat with Undo. It never rewrites a skill that holds your own rules or that the bot wrote during that conversation; at most it adds a line under **Review notes** at the end.
 
-The `/learn` command is the predictable path: you decide when a conversation is worth keeping, and the bot writes down what it actually did.
+Asking is the predictable path: you decide when a conversation is worth keeping, and the bot writes down what it actually did.
 
 ## Sharing with the team
 
