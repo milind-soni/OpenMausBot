@@ -32,15 +32,18 @@ it("lays its words out in the field's own box, never a rounded copy of its width
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   Object.defineProperty(HTMLTextAreaElement.prototype, "clientWidth", { configurable: true, get: () => 591 });
   const root = createRoot(document.body.appendChild(document.createElement("div")));
-  await act(async () => {
-    root.render(createElement(MentionTextarea, { inputRef: createRef<HTMLTextAreaElement>(), peers: [], ghost: "Ask anything", value: "", onChange: () => {} }));
-  });
-  const mirror = document.querySelector<HTMLElement>(".mention-editor-mirror")!;
-  const ghost = document.querySelector<HTMLElement>(".mention-editor-ghost")!;
-  expect([mirror.style.width, ghost.style.width]).toEqual(["", ""]);
-  expect(mirror.classList.contains("overflow-y-auto")).toBe(true);
-  act(() => root.unmount());
-  delete (HTMLTextAreaElement.prototype as { clientWidth?: number }).clientWidth;
+  try {
+    await act(async () => {
+      root.render(createElement(MentionTextarea, { inputRef: createRef<HTMLTextAreaElement>(), peers: [], ghost: "Ask anything", value: "", onChange: () => {} }));
+    });
+    const mirror = document.querySelector<HTMLElement>(".mention-editor-mirror")!;
+    const ghost = document.querySelector<HTMLElement>(".mention-editor-ghost")!;
+    expect([mirror.style.width, ghost.style.width]).toEqual(["", ""]);
+    expect(mirror.classList.contains("overflow-y-auto")).toBe(true);
+  } finally {
+    act(() => root.unmount());
+    delete (HTMLTextAreaElement.prototype as { clientWidth?: number }).clientWidth;
+  }
 });
 
 /** A field 8px of padding plus 24px a line, as tall as its `style.height` once set. */
