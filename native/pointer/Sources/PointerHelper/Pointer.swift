@@ -133,6 +133,11 @@ final class Pointer {
 
     private func handle(_ events: [KeyEvent]) {
         for event in events {
+            // A key ends a box still being dragged after the area keys were let go, and does nothing else here.
+            if event.kind == .key, area != nil, !machine.isArea {
+                endArea()
+                continue
+            }
             switch event.kind {
             case .flags, .disabled:
                 apply(machine.handle(.modifiers(event.modifiers, at: event.time, point: event.location)))

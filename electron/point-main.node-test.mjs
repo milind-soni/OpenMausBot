@@ -102,6 +102,9 @@ test("the input sits under a small element let go over, else under the trail, el
   assert.deepEqual(captureAnchor(CAPTURE), CAPTURE.element.rect);
   assert.deepEqual(captureAnchor({ ...CAPTURE, element: { rect: { x: 0, y: 0, width: 1400, height: 800 } } }), { x: 100, y: 190, width: 40, height: 22 });
   assert.deepEqual(captureAnchor({ ...CAPTURE, path: undefined, element: undefined }), { x: 136, y: 208, width: 8, height: 34 });
+  const area = { x: 300, y: 200, width: 400, height: 250 };
+  assert.deepEqual(captureAnchor({ ...CAPTURE, what: "area", path: undefined, point: { x: 500, y: 325 }, area, element: { role: "AXButton", rect: { x: 480, y: 315, width: 60, height: 20 } } }), area,
+    "the input sits by the box dragged, never over it");
 });
 
 test("development switches never reach a packaged app, and a picture is only taken from its own folder", () => {
