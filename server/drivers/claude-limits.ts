@@ -1,5 +1,5 @@
 import type { ServerText } from "../../shared/server-text.ts";
-import { chatNotice, type ChatNoticeKey } from "../chat-notices.ts";
+import { chatNotice, productParams, type ChatNoticeKey } from "../chat-notices.ts";
 import { redactSecretsInText } from "../redact.ts";
 import { hostTimeZone } from "../turn-clock.ts";
 import { engineFailure, type EngineFailureKind } from "./engine-errors.ts";
@@ -74,8 +74,10 @@ export function claudeLimitMessage(limit: ClaudeLimit | null, said?: string, now
 
 /** `limit` and `meanwhile` name `chat.notice.part.*` keys, and `resetsAt` is a moment in `timeZone`: the client words both. */
 export function claudeLimitError(limit: ClaudeLimit | null, said?: string, now = Date.now(), timeZone = hostTimeZone()): { message: string; text?: ServerText } {
-  const coded = (key: ChatNoticeKey, params?: Record<string, string | number>, shown = params) =>
-    ({ message: chatNotice(key, shown), text: { key, ...(params ? { params } : {}) } });
+  const coded = (key: ChatNoticeKey, given?: Record<string, string | number>, shown = given) => {
+    const params = productParams(key, given);
+    return { message: chatNotice(key, shown), text: { key, ...(params ? { params } : {}) } };
+  };
   if (limit?.credits) return coded("chat.notice.claudeExtraUsage");
   const name = limit?.window && Object.hasOwn(CLAUDE_LIMIT_NAMES, limit.window) ? CLAUDE_LIMIT_NAMES[limit.window]! : "chat.notice.part.usageLimit";
   const meanwhile: ChatNoticeKey = modelWindow(limit?.window) ? "chat.notice.part.chooseModel" : "chat.notice.part.switchAccount";
