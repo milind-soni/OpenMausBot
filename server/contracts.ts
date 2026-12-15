@@ -160,8 +160,7 @@ export interface SendTurnInput {
   resumeCursor?: unknown;
   /** Start without the previous native context or retained process; wins over resumeCursor. */
   sessionReset?: boolean;
-  /** No later turn resumes this session (a room turn that sends the whole conversation each time), so a driver whose engine
-   * can skip saving it does: the engine's own apps list every saved session as the person's history. */
+  /** Keep the native session out of the person's engine history. A warm process may reuse it; a cold one rebuilds from recoveryText. */
   ephemeral?: boolean;
   /** Hold the startup ACK until prompt dispatch (Claude: first model activity); a retired transient setup failure or sign-in refusal may reject with TurnNotStartedError. */
   startupRecovery?: boolean;
@@ -213,6 +212,8 @@ export interface SendTurnInput {
     data?: { command: string; args: string[]; env: Record<string, string> };
     /** The Email tools' MCP proxy: the harness holds the passwords and the per-bot verdict. */
     email?: { command: string; args: string[]; env: Record<string, string> };
+    /** The iCloud Calendar tools' MCP proxy: the harness holds the app-specific password and the per-bot verdict. */
+    icloudcalendar?: { command: string; args: string[]; env: Record<string, string> };
     /** The paired phone's app tools' MCP proxy: the harness holds the jobs and the per-bot verdict. */
     device?: { command: string; args: string[]; env: Record<string, string> };
     /** dweb daemon tools; `url` is the dweb HTTP base. */
@@ -298,8 +299,10 @@ export interface ProviderAdapter {
     modelVariants?: boolean;
     /** The driver keeps a live session and can take a user message mid-turn (steer). */
     queueing?: boolean;
-    /** steer() delivers `images` as structured input; requires queueing and nativeImageInput. */
+    /** steer() delivers `images` as structured input when the session accepts image bytes, and refuses the steer when it does not. Saved-path delivery is `steerImagePaths`. Requires queueing and nativeImageInput. */
     steerImages?: boolean;
+    /** steer() leaves each image's saved path in `text` for an engine whose steer cannot take image bytes. Requires queueing. */
+    steerImagePaths?: boolean;
     /** True only when local MCP calls can reach the human approval channel; full-auto/bypass instances must leave this false.
      * "full-access": the engine raises no approval requests, so only a bot at Full access may control this computer. */
     localComputerMcp?: boolean | "full-access";
@@ -445,8 +448,8 @@ export interface ProviderSnapshot {
     /** False when the app installer cannot supply this version; offer the terminal command instead. */
     serverInstall?: false;
   };
-  /** On a subscription a reported cost is notional. */
-  billing?: "metered" | "subscription";
+  /** On a subscription or local model a reported cost is notional; neither is billed through the app. */
+  billing?: "metered" | "subscription" | "local";
   /** A setup condition costing the person without their asking, with nothing to run. */
   warning?: {
     title: string;

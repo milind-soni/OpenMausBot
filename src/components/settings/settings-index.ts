@@ -1,6 +1,6 @@
 import { isSettingsPage } from "./settings-pages";
 import {
-  Archive, ArrowLeftRight, Bot, Coins, CreditCard, HardDrive, LockKeyhole, Monitor, Network, Palette, Server, ShieldCheck, SlidersHorizontal, Sparkles, ToggleRight, Users,
+  Archive, ArrowLeftRight, AudioLines, Bot, Coins, CreditCard, HardDrive, LockKeyhole, Monitor, Network, Palette, Server, ShieldCheck, SlidersHorizontal, Sparkles, ToggleRight, Users,
   type LucideIcon,
 } from "lucide-react";
 import type { LocaleKey } from "@/locales";
@@ -39,6 +39,8 @@ export interface SettingsContext {
   savedSteps?: boolean;
   /** an engine here takes the person's own sign-in (a Team Cloud member's own Claude), which the AI page offers them */
   ownSignIn?: boolean;
+  /** this Mac can hear speech with a local model (Apple Silicon, this computer's own app) */
+  voice?: boolean;
 }
 
 export interface SettingsPage {
@@ -100,6 +102,8 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
     synonyms: ["this app", "updates", "update", "version", "help", "about", "servers", "your computers", "environments", "diagnostics", "logs", "tour"] },
   { id: "general", owner: "app", labelKey: "settings.section.general", icon: SlidersHorizontal, when: advancedOnly(() => true),
     synonyms: ["general", "language", "typing", "send", "enter", "notifications", "sounds", "startup", "login", "talk"] },
+  { id: "voice", owner: "app", labelKey: "settings.page.voice", icon: AudioLines, when: (ctx) => ctx.voice === true && ctx.here && !ctx.client,
+    synonyms: ["voice", "speech", "speech to text", "transcription", "dictation", "mic", "microphone", "whisper", "parakeet", "local model", "offline", "show and tell"] },
   { id: "appearance", owner: "app", labelKey: "settings.section.appearance", icon: Palette, when: () => true,
     synonyms: ["appearance", "theme", "skin", "looks", "dark mode", "light mode", "font", "chat width", "layout", "threads", "pins"] },
   { id: "privacy", owner: "app", labelKey: "settings.general.privacy", icon: ShieldCheck, when: () => true,
@@ -250,6 +254,8 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
   { id: "bring-in", page: "transfer", anchor: "bring-in", labelKey: "settings.data.bringIn", synonyms: ["import", "move from", "bring"] },
   { id: "backup-export", page: "transfer", anchor: "take-out", labelKey: "backup.export", sectionKey: "settings.data.takeOut", topFor: ["backup", "backups", "export"], synonyms: ["full backup", "download"] },
   { id: "take-out", page: "transfer", anchor: "take-out", labelKey: "settings.data.takeOut", synonyms: ["export", "backup"] },
+  { id: "copy-to-cloud", page: "transfer", anchor: "copy", labelKey: "cloudCopy.settings.group", when: hereOnly, topFor: ["copy to cloud", "copy my bots", "copy bots"], synonyms: ["my cloud", "copy"],
+    note: "it is the button \"Copy my bots to My Cloud\", shown only with a My Cloud of the person's own that is ready, and not on a computer whose bots moved to My Cloud. It copies this computer's bots with their chats, memory, skills, files and automations; nothing changes on this computer, automations arrive switched off on My Cloud, and copying again only adds and updates" },
   { id: "move", page: "transfer", anchor: "move", labelKey: "settings.data.move", when: hereOnly, topFor: ["keep here", "move back", "bring back", "move to cloud"],
     note: "it is the switch \"Keep this computer's bots on this computer\", shown only with a My Cloud of the person's own; off, this computer's bots move there. A Team plan's Cloud is a team, not My Cloud: there is no one-step move into it, and this computer's bots stay and keep working here. To bring bots from another app into the team, switch to the team's Cloud and use its Settings → Import & export → Bring things in (Move from Grok Bot, or From your AI apps). Never suggest Import backup on a team's Cloud: it replaces everything there" },
   { id: "storage", page: "data", anchor: "storage", labelKey: "settings.data.storage", synonyms: ["attachments", "clear attachments", "event log", "cleanup", "retention"] },
@@ -266,6 +272,8 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
   { id: "your-computers", page: "app", anchor: "your-computers", labelKey: "settings.app.computers", when: desk, synonyms: ["servers", "connect to another computer", "connect to a server", "environments", "switch"] },
   { id: "help", page: "app", anchor: "help", labelKey: "sidebar.menu.helpShort", synonyms: ["help center", "feedback", "diagnostics", "logs", "tour", "welcome tour"] },
   { id: "language", page: "general", anchor: "typing", labelKey: "settings.language.title", simple: { page: "app", anchor: "typing" }, synonyms: ["language", "translate"] },
+  { id: "voice-model", page: "voice", anchor: "voice", labelKey: "settings.voice.models",
+    synonyms: ["voice model", "speech model", "whisper", "parakeet", "install a model", "delete a model", "on this mac", "offline dictation", "transcribe"] },
   { id: "send-key", page: "general", anchor: "typing", labelKey: "settings.sendKey.title", synonyms: ["enter", "return", "shift+enter", "new line", "keyboard"] },
   { id: "talk", page: "general", anchor: "typing", labelKey: "settings.search.talk", when: desk, topFor: ["voice", "microphone", "mic", "dictation", "talk"] },
   { id: "notifications", page: "general", anchor: "notifications", labelKey: "notifications.title", simple: { page: "app", anchor: "typing" }, topFor: ["notifications", "notify", "alerts", "sounds"], synonyms: ["mute", "silent", "chime", "test notification", "allow notifications"] },

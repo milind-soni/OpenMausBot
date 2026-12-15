@@ -38,12 +38,12 @@ afterEach(() => {
 async function mount() {
   const onClose = vi.fn();
   flushSync(() => root.render(createElement(TeamMemoryDialog, { section: "Editing", label: "Editing", onClose })));
-  await vi.waitFor(() => expect(document.querySelector('[aria-label="Colour detail"]')).not.toBeNull());
+  await vi.waitFor(() => expect(document.querySelector('[aria-label="Edit Colour"]')).not.toBeNull());
   return { onClose };
 }
 
-function type(input: HTMLInputElement, value: string) {
-  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+function type(input: HTMLElement, value: string) {
+  const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value")!.set!;
   flushSync(() => {
     setter.call(input, value);
     input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -61,32 +61,36 @@ const IME = [
   { name: "IME key code", init: { keyCode: 229 } },
 ];
 
-describe("editing an entry's detail with an input method", () => {
-  it.each(IME)("does not save on the Enter that belongs to the $name", async ({ init }) => {
+describe("editing a note with an input method", () => {
+  async function openEditForm() {
     await mount();
-    const input = document.querySelector<HTMLInputElement>('[aria-label="Colour detail"]')!;
-    type(input, "lvse fang'an");
-    const blur = vi.spyOn(input, "blur");
-    press(input, { key: "Enter", ...init });
+    flushSync(() => document.querySelector<HTMLButtonElement>('[aria-label="Edit Colour"]')!.click());
+    const detail = document.querySelector<HTMLTextAreaElement>('[aria-label="Detail"]')!;
+    type(detail, "lvse fang'an");
+    return detail;
+  }
+  const patched = () => request.mock.calls.some(([, init]) => init?.method === "PATCH");
+
+  it.each(IME)("does not save on the Enter that belongs to the $name", async ({ init }) => {
+    const detail = await openEditForm();
+    press(detail, { key: "Enter", ...init });
     await Promise.resolve();
     await Promise.resolve();
-    expect(blur).not.toHaveBeenCalled();
-    expect(request.mock.calls.some(([, init]) => init?.method === "PATCH")).toBe(false);
-    expect(input.value).toBe("lvse fang'an");
+    expect(patched()).toBe(false);
+    expect(detail.value).toBe("lvse fang'an");
   });
 
   it("still saves on a plain Enter", async () => {
-    await mount();
-    const input = document.querySelector<HTMLInputElement>('[aria-label="Colour detail"]')!;
-    type(input, "Amber");
-    const blur = vi.spyOn(input, "blur");
-    press(input, { key: "Enter" });
-    expect(blur).toHaveBeenCalledOnce();
-    // happy-dom does not deliver a React onBlur from the programmatic blur() the handler uses.
-    flushSync(() => input.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
-    await vi.waitFor(() => expect(request.mock.calls.some(([, init]) => init?.method === "PATCH")).toBe(true));
-    const sent = request.mock.calls.find(([, init]) => init?.method === "PATCH")!;
-    expect(JSON.parse(sent[1].body)).toEqual({ detail: "Amber", expectedRevision: "revision-one" });
+    const detail = await openEditForm();
+    const event = press(detail, { key: "Enter" });
+    expect(event.defaultPrevented).toBe(true);
+    await vi.waitFor(() => expect(patched()).toBe(true));
+  });
+
+  it.each(IME)("does not drop the edit on the Escape that belongs to the $name", async ({ init }) => {
+    const detail = await openEditForm();
+    press(detail, { key: "Escape", ...init });
+    expect(document.querySelector('[aria-label="Detail"]')).not.toBeNull();
   });
 });
 
@@ -97,7 +101,7 @@ describe("adding an entry with an input method", () => {
     expect(addEntry).toBeTruthy();
     flushSync(() => addEntry!.click());
     const name = document.querySelector<HTMLInputElement>('[aria-label="Name"]')!;
-    const detail = document.querySelector<HTMLInputElement>('[aria-label="Detail"]')!;
+    const detail = document.querySelector<HTMLTextAreaElement>('[aria-label="Detail"]')!;
     type(name, "Palette");
     type(detail, "lvse fang'an");
     return { name, detail };

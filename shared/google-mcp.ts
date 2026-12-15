@@ -21,6 +21,8 @@ const scope = (name: string) => `https://www.googleapis.com/auth/${name}`;
 const DRIVE_FILES = [scope("drive.readonly"), scope("drive.file")];
 
 export const GOOGLE_SERVICES: readonly GoogleService[] = [
+  // Not gmail.settings.basic, which only create_filter needs: a service counts as signed in only with every scope on its
+  // list, so adding one would show every Gmail already connected as needing a sign-in, with no reason the person can see.
   { id: "gmail", name: "google-gmail", label: "Gmail", url: "https://gmailmcp.googleapis.com/mcp/v1",
     scopes: [scope("gmail.readonly"), scope("gmail.compose"), scope("gmail.modify")] },
   { id: "calendar", name: "google-calendar", label: "Calendar", url: "https://calendarmcp.googleapis.com/mcp/v1",
@@ -80,13 +82,21 @@ export interface GoogleConnectionStatus {
     signedIn: boolean;
     /** A server of another kind already uses this name: this card leaves it alone. */
     taken?: true;
+    /** The built-in Google app doesn't offer it: it needs the person's own app. */
+    ownAppOnly?: true;
+    /** The built-in Google app offers it in part (the relay says what): the card says what it can't do. */
+    limited?: true;
   }>;
+  /** The services MausBot's own Google app offers, when there is one. */
+  builtInOffers?: GoogleServiceId[];
   /** The Google account signed in, when Google named it. */
   email?: string;
   /** Google refuses every call with this sign-in: its app was not made for an AI agent. */
   problem?: "agent-app";
   /** Signed out here, but Google could not be told to end the grant: the person removes it themselves. */
   revokeFailed?: true;
+  /** On a personal Cloud, MausBot's own Google app isn't available right now (the relay said so): only the own app works. */
+  builtInUnavailable?: true;
 }
 
 /** Why the Google card is not offered on a Team Cloud: each service would sign in as one person for every member. */

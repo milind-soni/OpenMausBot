@@ -197,7 +197,7 @@ describe("CI path scope", () => {
       expect(selectCiScope([file]).checks).toContain("windows-cua");
     });
 
-  it.each([["electron/main.mjs"], ["build/icon.icns"], ["electron-builder.yml"], ["index.html"], ["rail.html"]])("runs the server's checks for the desktop's %j", (file) => {
+  it.each([["electron/main.mjs"], ["build/icon.icns"], ["electron-builder.yml"], ["index.html"], ["rail.html"], ["point.html"], ["native/pointer/Package.swift"]])("runs the server's checks for the desktop's %j", (file) => {
     expect(selectCiScope([file])).toEqual({ areas: ["desktop"], checks: checks("server") });
   });
 
@@ -279,6 +279,7 @@ describe("CI outputs", () => {
       "scripts/testing/department-reach-ui.e2e.test.ts",
       "scripts/testing/key-readback.e2e.test.ts",
       "scripts/testing/one-workspace-ui.e2e.test.ts",
+      "scripts/testing/point-and-tell.e2e.test.ts",
       "scripts/testing/rail-profile-ui.e2e.test.ts",
       "scripts/testing/routine-model-ui.e2e.test.ts",
       "scripts/testing/secret-card-descriptions.test.ts",
@@ -301,6 +302,9 @@ describe("CI outputs", () => {
       "server/cloud-lending.e2e.test.ts",
       "server/cloud-lent-mcp.e2e.test.ts",
       "server/cloud-personal-slack.e2e.test.ts",
+      "server/cloud-copy.e2e.test.ts",
+      "server/cloud-copy-chief.e2e.test.ts",
+      "server/cloud-copy-own.e2e.test.ts",
       "server/cloud-send-all-bots.e2e.test.ts",
       "server/cloud-send-kinds.e2e.test.ts",
       "server/cloud-send-move.e2e.test.ts",
@@ -371,6 +375,7 @@ describe("CI outputs", () => {
       "server/places/place-servers.e2e.test.ts",
       "server/question-cards.e2e.test.ts",
       "server/recall-memory-layers.e2e.test.ts",
+      "server/self-hosted-member-profile.e2e.test.ts",
       "server/shared-computers.e2e.test.ts",
       "server/shared-computers.gate.test.ts",
       "server/team-move.e2e.test.ts",
@@ -405,6 +410,7 @@ describe("CI outputs", () => {
       "server/cloud-team-preference.e2e.test.ts",
       "server/cloud-team-rules.e2e.test.ts",
       "server/cloud-team-rules-running-turn.e2e.test.ts",
+      "server/delegated-question-fallback.e2e.test.ts",
       "server/outside-work-threads.e2e.test.ts",
       "server/own-home.e2e.test.ts",
       "server/place-move.e2e.test.ts",

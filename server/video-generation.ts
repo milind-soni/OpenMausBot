@@ -312,8 +312,11 @@ async function unreadPoll(name: string, response: Response): Promise<Polled | nu
   if (response.ok) return null;
   await response.body?.cancel().catch(() => undefined);
   if (response.status !== 429 && response.status < 500) return { state: "lost", error: `${name} could not say how the job is going (HTTP ${response.status})` };
-  const seconds = Number(response.headers.get("retry-after"));
-  return { state: "running", ...(response.status === 429 && seconds > 0 ? { retryAfterMs: Math.min(seconds * 1000, RETRY_AFTER_MAX_MS) } : {}) };
+  const retryAfter = response.headers.get("retry-after") ?? "";
+  const seconds = Number(retryAfter);
+  const httpDate = /^[A-Za-z]{3} [A-Za-z]{3} [ \d]\d \d{2}:\d{2}:\d{2} \d{4}$/.test(retryAfter) ? `${retryAfter} GMT` : retryAfter;
+  const delay = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(httpDate) - Date.now();
+  return { state: "running", ...(delay > 0 ? { retryAfterMs: Math.min(delay, RETRY_AFTER_MAX_MS) } : {}) };
 }
 
 /** Writes a clip's bytes to `file`, up to the size cap; a sentence when it could not. */
@@ -328,7 +331,12 @@ async function saveClip(name: string, response: Response, file: string): Promise
     for await (const chunk of response.body) {
       bytes += chunk.byteLength;
       if (bytes > VIDEO_MAX_BYTES) return `the clip is over ${VIDEO_MAX_BYTES / 1024 / 1024} MB, so it was not saved`;
-      await handle.write(chunk);
+      let offset = 0;
+      while (offset < chunk.byteLength) {
+        const { bytesWritten } = await handle.write(chunk, offset, chunk.byteLength - offset);
+        if (bytesWritten <= 0) throw new Error("file write made no progress");
+        offset += bytesWritten;
+      }
     }
   } catch {
     return `the clip stopped arriving while it was downloaded from ${name}`;

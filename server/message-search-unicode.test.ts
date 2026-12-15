@@ -13,6 +13,19 @@ beforeEach(async () => {
 afterEach(async () => { await closeMessageSearch(); closeMessageDb(); });
 
 describe("case-insensitive message search outside ASCII", () => {
+  it.each(["🐭", "𠮷", "𝄞"])("keeps %s whole at both snippet boundaries", async (character) => {
+    const text = `prefix${character}${"x".repeat(59)}needle${"y".repeat(89)}${character}suffix`;
+    insertMessage("text", { id: "m1", at: 1, role: "user", kind: "text", text });
+    insertMessage("tools", { id: "m2", at: 2, role: "bot", kind: "activity", tool: { name: text, ok: true } });
+    const hits = searchMessages("needle");
+    expect(hits).toHaveLength(2);
+    for (const hit of hits) {
+      expect(hit.snippet).toBe(`…${character}${"x".repeat(59)}needle${"y".repeat(89)}${character}…`);
+      expect(hit.snippet.slice(hit.matchStart, hit.matchStart + hit.matchLength)).toBe("needle");
+    }
+    expect(await searchMessagesAsync("needle")).toEqual(hits);
+  });
+
   it.each([
     ["ÉCOLE", "école"], ["МОСКВА", "москва"], ["ΑΘΉΝΑ", "αθήνα"], ["ÜBER", "über"],
   ])("finds %s with %s in text and tool names", async (stored, query) => {

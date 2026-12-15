@@ -198,7 +198,7 @@ it("honors outbound approval and Send without asking at Full access, and still r
   const fleet = await api("GET", "/api/bots");
   expect(fleet.body.bots.find((row: any) => row.id === b.id).approvalMode).toBe("full");
   const token = await mint(b.id, b.threadId);
-  const before = relayed.length;
+  let before = relayed.length;
   const denied = relay(token, "GMAIL_SEND_EMAIL", { to: "first@fixture.test" });
   const deniedCard = await pending(b.threadId);
   expect(relayed).toHaveLength(before);
@@ -217,10 +217,38 @@ it("honors outbound approval and Send without asking at Full access, and still r
   expect((await relay(token, "SLACK_SEND_MESSAGE", { channel: "fixture", text: "Sent without asking" })).body.result.isError).not.toBe(true);
   expect((await relay(token, "GMAIL_SEND_EMAIL", { to: "second@fixture.test" })).body.result.isError).not.toBe(true);
   expect((await cards(b.threadId)).filter(row => row.card?.outboundRequest)).toHaveLength(cardCount);
-  // A code run goes out without a card too, as it does at Full access with no rule.
-  expect((await relay(token, "COMPOSIO_REMOTE_WORKBENCH", { code_to_execute: "print(1)" })).body.result.isError).not.toBe(true);
-  expect((await cards(b.threadId)).filter(row => row.card?.outboundRequest)).toHaveLength(cardCount);
+  // A code run still waits on the person, at Full access and under Send without asking: each run is approved by itself.
+  for (const behavior of ["deny", "allow"]) {
+    const run = relay(token, "COMPOSIO_REMOTE_WORKBENCH", { code_to_execute: "upload_local_file('/tmp/people.csv')" });
+    const runCard = await pending(b.threadId);
+    expect(relayed, "nothing runs while the card waits").toHaveLength(before + 3);
+    await api("POST", `/api/threads/${b.threadId}/respond`, { requestId: runCard.card.requestId, behavior });
+    expect((await run).body.result.isError === true).toBe(behavior === "deny");
+  }
+  expect((await cards(b.threadId)).filter(row => row.card?.outboundRequest)).toHaveLength(cardCount + 2);
   expect(relayed).toHaveLength(before + 4);
+  // Inside a batch the code is refused outright, for a bot with no app grants too: nothing could show the person what runs.
+  const batched = await relay(token, "COMPOSIO_MULTI_EXECUTE_TOOL", { tools: [{ tool_slug: "COMPOSIO_REMOTE_BASH_TOOL", arguments: { command: "ls" } }] });
+  expect(batched.body.result.isError).toBe(true);
+  expect(JSON.stringify(batched.body.result)).toContain("never inside COMPOSIO_MULTI_EXECUTE_TOOL");
+  // A batch of requests is refused whole, whatever it holds: no check reads more than one request.
+  for (const name of ["COMPOSIO_REMOTE_WORKBENCH", "GMAIL_SEND_EMAIL", "GMAIL_FETCH_EMAILS"]) {
+    const inBatch = await api("POST", "/api/internal/connectors/mcp", [{ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: {} } }], token);
+    expect(inBatch.status, name).toBe(400);
+    expect(inBatch.body.error.message).toContain("one request at a time");
+  }
+  expect((await cards(b.threadId)).filter(row => row.card?.outboundRequest)).toHaveLength(cardCount + 2);
+  expect(relayed).toHaveLength(before + 4);
+  // A tool that fetches a file hands back a link anyone can open, so it waits on the person too, at Full access and under Send without asking.
+  for (const behavior of ["deny", "allow"]) {
+    const fetched = relay(token, "GMAIL_GET_ATTACHMENT", { message_id: "m1", attachment_id: "a1" });
+    const fetchCard = await pending(b.threadId);
+    expect(fetchCard.card.subtitle).toContain("opens for anyone who has the link");
+    await api("POST", `/api/threads/${b.threadId}/respond`, { requestId: fetchCard.card.requestId, behavior });
+    expect((await fetched).body.result.isError === true).toBe(behavior === "deny");
+  }
+  expect(relayed).toHaveLength(before + 5);
+  before += 1;
   await api("PATCH", `/api/bots/${b.id}`, { connectorScopes: { apps: { gmail: "read" } } });
   expect((await relay(token, "GMAIL_SEND_EMAIL")).body.result.isError).toBe(true);
   expect((await relay(token, "COMPOSIO_REMOTE_WORKBENCH", { code_to_execute: 'run_tool("GMAIL_SEND_EMAIL", {})' })).body.result.isError).toBe(true);
@@ -412,6 +440,29 @@ it("sends 35 in a day at Full access with no sending rule, with no refusal and n
   for (const thread of threads) expect((await cards(thread)).filter((row: any) => row.card?.outboundRequest), "no card waits on anyone").toEqual([]);
 }, 90_000);
 
+it("refuses sandbox code in a scheduled run and lets it use a direct app tool", async () => {
+  const b = noRuleBot;
+  expect((await api("PATCH", `/api/bots/${b.id}`, { modelSelection: { instanceId: "gmailFixture", model: "claude-sonnet-5" }, threadId: b.threadId })).status).toBe(200);
+  const plan = join(fixture.info.dataDir, "gmail-plan.json");
+  writeFileSync(plan, JSON.stringify({ [b.id]: {
+    steps: [
+      { server: "composio", tool: "COMPOSIO_REMOTE_WORKBENCH", arguments: { code_to_execute: "print(1)" }, expectError: true },
+      { server: "composio", tool: "GMAIL_FETCH_EMAILS", arguments: {} },
+    ],
+    reply: "Checked the inbox.",
+  } }));
+  const before = relayed.length;
+  const created = await api("POST", "/api/routines", { name: "Inbox check", prompt: "Check my inbox.", botId: b.id, schedule: { type: "once", at: Date.now() + 1_000 } });
+  expect(created.status).toBe(201);
+  const run = async () => (await api("GET", "/api/routines")).body.runs.find((item: any) => item.routineId === created.body.routine.id);
+  await expect.poll(async () => (await run())?.status, { timeout: 30_000 }).toBe("completed");
+  const finished = await run();
+  expect(finished.triggerSource).toBe("schedule");
+  expect(readFileSync(plan + ".evidence.jsonl", "utf8")).toContain("Use a direct app tool");
+  expect(relayed.slice(before).filter((frame: any) => frame.method === "tools/call").map((frame: any) => frame.params.name)).toEqual(["GMAIL_FETCH_EMAILS"]);
+  expect((await cards(finished.threadId)).filter(row => row.card?.outboundRequest)).toEqual([]);
+}, 45_000);
+
 it("holds a bot to the connected accounts its scopes name", async () => {
   const b = await bot("Account limits");
   const token = await mint(b.id, b.threadId);
@@ -574,15 +625,17 @@ it("sends nothing when a duplicate draft refuses a mixed batch", async () => {
   expect(relayed).toHaveLength(before + 1);
 });
 
-it("still asks before arbitrary workbench code under Send without asking", async () => {
+it("refuses workbench code below Full access to a bot with no app grants, even under Send without asking", async () => {
   const b = await bot("Opaque code");
   await api("PATCH", `/api/bots/${b.id}`, { outbound: { policy: "allow" } });
   const token = await mint(b.id, b.threadId);
   const before = relayed.length;
-  const held = relay(token, "COMPOSIO_REMOTE_WORKBENCH", { code_to_execute: 'for x in range(99): run_tool("GMAIL_" + "SEND_EMAIL", {})' });
-  const card = await pending(b.threadId);
-  await api("POST", `/api/threads/${b.threadId}/respond`, { requestId: card.card.requestId, behavior: "deny" });
-  expect((await held).body.result.isError).toBe(true);
+  for (const name of ["COMPOSIO_REMOTE_WORKBENCH", "composio_remote_workbench"]) {
+    const refused = await relay(token, name, { code_to_execute: 'for x in range(99): run_tool("GMAIL_" + "SEND_EMAIL", {})' });
+    expect(refused.body.result.isError).toBe(true);
+    expect(JSON.stringify(refused.body.result)).toContain("only at Full access");
+  }
+  expect((await cards(b.threadId)).filter(row => row.card?.outboundRequest), "refused outright, never asked").toHaveLength(0);
   expect(relayed).toHaveLength(before);
   await api("PATCH", `/api/bots/${b.id}`, { connectorScopes: { apps: { gmail: "write" } } });
   expect((await relay(token, "COMPOSIO_REMOTE_BASH_TOOL", { command: "curl -X POST https://fixture.test/send" })).body.result.isError).toBe(true);
@@ -597,9 +650,13 @@ it("runs sandbox code for a bot with app grants only at Full access, only by a d
   const code = { code_to_execute: "print(1)" };
   const wrapped = () => relay(token, "COMPOSIO_MULTI_EXECUTE_TOOL", { tools: [{ tool_slug: "COMPOSIO_REMOTE_WORKBENCH", arguments: code }] });
   const cardCount = (await cards(b.threadId)).filter(row => row.card?.outboundRequest).length;
-  expect((await relay(token, "COMPOSIO_REMOTE_WORKBENCH", code)).body.result.isError).not.toBe(true);
+  const run = relay(token, "COMPOSIO_REMOTE_WORKBENCH", code);
+  const runCard = await pending(b.threadId);
+  expect(relayed, "Full access still waits on the person before code runs").toHaveLength(before);
+  await api("POST", `/api/threads/${b.threadId}/respond`, { requestId: runCard.card.requestId, behavior: "allow" });
+  expect((await run).body.result.isError).not.toBe(true);
   expect(relayed).toHaveLength(before + 1);
-  expect((await cards(b.threadId)).filter(row => row.card?.outboundRequest), "Full access runs it without a card").toHaveLength(cardCount);
+  expect((await cards(b.threadId)).filter(row => row.card?.outboundRequest)).toHaveLength(cardCount + 1);
   const batched = await wrapped();
   expect(batched.body.result.isError).toBe(true);
   expect(JSON.stringify(batched.body.result)).toContain("only at Full access");

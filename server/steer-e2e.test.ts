@@ -28,6 +28,9 @@ posixOnly("mid-turn steering e2e", () => {
   let lateSteerDump: string;
   let codexSteerGate: string;
   let hermesGate: string;
+  let opencodeGate: string;
+  let opencodeSteerHold: string;
+  let opencodeRpc: string;
 
   const api = async (method: string, path: string, body?: unknown): Promise<{ status: number; body: any }> => {
     const res = await fetch(`${BASE}${path}`, {
@@ -90,6 +93,9 @@ posixOnly("mid-turn steering e2e", () => {
     lateSteerDump = join(home, "late-steer-dump.json");
     codexSteerGate = join(home, "codex-steer-refused.gate");
     hermesGate = join(home, "finish-hermes-turn.gate");
+    opencodeGate = join(home, "finish-opencode-turn.gate");
+    opencodeSteerHold = join(home, "hold-opencode-steer.gate");
+    opencodeRpc = join(home, "opencode-rpc.jsonl");
     writeFileSync(codexSteerGate, "refuse live steers until the queue test clears this gate");
     writeFileSync(
       join(home, ".openmausbot", "config.json"),
@@ -127,6 +133,18 @@ posixOnly("mid-turn steering e2e", () => {
             driver: "codex",
             environment: { FAKE_CODEX_COMMAND_GATE: join(home, "codex-hold.never"), FAKE_CODEX_STEER_ERROR_FILE: codexSteerGate },
             config: { cli: FAKE_CODEX },
+          },
+          // OpenCode 2.3 steers over _session/steering; its answer can be held until after the turn ends.
+          opencode: {
+            driver: "opencodeGo",
+            environment: {
+              FAKE_ACP_MODE: "opencode-steer",
+              FAKE_ACP_MODELS: "fixture-steer",
+              FAKE_ACP_GATE_FILE: opencodeGate,
+              FAKE_ACP_STEER_HOLD_FILE: opencodeSteerHold,
+              FAKE_ACP_RPC_APPEND_FILE: opencodeRpc,
+            },
+            config: { cli: FAKE_ACP },
           },
         },
       }),
@@ -199,6 +217,47 @@ posixOnly("mid-turn steering e2e", () => {
     },
     40_000,
   );
+
+  it("a steer the engine acknowledges only after the turn ended is recorded, not sent again", async () => {
+    rmSync(opencodeGate, { force: true });
+    rmSync(opencodeSteerHold, { force: true });
+    rmSync(opencodeRpc, { force: true });
+    const created = (await api("POST", "/api/bots")).body.bot;
+    await api("PATCH", `/api/bots/${created.id}`, { modelSelection: { instanceId: "opencode", model: "fixture-steer" } });
+
+    const calls = () => {
+      try {
+        return readFileSync(opencodeRpc, "utf8").trim().split("\n").filter(Boolean)
+          .map((line) => JSON.parse(line) as { method?: string });
+      } catch {
+        return [] as { method?: string }[];
+      }
+    };
+    expect((await api("POST", `/api/bots/${created.id}/messages`, { text: "first" })).status).toBe(202);
+    await waitFor(async () => (await getBot(created.id)).busy === true, "the turn to start");
+    // busy flips before the engine's own prompt goes out; only a sent prompt can take a steer.
+    await waitFor(async () => calls().some((call) => call.method === "session/prompt"), "the turn's prompt");
+
+    // Hold _session/steering's answer, send, and let the turn end before the acknowledgement lands.
+    writeFileSync(opencodeSteerHold, "hold the steering answer");
+    const second = api("POST", `/api/bots/${created.id}/messages`, { text: "steer me" });
+    await waitFor(async () => calls().some((call) => call.method === "_session/steering"), "the steering request");
+    writeFileSync(opencodeGate, "finish");
+    await waitFor(async () => (await getBot(created.id)).busy === false, "the turn to settle");
+    rmSync(opencodeSteerHold);
+
+    const sent = await second;
+    expect(sent.status).toBe(202);
+    expect(sent.body).toMatchObject({ ok: true, steered: true, threadId: created.threadId });
+    expect(sent.body.message).toMatchObject({ role: "user", kind: "text", text: "steer me", steered: true });
+
+    const bot = await getBot(created.id);
+    expect(bot.messages.filter((m: any) => m.role === "user" && m.kind === "text").map((m: any) => m.text)).toEqual(["first", "steer me"]);
+    expect(bot.messages.find((m: any) => m.text === "steer me").steered).toBe(true);
+    // The finishing turn already took the words; a second prompt would deliver them again.
+    expect(bot.messages.some((m: any) => m.role === "bot" && m.kind === "text" && withoutTurnClock(m.text).includes("steered: steer me"))).toBe(true);
+    expect(calls().filter((call) => call.method === "session/prompt")).toHaveLength(1);
+  }, 40_000);
 
   it("a message sent with followUp: queue during a Claude turn waits for it instead of steering, then runs as its own turn", async () => {
     rmSync(steerFinishGate, { force: true });

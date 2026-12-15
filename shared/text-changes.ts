@@ -51,6 +51,7 @@ export function normalizeText(text: string): string {
 
 const keyOf = (text: string) => text.replace(/\s+/g, " ").trim();
 const looseOf = (key: string) => key.toLowerCase().replace(/[\p{P}\p{S}]+/gu, "").replace(/\s+/g, " ").trim();
+const punctuationKeyOf = (key: string) => key.toLowerCase().replace(/\p{P}+/gu, "").replace(/\s+/g, " ").trim();
 
 function pushUnit(units: Unit[], text: string, para: number): void {
   while (text.length > UNIT_MAX_CHARS) {
@@ -345,7 +346,7 @@ export function compareTexts(original: string, edited: string): TextComparison {
   const segments: ChangeSegment[] = [];
   const changedSegment = (before: Unit, after: Unit): ChangeSegment => {
     tally.work += before.text.length + after.text.length;
-    return { kind: "changed", para: after.para, beforePara: before.para, before: before.text, after: after.text, parts: wordParts(before.text, after.text), minor: before.loose === after.loose };
+    return { kind: "changed", para: after.para, beforePara: before.para, before: before.text, after: after.text, parts: wordParts(before.text, after.text), minor: punctuationKeyOf(before.key) === punctuationKeyOf(after.key) };
   };
   const paraAt = (b: number) => B[Math.min(b, B.length - 1)]?.para ?? 1;
   let k = 0;

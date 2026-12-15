@@ -19,7 +19,7 @@ export function escapeLiteralDollars(text: string): string {
   for (const at of singles) {
     if (open !== null) {
       const closes = !/\s/.test(hidden[at - 1]) && !/\d/.test(hidden[at + 1] ?? "")
-        && !/\n[ \t]*\n/.test(hidden.slice(open, at));
+        && !/\n[ \t]*\r?\n/.test(hidden.slice(open, at));
       if (closes) { open = null; continue; }
       literal.add(open);
     }

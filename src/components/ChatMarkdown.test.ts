@@ -1744,7 +1744,7 @@ describe("Simple mode's code block", () => {
 
   it("drops the header bar for a quiet surface, with Copy and a ⋯ menu on a hover plate", () => {
     const html = simple(() => renderToStaticMarkup(createElement(CodeBlock, { code: "const a = 1;", lang: "js" })));
-    expect(html).toMatch(/class="chat-code-block group\/code relative my-2\.5 overflow-hidden rounded-xl bg-ink\/\[0\.04\]"/);
+    expect(html).toMatch(/class="chat-code-block group\/code relative my-2 overflow-hidden rounded-xl bg-ink\/\[0\.04\]"/);
     expect(html).not.toContain("border-hairline");
     expect(html).not.toContain('aria-label="Wrap long lines"');
     const plate = html.match(/<div data-code-plate="[^"]*" class="([^"]*)"/)?.[1] ?? "";
@@ -1789,6 +1789,29 @@ describe("a code block far from the screen", () => {
       host.remove();
       delete (globalThis as { IntersectionObserver?: unknown }).IntersectionObserver;
       shiki.codeToHtml.mockReset();
+    }
+  });
+});
+
+describe("an inline local image in one part of a message", () => {
+  it("asks for the image at its offset in the whole message, not in the part", async () => {
+    const image = "![Chart](file:///work/chart.png)";
+    const message = `Numbers:\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n${image}`;
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(createElement(ChatMarkdown, {
+        text: image,
+        sourceStart: message.indexOf(image),
+        message: { threadId: "thread-1", messageId: "message-1" },
+      })));
+      await vi.waitFor(() => expect(host.querySelector("img")?.getAttribute("src")).toBe(
+        `/api/threads/thread-1/messages/message-1/file?preview=1&ref=${message.indexOf(image)}`,
+      ));
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
     }
   });
 });

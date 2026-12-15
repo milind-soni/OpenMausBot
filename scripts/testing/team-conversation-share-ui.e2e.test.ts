@@ -87,7 +87,7 @@ async function openAs(who: Who, size: readonly [string, string]) {
     async conversationAction(item: string) {
       await expect.poll(async () => {
         if (await clickText('[data-panel-card="conversation"] button', item)) return true;
-        await evaluate(`(() => { if (!document.querySelector('[data-panel-card="conversation"]')) document.querySelector('[data-chathead-pill]')?.click(); return true; })()`);
+        await evaluate(`(() => { if (!document.querySelector('[data-panel-card="conversation"]')) (document.querySelector('[data-chathead-avatar][aria-expanded="false"]') ?? document.querySelector('button[data-chathead-pill][aria-expanded="false"]'))?.click(); return true; })()`);
         await evaluate(`(() => { const trigger = document.querySelector('[data-testid="chat-more"]'); (trigger?.closest('button') ?? trigger)?.click(); return true; })()`);
         return clickText('[role="menuitem"]', item);
       }, { timeout: 30_000, interval: 500 }).toBe(true);
