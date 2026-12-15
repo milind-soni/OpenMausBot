@@ -1,8 +1,9 @@
 // Who answers a bot's question. At Full access a question asked with an ask tool in work handed on that the
 // person started is not put to them: the bot takes its default, or hands a real choice to its requester.
 // Below Full access the bot that handed the work on answers a question it could have decided itself (its own level is
-// at least the asker's, and the question is no sign-in, payment, secret, outward send or publishing), and the thread
-// says it did. Otherwise a question waits for the person, and an answer counts wherever it is given, also when their Chief or another
+// at least the asker's, the asker raised it with a question tool as one plain question, and it is no sign-in, payment,
+// secret, outward send or publishing), and the thread says it did; left unanswered, it goes to the person. Otherwise a
+// question waits for the person, and an answer counts wherever it is given, also when their Chief or another
 // bot passes it on to the bot that asks, naming the question it answers. What the bot that handed work on sends to the
 // thread that work runs in goes into that work: it answers the question the work waits on, or reaches its running turn.
 // A Chief may also answer, for the person, a question a teammate it manages puts to them in a thread the Chief did not open.
@@ -11,12 +12,14 @@ import type { AskQuestion } from "../../shared/ask-question.ts";
 import type { HandoffView } from "../coordinator.ts";
 import { peerDeliveryReceipt, type PeerDeliveryReceipt } from "../peer-delivery.ts";
 import { escapeNotes } from "../peer-provenance.ts";
+import { isOutboundTool } from "../../shared/outbound.ts";
 import { AUTHORITY } from "../provenance-label.ts";
 import { composeAddition } from "../runtime/envelope.ts";
 import { outwardChoice, outwardOnly, personOnly, withDefault } from "../runtime/questions.ts";
 import type { Answerer } from "../runtime/types.ts";
 import { conversationLanguage, serverLine } from "../server-lines.ts";
 import type { BotRecord, Message, Store } from "../store.ts";
+import { askKind } from "./ask-kind.ts";
 import { answerableInWords } from "./ask-cards.ts";
 import { sentRow } from "./handoff-sent.ts";
 
@@ -47,6 +50,9 @@ export interface QuestionRoutingDeps {
   handedInUnproven(threadId: string): void;
   /** A bot already answered a question this work was parked on, or the live question card its turn waited on. */
   answeredByBot(id: string): boolean;
+  /** A question of this work that its requester was to decide went to the person instead, as it was left unanswered:
+   * "waiting" while the work still waits on that question, "settled" once it moved on. */
+  wentToPerson(id: string): "waiting" | "settled" | undefined;
   /** A bot answered the live question card this work's turn waited on: recorded once the turn took the answer. */
   recordBotAnswer(id: string, botId: string): void;
   /** The turn in `threadId` is driven from the far side (a guest, the bot API or a linked place): nothing is answered for the person there. */
@@ -84,43 +90,79 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
     }
   }
 
-  /** Whether the bot that handed this work on answers, instead of the person, a question its delegate asks at `level`:
-   * it could have decided it itself. Its own conversation's level is at least the asker's, so an answer never carries
-   * more than it may do without asking the person; it may reach the asker's thread; it is not the asker; it can take a
-   * turn now; and it has not answered this work once already. What the question asks is screened by its callers (no
+  /** Whether the bot that handed this work on could have decided, instead of the person, a question its delegate asks at
+   * `level`. Its own conversation's level is at least the asker's, so an answer never carries more than it may do without
+   * asking the person; it may reach the asker's thread; it is not the asker; it can take a turn now; it has not answered
+   * this work once already, nor left a question of it unanswered. What the question asks is screened by its callers (no
    * sign-in, payment, secret, outward send or publishing). Security: fails closed to asking the person, so a read error
    * never drops a question or breaks a turn. */
-  function answersDelegates(node: HandoffView, requester: HandoffView, level: ApprovalMode): boolean {
+  function couldDecide(node: HandoffView, requester: HandoffView, level: ApprovalMode): boolean {
     try {
       if (deps.farSide(node.threadId) || !deps.mayReach(requester.threadId, node.threadId)) return false;
       if (node.reply === "none" || node.botId === requester.botId || ENDED.has(requester.status)) return false;
       if (deps.parkedFor(requester.botId).some(parked => parked.id === requester.id) || deps.hasLive(requester.threadId)) return false;
-      if (deps.answeredByBot(node.id)) return false;
+      if (deps.answeredByBot(node.id) || deps.wentToPerson(node.id) !== undefined) return false;
       return levelWithin(level, deps.levelOf(requester.botId, requester.threadId));
     } catch {
       return false;
     }
   }
 
-  /** Security: outside-origin, private-chat, person-only, and (below Full access) outward-authorization questions stay on the person's card; fail closed on read errors. */
-  function notAsked(input: { botId: string; threadId: string; level: ApprovalMode; question: string; asks?: readonly AskQuestion[]; choices?: readonly string[]; tool?: string }): string | undefined {
+  /** Each work's turn whose ask notAsked sent to its requester, with the words it asked: that question, ended on in the
+   * same turn, may go there too. */
+  const askedRequester = new Map<string, { executions: number; asked: Set<string> }>();
+  const sameWords = (text: string) => text.toLowerCase().replace(/[\s"'“”„«»?¿!.:;,]+/gu, " ").trim();
+
+  /** Security: this turn tried a tool that sends, posts, publishes or pays, so what it asks may be whether to: only the
+   * person authorizes that below Full access. */
+  function triedOutward(node: HandoffView): boolean {
+    const since = node.startedAt ?? node.createdAt;
+    return store.messagesFor(node.threadId).some((row) => row.at >= since && row.tool?.itemId !== undefined && (!node.groupId || row.from?.botId === node.botId)
+      && isOutboundTool(row.tool.name));
+  }
+
+  /** At the end of a delegate's turn below Full access: whether `question`, the one it ends on, goes to the bot that
+   * handed the work on. Security: only when this very turn asked that same question with a question tool as one plain
+   * question, which notAsked sent there; a question typed at the end of a turn carries no type of its own, so any other is
+   * the person's. */
+  function answersDelegates(node: HandoffView, requester: HandoffView, level: ApprovalMode, question: string): boolean {
+    try {
+      const mark = askedRequester.get(node.id);
+      askedRequester.delete(node.id);
+      const asked = mark?.executions === node.executions && sameWords(question) !== "" && mark.asked.has(sameWords(question));
+      return asked && !triedOutward(node) && couldDecide(node, requester, level);
+    } catch {
+      return false;
+    }
+  }
+
+  /** Security: outside-origin, private-chat and person-only questions stay on the person's card, and so, below Full access,
+   * does any ask not raised as one plain question with a question tool, and any outward authorization. What the request
+   * is decides first (askKind); its words can only keep it with the person. Fails closed on read errors. */
+  function notAsked(input: { botId: string; threadId: string; level: ApprovalMode; question: string; asks?: readonly AskQuestion[]; choices?: readonly string[]; tool?: string;
+    declinable?: boolean; requiresExplicitApproval?: boolean }): string | undefined {
+    const kind = askKind({ ...input, summary: input.question });
+    if (kind === "person" || (input.level !== "full" && kind !== "choice")) return undefined;
     const offered = input.asks?.flatMap((ask) => ask.options.flatMap((option) => [option.label, option.description ?? ""])) ?? [];
     const words = [input.question, ...(input.asks?.map((ask) => ask.question) ?? []), ...offered];
-    // Security: an MCP elicitation form reads its answer back into the server's own schema, so an instruction is never an answer for it.
-    // Security: a request that answers with one of its own option ids and no free text stays on the card when it parsed into no questions.
-    if (input.tool === "mcp" || input.tool?.startsWith("mcp__") || input.asks?.some((ask) => ask.custom === false) || (input.asks?.length ?? 0) > 1
-      || (!input.asks?.length && (input.choices?.length ?? 0) > 0) || words.some(personOnly)) return undefined;
+    if (words.some(personOnly)) return undefined;
     let who = "your requester";
     try {
       const { node, requester } = handedOn(input.botId, input.threadId);
       if (!node || !requester || node.origin?.kind === "outside" || deps.keptPrivate(node, requester)) return undefined;
-      if (input.level !== "full" && (words.some(outwardOnly) || offered.some(outwardChoice) || !answersDelegates(node, requester, input.level))) return undefined;
+      if (input.level !== "full" && (words.some(outwardOnly) || offered.some(outwardChoice) || triedOutward(node) || !couldDecide(node, requester, input.level))) return undefined;
       who = store.bot(requester.botId)?.name ?? "your requester";
+      if (input.level !== "full") {
+        const mark = askedRequester.get(node.id);
+        const asked = mark?.executions === node.executions ? mark.asked : new Set<string>();
+        for (const words of [input.question, ...(input.asks?.map((ask) => ask.question) ?? [])]) if (sameWords(words)) asked.add(sameWords(words));
+        askedRequester.set(node.id, { executions: node.executions, asked });
+      }
     } catch {
       return undefined;
     }
     // Below Full access the requester decides, not the asker: the question goes to it as a NEEDS INPUT turn.
-    if (input.level !== "full") return `Not asked: @${who} handed you this work and decides this, not the person. End your turn with NEEDS INPUT:, the question and Default: your pick, and @${who} answers it; do only what does not depend on the answer first.`;
+    if (input.level !== "full") return `Not asked: @${who} handed you this work and decides this, not the person. End your turn with NEEDS INPUT: and this same question word for word, then Default: your pick, and @${who} answers it; do only what does not depend on the answer first.`;
     return `Not asked: at this level nobody is interrupted. Take the sensible default yourself, carry on, and say in one plain line what you chose. If you truly cannot choose, end your turn with NEEDS INPUT:, the question and Default: your pick, and @${who} decides.`;
   }
 
@@ -170,6 +212,13 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
     if (pick && personOnly(pick.node?.question ?? pick.question) && !pick.node?.cards?.length) {
       return peerDeliveryReceipt({ botId: target.id, botName: target.name, outcome: "failed",
         detail: `only the person can answer "${pick.question}": it waits on them where it was asked, and a teammate's answer doesn't settle it. Tell them where it is if they ask` });
+    }
+    // A question the turn carried went to the person when it was left unanswered, and the work moved on since: a late
+    // answer from that turn is not a second one, nor an answer to a later question, nor a message into the work.
+    const late = input.senderNode?.carrying?.map((id) => deps.node(id)).find((node) => node?.botId === target.id && deps.wentToPerson(node.id) === "settled");
+    if (late) {
+      return peerDeliveryReceipt({ botId: target.id, botName: target.name, outcome: "failed", threadId: late.threadId,
+        detail: `${target.name}'s question went to the person because it was not answered in time, and it was answered there; nothing was sent` });
     }
     if (!pick) return refused() ?? await handOn(input, deps.active().find((node) => node.botId === target.id && node.status === "running" && ownWork(node)));
     const by: Answerer = { kind: "bot", botId: sender.id };

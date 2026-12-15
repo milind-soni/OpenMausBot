@@ -4,7 +4,8 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowDown, ArrowUp, Check, Copy, Download, Maximize2, Search, WrapText, X } from "lucide-react";
 import { isTableAmount, tableCsv, tableRowOrder, type TableSort } from "@/lib/table-helpers";
 import { intlLocale, t } from "@/lib/i18n";
-import { copyText } from "@/lib/copy-text";
+import { copyRichText } from "@/lib/copy-text";
+import { tableHtml } from "@/lib/table-html";
 import { columnMinimums, fitsColumns } from "@/lib/table-fit";
 import { cn } from "@/lib/cn";
 import { useAdvancedMode } from "@/lib/interface-mode";
@@ -77,7 +78,8 @@ export function RichTable({ columns, rows, name = t("table.title"), expanded = f
   }, [copyState]);
   const csv = () => tableCsv(columns.map((column) => column.text), order.map((index) => values[index]!));
   const copy = async () => {
-    const result = await copyText(csv());
+    const visibleRows = order.map((index) => rows[index]!);
+    const result = await copyRichText(csv(), tableHtml(columns, visibleRows, { headless, direction }));
     if (result !== "empty") setCopyState(result);
   };
   const download = () => {

@@ -52,6 +52,8 @@ export function installOneHome(deps: Omit<SendDeps, "local" | "move" | "moveSess
   /** This computer's own data folder, the frozen copy's: given, turning keep on can take a profile that holds the moved
    * bots as home, and the frozen copy is never deleted while one does (one-home-stayed.mjs). */
   dataDir?(): string;
+  /** The clock the copy's offer reads (cloud-copy.mjs), Date.now by default. */
+  now?(): number;
 }): ReturnType<typeof installCloudSend> & {
   keep: { state(): KeepHereState; set(on: boolean): Promise<void> };
   /** The profile that is this computer's own copy now (one-home-stayed.mjs), or null. */

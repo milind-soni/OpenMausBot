@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Bot, Group, Message } from "@/state/store";
-import { botPreview, groupPreview, lastPreviewable, serverCardText, waitingHandoffPreview, waitingPreview } from "./sidebar-preview";
+import { botPreview, groupPreview, lastLine, lastPreviewable, serverCardText, waitingHandoffPreview, waitingPreview } from "./sidebar-preview";
 import { NEEDS_YOU_WINDOW_MS } from "../../shared/today";
 import { setLocale } from "@/lib/i18n";
 import { WAIT_MESSAGES, waitSourceRefusal } from "../../server/routes/waits";
@@ -138,5 +138,37 @@ describe("a server card in the sidebar", () => {
     } finally {
       setLocale("en");
     }
+  });
+});
+
+describe("a room's preview when its newest line is a card", () => {
+  const from = { botId: "ada", name: "Ada", color: "green" } as Message["from"];
+  const group = (messages: Message[]) => ({ id: "g", name: "Room", memberIds: ["ada"], messages }) as unknown as Group;
+  const card = (fields: object) => message({ kind: "options", from, card: { title: "", options: ["Allow", "Deny"], ...fields } } as Partial<Message>);
+
+  it("names the card a bot posted, as the bot's own row does", () => {
+    const approval = card({ title: "Send on your behalf?", requestId: "r1", tool: "COMPOSIO_PROXY_EXECUTE" });
+    const question = card({ title: "Which day should I book?", requestId: "r2", requestType: "question" });
+    const earlier = message({ text: "Earlier.", from });
+    expect(groupPreview(group([earlier, approval]), [bot], [], false)).toBe("Ada: Send on your behalf?");
+    expect(groupPreview(group([earlier, question]), [bot], [], false)).toBe("Ada: Which day should I book?");
+  });
+
+  it("says how a settled approval card ended", () => {
+    const approved = card({ title: "Send on your behalf?", requestId: "r3", tool: "COMPOSIO_PROXY_EXECUTE", answered: "allow" });
+    expect(groupPreview(group([approved]), [bot], [], false)).toBe(`Ada: ${lastLine(bot, [approved], [], false)}`);
+    expect(groupPreview(group([approved]), [bot], [], false)).not.toBe("Ada: ");
+  });
+
+  it("names the card in Simple mode when a step that went fine follows it", () => {
+    const question = card({ title: "Which day should I book?", requestId: "r4", requestType: "question" });
+    const step = message({ kind: "activity", from, tool: { name: "Read", ok: true } } as Partial<Message>);
+    expect(groupPreview(group([question, step]), [bot], [], false)).toBe("Ada: Which day should I book?");
+  });
+
+  it("keeps crediting a line the person typed, and leaves other lines as they were", () => {
+    const typed = message({ role: "user", text: "Book Friday." });
+    expect(groupPreview(group([typed]), [bot], [], false)).toBe("You: Book Friday.");
+    expect(groupPreview(group([message({ text: "Done.", from })]), [bot], [], false)).toBe("Ada: Done.");
   });
 });

@@ -385,7 +385,7 @@ export function AccountsCard({ group, accounts, advanced, bare = false }: { grou
   const browserAccounts = group === "chatgpt" && accounts.some((instance) => instance.snapshot.chatgptPlan === true || instance.authentication?.method === "browser-pkce");
   const noteId = useId();
   return (
-    <EngineCard instance={primary} summary={summaryFor(group, accounts)} bare={bare}>
+    <EngineCard instance={primary} summary={summaryFor(group, accounts)} bare={bare} accounts={shown}>
       {policy && <p className="mb-3 text-[12px] leading-relaxed text-ink-secondary">
         <span className="font-medium text-ink">{t("policy.managedBy", { organization: policy.organizationName })}</span> · {policy.reason}
       </p>}
