@@ -1,4 +1,4 @@
-import { useContext, useState, type ReactNode } from "react";
+import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { SettingsLook } from "./SettingsPrimitives";
 import { useUpdatedOnce } from "@/hooks/use-updated-once";
 import { ArrowUpRight, Check, ChevronDown, RefreshCw } from "lucide-react";
@@ -10,6 +10,7 @@ import { InstanceProviderMark } from "./ProviderIcons";
 import { useStoreActions } from "@/state/store-select";
 import { cliUpdateStatus, useCliUpdate } from "./CliUpdates";
 import { keyOnlyEngine } from "../../shared/engine-sign-in";
+import { finishEngineFocus, useEngineFocus } from "@/lib/engine-focus";
 
 export function engineReady(instance: InstanceInfo): boolean {
   // Only found installed while its checks could not finish: its sign-in is not known yet.
@@ -35,9 +36,25 @@ export function providerName(instance: InstanceInfo): string {
 /** What a card that stands for several accounts says about all of them. */
 export interface EngineCardSummary { title: string; subtitle: string; ready: boolean; status: string; action: string }
 
-/** Children stay mounted so closing a card does not abandon an in-progress sign-in or a CLI path draft. */
-export function EngineCard({ instance, children, summary, bare = false }: { instance: InstanceInfo; children: ReactNode; summary?: EngineCardSummary; bare?: boolean }) {
-  if (bare) return <div data-engine-card={instance.instanceId} className="min-w-0">{children}</div>;
+/** Opens and shows the card asked for by openEngineSettings, when it stands for one of `ids`. */
+function useFocusedCard(ids: readonly string[]) {
+  const ref = useRef<HTMLElement | null>(null);
+  const focus = useEngineFocus();
+  const asked = focus !== null && ids.includes(focus.instanceId);
+  useEffect(() => {
+    if (!asked || !focus || !ref.current) return;
+    if (ref.current instanceof HTMLDetailsElement) ref.current.open = true;
+    ref.current.scrollIntoView?.({ block: "center" });
+    finishEngineFocus(focus);
+  }, [asked, focus]);
+  return (node: HTMLElement | null) => { ref.current = node; };
+}
+
+/** Children stay mounted so closing a card does not abandon an in-progress sign-in or a CLI path draft. `accounts`: every
+ * AI the card stands for, when it stands for several. */
+export function EngineCard({ instance, children, summary, bare = false, accounts }: { instance: InstanceInfo; children: ReactNode; summary?: EngineCardSummary; bare?: boolean; accounts?: readonly string[] }) {
+  const ref = useFocusedCard(accounts ?? [instance.instanceId]);
+  if (bare) return <div ref={ref} data-engine-card={instance.instanceId} className="min-w-0">{children}</div>;
   const ready = summary?.ready ?? engineReady(instance);
   const email = instance.snapshot.authenticated === true ? instance.snapshot.account?.email : undefined;
   const title = summary?.title ?? instance.displayName;
@@ -51,7 +68,7 @@ export function EngineCard({ instance, children, summary, bare = false }: { inst
   const cliStatus = ready && cli ? cliUpdateStatus(cli.row) : null;
   const cliOffered = cli?.row.state === "available";
   return (
-    <details data-engine-card={instance.instanceId} className="group/engine min-w-0 rounded-2xl border border-hairline/40 bg-card transition-colors open:col-span-full open:border-hairline/70 hover:border-hairline/70">
+    <details ref={ref} data-engine-card={instance.instanceId} className="group/engine min-w-0 rounded-2xl border border-hairline/40 bg-card transition-colors open:col-span-full open:border-hairline/70 hover:border-hairline/70">
       <summary className="cursor-pointer list-none rounded-2xl p-4 outline-none focus-visible:ring-2 focus-visible:ring-accent [&::-webkit-details-marker]:hidden">
         <div className="flex min-w-0 items-center gap-3">
           <span aria-hidden="true" className="flex size-12 shrink-0 items-center justify-center rounded-xl border border-hairline/30 bg-panel">

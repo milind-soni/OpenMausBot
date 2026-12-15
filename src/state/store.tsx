@@ -270,7 +270,7 @@ export interface TaskUsage {
   input: number;
   output: number;
   cachedInput?: number;
-  costUsd: number | null;
+  costUsd: number | null; billing?: "metered" | "subscription" | "local" | "mixed";
   turns: number;
   lastTurn?: { input: number; output: number; cachedInput?: number; costUsd: number | null };
   context?: { tokens: number; window?: number };
@@ -434,7 +434,7 @@ export interface InstanceInfo extends InstanceEndpointInfo {
     account?: { email?: string; organization?: string; method?: "login" | "api-key" | "token"; plan?: string; signInEndsAt?: string };
     version?: string | null;
     update?: { title: string; message: string; command?: string; serverInstall?: false };
-    billing?: "metered" | "subscription";
+    billing?: "metered" | "subscription" | "local";
     warning?: { title: string; message: string }; ollama?: import("../../shared/local-model").OllamaProblem;
   };
   /** What one tiny test message through this AI showed, for its current sign-in; absent until one is sent. */
@@ -670,7 +670,7 @@ export type Action =
       sendId?: string;
       replyToId?: string;
       threadId?: string;
-      dataContext?: import("../../shared/data-context").DataContext; pointed?: Array<import("../../shared/file-comment").PointedItem | import("../../shared/browser-pick").BrowserPick | import("../../shared/screen-pick").ScreenPick>; openPage?: import("../lib/open-page").OpenPage; mode?: "chat" | "goal";
+      dataContext?: import("../../shared/data-context").DataContext; pointed?: Array<import("../../shared/file-comment").PointedItem | import("../../shared/browser-pick").BrowserPick | import("../../shared/screen-pick").ScreenPick | import("../../shared/demonstration").DemonstrationPick>; openPage?: import("../lib/open-page").OpenPage; mode?: "chat" | "goal";
       followUp?: import("../../shared/follow-up").FollowUp; mentions?: string[]; apps?: string[]; onError?: () => void;
     }
   | { type: "pendingQueued"; threadId: string; queueId: string; text: string; reason?: SteerQueueReason }
@@ -679,7 +679,7 @@ export type Action =
   | { type: "steerQueued"; botId: string; queueId: string; threadId?: string; onError?: () => void; onSettled?: () => void }
   | { type: "cancelGroupQueued"; groupId: string; threadId: string; queueId: string; onCancelled?: () => void }
   | { type: "steerGroupQueued"; groupId: string; queueId: string; threadId?: string; quiet?: boolean; onError?: () => void; onSettled?: () => void }
-  | { type: "editMessage"; botId: string; messageId: string; text: string; threadId?: string; sendId?: string }
+  | { type: "editMessage"; botId: string; messageId: string; text: string; threadId?: string; sendId?: string; /** Redo this step: its files go back first (server/routes/put-back-files.ts). */ redoTurnId?: string }
   | { type: "switchBranch"; botId: string; messageId: string; threadId?: string }
   | { type: "threadActive"; threadId: string; activeLeafId: string }
   | { type: "loadOlderMessages"; threadId: string } | { type: "trimHeldMessages"; threadId: string; keepFromId?: string }
@@ -2361,7 +2361,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           void waitForExecutionSettings(executionBotsBeforeAction, threadId)
             .then(() => api(`/api/bots/${action.botId}/messages/${action.messageId}/edit`, {
               method: "POST",
-              body: JSON.stringify({ text: action.text.trim(), threadId, sendId }),
+              body: JSON.stringify({ text: action.text.trim(), threadId, sendId, ...(action.redoTurnId ? { redoTurnId: action.redoTurnId } : {}) }),
             }))
             .then((body) => {
               if (body?.message && threadId) {

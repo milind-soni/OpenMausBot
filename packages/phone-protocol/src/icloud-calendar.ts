@@ -8,7 +8,9 @@ export const ICLOUD_CALENDAR_MCP_SERVER = "icloudcalendar";
 /** Where the person makes the app-specific password the card asks for. */
 export const ICLOUD_APP_PASSWORD_URL = "https://account.apple.com/account/manage";
 
-export const ICLOUD_CALENDAR_TOOL_NAMES = ["ICLOUDCALENDAR_LIST_CALENDARS", "ICLOUDCALENDAR_LIST_EVENTS"] as const;
+/** The tools that only read; the rest add or change events. */
+export const ICLOUD_CALENDAR_READ_TOOL_NAMES = ["ICLOUDCALENDAR_LIST_CALENDARS", "ICLOUDCALENDAR_LIST_EVENTS"] as const;
+export const ICLOUD_CALENDAR_TOOL_NAMES = [...ICLOUD_CALENDAR_READ_TOOL_NAMES, "ICLOUDCALENDAR_CREATE_EVENT", "ICLOUDCALENDAR_UPDATE_EVENT"] as const;
 export type ICloudCalendarToolName = (typeof ICLOUD_CALENDAR_TOOL_NAMES)[number];
 
 export interface ICloudCalendarConnectRequest {

@@ -66,13 +66,13 @@ export function createLocalVoice({ models, helper, speech, supported, here = () 
 
   /** Hears `file` with the model in use; the promise gives what was said (`text` "" for silence), or null. The file is
    * deleted either way. `trail`: `{ startedAt, path }` of the trail it was recorded over, whose points the words are
-   * tied to. */
-  function hear(file, start, trail = null) {
+   * tied to. `waitMs`: how long the model may take. */
+  function hear(file, start, trail = null, { waitMs = HEAR_WAIT_MS } = {}) {
     const model = ref();
     if (!model || !existsSync(file)) { remove(file); return Promise.resolve(null); }
     const job = ++jobs;
     return new Promise((resolve) => {
-      const timer = setTimer(() => done(null), HEAR_WAIT_MS);
+      const timer = setTimer(() => done(null), waitMs);
       const done = (said) => {
         clearTimer(timer);
         waiting.delete(job);

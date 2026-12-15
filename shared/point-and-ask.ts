@@ -54,6 +54,17 @@ export type PointPictureView =
   | { id: number; bytes: Uint8Array; width: number; height: number }
   | { id: number; error: "no-access" | "failed"; asked?: boolean };
 
+/** A finished screen recording (electron/point-recording.mjs): the pick a send carries, the frames its steps name, and
+ * the video to play back here. Its files are already deleted; only these bytes are left. */
+export interface PointRecordingView {
+  id: number;
+  pick: import("./demonstration").DemonstrationPick;
+  frames: Array<{ name: string; bytes: Uint8Array }>;
+  /** The recording as an mp4, or null when it could not be read. */
+  video: Uint8Array | null;
+  app: string | null;
+}
+
 /** What was said while a capture was made, by the capture's number. */
 export interface PointWordsView {
   id: number;
@@ -62,6 +73,7 @@ export interface PointWordsView {
 
 export type PointCardMessage =
   | { kind: "capture"; value: PointCaptureView }
+  | { kind: "recording"; value: PointRecordingView }
   | { kind: "words"; value: PointWordsView }
   /** The input's own mic: the words so far (`partial`), or the last ones. */
   | { kind: "dictation"; value: { text?: string; partial?: boolean } }
@@ -75,11 +87,11 @@ export type PointCardMessage =
   | { kind: "reset"; value: undefined };
 
 /** What `window.ogb.pointCaptures` hears: a capture, its picture, or `drop` for a capture the input took after all. */
-export type PointMainMessage = Extract<PointCardMessage, { kind: "capture" | "picture" | "words" }> | { kind: "drop"; value: { id: number } };
+export type PointMainMessage = Extract<PointCardMessage, { kind: "capture" | "recording" | "picture" | "words" }> | { kind: "drop"; value: { id: number } };
 
-/** `window.ogb.pointCaptures` (this app's own page only): the callback hears each capture and picture while this app's
- * window is in front, and answers true only once a single bot's message box that can be seen took a capture as a chip;
- * any other answer, or none in time, sends the capture to the input. */
+/** `window.ogb.pointCaptures` (this app's own page only): the callback hears each capture, recording and picture while
+ * this app's window is in front, and answers true only once a single bot's message box that can be seen took a capture
+ * or a recording as a chip; any other answer, or none in time, sends it to the input. */
 export type PointCapturesBridge = (callback: (message: PointMainMessage) => boolean | Promise<boolean>) => () => void;
 
 /** `window.pointCard`, the input page's own bridge (electron/point-preload.cjs). */

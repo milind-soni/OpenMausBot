@@ -28,6 +28,8 @@ export const SKINS: readonly Skin[] = [
   { id: "halloween", name: "Halloween", tagline: "Plum after dark, lit in pumpkin orange. Bats optional." },
   { id: "diwali", name: "Diwali", tagline: "Indigo night, lit in marigold and diya gold. Fireworks optional." },
   { id: "aurora", name: "Aurora", tagline: "Near-black, crossed by a band of green light. Glass on top." },
+  { id: "classic-daylight", name: "Classic Daylight", tagline: "Daylight in its earlier colours. Neutral greys and softer ink." },
+  { id: "classic-midnight", name: "Classic Midnight", tagline: "Midnight in its earlier colours. A darker page." },
 ];
 
 /** "system" follows the OS between the light and dark skins below; anything else pins one skin. */

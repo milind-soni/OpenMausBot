@@ -6,7 +6,7 @@ import { t } from "@/lib/i18n";
 import { ICLOUD_APP_PASSWORD_URL, type ICloudCalendarConnectAnswer, type ICloudCalendarStatus } from "../../shared/icloud-calendar";
 import { EMAIL_FIELD, EMAIL_LINK, EMAIL_PILL } from "./EmailMailbox";
 
-/** The person's iCloud calendars, for bots to read: an Apple ID and an app-specific password, checked by listing the
+/** The person's iCloud calendars, for bots to read and add events to: an Apple ID and an app-specific password, checked by listing the
  * calendars before anything is kept. The password never comes back from the server. */
 export function ICloudCalendarCard({ refreshKey = 0, onConnection }: {
   refreshKey?: number;
