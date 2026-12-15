@@ -2277,7 +2277,6 @@
   "chat.compactionExcerptTitle": "이전 맥락을 최근 발췌로 줄였어요",
   "chat.compactionExcerptHint": "글로 된 요약을 만들 수 없어서 에이전트가 이 발췌와 최근 메시지로 이어 가요. 맥락에서 오래된 세부 내용이 빠졌을 수 있어요. 전체 대화는 그대로 여기 있어요.",
   "contextWarning.short": "맥락 {tokens}",
-  "contextWarning.threadHint": "{name}의 맥락이 {percent}% 찼어요. 지금 압축하면 오래된 메시지를 짧은 메모로 요약해요. 전체 대화는 여기 그대로 남아요.",
   "contextWarning.compactNow": "지금 압축",
   "contextWarning.compacting": "압축 중…",
   "contextWarning.busy": "먼저 이 봇의 턴을 멈추세요",
