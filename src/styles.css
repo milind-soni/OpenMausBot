@@ -1875,6 +1875,15 @@ body {
   @media (hover: none), (pointer: coarse) {
     :root :is(.ui-button, .ui-icon-button).ui-button-ghost { min-height: 2.5rem; }
   }
+  .delete-hold-progress { transform: scaleX(0); transition-property: none; }
+  .delete-hold-progress[data-phase="ready"] { transform: scaleX(1); }
+  @media (prefers-reduced-motion: no-preference) {
+    :root:not([data-reduced-motion="true"]) .delete-hold-progress {
+      transition-property: transform;
+      transition-timing-function: linear;
+    }
+    :root:not([data-reduced-motion="true"]) .delete-hold-progress[data-phase="holding"] { transform: scaleX(1); }
+  }
   /* A dialog for the first-run surfaces: the menu tone on a hairline of ink, lifted only in Daylight. */
   .ui-modal {
     border: 0.5px solid color-mix(in srgb, var(--color-ink) 10%, transparent);

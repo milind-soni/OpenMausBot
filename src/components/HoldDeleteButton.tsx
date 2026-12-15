@@ -45,7 +45,7 @@ export function HoldDeleteButton({ disabled, onConfirm }: { disabled: boolean; o
 
   return <button
     type="button" disabled={disabled}
-    className="relative touch-none select-none overflow-hidden rounded-full bg-danger px-4 py-2 text-[13px] font-medium text-danger-ink"
+    className="ui-button ui-button-lg ui-button-pill relative touch-none select-none overflow-hidden border-danger bg-menu text-ink hover:bg-menu active:bg-menu touch:min-h-11"
     onPointerDown={(event) => {
       if (!event.isPrimary || event.button !== 0) return;
       begin(event.pointerId);
@@ -71,8 +71,9 @@ export function HoldDeleteButton({ disabled, onConfirm }: { disabled: boolean; o
       release(event.key);
     }}
   >
-    <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-1 origin-left bg-current"
-      style={{ transform: phase === "idle" ? "scaleX(0)" : "scaleX(1)", transition: phase === "idle" ? "none" : `transform ${HOLD_MS}ms linear` }} />
+    <span aria-hidden="true" data-phase={phase}
+      className="delete-hold-progress pointer-events-none absolute inset-x-0 bottom-0 h-1 origin-left bg-danger rtl:origin-right"
+      style={{ transitionDuration: phase === "idle" ? "0ms" : `${HOLD_MS}ms` }} />
     <span className="grid" aria-live="polite">
       <span className="col-start-1 row-start-1" style={{ visibility: phase === "ready" ? "hidden" : "visible" }}>{t("sidebar.confirm.holdDelete", { seconds: HOLD_MS / 1000 })}</span>
       <span className="col-start-1 row-start-1" style={{ visibility: phase === "ready" ? "visible" : "hidden" }}>{t("sidebar.confirm.releaseDelete")}</span>

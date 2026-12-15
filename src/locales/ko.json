@@ -2021,7 +2021,7 @@
   "sidebar.confirm.holdDelete": "{seconds}초간 눌러 삭제",
   "sidebar.confirm.releaseDelete": "놓으면 삭제돼요",
   "sidebar.confirm.deleteTitle": "{name}을(를) 삭제할까요?",
-  "sidebar.confirm.deleteBody": "{name}과(와) 그 대화, 파일, 메모리, 자동화, 봇의 데스크톱(데스크톱의 파일과 브라우저 로그인 포함)을 영구 삭제해요. 부서 공유 데스크톱은 남아요. 되돌릴 수 없어요.",
+  "sidebar.confirm.deleteBody": "‘{name}’ 비서의 대화, 파일, 메모리, 자동화를 영구 삭제해요. 전용 데스크톱과 그 안의 파일, 브라우저 로그인 정보도 삭제돼요. 부서 공유 데스크톱은 남아요. 삭제한 항목은 되돌릴 수 없어요.",
   "sidebar.archived.title": "보관된 봇",
   "sidebar.archived.subtitle": "봇을 삭제하기 전까지 대화는 보관돼요.",
   "sidebar.archived.restoreAll": "모두 복원",

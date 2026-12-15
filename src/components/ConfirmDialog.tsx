@@ -84,7 +84,7 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
   return (
     <Layer modal>
       <div
-        className={`fixed inset-0 ${props.layer ?? "z-50"} flex items-center justify-center bg-black/55 p-6`}
+        className={`fixed inset-0 ${props.layer ?? "z-50"} flex items-center justify-center ${props.holdToConfirm ? "ui-scrim p-4 motion-reduce:animate-none" : "bg-black/55 p-6"}`}
         onMouseDown={(event) => event.target === event.currentTarget && onCancel()}
       >
         <ConfirmDialogCard ref={dialogRef} cancelRef={cancelRef} {...props} />
@@ -131,20 +131,21 @@ export function ConfirmDialogCard({
       aria-labelledby="confirm-dialog-title"
       aria-describedby="confirm-dialog-body"
       className={cn(
-        "w-full max-w-[420px] rounded-2xl border bg-panel p-5 shadow-2xl",
-        danger ? "border-danger/30" : "border-hairline/50",
+        "w-full max-w-[420px] p-5",
+        holdToConfirm ? "ui-modal max-h-full overflow-y-auto" :
+          cn("rounded-2xl border bg-panel shadow-2xl", danger ? "border-danger/30" : "border-hairline/50"),
       )}
     >
       <div className="flex items-start gap-3">
-        <span className={cn("mt-0.5 shrink-0", danger ? "text-danger" : "text-warning")}>
+        <span aria-hidden="true" className={cn("mt-0.5 shrink-0", danger ? "text-danger" : "text-warning")}>
           {icon ?? <AlertTriangle size={18} />}
         </span>
         <div className="min-w-0">
-          <h2 id="confirm-dialog-title" className="break-words text-[15px] font-semibold text-ink">
+          <h2 id="confirm-dialog-title" className={cn("break-words font-semibold text-ink", holdToConfirm ? "text-xl leading-6 tracking-[-0.01em] [overflow-wrap:anywhere]" : "text-[15px]")}>
             {guard?.title ?? title}
           </h2>
-          <p id="confirm-dialog-body" className="mt-1.5 text-[13px] leading-relaxed text-ink-secondary">
-            {guard && <strong className="mb-1 block text-danger">{t("sidebar.confirm.wholeBotWarning")}</strong>}
+          <p id="confirm-dialog-body" className={cn("text-[13px] text-ink-secondary", holdToConfirm ? "mt-2 leading-[18px] [overflow-wrap:anywhere]" : "mt-1.5 leading-relaxed")}>
+            {guard && <strong className="mb-2 block font-semibold text-[color-mix(in_srgb,var(--color-danger)_85%,var(--color-ink))]">{t("sidebar.confirm.wholeBotWarning")}</strong>}
             {body}
           </p>
         </div>
@@ -155,12 +156,12 @@ export function ConfirmDialogCard({
           type="button"
           onClick={onCancel}
           disabled={pending}
-          className="rounded-full px-4 py-2 text-[13px] text-ink-secondary hover:bg-raised hover:text-ink"
+          className={holdToConfirm ? "ui-button ui-button-lg ui-button-pill ui-button-ghost touch:min-h-11" : "rounded-full px-4 py-2 text-[13px] text-ink-secondary hover:bg-raised hover:text-ink"}
         >
           {cancelLabel}
         </button>
         {alternative && <button type="button" data-confirm-alternative onClick={alternative.onClick} disabled={pending}
-          className="rounded-full bg-accent px-4 py-2 text-[13px] font-medium text-white hover:brightness-110">{alternative.label}</button>}
+          className={holdToConfirm ? "ui-button ui-button-lg ui-button-pill touch:min-h-11" : "rounded-full bg-accent px-4 py-2 text-[13px] font-medium text-white hover:brightness-110"}>{alternative.label}</button>}
         {guard ? <HoldDeleteButton key={guard.target} disabled={pending || confirmDisabled} onConfirm={onConfirm} /> : <button
           type="button"
           onClick={() => {
@@ -168,7 +169,7 @@ export function ConfirmDialogCard({
             else onConfirm();
           }}
           disabled={pending || confirmDisabled}
-          className={cn(
+          className={holdToConfirm ? "ui-button ui-button-lg ui-button-pill border-danger text-ink touch:min-h-11" : cn(
             "rounded-full px-4 py-2 text-[13px] font-medium",
             danger ? "bg-danger text-white hover:brightness-110" : "bg-accent text-white hover:brightness-110",
           )}

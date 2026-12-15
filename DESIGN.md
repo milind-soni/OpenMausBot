@@ -158,7 +158,8 @@ Rules:
 - **Sentence case everywhere.** Titles, buttons, menu items and labels.
   No ALL CAPS labels and no Title Case.
 - **One line for titles and rows.** Truncate with `truncate` and keep the
-  full text reachable (a `title` or the opened view). Let body text wrap.
+  full text reachable (a `title` or the opened view). Let body text wrap. In the confirmation for permanently
+  deleting a bot, wrap its name so the person can identify the whole target.
 - **Numbers that change in place** (timers, counts, usage) use
   `tabular-nums` so they don't jitter.
 
@@ -352,7 +353,9 @@ Motion explains a change. It never decorates.
   240ms), so the chat rewraps once instead of on every frame and nothing in
   the panel rewraps. Words leaving a control fade, drift a few pixels and soften
   rather than being cut off; they never wrap mid-way.
-- **300ms ceiling.** Only first-run onboarding may run longer. A streaming
+- **300ms ceiling.** First-run onboarding may run longer. The hold-to-delete
+  indicator tracks the actual two-second press. With reduced motion it shows
+  only the ready state. A streaming
   reply's first words show the frame they arrive; each block after them fades
   in over 180ms, `ease-out`, once.
 - **Nothing scales in from zero.** Things grow from about 96% and fade.
