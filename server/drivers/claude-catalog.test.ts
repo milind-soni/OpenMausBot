@@ -412,7 +412,7 @@ describe("the unconfirmed mark", () => {
     const instance = await ClaudeDriver.create({
       instanceId: "claude-overlapping-refresh",
       displayName: "Claude",
-      environment: { HOME: home },
+      environment: { HOME: home, USERPROFILE: home },
       enabled: true,
       config: { ...ClaudeDriver.defaultConfig(), cli: shim },
     });
