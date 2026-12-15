@@ -7098,5 +7098,7 @@
   "point.recording.step.app": "{what} uygulamasına geçildi",
   "point.recording.step.point": "{what} gösterildi",
   "point.recording.step.pointHere": "Burası gösterildi",
-  "native.point.stopRecording": "Durdur"
+  "native.point.stopRecording": "Durdur",
+  "point.chip.area": "Bir alan",
+  "native.menu.pointAt": "Bir şeyi göster"
 }

@@ -5299,5 +5299,7 @@
   "point.recording.step.app": "Перехід до {what}",
   "point.recording.step.point": "Вказано на {what}",
   "point.recording.step.pointHere": "Вказано сюди",
-  "native.point.stopRecording": "Зупинити"
+  "native.point.stopRecording": "Зупинити",
+  "point.chip.area": "Область",
+  "native.menu.pointAt": "Вказати на щось"
 }

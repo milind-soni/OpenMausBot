@@ -5498,5 +5498,7 @@
   "point.recording.step.app": "Zu {what} gewechselt",
   "point.recording.step.point": "Auf {what} gezeigt",
   "point.recording.step.pointHere": "Hierhin gezeigt",
-  "native.point.stopRecording": "Stopp"
+  "native.point.stopRecording": "Stopp",
+  "point.chip.area": "Ein Bereich",
+  "native.menu.pointAt": "Auf etwas zeigen"
 }

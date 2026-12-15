@@ -135,7 +135,7 @@ const serverRows = (places, folders, how) => {
  * @param {{ checked: boolean, onToggle: (on: boolean) => void } | null} [input.chatBubble] Chat Bubble, at the end of the
  *   Window menu: the small window that stays on top of other apps.
  */
-export function buildApplicationMenu({ environments, activeId, onSwitch, onAddFromClipboard, onConnect, onForget, onOpenSettings, onOrganizationSignIn, onAddCloud, sublabels = {}, places = null, home = null, localPlace = true, openAtLogin = null, settingsFile = null, chatBubble = null, t = nativeText.englishText.t }) {
+export function buildApplicationMenu({ environments, activeId, onSwitch, onAddFromClipboard, onConnect, onForget, onOpenSettings, onOrganizationSignIn, onAddCloud, sublabels = {}, places = null, home = null, localPlace = true, openAtLogin = null, settingsFile = null, pointAt = null, chatBubble = null, t = nativeText.englishText.t }) {
   const isMac = process.platform === "darwin";
   const active = environments.find((e) => e.id === activeId) ?? null;
   const saved = (id) => environments.find((e) => e.id === id) ?? null;
@@ -199,6 +199,8 @@ export function buildApplicationMenu({ environments, activeId, onSwitch, onAddFr
     submenu: [
       role(t, "about", "native.role.about", { app: app.name }),
       settings,
+      // Show and tell, while it runs: the crosshair without the keys.
+      ...(pointAt ? [{ id: "point-at-something", label: t("native.menu.pointAt"), click: () => pointAt() }] : []),
       ...fileItems,
       ...atLogin,
       { type: "separator" },

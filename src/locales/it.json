@@ -13777,5 +13777,7 @@
   "point.recording.step.app": "Passato a {what}",
   "point.recording.step.point": "Indicato {what}",
   "point.recording.step.pointHere": "Indicato qui",
-  "native.point.stopRecording": "Interrompi"
+  "native.point.stopRecording": "Interrompi",
+  "point.chip.area": "Un'area",
+  "native.menu.pointAt": "Indica qualcosa"
 }
