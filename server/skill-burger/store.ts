@@ -3,7 +3,7 @@
 // the library is switched on. Undo, rename and remove act on the exact copy they saw and refuse one that changed since.
 // Burgers once kept as one bot's own skills move into the library once (migrateBotBurgers).
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { burgerBotOf, burgerSource, isBurgerSource, type SavedWorkflow } from "../../shared/skill-burger/saved.ts";
@@ -179,10 +179,15 @@ export function findWorkflowSkill(botId: string, name: string, root: string = sk
   return found ? { workflow: found.workflow, sha256: found.sha256 } : null;
 }
 
-/** The bot's manifest, or null when its protected copy is there but can't be read, where readManifest answers {}. */
+/** The bot's manifest, or null when its protected copy can't be looked up or read, where readManifest answers {}. */
 function manifestIfReadable(botId: string) {
   const path = manifestPath(botId);
-  return existsSync(path) ? manifestFromFile(path) : readManifest(botId);
+  try {
+    if (!statSync(path, { throwIfNoEntry: false })) return readManifest(botId);
+  } catch {
+    return null;
+  }
+  return manifestFromFile(path);
 }
 
 /** null when the bot's manifest or the library index can't be read and neither lists it, so whether it is still listed is unknown. */

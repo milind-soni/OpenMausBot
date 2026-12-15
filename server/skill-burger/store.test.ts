@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -90,6 +90,19 @@ describe("saved burgers", () => {
     mkdirSync(join(DATA_DIR, "skill-state", bot), { recursive: true });
     writeFileSync(manifest, "{ not json");
     expect(workflowSkillListed(bot, "own-burger", root)).toBeNull();
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("treats a bot manifest it can't look up as unknown, not as no manifest", () => {
+    const { root, bot } = fixture();
+    oldBotBurger(bot, "own-burger");
+    expect(workflowSkillListed(bot, "own-burger", root)).toBe(true);
+    const state = join(DATA_DIR, "skill-state", bot);
+    chmodSync(state, 0o000);
+    try {
+      expect(workflowSkillListed(bot, "own-burger", root)).toBeNull();
+    } finally {
+      chmodSync(state, 0o755);
+    }
   });
 
   it("moves each bot's own burgers into every chat once, keeping both on a name clash and overwriting nothing", () => {
