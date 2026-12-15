@@ -66,6 +66,10 @@ describe("surface pin provenance against the real server", () => {
   const threadState = (botId: string, threadId: string) =>
     api("GET", "/api/bots?messages=0").then(({ body }) =>
       body.bots.find((bot: any) => bot.id === botId)?.tasks.find((task: any) => task.threadId === threadId));
+  /** The chat's computer as the devices map reads it (GET /api/computers/bots): "ready" once the server can use it. */
+  const computerState = (botId: string, threadId: string) =>
+    apiOk("GET", "/api/computers/bots").then((payload) =>
+      payload.rows.find((row: any) => row.botId === botId && row.threadId === threadId)?.state as string | undefined);
   const busy = (botId: string, threadId: string) => until(() => threadState(botId, threadId), Boolean);
   const idle = (botId: string, threadId: string) => until(() => threadState(botId, threadId), task => !task?.busy);
   const savedTask = (botId: string, threadId: string) =>
@@ -378,6 +382,9 @@ describe("surface pin provenance against the real server", () => {
       }
       // Linux requires a separately validated native runtime descriptor.
       if (process.platform !== "linux") {
+        // The app hands its driver to the running server when the record changes (server/testing/desktop-parent.mjs polls
+        // the file): a turn sent before the server has heard it finds this computer not ready and never reaches the provider.
+        await until(() => computerState(bot.id, task.threadId), (state) => state === "ready");
         resetTurn();
         await apiOk("POST", `/api/bots/${bot.id}/messages`, { text: "Stay where I pinned you.", threadId: task.threadId });
         const sent = await dump();
