@@ -721,6 +721,9 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
         if (alwaysAllow.length > MAX_ALWAYS_ALLOW) {
           return json(res, 400, userError("serverError.bot.alwaysAllowFull", { max: MAX_ALWAYS_ALLOW }));
         }
+        if (alwaysAllow.some(key => key.startsWith("app-tool:") && !existingBot?.alwaysAllow?.includes(key))) {
+          return json(res, 409, userError("serverError.botDefaults.invalid"));
+        }
         patch.alwaysAllow = alwaysAllow;
       }
       // Known gap: outside the packaged desktop, loopback is the owner, so these loosenings are one curl from

@@ -285,19 +285,25 @@ Composio can run code a bot writes on Composio's own servers (`COMPOSIO_REMOTE_W
 
 - **Not on the managed service.** The managed connected-apps service makes every Session without the sandbox and refuses its tools by name, called directly or inside another tool. Nothing in the app turns it on there.
 - **With your own Composio key, at Full access.** A bot set to **Full access** can call the code tools. A bot whose settings limit its connected apps (an app set to read only, or left off) never can, even at Full access.
-- **Each run asks.** Every run shows an approval card with all of the code, at Full access and under **Send without asking** too. Nothing runs until you choose Allow, and allowing one run allows only that run. Code too long to show in full (over 20,000 characters) is refused. A routine or script with nobody to answer does not run it.
+- **Code asks by default.** The approval card shows the code, even at Full access and under **Send without asking**. **Approve** covers one run. You can also remember one tool for one bot as described below. Code too long to show in full (over 20,000 characters) is refused. A routine or script with nobody to answer does not run it.
 - **Only a direct call.** Code tools named inside `COMPOSIO_MULTI_EXECUTE_TOOL` are refused, because nothing could show you what would run. A batch of several requests in one message is refused whatever it holds.
 
 ## File links in a tool's answer
 
 A tool that fetches a file (a download, an export, a mail attachment) is answered by Composio with a link to a copy on its storage, and that link opens for anyone who has it. So:
 
-- A tool whose name says it fetches a file (`…_DOWNLOAD_…`, `…_EXPORT_…`, `…_GET_ATTACHMENT`) shows the approval card every time, at every access level. The card asks **Get a file?** and says the bot will get such a link.
+- A tool whose name says it fetches a file (`…_DOWNLOAD_…`, `…_EXPORT_…`, `…_GET_ATTACHMENT`) shows an approval card by default at every access level. The card asks **Get a file?** and says the bot will get such a link.
 - With nobody there to answer the card, the call is refused at once: in a routine's run and in a routine's script. The bot is told to say which file is needed, so you can ask for it in a chat.
-- In the answer to any call you did not approve on a card, a link to a copy on Composio's storage is replaced with a note. A tool that returns one without a name that says so therefore gives the bot no link.
+- When neither a one-time approval nor a saved permission covers a call, a link to a copy on Composio's storage is replaced with a note. A tool that returns one without a name that says so therefore gives the bot no link.
 - A link an app gives to a file of its own (a notes app's link to an image on that app's storage) is not Composio's copy and is left as it is.
 
 Files a bot attaches to an app tool (see [Files a tool takes](#files-a-tool-takes)) are a different path: the app uploads them itself and the bot never receives a link to them.
+
+### Remember one tool for one bot
+
+In a personal chat, the owner or an admin can choose **Always allow for this bot** on a file or code card. The bot can use that exact tool again in other personal chats, including for different files or code. Anyone with a file link can open it. Code can change data in connected apps. Remove the entry under the bot’s **Access** settings to ask again.
+
+This choice covers one tool at a time. It does not cover local file uploads, sends, mixed batches, rooms, guest requests, shared workspaces or routines. App permissions and the sandbox restrictions above still apply.
 
 ## Per-bot tool grants
 

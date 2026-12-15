@@ -48,6 +48,7 @@ export interface BotSettingsRouteDeps {
   checkedModelSelection(raw: unknown, current?: { selection: ModelSelection; busy: boolean }, requireAvailableModel?: boolean): ModelSelectionCheck;
   engineSwitchNeedsAsk(mode: ApprovalMode, from: ModelSelection, to: ModelSelection): boolean;
   readCursor(threadId: string): { lastReadMessageId?: string };
+  pendingOutbound?: (threadId: string) => string[];
   canManageCommandAllowlist(auth: RequestAuth): boolean;
   commandAllowlistResponse(bot: BotRecord): CommandAllowlistResponse;
   cardAnswerRefusal(auth: RequestAuth, threadId: string, requestId: string, behavior: string): string | null;
@@ -230,6 +231,12 @@ export function createBotSettingsRoutes(deps: BotSettingsRouteDeps): RouteHandle
       );
       if (!pending) {
         return json(res, 409, { error: "that grant is not on a pending approval for this bot" });
+      }
+      if (allowKey.startsWith("app-tool:")) {
+        if (!canManageCommandAllowlist(auth)) return json(res, 403, userError("serverError.chat.ownerOrAdmin"));
+        if (!pending.card?.outboundRequest || !deps.pendingOutbound?.(bot.threadId).includes(pending.card.requestId!)) {
+          return json(res, 409, userError("serverError.chat.questionGone"));
+        }
       }
       // A standing grant is an approval: only those who may approve the card may remember it.
       const refusal = cardAnswerRefusal(auth, bot.threadId, pending.card!.requestId!, "allow");

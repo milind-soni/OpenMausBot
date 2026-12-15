@@ -1,5 +1,6 @@
 import type { OutboundPolicy } from "../shared/outbound.ts";
-import { effectiveOutboundPolicy, returnsFileLink } from "../shared/outbound.ts";
+import { isAppSandboxTool } from "../shared/app-sandbox.ts";
+import { canonicalToolName, connectorCallsIn, effectiveOutboundPolicy, heldCallsIn, isOutboundTool, returnsFileLink, type ConnectorCall } from "../shared/outbound.ts";
 import type { Notification } from "../shared/notification.ts";
 import { HELD_NOTE } from "./auto-approve.ts";
 import { appendDecision } from "./decision-log.ts";
@@ -15,7 +16,7 @@ import { isScriptThread, SCRIPT_CANNOT_ASK, SCRIPT_CANNOT_FETCH } from "./routin
 export const OUTBOUND_HOLD_MS = 9 * 60_000;
 
 /** The bot fields the hold reads. */
-export type OutboundHoldBot = Pick<BotRecord, "id" | "name" | "color" | "outbound" | "avatarUrl" | "notifications">;
+export type OutboundHoldBot = Pick<BotRecord, "id" | "name" | "color" | "outbound" | "avatarUrl" | "notifications" | "alwaysAllow">;
 
 export interface OutboundHoldDeps {
   store: Pick<Store, "appendMessage" | "bot" | "messagesFor" | "patchMessage" | "roomActivities" | "setActivity" | "setTaskActivity" | "taskByThread">;
@@ -38,7 +39,31 @@ export const UNATTENDED_CANNOT_FETCH = "OpenMausBot did not fetch this file: thi
   + "file that opens for anyone, which needs the person's OK each time. Do not retry it in this run. Say which file is needed, so the "
   + "person can ask for it in a chat.";
 
-export type OutboundHoldAnswer = { ok: true; approved: boolean } | { ok: false; text: string };
+export type OutboundHoldAnswer = { ok: true; approved: boolean; remembered?: string } | { ok: false; text: string };
+
+/** Keep the original name and the whole batch. Held calls alone lose both read-only siblings and the sandbox tool's identity. */
+export function outboundFrame(body: unknown) {
+  const rpc = body && typeof body === "object" && !Array.isArray(body)
+    ? (body as { id?: unknown; method?: unknown; params?: unknown })
+    : null;
+  const rpcParams = rpc?.params && typeof rpc.params === "object" && !Array.isArray(rpc.params)
+    ? (rpc.params as { name?: unknown; arguments?: unknown })
+    : null;
+  const name = rpc?.method === "tools/call" && typeof rpcParams?.name === "string" ? rpcParams.name : undefined;
+  const outboundCalls = name === undefined ? [] : heldCallsIn(name, rpcParams?.arguments);
+  const connectorCalls = name === undefined ? [] : connectorCallsIn(name, rpcParams?.arguments);
+  return { rpc, outboundCalls, connectorCalls, name };
+}
+
+/** A durable permission covers one exact tool. A proxy, a send or an upload still needs its own decision. */
+export function appToolForGrant(name: unknown, calls: ConnectorCall[], upload: boolean): string | undefined {
+  if (upload || calls.length !== 1 || typeof name !== "string") return;
+  const call = calls[0]!;
+  const tool = call.code ? canonicalToolName(name) : call.slug;
+  if (!/^[A-Z][A-Z0-9_]{0,199}$/.test(tool)) return;
+  if (call.code) return isAppSandboxTool(tool) ? tool : undefined;
+  return returnsFileLink(tool) && !isOutboundTool(tool) ? tool : undefined;
+}
 
 /** The rule a send goes out under without the card, or null when it waits on the card. At Full access a bot with no
  * sending rule of its own sends without asking; a stored rule is kept exactly as set.
@@ -51,7 +76,7 @@ export function sendsWithoutAsking(rule: OutboundPolicy | undefined, fullAccess:
 }
 
 /** Calls that can leave a file behind a link anyone can open: code run on Composio's servers, which can put a file in its
- * storage, and a tool that fetches a file, which Composio answers with such a link. The person approves each one. */
+ * storage, and a tool that fetches a file, which Composio answers with such a link. Sending rules alone never authorize these. */
 export function asksEveryTime(calls: ReadonlyArray<{ slug: string; code?: true }>): boolean {
   return calls.some((call) => call.code === true || returnsFileLink(call.slug));
 }
@@ -64,9 +89,9 @@ const CODE_TOO_LONG = "OpenMausBot did not run this: the code is too long to sho
 
 export interface OutboundHold {
   /** A send goes out without asking (Full access with no rule of its own, or "allow") or waits on the "Send on your behalf?" card. `fullAccess`: the turn runs at Full access. */
-  hold(input: { bot: OutboundHoldBot; threadId: string; tool: string; calls: CardCall[]; opaque: boolean; fullAccess: boolean; active: () => boolean }): Promise<OutboundHoldAnswer>;
+  hold(input: { bot: OutboundHoldBot; threadId: string; tool: string; appTool?: string; calls: CardCall[]; opaque: boolean; fullAccess: boolean; active: () => boolean }): Promise<OutboundHoldAnswer>;
   /** At dispatch time, against the bot as it is now: a send that needs no card is recorded; otherwise the hold must have been approved. Throws the refusal text. */
-  beforeDispatch(input: { bot: OutboundHoldBot; threadId: string; tool: string; calls?: ReadonlyArray<{ slug: string; code?: true }>; opaque: boolean; fullAccess: boolean; approved: boolean }): void;
+  beforeDispatch(input: { bot: OutboundHoldBot; threadId: string; tool: string; calls?: ReadonlyArray<{ slug: string; code?: true }>; opaque: boolean; fullAccess: boolean; approved: boolean; remembered?: string }): void;
 }
 
 export function createOutboundHold(deps: OutboundHoldDeps): OutboundHold {
@@ -75,7 +100,7 @@ export function createOutboundHold(deps: OutboundHoldDeps): OutboundHold {
   const { holdMs } = deps;
 
   return {
-    async hold({ bot: currentSender, threadId, tool: outboundTool, calls: outboundCalls, opaque, fullAccess, active }) {
+    async hold({ bot: currentSender, threadId, tool: outboundTool, appTool, calls: outboundCalls, opaque, fullAccess, active }) {
       const refuseOutbound = (text: string): OutboundHoldAnswer => ({ ok: false, text });
       const runsCode = outboundCalls.some((call) => call.code === true);
       if (runsCode) {
@@ -92,8 +117,12 @@ export function createOutboundHold(deps: OutboundHoldDeps): OutboundHold {
         if (isScriptThread(threadId)) return refuseOutbound(fileOnly ? SCRIPT_CANNOT_FETCH : SCRIPT_CANNOT_ASK);
         // Nor is anyone watching a routine's run: no rule lets a file fetch go by itself, so it is refused now rather than after the card times out.
         if (fetchesFile && deps.isUnattended?.(currentSender.id, threadId)) return refuseOutbound(UNATTENDED_CANNOT_FETCH);
-        const { app, calls, summary } = outboundCard(outboundCalls);
         const owner = connectorThread(currentSender.id, threadId);
+        const allowKey = appTool && outboundCalls.length === 1 && (fileOnly || runsCode) && owner && !owner.group && !deps.activeRoutineRunForThread(threadId)
+          && !deps.isUnattended?.(currentSender.id, threadId) ? `app-tool:${appTool}` : undefined;
+        const saved = allowKey && store.bot(currentSender.id)?.alwaysAllow;
+        if (allowKey && Array.isArray(saved) && saved.includes(allowKey)) return { ok: true, approved: false, remembered: allowKey };
+        const { app, calls, summary } = outboundCard(outboundCalls);
         const held = outboundRequests.open({ botId: currentSender.id, threadId, tool: outboundTool, timeoutMs: holdMs });
         const card = store.appendMessage(threadId, {
           role: "bot",
@@ -105,6 +134,7 @@ export function createOutboundHold(deps: OutboundHoldDeps): OutboundHold {
             options: ["Allow", "Deny"],
             requestId: held.requestId,
             tool: outboundTool,
+            ...(allowKey ? { allowKey } : {}),
             held: HELD_NOTE[fileOnly ? "approval.held.fileLink" : "approval.held.outbound"],
             heldCode: fileOnly ? "approval.held.fileLink" : "approval.held.outbound",
             outboundRequest: { tool: outboundTool, app, calls },
@@ -146,8 +176,10 @@ export function createOutboundHold(deps: OutboundHoldDeps): OutboundHold {
       }
       return { ok: true, approved: false };
     },
-    beforeDispatch({ bot: fresh, threadId, tool: outboundTool, calls = [], opaque, fullAccess, approved }) {
-      const rule = sendsWithoutAsking(fresh.outbound, fullAccess, opaque, asksEveryTime(calls));
+    beforeDispatch({ bot: fresh, threadId, tool: outboundTool, calls = [], opaque, fullAccess, approved, remembered }) {
+      // A one-time answer covers this request. A standing grant must still exist when the relay is ready.
+      const rule = remembered && Array.isArray(fresh.alwaysAllow) && fresh.alwaysAllow.includes(remembered)
+        ? remembered : sendsWithoutAsking(fresh.outbound, fullAccess, opaque, asksEveryTime(calls));
       if (rule) {
         appendDecision(DATA_DIR, { threadId, botId: fresh.id, botName: fresh.name, tool: outboundTool, decision: "auto-approved", source: "outbound", rule });
       } else if (!approved) {
