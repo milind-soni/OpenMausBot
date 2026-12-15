@@ -62,3 +62,10 @@ export function createPlaceSwitch({ changed = () => {}, stop = () => {}, kept = 
     },
   };
 }
+
+/** A click on the place already recorded as active changes nothing only while the window shows that place. The saved
+ * id can still name this computer while a remote place is on screen (showing one resets it), and then the click has to
+ * switch instead of returning: that is how "Switch to this computer" did nothing. */
+export function samePlaceAlreadyShown({ sameId, asking, local, onThisComputer }) {
+  return sameId && !asking && (!local || onThisComputer);
+}
