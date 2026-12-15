@@ -59,7 +59,7 @@ import {
   requireBrowserCleanupAcknowledged,
   type BrowserCleanupWireRequest,
 } from "./browser-lifecycle-cleanup.ts";
-import * as checkpoints from "./checkpoints.ts"; import { createCheckpointSeeds } from "./host/checkpoint-seeds.ts"; import { keep as keepCheckpoint, keepable } from "./checkpoints-keep.ts";
+import * as checkpoints from "./checkpoints.ts"; import { createCheckpointSeeds } from "./host/checkpoint-seeds.ts"; import { createDriveAccess } from "./drive-access.ts"; import { keep as keepCheckpoint, keepable } from "./checkpoints-keep.ts";
 import { commandReceipt } from "./commands.ts"; import { moveSavedGrants } from "./mcp-grant-spec.ts";
 import { buildTurnDigest, coverageForDriver, digestCompletedLate, digestPromptLine, renderDigest, toolEvidence } from "./digest.ts";
 import { appendDecision, bindDecisionRetention, decisionRetentionDays, flushDecisionLog, pruneDecisions, withDecisionActor, type DecisionActor, type DecisionVia } from "./decision-log.ts";
@@ -2806,7 +2806,8 @@ const creditMoves = cloudCredit && createCreditMoves({ credit: cloudCredit, stor
   log: line => console.warn(line) });
 const routineHolds = CLOUD_HOME ? createRoutineHoldsHost({ dataDir: DATA_DIR, store, mcpServers: () => Object.keys(cfg.mcpServers ?? {}).length, log: (line) => console.warn(line),
   appsConnected: async () => composio.configured(cfg) ? Object.values(await composio.connectedServices(cfg)).some((service) => service.connected) : false }) : null;
-const skillsHost = createSkillsLibraryHost({ store, cfg, appendSkillRequestCard, engineConfig: (instanceId) => providerConfigs()[instanceId], instanceOf: (instanceId) => { const instance = registry.get(instanceId); return instance ? { instanceId, driverKind: instance.driverKind } : undefined; },
+const driveAccess = createDriveAccess();
+const skillsHost = createSkillsLibraryHost({ store, cfg, appendSkillRequestCard, driveReady: (folder) => driveAccess.ready(folder), engineConfig: (instanceId) => providerConfigs()[instanceId], instanceOf: (instanceId) => { const instance = registry.get(instanceId); return instance ? { instanceId, driverKind: instance.driverKind } : undefined; },
   projectVmWorkspace: (bot, threadId) => !CLOUD_HOME && !cloudGuestOpened(threadId) && (chosenPin(store.taskByThread(bot.id, threadId)) ?? bot.computer) === "vm" && (localVmMode(cfg) !== "pool" || localVmSeatPool.affinitySeat(threadId) !== null)
     ? localVmTargetForStatus(bot.id, threadId).workspaceDir : undefined,
   skillDeviceIds: (bot) => { let team: TeamComputerRecord[] = []; try { team = teamComputers.list(); } catch {} return deviceIdsForBot(bot, { cfg, localAvailable: !CLOUD_HOME && !HOSTED_WORKSPACE, cloudHome: Boolean(CLOUD_HOME), teamComputers: team }); } });
@@ -5386,7 +5387,7 @@ bus.subscribe((event: RuntimeEvent) => {
 });
 // `pin` keeps a sibling thread's snapshot in the same folder from reclaiming the commit mid-turn.
 const turnStartedAt = new Map<string, number>();
-const turnCheckpoints = new Map<string, { botId: string; cwd: string; hash: string; pin: string; shared: boolean }>(); const checkpointSeeds = createCheckpointSeeds({ bots: () => store.bots, bot: (id) => store.bot(id), worksInFolders: (bot) => { const engine = registry.get(bot.modelSelection.instanceId); return engine ? supportsWorkspaceFiles(engine.driverKind) : false; }, refusal: checkpoints.refusalReason, prime: checkpoints.prime, onChange: (listener) => store.onChange(listener), ownRoots: [DATA_DIR] });
+const turnCheckpoints = new Map<string, { botId: string; cwd: string; hash: string; pin: string; shared: boolean }>(); const checkpointSeeds = createCheckpointSeeds({ bots: () => store.bots, bot: (id) => store.bot(id), worksInFolders: (bot) => { const engine = registry.get(bot.modelSelection.instanceId); return engine ? supportsWorkspaceFiles(engine.driverKind) : false; }, refusal: checkpoints.refusalReason, ready: (cwd) => driveAccess.ready(cwd), prime: checkpoints.prime, onChange: (listener) => store.onChange(listener), ownRoots: [DATA_DIR] });
 // Not every driver stamps every item with a turnId (some ACP agents), so unstamped rows go to the thread's live turn.
 const liveTurnByThread = new Map<string, string>();
 
@@ -7673,6 +7674,12 @@ async function beginTurn(
           throw new DirectTurnSetupCancelled("turn stopped during cloud readiness");
         }
         if (!readiness.ready) throw new Error(readiness.reason ?? "The cloud computer is not ready");
+      }
+      // A folder on an external drive: macOS asks once, here, before git, the engine and its shell each raise a prompt of their own.
+      if (opts?.runOn !== "cloud") {
+        const driveRefusal = await driveAccess.reach([task.cwd, bot.cwd]);
+        if (!directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId)) throw new DirectTurnSetupCancelled("turn stopped while macOS asked about a drive");
+        if (driveRefusal) throw new Error(driveRefusal);
       }
       await warmSummaries.beforeTurn(threadId, () => directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId)); setup.lap("summaries");
       if (usesNativeImageInput && !opts?.compactOnly) turnImages.push(...await videoFramesWithin(turnImages.length, resolvedImages.videos, turnVideos, turnImages)); setup.lap("videoFrames");
