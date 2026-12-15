@@ -40,6 +40,7 @@ export const fx = {
   managedBoatDeleteRemovesRow: true,
   connectorAccounts: [] as Array<{ id: string; alias?: string; status: string; toolkit: { slug: string } }>,
   connectorAccountsGate: null as DeferredGate | null,
+  connectorBrokerConnectedGate: null as DeferredGate | null,
   // Project keys served by the stubbed marketplace catalog; empty means composio falls back to its curated list.
   connectorCatalogToolkits: [] as Array<{ slug: string; name: string }>,
   // The ak_good project's own auth configs (a Xero OAuth app), and the auth_configs each new Session named.
@@ -979,6 +980,14 @@ export function useIndexServer(options: { starterChief?: boolean } = {}): void {
           config: { user_id: body.user_id },
         }));
       }
+      if (req.url?.startsWith("/broker/v1/connectors/connected") && fx.connectorBrokerConnectedGate) {
+        const gate = fx.connectorBrokerConnectedGate;
+        fx.connectorBrokerConnectedGate = null;
+        gate.enter();
+        await gate.wait;
+        res.writeHead(200, { "content-type": "application/json" });
+        return res.end(JSON.stringify({ services: {}, complete: true }));
+      }
       if (req.url?.startsWith("/broker/v1/mcp")) {
         let raw = "";
         for await (const chunk of req) raw += chunk;
@@ -1367,6 +1376,8 @@ export async function drainSharedServer(): Promise<void> {
     fx.managedBoatCreateGate = null;
     fx.managedBoatDeleteGate?.release();
     fx.managedBoatDeleteGate = null;
+    fx.connectorBrokerConnectedGate?.release();
+    fx.connectorBrokerConnectedGate = null;
     const deadline = Date.now() + 15_000;
     let stuck = { bots: [] as string[], groups: [] as string[], computers: [] as string[] };
     while (Date.now() < deadline) {

@@ -14163,6 +14163,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         }
       }
       if (method === "POST" && path === "/api/internal/connectors/mcp") {
+        const disconnect = new AbortController();
+        res.once("close", () => { if (!res.writableEnded) disconnect.abort(); });
         const body = await readInternalBody(); if (Array.isArray(body)) return json(res, 400, { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Send one request at a time: batches are not accepted." } }); // Security: every check below reads one request
         // Re-read the live bot right before relay, so turning Connected Apps off wins over a request authenticated under the old value.
         let currentSender = store.bot(internalCapability.botId);
@@ -14295,6 +14297,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             ? req.headers["mcp-session-id"][0]
             : req.headers["mcp-session-id"],
           async () => {
+            if (disconnect.signal.aborted) refuseDispatch("The caller went away before the call could be sent.");
             requireActiveInternalCapability();
             const fresh = store.bot(internalCapability.botId);
             if (!fresh || fresh.composio === false || !composio.configured(cfg) || managedPolicy.appsCallRefusal(connectorCalls, serviceSlugs)) refuseDispatch("Connected apps were disabled while this call waited.");
@@ -14318,8 +14321,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
                 refuseDispatch(error instanceof Error ? error.message : String(error));
               }
             }
-            const sent = files.upload ? await files.upload().catch((error: unknown) => refuseDispatch(error instanceof Error ? error.message : String(error))) : undefined; requireActiveInternalCapability(); for (const key of nextDrafts) reservedDrafts.add(key); return sent as typeof body | undefined;
-          }, undefined, teamConnections.via(actor.access)[1], outboundApproved,
+            const sent = files.upload ? await files.upload().catch((error: unknown) => refuseDispatch(error instanceof Error ? error.message : String(error))) : undefined; requireActiveInternalCapability(); if (disconnect.signal.aborted) refuseDispatch("The caller went away before the call could be sent."); for (const key of nextDrafts) reservedDrafts.add(key); return sent as typeof body | undefined;
+          }, disconnect.signal, teamConnections.via(actor.access)[1], outboundApproved,
         ); if (answer.status === 404 && req.headers["mcp-session-id"]) releaseGmailDrafts(connectorCalls, internalCapability.gmailDrafts); if (answer.status === 200 && connectorCalls.length) showDraftAnswer(store, internalCapability.threadId, internalCapability.botId, connectorCalls, answer.bytes, rpc?.id, conversationLanguage(internalCapability.threadId)); return answer; }); } catch (error) {
           if (dispatchRefusal) return refuseOutbound(dispatchRefusal);
           throw error;
