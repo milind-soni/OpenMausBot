@@ -77,14 +77,23 @@ function startsNewDisplay(parts: string[], index: number, boundary: "ambiguous" 
   const after = parts[index + 2];
   const padded = TRAILING_BLANK.test(parts[index]);
   const proseList = boundary === "words" && !/[=^_\\]/.test(parts[index]) && /\p{L}{3,}|\p{Lu}\p{Ll}/u.test(parts[index]);
-  if (after === undefined) return padded && proseList && (!next.trim() || /^\p{L}$/u.test(next.trim()));
+  if (after === undefined) {
+    if (!padded || !proseList || (next.trim() && !/^\p{L}$/u.test(next.trim()))) return false;
+    const words = parts[index].match(/\p{L}{3,}|\p{Lu}\p{Ll}*/gu) ?? [];
+    return words.some((word) => /^\p{Lu}/u.test(word)) || new Set(words).size < words.length;
+  }
   if (!next.trim() || /[.?。！？]$/.test(next.trimEnd())) return false;
   if (/\n[ \t]*(?:#{1,6}|[-*>]|\d+[.)])[ \t]+/.test(next) || LIST_LABEL.test(next)) return false;
   if (displayMathBoundary(next)) return false;
   if (/^#{1,6}[ \t]/.test(after.trimStart()) || LIST_LABEL.test(after)) return true;
   if (!padded) return false;
-  const followingProse = /^\r?\n[ \t]*\r?\n/.test(after) || /^\s*\p{Lu}\p{Ll}+[ \t]+\p{Ll}/u.test(after);
-  if (parts[index + 3] !== undefined && after.trim() && !followingProse) return false;
+  const following = parts[index + 3];
+  if (following !== undefined && after.trim()) {
+    const hasLaterPair = parts[index + 4] !== undefined && following.trim() !== ""
+      && !following.includes("\u0000OMB_CODE_") && !LIST_LABEL.test(following);
+    const prose = /^\r?\n[ \t]*\r?\n/.test(after) || /^\s*\p{Lu}\p{Ll}+[ \t]+\p{Ll}/u.test(after);
+    if (!hasLaterPair || !prose) return false;
+  }
   if (boundary === "words") return proseList || !/^\p{L}{3,}$/u.test(next.trim());
   if (WORDS.test(next)) return false;
   if (WORDS.test(parts[index]) && /[=^]/.test(next) && !TRAILING_BLANK.test(next)) return true;
