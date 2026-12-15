@@ -807,5 +807,35 @@ test("a refused mic's alert said while the input is open is seen there, and not 
   h.helper().say({ ...CAPTURE, id: 2 });
   assert.equal(card.visible, true);
   assert.deepEqual(alertsSinceReset(card), []);
+});
+
+test("a triple tap records into a private folder; the finished recording lands in the input as one chip and its folder is gone", async () => {
+  const h = harness();
+  h.point.start();
+  await settle();
+  const helper = h.helper();
+  h.card().webContents.emit("did-finish-load");
+  h.card().webContents.emit("ipc-message", {}, "point-card:size", { width: 300, height: 76 });
+  helper.say({ type: "triple-tap" });
+  const start = JSON.parse(helper.written.at(-1));
+  assert.equal(start.type, "record-start");
+  assert.equal(start.stop, "t:native.point.stopRecording");
+  assert.equal(path.dirname(start.directory), h.tmp);
+  assert.match(path.basename(start.directory), /^omb-point-9-rec-/);
+  helper.say({ type: "recording", state: "started", at: 5 });
+  helper.say({ type: "triple-tap" });
+  assert.equal(helper.written.at(-1), '{"type":"record-stop"}\n');
+  writeFileSync(path.join(start.directory, "recording.mp4"), "video");
+  writeFileSync(path.join(start.directory, "frame-1.jpg"), "frame");
+  writeFileSync(path.join(start.directory, "timeline.json"), JSON.stringify({ video: "recording.mp4", durationMs: 4_000, display: { width: 1512, height: 982 }, steps: [{ kind: "click", at: 100, app: "Notes", frame: "frame-1.jpg" }] }));
+  helper.say({ type: "recorded", directory: start.directory, ok: true });
+  await settle();
+  const [, view] = h.card().webContents.sent.find(([name]) => name === "point-card:recording") ?? [];
+  assert.ok(view, "the input has the recording");
+  assert.equal(view.pick.kind, "demonstration");
+  assert.equal(view.pick.steps[0].picture, view.frames[0].name);
+  assert.equal(String(view.video), "video");
+  assert.equal(h.card().visible, true);
+  assert.equal(existsSync(start.directory), false);
   h.point.close();
 });

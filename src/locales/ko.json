@@ -8768,5 +8768,18 @@
   "settings.voice.languagesMany": "약 100개 언어",
   "settings.voice.languagesEuropean": "유럽 언어 25개",
   "settings.voice.parakeetCredit": "NVIDIA 제공, CC BY 4.0",
-  "settings.voice.retry": "다시 시도"
+  "settings.voice.retry": "다시 시도",
+  "point.recording.chip": "녹화 {time}",
+  "point.recording.steps": "단계: {count}",
+  "point.recording.removeStep": "{time}의 {label} 단계 삭제",
+  "point.recording.noSteps": "기록된 단계가 없습니다",
+  "point.recording.step.click": "{what} 클릭",
+  "point.recording.step.clickHere": "여기를 클릭",
+  "point.recording.step.type": "{what} 입력",
+  "point.recording.step.key": "{what} 누름",
+  "point.recording.step.scroll": "스크롤",
+  "point.recording.step.app": "{what}(으)로 전환",
+  "point.recording.step.point": "{what} 가리킴",
+  "point.recording.step.pointHere": "여기를 가리킴",
+  "native.point.stopRecording": "중지"
 }

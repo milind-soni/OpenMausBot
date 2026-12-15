@@ -1259,9 +1259,11 @@ provider outage. So on a Cloud home (`server/engine-memory.ts`):
   routine comes first. A paused bot's turn answers `409` `{"code":"bot_paused"}`, a hand-off to it
   is refused, and its daily memory upkeep waits. Every bot wakes as soon as the Admin tells the
   home its new plan, with no restart. An older server refuses a sixth bot with `409`
-  `{"code":"bot_limit"}`; the app still shows its upgrade popup for that. Every plan holds at most
+  `{"code":"bot_limit"}`; the app still shows its upgrade popup for that. Every Cloud plan holds at most
   100 bots (`MAX_WORKSPACE_BOTS`), counted on `POST /api/bots`, a package import and a Chief's
-  setup.
+  setup. A Cloud home or Cloud team machine ignores `OMB_MAX_WORKSPACE_BOTS` (logging one line
+  that it did); only a self-hosted server can raise its limit (`docs/self-hosting.md`, "How many
+  bots").
 - **A routine gets priority for its bot.** The limit never fails a routine, webhook, app-event or
   Run now run (`server/host/starter-routine-wake.ts`). When a routine (or a trigger that runs the
   bot; a webhook that only posts doesn't count) is made or switched on, or runs, for a bot only the
@@ -2511,14 +2513,20 @@ launch: What's new comes first, and the card waits for a later one.
 4. **This computer's My Cloud card** (`CloudNotice`): a ready My Cloud for
    someone with a plan, or **Sign in again** where the sign-in ended (Not now
    kept per card).
-5. **ModelGo, a sponsor** (`ModelgoOfferCard`, id `modelgo-offer-2026-12`):
+5. **AdPlug, a partner** (`AdplugOfferCard`, id `adplug-offer-2026-12`): once
+   per person, after What's new and every notice to act on, ahead of ModelGo's
+   card, never in a launch another notice took. **Visit AdPlug** opens its
+   tracked page, **Set up in Apps** (where this person may save) opens Apps,
+   where AdPlug leads Suggested; either, Not now, its X or Escape end it for
+   good. Not on a branded build or with promotional messages off.
+6. **ModelGo, a sponsor** (`ModelgoOfferCard`, id `modelgo-offer-2026-12`):
    once per person, after What's new and every notice to act on, never in a
    launch another notice took. **Get a ModelGo key** opens its site, **Add
    key** (where this person may save one) opens Settings at its key; either,
    Not now, its X or Escape end it for good. Not for someone with ModelGo set
    up, a Team Cloud's members, a branded build, an organization that refuses
    ModelGo or with promotional messages off. What's new never counts it seen.
-6. **Star us on GitHub**, asked once.
+7. **Star us on GitHub**, asked once.
 
 None of them shows over setup (the welcome flow, the tour, and on My Cloud its
 engine sign-in and its setup checklist until that is done or hidden), a dialog,

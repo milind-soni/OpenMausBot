@@ -802,6 +802,17 @@ never came up, and processes that had to be force-stopped or outlived their
 turn. It holds numbers and fixed words only: no command line, path, bot name
 or message.
 
+**Memory pressure, reported only.** `MemAvailable` counts file cache the
+working set still needs, so a machine can be stalling on memory while that
+number looks free. The server also watches the kernel's memory pressure
+(`some` and `full`, averaged over ten seconds, the container's own where it
+has them). It counts pressure as high from `some` 50% or `full` 20%, and as
+eased once both are below half of that. Nothing waits on it: it logs one line
+when pressure turns high and one when it eases, with how many new engines
+started meanwhile beside other work. `GET /api/diagnostics/memory-pressure`
+(admin only) answers with the turns running and waiting, the idle engines
+kept, the pressure now, and counts since start. Numbers only.
+
 **Per bot.** The same report carries each bot's share, taken from the same
 process list (no extra work per bot): its processes, threads, resident memory
 (now and at its most since start) and CPU time, counting its engine, what the
@@ -851,6 +862,25 @@ yet.
 provider that hosts it, not in this container, so its desktop and browser
 use none of the container's processes or memory. Only the built-in browser
 described above runs here.
+
+## How many bots
+
+A workspace holds at most 100 bots (bots in the archive count too), the same
+as every MausBot Cloud plan. On your own server, set `OMB_MAX_WORKSPACE_BOTS`
+to a whole number from 100 to 10000 and restart to raise that; with Docker
+Compose, put it in `.env`. A larger number gives 10000. Anything else (a
+number below 100, a decimal, a word) keeps 100, and the server logs one line
+saying so.
+
+The limit is checked only when a bot is made (a new bot, a package import, a
+Chief's setup). Lowering it later, or removing the setting, never hides or
+removes a bot: the workspace keeps every bot it has and makes no new one until
+it is below the limit again.
+
+Only a self-hosted server reads this setting. A MausBot Cloud (a Cloud home or
+a Cloud team machine) and a hosted workspace (any of `OMB_ADMIN_URL`,
+`OMB_ADMIN_WORKSPACE` or `OMB_ADMIN_MEMBERSHIP` set) keep 100 and log one line
+that they ignored it.
 
 ## From source
 

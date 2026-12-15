@@ -103,6 +103,12 @@ export function parsePointerLine(line) {
       return { type: value.type };
     case "log":
       return text(value.message) ? { type: "log", message: text(value.message) } : null;
+    case "recording":
+      if (value.state === "started") return finite(value.at) ? { type: "recording", state: "started", at: value.at } : null;
+      if (value.state === "failed") return { type: "recording", state: "failed", reason: value.reason === "no-access" ? "no-access" : "failed" };
+      return value.state === "stop-asked" ? { type: "recording", state: "stop-asked" } : null;
+    case "recorded":
+      return typeof value.directory === "string" && isAbsolute(value.directory) ? { type: "recorded", directory: value.directory, ok: value.ok === true } : null;
     case "voice":
     case "trail":
     case "voice-model":

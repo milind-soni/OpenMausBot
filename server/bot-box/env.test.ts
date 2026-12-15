@@ -10,6 +10,8 @@ const SERVER_ONLY_OMB: ReadonlySet<string> = new Set([
   // A slow server's saved answers live in the server's data folder, which a box does not show: a boxed bot's proxies
   // wait for their servers as before (mcp-list-front.ts).
   "OMB_MCP_LIST_CACHE", "OMB_MCP_LIST_WAIT_MS",
+  // The workspace bot limit, read once by the server at start (server/bot-limit.ts).
+  "OMB_MAX_WORKSPACE_BOTS",
   // Point and ask's development switches, read by the desktop app only.
   "OMB_POINT_DEV_INPUT", "OMB_POINT_SIMULATED", "OMB_POINT_VOICE_FILE",
   "OMB_COMPOSIO_WEB", "OMB_ACP_LIMIT_QUIET_MS", "OMB_ACP_NO_SIGNS_STOP_MS", "OMB_ACP_PLAN_LINES", "OMB_ACP_QUIET_NOTICE_MS",

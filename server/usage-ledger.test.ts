@@ -80,21 +80,24 @@ describe("usage ledger files", () => {
     expect(rows[1]).not.toHaveProperty("costSource");
   });
 
-  it("persists subscription or metered billing without altering costSource and resolves row plan state", async () => {
+  it("persists subscription, metered or local billing without altering costSource and resolves row plan state", async () => {
     appendUsage(dataDir, row({ at: "2026-09-03T10:00:00.000Z", billing: "subscription", costSource: "reported" }));
     appendUsage(dataDir, row({ at: "2026-09-03T11:00:00.000Z", billing: "metered" }));
-    appendUsage(dataDir, row({ at: "2026-09-03T12:00:00.000Z", billing: "other" as UsageRow["billing"] }));
+    appendUsage(dataDir, row({ at: "2026-09-03T12:00:00.000Z", billing: "local" }));
+    appendUsage(dataDir, row({ at: "2026-09-03T13:00:00.000Z", billing: "other" as UsageRow["billing"] }));
     await flushUsageLedger(dataDir);
     const rows = readUsage(dataDir, { from: new Date("2026-09-01T00:00:00Z"), to: new Date("2026-09-30T23:59:59Z") });
     expect(rows[0]).toMatchObject({ billing: "subscription", costSource: "reported" });
     expect(rows[1]).toMatchObject({ billing: "metered", costSource: "reported" });
-    expect(rows[2]).not.toHaveProperty("billing");
+    expect(rows[2]).toMatchObject({ billing: "local", costSource: "reported" });
+    expect(rows[3]).not.toHaveProperty("billing");
 
     const cache = new Map<string, boolean>();
     const asked: string[] = [];
     const onPlan = (id: string) => { asked.push(id); return id === "claude"; };
     expect(isOnPlanRow({ instanceId: "openai", billing: "subscription" }, onPlan, cache)).toBe(true);
     expect(isOnPlanRow({ instanceId: "claude", billing: "metered" }, onPlan, cache)).toBe(false);
+    expect(isOnPlanRow({ instanceId: "local", billing: "local" }, onPlan, cache)).toBe(false);
     expect(isOnPlanRow({ instanceId: "claude" }, onPlan, cache)).toBe(true);
     expect(isOnPlanRow({ instanceId: "claude" }, onPlan, cache)).toBe(true);
     expect(asked).toEqual(["claude"]);
