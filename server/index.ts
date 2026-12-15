@@ -5041,7 +5041,8 @@ bus.subscribe((event: RuntimeEvent) => {
     watchdog.settle(event.threadId);
     revokeInternalCapabilityForProviderEvent(event);
     if (event.turnId && store.botByThread(event.threadId)) {
-      const reply = event.ok ? goalTurns.visibleReply(event.threadId, event.turnId) ?? store.messagesFor(event.threadId).findLast(message =>
+      const bufferedReply = event.ok ? goalTurns.visibleReply(event.threadId, event.turnId) : undefined;
+      const reply = bufferedReply !== undefined ? redactSecretsInText(bufferedReply, store.botByThread(event.threadId)?.id) : event.ok ? store.messagesFor(event.threadId).findLast(message =>
         message.role === "bot" && message.kind === "text" && message.turnId === event.turnId)?.text : undefined;
       const text = event.ok ? reply || event.stopReason || "The bot finished without a text reply"
         : stoppedTurnText(event.threadId, event.turnId, undefined, event.stopReason);

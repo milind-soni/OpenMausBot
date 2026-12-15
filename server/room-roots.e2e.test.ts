@@ -13,6 +13,7 @@ import { freePortBlock } from "./testing/ports.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 import { ownTurnText } from "./testing/room-handoff-agent.ts";
 import { openSse } from "./testing/sse.ts";
+import { HELD_SECRET_MASK } from "./redact.ts";
 import { withAnswer } from "./testing/your-computer.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -652,14 +653,22 @@ it("R9 a one-on-one goal step hands work to a teammate from its own root, and th
 
 const goalNext = (next: string, instruction: string) => `<openmaus-goal>${JSON.stringify({ status: "continue", next, instruction })}</openmaus-goal>`;
 
-it.each(["direct", "routine", "stop"])("a %s one-on-one goal never dispatches the stale instruction after delegation", (mode) => scenario(async (f) => {
+it.each(["direct", "routine", "stop", "held credential"])("a %s one-on-one goal never dispatches the stale instruction after delegation", (mode) => scenario(async (f) => {
   const mira = await f.bot("Mira", "Leadership");
   const lead = (await f.bots()).find((bot: Row) => bot.id === f.clive.id);
   const prompt = "Check the export with Mira.";
+  const password = "synthetic-room-roots-password";
+  const report = mode === "held credential" ? `Formal report: ${password}.` : "Formal report: 42.";
+  const visibleReport = report.replace(password, HELD_SECRET_MASK);
+  if (mode === "held credential") {
+    expect((await f.api("POST", "/api/logins", {
+      site: "https://fixture.example", username: "fixture", password, bots: [lead.id],
+    })).status).toBe(201);
+  }
   f.script(lead.id,
     { key: "delegate", match: [prompt], steps: [{ arguments: { bot_ids: [mira.id], message: "Verify the numbers." } }],
       reply: `Delegated.\n${goalNext(lead.id, "Compile the old report")}` },
-    { key: "resume", match: ["Verified 42"], reply: `Formal report: 42.\n${goalDone("Verified and delivered.")}` },
+    { key: "resume", match: ["Verified 42"], reply: `${report}\n${goalDone("Verified and delivered.")}` },
     { key: "stale", match: ["Compile the old report"], reply: `NOTHING NEW\n${goalDone("Stale decision.")}` });
   f.script(mira.id, { key: "verify", match: ["Verify the numbers."], readyFile: f.ready("worker"), gateFile: f.gate("worker"), reply: "Verified 42." });
   let threadId = lead.threadId;
@@ -686,14 +695,14 @@ it.each(["direct", "routine", "stop"])("a %s one-on-one goal never dispatches th
       expect(f.turns(lead.id).map((turn: Row) => turn.planKey)).toEqual(["delegate"]);
       return;
     }
-    await stream.until(frame => frame.kind === "runtime" && frame.event.threadId === threadId && frame.event.text === "Formal report: 42.");
+    await stream.until(frame => frame.kind === "runtime" && frame.event.threadId === threadId && frame.event.text === visibleReport);
     const events = stream.frames.filter(frame => frame.kind === "runtime" && frame.event.threadId === threadId);
     expect.soft(JSON.stringify(events)).not.toContain("openmaus-goal");
     expect.soft(JSON.stringify(await f.messages(threadId))).not.toContain("openmaus-goal");
     expect.soft(f.turns().map((turn: Row) => turn.planKey)).toEqual(["delegate", "verify", "resume"]);
     expect.soft(await card()).toMatchObject({ status: "completed", turnCount: 1, detail: "Verified and delivered." });
     if (runId) expect.soft(await run()).toMatchObject({ status: "completed", output: "Verified and delivered." });
-    expect(f.roots()).toMatchObject([{ status: "completed", executions: 2, result: "Formal report: 42." }]);
+    expect(f.roots()).toMatchObject([{ status: "completed", executions: 2, result: visibleReport }]);
   } finally {
     stream.close();
   }
