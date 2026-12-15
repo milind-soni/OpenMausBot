@@ -78,6 +78,7 @@ export function FinderInspector({
   const [error, setError] = useState("");
   const [rawView, setRawView] = useState<boolean | null>(null);
   const shownFile = useRef("");
+  const inFlight = useRef(new Set<string>());
   shownFile.current = `${skill.id}:${selectedFile}`;
 
   useEffect(() => {
@@ -116,6 +117,8 @@ export function FinderInspector({
 
   const save = async () => {
     const saved = shownFile.current;
+    if (inFlight.current.has(saved)) return;
+    inFlight.current.add(saved);
     setSavingFiles((now) => new Set(now).add(saved));
     setError("");
     try {
@@ -129,6 +132,7 @@ export function FinderInspector({
       if (shownFile.current === saved) setError(message);
       else onSaveError?.(`${selectedFile}: ${message}`);
     } finally {
+      inFlight.current.delete(saved);
       setSavingFiles((now) => {
         const left = new Set(now);
         left.delete(saved);
@@ -361,6 +365,7 @@ export function FinderInspector({
                 }
               }}
               aria-label={selectedFile}
+              readOnly={savingHere}
               className="min-h-[220px] flex-1 resize-none rounded-xl border border-hairline bg-inset p-3.5 font-mono text-[13px] leading-[1.6] text-ink outline-none focus:border-focus"
             />
           ) : (

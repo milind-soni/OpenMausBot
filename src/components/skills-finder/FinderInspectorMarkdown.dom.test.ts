@@ -203,6 +203,22 @@ describe("switching files in the Skills Finder", () => {
     await settle();
   });
 
+  it("starts one save, not two, when Ctrl+S is pressed twice in a plain text file", async () => {
+    let release!: () => void;
+    onSaveFile.mockImplementationOnce(() => new Promise<void>((resolve) => { release = resolve; }));
+    await show("run.sh");
+    await edit();
+    const area = () => host.querySelector("textarea")!;
+    const press = () => act(() => { area().dispatchEvent(new KeyboardEvent("keydown", { key: "s", ctrlKey: true, bubbles: true, cancelable: true })); });
+    press();
+    press();
+    expect(onSaveFile).toHaveBeenCalledTimes(1);
+    expect(area().readOnly).toBe(true);
+    act(() => release());
+    await settle();
+    expect(host.querySelector("textarea")).toBeNull();
+  });
+
   it("does not let an older save that finishes unlock a newer one", async () => {
     const releases: Array<() => void> = [];
     onSaveFile.mockImplementation(() => new Promise<void>((resolve) => { releases.push(resolve); }));
