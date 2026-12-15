@@ -122,20 +122,11 @@ const iconBytes = (value) => (ArrayBuffer.isView(value) ? new Uint8Array(value.b
 const REMOTE_SAFE = new Set(["platform", "app", "getCapabilities", "onCapabilitiesChanged", "applySkin", "setUnreadCount", "permStatus", "workspaces", "rail", "cloudAdd", "cloudPlan", "cloudSendPage", "placesTogether", "accountSheet", "desktopNotices", "desktopNotifications", "desktopAnalytics", "desktopLanguage", "updatesConsent", "windowControls", "onOpenAppSettings", "windowFrame", "softwareRendering", "appUpdate", "lendComputer"]);
 /** My Cloud's own page once it is the person's home (main checks the sender again): it is this app's page then. */
 const HOME_PAGE = ["home", "onChatLink", "localApps", "onPackageInstall", "exportDiagnostics", "openLogsFolder", "openAtLogin", "callActive"];
-function updaterOffered() {
-  try { return ipcRenderer.sendSync("update:offered") === true; } catch { return false; }
+function mainConfirms(channel) {
+  try { return ipcRenderer.sendSync(channel) === true; } catch { return false; }
 }
 /** The self-hosted server chosen as home (main checks the sender again): its page is this app's too, for the app-level keys only. */
 const OWN_HOME_PAGE = ["exportDiagnostics", "openLogsFolder", "openAtLogin", "callActive"];
-function ownHomeProbe() {
-  try { return ipcRenderer.sendSync("own-home:page") === true; } catch { return false; }
-}
-function homePage() {
-  try { return ipcRenderer.sendSync("home:page") === true; } catch { return false; }
-}
-function reloadedForUpdate() {
-  try { return ipcRenderer.sendSync("home:updating") === true; } catch { return false; }
-}
 function savedAnalyticsChoice() {
   try { const saved = ipcRenderer.sendSync("desktop-analytics:read"); return typeof saved === "boolean" ? saved : null; } catch { return null; }
 }
@@ -150,12 +141,15 @@ ipcRenderer.on("desktop-language:changed", (_event, language) => {
   languageChoice = language;
   for (const listener of languageListeners) listener(language);
 });
-const onHomePage = !isLocalPage && homePage();
-const onOwnHomePage = !isLocalPage && !onHomePage && ownHomeProbe();
-const pointCloud = !isLocalPage && !desktopRemoteClient && process.platform === "darwin" && (() => {
-  try { return ipcRenderer.sendSync("point-and-ask:cloud") === true; } catch { return false; }
-})();
-const remoteKeys = isLocalPage ? REMOTE_SAFE : new Set([...REMOTE_SAFE, ...(pointCloud ? ["pointAndAsk", "pointCaptures", "onChatLink"] : []), ...(updaterOffered() ? ["updater"] : []), ...(onHomePage ? HOME_PAGE : onOwnHomePage ? OWN_HOME_PAGE : [])]);
+const onHomePage = !isLocalPage && mainConfirms("home:page");
+const onOwnHomePage = !isLocalPage && !onHomePage && mainConfirms("own-home:page");
+const pointCloud = !isLocalPage && !desktopRemoteClient && process.platform === "darwin" && mainConfirms("point-and-ask:cloud");
+const remoteKeys = isLocalPage ? REMOTE_SAFE : new Set([
+  ...REMOTE_SAFE,
+  ...(pointCloud ? ["pointAndAsk", "pointCaptures", "onChatLink"] : []),
+  ...(mainConfirms("update:offered") ? ["updater"] : []),
+  ...(onHomePage ? HOME_PAGE : onOwnHomePage ? OWN_HOME_PAGE : []),
+]);
 
 // Keep in parity with shared/workspace-backup-client.ts (a sandboxed preload cannot import it).
 const COMPANY_BACKUP_CLIENT_KEYS = [
@@ -937,7 +931,7 @@ const bridge = {
     signIn: () => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("home:sign-in") : Promise.reject(new Error("Choose Sign in to sign in again.")),
     repair: () => ipcRenderer.invoke("home:repair"),
-    updating: onHomePage && reloadedForUpdate(),
+    updating: onHomePage && mainConfirms("home:updating"),
     // My Cloud's own page. `operation`: while its live stream is down, what the Admin says has it down (an update, resize, move...), or null.
     operation: onHomePage ? () => ipcRenderer.invoke("home:operation") : undefined, shareFolder: onHomePage ? () => (navigator.userActivation?.isActive === true ? ipcRenderer.invoke("files:share-from-cloud") : Promise.reject(new Error("Choose Share a folder to share one."))) : undefined, // on a click only: main's picker and question, then the folder's name (cloud-sync-main.mjs)
   },

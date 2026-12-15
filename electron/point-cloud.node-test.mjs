@@ -1,3 +1,5 @@
+import { preload } from "./fixtures/home-preload.mjs";
+import { CLOUD, LOCAL } from "./fixtures/home-window-world.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
@@ -164,4 +166,21 @@ test("a disabled Cloud stays off until a click saves the switch there", async ()
   assert.equal((await h.places.set(true)).enabled, true);
   assert.equal(h.local.length, 0);
   h.places.close();
+});
+
+test("Show and tell is separate from Home and never gives the Cloud local voice controls", async () => {
+  const { bridge, invoked } = preload(CLOUD, { point: true });
+  assert.equal(typeof bridge.pointCaptures, "function");
+  assert.equal(bridge.pointAndAsk.voice, undefined);
+  await assert.rejects(bridge.pointAndAsk.set(true));
+  assert.deepEqual(invoked, []);
+  const clicked = preload(CLOUD, { point: true, activation: true });
+  await clicked.bridge.pointAndAsk.set(true);
+  assert.equal(clicked.invoked[0][0], "point-and-ask:set");
+  for (const options of [{}, { home: true }, { ownHome: true }, { point: true, pairedElsewhere: true }]) {
+    const remote = preload(CLOUD, options).bridge;
+    assert.equal(remote.pointAndAsk, undefined);
+    assert.equal(remote.pointCaptures, undefined);
+  }
+  assert.equal(typeof preload(LOCAL).bridge.pointAndAsk.voice, "function");
 });

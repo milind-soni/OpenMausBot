@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
+import { preload } from "./fixtures/home-preload.mjs";
 
 import { cloudPlanSnapshot } from "./cloud-account.mjs";
 import { installCloudPlanIpc } from "./cloud-plan-ipc.mjs";
@@ -472,21 +473,6 @@ test("the window's IPC: the screen reads and retries, My Cloud's page renews its
   await handlers.get("home:sign-in")({ ...page, cloudPage: "cloud" });
   assert.deepEqual(w.signIns, ["begin", "begin"]);
 });
-
-const PRELOAD = readFileSync(new URL("./preload.cjs", import.meta.url), "utf8");
-function preload(origin, { point = false, home = false, ownHome = false, activation = false, pairedElsewhere = false } = {}) {
-  let bridge; const invoked = [], synced = [], listeners = new Map();
-  vm.runInNewContext(PRELOAD, {
-    process: { platform: "darwin", argv: [`--omb-local-origin=${LOCAL}`, ...(pairedElsewhere ? ["--openmausbot-remote-client"] : ["--omb-company-desktop=1"])] },
-    location: { origin }, navigator: { userActivation: { isActive: activation } }, TextEncoder, localStorage: { getItem: () => null },
-    queueMicrotask,
-    require: () => ({ webUtils: {}, contextBridge: { exposeInMainWorld: (_name, value) => { bridge = value; } },
-      ipcRenderer: { on: (channel, listener) => listeners.set(channel, listener), removeListener() {}, send() {}, sendSync: (channel) => { synced.push(channel); return channel === "point-and-ask:cloud" ? point : channel === "home:page" ? home : channel === "own-home:page" ? ownHome : null; },
-        invoke: (...args) => { invoked.push(args); return Promise.resolve(); } } }),
-  });
-  const tell = (channel, ...args) => listeners.get(channel)?.({}, ...args);
-  return { bridge, invoked, synced, tell };
-}
 
 test("My Cloud's page in the app is the Cloud's own page, never a remote client: only a desktop paired to another computer is one", () => {
   assert.equal(preload(CLOUD, { home: true }).bridge.remoteClient, undefined, "a Cloud's own page isn't told it is remote at all");
@@ -1024,21 +1010,4 @@ test("moved to A's Cloud, B signed in with a Cloud of its own: B's Cloud opens, 
   assert.deepEqual(homeOf({ journal: done(), state: accountB({ status: "stopped", hold: { until: 9 } }) }), { kind: "signin", other: true }, "B's Cloud ended: never this computer's frozen copy");
   assert.deepEqual(homeOf({ journal: done(), state: { status: "unavailable", account: { id: "acct-2" } } }), { kind: "signin", other: true }, "before the Admin answers");
   assert.deepEqual(homeOf({ journal: done(), state: { status: "reauth-required", account: { id: "acct-2" } } }), { kind: "signin", other: true });
-});
-
-test("Show and tell is separate from Home and never gives the Cloud local voice controls", async () => {
-  const { bridge, invoked } = preload(CLOUD, { point: true });
-  assert.equal(typeof bridge.pointCaptures, "function");
-  assert.equal(bridge.pointAndAsk.voice, undefined);
-  await assert.rejects(bridge.pointAndAsk.set(true));
-  assert.deepEqual(invoked, []);
-  const clicked = preload(CLOUD, { point: true, activation: true });
-  await clicked.bridge.pointAndAsk.set(true);
-  assert.equal(clicked.invoked[0][0], "point-and-ask:set");
-  for (const options of [{}, { home: true }, { ownHome: true }, { point: true, pairedElsewhere: true }]) {
-    const remote = preload(CLOUD, options).bridge;
-    assert.equal(remote.pointAndAsk, undefined);
-    assert.equal(remote.pointCaptures, undefined);
-  }
-  assert.equal(typeof preload(LOCAL).bridge.pointAndAsk.voice, "function");
 });
