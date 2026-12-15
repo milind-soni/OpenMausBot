@@ -14548,16 +14548,10 @@ const bound = await bootServer({ server, host: listenHost(server), port: PORT,
   limitClock.start(); burst.recover(); handoffStatus.changed();
   moveFreeze.hold(() => memoryUpkeep.start(), () => memoryUpkeep.stop());
   },
-  environmentId: ENVIRONMENT_ID,
-  sessions,
-  closeSessionStreams,
-  extensionOrigins: () => EXTENSION_ORIGINS,
-  environment: () => environmentDescriptor({ environmentId: ENVIRONMENT_ID, ...TEAM_LABEL, desktopManaged: DESKTOP_MANAGED }),
-  webhooks,
-  webhookSocketPath: process.env.OMB_WEBHOOK_SOCKET?.trim() || undefined,
-  webhookPublicUrl: WEBHOOK_PUBLIC_URL,
-  webhookClaimRequest: () => { cloudPower?.arrived("/hooks", {}); moveFreeze.assertTurns(); return workspaceMaintenance.request(); },
-  webhookDoor: botApi.door,
+  environmentId: ENVIRONMENT_ID, sessions, closeSessionStreams, extensionOrigins: () => EXTENSION_ORIGINS,
+  environment: () => environmentDescriptor({ environmentId: ENVIRONMENT_ID, ...TEAM_LABEL, desktopManaged: DESKTOP_MANAGED }), webhooks,
+  webhookSocketPath: process.env.OMB_WEBHOOK_SOCKET?.trim() || undefined, webhookPublicUrl: WEBHOOK_PUBLIC_URL,
+  webhookClaimRequest: () => { cloudPower?.arrived("/hooks", {}); moveFreeze.assertTurns(); return workspaceMaintenance.request(); }, webhookDoor: botApi.door,
 });
 PORT = bound.port; WEBHOOK_PORT = bound.webhookPort; webhookIngress = bound.webhookIngress;
 
