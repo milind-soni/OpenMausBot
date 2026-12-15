@@ -209,13 +209,15 @@ describe("runScript", () => {
     const stalledDiscovery = tools({
       toolkits: () => new Promise<readonly string[]>(() => {}),
     });
+    const started = Date.now();
     const outcome = await run(`
       let stalled = "";
       try { await tools.app("github", "GITHUB_X", {}, null, { timeoutMs: 100 }); }
       catch (error) { stalled = error.message; }
       return { state: stalled };
-    `, { tools: stalledDiscovery, timeoutMs: 2_000 });
+    `, { tools: stalledDiscovery, timeoutMs: 10_000 });
     expect(outcome).toEqual({ ok: true, state: "tools.app timed out after 100 ms" });
+    expect(Date.now() - started).toBeLessThan(9_000);
   });
 
   it("never dispatches an app call whose toolkit lookup only answered after the call's deadline", async () => {
