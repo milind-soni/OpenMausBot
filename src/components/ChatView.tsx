@@ -304,9 +304,9 @@ const Bubble = memo(function Bubble({
     ? [{ ...forkMessageItem({ kind: "bot", ownerId: botId, threadId, messageId: message.id }, dispatch, false), disabledWhileBusy: true }] : [];
   const remoteClient = window.ogb?.remoteClient?.active === true;
   const peer = peerLine(message) ?? peerRequest(message, botId);
-  const user = message.role === "user" && !peer;
-  const speaker = user ? otherSpeaker(message, speakerViewer ?? null) : null;
-  const ownBubbleStyle = speaker ? undefined : bubbleStyle;
+  const user = message.role === "user" && !peer, other = user ? otherSpeaker(message, speakerViewer ?? null) : null;
+  const speaker = user ? otherSpeaker(message, speakerViewer ?? null, { sharedChat: Boolean(speakerViewer) }) : null;
+  const ownBubbleStyle = other ? undefined : bubbleStyle;
   const [expanded, setExpanded] = useState(false), [folded, setFolded] = useState(false);
   const focusedHere = focus?.messageId === message.id, focusedSearch = focusedHere && Boolean(focus.matchText);
   const [viewRaw, setViewRaw] = useState(false);
@@ -405,7 +405,7 @@ const Bubble = memo(function Bubble({
               ...(simple ? replyAndCopy(() => onReply(message), visibleText) : []),
               ...userMessageMenu({
                 messageId: message.id, save: botMenu.filter((item) => item.key === TEAM_MEMORY_ITEM),
-                onEdit: !speaker && message.kind === "text" && !webhookView && !hasAttachments && !message.id.startsWith("optimistic-")
+                onEdit: !other && message.kind === "text" && !webhookView && !hasAttachments && !message.id.startsWith("optimistic-")
                   ? () => onStartEdit(message.id) : undefined,
                 pin: remoteClient ? undefined : { pinned, onToggle: togglePin },
               }),

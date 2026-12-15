@@ -94,13 +94,13 @@ describe("room speaker names", () => {
     expect(html.match(/→/g)).toHaveLength(1);
   });
 
-  it("names another person's line on a shared server without a team, and never the viewer's own", () => {
+  it("names another person and the viewer on a shared server without a team", () => {
     const said = (sender: { name: string; id: string }, text: string): Message => ({ ...line(text, "user", text), sender });
     const messages = [said({ name: "Olive", id: "p_olive" }, "can you check the draft"), said({ name: "Ada", id: "p_ada" }, "on my side too")];
     viewer.reactor = "p_ada";
     const shared = markup(messages);
     expect(shared).toContain(">Olive<");
-    expect(shared).not.toContain(">Ada<");
+    expect(shared).toContain(">Ada<");
     const nameClasses = shared.match(/class="([^"]*)">Olive</)![1].split(" ");
     expect(nameClasses).toEqual(expect.arrayContaining(["text-[13px]", "font-semibold", "text-ink-secondary"]));
     viewer.reactor = "user";

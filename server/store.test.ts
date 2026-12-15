@@ -1824,7 +1824,7 @@ describe("Store", () => {
     expect(store.branchMessage(bot.threadId, "nope", "x")).toBeNull();
   });
 
-  it("branchMessage tells clients to show the fork, keeping the edit's sendId", async () => {
+  it("branchMessage tells clients to show the fork, keeping the edit's sendId and sender", async () => {
     const store = new Store(selection);
     const bot = await store.createBot();
     const original = store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "v1" });
@@ -1835,8 +1835,10 @@ describe("Store", () => {
       if (change.type === "thread") changes.push({ type: "thread", activeLeafId: change.activeLeafId });
     });
 
-    const edited = store.branchMessage(bot.threadId, original.id, "v2", "edit-send-id", undefined, { cardId: "c_1", draftSql: "select 1" })!;
+    const sender = { id: "p_ada", name: "Ada" };
+    const edited = store.branchMessage(bot.threadId, original.id, "v2", "edit-send-id", sender, { cardId: "c_1", draftSql: "select 1" })!;
     expect(edited.sendId).toBe("edit-send-id");
+    expect(edited.sender).toEqual(sender);
     expect(edited.dataContext).toEqual({ cardId: "c_1", draftSql: "select 1" });
     expect(edited.text).toBe("v2");
     expect(changes).toEqual([

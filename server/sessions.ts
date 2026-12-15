@@ -73,6 +73,7 @@ const sessionSchema = z.object({
   expiresAt: z.number(),
   userId: z.string().max(256).optional(),
   email: z.string().max(320).optional(),
+  /** Server-issued authentication provenance; never accepted from message requests. */
   authMethod: z.enum(["entra-oidc", "owner-recovery"]).optional(),
   issuer: z.string().max(2_048).optional(),
   tenantId: z.string().uuid().optional(),
