@@ -129,8 +129,12 @@ const measureExpression = `(() => {
     if (child) await waitForExit(child, { signal: "SIGINT", graceMs: 30_000 });
     if (evidence) {
       receipts.cleanup = { fixtureRemoved: !existsSync(info!.dataDir) };
-      writeFileSync(join(evidence, "receipt.json"), JSON.stringify(receipts, null, 2));
-      expect(receipts.cleanup).toEqual({ fixtureRemoved: true });
+      try {
+        writeFileSync(join(evidence, "receipt.json"), JSON.stringify(receipts, null, 2));
+      } catch (error) {
+        console.warn("Couldn't write chat reading-layout evidence receipt.", error);
+      }
+      expect.soft(receipts.cleanup).toEqual({ fixtureRemoved: true });
     }
   }
 }, forced ? 900_000 : 360_000);
