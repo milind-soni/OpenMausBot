@@ -356,7 +356,6 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     flushing = true;
     try {
       if (!resumed) {
-        resumed = true;
         const runs = manager.listRuns().reverse();
         reconcileOptionCopies(runs);
         reconcileWaitingLineCopies(runs);
@@ -368,6 +367,7 @@ export function createAutomationReports(deps: AutomationReportDeps) {
           const target = run.report?.state === "quiet" ? destination(run) : null;
           if (target) settleOlderHeld(run, target.threadId);
         }
+        resumed = true;
       }
       for (const [key, line] of waiting) {
         if (!write(line)) continue;
@@ -405,7 +405,6 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     const source = store.taskByThread(run.botId, change.threadId);
     if (!source) return;
     const settled = change.type === "message.patch" ? settledOptionCard(message) : undefined;
-    // Like a settled option card, a copied waiting line follows its card after the person continued the run's conversation.
     const settledLine = change.type === "message.patch" && settledWaitingLine(message);
     if (!settled && !settledLine && source.routineRunId !== run.id) return;
     const target = destination(run);
