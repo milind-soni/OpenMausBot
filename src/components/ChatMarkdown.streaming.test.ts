@@ -270,16 +270,26 @@ describe("a reply's Markdown while it streams", () => {
   it("keeps a closed sum before a padded display and an image", async () => {
     await ensureChatKatex();
     const sum = "$$\na\n\n+ abc xy\n+ cde xy\n\n$$";
-    const pair = sum + "\nor\n$$\n\nz\n$$\n\n![Chart](/workspace/chart.png)";
-    for (const text of [sum, pair, pair + "\n\nLater:\n$$\nq"]) {
-      draw(text, true);
-      const formulas = Array.from(host.querySelectorAll(".katex-display annotation"), (node) =>
-        node.textContent?.trim().replace(/\s+/g, " "),
-      );
-      expect(formulas).toEqual(text === sum ? ["a + abc xy + cde xy"] : ["a + abc xy + cde xy", "z"]);
-      expect(host.querySelector("li")).toBeNull();
-      if (text !== sum) expect(host.querySelector("img")?.alt).toBe("Chart");
-      whole(text);
+    const pair = sum + "\nor\n$$\n\nz\n$$\n\n![Chart](file:///work/chart.png)";
+    const message = { threadId: "thread-1", messageId: "message-1" };
+    vi.stubGlobal("IntersectionObserver", undefined);
+    try {
+      for (const text of [sum, pair, pair + "\n\nLater:\n$$\nq"]) {
+        for (const streaming of [true, false]) {
+          act(() => root.render(createElement(StreamingReplyContext, { value: streaming }, createElement(ChatMarkdown, { text, message }))));
+          const formulas = Array.from(host.querySelectorAll(".katex-display annotation"), (node) =>
+            node.textContent?.trim().replace(/\s+/g, " "),
+          );
+          expect.soft(formulas).toEqual(text === sum ? ["a + abc xy + cde xy"] : ["a + abc xy + cde xy", "z"]);
+          expect.soft(host.querySelector("li")).toBeNull();
+          if (text !== sum && !streaming) {
+            const url = host.querySelector("img")?.getAttribute("src") ?? "";
+            expect.soft(new URL(url, "https://example.test").searchParams.get("ref")).toBe(String(text.indexOf("![")));
+          }
+        }
+      }
+    } finally {
+      vi.unstubAllGlobals();
     }
   });
 
