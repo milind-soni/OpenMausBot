@@ -4,6 +4,7 @@ import { useState } from "react";
 import type { Automation } from "@/lib/automations";
 import { copyText } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
+import { openRoomThreadThen } from "@/lib/room-feed";
 import type { RoutineRun } from "@/lib/routines";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { loadWebhookCredentials, removeWebhookCredential, saveWebhookCredential, webhookCredentialStore } from "@/lib/webhook-credentials";
@@ -89,6 +90,10 @@ export function useAutomationActions() {
   });
 
   const openRun = (automation: Automation, run: RoutineRun | undefined) => {
+    if (run?.target === "room-message" && run.groupId && run.threadId) {
+      openRoomThreadThen(dispatch, store.state(), run.groupId, run.threadId, (id) => dispatch({ type: "select", id }));
+      return;
+    }
     const bot = store.state().bots.find((candidate) => candidate.id === automation.botId);
     if (bot && run?.threadId) openBotThread(dispatch, bot, run.threadId, showThreads);
   };

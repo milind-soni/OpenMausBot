@@ -19,6 +19,7 @@ import { modelVisible } from "./mcp-app-observer.ts";
 import { connectorScopeRefusalText, evaluateConnectorTools } from "./connector-verdict.ts";
 import type { DecisionRow } from "./decision-log.ts";
 import { sendsWithoutAsking } from "./outbound-hold.ts";
+import { AppToolRefused } from "./connector-app-tools.ts";
 import { appFrame } from "./skill-burger/executors.ts";
 import type { BotRecord } from "./store.ts";
 import { appLabel } from "./team-connections.ts";
@@ -263,7 +264,13 @@ export function createConnectorGate(deps: ConnectorGateDeps): ConnectorGate {
     // The bot as it is now, just before the call goes out: a grant taken away meanwhile wins.
     const again = appGrantRefusal(deps.bot(caller.botId), tool, toolkit, account, slugs);
     if (again) return refusal("not-granted", 403, again);
-    const { frame } = appFrame(tool, args, account, Math.floor(Math.random() * 1e9));
+    let frame: Record<string, unknown>;
+    try {
+      ({ frame } = appFrame(tool, args, account, Math.floor(Math.random() * 1e9)));
+    } catch (error) {
+      if (error instanceof AppToolRefused) return refusal("tool-failed", 400, error.message);
+      throw error;
+    }
     const send = async (fresh: boolean) => {
       const transport = await session(installation, signal, fresh);
       sent();

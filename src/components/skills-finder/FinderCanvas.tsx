@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type DragEvent, type MouseEvent } from "re
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
+import { imeComposing } from "@/lib/send-key";
 import type { Bot } from "@/state/store";
 import type { WorkspaceSkillItem } from "../../../shared/workspace-skills";
 import { BotAvatar } from "../Avatar";
@@ -72,6 +73,7 @@ function InlineRenameInput({ initial, onCommit, onCancel }: { initial: string; o
       onBlur={() => onCommit(draft.trim())}
       onKeyDown={(e) => {
         e.stopPropagation();
+        if (imeComposing(e.nativeEvent)) return;
         if (e.key === "Enter") { e.preventDefault(); onCommit(draft.trim()); }
         if (e.key === "Escape") { e.preventDefault(); onCancel(); }
       }}

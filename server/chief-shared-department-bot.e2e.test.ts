@@ -93,4 +93,11 @@ it("lets the Chief list and change a shared bot in its department, on the card w
   expect(refused.status, JSON.stringify(refused.body)).toBeGreaterThanOrEqual(400);
   expect(refused.body.error).toContain("not in a department this Chief manages");
   expect((await bot("Payroll")).title).toBe("");
+  const targetCheck = (target: any) => api("POST", "/api/internal/profile-requests", { fromBotId: chief.id, fromThreadId: chief.threadId,
+    forBotId: target.id, changes: {}, reason: "", targetCheck: true }, token);
+  const checked = await targetCheck(desk);
+  expect(checked.status, JSON.stringify(checked.body)).toBe(200);
+  const checkRefused = await targetCheck(payroll);
+  expect(checkRefused.status).toBe(403);
+  expect(checkRefused.body.error).toContain("not in a department this Chief manages");
 }, 60_000);

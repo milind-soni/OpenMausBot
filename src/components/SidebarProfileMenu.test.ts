@@ -13,6 +13,7 @@ import {
   profileInitials,
   profileMenuItems,
   railFootBeside,
+  switchPlaceOffered,
   resetsIn,
   simpleUpdateTop,
   accountDot,
@@ -326,9 +327,9 @@ describe("profileMenuItems", () => {
     expect(items[0]).toMatchObject({ label: "Ada Lovelace", subtitle: "Pro · ada@example.com", large: true, chevron: true });
   });
 
-  it("puts Connect your phone right under Devices", () => {
+  it("shows one phone row: Connect your phone stands in for Devices, which stays in Settings", () => {
     expect(build({ connectPhone: { key: "connect-phone", label: "Connect your phone", onSelect: noop } }).map((item) => item.key))
-      .toEqual(["account", "phone-devices", "connect-phone", "settings", "plan", "support"]);
+      .toEqual(["account", "connect-phone", "settings", "plan", "support"]);
   });
 
   it("only offers what this window has: no Phone & devices for a paired client, no Plan & billing without a plan", () => {
@@ -403,6 +404,14 @@ describe("Announcements in the profile menu", () => {
     try { expect(railFootBeside(true, false, true), "the places are tabs in the top bar, which have no foot").toBe(false); } finally { vi.unstubAllGlobals(); }
   });
 
+  it("keeps Switch place while the places are tabs in the top bar, so there is a second way to switch; not beside the rail at the window's edge", () => {
+    const add = { cloud: false, link: false, address: false };
+    expect(switchPlaceOffered({ places: [], add }), "no rail: the menu switches").toBe(true);
+    expect(switchPlaceOffered({ places: [], add, beside: true }), "the rail at the window's edge switches").toBe(false);
+    expect(switchPlaceOffered({ places: [], add, beside: true, tabs: true }), "tabs in the top bar").toBe(true);
+    expect(switchPlaceOffered({ places: [{ id: "local", name: "", color: null, kind: "computer", opens: true }], add }), "a rail drawn on the page").toBe(false);
+  });
+
   it("gives the sidebar's Help button the same rows as the menu's Help, with the update row when it isn't raised", () => {
     const actions = { onShortcuts: noop, onAbout: noop, onHelp: noop, onFeedback: noop, onWhatsNew: noop };
     expect(helpMenuItems({ update: null, ...actions }).map((item) => item.key)).toEqual(["help", "whats-new", "shortcuts", "feedback", "about"]);
@@ -411,9 +420,9 @@ describe("Announcements in the profile menu", () => {
     expect(rows.filter((item) => item.separatorBefore).map((item) => item.key)).toEqual(["update"]);
   });
 
-  it("raises the avatar's dot red, and names it on the button, while an announcement is new", () => {
-    expect(accountDot({ automationsNeedYou: false, update: null, move: null, announcements: true })).toBe("danger");
-    expect(accountDot({ automationsNeedYou: false, update: "news", move: null, announcements: true })).toBe("danger");
+  it("raises the avatar's dot in the accent colour, and names it on the button, while an announcement is new", () => {
+    expect(accountDot({ automationsNeedYou: false, update: null, move: null, announcements: true })).toBe("accent");
+    expect(accountDot({ automationsNeedYou: false, update: "news", move: null, announcements: true })).toBe("accent");
     expect(accountDot({ automationsNeedYou: false, update: null, move: null, announcements: false })).toBeNull();
     expect(accountLabel("Ada", { automationsNeedYou: false, update: null, announcements: true })).toBe("Ada · New announcements");
     expect(accountLabel("Ada", { automationsNeedYou: false, update: null })).toBe("Ada");

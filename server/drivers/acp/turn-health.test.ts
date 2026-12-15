@@ -103,7 +103,7 @@ describe("an agent whose own log says its local harness failed", () => {
     const { turnId } = await instance.adapter.sendTurn({ threadId: "thread-quota", text: "go", cwd: directory });
     expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId, 5_000)).toMatchObject({ ok: false, stopReason: "quota" });
     expect(recorder.events.find((event) => event.type === "runtime.error" && event.turnId === turnId)).toMatchObject({
-      limit: "engine", message: expect.stringContaining("reached its usage limit"),
+      limit: "engine", message: expect.stringContaining("Your Turn Health Test usage limit is used up. It resets "),
     });
     recorder.stop();
   });

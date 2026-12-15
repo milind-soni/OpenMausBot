@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
@@ -37,10 +38,13 @@ const REFRESH_CHECK_MS = 10 * 60_000;
 const FETCH_TIMEOUT_MS = 10_000;
 const MAX_BYTES = 4 * 1024 * 1024;
 const MAX_MODELS = 2_000;
+const MAX_CACHED_CREDENTIALS = 32;
+const requestOrder = Symbol("requestOrder");
+let nextRequest = 0;
 
 interface Stored {
-  /** Each provider's last listing that answered. */
-  providers: Record<string, { checkedAt: number; models: string[] }>;
+  /** Last successful listing by provider, endpoint and effective credential. */
+  providers: Record<string, { checkedAt: number; models: string[]; [requestOrder]?: number }>;
   /** When each OpenCode instance last read its models past OpenCode's own catalog cache. */
   refreshedAt: Record<string, number>;
 }
@@ -54,10 +58,11 @@ function load(): Stored {
   memo = { providers: {}, refreshedAt: {} };
   try {
     const raw = record(JSON.parse(readFileSync(storePath(), "utf8")));
-    for (const [provider, value] of Object.entries(record(raw.providers))) {
+    for (const [listing, value] of Object.entries(record(raw.providers)).slice(-MAX_CACHED_CREDENTIALS)) {
+      if (!/^[a-f0-9]{64}$/u.test(listing)) continue;
       const entry = record(value);
       const models = Array.isArray(entry.models) ? entry.models.filter((id): id is string => typeof id === "string") : [];
-      if (typeof entry.checkedAt === "number" && models.length) memo.providers[provider] = { checkedAt: entry.checkedAt, models };
+      if (typeof entry.checkedAt === "number" && models.length) memo.providers[listing] = { checkedAt: entry.checkedAt, models };
     }
     for (const [instanceId, at] of Object.entries(record(raw.refreshedAt))) {
       if (typeof at === "number" && Number.isFinite(at)) memo.refreshedAt[instanceId] = at;
@@ -71,6 +76,10 @@ function save(): void {
     mkdirSync(dirname(storePath()), { recursive: true });
     writeFileAtomic(storePath(), JSON.stringify(load()), { durable: false });
   } catch {}
+}
+
+function listingId(list: LiveModelList, key: string): string {
+  return createHash("sha256").update(JSON.stringify([list.provider, list.url, key])).digest("hex");
 }
 
 export function openCodeCatalogRefreshedAt(instanceId: string): number {
@@ -113,23 +122,30 @@ async function readListing(list: LiveModelList, key: string, fetcher: typeof fet
 /** Reads the listing of every provider whose key `env` holds. A listing that fails keeps the last one that answered. */
 export async function refreshLiveModelLists(
   env: Record<string, string | undefined>,
-  options: { lists?: readonly LiveModelList[]; fetch?: typeof fetch; now?: () => number } = {},
+  options: { lists?: readonly LiveModelList[]; fetch?: typeof fetch; now?: () => number; owns?: () => boolean } = {},
 ): Promise<void> {
   const store = load();
   let changed = false;
   await Promise.all((options.lists ?? OPENCODE_LIVE_MODEL_LISTS).map(async (list) => {
     const key = env[list.env]?.trim();
     if (!key) return;
+    const id = listingId(list, key);
+    const request = ++nextRequest;
     try {
       const models = await readListing(list, key, options.fetch ?? fetch);
       if (!models.length) throw new Error("the listing names no model");
-      store.providers[list.provider] = { checkedAt: (options.now ?? Date.now)(), models };
+      if (store !== memo || options.owns?.() === false || env[list.env]?.trim() !== key) return;
+      if ((store.providers[id]?.[requestOrder] ?? 0) > request) return;
+      const checkedAt = (options.now ?? Date.now)();
+      delete store.providers[id];
+      store.providers[id] = { checkedAt, models, [requestOrder]: request };
+      for (const oldest of Object.keys(store.providers).slice(0, -MAX_CACHED_CREDENTIALS)) delete store.providers[oldest];
       changed = true;
-    } catch (error) {
-      console.warn(`[opencode] could not read ${list.provider}'s model list (${error instanceof Error ? error.message : String(error)}); keeping the last one`);
+    } catch {
+      console.warn(`[opencode] could not read ${list.provider}'s model list; keeping the last one`);
     }
   }));
-  if (changed) save();
+  if (changed && store === memo) save();
 }
 
 /** Declares to OpenCode the last listed models of every provider whose key `env` holds. */
@@ -139,8 +155,9 @@ export function declareLiveOpenCodeModels(
 ): void {
   const store = load();
   declareOpenCodeModels(env, Object.fromEntries(lists.flatMap((list) => {
-    const models = store.providers[list.provider]?.models;
-    return env[list.env]?.trim() && models?.length ? [[list.provider, models]] : [];
+    const key = env[list.env]?.trim();
+    const models = key ? store.providers[listingId(list, key)]?.models : undefined;
+    return models?.length ? [[list.provider, models]] : [];
   })));
 }
 

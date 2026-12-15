@@ -385,31 +385,31 @@ describe("the chat header's pill", () => {
     return { header, onToggle, done: () => { flushSync(() => headerRoot.unmount()); header.remove(); } };
   };
 
-  it("names the bot, opens the bot panel, and dots another conversation that needs a look", () => {
-    const { header, onToggle, done } = pill();
+  it("names the bot, opens the bot panel from its face, and dots another conversation that needs a look", () => {
+    const { header, onToggle, done } = pill({ switcher: true });
     try {
-      const button = header.querySelector<HTMLButtonElement>("[data-chathead-pill]")!;
-      expect(button.textContent).toBe("Scout");
-      expect(button.getAttribute("aria-label")).toBe("Open Scout's profile");
-      expect(button.getAttribute("aria-expanded")).toBe("false");
-      expect(button.hasAttribute("aria-controls")).toBe(false);
-      expect(header.querySelector("[data-chathead-chevron]")).not.toBeNull();
-      expect(header.querySelector("[data-chathead-elsewhere]")!.getAttribute("aria-label")).toBe("Other activity (1)");
-      click(button);
+      const face = header.querySelector<HTMLButtonElement>("[data-chathead-avatar]")!;
+      expect(header.querySelector('[data-chathead-pill] span[title="Scout"]')!.textContent).toBe("Scout");
+      expect(face.getAttribute("aria-label")).toBe("Open Scout's profile");
+      expect(face.getAttribute("aria-expanded")).toBe("false");
+      expect(face.hasAttribute("aria-controls")).toBe(false);
+      expect(header.querySelector("[aria-haspopup=menu]")!.getAttribute("aria-label")).toBe("Show Scout's conversations, Other activity (1)");
+      expect(header.querySelector("[data-chathead-elsewhere]")).not.toBeNull();
+      click(face);
       expect(onToggle).toHaveBeenCalledOnce();
     } finally {
       done();
     }
   });
 
-  it("says the panel is open and points at it, then hides the hover chevron", () => {
+  it("says the panel is open and points at it from the face, which stays in reach to close it", () => {
     fixture.settingsOpen = true;
-    const { header, done } = pill();
+    const { header, done } = pill({ switcher: true });
     try {
-      const button = header.querySelector<HTMLButtonElement>("[data-chathead-pill]")!;
-      expect(button.getAttribute("aria-expanded")).toBe("true");
-      expect(button.getAttribute("aria-controls")).toBe("bot-panel");
-      expect(header.querySelector("[data-chathead-chevron]")).toBeNull();
+      const face = header.querySelector<HTMLButtonElement>("[data-chathead-avatar]")!;
+      expect(face.getAttribute("aria-expanded")).toBe("true");
+      expect(face.getAttribute("aria-controls")).toBe("bot-panel");
+      expect(header.querySelector("[inert]")).toBeNull();
     } finally {
       fixture.settingsOpen = false;
       done();
@@ -417,20 +417,31 @@ describe("the chat header's pill", () => {
   });
 
   it("names the conversation on screen when it is not the bot's main one", () => {
-    const { header, done } = pill({ bot: { ...withTasks, mainThreadId: "other" } });
+    const { header, done } = pill({ switcher: true, bot: { ...withTasks, mainThreadId: "other" } });
     try {
-      const button = header.querySelector<HTMLButtonElement>("[data-chathead-pill]")!;
       expect(header.querySelector("[data-chathead-conversation]")!.textContent).toBe("Plan the launch");
-      expect(button.getAttribute("aria-label")).toBe("Open Scout's profile, Plan the launch");
-      expect(header.querySelector("[data-chathead-chevron]")).toBeNull();
+      expect(header.querySelector("[aria-haspopup=menu]")!.getAttribute("aria-label")).toBe("Show Scout's conversations, Plan the launch, Other activity (1)");
     } finally {
       done();
     }
-    const untitled = pill({ bot: { ...withTasks, mainThreadId: "other", tasks: [{ ...withTasks.tasks![0]!, title: "New thread" }, withTasks.tasks![1]!] } });
+    const untitled = pill({ switcher: true, bot: { ...withTasks, mainThreadId: "other", tasks: [{ ...withTasks.tasks![0]!, title: "New thread" }, withTasks.tasks![1]!] } });
     try {
       expect(untitled.header.querySelector("[data-chathead-conversation]")!.textContent).toBe("Untitled chat");
     } finally {
       untitled.done();
+    }
+  });
+
+  it("is one button that opens the bot panel in a forked conversation's panel", () => {
+    const { header, onToggle, done } = pill();
+    try {
+      const button = header.querySelector<HTMLButtonElement>("button[data-chathead-pill]")!;
+      expect(button.getAttribute("aria-label")).toBe("Open Scout's profile, Other activity (1)");
+      expect(header.querySelector("[aria-haspopup=menu]")).toBeNull();
+      click(button);
+      expect(onToggle).toHaveBeenCalledOnce();
+    } finally {
+      done();
     }
   });
 

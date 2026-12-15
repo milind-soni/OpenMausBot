@@ -2054,6 +2054,36 @@ describe("a bot's own routine changes", () => {
     expect(routines.listRoutines().find((routine) => routine.prompt === "Start with the app.")?.runOnStartup).toBe(true);
   });
 
+  it("keeps the person's push line through a bot's update and an undone delete, and no bot can write it", async () => {
+    const { service, routines } = own();
+    const submit = (proposal: RoutineProposalInput) => service.submit({ botId: "bot-a", threadId: "ask-thread", proposal });
+    const routineId = (await submit(createProposal())).result!.resultId;
+    routines.update(routineId, { pushLine: "Morning brief is ready" });
+    const renamed = await submit({ action: "update", routineId, changes: { name: "Renamed" } });
+    expect(routines.listRoutines()[0]).toMatchObject({ name: "Renamed", pushLine: "Morning brief is ready" });
+    undo(service, renamed.requestId);
+    expect(routines.listRoutines()[0]?.pushLine).toBe("Morning brief is ready");
+    const deleted = await submit({ action: "delete", routineId });
+    expect(routines.listRoutines()).toEqual([]);
+    expect(undo(service, deleted.requestId)).toMatchObject({ state: "undone", action: "delete" });
+    expect(routines.listRoutines()[0]?.pushLine).toBe("Morning brief is ready");
+    const sneaked = { action: "update", routineId: routines.listRoutines()[0]!.id, changes: { name: "Again", pushLine: "Bot words" } } as RoutineProposalInput;
+    await submit(sneaked).catch(() => undefined);
+    expect(routines.listRoutines()[0]?.pushLine).toBe("Morning brief is ready");
+  });
+
+  it("can undo an update of a routine whose push line looks like a secret, and keeps the line", async () => {
+    const { service, routines } = own();
+    const submit = (proposal: RoutineProposalInput) => service.submit({ botId: "bot-a", threadId: "ask-thread", proposal });
+    const routineId = (await submit(createProposal())).result!.resultId;
+    const { name } = routines.listRoutines()[0]!;
+    const pushLine = "Key sk-proj-abcdefghijklmnopqrstuv is ready";
+    routines.update(routineId, { pushLine });
+    const renamed = await submit({ action: "update", routineId, changes: { name: "Renamed" } });
+    expect(undo(service, renamed.requestId)).toMatchObject({ state: "undone", action: "update" });
+    expect(routines.listRoutines()[0]).toMatchObject({ name, pushLine });
+  });
+
   it.each([
     ["pause", false], ["pause", true], ["resume", false], ["resume", true],
   ] as const)("restores the previous enabled state after %s from %s", async (action, enabled) => {
