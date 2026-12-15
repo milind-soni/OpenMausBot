@@ -36,8 +36,7 @@ const TESTING = join(dirname(fileURLToPath(import.meta.url)), "..", "testing");
 const FAKE_CODEX = join(TESTING, "fake-codex-app-server.ts");
 const FAKE_ACP = join(TESTING, "fake-acp-cli.ts");
 const WIPE = "rm -rf /";
-/** The server's platform is given explicitly, so the suite says the same
- * thing on a Windows runner, where the gate is inert. */
+/** The server's platform is given explicitly, so the suite says the same thing on every runner. */
 const floorOn = (host: NodeJS.Platform = "linux") => bindSafetyFloor(() => ({ safetyFloor: { enabled: true } }), undefined, host);
 
 let instance: ProviderInstance | undefined;

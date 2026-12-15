@@ -13,9 +13,7 @@ import { bindSafetyFloor, denyAtSafetyFloor, floorBlockForToolCall, heldAtSafety
 import { floorReading } from "./safety-floor.ts";
 
 const ON: AppConfig = { safetyFloor: { enabled: true } };
-/** The server's platform is given to every bind that expects the floor to
- * act, so these tests say the same thing on a Windows runner, where the
- * gate is inert. */
+/** The server's platform is given to every bind that expects the floor to act, so these tests say the same thing on every runner. */
 const HOST = "linux" as const;
 /** A command the reader is made to fail on, to stand for any it cannot read. */
 const GARBLED = "unreadable-fixture --flag";
