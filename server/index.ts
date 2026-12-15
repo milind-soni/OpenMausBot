@@ -125,6 +125,7 @@ import { createMemoryUpkeep, dreamConversations, upkeepEnabled } from "./memory-
 import { createCacheKeepWarm, keepWarmBusy, type KeepWarmStatus, type KeepWarmTarget } from "./cache-keepwarm.ts";
 import { createSkillReview, REVIEW_SOURCE, turnToolSteps } from "./skill-review.ts"; import { reviewSignal } from "./review-signals.ts"; import { createRoutineReviewGate, reviewApplyLevel } from "./routine-review-gate.ts";
 import { createSideJobs, helperSelection } from "./side-jobs.ts";
+import { startupRefreshNow } from "./startup-model-catalog.ts";
 import type { CaptureTurn, RoomLine } from "./memory-capture.ts";
 import { createAboutMe } from "./about-me.ts"; import { createPersonPreference } from "./host/person-preference.ts";
 import { botMemoryUpdate, ownersOwnAsk } from "./memory-forget.ts";
@@ -11742,7 +11743,12 @@ async function persistProviderInstance(instanceId: string, instances: NonNullabl
   if (Object.hasOwn(instances, instanceId)) {
     await registry.load({ [instanceId]: instanceConfigs(cfg)[instanceId] });
     const live = registry.get(instanceId);
-    if (live) bus.attach([live]);
+    if (live) {
+      bus.attach([live]);
+      // The caller answers with a describe of the engine it just changed: its
+      // model list is already being read, and an early answer reports none.
+      if (live.startupModelRefresh) await startupRefreshNow(live.startupModelRefresh);
+    }
   } else await registry.dispose(instanceId);
   resetPathCache();
 }

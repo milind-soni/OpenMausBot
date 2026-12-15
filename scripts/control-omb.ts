@@ -335,6 +335,30 @@ export async function launchVerificationServer(
   /** Tests only: changes the fixture's config.json before its first start, so a test need not start it twice. */
   configure?: (config: Record<string, any>, dataDir: string) => void,
 ): Promise<VerificationServer> {
+  // freePortBlock probes a pair but reserves nothing: a pinned child that loses
+  // its bind exits EADDRINUSE, and the answer is another pair — index-fixture's
+  // own contract ("a start exits on EADDRINUSE and goes again on new ports").
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await launchVerificationServerAttempt(parentEnv, signal, localVm, browser, enterprise, room, extraProviders, boatFixtureApi, staticDir, configure);
+    } catch (error) {
+      if (attempt >= 3 || !(error instanceof Error) || !/EADDRINUSE/.test(error.message)) throw error;
+    }
+  }
+}
+
+async function launchVerificationServerAttempt(
+  parentEnv: NodeJS.ProcessEnv,
+  signal?: AbortSignal,
+  localVm?: { binDir: string; host: string; sshKey: string; staticDir: string },
+  browser?: { binaryPath: string; executablePath: string },
+  enterprise?: { dir: string; licenseKey: string },
+  room?: { scripted: boolean },
+  extraProviders: Array<"codex" | "cline" | "copilot" | "customAcp" | "opencode" | "kimi" | "omp"> = [],
+  boatFixtureApi?: string,
+  staticDir?: string,
+  configure?: (config: Record<string, any>, dataDir: string) => void,
+): Promise<VerificationServer> {
   if (boatFixtureApi) {
     if (!/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(boatFixtureApi)) {
       throw new ControlOmbError("Boat verification requires an explicit loopback HTTP provider");
@@ -466,6 +490,30 @@ export async function launchVerificationServer(
       } catch {
       }
       if (Date.now() >= deadline) throw new Error(`verification server did not become ready; see ${logPath}${logTail()}`);
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    }
+    // The receiver takes the pair's other port, probed but not reserved either:
+    // a lost bind leaves it down while the main port answers, so it gets the
+    // same wait — and the same retry — as the health check.
+    for (;;) {
+      if (child.exitCode !== null || child.signalCode !== null) break;
+      let ingress: { available?: boolean; starting?: boolean; error?: string } | null = null;
+      try {
+        const timeout = AbortSignal.timeout(1_000);
+        const response = await fetch(`${url}/api/webhooks`, {
+          signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+        });
+        const body = response.ok ? await response.json() as { ingress?: { available?: boolean; starting?: boolean; error?: string } | null } : null;
+        ingress = body?.ingress ?? null;
+      } catch {
+      }
+      if (ingress && !ingress.starting) {
+        if (!ingress.available) {
+          throw new Error(`verification server's webhook receiver is unavailable: ${ingress.error ?? "unknown"}; see ${logPath}${logTail()}`);
+        }
+        break;
+      }
+      if (Date.now() >= deadline) break;
       await new Promise((resolve) => setTimeout(resolve, 150));
     }
   } catch (error) {
