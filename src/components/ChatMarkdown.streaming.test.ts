@@ -33,7 +33,7 @@ vi.mock("@/lib/interface-mode", async (importOriginal) => ({
   readAdvancedMode: () => true,
 }));
 
-const { ChatMarkdown, clearChatMarkdownCache, normalizeMathDelimiters } = await import("./ChatMarkdown");
+const { ChatMarkdown, clearChatMarkdownCache, ensureChatKatex, normalizeMathDelimiters } = await import("./ChatMarkdown");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -176,6 +176,134 @@ describe("a reply's Markdown while it streams", () => {
     expect(work.preParsed, "only the header is checked for repair while it arrives").toBeLessThan(head.length * 10);
     expect(host.querySelector("table")!.getAttribute("aria-rowcount")).toBe("151");
     whole(text);
+  });
+
+  it.each([
+    ["- item\n\n$$\nz\n\n+ w\n$$", ["z + w"], 1],
+    ["- item\n\n$$\nz\n\n+ 1\n$$", ["z + 1"], 1],
+    ["- item\n\n$$\nz\n\n+ 1\n+ 2\n$$", ["z + 1 + 2"], 1],
+    ["- item\n\n$$\nz\n\n+ w^2\n$$", ["z + w^2"], 1],
+    ["- Go up\n- Go in\n\n$$\nxy\n$$", ["xy"], 2],
+    ["- y\n\n$$\n## Middle\n$$\nz\n$$", ["x - y", "z"], 0],
+  ] as const)("keeps the same formulas while appending an unfinished display after %s", async (body, formulas, items) => {
+    await ensureChatKatex();
+    const first = "$$\nx\n\n" + body;
+    const text = first + "\n\nLater:\n$$\na";
+    for (const [source, streaming] of [[first, true], [text, true], [text, false]] as const) {
+      draw(source, streaming);
+      const math = host.querySelectorAll(".katex-display annotation");
+      expect(Array.from(math, (node) => node.textContent?.trim().replace(/\s+/g, " "))).toEqual(formulas);
+      expect(host.querySelectorAll("li")).toHaveLength(items);
+      expect(host.querySelector(".katex-error")).toBeNull();
+      if (items === 2) expect(Array.from(host.querySelectorAll("li"), (node) => node.textContent)).toEqual(["Go up", "Go in"]);
+      else if (items) expect(host.querySelector("li")?.textContent).toBe("item");
+      else expect(host.querySelector(".md-heading")?.textContent).toBe("Middle");
+    }
+  });
+
+  it.each([
+    ["$$\nP(x,y) = x^2\n\n- ab xy\n+ cd xy\n\n$$\nThen", "Then", 0, "P(x,y) = x^2 - ab xy + cd xy"],
+    ["$$\nf(x) = x^2\n\n- total\n\n$$\nOptions (A):\n\n+ Plan 1\n+ Plan 2\n", "Plan 2", 2, "f(x) = x^2 - total"],
+    ["$$\nf(x) = x^2\n\n- total\n\n$$\nOptions (A):\n\n+ Plan 1\n\n+ Plan 2\n", "Plan 2", 2, "f(x) = x^2 - total"],
+    ["$$\nf(x) = x^2\n\n- total\n\n$$\n\n+ Plan 1\n", "Plan 1", 1, "f(x) = x^2 - total"],
+    ["$$\nx^2\n\n- total\n\n$$\n选项\n\n+ Plan 1\n+ Plan 2\n", "Plan 2", 2, "x^2 - total", "z + w"],
+    ["$$\na\n\n+ abc xy\n\n$$\nThen", "Then", 0, "a + abc xy"],
+    ["$$\na\n\n+ ab xy\n+ cd xy\n\n$$\nThen", "Then", 0, "a + ab xy + cd xy"],
+    ["$$\nS = \\{x :\n\n- 1 < x < 1\\}\n$$\nThen", "Then", 0, "S = \\{x : - 1 < x < 1\\}"],
+    ["$$\nx y\n\n- ab xy\n- c\n\n$$\nThen", "Then", 0, "x y - ab xy - c"],
+    ["$$\nf(x) = x^2\n\n- total\n\n$$\nChoose!\n\n+ Plan 1\n+ Plan 2\n", "Plan 2", 2, "f(x) = x^2 - total"],
+    ["$$\nx\n\n- total\n\n$$\n**选项**\n\n+ Plan 1\n+ Plan 2\n", "Plan 2", 2, "x - total"],
+    ["$$\nP(x,y) = x^2\n\n- ab xy\n- c\n$$\nThen", "Then", 0, "P(x,y) = x^2 - ab xy - c"],
+    ["$$\nf(x) = x^2\n\n- total\n\n$$\n**Options:**\n\n+ Plan 1\n+ Plan 2\n", "Plan 2", 2, "f(x) = x^2 - total"],
+    ["$$\nf(x) = x^2\n\n- y\n- z\n\n$$\n或", "或", 0, "f(x) = x^2 - y - z"],
+    ["$$\nf(x) = a^2\n\n- ab x\n- c\n$$\nThen", "Then", 0, "f(x) = a^2 - ab x - c"],
+    ["$$\ny = 2\n\n+ ab x\n+ cd x\n$$\nThen", "Then", 0, "y = 2 + ab x + cd x"],
+    ["$$\nx\n\n- total\n\n$$\nOptions:\n\n+ Plan 1\n+ Plan 2\n", "Plan 2", 2, "x - total"],
+    ["$$\nx\n\n- total\n\n$$\nOptions:\n\n+ 1\n+ 2\n", "2", 2, "x - total"],
+    ["$$\nx\n\n- total\n- tax\n\n$$\nNext:", "Next:", 0, "x - total - tax"],
+    ["$$\nx\n\n- total\n- tax\n\n$$\nDone.\n", "Done.", 0, "x - total - tax"],
+    ["$$\nx\n\n- total\n- tax\n\n$$\nThen", "Then", 0, "x - total - tax"],
+    ["$$\n\\frac{x\n\n- ab y\n}{z}\n$$\nThen", "Then", 0, "\\frac{x - ab y }{z}"],
+    ["$$\n\\bigl(x\n\n- ab y\n\\bigr)\n$$\nThen", "Then", 0, "\\bigl(x - ab y \\bigr)"],
+    ["$$\nx\n\n- total\n\n$$\nA\n\n+ B\n+ C\n", "C", 2, "x - total"],
+    ["$$\nx\n\n- total\n\n$$\nA\n\n+ B\n+ [Read](https://example.com)\n", "Read", 2, "x - total"],
+    ["$$\n\\left[x\n\n- y\n\\right](z)\n$$\nThen", "Then", 0, "\\left[x - y \\right](z)"],
+    ["$$\n\\left(x\n\n- ab y\n\\right)\n$$\n或", "或", 0, "\\left(x - ab y \\right)"],
+    ["$$\n\\left(x\n\n- total\n\\right)\n\n$$\nA\n\n- B\n- C\n", "C", 2, "\\left(x - total \\right)"],
+    ["$$\nx\n\n- total\n\n$$\nA\n\n- B\n- [Read](https://example.com)\n", "Read", 2, "x - total"],
+    ["$$\n\\left(x\n\n- ab y\\right)\n$$\n或", "或", 0, "\\left(x - ab y\\right)"],
+    ["$$\nx\n\n- total\n\n$$\nA\n\n- B\n", "B", 1, "x - total"],
+    ["$$\n\\left(x\n\n- y\\right)\n\n$$\n或", "或", 0, "\\left(x - y\\right)", "\\frac{1}{\\sqrt{2}}"],
+    ["$$\nx\n\n- total\n\n$$\nA", "A", 0, "x - total", "\\frac{1}{\\sqrt{2}}"],
+    ["$$\nx\n\n- total\n$$\nThen", "Then", 0, "x - total"],
+    ["$$\nx\n\n- total\n$$\n接下来", "接下来", 0, "x - total", "\\frac{1}{\\sqrt{2}}"],
+    ["$$\nx\n\n- total\n$$\nx = 1 is the initial value.", "x = 1 is the initial value.", 0, "x - total"],
+    ["$$\nx\n\n- y\n$$\nThen", "Then", 0],
+    ["\\[\nx\n\n- y\n\\]\n接下来。\n", "接下来。", 0],
+    ["- Step 1:\n  $$\n  x\n\n  - y\n  $$\n- Step 2\n", "Step 2", 2],
+  ] as const)("keeps a complete formula while the next one arrives after %s", async (first, prose, items, subtraction: string = "x - y", next: string = "z") => {
+    await ensureChatKatex();
+    const opener = first + "\n$$";
+    const reply = opener + "\n\n" + next + "\n$$\n\n## Next\n\nFinal paragraph.";
+    const check = (source: string) => {
+      const math = host.querySelectorAll(".katex-display annotation");
+      expect(Array.from(math, (node) => node.textContent?.trim().replace(/\s+/g, " "))).toEqual(source === reply ? [subtraction, next] : [subtraction]);
+      expect(host.querySelectorAll("li")).toHaveLength(items);
+      expect(host.querySelector(".katex-error")).toBeNull();
+      expect(host.textContent).toContain(prose);
+      if (source === reply) {
+        expect(host.querySelector(".md-heading")?.textContent).toBe("Next");
+        expect(host.textContent).toContain("Final paragraph.");
+      }
+    };
+    for (const [source, streaming] of [[opener, true], [opener + "\n", true], [reply, true], [reply, false]] as const) {
+      draw(source, streaming);
+      check(source);
+    }
+    act(() => root.unmount());
+    clearChatMarkdownCache();
+    root = createRoot(host);
+    draw(reply, false);
+    check(reply);
+  });
+
+  it("keeps a list before an uppercase variable and its sum", async () => {
+    await ensureChatKatex();
+    const text = "$$\nx^2\n\n- item\n\n$$\nZ\n\n+ 1\n+ 2\n$$";
+    draw(text, true);
+    expect(host.querySelector("li")?.textContent).toBe("item");
+    expect(host.querySelector(".katex-display annotation")?.textContent?.trim().replace(/\s+/g, " ")).toBe("Z + 1 + 2");
+    whole(text);
+  });
+
+  it("keeps both list items after an orphan fence when the next display closes", async () => {
+    await ensureChatKatex();
+    const prefix = "$$\nx\n\n- first item\n- second item\n\n";
+    const text = prefix + "$$\nz\n$$";
+    for (const source of [prefix, prefix + "$$", prefix + "$$\nz", text]) {
+      draw(source, true);
+      expect(Array.from(host.querySelectorAll("li"), (node) => node.textContent)).toEqual(["first item", "second item"]);
+    }
+    expect(host.querySelector(".katex-display annotation")?.textContent?.trim()).toBe("z");
+    whole(text);
+  });
+
+  it.each([
+    "- [Read notes](https://example.com)\n- **Check totals**",
+    "- A\n- [Read notes](https://example.com)",
+  ])("keeps the link in %s while a nested display arrives after an orphan fence", async (list) => {
+    await ensureChatKatex();
+    const prefix = "$$\nx\n\n" + list + "\n\n";
+    const formula = "\\frac{1}{\\sqrt{2}}";
+    const block = "$$\n" + formula + "\n$$";
+    for (const suffix of ["", "$$", "$$\n" + formula, block]) {
+      draw(prefix + suffix, true);
+      expect(host.querySelector("li a")?.textContent).toBe("Read notes");
+      expect(host.querySelectorAll("li")).toHaveLength(2);
+      expect(host.querySelector(".katex-error")).toBeNull();
+    }
+    expect(host.querySelector(".katex-display annotation")?.textContent?.trim()).toBe(formula);
+    whole(prefix + block);
   });
 
   it("keeps parsing block by block under an HTML line and after display math", () => {
