@@ -8199,7 +8199,6 @@
   "memoryPage.everywhere": "すべての会話",
   "memoryPage.empty": "ここにはまだ何も記憶されていません。知っておいてほしいことを書いてください。",
   "memory.enable": "このボットにメモリーの使用を許可",
-  "memory.enableHelp": "オフにすると、メモリーのプロンプト、想起、ネイティブのメモリーツール、メンテナンス、ターンの自動ログが停止します。既存のファイルは、確認用に引き続き利用できます。",
   "memory.notesHelp": "このボットがタスクの合間に保持するメモです。このコンピューター上のフォルダーにあるプレーンな Markdown ファイルで、任意のエディターや Obsidian で開けます。",
   "memory.backToIndex": "MEMORY.mdに戻る",
   "memory.discard": "変更を破棄",

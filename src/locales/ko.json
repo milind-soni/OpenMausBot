@@ -6648,7 +6648,6 @@
   "memoryPage.everywhere": "모든 곳",
   "memoryPage.empty": "아직 여기에 기억된 내용이 없어요. 알아 두었으면 하는 내용을 적어 주세요.",
   "memory.enable": "이 봇이 메모리를 쓰게 하기",
-  "memory.enableHelp": "끄면 메모리 프롬프트, 기억 불러오기, 기본 메모리 도구, 정리 작업, 자동 턴 로그가 멈춰요. 기존 파일은 계속 검토할 수 있어요.",
   "memory.notesHelp": "이 봇이 작업 사이에 보관하는 메모예요. 이 컴퓨터 폴더에 있는 일반 마크다운 파일이라 어떤 편집기나 Obsidian에서도 열 수 있어요.",
   "memory.backToIndex": "MEMORY.md로 돌아가기",
   "memory.discard": "변경 사항 버리기",
