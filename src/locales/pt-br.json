@@ -13209,6 +13209,8 @@
   "browser.point.drawing": "Desenho",
   "settings.features.promotions": "Mensagens promocionais",
   "settings.features.promotionsLine": "Mostra ofertas de upgrade e mensagens patrocinadas.",
+  "settings.features.edgePull": "Abrir painéis ao passar o mouse",
+  "settings.features.edgePullLine": "Deixar o cursor na borda esquerda ou direita da janela abre a barra lateral ou o painel do bot.",
   "settings.features.suggestedReplies": "Respostas sugeridas",
   "settings.features.suggestedRepliesLine": "Depois que um bot responde, sugere o que você pode dizer em seguida. A própria IA do bot escreve com o menor modelo dela, o que usa um pouco do seu plano ou crédito de API.",
   "settings.features.skillsLibrary": "Biblioteca de habilidades",

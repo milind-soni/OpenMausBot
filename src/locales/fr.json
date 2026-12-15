@@ -4286,6 +4286,8 @@
   "browser.point.drawing": "Dessin",
   "settings.features.promotions": "Messages promotionnels",
   "settings.features.promotionsLine": "Afficher les offres de changement de forfait et les messages sponsorisés.",
+  "settings.features.edgePull": "Ouvrir les panneaux au survol",
+  "settings.features.edgePullLine": "Laisser le curseur sur le bord gauche ou droit de la fenêtre fait glisser la barre latérale ou le panneau du bot.",
   "settings.features.suggestedReplies": "Réponses suggérées",
   "settings.features.suggestedRepliesLine": "Après la réponse d'un bot, suggère ce que vous pourriez dire ensuite. L'IA du bot l'écrit avec son plus petit modèle, ce qui utilise un peu de votre forfait ou de votre crédit API.",
   "settings.features.error": "Impossible d'enregistrer. Vérifie ta connexion et réessaie.",

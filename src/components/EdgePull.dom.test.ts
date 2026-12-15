@@ -22,8 +22,9 @@ afterEach(async () => {
   closeEdges(); vi.useRealTimers(); vi.unstubAllGlobals();
 });
 
-async function show(props: { botPanel?: boolean; top?: boolean } = {}) {
-  const value = { state: initialState, dispatch, flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} };
+async function show(props: { botPanel?: boolean; top?: boolean; hover?: boolean } = {}) {
+  const state = props.hover === undefined ? initialState : { ...initialState, config: { features: { edgePull: props.hover } } as typeof initialState.config };
+  const value = { state, dispatch, flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} };
   await act(async () => root.render(createElement(StoreContext.Provider, { value },
     createElement("aside", { "data-sidebar-root": "" }, createElement(KeepOpen, { edge: "left" })),
     createElement("main", { id: "chat" }),
@@ -104,4 +105,19 @@ it("without the top edge there is no top zone, and leaving full screen through t
     await act(async () => { document.documentElement.dispatchEvent(new MouseEvent("mouseleave", { clientY: 0 })); });
     expect(readEdgePull().open.top).toBe(false);
   } finally { document.documentElement.removeAttribute("data-window-fullscreen"); }
+});
+
+it("with Open panels on hover off, no edge pulls a panel in; Keep open and its shortcut still do", async () => {
+  await show({ hover: false });
+  expect(container.querySelector("[data-edge-zone]"), "no edge takes the cursor").toBeNull();
+  expect(container.querySelector("[data-edge-line]")).toBeNull();
+  await press({ key: ".", metaKey: true });
+  expect(readEdgePull().pinned.right, "⌘. still keeps the bot panel open").toBe(true);
+  expect(dispatch).toHaveBeenLastCalledWith({ type: "toggleSettings", open: true });
+});
+
+it("an older server that reports no hover switch keeps the edges", async () => {
+  await show({ hover: true });
+  expect(zone("left")).not.toBeNull();
+  expect(zone("right")).not.toBeNull();
 });

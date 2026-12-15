@@ -4741,6 +4741,8 @@
   "browser.point.drawing": "Zeichnung",
   "settings.features.promotions": "Werbenachrichten",
   "settings.features.promotionsLine": "Upgrade-Angebote und gesponserte Nachrichten anzeigen.",
+  "settings.features.edgePull": "Bereiche beim Überfahren öffnen",
+  "settings.features.edgePullLine": "Ruht der Mauszeiger am linken oder rechten Fensterrand, gleitet die Seitenleiste oder das Bot-Panel herein.",
   "settings.features.suggestedReplies": "Antwortvorschläge",
   "settings.features.suggestedRepliesLine": "Schlägt nach einer Bot-Antwort vor, was du als Nächstes schreiben könntest. Die KI des Bots schreibt ihn mit ihrem kleinsten Modell, das verbraucht etwas von deinem Abo oder API-Guthaben.",
   "composer.placeholder.newThread": "Einen Thread in {name} beginnen",

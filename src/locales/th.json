@@ -12491,6 +12491,8 @@
   "browser.point.drawing": "ภาพวาด",
   "settings.features.promotions": "ข้อความโปรโมชัน",
   "settings.features.promotionsLine": "แสดงข้อเสนออัปเกรดและข้อความที่ได้รับการสนับสนุน",
+  "settings.features.edgePull": "เปิดแผงเมื่อวางเมาส์",
+  "settings.features.edgePullLine": "วางเคอร์เซอร์ที่ขอบซ้ายหรือขวาของหน้าต่างเพื่อเลื่อนแถบด้านข้างหรือแผงบอทเข้ามา",
   "settings.features.suggestedReplies": "คำตอบแนะนำ",
   "settings.features.suggestedRepliesLine": "หลังบอทตอบกลับ ให้แนะนำสิ่งที่คุณอาจพูดต่อ AI ของบอทจะเขียนคำแนะนำด้วยโมเดลที่เล็กที่สุด ซึ่งใช้สิทธิ์ในแพ็กเกจหรือเครดิต API เล็กน้อย",
   "settings.features.skillsLibrary": "คลัง skill",

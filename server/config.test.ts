@@ -57,6 +57,11 @@ const reloaded = (patch: object, cfg: AppConfig = {}) =>
   changedInstanceIds(engineLaunches(instanceConfigs(cfg), {}), engineLaunches(instanceConfigs({ ...cfg, ...patch } as AppConfig), {}));
 
 describe("configuration boundaries", () => {
+  it("keeps the optional Open panels on hover switch in stored config and patches", () => {
+    expect(parseStoredConfig({ features: { edgePull: false } }).features).toEqual({ edgePull: false });
+    expect(parseConfigPatch({ features: { edgePull: true } }).features).toEqual({ edgePull: true });
+    expect(() => parseConfigPatch({ features: { edgePull: "off" } })).toThrow();
+  });
   it("keeps the optional promotions preference in stored config and patches", () => {
     expect(parseStoredConfig({ features: { promotions: false } }).features).toEqual({ promotions: false });
     expect(parseConfigPatch({ features: { promotions: true } }).features).toEqual({ promotions: true });

@@ -8085,6 +8085,8 @@
   "browser.point.drawing": "그림",
   "settings.features.promotions": "프로모션 메시지",
   "settings.features.promotionsLine": "업그레이드 제안과 후원 메시지를 표시합니다.",
+  "settings.features.edgePull": "마우스를 올리면 패널 열기",
+  "settings.features.edgePullLine": "창의 왼쪽 또는 오른쪽 가장자리에 커서를 두면 사이드바나 봇 패널이 나타납니다.",
   "settings.features.suggestedReplies": "답장 제안",
   "settings.features.suggestedRepliesLine": "봇이 답한 뒤 다음에 할 말을 제안합니다. 봇의 AI가 가장 작은 모델로 작성하므로 요금제나 API 크레딧을 조금 사용합니다.",
   "settings.features.error": "저장하지 못했어요. 연결을 확인하고 다시 시도해 주세요.",

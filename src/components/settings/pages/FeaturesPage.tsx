@@ -13,6 +13,7 @@ const COPY: Record<Feature, { title: LocaleKey; line: LocaleKey }> = {
   suggestedReplies: { title: "settings.features.suggestedReplies", line: "settings.features.suggestedRepliesLine" },
   skillsLibrary: { title: "settings.features.skillsLibrary", line: "settings.features.skillsLibraryLine" },
   promotions: { title: "settings.features.promotions", line: "settings.features.promotionsLine" },
+  edgePull: { title: "settings.features.edgePull", line: "settings.features.edgePullLine" },
 };
 
 /** One switch kept in this place's config.json; shown once its server says it knows the switch. */
@@ -53,6 +54,8 @@ export function FeaturesPage() {
       <SettingsRows>
         <FeatureRow name="skillBurger" />
         <FeatureRow name="threadTabs" />
+        {/* The edges only pull panels in Simple. */}
+        {!ctx.advanced && <FeatureRow name="edgePull" />}
         <FeatureRow name="suggestedReplies" />
         {ctx.advanced && <FeatureRow name="skillsLibrary" />}
         <FeatureRow name="promotions" />

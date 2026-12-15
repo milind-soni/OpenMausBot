@@ -6882,6 +6882,8 @@
   "browser.point.drawing": "Dibujo",
   "settings.features.promotions": "Mensajes promocionales",
   "settings.features.promotionsLine": "Mostrar ofertas de mejora de plan y mensajes patrocinados.",
+  "settings.features.edgePull": "Abrir paneles al pasar el cursor",
+  "settings.features.edgePullLine": "Al dejar el cursor en el borde izquierdo o derecho de la ventana, se despliega la barra lateral o el panel del bot.",
   "settings.features.suggestedReplies": "Respuestas sugeridas",
   "settings.features.suggestedRepliesLine": "Cuando un bot responde, sugiere lo que podrías decir después. La propia IA del bot la escribe con su modelo más pequeño, que consume un poco de tu plan o crédito de API.",
   "settings.features.error": "No se pudo guardar. Revisa tu conexión e inténtalo de nuevo.",

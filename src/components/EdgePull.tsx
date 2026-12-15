@@ -6,6 +6,7 @@ import {
   armEdge, disarmEdge, dismissEdges, EDGES, edgeShown, leaveEdge, openEdge, readEdgePull, setEdgePin, stayOnEdge, toggleEdgePin, useEdgePull, type Edge,
 } from "@/lib/edge-pull";
 import { t } from "@/lib/i18n";
+import { useFeature } from "@/lib/use-feature";
 import { isMacPlatform } from "@/lib/keyboard-shortcuts";
 import { useStoreDispatch } from "@/state/store-select";
 
@@ -57,8 +58,9 @@ const LINE: Record<Edge, string> = { top: "inset-x-[120px] top-0 h-px", left: "i
  * `captionRoom`: the Windows caption buttons' width at the top right, which no edge covers.
  */
 export function EdgePull({ top, botPanel, canOpenBotPanel, captionRoom = 0 }: { top: boolean; botPanel: boolean; canOpenBotPanel: boolean; captionRoom?: number }) {
-  const pull = useEdgePull(), dispatch = useStoreDispatch();
-  const edges = EDGES.filter((edge) => edge !== "top" || top), withTop = useRef(top);
+  const pull = useEdgePull(), dispatch = useStoreDispatch(), hover = useFeature("edgePull");
+  // Open panels on hover off (Settings → Features): no edge takes the cursor; Keep open, its shortcuts and clicks still work.
+  const edges = hover ? EDGES.filter((edge) => edge !== "top" || top) : [], withTop = useRef(top);
   withTop.current = top;
 
   useEffect(() => {

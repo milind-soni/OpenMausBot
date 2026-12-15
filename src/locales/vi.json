@@ -6361,6 +6361,8 @@
   "browser.point.drawing": "Hình vẽ",
   "settings.features.promotions": "Thông báo quảng bá",
   "settings.features.promotionsLine": "Hiển thị ưu đãi nâng cấp và thông báo được tài trợ.",
+  "settings.features.edgePull": "Mở bảng khi rê chuột",
+  "settings.features.edgePullLine": "Để con trỏ ở cạnh trái hoặc phải của cửa sổ sẽ trượt thanh bên hoặc bảng bot ra.",
   "settings.features.suggestedReplies": "Câu trả lời gợi ý",
   "settings.features.suggestedRepliesLine": "Sau khi bot trả lời, gợi ý điều bạn có thể nói tiếp. AI của chính bot viết nó bằng mô hình nhỏ nhất, dùng một ít gói hoặc tín dụng API của bạn.",
   "settings.features.error": "Không thể lưu. Hãy kiểm tra kết nối rồi thử lại.",

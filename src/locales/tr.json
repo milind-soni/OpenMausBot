@@ -6369,6 +6369,8 @@
   "browser.point.drawing": "Çizim",
   "settings.features.promotions": "Tanıtım mesajları",
   "settings.features.promotionsLine": "Plan yükseltme tekliflerini ve sponsorlu mesajları göster.",
+  "settings.features.edgePull": "Üzerine gelince panelleri aç",
+  "settings.features.edgePullLine": "İmleci pencerenin sol veya sağ kenarında tutmak kenar çubuğunu ya da bot panelini açar.",
   "settings.features.suggestedReplies": "Önerilen yanıtlar",
   "settings.features.suggestedRepliesLine": "Bir bot yanıt verdikten sonra sıradaki mesajınızı önerir. Botun kendi yapay zekâsı bunu en küçük modeliyle yazar; bu, planınızdan veya API kredinizden biraz kullanır.",
   "settings.features.error": "Kaydedilemedi. Bağlantını kontrol edip tekrar dene.",

@@ -4556,6 +4556,8 @@
   "browser.point.drawing": "Малюнок",
   "settings.features.promotions": "Рекламні повідомлення",
   "settings.features.promotionsLine": "Показувати пропозиції перейти на вищий тариф і спонсорські повідомлення.",
+  "settings.features.edgePull": "Відкривати панелі під час наведення",
+  "settings.features.edgePullLine": "Якщо затримати курсор біля лівого чи правого краю вікна, висувається бічна панель або панель бота.",
   "settings.features.suggestedReplies": "Запропоновані відповіді",
   "settings.features.suggestedRepliesLine": "Після відповіді бота пропонує, що ви можете написати далі. Її пише ШІ самого бота найменшою моделлю, це трохи витрачає ваш тариф або кредит API.",
   "settings.features.error": "Не вдалося зберегти. Перевірте з'єднання і спробуйте ще раз.",

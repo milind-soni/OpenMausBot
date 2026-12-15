@@ -2089,6 +2089,8 @@
   "browser.point.area": "ناحیه",
   "browser.point.drawing": "نقاشی",
   "settings.features.promotions": "پیام‌های تبلیغاتی",
+  "settings.features.edgePull": "باز کردن پنل‌ها با نگه‌داشتن نشانگر",
+  "settings.features.edgePullLine": "نگه‌داشتن نشانگر روی لبهٔ چپ یا راست پنجره، نوار کناری یا پنل ربات را باز می‌کند.",
   "settings.features.suggestedReplies": "پاسخ‌های پیشنهادی",
   "settings.features.error": "ذخیره نشد. اتصال خود را بررسی کنید و دوباره تلاش کنید.",
   "devices.reach.sameWifi": "در همان Wi-Fi",

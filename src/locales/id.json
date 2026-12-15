@@ -13112,6 +13112,8 @@
   "browser.point.drawing": "Gambar",
   "settings.features.promotions": "Pesan promosi",
   "settings.features.promotionsLine": "Tampilkan penawaran peningkatan dan pesan bersponsor.",
+  "settings.features.edgePull": "Buka panel saat kursor diarahkan",
+  "settings.features.edgePullLine": "Menaruh kursor di tepi kiri atau kanan jendela memunculkan bilah sisi atau panel bot.",
   "settings.features.suggestedReplies": "Saran balasan",
   "settings.features.suggestedRepliesLine": "Setelah bot membalas, sarankan apa yang mungkin Anda katakan berikutnya. AI milik bot menulisnya dengan model terkecilnya, yang menggunakan sedikit kuota paket atau kredit API Anda.",
   "settings.features.skillsLibrary": "Pustaka skill",

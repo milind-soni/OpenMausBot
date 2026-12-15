@@ -7569,6 +7569,8 @@
   "browser.point.drawing": "Rysunek",
   "settings.features.promotions": "Wiadomości promocyjne",
   "settings.features.promotionsLine": "Pokaż oferty zmiany planu na wyższy i wiadomości sponsorowane.",
+  "settings.features.edgePull": "Otwieraj panele po najechaniu",
+  "settings.features.edgePullLine": "Zatrzymanie kursora przy lewej lub prawej krawędzi okna wysuwa pasek boczny lub panel bota.",
   "settings.features.suggestedReplies": "Proponowane odpowiedzi",
   "settings.features.suggestedRepliesLine": "Po odpowiedzi bota proponuje, co możesz napisać dalej. Pisze ją AI bota najmniejszym modelem, co zużywa trochę Twojego planu lub środków API.",
   "settings.features.error": "Nie udało się zapisać. Sprawdź połączenie i spróbuj ponownie.",

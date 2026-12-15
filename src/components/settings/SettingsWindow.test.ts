@@ -299,6 +299,18 @@ describe("Settings → Features", () => {
     expect(html).not.toContain("Room feed");
   });
 
+  it("shows Open panels on hover in Simple, where the edges pull panels in, and saves it off; Advanced has no edges", async () => {
+    const { api } = await import("@/state/store");
+    fixture.config = { features: { edgePull: true } };
+    expect(render("features")).toContain("Open panels on hover");
+    expect(featureSwitches()).toEqual({ edgePull: true });
+    fixture.switches.find((props) => (props as { "data-feature-switch"?: string })["data-feature-switch"] === "edgePull")!.onClick!({} as never);
+    expect(api).toHaveBeenCalledWith("/api/config", { method: "PATCH", body: JSON.stringify({ features: { edgePull: false } }) });
+    fixture.advanced = true;
+    fixture.switches.length = 0;
+    expect(render("features")).not.toContain("Open panels on hover");
+  });
+
   it("saves Skill Burger off in the place's config.json", async () => {
     const { api } = await import("@/state/store");
     fixture.config = { features: { skillBurger: true, threadTabs: false } };

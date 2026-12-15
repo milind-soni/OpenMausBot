@@ -12824,6 +12824,8 @@
   "browser.point.drawing": "描画",
   "settings.features.promotions": "プロモーションメッセージ",
   "settings.features.promotionsLine": "アップグレードの案内やスポンサーからのメッセージを表示します。",
+  "settings.features.edgePull": "ホバーでパネルを開く",
+  "settings.features.edgePullLine": "ウィンドウの左端または右端にカーソルを置くと、サイドバーまたはボットパネルが表示されます。",
   "settings.features.suggestedReplies": "返信の提案",
   "settings.features.suggestedRepliesLine": "ボットの返信のあとに、次に送りそうな一言を提案します。ボット自身の AI がいちばん小さいモデルで書くため、プランや API クレジットを少し使います。",
   "settings.features.skillsLibrary": "スキルライブラリー",

@@ -13456,6 +13456,8 @@
   "browser.point.drawing": "Drawing",
   "settings.features.promotions": "Promotional messages",
   "settings.features.promotionsLine": "Show upgrade offers and sponsored messages.",
+  "settings.features.edgePull": "Open panels on hover",
+  "settings.features.edgePullLine": "Resting the cursor on the window's left or right edge slides the sidebar or bot panel in.",
   "settings.features.suggestedReplies": "Suggested replies",
   "settings.features.suggestedRepliesLine": "After a bot replies, suggest what you might say next. The bot's own AI writes it with its smallest model, which uses a little of your plan or API credit.",
   "settings.features.skillsLibrary": "Skills library",

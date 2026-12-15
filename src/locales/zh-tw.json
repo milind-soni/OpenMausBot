@@ -10783,6 +10783,8 @@
   "browser.point.drawing": "繪圖",
   "settings.features.promotions": "促銷訊息",
   "settings.features.promotionsLine": "顯示升級優惠與贊助訊息。",
+  "settings.features.edgePull": "游標停留時開啟面板",
+  "settings.features.edgePullLine": "將游標停在視窗左側或右側邊緣時，側邊欄或機器人面板會滑出。",
   "settings.features.suggestedReplies": "建議回覆",
   "settings.features.suggestedRepliesLine": "機器人回覆後，建議你接下來可能要說的話。由機器人自己的 AI 用其最小的模型撰寫，會用掉少量方案或 API 額度。",
   "settings.features.error": "無法儲存。請檢查連線後再試一次。",
