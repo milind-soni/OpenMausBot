@@ -649,7 +649,8 @@ test("a team plan's trial on the add sheet is the Admin's word on what adding on
   assert.deepEqual(plans({ canAdd: true, trialDays: { team: 1, business: 0 } }, offer(pro, team, business)), [pro, { ...team, trialDays: 1 }, business]);
   // A first Cloud's offer (an ended Cloud's session) says 7 days; adding one starts none: none is said, so today's charge is.
   assert.deepEqual(plans({ canAdd: true, trialDays: { team: 0 } }, offer({ ...pro, trialDays: 7 }, { ...team, trialDays: 7 }, { ...business, trialDays: 7 })),
-    [{ ...pro, trialDays: 7 }, team, business], "a team plan the Admin doesn't name has none");
+    [{ ...pro, trialDays: 7 }, team, { ...business, trialUnknown: true }], "a team plan the Admin doesn't name: not known, so neither is said");
+  assert.deepEqual(plans({ canAdd: true, trialDays: {} }, offer(team)), [{ ...team, trialUnknown: true }]);
   assert.deepEqual(plans({ canAdd: false, blocked: "cap", trialDays: { team: 3 } }, offer(team)), [{ ...team, trialDays: 3 }]);
   // An older Admin, or a word this app doesn't know: a team plan's trial and today's charge are not known, so neither is said.
   assert.deepEqual(plans(null, offer(pro, { ...team, trialDays: 1 })), [pro, { ...team, trialUnknown: true }]);
