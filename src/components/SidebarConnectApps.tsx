@@ -8,7 +8,6 @@ import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { loadAppCards } from "./bot-settings/useBotApps";
 import { preloadConnectedApps } from "@/lib/connected-apps";
 import { bundledLogo } from "@/lib/app-marks";
-import { useRemoteIcons } from "@/lib/privacy-switches";
 import { AppMark, LetterTile, remoteIconSources, type ToolkitCard } from "./ServiceIcon";
 import { SIMPLE_TOP_BUTTON } from "./SidebarSimpleTop";
 
@@ -51,9 +50,8 @@ function useSidebarApps(): SidebarApps {
 }
 
 function AppFaceIcon({ face, className }: { face: AppFace; className?: string }) {
-  const remote = useRemoteIcons();
   const logo = bundledLogo(face);
-  const sources = remoteIconSources(face, remote);
+  const sources = remoteIconSources(face);
   const [failed, setFailed] = useState(0);
   const src = sources[failed];
   return (
