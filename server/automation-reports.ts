@@ -217,6 +217,17 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     store.patchMessage(threadId, copy.id, { card: { ...card }, automation });
   };
 
+  /** A copied sign-in, connection or credential line whose original card has settled. */
+  const settledWaitingLine = (message: Message) =>
+    (message.kind === "signin" || message.kind === "connector" || message.kind === "secret") && !message.automation && waitingCardText(message) === null;
+
+  const clearWaitingLineCopy = (threadId: string, copy: Message) => {
+    const line = copy.automation;
+    if (!line?.needsYou) return;
+    const { needsYou: _settled, ...automation } = line;
+    store.patchMessage(threadId, copy.id, { automation });
+  };
+
   const reconcileQuestionCopies = (runs: RoutineRun[]) => {
     const runsById = new Map<string, RoutineRun>();
     const resultsThreads = new Set<string>();
@@ -236,6 +247,22 @@ export function createAutomationReports(deps: AutomationReportDeps) {
         const original = store.messagesFor(run.threadId).find((message) => message.id === line.copyOf);
         const card = original && settledQuestion(original);
         if (card) settleQuestionCopy(threadId, run.threadId, copy, card);
+      }
+    }
+  };
+
+  /** The same check for copied sign-in, connection and credential lines, which are plain text lines. */
+  const reconcileWaitingLineCopies = (runs: RoutineRun[]) => {
+    for (const run of runs) {
+      if (run.target !== "bot" || !run.threadId || !store.taskByThread(run.botId, run.threadId)) continue;
+      const target = destination(run);
+      if (!target) continue;
+      for (const copy of store.messagesFor(target.threadId)) {
+        const line = copy.automation;
+        if (!line?.needsYou || !line.copyOf || copy.kind !== "text" || line.runId !== run.id) continue;
+        if (run.threadId !== line.executionThreadId) continue;
+        const original = store.messagesFor(run.threadId).find((message) => message.id === line.copyOf);
+        if (original && settledWaitingLine(original)) clearWaitingLineCopy(target.threadId, copy);
       }
     }
   };
@@ -332,6 +359,7 @@ export function createAutomationReports(deps: AutomationReportDeps) {
         resumed = true;
         const runs = manager.listRuns().reverse();
         reconcileQuestionCopies(runs);
+        reconcileWaitingLineCopies(runs);
         for (const run of runs) {
           if (run.report?.state !== "pending" || waiting.has(run.id)) continue;
           waiting.set(run.id, run.status === "failed" ? { kind: "failure", run, detail: run.error ?? "" } : { kind: "reply", run });
@@ -377,7 +405,9 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     const source = store.taskByThread(run.botId, change.threadId);
     if (!source) return;
     const settled = change.type === "message.patch" ? settledQuestion(message) : undefined;
-    if (!settled && source.routineRunId !== run.id) return;
+    // Like a settled question, a copied waiting line follows its card after the person continued the run's conversation.
+    const settledLine = change.type === "message.patch" && settledWaitingLine(message);
+    if (!settled && !settledLine && source.routineRunId !== run.id) return;
     const target = destination(run);
     if (!target) return;
     if (change.type === "message") {
@@ -393,10 +423,7 @@ export function createAutomationReports(deps: AutomationReportDeps) {
       return;
     }
     if (option && JSON.stringify(copy.card) !== JSON.stringify(message.card)) store.patchMessage(target.threadId, copy.id, { card: { ...message.card! } });
-    if (!option && copy.automation?.needsYou && !waitingCardText(message)) {
-      const { needsYou: _settled, ...line } = copy.automation;
-      store.patchMessage(target.threadId, copy.id, { automation: line });
-    }
+    if (!option && copy.automation?.needsYou && !waitingCardText(message)) clearWaitingLineCopy(target.threadId, copy);
   });
 
   return {

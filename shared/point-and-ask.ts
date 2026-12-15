@@ -54,6 +54,17 @@ export type PointPictureView =
   | { id: number; bytes: Uint8Array; width: number; height: number }
   | { id: number; error: "no-access" | "failed"; asked?: boolean };
 
+/** A finished screen recording (electron/point-recording.mjs): the pick a send carries, the frames its steps name, and
+ * the video to play back here. Its files are already deleted; only these bytes are left. */
+export interface PointRecordingView {
+  id: number;
+  pick: import("./demonstration").DemonstrationPick;
+  frames: Array<{ name: string; bytes: Uint8Array }>;
+  /** The recording as an mp4, or null when it could not be read. */
+  video: Uint8Array | null;
+  app: string | null;
+}
+
 /** What was said while a capture was made, by the capture's number. */
 export interface PointWordsView {
   id: number;
@@ -62,28 +73,32 @@ export interface PointWordsView {
 
 export type PointCardMessage =
   | { kind: "capture"; value: PointCaptureView }
+  | { kind: "recording"; value: PointRecordingView }
   | { kind: "words"; value: PointWordsView }
   /** The input's own mic: the words so far (`partial`), or the last ones. */
   | { kind: "dictation"; value: { text?: string; partial?: boolean } }
   | { kind: "dictation-end"; value: { code?: number; reason?: string } }
-  /** The first use's speech model is downloading: how far, or null once it is in or gone. */
-  | { kind: "voice-ready"; value: { percent: number | null } }
+  /** The first use's speech model is downloading: how far and its size, or null once it is in or gone. */
+  | { kind: "voice-ready"; value: { percent: number | null; megabytes?: number } }
+  | { kind: "voice-error"; value: { reason: "permission" | "download" | "transcription" } }
   | { kind: "picture"; value: PointPictureView }
   | { kind: "access"; value: { screenRecording: boolean; asked: boolean } }
   /** The input closed: the next capture starts afresh. */
   | { kind: "reset"; value: undefined };
 
 /** What `window.ogb.pointCaptures` hears: a capture, its picture, or `drop` for a capture the input took after all. */
-export type PointMainMessage = Extract<PointCardMessage, { kind: "capture" | "picture" | "words" }> | { kind: "drop"; value: { id: number } };
+export type PointMainMessage = Extract<PointCardMessage, { kind: "capture" | "recording" | "picture" | "words" }> | { kind: "drop"; value: { id: number } };
 
-/** `window.ogb.pointCaptures` (this app's own page only): the callback hears each capture and picture while this app's
- * window is in front, and answers true only once a single bot's message box that can be seen took a capture as a chip;
- * any other answer, or none in time, sends the capture to the input. */
+/** `window.ogb.pointCaptures` (this app's own page only): the callback hears each capture, recording and picture while
+ * this app's window is in front, and answers true only once a single bot's message box that can be seen took a capture
+ * or a recording as a chip; any other answer, or none in time, sends it to the input. */
 export type PointCapturesBridge = (callback: (message: PointMainMessage) => boolean | Promise<boolean>) => () => void;
 
 /** `window.pointCard`, the input page's own bridge (electron/point-preload.cjs). */
 export interface PointCardBridge {
   listen(callback: (message: PointCardMessage) => void): () => void;
+  /** Captures still needed by the draft or an unfinished send. Only releases IDs up to the last capture received. */
+  retain?(ids: number[], through: number): void;
   close(): void;
   /** The page's size, its shadow included. */
   size(width: number, height: number): void;
@@ -95,5 +110,7 @@ export interface PointCardBridge {
   allowScreen(): void;
   /** The input's mic on or off: it hears with the model in use, else the system's recognizer. */
   dictate(on: boolean): void;
+  /** Stops the default voice-model download while keeping any already downloaded bytes. */
+  cancelVoiceDownload?(): void;
   openInApp(botId: string, threadId: string): void;
 }

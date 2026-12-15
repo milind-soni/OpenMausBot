@@ -244,11 +244,37 @@ describe("the pill's conversations menu", () => {
     }
   });
 
-  it("keeps the menu for a bot with one thread: that thread, New conversation and About", () => {
+  it("pins the open thread from the menu, and unpins it once pinned", () => {
+    render(pepper(THREADS, "trip"));
+    act(() => trigger().click());
+    expect(q('[data-menu-key="pin-thread"]')!.textContent).toBe("Pin thread");
+    act(() => q('[data-menu-key="pin-thread"]')!.click());
+    expect(sent()).toEqual([{ type: "updateTask", botId: "pepper", threadId: "trip", patch: { pinned: true } }]);
+    act(() => root?.unmount()); root = null; document.body.innerHTML = ""; dispatch.mockClear();
+    render(pepper(THREADS, "launch"));
+    act(() => trigger().click());
+    expect(q('[data-menu-key="pin-thread"]')!.textContent).toBe("Unpin thread");
+    act(() => q('[data-menu-key="pin-thread"]')!.click());
+    expect(sent()).toEqual([{ type: "updateTask", botId: "pepper", threadId: "launch", patch: { pinned: false } }]);
+  });
+
+  it("offers no Pin on a blank new chat, or to a view-only person", () => {
+    for (const [bot, why] of [
+      [pepper(THREADS, "new-chat-1"), "a blank new chat"],
+      [{ ...pepper(THREADS, "trip"), yourAccess: "view" } as Bot, "view only"],
+    ] as const) {
+      render(bot);
+      act(() => trigger().click());
+      expect(q('[data-menu-key="pin-thread"]'), why).toBeNull();
+      act(() => root?.unmount()); root = null; document.body.innerHTML = "";
+    }
+  });
+
+  it("keeps the menu for a bot with one thread: that thread, Pin, New conversation and About", () => {
     render(pepper([task("sales", "Weekly sales", 5)], "sales"));
     expect(q("[data-chathead-conversation]")).toBeNull();
     act(() => trigger().click());
-    expect([...document.querySelectorAll("[data-menu-key]")].map((row) => row.getAttribute("data-menu-key"))).toEqual(["thread:sales", "new-thread", "about"]);
+    expect([...document.querySelectorAll("[data-menu-key]")].map((row) => row.getAttribute("data-menu-key"))).toEqual(["thread:sales", "pin-thread", "new-thread", "about"]);
     act(() => q('[data-menu-key="about"]')!.click());
     expect(onToggle).toHaveBeenCalledOnce();
   });

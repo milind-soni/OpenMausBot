@@ -1,3 +1,5 @@
+import type { GroupRecord, Store } from "./store.ts";
+
 export interface RoomPostRecord {
   botId: string;
   text: string;
@@ -34,6 +36,26 @@ const BREAKER_COOLDOWN_MS = 5 * 60_000;
 const ESCALATE_WINDOW_MS = 5 * 60_000;
 const ESCALATE_MAX = 2;
 const RETENTION_MS = Math.max(SENDER_WINDOW_MS, DUPLICATE_WINDOW_MS, RING_WINDOW_MS, ESCALATE_WINDOW_MS);
+
+/**
+ * Read fresh every time, in the current thread and every post's own thread active within the window, since a person may answer a post there.
+ * A line stamped via the HTTP API does not count, so a bot cannot re-arm the ceiling it just spent; nor does a thread a scheduled run opened with its prompt.
+ */
+export function lastHumanRoomMessageAt(
+  store: Pick<Store, "groupTasks" | "messagesFor">,
+  group: Pick<GroupRecord, "id" | "threadId">,
+  now: number,
+): number | undefined {
+  const recent = store.groupTasks(group.id).filter((task) => now - (task.updatedAt ?? task.createdAt) < ESCALATE_WINDOW_MS);
+  let latest: number | undefined;
+  for (const threadId of new Set([group.threadId, ...recent.map((task) => task.threadId)])) {
+    const messages = store.messagesFor(threadId);
+    if (threadId !== group.threadId && messages[0]?.peerPost === undefined) continue;
+    const human = messages.findLast((message) => message.role === "user" && message.kind === "text" && !message.via);
+    if (human && (latest === undefined || human.at > latest)) latest = human.at;
+  }
+  return latest;
+}
 
 export function emptyRoomPostBudget(): RoomPostBudget {
   return { posts: [] };

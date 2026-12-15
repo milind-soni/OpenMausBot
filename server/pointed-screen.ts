@@ -40,12 +40,13 @@ export const screenPickSchema = z.object({
   path: z.array(z.tuple([coordinate, coordinate, z.number().int().min(0).max(LIMITS.duration)])).min(2).max(LIMITS.path).optional(),
   element: element.optional(),
   startElement: element.optional(),
+  pictureRect: rect.optional(),
   picture: z.string().min(1).max(LIMITS.picture).optional(),
   note: z.string().max(POINT_LIMITS.note * 2).optional(),
   said: said.optional(),
 }).strict().refine((pick) => (pick.what === "trail") === Boolean(pick.path));
 
-const NOTE = "While writing this message the person pointed at their own screen, outside OpenMausBot. Each picture named is attached: the display as they saw it, with the pointer's path drawn as a line that is red where it started and turns amber toward where it was let go, or a pointer mark at a spot they held still. Places are display points from the display's top left. The app may have changed since.";
+const NOTE = "While writing this message the person pointed at their own screen, outside OpenMausBot. Each picture named is attached: the display as they saw it (or the picture crop specified below), with the pointer's path drawn as a line that is red where it started and turns amber toward where it was let go, or a pointer mark at a spot they held still. Places are display points from the display's top left. The app may have changed since.";
 
 const pt = (value: number) => Math.round(value);
 
@@ -87,7 +88,7 @@ function line(pick: ScreenPick, number: number): string {
   const path = pick.path ? `; path (x, y, ms): ${pick.path.map(([x, y, ms]) => `${pt(x)},${pt(y)},${ms}`).join(" ")}` : "";
   const end = described(pick.element);
   const start = described(pick.startElement);
-  const picture = pick.picture ? `; picture: ${clean(pick.picture, LIMITS.picture)}` : "";
+  const picture = pick.picture ? `; picture: ${clean(pick.picture, LIMITS.picture)}${pick.pictureRect ? `; picture crop: x ${pt(pick.pictureRect.x)}, y ${pt(pick.pictureRect.y)}, ${pt(pick.pictureRect.width)}×${pt(pick.pictureRect.height)} display points` : ""}` : "";
   const kind = pick.what === "trail" ? "a trail drawn" : "a spot held";
   return `${number}. ${kind} on a ${display}, ${at}${path}; ${app}${window}${start ? `; element where it started: ${start}` : ""}${end ? `; element ${pick.what === "trail" ? "where it ended" : "there"}: ${end}` : ""}${picture}${spokenLine(pick.said)}`;
 }

@@ -39,7 +39,7 @@ vi.mock("@/components/EngineLibrary", () => ({ engineReady: (instance: { snapsho
 import { AppNotices } from "./AppNotices";
 import { Select } from "./Select";
 import { TwoPlacesCard } from "./TwoPlacesCard";
-import { CLOUD_INTRO, CLOUD_OFFER_NOTICE, EARLIER_WHATS_NEW_NOTICE, GROK_MOVE_NOTICE, launchNotice, localDay, MODELGO_CARD_NOTICE, MODELGO_OFFER_NOTICE, OLDER_WHATS_NEW_NOTICE, PREVIOUS_WHATS_NEW_NOTICE, PRODUCT_HUNT_NOTICE, PRODUCT_HUNT_UNTIL, PRODUCT_HUNT_URL, STAR_NOTICE, TEAMS_NOTICE, WHATS_NEW_NOTICE, TEAM_NEWS_NOTICE } from "@/lib/notices";
+import { ADPLUG_CARD_NOTICE, CLOUD_INTRO, CLOUD_OFFER_NOTICE, EARLIER_WHATS_NEW_NOTICE, GROK_MOVE_NOTICE, launchNotice, localDay, MODELGO_CARD_NOTICE, MODELGO_OFFER_NOTICE, OLDER_WHATS_NEW_NOTICE, PREVIOUS_WHATS_NEW_NOTICE, PRODUCT_HUNT_NOTICE, PRODUCT_HUNT_UNTIL, PRODUCT_HUNT_URL, STAR_NOTICE, TEAMS_NOTICE, WHATS_NEW_NOTICE, TEAM_NEWS_NOTICE } from "@/lib/notices";
 import { track } from "@/lib/analytics";
 import { takeServerSetup } from "@/lib/server-setup-request";
 import { ADVANCED_MODE_KEY, setAdvancedMode } from "@/lib/interface-mode";
@@ -145,7 +145,7 @@ const press = (label: string) => {
 const FIRST_REPLY = [{ tasks: [{ threadId: "first", usage: { turns: 1 } }] }];
 let session: Map<string, string>;
 const returning = () => { f.state.bots = [{ tasks: [{ threadId: "t", createdAt: 1, usage: { turns: 2 } }] }]; };
-const launchCardsSeen = () => { desk.saved = { seen: [WHATS_NEW_NOTICE] }; storage.set(WHATS_NEW_NOTICE, "1"); storage.set(TEAMS_NOTICE, "1"); storage.set(MODELGO_OFFER_NOTICE, "1"); storage.set(MODELGO_CARD_NOTICE, "1"); storage.set(CLOUD_OFFER_NOTICE, "1"); storage.set(GROK_MOVE_NOTICE, "1"); storage.set(PRODUCT_HUNT_NOTICE, "1"); storage.set(SIMPLE_MODE_PROMPT_KEY, "1"); };
+const launchCardsSeen = () => { desk.saved = { seen: [WHATS_NEW_NOTICE] }; storage.set(WHATS_NEW_NOTICE, "1"); storage.set(TEAMS_NOTICE, "1"); storage.set(MODELGO_OFFER_NOTICE, "1"); storage.set(MODELGO_CARD_NOTICE, "1"); storage.set(ADPLUG_CARD_NOTICE, "1"); storage.set(CLOUD_OFFER_NOTICE, "1"); storage.set(GROK_MOVE_NOTICE, "1"); storage.set(PRODUCT_HUNT_NOTICE, "1"); storage.set(SIMPLE_MODE_PROMPT_KEY, "1"); };
 const hints = () => f.state.config.onboarding.hintsSeen as string[];
 /** What's new's slides on screen, in order (every slide is drawn; only the one on screen is live). */
 const slidesOf = (html: string) => [...html.matchAll(/data-whats-new-slide="(\w+)"/g)].map(match => match[1]);
@@ -2106,6 +2106,132 @@ describe("ModelGo's sponsor card, once more on its own", () => {
     press("Not now"); await flush();
     const welcome = vi.mocked(api).mock.calls.filter(([path]) => path === "/api/me/welcome").map(([, init]) => JSON.parse(String((init as RequestInit).body)));
     expect(welcome).toEqual([{ hints: [MODELGO_CARD_NOTICE] }]);
+    expect(await relaunch()).not.toContain(TITLE);
+  });
+});
+
+describe("AdPlug's partner card, once for everyone after the update", () => {
+  const TITLE = "AdPlug is now in MausBot", CARD = 'data-notice="adplug-offer"';
+  const LINE = "Google Ads, Meta Ads (Facebook and Instagram), LinkedIn Ads, Microsoft Ads (Bing) and Reddit Ads in one connection: reports, campaigns, budgets, keywords and audiences.";
+  const URL_EXACT = "https://www.adplug.app/?utm_source=MausBot&utm_medium=app&utm_campaign=partnership";
+  const due = () => { storage.delete(ADPLUG_CARD_NOTICE); };
+  const events = () => vi.mocked(track).mock.calls.filter(([name]) => name === "adplug_offer").map(([, props]) => props);
+  const escape = () => tree().find(node => node.type === "aside")!.props.onKeyDown({ key: "Escape", preventDefault() {}, stopPropagation() {} });
+  const gone = async () => {
+    expect(render()).toBe("");
+    expect(storage.get(ADPLUG_CARD_NOTICE)).toBe("1"); expect(hints()).toContain(ADPLUG_CARD_NOTICE); expect(desk.saved?.seen).toContain(ADPLUG_CARD_NOTICE);
+    expect(await launch(), "a reload").not.toContain(TITLE);
+    expect(await relaunch(), "a later launch").not.toContain(TITLE);
+  };
+  beforeEach(due);
+
+  it("shows once to someone who saw What's new and ModelGo's card: the logo, the line, Partner, Visit AdPlug, Set up in Apps, Not now and close", async () => {
+    const shown = await launch();
+    for (const text of [TITLE, LINE, "Partner", "Visit AdPlug", "Set up in Apps", "Not now"]) expect(shown).toContain(text);
+    expect(shown).toContain(CARD); expect(shown).not.toContain('aria-modal="true"'); expect(shown).toMatch(/<img[^>]+logo/);
+    expect(tree().filter(node => node.type === "button"), "close, Visit, Set up, Not now").toHaveLength(4);
+    expect(launchNotice()).toBe(ADPLUG_CARD_NOTICE);
+    expect(events()).toEqual([{ action: "shown" }]);
+    expect(await settle(), "stays up, counted once").toContain(TITLE);
+    expect(events()).toHaveLength(1);
+  });
+
+  it("Visit AdPlug opens exactly the partnership's tracked address, and ends it for good on every record", async () => {
+    await launch(); press("Visit AdPlug"); await flush();
+    expect(window.ogb!.openExternal).toHaveBeenCalledWith(URL_EXACT);
+    expect(events().at(-1)).toEqual({ action: "visit" });
+    expect(hints(), "nothing else counted seen with it").not.toContain(MODELGO_CARD_NOTICE);
+    await gone();
+  });
+
+  it("Set up in Apps opens Apps, and ends it for good", async () => {
+    await launch(); press("Set up in Apps"); await flush();
+    expect(f.dispatch).toHaveBeenCalledWith({ type: "togglePlugins", open: true, surface: "apps" });
+    expect(events().at(-1)).toEqual({ action: "set_up" });
+    await gone();
+  });
+
+  it("Not now and close (the X or Escape) record their action and end it for good", async () => {
+    await launch(); press("Not now"); await flush();
+    expect(events().at(-1)).toEqual({ action: "not_now" });
+    await gone();
+    due(); desk = desktopMachine(); f.state.config.onboarding.hintsSeen = hints().filter(id => id !== ADPLUG_CARD_NOTICE);
+    expect(await relaunch()).toContain(TITLE);
+    escape(); await flush();
+    expect(events().at(-1)).toEqual({ action: "close" });
+    await gone();
+  });
+
+  it("shares seen across this desktop's pages and the place's record", async () => {
+    desk.saved = { seen: [WHATS_NEW_NOTICE, ADPLUG_CARD_NOTICE] };
+    expect(await launch(), "the desktop's record").not.toContain(TITLE);
+    desk.saved = { seen: [WHATS_NEW_NOTICE] };
+    f.state.config.onboarding.hintsSeen = [...hints(), ADPLUG_CARD_NOTICE];
+    expect(await relaunch(), "the server's record").not.toContain(TITLE);
+  });
+
+  it("one promo a launch: with ModelGo's card due too, AdPlug takes this launch and ModelGo waits for the next", async () => {
+    storage.delete(MODELGO_CARD_NOTICE);
+    const first = await launch();
+    expect(first).toContain(CARD); expect(first).not.toContain('data-notice="modelgo-offer"');
+    press("Not now"); await flush();
+    expect(render(), "no second card in its launch").toBe("");
+    const next = await relaunch();
+    expect(next).toContain('data-notice="modelgo-offer"'); expect(next).not.toContain(CARD);
+  });
+
+  it("a new install: never over the welcome, the first chat or in the welcome's own launch; once on the next launch", async () => {
+    f.state.bots = [];
+    f.state.config.onboarding = { ...EMPTY_ONBOARDING };
+    expect(await launch(), "the welcome is due").not.toContain(TITLE);
+    f.state.welcomeOpen = true;
+    f.state.config.onboarding = { ...EMPTY_ONBOARDING, completedAt: "2026-12-14", version: 1, hintsSeen: [...withTourFinished(undefined), MET_CHIEF_HINT] };
+    expect(await settle(), "the welcome is open").not.toContain(TITLE);
+    f.state.welcomeOpen = false; markWelcomeFinished();
+    f.state.bots = [{ tasks: [{ threadId: "first" }] }];
+    expect(await settle(), "the first chat, before its first reply").not.toContain(TITLE);
+    f.state.bots = structuredClone(FIRST_REPLY);
+    expect(await settle(), "the welcome's own launch").not.toContain(TITLE);
+    expect(storage.get(ADPLUG_CARD_NOTICE), "still owed").toBeUndefined();
+    expect(await relaunch(), "the next launch").toContain(TITLE);
+  });
+
+  it("never in the launch MausBot's first-launch card took, nor over a live call", async () => {
+    markLaunchDialog("mausbot");
+    expect(await launch(), "MausBot's card took the launch").not.toContain(TITLE);
+    f.state.liveCall = { status: "active" };
+    expect(await relaunch(), "a live call").not.toContain(TITLE);
+    f.state.liveCall = undefined;
+    expect(await relaunch()).toContain(TITLE);
+  });
+
+  it("never on a branded build or with promotional messages off; an organization's rules for providers do not hide it", async () => {
+    f.brand = "file";
+    expect(await launch(), "white-label").not.toContain(TITLE);
+    f.brand = "default";
+    f.state.config.features = { promotions: false };
+    expect(await relaunch(), "promotional messages off").not.toContain(TITLE);
+    delete f.state.config.features;
+    f.state.config.managedPolicy = { organizationName: "Acme", companyModelsOnly: true, allowedEngines: "all" };
+    expect(await relaunch()).toContain(TITLE);
+    expect(storage.get(ADPLUG_CARD_NOTICE), "none of those counted it seen").toBeUndefined();
+  });
+
+  it("on a Team Cloud: every person once, in their own record; a member who can't save gets no Set up button", async () => {
+    const TEAM = { id: "team-acme", name: "Acme" };
+    showWindow(MY_CLOUD); snapshot = { status: "none" };
+    viewer = { hosted: true, canSave: false, cloudHome: true, teamRole: "member" };
+    f.state.config = { ...f.state.config, cloudHome: true, team: TEAM, onboarding: { ...f.state.config.onboarding, hintsSeen: [...hints(), TEAM_NEWS_NOTICE] } };
+    vi.mocked(api).mockImplementation(async (path, init) => {
+      if (path === "/api/me/welcome") return { welcome: { hints: JSON.parse(String((init as RequestInit).body)).hints } };
+      if (path === "/api/config" && !init) return { ...f.state.config, onboarding: { ...f.state.config.onboarding, hintsSeen: [...hints(), ADPLUG_CARD_NOTICE] } };
+      throw new Error(`not the team's record: ${path}`);
+    });
+    const html = await relaunch();
+    expect(html, "a member").toContain(TITLE); expect(html).not.toContain("Set up in Apps");
+    press("Not now"); await flush();
+    const welcome = vi.mocked(api).mock.calls.filter(([path]) => path === "/api/me/welcome").map(([, init]) => JSON.parse(String((init as RequestInit).body)));
+    expect(welcome).toEqual([{ hints: [ADPLUG_CARD_NOTICE] }]);
     expect(await relaunch()).not.toContain(TITLE);
   });
 });
