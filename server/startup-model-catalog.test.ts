@@ -731,6 +731,56 @@ describe("startup model catalogs", () => {
     }
   });
 
+  it("retries an opencode.json edit after a snapshot supersedes its discovery with a changed Go login", async () => {
+    seedBots();
+    vi.spyOn(procs, "execCli").mockImplementation((_cli, _args, _options, callback) => callback(null, "2.3.1"));
+    const instanceId = "opencode-live-go-login";
+    const checkedAt = Math.floor(Date.now() / 1000) * 1000 - 60_000;
+    writeStartupModelCache(instanceId, CACHED, { checkedAt });
+    const heldRead = deferredCatalog();
+    const loadCatalog = vi.fn(async () => FRESH).mockImplementationOnce(() => heldRead.promise);
+    let clock = Date.now();
+    const driver = createOpenCodeDriver(loadCatalog, { everyMs: Infinity, liveLists: [], now: () => clock });
+    const home = mkdtempSync(join(tmpdir(), "omb-opencode-go-login-"));
+    const registry = new ProviderRegistry([driver]);
+    const listed = async () => (await registry.describe()).find((row) => row.instanceId === instanceId);
+    let pendingList: ReturnType<typeof listed> | undefined;
+    try {
+      const configDir = join(home, "opencode");
+      mkdirSync(configDir);
+      const configPath = join(configDir, "opencode.json");
+      const save = (model: string, offsetSeconds: number) => {
+        writeFileSync(configPath, JSON.stringify({ model }));
+        const mtime = checkedAt / 1000 + offsetSeconds;
+        utimesSync(configPath, mtime, mtime);
+      };
+      const login = (key: string) => writeFileSync(join(configDir, "auth.json"), JSON.stringify({ "opencode-go": { type: "api", key } }));
+      save("opencode-go/old", -5);
+      login("fixture-old");
+      await registry.load({
+        [instanceId]: { driver: "opencodeGo", environment: { HOME: home, XDG_CONFIG_HOME: home, XDG_DATA_HOME: home, OPENCODE_AUTH_CONTENT: "" } },
+      });
+      const instance = registry.get(instanceId)!;
+      save("opencode-go/new", 5);
+      pendingList = listed();
+      await vi.waitFor(() => expect(loadCatalog).toHaveBeenCalledTimes(1));
+      login("fixture-new");
+      expect(await instance.snapshot()).toMatchObject({ state: "available", authenticated: true });
+      heldRead.release(CACHED);
+      expect(await pendingList).toMatchObject({ models: { default: "", options: [] }, modelsUnconfirmed: true });
+      expect((await listed())?.modelsUnconfirmed).toBe(true);
+      expect(loadCatalog).toHaveBeenCalledTimes(1);
+      clock += 61_000;
+      expect((await listed())?.models).toEqual(FRESH);
+      expect(loadCatalog).toHaveBeenCalledTimes(2);
+    } finally {
+      heldRead.release(CACHED);
+      await pendingList?.catch(() => {});
+      await registry.disposeAll();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   it("lists an unchanged opencode.json from the saved list without waiting for a start-up read still running", async () => {
     seedBots();
     const instanceId = "opencode-live-unchanged";

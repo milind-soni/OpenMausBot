@@ -53,8 +53,7 @@ export function acpModelCatalog(input: {
     const owner = prepared?.context;
     const stale = () => owner?.superseded || owner?.cache !== cache;
     if (!resolve || stale()) return;
-    // Stamped with the time the read began: a config edited while it ran is still newer than the saved list.
-    const observedAt = Date.now();
+    const readStartedAt = Date.now();
     try {
       const resolved = await resolve(fresh, prepared?.env);
       if (stale()) return;
@@ -78,7 +77,7 @@ export function acpModelCatalog(input: {
       modelReadFailed(models);
       try { problem = input.explain?.(error) ?? "failed"; } catch { problem = "failed"; }
     }
-    try { writeStartupModelCache(instanceId, models, { observedAt }); } catch {}
+    try { writeStartupModelCache(instanceId, models, { observedAt: readStartedAt }); } catch {}
   };
 
   const readBeganAt = () => current?.beganAt ?? lastBeganAt;

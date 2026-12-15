@@ -839,7 +839,6 @@ describe("OpenCode catalog discovery from the ACP session", () => {
       writeFileSync(modelsFile, "anthropic/claude-sonnet-5,opencode/big-pickle");
       const priced = await discoverOpenCodeModels(env, FAKE_CLI);
       expect(priced.default).toBe("opencode/big-pickle");
-      // Same env, so the discovery cache still holds the priced list; an empty file makes both probes miss.
       writeFileSync(modelsFile, "");
       const stoodIn = await discoverOpenCodeModels(env, FAKE_CLI);
       expect(stoodIn).not.toBe(priced);

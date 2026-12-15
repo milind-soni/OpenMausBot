@@ -16,7 +16,6 @@ export const STARTUP_MODEL_CACHE_FRESH_MS = 6 * 60 * 60_000;
 /** Engines opened since this server started: opening one again means its key or settings just changed. */
 const openedThisRun = new Set<string>();
 const invalidated = new Set<string>();
-/** checkedAt last read or written for this instance in this process. Undefined until either happens. */
 const notedCheckedAt = new Map<string, number | null>();
 
 export function startupModelCachePath(instanceId: string): string | null {
@@ -101,7 +100,6 @@ export function unconfirmedModelCatalog(catalog: ModelCatalog): void {
 
 const failedReads = new WeakSet<ModelCatalog>();
 
-/** The list a read answered with is not the engine's current one: the read failed and an earlier list (or none) stood in. */
 export function modelReadFailed(catalog: ModelCatalog): void {
   failedReads.add(catalog);
 }
@@ -114,7 +112,6 @@ export function modelReadIsUnconfirmed(catalog: ModelCatalog): boolean {
   return unconfirmed.has(catalog);
 }
 
-/** Keeps the failed and unconfirmed marks of `from` on `to`, for a copy made of a read's list (a merge, a spread). */
 export function carryModelReadMarks(from: ModelCatalog, to: ModelCatalog): void {
   if (from === to) return;
   if (failedReads.has(from)) failedReads.add(to);
