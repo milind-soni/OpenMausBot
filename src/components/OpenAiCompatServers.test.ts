@@ -74,7 +74,7 @@ describe("other OpenAI-compatible servers", () => {
 
 describe("adding another OpenAI-compatible server", () => {
   const KEY = "sk-ZZtestSECRET0123456789";
-  type Props = { children?: ReactNode; servers?: unknown; type?: string; onChange?: (event: { target: { value?: string; checked?: boolean } }) => void; onClick?: () => void; "aria-label"?: string };
+  type Props = { children?: ReactNode; servers?: unknown; type?: string; value?: unknown; onChange?: (event: { target: { value?: string; checked?: boolean } }) => void; onClick?: () => void; "aria-label"?: string };
   const nodes = (tree: ReactNode): Array<ReactElement<Props>> =>
     Children.toArray(tree).flatMap((child) => isValidElement<Props>(child) ? [child, ...nodes(child.props.children)] : []);
   const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
