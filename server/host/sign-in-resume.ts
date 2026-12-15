@@ -65,6 +65,8 @@ export interface SignInResumeDeps {
   released?(wait: SignInWait): void;
   now?: () => number;
   after?: (ms: number, run: () => void) => void;
+  /** Runs `run` once a wait's resume window has ended. */
+  expireAfter?: (ms: number, run: () => void) => void;
   log?: (line: string) => void;
 }
 
@@ -78,6 +80,7 @@ export function createSignInResume(deps: SignInResumeDeps) {
   const now = deps.now ?? Date.now;
   const log = deps.log ?? ((line: string) => console.warn(line));
   const after = deps.after ?? ((ms: number, run: () => void) => { setTimeout(run, ms).unref?.(); });
+  const expireAfter = deps.expireAfter ?? ((ms: number, run: () => void) => { setTimeout(run, ms).unref?.(); });
   let waiting: SignInWait[] = [];
   let notices: SignedOutNotice[] = [];
   const sending = new Set<SignInWait>();
@@ -127,6 +130,16 @@ export function createSignInResume(deps: SignInResumeDeps) {
     }
     prune();
   }
+
+  /** A wait the resume window ends drops then, whether or not anything says the AI is signed in by that time. */
+  const expireLater = (wait: SignInWait): void => {
+    expireAfter(Math.max(0, wait.failedAt + RESUME_WINDOW_MS - now()), () => {
+      const expired = prune();
+      for (const gone of expired) releaseWaitActivity(gone);
+      if (expired.length) save();
+    });
+  };
+  for (const wait of waiting) expireLater(wait);
 
   const save = (): void => {
     if (!deps.file) return;
@@ -257,6 +270,7 @@ export function createSignInResume(deps: SignInResumeDeps) {
       save();
       for (const other of replaced) deps.released?.(other);
       deps.held?.(wait);
+      expireLater(wait);
       return signedInSince(wait.selection.instanceId, wait.failedAt) ? pass(wait.selection.instanceId) : undefined;
     },
     /** A signed-out notice row a conversation shows. */

@@ -189,12 +189,12 @@ export type ChatNoticeKey = keyof typeof CHAT_NOTICE;
 
 let product = "MausBot";
 
-/** The product's name a notice's `{app}` stands for: server/brand.ts's productName, set once the brand is read. */
+/** The product's name a notice's `{app}` stands for, once the brand is read. */
 export function setNoticeProduct(name: string): void {
   product = name;
 }
 
-/** `params` with `app` added when `key`'s words name the product, so a client and a phone word it as the server did. */
+/** `params` with the product's name, when `key`'s words name it: a client and a phone then word it as the server did. */
 export function productParams<Params extends ServerTextParams>(key: ChatNoticeKey, params?: Params): Params | undefined {
   return CHAT_NOTICE[key].includes("{app}") && !(params && Object.hasOwn(params, "app")) ? { ...params, app: product } as unknown as Params : params;
 }

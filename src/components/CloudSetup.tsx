@@ -142,7 +142,7 @@ export function CloudSetup({ viewer, welcomeShown = false }: { viewer: WelcomeVi
   const shown = stage === "shown";
   useEffect(() => {
     if (welcoming) wasShown.current = false;
-    else if (stage === "shown") wasShown.current = !setUpApartFromSignIn;
+    else if (stage === "shown" && !setUpApartFromSignIn) wasShown.current = true;
     else if (stage === "done" && wasShown.current) { wasShown.current = false; setFinale(true); }
   }, [stage, welcoming, setUpApartFromSignIn]);
   if (finale) return <CloudReady routine={routine} onDone={() => setFinale(false)} />;

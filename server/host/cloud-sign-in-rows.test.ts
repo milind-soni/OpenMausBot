@@ -104,6 +104,30 @@ describe("a Cloud's failed turn that wants its AI signed in there", () => {
     expect(w.tool(secondRow.id).name).toBe("error: Claude isn't signed in on My Cloud yet. Once you sign in, your message is sent again by itself.");
   });
 
+  it("names the AI the turn ran on, which an image turn may have routed away from the bot's own", () => {
+    const w = world();
+    w.add({ role: "user", kind: "text", text: "What is in this picture?" });
+    const failed = w.add({ tool: failedTurnTool("Not logged in", { setup: true }) });
+    w.signIn.ran("t", "gemini");
+    w.signIn.turnFailed("t", "claude");
+    expect(w.tool(failed.id).nameParams).toEqual({ name: "gemini" });
+  });
+
+  it("keeps a plan the account lacks as its own refusal", () => {
+    const w = world();
+    const paid = w.add({ tool: failedTurnTool("Grok Build needs a paid plan. Upgrade this account or sign in with a different one.", { setup: true, text: { key: "chat.notice.grokBuildPaidPlan" } }) });
+    w.signIn.turnFailed("t", "grokBuild");
+    expect(w.tool(paid.id).nameCode).toBe("chat.notice.grokBuildPaidPlan");
+  });
+
+  it("never promises to send again a line from a call, which is never sent again", () => {
+    const w = world();
+    const spoken = w.add({ role: "user", kind: "text", text: "Draft the plan", via: "call" } as Partial<Message>);
+    const failed = w.add({ tool: w.signIn.refusedAtStart(failedTurnTool("Claude is signed out.", { setup: true }), signedOut(), "claude") });
+    w.signIn.waitRecorded({ botId: "kai", threadId: "t", messageId: spoken.id });
+    expect(w.tool(failed.id).nameCode).toBe("chat.notice.cloudNotSignedIn");
+  });
+
   it("reads nothing of a conversation that is gone", () => {
     const w = world();
     let read = 0;

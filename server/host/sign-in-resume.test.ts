@@ -140,6 +140,16 @@ describe("createSignInResume", () => {
     w.tick(RESUME_WINDOW_MS + 1);
     await expiring.signedIn("claude");
     expect(released).toHaveBeenLastCalledWith(late.wait);
+
+    const ends: Array<{ ms: number; run: () => void }> = [];
+    const quietly = w.stuck("t-quiet");
+    const unattended = createSignInResume({ ...w.deps, held, released, expireAfter: (ms, run) => { ends.push({ ms, run }); } });
+    unattended.waiting(quietly.wait);
+    expect(ends.map((end) => end.ms)).toEqual([RESUME_WINDOW_MS]);
+    w.tick(RESUME_WINDOW_MS + 1);
+    ends[0]!.run();
+    expect(released, "the resume window ends with no sign-in at all").toHaveBeenLastCalledWith(quietly.wait);
+    expect(unattended.holds("t-quiet")).toBe(false);
   });
 
   it("does nothing while the AI itself does not say it is signed in, and acts on the next sign-in", async () => {

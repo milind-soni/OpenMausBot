@@ -6,8 +6,7 @@
  * comes), paused for now, or too little left for this one request. */
 export type TrialCreditRefusal = "used_up" | "ended" | "paused" | "too_low";
 
-/** The trial credit's engine as a person reads its name. Its limits are the trial's, so its words never say they are
- * not the person's plan. */
+/** The trial credit's engine as a person reads its name. */
 export const TRIAL_CREDIT_NAME = "Trial credit · Claude";
 
 export const TRIAL_CREDIT_REFUSED: Record<TrialCreditRefusal, string> = {
