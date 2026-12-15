@@ -766,6 +766,8 @@ describe("what a browser in the sandbox is kept from", () => {
       expect(localSchemeRefusal({ name: "agent_browser_open", arguments: { url } }), url).toBe(LOCAL_SCHEME_REFUSAL);
     }
     expect(localSchemeRefusal({ name: "agent_browser_tab_new", arguments: { options: { url: "file:///tmp/x" } } })).toBe(LOCAL_SCHEME_REFUSAL);
+    const deep = (value: unknown, levels: number): unknown => levels === 0 ? value : { a: deep(value, levels - 1) };
+    expect(localSchemeRefusal({ name: "agent_browser_batch", arguments: deep("file:///tmp/x", 8) }), "eight levels deep").toBe(LOCAL_SCHEME_REFUSAL);
     expect(localSchemeRefusal({ name: "agent_browser_open", arguments: { url: "https://example.com/file:x" } })).toBeNull();
     expect(localSchemeRefusal({ name: "agent_browser_snapshot", arguments: {} })).toBeNull();
   });
