@@ -5,7 +5,7 @@ import { BotAvatar } from "@/components/Avatar";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { MAUS_COLORS, type MausState } from "@/lib/mascot";
-import { CALENDAR_SLOT_MINUTES } from "@/lib/routine-calendar";
+import { CALENDAR_SLOT_MINUTES, calendarCardHeight, calendarTop, HOUR_HEIGHT } from "@/lib/routine-calendar";
 import { partlyDone, routineHeldNote, routineRunLabel } from "@/lib/routine-display";
 import type { RoutineRunStatus } from "@/lib/routines";
 import { intervalLabel, niceTime } from "@/lib/schedule-label";
@@ -13,7 +13,7 @@ import type { BotApartFromTurns, GroupApartFromTurns } from "@/state/apart-from-
 import type { CalendarEventItem } from "../RoutineCalendarPage";
 import { EVENT_DRAG_TYPE } from "./LimitResetMarkers";
 
-export const HOUR_HEIGHT = 64;
+export { HOUR_HEIGHT };
 
 export function statusState(status: RoutineRunStatus): MausState {
   if (status === "running") return "working";
@@ -71,7 +71,7 @@ export const CalendarEventCard = memo(function CalendarEventCard({
   const schedule = isCall ? item.call.schedule : routine?.schedule;
   const recurring = Boolean(schedule && schedule.type !== "once");
   const intervalCadence = schedule?.type === "interval" ? intervalLabel(schedule.everyMinutes) : null;
-  const height = Math.max(16, (previewDuration / 60) * HOUR_HEIGHT);
+  const height = calendarCardHeight(previewDuration);
   const fit = cardLayout(height);
   const who = isCall ? t(ownerBots.length === 1 ? "routines.botCountOne" : "routines.botCountMany", { count: ownerBots.length }) : room ? room.name : primary?.name;
   const details = [name, niceTime(item.at), who, intervalCadence, paused ? (routine && routineHeldNote(routine)) ?? t("routines.pausedSchedule") : statusLabel].filter(Boolean).join(" · ");
@@ -132,7 +132,7 @@ export const CalendarEventCard = memo(function CalendarEventCard({
       style={{
         insetInlineStart: `calc(${(layout.column / layout.columns) * (layout.share ?? 1) * 100}% + 2px)`,
         width: `calc(${((layout.share ?? 1) * 100) / layout.columns}% - 4px)`,
-        top: `${((new Date(item.at).getHours() * 60 + new Date(item.at).getMinutes()) / 60) * HOUR_HEIGHT}px`,
+        top: `${calendarTop(item.at)}px`,
         height: `${height}px`,
         background: `color-mix(in srgb, ${color} ${paused ? 6 : 16}%, var(--color-card))`,
         borderColor: `color-mix(in srgb, ${color} 40%, transparent)`,
