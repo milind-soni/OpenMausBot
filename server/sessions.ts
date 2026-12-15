@@ -71,6 +71,8 @@ const sessionSchema = z.object({
   expiresAt: z.number(),
   userId: z.string().max(256).optional(),
   email: z.string().max(320).optional(),
+  /** Server-issued authentication provenance; never accepted from message requests. */
+  authMethod: z.literal("entra-oidc").optional(),
   /** `portal`: set only by the internal verified-portal issuance path. `team`: the Admin's signed member claim on a
    * Team Cloud. Never by email or pairing input. */
   membershipAuthority: z.enum(["portal", "team"]).optional(),

@@ -50,21 +50,28 @@ const draw = (bot: Bot, config: Partial<NonNullable<AppState["config"]>> = { tea
 };
 const row = (text: string) => [...container.querySelectorAll<HTMLElement>("[data-message-row]")].find((element) => element.textContent?.includes(text))!;
 
-it("shows a teammate's line in a shared chat as theirs, with their name, and only the viewer's own in their bubble", () => {
+it("shows both people's names in a shared chat and keeps the viewer's own bubble style", () => {
   setColorUserBubbles(true);
   draw(luna([line("o1", { name: "Olive", id: "p_olive" }, "plant is memory-Fernando"), line("a1", { name: "Ada", id: "p_ada" }, "noted")]));
   const olive = row("plant is memory-Fernando");
   expect(olive.textContent).toContain("Olive");
   expect(olive.querySelector("[data-chat-bubble]")!.className).not.toContain("user-bubble-colored");
   const own = row("noted");
-  expect(own.textContent).not.toContain("Ada");
+  expect(own.textContent).toContain("Ada");
   expect(own.querySelector("[data-chat-bubble]")!.className).toContain("user-bubble-colored");
 });
 
-it("names a teammate's line on a shared server without a team, and not the viewer's own", () => {
+it("names a teammate and the viewer on a shared server without a team", () => {
   draw(luna([line("o1", { name: "Olive", id: "p_olive" }, "plant is memory-Fernando"), line("a1", { name: "Ada", id: "p_ada" }, "noted")]), {});
   expect(row("plant is memory-Fernando").textContent).toContain("Olive");
-  expect(row("noted").textContent).not.toContain("Ada");
+  expect(row("noted").textContent).toContain("Ada");
+});
+
+it("keeps the viewer's labelled prompt editable", () => {
+  draw(luna([line("a1", { name: "Ada", id: "p_ada" }, "noted")]), {});
+  const composer = document.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${t("composer.placeholder.bot", { name: "Luna" })}"]`)!;
+  flushSync(() => composer.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true })));
+  expect([...document.querySelectorAll<HTMLTextAreaElement>("textarea")].some((area) => area !== composer && area.value === "noted")).toBe(true);
 });
 
 it("sets a person's name in the same type as a bot's name", () => {

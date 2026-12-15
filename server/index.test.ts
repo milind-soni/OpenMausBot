@@ -1649,7 +1649,7 @@ describe("harness HTTP API", () => {
     const cleanup: string[] = [bot.id];
     try {
 
-    const theirs = await person.call("POST", `/api/bots/${bot.id}/messages`, { text: "from the paired person" });
+    const theirs = await person.call("POST", `/api/bots/${bot.id}/messages`, { text: "from the paired person", sender: { id: "p_spoofed", name: "Spoofed" } });
     expect(theirs.status).toBe(202);
     expect(theirs.body.message).toMatchObject({ role: "user", sender: { name: "Safari on Mac" } });
 

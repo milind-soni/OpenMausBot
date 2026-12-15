@@ -96,7 +96,8 @@ export const RoomTextMessage = memo(function RoomTextMessage({
   const mentionPerson = useMemo(() => ({ profileName }), [profileName]);
   const user = m.role === "user";
   const reactor = useReactor();
-  const speaker = otherSpeaker(m, reactor !== "user" ? reactor : null);
+  const viewer = reactor !== "user" ? reactor : null;
+  const speaker = otherSpeaker(m, viewer, { sharedChat: viewer !== null });
   const rawText = user ? (m.text ?? "") : stripLeakedSystemHarnessMessages(m.text ?? "");
   const cited = user && m.text ? splitTranscriptCitations(m.text) : null;
   const attachments = user && m.text ? splitTranscriptAttachments(cited?.display ?? m.text) : null;
