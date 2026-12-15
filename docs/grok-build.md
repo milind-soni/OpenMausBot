@@ -107,9 +107,12 @@ second Grok engine next to Grok Build. It runs xAI's official `grok` CLI over
 ACP on the person's own grok.com (SuperGrok) sign-in, which the app starts only
 with `grok login --device-auth`. It exists because a SuperGrok subscriber's
 linked Grok Build account is Free, and Grok Build's backend refuses Free
-accounts. MausBot checks whether the CLI's sign-in file (`~/.grok/auth.json`)
-exists without reading its contents. It asks `grok models` whether the login
-still works.
+accounts.
+
+By default, MausBot checks for the CLI's sign-in file at `~/.grok/auth.json`.
+If `GROK_HOME` has a value, it checks `$GROK_HOME/auth.json` instead. MausBot
+checks that the file exists without reading its contents and asks `grok models`
+whether the login still works.
 
 For an enabled SuperGrok account with usage metering on and a sign-in file
 present, MausBot runs `grok usage --json`. **Settings → Spending → Plan usage**
