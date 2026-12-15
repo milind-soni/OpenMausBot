@@ -12,6 +12,7 @@ import environments from "./environments.cjs";
 import { CHECKOUT_SOURCES } from "./cloud-account.mjs";
 import { cleanCloudListName, CLOUD_SWATCHES, cloudSetupProgress, cloudState, olderRelease, otherOwnClouds, ownCloud, signedInServers, stepProgress, swatchColor } from "./cloud-list.mjs";
 import { machineSetup } from "./cloud-home.mjs";
+import { CLOUD_TEAM_TIERS } from "./cloud-team-plan.mjs";
 import { listedLook, placeLook, railPaint, SIGNED_IN } from "./place-look.mjs";
 import { withAccounts } from "./rail-accounts.mjs";
 import { placeReach } from "./place-reach.mjs";
@@ -114,6 +115,21 @@ export function railPlaces({ saved, home = null, mine = null, state = null, offe
 }
 
 /** What buying another Cloud looks like from a page: no account, address or checkout page, only what the sheet says. */
+/**
+ * The plans as ＋ sells another Cloud: a team plan's free trial is the Admin's word on what adding one starts now for this
+ * account (`trialDays` from its session's `addTrialDays`; none: charged from today), whatever the offer said, since the offer
+ * is a first Cloud's. An older Admin doesn't say, so a team plan then has no trial and says nothing of one or of today
+ * (`trialUnknown`). Every other plan as the offer has it.
+ */
+function addPlans(offer, trialDays) {
+  if (!offer) return null;
+  return { ...offer, plans: offer.plans.map(plan => {
+    if (!CLOUD_TEAM_TIERS.includes(plan.tier)) return plan;
+    const { trialDays: _offered, ...rest } = plan, days = trialDays && Object.hasOwn(trialDays, plan.tier) ? trialDays[plan.tier] : 0;
+    return trialDays ? { ...rest, ...(days > 0 ? { trialDays: days } : {}) } : { ...rest, trialUnknown: true };
+  }) };
+}
+
 export function addCloudView(state, offer) {
   const connected = state?.status === "connected" ? state : null;
   if (!connected) return { signedIn: false };
@@ -128,7 +144,7 @@ export function addCloudView(state, offer) {
     signedIn: true, hasCloud: has, supported: Boolean(clouds),
     canAdd: Boolean(clouds) && connected.addCloud?.canAdd !== false,
     ...(connected.addCloud?.canAdd === false ? { blocked: connected.addCloud.blocked } : {}),
-    offer: offer ?? null, count: Math.max(owned.length, has ? 1 : 0),
+    offer: addPlans(offer ?? null, connected.addCloud?.trialDays ?? null), count: Math.max(owned.length, has ? 1 : 0),
     ...(connected.organizations ? { organizations: { canAdd: connected.organizations.canAdd, count: connected.organizations.count, max: connected.organizations.max,
       ...(connected.organizations.blocked ? { blocked: connected.organizations.blocked } : {}) } } : {}),
     ...(home ? { home: { name: home.name, color: swatchColor(home.color) } } : {}),
