@@ -46,6 +46,32 @@ it("lays its words out in the field's own box, never a rounded copy of its width
   }
 });
 
+it("takes the field's border widths and the text settings a browser resets on a textarea", async () => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  document.head.appendChild(document.createElement("style")).textContent =
+    ".framed { border-style: solid; border-width: 1px 2px 3px 4px; text-transform: uppercase; text-align: center }";
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => {
+    root.render(createElement(MentionTextarea, { inputRef: createRef<HTMLTextAreaElement>(), peers: [], className: "framed", value: "hello", onChange: () => {} }));
+  });
+  const mirror = document.querySelector<HTMLElement>(".mention-editor-mirror")!.style;
+  expect([mirror.borderTopWidth, mirror.borderRightWidth, mirror.borderBottomWidth, mirror.borderLeftWidth]).toEqual(["1px", "2px", "3px", "4px"]);
+  expect([mirror.textTransform, mirror.textAlign]).toEqual(["uppercase", "center"]);
+  act(() => root.unmount());
+});
+
+it("shows and edits the line breaks a textarea keeps, whatever the value it is given", async () => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  const inputRef = createRef<HTMLTextAreaElement>();
+  await act(async () => {
+    root.render(createElement(MentionTextarea, { inputRef, peers: [], value: "one\r\ntwo\rthree", onChange: () => {} }));
+  });
+  expect(inputRef.current!.value).toBe("one\ntwo\nthree");
+  expect(document.querySelector(".mention-editor-mirror")!.textContent).toBe("one\ntwo\nthree\n");
+  act(() => root.unmount());
+});
+
 /** A field 8px of padding plus 24px a line, as tall as its `style.height` once set. */
 function fakeHeights(lines: () => number) {
   const box = (input: HTMLTextAreaElement) => (input.style.height && input.style.height !== "auto" ? parseFloat(input.style.height) : 32);
