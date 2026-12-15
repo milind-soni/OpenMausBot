@@ -33,6 +33,11 @@ describe("lastExchange", () => {
     expect(lastExchange([ask("u", "go"), reply("b", LONG, { stoppedBy: "person" })])).toBeNull();
   });
 
+  it("keeps a short reply that asks something, since a quick answer is what helps there", () => {
+    expect(lastExchange([ask("u", "ask me apples or oranges"), reply("b", "Apples or oranges?")])).toEqual({ ask: "ask me apples or oranges", askId: "u", reply: "Apples or oranges?", replyId: "b" });
+    expect(lastExchange([ask("u", "send it"), reply("b", "Sent. Anything else?")])?.replyId).toBe("b");
+  });
+
   it("keeps the end of a very long reply", () => {
     const long = `${"start ".repeat(1_000)}the end`;
     const found = lastExchange([ask("u", "write a lot"), reply("b", long)]);

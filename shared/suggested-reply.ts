@@ -48,8 +48,8 @@ function interactive(row: SuggestionRow): boolean {
 }
 
 /** The person's last message and the bot's finished plain reply to it, or null when there is nothing to suggest after:
- * no reply yet, a card or choice to answer, an automated or another bot's ask, a stopped reply, or one too short to
- * answer ("Done."). */
+ * no reply yet, a card or choice to answer, an automated or another bot's ask, a stopped reply, or a statement too
+ * short to answer ("Done."). */
 export function lastExchange(rows: readonly SuggestionRow[]): LastExchange | null {
   const askAt = rows.findLastIndex((row) => row.role === "user" && row.kind === "text" && !row.aside);
   if (askAt < 0) return null;
@@ -59,7 +59,9 @@ export function lastExchange(rows: readonly SuggestionRow[]): LastExchange | nul
   if (!after.length || after.some((row) => row.role !== "bot" || interactive(row))) return null;
   const reply = after.findLast((row) => row.kind === "text");
   const text = reply?.text?.trim();
-  if (!reply || reply.stoppedBy || !text || text.length < TRIVIAL_CHARS || words(text) < TRIVIAL_WORDS) return null;
+  if (!reply || reply.stoppedBy || !text) return null;
+  // A short question ("Apples or oranges?") is where a quick answer helps most; only short statements are trivial.
+  if (!text.endsWith("?") && (text.length < TRIVIAL_CHARS || words(text) < TRIVIAL_WORDS)) return null;
   return { ask: ask.text.trim().slice(0, ASK_MAX), askId: ask.id, reply: text.length > REPLY_MAX ? `…${text.slice(-REPLY_MAX)}` : text, replyId: reply.id };
 }
 
