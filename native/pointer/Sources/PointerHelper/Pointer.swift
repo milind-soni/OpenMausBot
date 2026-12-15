@@ -35,6 +35,7 @@ final class Pointer {
     private var cardOpen = false
     private var captures = 0
     private let icons = AppIcons()
+    private lazy var recorder = Recorder(hits: hits)
 
     /// `simulated`: development only; holds come over stdin and no key is watched.
     init(ownerPid: pid_t, simulated: Bool) {
@@ -79,6 +80,7 @@ final class Pointer {
             capturer.directory = URL(fileURLWithPath: directory, isDirectory: true)
         case .exclude(let windows):
             capturer.excluded = Set(windows)
+            recorder.exclude(Set(windows))
         case .askScreenAccess:
             // macOS asks once; after that the answer is only changed in System Settings.
             _ = CGRequestScreenCaptureAccess()
@@ -96,6 +98,12 @@ final class Pointer {
             }
         case .voice:
             break
+        case .record(.start(let directory, let stop)):
+            recorder.start(directory: URL(fileURLWithPath: directory, isDirectory: true), stop: stop, excluded: capturer.excluded)
+        case .record(.stop):
+            recorder.stop()
+        case .record(.cancel):
+            recorder.cancel()
         case .quit:
             exit(0)
         }
@@ -163,7 +171,8 @@ final class Pointer {
                 guard holding else { continue }
                 let wasTrail = trail.isTrail
                 moved(to: point)
-                if !wasTrail, trail.isTrail {
+                // While recording the mic is already the narration's.
+                if !wasTrail, trail.isTrail, !recorder.isBusy {
                     timing.trailStarted(at: CACurrentMediaTime())
                     Pipe.send(.voice(.trail(at: CACurrentMediaTime(), startedAt: trail.startedAt)))
                 }
@@ -173,7 +182,7 @@ final class Pointer {
                 trail.add(point, time: CACurrentMediaTime())
                 overlay.fade()
                 timing.released(at: CACurrentMediaTime())
-                release(at: point)
+                if recorder.isRecording { recorder.pointed(at: point, still: !trail.isTrail) } else { release(at: point) }
             case .cancelled(let reason):
                 guard holding else { continue }
                 holding = false

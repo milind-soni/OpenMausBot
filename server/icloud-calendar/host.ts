@@ -1,7 +1,7 @@
 // What server/index.ts needs from the iCloud Calendar connector, in one object: the per-turn mount, the prompt part, the
 // internal MCP handler (per-bot verdict, decision rows) and the Cloud health merge. The tools run here, in the server: the
 // box gets a turn's capability, never the Apple ID's password or a way to iCloud.
-import { ICLOUD_CALENDAR_MCP_SERVER, ICLOUD_CALENDAR_SLUG } from "../../shared/icloud-calendar.ts";
+import { ICLOUD_CALENDAR_MCP_SERVER, ICLOUD_CALENDAR_READ_TOOL_NAMES, ICLOUD_CALENDAR_SLUG } from "../../shared/icloud-calendar.ts";
 import { connectorAccessDecision, describeConnectorScopes, type ConnectorScopes } from "../../shared/connector-scopes.ts";
 import type { ConnectorToolGrant } from "../../shared/wire.ts";
 import { connectorRefusalText, connectorScopeRefusalText, evaluateConnectorTools } from "../connector-verdict.ts";
@@ -83,14 +83,18 @@ export function createICloudCalendarHost(deps: ICloudCalendarHostDeps) {
     toolListing: () => (service.status().state === "unavailable" ? null : { [ICLOUD_CALENDAR_MCP_SERVER]: ICLOUD_CALENDAR_TOOLS.map(({ name, description }) => ({ name, description })) }),
 
     /** The JSON-RPC entry the harness proxy reaches: tools/list (what this bot may run) and tools/call (validate, verdict,
-     * run). Both tools only read, so `readOnly` (work from the person's other place) changes nothing. */
-    async handle(body: unknown, capability: { botId: string; threadId: string }, assertActive: () => void, signal?: AbortSignal): Promise<{ tools: typeof ICLOUD_CALENDAR_TOOLS[number][]; instructions: string } | ICloudCalendarToolResult> {
+     * run). `readOnly`: only the reading tools, and what any other answers (work from the person's other place,
+     * server/bot-link/far-side.ts). */
+    async handle(body: unknown, capability: { botId: string; threadId: string }, assertActive: () => void, signal?: AbortSignal, readOnly?: string): Promise<{ tools: typeof ICLOUD_CALENDAR_TOOLS[number][]; instructions: string } | ICloudCalendarToolResult> {
       const request = (body ?? {}) as { method?: unknown; params?: unknown };
       // Re-read the live bot on every call, so a permission change wins over a request authenticated under the old one.
       const bot = deps.bot(capability.botId);
-      const verdict = (name: string): Verdict => (!allowedHere()
-        ? { ok: false, text: "iCloud Calendar is turned off here by your organisation.", rule: `policy:${ICLOUD_CALENDAR_SLUG}` }
-        : bot ? iCloudCalendarAccess(bot, name) : { ok: false, text: "This bot no longer exists.", rule: "bot" });
+      const verdict = (name: string): Verdict => {
+        if (!allowedHere()) return { ok: false, text: "iCloud Calendar is turned off here by your organisation.", rule: `policy:${ICLOUD_CALENDAR_SLUG}` };
+        if (!bot) return { ok: false, text: "This bot no longer exists.", rule: "bot" };
+        if (readOnly !== undefined && !(ICLOUD_CALENDAR_READ_TOOL_NAMES as readonly string[]).includes(name)) return { ok: false, text: readOnly, rule: "read-only" };
+        return iCloudCalendarAccess(bot, name);
+      };
       if (request.method === "tools/list") {
         assertActive();
         return { tools: ICLOUD_CALENDAR_TOOLS.filter((tool) => verdict(tool.name).ok), instructions: ICLOUD_CALENDAR_INSTRUCTIONS };

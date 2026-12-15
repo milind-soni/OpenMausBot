@@ -119,6 +119,7 @@ public enum PointerEvent: Equatable, Sendable {
     case allow
     case log(String)
     case voice(VoiceEvent)
+    case recording(RecordingEvent)
 
     public var fields: [String: Any] {
         switch self {
@@ -168,6 +169,8 @@ public enum PointerEvent: Equatable, Sendable {
         case .log(let message):
             return ["type": "log", "message": message]
         case .voice(let event):
+            return event.fields
+        case .recording(let event):
             return event.fields
         }
     }
@@ -248,6 +251,7 @@ public enum PointerCommand: Equatable, Sendable {
     /// Development builds started with `--dev-simulated` only: a hold made over stdin instead of the keys.
     case devHold(DevHoldPhase, CGPoint)
     case voice(VoiceCommand)
+    case record(RecordCommand)
 
     public static func parse(_ line: String) -> PointerCommand? {
         guard let data = line.data(using: .utf8),
@@ -284,6 +288,7 @@ public enum PointerCommand: Equatable, Sendable {
                   x.isFinite, y.isFinite else { return nil }
             return .devHold(phase, CGPoint(x: x, y: y))
         default:
+            if let record = RecordCommand.parse(type, object) { return .record(record) }
             return VoiceCommand.parse(type, object).map { .voice($0) }
         }
     }

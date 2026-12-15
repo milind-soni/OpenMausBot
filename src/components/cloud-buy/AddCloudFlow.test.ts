@@ -94,6 +94,31 @@ it("sends where the person started with the checkout, when the sheet was opened 
   expect(bridge.start.mock.calls).toEqual([["pro", "Cloud 2", "blue", "app_whats_new_team"]]);
 });
 
+it("Start a team or Create a team opens at the Team plan while it is sold, with its own tag; Back is the plans; otherwise the plans", async () => {
+  const team = { tier: "team", label: "Team", amount: 4000, trialDays: 3 };
+  for (const source of ["app_whats_new_team", "app_team_menu"] as const) {
+    view = base({ offer: { ...OFFER, plans: [...OFFER.plans, team] } });
+    bridge.start.mockClear();
+    await mount({ source });
+    const name = host.querySelector("[data-cloud-add='extra-name']");
+    expect(name?.textContent, source).toContain("Team · $40/month + tax");
+    expect(name?.textContent, "Team's own trial, as its card says it").toContain("Free for 3 days, then $40/month + tax");
+    expect(name?.textContent).not.toContain("today");
+    await click(buttonNamed("Continue to checkout"));
+    expect(bridge.start.mock.calls).toEqual([["team", "Cloud 2", "blue", source]]);
+    await act(async () => root?.unmount()); root = null;
+  }
+  view = base({ offer: { ...OFFER, plans: [...OFFER.plans, team] } });
+  await mount({ source: "app_team_menu" });
+  await click(buttonNamed("Plans"));
+  expect(host.querySelector("[data-plan-buy='team']"), "Plans goes back to every plan").toBeTruthy();
+  await act(async () => root?.unmount()); root = null;
+  view = base({ offer: { ...OFFER, plans: [...OFFER.plans, team] } });
+  await mount({ source: "app_settings" });
+  expect(host.querySelector("[data-cloud-add='extra-name']"), "anywhere else, the plans").toBeNull();
+  expect(host.querySelector("[data-plan-buy='team']")).toBeTruthy();
+});
+
 it("another Cloud's checkout still open: the sheet follows that one, with its page to reopen, and sign-ups closed is said calmly", async () => {
   await mount();
   await click(host.querySelector("[data-plan-buy='pro']"));

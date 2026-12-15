@@ -85,7 +85,7 @@ export function createPointCard({ BrowserWindow, screen, url, onClose, onMessage
 
   const send = (channel, value) => {
     if (channel === "point-card:access") access = [channel, value];
-    else if (channel === "point-card:capture") {
+    else if (channel === "point-card:capture" || channel === "point-card:recording") {
       told.set(value.id, new Map([[channel, value]]));
       for (const id of [...told.keys()].slice(0, -32)) told.delete(id);
     } else if (value?.id !== undefined) {
@@ -246,8 +246,9 @@ export function createPointCard({ BrowserWindow, screen, url, onClose, onMessage
     prepare() {
       if (!live()) win = create();
     },
-    /** A capture lands in the input as a chip: the input opens under it, or takes it where it already is. */
-    add(capture, view) {
+    /** A capture (or a recording, `kind`) lands in the input as a chip: the input opens under it, or takes it where it
+     * already is. */
+    add(capture, view, kind = "capture") {
       if (!live()) win = create();
       if (!shown) {
         shown = true;
@@ -257,7 +258,7 @@ export function createPointCard({ BrowserWindow, screen, url, onClose, onMessage
         dragged = false;
         place();
       }
-      send("point-card:capture", view);
+      send(`point-card:${kind}`, view);
       // A reset since the alert came cleared it from the page.
       if (alert) deliver(...alert);
       // macOS can take the panel off screen while Electron still calls it visible (a screen recorder, a Space change):

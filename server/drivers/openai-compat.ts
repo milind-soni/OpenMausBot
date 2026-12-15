@@ -10,6 +10,7 @@ import { lmStudioV1Catalog } from "./local-inject.ts";
 import { isContextName, isOllama, pickedName, serveWithWindow } from "./ollama-context.ts";
 import { isOllamaServer, OLLAMA_PLACEHOLDER_KEY, ollamaOrigin, ollamaUnavailable, onOllamaPort, probeOllama, thinkingEffort, type OllamaModel, type OllamaStatus } from "./ollama.ts";
 import { createOpenAIChatRuntime } from "./openai-chat.ts";
+import { readBoundedJson, JSON_BODY_LIMIT_BYTES } from "./openai-chat-fetch.ts";
 import { decodeCustomHeaders, type OpenAICompatCustomHeadersConfig } from "./openai-compat-headers.ts";
 import { decodeReasoningEfforts, reasoningBody, reasoningCatalog, reasoningChoices, rememberReasoning, waitForCatalog, type ReasoningChoices } from "./compat-reasoning.ts";
 import {
@@ -31,9 +32,18 @@ const livenessEveryMs = () => {
   return Number.isSafeInteger(value) && value >= 100 ? value : LIVENESS_EVERY_MS;
 };
 /** Ollama, LM Studio or llama.cpp on this machine or a home or office network: asking it for its models is free. */
+function unwrapMappedIpv4(host: string): string {
+  const dotted = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(host);
+  if (dotted && isIP(dotted[1]!) === 4) return dotted[1]!;
+  const hex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(host);
+  if (!hex) return host;
+  const hi = Number.parseInt(hex[1]!, 16), lo = Number.parseInt(hex[2]!, 16);
+  return `${hi >> 8}.${hi & 0xff}.${lo >> 8}.${lo & 0xff}`;
+}
+
 export function onThisNetwork(url: string): boolean {
   let host: string;
-  try { host = new URL(url).hostname.replace(/^\[|\]$/g, ""); } catch { return false; }
+  try { host = unwrapMappedIpv4(new URL(url).hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "").toLowerCase()); } catch { return false; }
   if (isLoopback(host) || host.endsWith(".local")) return true;
   // A name is not an address: `10.example.com` is someone else's server, and only a literal in these ranges is ours.
   if (isIP(host) === 0) return false;
@@ -168,6 +178,10 @@ function isOpenRouterUrl(url: string): boolean {
 }
 
 const isClaudeModel = (model: string) => /^anthropic\//iu.test(model);
+/** A Claude model has no chat template, so a gateway on this network (LiteLLM, say) that passes template options on to
+ * Bedrock or Anthropic gets the request refused for its unknown field. Matches `claude-…`, `anthropic/claude-…` and
+ * Bedrock's `us.anthropic.claude-…`, but not an open model distilled from Claude (`Qwen3-14B-Claude-…`). */
+const hasNoChatTemplate = (model: string) => /(?:^|[/.:])claude[-_.]/iu.test(model);
 
 /** OpenRouter caches a Claude prompt only when asked; `session_id` keeps one thread on the provider that holds its cache.
  * https://openrouter.ai/docs/features/prompt-caching */
@@ -330,13 +344,14 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
         if (nativeUrl) {
           try {
             const native = await fetch(nativeUrl, {
+              redirect: "error",
               headers: { authorization: `Bearer ${apiKey}` },
               signal: AbortSignal.timeout(8_000),
             });
             if (native.ok) {
               let parsed: ReturnType<typeof lmStudioV1Catalog> = null;
               try {
-                parsed = lmStudioV1Catalog(await native.json());
+                parsed = lmStudioV1Catalog(await readBoundedJson(native, JSON_BODY_LIMIT_BYTES));
               } catch {
                 parsed = null;
               }
@@ -360,12 +375,13 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
           }
         }
         const response = await fetch(`${config.url}/models`, {
+          redirect: "error",
           headers: { authorization: `Bearer ${apiKey}` },
           signal: AbortSignal.timeout(8_000),
         });
         if (!response.ok) return;
         type Row = OpenRouterModelRow & Record<string, unknown> & { name?: unknown; created?: unknown; owned_by?: unknown };
-        const json = await response.json() as { data?: Row[] } | Row[];
+        const json = await readBoundedJson(response, JSON_BODY_LIMIT_BYTES) as { data?: Row[] } | Row[];
         let rows = Array.isArray(json) ? json : Array.isArray(json.data) ? json.data : [];
         rememberReasoning(reasoningMetadata, rows, (id) => gemini ? geminiChatModelId(id) : id);
         // OpenAI lists its catalog unordered and mixed with non-chat models.
@@ -403,7 +419,7 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
             url.searchParams.set("autoload", "false");
             const props = await fetch(url, { redirect: "error", headers: { authorization: `Bearer ${apiKey}` }, signal: AbortSignal.timeout(3_000) });
             if (!props.ok) continue;
-            const json = await props.json() as { default_generation_settings?: { n_ctx?: unknown } };
+            const json = await readBoundedJson(props, JSON_BODY_LIMIT_BYTES) as { default_generation_settings?: { n_ctx?: unknown } };
             const window = positiveTokens(json.default_generation_settings?.n_ctx);
             const option = options.find((option) => option.id === selected.id);
             if (window && option) {
@@ -482,7 +498,7 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
           ? { provider: { order: [config.provider], allow_fallbacks: false } }
           : {}),
         ...(isOpenRouterUrl(config.url) && isClaudeModel(model) ? openRouterPromptCache(threadId) : {}),
-        ...(onThisNetwork(config.url) ? { chat_template_kwargs: KEEP_EARLIER_THINKING } : {}),
+        ...(onThisNetwork(config.url) && !hasNoChatTemplate(model) ? { chat_template_kwargs: KEEP_EARLIER_THINKING } : {}),
       }),
       httpErrorLabel: "upstream",
       missingKeyError: missingKey,
@@ -491,7 +507,7 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
       ...(config.customHeaders ? { customHeaders: config.customHeaders } : {}),
       ...(servesLocalModel(config) ? { livenessEveryMs: livenessEveryMs(), localModel: true, ...(config.localConcurrency ? { localConcurrency: config.localConcurrency } : {}) } : {}),
       reasoning: true,
-      billing: "metered",
+      billing: servesLocalModel(config) ? "local" : "metered",
       includeUsageInCompleted: true,
       retryScale: Number(process.env.FAKE_OPENAI_COMPAT_RETRY_SCALE ?? "1"),
       nativeLog: {

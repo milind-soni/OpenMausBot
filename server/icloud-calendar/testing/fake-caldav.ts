@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 
 import { publicFetch } from "../../host/routine-script-fetch.ts";
 import type { CalDavDeps } from "../caldav.ts";
+import { encodeXml } from "../xml.ts";
 
 export const LOGIN = { appleId: "someone@example.com", password: "abcd-efgh-ijkl-mnop" };
 export const AUTH = `Basic ${Buffer.from(`${LOGIN.appleId}:${LOGIN.password}`).toString("base64")}`;
@@ -13,6 +14,8 @@ export interface Seen {
   path: string;
   depth?: string;
   authorization?: string;
+  /** Every header, by its lower-case name. */
+  headers: Record<string, string | undefined>;
   body: string;
 }
 
@@ -24,7 +27,8 @@ export async function fakeServer(answer: (seen: Seen) => Answer): Promise<{ serv
   const server = createServer(async (request: IncomingMessage, response) => {
     let body = "";
     for await (const chunk of request) body += chunk;
-    const one: Seen = { method: request.method ?? "", path: request.url ?? "", depth: request.headers.depth as string | undefined, authorization: request.headers.authorization, body };
+    const headers = Object.fromEntries(Object.entries(request.headers).map(([name, value]) => [name, Array.isArray(value) ? value.join(", ") : value]));
+    const one: Seen = { method: request.method ?? "", path: request.url ?? "", depth: request.headers.depth as string | undefined, authorization: request.headers.authorization, headers, body };
     seen.push(one);
     const reply = answer(one);
     response.writeHead(reply.status, { "content-type": "application/xml", ...(reply.location ? { location: reply.location } : {}) }).end(reply.body);
@@ -55,6 +59,29 @@ export function icloud(homeOrigin: () => string, events = ""): (seen: Seen) => A
     if (seen.method === "REPORT" && seen.path === "/1234/calendars/home/") return multistatus(events);
     return { status: 404, body: "" };
   };
+}
+
+/** iCloud whose Home calendar keeps what is PUT to it, each event's text and version by its path, as iCloud does: a PUT
+ * with `If-None-Match: *` only adds, one with `If-Match` only replaces that version, and a REPORT finds an event by UID. */
+export function storing(homeOrigin: () => string, stored = new Map<string, { etag: string; text: string }>()) {
+  const base = icloud(homeOrigin);
+  let version = 0;
+  const answer = (seen: Seen): Answer => {
+    if (seen.authorization !== AUTH) return base(seen);
+    if (seen.method === "PUT" && seen.path.startsWith("/1234/calendars/home/")) {
+      const had = stored.get(seen.path);
+      if ((seen.headers["if-none-match"] === "*" && had) || (seen.headers["if-match"] !== undefined && seen.headers["if-match"] !== had?.etag)) return { status: 412, body: "" };
+      stored.set(seen.path, { etag: `"${++version}"`, text: seen.body });
+      return { status: had ? 204 : 201, body: "" };
+    }
+    if (seen.method === "REPORT" && seen.path === "/1234/calendars/home/") {
+      const uid = /<c:text-match[^>]*>([^<]*)<\/c:text-match>/u.exec(seen.body)?.[1];
+      const matching = [...stored].filter(([, one]) => uid === undefined || one.text.includes(`\r\nUID:${uid}\r\n`));
+      return multistatus(...matching.map(([path, one]) => found(path, `<d:getetag>${one.etag}</d:getetag><cal:calendar-data>${encodeXml(one.text)}</cal:calendar-data>`)));
+    }
+    return base(seen);
+  };
+  return { answer, stored };
 }
 
 /** The client as the server makes it, reaching this computer's test server over plain http. */

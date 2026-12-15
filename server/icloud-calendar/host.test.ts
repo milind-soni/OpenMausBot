@@ -54,13 +54,21 @@ describe("iCloud Calendar host", () => {
   it("lists only the tools the live bot may run, and refuses a call for a bot that is gone", async () => {
     const { host } = setup(BOT);
     const listed = await host.handle({ method: "tools/list" }, capability, active);
-    expect("tools" in listed && listed.tools.map((tool) => tool.name)).toEqual(["ICLOUDCALENDAR_LIST_CALENDARS", "ICLOUDCALENDAR_LIST_EVENTS"]);
+    expect("tools" in listed && listed.tools.map((tool) => tool.name)).toEqual(["ICLOUDCALENDAR_LIST_CALENDARS", "ICLOUDCALENDAR_LIST_EVENTS", "ICLOUDCALENDAR_CREATE_EVENT", "ICLOUDCALENDAR_UPDATE_EVENT"]);
     const narrowed = setup({ ...BOT, connectorTools: { icloudcalendar: { tools: ["ICLOUDCALENDAR_LIST_CALENDARS"] } } }).host;
     const few = await narrowed.handle({ method: "tools/list" }, capability, active);
     expect("tools" in few && few.tools.map((tool) => tool.name)).toEqual(["ICLOUDCALENDAR_LIST_CALENDARS"]);
     const gone = setup(null).host;
     const refused = await gone.handle({ method: "tools/call", params: { name: "ICLOUDCALENDAR_LIST_CALENDARS", arguments: {} } }, capability, active);
     expect("isError" in refused && refused.isError).toBe(true);
+  });
+
+  it("gives only the reads to work from the person's other place, and answers a write with why not", async () => {
+    const { host } = setup(BOT);
+    const listed = await host.handle({ method: "tools/list" }, capability, active, undefined, "Read only here.");
+    expect("tools" in listed && listed.tools.map((tool) => tool.name)).toEqual(["ICLOUDCALENDAR_LIST_CALENDARS", "ICLOUDCALENDAR_LIST_EVENTS"]);
+    const refused = await host.handle({ method: "tools/call", params: { name: "ICLOUDCALENDAR_CREATE_EVENT", arguments: { calendar_id: "/1234/calendars/home/", title: "x", start: "2026-12-15" } } }, capability, active, undefined, "Read only here.");
+    expect(refused).toEqual({ content: [{ type: "text", text: "Read only here." }], isError: true });
   });
 
   it("stops a turn that already has the tools once the organisation turns the app off", async () => {

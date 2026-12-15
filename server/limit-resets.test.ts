@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { codexLimitResetsAt } from "./drivers/codex-errors.ts";
 import { engineLabel, engineLimitFromUsage, LimitResetClock, nearLimitNote, UNNAMED_LIMIT_MS } from "./limit-resets.ts";
 import type { RuntimeEvent } from "../shared/runtime-events.ts";
-import { parseClaudeUsage, parseCodexUsage, parseOpenCodeUsage, planAccountsFromInstances, type PlanProviderRow, type PlanUsageReport, type PlanWindows } from "./plan-usage.ts";
+import { parseAntigravityUsage, parseClaudeUsage, parseCodexUsage, parseOpenCodeUsage, planAccountsFromInstances, type PlanProviderRow, type PlanUsageReport, type PlanWindows } from "./plan-usage.ts";
 
 const NOW = Date.parse("2026-10-19T10:00:00Z");
 const HOUR = 3_600_000;
@@ -315,16 +315,48 @@ describe("LimitResetClock", () => {
 });
 
 describe("an Antigravity account's usage", () => {
-  it("is shown but never held on: only the runtime's own refusal holds the engine", async () => {
+  const antigravity = (fiveHourLeft: number, weeklyLeft: number) => row("antigravity", "antigravity", parseAntigravityUsage({ command: { data: { groups: [
+    { name: "Gemini", buckets: [{ window: "5h", remaining_fraction: fiveHourLeft, reset_time: iso(NOW + 2 * HOUR) }, { window: "weekly", remaining_fraction: weeklyLeft, reset_time: iso(NOW + 90 * HOUR) }] },
+  ] } } }));
+
+  it("is read and shown like the others, but never holds the engine: only the runtime's own refusal does", async () => {
     const accounts = planAccountsFromInstances({ claude: { driver: "claudeAgent" }, antigravity: { driver: "antigravityAgent" } });
     expect(accounts.map((account) => account.id)).toEqual(["claude", "antigravity"]);
-    const load = vi.fn(async (_asked: Array<{ id: string }>) => report(claude([50, NOW + HOUR], [5, NOW + 90 * HOUR])));
+    const load = vi.fn(async (_asked: Array<{ id: string }>) => report(claude([50, NOW + HOUR], [5, NOW + 90 * HOUR]), antigravity(0, 0.5)));
     const instance = new LimitResetClock({ accounts: () => accounts, now: () => NOW, loadUsage: load });
     await instance.refresh(true);
-    expect(load.mock.calls.map(([asked]) => asked.map((account) => account.id))).toEqual([["claude"]]);
-    expect(instance.limit("antigravity")).toBeUndefined();
+    expect(load.mock.calls.map(([asked]) => asked.map((account) => account.id))).toEqual([["claude", "antigravity"]]);
+    expect(instance.limit("antigravity")).toMatchObject({ driver: "antigravity", meter: "Gemini", window: "5-hour", usedPercent: 100, resetsAt: NOW + 2 * HOUR, blocked: false,
+      windows: [{ window: "5-hour", usedPercent: 100, resetsAt: NOW + 2 * HOUR }, { window: "weekly", usedPercent: 50, resetsAt: NOW + 90 * HOUR }] });
+    expect(instance.blockedUntil("antigravity")).toBeNull();
+    expect(instance.resetAt("antigravity")).toBeNull();
+    expect(nearLimitNote(instance.limit("antigravity"), "Antigravity", "UTC")).toBe("");
     instance.noteRefusal("antigravity", NOW + 5 * HOUR);
     expect(instance.blockedUntil("antigravity")).toBe(NOW + 5 * HOUR);
+    expect(instance.limit("antigravity")).toMatchObject({ blocked: true, held: true, resetsAt: NOW + 5 * HOUR });
+    // A refusal holds the whole engine, so its row is the engine's own and carries no meter.
+    expect(instance.limit("antigravity")?.meter).toBeUndefined();
+  });
+
+  it("names the group each window came from when another group than Gemini is tightest", () => {
+    const limit = engineLimitFromUsage(row("antigravity", "antigravity", parseAntigravityUsage({ command: { data: { groups: [
+      { name: "Gemini Models", buckets: [{ window: "5h", remaining_fraction: 0.9, reset_time: iso(NOW + 2 * HOUR) }, { window: "weekly", remaining_fraction: 0.4, reset_time: iso(NOW + 90 * HOUR) }] },
+      { name: "Other Models", buckets: [{ window: "5h", remaining_fraction: 0.1, reset_time: iso(NOW + 3 * HOUR) }, { window: "weekly", remaining_fraction: 0.8, reset_time: iso(NOW + 80 * HOUR) }] },
+    ] } } })));
+    expect(limit).toMatchObject({ meter: "Other Models", window: "5-hour", usedPercent: 90, resetsAt: NOW + 3 * HOUR, blocked: false,
+      windows: [{ window: "5-hour", usedPercent: 90, resetsAt: NOW + 3 * HOUR, meter: "Other Models" }, { window: "weekly", usedPercent: 60, resetsAt: NOW + 90 * HOUR, meter: "Gemini Models" }] });
+    expect(nearLimitNote(limit!, "Antigravity", "UTC")).toBe("");
+  });
+
+  it("never ends a refusal's hold or sends a conversation back, however much room it shows", async () => {
+    let usage = report(antigravity(0, 0.5));
+    const accounts = planAccountsFromInstances({ antigravity: { driver: "antigravityAgent" } });
+    const instance = new LimitResetClock({ accounts: () => accounts, now: () => NOW, loadUsage: async () => usage });
+    instance.noteRefusal("antigravity", NOW + 5 * HOUR);
+    usage = { ...report(antigravity(1, 1)), fetchedAt: iso(NOW + 1) };
+    await instance.refresh(true);
+    expect(instance.blockedUntil("antigravity")).toBe(NOW + 5 * HOUR);
+    expect(instance.roomSince("antigravity", undefined, NOW)).toBe(false);
   });
 
   it("is named Antigravity when the instance has no name of its own", () => {
