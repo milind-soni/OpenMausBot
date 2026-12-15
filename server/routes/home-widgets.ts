@@ -75,7 +75,7 @@ export function createHomeWidgetToolRoutes(deps: HomeWidgetToolDeps): RouteHandl
     deps.changed(widget);
     return json(res, pinned.created ? 201 : 200, {
       text: pinned.created
-        ? `Pinned as widget ${widget.id}; a preview is in this chat. ${HOW_TO_ADD(title)} To keep it fresh, make a routine that gathers the data and calls pin_widget with widget_id "${widget.id}".`
+        ? `Pinned as widget ${widget.id}; a preview is in this chat. ${HOW_TO_ADD(title)} To keep it fresh, set a trigger that gathers the data and calls pin_widget with widget_id "${widget.id}".`
         : `Updated pinned widget ${widget.id}.`,
     });
   };
