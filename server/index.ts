@@ -4017,11 +4017,9 @@ const handedLines: HandedLineDeps | undefined = CLOUD_TEAM ? undefined : { store
         tool: noticeTool("chat.notice.cutOffByRestart", { name: bot.name }, { ok: true }),
         threadRef: { botId: bot.id, threadId: node.threadId, title: store.taskByThread(bot.id, node.threadId)?.title ?? "Teammate work" } });
       if (sender && parent && isUnattended(sender.id, parent.threadId)) markUnattended(bot.id, node.threadId);
-      const childrenSettled = coordinator.children(node.id).every((child) => ENDED.has(child.status) || child.question !== undefined);
       if (!group) return new Promise<HostTurnResult>(resolve => {
-        let done = false;
-        let settleResumed: ((outcome: HostTurnResult) => void) | undefined;
-        if (resumed && !node.parentId && node.goalRunId && oneOnOneGoals.isLive(node.threadId, node.goalRunId) && childrenSettled) {
+        let done = false, settleResumed: ((outcome: HostTurnResult) => void) | undefined;
+        if (resumed && !node.parentId && node.goalRunId && oneOnOneGoals.isLive(node.threadId, node.goalRunId) && coordinator.children(node.id).every((child) => ENDED.has(child.status) || child.question !== undefined)) {
           const candidate = goalTurns.begin(node.threadId);
           const settled = new Promise<HostTurnResult>((settle) => { settleResumed = settle; });
           if (!oneOnOneGoals.attachResumed(node.threadId, node.goalRunId, candidate, settled)) {
@@ -4048,7 +4046,6 @@ const handedLines: HandedLineDeps | undefined = CLOUD_TEAM ? undefined : { store
             ? directRequestOwners.get(node.threadId)?.messageId : undefined,
           origin: actingPeople.handedOrigin(coordinator.node(node.rootId)?.origin ?? OUTSIDE, node.id),
           unattended: isUnattended(bot.id, node.threadId),
-          ...(node.goalRunId ? { goalRunId: node.goalRunId } : {}),
           coordination: { id: node.id, resumed, settle: finish },
           onDispatchError: error => finish({ ok: false, text: error }),
         }).catch(error => finish({ ok: false, text: String(error) }));
