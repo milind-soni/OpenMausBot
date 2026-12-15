@@ -1,13 +1,14 @@
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { renderWorkflowSkillMd, WORKFLOW_FILE, type Workflow } from "../../shared/skill-burger/format.ts";
 import { burgerSource } from "../../shared/skill-burger/saved.ts";
+import { DATA_DIR } from "../config.ts";
 import { librarySkillDirectory, readSkillLibraryIndex } from "../skill-library.ts";
 import { installSkill, listSkills, setSkillEnabled } from "../skills.ts";
-import { findWorkflowSkill, listWorkflowSkills, migrateBotBurgers, readWorkflowSkill, removeWorkflowSkill, renameWorkflowSkill, saveWorkflowSkill, saverOf, workflowSkillsPrompt } from "./store.ts";
+import { findWorkflowSkill, listWorkflowSkills, migrateBotBurgers, readWorkflowSkill, removeWorkflowSkill, renameWorkflowSkill, saveWorkflowSkill, saverOf, workflowSkillListed, workflowSkillsPrompt } from "./store.ts";
 
 const workflow: Workflow = {
   version: 1,
@@ -77,6 +78,18 @@ describe("saved burgers", () => {
     writeFileSync(join(librarySkillDirectory(root, again.name), WORKFLOW_FILE), "{}");
     expect(listWorkflowSkills(root)).toEqual([]);
     expect(removeWorkflowSkill(again.name, again.sha256, root)).toEqual({ stale: true });
+  });
+
+  it("tells a burger no longer listed from one whose bot manifest can't be read", () => {
+    const { root, bot } = fixture();
+    saveWorkflowSkill({ workflow, origin: bot, botIds: [bot], root });
+    expect(workflowSkillListed(bot, "gone-burger", root)).toBe(false);
+    oldBotBurger(bot, "own-burger");
+    expect(workflowSkillListed(bot, "own-burger", root)).toBe(true);
+    const manifest = join(DATA_DIR, "skill-state", bot, "skills.json");
+    mkdirSync(join(DATA_DIR, "skill-state", bot), { recursive: true });
+    writeFileSync(manifest, "{ not json");
+    expect(workflowSkillListed(bot, "own-burger", root)).toBeNull();
   });
 
   it("moves each bot's own burgers into every chat once, keeping both on a name clash and overwriting nothing", () => {

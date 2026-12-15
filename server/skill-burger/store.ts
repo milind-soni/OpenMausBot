@@ -3,7 +3,7 @@
 // the library is switched on. Undo, rename and remove act on the exact copy they saw and refuse one that changed since.
 // Burgers once kept as one bot's own skills move into the library once (migrateBotBurgers).
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { burgerBotOf, burgerSource, isBurgerSource, type SavedWorkflow } from "../../shared/skill-burger/saved.ts";
@@ -13,7 +13,7 @@ import {
   installLibrarySkill, librarySkillDirectory, librarySkillFilePath, librarySkillOptOuts, listLibrarySkills, readSkillLibraryIndex, readSkillLibraryIndexIfReadable,
   retireLibrarySkill, setLibrarySkillEveryBot, skillsLibraryRoot, type LibrarySkillListing,
 } from "../skill-library.ts";
-import { listSkills, readManifest, removeSkill, skillDirectory } from "../skills.ts";
+import { listSkills, manifestFromFile, manifestPath, readManifest, removeSkill, skillDirectory } from "../skills.ts";
 
 export type { SavedWorkflow };
 
@@ -179,12 +179,21 @@ export function findWorkflowSkill(botId: string, name: string, root: string = sk
   return found ? { workflow: found.workflow, sha256: found.sha256 } : null;
 }
 
-/** null when the library index can't be read, so whether the burger is still listed is unknown. */
+/** The bot's manifest, or null when its protected copy is there but can't be read, where readManifest answers {}. */
+function manifestIfReadable(botId: string) {
+  const path = manifestPath(botId);
+  return existsSync(path) ? manifestFromFile(path) : readManifest(botId);
+}
+
+/** null when the bot's manifest or the library index can't be read and neither lists it, so whether it is still listed is unknown. */
 export function workflowSkillListed(botId: string, name: string, root: string = skillsLibraryRoot()): boolean | null {
   if (!isSkillName(name)) return false;
-  if (botFolder(botId, name)) return true;
+  const manifest = manifestIfReadable(botId);
+  const entry = manifest?.[name];
+  if (entry && isBurgerSource(entry.source)) return true;
   const index = readSkillLibraryIndexIfReadable(root);
-  return index ? Boolean(index[name]?.tags?.includes(WORKFLOW_TAG)) : null;
+  if (index?.[name]?.tags?.includes(WORKFLOW_TAG)) return true;
+  return index && manifest ? false : null;
 }
 
 /** Puts a changed workflow in place of the copy with `sha256`, under the same name; the old copy comes back if the new
