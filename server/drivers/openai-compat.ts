@@ -344,6 +344,7 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
         if (nativeUrl) {
           try {
             const native = await fetch(nativeUrl, {
+              redirect: "error",
               headers: { authorization: `Bearer ${apiKey}` },
               signal: AbortSignal.timeout(8_000),
             });
@@ -374,6 +375,7 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
           }
         }
         const response = await fetch(`${config.url}/models`, {
+          redirect: "error",
           headers: { authorization: `Bearer ${apiKey}` },
           signal: AbortSignal.timeout(8_000),
         });
