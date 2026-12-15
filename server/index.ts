@@ -12897,9 +12897,9 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           return !room || roomFeedsBot(room, internalSender);
         },
         ownersWrite: <T,>(write: () => T) => lendingMemory ? lendingMemory.trustedWriteLater(internalSender.id, write) : write(),
-        updateMemory: (body) => {
+        prepareMemoryWrite: (body) => {
           const ownersAsk = CLOUD_TEAM || (!store.groupByThread(internalCapability.threadId) && ownersOwnAsk(store.activePath(internalCapability.threadId)));
-          return scopedMemoryUpdate(
+          return () => scopedMemoryUpdate(
             teamHost.layer(internalSender.id, internalCapability.threadId),
             body as Parameters<typeof scopedMemoryUpdate>[1],
             {

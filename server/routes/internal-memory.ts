@@ -13,7 +13,7 @@ export interface InternalMemoryRouteDeps {
   submitOutsideMemory(body: unknown): { status: number; body: unknown };
   roomCanFeedBot(): boolean;
   ownersWrite<T>(write: () => T): Promise<T> | T;
-  updateMemory(body: unknown): InternalMemoryWriteResult;
+  prepareMemoryWrite(body: unknown): () => InternalMemoryWriteResult;
   appendLog(text: string): InternalMemoryWriteResult;
   onThreadSaved(): void;
 }
@@ -44,7 +44,8 @@ export function createInternalMemoryRoutes(deps: InternalMemoryRouteDeps): Route
 
     if (path === "/api/internal/memory") {
       const body = await deps.readBody();
-      const result = await deps.ownersWrite(() => deps.updateMemory(body));
+      const write = deps.prepareMemoryWrite(body);
+      const result = await deps.ownersWrite(write);
       if (result.ok && "scope" in result) deps.onThreadSaved();
       return json(res, result.ok ? 200 : result.code === "conflict" ? 409 : 400, result);
     }

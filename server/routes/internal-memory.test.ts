@@ -16,7 +16,7 @@ function makeDeps(overrides: Partial<InternalMemoryRouteDeps> = {}): InternalMem
     submitOutsideMemory: vi.fn(() => ({ status: 201, body: { pending: true } })),
     roomCanFeedBot: () => true,
     ownersWrite: (write) => write(),
-    updateMemory: vi.fn(() => ({ ok: true, scope: "bot" })),
+    prepareMemoryWrite: () => () => ({ ok: true, scope: "bot" }),
     appendLog: vi.fn(() => ({ ok: true, file: "memory/log/2026-12-15.md" })),
     onThreadSaved: vi.fn(),
     ...overrides,
@@ -70,7 +70,7 @@ describe("/api/internal/memory and /api/internal/memory/log", () => {
   it("routes /api/internal/memory through ownersWrite with 200, 409 conflict, and 400 status codes", async () => {
     const onThreadSaved = vi.fn();
     const ownersWriteSpy = vi.fn();
-    const updateMemory = vi.fn<InternalMemoryRouteDeps["updateMemory"]>()
+    const updateMemory = vi.fn<() => ReturnType<InternalMemoryRouteDeps["prepareMemoryWrite"]> extends (...args: never[]) => infer R ? R : never>()
       .mockReturnValueOnce({ ok: true, scope: "thread" })
       .mockReturnValueOnce({ ok: true, file: "MEMORY.md" })
       .mockReturnValueOnce({ ok: false, code: "conflict", error: "already changed" })
@@ -81,7 +81,7 @@ describe("/api/internal/memory and /api/internal/memory/log", () => {
         ownersWriteSpy();
         return write();
       },
-      updateMemory,
+      prepareMemoryWrite: () => () => updateMemory(),
       onThreadSaved,
     }));
 
@@ -107,6 +107,33 @@ describe("/api/internal/memory and /api/internal/memory/log", () => {
       body: { ok: false, code: "invalid", error: "bad payload" },
     });
     expect(ownersWriteSpy).toHaveBeenCalledTimes(4);
+  });
+
+  it("prepares memory writes before queuing ownersWrite", async () => {
+    const events: string[] = [];
+    let ownersAskDuringPrepare = true;
+    const route = createInternalMemoryRoutes(makeDeps({
+      prepareMemoryWrite: () => {
+        const captured = ownersAskDuringPrepare;
+        events.push(`prepare:${captured}`);
+        return () => {
+          events.push(`write:${captured}`);
+          return { ok: true, ownersAsk: captured };
+        };
+      },
+      ownersWrite: async (write) => {
+        events.push("ownersWrite:start");
+        await Promise.resolve();
+        ownersAskDuringPrepare = false;
+        return write();
+      },
+    }));
+
+    expect(await callRoute(route, { method: "POST", path: "/api/internal/memory", auth })).toEqual({
+      status: 200,
+      body: { ok: true, ownersAsk: true },
+    });
+    expect(events).toEqual(["prepare:true", "ownersWrite:start", "write:true"]);
   });
 
   it("routes /api/internal/memory/log through ownersWrite with 200 and 400 status codes", async () => {
