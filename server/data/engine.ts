@@ -98,11 +98,18 @@ export function bindingFilesFound(directory: string | null): boolean {
  * uses data has an instance of its own, so on a small box each gets SMALL_BOX_DUCKDB_MIB and two threads (about 96 MiB a
  * thread) and spills to its temp folder past that. */
 export const SMALL_BOX_DUCKDB_MIB = 192;
+
+/** The memory limit one DuckDB instance gets before the workspace budget caps it. */
+export function defaultInstanceMemoryBytes(memoryBytes: number): number {
+  if (isSmallBox(memoryBytes)) return SMALL_BOX_DUCKDB_MIB * 1024 ** 2;
+  const quarterOfRam = Math.floor(memoryBytes / 4);
+  return Math.max(256 * 1024 ** 2, Math.min(2 * 1024 ** 3, quarterOfRam));
+}
+
 export function instanceSettings(folder: string, dataDir: string, duckdbVersion: string, env: NodeJS.ProcessEnv = process.env,
   box: { cpus: number; memoryBytes: number } = { cpus: boxCpus(), memoryBytes: boxMemory().bytes }): Record<string, string> {
   const small = isSmallBox(box.memoryBytes);
-  const quarterOfRam = Math.floor(box.memoryBytes / 4);
-  const memoryMiB = small ? SMALL_BOX_DUCKDB_MIB : Math.max(256, Math.floor(Math.min(2 * 1024 ** 3, quarterOfRam) / 1024 ** 2));
+  const memoryMiB = Math.floor(defaultInstanceMemoryBytes(box.memoryBytes) / 1024 ** 2);
   return {
     memory_limit: env.OMB_DUCKDB_MEMORY_LIMIT || `${memoryMiB}MiB`,
     temp_directory: join(folder, DATA_TMP_DIR),
@@ -116,6 +123,57 @@ export function instanceSettings(folder: string, dataDir: string, duckdbVersion:
     allow_persistent_secrets: "false",
     preserve_insertion_order: "false",
   };
+}
+
+const MEMORY_UNITS: Record<string, number> = {
+  "": 1, b: 1, kb: 1000, mb: 1000 ** 2, gb: 1000 ** 3, tb: 1000 ** 4,
+  kib: 1024, mib: 1024 ** 2, gib: 1024 ** 3, tib: 1024 ** 4,
+};
+
+/** Bytes in a DuckDB size ("300MiB", "3GB", "1024"), or undefined when it is not a positive size DuckDB would read. */
+export function parseMemoryBytes(value: string | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  const match = /^\s*(\d+(?:\.\d+)?)\s*([a-z]*)\s*$/i.exec(value);
+  if (!match) return undefined;
+  const unit = MEMORY_UNITS[match[2]!.toLowerCase()];
+  if (unit === undefined) return undefined;
+  const bytes = Math.floor(Number(match[1]) * unit);
+  return bytes > 0 ? bytes : undefined;
+}
+
+/** A DuckDB size for a byte count, at the largest unit that divides it exactly. */
+export function formatMemoryBytes(bytes: number): string {
+  const mib = 1024 ** 2;
+  if (bytes >= mib && bytes % mib === 0) return `${bytes / mib}MiB`;
+  if (bytes >= 1024 && bytes % 1024 === 0) return `${bytes / 1024}KiB`;
+  return `${bytes}B`;
+}
+
+export interface WorkspaceBudget {
+  /** Sum of every open instance's memory_limit; admission never lets reservations pass it. */
+  totalBytes: number;
+  /** How many instances may be open at once. */
+  maxInstances: number;
+  /** Equal share of totalBytes: no instance's memory_limit passes it, so the aggregate cannot exceed totalBytes. */
+  shareBytes: number;
+}
+
+const WORKSPACE_MIN_BYTES = 256 * 1024 ** 2;
+const WORKSPACE_MAX_BYTES = 4 * 1024 ** 3;
+const WORKSPACE_MAX_INSTANCES = 16;
+
+/** The workspace-wide DuckDB budget: by default, half the container's memory (never under 256 MiB, never over 4 GiB),
+ * split into equal per-instance shares without lowering the existing per-instance limit, at most sixteen instances.
+ * OMB_DUCKDB_WORKSPACE_MEMORY_LIMIT and OMB_DUCKDB_MAX_INSTANCES override the total and the cap as given. */
+export function workspaceBudget(env: NodeJS.ProcessEnv, memoryBytes: number): WorkspaceBudget {
+  const container = Math.max(0, Math.floor(memoryBytes) || 0);
+  const defaultTotal = Math.min(WORKSPACE_MAX_BYTES, Math.max(WORKSPACE_MIN_BYTES, Math.floor(container / 2)));
+  const totalBytes = parseMemoryBytes(env.OMB_DUCKDB_WORKSPACE_MEMORY_LIMIT) ?? defaultTotal;
+  const targetShare = defaultInstanceMemoryBytes(container);
+  const defaultMax = Math.min(WORKSPACE_MAX_INSTANCES, Math.max(1, Math.floor(totalBytes / targetShare)));
+  const asked = env.OMB_DUCKDB_MAX_INSTANCES === undefined ? NaN : Number(env.OMB_DUCKDB_MAX_INSTANCES);
+  const maxInstances = Number.isInteger(asked) && asked >= 1 ? asked : defaultMax;
+  return { totalBytes, maxInstances, shareBytes: Math.max(1, Math.floor(totalBytes / maxInstances)) };
 }
 
 export function quoteIdentifier(name: string): string {
@@ -336,12 +394,27 @@ class BotDb implements BotDatabase {
     const binding = this.engine.binding();
     const folder = this.engine.folder(this.botId);
     mkdirSync(folder, { recursive: true, mode: 0o700 });
-    const settings = instanceSettings(folder, this.engine.dataDir, binding.version(), this.engine.env);
-    const instance = await binding.DuckDBInstance.create(join(folder, DATA_DB_FILE), settings);
+    let settings = instanceSettings(folder, this.engine.dataDir, binding.version(), this.engine.env);
+    // Cap the instance's memory_limit at the workspace share so the aggregate of open instances cannot exceed
+    // the workspace total. An unparsable limit falls back to the share; a smaller request is kept as is.
+    const requested = parseMemoryBytes(settings.memory_limit);
+    let bytes: number;
+    if (requested === undefined) {
+      bytes = this.engine.budget.shareBytes;
+      settings = { ...settings, memory_limit: formatMemoryBytes(bytes) };
+    } else {
+      const capped = this.engine.shareCap(requested);
+      bytes = capped;
+      if (capped < requested) settings = { ...settings, memory_limit: formatMemoryBytes(capped) };
+    }
+    // Reserve before creating the instance; evicting another instance here only ever closes an idle one.
+    await this.engine.admit(this.botId, bytes);
+    let instance: DuckDB.DuckDBInstance | undefined;
     let bot: DuckDB.DuckDBConnection | undefined;
     let panel: DuckDB.DuckDBConnection | undefined;
     let page: DuckDB.DuckDBConnection | undefined;
     try {
+      instance = await binding.DuckDBInstance.create(join(folder, DATA_DB_FILE), settings);
       bot = await instance.connect();
       panel = await instance.connect();
       page = await instance.connect();
@@ -351,10 +424,11 @@ class BotDb implements BotDatabase {
       const reserved = new Set(keywords.getRowsJson().map((row) => String(row[0]).toLowerCase()));
       return { binding, instance, lanes: { bot: new Lane(bot), panel: new Lane(panel), page: new Lane(page) }, reserved };
     } catch (error) {
-      bot?.closeSync();
-      panel?.closeSync();
-      page?.closeSync();
-      instance.closeSync();
+      for (const close of [() => bot?.closeSync(), () => panel?.closeSync(), () => page?.closeSync(), () => instance?.closeSync()]) {
+        try { close(); } catch {}
+      }
+      // No instance came up, so no reservation is held.
+      this.engine.freeReservation(this.botId);
       throw error;
     }
   }
@@ -761,8 +835,13 @@ FROM ${from} AS omb_source, omb_range WHERE ${finite} GROUP BY 1 ORDER BY bin`;
       let open: Open;
       try { open = await pending; } catch { return CLOSED; }
       const shut = await this.closeOpen(open);
-      if (shut.closed) this.kept = null;
+      if (shut.closed) {
+        this.kept = null;
+        // The instance is gone: release its workspace reservation.
+        this.engine.freeReservation(this.botId);
+      }
       else {
+        // A failed or still-running close keeps the instance (and its reservation) for the next statement.
         this.kept = pending;
         if (!this.state) this.state = pending;
       }
@@ -794,6 +873,11 @@ FROM ${from} AS omb_source, omb_range WHERE ${finite} GROUP BY 1 ORDER BY bin`;
   get isOpen(): boolean {
     return this.state !== null;
   }
+
+  /** A statement is in flight: this instance must never be evicted. */
+  get busy(): boolean {
+    return this.inFlight > 0;
+  }
 }
 
 class Engine implements DataEngine {
@@ -809,6 +893,12 @@ class Engine implements DataEngine {
   readonly dataDir: string;
   readonly idleMs: number;
   readonly folder: (botId: string) => string;
+  /** Workspace-wide budget derived from the container and OMB_DUCKDB_* env overrides. */
+  readonly budget: WorkspaceBudget;
+  /** One entry per open instance: botId -> reserved bytes (its effective memory_limit). */
+  private readonly reservations = new Map<string, number>();
+  /** Sticky reason of the last admission refusal; cleared on the next successful admission. */
+  private lastRefusal: string | null = null;
 
   constructor(options: DataEngineOptions) {
     this.env = options.env ?? process.env;
@@ -817,6 +907,7 @@ class Engine implements DataEngine {
     this.confirmInstalledMs = options.confirmInstalledMs ?? CONFIRM_INSTALLED_MS;
     this.filesFound = options.filesFound ?? bindingFilesFound;
     this.folder = options.botFolder ?? defaultBotFolder;
+    this.budget = workspaceBudget(this.env, boxMemory().bytes);
     if (options.binding) this.loaded = { binding: options.binding };
   }
 
@@ -898,6 +989,71 @@ class Engine implements DataEngine {
     const open = [...this.databases.values()];
     this.databases.clear();
     await Promise.all(open.map((db) => db.close()));
+  }
+
+  /** The most one instance may reserve: the equal share of the workspace total. */
+  shareCap(requested: number): number {
+    return Math.min(requested, this.budget.shareBytes);
+  }
+
+  budgetReport(): { openCount: number; reservedBytes: number; cap: number; lastRefusal: string | null } {
+    return {
+      openCount: this.reservations.size,
+      reservedBytes: this.reservedBytes(),
+      cap: this.budget.maxInstances,
+      lastRefusal: this.lastRefusal,
+    };
+  }
+
+  private reservedBytes(): number {
+    let total = 0;
+    for (const bytes of this.reservations.values()) total += bytes;
+    return total;
+  }
+
+  /** Idempotent: releasing a bot that holds no reservation does nothing. */
+  freeReservation(botId: string): void {
+    this.reservations.delete(botId);
+  }
+
+  private pickIdleVictim(requester: string, tried: Set<string>): BotDb | undefined {
+    for (const db of this.databases.values()) {
+      if (db.botId === requester) continue;
+      if (tried.has(db.botId)) continue;
+      if (!db.isOpen || db.busy) continue;
+      return db;
+    }
+    return undefined;
+  }
+
+  /** Reserve `bytes` for the requester before its instance is created. Only idle instances are ever evicted
+   * (one at a time, re-checking after each close); an active one is never interrupted. When nothing can make
+   * room, the refusal is recorded and thrown as `engine_unavailable`. */
+  async admit(botId: string, bytes: number): Promise<void> {
+    // A bot reusing a kept instance already holds its reservation.
+    if (this.reservations.has(botId)) return;
+    const tried = new Set<string>();
+    for (;;) {
+      if (this.reservations.size < this.budget.maxInstances && this.reservedBytes() + bytes <= this.budget.totalBytes) {
+        this.reservations.set(botId, bytes);
+        this.lastRefusal = null;
+        return;
+      }
+      const victim = this.pickIdleVictim(botId, tried);
+      if (!victim) {
+        this.lastRefusal = tried.size > 0
+          ? "DuckDB could not free workspace memory: an idle instance did not close."
+          : `DuckDB is at its workspace cap of ${this.budget.maxInstances} instance(s): all open instances are running queries and none can be evicted.`;
+        throw new DataFailure({ code: "engine_unavailable", message: this.lastRefusal });
+      }
+      tried.add(victim.botId);
+      try {
+        // Closing releases the victim's reservation when it actually closes (see BotDb.shut).
+        await victim.close();
+      } catch {
+        // Keep the victim's reservation and try another; the loop re-checks.
+      }
+    }
   }
 }
 

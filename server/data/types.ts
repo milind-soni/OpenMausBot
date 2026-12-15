@@ -90,6 +90,9 @@ export interface DataEngine {
    * full backup copies them then). Returns the databases still open: a statement that did not stop, or a failed close. */
   release(): Promise<DataHeld[]>;
   closeAll(): Promise<void>;
+  /** Workspace-wide DuckDB budget: how many instances are open, how many bytes they reserve, the instance cap, and the
+   * reason of the last admission refusal (null when none). reservedBytes is additive across open instances. */
+  budgetReport(): { openCount: number; reservedBytes: number; cap: number; lastRefusal: string | null };
 }
 
 /** Compiling throws DataFailure(spec_invalid) for a spec that names missing columns or mixes incompatible encodings. */
