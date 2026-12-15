@@ -7,7 +7,7 @@ import type { Message, TaskRecord } from "../store.ts";
 import { userError, userErrorFields } from "../user-errors.ts";
 import { createCloudSignInRows, type CloudSignInRowsDeps } from "./cloud-sign-in-rows.ts";
 
-function world(cloud = true) {
+function world(cloud = true, team: string | null = null) {
   const rows: Message[] = [];
   let id = 0;
   const add = (fields: Partial<Message>): Message => {
@@ -25,7 +25,7 @@ function world(cloud = true) {
     },
   };
   const tool = (messageId: string) => rows.find((row) => row.id === messageId)!.tool!;
-  return { rows, add, tool, signIn: createCloudSignInRows({ cloud, store, engineName: (instanceId) => (instanceId === "claude" ? "Claude" : instanceId) }) };
+  return { rows, add, tool, signIn: createCloudSignInRows({ cloud, team, store, engineName: (instanceId) => (instanceId === "claude" ? "Claude" : instanceId) }) };
 }
 const signedOut = () => Object.assign(new TurnAuthenticationRefusedError("t", "Claude is signed out.", true), userErrorFields(userError("serverError.engine.signedOut", { name: "Claude" })));
 
@@ -53,18 +53,18 @@ describe("a Cloud's failed turn that wants its AI signed in there", () => {
     w.add({ role: "user", kind: "text", text: "Draft the plan" });
     const failed = w.add({ tool: failedTurnTool("Not logged in · Please run /login", { setup: true }) });
     w.add({ kind: "digest", text: "turn failed" });
-    w.signIn.turnFailed("t", "claude");
+    w.signIn.turnEnded("t", "claude");
     expect(w.tool(failed.id)).toMatchObject({ name: "error: Claude isn't signed in on My Cloud yet.", nameCode: "chat.notice.cloudNotSignedIn", setup: true });
     expect(w.tool(earlier.id).nameCode).toBeUndefined();
 
     const trial = world();
     const refused = trial.add({ tool: failedTurnTool(TRIAL_CREDIT_REFUSED.used_up, { setup: true }) });
-    trial.signIn.turnFailed("t", "trial-credit");
+    trial.signIn.turnEnded("t", "trial-credit");
     expect(trial.tool(refused.id).name).toBe(`error: ${TRIAL_CREDIT_REFUSED.used_up}`);
 
     const computer = world(false);
     const own = computer.add({ tool: failedTurnTool("Not logged in", { setup: true }) });
-    computer.signIn.turnFailed("t", "claude");
+    computer.signIn.turnEnded("t", "claude");
     expect(computer.tool(own.id).name).toBe("error: Not logged in");
   });
 
@@ -109,14 +109,14 @@ describe("a Cloud's failed turn that wants its AI signed in there", () => {
     w.add({ role: "user", kind: "text", text: "What is in this picture?" });
     const failed = w.add({ tool: failedTurnTool("Not logged in", { setup: true }) });
     w.signIn.ran("t", "gemini");
-    w.signIn.turnFailed("t", "claude");
+    w.signIn.turnEnded("t", "claude");
     expect(w.tool(failed.id).nameParams).toEqual({ name: "gemini" });
   });
 
   it("keeps a plan the account lacks as its own refusal", () => {
     const w = world();
     const paid = w.add({ tool: failedTurnTool("Grok Build needs a paid plan. Upgrade this account or sign in with a different one.", { setup: true, text: { key: "chat.notice.grokBuildPaidPlan" } }) });
-    w.signIn.turnFailed("t", "grokBuild");
+    w.signIn.turnEnded("t", "grokBuild");
     expect(w.tool(paid.id).nameCode).toBe("chat.notice.grokBuildPaidPlan");
   });
 
@@ -126,6 +126,45 @@ describe("a Cloud's failed turn that wants its AI signed in there", () => {
     const failed = w.add({ tool: w.signIn.refusedAtStart(failedTurnTool("Claude is signed out.", { setup: true }), signedOut(), "claude") });
     w.signIn.waitRecorded({ botId: "kai", threadId: "t", messageId: spoken.id });
     expect(w.tool(failed.id).nameCode).toBe("chat.notice.cloudNotSignedIn");
+  });
+
+  it("names a Team Cloud by its own name, never My Cloud, and keeps it when the row says the message goes again", () => {
+    const w = world(true, "Northwind");
+    const asked = w.add({ role: "user", kind: "text", text: "Draft the plan" });
+    const failed = w.add({ tool: w.signIn.refusedAtStart(failedTurnTool("Claude is signed out.", { setup: true }), signedOut(), "claude") });
+    expect(w.tool(failed.id)).toMatchObject({ name: "error: Claude isn't signed in on Northwind yet.", nameCode: "chat.notice.teamCloudNotSignedIn", nameParams: { name: "Claude", team: "Northwind" }, setup: true });
+    w.signIn.waitRecorded({ botId: "kai", threadId: "t", messageId: asked.id });
+    expect(w.tool(failed.id)).toMatchObject({ name: "error: Claude isn't signed in on Northwind yet. Once you sign in, your message is sent again by itself.", nameCode: "chat.notice.teamCloudNotSignedInResends" });
+    w.signIn.waitDropped({ botId: "kai", threadId: "t", messageId: asked.id });
+    expect(w.tool(failed.id).name).toBe("error: Claude isn't signed in on Northwind yet.");
+    const late = w.add({ tool: failedTurnTool("Not logged in", { setup: true }) });
+    w.signIn.turnEnded("t", "claude");
+    expect(w.tool(late.id).nameParams).toEqual({ name: "Claude", team: "Northwind" });
+  });
+
+  it("never promises to send the message again once a backup AI took the conversation on", () => {
+    const w = world();
+    const asked = w.add({ role: "user", kind: "text", text: "Draft the plan" });
+    const failed = w.add({ tool: w.signIn.refusedAtStart(failedTurnTool("Claude is signed out.", { setup: true }), signedOut(), "claude") });
+    w.add({ tool: { name: "notice: continuing on Codex while Claude is signed out", ok: true, nameCode: "chat.notice.backupContinuingSignedOut", nameParams: { name: "Codex", engine: "Claude" } } });
+    w.signIn.waitRecorded({ botId: "kai", threadId: "t", messageId: asked.id });
+    expect(w.tool(failed.id).nameCode).toBe("chat.notice.cloudNotSignedIn");
+    const couldNot = world();
+    const again = couldNot.add({ role: "user", kind: "text", text: "Draft the plan" });
+    const row = couldNot.add({ tool: couldNot.signIn.refusedAtStart(failedTurnTool("Claude is signed out.", { setup: true }), signedOut(), "claude") });
+    couldNot.add({ tool: { name: "notice: could not continue on Codex: down", ok: false, nameCode: "chat.notice.backupCouldNotContinue", nameParams: { name: "Codex", error: "down" } } });
+    couldNot.signIn.waitRecorded({ botId: "kai", threadId: "t", messageId: again.id });
+    expect(couldNot.tool(row.id).nameCode, "no backup carried it, so the Cloud holds it").toBe("chat.notice.cloudNotSignedInResends");
+  });
+
+  it("forgets the AI a turn ran on once that turn ends, so a later turn's row names its own", () => {
+    const w = world();
+    w.signIn.ran("t", "gemini");
+    w.signIn.turnEnded("t", null);
+    w.add({ role: "user", kind: "text", text: "Draft the plan" });
+    const failed = w.add({ tool: failedTurnTool("Not logged in", { setup: true }) });
+    w.signIn.turnEnded("t", "claude");
+    expect(w.tool(failed.id).nameParams).toEqual({ name: "Claude" });
   });
 
   it("reads nothing of a conversation that is gone", () => {

@@ -579,6 +579,12 @@ describe("an AI that is signed out", () => {
     ]);
   });
 
+  it("names a Team Cloud by its own name in the sign-out notice", () => {
+    const { instance } = takeover({ where: "on the Cloud", cloud: true, team: "Northwind" });
+    signedOut(instance);
+    expect(instance.tell(KAI, CLAUDE_ON, { scope: "signed-out" })).toBe("Claude isn't signed in on Northwind yet. Sign in in Settings → AI to use it.");
+  });
+
   it("picks no AI by itself for it, so with no backup chosen the AI is tried as usual", () => {
     const { instance } = takeover();
     signedOut(instance);

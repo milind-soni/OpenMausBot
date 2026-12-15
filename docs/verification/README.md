@@ -374,6 +374,10 @@ The [chat and startup performance checks](chat-performance.md) measure shared
 conversation traversal and indexed helper recovery, with isolated restart, fork
 and composer workflows.
 
+The [cloud idle-memory checks](cloud-idle-memory.md) compare search-worker and
+comparison-cache lifetimes, including constrained Linux measurements and mixed
+chat, search and document-comparison tasks in an isolated fixture.
+
 The [persistence responsiveness benchmark](persistence-performance.md) measures
 synthetic message/log bursts and history scans, with isolated chat, visibility
 and packaged-worker checks. It is not a production capacity qualification.

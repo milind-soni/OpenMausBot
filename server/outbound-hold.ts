@@ -28,7 +28,8 @@ export interface OutboundHoldDeps {
   notify: (notification: Notification | null) => void;
   /** The language of the person the thread's cards are for. */
   threadLanguage?: (threadId: string) => string | undefined;
-  /** Whether the bot's run in this thread has nobody watching (a routine's run). */
+  /** Scheduled runs have an active routine even when the thread has no unattended mark. */
+  activeRoutineRunForThread: (threadId: string) => { manual: boolean; byPerson?: boolean } | null;
   isUnattended?: (botId: string, threadId: string) => boolean;
 }
 
@@ -55,6 +56,9 @@ export function asksEveryTime(calls: ReadonlyArray<{ slug: string; code?: true }
   return calls.some((call) => call.code === true || returnsFileLink(call.slug));
 }
 
+const UNATTENDED_CANNOT_RUN_CODE = "OpenMausBot did not run this code on Composio. Each run needs the person's approval, "
+  + "and nobody is watching this routine. Use a direct app tool instead. Do not retry the code in this run.";
+
 const CODE_TOO_LONG = "OpenMausBot did not run this: the code is too long to show the person in full, and they approve each run "
   + `by reading it. Run it in smaller parts (under ${CODE_SHOWN_MAX.toLocaleString("en-US")} characters each).`;
 
@@ -73,12 +77,17 @@ export function createOutboundHold(deps: OutboundHoldDeps): OutboundHold {
   return {
     async hold({ bot: currentSender, threadId, tool: outboundTool, calls: outboundCalls, opaque, fullAccess, active }) {
       const refuseOutbound = (text: string): OutboundHoldAnswer => ({ ok: false, text });
+      const runsCode = outboundCalls.some((call) => call.code === true);
+      if (runsCode) {
+        const run = deps.activeRoutineRunForThread(threadId);
+        if (isScriptThread(threadId) || (run && !run.manual && !run.byPerson)) return refuseOutbound(UNATTENDED_CANNOT_RUN_CODE);
+      }
       if (outboundCalls.some((call) => call.code === true && (JSON.stringify(call.arguments) ?? "").length > CODE_SHOWN_MAX)) return refuseOutbound(CODE_TOO_LONG);
       if (!sendsWithoutAsking(currentSender.outbound, fullAccess, opaque, asksEveryTime(outboundCalls))) {
         // What the card and the refusals call it: a file fetch is not a send, and neither is a code run.
         const fetchesFile = outboundCalls.some((call) => returnsFileLink(call.slug));
         const fileOnly = outboundCalls.length > 0 && outboundCalls.every((call) => returnsFileLink(call.slug));
-        const did = fileOnly ? "fetch this file" : outboundCalls.some((call) => call.code === true) ? "run this" : "send this";
+        const did = fileOnly ? "fetch this file" : runsCode ? "run this" : "send this";
         // No one reads a script run's thread: a card there would wait on nobody.
         if (isScriptThread(threadId)) return refuseOutbound(fileOnly ? SCRIPT_CANNOT_FETCH : SCRIPT_CANNOT_ASK);
         // Nor is anyone watching a routine's run: no rule lets a file fetch go by itself, so it is refused now rather than after the card times out.

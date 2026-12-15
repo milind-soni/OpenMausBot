@@ -1,4 +1,4 @@
-// Bot-proposed, admin-reviewed facts a section shares; nothing enters shared prompts unreviewed, and secrets are masked before storing.
+// Secrets are masked before storing section-shared facts.
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { z } from "zod";
@@ -360,6 +360,21 @@ export class TeamMemory {
         const { history: _history, replaces: _replaces, ...snapshot } = structuredClone(entry);
         return { ...snapshot, revision: teamMemoryRevision(entry) };
       });
+  }
+
+  /**
+   * A bot's recall reply when it asks for its memory or team memory only (no conversations): the memory hits it was
+   * given, and for the team scope the team's facts. A bot whose memory is off gets no team facts and is told so
+   * (`teamMemoryDisabled`), and the team's facts are not searched for it.
+   */
+  scopedRecall<Hit>(scope: "memory" | "team", memoryEnabled: boolean, memoryHits: Hit[], section: string | null | undefined, query: string, limit?: number, range?: { since?: number; until?: number }) {
+    const teamMemoryDisabled = scope === "team" && !memoryEnabled;
+    return {
+      hits: [],
+      memoryHits,
+      teamHits: scope === "team" && memoryEnabled ? this.search(section, query, limit, range) : [],
+      ...(teamMemoryDisabled ? { teamMemoryDisabled: true } : {}),
+    };
   }
 
   promptSelection(section: string | null | undefined): { text: string; loadedIds: string[]; total: number } {

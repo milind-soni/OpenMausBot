@@ -152,6 +152,25 @@ describe("createSignInResume", () => {
     expect(unattended.holds("t-quiet")).toBe(false);
   });
 
+  it("still holds, sends and forgets messages when marking their rows fails", async () => {
+    const w = world();
+    const lines: string[] = [];
+    const broken = () => { throw new Error("disk full"); };
+    const resume = createSignInResume({ ...w.deps, held: broken, released: broken, log: (line) => lines.push(line) });
+    const kai = w.stuck("t-kai");
+    expect(() => resume.waiting(kai.wait)).not.toThrow();
+    expect(resume.holds("t-kai")).toBe(true);
+    w.tick(10);
+    await resume.signedIn("claude");
+    expect(w.sent.map(({ message }) => message.text)).toEqual(["Draft the plan"]);
+    const late = w.stuck("t-late");
+    resume.waiting(late.wait);
+    w.tick(RESUME_WINDOW_MS + 1);
+    await resume.signedIn("claude");
+    expect(resume.holds("t-late"), "an expired wait is dropped though its row could not be marked").toBe(false);
+    expect(lines.some((line) => line.includes("disk full"))).toBe(true);
+  });
+
   it("does nothing while the AI itself does not say it is signed in, and acts on the next sign-in", async () => {
     const w = world();
     const resume = createSignInResume(w.deps);
