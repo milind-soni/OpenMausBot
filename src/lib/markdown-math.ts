@@ -75,21 +75,20 @@ export function displayMathBoundary(body: string): "block" | "ambiguous" | "mult
 function startsNewDisplay(parts: string[], index: number, boundary: "ambiguous" | "multiple" | "words"): boolean {
   const next = parts[index + 1];
   const after = parts[index + 2];
-  if (boundary === "words" && after === undefined) {
-    return TRAILING_BLANK.test(parts[index]) && !/[=^]/.test(parts[index]) && (!next.trim() || /^\p{L}$/u.test(next.trim()));
-  }
-  if (after === undefined || !next.trim() || /[.?。！？]$/.test(next.trimEnd())) return false;
-  if (WORDS.test(next)) return false;
+  const padded = TRAILING_BLANK.test(parts[index]);
+  const proseList = boundary === "words" && !/[=^_\\]/.test(parts[index]) && /\p{L}{3,}|\p{Lu}\p{Ll}/u.test(parts[index]);
+  if (after === undefined) return padded && proseList && (!next.trim() || /^\p{L}$/u.test(next.trim()));
+  if (!next.trim() || /[.?。！？]$/.test(next.trimEnd())) return false;
   if (/\n[ \t]*(?:#{1,6}|[-*>]|\d+[.)])[ \t]+/.test(next) || LIST_LABEL.test(next)) return false;
   if (displayMathBoundary(next)) return false;
-  if (/^#{1,6}[ \t]/.test(after.trimStart()) || /^\r?\n[ \t]*\r?\n[^\n]+:[ \t\r\n]*$/.test(after)) return true;
-  const nextPair = parts[index + 3] !== undefined && !!after.trim() && !WORDS.test(after);
-  const paired = (parts.length - index) % 2 === 0;
-  if (paired && nextPair) return false;
-  if (!TRAILING_BLANK.test(parts[index])) return false;
+  if (/^#{1,6}[ \t]/.test(after.trimStart()) || LIST_LABEL.test(after)) return true;
+  if (!padded) return false;
+  const followingProse = /^\r?\n[ \t]*\r?\n/.test(after) || /^\s*\p{Lu}\p{Ll}+[ \t]+\p{Ll}/u.test(after);
+  if (parts[index + 3] !== undefined && after.trim() && !followingProse) return false;
+  if (boundary === "words") return proseList || !/^\p{L}{3,}$/u.test(next.trim());
+  if (WORDS.test(next)) return false;
   if (WORDS.test(parts[index]) && /[=^]/.test(next) && !TRAILING_BLANK.test(next)) return true;
   if (!after.trim() && parts[index + 3] !== undefined) return true;
-  if (boundary === "words") return !/^\p{L}{3,}$/u.test(next.trim());
   if (boundary === "multiple" && !after.trim() && !/^\p{L}{2,}$/u.test(next.trim())) return true;
   const plus = /\n[ \t]*\+[ \t]+/.exec(next);
   if (plus) {
