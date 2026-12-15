@@ -132,9 +132,10 @@ describe("runScript", () => {
 
   it("stops at its limit when a tool never answers, and when the program never yields", async () => {
     const stuck = tools({ app: () => new Promise(() => {}) });
-    expect(await run("await tools.app('github', 'GITHUB_X', {});", { tools: stuck, timeoutMs: 1_000 })).toEqual({
+    // Long enough for the worker to start and send its call on a loaded runner, so the call is pending at the limit.
+    expect(await run("await tools.app('github', 'GITHUB_X', {});", { tools: stuck, timeoutMs: 5_000 })).toEqual({
       ok: false,
-      error: "The script ran out of time (1 s).",
+      error: "The script ran out of time (5 s).",
       output: expect.stringMatching(/^tool calls: 0 finished, 1 pending \(app \d+ ms\)$/),
     });
     expect(await run("while (true) {}", { timeoutMs: 1_000 })).toMatchObject({ ok: false, error: expect.stringContaining("ran out of time") });
