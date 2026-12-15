@@ -11,7 +11,7 @@ const FUCHS = bot("fuchs", "Fuchs", { chiefOfStaff: true });
 const DACHS = bot("dachs", "Dachs");
 const OTTER = bot("otter", "Otter");
 
-function world(options: { live?: string[]; privateTo?: string; steers?: boolean; takesAnswers?: boolean; unattended?: string[]; confined?: string[]; levels?: Record<string, ApprovalMode>; answeredByBot?: string[]; farSide?: string[]; patchesFail?: boolean } = {}) {
+function world(options: { live?: string[]; privateTo?: string; steers?: boolean; takesAnswers?: boolean; unattended?: string[]; confined?: string[]; levels?: Record<string, ApprovalMode>; answeredByBot?: string[]; wentToPerson?: Record<string, "waiting" | "settled">; farSide?: string[]; patchesFail?: boolean } = {}) {
   const threads = new Map<string, Message[]>();
   let ids = 0;
   const rows = (threadId: string) => threads.get(threadId) ?? [];
@@ -72,6 +72,7 @@ function world(options: { live?: string[]; privateTo?: string; steers?: boolean;
     steer: async (threadId, text) => { if (options.steers === false) return false; steered.push({ threadId, text }); return true; },
     mayReach: (fromThreadId, toThreadId) => !(options.confined ?? []).includes(fromThreadId) || (options.confined ?? []).includes(toThreadId),
     answeredByBot: (id) => (options.answeredByBot ?? []).includes(id) || recorded.some((one) => one.id === id),
+    wentToPerson: (id) => options.wentToPerson?.[id],
     recordBotAnswer: (id, botId) => { recorded.push({ id, botId }); },
     farSide: (threadId) => (options.farSide ?? []).includes(threadId),
     levelOf: (botId) => options.levels?.[botId] ?? "ask",
@@ -94,7 +95,7 @@ describe("at Full access a question asked with an ask tool", () => {
     expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "full", question: "Please sign in to the bank portal" })).toBeUndefined();
     expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "full", question: "Soll ich die Rechnung bezahlen?" })).toBeUndefined();
     // Below Full access, at a level above the requester's own (Fuchs runs at Ask here), Fuchs could not decide it either.
-    expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "auto", question: "CSV or Excel?" })).toBeUndefined();
+    expect(w.routing.notAsked({ tool: "ask_user", botId: "dachs", threadId: "work", level: "auto", question: "CSV or Excel?" })).toBeUndefined();
     expect(w.routing.notAsked({ botId: "dachs", threadId: "chat", level: "full", question: "CSV or Excel?" })).toBeUndefined();
     const hooked = world();
     hooked.node({ status: "running", origin: { kind: "outside" } });
@@ -109,17 +110,17 @@ describe("below Full access a question asked with an ask tool", () => {
   it("goes to the bot that handed the work on when it could decide it itself, and still reaches the person for what only they can give, in their private chat, and in work an outside event started", () => {
     const w = world({});
     w.node({ status: "running", origin: { kind: "user", request: "Export the report" } });
-    expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "CSV or Excel?" }))
-      .toBe("Not asked: @Fuchs handed you this work and decides this, not the person. End your turn with NEEDS INPUT:, the question and Default: your pick, "
+    expect(w.routing.notAsked({ tool: "ask_user", botId: "dachs", threadId: "work", level: "ask", question: "CSV or Excel?" }))
+      .toBe("Not asked: @Fuchs handed you this work and decides this, not the person. End your turn with NEEDS INPUT: and this same question word for word, then Default: your pick, "
         + "and @Fuchs answers it; do only what does not depend on the answer first.");
     expect(w.routing.decider("dachs", "work")).toBe("Fuchs");
-    expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "Please sign in to the bank portal" })).toBeUndefined();
+    expect(w.routing.notAsked({ tool: "ask_user", botId: "dachs", threadId: "work", level: "ask", question: "Please sign in to the bank portal" })).toBeUndefined();
     const theirs = world({ privateTo: "work" });
     theirs.node({ status: "running", origin: { kind: "user", request: "Sort my inbox" } });
-    expect(theirs.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "CSV or Excel?" })).toBeUndefined();
+    expect(theirs.routing.notAsked({ tool: "ask_user", botId: "dachs", threadId: "work", level: "ask", question: "CSV or Excel?" })).toBeUndefined();
     const hooked = world({});
     hooked.node({ status: "running", origin: { kind: "outside" } });
-    expect(hooked.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "CSV or Excel?" })).toBeUndefined();
+    expect(hooked.routing.notAsked({ tool: "ask_user", botId: "dachs", threadId: "work", level: "ask", question: "CSV or Excel?" })).toBeUndefined();
   });
 
   it("keeps an MCP elicitation form and a payment request on the person's card", () => {
@@ -130,24 +131,24 @@ describe("below Full access a question asked with an ask tool", () => {
     expect(w.routing.notAsked({ ...form, level: "full", tool: "mcp__notion" })).toBeUndefined();
     expect(w.routing.notAsked({ ...form, level: "ask", tool: "mcp" })).toBeUndefined();
     expect(w.routing.notAsked({ ...form, level: "full", tool: "ask_user" })).not.toBeUndefined();
-    expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "Should I wire the money?" })).toBeUndefined();
-    expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask",
+    expect(w.routing.notAsked({ tool: "ask_user", botId: "dachs", threadId: "work", level: "ask", question: "Should I wire the money?" })).toBeUndefined();
+    expect(w.routing.notAsked({ tool: "ask_user", botId: "dachs", threadId: "work", level: "ask",
       question: "Should I, after checking the final figures with the finance team and confirming the address with our contact, send the report to the client?" })).toBeUndefined();
   });
 
   it("keeps a request that answers with one of its own options on the person's card when it parsed into no questions, and leaves a parsed ask to the bot", () => {
     const w = world({});
     w.node({ status: "running", origin: { kind: "user", request: "Export the report" } });
-    expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "", choices: ["Blue", "Green"] })).toBeUndefined();
+    expect(w.routing.notAsked({ tool: "ask_user", botId: "dachs", threadId: "work", level: "ask", question: "", choices: ["Blue", "Green"] })).toBeUndefined();
     expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "full", question: "", choices: ["Blue", "Green"] })).toBeUndefined();
-    expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "Which format?", choices: ["CSV", "Excel"],
+    expect(w.routing.notAsked({ tool: "ask_user", botId: "dachs", threadId: "work", level: "ask", question: "Which format?", choices: ["CSV", "Excel"],
       asks: [{ question: "Which format?", options: [{ label: "CSV" }, { label: "Excel" }] }] })).not.toBeUndefined();
-    expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "Which color?", choices: [] })).not.toBeUndefined();
-    expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "Which color?" })).not.toBeUndefined();
+    expect(w.routing.notAsked({ tool: "ask_user", botId: "dachs", threadId: "work", level: "ask", question: "Which color?", choices: [] })).not.toBeUndefined();
+    expect(w.routing.notAsked({ tool: "ask_user", botId: "dachs", threadId: "work", level: "ask", question: "Which color?" })).not.toBeUndefined();
   });
 
   it("reaches the person when the bot that handed the work on is the asker, has ended, waits on a question or a card itself, or already answered this work once, and in a turn driven from the far side", () => {
-    const ask = { botId: "dachs", threadId: "work", level: "ask", question: "CSV or Excel?" } as const;
+    const ask = { botId: "dachs", threadId: "work", level: "ask", question: "CSV or Excel?", tool: "ask_user" } as const;
     const itself = world({});
     itself.node({ status: "running", botId: "fuchs", origin: { kind: "user", request: "Export the report" } });
     expect(itself.routing.notAsked({ ...ask, botId: "fuchs" })).toBeUndefined();
@@ -181,7 +182,7 @@ describe("below Full access a question asked with an ask tool", () => {
   });
 
   it("goes to that bot only up to its own level: never for an asker that runs with more than it may do without the person", () => {
-    const ask = { botId: "dachs", threadId: "work", question: "CSV or Excel?" } as const;
+    const ask = { botId: "dachs", threadId: "work", question: "CSV or Excel?", tool: "ask_user" } as const;
     const lower = world({ levels: { fuchs: "ask" } });
     lower.node({ status: "running", origin: { kind: "user", request: "Export the report" } });
     expect(lower.routing.notAsked({ ...ask, level: "auto" })).toBeUndefined();
@@ -198,43 +199,43 @@ describe("below Full access a question asked with an ask tool", () => {
   it("reaches the person for a later entry of one ask that only they can answer, for an ask that takes only its own options, and below Full access for what only they may authorize", () => {
     const later = world({});
     later.node({ status: "running", origin: { kind: "user", request: "Export the report" } });
-    expect(later.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "CSV or Excel? (+1 more question)",
+    expect(later.routing.notAsked({ tool: "ask_user", botId: "dachs", threadId: "work", level: "ask", question: "CSV or Excel? (+1 more question)",
       asks: [{ question: "CSV or Excel?", options: [] }, { question: "Please sign in to the bank portal", options: [] }] })).toBeUndefined();
 
     const fixed = world({});
     fixed.node({ status: "running", origin: { kind: "user", request: "Export the report" } });
-    expect(fixed.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "Which color?",
+    expect(fixed.routing.notAsked({ tool: "ask_user", botId: "dachs", threadId: "work", level: "ask", question: "Which color?",
       asks: [{ question: "Which color?", options: [{ label: "Blue" }, { label: "Green" }], custom: false }] })).toBeUndefined();
     expect(fixed.routing.notAsked({ botId: "dachs", threadId: "work", level: "full", question: "Which color?",
       asks: [{ question: "Which color?", options: [{ label: "Blue" }, { label: "Green" }], custom: false }] })).toBeUndefined();
 
     const outward = world({});
     outward.node({ status: "running", origin: { kind: "user", request: "Export the report" } });
-    expect(outward.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "May I publish this private report to our public website?" })).toBeUndefined();
-    expect(outward.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "Would you like me to email the client?" })).toBeUndefined();
+    expect(outward.routing.notAsked({ tool: "ask_user", botId: "dachs", threadId: "work", level: "ask", question: "May I publish this private report to our public website?" })).toBeUndefined();
+    expect(outward.routing.notAsked({ tool: "ask_user", botId: "dachs", threadId: "work", level: "ask", question: "Would you like me to email the client?" })).toBeUndefined();
     expect(outward.routing.notAsked({ botId: "dachs", threadId: "work", level: "full", question: "May I publish this private report to our public website?" })).not.toBeUndefined();
     expect(outward.routing.notAsked({ botId: "dachs", threadId: "work", level: "full", question: "Would you like me to email the client?" })).not.toBeUndefined();
-    expect(outward.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "The report is ready to send; CSV or Excel?" })).not.toBeUndefined();
+    expect(outward.routing.notAsked({ tool: "ask_user", botId: "dachs", threadId: "work", level: "ask", question: "The report is ready to send; CSV or Excel?" })).not.toBeUndefined();
   });
 
   it("reaches the person for what an option offers that only they can give or authorize, and leaves ordinary format choices to the bot", () => {
     const w = world({});
     w.node({ status: "running", origin: { kind: "user", request: "Export the report" } });
-    expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "How should I proceed?",
+    expect(w.routing.notAsked({ tool: "ask_user", botId: "dachs", threadId: "work", level: "ask", question: "How should I proceed?",
       asks: [{ question: "How should I proceed?", options: [{ label: "Publish the private report", description: "Put it on our public website" }, { label: "Keep it local" }] }] })).toBeUndefined();
-    expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "How should I proceed?",
+    expect(w.routing.notAsked({ tool: "ask_user", botId: "dachs", threadId: "work", level: "ask", question: "How should I proceed?",
       asks: [{ question: "How should I proceed?", options: [{ label: "Send the report by email" }, { label: "Keep it local" }] }] })).toBeUndefined();
-    expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "How should I proceed?",
+    expect(w.routing.notAsked({ tool: "ask_user", botId: "dachs", threadId: "work", level: "ask", question: "How should I proceed?",
       asks: [{ question: "How should I proceed?", options: [{ label: "Keep it local", description: "Email the client a copy" }] }] })).toBeUndefined();
-    expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "How should I proceed?",
+    expect(w.routing.notAsked({ tool: "ask_user", botId: "dachs", threadId: "work", level: "ask", question: "How should I proceed?",
       asks: [{ question: "How should I proceed?", options: [{ label: "Email the client" }, { label: "Keep it local" }] }] })).toBeUndefined();
-    expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "How should I proceed?",
+    expect(w.routing.notAsked({ tool: "ask_user", botId: "dachs", threadId: "work", level: "ask", question: "How should I proceed?",
       asks: [{ question: "How should I proceed?", options: [{ label: "Call the client" }, { label: "Keep it local" }] }] })).toBeUndefined();
-    expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "How should I proceed?",
+    expect(w.routing.notAsked({ tool: "ask_user", botId: "dachs", threadId: "work", level: "ask", question: "How should I proceed?",
       asks: [{ question: "How should I proceed?", options: [{ label: "Keep it local", description: "Sign in to the bank portal first" }] }] })).toBeUndefined();
-    expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "Which data source?",
+    expect(w.routing.notAsked({ tool: "ask_user", botId: "dachs", threadId: "work", level: "ask", question: "Which data source?",
       asks: [{ question: "Which data source?", options: [{ label: "Call the API" }, { label: "Use the local cache" }] }] })).not.toBeUndefined();
-    expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "Which format?",
+    expect(w.routing.notAsked({ tool: "ask_user", botId: "dachs", threadId: "work", level: "ask", question: "Which format?",
       asks: [{ question: "Which format?", options: [{ label: "CSV", description: "One row per line" }, { label: "Excel" }] }] })).not.toBeUndefined();
   });
 
@@ -244,7 +245,7 @@ describe("below Full access a question asked with an ask tool", () => {
       active: () => { throw new Error("store unavailable"); },
       node: () => undefined, parkedFor: () => [], answerNode: () => false, live: () => false, hasLive: () => false,
       unattended: () => false, answerLive: async () => false, settleSignIns: () => {}, keptPrivate: () => false,
-      steer: async () => false, mayReach: () => true, handedInUnproven: () => {}, answeredByBot: () => false,
+      steer: async () => false, mayReach: () => true, handedInUnproven: () => {}, answeredByBot: () => false, wentToPerson: () => undefined,
       recordBotAnswer: () => {}, farSide: () => false, levelOf: () => "full",
     });
     expect(broken.notAsked({ botId: "dachs", threadId: "work", level: "full", question: "CSV or Excel?" })).toBeUndefined();
@@ -255,9 +256,133 @@ describe("below Full access a question asked with an ask tool", () => {
     w.node({ status: "running", origin: { kind: "user", request: "Export the report" } });
     const set = { botId: "dachs", threadId: "work", question: "Which format? · Which region?",
       asks: [{ question: "Which format?", options: [] }, { question: "Which region?", options: [] }] };
-    expect(w.routing.notAsked({ ...set, level: "ask" })).toBeUndefined();
+    expect(w.routing.notAsked({ tool: "ask_user", ...set, level: "ask" })).toBeUndefined();
     expect(w.routing.notAsked({ ...set, level: "full" })).toBeUndefined();
     expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "full", question: "Which format?", asks: [{ question: "Which format?", options: [] }] })).not.toBeUndefined();
+  });
+});
+
+describe("the kind of request an ask is", () => {
+  const ask = { botId: "dachs", threadId: "work", question: "CSV or Excel?" } as const;
+  const running = (options: Parameters<typeof world>[0] = {}) => {
+    const w = world(options);
+    w.node({ status: "running", startedAt: 1_000, origin: { kind: "user", request: "Export the report" } });
+    return w;
+  };
+
+  it("comes from the request, not its words: below Full access only one plain question from a known question tool goes to the bot that handed the work on", () => {
+    const w = running();
+    expect(w.routing.notAsked({ ...ask, level: "ask", tool: "ask_user" })).toMatch(/^Not asked: @Fuchs handed you this work/);
+    expect(w.routing.notAsked({ ...ask, level: "ask", tool: "AskUserQuestion", asks: [{ question: "CSV or Excel?", options: [{ label: "CSV" }, { label: "Excel" }] }] }))
+      .toMatch(/^Not asked: @Fuchs handed you this work/);
+    // An engine's own prompt under a name no question tool has, or none at all: its type is unknown, so the person answers it.
+    expect(w.routing.notAsked({ ...ask, level: "ask", tool: "Pick an export format" })).toBeUndefined();
+    expect(w.routing.notAsked({ ...ask, level: "ask" })).toBeUndefined();
+    expect(w.routing.notAsked({ ...ask, level: "full", tool: "Pick an export format" })).toMatch(/^Not asked: at this level nobody is interrupted/);
+  });
+
+  it("keeps what the request's shape gives to the person on their card at every level, in any language", () => {
+    const w = running();
+    for (const level of ["ask", "full"] as const) {
+      expect(w.routing.notAsked({ ...ask, level, tool: "ask_user", declinable: true })).toBeUndefined();
+      expect(w.routing.notAsked({ ...ask, level, tool: "ask_user", requiresExplicitApproval: true })).toBeUndefined();
+      expect(w.routing.notAsked({ ...ask, level, tool: "mcp__stripe" })).toBeUndefined();
+      expect(w.routing.notAsked({ ...ask, level, tool: "GMAIL_SEND_EMAIL", question: "¿Lo mando así?" })).toBeUndefined();
+      expect(w.routing.notAsked({ ...ask, level, tool: "STRIPE_CREATE_PAYMENT", question: "Fortfahren?" })).toBeUndefined();
+    }
+  });
+
+  it("keeps an ask on the person's card below Full access once the asking turn tried a tool that sends, posts or pays, however it is worded", () => {
+    const sent = running();
+    sent.store.appendMessage("work", { role: "bot", kind: "activity", tool: { name: "mcp__composio__GMAIL_SEND_EMAIL", itemId: "t1", ok: false } });
+    expect(sent.routing.notAsked({ ...ask, level: "ask", tool: "ask_user", question: "¿Formato?" })).toBeUndefined();
+    expect(sent.routing.notAsked({ ...ask, level: "full", tool: "ask_user", question: "¿Formato?" })).not.toBeUndefined();
+    const read = running();
+    read.store.appendMessage("work", { role: "bot", kind: "activity", tool: { name: "mcp__composio__GMAIL_FETCH_EMAILS", itemId: "t1", ok: true } });
+    // A line that only names a send (a notice, not a tool the turn ran) says nothing about what the turn did.
+    read.store.appendMessage("work", { role: "bot", kind: "activity", tool: { name: "Asked Fuchs, not you: send it?", ok: true } });
+    expect(read.routing.notAsked({ ...ask, level: "ask", tool: "ask_user" })).not.toBeUndefined();
+  });
+
+  it("lets the question a turn ends on go to the bot that handed the work on only when that very turn asked it with a question tool", () => {
+    const typed = running();
+    const node = typed.nodes.get("as_1")!, requester = typed.nodes.get("root")!;
+    expect(typed.routing.answersDelegates(node, requester, "ask", "CSV or Excel?"), "a NEEDS INPUT line alone has no type").toBe(false);
+
+    const asked = running();
+    const work = asked.nodes.get("as_1")!, parent = asked.nodes.get("root")!;
+    expect(asked.routing.notAsked({ ...ask, level: "ask", tool: "ask_user" })).not.toBeUndefined();
+    expect(asked.routing.answersDelegates(work, parent, "ask", "csv or  Excel")).toBe(true);
+    expect(asked.routing.answersDelegates(work, parent, "ask", "CSV or Excel?"), "once per ask").toBe(false);
+    expect(asked.routing.notAsked({ ...ask, level: "ask", tool: "ask_user" })).not.toBeUndefined();
+    expect(asked.routing.answersDelegates({ ...work, executions: 2 }, parent, "ask", "CSV or Excel?"), "a later turn of the same work").toBe(false);
+
+    const other = running();
+    expect(other.routing.notAsked({ ...ask, level: "ask", tool: "ask_user" })).not.toBeUndefined();
+    expect(other.routing.answersDelegates(other.nodes.get("as_1")!, other.nodes.get("root")!, "ask", "¿Lo mando al cliente?"),
+      "another question than the one asked is the person's").toBe(false);
+
+    const unknown = running();
+    expect(unknown.routing.notAsked({ ...ask, level: "ask", tool: "Pick an export format" })).toBeUndefined();
+    expect(unknown.routing.answersDelegates(unknown.nodes.get("as_1")!, unknown.nodes.get("root")!, "ask", "CSV or Excel?")).toBe(false);
+
+    const full = running();
+    expect(full.routing.notAsked({ ...ask, level: "full", tool: "ask_user" })).not.toBeUndefined();
+    expect(full.routing.answersDelegates(full.nodes.get("as_1")!, full.nodes.get("root")!, "ask", "CSV or Excel?"), "Full access marks nothing").toBe(false);
+  });
+
+  it("goes to the person, not the bot that handed the work on, once that bot left a question of this work unanswered", () => {
+    const w = running({ wentToPerson: { as_1: "settled" } });
+    expect(w.routing.notAsked({ ...ask, level: "ask", tool: "ask_user" })).toBeUndefined();
+  });
+});
+
+describe("a question that went to the person because the bot that handed the work on left it unanswered", () => {
+  const parked = (w: ReturnType<typeof world>) => {
+    const node = w.node({ question: "Welche Formulierung?" });
+    w.store.appendMessage("work", { role: "bot", kind: "options", text: "Welche Formulierung?", card: { title: "Your bot has a question", subtitle: "Welche Formulierung?", options: [], requestId: `needs-input-${node.id}-1`, requestType: "question" } });
+    return node;
+  };
+
+  it("takes that bot's late answer while it still waits, once: the first answer wins", async () => {
+    const w = world({ wentToPerson: { as_1: "waiting" } });
+    const node = parked(w);
+    const turn = { id: "root", carrying: [node.id] } as HandoffView;
+    expect(await w.routing.relay({ sender: FUCHS, senderThreadId: "inbox", senderNode: turn, target: DACHS, message: "Kurz" })).toMatchObject({ outcome: "injected", requestId: node.id });
+    expect(w.answeredNodes).toEqual([{ id: node.id, text: "Kurz", by: { kind: "bot", botId: "fuchs" } }]);
+    expect(w.rows("work")[0]!.card).toMatchObject({ answered: "answer", answeredText: "Kurz", answeredBy: { kind: "bot", name: "Fuchs" } });
+  });
+
+  it("refuses that bot's late answer once the person answered: nothing is steered into the work that carries on, and no new work starts", async () => {
+    const w = world({ wentToPerson: { as_1: "settled" } });
+    const node = parked(w);
+    w.nodes.set(node.id, { ...w.nodes.get(node.id)!, status: "running", question: undefined });
+    const turn = { id: "root", carrying: [node.id] } as HandoffView;
+    for (const send of [{}, { answers: node.id }, { threadId: "work" }]) {
+      const receipt = await w.routing.relay({ sender: FUCHS, senderThreadId: "inbox", senderNode: turn, target: DACHS, message: "Kurz", ...send });
+      expect(receipt).toMatchObject({ outcome: "failed", threadId: "work" });
+      expect(receipt?.detail).toBe("Dachs's question went to the person because it was not answered in time, and it was answered there; nothing was sent");
+    }
+    expect(w.answeredNodes).toEqual([]);
+    expect(w.steered).toEqual([]);
+  });
+
+  it("does not let that bot's late answer settle a later question the work parked on since", async () => {
+    const w = world({ wentToPerson: { as_1: "settled" } });
+    const node = parked(w);
+    w.nodes.set(node.id, { ...w.nodes.get(node.id)!, question: "Welche Schriftart?" });
+    const turn = { id: "root", carrying: [node.id] } as HandoffView;
+    expect(await w.routing.relay({ sender: FUCHS, senderThreadId: "inbox", senderNode: turn, target: DACHS, message: "Kurz" })).toMatchObject({ outcome: "failed" });
+    expect(w.answeredNodes).toEqual([]);
+  });
+
+  it("leaves a later turn's message into that work alone: only the turn that carried the question is held back", async () => {
+    const w = world({ wentToPerson: { as_1: "settled" } });
+    const node = parked(w);
+    w.nodes.set(node.id, { ...w.nodes.get(node.id)!, status: "running", question: undefined });
+    expect(await w.routing.relay({ sender: FUCHS, senderThreadId: "inbox", senderNode: { id: "root-2" } as HandoffView, target: DACHS, message: "Prüf auch die Tests", threadId: "work" }))
+      .toMatchObject({ outcome: "injected", threadId: "work" });
+    expect(w.steered).toHaveLength(1);
   });
 });
 
@@ -266,7 +391,7 @@ describe("a bot's answer to a live question card", () => {
     w.store.appendMessage("work", { role: "bot", kind: "options", text: "Soll ich?", card: { title: "Your bot has a question", subtitle: "Soll ich?", options: ["Ja", "Nein"], requestId: "req-1", requestType: "question" } });
 
   it("counts against the work once the turn took it, so a later question in the same work still reaches the person", async () => {
-    const ask = { botId: "dachs", threadId: "work", level: "ask", question: "CSV or Excel?" } as const;
+    const ask = { botId: "dachs", threadId: "work", level: "ask", question: "CSV or Excel?", tool: "ask_user" } as const;
     const w = world({ live: ["req-1"] });
     w.node({ id: "as_live", status: "running", origin: { kind: "user", request: "Export the report" } });
     asks(w);
@@ -277,7 +402,7 @@ describe("a bot's answer to a live question card", () => {
   });
 
   it("counts for nothing when the turn did not take the answer", async () => {
-    const ask = { botId: "dachs", threadId: "work", level: "ask", question: "CSV or Excel?" } as const;
+    const ask = { botId: "dachs", threadId: "work", level: "ask", question: "CSV or Excel?", tool: "ask_user" } as const;
     const w = world({ live: ["req-1"], takesAnswers: false });
     w.node({ id: "as_live", status: "running", origin: { kind: "user", request: "Export the report" } });
     asks(w);
@@ -287,7 +412,7 @@ describe("a bot's answer to a live question card", () => {
   });
 
   it("counts once the turn took the answer, though updating the card then fails", async () => {
-    const ask = { botId: "dachs", threadId: "work", level: "ask", question: "CSV or Excel?" } as const;
+    const ask = { botId: "dachs", threadId: "work", level: "ask", question: "CSV or Excel?", tool: "ask_user" } as const;
     const w = world({ live: ["req-1"], patchesFail: true });
     w.node({ id: "as_live", status: "running", origin: { kind: "user", request: "Export the report" } });
     asks(w);

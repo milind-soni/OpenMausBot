@@ -85,8 +85,8 @@ finding without justifying a wholesale asynchronous writer/logger rewrite.
 
 - Only `/api/search` scans move to a worker. Agent recall, message commits,
   event logging and report/backup work are not silently changed.
-- One lazy read-only worker; at most eight outstanding searches and a
-  30-second deadline. Busy/interrupted/failed searches return retryable 503s,
+- One lazy read-only worker, released after 60 seconds without outstanding
+  requests; at most eight outstanding searches and a 30-second deadline. Busy/interrupted/failed searches return retryable 503s,
   never a blocking fallback or an empty success after failure.
 - Literal substring, wildcard escaping, snippets, order and thread scope
   share the existing query implementation. No schema or data-format change.

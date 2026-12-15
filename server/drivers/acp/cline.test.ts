@@ -215,7 +215,7 @@ describe("Cline ACP driver", () => {
 
   it("holds Cline default with the ClinePass models when the saved ClinePass provider runs out", () => {
     const failure = clinePlanLimit(new Error("You have reached your weekly Clinepass limit. The limit resets in 8h 30m, please try again later."))!;
-    expect(failure.message).toMatch(/^Your ClinePass allowance has run out, which resets .*pick a free Cline model or another AI/);
+    expect(failure.message).toMatch(/^Your ClinePass allowance has run out\. It resets .+\. This is Cline's limit, not your MausBot plan\. Until then, pick a free Cline model or another AI\.$/);
     // CLINE_MODEL unset: resolveTurnModel gives no model for Cline default.
     const facts = CLINE_SUPPORT.limitFacts!(failure.message, undefined);
     expect(facts.limit).toBe("model");

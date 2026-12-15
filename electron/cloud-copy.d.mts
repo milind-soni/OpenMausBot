@@ -1,6 +1,8 @@
 import type { CloudCopyPreview, CloudCopyState, CloudCopyView, CloudMoveCheck, CloudSendOutcome, CloudSendSnapshot } from "./cloud-send.mjs";
 
 export declare const NAMED_MAX: number;
+/** How long a no (or no answer) from My Cloud about knowing a copy stands before it is asked again. */
+export declare const KNOWS_AGAIN_MS: number;
 
 export interface CloudCopyKept {
   v: 1;
