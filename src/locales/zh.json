@@ -10529,6 +10529,7 @@
   "native.places.profileFailed": "这台电脑自己的空间没能打开。请稍后再试。",
   "native.places.restoring": "{place} 正在恢复备份，最多可能需要 30 分钟。请保持 {app} 打开。",
   "native.places.restoreUnfinished": "{place} 没能打开，因为备份恢复没能完成。请再次打开 {place}，并在恢复期间保持 {app} 打开。如果恢复仍然无法完成，{place} 会按原样打开，不会丢失任何内容。",
+  "native.places.restoreAttention": "{place} 需要处理后才能打开。原始文件都已保留，没有删除任何内容。请联系支持团队，我们会帮你打开它。",
   "native.places.restoreSetAside": "无法在 {place} 上恢复备份，因此 {place} 按原样打开了。没有丢失任何内容。你可以在「设置 → 导入与导出」中再次导入备份文件。",
   "native.places.restoreFailed": "{reason} 没有丢失任何内容。你可以在「设置 → 导入与导出」中再次导入备份文件。",
   "native.restore.title": "正在恢复你的备份…",

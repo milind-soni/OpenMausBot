@@ -43,6 +43,13 @@ export function setAsideNote(dir, fs = nodeFs) {
   return { ...note, key: `${note.id ?? "unreadable"}@${note.at}` };
 }
 
+/** The server said, at the start that began at `startedAt` (ms), that the restore's copy began and its recovery stops every
+ * start until someone helps: the place will not open by trying again. */
+export function needsAttention(dir, startedAt, fs = nodeFs) {
+  const note = readJson(path.join(dir, SET_ASIDE), fs);
+  return note?.reason === "attention" && Date.parse(note.at) >= startedAt;
+}
+
 /** The rail circle and the name of the place whose folder is `dir`: This computer's data folder, or the workspace that is
  * This computer's own copy now (`stayed`), one of its other workspaces (`profileName(id)`, null for an unnamed one) or a
  * named local environment. */
@@ -58,11 +65,12 @@ export function restorePlace({ dir, dataDir, saved = [], profileName = () => nul
 }
 
 /** What to say: `restoring` (a click while the restore is installing), `unfinished` (the start ended before it answered),
- * `waiting` (the line while it installs, with `again` for a try after one that did not finish), or the server's note of a
- * restore it did not install. */
+ * `attention` (it ended where only help opens the place), `waiting` (the line while it installs, with `again` for a try
+ * after one that did not finish), or the server's note of a restore it did not install. */
 export function restoreWords(t, said, { place, app, again = null }) {
   if (said === "restoring") return t("native.places.restoring", { place, app });
   if (said === "unfinished") return t("native.places.restoreUnfinished", { place, app });
+  if (said === "attention") return t("native.places.restoreAttention", { place });
   if (said === "waiting") return again ? t("native.restore.again", { place, app, try: again.try, limit: again.limit }) : t("native.restore.waiting", { app });
   return said.reason === "failed" && said.error ? t("native.places.restoreFailed", { reason: said.error }) : t("native.places.restoreSetAside", { place });
 }
@@ -114,12 +122,12 @@ export function createRestoreStarts({ t, app, place, computer = () => null, tell
       if (!start) return;
       const ready = outcome === "ready", dir = folderKey(start.dir), name = start.id ?? "(unreadable)";
       if (current === start) { current = null; notify(); }
-      if (!ready && start.installing) failed.set(dir, outcome);
+      if (!ready && start.installing) failed.set(dir, needsAttention(start.dir, start.startedAt, fs) ? "attention" : outcome);
       start.settle(ready);
       if (start.installing) { try { ended(ready); } catch {} }
       if (!ready) {
         if (!start.installing) return;
-        log(`restore at start: ${start.dir} did not open while installing restore ${name} (${outcome} after ${Math.round((now() - start.startedAt) / 1000)}s); its next start tries again, and sets the restore aside once its starts run out`);
+        log(`restore at start: ${start.dir} did not open while installing restore ${name} (${outcome} after ${Math.round((now() - start.startedAt) / 1000)}s); ${failed.get(dir) === "attention" ? "its recovery stops every start and needs attention; its original files are kept in .backups" : "its next start tries again, and sets the restore aside once its starts run out"}`);
         return;
       }
       failed.delete(dir);
@@ -142,7 +150,8 @@ export function createRestoreStarts({ t, app, place, computer = () => null, tell
     },
     /** Why the last start on `dir` did not open, when it was installing a restore; else null. */
     failureText(dir) {
-      return failed.has(folderKey(dir)) ? words("unfinished", dir) : null;
+      const outcome = failed.get(folderKey(dir));
+      return outcome === undefined ? null : words(outcome === "attention" ? "attention" : "unfinished", dir);
     },
     /** The rail circle of the place whose start installs a restore now, else null. */
     running() {

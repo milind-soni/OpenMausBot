@@ -105,6 +105,18 @@ test("the page's links open another place, as the Server menu does; a link from 
   });
 });
 
+test("with no restore installing, a window that goes to another place still waits for this computer's page, as before", () => {
+  const { restoring, waiting, stop } = harness();
+  stop();
+  const win = {}, page = fakePage("");
+  waiting.add(win);
+  restoring.watch(win, page);
+  page.emit("did-navigate", {}, "https://cloud.example/");
+  assert.equal(waiting.has(win), true);
+  page.emit("did-fail-load", {}, -102, "ERR_CONNECTION_REFUSED", `${LOCAL}/`, true);
+  assert.deepEqual(page.loads, [], "nothing is loaded in its place");
+});
+
 test("main shows this page wherever a window would wait blank on a restore", () => {
   const source = readFileSync(new URL("./main.mjs", import.meta.url), "utf8").replace(/\r\n/g, "\n");
   const create = source.slice(source.indexOf("function createWindow("), source.indexOf("\n}\n", source.indexOf("function createWindow(")));

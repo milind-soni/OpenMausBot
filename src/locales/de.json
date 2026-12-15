@@ -3061,6 +3061,7 @@
   "native.places.profileFailed": "Der eigene Bereich dieses Computers wurde nicht geöffnet. Versuch es gleich noch einmal.",
   "native.places.restoring": "{place} stellt ein Backup wieder her. Das kann bis zu 30 Minuten dauern. Lass {app} geöffnet.",
   "native.places.restoreUnfinished": "{place} wurde nicht geöffnet, weil die Wiederherstellung eines Backups nicht fertig wurde. Öffne {place} noch einmal und lass {app} geöffnet, während es wiederhergestellt wird. Wird die Wiederherstellung wieder nicht fertig, öffnet sich {place} so, wie es war, und nichts geht verloren.",
+  "native.places.restoreAttention": "{place} braucht Hilfe, bevor es sich öffnen kann. Die ursprünglichen Dateien sind aufbewahrt, und nichts wurde gelöscht. Wende dich an den Support, und wir helfen dir, es zu öffnen.",
   "native.places.restoreSetAside": "Das Backup konnte auf {place} nicht wiederhergestellt werden, daher wurde {place} so geöffnet, wie es war. Nichts ging verloren. Du kannst die Backup-Datei unter Einstellungen → Import & Export erneut importieren.",
   "native.places.restoreFailed": "{reason} Nichts ging verloren. Du kannst die Backup-Datei unter Einstellungen → Import & Export erneut importieren.",
   "native.restore.title": "Dein Backup wird wiederhergestellt…",

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -28,8 +29,18 @@ async function waiting() {
   const root = join(target, ".backups");
   return { target, root, id: staged.id, stagedNote: join(root, staged.id, "staged", "data", "note.txt") };
 }
-/** What a start stopped part-way leaves: the record it wrote before the restore began, marked once every file was checked. */
-const stopped = (root: string, id: string, starts: number) => json(join(root, RESTORE_ATTEMPTS_FILE), { id, starts, limit: RESTORE_START_LIMIT, startedAt: NOW.toISOString(), checked: true });
+const manifestHash = (root: string, id: string) => createHash("sha256").update(readFileSync(join(root, id, "staged", "manifest.json"))).digest("hex");
+/** What a start stopped part-way leaves: the record it wrote before the restore began, marked once every file was checked
+ * against the staged manifest as it is now (or as `manifest` says). */
+const stopped = (root: string, id: string, starts: number, manifest = manifestHash(root, id)) =>
+  json(join(root, RESTORE_ATTEMPTS_FILE), { id, starts, limit: RESTORE_START_LIMIT, startedAt: NOW.toISOString(), checked: true, manifest });
+/** A staged manifest that still names every file by its hash but miscounts the bots: only the full check finds it. */
+function miscountBots(root: string, id: string) {
+  const file = join(root, id, "staged", "manifest.json");
+  const manifest = readJson(file);
+  manifest.summary.bots += 1;
+  writeFileSync(file, JSON.stringify(manifest));
+}
 const setAsideFiles = (root: string) => readdirSync(root).filter((name) => name.startsWith("pending-restore.set-aside-"));
 const start = (target: string, apply: typeof applyPendingWorkspaceRestore = applyPendingWorkspaceRestore, log: string[] = []) =>
   startPendingWorkspaceRestore(target, { apply, now: () => NOW, log: (line) => log.push(line) });
@@ -42,7 +53,8 @@ describe("a restore installed at start", () => {
       seen.push(readJson(join(root, RESTORE_ATTEMPTS_FILE)), check?.checked);
       return applyPendingWorkspaceRestore(dataDir, { ...check, onChecked: () => { check?.onChecked?.(); seen.push(readJson(join(root, RESTORE_ATTEMPTS_FILE))); } });
     });
-    expect(seen).toEqual([{ id, starts: 1, limit: RESTORE_START_LIMIT, startedAt: NOW.toISOString() }, false, { id, starts: 1, limit: RESTORE_START_LIMIT, startedAt: NOW.toISOString(), checked: true }]);
+    expect(seen).toEqual([{ id, starts: 1, limit: RESTORE_START_LIMIT, startedAt: NOW.toISOString() }, false,
+      { id, starts: 1, limit: RESTORE_START_LIMIT, startedAt: NOW.toISOString(), checked: true, manifest: manifestHash(root, id) }]);
     expect(result).toMatchObject({ restored: true, id });
     expect(readFileSync(join(target, "note.txt"), "utf8")).toBe("restored workspace");
     expect(existsSync(join(root, RESTORE_ATTEMPTS_FILE))).toBe(false);
@@ -54,6 +66,31 @@ describe("a restore installed at start", () => {
     mkdirSync(join(target, ".backups"));
     expect(start(target)).toEqual({ restored: false });
     expect(readdirSync(join(target, ".backups"))).toEqual([]);
+  });
+
+  it("start 1 runs the full check: a summary that miscounts, with every file's hash right, is set aside at once", async () => {
+    const { target, root, id } = await waiting();
+    miscountBots(root, id);
+    const checks: unknown[] = [];
+    expect(start(target, (dataDir, check) => { checks.push(check?.checked); return applyPendingWorkspaceRestore(dataDir, check); })).toEqual({ restored: false });
+    expect(checks).toEqual([false]);
+    expect(readRestoreSetAside(target)).toMatchObject({ id, reason: "failed", starts: 1, error: "The backup roster does not match its summary." });
+    expect(readFileSync(join(target, "note.txt"), "utf8")).toBe("original workspace");
+  });
+
+  it("a later start skips the check only for the very manifest an earlier start checked", async () => {
+    const { target, root, id } = await waiting();
+    stopped(root, id, 1);
+    miscountBots(root, id);
+    const checks: unknown[] = [];
+    expect(start(target, (dataDir, check) => { checks.push(check?.checked); return applyPendingWorkspaceRestore(dataDir, check); })).toEqual({ restored: false });
+    expect(checks, "the manifest changed after the check: the full check runs again").toEqual([false]);
+    expect(readRestoreSetAside(target)).toMatchObject({ id, reason: "failed", error: "The backup roster does not match its summary." });
+    // The same miscount, checked against this very manifest by an earlier start, is trusted: the skip is real.
+    const again = await waiting();
+    miscountBots(again.root, again.id);
+    stopped(again.root, again.id, 1);
+    expect(start(again.target)).toMatchObject({ restored: true, id: again.id });
   });
 
   it("validated, then stopped: the next start skips the check, and the copy still checks every file", async () => {
@@ -78,9 +115,10 @@ describe("a restore installed at start", () => {
     expect(kept).toBe(`pending-restore.set-aside-${id}-${NOW.getTime()}.json`);
     expect(readJson(join(root, kept!))).toEqual({ id });
     expect(readFileSync(stagedNote, "utf8")).toBe("restored workspace");
+    expect(existsSync(join(root, id, "apply")), "the partial copy made from the staged backup is removed: any start makes it again").toBe(false);
     expect(readRestoreSetAside(target)).toEqual({ id, at: NOW.toISOString(), reason: "unfinished", starts: RESTORE_START_LIMIT, keptAs: kept });
     expect(existsSync(join(root, RESTORE_ATTEMPTS_FILE))).toBe(false);
-    expect(log.join("\n")).toMatch(new RegExp(`restore ${id} was set aside and not installed \\(2 starts did not finish it\\); the workspace opened as it was`));
+    expect(log.join("\n")).toMatch(new RegExp(`restore ${id} was set aside and not installed \\(2 starts did not finish it\\); the workspace opened as it was\\. Its request is kept as \\.backups/${kept!.replaceAll(".", "\\.")} and its staged backup \\([0-9]+ MB\\) in \\.backups/${id}, until it is removed`));
     // Nothing that cleans up backups may take the staged copy of a restore set aside.
     expect(() => removeWorkspaceBackupJob(target, id)).toThrow(/restore was set aside; it is kept/);
     // A later start has nothing to do; the same backup can be chosen again.
@@ -103,7 +141,7 @@ describe("a restore installed at start", () => {
     expect(readRestoreSetAside(target)).toMatchObject({ id, reason: "failed", error: RESTORE_ROLLED_BACK_TEXT });
   });
 
-  it("a safety copy with originals in it but no journal: the recovery's own refusal stands, start after start", async () => {
+  it("a safety copy with originals in it but no journal: the recovery's own refusal stands, start after start, and the note says it needs attention", async () => {
     const { target, root, id } = await waiting();
     stopped(root, id, RESTORE_START_LIMIT);
     const saved = join(root, `safety-${id}`, "data");
@@ -113,8 +151,48 @@ describe("a restore installed at start", () => {
       expect(() => start(target)).toThrow(/safety copy already exists/i);
       expect(existsSync(join(root, "pending-restore.json"))).toBe(true);
       expect(readFileSync(join(saved, "note.txt"), "utf8")).toBe("original workspace");
+      expect(readRestoreSetAside(target)).toMatchObject({ id, reason: "attention", error: expect.stringMatching(/safety copy already exists/i) });
+      expect(existsSync(join(root, RESTORE_ATTEMPTS_FILE)), "no try is counted, and none is said to be left").toBe(false);
     }
     expect(setAsideFiles(root)).toEqual([]);
+  });
+
+  it("an unreadable journal needs attention at every start, and nothing is set aside or counted", async () => {
+    const { target, root, id } = await waiting();
+    stopped(root, id, 1);
+    writeFileSync(join(root, "restore-journal.json"), "{\"id\":");
+    for (let attempt = 0; attempt < 2; attempt++) {
+      expect(() => start(target)).toThrow();
+      expect(readRestoreSetAside(target)).toMatchObject({ reason: "attention" });
+      expect(existsSync(join(root, "pending-restore.json"))).toBe(true);
+      expect(existsSync(join(root, RESTORE_ATTEMPTS_FILE))).toBe(false);
+    }
+    expect(readFileSync(join(target, "note.txt"), "utf8")).toBe("original workspace");
+  });
+
+  it("a rollback that finds conflicting files needs attention, and keeps both copies", async () => {
+    const { target, root, id } = await waiting();
+    const safety = join(root, `safety-${id}`);
+    mkdirSync(join(safety, "data"), { recursive: true });
+    json(join(safety, "manifest.json"), { id, originalEntries: ["note.txt"] });
+    writeFileSync(join(safety, "data", "note.txt"), "original workspace");
+    // The original moved aside, and something else wrote a file of the same name since: the rollback can't put it back.
+    writeFileSync(join(target, "note.txt"), "a file written since");
+    json(join(root, "restore-journal.json"), { id, phase: "applying", existing: ["note.txt"], incoming: [] });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      expect(() => start(target)).toThrow(/conflicting files/);
+      expect(readRestoreSetAside(target)).toMatchObject({ id, reason: "attention", error: expect.stringMatching(/conflicting files/) });
+    }
+    expect(readFileSync(join(safety, "data", "note.txt"), "utf8")).toBe("original workspace");
+    expect(readFileSync(join(target, "note.txt"), "utf8")).toBe("a file written since");
+  });
+
+  it("an attempts record left over once the copy began, or with nothing waiting, is cleared", async () => {
+    const { target, root, id } = await waiting();
+    stopped(root, id, 1);
+    rmSync(join(root, "pending-restore.json"));
+    expect(start(target)).toEqual({ restored: false });
+    expect(existsSync(join(root, RESTORE_ATTEMPTS_FILE))).toBe(false);
   });
 
   it("a copy that fails once it began: the error stands, as the recovery left it, and the person is told", async () => {

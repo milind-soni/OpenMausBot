@@ -11401,6 +11401,7 @@
   "native.places.profileFailed": "This computer's own place didn't open. Try again in a moment.",
   "native.places.restoring": "{place} is restoring a backup. This can take up to 30 minutes. Keep {app} open.",
   "native.places.restoreUnfinished": "{place} didn't open because it couldn't finish restoring a backup. Open {place} again and keep {app} open while it restores. If the restore still can't finish, {place} opens as it was, and nothing is lost.",
+  "native.places.restoreAttention": "{place} needs attention before it can open. Its original files are kept, and nothing was deleted. Contact support and we'll help you open it.",
   "native.places.restoreSetAside": "The backup couldn't be restored on {place}, so {place} opened as it was. Nothing was lost. You can import the backup file again from Settings → Import & export.",
   "native.places.restoreFailed": "{reason} Nothing was lost. You can import the backup file again from Settings → Import & export.",
   "native.restore.title": "Restoring your backup…",

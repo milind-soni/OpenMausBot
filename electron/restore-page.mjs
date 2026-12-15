@@ -57,11 +57,12 @@ export function createRestoringPage({ t, lang = () => "en", others, open, line =
       if (id === null || !shows(page) || !others().some((place) => place.id === id)) { log("restoring page: a link to a place was refused"); return; }
       void Promise.resolve().then(() => open(id)).catch((error) => log(`restoring page: ${id} did not open (${error?.message ?? error})`));
     });
-    // Gone to another place: no link of this page is honoured any more, and the restore finishing does not take it back.
+    // Gone to another place: no link of this page is honoured any more, and, while a restore installs, its finishing does not
+    // take the window back. With no restore, the window waits for this computer's page as it always did.
     page.on("did-navigate", (_event, url) => {
       if (url.startsWith(PREFIX)) return;
       tokens.delete(page);
-      if (!pageWaitsOnLocal(url, localOrigin())) waiting?.delete(win);
+      if (line() !== null && !pageWaitsOnLocal(url, localOrigin())) waiting?.delete(win);
     });
     // A reload, or any other load of this computer's page, while its server installs a restore: this page, not a blank one.
     page.on("did-fail-load", (_event, code, _description, url, isMainFrame) => {

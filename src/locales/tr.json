@@ -5159,6 +5159,7 @@
   "native.places.profileFailed": "Bu bilgisayarın kendi alanı açılmadı. Birazdan tekrar deneyin.",
   "native.places.restoring": "{place} bir yedeği geri yüklüyor. Bu 30 dakikaya kadar sürebilir. {app} uygulamasını açık tutun.",
   "native.places.restoreUnfinished": "Bir yedeğin geri yüklenmesi tamamlanamadığı için {place} açılmadı. {place} yerini yeniden açın ve geri yükleme sürerken {app} uygulamasını açık tutun. Geri yükleme yine tamamlanamazsa {place} eski hâliyle açılır ve hiçbir şey kaybolmaz.",
+  "native.places.restoreAttention": "{place} açılmadan önce ilgilenilmesi gerekiyor. Özgün dosyaları saklandı ve hiçbir şey silinmedi. Destekle iletişime geçin, açmanıza yardım edelim.",
   "native.places.restoreSetAside": "Yedek {place} üzerinde geri yüklenemedi, bu yüzden {place} eski hâliyle açıldı. Hiçbir şey kaybolmadı. Yedek dosyasını Ayarlar → İçe ve dışa aktar bölümünden yeniden içe aktarabilirsiniz.",
   "native.places.restoreFailed": "{reason} Hiçbir şey kaybolmadı. Yedek dosyasını Ayarlar → İçe ve dışa aktar bölümünden yeniden içe aktarabilirsiniz.",
   "native.restore.title": "Yedeğiniz geri yükleniyor…",

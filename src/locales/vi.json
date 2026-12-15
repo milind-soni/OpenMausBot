@@ -5151,6 +5151,7 @@
   "native.places.profileFailed": "Không mở được nơi riêng của máy tính này. Hãy thử lại sau giây lát.",
   "native.places.restoring": "{place} đang khôi phục một bản sao lưu. Việc này có thể mất đến 30 phút. Hãy để {app} mở.",
   "native.places.restoreUnfinished": "{place} không mở được vì không thể khôi phục xong một bản sao lưu. Hãy mở lại {place} và để {app} mở trong khi khôi phục. Nếu vẫn không khôi phục xong, {place} sẽ mở như cũ và không mất gì cả.",
+  "native.places.restoreAttention": "{place} cần được xử lý trước khi có thể mở. Các tệp gốc vẫn được giữ, và không có gì bị xóa. Hãy liên hệ bộ phận hỗ trợ, chúng tôi sẽ giúp bạn mở nó.",
   "native.places.restoreSetAside": "Không khôi phục được bản sao lưu trên {place}, nên {place} đã mở như cũ. Không mất gì cả. Bạn có thể nhập lại tệp sao lưu trong Cài đặt → Nhập và xuất.",
   "native.places.restoreFailed": "{reason} Không mất gì cả. Bạn có thể nhập lại tệp sao lưu trong Cài đặt → Nhập và xuất.",
   "native.restore.title": "Đang khôi phục bản sao lưu…",

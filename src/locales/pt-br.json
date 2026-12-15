@@ -985,6 +985,7 @@
   "native.places.profileFailed": "O lugar próprio deste computador não abriu. Tente de novo em instantes.",
   "native.places.restoring": "{place} está restaurando um backup. Isso pode levar até 30 minutos. Mantenha o {app} aberto.",
   "native.places.restoreUnfinished": "{place} não abriu porque não conseguiu terminar de restaurar um backup. Abra {place} de novo e mantenha o {app} aberto enquanto ele restaura. Se a restauração ainda não terminar, {place} abre como estava, e nada é perdido.",
+  "native.places.restoreAttention": "{place} precisa de atenção antes de abrir. Os arquivos originais estão guardados, e nada foi apagado. Fale com o suporte e ajudaremos você a abri-lo.",
   "native.places.restoreSetAside": "Não foi possível restaurar o backup em {place}, então {place} abriu como estava. Nada foi perdido. Você pode importar o arquivo de backup de novo em Configurações → Importar e exportar.",
   "native.places.restoreFailed": "{reason} Nada foi perdido. Você pode importar o arquivo de backup de novo em Configurações → Importar e exportar.",
   "native.restore.title": "Restaurando seu backup…",

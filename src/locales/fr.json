@@ -2868,6 +2868,7 @@
   "native.places.profileFailed": "L'espace propre à cet ordinateur ne s'est pas ouvert. Réessayez dans un instant.",
   "native.places.restoring": "{place} restaure une sauvegarde. Cela peut prendre jusqu'à 30 minutes. Gardez {app} ouvert.",
   "native.places.restoreUnfinished": "{place} ne s'est pas ouvert, car la restauration d'une sauvegarde n'a pas pu aboutir. Ouvrez {place} à nouveau et gardez {app} ouvert pendant la restauration. Si elle n'aboutit toujours pas, {place} s'ouvre tel qu'il était, et rien n'est perdu.",
+  "native.places.restoreAttention": "{place} a besoin d'une intervention avant de pouvoir s'ouvrir. Ses fichiers d'origine sont conservés, et rien n'a été supprimé. Contactez l'assistance et nous vous aiderons à l'ouvrir.",
   "native.places.restoreSetAside": "La sauvegarde n'a pas pu être restaurée sur {place}, donc {place} s'est ouvert tel qu'il était. Rien n'a été perdu. Vous pouvez importer à nouveau le fichier de sauvegarde depuis Paramètres → Importer et exporter.",
   "native.places.restoreFailed": "{reason} Rien n'a été perdu. Vous pouvez importer à nouveau le fichier de sauvegarde depuis Paramètres → Importer et exporter.",
   "native.restore.title": "Restauration de votre sauvegarde…",

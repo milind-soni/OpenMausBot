@@ -595,6 +595,7 @@
   "native.places.profileFailed": "Nie udało się otworzyć miejsca tego komputera. Spróbuj ponownie za chwilę.",
   "native.places.restoring": "{place} przywraca kopię zapasową. Może to potrwać do 30 minut. Nie zamykaj {app}.",
   "native.places.restoreUnfinished": "{place} nie otworzył się, bo nie udało się dokończyć przywracania kopii zapasowej. Otwórz {place} ponownie i nie zamykaj {app}, dopóki trwa przywracanie. Jeśli przywracanie znowu się nie skończy, {place} otworzy się w poprzednim stanie i nic nie zostanie utracone.",
+  "native.places.restoreAttention": "{place} wymaga pomocy, zanim się otworzy. Oryginalne pliki są zachowane i nic nie zostało usunięte. Skontaktuj się z pomocą techniczną, a pomożemy go otworzyć.",
   "native.places.restoreSetAside": "Nie udało się przywrócić kopii zapasowej w {place}, więc {place} otworzył się w poprzednim stanie. Nic nie zostało utracone. Plik kopii zapasowej możesz zaimportować ponownie w Ustawienia → Import i eksport.",
   "native.places.restoreFailed": "{reason} Nic nie zostało utracone. Plik kopii zapasowej możesz zaimportować ponownie w Ustawienia → Import i eksport.",
   "native.restore.title": "Przywracanie kopii zapasowej…",

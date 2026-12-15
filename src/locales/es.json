@@ -583,6 +583,7 @@
   "native.places.profileFailed": "El espacio propio de este equipo no se abrió. Inténtalo de nuevo en un momento.",
   "native.places.restoring": "{place} está restaurando una copia de seguridad. Puede tardar hasta 30 minutos. Mantén {app} abierto.",
   "native.places.restoreUnfinished": "{place} no se abrió porque no pudo terminar de restaurar una copia de seguridad. Abre {place} de nuevo y mantén {app} abierto mientras se restaura. Si la restauración sigue sin terminar, {place} se abre como estaba y no se pierde nada.",
+  "native.places.restoreAttention": "{place} necesita atención antes de poder abrirse. Sus archivos originales se conservan y no se borró nada. Contacta con soporte y te ayudaremos a abrirlo.",
   "native.places.restoreSetAside": "No se pudo restaurar la copia de seguridad en {place}, así que {place} se abrió como estaba. No se perdió nada. Puedes volver a importar el archivo de copia de seguridad desde Ajustes → Importar y exportar.",
   "native.places.restoreFailed": "{reason} No se perdió nada. Puedes volver a importar el archivo de copia de seguridad desde Ajustes → Importar y exportar.",
   "native.restore.title": "Restaurando tu copia de seguridad…",

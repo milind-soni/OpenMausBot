@@ -11067,6 +11067,7 @@
   "native.places.profileFailed": "Tempat milik komputer ini tidak terbuka. Coba lagi sebentar lagi.",
   "native.places.restoring": "{place} sedang memulihkan cadangan. Ini bisa memakan waktu hingga 30 menit. Biarkan {app} tetap terbuka.",
   "native.places.restoreUnfinished": "{place} tidak terbuka karena pemulihan cadangan tidak bisa selesai. Buka {place} lagi dan biarkan {app} tetap terbuka selama pemulihan. Jika pemulihan masih tidak selesai, {place} terbuka seperti sebelumnya, dan tidak ada yang hilang.",
+  "native.places.restoreAttention": "{place} perlu ditangani sebelum bisa dibuka. File aslinya tetap disimpan, dan tidak ada yang dihapus. Hubungi dukungan dan kami akan membantu Anda membukanya.",
   "native.places.restoreSetAside": "Cadangan tidak bisa dipulihkan di {place}, jadi {place} terbuka seperti sebelumnya. Tidak ada yang hilang. Anda bisa mengimpor file cadangan lagi dari Pengaturan → Impor & ekspor.",
   "native.places.restoreFailed": "{reason} Tidak ada yang hilang. Anda bisa mengimpor file cadangan lagi dari Pengaturan → Impor & ekspor.",
   "native.restore.title": "Memulihkan cadangan Anda…",

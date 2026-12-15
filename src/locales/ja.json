@@ -10840,6 +10840,7 @@
   "native.places.profileFailed": "このコンピューター専用の場所を開けませんでした。少し待ってからもう一度お試しください。",
   "native.places.restoring": "{place} はバックアップを復元しています。最大 30 分かかることがあります。{app} を開いたままにしてください。",
   "native.places.restoreUnfinished": "バックアップの復元を完了できなかったため、{place} を開けませんでした。もう一度 {place} を開き、復元が終わるまで {app} を開いたままにしてください。それでも復元が完了しない場合、{place} は元の状態で開き、何も失われません。",
+  "native.places.restoreAttention": "{place} を開くには対応が必要です。元のファイルは保存されており、何も削除されていません。サポートにお問い合わせください。開けるようお手伝いします。",
   "native.places.restoreSetAside": "{place} でバックアップを復元できなかったため、{place} は元の状態で開きました。何も失われていません。バックアップファイルは「設定 → インポートとエクスポート」からもう一度インポートできます。",
   "native.places.restoreFailed": "{reason} 何も失われていません。バックアップファイルは「設定 → インポートとエクスポート」からもう一度インポートできます。",
   "native.restore.title": "バックアップを復元しています…",

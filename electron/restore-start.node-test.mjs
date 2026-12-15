@@ -105,6 +105,32 @@ test("a click for another of this computer's places while one restores is told s
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("a start whose recovery the server says needs attention never promises the place opens as it was", async () => {
+  const dir = folder();
+  try {
+    request(dir);
+    let clock = 1_000;
+    const { starts, logged } = harness(dir, { now: () => clock });
+    // An earlier launch's note is not this start's: it says nothing about why this one ended.
+    note(dir, { id: ID, at: new Date(500).toISOString(), reason: "attention", starts: 0, error: "Invalid restore recovery journal." });
+    const first = starts.begin(dir);
+    clock = 2_000;
+    starts.end(first, "exited");
+    assert.match(starts.failureText(dir), /^This computer didn't open because/);
+    const second = starts.begin(dir);
+    note(dir, { id: ID, at: new Date(2_500).toISOString(), reason: "attention", starts: 0, error: "Invalid restore recovery journal." });
+    starts.end(second, "exited");
+    const text = starts.failureText(dir);
+    assert.equal(text, "This computer needs attention before it can open. Its original files are kept, and nothing was deleted. Contact support and we'll help you open it.");
+    assert.doesNotMatch(text, /opens as it was/);
+    assert.match(logged.at(-1), /its recovery stops every start and needs attention; its original files are kept in \.backups/);
+    // Nor is it ever said as a restore set aside, once someone has helped and the place opens.
+    const { starts: later, told } = harness(dir);
+    later.end(later.begin(dir), "ready");
+    assert.deepEqual(told, []);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("a start after one that did not finish says so, and how many tries there are before the restore is set aside", () => {
   const dir = folder();
   try {
@@ -204,7 +230,7 @@ test("Windows folders compare as the same place however they are spelled", { ski
 });
 
 test("every word fills its place and app", () => {
-  for (const said of ["restoring", "unfinished", "waiting", { reason: "unfinished" }, { reason: "failed", error: "No room." }]) {
+  for (const said of ["restoring", "unfinished", "attention", "waiting", { reason: "unfinished" }, { reason: "failed", error: "No room." }]) {
     const text = restoreWords(t, said, { place: "Studio", app: "OpenMausBot", again: said === "waiting" ? { try: 2, limit: 2 } : null });
     assert.doesNotMatch(text, /\{\w+\}/, JSON.stringify(said));
   }
@@ -225,5 +251,9 @@ test("main.mjs watches every server start, and says the restore's words where a 
   assert.match(source, /restore: restoreStarts\.failureText\(runningDataDir \?\? desktopDataDir\(\)\)/);
   assert.doesNotMatch(source, /pending-restore/, "the desktop never names the restore's files itself");
   assert.match(source, /computer: \(\) => \(oneHome\.stayed\(\) \? profileDir\(desktopDataDir\(\), oneHome\.stayed\(\)\) : desktopDataDir\(\)\)/);
-  assert.match(source, /stayOpen: \(\) => hiddenStart \|\| alwaysOnHome\.on\(\) \|\| restoreStarts\.line\(\) !== null/, "closing the last window mid-restore never quits");
+  // Never running out of sight: kept open mid-restore only where a tray shows the app, a window back during startup where
+  // none does, the tray's Open makes one before the app has finished starting, and the quit is checked again once it ends.
+  assert.match(source, /stayOpen: \(\) => hiddenStart \|\| alwaysOnHome\.on\(\) \|\| \(restoreStarts\.line\(\) !== null && Boolean\(desktopTray \|\| linuxTray\)\), reopen: \(\) => restoreStarts\.line\(\) !== null && !desktopTray && !linuxTray && Boolean\(createWindow\(\{ deferNavigation: true \}\)\)/);
+  assert.match(source, /getWindow: \(\) => startupScreen\?\.window \?\? mainWindow \?\? \(openWindowForLink \? \(openWindowForLink\(\), mainWindow\) : restoreStarts\.line\(\) !== null \? createWindow\(\{ deferNavigation: true \}\) : null\)/);
+  assert.match(source, /if \(!ready && page && restorePage\.shows\(page\)\) void page\.loadURL\(bootErrorPage\(\)\)\.catch\(\(\) => \{\}\); allWindowsClosedQuit\.check\(\); \}/);
 });

@@ -2,11 +2,13 @@
 // pass. A start stopped part-way (a quit, a desktop that stopped waiting, a crash, a Cloud's own restart) leaves the
 // workspace as it was, and the next start begins the pass again. So each start is counted beside the request, and after
 // RESTORE_START_LIMIT starts that did not finish, or one that failed for a reason a second pass would meet again, the
-// request is set aside (renamed, never deleted, its staged backup kept) and the workspace opens as it was.
+// request is set aside (renamed, never deleted, its staged backup kept until removed; only the partial copy made from
+// it, rebuilt by any start, is removed) and the workspace opens as it was.
 //
 // Only while nothing of the workspace was touched: once a restore's copy has begun (its journal or its safety copy exists)
-// the recovery decides alone, as before.
-import { existsSync, readFileSync, renameSync, rmSync } from "node:fs";
+// the recovery decides alone, as before. When that recovery cannot finish on its own, the note says it needs attention.
+import { createHash } from "node:crypto";
+import { existsSync, lstatSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { writeFileAtomic } from "./atomic.ts";
 import { applyPendingWorkspaceRestore, type WorkspaceRestoreResult } from "./workspace-backup.ts";
@@ -23,10 +25,12 @@ export const RESTORE_ROLLED_BACK_TEXT = "The workspace restore failed and the pr
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 /** The receipt a restore that was not installed leaves (`.backups/restore-set-aside.json`). `unfinished`: its starts ran out;
- * `failed`: one failed for `error`. `keptAs`: the request's new name in `.backups`, when it was set aside here. */
-export interface RestoreSetAside { id: string | null; at: string; reason: "unfinished" | "failed"; starts: number; error?: string; keptAs?: string }
-/** `limit`: for the desktop, to say how many tries are left. */
-type Attempts = { id: string | null; starts: number; limit: number; startedAt: string; checked?: true };
+ * `failed`: one failed for `error`; `attention`: its copy began and the recovery stops this start, as it will every start
+ * until someone helps (`error` says why). `keptAs`: the request's new name in `.backups`, when it was set aside here. */
+export interface RestoreSetAside { id: string | null; at: string; reason: "unfinished" | "failed" | "attention"; starts: number; error?: string; keptAs?: string }
+/** `limit`: for the desktop, to say how many tries are left. `manifest`: the sha256 of the staged manifest.json that a start
+ * checked every file against (`checked`); a later start skips that check only for the same manifest. */
+type Attempts = { id: string | null; starts: number; limit: number; startedAt: string; checked?: true; manifest?: string };
 type Apply = typeof applyPendingWorkspaceRestore;
 
 const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -35,11 +39,12 @@ function readJson(path: string): unknown {
 }
 const write = (path: string, value: unknown) => writeFileAtomic(path, JSON.stringify(value), { mode: 0o600 });
 const message = (error: unknown) => diskErrorText(error) ?? (error instanceof Error ? error.message : String(error));
+const size = (bytes: unknown) => typeof bytes !== "number" || !Number.isFinite(bytes) ? "" : bytes >= 1024 ** 3 ? ` (${(bytes / 1024 ** 3).toFixed(1)} GB)` : ` (${Math.max(1, Math.round(bytes / 1024 ** 2))} MB)`;
 
 /** The receipt of the last restore that was not installed here, or null. */
 export function readRestoreSetAside(dataDir: string): RestoreSetAside | null {
   const value = readJson(join(dataDir, ".backups", RESTORE_SET_ASIDE_FILE));
-  return record(value) && (value.reason === "unfinished" || value.reason === "failed") ? value as unknown as RestoreSetAside : null;
+  return record(value) && (value.reason === "unfinished" || value.reason === "failed" || value.reason === "attention") ? value as unknown as RestoreSetAside : null;
 }
 
 /** Call where applyPendingWorkspaceRestore was called: after the data-directory lease, before anything reads app state. */
@@ -64,7 +69,29 @@ export function startPendingWorkspaceRestore(dataDir: string, { limit = RESTORE_
     if (existsSync(journalFile) && (!record(journal) || journal.phase === "applying" || (id !== null && journal.id === id))) return true;
     return id !== null && ID.test(id) && existsSync(join(root, `safety-${id}`));
   };
-  if (!existsSync(pendingFile) || copyBegan()) return rolledBack(apply(dataDir), 0);
+  const job = id !== null && ID.test(id) ? join(root, id) : null;
+  /** After a throw once the copy began: a state the recovery meets again at every start (an unreadable journal, a rollback
+   * that found conflicting files, a safety copy holding originals with no journal for it, a commit it cannot finish). */
+  const stuck = () => {
+    if (existsSync(journalFile)) {
+      const journal = readJson(journalFile);
+      if (!record(journal) || !["applying", "committed", "rolled-back"].includes(String(journal.phase)) || journal.phase === "applying") return true;
+      if (journal.phase === "committed" && existsSync(pendingFile)) return true;
+    }
+    try { return existsSync(pendingFile) && job !== null && readdirSync(join(root, `safety-${id}`, "data")).length > 0; } catch { return false; }
+  };
+  /** The recovery threw once the copy began: the start fails as before, and the note says why. */
+  const threwAfterCopy = (error: unknown, starts: number): never => {
+    if (stuck()) {
+      notice({ id, reason: "attention", starts, error: message(error) });
+      log(`workspace restore: restore ${id ?? "(unreadable)"} needs attention: its copy began and its recovery stops every start (${message(error)}). The original files are kept in .backups; nothing was deleted`);
+    } else if (!existsSync(pendingFile)) notice({ id, reason: "failed", starts, error: RESTORE_ROLLED_BACK_TEXT });
+    throw error;
+  };
+  if (!existsSync(pendingFile) || copyBegan()) {
+    forget();
+    try { return rolledBack(apply(dataDir), 0); } catch (error) { return threwAfterCopy(error, 0); }
+  }
 
   const saved = readJson(attemptsFile);
   const before = record(saved) && saved.id === id && Number.isSafeInteger(saved.starts) ? saved as unknown as Attempts : null;
@@ -76,22 +103,27 @@ export function startPendingWorkspaceRestore(dataDir: string, { limit = RESTORE_
       return { restored: false };
     }
     forget();
+    try { if (job !== null && lstatSync(job).isDirectory()) rmSync(join(job, "apply"), { recursive: true, force: true }); } catch {}
     notice({ id, reason, starts: reason === "unfinished" ? starts - 1 : starts, ...(error ? { error } : {}), keptAs });
-    log(`workspace restore: restore ${id ?? "(unreadable)"} was set aside and not installed (${reason === "unfinished" ? `${starts - 1} starts did not finish it` : error}); the workspace opened as it was. Its request is kept as .backups/${keptAs}${id !== null && ID.test(id) ? ` and its staged backup in .backups/${id}` : ""}`);
+    const ready = job !== null ? readJson(join(job, "ready.json")) : undefined;
+    const bytes = record(ready) && record(ready.summary) ? ready.summary.bytes : undefined;
+    log(`workspace restore: restore ${id ?? "(unreadable)"} was set aside and not installed (${reason === "unfinished" ? `${starts - 1} starts did not finish it` : error}); the workspace opened as it was. Its request is kept as .backups/${keptAs}${job !== null ? ` and its staged backup${size(bytes)} in .backups/${id}, until it is removed` : ""}`);
     return { restored: false };
   };
   if (before && before.starts >= limit) return setAside("unfinished");
-  const attempt: Attempts = { id, starts, limit, startedAt: now().toISOString(), ...(before?.checked ? { checked: true } : {}) };
+  const manifestHash = () => { try { return job !== null ? createHash("sha256").update(readFileSync(join(job, "staged", "manifest.json"))).digest("hex") : null; } catch { return null; } };
+  const hash = before?.checked ? manifestHash() : null;
+  const checked = before?.checked === true && hash !== null && before.manifest === hash;
+  const attempt: Attempts = { id, starts, limit, startedAt: now().toISOString(), ...(checked ? { checked: true, manifest: hash } : {}) };
   try { write(attemptsFile, attempt); } catch (error) { return setAside("failed", message(error)); }
-  log(`workspace restore: installing restore ${id ?? "(unreadable)"}, start ${starts} of at most ${limit}${before?.checked ? " (its files were checked by an earlier start)" : ""}`);
+  log(`workspace restore: installing restore ${id ?? "(unreadable)"}, start ${starts} of at most ${limit}${checked ? " (its files were checked by an earlier start)" : ""}`);
   let result: WorkspaceRestoreResult;
   try {
-    result = apply(dataDir, { checked: before?.checked === true, onChecked: () => { try { write(attemptsFile, { ...attempt, checked: true }); } catch {} } });
+    result = apply(dataDir, { checked, onChecked: () => { const manifest = manifestHash(); if (manifest) { try { write(attemptsFile, { ...attempt, checked: true, manifest }); } catch {} } } });
   } catch (error) {
     if (!copyBegan()) return setAside("failed", message(error));
     forget();
-    if (!existsSync(pendingFile)) notice({ id, reason: "failed", starts, error: RESTORE_ROLLED_BACK_TEXT });
-    throw error;
+    return threwAfterCopy(error, starts);
   }
   forget();
   return rolledBack(result, starts);
