@@ -99,8 +99,8 @@ export function environmentSecrets(env: NodeJS.ProcessEnv = process.env): string
 export function redactReportText(text: string, secrets: readonly string[] = environmentSecrets()): string {
   // A quote's encoded copy goes first: redaction cannot read inside it, and its readable fallback stays.
   let out = withoutCitationMarkers(text);
-  for (const secret of secrets) if (out.includes(secret)) out = out.split(secret).join(mask(secret));
   out = out.replace(URL_IN_TEXT, (url: string, at: number, whole: string) => (whole.startsWith(URL_MASK, at + url.length) ? url : redactUrl(url)));
+  for (const secret of secrets) if (out.includes(secret)) out = out.split(secret).join(mask(secret));
   out = out.replace(AUTHORIZATION, (_m, key: string, sep: string, value: string) => `${key}${sep}${mask(value)}`);
   out = out.replace(COOKIE, (_m, key: string, sep: string, value: string) => `${key}${sep}${mask(value.trim())}`);
   return redactSecretsInText(out);

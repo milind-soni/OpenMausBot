@@ -1,8 +1,9 @@
 // A bot asks the person with a card in its own conversation: one it asks with its question tool, or the one a NEEDS
 // INPUT line leaves, in work handed on, in a room or in its own chat. The person answers it there, by tap or in words, or
 // from the copy in their inbox; the conversation that handed the work on hears that it waits, unless that conversation is
-// the person's inbox, which has the card itself. At Full access a teammate's question goes to its requester instead: its
-// card says who decides and what was picked, and blocks nothing. A card whose work ended, or that a newer question
+// the person's inbox, which has the card itself. A teammate's question its requester decides (at Full access, or below it
+// when that bot could decide it itself) shows a card that says who decides and what was picked, and blocks nothing; left
+// unanswered below Full access, that card asks the person. A card whose work ended, or that a newer question
 // replaced, closes, so nothing stale waits on the person.
 import { formatQuestionAnswers, isPersistentQuestionCard, shouldSettleRequestCard } from "../../shared/ask-question.ts";
 import { liveCardKind } from "../../shared/live-approval.ts";
@@ -181,9 +182,16 @@ export function createAskCards(deps: AskCardsDeps) {
     .filter((message) => !node.groupId || message.from?.botId === node.botId);
 
   /** The card a parked question asks with, in place of its NEEDS INPUT line; `card` presets its state. False when it was
-   * there already. */
+   * there already, unless it showed a requester deciding that left it unanswered: then it asks the person. */
   function questionCard(node: HandoffView, question: string, card: Partial<OptionCardData> = {}): boolean {
     const requestId = `${OPEN_QUESTION}${node.id}-${node.executions}`;
+    const shown = store.messagesFor(node.threadId).find((message) => message.card?.requestId === requestId && !message.inbox);
+    if (shown?.card && !card.answeredBy && shown.card.answeredBy?.kind === "bot" && shown.card.answeredText === undefined) {
+      const { answered: _answered, answeredBy: _decider, ...open } = shown.card;
+      const pick = withDefault(question).default;
+      store.patchMessage(node.threadId, shown.id, { card: { ...open, options: pick ? [pick] : [] } });
+      return true;
+    }
     if (store.messagesFor(node.threadId).some((message) => message.card?.requestId === requestId)) return false;
     const since = node.startedAt ?? node.createdAt;
     const reply = askersLines(node).findLast((message) => message.role === "bot" && message.kind === "text" && message.at >= since);

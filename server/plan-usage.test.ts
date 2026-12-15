@@ -1,11 +1,14 @@
 import { createHash } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, normalize } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   clearPlanUsageCache,
   fetchPlanUsage,
   fileCredentialReader,
+  readOpenCodeDatabase,
   loadPlanUsage,
   parseClaudeUsage,
   parseCodexUsage,
@@ -582,6 +585,43 @@ describe("plan usage fetcher", () => {
       credentials: fileCredentialReader({ now: () => NOW, env: { HOME: tmpdir() }, readText: () => JSON.stringify({ "opencode-go": { access: login } }) }),
     });
     expect(fetchImpl.mock.calls[0]?.[1].headers.Authorization).toBe(`Bearer ${login}`);
+  });
+
+  /** OpenCode v2 keeps its login in its own database, not auth.json: the row reads it from there. */
+  it("reads OpenCode v2's login from its database when there is no auth.json", async () => {
+    const login = "opencode-db-fixture-login";
+    const fetchImpl = vi.fn<PlanFetch>(async () => jsonResponse({ usage: { rolling: { status: "ok", percent: 2, resetsAt: null } } }));
+    const asked: string[] = [];
+    await fetchPlanUsage([account("opencode")], {
+      fetch: fetchImpl,
+      now: () => NOW,
+      credentials: fileCredentialReader({ now: () => NOW, env: { HOME: "/home/fixture", XDG_DATA_HOME: "/data" }, readText: () => null,
+        readOpenCodeStore: (path) => { asked.push(path); return JSON.stringify({ opencode: { type: "oauth", access: login, expires: NOW + 600_000 } }); } }),
+    });
+    expect(asked[0]).toBe(join("/data", "opencode", "opencode.db"));
+    expect(fetchImpl.mock.calls[0]?.[1].headers.Authorization).toBe(`Bearer ${login}`);
+  });
+
+  /** Only active logins count, the newest per provider, and a database without the table reads as none. */
+  it("reads the newest active login from OpenCode's database", () => {
+    const dir = mkdtempSync(join(tmpdir(), "opencode-db-"));
+    try {
+      const file = join(dir, "opencode.db");
+      const db = new DatabaseSync(file);
+      db.exec("CREATE TABLE credential (id text PRIMARY KEY, integration_id text, label text NOT NULL, value text NOT NULL, active integer, time_created integer NOT NULL, time_updated integer NOT NULL)");
+      const insert = db.prepare("INSERT INTO credential VALUES (?, ?, 'Default', ?, ?, 0, ?)");
+      insert.run("old", "opencode", JSON.stringify({ type: "oauth", access: "old-login" }), 1, 1);
+      insert.run("off", "opencode", JSON.stringify({ type: "oauth", access: "inactive-login" }), 0, 3);
+      insert.run("new", "opencode", JSON.stringify({ type: "oauth", access: "new-login" }), 1, 2);
+      db.close();
+      expect(JSON.parse(readOpenCodeDatabase(file) ?? "null")).toEqual({ opencode: { type: "oauth", access: "new-login" } });
+      const empty = join(dir, "empty.db");
+      new DatabaseSync(empty).close();
+      expect(readOpenCodeDatabase(empty)).toBeNull();
+      expect(readOpenCodeDatabase(join(dir, "missing.db"))).toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   /** A 200 that carries no meter is an unreadable answer, not an empty allowance. */
