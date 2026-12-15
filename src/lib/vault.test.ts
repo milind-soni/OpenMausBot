@@ -28,12 +28,14 @@ describe("a pasted .env file", () => {
       'C=`back # tick` # comment',
       'D="a\\nb" # comment',
       "E=plain # comment",
+      "F='C:\\dir\\' # a Windows folder",
     ].join("\n"))).toEqual([
       { name: "A", value: "secret" },
       { name: "B", value: "sing # le" },
       { name: "C", value: "back # tick" },
       { name: "D", value: "a\nb" },
       { name: "E", value: "plain" },
+      { name: "F", value: "C:\\dir\\" },
     ]);
   });
 
