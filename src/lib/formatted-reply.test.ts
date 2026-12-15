@@ -34,7 +34,7 @@ describe("splitReplyBlocks", () => {
     const fenced = [
       `${outer}md`, character.repeat(3), opposite, table, `${outer} still code`, table, character.repeat(5),
     ].join("\n");
-    expect(splitReplyBlocks(`${fenced}\n\n${table}`)).toEqual([
+    expect(splitReplyBlocks(`${fenced}\n\n${table}`)).toMatchObject([
       { kind: "prose", text: fenced },
       { kind: "table", text: table },
     ]);
@@ -42,19 +42,19 @@ describe("splitReplyBlocks", () => {
 
   it("keeps tables outside an invalid backtick fence visible", () => {
     const invalidFence = "```md`example";
-    expect(splitReplyBlocks(`${invalidFence}\n\n${table}`)).toEqual([
+    expect(splitReplyBlocks(`${invalidFence}\n\n${table}`)).toMatchObject([
       { kind: "prose", text: invalidFence },
       { kind: "table", text: table },
     ]);
   });
 
   it("keeps a reply with no table as one prose block", () => {
-    expect(splitReplyBlocks("Hello\n\n- one\n- two")).toEqual([{ kind: "prose", text: "Hello\n\n- one\n- two" }]);
+    expect(splitReplyBlocks("Hello\n\n- one\n- two")).toMatchObject([{ kind: "prose", text: "Hello\n\n- one\n- two" }]);
   });
 
   it("lifts each table out between the prose around it, with the heading above it kept in the prose", () => {
     const text = `Here is the summary.\n\n## By sender\n${table}\n\nWant me to reply?`;
-    expect(splitReplyBlocks(text)).toEqual([
+    expect(splitReplyBlocks(text)).toMatchObject([
       { kind: "prose", text: "Here is the summary.\n\n## By sender" },
       { kind: "table", text: table },
       { kind: "prose", text: "Want me to reply?" },
@@ -62,32 +62,32 @@ describe("splitReplyBlocks", () => {
   });
 
   it("returns a reply that is only a table as one table block, and splits two tables apart", () => {
-    expect(splitReplyBlocks(table)).toEqual([{ kind: "table", text: table }]);
+    expect(splitReplyBlocks(table)).toMatchObject([{ kind: "table", text: table }]);
     expect(splitReplyBlocks(`${table}\n\n${table}`).map((block) => block.kind)).toEqual(["table", "table"]);
   });
 
   it("never counts pipes inside a code fence, and needs a delimiter row under the first line", () => {
     const fenced = "```md\n| a | b |\n|---|---|\n```";
-    expect(splitReplyBlocks(fenced)).toEqual([{ kind: "prose", text: fenced }]);
-    expect(splitReplyBlocks("| just | pipes |\nno delimiter")).toEqual([{ kind: "prose", text: "| just | pipes |\nno delimiter" }]);
+    expect(splitReplyBlocks(fenced)).toMatchObject([{ kind: "prose", text: fenced }]);
+    expect(splitReplyBlocks("| just | pipes |\nno delimiter")).toMatchObject([{ kind: "prose", text: "| just | pipes |\nno delimiter" }]);
   });
 
   const tasks = "- [x] Draft the notes\n- [ ] Post them";
 
   it("lifts a task list and a table out of the prose around them", () => {
-    expect(splitReplyBlocks(`Plan:\n\n${tasks}\n\nNumbers:\n\n${table}\n\nShall I post?`)).toEqual([
+    expect(splitReplyBlocks(`Plan:\n\n${tasks}\n\nNumbers:\n\n${table}\n\nShall I post?`)).toMatchObject([
       { kind: "prose", text: "Plan:" },
       { kind: "tasks", text: tasks },
       { kind: "prose", text: "Numbers:" },
       { kind: "table", text: table },
       { kind: "prose", text: "Shall I post?" },
     ]);
-    expect(splitReplyBlocks(tasks)).toEqual([{ kind: "tasks", text: tasks }]);
+    expect(splitReplyBlocks(tasks)).toMatchObject([{ kind: "tasks", text: tasks }]);
   });
 
   it("keeps a task's indented lines and a blank line between tasks in the one card", () => {
     const loose = "- [ ] One\n  more about one\n\n- [x] Two";
-    expect(splitReplyBlocks(`${loose}\nDone.`)).toEqual([{ kind: "tasks", text: loose }, { kind: "prose", text: "Done." }]);
+    expect(splitReplyBlocks(`${loose}\nDone.`)).toMatchObject([{ kind: "tasks", text: loose }, { kind: "prose", text: "Done." }]);
   });
 
   it.each([
@@ -96,13 +96,21 @@ describe("splitReplyBlocks", () => {
     ["code in an item", "- [ ] Run this\n  ```sh\n  ls\n  ```"],
     ["a fence around it", `\`\`\`md\n${tasks}\n\`\`\``],
   ])("leaves a task list with %s in the prose", (_label, text) => {
-    expect(splitReplyBlocks(text)).toEqual([{ kind: "prose", text }]);
+    expect(splitReplyBlocks(text)).toMatchObject([{ kind: "prose", text }]);
+  });
+
+  it("gives each block's start in the reply, so the block's own text is the reply's text from there", () => {
+    const text = `Numbers:\r\n\r\n${table.replaceAll("\n", "\r\n")}\r\n\r\n![Chart](file:///work/chart.png)\r\n`;
+    const blocks = splitReplyBlocks(text);
+    expect(blocks.map((block) => block.kind)).toEqual(["prose", "table", "prose"]);
+    for (const block of blocks) expect(text.slice(block.start, block.start + block.text.length)).toBe(block.text);
+    expect(blocks[2]).toMatchObject({ text: "![Chart](file:///work/chart.png)", start: text.indexOf("![Chart]") });
   });
 
   it("keeps a block that is still arriving in the prose until something follows it", () => {
-    expect(splitReplyBlocks(`Plan:\n\n${tasks}`, true)).toEqual([{ kind: "prose", text: `Plan:\n\n${tasks}` }]);
-    expect(splitReplyBlocks(`Numbers:\n\n${table}\n\n`, true)).toEqual([{ kind: "prose", text: `Numbers:\n\n${table}` }]);
-    expect(splitReplyBlocks(`${tasks}\n\n${table}`, true)).toEqual([{ kind: "tasks", text: tasks }, { kind: "prose", text: table }]);
+    expect(splitReplyBlocks(`Plan:\n\n${tasks}`, true)).toMatchObject([{ kind: "prose", text: `Plan:\n\n${tasks}` }]);
+    expect(splitReplyBlocks(`Numbers:\n\n${table}\n\n`, true)).toMatchObject([{ kind: "prose", text: `Numbers:\n\n${table}` }]);
+    expect(splitReplyBlocks(`${tasks}\n\n${table}`, true)).toMatchObject([{ kind: "tasks", text: tasks }, { kind: "prose", text: table }]);
     expect(splitReplyBlocks(`${table}\n\nNext`, true).map((block) => block.kind)).toEqual(["table", "prose"]);
   });
 });
