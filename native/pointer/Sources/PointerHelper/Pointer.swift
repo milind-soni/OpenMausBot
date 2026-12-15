@@ -37,9 +37,13 @@ final class Pointer {
     private var captures = 0
     private let icons = AppIcons()
     private lazy var recorder = Recorder(hits: hits)
-    /// The crosshair showing: where its box began once the button went down, and the display it is kept on.
-    private var area: (start: CGPoint?, display: CGRect)?
+    /// The crosshair showing: where its box began once the button went down, the display it is kept on, and whether it
+    /// came from the app's menu rather than the keys.
+    private var area: (start: CGPoint?, display: CGRect, menu: Bool)?
     private var areaTap: AreaTap?
+    /// A crosshair from the menu goes by itself after this long with nothing pressed.
+    private static let menuAreaSeconds = 30.0
+    private var menuAreaTimer: Timer?
 
     /// `simulated`: development only; holds come over stdin and no key is watched.
     init(ownerPid: pid_t, simulated: Bool) {
@@ -103,6 +107,13 @@ final class Pointer {
         case .devArea(let rect):
             guard simulated else { return }
             boxed(rect)
+        case .pointAt:
+            let point = Screens.pointer()
+            guard !simulated else { return }
+            guard watching else { return askForAccess(at: point) }
+            guard !holding, area == nil else { return }
+            beginArea(at: point, menu: true)
+            followPointer(true)
         case .voice:
             break
         case .record(.start(let directory, let stop)):
@@ -133,7 +144,8 @@ final class Pointer {
 
     private func handle(_ events: [KeyEvent]) {
         for event in events {
-            // A key ends a box still being dragged after the area keys were let go, and does nothing else here.
+            // A key ends a crosshair from the menu, or a box still being dragged after the area keys were let go, and
+            // does nothing else here.
             if event.kind == .key, area != nil, !machine.isArea {
                 endArea()
                 continue
@@ -156,6 +168,8 @@ final class Pointer {
                     askForAccess(at: point)
                     continue
                 }
+                // The keys take over from a crosshair the menu showed.
+                if area?.menu == true { endArea() }
                 chip.hide()
                 holding = true
                 trail.begin(at: point, time: CACurrentMediaTime())
@@ -204,10 +218,11 @@ final class Pointer {
                     askForAccess(at: point)
                     continue
                 }
-                beginArea(at: point)
+                if area?.menu == true { endArea() }
+                beginArea(at: point, menu: false)
             case .areaReleased:
                 // A box being dragged carries on until the button is let go.
-                if area?.start == nil { endArea() }
+                if area?.menu == false, area?.start == nil { endArea() }
             case .areaCancelled:
                 endArea()
             }
@@ -229,7 +244,7 @@ final class Pointer {
         }
     }
 
-    private func beginArea(at point: CGPoint) {
+    private func beginArea(at point: CGPoint, menu: Bool) {
         guard area == nil else { return }
         chip.hide()
         guard let tap = AreaTap.start({ [weak self] in self?.areaMouse($0) }) else {
@@ -237,16 +252,22 @@ final class Pointer {
             return
         }
         areaTap = tap
-        area = (start: nil, display: Screens.display(containing: point))
+        area = (start: nil, display: Screens.display(containing: point), menu: menu)
         overlay.area(at: point, from: nil)
         CATransaction.flush()
+        if menu {
+            menuAreaTimer = Timer.scheduledTimer(withTimeInterval: Self.menuAreaSeconds, repeats: false) { [weak self] _ in
+                guard let self, self.area?.menu == true, self.area?.start == nil else { return }
+                self.endArea()
+            }
+        }
     }
 
     private func areaMouse(_ event: AreaTap.Event) {
         switch event {
         case .down(let point):
-            guard area != nil else { return }
-            area = (start: point, display: Screens.display(containing: point))
+            guard let menu = area?.menu else { return }
+            area = (start: point, display: Screens.display(containing: point), menu: menu)
             overlay.area(at: point, from: point)
         case .drag(let point):
             guard let area, area.start != nil else { return }
@@ -256,12 +277,16 @@ final class Pointer {
             let box = PointGeometry.area(from: start, to: point, in: area.display)
             endArea()
             if let box { boxed(box) }
+            // From the menu, a click with no box points at the spot clicked.
+            else if area.menu { recorder.isRecording ? recorder.pointed(at: point, still: true) : release(at: point, spot: true) }
         }
     }
 
     private func endArea() {
         guard area != nil else { return }
         area = nil
+        menuAreaTimer?.invalidate()
+        menuAreaTimer = nil
         areaTap?.disarm()
         areaTap = nil
         overlay.clearArea()
@@ -282,10 +307,10 @@ final class Pointer {
     /// What was pointed at where the gesture ended is asked of accessibility, and where a trail began was asked when the
     /// hold began. The capture goes to Electron within `releaseDeadline` even when accessibility is slow; its picture
     /// follows.
-    private func release(at point: CGPoint, area box: CGRect? = nil) {
+    private func release(at point: CGPoint, area box: CGRect? = nil, spot: Bool = false) {
         captures += 1
         let id = captures
-        let path = box == nil ? trail.simplified() : []
+        let path = box == nil && !spot ? trail.simplified() : []
         let start = path.first?.point
         let display = Screens.display(containing: point)
         let begin = start.flatMap { hypot($0.x - point.x, $0.y - point.y) > TrailRecorder.threshold ? startTarget : nil }
@@ -323,6 +348,8 @@ final class Pointer {
             let point = Screens.pointer()
             guard point != self.lastMove else { return }
             self.lastMove = point
+            // A crosshair from the menu has no keys held for the gesture to follow.
+            if let area = self.area, area.menu { return self.overlay.area(at: point, from: area.start) }
             self.apply(self.machine.handle(.moved(point, at: CACurrentMediaTime())))
         }
     }

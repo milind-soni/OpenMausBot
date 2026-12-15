@@ -14266,5 +14266,6 @@
   "point.recording.step.point": "Apontou para {what}",
   "point.recording.step.pointHere": "Apontou aqui",
   "native.point.stopRecording": "Parar",
-  "point.chip.area": "Uma área"
+  "point.chip.area": "Uma área",
+  "native.menu.pointAt": "Apontar para algo"
 }

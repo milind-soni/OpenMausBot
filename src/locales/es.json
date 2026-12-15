@@ -7606,5 +7606,6 @@
   "point.recording.step.point": "Señaló {what}",
   "point.recording.step.pointHere": "Señaló aquí",
   "native.point.stopRecording": "Detener",
-  "point.chip.area": "Un área"
+  "point.chip.area": "Un área",
+  "native.menu.pointAt": "Señalar algo"
 }

@@ -12611,6 +12611,7 @@
   "sidebar.menu.signedInTo": "Signed in to {place}",
   "settings.plan.openCloud": "Open {place}",
   "native.menu.settings": "Settings…",
+  "native.menu.pointAt": "Point at something",
   "native.menu.openSettingsFile": "Open Settings File",
   "native.menu.reloadSettings": "Reload Settings",
   "native.dialog.settingsFile.notHere": "This place's settings file isn't on this computer",

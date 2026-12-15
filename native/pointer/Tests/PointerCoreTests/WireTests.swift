@@ -82,6 +82,7 @@ final class WireTests: XCTestCase {
         XCTAssertNil(PointerCommand.parse(#"{"type":"exclude","windows":[-1]}"#))
         XCTAssertNil(PointerCommand.parse(#"{"type":"exclude","windows":[1.5]}"#))
         XCTAssertEqual(PointerCommand.parse(#"{"type":"ask-screen-access"}"#), .askScreenAccess)
+        XCTAssertEqual(PointerCommand.parse(#"{"type":"point-at"}"#), .pointAt)
         XCTAssertEqual(PointerCommand.parse(#"{"type":"dev-hold","phase":"move","x":3,"y":4.5}"#), .devHold(.move, CGPoint(x: 3, y: 4.5)))
         XCTAssertNil(PointerCommand.parse(#"{"type":"dev-hold","phase":"drag","x":3,"y":4}"#))
         XCTAssertEqual(PointerCommand.parse(#"{"type":"dev-area","x":10,"y":20,"width":300,"height":200}"#), .devArea(CGRect(x: 10, y: 20, width: 300, height: 200)))
