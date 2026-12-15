@@ -1,10 +1,12 @@
 // Native protocol logs keep the shape of credentials, never their values: they get pasted into issues.
 
 const SECRET_KEY_PARTS = ["token", "secret", "password", "passwd", "apikey", "api_key", "authorization", "auth_token"];
+const SECRET_EXACT_NAMES = new Set(["pwd", "passphrase", "credential", "credentials", "cookie"]);
 
 export function isSecretName(name: string): boolean {
   const lower = name.toLowerCase();
   if (lower === "omb_gate_upstream" || lower === "omb_remote_mcp_server" || lower.startsWith("omb_remote_mcp_config_")) return true;
+  if (SECRET_EXACT_NAMES.has(lower)) return true;
   if (SECRET_KEY_PARTS.some((part) => lower.includes(part))) return true;
   return /(^|[_.-])keys?$/.test(lower);
 }

@@ -451,9 +451,11 @@ export function createPersonInbox(deps: PersonInboxDeps) {
     return { ...rest, botId: bot.id, botName: bot.name, threadId: delivered.threadId, forPerson: person, ...(bot.avatarUrl ? { avatarUrl: bot.avatarUrl } : {}) };
   }
 
-  /** Where an answer to a card in this conversation goes: an inbox's copy answers the conversation that asked. */
+  /** Where an answer to a card in this conversation goes: an inbox's copy answers the conversation that asked — the
+   * one whose ask is still open when the same request reached more than one. */
   function answeredIn(threadId: string, requestId: string): string {
-    return items.find((item) => item.threadId === threadId && item.requestId === requestId && item.origin)?.origin?.threadId ?? threadId;
+    const copies = items.filter((item) => item.threadId === threadId && item.requestId === requestId && item.origin);
+    return (copies.find((item) => liveCardKind(asking(item)?.card) !== null) ?? copies[0])?.origin?.threadId ?? threadId;
   }
 
   /** A copy follows the card it was copied from; once that card's conversation is gone, nothing can answer the copy. */

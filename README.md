@@ -72,6 +72,18 @@ Talk to them like contacts. Watch them work. Approve what matters.
 <br>
 <br>
 
+<sub>Ads MCP sponsor</sub>
+<br>
+<a href="https://adplug.app/?utm_source=MausBot&utm_medium=github&utm_campaign=partnership">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/sponsors/adplug-logo-white.svg">
+    <img src="docs/assets/sponsors/adplug-logo.svg" alt="AdPlug (adplug.app)" height="26">
+  </picture>
+</a>
+
+<br>
+<br>
+
 <img src="docs/screenshots/hero.png" alt="OpenMausBot — a Telegram-style chat app where every chat is a real AI agent" width="900">
 
 </div>
@@ -94,8 +106,8 @@ already have:
   events live in `~/.openmausbot`, not a cloud.
 - **Agents with hands.** Each bot can use a cloud Linux desktop, an isolated Local VM, or—where the platform
   safety boundary is currently certified—your own computer, plus 500+ apps through Composio. Host control is
-  available on macOS and Ubuntu Xorg after explicit opt-in. Ubuntu Wayland host control remains disabled while
-  issue #345 is resolved.
+  available on macOS and Windows x64; Ubuntu Xorg needs explicit opt-in. Ubuntu Wayland host control remains
+  disabled while issue #345 is resolved.
 
 ## The open-source alternative to Grok Bot, Muse, dots and Cue
 

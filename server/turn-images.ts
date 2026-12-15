@@ -250,6 +250,7 @@ export function extractSteerImages(
   try {
     for (const text of texts) {
       const item = extractTurnImages(text, options);
+      if (item.videos.length > 0) return null;
       resolved.push(item.text);
       images.push(...item.images);
     }

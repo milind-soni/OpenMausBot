@@ -63,7 +63,11 @@ function normalizeDesktopWorkspaceBounds(rawBounds, contentSize) {
   return { x, y, width, height };
 }
 
-function createDesktopWorkspaceManager({ owner, createView, notify, partitionPrefix }) {
+/**
+ * `page`: the area of `owner` its page fills, from place-page.mjs (main passes it): `size()` for bounds the page gives,
+ * `toWindow(bounds)` for where they are in the window. Without it, the window's whole content area.
+ */
+function createDesktopWorkspaceManager({ owner, createView, notify, partitionPrefix, page = { size: () => owner.getContentSize(), toWindow: (bounds) => bounds } }) {
   if (!owner || owner.isDestroyed?.()) throw new Error("The OpenMausBot window is unavailable");
   if (createView?.constructor !== Function) throw new Error("The desktop workspace viewer is unavailable");
   const emit = notify?.constructor === Function ? notify : () => {};
@@ -163,7 +167,7 @@ function createDesktopWorkspaceManager({ owner, createView, notify, partitionPre
       if ([...entries.values()].some((entry) => entry.identity === identity)) {
         throw new Error("That Local VM desktop is already open");
       }
-      const bounds = normalizeDesktopWorkspaceBounds(input.bounds, owner.getContentSize());
+      const bounds = page.toWindow(normalizeDesktopWorkspaceBounds(input.bounds, page.size()));
       const partition = `${partitionPrefix}-${++partitionCounter}`;
       const view = createView({
         webPreferences: {
@@ -211,7 +215,7 @@ function createDesktopWorkspaceManager({ owner, createView, notify, partitionPre
         seen.add(contextId);
         const entry = entries.get(contextId);
         if (!entry) throw new Error("That desktop workspace slot is not open");
-        const bounds = normalizeDesktopWorkspaceBounds(item.bounds, owner.getContentSize());
+        const bounds = page.toWindow(normalizeDesktopWorkspaceBounds(item.bounds, page.size()));
         entry.view.setBounds(bounds);
         entry.view.setVisible(item.visible === true);
       }

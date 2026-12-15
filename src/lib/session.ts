@@ -1,4 +1,5 @@
 import { productName } from "./brand";
+import { randomUuid } from "./random-uuid";
 import { t } from "./i18n";
 import { serverErrorText } from "./server-error";
 import { forgetSharedSession } from "./session-reuse";
@@ -7,7 +8,8 @@ import { serverFetch } from "./relay-server";
 export interface EnvironmentDescriptor {
   environmentId: string;
   label: string;
-  platform: string;
+  /** Left out for a visitor not signed in, as is an unnamed server's label (""). */
+  platform?: string;
   version: string;
   capabilities: { remoteSessions: true; selfUpdate: "desktop-managed" | "operator"; emailSignIn?: boolean; sharedComputers?: true; cloudHome?: true; cloudTeam?: true };
 }
@@ -158,7 +160,7 @@ export function defaultDeviceLabel(userAgent: string = navigator.userAgent, desk
 
 /** A retry with the same id returns the same session, and nobody who merely shares this address can guess it. */
 export function newAttemptId(): string {
-  return typeof crypto?.randomUUID === "function" ? crypto.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 14)}`;
+  return randomUuid();
 }
 
 function refusalText(body: unknown, res: Response): string {

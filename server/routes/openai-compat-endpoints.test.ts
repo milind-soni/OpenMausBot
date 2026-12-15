@@ -6,7 +6,7 @@ import { OpenAICompatDriver } from "../drivers/openai-compat.ts";
 import type { AppConfig } from "../config.ts";
 import type { InstanceConfigMap } from "../contracts.ts";
 import { json, readBody } from "../harness/http.ts";
-import { endpointBaseUrl, endpointDisplayUrl, endpointModelsReadable } from "../openai-compat-endpoints.ts";
+import { endpointBaseUrl, endpointDisplayUrl, endpointModelsReadable, MAX_MODELS_BODY_BYTES } from "../openai-compat-endpoints.ts";
 import { requiredScope, type RequestAuth } from "../request-auth.ts";
 import { createInstanceRoutes, type InstanceRouteDeps } from "./instances.ts";
 import { dispatchRoutes } from "./table.ts";
@@ -356,6 +356,68 @@ describe("reading an added server's model list", () => {
     expect(await endpointModelsReadable({ url, key: SECRET })).toBe(true);
     expect(await endpointModelsReadable({ url, key: "wrong" })).toBe(false);
     expect(await endpointModelsReadable({ url: `${url}/nope`, key: SECRET })).toBe(false);
+  });
+
+  it("cancels non-ok and oversized /models streams and handles BOM and JSON null", async () => {
+    let errorPulled = 0;
+    let errorCancelled = false;
+    const errorStream = new ReadableStream<Uint8Array>({
+      pull() { errorPulled += 1; },
+      cancel() { errorCancelled = true; },
+    }, { highWaterMark: 0 });
+    expect(await endpointModelsReadable(
+      { url: "https://models.example/v1", key: SECRET },
+      1_000,
+      async () => new Response(errorStream, { status: 500 }),
+    )).toBe(false);
+    expect(errorPulled).toBe(0);
+    expect(errorCancelled).toBe(true);
+
+    let headerPulled = 0;
+    let headerCancelled = false;
+    const headerStream = new ReadableStream<Uint8Array>({
+      pull() { headerPulled += 1; },
+      cancel() { headerCancelled = true; },
+    }, { highWaterMark: 0 });
+    expect(await endpointModelsReadable(
+      { url: "https://models.example/v1", key: SECRET },
+      1_000,
+      async () => new Response(headerStream, { status: 200, headers: { "content-length": String(MAX_MODELS_BODY_BYTES + 1) } }),
+    )).toBe(false);
+    expect(headerPulled).toBe(0);
+    expect(headerCancelled).toBe(true);
+
+    let streamedCancelled = false;
+    let sent = 0;
+    const chunk = new Uint8Array(1024 * 1024);
+    const chunkedStream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        sent += 1;
+        controller.enqueue(chunk);
+        if (sent > 12) controller.close();
+      },
+      cancel() { streamedCancelled = true; },
+    }, { highWaterMark: 0 });
+    expect(await endpointModelsReadable(
+      { url: "https://models.example/v1", key: SECRET },
+      1_000,
+      async () => new Response(chunkedStream, { status: 200 }),
+    )).toBe(false);
+    expect(streamedCancelled).toBe(true);
+    expect(sent).toBeLessThanOrEqual(10);
+
+    const bomBytes = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('{"data":[{"id":"m"}]}')]);
+    expect(await endpointModelsReadable(
+      { url: "https://models.example/v1", key: SECRET },
+      1_000,
+      async () => new Response(bomBytes, { status: 200 }),
+    )).toBe(true);
+
+    expect(await endpointModelsReadable(
+      { url: "https://models.example/v1", key: SECRET },
+      1_000,
+      async () => new Response("null", { status: 200 }),
+    )).toBe(false);
   });
 });
 

@@ -198,7 +198,7 @@ it("the person's Mac, lent by itself through the real connector, is usable by th
   const routineFor = async (botName: string, prompt = "Read plan.md from my Mac.") => {
     const botId = (await newBot(botName)).id as string;
     const created = await api("POST", "/api/routines", { token: owner, body: {
-      name: botName, prompt, botId, enabled: false,
+      name: botName, prompt, botId, enabled: false, sameConversation: false,
       schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 3_600_000 },
     } });
     expect(created.status, JSON.stringify(created.body)).toBe(201);
@@ -718,7 +718,7 @@ it("a routine the bot changes in the owner's own chat keeps the lent computer on
 
   // A run of the owner's routine that changes the routine itself keeps it theirs (cloud-personal.e2e.test.ts pins the fingerprint).
   call = await ownerAsks("Read plan.md from my computer every hour.");
-  const hourly = made(await call("create_trigger", { when: "schedule", name: "Hourly plan", instructions: "Read plan.md from my computer.", schedule: { type: "interval", every_minutes: 60 } }));
+  const hourly = made(await call("create_trigger", { when: "schedule", name: "Hourly plan", instructions: "Read plan.md from my computer.", schedule: { type: "interval", every_minutes: 60 }, same_conversation: false }));
   await stop();
   const first = authors().routines[hourly];
   const tuning = await runOf(hourly);
@@ -730,11 +730,23 @@ it("a routine the bot changes in the owner's own chat keeps the lent computer on
   expect(lent(await tuned.call("list_shared_computers")).computers).toHaveLength(1);
   expect((await tuned.ended()).status).toBe("completed");
 
+  // Kept in one conversation, each later run has the computer too: the earlier runs' prompt lines are the owner's routine's.
+  call = await ownerAsks("Read plan.md from my computer every day, in one conversation.");
+  const daily = made(await call("create_trigger", { when: "schedule", name: "Daily plan", instructions: "Read plan.md from my computer.", schedule: { type: "interval", every_minutes: 60 }, same_conversation: true }));
+  await stop();
+  for (const attempt of [1, 2]) {
+    const kept = await runOf(daily);
+    expect(lent(await kept.call("list_shared_computers")).computers, `run ${attempt}`).toHaveLength(1);
+    expect((await kept.ended()).status, `run ${attempt}`).toBe("completed");
+    // As an hour later, the next run starts its own engine, not this run's one still warm.
+    process.kill(Number(turnDump.replace(/\.json$/u, "")));
+  }
+
   // Deleted, Morning plan's report in the chat is no longer the owner's routine's, so the chat can't be proven theirs alone
   // (cloud-routine-level.e2e.test.ts pins this): the routine the bot makes there again is not confirmed for the computer.
   call = await ownerAsks("Replace Morning plan with a new one.");
   applied(await call("delete_trigger", { trigger_id: morning }));
-  const again = made(await call("create_trigger", { when: "schedule", name: "Morning plan again", instructions: "Read plan.md from my computer.", schedule: { type: "interval", every_minutes: 60 } }));
+  const again = made(await call("create_trigger", { when: "schedule", name: "Morning plan again", instructions: "Read plan.md from my computer.", schedule: { type: "interval", every_minutes: 60 }, same_conversation: false }));
   expect(authors().routines[again]).toBeUndefined();
   await stop();
   const said = `"Morning plan again" can't use your ${device} because it isn't confirmed as yours: it was last changed or made outside your own chats. Open it and save it to make it yours again.`;

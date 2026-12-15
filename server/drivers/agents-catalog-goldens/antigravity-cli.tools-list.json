@@ -189,6 +189,9 @@
         "properties": {
           "thread_id": {
             "type": "string"
+          },
+          "archive": {
+            "type": "boolean"
           }
         }
       }
@@ -359,6 +362,9 @@
             ]
           },
           "report_back": {
+            "type": "boolean"
+          },
+          "helper": {
             "type": "boolean"
           }
         },
@@ -598,6 +604,29 @@
         "required": [
           "group_id",
           "message"
+        ]
+      }
+    },
+    {
+      "name": "react",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "message_id": {
+            "type": "string"
+          },
+          "emoji": {
+            "type": "string"
+          },
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "message_id",
+          "emoji",
+          "on"
         ]
       }
     },
@@ -1514,7 +1543,8 @@
               "file_changed",
               "process_running",
               "process_gone",
-              "bot_idle"
+              "bot_idle",
+              "thread_idle"
             ]
           },
           "url": {
@@ -1530,6 +1560,9 @@
             "type": "string"
           },
           "bot": {
+            "type": "string"
+          },
+          "thread": {
             "type": "string"
           },
           "follow_up": {
@@ -1616,6 +1649,9 @@
           },
           "speakReplies": {
             "type": "boolean"
+          },
+          "picture": {
+            "type": "string"
           },
           "browserProfile": {
             "type": "string",

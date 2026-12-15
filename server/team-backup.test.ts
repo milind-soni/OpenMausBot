@@ -64,6 +64,7 @@ function fixture(options: { limitResetAt?: (engine: string) => number | null } =
   store.createGroupTask(group.id, "Second room task", false);
   routines.create({ name: "Daily", prompt: "Report progress", botId: chief.id, enabled: true, schedule: { type: "daily", time: "09:00", weekdays: [1, 2, 3, 4, 5] } });
   routines.create({ name: "Standup", prompt: "Discuss progress", target: "room-goal", groupId: group.id, botId: chief.id, enabled: true, schedule: { type: "interval", everyMinutes: 30, anchorAt: 0 } });
+  routines.create({ name: "Room message", prompt: "@everyone Share today's plan", target: "room-message", groupId: group.id, botId: chief.id, enabled: true, schedule: { type: "daily", time: "09:30", weekdays: [1, 2, 3, 4, 5] } });
   return { store, routines, chief, scout, otherChief, archived, group };
 }
 
@@ -386,6 +387,7 @@ describe("additive portable team backups", () => {
     expect(roomMessage).toMatchObject({ text: "Room answer", from: { botId: importedScout.id }, peerPost: { unattended: true } });
     expect(result.routines.every((routine) => !routine.enabled && routine.nextRunAt === null)).toBe(true);
     expect(result.routines.find((routine) => routine.target === "room-goal")).toMatchObject({ botId: importedChief.id, groupId: result.groups[0].id });
+    expect(result.routines.find((routine) => routine.target === "room-message")).toMatchObject({ botId: importedChief.id, groupId: result.groups[0].id, runOn: "maus" });
     expect(importedChief.tasks!.find((task) => task.title === "Second conversation")!.openedBy)
       .toEqual({ botId: importedScout.id, name: scout.name, kind: "pair", at: 99 });
     expect(importedChief.tasks!.find((task) => task.title === "Opened by a deleted bot")).not.toHaveProperty("openedBy");
@@ -608,7 +610,7 @@ describe("additive portable team backups", () => {
     // Recreate the pre-repair records this legacy-export regression covers.
     Object.assign(group, { memberIds: [chief.id, scout.id], defaultResponder: { kind: "member", botId: chief.id } });
     const backup = createTeamBackup(store, routines.listRoutines(), "My team");
-    expect(backup.warnings).toHaveLength(4);
+    expect(backup.warnings).toHaveLength(5);
     expect(backup.routines).toEqual([]);
     expect(backup.groups.find((room) => room.key === group.id)).toMatchObject({ memberIds: [scout.id], defaultResponder: { kind: "mentions" } });
     expect(backup.groups.find((room) => room.key === dm.id)?.dm).toBe(false);

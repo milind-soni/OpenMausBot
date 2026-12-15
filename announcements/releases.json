@@ -1,8 +1,71 @@
 {
   "$schema": "./releases.schema.json",
   "version": 1,
-  "updatedAt": "2026-12-09T07:35:43Z",
+  "updatedAt": "2026-12-10T13:05:44Z",
   "releases": [
+    {
+      "version": "0.1.201",
+      "date": "2026-12-10T13:05:12Z",
+      "sections": [
+        {
+          "title": "Skills",
+          "items": [
+            "**Skill Finder:** every bot's skills on one page, in the sidebar.",
+            "**Skills that MCP servers serve** can be imported.",
+            "**wrap-api turns an HTTP API into a connection and a skill** a bot sets up for itself."
+          ]
+        },
+        {
+          "title": "Routines and live pages",
+          "items": [
+            "**A script can decide whether a routine wakes the bot,** so a quiet check spends no tokens.",
+            "**Live pages never stop updating silently:** the card says why, and the bot fixes pages that grow too large.",
+            "**A live page's index.html can be up to 2 MB.**"
+          ]
+        },
+        {
+          "title": "Bots and chats",
+          "items": [
+            "**Replies are short and scannable by default.**",
+            "**Claude bots show the helpers they start.**",
+            "**Hermes bots can pick a reasoning level.**",
+            "**pi bots answer faster,** with a warm process per conversation.",
+            "**Image preview steps through every image in a conversation.**",
+            "**The bot panel closes with a ×** at the end of its header."
+          ]
+        },
+        {
+          "title": "Phones",
+          "items": [
+            "**A phone paired to your Mac can set up AI, bot settings and the Vault.**",
+            "**Phones can list and open saved apps and published sites.**"
+          ]
+        },
+        {
+          "title": "Cloud and devices",
+          "items": [
+            "**Devices settings are simpler,** with Tailscale discovery and moving bots between devices.",
+            "**Signed-in members can use each bot's own computer.**",
+            "**Bots can no longer remove a connected app.**",
+            "**A Cloud browser closes when the bot is done with it.**",
+            "**Webhooks run without confinement on a solo Cloud or the desktop app.**"
+          ]
+        },
+        {
+          "title": "Before you update",
+          "items": [
+            "**Remove script routines before going back to 0.1.200 or older,** which run them as plain AI routines on every tick.",
+            "**Clouds affected by the Dec 3 connected-apps change** need their apps reconnected."
+          ]
+        },
+        {
+          "title": "Fixes",
+          "items": [
+            "**Many small fixes** across sign-in codes, shared computers on Windows, memory pressure and the sidebar."
+          ]
+        }
+      ]
+    },
     {
       "version": "0.1.200",
       "date": "2026-12-09T07:28:25Z",
@@ -1186,66 +1249,6 @@
             "**Live calls**: each bot can have its own voice; a custom OpenAI-compatible endpoint can be a provider.",
             "**Mac**: the system HTTPS proxy is used when none is set.",
             "Many smaller fixes from contributors: Data imports and charts, Markdown tables, MCP sign-in, OpenRouter prompt caching, Mistral computer use, MiniMax M3.1 Flash, and more."
-          ]
-        }
-      ]
-    },
-    {
-      "version": "0.1.161",
-      "date": "2026-11-15T21:43:29Z",
-      "sections": [
-        {
-          "title": "Automations",
-          "items": [
-            "**An automation is never switched off by failures.** After repeated failures it tries less often (hourly, then every four hours) and keeps going, instead of turning itself off. Automations that an earlier version switched off this way are turned back on once.",
-            "**Every run that was skipped or held up leaves a row** in the automation's history, with the reason.",
-            "**A stuck run no longer blocks the next ones.** A scheduled run waits at most an hour for a busy bot, and a run has a default limit of 3 hours (12 hours for a room goal). You can set a limit per automation.",
-            "**Scheduled runs wait for their cloud computer** to be ready instead of failing at the start."
-          ]
-        },
-        {
-          "title": "Cloud computers",
-          "items": [
-            "**Long commands finish.** A command that needs more than about 30 seconds now runs in the background and is followed to its end, instead of being cut off.",
-            "**\"Ready\" means the computer answered,** so a bot no longer starts work on a computer that is still waking."
-          ]
-        },
-        {
-          "title": "Bots working together",
-          "items": [
-            "**Bots can pass files to each other.** A bot can attach files when it hands work to a teammate, and gets the teammate's files back with the result.",
-            "**In Auto rooms, a reply to a quoted message goes to the bot you quoted.**"
-          ]
-        },
-        {
-          "title": "Phones",
-          "items": [
-            "**Pairing a phone again replaces its old entry** instead of adding another one, so a computer no longer fills up with old copies of the same phone and refuses new pairings."
-          ]
-        },
-        {
-          "title": "AI engines",
-          "items": [
-            "**Antigravity signs in with Google again.** Its card showed \"Sign in to Mistral\" and could not finish.",
-            "**Devin is recognised as signed in** after you sign in from the terminal on Mac and Linux.",
-            "**Bring back a provider you hid,** and **sign a CLI out without hiding it,** in Settings → AI.",
-            "**Cursor shows its real logo.**",
-            "**A local server you added can be removed in Settings,** and the same one is no longer added twice.",
-            "**Codex:** no pinned installer is offered when you already have a newer release."
-          ]
-        },
-        {
-          "title": "Fixes",
-          "items": [
-            "**Threads:** a turn whose engine process exited is freed instead of staying busy; a chat that opens with pasted text is titled by the paste.",
-            "**Rooms:** one room mark in the sidebar instead of members' faces; people's names are set in the same type as bot names.",
-            "**Email:** replies keep their thread; a brief DNS failure is retried; a sign-in check ends cleanly when the mail server disconnects.",
-            "**MCP:** two connections to one server can sign in at the same time; a refusal names the method and the server's error code; steadier event streams.",
-            "**Windows:** the memory folder opens in a visible File Explorer window.",
-            "**Browser tab:** says when Chrome's sandbox can't start inside a container.",
-            "**Settings:** \"Pair a computer\" under Your other computers.",
-            "**Long chats:** an earlier summary is kept word for word when the chat is shortened again.",
-            "**Faster:** room views and periodic background scans do less work."
           ]
         }
       ]

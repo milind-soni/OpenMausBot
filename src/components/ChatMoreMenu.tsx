@@ -1,5 +1,5 @@
 import { useMemo, useState, type JSX } from "react";
-import { Bug, Copy, Cpu, Download, Gauge, GraduationCap, ListChecks, MessagesSquare, Monitor, MoreHorizontal, RotateCcw, Search, SquarePen, Star, UserPlus, UserRound, Users } from "lucide-react";
+import { Bug, Copy, Cpu, Download, Gauge, GraduationCap, List, ListChecks, Monitor, MoreHorizontal, Pin, PinOff, RotateCcw, Search, SquarePen, Star, UserPlus, UserRound, Users } from "lucide-react";
 import { currentTaskBot, openBotThread, visibleMessages, type Bot } from "@/state/store";
 import { skillReviewEnabled } from "@/lib/feature-flags";
 import { useAdvancedMode } from "@/lib/interface-mode";
@@ -30,6 +30,7 @@ import { tasksOfSide } from "@/state/team-side";
 import { openConversationDialog, shareChoices } from "./conversation-share/conversation-share";
 import { PUBLISH_ITEM, usePublishItem } from "./publish-template";
 import { api } from "@/state/api";
+import { isPlaceId } from "@/lib/place-chat";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 
 /** One item list for the chat's ⋯ menu wherever it sits; it lists the threads whenever the sidebar hides them. The
@@ -52,7 +53,9 @@ export function useChatMoreItems(profile: Bot, phoneHeader = false): { items: Si
       .catch(() => setReview({ state: "failed" }));
   };
   const remoteClient = window.ogb?.remoteClient?.active === true;
-  const usage = usageSummary(bot, state.instances);
+  // A bot of another place open in place: what this menu would show or open of this computer's own is left out.
+  const placed = isPlaceId(profile.id);
+  const usage = placed ? null : usageSummary(bot, state.instances);
   const hasMessages = messages.length > 0;
   const contextAction = useContextAction();
   const atFreshStart = messages.at(-1)?.compaction?.fresh === true;
@@ -65,7 +68,7 @@ export function useChatMoreItems(profile: Bot, phoneHeader = false): { items: Si
   const canSetMain = ownerOrAdmin === true && !remoteClient && openTask !== undefined
     && !openTask.routineRunId && !openTask.private && !openTask.openedBy && !isArchived(openTask);
   const isMain = bot.threadId === profile.mainThreadId;
-  const publish = usePublishItem(profile);
+  const publishHere = usePublishItem(profile), publish = placed ? null : publishHere;
   const shareItems: SidebarMenuItem[] = [
     ...(publish ? [publish] : []),
     ...(sharing.team ? [{ key: "share-team", label: t("conversationShare.withTeam"), icon: <Users size={16} />,
@@ -128,7 +131,7 @@ export function useChatMoreItems(profile: Bot, phoneHeader = false): { items: Si
       key: "threads",
       ...(side === "team" ? { heading: t("task.list"), separatorBefore: true } : {}),
       label: t("task.switch"),
-      icon: <MessagesSquare size={16} />,
+      icon: <List size={16} />,
       value: String(threads.length),
       submenu: threads.map((task) => ({
         key: `thread:${task.threadId}`,
@@ -148,7 +151,7 @@ export function useChatMoreItems(profile: Bot, phoneHeader = false): { items: Si
       trailing: <ShortcutHint id="start-fresh" />,
       onSelect: () => contextAction.run(`/api/bots/${profile.id}/start-fresh`, { threadId: bot.threadId }),
     },
-    ...(reviewOn ? [{
+    ...(reviewOn && !placed ? [{
       key: "review-now",
       label: t("chat.reviewNow"),
       icon: <GraduationCap size={16} />,
@@ -165,6 +168,12 @@ export function useChatMoreItems(profile: Bot, phoneHeader = false): { items: Si
       disabled: isMain,
       title: isMain ? t("sidebar.bot.simple.isMainThread") : undefined,
       onSelect: () => threadRowActions(profile.id, dispatch).onSetMain({ threadId: bot.threadId }),
+    } satisfies SidebarMenuItem] : []),
+    ...(openTask && !placed && !bot.switchingTo && profile.yourAccess !== "view" ? [{
+      key: "pin-thread",
+      label: t(openTask.pinned === true ? "chat.unpinThread" : "chat.pinThread"),
+      icon: openTask.pinned === true ? <PinOff size={16} /> : <Pin size={16} />,
+      onSelect: () => threadRowActions(profile.id, dispatch).onPin(openTask, openTask.pinned !== true),
     } satisfies SidebarMenuItem] : []),
     ...shareItems,
     {
@@ -205,7 +214,7 @@ export function useChatMoreItems(profile: Bot, phoneHeader = false): { items: Si
       active: state.activityOpen,
       separatorBefore: !usage,
       onSelect: () => dispatch({ type: "toggleActivity" }),
-    } satisfies SidebarMenuItem, {
+    } satisfies SidebarMenuItem, ...(placed ? [] : [{
       key: "inspector",
       label: t("chat.inspector"),
       icon: <Bug size={16} />,
@@ -213,7 +222,7 @@ export function useChatMoreItems(profile: Bot, phoneHeader = false): { items: Si
       // Simple mode keeps Activity and Inspector together, as the panel's menu draws them.
       separatorBefore: advanced,
       onSelect: () => dispatch({ type: "toggleInspector" }),
-    } satisfies SidebarMenuItem]),
+    } satisfies SidebarMenuItem])]),
   ];
   return { items, on: findOpen || state.inspectorOpen || state.activityOpen };
 }

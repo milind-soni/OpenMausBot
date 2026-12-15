@@ -83,8 +83,7 @@ describe("a script routine a bot asks for", () => {
     const routine = h.routines.listRoutines()[0]!;
     const rename = await h.submit({ action: "update", routineId: routine.id, changes: { name: "Watch the web CI" } });
     expect(rename.state).toBe("applied");
-    const same = await h.submit({ action: "update", routineId: routine.id, changes: { script: { code: CI, args: { repo: "web" } } } });
-    expect(same.state, "the same code and args").toBe("applied");
+    await expect(h.submit({ action: "update", routineId: routine.id, changes: { script: { code: CI, args: { repo: "web" } } } }), "the same code and args").rejects.toThrow(/Nothing changed/);
     const newArgs = await h.submit({ action: "update", routineId: routine.id, changes: { script: { args: { repo: "api" } } } });
     expect(newArgs.state, "args can name the command, address or tool a script runs").toBe("pending");
     expect(h.routines.routineById(routine.id)!.script!.args).toEqual({ repo: "web" });
@@ -106,6 +105,28 @@ describe("a script routine a bot asks for", () => {
     const hidden = "await fetch('https://api.example.com', { headers: { authorization: 'Bearer «redacted 40 chars»' } }); return;";
     await expect(h.submit({ action: "update", routineId: routine.id, changes: { script: { code: hidden, args: { repo: "api" } } } })).rejects.toThrow(/Send script_args alone/);
     expect(h.routines.routineById(routine.id)!.script!.code).toContain("Bearer x");
+  });
+
+  it("leaves a pending card as it is when the saved script is sent again, and changes only the rest of a change", async () => {
+    const h = harness();
+    h.confirm((await h.submit(create({ code: CI, args: { repo: "web" } }))).requestId);
+    const routine = h.routines.listRoutines()[0]!;
+    const pending = await h.submit({ action: "update", routineId: routine.id, changes: { script: { args: { repo: "api" } } } });
+    const before = h.routines.routineById(routine.id)!.updatedAt;
+    await expect(h.submit({ action: "update", routineId: routine.id, changes: { script: { args: { repo: "web" } } } })).rejects.toThrow("Nothing changed: this routine's script already has this code and these args.");
+    expect(h.routines.routineById(routine.id)!.updatedAt).toBe(before);
+    expect(h.confirm(pending.requestId), "the card was not made stale").toMatchObject({ state: "applied" });
+    const renamed = await h.submit({ action: "update", routineId: routine.id, changes: { name: "Watch the API CI", script: { code: CI, args: { repo: "api" } } } });
+    expect(renamed.state, "the unchanged script needs no card").toBe("applied");
+    expect(h.routines.routineById(routine.id)).toMatchObject({ name: "Watch the API CI", script: { args: { repo: "api" } } });
+  });
+
+  it("takes args that happen to hold the characters trigger_info hides secrets with; only code is checked", async () => {
+    const h = harness("full-access");
+    await h.submit(create({ code: CI, args: { repo: "web" } }));
+    const routine = h.routines.listRoutines()[0]!;
+    expect((await h.submit({ action: "update", routineId: routine.id, changes: { script: { args: { mask: "••••••" } } } })).state).toBe("applied");
+    expect(h.routines.routineById(routine.id)!.script).toMatchObject({ code: CI, args: { mask: "••••••" } });
   });
 
   it("refuses a program that changes routines or asks the AI before any card", async () => {

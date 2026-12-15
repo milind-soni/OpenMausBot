@@ -67,7 +67,7 @@ export function placeInboxViewer(auth: RequestAuth, cloud: { personal: boolean; 
 
 export interface PlaceInboxDeps {
   dataDir: string;
-  store: Pick<Store, "bot" | "botByThread" | "taskByThread" | "groupByThread" | "appendMessage" | "patchMessage" | "patchTask" | "patchGroup" | "messagesFor" | "newestMessageId" | "activePath" | "onChange">;
+  store: Pick<Store, "bot" | "botByThread" | "taskByThread" | "groupByThread" | "groupTaskByThread" | "appendMessage" | "patchMessage" | "patchTask" | "patchGroup" | "messagesFor" | "newestMessageId" | "activePath" | "onChange">;
   openCards(): OpenCardRow[];
   /** A running turn waits on this card's answer. */
   live(threadId: string, requestId: string): boolean;
@@ -158,9 +158,10 @@ export function createPlaceInbox(deps: PlaceInboxDeps) {
       if (overtaken(row.threadId, row.id) && !deps.live(row.threadId, card.requestId!)) continue;
       const owner = store.botByThread(row.threadId);
       if (owner && store.taskByThread(owner.id, row.threadId)?.closedBy) continue;
+      const group = store.groupByThread(row.threadId);
+      if (group && store.groupTaskByThread(group.id, row.threadId)?.closedBy) continue;
       const bot = (row.fromBotId ? store.bot(row.fromBotId) : undefined) ?? owner;
       if (!bot) continue;
-      const group = store.groupByThread(row.threadId);
       const guest = deps.guestOf(row.threadId);
       const handed = workingFor(row.threadId);
       rows.set(`${row.threadId}\u0000${card.requestId}`, {
