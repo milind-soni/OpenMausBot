@@ -1,4 +1,6 @@
 {
+  "botAccess.foldersHint": "پوشه‌ها پس از بازسازی در /mnt/shared می‌مانند. با اجازهٔ ویرایش، ربات می‌تواند فایل‌های این رایانه را هم حذف کند.",
+  "botAccess.foldersLocked": "برای تغییر پوشه‌ها، ابتدا این دسکتاپ را در تنظیمات حذف کنید. انتخاب‌ها پس از بازسازی حفظ می‌شوند.",
   "apps.accountCount": "{count} حساب",
   "apps.section.signedOut": "خارج‌شده ({count})",
   "apps.accountsSignedOut": "{count} خارج‌شده",

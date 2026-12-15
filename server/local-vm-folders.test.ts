@@ -1,0 +1,83 @@
+import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, parse } from "node:path";
+import { afterEach, expect, it } from "vitest";
+import { containerRunArgs, dockerWorkspaceMountIsSafe, perBotLocalVmTarget, SHARED_LOCAL_VM_TARGET } from "./container-computer.ts";
+import { desktopFolders, forgetDesktopFolders, saveDesktopFolders, savedFolders } from "./local-vm-folders.ts";
+
+const roots: string[] = [];
+const local = async () => ({ stdout: "unix:///var/run/docker.sock" });
+function fixture() {
+  const root = mkdtempSync(join(process.cwd(), "vm-folders-"));
+  roots.push(root);
+  const target = { ...perBotLocalVmTarget("test"), workspaceDir: join(root, "data", "vm-homes", "bot") };
+  const path = join(root, "Notes");
+  const output = join(root, "Work in progress");
+  for (const dir of [path, output, target.workspaceDir]) mkdirSync(dir, { recursive: true });
+  const choices = [{ path, editable: false }, { path: output, editable: true }];
+  return { target, choices, path, output };
+}
+
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { force: true, recursive: true });
+});
+
+it("recreates only this bot's chosen mounts with the exact source, destination and write access", async () => {
+  const { target, choices, path, output } = fixture();
+  await saveDesktopFolders(target, choices);
+  expect(await savedFolders({ ...target, label: perBotLocalVmTarget("other").label })).toEqual([]);
+  expect(await desktopFolders(SHARED_LOCAL_VM_TARGET, "docker", local)).toEqual([]);
+  const folders = await desktopFolders(target, "docker", local);
+  expect(await desktopFolders({ ...target }, "docker", local)).toEqual(folders);
+  const args = containerRunArgs("docker", "fake", target, undefined, folders);
+  expect(args).toContain(`type=bind,source=${folders[0]!.path},target=/mnt/shared/Notes,bind-recursive=disabled,readonly`);
+  expect(args).toContain(`type=bind,source=${folders[1]!.path},target=/mnt/shared/Work in progress,bind-recursive=disabled`);
+  expect(containerRunArgs("docker", "fake", target).join(" ")).not.toContain(path);
+  const mounts = [
+    { Type: "bind", Source: folders[1]!.path, Destination: "/mnt/shared/Work in progress", RW: true },
+    { Type: "bind", Source: target.workspaceDir, Destination: "/home/cua/workspace", RW: true },
+    { Type: "bind", Source: folders[0]!.path, Destination: "/mnt/shared/Notes", RW: false },
+  ];
+  const safe = (list: typeof mounts) => dockerWorkspaceMountIsSafe(list, process.platform, target.workspaceDir, folders);
+  expect(safe(mounts)).toBe(true);
+  for (const change of [{ RW: true }, { Source: output }, { Destination: "/mnt/shared/Other" }, { Type: "volume" }]) {
+    expect(safe([...mounts.slice(0, 2), { ...mounts[2]!, ...change }])).toBe(false);
+  }
+  expect(safe(mounts.slice(1))).toBe(false);
+  expect(safe([...mounts, mounts[1]!])).toBe(false);
+  await expect(desktopFolders(target, "podman", local)).rejects.toThrow();
+  await expect(desktopFolders(target, "docker", async () => ({ stdout: "ssh://remote" }))).rejects.toThrow();
+});
+
+it("refuses sensitive and overlapping shares without replacing the previous list", async () => {
+  const { target, choices, path } = fixture();
+  await saveDesktopFolders(target, choices);
+  const saved = await savedFolders(target);
+  for (const denied of [parse(path).root, homedir(), target.workspaceDir, "relative", "/etc", join(path, "missing")]) {
+    await expect(saveDesktopFolders(target, [{ path: denied, editable: true }])).rejects.toThrow();
+  }
+  const child = join(path, "nested");
+  mkdirSync(child);
+  await expect(saveDesktopFolders(target, [...choices, { path: child, editable: true }])).rejects.toThrow();
+  await expect(saveDesktopFolders(target, [...choices, ...choices])).rejects.toThrow();
+  await expect(saveDesktopFolders(target, [{ path, editable: "false" }])).rejects.toThrow();
+  await expect(saveDesktopFolders(SHARED_LOCAL_VM_TARGET, choices)).rejects.toThrow();
+  expect(await savedFolders(target)).toEqual(saved);
+  await forgetDesktopFolders(target);
+  expect(await savedFolders(target)).toEqual([]);
+  expect(existsSync(path)).toBe(true);
+});
+
+it("refuses replacement directories and symlinks on rebuild but still allows revocation", async () => {
+  const { target, choices, path, output } = fixture();
+  await saveDesktopFolders(target, choices);
+  renameSync(path, path + "-old");
+  mkdirSync(path);
+  await expect(desktopFolders(target, "docker", local)).rejects.toThrow();
+  rmSync(path, { recursive: true });
+  symlinkSync(output, path, "junction");
+  await expect(desktopFolders(target, "docker", local)).rejects.toThrow();
+  await expect(saveDesktopFolders(target, choices.slice(0, 1))).rejects.toThrow();
+  await saveDesktopFolders(target, []);
+  expect(await desktopFolders(target, "docker", local)).toEqual([]);
+});

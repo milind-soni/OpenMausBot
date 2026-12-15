@@ -5506,6 +5506,8 @@
   "botSetup.optional": "이 봇을 꾸밀 수 있는 선택 사항이에요. 지금 바로 채팅을 시작해도 돼요.",
   "botSetup.withBot": "봇과 함께 설정하기",
   "botSetup.help": "몇 가지를 물어보고 설정을 도와줘요.",
+  "botAccess.foldersHint": "다시 만든 뒤에도 폴더는 /mnt/shared에 유지됩니다. 편집을 허용하면 봇이 이 컴퓨터의 파일을 삭제할 수도 있습니다.",
+  "botAccess.foldersLocked": "폴더를 변경하려면 먼저 설정에서 이 데스크톱을 삭제하세요. 다시 만들어도 선택 사항은 유지됩니다.",
   "botAccess.mcpDescription": "이 봇에 제공할 서버를 정해요. 도구별 승인은 모델 제공자와 승인 모드에 따라 달라요.",
   "botAccess.mcpRefreshError": "MCP 서버를 새로고침하지 못했어요.",
   "botAccess.mcpEmpty": "아직 추가된 MCP 서버가 없어요.",

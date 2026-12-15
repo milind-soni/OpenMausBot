@@ -4717,6 +4717,8 @@
   "botSetup.optional": "Formas opcionales de personalizar este bot. Ya puedes empezar a chatear.",
   "botSetup.withBot": "Configurar con el bot",
   "botSetup.help": "Te hace unas preguntas y te ayuda a configurarlo.",
+  "botAccess.foldersHint": "Las carpetas se conservan en /mnt/shared al recrear el escritorio. Con permiso de edición, el bot también puede borrar archivos de este equipo.",
+  "botAccess.foldersLocked": "Para cambiar las carpetas, elimina este escritorio en Ajustes. La selección se mantiene al recrearlo.",
   "botAccess.mcpDescription": "Controla qué servidores se ofrecen a este bot. Las aprobaciones de cada herramienta dependen del proveedor de modelos y del modo de aprobación.",
   "botAccess.mcpRefreshError": "No se pudieron actualizar los servidores MCP.",
   "botAccess.mcpEmpty": "Aún no hay servidores MCP añadidos.",

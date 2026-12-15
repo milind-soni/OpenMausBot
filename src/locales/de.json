@@ -2397,6 +2397,8 @@
   "remote.signInAccess.invalid": "Gib eine E-Mail-Adresse ein oder @domain für alle dieser Domain.",
   "remote.signInAccess.note": "Änderungen gelten sofort. Wer entfernt wird, kann sich nicht neu anmelden; bestehende Geräte bleiben angemeldet, bis du sie oben abmeldest.",
   "remote.signInAccess.error": "Konnte nicht speichern: {error}",
+  "botAccess.foldersHint": "Ordner bleiben nach dem Neuaufbau unter /mnt/shared. Mit Schreibzugriff kann der Bot hier auch Dateien löschen.",
+  "botAccess.foldersLocked": "Lösche zuerst diesen Desktop in den Einstellungen, um Ordner zu ändern. Die Auswahl bleibt beim Neuaufbau erhalten.",
   "botAccess.mcpDisabled": "Unter Apps → MCP servers ausgeschaltet – teste es zuerst dort und schalte es ein.",
   "skills.library.everyBot": "Jeder Bot",
   "skills.library.everyBotHint": "Diesen Skill jedem jetzigen und künftigen Bot geben.",

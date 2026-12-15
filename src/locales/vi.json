@@ -4081,6 +4081,8 @@
   "botSetup.optional": "Gợi ý tùy chỉnh thêm cho bot này. Bạn cũng có thể bắt đầu trò chuyện ngay.",
   "botSetup.withBot": "Thiết lập cùng bot",
   "botSetup.help": "Bot sẽ hỏi một vài câu hỏi và giúp bạn thiết lập.",
+  "botAccess.foldersHint": "Các thư mục vẫn ở /mnt/shared sau khi tạo lại. Quyền chỉnh sửa cũng cho phép bot xóa tệp trên máy tính này.",
+  "botAccess.foldersLocked": "Để đổi thư mục, trước tiên hãy xóa màn hình này trong Cài đặt. Lựa chọn vẫn được giữ khi tạo lại.",
   "botAccess.mcpDescription": "Kiểm soát những máy chủ nào được cung cấp cho bot này. Phê duyệt từng công cụ phụ thuộc vào nhà cung cấp mô hình và chế độ phê duyệt.",
   "botAccess.mcpRefreshError": "Không thể làm mới máy chủ MCP.",
   "botAccess.mcpEmpty": "Chưa có máy chủ MCP nào được thêm.",
