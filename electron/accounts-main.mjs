@@ -75,7 +75,7 @@ export function createDesktopRing(deps) {
  *   client(): { state(): any, signOut(): Promise<any> },
  *   ring(): ReturnType<typeof import("./cloud-accounts.mjs").createCloudAccounts> | null,
  *   holdSheet(open: boolean): void,
- *   tellSheet(): void,
+ *   tellSheet(request: { adding?: string, outcome?: string }): void,
  *   tell(): void,
  *   t?(key: string, params?: Record<string, string | number>): string,
  * }} deps `ownPage`: this app's own page in the window, or the rail's. `placePage`: the page of a place of the person's own
@@ -84,7 +84,14 @@ export function createDesktopRing(deps) {
  * for the sheet, even for someone who hid the rail. `tell`: this app's pages read the list again.
  */
 export function installAccounts({ ipcMain, ownPage, placePage, ownServerPage, account, client, ring, holdSheet, tellSheet, tell, t = nativeText.englishText.t }) {
+  // What the sheet opens on, until the rail's page asks: the accounts (`{}`), or the sign-in of the account a place of
+  // the menu bar's Server list belongs to (`adding`), or a switch's outcome to say there (`outcome`).
   let sheetPending = false;
+  const openSheet = (request = {}) => {
+    sheetPending = request;
+    holdSheet(true);
+    tellSheet(request);
+  };
   const view = () => accountsView(account()?.state());
   const own = (channel, handler) => ipcMain.handle(channel, (event, ...args) => {
     if (!ownPage(event)) throw new Error(`${channel} is only available on this app's own page`);
@@ -116,13 +123,14 @@ export function installAccounts({ ipcMain, ownPage, placePage, ownServerPage, ac
   });
   ipcMain.handle("accounts:open", (event) => {
     if (!placePage(event)) throw new Error("accounts:open is only available on a page of the person's own");
-    sheetPending = true;
-    holdSheet(true);
-    tellSheet();
+    openSheet();
   });
   return {
     view,
     tell,
+    /** The sheet on the rail's page, as a click on another account's tab opens it (the menu bar's Server list asks):
+     * `adding` that account's sign-in, or a switch's `outcome` said there. */
+    openSheet: (request) => openSheet({ ...(typeof request?.adding === "string" ? { adding: request.adding.slice(0, 254) } : {}), ...(typeof request?.outcome === "string" ? { outcome: request.outcome } : {}) }),
     /** Settings' Sign out, which is the You menu's: answers the sign-in's state. */
     async signOutActive() {
       const id = view().active?.id;

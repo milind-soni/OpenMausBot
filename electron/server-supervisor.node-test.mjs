@@ -9,6 +9,7 @@ import test from "node:test";
 import vm from "node:vm";
 import { reviveAfterFailedSwitch, switchLocalEnvironment } from "./environment-switch.mjs";
 import { createServerSupervisor } from "./server-supervisor.mjs";
+import { withPlacePage } from "./place-page-test-fixture.mjs";
 
 const require = createRequire(import.meta.url);
 const env = require("./environments.cjs");
@@ -19,8 +20,8 @@ const plain = (value) => (value === undefined || value === null ? value : Array.
 
 test("main retires an unavailable window only after recovery navigation succeeds", () => {
   const source = readFileSync(new URL("./main.mjs", import.meta.url), "utf8");
-  assert.match(source, /void win\.loadURL\(`http:\/\/127\.0\.0\.1:\$\{SERVER_PORT\}`\)\.then\(\(\) => \{\s*serverUnavailableWindows\.delete\(win\);/);
-  assert.doesNotMatch(source, /serverUnavailableWindows\.delete\(win\);\s*void win\.loadURL/);
+  assert.match(source, /void pageOf\(win\)\.loadURL\(`http:\/\/127\.0\.0\.1:\$\{SERVER_PORT\}`\)\.then\(\(\) => \{\s*serverUnavailableWindows\.delete\(win\);/);
+  assert.doesNotMatch(source, /serverUnavailableWindows\.delete\(win\);\s*void pageOf\(win\)\.loadURL/);
 });
 
 function fixture(t, options = {}) {
@@ -332,13 +333,15 @@ function runForget(state) {
   const end = MAIN_SOURCE.indexOf("function showContextMenu(", start);
   assert.ok(start > 0 && end > start, "the forget helper exists");
   const calls = { dialogs: [], shares: [], persisted: [], navigated: [], rm: [], homeKicks: [] };
+  // Lending's goodbye settles before the logout that ends its session.
+  const order = [];
   const rmOptions = [];
   const ctx = {
     environmentsState: state,
     localSwitchInFlight: false,
     runningDataDir: null,
     dialog: { showMessageBox: async (options) => { calls.dialogs.push(options); return { response: 0 }; } },
-    sharingController: () => ({ forget: (entry) => calls.shares.push(entry.id) }),
+    sharingController: () => ({ forget: (entry) => { calls.shares.push(entry.id); order.push("forget"); }, goodbyesDone: () => new Promise((settle) => setTimeout(() => { order.push("goodbyes settled"); settle(); }, 0)) }),
     persistEnvironments: (next) => { calls.persisted.push(next); context.environmentsState = next; },
     withoutEnvironment: env.withoutEnvironment,
     navigateMainWindow: (url) => calls.navigated.push(url),
@@ -353,12 +356,13 @@ function runForget(state) {
     ownHome: { kick: async () => { calls.homeKicks.push(1); } },
     desktopDataDir: () => "/Users/me/.openmausbot",
     slog: () => {},
-    session: { defaultSession: { fetch: async () => ({ ok: true }), clearStorageData: async () => {} } },
+    session: { defaultSession: { fetch: async () => { order.push("logout"); return { ok: true }; }, clearStorageData: async () => {} } },
+    setTimeout,
     nativeT: englishText.t,
   };
-  const context = vm.createContext(ctx);
+  const context = vm.createContext(ctx); withPlacePage(context);
   vm.runInContext(`${MAIN_SOURCE.slice(start, end)}; this.forgetEnvironment = forgetEnvironment;`, context);
-  return { calls, context, rmOptions };
+  return { calls, context, rmOptions, order };
 }
 
 test("forgetting the ACTIVE local environment is refused with {error:active} and touches nothing", async () => {
@@ -392,8 +396,9 @@ test("forgetting a local environment with files kept or purged removes it and an
 
 test("forgetting a remote environment keeps its sign-out confirmation and answers {ok:true}", async () => {
   const remote = { id: "r1", kind: "remote", name: "Office", origin: "https://box.example", missing: false };
-  const { calls, context } = runForget({ environments: [remote], activeId: "r1" });
+  const { calls, context, order } = runForget({ environments: [remote], activeId: "r1" });
   assert.deepEqual(plain(await context.forgetEnvironment("r1")), { ok: true });
+  assert.deepEqual(order, ["forget", "goodbyes settled", "logout"], "the computer's goodbye reaches the server before its session ends");
   assert.equal(calls.dialogs.length, 1, "the remote dialog stays");
   assert.equal(calls.dialogs[0].message, "Remove Office from this app?");
   assert.match(calls.dialogs[0].detail, /The server keeps running and your bots stay there/);
@@ -472,7 +477,7 @@ function switchFixture(t, { startResults = [], releaseLeaseThrows = false, stopU
     dialog: { showErrorBox: () => {} },
     slog: () => {},
     nativeT: englishText.t,
-  });
+  }); withPlacePage(context);
   const start = MAIN_SOURCE.indexOf("async function switchLocalEnvironmentTo(");
   const body = MAIN_SOURCE.slice(start, MAIN_SOURCE.indexOf("\nasync function switchEnvironment", start));
   assert.ok(start > 0 && body.length > 0, "the switch helper exists");

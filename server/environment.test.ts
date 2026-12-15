@@ -1,7 +1,7 @@
 import { MIN_EXTENSION_VERSION } from "../shared/mausbot-protocol.ts";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -63,6 +63,7 @@ afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
   delete process.env.OMB_APP_VERSION;
   delete process.env.OMB_ENVIRONMENT_LABEL;
+  delete process.env.OMB_SERVER_NAME;
 });
 
 describe("environment identity", () => {
@@ -149,7 +150,7 @@ describe("environment identity", () => {
     expect(environmentDescriptor({ environmentId: "abc", desktopManaged: true, sharedComputers: true, extensionLogin: true }).capabilities)
       .toEqual({ remoteSessions: true, sharedComputers: true, lendingDetails: true, commandTimeouts: true, longCommands: true, fileEdits: true, parallelJobs: true, lentMcp: true, mcpCaller: true, moveBack: 1, selfUpdate: "desktop-managed", emailSignIn: false, jobs: true, extension: expect.objectContaining({ login: true }) });
     expect(environmentDescriptor({ environmentId: "abc", desktopManaged: false, cloudHome: true }).capabilities)
-      .toEqual({ remoteSessions: true, cloudHome: true, move: 1, moveBack: 1, selfUpdate: "operator", install: expect.any(String), emailSignIn: false, jobs: true });
+      .toEqual({ remoteSessions: true, cloudHome: true, move: 1, copyChief: 1, moveBack: 1, selfUpdate: "operator", install: expect.any(String), emailSignIn: false, jobs: true });
     expect(environmentDescriptor({ environmentId: "abc", desktopManaged: false, cloudHome: false }).capabilities).not.toHaveProperty("cloudHome");
     expect(environmentDescriptor({ environmentId: "abc", desktopManaged: true }).capabilities, "only a Cloud home, or a server one person owns, takes a move").not.toHaveProperty("move");
     expect(environmentDescriptor({ environmentId: "abc", desktopManaged: false, ownHome: true }).capabilities).toEqual({ remoteSessions: true, move: 1, botMove: 1, selfUpdate: "operator", install: expect.any(String), emailSignIn: false, jobs: true });
@@ -169,7 +170,7 @@ describe("environment identity", () => {
     }
     // A lent computer may lend its internet connection only to a Cloud home that lends at all.
     expect(environmentDescriptor({ environmentId: "abc", desktopManaged: false, cloudHome: true, sharedComputers: true }).capabilities)
-      .toEqual({ remoteSessions: true, sharedComputers: true, lendingDetails: true, commandTimeouts: true, longCommands: true, fileEdits: true, parallelJobs: true, deviceLink: true, lentMcp: true, mcpCaller: true, myChromeLink: true, computerAsks: true, cloudHome: true, move: 1, moveBack: 1, selfUpdate: "operator", install: expect.any(String), emailSignIn: false, jobs: true });
+      .toEqual({ remoteSessions: true, sharedComputers: true, lendingDetails: true, commandTimeouts: true, longCommands: true, fileEdits: true, parallelJobs: true, deviceLink: true, lentMcp: true, mcpCaller: true, myChromeLink: true, computerAsks: true, cloudHome: true, move: 1, copyChief: 1, moveBack: 1, selfUpdate: "operator", install: expect.any(String), emailSignIn: false, jobs: true });
     expect(environmentDescriptor({ environmentId: "abc", desktopManaged: true, sharedComputers: true }).capabilities).not.toHaveProperty("deviceLink");
   });
 
@@ -193,6 +194,21 @@ describe("environment identity", () => {
     const base = { environmentId: "abc", desktopManaged: false, label: "Acme Labs" };
     expect(environmentDescriptor({ ...base, cloudHome: true, cloudTeam: true }).capabilities.cloudTeam).toBe(true);
     expect(environmentDescriptor({ ...base, cloudHome: true }).capabilities).not.toHaveProperty("cloudTeam");
+  });
+
+  it("tells a caller not signed in no host name or OS, keeps the version, and tells a signed-in one all as before", () => {
+    delete process.env.OMB_ENVIRONMENT_LABEL;
+    delete process.env.OMB_SERVER_NAME;
+    process.env.OMB_APP_VERSION = "0.1.200";
+    const stranger = environmentDescriptor({ environmentId: "abc", desktopManaged: false, signedIn: false });
+    expect(stranger.label).toBe("");
+    expect(stranger).not.toHaveProperty("platform");
+    expect(stranger.version).toBe("0.1.200");
+    expect(environmentDescriptor({ environmentId: "abc", desktopManaged: false, signedIn: true })).toMatchObject({ label: hostname(), platform: process.platform, version: "0.1.200" });
+    expect(environmentDescriptor({ environmentId: "abc", desktopManaged: false })).toMatchObject({ label: hostname(), platform: process.platform });
+    process.env.OMB_SERVER_NAME = "Public Box";
+    expect(environmentDescriptor({ environmentId: "abc", desktopManaged: false, signedIn: false }).label).toBe("Public Box");
+    expect(environmentDescriptor({ environmentId: "abc", desktopManaged: false, signedIn: false, label: "Acme" }).label).toBe("Acme");
   });
 
   it("falls back to the checkout's package.json version, then to unknown", () => {

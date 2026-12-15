@@ -3,15 +3,13 @@ import CoreImage
 import PointerCore
 import QuartzCore
 
-/// What a hold draws: the bot's pointer with its name beside the real one, and the trail when the pointer moves. One
-/// click-through panel per display, above everything, on every Space, kept out of screenshots and recordings.
+/// What a hold draws: the bot's pointer with its name beside the real one, and the trail when the pointer moves; with
+/// the area keys, a crosshair on the real pointer and the box while one is dragged. One click-through panel per display,
+/// above everything, on every Space, kept out of the helper's own pictures.
 final class Overlay {
     private var panels: [OverlayPanel] = []
     private var look = PointerLook()
-    private let capturable: Bool
-
-    init(capturable: Bool) {
-        self.capturable = capturable
+    init() {
         rebuild()
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             self?.rebuild()
@@ -33,9 +31,19 @@ final class Overlay {
         for panel in panels { panel.fade() }
     }
 
+    /// The crosshair at `point`, with the bot's name; with `from`, the box dragged from there to `point` too.
+    func area(at point: CGPoint, from start: CGPoint?) {
+        for panel in panels { panel.area(at: point, from: start) }
+    }
+
+    /// The crosshair and the box go at once.
+    func clearArea() {
+        for panel in panels { panel.clearArea() }
+    }
+
     private func rebuild() {
         for panel in panels { panel.orderOut(nil) }
-        panels = NSScreen.screens.map { OverlayPanel(screen: $0, capturable: capturable) }
+        panels = NSScreen.screens.map { OverlayPanel(screen: $0) }
         // Kept in front and empty between holds (click-through, nothing drawn), so a hold's first frame never waits on
         // the window server to bring a window on screen.
         for panel in panels {
@@ -57,12 +65,15 @@ final class OverlayPanel: NSPanel {
     private let glow: TrailView
     private let trail: TrailView
     private let pointer = CAShapeLayer()
+    private let crosshair = CAShapeLayer()
+    private let crosshairHalo = CAShapeLayer()
+    private let box = CAShapeLayer()
     private let pill = CALayer()
     private let pillText = CATextLayer()
     private let display: CGRect
     private var look = PointerLook()
 
-    init(screen: NSScreen, capturable: Bool) {
+    init(screen: NSScreen) {
         display = Screens.frame(of: screen)
         glow = TrailView(frame: NSRect(origin: .zero, size: screen.frame.size), part: .glow)
         trail = TrailView(frame: NSRect(origin: .zero, size: screen.frame.size), part: .line)
@@ -74,8 +85,8 @@ final class OverlayPanel: NSPanel {
         ignoresMouseEvents = true
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
-        // Kept out of screenshots, the helper's own included; a development switch leaves it in, to check its look.
-        sharingType = capturable ? .readOnly : .none
+        // Seen by screen recordings and screen sharing like any window; the helper's own pictures leave it out by process.
+        sharingType = .readOnly
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         setFrame(screen.frame, display: false)
 
@@ -115,7 +126,25 @@ final class OverlayPanel: NSPanel {
         pillText.alignmentMode = .center
         pillText.truncationMode = .end
         pill.addSublayer(pillText)
+        crosshairHalo.path = Self.crosshairPath()
+        crosshairHalo.strokeColor = NSColor.white.withAlphaComponent(0.9).cgColor
+        crosshairHalo.lineWidth = 3.5
+        crosshairHalo.lineCap = .round
+        crosshair.path = Self.crosshairPath()
+        crosshair.lineWidth = 1.5
+        crosshair.lineCap = .round
+        box.lineWidth = 1.5
+        for layer in [crosshairHalo, crosshair, box] {
+            layer.fillColor = nil
+            layer.opacity = 0
+            layer.bounds = CGRect(x: -Self.crosshairArm, y: -Self.crosshairArm, width: Self.crosshairArm * 2, height: Self.crosshairArm * 2)
+        }
+        box.bounds = .zero
+        box.anchorPoint = .zero
+        trail.layer?.addSublayer(box)
         trail.layer?.addSublayer(pointer)
+        trail.layer?.addSublayer(crosshairHalo)
+        trail.layer?.addSublayer(crosshair)
         trail.layer?.addSublayer(pill)
     }
 
@@ -126,6 +155,9 @@ final class OverlayPanel: NSPanel {
         look = next
         let accent = Self.color(next.accent)
         pointer.fillColor = accent.cgColor
+        crosshair.strokeColor = accent.cgColor
+        box.strokeColor = accent.cgColor
+        box.fillColor = accent.withAlphaComponent(0.1).cgColor
         pill.backgroundColor = accent.cgColor
         pillText.string = next.bot
     }
@@ -142,12 +174,65 @@ final class OverlayPanel: NSPanel {
         let glyphTip = Self.pointerSize * 4 / 24
         pointer.position = CGPoint(x: tip.x - glyphTip + Self.pointerSize / 2, y: tip.y - glyphTip + Self.pointerSize / 2)
         pointer.opacity = shown ? 1 : 0
+        placePill(at: tip, shown: shown)
+        CATransaction.commit()
+    }
+
+    private func placePill(at tip: CGPoint, shown: Bool) {
         let name = look.bot
         let textWidth = min(160, ceil((name as NSString).size(withAttributes: [.font: Self.pillFont]).width))
         let pillWidth = textWidth + 16
         pill.frame = CGRect(x: tip.x + 14, y: tip.y + 12, width: pillWidth, height: Self.pillHeight)
         pillText.frame = CGRect(x: 8, y: (Self.pillHeight - 15) / 2, width: textWidth, height: 15)
         pill.opacity = shown && !name.isEmpty ? 1 : 0
+    }
+
+    private static let crosshairArm: CGFloat = 13
+    private static let crosshairGap: CGFloat = 4
+
+    /// Four short arms around a gap at the middle, centred on (0, 0).
+    private static func crosshairPath() -> CGPath {
+        let path = CGMutablePath()
+        for (dx, dy) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+            path.move(to: CGPoint(x: dx * crosshairGap, y: dy * crosshairGap))
+            path.addLine(to: CGPoint(x: dx * crosshairArm, y: dy * crosshairArm))
+        }
+        return path
+    }
+
+    /// The crosshair sits on the real pointer, since the box starts there; the box shows only while one is dragged.
+    func area(at at: CGPoint, from start: CGPoint?) {
+        // Whatever a point hold left fading goes at once.
+        canvas.layer?.removeAllAnimations()
+        canvas.alphaValue = 1
+        glow.show([])
+        trail.show([])
+        let local = CGPoint(x: at.x - display.minX, y: at.y - display.minY)
+        let shown = display.insetBy(dx: -40, dy: -40).contains(at)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        pointer.opacity = 0
+        for layer in [crosshairHalo, crosshair] {
+            layer.position = local
+            layer.opacity = shown ? 1 : 0
+        }
+        if let start {
+            let from = CGPoint(x: start.x - display.minX, y: start.y - display.minY)
+            let rect = CGRect(x: min(from.x, local.x), y: min(from.y, local.y), width: abs(local.x - from.x), height: abs(local.y - from.y))
+            box.position = rect.origin
+            box.path = CGPath(rect: CGRect(origin: .zero, size: rect.size), transform: nil)
+            box.opacity = 1
+        } else {
+            box.opacity = 0
+        }
+        placePill(at: CGPoint(x: local.x + Self.crosshairArm - 4, y: local.y + Self.crosshairArm - 4), shown: shown)
+        CATransaction.commit()
+    }
+
+    func clearArea() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for layer in [crosshairHalo, crosshair, box, pill] { layer.opacity = 0 }
         CATransaction.commit()
     }
 

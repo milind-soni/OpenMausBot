@@ -11,10 +11,15 @@ import { createVoiceModels } from "./voice-models.mjs";
 import skins from "./skin-overlay.cjs";
 import { createTalkPanel } from "./talk-panel.mjs";
 import { createTalkServer } from "./talk-server.mjs";
+import { pageOf, windowOf } from "./place-page.mjs";
 import { createTalkSession } from "./talk-session.mjs";
 import { createCallPresence, createTalkShortcut, TALK_SHORTCUT_UNAVAILABLE } from "./talk-shortcut.mjs";
 
 export { isTalkPanel } from "./talk-panel.mjs";
+
+let pointMenu = () => null;
+/** "Point at something" in the app's menu: what choosing it does while Show and tell runs here, else null. */
+export const pointAtMenu = () => pointMenu();
 
 /**
  * The microphone's IPC for this app's pages (dictation, calls, the talk setting), then the talk shortcut once the app
@@ -32,10 +37,10 @@ export function installTalk({ ipcMain, localOnly, localOrHome, BrowserWindow, ap
   let shortcut = null, session = null, panel = null, theme = null;
 
   ipcMain.handle("speech:start", localOnly("speech:start", (event, options) => {
-    const win = BrowserWindow.fromWebContents(event.sender);
+    const win = windowOf(event.sender);
     if (!win) return;
     if (!nativeSpeech) {
-      win.webContents.send("speech:end", { code: 2, reason: "unsupported-platform" });
+      pageOf(win).send("speech:end", { code: 2, reason: "unsupported-platform" });
       return;
     }
     // The app's language setting picks what Windows listens for; a page never names it.
@@ -44,10 +49,10 @@ export function installTalk({ ipcMain, localOnly, localOrHome, BrowserWindow, ap
     return (voice ?? speech).start(win, chosen ? { ...asked, language: chosen } : asked);
   }));
   ipcMain.handle("speech:stop", localOnly("speech:stop", (event) => {
-    if (nativeSpeech) (voice ?? speech).stop(BrowserWindow.fromWebContents(event.sender));
+    if (nativeSpeech) (voice ?? speech).stop(windowOf(event.sender));
   }));
   ipcMain.handle("speech:finish", localOnly("speech:finish", (event) => {
-    if (nativeSpeech) (voice ?? speech).finish(BrowserWindow.fromWebContents(event.sender));
+    if (nativeSpeech) (voice ?? speech).finish(windowOf(event.sender));
   }));
   ipcMain.handle("talk-shortcut:state", localOnly("talk-shortcut:state", () => shortcut?.state() ?? TALK_SHORTCUT_UNAVAILABLE));
   ipcMain.handle("talk-shortcut:set", localOnly("talk-shortcut:set", (_event, change) => shortcut?.set({
@@ -68,9 +73,10 @@ export function installTalk({ ipcMain, localOnly, localOrHome, BrowserWindow, ap
 
   return {
     /** `remote()`: this desktop is a remote client of another computer. `away()`: this computer's bots moved to My Cloud,
-     * so its own copy is frozen. `starting()`: this computer's server is on its way up. `dataDir()`: the data folder
-     * this process runs. `origin()`: where the app's own page loads from. */
-    start({ globalShortcut, screen, prefs, remote, away, starting, localRequest, dataDir, origin = () => new URL(devUrl).origin }) {
+     * so its own copy is frozen, and no profile of its own is on screen. `starting()`: this computer's server is on its
+     * way up. `dataDir()`: the data folder this process runs. `origin()`: where the app's own page loads from.
+     * `menuChanged()`: the app's menu is built again, as "Point at something" comes and goes. */
+    start({ globalShortcut, screen, prefs, remote, away, starting, localRequest, dataDir, origin = () => new URL(devUrl).origin, menuChanged = () => {} }) {
       const request = (route, init) => (packaged ? localRequest(route, init) : fetch(new URL(route, devUrl), init));
       const helperPath = pointerHelper ?? pointerHelperPath({ packaged, resourcesPath, build: developmentPointerHelper });
       // Development only, with holds simulated: recordings are copies of an audio file and the mic is never opened.
@@ -88,7 +94,8 @@ export function installTalk({ ipcMain, localOnly, localOrHome, BrowserWindow, ap
             helperPath,
             isTrusted: () => systemPreferences?.isTrustedAccessibilityClient(false) === true,
             openAccessibility: () => privacySettings("accessibility"), openScreenRecording: () => privacySettings("screen"), openExternal,
-            localVoice: voice, speech: mic, voiceInUse: () => callPresence.active() });
+            localVoice: voice, speech: mic, voiceInUse: () => callPresence.active(), changed: logged("menu", menuChanged) });
+          pointMenu = () => (point?.running() ? () => point?.pointAt() : null);
           point.start();
         } catch (error) {
           point = null;
@@ -98,7 +105,8 @@ export function installTalk({ ipcMain, localOnly, localOrHome, BrowserWindow, ap
       try {
         panel = createTalkPanel({ t, BrowserWindow, screen, nativeImage, iconPath, theme, onOpen: logged("open", () => session.open()), onDismiss: logged("dismiss", () => session.dismiss()) });
         session = createTalkSession({
-          speech,
+          // The installed local model hears the talk shortcut too, through the same Speech helper's mic.
+          speech: voice ?? speech,
           server: createTalkServer({ request, prefs, starting, serverKey: () => (packaged ? dataDir() : devUrl) ?? "local" }),
           panel,
           voiceInUse: () => speech.busy() || callPresence.active(),

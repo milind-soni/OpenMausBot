@@ -24,6 +24,7 @@ import {
   speechHelperBinary,
   speechHelperBundle,
 } from "./build-speech-helper.mjs";
+import { pageOf } from "./place-page.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SRC = path.join(__dirname, "resources", "speech-helper.swift");
@@ -62,7 +63,7 @@ function speechTarget(target) {
       recording: (line) => target.recording?.(line),
     };
   const send = (channel, body) => {
-    if (!target.isDestroyed()) target.webContents.send(channel, body);
+    if (!target.isDestroyed()) pageOf(target).send(channel, body);
   };
   return {
     owner: target,
@@ -71,7 +72,7 @@ function speechTarget(target) {
     replaced: () => {},
     whenGone: (listener) => {
       // Electron: a destroyed BrowserWindow throws when its webContents is read.
-      const contents = target.webContents;
+      const contents = pageOf(target);
       target.on("closed", listener);
       for (const event of PAGE_GONE) contents.on(event, listener);
       return () => {
@@ -239,7 +240,7 @@ export function startSpeech(target, options = {}) {
   }
   const args = endpointMs ? ["--endpoint-ms", String(endpointMs)] : [];
   if (typeof options?.record === "string" && path.isAbsolute(options.record)) {
-    args.push("--record", options.record, ...(options.recordOnly ? ["--record-only"] : []), ...(options.onDeviceOnly ? ["--on-device-only"] : []));
+    args.push("--record", options.record, ...(options.recordOnly ? ["--record-only"] : []), ...(options.recordLong ? ["--record-long"] : []), ...(options.onDeviceOnly ? ["--on-device-only"] : []));
   }
   const release = [...new Set(Array.isArray(options?.finishOnRelease) ? options.finishOnRelease : [])]
     .filter((name) => RELEASE_MODIFIERS.includes(name));

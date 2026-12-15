@@ -46,6 +46,15 @@ test("an empty child frame never inherits the native main frame's local origin",
   assert.equal(lo.isLocalSender(event), false);
 });
 
+test("a same-origin child frame is not the local page, only the main frame is", () => {
+  lo.setLocalOrigin("http://127.0.0.1:8799");
+  const mainFrame = { url: "http://127.0.0.1:8799/" };
+  const child = { senderFrame: { url: "http://127.0.0.1:8799/embedded" }, sender: { mainFrame, getURL: () => "http://127.0.0.1:8799/" } };
+  assert.equal(lo.isLocalSender(child), false);
+  const own = { senderFrame: mainFrame, sender: { mainFrame, getURL: () => "http://127.0.0.1:8799/" } };
+  assert.equal(lo.isLocalSender(own), true);
+});
+
 test("localOnly answers the local page and refuses a remote one by name", async () => {
   lo.setLocalOrigin("http://127.0.0.1:8799");
   const handler = lo.localOnly("screen:frame", async (_event, x) => `frame:${x}`);

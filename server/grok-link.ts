@@ -35,6 +35,8 @@ export const GROK_CONNECTOR_KEY_FILE = "grok-connector-key";
 /** Beside it: the addresses (their LinkKey, never a secret) of links turned off here, so a copy that still keeps one of
  * their secrets (a computer whose bots moved here) never brings one back. */
 export const GROK_CONNECTOR_ENDED_FILE = "grok-connector-ended.json";
+/** Beside it: what arrived and is not imported yet, one file per arrival (grok-move-mcp.ts). */
+export const GROK_CONNECTOR_INBOX_DIR = "grok-connector-inbox";
 const ENDED_KEPT = 20;
 const CONNECT_WAIT_MS = 10_000;
 const PING_MS = 30_000;
@@ -167,6 +169,7 @@ export function createGrokMove(options: {
   const dial = options.dial ?? dialWs;
   const endedFile = options.keyFile ? join(dirname(options.keyFile), GROK_CONNECTOR_ENDED_FILE) : undefined;
   const ended = async (secret: LinkSecret) => endedKeys(endedFile).includes(await linkKey(secret));
+  const inboxDir = options.keyFile ? join(dirname(options.keyFile), GROK_CONNECTOR_INBOX_DIR) : undefined;
   let on: On | null = null;
   let seq = 0;
   /** connect() and end() take turns, so a link is never turned on and off at once. */
@@ -270,8 +273,10 @@ export function createGrokMove(options: {
   async function turnOn(secret: LinkSecret, base: string): Promise<On> {
     const link: On = {
       secret, base, url: `${base}${GROK_LINK_PATH_PREFIX}${await linkKey(secret)}`, reach: "connecting",
-      move: createMoveLink(() => ++seq, options.host), socket: null, attempt: 0, inFlight: 0, waiting: [],
+      move: createMoveLink(() => ++seq, options.host, inboxDir), socket: null, attempt: 0, inFlight: 0, waiting: [],
     };
+    // What an earlier run kept keeps its numbers: what arrives now comes after it.
+    for (const kept of [...link.move.inbox.arrivals, ...link.move.inbox.assets]) seq = Math.max(seq, kept.seq);
     on = link;
     open(link);
     return link;
@@ -363,6 +368,7 @@ export function createGrokMove(options: {
       await inTurn(async () => {
         const link = on;
         if (options.keyFile) rmSync(options.keyFile, { force: true });
+        if (inboxDir) rmSync(inboxDir, { recursive: true, force: true });
         if (!link) return;
         drop(link);
         try {

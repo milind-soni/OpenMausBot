@@ -133,11 +133,17 @@ export function environmentDescriptor(input: { environmentId: string; desktopMan
   /** MausBot may sign in through this desktop app: it is one, and it trusts some extension ID (OMB_EXTENSION_IDS). */
   extensionLogin?: boolean;
   /** This place trusts some extension ID: a code MausBot redeems here is bound to its copy. */
-  extensionTrusted?: boolean }): EnvironmentDescriptor {
+  extensionTrusted?: boolean;
+  /** Security: false for a caller who has not signed in (GET /.well-known/openmausbot/environment). A stranger learns no
+   * host name (an unnamed server's label is "") and no operating system. `version` stays: released desktop apps read it
+   * signed out, to confirm Update all and to say a saved server is behind. Unset: everything, as for a signed-in caller. */
+  signedIn?: boolean }): EnvironmentDescriptor {
+  const named = input.label?.trim() || process.env.OMB_ENVIRONMENT_LABEL?.trim() || process.env.OMB_SERVER_NAME?.trim();
+  const signedIn = input.signedIn !== false;
   return {
     environmentId: input.environmentId,
-    label: input.label?.trim() || process.env.OMB_ENVIRONMENT_LABEL?.trim() || process.env.OMB_SERVER_NAME?.trim() || hostname(),
-    platform: process.platform,
+    label: named || (signedIn ? hostname() : ""),
+    ...(signedIn ? { platform: process.platform } : {}),
     version: serverVersion(),
     capabilities: {
       remoteSessions: true,
@@ -147,7 +153,8 @@ export function environmentDescriptor(input: { environmentId: string; desktopMan
       ...(input.sharedComputers === true && input.cloudHome === true ? { deviceLink: true as const } : {}),
       ...(input.sharedComputers === true && input.cloudTeam !== true ? { lentMcp: true as const, mcpCaller: true as const } : {}),
       ...(input.sharedComputers === true && input.cloudHome === true && input.cloudTeam !== true ? { myChromeLink: true as const, computerAsks: true as const } : {}),
-      ...(input.cloudHome === true ? { cloudHome: true as const, move: 1 as const } : {}),
+      // copyChief: a copy's Chief rule is decided here (server/cloud-send-kinds.ts applyBotFields).
+      ...(input.cloudHome === true ? { cloudHome: true as const, move: 1 as const, copyChief: 1 as const } : {}),
       ...(input.ownHome === true && input.cloudHome !== true ? { move: 1 as const, botMove: 1 as const } : {}),
       // My Cloud takes part in a move of one bot with a server of the person's own only while nobody else can sign in there.
       ...(input.cloudHome === true && input.cloudTeam !== true && input.cloudBotMove === true ? { botMove: 1 as const } : {}),

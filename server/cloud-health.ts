@@ -1,6 +1,7 @@
 // A Cloud home's health for the Admin's signed poll (server/routes/cloud-signed.ts). Privacy invariant: the report carries
 // only fixed codes, counts, times, versions, engine kinds, random ids, connector slugs, booleans and machine numbers. Never
 // a failure's words, a bot's name, a thread's title, a prompt, a URL, an address, a token or an engine's account.
+import { cloudSignInRow } from "../shared/sign-in-notice.ts";
 import { accessSync, constants, readFileSync, statfsSync } from "node:fs";
 import { availableParallelism, freemem, loadavg, totalmem } from "node:os";
 import { failedTurnCause } from "../shared/failed-turn.ts";
@@ -162,7 +163,7 @@ export function createCloudHealthLedger(options: { botOf?: (threadId: string) =>
   return {
     bootedAt,
     /** Every message the store appends; only failed-turn rows count. */
-    noteMessage(threadId: string, message: Pick<Message, "at" | "from"> & { tool?: Pick<NonNullable<Message["tool"]>, "name" | "ok" | "place" | "nameCode"> }) {
+    noteMessage(threadId: string, message: Pick<Message, "at" | "from"> & { tool?: Pick<NonNullable<Message["tool"]>, "name" | "ok" | "place" | "nameCode" | "setup"> }) {
       const cause = message.tool?.ok === false ? failedTurnCause(message.tool.name) : null;
       if (cause === null) return;
       settle(threadId);
@@ -173,12 +174,13 @@ export function createCloudHealthLedger(options: { botOf?: (threadId: string) =>
       const started = takeStartFailure(threadId, message.at), notice = message.tool?.nameCode ? START_NOTICES.get(message.tool.nameCode) : undefined;
       if (notice) return record("turn", notice, engine, message.at, botId, threadId);
       // A refused sign-in keeps its auth code whatever a start noted (the Admin's engine-auth alert reads it).
-      const signIn = message.tool?.nameCode === "chat.notice.engineSignedOut" || classifiedCode(cause) === "auth";
+      const cloudSignIn = cloudSignInRow(message.tool) !== null;
+      const signIn = cloudSignIn || message.tool?.nameCode === "chat.notice.engineSignedOut" || classifiedCode(cause) === "auth";
       if (started && !signIn) return record("turn", started === "overloaded" ? START_CODES.overloaded : START_CODES.provider, engine, message.at, botId, threadId);
       const fixed = fixedCode(cause);
       if (fixed) return record("turn", fixed, engine, message.at, botId, threadId);
       if (pending.size >= PENDING_CAP) settle(pending.keys().next().value as string);
-      pending.set(threadId, { at: message.at, botId, engine, fallback: classifiedCode(cause) });
+      pending.set(threadId, { at: message.at, botId, engine, fallback: cloudSignIn ? "auth" : classifiedCode(cause) });
     },
     noteEvent(event: RuntimeEvent) {
       if (event.type === "turn.started") {

@@ -9,6 +9,9 @@ import { discoverMcpAuth, isMicrosoftIdentityIssuer, type McpAuthMetadata } from
 import { GOOGLE_ACCOUNT_KEY, GOOGLE_SIGN_IN, chosenGoogleServices, googleAnswer, googleClient, googleGranted, googleIssuerAuthorize, googleRequest, googleSendsResource, googleServiceGranted, googleServiceOf, isGoogleName, isRelayEndpoint, isRelayRecord, relayMetadata, type GoogleRequest, type GoogleSignIn } from "./mcp-oauth-google.ts";
 import { RelayBackoff, RelayError, relayRefusal } from "./google-sign-in-relay.ts";
 import { McpOAuthStore, type McpOAuthRecord } from "./mcp-oauth-store.ts"; import { SIGN_IN_LOCK_ERROR, type SignInLock, type SignInSeal } from "./mcp-oauth-sealed.ts"; import { USER_ERROR } from "./user-errors.ts";
+import { httpsOrigin, MCP_OAUTH_CALLBACK_PATH, MCP_OAUTH_CLIENT_METADATA_PATH, mcpCallbackOrigin, mcpClientMetadataAnswer, mcpClientMetadataDocument, mcpClientMetadataUrl, type McpClientMetadataDocument } from "./mcp-client-metadata.ts";
+import { publicMcpUrl } from "./mcp-public-url.ts";
+export { MCP_OAUTH_CALLBACK_PATH, MCP_OAUTH_CLIENT_METADATA_PATH, mcpCallbackOrigin, mcpClientMetadataAnswer, mcpClientMetadataDocument, mcpClientMetadataUrl, type McpClientMetadataDocument };
 import type { McpOAuthClientConfig } from "./mcp-registry.ts";
 import { neverSent, postForm, tokensFrom, type ClientAuth, type TokenAuthMethod } from "./mcp-oauth-form.ts";
 
@@ -56,9 +59,33 @@ const REFRESH_MARGIN_MS = 2 * 60_000;
 const REQUEST_TIMEOUT_MS = 10_000;
 /** A token a server refused is renewed at most this often: one refused right after a renewal is not an expired one. */
 const REFUSED_RENEW_MS = 60_000;
-export const MCP_OAUTH_CALLBACK_PATH = "/mcp-oauth/callback";
 const CALLBACK_PATH = MCP_OAUTH_CALLBACK_PATH;
 const DISCARDED = "discarded";
+
+/** A registration response is a small JSON document: read it through a cap, so a hostile or broken
+ * authorization server cannot make the harness buffer an unbounded body before the size is known. */
+const MAX_JSON_RESPONSE_BYTES = 1_000_000;
+async function readJsonBounded(response: Response): Promise<unknown> {
+  const declared = Number(response.headers.get("content-length") ?? "0");
+  if (declared > MAX_JSON_RESPONSE_BYTES) throw new Error("OAuth server response exceeded 1 MB");
+  if (!response.body) return null;
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let size = 0;
+  let text = "";
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_JSON_RESPONSE_BYTES) throw new Error("OAuth server response exceeded 1 MB");
+      text += decoder.decode(value, { stream: true });
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return JSON.parse(text + decoder.decode());
+}
 
 /** The address a sign-in returns to. The connections to one server share it: every callback carries its own state. */
 interface Listener {
@@ -130,25 +157,6 @@ export function mcpOAuthRedirectUri(url: string): string {
   return `http://127.0.0.1:${preferredPort(url)}${CALLBACK_PATH}`;
 }
 
-function httpsOrigin(value: string | null | undefined): string | null {
-  if (!value) return null;
-  try {
-    const url = new URL(value);
-    return url.protocol === "https:" && !url.username && !url.password && value.replace(/\/+$/, "") === url.origin ? url.origin : null;
-  } catch {
-    return null;
-  }
-}
-
-/** The browser's proven origin wins when it is configured or none is; never a Host header nobody vouched for. */
-export function mcpCallbackOrigin(browserOrigin: string | null, configured: ReadonlyArray<string | null | undefined>): string | null {
-  const known = configured.map(httpsOrigin).filter((origin): origin is string => origin !== null);
-  const proven = httpsOrigin(browserOrigin);
-  if (proven && (known.length === 0 || known.includes(proven))) return proven;
-  return known[0] ?? null;
-}
-
-
 /** RFC 8414 §2: an absent list means client_secret_basic. */
 function tokenAuthMethod(meta: McpAuthMetadata, secret: string | undefined): TokenAuthMethod {
   if (!secret) return "none";
@@ -166,6 +174,11 @@ function registrationAuthMethod(meta: McpAuthMetadata): TokenAuthMethod {
   return supported.includes("client_secret_post") ? "client_secret_post" : "client_secret_basic";
 }
 
+/** RFC 8414 §2: an absent list means client_secret_basic, so only a list naming "none" signs in an app that proves no
+ * secret: the published app ID, whose document carries none. */
+function takesPublishedClient(meta: McpAuthMetadata): boolean {
+  return meta.tokenEndpointAuthMethods?.includes("none") === true;
+}
 function listen(server: Server, port: number): Promise<void> {
   return new Promise((resolve, reject) => {
     server.once("error", reject);
@@ -206,6 +219,8 @@ export class McpOAuthManager {
   private readonly renewedAfterRefusal = new Map<string, number>();
   private readonly backoff = new RelayBackoff();
   private readonly clients: (name: string, url: string) => McpOAuthClientConfig | undefined;
+  private readonly clientMetadataOrigins: () => ReadonlyArray<string | null | undefined>;
+  private readonly isPublicOrigin: (url: string) => Promise<boolean>;
   private readonly onSettled: (name: string, phase: McpSignInPhase, owner: string) => void;
   private readonly onRefresh: (name: string, outcome: McpRefreshOutcome) => void;
   private disposed = false;
@@ -217,6 +232,12 @@ export class McpOAuthManager {
    * and app (a test's own fake Google). `seal`: where sign-ins are kept, when not where this server's own are. */
   constructor(options: {
     file: string; lifetimeMs?: number; clients?: (name: string, url: string) => McpOAuthClientConfig | undefined; isOwnerLive?: (owner: string) => boolean;
+    /** This server's own public https address, where it publishes its app ID for a server that signs in apps by one. */
+    clientMetadataOrigin?: () => string | null;
+    /** Candidate https origins, in priority order, where this server may publish its app ID. */
+    clientMetadataOrigins?: () => ReadonlyArray<string | null | undefined>;
+    /** Whether an address is out on the public internet, where an authorization server fetches that published app ID. */
+    isPublicOrigin?: (url: string) => Promise<boolean>;
     onSettled?(name: string, phase: McpSignInPhase, owner: string): void;
     onRefresh?(name: string, outcome: McpRefreshOutcome): void;
     google?: GoogleSignIn; seal?: SignInSeal;
@@ -227,6 +248,8 @@ export class McpOAuthManager {
     this.onRefresh = options.onRefresh ?? (() => {});
     this.lifetimeMs = options.lifetimeMs ?? DEFAULT_LIFETIME_MS;
     this.clients = options.clients ?? (() => undefined);
+    this.clientMetadataOrigins = () => [...(options.clientMetadataOrigin ? [options.clientMetadataOrigin()] : []), ...(options.clientMetadataOrigins?.() ?? [])];
+    this.isPublicOrigin = options.isPublicOrigin ?? ((url) => publicMcpUrl(url));
     this.google = options.google ?? GOOGLE_SIGN_IN;
   }
 
@@ -547,6 +570,10 @@ export class McpOAuthManager {
       return { token: stillValid ? tokens.access : null, outcome: "unreachable" };
     }
     if (!isDeepStrictEqual(this.store.get(name, record.url), record)) return { token: null, outcome: null };
+    if (answer.tooLarge && answer.status >= 200 && answer.status < 300) {
+      const stillValidNow = !forced && tokens.expiresAt !== undefined && tokens.expiresAt > Date.now();
+      return { token: stillValidNow ? tokens.access : null, outcome: "unreachable" };
+    }
     const next = answer.status >= 200 && answer.status < 300 ? tokensFrom(answer.body, tokens, name === GOOGLE_ACCOUNT_KEY) : null;
     if (!next) {
       // Through MausBot's sign-in relay only Google's own invalid_grant ends a grant, and the relay's wrong_cloud (a sign-in
@@ -591,7 +618,9 @@ export class McpOAuthManager {
   private async register(meta: McpAuthMetadata, redirectUri: string): Promise<ClientAuth> {
     if (!meta.registrationEndpoint) {
       throw new McpOAuthError("no-registration", meta.clientIdMetadataDocument
-        ? "This server signs in apps by a published app ID (a client ID metadata document), which OpenMausBot doesn't support yet."
+        ? !takesPublishedClient(meta)
+          ? "This server signs in apps by a published app ID (a client ID metadata document), and its token endpoint asks for a client secret, which a published app ID cannot prove. Add that app's client ID and secret under Sign-in app."
+          : "This server signs in apps by a published app ID (a client ID metadata document), which needs this server to answer at a public https address. Give it one, or add that app's client ID under Sign-in app."
         : "This server only signs in apps registered with it in advance. Edit the server and add that app's client ID under Sign-in app.");
     }
     const response = await fetch(meta.registrationEndpoint, {
@@ -607,7 +636,7 @@ export class McpOAuthManager {
       redirect: "error",
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
-    const parsed: unknown = await response.json().catch(() => null);
+    const parsed: unknown = await readJsonBounded(response).catch(() => null);
     const body = (parsed && typeof parsed === "object" ? parsed : {}) as {
       client_id?: unknown;
       client_secret?: unknown;
@@ -621,6 +650,17 @@ export class McpOAuthManager {
     const issued = body.token_endpoint_auth_method;
     const method = issued === "client_secret_basic" || issued === "client_secret_post" ? issued : tokenAuthMethod(meta, body.client_secret);
     return { id: body.client_id, secret: body.client_secret, method, registered: true };
+  }
+
+  private async selectPublishedClientId(browserOrigin: string | null | undefined): Promise<string | null> {
+    const seen = new Set<string>();
+    for (const origin of [browserOrigin, ...this.clientMetadataOrigins()]) {
+      const publishedUrl = mcpClientMetadataUrl(origin);
+      if (!publishedUrl || seen.has(publishedUrl)) continue;
+      seen.add(publishedUrl);
+      if (await this.isPublicOrigin(publishedUrl)) return publishedUrl;
+    }
+    return null;
   }
 
   private async begin(name: string, url: string, starting: StartingFlow, wwwAuthenticate?: string | null): Promise<McpSignInStatus> {
@@ -642,6 +682,13 @@ export class McpOAuthManager {
     const configured = google ? google.client : this.clients(name, url);
     const registered = configured?.clientId ? { ...configured, clientId: configured.clientId } : undefined;
     const scopes = configured?.scopes?.length ? configured.scopes : meta.scopes;
+    /** An authorization server that signs in apps by a published app ID fetches this server's document instead of
+     * registering it: the same address a remote browser returns to, or this server's own public address for a loopback
+     * sign-in, which the document lists. That document proves no secret, so a server whose list leaves out "none" gets
+     * a registered app instead; and it is fetched from the internet, so an address only this network reaches does too. */
+    const published = registered || !meta.clientIdMetadataDocument || !takesPublishedClient(meta)
+      ? null
+      : await this.selectPublishedClientId(starting.browser.origin);
 
     /** An app with a configured return address always returns there: it is the one address the provider has registered,
      * and the only one a browser on another computer can reach. A public https address is completed by the public route,
@@ -672,12 +719,14 @@ export class McpOAuthManager {
     // MausBot's own Google app (only on a personal Cloud): the relay sends the browser on to this Cloud's own public callback.
     if (google?.relay) return this.relayed(name, url, starting, meta, google.client.clientId, scopes, google.relay);
     if (!registered && starting.browser.remote && starting.browser.origin) {
-      const redirectUri = `${starting.browser.origin}${CALLBACK_PATH}`;
-      let client: ClientAuth | null = null;
-      try {
-        client = await this.register(meta, redirectUri);
-      } catch (error) {
-        if (!(error instanceof RegistrationRefused)) throw error;
+      const redirectUri = `${published ? new URL(published).origin : (httpsOrigin(starting.browser.origin) ?? starting.browser.origin)}${CALLBACK_PATH}`;
+      let client: ClientAuth | null = published ? { id: published, method: "none" } : null;
+      if (!client) {
+        try {
+          client = await this.register(meta, redirectUri);
+        } catch (error) {
+          if (!(error instanceof RegistrationRefused)) throw error;
+        }
       }
       if (client) return { ...this.open(name, url, starting, meta, redirectUri, client, null, scopes).status };
     }
@@ -687,7 +736,9 @@ export class McpOAuthManager {
       const redirectUri = `http://127.0.0.1:${listener.port}${CALLBACK_PATH}`;
       const client: ClientAuth = registered
         ? { id: registered.clientId, ...(registered.clientSecret ? { secret: registered.clientSecret } : {}), method: tokenAuthMethod(meta, registered.clientSecret) }
-        : await this.register(meta, redirectUri);
+        : published
+          ? { id: published, method: "none" }
+          : await this.register(meta, redirectUri);
       const flow = this.open(name, url, starting, meta, redirectUri, client, listener, scopes);
       listener.reserved -= 1;
       listener.flows.add(flow);

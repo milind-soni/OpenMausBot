@@ -9,6 +9,8 @@ import {
   clipboardHasImages,
   clipboardImageFiles,
   composeMessage,
+  dataTransferFiles,
+  dataTransferHasFiles,
   documentMime,
   FILE_MAX_BYTES,
   fileAttachment,
@@ -501,6 +503,53 @@ describe("clipboardFilesToAttach", () => {
     expect(clipboardFilesToAttach({ files: [png] })).toEqual([]);
     expect(clipboardFilesToAttach({ files: [] })).toEqual([]);
     expect(clipboardFilesToAttach(null)).toEqual([]);
+  });
+});
+
+describe("dataTransferHasFiles", () => {
+  it("recognizes file drags from types, items, or files", () => {
+    const zip = new File([new Uint8Array([0x50, 0x4b])], "archive.zip", { type: "application/zip" });
+    expect(dataTransferHasFiles(null)).toBe(false);
+    expect(dataTransferHasFiles(undefined)).toBe(false);
+    expect(dataTransferHasFiles({ types: ["text/plain"], files: [], items: [mockClipboardItem("string", "text/plain")] })).toBe(false);
+    expect(dataTransferHasFiles({ types: ["Files"], files: [], items: [] })).toBe(true);
+    expect(dataTransferHasFiles({ types: [], files: [], items: [mockClipboardItem("file", "application/zip", zip)] })).toBe(true);
+    expect(dataTransferHasFiles({ files: [zip] })).toBe(true);
+  });
+});
+
+describe("dataTransferFiles", () => {
+  it("returns empty array for missing or empty dataTransfer", () => {
+    expect(dataTransferFiles(null)).toEqual([]);
+    expect(dataTransferFiles(undefined)).toEqual([]);
+    expect(dataTransferFiles({ files: [], items: [] })).toEqual([]);
+  });
+
+  it("extracts dropped files from items when dataTransfer.files is empty", () => {
+    const zip = new File([new Uint8Array([0x50, 0x4b])], "bundle.zip", { type: "application/zip" });
+    expect(dataTransferFiles({
+      types: ["Files"],
+      files: [],
+      items: [
+        mockClipboardItem("string", "text/plain"),
+        mockClipboardItem("file", "application/zip", zip),
+      ],
+    })).toEqual([zip]);
+  });
+
+  it("deduplicates files exposed in both files and items and keeps extra items", () => {
+    const zipFromFiles = new File([new Uint8Array([0x50, 0x4b])], "bundle.zip", { type: "application/zip", lastModified: 100 });
+    const zipClone = new File([new Uint8Array([0x50, 0x4b])], "bundle.zip", { type: "application/zip", lastModified: 100 });
+    const pdf = new File(["%PDF"], "spec.pdf", { type: "application/pdf", lastModified: 200 });
+    expect(dataTransferFiles({
+      files: [zipFromFiles],
+      items: [
+        mockClipboardItem("file", "application/zip", zipFromFiles),
+        mockClipboardItem("file", "application/zip", zipClone),
+        mockClipboardItem("file", "application/pdf", pdf),
+        mockClipboardItem("file", "application/octet-stream", null),
+      ],
+    })).toEqual([zipFromFiles, pdf]);
   });
 });
 

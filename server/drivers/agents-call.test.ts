@@ -530,11 +530,12 @@ describe("memory_update", () => {
     const bot = "bot-memory-prefer";
     profile.aboutMe = "I live in Pune.";
     let allowed = true;
+    let full = false;
     const client: ToolCallContext["client"] = {
       api: async () => ({}),
       apiResponse: async (_path, init) => {
         const body = JSON.parse(String(init?.body));
-        const prefer = allowed ? { person: "Ada", save: (text: string) => aboutMe.learn({ botId: bot, botName: "Scout" }, [text]) } : null;
+        const prefer = allowed ? { person: "Ada", save: (text: string) => (full ? "full" as const : aboutMe.learn({ botId: bot, botName: "Scout" }, [text])) } : null;
         const result = botMemoryUpdate(bot, body, { source: 'chat "Turn"', aboutMe, prefer });
         return { ok: result.ok, status: result.ok ? 200 : 400, body: result };
       },
@@ -547,6 +548,11 @@ describe("memory_update", () => {
     expect((await callTool("memory_update", { action: "prefer", text: "Reminders go to the task app" }, ctx)).text)
       .toBe("Already in Ada's About me, or they removed it before: nothing to save or pass on.");
     expect(await callTool("memory_update", { action: "prefer" }, ctx)).toMatchObject({ isError: true });
+    full = true;
+    expect((await callTool("memory_update", { action: "prefer", text: "Replies in German" }, ctx)).text)
+      .toBe("Nothing was saved: Ada's About me is full. Tell them plainly that it is full, and that they can shorten it in Settings.");
+    expect(profile.aboutMe, "and nothing of it reached any About me").not.toContain("German");
+    full = false;
     expect(await callTool("memory_update", { action: "prefer", text: "x".repeat(301) }, ctx)).toMatchObject({ isError: true, text: expect.stringContaining("at most 300 characters") });
     allowed = false;
     expect(await callTool("memory_update", { action: "prefer", text: "Replies in German" }, ctx))
@@ -970,6 +976,18 @@ describe("blank optional arguments", () => {
     expect(result.isError).toBeFalsy();
     expect(result.text).toContain('Nothing of yours matches "launch post"');
     expect(paths).toEqual(["/api/internal/session-search?fromBotId=bot-voice&fromThreadId=thread-voice&q=launch+post"]);
+  });
+
+  it("explains that team memory is off when session_search scope=team returns teamMemoryDisabled", async () => {
+    const result = await callTool("session_search", { query: "Amber", scope: "team" }, context({
+      client: {
+        api: async () => ({ hits: [], memoryHits: [], teamHits: [], teamMemoryDisabled: true }),
+        apiResponse: async () => ({ ok: true, status: 200, body: {} }),
+      },
+    }));
+    expect(result.isError).toBeFalsy();
+    expect(result.text).toContain("Memory is off for this bot");
+    expect(result.text).toContain("team memory");
   });
 
   it("drops a blank jsx from show_html, so the html page is shown", async () => {

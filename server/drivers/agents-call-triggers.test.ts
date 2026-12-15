@@ -182,7 +182,7 @@ describe("a schedule's script in the trigger tool", () => {
   it("gives the script API from trigger_info", async () => {
     const { calls, context: ctx } = context();
     const api = (await callTool("trigger_info", { action: "script" }, ctx)).text;
-    expect(api).toContain("tools.app(app, tool, args, account?)");
+    expect(api).toContain("tools.app(app, tool, args, account?, { timeoutMs }?)");
     expect(api).toContain("{ send: { prompt } }");
     expect(calls).toEqual([]);
   });
