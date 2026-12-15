@@ -29,6 +29,17 @@ describe("addCapture", () => {
     for (let id = 1; id <= POINT_LIMITS.perMessage + 2; id += 1) full = addCapture(full, capture(id, { ...bare, point: { x: id * 20, y: 0 } }));
     expect(full).toHaveLength(POINT_LIMITS.perMessage);
   });
+
+  it("keeps two areas over the same element apart, and takes the same area marked again in its place", () => {
+    const area = { ...SAVE, what: "area" as const, area: { x: 100, y: 190, width: 200, height: 60 } };
+    let list = addCapture([], capture(1, area));
+    list = addCapture(list, capture(2, { ...area, area: { x: 100, y: 260, width: 200, height: 60 } }));
+    expect(list.map((each) => each.id)).toEqual([1, 2]);
+    list = addCapture(list, capture(3, { ...area, area: { x: 103, y: 188, width: 195, height: 64 } }));
+    expect(list.map((each) => each.id)).toEqual([3, 2]);
+    // A spot on the same element is another thing.
+    expect(addCapture(list, capture(4, SAVE)).map((each) => each.id)).toEqual([3, 2, 4]);
+  });
 });
 
 describe("pointBot", () => {

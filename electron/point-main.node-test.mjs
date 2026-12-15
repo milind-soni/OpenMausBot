@@ -67,6 +67,21 @@ test("a capture becomes the screen pick a send carries, counted from its display
   assert.deepEqual(Object.keys(screenPick({ ...CAPTURE, what: "spot", path: undefined, app: undefined, windowTitle: undefined, element: undefined })).sort(), ["display", "kind", "point", "what"]);
 });
 
+test("a box dragged with the area keys becomes an area pick whose picture is the box alone", () => {
+  const boxed = { ...CAPTURE, what: "area", path: undefined, point: { x: -1700, y: 60 }, display: { x: -1920, y: -180, width: 1920, height: 1080 }, area: { x: -1800, y: 0, width: 200, height: 120 } };
+  const event = parsePointerLine(line(boxed));
+  assert.deepEqual(event.area, { x: -1800, y: 0, width: 200, height: 120 });
+  assert.equal(event.path, undefined);
+  const pick = screenPick(event);
+  assert.equal(pick.what, "area");
+  assert.deepEqual(pick.area, { x: 120, y: 180, width: 200, height: 120 });
+  assert.deepEqual(pick.pictureRect, pick.area, "the picture covers the box only");
+  for (const bad of [{ ...boxed, area: undefined }, { ...boxed, area: { x: 0, y: 0, width: 0, height: 10 } }, { ...boxed, area: { x: 0, y: 0, width: 10 } }]) {
+    assert.equal(parsePointerLine(line(bad)), null);
+  }
+  assert.equal(parsePointerLine(line({ ...CAPTURE, area: { x: 0, y: 0, width: 10, height: 10 } })).area, undefined, "only an area carries a box");
+});
+
 test("the input opens under what was pointed at, its left edge on it, else above; inside the work area", () => {
   const { inset, gap } = POINT_CARD;
   const size = { width: 300, height: 76 };
@@ -87,6 +102,9 @@ test("the input sits under a small element let go over, else under the trail, el
   assert.deepEqual(captureAnchor(CAPTURE), CAPTURE.element.rect);
   assert.deepEqual(captureAnchor({ ...CAPTURE, element: { rect: { x: 0, y: 0, width: 1400, height: 800 } } }), { x: 100, y: 190, width: 40, height: 22 });
   assert.deepEqual(captureAnchor({ ...CAPTURE, path: undefined, element: undefined }), { x: 136, y: 208, width: 8, height: 34 });
+  const area = { x: 300, y: 200, width: 400, height: 250 };
+  assert.deepEqual(captureAnchor({ ...CAPTURE, what: "area", path: undefined, point: { x: 500, y: 325 }, area, element: { role: "AXButton", rect: { x: 480, y: 315, width: 60, height: 20 } } }), area,
+    "the input sits by the box dragged, never over it");
 });
 
 test("development switches never reach a packaged app, and a picture is only taken from its own folder", () => {
