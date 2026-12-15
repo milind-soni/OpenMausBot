@@ -246,8 +246,13 @@ export function createBotSettingsRoutes(deps: BotSettingsRouteDeps): RouteHandle
       if (!botAllow || !taskAllow || (live && !liveAllow)) {
         return json(res, 400, userError("serverError.bot.alwaysAllowFull", { max: MAX_ALWAYS_ALLOW }));
       }
-      store.patchBot(bot.id, { alwaysAllow: botAllow });
-      store.patchTask(bot.id, bot.threadId, { alwaysAllow: taskAllow });
+      if (appGrant) {
+        const saved = store.patchTask(bot.id, bot.threadId, { alwaysAllow: taskAllow }, { botAlwaysAllow: botAllow });
+        if (!saved) return json(res, 409, userError("serverError.chat.questionGone"));
+      } else {
+        store.patchBot(bot.id, { alwaysAllow: botAllow });
+        store.patchTask(bot.id, bot.threadId, { alwaysAllow: taskAllow });
+      }
       if (live && liveAllow) live.alwaysAllow = liveAllow;
       const updated = store.bot(bot.id)!;
       const visible = wireBot(updated);
