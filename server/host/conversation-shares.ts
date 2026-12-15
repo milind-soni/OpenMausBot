@@ -17,8 +17,8 @@ const MAX_SHARES = 50_000;
 
 const person = z.string().regex(/^p_[\w-]{22}$/);
 const shareSchema = z.object({ owner: person, with: z.union([z.literal("team"), person]), at: z.number(), before: z.object({ with: person, at: z.number() }).optional(),
-  /** Its person opened it from a Slack channel, shared with the team from its first line (host/team-slack-host.ts). */
-  from: z.literal("slack").optional() });
+  // Older readers reject the whole file for any other `from` value and ignore unknown fields.
+  from: z.literal("slack").optional(), app: z.literal("msteams").optional() });
 const fileSchema = z.record(z.string().regex(/^[\w-]{1,128}$/), shareSchema);
 
 export type ConversationShare = z.infer<typeof shareSchema>;
@@ -61,8 +61,7 @@ export function createConversationShares(deps: { dataDir: string; team: boolean 
       if (!share) return null;
       return share.with === "team" ? "team" : memberAudience(shareKey(threadId));
     },
-    /** A Slack channel's conversation: the team's, and never the chat its bot opens to. */
-    fromSlack(threadId: string): boolean {
+    fromChat(threadId: string): boolean {
       return deps.team && shares[threadId]?.from === "slack";
     },
     /** Who reads a conversation shared with one person: its owner and that person. Null for any other conversation. */
@@ -90,10 +89,10 @@ export function createConversationShares(deps: { dataDir: string; team: boolean 
       if (!share || entry.at >= share.at || person === share.owner) return true;
       return Boolean(share.before && person === share.before.with && entry.at >= share.before.at);
     },
-    share(threadId: string, owner: string, to: "team" | string, at = Date.now(), from?: "slack"): ConversationShare {
+    share(threadId: string, owner: string, to: "team" | string, at = Date.now(), app?: "slack" | "msteams"): ConversationShare {
       const earlier = shares[threadId];
       const before = earlier && earlier.with !== "team" ? { with: earlier.with, at: earlier.at } : undefined;
-      const share = shareSchema.parse({ owner, with: to, at, ...(before ? { before } : {}), ...(from ? { from } : {}) });
+      const share = shareSchema.parse({ owner, with: to, at, ...(before ? { before } : {}), ...(app ? { from: "slack" } : {}), ...(app === "msteams" ? { app } : {}) });
       shares[threadId] = share;
       save();
       return share;
