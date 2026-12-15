@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
+import { pageInView } from "./place-page.mjs";
 
 const require = createRequire(import.meta.url);
 const { STAGE_PREFIX: APPIMAGE_CUA_STAGE_PREFIX } = require("./cua-linux-bundle.cjs");
@@ -110,6 +111,8 @@ export function watchRendererSmoke(win, page, { app, serverPort, cuaReady, displ
       }
       result.hardwareAccelerationEnabled = app.isHardwareAccelerationEnabled();
       result.displayMediaRequests = displayMediaRequests();
+      // Whether the page is in a view of its own (the internal --omb-place-page-view switch), as the smoke asked or not.
+      result.pageInView = pageInView(win);
       console.log(`[smoke] renderer-ready ${JSON.stringify(result)}`);
     } catch (error) {
       console.error(`[smoke] renderer-failed ${error?.stack ?? error}`);

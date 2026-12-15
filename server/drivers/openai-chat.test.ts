@@ -1103,7 +1103,7 @@ describe("createOpenAIChatRuntime rejected keys", () => {
     const failed = await turn(instance);
     expect(failed.find((event) => event.type === "runtime.error")).toMatchObject({ message: expect.stringContaining("HTTP 401") });
     const snapshot = await instance.snapshot();
-    expect(snapshot).toEqual({ state: "available", authenticated: false, reason: expect.stringContaining("rejected this key"), version: null });
+    expect(snapshot).toEqual({ state: "available", authenticated: false, reason: expect.stringContaining("rejected this key"), version: null, billing: "metered" });
     expect(JSON.stringify(snapshot)).not.toContain("fixture-revoked-key");
 
     const replacement = await create("fixture-replacement-key");

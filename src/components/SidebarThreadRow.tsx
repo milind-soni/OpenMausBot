@@ -151,9 +151,8 @@ function FoldedThreadGroup<T>({ kind, label, tasks, renderThread }: { kind: "hel
   </div>;
 }
 
-/** Archived chats leave the open list. The one on screen, the bot's main chat, and a pinned chat stay where they are. */
 export function sidebarArchivedThreads<T extends ThreadRowTask>(tasks: T[], activeId: string, mainId?: string): T[] {
-  return orderedThreadList(tasks.filter((task) => isArchived(task) && task.pinned !== true && task.threadId !== activeId && task.threadId !== mainId));
+  return orderedThreadList(tasks.filter((task) => isArchived(task) && !isWorking(task) && task.pinned !== true && task.threadId !== activeId && task.threadId !== mainId));
 }
 
 /** Search and bulk selection keep every chat in place. Otherwise, Show all included, archived chats move into their own section. */
@@ -226,7 +225,7 @@ export function visibleSidebarThreads<T extends ThreadRowTask>(tasks: T[], activ
   return orderedThreadList(tasks).filter((task) => {
     if (task.pinned === true || task.threadId === mainId) return true;
     if (task.openedBy?.burstId) return task.threadId === activeId || demandsAttention(task, activeId);
-    if (isArchived(task)) return task.threadId === activeId;
+    if (isArchived(task)) return task.threadId === activeId || isWorking(task);
     const run = runOf.get(task.threadId);
     if (run && newestRun.get(run.routineId) !== run) return demandsAttention(task, activeId);
     return task.closedBy || isSnoozed(task)

@@ -2,7 +2,8 @@
 // overloaded or failing service, or any other HTTP refusal names the provider and keeps its own short reason. Each
 // sentence keeps the words classifyError (retry.ts) reads, so retries, account switching and health codes are unchanged.
 import type { ServerText } from "../../shared/server-text.ts";
-import { chatNotice, noticeFailure } from "../chat-notices.ts";
+import { TRIAL_CREDIT_NAME } from "../../shared/trial-credit.ts";
+import { noticeFailure, noticePlan } from "../chat-notices.ts";
 import { redactSecretsInText } from "../redact.ts";
 import { hostTimeZone } from "../turn-clock.ts";
 import { toolCountLimitFromError } from "../tool-count-limit.ts";
@@ -129,13 +130,14 @@ export function engineFailure(
   const code = http ? `HTTP ${http}` : null;
   if (what === "usage_limit") {
     const params = { provider, detail: detail(says) };
+    const ours = provider === TRIAL_CREDIT_NAME || !noticePlan();
     if (resetsAt) {
       let zone = timeZone ?? hostTimeZone();
       try { new Intl.DateTimeFormat("en-US", { timeZone: zone }); } catch { zone = "UTC"; }
       const resets = limitResetTime(resetsAt, timeZone);
-      return noticeFailure("chat.notice.usageLimitResets", { ...params, resetsAt, timeZone: zone, resets });
+      return noticeFailure(ours ? "chat.notice.usageLimitNoPlanResets" : "chat.notice.usageLimitResets", { ...params, resetsAt, timeZone: zone, resets });
     }
-    return { message: chatNotice("chat.notice.usageLimit", params), text: { key: "chat.notice.usageLimit", params } };
+    return noticeFailure(ours ? "chat.notice.usageLimitNoPlan" : "chat.notice.usageLimit", params);
   }
   switch (what) {
     case "credits": return { message: `Your ${provider} account is out of credits${detail(says)}. Add credits with ${provider}, then run it again.` };

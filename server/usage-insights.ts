@@ -73,7 +73,7 @@ function totalsOf(
   days: number,
   isPlan: (row: UsageRow) => boolean,
 ): InsightTotals {
-  const totals: InsightTotals = { input: 0, cachedInput: 0, output: 0, reasoning: 0, turns: 0, costUsd: null, billedCostUsd: null, planCostUsd: 0, unpriced: 0, errors: 0, tools: 0, durationMs: 0, timedTurns: 0, activeDays: 0, days };
+  const totals: InsightTotals = { input: 0, cachedInput: 0, output: 0, reasoning: 0, turns: 0, costUsd: null, billedCostUsd: null, planCostUsd: 0, localCostUsd: 0, unpriced: 0, errors: 0, tools: 0, durationMs: 0, timedTurns: 0, activeDays: 0, days };
   const active = new Set<string>();
   const seenTurns = new Set<string>();
   for (const { row, local } of rows) {
@@ -82,7 +82,10 @@ function totalsOf(
     if (cost === null) totals.unpriced += 1;
     else {
       totals.costUsd = (totals.costUsd ?? 0) + cost;
-      if (isPlan(row)) {
+      if (row.billing === "local") {
+        totals.localCostUsd = (totals.localCostUsd ?? 0) + cost;
+        totals.billedCostUsd ??= 0;
+      } else if (isPlan(row)) {
         totals.planCostUsd = (totals.planCostUsd ?? 0) + cost;
         totals.billedCostUsd ??= 0;
       } else {
@@ -113,7 +116,7 @@ function entries(
     const { key, label, driverKind } = keyOf(row);
     let entry = found.get(key);
     if (!entry) {
-      entry = { key, label, input: 0, cachedInput: 0, output: 0, reasoning: 0, turns: 0, costUsd: null, billedCostUsd: null, planCostUsd: 0, errors: 0, durationMs: 0, timedTurns: 0, ...(driverKind ? { driverKind } : {}) };
+      entry = { key, label, input: 0, cachedInput: 0, output: 0, reasoning: 0, turns: 0, costUsd: null, billedCostUsd: null, planCostUsd: 0, localCostUsd: 0, errors: 0, durationMs: 0, timedTurns: 0, ...(driverKind ? { driverKind } : {}) };
       found.set(key, entry);
       seenByKey.set(key, new Set());
     }
@@ -121,7 +124,10 @@ function entries(
     const cost = price(row.costUsd);
     if (cost !== null) {
       entry.costUsd = (entry.costUsd ?? 0) + cost;
-      if (isPlan(row)) {
+      if (row.billing === "local") {
+        entry.localCostUsd = (entry.localCostUsd ?? 0) + cost;
+        entry.billedCostUsd ??= 0;
+      } else if (isPlan(row)) {
         entry.planCostUsd = (entry.planCostUsd ?? 0) + cost;
         entry.billedCostUsd ??= 0;
       } else {
@@ -164,7 +170,7 @@ export function summarizeInsights(
   const unit = dayList.length === 1 ? "hour" : "day";
   const starts = unit === "hour" ? Array.from({ length: 24 }, (_, hour) => `${range.from}T${String(hour).padStart(2, "0")}`) : dayList;
   const buckets = new Map<string, InsightBucket>(starts.map((start) => [start, {
-    start, input: 0, cachedInput: 0, output: 0, reasoning: 0, turns: 0, costUsd: 0, billedCostUsd: 0, planCostUsd: 0, unpriced: 0, errors: 0, durationMs: 0, timedTurns: 0, models: {}, modelCosts: {},
+    start, input: 0, cachedInput: 0, output: 0, reasoning: 0, turns: 0, costUsd: 0, billedCostUsd: 0, planCostUsd: 0, localCostUsd: 0, unpriced: 0, errors: 0, durationMs: 0, timedTurns: 0, models: {}, modelCosts: {},
   }]));
   const hours = Array.from({ length: 7 }, () => Array<number>(24).fill(0));
   const seenBucketTurns = new Set<string>();
@@ -175,7 +181,11 @@ export function summarizeInsights(
     if (cost === null) day.unpriced += 1;
     else {
       day.costUsd += cost;
-      if (isPlan(row)) day.planCostUsd = (day.planCostUsd ?? 0) + cost;
+      if (row.billing === "local") {
+        day.localCostUsd = (day.localCostUsd ?? 0) + cost;
+        day.billedCostUsd ??= 0;
+      }
+      else if (isPlan(row)) day.planCostUsd = (day.planCostUsd ?? 0) + cost;
       else day.billedCostUsd = (day.billedCostUsd ?? 0) + cost;
     }
     if (firstInTurn(seenBucketTurns, row)) {
