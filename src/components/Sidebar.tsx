@@ -41,8 +41,7 @@ import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { draggedFolder, FOLDER_DRAG_TYPE, moveFolder, placeFolder } from "@/lib/folder-order";
 import { folderUnreadThreadIds, markFolderRead } from "@/lib/folder-read";
 import { archivedAside, ArchivedThreadGroup, HelperThreadGroup, isArchived, orderedThreadList, partitionHelperThreads, stampClock, threadRecency, threadRowActions, UngroupedThreadList, useRelativeNow, useRevealedThreadRow, useSnoozeExpiry, visibleSidebarThreads } from "./SidebarThreadRow"; import { SidebarConversationRow } from "./SidebarConversationRow"; import { useSidebarThreadDrag } from "./SidebarThreadDrag";
-import { setSidebarDensity, setSidebarFolderCollapsed, useSidebarCollapsedFolders, useSidebarDensity, usePinnedCircles, useSidebarShowAllThreads, useUniversalPins, type SidebarDensity } from "@/lib/sidebar-preferences"; import { armEdge, disarmEdge, setEdgePin, toggleEdgePin, useEdgePull } from "@/lib/edge-pull"; import { KeepOpen } from "./EdgePull";
-import { useFeature } from "@/lib/use-feature";
+import { setSidebarDensity, setSidebarFolderCollapsed, useSidebarCollapsedFolders, useSidebarDensity, usePinnedCircles, useSidebarShowAllThreads, useUniversalPins, type SidebarDensity } from "@/lib/sidebar-preferences"; import { armEdge, disarmEdge, setEdgePin, toggleEdgePin, useEdgePull } from "@/lib/edge-pull"; import { KeepOpen } from "./EdgePull"; import { useFeature } from "@/lib/use-feature";
 import { useOpenCurrentFolder } from "./sidebar-folder-reveal";
 import {
   ATTENTION_SECTION_ID,

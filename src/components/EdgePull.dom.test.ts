@@ -121,3 +121,11 @@ it("an older server that reports no hover switch keeps the edges", async () => {
   expect(zone("left")).not.toBeNull();
   expect(zone("right")).not.toBeNull();
 });
+
+it("switching Open panels on hover off while an edge is arming stops it pulling its panel in", async () => {
+  await show({ hover: true });
+  await rest("left");
+  await show({ hover: false });
+  await wait(ARM_MS);
+  expect(readEdgePull().open.left).toBe(false);
+});

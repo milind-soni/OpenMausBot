@@ -195,6 +195,8 @@ export interface SettingsIndexEntry {
   simple?: { page: SettingsPageId; anchor?: string };
   /** for bots only, in English: what the row is and the state it depends on, when its path alone would mislead */
   note?: string;
+  /** only Simple mode shows this row; Advanced's search leaves it out */
+  simpleOnly?: boolean;
 }
 
 const desk = (ctx: SettingsContext) => ctx.desktop && !ctx.client;
@@ -293,7 +295,7 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
   { id: "skill-burger-switch", page: "features", anchor: "features", labelKey: "settings.features.skillBurger", topFor: ["skill burger", "skill burgers"], synonyms: ["burger", "saved runs", "workflows"] },
   { id: "thread-tabs", page: "features", anchor: "features", labelKey: "settings.features.threadTabs", synonyms: ["tabs", "threads"] },
   { id: "suggested-replies", page: "features", anchor: "features", labelKey: "settings.features.suggestedReplies", synonyms: ["suggestions", "autocomplete", "next reply", "tab"] },
-  { id: "edge-pull", page: "features", anchor: "features", labelKey: "settings.features.edgePull", synonyms: ["hover", "pop out", "sidebar", "edge", "slide in"] },
+  { id: "edge-pull", page: "features", anchor: "features", labelKey: "settings.features.edgePull", synonyms: ["hover", "pop out", "sidebar", "edge", "slide in"], simpleOnly: true, note: "Simple mode only, on a computer: Advanced keeps the sidebar docked and never slides panels in, so the switch is hidden there. To change it, switch to Simple first." },
   { id: "promotions", page: "features", anchor: "features", labelKey: "settings.features.promotions", synonyms: ["ads", "offers", "upgrade messages", "sponsor"] },
   { id: "apps", page: "overview", labelKey: "settings.search.apps", jump: "apps", synonyms: ["apps", "gmail", "slack", "calendar", "notion", "connect app", "integrations"] },
   { id: "bot-settings", page: "overview", labelKey: "settings.search.bot", jump: "bot", synonyms: ["approvals", "safety", "routines", "memory", "bot's notifications"] },
@@ -353,6 +355,7 @@ export function searchSettings(rawQuery: string, ctx: SettingsContext, label: (e
   }
   for (const listed of SETTINGS_INDEX) {
     // Simple shows some of an Advanced page's rows on a page of its own: search lands there instead.
+    if (listed.simpleOnly && ctx.advanced) continue;
     const entry = !ctx.advanced && listed.simple ? { ...listed, ...listed.simple } : listed;
     const value = score(query, label(entry), entry.synonyms ?? [], entry.topFor ?? []);
     if (!value) continue;

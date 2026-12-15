@@ -291,3 +291,8 @@ describe("Off the grid", () => {
     expect(find(query).some((hit) => hit.entry.page === "privacy")).toBe(true);
   });
 });
+
+it("finds Open panels on hover only in Simple, the one mode that shows it", () => {
+  expect(find("hover", fullContext({ advanced: false })).some((hit) => hit.entry.id === "edge-pull")).toBe(true);
+  expect(find("hover", fullContext({ advanced: true })).some((hit) => hit.entry.id === "edge-pull")).toBe(false);
+});

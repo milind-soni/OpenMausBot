@@ -59,9 +59,10 @@ const LINE: Record<Edge, string> = { top: "inset-x-[120px] top-0 h-px", left: "i
  */
 export function EdgePull({ top, botPanel, canOpenBotPanel, captionRoom = 0 }: { top: boolean; botPanel: boolean; canOpenBotPanel: boolean; captionRoom?: number }) {
   const pull = useEdgePull(), dispatch = useStoreDispatch(), hover = useFeature("edgePull");
-  // Open panels on hover off (Settings → Features): no edge takes the cursor; Keep open, its shortcuts and clicks still work.
-  const edges = hover ? EDGES.filter((edge) => edge !== "top" || top) : [], withTop = useRef(top);
+  const edges = hover ? EDGES.filter((edge) => edge !== "top" || top) : [], withTop = useRef(top), withHover = useRef(hover);
   withTop.current = top;
+  withHover.current = hover;
+  useEffect(() => { if (!hover) for (const edge of EDGES) disarmEdge(edge); }, [hover]);
 
   useEffect(() => {
     const move = (event: PointerEvent) => {
@@ -72,7 +73,7 @@ export function EdgePull({ top, botPanel, canOpenBotPanel, captionRoom = 0 }: { 
     // Full screen: macOS takes the top of the screen for its own menu bar, so a page edge there is hardly ever reached; the
     // cursor leaving through the top is the push, and the bar comes down with the system's.
     const out = (event: MouseEvent) => {
-      if (withTop.current && event.clientY <= 2 && document.documentElement.hasAttribute("data-window-fullscreen")) openEdge("top");
+      if (withHover.current && withTop.current && event.clientY <= 2 && document.documentElement.hasAttribute("data-window-fullscreen")) openEdge("top");
       for (const edge of ["left", "right"] as const) leaveEdge(edge);
     };
     const keys = (event: KeyboardEvent) => {

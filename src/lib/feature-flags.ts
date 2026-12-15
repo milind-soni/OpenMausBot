@@ -106,13 +106,12 @@ export function skillBurgerEnabled(config: FeatureFlagConfig | null | undefined)
   return config?.features?.skillBurger !== false;
 }
 
-/** Cloud and Team offers and sponsored cards. On unless the place switched them off. */
-/** Simple's sidebar and bot panel slide in when the cursor rests on the window's edge. On unless switched off; a server
- * that doesn't report it keeps the edges, as before the switch. */
+/** Simple's sidebar and bot panel slide in when the cursor rests on the window's edge. On unless the place switched it off. */
 export function edgePullEnabled(config: FeatureFlagConfig | null | undefined): boolean {
   return config?.features?.edgePull !== false;
 }
 
+/** Cloud and Team offers and sponsored cards. On unless the place switched them off. */
 export function promotionsEnabled(config: FeatureFlagConfig | null | undefined): boolean {
   return config?.features?.promotions !== false;
 }

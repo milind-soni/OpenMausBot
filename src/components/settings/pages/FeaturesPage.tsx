@@ -54,7 +54,6 @@ export function FeaturesPage() {
       <SettingsRows>
         <FeatureRow name="skillBurger" />
         <FeatureRow name="threadTabs" />
-        {/* The edges only pull panels in Simple. */}
         {!ctx.advanced && <FeatureRow name="edgePull" />}
         <FeatureRow name="suggestedReplies" />
         {ctx.advanced && <FeatureRow name="skillsLibrary" />}
