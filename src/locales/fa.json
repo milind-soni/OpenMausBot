@@ -1,4 +1,6 @@
 {
+  "chat.speak.pause": "مکث در خواندن",
+  "chat.speak.resume": "ادامهٔ خواندن",
   "apps.accountCount": "{count} حساب",
   "apps.section.signedOut": "خارج‌شده ({count})",
   "apps.accountsSignedOut": "{count} خارج‌شده",

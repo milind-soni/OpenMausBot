@@ -992,6 +992,8 @@
   "chat.reply.file": "[fichier]",
   "chat.speak.needsKey": "Ajoutez une clé ElevenLabs dans le profil d'un agent pour lire les messages à voix haute",
   "chat.speak.needsVoice": "Choisissez une voix dans le profil de cet agent pour lire les messages à voix haute",
+  "chat.speak.pause": "Suspendre la lecture",
+  "chat.speak.resume": "Reprendre la lecture",
   "chat.speak.stop": "Arrêter la lecture",
   "chat.speak.read": "Lire ceci à voix haute",
   "chat.activity.thinking": "Réflexion",

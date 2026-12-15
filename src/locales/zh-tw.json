@@ -2721,6 +2721,8 @@
   "chat.speak.needsKey": "在機器人的角色資料中新增 ElevenLabs 金鑰，即可朗讀訊息",
   "chat.speak.needsSetup": "請先在此機器人的角色資料中設定語音供應商，才能朗讀訊息",
   "chat.speak.needsVoice": "在這個機器人的角色資料中挑選語音，即可朗讀訊息",
+  "chat.speak.pause": "暫停朗讀",
+  "chat.speak.resume": "繼續朗讀",
   "chat.speak.stop": "停止朗讀",
   "chat.speak.read": "朗讀這則訊息",
   "chat.voiceNote.play": "播放語音訊息",

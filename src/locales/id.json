@@ -3204,6 +3204,8 @@
   "chat.speak.needsKey": "Tambah kunci ElevenLabs di profil agen untuk membacakan pesan",
   "chat.speak.needsSetup": "Siapkan penyedia suara di profil agen ini untuk membacakan pesan",
   "chat.speak.needsVoice": "Pilih suara di profil agen ini untuk membacakan pesan",
+  "chat.speak.pause": "Jeda pembacaan",
+  "chat.speak.resume": "Lanjutkan pembacaan",
   "chat.speak.stop": "Hentikan pembacaan",
   "chat.speak.read": "Bacakan ini",
   "chat.voiceNote.play": "Putar pesan suara",

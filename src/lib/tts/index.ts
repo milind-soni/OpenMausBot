@@ -7,7 +7,7 @@ import { serverErrorText } from "@/lib/server-error";
 import type { ServerErrorBody } from "../../../shared/server-text";
 import { serverFetch } from "../relay-server";
 
-export type SpeechStatus = "idle" | "preparing" | "speaking";
+export type SpeechStatus = "idle" | "preparing" | "speaking" | "paused";
 
 export interface SpeechSnapshot {
   status: SpeechStatus;
@@ -57,6 +57,8 @@ export class Speaker {
   private watchers = new Set<(s: SpeechSnapshot) => void>();
   private token = 0;
   private audio: HTMLAudioElement | null = null;
+  private startAudio: (() => void) | null = null;
+  private playAttempt = 0;
   private objectUrl: string | null = null;
   private settlePlayback: ((finished: boolean) => void) | null = null;
   private request: AbortController | null = null;
@@ -85,6 +87,21 @@ export class Speaker {
     return messageId ? this.snapshot.messageId === messageId : true;
   }
 
+  pause() {
+    if (this.snapshot.status !== "speaking") return;
+    this.playAttempt++;
+    this.audio?.pause();
+    if (this.localUtterance) window.speechSynthesis.pause();
+    this.set({ ...this.snapshot, status: "paused" });
+  }
+
+  resume() {
+    if (this.snapshot.status !== "paused") return;
+    this.set({ ...this.snapshot, status: "speaking" });
+    if (this.localUtterance) window.speechSynthesis.resume();
+    else this.startAudio?.();
+  }
+
   stop() {
     this.token += 1;
     const external = this.externalClaim;
@@ -92,10 +109,12 @@ export class Speaker {
     external?.pause();
     this.request?.abort();
     this.request = null;
+    const pausedLocal = this.localUtterance && this.snapshot.status === "paused";
     this.settleLocalSpeech?.(false);
     this.settleLocalSpeech = null;
     this.localUtterance = null;
     if (typeof window !== "undefined") window.speechSynthesis?.cancel();
+    if (pausedLocal) window.speechSynthesis.resume();
     // Pausing or removing an <audio> source does not reliably fire `ended` or `error`.
     if (this.settlePlayback) this.settlePlayback(false);
     else this.teardownAudio();
@@ -115,6 +134,7 @@ export class Speaker {
   }
 
   private teardownAudio() {
+    this.startAudio = null;
     if (this.audio) {
       this.audio.pause();
       this.audio.src = "";
@@ -261,7 +281,8 @@ export class Speaker {
           controller.abort();
           return;
         }
-        this.set({ status: "speaking", botId: opts.botId, messageId: opts.messageId, caption: pending[at]! });
+        const status = this.snapshot.status === "paused" ? "paused" : "speaking";
+        this.set({ status, botId: opts.botId, messageId: opts.messageId, caption: pending[at]! });
         const played = await this.play(rendered.blob, live, opts.messageId, at, opts.playbackRate ?? 1);
         if (!played || !live()) {
           if (live()) this.set({ ...IDLE, error: t("voice.error.clip") });
@@ -439,14 +460,24 @@ export class Speaker {
       this.settlePlayback = done;
       audio.onended = () => done(true);
       audio.onerror = () => done(false);
-      audio.play().then(
-        () => {
-          if (probeMessageId !== undefined && probeBlock !== undefined) {
-            recordBlockTiming(probeMessageId, probeBlock, "audioStart");
-          }
-        },
-        () => done(false),
-      );
+      let started = false;
+      this.startAudio = () => {
+        const attempt = ++this.playAttempt;
+        void audio.play().then(
+          () => {
+            if (settled || started || attempt !== this.playAttempt) return;
+            started = true;
+            if (probeMessageId !== undefined && probeBlock !== undefined) {
+              recordBlockTiming(probeMessageId, probeBlock, "audioStart");
+            }
+          },
+          () => {
+            // Pausing while play() is pending rejects that attempt, even if Resume has already started another.
+            if (attempt === this.playAttempt) done(false);
+          },
+        );
+      };
+      if (this.snapshot.status !== "paused") this.startAudio();
     });
   }
 }
