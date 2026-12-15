@@ -7,6 +7,7 @@
 // has the address can call its tools and can never attach in this app's place.
 import { randomBytes } from "node:crypto";
 import { readFileSync, rmSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { WebSocket } from "ws";
 
 import { managedComposioBrokerOff, normalizeManagedComposioBrokerUrl } from "../electron/managed-composio.mjs";
@@ -31,6 +32,10 @@ import { createMoveLink, moveAssetsFor, moveBusy, moveManifest, moveMcp, moveRpc
 
 /** In the data folder while the link is on: its secret. */
 export const GROK_CONNECTOR_KEY_FILE = "grok-connector-key";
+/** Beside it: the addresses (their LinkKey, never a secret) of links turned off here, so a copy that still keeps one of
+ * their secrets (a computer whose bots moved here) never brings one back. */
+export const GROK_CONNECTOR_ENDED_FILE = "grok-connector-ended.json";
+const ENDED_KEPT = 20;
 const CONNECT_WAIT_MS = 10_000;
 const PING_MS = 30_000;
 const PONG_MS = 10_000;
@@ -73,6 +78,14 @@ export interface GrokMove {
   dropAssets(seqs: readonly number[]): void;
   /** Turns the connector off. Turning it on again makes a new address. */
   end(): Promise<GrokConnector>;
+  /** Takes on a link another copy held (a computer whose bots moved to My Cloud), at the same address: `adopted`, also
+   * when it already holds that link. `kept`: a link of its own is on, which the person made here, so it is the one their
+   * agents use. `ended`: that link was turned off here. `unavailable`: no service to hold it. */
+  adopt(secret: LinkSecret): Promise<{ outcome: "adopted" | "kept" | "ended" | "unavailable"; connector: GrokConnector }>;
+  /** Lets go of the link at `url` without ending it, for the copy its bots went home to, which keeps the same secret:
+   * the socket closes, the secret is forgotten here and the service is not told. `ended`: that link was turned off here,
+   * so the other copy must not bring it back. `none`: it is not the link on here. */
+  release(url: string): Promise<"released" | "ended" | "none">;
 }
 
 export interface LinkSocket { send(text: string): void; close(): void }
@@ -92,6 +105,17 @@ const dialWs: LinkDial = (url, headers, events) => {
 /** The connected-apps service the desktop app named for this server, "" for none. */
 export function grokLinkBrokerUrl(env: NodeJS.ProcessEnv = process.env): string {
   return managedComposioBrokerOff(env) ? "" : normalizeManagedComposioBrokerUrl(env.OMB_COMPOSIO_BROKER_URL);
+}
+
+/** The addresses of links turned off here, newest last. */
+function endedKeys(file: string | undefined): string[] {
+  if (!file) return [];
+  try {
+    const keys: unknown = Reflect.get(Object(JSON.parse(readFileSync(file, "utf8"))), "keys");
+    return Array.isArray(keys) ? keys.filter((key): key is string => typeof key === "string") : [];
+  } catch {
+    return [];
+  }
 }
 
 function keptSecret(file: string): LinkSecret | null {
@@ -131,12 +155,18 @@ export function createGrokMove(options: {
   /** Where the secret is kept while the link is on. A secret kept there brings the link back on at once, at the same address. */
   keyFile?: string;
   brokerUrl?: () => string;
+  /** The frozen copy's lifecycle (move-freeze.ts `hold`): a kept link comes on when this copy may run and goes quiet
+   * while its bots live on My Cloud, which takes the address over, so this copy never takes it back. Absent, it comes on
+   * at once. */
+  hold?: (start: () => void, stop: () => void) => void;
   dial?: LinkDial;
   fetch?: typeof fetch;
 } = {}): GrokMove {
   const now = options.now ?? Date.now;
   const brokerUrl = options.brokerUrl ?? grokLinkBrokerUrl;
   const dial = options.dial ?? dialWs;
+  const endedFile = options.keyFile ? join(dirname(options.keyFile), GROK_CONNECTOR_ENDED_FILE) : undefined;
+  const ended = async (secret: LinkSecret) => endedKeys(endedFile).includes(await linkKey(secret));
   let on: On | null = null;
   let seq = 0;
   /** connect() and end() take turns, so a link is never turned on and off at once. */
@@ -247,8 +277,35 @@ export function createGrokMove(options: {
     return link;
   }
 
-  const kept = options.keyFile ? keptSecret(options.keyFile) : null;
-  if (kept && brokerUrl()) void inTurn(() => turnOn(kept, brokerUrl()));
+  /** Answers once the service was reached, or after a few seconds of trying. */
+  const reached = (link: On) => (link.reach !== "connecting" ? Promise.resolve() : new Promise<void>((done) => {
+    const timer = setTimeout(done, CONNECT_WAIT_MS);
+    link.waiting.push(() => {
+      clearTimeout(timer);
+      done();
+    });
+  }));
+
+  const start = () => void inTurn(async () => {
+    const kept = options.keyFile ? keptSecret(options.keyFile) : null, base = brokerUrl();
+    if (on || !kept || !base) return;
+    // Turned off where its bots lived meanwhile (a restore brought that word here): the address stays off.
+    if (await ended(kept)) return rmSync(options.keyFile!, { force: true });
+    await turnOn(kept, base);
+  });
+  /** Closes the link here, keeping nothing of it running; its address is not ended. */
+  const drop = (link: On) => {
+    if (on === link) on = null;
+    quiet(link);
+    link.socket?.close();
+    heard(link);
+  };
+  // The secret stays kept and the service is not told: the address lives on wherever the link went.
+  const stop = () => void inTurn(async () => {
+    if (on) drop(on);
+  });
+  if (options.hold) options.hold(start, stop);
+  else start();
 
   return {
     async connect() {
@@ -263,18 +320,39 @@ export function createGrokMove(options: {
         if (options.keyFile) writeFileAtomic(options.keyFile, `${secret}\n`, { mode: 0o600 });
         return turnOn(secret, base);
       });
-      if (link.reach === "connecting") {
-        await new Promise<void>((done) => {
-          const timer = setTimeout(done, CONNECT_WAIT_MS);
-          link.waiting.push(() => {
-            clearTimeout(timer);
-            done();
-          });
-        });
-      }
+      await reached(link);
       return state();
     },
     look: (after) => state(after),
+    async adopt(secret) {
+      const base = brokerUrl();
+      if (!base) return { outcome: "unavailable", connector: state() };
+      const link = await inTurn(async () => {
+        // Ended first: a computer still keeping a link turned off here forgets it, even once another link is on here.
+        if (await ended(secret)) return "ended" as const;
+        if (on && on.secret !== secret) return "kept" as const;
+        if (on) {
+          if (on.reach === "elsewhere") open(on);
+          return on;
+        }
+        if (options.keyFile) writeFileAtomic(options.keyFile, `${secret}\n`, { mode: 0o600 });
+        return turnOn(secret, base);
+      });
+      if (typeof link === "string") return { outcome: link, connector: state() };
+      await reached(link);
+      return { outcome: "adopted", connector: state() };
+    },
+    release: (url) => inTurn(async () => {
+      const kept = options.keyFile ? keptSecret(options.keyFile) : null;
+      // By the address's own part, so a service that moved to another base since still names the same link.
+      const names = async (secret: LinkSecret) => url.endsWith(`${GROK_LINK_PATH_PREFIX}${await linkKey(secret)}`);
+      if (on ? await names(on.secret) : kept && await names(kept)) {
+        if (on) drop(on);
+        if (options.keyFile) rmSync(options.keyFile, { force: true });
+        return "released";
+      }
+      return endedKeys(endedFile).some((key) => url.endsWith(`${GROK_LINK_PATH_PREFIX}${key}`)) ? "ended" : "none";
+    }),
     taken(through) {
       on?.move.inbox.take(through);
       return state(through);
@@ -284,12 +362,14 @@ export function createGrokMove(options: {
     async end() {
       await inTurn(async () => {
         const link = on;
-        on = null;
         if (options.keyFile) rmSync(options.keyFile, { force: true });
         if (!link) return;
-        quiet(link);
-        link.socket?.close();
-        heard(link);
+        drop(link);
+        try {
+          if (endedFile) writeFileAtomic(endedFile, JSON.stringify({ v: 1, keys: [...endedKeys(endedFile), await linkKey(link.secret)].slice(-ENDED_KEPT) }), { mode: 0o600 });
+        } catch (error) {
+          console.error(`Grok Bot connector: could not note that the link is off: ${(error as Error).message}`);
+        }
         // The secret is gone, so nothing can attach to the old address again even when this never arrives.
         await (options.fetch ?? fetch)(`${link.base}${GROK_LINK_ATTACH_PATH}`, {
           method: "DELETE", headers: { [GROK_LINK_SECRET_HEADER]: link.secret }, signal: AbortSignal.timeout(TURN_OFF_TIMEOUT_MS),

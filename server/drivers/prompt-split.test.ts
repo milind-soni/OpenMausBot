@@ -5,6 +5,8 @@ import {
   promptHalves,
   promptSplitFingerprints,
   readPromptSplitReceipt,
+  ROSTER_CONTEXT_CLEARED_NOTE,
+  rosterContextNote,
   splitSessionNote,
   splitSessionPrompt,
   volatileContextNote,
@@ -189,6 +191,66 @@ describe("splitSessionNote", () => {
 
   it("has no note for a session with no volatile half", () => {
     expect(splitSessionNote("stable rules.", "", null).note).toBe("");
+  });
+
+  it("tracks team roster changes in the note without resetting the stable turn counter", () => {
+    const first = splitSessionNote("stable rules.", "memory", null, false, 8, "Team: Alice");
+    expect(first.note).toBe(`${volatileContextNote("memory", false)}\n\n${rosterContextNote("Team: Alice", false)}`);
+    expect(first.receipt.roster).toBeTypeOf("string");
+
+    const same = splitSessionNote("stable rules.", "memory", first.receipt, false, 8, "Team: Alice");
+    expect(same.note).toBe("");
+    expect(same.receipt.turnsSinceFull).toBe(1);
+
+    const added = splitSessionNote("stable rules.", "memory", same.receipt, false, 8, "Team: Alice, Bob");
+    expect(added.note).toBe(rosterContextNote("Team: Alice, Bob", true));
+    expect(added.receipt.turnsSinceFull).toBe(2);
+
+    const cleared = splitSessionNote("stable rules.", "memory", added.receipt, false, 8, "");
+    expect(cleared.note).toBe(ROSTER_CONTEXT_CLEARED_NOTE);
+    expect(cleared.receipt.turnsSinceFull).toBe(3);
+
+    const stillCleared = splitSessionNote("stable rules.", "memory", cleared.receipt, false, 8, "");
+    expect(stillCleared.note).toBe("");
+
+    const revised = splitSessionNote("revised rules.", "memory", added.receipt, false, 8, "Team: Alice, Bob");
+    expect(revised.note).toBe(`${volatileContextNote("memory", true)}\n\n${rosterContextNote("Team: Alice, Bob", true)}`);
+    expect(revised.receipt.turnsSinceFull).toBe(0);
+  });
+
+  it("round-trips the roster fingerprint on receipts and tolerates legacy receipts without one", () => {
+    const scope = "test-driver";
+    const key = randomUUID();
+    const saved = splitSessionNote("stable rules.", "", null, false, 0, "Team: Alice").receipt;
+    writePromptSplitReceipt(scope, key, saved);
+    expect(readPromptSplitReceipt(scope, key)).toEqual(saved);
+    deletePromptSplitReceipt(scope, key);
+
+    const legacy = promptSplitFingerprints("stable rules.", "memory");
+    const upgraded = splitSessionNote("stable rules.", "memory", legacy, false, 0, "Team: Alice");
+    expect(upgraded.note).toBe(rosterContextNote("Team: Alice", false));
+    expect(splitSessionNote("stable rules.", "memory", legacy, false, 0, "").note).toBe("");
+  });
+
+  it("reanchors the roster and volatile context after the configured number of turns", () => {
+    let previous = splitSessionNote("rules", "memory", null, false, 2, "Team: Alice").receipt;
+    for (let i = 0; i < 2; i++) {
+      const next = splitSessionNote("rules", "memory", previous, false, 2, "Team: Alice");
+      expect(next.note).toBe("");
+      previous = next.receipt;
+    }
+    const reanchored = splitSessionNote("rules", "memory", previous, false, 2, "Team: Alice");
+    expect(reanchored.note).toBe(`${volatileContextNote("memory", true)}\n\n${rosterContextNote("Team: Alice", true)}`);
+    expect(reanchored.receipt.turnsSinceFull).toBe(0);
+  });
+
+  it("retains the last roster fingerprint when an intermediate turn omits the roster", () => {
+    const first = splitSessionNote("rules", "memory", null, false, 0, "Team: Alice");
+    const omitted = splitSessionNote("rules", "memory", first.receipt);
+    expect(omitted.note).toBe("");
+    expect(omitted.receipt.roster).toBe(first.receipt.roster);
+    const cleared = splitSessionNote("rules", "memory", omitted.receipt, false, 0, "");
+    expect(cleared.note).toBe(ROSTER_CONTEXT_CLEARED_NOTE);
   });
 });
 

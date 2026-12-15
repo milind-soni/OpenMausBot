@@ -268,8 +268,9 @@ export class TeamMemory {
     const normalized = TeamMemory.normalize({ key: patch.key ?? entry.key, kind: patch.kind ?? entry.kind,
       name: patch.name ?? entry.name, detail: patch.detail ?? entry.detail, aliases: patch.aliases ?? entry.aliases });
     const next = structuredClone(entry);
-    rememberVersion(next);
-    Object.assign(next, normalized, { pinned: patch.pinned ?? entry.pinned, updatedAt: Date.now() });
+    const rewritten = normalized.name !== entry.name || normalized.detail !== entry.detail;
+    if (rewritten) rememberVersion(next);
+    Object.assign(next, normalized, { pinned: patch.pinned ?? entry.pinned, updatedAt: rewritten ? Date.now() : entry.updatedAt });
     if (entry.status === "proposed") this.acceptEntry(entries, next);
     else if (entries.some(candidate => candidate.id !== id && candidate.status === "accepted" && (candidate.key === next.key || (candidate.kind === next.kind && sameName(candidate.name, next.name))))) {
       throw new Error("an entry with this kind and name already exists");

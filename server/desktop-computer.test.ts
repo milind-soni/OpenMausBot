@@ -4,7 +4,7 @@ import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { createDesktopComputer, DESKTOP_COMPUTER_GRANT, thisComputerNotReady } from "./desktop-computer.ts";
+import { createDesktopComputer, DESKTOP_COMPUTER_GRANT, thisComputerNotReady, thisComputerSelectRefusal } from "./desktop-computer.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const READY = { mode: "embedded", status: "ready", socketPath: "/fixture/cua.sock", mcpCommand: "/fixture/cua-driver", mcpArgs: ["mcp"], mcpEnv: {} };
@@ -54,6 +54,20 @@ describe("this computer, only for the desktop app's own server", () => {
     expect(desktop.connection()).toBeNull();
     expect(desktop.granted()).toBe(true);
     expect(thisComputerNotReady(desktop)).toBe("OpenMausBot can't use this computer yet — make sure OpenMausBot has the permissions it asks for, then restart it");
+  });
+
+  it("tells select_computer why This computer is missing instead of sending the person to a choice the Screen panel does not show", () => {
+    const headless = createDesktopComputer({ platform: "linux" });
+    expect(thisComputerSelectRefusal("Digi", headless, "linux")).toBe(thisComputerNotReady(headless, "linux"));
+    expect(thisComputerSelectRefusal("Digi", headless, "linux")).not.toContain("choose This computer");
+    const notReady = createDesktopComputer({ platform: "darwin" });
+    notReady.receive({ type: DESKTOP_COMPUTER_GRANT, connection: { mode: "unavailable", reason: "embedded host failed" } });
+    expect(thisComputerSelectRefusal("Digi", notReady, "darwin")).toBe("OpenMausBot can't use this computer yet — embedded host failed");
+    const app = createDesktopComputer({ platform: "darwin" });
+    app.receive({ type: DESKTOP_COMPUTER_GRANT, connection: READY });
+    expect(thisComputerSelectRefusal("Digi", app, "darwin")).toBe(
+      "This computer is not available to Digi yet. Ask the person to open Bot's screen in this chat and choose This computer under “Where Digi works”.",
+    );
   });
 
   it("decodes again on every use, so a Linux driver that stopped is no longer used", () => {

@@ -35,7 +35,6 @@ function TeamsPicture() {
   const animated = !reducedMotion();
   return <div aria-hidden="true" data-teams-picture="" className="relative h-[132px] shrink-0 overflow-hidden bg-ink/[0.035] [@media(max-height:560px)]:hidden">
     <div className="absolute left-1/2 top-1/2 size-0">
-      <span className="absolute -left-[60px] -top-[60px] size-[120px] rounded-full bg-[radial-gradient(circle,color-mix(in_srgb,var(--color-accent)_16%,transparent),transparent_70%)]" />
       <span className="absolute -left-7 -top-7"><MausAvatar color="chrome" size={56} state="idle" animated={animated} trackPointer={false} /></span>
       {FACES.map((face, index) => <span key={face.name} data-teams-face={face.name}
         className="teams-face-in absolute flex size-9 items-center justify-center rounded-full text-[14px] font-semibold ring-2 ring-app"
@@ -96,7 +95,7 @@ export function TeamsPopup({ action, onStep, onStart, onDone }: {
       <div className="flex min-h-0 flex-col overflow-y-auto">
         <TeamsPicture />
         <div className="flex flex-col px-6 pb-5 pt-5">
-          <p className="text-[12px] font-medium uppercase leading-4 tracking-[0.06em] text-ink-tertiary">{t("whatsNew.eyebrow")}</p>
+          <p className="text-[12px] font-medium leading-4 text-ink-tertiary">{t("whatsNew.eyebrow")}</p>
           <h2 id={TITLE} className="mt-1 text-[19px] font-semibold leading-6 tracking-[-0.012em] text-ink [text-wrap:balance]">{t("teamsNew.title")}</h2>
           <ul className="mt-3 flex flex-col gap-2 text-[14px] leading-5 text-ink">
             {POINTS.map(({ icon: Icon, text }) => <li key={text} className="flex items-start gap-2.5">

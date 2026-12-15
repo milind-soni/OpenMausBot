@@ -1,4 +1,4 @@
-// Every place of the person's own in the sidebar (behind `features.allPlaces`): what main lists as `places`
+// Every place of the person's own in the sidebar: what main lists as `places`
 // (electron/own-places.mjs) as the sidebar draws it. Two or more places: the list is grouped under a small header per
 // place, with a pill above it that narrows it to one. With `places` absent, or one place, nothing here applies and the
 // sidebar is as it was.
@@ -24,7 +24,7 @@ export function listedPlaces(state: PlacesTogetherState | null): readonly OwnPla
 export const placesListed = (state: PlacesTogetherState | null): boolean => listedPlaces(state).length > 0;
 
 /** A place's name: a server's is the person's own; this computer and My Cloud have words of their own. */
-export const placeName = (place: Pick<OwnPlace, "kind" | "name">): string => place.name ?? t(place.kind === "my-cloud" ? "cloudSetup.myCloud" : "place.local");
+export const placeName = (place: Pick<OwnPlace, "kind" | "name">): string => place.name ?? t(place.kind === "my-cloud" ? "cloudSetup.myCloud" : "rail.thisComputer");
 
 export interface PlaceHealthLine {
   /** `on`: it answers. `off`: it does not just now (asleep, offline, signed out, outdated). `pulse`: on its way back. */

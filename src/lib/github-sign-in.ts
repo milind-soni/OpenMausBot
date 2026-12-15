@@ -7,7 +7,6 @@ import { GITHUB_SIGN_IN_PATH, type GithubSignInStatus } from "../../shared/githu
 import type { LocaleKey } from "@/locales";
 import { api as storeApi } from "@/state/store";
 
-export const GITHUB_DEVICE_URL = "https://github.com/login/device";
 export const GITHUB_APPLICATIONS_URL = "https://github.com/settings/applications";
 export const GITHUB_TOKENS_URL = "https://github.com/settings/personal-access-tokens";
 export const GITHUB_NEW_TOKEN_URL = "https://github.com/settings/personal-access-tokens/new";

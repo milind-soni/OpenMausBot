@@ -32,7 +32,8 @@ const machineProgress = machine => {
 };
 
 /** One saved place as a circle: what it is, its colour (and who may change it from the rail) and how it is doing, from
- * the session's word for it. */
+ * the session's word for it. A Cloud MausBot runs that the Admin lists as offline is marked so before any click; one that
+ * is only asleep is listed as ready, and isn't. */
 function circle(entry, { activeId, mine, state, offers, waiting, reach }) {
   const connected = state?.status === "connected" ? state : null;
   const listed = connected?.clouds?.find(cloud => cloud.origin === entry.origin) ?? null;
@@ -44,7 +45,7 @@ function circle(entry, { activeId, mine, state, offers, waiting, reach }) {
   const color = environments.ENTRY_COLORS.includes(entry.color) ? entry.color : listed ? swatchColor(listed.color) : null;
   const paint = railPaint(placeLook(entry, { clouds: connected?.clouds ?? null, homeOrigin: mine }), color);
   return { id: entry.id, name: entry.name, color, kind, opens: true, ...(paint ? { paint } : {}), ...(entry.id === activeId ? { active: true } : {}),
-    ...(progress !== null ? { progress } : {}), ...(problem || waiting(entry.id) ? { attention: true } : {}), ...(listed?.managed === false ? serverState(listed, connected?.latestVersion ?? null) : {}),
+    ...(progress !== null ? { progress } : {}), ...(problem || waiting(entry.id) ? { attention: true } : {}), ...(listed?.managed === false ? serverState(listed, connected?.latestVersion ?? null) : listed?.status === "offline" ? { offline: true } : {}),
     ...(kind === "cloud" && cloudState(listed) === "ended" ? { ended: true } : {}), ...(listed?.removable && kind === "cloud" ? { removable: true, cloudId: listed.id } : {}), ...(kind === "server" ? { removable: true, forget: true, renames: true } : {}),
     ...(kind === "server" && offers(entry) ? { makeHome: true } : {}), ...(kind === "server" && !listed ? byHand(entry, reach(entry.id)) : {}) };
 }
@@ -163,7 +164,8 @@ const CHOICES = Object.freeze(["cloud", "link", "address"]);
 /**
  * The rail's and ＋'s channels, each behind main's guard (`guard`: the window's page, or the rail's own). Only the rail's
  * page (`lists`) reads the list and opens or adds a place; ＋'s buying sheet also runs on a page `trusted` vouches for
- * (the rail's, or this computer's own). Any other page learns only whether the rail stands beside it (`beside`).
+ * (the rail's, or this computer's own). Any other page learns only whether the rail stands beside it (`beside`), and
+ * whether as tabs in its top bar (`tabs`).
  * `acts(event, id)`: who may rename or remove the place with that circle: the rail's page, and this computer's own
  * page for a place its list shows (places-together.mjs `listsCircle`), whose header carries the circle's menu.
  * `places()` is railPlaces' list now; `open(id)` main's own switch; `add` the ＋ sheet's fixed actions; `account()` the
@@ -173,8 +175,9 @@ const CHOICES = Object.freeze(["cloud", "link", "address"]);
  * `openProfile(id)`: the window shows that workspace of this computer's own (local-profiles.mjs `open`). `local`: those
  * workspaces' ＋, names, colours and removal (local-profiles.mjs), and the end of a switch still waiting when another place opens.
  * `ask(id, run)`: a circle's click, listed at once, `run` told when a newer one came (place-switch.mjs); `switching()`: the place it opens, or null.
+ * `listChanged(list)`: what the rail lists changed (`list`, as it lists it now), for the menu bar's Server list, which shows the same places.
  */
-export function installCloudRail({ ipcMain, guard, trusted, lists = trusted, acts = lists, beside = () => false, places, open, add, account, clipboard, openCloud, targets, makeHome = null, forget = null, rename = null, switchAccount = null, openProfile = null, local = null, ask = (_id, run) => run(() => false), switching = () => null, t = nativeText.englishText.t }) {
+export function installCloudRail({ ipcMain, guard, trusted, lists = trusted, acts = lists, beside = () => false, tabs = () => false, places, open, add, account, clipboard, openCloud, targets, makeHome = null, forget = null, rename = null, switchAccount = null, openProfile = null, local = null, ask = (_id, run) => run(() => false), switching = () => null, listChanged = () => {}, t = nativeText.englishText.t }) {
   let sheetOpen = false, sent = "";
   const allowed = (channel, handler) => guard((event, ...args) => {
     if (!trusted(event)) throw new Error(`${channel} is only available in this app's window`);
@@ -194,7 +197,7 @@ export function installCloudRail({ ipcMain, guard, trusted, lists = trusted, act
   // turned adding them off).
   const choices = () => { const organizations = account()?.state().organizations; return { ...add.choices(), organization: Boolean(organizations) && organizations.blocked !== "off", local: local?.creatable() === true }; };
   ipcMain.handle("workspaces:places", guard((event) => (lists(event) ? { places: places().map(seen), add: choices(), ...(switching() ? { switching: switching() } : {}) }
-    : { places: [], add: { cloud: false, link: false, address: false, organization: false }, ...(beside() ? { beside: true } : {}) })));
+    : { places: [], add: { cloud: false, link: false, address: false, organization: false }, ...(beside() ? { beside: true, ...(tabs() ? { tabs: true } : {}) } : {}) })));
   // A Cloud the Admin is still making has no saved place: its own screen opens, by main's word for which Cloud it is.
   const opening = (place, stale) => {
     if (place.id.startsWith(PENDING)) { local?.cancel(); return openCloud(place.cloudId); }
@@ -214,11 +217,12 @@ export function installCloudRail({ ipcMain, guard, trusted, lists = trusted, act
     if (arrived) await opening(arrived, stale);
     return { outcome: "switched" };
   };
-  listed("workspaces:open", (_event, id) => {
+  const openListed = id => {
     const place = places().find(entry => entry.id === plain(id) && entry.opens);
     if (!place) throw new Error(t("native.places.noLongerHere"));
     return ask(place.id, stale => (place.account ? switchingTo(place, stale) : opening(place, stale)));
-  });
+  };
+  listed("workspaces:open", (_event, id) => openListed(id));
   // Back to this computer, from a saved server's sign-in page in this window (`guard`: the window's own page, whichever
   // place it shows): one fixed place the page can't name, This computer as the rail lists it, else the Server menu's.
   ipcMain.handle("workspaces:this-computer", guard(() => {
@@ -324,12 +328,17 @@ export function installCloudRail({ ipcMain, guard, trusted, lists = trusted, act
   });
   return {
     sheetOpen: () => sheetOpen,
+    /** Main's own switch to a place the rail lists, as a click on its tab or circle makes it: the menu bar's Server list
+     * goes this way too, so the switch is listed (`ask`) and the tab shows it under way. */
+    open: openListed,
     /** The places, the sign-in or the rail beside the page changed: the rail's page and the page beside it read them
      * again (a signal only, never the list). */
     changed() {
-      const key = JSON.stringify([places(), choices(), account()?.state().adding ?? null, account()?.state().addCloud ?? null, beside(), switching()]);
+      const list = places();
+      const key = JSON.stringify([list, choices(), account()?.state().adding ?? null, account()?.state().addCloud ?? null, beside(), tabs(), switching()]);
       if (key === sent) return;
       sent = key;
+      try { listChanged(list); } catch {}
       for (const target of targets()) if (target && !target.isDestroyed()) target.send("workspaces:changed");
     },
   };

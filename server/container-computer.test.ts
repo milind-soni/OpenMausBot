@@ -39,6 +39,7 @@ import {
   autoLocalVmAttachable,
   dockerWorkspaceMountIsSafe,
 } from "./container-computer.ts";
+import { engineHostPath } from "./container-host-path.ts";
 import { DESKTOP_FLAGS_LABEL, DESKTOP_FLAGS_VERSION, dockerSecurityIsHardened, podmanSecurityIsHardened } from "./container-isolation.ts";
 import { PIDS_LIMIT } from "./container-limits.ts";
 
@@ -367,6 +368,35 @@ describe("containerRuntimeStatus probe of a hung runtime", () => {
 
     expect(both.map((status) => status.daemonUp)).toEqual([true, true]);
     expect(infos).toBe(1);
+  });
+});
+
+describe("engineHostPath (Podman installer --local-vm)", () => {
+  const map = "/data:/home/maus/.local/share/openmausbot/data";
+
+  it("names a folder under the mapped data folder by its host path", () => {
+    expect(engineHostPath("/data/.openmausbot/vm-homes/abc", map)).toBe("/home/maus/.local/share/openmausbot/data/.openmausbot/vm-homes/abc");
+    expect(engineHostPath("/data", `${map}/`)).toBe("/home/maus/.local/share/openmausbot/data");
+  });
+
+  it("leaves every other path, and every install without a map, as it is", () => {
+    expect(engineHostPath("/database/vm-home", map)).toBe("/database/vm-home");
+    expect(engineHostPath("/srv/vm-home", map)).toBe("/srv/vm-home");
+    expect(engineHostPath("/data/vm-home", undefined)).toBe("/data/vm-home");
+    expect(engineHostPath("/data/vm-home", "")).toBe("/data/vm-home");
+    expect(engineHostPath("/data/vm-home", "data:/host")).toBe("/data/vm-home");
+    expect(engineHostPath("/data/vm-home", "/data:/a:/b")).toBe("/data/vm-home");
+  });
+
+  it("mounts the desktop's folder by its host path when the server runs in the Podman service", () => {
+    vi.stubEnv("OMB_LOCAL_VM_PATH_MAP", map);
+    try {
+      const target = { ...SHARED_LOCAL_VM_TARGET, workspaceDir: "/data/.openmausbot/vm-home" };
+      const args = containerRunArgs("podman", "secret", target);
+      expect(args).toContain("type=bind,source=/home/maus/.local/share/openmausbot/data/.openmausbot/vm-home,target=/home/cua/workspace,relabel=private");
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 

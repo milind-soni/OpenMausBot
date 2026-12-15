@@ -7,6 +7,7 @@ import { PASS, type RouteHandler } from "./table.ts";
 import { closeRoomThreadAtTurnEnd } from "../room-thread-close.ts";
 import { conversationLanguage, serverLine } from "../server-lines.ts";
 import { WAIT_THREAD_ENDED_REASON } from "../host/archived-waits.ts";
+import { recentlySettledFor } from "../assignment-recent.ts";
 
 const THREADS_PAGE = 100;
 
@@ -26,7 +27,7 @@ interface ThreadRow {
 /** Only dispatch inside the internal capability gate: `from` and `fromThreadId` come from the caller's capability. */
 export function createInternalThreadRoutes(deps: {
   store: Pick<Store, "bot" | "bots" | "tasks" | "taskByThread" | "appendMessage" | "patchTask" | "setTaskClosedBy" | "renameTask" | "patchBot" | "groupByThread" | "groupTaskByThread" | "createProject">;
-  coordinator: Pick<Coordinator, "threadActivity" | "awaitingAnswer" | "activeDirect" | "releaseParkedIn">;
+  coordinator: Pick<Coordinator, "threadActivity" | "awaitingAnswer" | "activeDirect" | "releaseParkedIn" | "requestedFrom">;
   from: BotRecord;
   fromThreadId: string;
   ownsThread(botId: string, threadId: string): boolean;
@@ -37,6 +38,8 @@ export function createInternalThreadRoutes(deps: {
   /** The same answer for one pass over many threads made without a pause: what does not depend on the thread (may this
    * turn use the lent computer) is worked out once for the pass, not once per thread. Never kept past the pass. */
   shownIn?(): (threadId: string) => boolean;
+  /** Made ahead of a blank chat's first message and still empty (server/prepared-threads.ts): no bot sees it. */
+  prepared?(threadId: string): boolean;
   threadBusy(botId: string, threadId: string): boolean;
   queuedThreadPosition(botId: string, threadId: string): number | null;
   /** `showTitle`: the caller is the receiver, so its own busy threads it may see can be named. */
@@ -45,6 +48,9 @@ export function createInternalThreadRoutes(deps: {
   readBody(): Promise<unknown>;
 }): RouteHandler {
   const { store, coordinator, from, fromThreadId } = deps;
+  const prepared = deps.prepared ?? (() => false);
+  const shownOne = (threadId: string) => !prepared(threadId) && deps.shown(threadId);
+  const shownNow = () => { const shown = deps.shownIn?.() ?? deps.shown; return (threadId: string) => !prepared(threadId) && shown(threadId); };
   return async ({ res, url, path, method, json }) => {
     // list_threads: the caller's own threads plus, on reachable peers, only threads it opened; a peer's other threads are its own business.
     if (method === "GET" && path === "/api/internal/threads") {
@@ -52,11 +58,15 @@ export function createInternalThreadRoutes(deps: {
         return json(res, 403, { error: "source conversation does not belong to sender" });
       }
       const visible: { bot: BotRecord; task: TaskRecord; openedAt: number; openedBy?: string }[] = [];
-      const shown = deps.shownIn?.() ?? deps.shown;
+      const shown = shownNow();
+      const peers = reachablePeers(store.bots, from);
+      const readableBots = new Set([from.id, ...peers.map((peer) => peer.id)]);
+      const recentlySettled = recentlySettledFor(coordinator, fromThreadId, from.id,
+        (botId) => store.bot(botId)?.name, (assignment) => readableBots.has(assignment.assignee.botId) && shown(assignment.assignee.destination.threadId));
       for (const task of store.tasks(from.id)) {
         if (shown(task.threadId)) visible.push({ bot: from, task, openedAt: task.openedBy?.at ?? task.createdAt });
       }
-      for (const peer of reachablePeers(store.bots, from)) {
+      for (const peer of peers) {
         for (const task of store.tasks(peer.id)) {
           const opener = task.openedBy;
           if (!opener || !shown(task.threadId)) continue;
@@ -70,7 +80,7 @@ export function createInternalThreadRoutes(deps: {
       const page = Number.isSafeInteger(asked) && asked > 0 ? asked : 1;
       const start = (page - 1) * THREADS_PAGE;
       const selected = visible.slice(start, start + THREADS_PAGE);
-      if (selected.length === 0) return json(res, 200, { threads: [], total: visible.length, page, pageSize: THREADS_PAGE });
+      if (selected.length === 0) return json(res, 200, { threads: [], total: visible.length, page, pageSize: THREADS_PAGE, recentlySettled });
       const pageThreads = new Map<string, Set<string>>();
       for (const { bot, task } of selected) {
         let bots = pageThreads.get(task.threadId);
@@ -91,7 +101,7 @@ export function createInternalThreadRoutes(deps: {
           ...(openedBy !== undefined ? { openedBy } : {}), ...(task.archivedAt !== undefined ? { archived: true } : {}),
         };
       });
-      return json(res, 200, { threads, total: visible.length, page, pageSize: THREADS_PAGE });
+      return json(res, 200, { threads, total: visible.length, page, pageSize: THREADS_PAGE, recentlySettled });
     }
     // rename_thread names only the conversation the turn speaks in. A room's thread is the room's, and an automation's
     // chat keeps the name its runs find it by.
@@ -125,7 +135,7 @@ export function createInternalThreadRoutes(deps: {
       }
       const threadId = typeof body?.mainThreadId === "string" && body.mainThreadId.trim() ? body.mainThreadId.trim() : fromThreadId;
       const task = store.taskByThread(from.id, threadId);
-      if (!task || !deps.shown(threadId)) {
+      if (!task || !shownOne(threadId)) {
         return json(res, 404, { error: "that is not one of your own threads (a room's thread or a teammate's cannot be your main thread) — call list_threads" });
       }
       const choice = mainThreadChoicePatch(deps.mainThreadTasks(from.id), threadId);
@@ -143,7 +153,7 @@ export function createInternalThreadRoutes(deps: {
       }
       if (method === "GET") {
         const folders = store.bot(from.id)?.projects ?? [];
-        const shown = deps.shownIn?.() ?? deps.shown, own = store.tasks(from.id).filter((one) => one.projectId && shown(one.threadId));
+        const shown = shownNow(), own = store.tasks(from.id).filter((one) => one.projectId && shown(one.threadId));
         return json(res, 200, {
           folders: folders.map((folder) => ({
             ...folder, threads: own.filter((one) => one.projectId === folder.id).map((one) => ({ threadId: one.threadId, title: one.title })),
@@ -168,7 +178,7 @@ export function createInternalThreadRoutes(deps: {
       if (typeof body?.folder !== "string") return json(res, 400, { error: "folder must be a folder name or id, or \"\" to take the thread out of its folder" });
       const threadId = typeof body.moveThreadId === "string" && body.moveThreadId.trim() ? body.moveThreadId.trim() : fromThreadId;
       const task = store.taskByThread(from.id, threadId);
-      if (!task || !deps.shown(threadId)) {
+      if (!task || !shownOne(threadId)) {
         return json(res, 404, { error: "that is not one of your own threads (a room's thread or a teammate's stays where it is) — call list_threads" });
       }
       const wanted = body.folder.trim();
@@ -187,6 +197,9 @@ export function createInternalThreadRoutes(deps: {
       return json(res, 403, { error: "source conversation does not belong to sender" });
     }
     const threadId = closeMatch[1]!;
+    const closeBody = await deps.readBody() as { archive?: unknown } | null;
+    if (closeBody?.archive !== undefined && typeof closeBody.archive !== "boolean") return json(res, 400, { error: "archive must be true or false, or left out" });
+    const archiveAsked = closeBody?.archive === true;
     const room = threadId === fromThreadId ? store.groupByThread(threadId) : undefined;
     if (room && !room.dm) {
       const task = store.groupTaskByThread(room.id, threadId);
@@ -196,7 +209,7 @@ export function createInternalThreadRoutes(deps: {
     }
     const owner = [from, ...reachablePeers(store.bots, from)].find((bot) => store.taskByThread(bot.id, threadId));
     const task = owner ? store.taskByThread(owner.id, threadId) : undefined;
-    if (!owner || !task || !deps.shown(threadId)) return json(res, 404, { error: "no such thread — call list_threads for the ones you can see" });
+    if (!owner || !task || !shownOne(threadId)) return json(res, 404, { error: "no such thread — call list_threads for the ones you can see" });
     if (owner.id !== from.id && task.openedBy?.botId !== from.id && !chiefTidies(from, task, task.openedBy ? store.bot(task.openedBy.botId) : undefined, owner)) {
       return json(res, 403, { error: "that thread is not yours to close — only the bot that opened it, its own bot, or (for a thread a bot opened) a Chief of Staff can" });
     }
@@ -209,8 +222,12 @@ export function createInternalThreadRoutes(deps: {
     if (otherWork || coordinator.activeDirect(threadId)) {
       return json(res, 409, { error: `#${task.title} is still running — wait for it to finish (list_threads), or the person can stop it from the app` });
     }
+    // A pinned thread is one the person keeps at hand, so archive leaves it where it is.
+    const archiveNow = archiveAsked && task.archivedAt === undefined && task.pinned !== true;
+    const archived = () => ({ archived: archiveNow || store.taskByThread(owner.id, threadId)?.archivedAt !== undefined, ...(archiveNow ? { archivedNow: true } : {}), ...(archiveAsked && task.pinned === true ? { pinned: true } : {}) });
     if (task.closedBy) {
-      return json(res, 200, { closed: true, alreadyClosed: true, threadId, title: task.title, botName: owner.name, closedBy: task.closedBy.name, archived: task.archivedAt !== undefined });
+      if (archiveNow) store.patchTask(owner.id, threadId, { archivedAt: Date.now() });
+      return json(res, 200, { closed: true, alreadyClosed: true, threadId, title: task.title, botName: owner.name, closedBy: task.closedBy.name, ...archived() });
     }
     store.appendMessage(threadId, {
       role: "bot",
@@ -219,7 +236,9 @@ export function createInternalThreadRoutes(deps: {
       tool: { name: serverLine(conversationLanguage(threadId), "server.teammates.closedBy", { bot: from.name }), ok: true },
     });
     if (task.unread) store.patchTask(owner.id, threadId, { unread: false });
-    store.setTaskClosedBy(owner.id, threadId, { botId: from.id, name: from.name, at: Date.now() });
-    return json(res, 200, { closed: true, threadId, title: task.title, botName: owner.name, archived: task.archivedAt !== undefined });
+    const closedAt = Date.now();
+    store.setTaskClosedBy(owner.id, threadId, { botId: from.id, name: from.name, at: closedAt });
+    if (archiveNow) store.patchTask(owner.id, threadId, { archivedAt: closedAt });
+    return json(res, 200, { closed: true, threadId, title: task.title, botName: owner.name, ...archived() });
   };
 }

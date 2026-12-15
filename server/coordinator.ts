@@ -30,6 +30,8 @@ export type CoordinateBotsCall = {
   ownThread?: { modelSelection?: ModelSelection; approvalMode?: NewThreadLevel };
   /** coordinate_bots thread "new": the thread it opens is this one hand-off's, so it closes once the result is back. */
   oneShot?: true;
+  /** start_thread helper: the own thread it opens stays folded under Helpers while it works and closes once its result is back. */
+  helper?: true;
   /** post_to_thread: one message into this existing thread; wake starts a run there, else it waits for the next one. */
   post?: { deliveryId: string; wake: boolean };
 };
@@ -159,6 +161,10 @@ export interface CoordinatorHost {
   names(node: HandoffView, parent?: HandoffView): EnvelopeNames;
   /** `restored` shows the question again only if the first showing never happened; a root parked on its own cards shows nothing more. */
   park(node: HandoffView, question: string, restored?: boolean): void;
+  /** Below Full access the bot that handed this work on answers a question its delegate asks at `level` when it could have
+   * decided it itself: its own level is at least `level`, it may reach that thread, it is not the asker, it can take a
+   * turn for this one, and it has not answered this work once already. Absent, false or a throw: the person. */
+  answersDelegates?(node: HandoffView, requester: HandoffView, level: Level): boolean;
   /** Handed-off work has waited a day on the person; it closes at `closesAt` if nobody answers. Called once for each wait. */
   remind?(node: HandoffView, closesAt: number): void;
   /** `node` resumes after `child`, handed off by it, was refused by its AI's usage limit: whether `node`'s conversation is
@@ -209,6 +215,8 @@ export interface Coordinator {
   status(id: string): StatusView | undefined;
   /** Every assignment this conversation was given that was open at `since` or began after, with all handed out under it; rows oldest first. */
   job(threadId: string, since: number, botId?: string): { scopes: string[]; rows: Assignment[] };
+  /** Every assignment asked for from this conversation, finished at `since` or later or still open: what it sent and what it handed out, oldest first. */
+  requestedFrom(threadId: string, since: number): Assignment[];
   /** Undelivered inbox items for a polling requester, marked delivered. */
   poll(owner: Owner): { items: StatusView["inbox"]; assignments: HandoffView[] };
   /** Non-terminal work the conversation in this thread is waiting on, rooms included. */
@@ -219,6 +227,10 @@ export interface Coordinator {
   endTurn(id: string, result: HostTurnResult): void;
   /** The parked node's next turn carries `text`, given by the person unless `by` says otherwise. */
   answerNode(id: string, text: string, by?: Answerer): boolean;
+  /** A bot already answered a question this work was parked on, or the live question card its turn waited on. */
+  answeredByBot(id: string): boolean;
+  /** A bot answered the live question card this work's turn waited on; the turn took the answer and goes on running. */
+  recordBotAnswer(id: string, botId: string): void;
   answerRoot(id: string, text: string): boolean;
   /** Live nodes assigned to this bot that are parked on the person or on their requester. */
   parkedFor(botId: string): HandoffView[];

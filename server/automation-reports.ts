@@ -19,14 +19,18 @@ import { hostTimeZone } from "./turn-clock.ts";
 import { AUTHORITY, fromNote, routineWho } from "./provenance-label.ts";
 
 const QUIET = /^[\s*_`"'.!-]*nothing new[\s*_`"'.!-]*$/i;
+/** The answer the app's own checks give when nothing matters, which bots also put into automation instructions: alone
+ * on the last line it means the same as NOTHING NEW. */
+const QUIET_JSON = /^[\s`]*\{\s*"quiet"\s*:\s*true\s*\}[\s`]*$/;
 const NEEDS_INPUT = /^\s*needs input:\s*/i;
 
 export type RunReply = { quiet: true } | { quiet: false; text: string; question?: string };
 
-/** What a run's last reply says to the person. Its last line alone being NOTHING NEW keeps the run quiet. */
+/** What a run's last reply says to the person. Its last line alone being NOTHING NEW or {"quiet": true} keeps it quiet. */
 export function readRunReply(text: string, attached = false): RunReply {
   const lines = text.trim().split(/\r?\n/);
-  if (QUIET.test(lines.at(-1) ?? "") || (!text.trim() && !attached)) return { quiet: true };
+  const last = lines.at(-1) ?? "";
+  if (QUIET.test(last) || QUIET_JSON.test(last) || (!text.trim() && !attached)) return { quiet: true };
   const question = needsInputQuestion(text);
   if (question === undefined) return { quiet: false, text: text.trim() };
   const at = lines.findLastIndex((line) => NEEDS_INPUT.test(line));
@@ -38,6 +42,10 @@ export function routineRunNeedsReview(run: Pick<RoutineRun, "status" | "attentio
   if (run.status === "failed" || run.status === "missed") return true;
   if (run.status === "waiting") return run.attention !== ROUTINE_HANDOFF_WAIT;
   return run.status === "completed" && needsInputQuestion(reply ?? run.output ?? "") !== undefined;
+}
+
+export function routineRunPushLine(run: Pick<RoutineRun, "partial" | "deliver" | "pushLine">): string | undefined {
+  return run.partial || run.deliver === "brief" ? undefined : run.pushLine;
 }
 
 function inHostZone(at: number, locale: string, options: Intl.DateTimeFormatOptions): string {
@@ -148,7 +156,7 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     return bot && task && !task.routineRunId && !task.archivedAt && !task.closedBy ? { bot, threadId: task.threadId } : null;
   };
 
-  const lineOf = (run: RoutineRun, extra: Pick<AutomationLine, "needsYou" | "failed" | "partial" | "recovered" | "copyOf">): AutomationLine => ({
+  const lineOf = (run: RoutineRun, extra: Pick<AutomationLine, "needsYou" | "question" | "failed" | "partial" | "recovered" | "copyOf">): AutomationLine => ({
     routineId: run.routineId, runId: run.id, name: run.routineName, trigger: run.eventSource ?? run.triggerSource ?? (run.manual ? "manual" : "schedule"),
     executionThreadId: run.threadId!, scheduledFor: run.scheduledFor, ...extra,
   });
@@ -209,6 +217,17 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     store.patchMessage(threadId, copy.id, { card: { ...card }, automation });
   };
 
+  /** A copied sign-in, connection or credential line whose original card has settled. */
+  const settledWaitingLine = (message: Message) =>
+    (message.kind === "signin" || message.kind === "connector" || message.kind === "secret") && !message.automation && waitingCardText(message) === null;
+
+  const clearWaitingLineCopy = (threadId: string, copy: Message) => {
+    const line = copy.automation;
+    if (!line?.needsYou) return;
+    const { needsYou: _settled, ...automation } = line;
+    store.patchMessage(threadId, copy.id, { automation });
+  };
+
   const reconcileQuestionCopies = (runs: RoutineRun[]) => {
     const runsById = new Map<string, RoutineRun>();
     const resultsThreads = new Set<string>();
@@ -228,6 +247,22 @@ export function createAutomationReports(deps: AutomationReportDeps) {
         const original = store.messagesFor(run.threadId).find((message) => message.id === line.copyOf);
         const card = original && settledQuestion(original);
         if (card) settleQuestionCopy(threadId, run.threadId, copy, card);
+      }
+    }
+  };
+
+  /** The same check for copied sign-in, connection and credential lines, which are plain text lines. */
+  const reconcileWaitingLineCopies = (runs: RoutineRun[]) => {
+    for (const run of runs) {
+      if (run.target !== "bot" || !run.threadId || !store.taskByThread(run.botId, run.threadId)) continue;
+      const target = destination(run);
+      if (!target) continue;
+      for (const copy of store.messagesFor(target.threadId)) {
+        const line = copy.automation;
+        if (!line?.needsYou || !line.copyOf || copy.kind !== "text" || line.runId !== run.id) continue;
+        if (run.threadId !== line.executionThreadId) continue;
+        const original = store.messagesFor(run.threadId).find((message) => message.id === line.copyOf);
+        if (original && settledWaitingLine(original)) clearWaitingLineCopy(target.threadId, copy);
       }
     }
   };
@@ -303,7 +338,7 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     const posted = textless ? undefined : store.appendMessage(target.threadId, {
       role: "bot", kind: "text", text: reply.text,
       ...(files.length ? { attachments: files } : {}),
-      automation: lineOf(run, line.kind === "failure" ? { failed: true, ...(run.partial ? { partial: true as const } : {}) } : recovered ? { recovered: true } : asks ? { needsYou: true } : {}),
+      automation: lineOf(run, line.kind === "failure" ? { failed: true, ...(run.partial ? { partial: true as const } : {}) } : recovered ? { recovered: true } : asks ? { needsYou: true, question: reply.question! } : {}),
     });
     const copies = widgets.map((widget) => store.appendMessage(target.threadId, {
       role: "bot", kind: "widget", text: widget.text, widget: { ...widget.widget! }, automation: lineOf(run, { copyOf: widget.id }),
@@ -311,7 +346,7 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     deps.routines()?.noteReport(run.id, { state: "posted", threadId: target.threadId, messageId: (posted ?? copies[0]!).id });
     deps.wrote(target.bot, target.threadId);
     if (line.kind === "failure" || asks || (!settled.has(run.id) && routineRunNeedsReview(run))) store.patchTask(target.bot.id, target.threadId, { unread: true });
-    if (line.kind === "reply" && !recovered) deps.notify(asks ? "question" : "done", target.bot, target.threadId, `${run.routineName}: ${reply.question ?? (reply.text || widgets[0]?.text)}`, run);
+    if (line.kind === "reply" && !recovered) deps.notify(asks ? "question" : "done", target.bot, target.threadId, `${run.routineName}: ${reply.question ?? (reply.text || widgets[0]?.text)}`, reply.question === undefined ? run : { ...run, pushLine: undefined });
     return true;
   };
 
@@ -324,6 +359,7 @@ export function createAutomationReports(deps: AutomationReportDeps) {
         resumed = true;
         const runs = manager.listRuns().reverse();
         reconcileQuestionCopies(runs);
+        reconcileWaitingLineCopies(runs);
         for (const run of runs) {
           if (run.report?.state !== "pending" || waiting.has(run.id)) continue;
           waiting.set(run.id, run.status === "failed" ? { kind: "failure", run, detail: run.error ?? "" } : { kind: "reply", run });
@@ -369,7 +405,9 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     const source = store.taskByThread(run.botId, change.threadId);
     if (!source) return;
     const settled = change.type === "message.patch" ? settledQuestion(message) : undefined;
-    if (!settled && source.routineRunId !== run.id) return;
+    // Like a settled question, a copied waiting line follows its card after the person continued the run's conversation.
+    const settledLine = change.type === "message.patch" && settledWaitingLine(message);
+    if (!settled && !settledLine && source.routineRunId !== run.id) return;
     const target = destination(run);
     if (!target) return;
     if (change.type === "message") {
@@ -385,10 +423,7 @@ export function createAutomationReports(deps: AutomationReportDeps) {
       return;
     }
     if (option && JSON.stringify(copy.card) !== JSON.stringify(message.card)) store.patchMessage(target.threadId, copy.id, { card: { ...message.card! } });
-    if (!option && copy.automation?.needsYou && !waitingCardText(message)) {
-      const { needsYou: _settled, ...line } = copy.automation;
-      store.patchMessage(target.threadId, copy.id, { automation: line });
-    }
+    if (!option && copy.automation?.needsYou && !waitingCardText(message)) clearWaitingLineCopy(target.threadId, copy);
   });
 
   return {
@@ -434,7 +469,7 @@ export function createAutomationReports(deps: AutomationReportDeps) {
           deps.routines()?.noteReport(run.id, { state: "quiet" });
           if (target) settleAsks(run, target.threadId);
         }
-        else if (bot) deps.notify("done", bot, run.threadId, noted.text, run);
+        else if (bot) deps.notify("done", bot, run.threadId, noted.text, noted.question === undefined ? run : { ...run, pushLine: undefined });
         marks.delete(run.id);
       }
     },

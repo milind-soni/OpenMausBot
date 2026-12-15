@@ -9,6 +9,7 @@ import {
   ensureManagedComposioCredentials,
   managedComposioAccess,
   managedComposioBrokerOff,
+  sameManagedComposioBroker,
   type ManagedComposioAccess,
   type ManagedComposioCredentials,
 } from "../electron/managed-composio.mjs";
@@ -79,8 +80,7 @@ function readStored(file: string, brokerUrl: string): Stored {
     return typeof version === "number" && version !== 1 ? { kind: "kept", why: `it is version ${version}` } : { kind: "none" };
   }
   if (parsed.data.version !== 1) return { kind: "kept", why: `it is version ${parsed.data.version}` };
-  // A token goes only to the service that issued it.
-  if (parsed.data.brokerUrl !== brokerUrl) return { kind: "none" };
+  if (!sameManagedComposioBroker(parsed.data.brokerUrl, brokerUrl)) return { kind: "none" };
   return { kind: "held", credentials: { composioBrokerToken: parsed.data.token, composioInstallationId: parsed.data.installationId } };
 }
 

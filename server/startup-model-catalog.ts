@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { isEffortLevel } from "../shared/wire.ts";
@@ -15,10 +15,20 @@ const SAFE_INSTANCE_ID = /^[\w.-]+$/;
 export const STARTUP_MODEL_CACHE_FRESH_MS = 6 * 60 * 60_000;
 /** Engines opened since this server started: opening one again means its key or settings just changed. */
 const openedThisRun = new Set<string>();
+const invalidated = new Set<string>();
+/** checkedAt last read or written for this instance in this process. Undefined until either happens. */
+const notedCheckedAt = new Map<string, number | null>();
 
 export function startupModelCachePath(instanceId: string): string | null {
   if (!SAFE_INSTANCE_ID.test(instanceId)) return null;
   return join(DATA_DIR, "providers", "engine-models", `${instanceId}.json`);
+}
+
+export function forgetStartupModelCache(instanceId: string): void {
+  const path = startupModelCachePath(instanceId);
+  if (!path) return;
+  notedCheckedAt.delete(instanceId);
+  try { rmSync(path, { force: true }); } catch { invalidated.add(instanceId); }
 }
 
 export function laterStartup(): boolean {
@@ -117,9 +127,6 @@ export interface StartupModelCacheEntry {
   build: string | null;
 }
 
-/** checkedAt last read or written for this instance in this process. Undefined until either happens. */
-const notedCheckedAt = new Map<string, number | null>();
-
 export function notedStartupModelCheckedAt(instanceId: string): number | null | undefined {
   return notedCheckedAt.get(instanceId);
 }
@@ -133,6 +140,7 @@ function checkedAtOf(value: unknown): number | null {
 }
 
 export function readStartupModelCacheEntry(instanceId: string): StartupModelCacheEntry | null {
+  if (invalidated.has(instanceId)) return null;
   const path = startupModelCachePath(instanceId);
   if (!path) return null;
   try {
@@ -166,6 +174,7 @@ export function writeStartupModelCache(instanceId: string, catalog: ModelCatalog
   mkdirSync(dirname(path), { recursive: true });
   writeFileAtomic(path, JSON.stringify({ ...stored, checkedAt, build: read.build ?? buildStamp() }), { durable: false });
   noteCheckedAt(instanceId, checkedAt);
+  invalidated.delete(instanceId);
 }
 
 /** On a small box the saved lists' refreshes at start wait, past the first engine read, at most this long for the
@@ -234,7 +243,7 @@ export type DeferredStartupModelRefresh = { pending: Promise<void> };
 export function openStartupModelCatalog(input: {
   instanceId: string;
   use: (catalog: ModelCatalog) => void;
-  current: () => ModelCatalog;
+  current: () => ModelCatalog | null;
   refresh: () => Promise<void>;
   /** mtime of the engine's model config file: one changed after the list was saved refreshes it even when fresh. */
   modelConfigMtimeMs?: () => number | undefined;
@@ -249,7 +258,8 @@ export function openStartupModelCatalog(input: {
   if (cached) input.use(cached);
   const persist = (observedAt: number) => {
     try {
-      writeStartupModelCache(input.instanceId, input.current(), { observedAt });
+      const catalog = input.current();
+      if (catalog) writeStartupModelCache(input.instanceId, catalog, { observedAt });
     } catch {
     }
   };

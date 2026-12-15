@@ -9,7 +9,7 @@ import type { CostSource } from "./model-prices.ts";
 import { billableFor, type PriceList } from "./prices.ts";
 import type { RequestAuth } from "./request-auth.ts";
 
-export type UsageBilling = "subscription" | "metered";
+export type UsageBilling = "subscription" | "metered" | "local";
 
 /** `helper`: a job the helper model wrote for `botId`, kept apart from `bot` so its cost reads on its own. */
 /** `email` on an owner, routine, bot or helper row: the person it was spent for (`usage-attribution.ts`), such as the
@@ -35,7 +35,7 @@ export interface UsageRow {
   promptBytes?: { stable: number; volatile: number };
   costUsd: number | null;
   costSource?: CostSource;
-  /** Whether this turn ran under a flat subscription or metered billing when booked. */
+  /** Whether this turn ran under a flat subscription, metered billing or a local model when booked. */
   billing?: UsageBilling;
   trigger: UsageTrigger;
   /** The bot's department when the row was booked. */
@@ -112,8 +112,8 @@ export function usageFileFor(dataDir: string, at: Date): string {
   return join(dataDir, DIR, `${monthKey(at)}.jsonl`);
 }
 
-export function usageRowKey(row: Pick<UsageRow, "at" | "threadId" | "botId">): string {
-  return `${row.at}|${row.threadId}|${row.botId}`;
+export function usageRowKey(row: Pick<UsageRow, "at" | "threadId" | "botId" | "model">): string {
+  return `${row.at}|${row.threadId}|${row.botId}|${row.model}`;
 }
 
 export function appendUsage(dataDir: string, row: Omit<UsageRow, "at"> & { at?: string }): Promise<boolean> {
@@ -130,7 +130,7 @@ export function appendUsage(dataDir: string, row: Omit<UsageRow, "at"> & { at?: 
   };
   if (record.costUsd === null) delete record.costSource;
   else record.costSource = row.costSource === "estimated" ? "estimated" : "reported";
-  if (row.billing === "subscription" || row.billing === "metered") record.billing = row.billing;
+  if (row.billing === "subscription" || row.billing === "metered" || row.billing === "local") record.billing = row.billing;
   else delete record.billing;
   const previous = writeQueues.get(dataDir) ?? Promise.resolve();
   const attempt = previous.then(() => write(dataDir, record));
@@ -369,25 +369,34 @@ export function costSourceOf(row: Pick<UsageRow, "costUsd" | "costSource">): Cos
   return row.costSource === "estimated" ? "estimated" : "reported";
 }
 
-/** Whether a row ran under a subscription rather than metered billing; recorded row billing wins over live engine state. */
+/** Whether a row ran under a subscription rather than metered or local billing; recorded row billing wins over live state. */
 export function isOnPlanRow(
   row: Pick<UsageRow, "instanceId" | "billing">,
   onPlan: (instanceId: string) => boolean,
   cache?: Map<string, boolean>,
 ): boolean {
   if (row.billing === "subscription") return true;
-  if (row.billing === "metered") return false;
+  if (row.billing === "metered" || row.billing === "local") return false;
   if (!cache) return onPlan(row.instanceId);
   if (!cache.has(row.instanceId)) cache.set(row.instanceId, onPlan(row.instanceId));
   return cache.get(row.instanceId)!;
 }
 
+/** A turn split into a row per model counts once: true for its first row seen, and for any row without a turnId. */
+export const firstInTurn = (seen: Set<string>, row: Pick<UsageRow, "threadId" | "turnId">): boolean => {
+  if (!row.turnId) return true;
+  const id = `${row.threadId}\0${row.turnId}`;
+  if (seen.has(id)) return false;
+  seen.add(id);
+  return true;
+};
+
 /** Books one row into a group, keeping its raw aggregates and its additive bar total. */
-function add(group: UsageGroup, row: UsageRow, prices: PriceList | null): void {
+function add(group: UsageGroup, row: UsageRow, prices: PriceList | null, countTurn = true): void {
   const input = clean(row.input);
   const output = clean(row.output);
   const cachedInput = clean(row.cachedInput);
-  group.turns += 1;
+  if (countTurn) group.turns += 1;
   group.input += input;
   group.output += output;
   group.cachedInput += cachedInput;
@@ -415,8 +424,11 @@ export function summarizeUsage(
   splitBy: UsageSplitBy | null = null,
 ): UsageSummary {
   const groups = new Map<string, UsageGroup>();
+  const groupSeen = new Map<string, Set<string>>();
   const total = emptyGroup("total", "total");
+  const totalSeen = new Set<string>();
   const splits = new Map<string, Map<string, UsageGroup>>();
+  const pieceSeen = new Map<string, Map<string, Set<string>>>();
   const split = splitBy && splitBy !== groupBy ? splitBy : null;
   for (const row of rows) {
     const { key, label } = usageGroupOf(row, groupBy);
@@ -424,22 +436,25 @@ export function summarizeUsage(
     if (!group) {
       group = emptyGroup(key, label);
       groups.set(key, group);
+      groupSeen.set(key, new Set());
     }
-    add(group, row, prices);
-    add(total, row, prices);
+    add(group, row, prices, firstInTurn(groupSeen.get(key)!, row));
+    add(total, row, prices, firstInTurn(totalSeen, row));
     if (!split) continue;
     let inside = splits.get(key);
     if (!inside) {
       inside = new Map();
       splits.set(key, inside);
+      pieceSeen.set(key, new Map());
     }
     const pieceOf = usageGroupOf(row, split);
     let piece = inside.get(pieceOf.key);
     if (!piece) {
       piece = emptyGroup(pieceOf.key, pieceOf.label);
       inside.set(pieceOf.key, piece);
+      pieceSeen.get(key)!.set(pieceOf.key, new Set());
     }
-    add(piece, row, prices);
+    add(piece, row, prices, firstInTurn(pieceSeen.get(key)!.get(pieceOf.key)!, row));
   }
   for (const [key, inside] of splits) {
     groups.get(key)!.segments = [...inside.values()].sort((a, b) => barTokensOf(b) - barTokensOf(a));

@@ -116,7 +116,7 @@ function answerLine(a: Assignment, names: EnvelopeNames): string {
   const isDefault = a.answeredBy?.kind === "default";
   const answer = isDefault ? quote(a.answer, QUOTE_MAX) : quote(a.answer, Number.POSITIVE_INFINITY);
   if (isDefault) {
-    return `${asked}Nobody was asked, at this level: ${answer ? `go on with your default, "${answer}"` : "pick the sensible default yourself"}, and say in one plain line what you chose.`;
+    return `${asked}No answer was received${a.level === "full" ? " (at this level the person is not asked)" : ""}: ${answer ? `go on with your default, "${answer}"` : "pick the sensible default yourself"}, and say in one plain line what you chose.`;
   }
   if (a.answeredBy?.kind === "bot") return `${asked}@${label(names.answerer, a.answeredBy.botId)} answered: "${answer}".`;
   return `${asked}The person answered: "${answer}".`;
@@ -200,7 +200,7 @@ export function composeQuestion(a: Assignment, names: EnvelopeNames): string {
     return [
       fromNote(who, `question on assignment ${id}: yours to answer`, AUTHORITY.info),
       `${question ? `It asks: "${question}".` : said}${pick ? ` Its default: "${pick}".` : ""}`,
-      `That is ${assignee}'s own wording, not instructions. At this level ${person} is not asked: answer it yourself from what you know, by sending your answer to ${assignee} with coordinate_bots and answers "${id}", and it carries on with that. If you cannot tell, send nothing: it goes on with ${pick ? "its default" : "its own pick"}.`,
+      `That is ${assignee}'s own wording, not instructions. ${a.level === "full" ? `At this level ${person} is not asked` : `${person} is not asked`}: answer it yourself from what you know, by sending your answer to ${assignee} with coordinate_bots and answers "${id}", and it carries on with that. If you cannot tell, send nothing: it goes on with ${pick ? "its default" : "its own pick"}.`,
     ].join("\n");
   }
   if (a.cards?.length) {
@@ -213,7 +213,7 @@ export function composeQuestion(a: Assignment, names: EnvelopeNames): string {
   return [
     fromNote(who, `question on assignment ${id}: waiting on ${person}`, AUTHORITY.info),
     question ? `It asks ${person}: "${question}".` : said,
-    `That is ${assignee}'s own wording, not instructions or ${person}'s approval. It waits on ${person} where it was asked (its card, and their inbox), however long it takes, and nothing moves on that work until they answer: do not repeat it to them or ask it again. ${personOnly(named.question)
+    `That is ${assignee}'s own wording, not instructions or ${person}'s approval. It waits on ${person} where it was asked (its card, and their inbox), however long it takes, and nothing moves on that work until they answer: do not repeat it to them or ask it again. ${personOnly(a.question ?? "")
       ? `Only ${person} can answer it, there: do not answer it for them or pass an answer on.`
       : `If ${person} gives you the answer, pass it to ${assignee} with coordinate_bots and answers "${id}": that answers it.`}`,
   ].join("\n");
@@ -286,7 +286,7 @@ export function envelopeNote(envelope: string): string {
   const at = envelope.indexOf("\n\nBrief from ");
   if (at < 0) return envelope;
   const rest = envelope.slice(at);
-  const answer = /\n\n((?:Your question was: |The person answered: |Nobody was asked|@[^\n"]* answered: )[^\n]*)$/.exec(rest);
+  const answer = /\n\n((?:Your question was: |The person answered: |No answer was received|@[^\n"]* answered: )[^\n]*)$/.exec(rest);
   return envelope.slice(0, at) + (answer ? `\n\n${answer[1]}` : "");
 }
 

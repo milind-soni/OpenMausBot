@@ -50,7 +50,7 @@ ipcRenderer.on("desktop-notifications:open", (_event, target) => {
 
 // Only fixed actions are retained, never a destination supplied by a renderer.
 const FIXED_SETTINGS_ACTIONS = new Set(["organization", "cloud", "cloud-settings", "cloud-add", "cloud-add-howto",
-  "overview", "devices", "phone", "ai", "bots", "desktops", "vault", "usage", "transfer", "storage", "data", "people", "installations", "account", "plan", "app", "general", "appearance", "privacy", "features"]);
+  "overview", "devices", "phone", "ai", "bots", "desktops", "vault", "usage", "transfer", "storage", "data", "people", "installations", "account", "plan", "app", "general", "voice", "appearance", "privacy", "features"]);
 let pendingSettingsAction = null;
 const appSettingsListeners = new Set();
 ipcRenderer.on("app:open-settings", (_event, section) => {
@@ -79,6 +79,10 @@ function hearRailLook(cb) {
 const railNews = (unread) => (typeof unread === "boolean" ? unread : null);
 let railUnread = null;
 if (isLocalPage) ipcRenderer.on("rail:unread", (_event, unread) => { railUnread = railNews(unread); });
+// And where the rail's places sit as tabs in the top bar of the page beside, in the window's points: null at its left edge.
+const tabsRoomOf = (room) => (room && typeof room === "object" ? { x: Number(room.x), width: Number(room.width), height: Number(room.height) } : null);
+let railTabs = null;
+if (isLocalPage) ipcRenderer.on("rail:tabs", (_event, room) => { railTabs = tabsRoomOf(room); });
 
 // The window's own rail of places stands at its left edge (electron/chrome-rail.mjs): main says how wide, and every page
 // beside it, whatever server it comes from, moves over by that much, at any zoom (a zoom change resizes the page). The
@@ -258,7 +262,8 @@ const bridge = {
   // is one to hide, never its places; it says when it draws the frame, so main puts the traffic lights in its top bar.
   rail: {
     state: () => ipcRenderer.invoke("rail:offer").then(railState),
-    drawsFrame: (drawn) => ipcRenderer.invoke("rail:draws-frame", drawn !== false),
+    drawsFrame: (drawn, height) => ipcRenderer.invoke("rail:draws-frame", drawn !== false, ...(typeof height === "number" ? [height] : [])),
+    tabs: (room) => ipcRenderer.invoke("rail:tabs", tabsRoomOf(room)),
     setHidden: (hidden) => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("rail:hide", hidden === true).then(railState) : Promise.reject(new Error("Choose to hide or show your computers.")),
     onState: (cb) => {
@@ -288,6 +293,12 @@ const bridge = {
         return () => ipcRenderer.removeListener("rail:unread", handler);
       },
       expand: (on) => ipcRenderer.invoke("rail:expand", on === true),
+      onTabs: (cb) => {
+        const handler = (_event, room) => cb(tabsRoomOf(room));
+        ipcRenderer.on("rail:tabs", handler);
+        cb(railTabs);
+        return () => ipcRenderer.removeListener("rail:tabs", handler);
+      },
       onLook: hearRailLook,
       // The older name, for a rail page of an earlier release: the skin of that look alone.
       onSkin: (cb) => hearRailLook((look) => cb(look.skin)),
@@ -342,6 +353,7 @@ const bridge = {
     stop: () => ipcRenderer.invoke("companion:stop"),
     keepAwake: (enabled) => ipcRenderer.invoke("companion:keep-awake", enabled),
     refreshTailscale: () => ipcRenderer.invoke("companion:refresh-tailscale"),
+    probeTailscale: () => ipcRenderer.invoke("companion:probe-tailscale"),
     setTailscale: (on) => ipcRenderer.invoke("companion:tailscale", on === true),
     setTailscaleComputers: (on) => ipcRenderer.invoke("companion:tailscale-computers", on === true),
     setRoute: (route, on) => ipcRenderer.invoke("companion:route", String(route), on === true),
@@ -406,6 +418,11 @@ const bridge = {
       ...(typeof change?.key === "string" ? { key: change.key } : {}),
     }),
   },
+  ...(process.platform === "darwin" ? { pointAndAsk: {
+    state: () => ipcRenderer.invoke("point-and-ask:state"),
+    set: (enabled) => ipcRenderer.invoke("point-and-ask:set", { enabled: enabled === true }),
+    voice: (action, id) => ipcRenderer.invoke("local-voice", { action: String(action), id: typeof id === "string" ? id : null }),
+  } } : {}),
   callActive: (active) => ipcRenderer.invoke("call:active", active === true).then(() => undefined),
   onOpenAppSettings: (cb) => {
     appSettingsListeners.add(cb);
@@ -561,6 +578,13 @@ const bridge = {
     },
   },
 
+  /** MausBot, the Chrome extension, signing in through this app: this app's own page only (never REMOTE_SAFE; main checks
+   * the sender again). `connect(id, code)`: the person typed MausBot's code for waiting request `id`; main has the server
+   * check it, then gathers its grants and allows it. */
+  extensionLogin: {
+    connect: (id, code) => ipcRenderer.invoke("extension-login:connect", String(id), String(code ?? "")),
+  },
+
   /** Add a server over ssh, on Settings → Devices: this app's own page only (never REMOTE_SAFE; main checks the sender
    * again). `start({ target, name?, sshPort?, port?, folder? })`; `onState` and `onTunnels` call back at once and on each
    * change. */
@@ -676,8 +700,7 @@ const bridge = {
   } : undefined,
   // Either page: the one-time move's line.
   cloudSendPage: process.argv.includes("--omb-company-desktop=1") ? {
-    notice: () => ipcRenderer.invoke("cloud-send:notice"),
-    dismiss: signature => ipcRenderer.invoke("cloud-send:dismiss", String(signature)),
+    notice: () => ipcRenderer.invoke("cloud-send:notice"), dismiss: signature => ipcRenderer.invoke("cloud-send:dismiss", String(signature)),
     moveRetry: () => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("cloud-send:move-retry") : Promise.reject(new Error("Choose Try again to move.")),
     // My Cloud's page: a bot of its moving into one of its person's teams.
@@ -692,8 +715,7 @@ const bridge = {
     // A team's own page: its person's bots on My Cloud, and one moved in once they agree in main's own confirm.
     teamBring: () => ipcRenderer.invoke("cloud-send:team-bring"),
     teamBringMove: botId => navigator.userActivation?.isActive === true
-      ? ipcRenderer.invoke("cloud-send:team-bring-move", String(botId)) : Promise.reject(new Error("Choose Move to move the bot.")),
-    teamBringStatus: () => ipcRenderer.invoke("cloud-send:team-bring-status"),
+      ? ipcRenderer.invoke("cloud-send:team-bring-move", String(botId)) : Promise.reject(new Error("Choose Move to move the bot.")), teamBringStatus: () => ipcRenderer.invoke("cloud-send:team-bring-status"),
     // Which of this computer's bots move to My Cloud: asked on either page, and only from the person's click on My Cloud's.
     botMoveState: () => ipcRenderer.invoke("cloud-send:bot-move-state"),
     botChoices: () => ipcRenderer.invoke("cloud-send:bot-choices"),
@@ -704,8 +726,9 @@ const bridge = {
     moveChanges: ids => ipcRenderer.invoke("cloud-send:move-changes", Array.isArray(ids) ? ids.map(String) : []),
     moveEverything: () => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("cloud-send:move-everything") : Promise.reject(new Error("Choose which bots move.")),
-    botMoveRetry: () => ipcRenderer.invoke("cloud-send:bot-move-retry"),
-    openMyCloud: () => ipcRenderer.invoke("cloud-send:open-my-cloud"),
+    botMoveRetry: () => ipcRenderer.invoke("cloud-send:bot-move-retry"), openMyCloud: () => ipcRenderer.invoke("cloud-send:open-my-cloud"),
+    // This computer's page only (main refuses any other): Copy my bots to My Cloud, its offer and its outcome.
+    ...Object.fromEntries(["state", "start", "preview", "decline", "seen"].map(name => [`copy${name[0].toUpperCase()}${name.slice(1)}`, () => ipcRenderer.invoke(`cloud-copy:${name}`)])),
     // Settings → MausBot Cloud, Advanced: "Keep this computer's bots on this computer".
     keepHere: () => ipcRenderer.invoke("one-home:keep"),
     setKeepHere: on => isLocalPage || navigator.userActivation?.isActive === true
@@ -756,6 +779,9 @@ const bridge = {
     noticeDone: () => ipcRenderer.invoke("places-together:notice-done"),
     setCommands: on => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("places-together:commands", on === true) : Promise.reject(new Error("Turn the switch to let My Cloud's bots run commands.")),
+    commandsBetween: () => (isLocalPage ? ipcRenderer.invoke("places-together:commands-between") : Promise.resolve([])),
+    // Turning one on lets a place run commands on another: only from the person's own click in Settings.
+    setCommandsBetween: (from, to, on) => (isLocalPage && (on !== true || navigator.userActivation?.isActive === true) ? ipcRenderer.invoke("places-together:set-commands-between", String(from), String(to), on === true) : Promise.reject(new Error("Choose this from Settings on this computer's page."))),
     newBotChoice: () => ipcRenderer.invoke("places-together:new-bot-choice"),
     newBot: place => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("places-together:new-bot", ...(typeof place === "string" ? [place] : [])) : Promise.reject(new Error("Choose where the new bot lives.")),
@@ -795,7 +821,7 @@ const bridge = {
       return () => ipcRenderer.removeListener("accounts:changed", handler);
     },
     onOpenSheet: cb => {
-      const handler = () => cb();
+      const handler = (_event, request) => cb(request && typeof request === "object" ? request : {});
       ipcRenderer.on("accounts:open-sheet", handler);
       return () => ipcRenderer.removeListener("accounts:open-sheet", handler);
     },
@@ -814,6 +840,7 @@ const bridge = {
     signIn: () => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("home:sign-in") : Promise.reject(new Error("Choose Sign in to sign in again.")),
     noticeSeen: () => ipcRenderer.invoke("cloud-plan:notice-seen"),
+    plans: () => ipcRenderer.invoke("cloud-plan:plans"),
     // The usage meter's Upgrade: both only from the person's click (Upgrade, then the confirm's Upgrade), never by themselves.
     upgradePreview: (plan, source) => navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("cloud-plan:upgrade-preview", String(plan), String(source)) : Promise.reject(new Error("Choose Upgrade to see the price.")),
@@ -895,13 +922,13 @@ const bridge = {
     // `pressed`: Try again's own press (only this computer's screen may ask), never its looks as it opens, comes online or
     // comes to the front.
     retry: pressed => ipcRenderer.invoke("home:retry", pressed === true),
-    remove: () => ipcRenderer.invoke("home:remove"),
+    remove: () => ipcRenderer.invoke("home:remove"), useHere: () => ipcRenderer.invoke("home:use-here"),
     signIn: () => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("home:sign-in") : Promise.reject(new Error("Choose Sign in to sign in again.")),
     repair: () => ipcRenderer.invoke("home:repair"),
     updating: onHomePage && reloadedForUpdate(),
-    // My Cloud's own page, while its live stream is down: what the Admin says has it down (an update, resize, move...), or null.
-    operation: onHomePage ? () => ipcRenderer.invoke("home:operation") : undefined,
+    // My Cloud's own page. `operation`: while its live stream is down, what the Admin says has it down (an update, resize, move...), or null.
+    operation: onHomePage ? () => ipcRenderer.invoke("home:operation") : undefined, shareFolder: onHomePage ? () => (navigator.userActivation?.isActive === true ? ipcRenderer.invoke("files:share-from-cloud") : Promise.reject(new Error("Choose Share a folder to share one."))) : undefined, // on a click only: main's picker and question, then the folder's name (cloud-sync-main.mjs)
   },
   updatesConsent: {
     state: () => ipcRenderer.invoke("updates-consent:state"),
@@ -958,6 +985,11 @@ const bridge = {
       return () => { languageListeners.delete(listener); };
     },
     shown: language => { ipcRenderer.send("desktop-language:shown", String(language)); },
+  },
+  /** Point and ask's captures made while this window is in front; the callback says whether its message box took one. */
+  pointCaptures: (cb) => { if (!isLocalPage) return () => {};
+    const handler = (_event, kind, value) => { const answer = Promise.resolve().then(() => cb({ kind, value })).catch(() => false); if (kind === "capture" || kind === "recording") void answer.then((taken) => ipcRenderer.send("point:taken", value?.id, taken === true)); };
+    ipcRenderer.on("point:main", handler); return () => ipcRenderer.removeListener("point:main", handler);
   },
 };
 

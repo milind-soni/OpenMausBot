@@ -138,6 +138,12 @@ function movingKeys(cfg: AppConfig): Array<{ provider: Provider; fragment: Parti
   });
 }
 
+/** Every key provider this server has a key for, also one whose model address stays here (movingKeys leaves those out
+ * of the list): a copy writes no key over one of these. */
+export function heldKeys(cfg: AppConfig): string[] {
+  return KEY_PROVIDERS.filter((provider) => provider.config(cfg)).map((provider) => `key:${provider.id}`);
+}
+
 export interface ConnectionSources {
   config: AppConfig;
   mcpAuth(name: string, url: string): McpAuthState;
