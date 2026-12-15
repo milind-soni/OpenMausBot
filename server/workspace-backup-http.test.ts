@@ -5,7 +5,7 @@ import { createServer, request, type IncomingMessage, type Server } from "node:h
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { WorkspaceBackupSummary } from "../shared/workspace-backup.ts";
+import type { WorkspaceBackupSummary, WorkspaceBusyReason } from "../shared/workspace-backup.ts";
 import { resolveRequestAuth } from "./request-auth.ts";
 import { SessionRegistry } from "./sessions.ts";
 import { WorkspaceBackupMaintenance } from "./workspace-backup-maintenance.ts";
@@ -494,4 +494,63 @@ it("leaves the restart to the person where no launcher restarts the server", asy
   expect(await status()).toMatchObject({ pendingRestore: true });
   expect((await post(`/api/workspace-backup/export-jobs/${randomUUID()}`, { password: PASSWORD })).status).toBe(409);
   expect(archive.create).not.toHaveBeenCalled();
+});
+
+/** Serves the routes over a workspace that is busy with `reasons`, told to a person who sees `seen` bots and groups. */
+async function listenBusy(reasons: WorkspaceBusyReason[], seen: string[] = ["vic", "eric", "room"]) {
+  server.closeAllConnections();
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  const sees = { bot: (id: string) => seen.includes(id), group: (id: string) => seen.includes(id) };
+  await listen({
+    busy: { reasons: () => reasons, sees: () => sees },
+    exclusive: (work, keepLocked) => maintenance.run(work, { idle: () => reasons.length === 0, reasons: () => reasons, pause: () => {}, resume: () => {}, flush: async () => {} }, keepLocked),
+  });
+}
+const OLD_BUSY_LINE = "Wait for bot turns, approvals, sign-ins, and computer actions to finish before backing up or restoring.";
+
+it("says on status what keeps the workspace busy, naming only what the person may see", async () => {
+  // Without the hook (an embedder that says nothing of it) the answer is as it was.
+  expect(await (await get("/api/workspace-backup/status")).json()).not.toHaveProperty("reasons");
+  await listenBusy([
+    { kind: "turn", botId: "vic", waitingOnPerson: false }, { kind: "turn", botId: "eric", waitingOnPerson: true },
+    { kind: "turn", botId: "someone-elses", waitingOnPerson: false }, { kind: "group", groupId: "room" }, { kind: "background" },
+  ]);
+  const status = await (await get("/api/workspace-backup/status")).json();
+  // `busy` stays "a backup is running": older clients disable everything on it.
+  expect(status).toMatchObject({ busy: false, pendingRestore: false, reasons: [
+    { kind: "turn", botId: "vic", waitingOnPerson: false }, { kind: "turn", botId: "eric", waitingOnPerson: true },
+    { kind: "group", groupId: "room" }, { kind: "background" }, { kind: "unseen", count: 1 },
+  ] });
+  expect(JSON.stringify(status)).not.toContain("someone-elses");
+});
+
+it("refuses a direct export and a restore with a 409 that keeps the English and adds the code and reasons", async () => {
+  await listenBusy([{ kind: "turn", botId: "vic", waitingOnPerson: true }, { kind: "automation", botId: "hidden" }]);
+  const direct = await post("/api/workspace-backup/export", { password: PASSWORD });
+  expect(direct.status).toBe(409);
+  expect(await direct.json()).toEqual({ error: OLD_BUSY_LINE, code: "workspace-busy", reasons: [{ kind: "turn", botId: "vic", waitingOnPerson: true }, { kind: "unseen", count: 1 }] });
+  expect(archive.create).not.toHaveBeenCalled();
+  // A restore is refused the same way, before anything is replaced.
+  const uploaded = await fetch(`${url}/api/workspace-backup/upload`, { method: "POST", headers: { authorization: `Bearer ${admin.token}` }, body: "fixture bytes" }).then((response) => response.json()) as { id: string };
+  const preview = await post("/api/workspace-backup/preview", { id: uploaded.id, password: PASSWORD }).then((response) => response.json()) as { id: string };
+  const restore = await post("/api/workspace-backup/restore", { id: preview.id, confirmation: "REPLACE" });
+  expect(restore.status).toBe(409);
+  expect(await restore.json()).toMatchObject({ error: OLD_BUSY_LINE, code: "workspace-busy", reasons: [{ kind: "turn", botId: "vic" }, { kind: "unseen", count: 1 }] });
+  expect(archive.commit).not.toHaveBeenCalled();
+});
+
+it("names in a refused export job only what the person may see", async () => {
+  await listenBusy([{ kind: "turn", botId: "someone-elses", waitingOnPerson: false }, { kind: "turn", botId: "vic", waitingOnPerson: false }, { kind: "group", groupId: "private-room" }]);
+  const path = `/api/workspace-backup/export-jobs/${randomUUID()}`;
+  expect((await post(path, { password: PASSWORD })).status).toBe(202);
+  await expect.poll(async () => (await get(path)).json(), { timeout: 10_000 }).toEqual({ state: "failed", error: OLD_BUSY_LINE, code: "workspace-busy",
+    reasons: [{ kind: "turn", botId: "vic", waitingOnPerson: false }, { kind: "unseen", count: 2 }] });
+});
+
+it("ends a refused export job failed with the English, the code and the reasons", async () => {
+  await listenBusy([{ kind: "background" }]);
+  const path = `/api/workspace-backup/export-jobs/${randomUUID()}`;
+  expect((await post(path, { password: PASSWORD })).status).toBe(202);
+  await expect.poll(async () => (await get(path)).json(), { timeout: 10_000 }).toEqual({ state: "failed", error: OLD_BUSY_LINE, code: "workspace-busy", reasons: [{ kind: "background" }] });
+  expect(maintenance.active).toBe(false);
 });

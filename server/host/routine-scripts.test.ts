@@ -10,6 +10,9 @@ import { CHECK_BOOT_HOLD_MS } from "../routine-check-pacing.ts";
 import type { ScriptTools } from "../routine-script.ts";
 import { RoutineManager, type RoutineInput, type RoutineRun } from "../routines.ts";
 import { createRoutineScripts, sentPrompt, withRoutineScripts } from "./routine-scripts.ts";
+import { WorkspaceBackupMaintenance } from "../workspace-backup-maintenance.ts";
+import { workspaceBusyReasons, type WorkspaceBusyProbe } from "../workspace-busy.ts";
+import { WORKSPACE_BUSY_CODE } from "../../shared/workspace-backup.ts";
 
 const MINUTE = 60_000;
 const dirs: string[] = [];
@@ -186,9 +189,22 @@ describe("a routine's script on the scheduler", () => {
     expect(h.manager.isTicking).toBe(false);
     expect(h.manager.isChecking).toBe(true);
     expect(h.manager.routineById(routine.id)?.scriptRun?.state).toBeUndefined();
+    // The backup gate, asked as the server asks it: refused, and told as background work.
+    const quiet: WorkspaceBusyProbe = { providerFleetReloading: false, providerSignIn: false, browserEngineInstall: false, routinesTicking: false, routinesChecking: false,
+      calendarCallsTicking: false, botWaitsTicking: false, checkBacksTicking: false, teamBoardTicking: false, localVmImageBusy: false, localVmProvisionBusy: false,
+      localVmModeChangeBusy: false, localVmLifecycleBusy: 0, boatLifecycleBusy: 0, computerPreviews: 0, orphanBoatLifecycleBusy: 0, computerProviderConfigTransitions: 0,
+      teamComputerInUse: false, bots: [{ id: "bot", activeTurn: false, waitingOnPerson: false, automation: Boolean(h.manager.activeRunForBot("bot")), computerHeld: false }], groups: [] };
+    const reasons = () => workspaceBusyReasons({ ...quiet, routinesTicking: h.manager.isTicking, routinesChecking: h.manager.isChecking });
+    const gate = new WorkspaceBackupMaintenance(), hooks = { idle: () => !reasons().length, reasons, pause: () => {}, resume: () => {}, flush: async () => {} };
+    let backedUp = 0;
+    expect(quiet.bots[0]!.automation).toBe(false);
+    await expect(gate.run(async () => { backedUp++; }, hooks)).rejects.toMatchObject({ status: 409, code: WORKSPACE_BUSY_CODE, reasons: [{ kind: "background" }] });
+    expect(backedUp).toBe(0);
     release(); await h.drain();
     expect(h.manager.isChecking).toBe(false);
     expect(h.manager.routineById(routine.id)?.scriptRun?.state).toEqual({ type: "build.done" });
+    await gate.run(async () => { backedUp++; }, hooks);
+    expect(backedUp).toBe(1);
   });
 
   it("parks across restart, ignores unrelated events and resumes once with the matching key", async () => {
