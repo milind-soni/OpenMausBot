@@ -280,15 +280,27 @@ export function createTeamSlackHost(deps: TeamSlackHostDeps) {
 
     const created = threadId === undefined;
     if (threadId === undefined) {
-      const task = store.createTask(bot.id, title(input, person), false, undefined, undefined, undefined, undefined, undefined, (made) => {
-        deps.starters.set(made.threadId, person);
-        if (input.audience === "team") { if (personal) messages.channel(made.threadId, true); else deps.shareFromChat(made.threadId, person, input.v === 2 ? input.platform : "slack"); }
-      });
-      if (!task) return refusal(503, "unavailable", "The conversation could not be opened.");
-      threadId = task.threadId;
+      const unavailable = refusal(503, "unavailable", "The conversation could not be opened.");
+      let committed: string | undefined;
+      try {
+        const task = store.createTask(bot.id, title(input, person), false, undefined, undefined, undefined, undefined, undefined, (made) => {
+          committed = made.threadId;
+          deps.starters.set(made.threadId, person);
+          if (input.audience !== "team") return;
+          if (personal) messages.channel(made.threadId, true);
+          else deps.shareFromChat(made.threadId, person, input.v === 2 ? input.platform : "slack");
+        });
+        if (!task) return unavailable;
+        threadId = task.threadId;
+      } catch (error) {
+        if (!committed) throw error;
+        deps.discard(bot.id, committed);
+        if (personal) messages.channel(committed, false);
+        return unavailable;
+      }
       if (!personal && deps.audienceOf(threadId) !== wanted) {
         deps.discard(bot.id, threadId);
-        return refusal(503, "unavailable", "The conversation could not be opened.");
+        return unavailable;
       }
     }
     let receipt: DirectSendReceipt;

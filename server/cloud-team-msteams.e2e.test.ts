@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmdirSync } from "node:fs";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
 import { CONVERSATION_SHARES_FILE } from "./host/conversation-shares.ts";
@@ -24,6 +24,24 @@ beforeAll(async () => {
   scout = created.body.bot;
 }, hostTimeout(180_000));
 afterAll(async () => { await world?.close(); });
+
+it("discards a new thread if saving its share fails and accepts a retry once", async () => {
+  const file = world.data(CONVERSATION_SHARES_FILE);
+  const before = (await bot(writer)).tasks.map(task => task.threadId);
+  const input = ask("channel", "Any news?", { id: scout.id });
+  mkdirSync(file);
+  try {
+    expect(await as(writer, "POST", messages, input)).toMatchObject({ status: 503, body: { code: "unavailable" } });
+    expect((await bot(writer)).tasks.map(task => task.threadId)).toEqual(before);
+  } finally {
+    rmdirSync(file);
+  }
+  const retry = await as(writer, "POST", messages, input);
+  expect(retry.status).toBe(202);
+  await world.finished(input.id);
+  expect((await bot(writer)).tasks).toHaveLength(before.length + 1);
+  expect(Object.keys(JSON.parse(readFileSync(file, "utf8")))).toEqual([retry.body.conversationId]);
+}, hostTimeout(90_000));
 
 it("shares channel threads with the team without replacing the bot's main chat", async () => {
   for (const named of [true, false]) {

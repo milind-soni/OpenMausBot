@@ -44,11 +44,12 @@ export function createConversationShares(deps: { dataDir: string; team: boolean 
   }
   const keys = () => new Set(Object.entries(shares).filter(([, share]) => share.with !== "team").map(([threadId]) => shareKey(threadId)));
   let shareKeys = keys();
-  const save = () => {
-    const entries = Object.entries(shares);
-    if (entries.length > MAX_SHARES) shares = Object.fromEntries(entries.slice(-MAX_SHARES));
+  const save = (next = shares) => {
+    const entries = Object.entries(next);
+    if (entries.length > MAX_SHARES) next = Object.fromEntries(entries.slice(-MAX_SHARES));
+    writeFileAtomic(file, `${JSON.stringify(next)}\n`, { mode: 0o600 });
+    shares = next;
     shareKeys = keys();
-    writeFileAtomic(file, `${JSON.stringify(shares)}\n`, { mode: 0o600 });
   };
 
   return {
@@ -93,8 +94,7 @@ export function createConversationShares(deps: { dataDir: string; team: boolean 
       const earlier = shares[threadId];
       const before = earlier && earlier.with !== "team" ? { with: earlier.with, at: earlier.at } : undefined;
       const share = shareSchema.parse({ owner, with: to, at, ...(before ? { before } : {}), ...(app ? { from: "slack" } : {}), ...(app === "msteams" ? { app } : {}) });
-      shares[threadId] = share;
-      save();
+      save({ ...shares, [threadId]: share });
       return share;
     },
     /** Someone left: a conversation they shared with one person becomes that person's, one shared with them becomes its
