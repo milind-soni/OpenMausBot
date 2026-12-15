@@ -88,11 +88,9 @@ function startsNewDisplay(parts: string[], index: number, boundary: "ambiguous" 
   if (/^#{1,6}[ \t]/.test(after.trimStart()) || LIST_LABEL.test(after)) return true;
   if (!padded) return false;
   const following = parts[index + 3];
-  if (following !== undefined && after.trim()) {
-    const hasLaterPair = parts[index + 4] !== undefined && following.trim() !== ""
-      && !following.includes("\u0000OMB_CODE_") && !LIST_LABEL.test(following);
-    const prose = /^\r?\n[ \t]*\r?\n/.test(after) || /^\s*\p{Lu}\p{Ll}+[ \t]+\p{Ll}/u.test(after);
-    if (!hasLaterPair || !prose) return false;
+  if (following !== undefined && after.trim() && !/^\s*\p{Lu}\p{Ll}+[ \t]+\p{Ll}/u.test(after)) {
+    if (!/^\r?\n[ \t]*\r?\n/.test(after) || parts[index + 4] === undefined) return false;
+    if (!following.trim() || following.includes("\u0000OMB_CODE_") || LIST_LABEL.test(following)) return false;
   }
   if (boundary === "words") return proseList || !/^\p{L}{3,}$/u.test(next.trim());
   if (WORDS.test(next)) return false;
