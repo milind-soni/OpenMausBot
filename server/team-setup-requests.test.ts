@@ -343,6 +343,24 @@ describe("reviewed Chief team setup", () => {
     expect(h.deleteBot).toHaveBeenCalledTimes(1);
   });
 
+  it("recovers the cleanup warning if the approval card was never saved", async () => {
+    const h = harness();
+    const proposal = h.service.proposeDeletion({ botId: h.chief.id, threadId: h.chief.threadId, targetBotId: h.peer.id, reason: "remove" });
+    const request = h.messages[0].card!.teamSetupRequest!;
+    const warning = "The working folder could not be removed";
+    await h.deleteBot(h.peer.id, () => {}, request);
+    h.service.recordDeletionNotice(request, warning);
+    expect(h.messages[0].card!.answered).toBeUndefined();
+    expect((await h.resolve(proposal.requestId))?.result).toMatchObject({ state: "applied", error: warning });
+    expect(h.messages[0].card).toMatchObject({ answered: "allow", held: warning });
+    expect(h.deleteBot).toHaveBeenCalledTimes(1);
+
+    const latest = { requestId: "another", result: { state: "applied" as const, newTeams: [], bots: [] } };
+    h.chief.lastTeamSetupReceipt = latest;
+    h.service.recordDeletionNotice(request, warning);
+    expect(h.chief.lastTeamSetupReceipt).toBe(latest);
+  });
+
   it("reports storage failure without claiming application", async () => {
     const h = harness(); h.apply.mockImplementation(() => { throw new Error("fixture disk full"); });
     const request = h.propose([specialist("Mira", "Work")]);

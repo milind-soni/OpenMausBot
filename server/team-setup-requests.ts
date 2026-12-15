@@ -396,6 +396,18 @@ export class TeamSetupRequestService {
     return result;
   }
 
+  /** The deletion receipt can outlive a crash before the approval card is updated. */
+  recordDeletionNotice(request: TeamSetupRequest, notice: string): void {
+    const { store } = this.options;
+    const receipt = store.bot(request.botId)?.lastTeamSetupReceipt;
+    if (!request.deletion || receipt?.requestId !== request.requestId) return;
+    try {
+      store.patchBot(request.botId, { lastTeamSetupReceipt: { ...receipt, result: { ...receipt.result, error: notice } } });
+    } catch {
+      console.warn("team setup: could not save the deletion warning");
+    }
+  }
+
   private async apply(request: TeamSetupRequest, immediate = false, canCommit?: () => boolean): Promise<TeamSetupResult> {
     const receipt = this.options.store.bot(request.botId)?.lastTeamSetupReceipt;
     if (receipt?.requestId === request.requestId) return receipt.result;
