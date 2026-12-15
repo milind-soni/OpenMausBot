@@ -5478,7 +5478,9 @@
       "chat.notice.teamCloudNotSignedInResends": "0f39d67ecf862ae8aea33e8ac462bd992abaff593ec00c401b1dcc787ad7c7df",
       "chat.error.teamCloudSignInBelow": "c422bf748927b714711ed0d810becf92cc01999a42faab5d185a9b36e6165775",
       "chat.cloudSignIn.lineTeam": "0e22edea275279dc82a0b1bc5080f5e62bb52ddebbfec28d16cfba2a3f8086d5",
-      "cloudSetup.engine.signInHintTeam": "4ed28eaffc329adc4a906e0836187aec563a412ebbf25681b633ecbf906bf376"
+      "cloudSetup.engine.signInHintTeam": "4ed28eaffc329adc4a906e0836187aec563a412ebbf25681b633ecbf906bf376",
+      "point.chip.area": "ebeac1b5f611217219667c0df7324c361aa2a264cdfa7ce1c0f683cfd146bbb2",
+      "native.menu.pointAt": "b40b1deeb41dff2ee87f4b52a61f5c598ea2efb392e36188fc20d40cbd2daccb"
     },
     "es": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -13070,7 +13072,9 @@
       "chat.notice.teamCloudNotSignedInResends": "0f39d67ecf862ae8aea33e8ac462bd992abaff593ec00c401b1dcc787ad7c7df",
       "chat.error.teamCloudSignInBelow": "c422bf748927b714711ed0d810becf92cc01999a42faab5d185a9b36e6165775",
       "chat.cloudSignIn.lineTeam": "0e22edea275279dc82a0b1bc5080f5e62bb52ddebbfec28d16cfba2a3f8086d5",
-      "cloudSetup.engine.signInHintTeam": "4ed28eaffc329adc4a906e0836187aec563a412ebbf25681b633ecbf906bf376"
+      "cloudSetup.engine.signInHintTeam": "4ed28eaffc329adc4a906e0836187aec563a412ebbf25681b633ecbf906bf376",
+      "point.chip.area": "ebeac1b5f611217219667c0df7324c361aa2a264cdfa7ce1c0f683cfd146bbb2",
+      "native.menu.pointAt": "b40b1deeb41dff2ee87f4b52a61f5c598ea2efb392e36188fc20d40cbd2daccb"
     },
     "fr": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -18083,7 +18087,9 @@
       "chat.notice.teamCloudNotSignedInResends": "0f39d67ecf862ae8aea33e8ac462bd992abaff593ec00c401b1dcc787ad7c7df",
       "chat.error.teamCloudSignInBelow": "c422bf748927b714711ed0d810becf92cc01999a42faab5d185a9b36e6165775",
       "chat.cloudSignIn.lineTeam": "0e22edea275279dc82a0b1bc5080f5e62bb52ddebbfec28d16cfba2a3f8086d5",
-      "cloudSetup.engine.signInHintTeam": "4ed28eaffc329adc4a906e0836187aec563a412ebbf25681b633ecbf906bf376"
+      "cloudSetup.engine.signInHintTeam": "4ed28eaffc329adc4a906e0836187aec563a412ebbf25681b633ecbf906bf376",
+      "point.chip.area": "ebeac1b5f611217219667c0df7324c361aa2a264cdfa7ce1c0f683cfd146bbb2",
+      "native.menu.pointAt": "b40b1deeb41dff2ee87f4b52a61f5c598ea2efb392e36188fc20d40cbd2daccb"
     },
     "hi": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -22953,7 +22959,9 @@
       "chat.notice.teamCloudNotSignedInResends": "0f39d67ecf862ae8aea33e8ac462bd992abaff593ec00c401b1dcc787ad7c7df",
       "chat.error.teamCloudSignInBelow": "c422bf748927b714711ed0d810becf92cc01999a42faab5d185a9b36e6165775",
       "chat.cloudSignIn.lineTeam": "0e22edea275279dc82a0b1bc5080f5e62bb52ddebbfec28d16cfba2a3f8086d5",
-      "cloudSetup.engine.signInHintTeam": "4ed28eaffc329adc4a906e0836187aec563a412ebbf25681b633ecbf906bf376"
+      "cloudSetup.engine.signInHintTeam": "4ed28eaffc329adc4a906e0836187aec563a412ebbf25681b633ecbf906bf376",
+      "point.chip.area": "ebeac1b5f611217219667c0df7324c361aa2a264cdfa7ce1c0f683cfd146bbb2",
+      "native.menu.pointAt": "b40b1deeb41dff2ee87f4b52a61f5c598ea2efb392e36188fc20d40cbd2daccb"
     },
     "ja": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -36537,7 +36545,9 @@
       "cloudSetup.engine.signInHintTeam": "4ed28eaffc329adc4a906e0836187aec563a412ebbf25681b633ecbf906bf376",
       "chat.notice.claudeLimitNoPlanResets": "eef339667163190bea813abce9a4903fd56127bc633efdbbd389616eb806b907",
       "chat.notice.claudeLimitNoPlanSaid": "bf8a322ae734ee087963497eb847e89f452b96515fe2fc83dfdee2ba63a21142",
-      "chat.notice.claudeLimitNoPlan": "7d3caf0877bd2e5419aa52b2a94874622757904b12f1fb63efa016bb8ceda194"
+      "chat.notice.claudeLimitNoPlan": "7d3caf0877bd2e5419aa52b2a94874622757904b12f1fb63efa016bb8ceda194",
+      "point.chip.area": "ebeac1b5f611217219667c0df7324c361aa2a264cdfa7ce1c0f683cfd146bbb2",
+      "native.menu.pointAt": "b40b1deeb41dff2ee87f4b52a61f5c598ea2efb392e36188fc20d40cbd2daccb"
     },
     "pt-br": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -50789,7 +50799,9 @@
       "cloudSetup.engine.signInHintTeam": "4ed28eaffc329adc4a906e0836187aec563a412ebbf25681b633ecbf906bf376",
       "chat.notice.claudeLimitNoPlanResets": "eef339667163190bea813abce9a4903fd56127bc633efdbbd389616eb806b907",
       "chat.notice.claudeLimitNoPlanSaid": "bf8a322ae734ee087963497eb847e89f452b96515fe2fc83dfdee2ba63a21142",
-      "chat.notice.claudeLimitNoPlan": "7d3caf0877bd2e5419aa52b2a94874622757904b12f1fb63efa016bb8ceda194"
+      "chat.notice.claudeLimitNoPlan": "7d3caf0877bd2e5419aa52b2a94874622757904b12f1fb63efa016bb8ceda194",
+      "point.chip.area": "ebeac1b5f611217219667c0df7324c361aa2a264cdfa7ce1c0f683cfd146bbb2",
+      "native.menu.pointAt": "b40b1deeb41dff2ee87f4b52a61f5c598ea2efb392e36188fc20d40cbd2daccb"
     },
     "zh": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -63888,7 +63900,9 @@
       "cloudSetup.engine.signInHintTeam": "4ed28eaffc329adc4a906e0836187aec563a412ebbf25681b633ecbf906bf376",
       "chat.notice.claudeLimitNoPlanResets": "eef339667163190bea813abce9a4903fd56127bc633efdbbd389616eb806b907",
       "chat.notice.claudeLimitNoPlanSaid": "bf8a322ae734ee087963497eb847e89f452b96515fe2fc83dfdee2ba63a21142",
-      "chat.notice.claudeLimitNoPlan": "7d3caf0877bd2e5419aa52b2a94874622757904b12f1fb63efa016bb8ceda194"
+      "chat.notice.claudeLimitNoPlan": "7d3caf0877bd2e5419aa52b2a94874622757904b12f1fb63efa016bb8ceda194",
+      "point.chip.area": "ebeac1b5f611217219667c0df7324c361aa2a264cdfa7ce1c0f683cfd146bbb2",
+      "native.menu.pointAt": "b40b1deeb41dff2ee87f4b52a61f5c598ea2efb392e36188fc20d40cbd2daccb"
     },
     "zh-tw": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -77716,7 +77730,9 @@
       "cloudSetup.engine.signInHintTeam": "4ed28eaffc329adc4a906e0836187aec563a412ebbf25681b633ecbf906bf376",
       "chat.notice.claudeLimitNoPlanResets": "eef339667163190bea813abce9a4903fd56127bc633efdbbd389616eb806b907",
       "chat.notice.claudeLimitNoPlanSaid": "bf8a322ae734ee087963497eb847e89f452b96515fe2fc83dfdee2ba63a21142",
-      "chat.notice.claudeLimitNoPlan": "7d3caf0877bd2e5419aa52b2a94874622757904b12f1fb63efa016bb8ceda194"
+      "chat.notice.claudeLimitNoPlan": "7d3caf0877bd2e5419aa52b2a94874622757904b12f1fb63efa016bb8ceda194",
+      "point.chip.area": "ebeac1b5f611217219667c0df7324c361aa2a264cdfa7ce1c0f683cfd146bbb2",
+      "native.menu.pointAt": "b40b1deeb41dff2ee87f4b52a61f5c598ea2efb392e36188fc20d40cbd2daccb"
     },
     "uk": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -82999,7 +83015,9 @@
       "chat.notice.teamCloudNotSignedInResends": "0f39d67ecf862ae8aea33e8ac462bd992abaff593ec00c401b1dcc787ad7c7df",
       "chat.error.teamCloudSignInBelow": "c422bf748927b714711ed0d810becf92cc01999a42faab5d185a9b36e6165775",
       "chat.cloudSignIn.lineTeam": "0e22edea275279dc82a0b1bc5080f5e62bb52ddebbfec28d16cfba2a3f8086d5",
-      "cloudSetup.engine.signInHintTeam": "4ed28eaffc329adc4a906e0836187aec563a412ebbf25681b633ecbf906bf376"
+      "cloudSetup.engine.signInHintTeam": "4ed28eaffc329adc4a906e0836187aec563a412ebbf25681b633ecbf906bf376",
+      "point.chip.area": "ebeac1b5f611217219667c0df7324c361aa2a264cdfa7ce1c0f683cfd146bbb2",
+      "native.menu.pointAt": "b40b1deeb41dff2ee87f4b52a61f5c598ea2efb392e36188fc20d40cbd2daccb"
     },
     "vi": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -90266,7 +90284,9 @@
       "cloudSetup.engine.signInHintTeam": "4ed28eaffc329adc4a906e0836187aec563a412ebbf25681b633ecbf906bf376",
       "chat.notice.claudeLimitNoPlanResets": "eef339667163190bea813abce9a4903fd56127bc633efdbbd389616eb806b907",
       "chat.notice.claudeLimitNoPlanSaid": "bf8a322ae734ee087963497eb847e89f452b96515fe2fc83dfdee2ba63a21142",
-      "chat.notice.claudeLimitNoPlan": "7d3caf0877bd2e5419aa52b2a94874622757904b12f1fb63efa016bb8ceda194"
+      "chat.notice.claudeLimitNoPlan": "7d3caf0877bd2e5419aa52b2a94874622757904b12f1fb63efa016bb8ceda194",
+      "point.chip.area": "ebeac1b5f611217219667c0df7324c361aa2a264cdfa7ce1c0f683cfd146bbb2",
+      "native.menu.pointAt": "b40b1deeb41dff2ee87f4b52a61f5c598ea2efb392e36188fc20d40cbd2daccb"
     },
     "tr": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -97349,7 +97369,9 @@
       "chat.notice.teamCloudNotSignedInResends": "0f39d67ecf862ae8aea33e8ac462bd992abaff593ec00c401b1dcc787ad7c7df",
       "chat.error.teamCloudSignInBelow": "c422bf748927b714711ed0d810becf92cc01999a42faab5d185a9b36e6165775",
       "chat.cloudSignIn.lineTeam": "0e22edea275279dc82a0b1bc5080f5e62bb52ddebbfec28d16cfba2a3f8086d5",
-      "cloudSetup.engine.signInHintTeam": "4ed28eaffc329adc4a906e0836187aec563a412ebbf25681b633ecbf906bf376"
+      "cloudSetup.engine.signInHintTeam": "4ed28eaffc329adc4a906e0836187aec563a412ebbf25681b633ecbf906bf376",
+      "point.chip.area": "ebeac1b5f611217219667c0df7324c361aa2a264cdfa7ce1c0f683cfd146bbb2",
+      "native.menu.pointAt": "b40b1deeb41dff2ee87f4b52a61f5c598ea2efb392e36188fc20d40cbd2daccb"
     },
     "pl": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -105628,7 +105650,9 @@
       "chat.notice.teamCloudNotSignedInResends": "0f39d67ecf862ae8aea33e8ac462bd992abaff593ec00c401b1dcc787ad7c7df",
       "chat.error.teamCloudSignInBelow": "c422bf748927b714711ed0d810becf92cc01999a42faab5d185a9b36e6165775",
       "chat.cloudSignIn.lineTeam": "0e22edea275279dc82a0b1bc5080f5e62bb52ddebbfec28d16cfba2a3f8086d5",
-      "cloudSetup.engine.signInHintTeam": "4ed28eaffc329adc4a906e0836187aec563a412ebbf25681b633ecbf906bf376"
+      "cloudSetup.engine.signInHintTeam": "4ed28eaffc329adc4a906e0836187aec563a412ebbf25681b633ecbf906bf376",
+      "point.chip.area": "ebeac1b5f611217219667c0df7324c361aa2a264cdfa7ce1c0f683cfd146bbb2",
+      "native.menu.pointAt": "b40b1deeb41dff2ee87f4b52a61f5c598ea2efb392e36188fc20d40cbd2daccb"
     },
     "ru": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -113958,7 +113982,9 @@
       "chat.notice.teamCloudNotSignedInResends": "0f39d67ecf862ae8aea33e8ac462bd992abaff593ec00c401b1dcc787ad7c7df",
       "chat.error.teamCloudSignInBelow": "c422bf748927b714711ed0d810becf92cc01999a42faab5d185a9b36e6165775",
       "chat.cloudSignIn.lineTeam": "0e22edea275279dc82a0b1bc5080f5e62bb52ddebbfec28d16cfba2a3f8086d5",
-      "cloudSetup.engine.signInHintTeam": "4ed28eaffc329adc4a906e0836187aec563a412ebbf25681b633ecbf906bf376"
+      "cloudSetup.engine.signInHintTeam": "4ed28eaffc329adc4a906e0836187aec563a412ebbf25681b633ecbf906bf376",
+      "point.chip.area": "ebeac1b5f611217219667c0df7324c361aa2a264cdfa7ce1c0f683cfd146bbb2",
+      "native.menu.pointAt": "b40b1deeb41dff2ee87f4b52a61f5c598ea2efb392e36188fc20d40cbd2daccb"
     },
     "it": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -127720,7 +127746,9 @@
       "cloudSetup.engine.signInHintTeam": "4ed28eaffc329adc4a906e0836187aec563a412ebbf25681b633ecbf906bf376",
       "chat.notice.claudeLimitNoPlanResets": "eef339667163190bea813abce9a4903fd56127bc633efdbbd389616eb806b907",
       "chat.notice.claudeLimitNoPlanSaid": "bf8a322ae734ee087963497eb847e89f452b96515fe2fc83dfdee2ba63a21142",
-      "chat.notice.claudeLimitNoPlan": "7d3caf0877bd2e5419aa52b2a94874622757904b12f1fb63efa016bb8ceda194"
+      "chat.notice.claudeLimitNoPlan": "7d3caf0877bd2e5419aa52b2a94874622757904b12f1fb63efa016bb8ceda194",
+      "point.chip.area": "ebeac1b5f611217219667c0df7324c361aa2a264cdfa7ce1c0f683cfd146bbb2",
+      "native.menu.pointAt": "b40b1deeb41dff2ee87f4b52a61f5c598ea2efb392e36188fc20d40cbd2daccb"
     },
     "ko": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -136517,7 +136545,9 @@
       "chat.notice.teamCloudNotSignedInResends": "0f39d67ecf862ae8aea33e8ac462bd992abaff593ec00c401b1dcc787ad7c7df",
       "chat.error.teamCloudSignInBelow": "c422bf748927b714711ed0d810becf92cc01999a42faab5d185a9b36e6165775",
       "chat.cloudSignIn.lineTeam": "0e22edea275279dc82a0b1bc5080f5e62bb52ddebbfec28d16cfba2a3f8086d5",
-      "cloudSetup.engine.signInHintTeam": "4ed28eaffc329adc4a906e0836187aec563a412ebbf25681b633ecbf906bf376"
+      "cloudSetup.engine.signInHintTeam": "4ed28eaffc329adc4a906e0836187aec563a412ebbf25681b633ecbf906bf376",
+      "point.chip.area": "ebeac1b5f611217219667c0df7324c361aa2a264cdfa7ce1c0f683cfd146bbb2",
+      "native.menu.pointAt": "b40b1deeb41dff2ee87f4b52a61f5c598ea2efb392e36188fc20d40cbd2daccb"
     },
     "th": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -149634,7 +149664,9 @@
       "cloudSetup.engine.signInHintTeam": "4ed28eaffc329adc4a906e0836187aec563a412ebbf25681b633ecbf906bf376",
       "chat.notice.claudeLimitNoPlanResets": "eef339667163190bea813abce9a4903fd56127bc633efdbbd389616eb806b907",
       "chat.notice.claudeLimitNoPlanSaid": "bf8a322ae734ee087963497eb847e89f452b96515fe2fc83dfdee2ba63a21142",
-      "chat.notice.claudeLimitNoPlan": "7d3caf0877bd2e5419aa52b2a94874622757904b12f1fb63efa016bb8ceda194"
+      "chat.notice.claudeLimitNoPlan": "7d3caf0877bd2e5419aa52b2a94874622757904b12f1fb63efa016bb8ceda194",
+      "point.chip.area": "ebeac1b5f611217219667c0df7324c361aa2a264cdfa7ce1c0f683cfd146bbb2",
+      "native.menu.pointAt": "b40b1deeb41dff2ee87f4b52a61f5c598ea2efb392e36188fc20d40cbd2daccb"
     },
     "fa": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -152386,7 +152418,9 @@
       "automations.missedRuns.cloud": "1aaf01ef2cbb4b6d50a9f80ae4e6ab61aabd3a6bc19006d8b6c8586683f887c7",
       "automations.missedRuns.addCloud": "272062ee9695192899bc73767f3fede56786e55a5f1c981c7543efb50b46f08e",
       "automations.missedRuns.notNow": "a0e63d7c7125d29af84d6919af5550529be77c327324940c98c4b2cb13a99c8c",
-      "cloudCopy.settings.group": "e0cb7c437f2fe6555dd0772d90b4981f0e17247b67577e8ebd1f4301c7ecf10e"
+      "cloudCopy.settings.group": "e0cb7c437f2fe6555dd0772d90b4981f0e17247b67577e8ebd1f4301c7ecf10e",
+      "point.chip.area": "ebeac1b5f611217219667c0df7324c361aa2a264cdfa7ce1c0f683cfd146bbb2",
+      "native.menu.pointAt": "b40b1deeb41dff2ee87f4b52a61f5c598ea2efb392e36188fc20d40cbd2daccb"
     },
     "id": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -166281,7 +166315,9 @@
       "cloudSetup.engine.signInHintTeam": "4ed28eaffc329adc4a906e0836187aec563a412ebbf25681b633ecbf906bf376",
       "chat.notice.claudeLimitNoPlanResets": "eef339667163190bea813abce9a4903fd56127bc633efdbbd389616eb806b907",
       "chat.notice.claudeLimitNoPlanSaid": "bf8a322ae734ee087963497eb847e89f452b96515fe2fc83dfdee2ba63a21142",
-      "chat.notice.claudeLimitNoPlan": "7d3caf0877bd2e5419aa52b2a94874622757904b12f1fb63efa016bb8ceda194"
+      "chat.notice.claudeLimitNoPlan": "7d3caf0877bd2e5419aa52b2a94874622757904b12f1fb63efa016bb8ceda194",
+      "point.chip.area": "ebeac1b5f611217219667c0df7324c361aa2a264cdfa7ce1c0f683cfd146bbb2",
+      "native.menu.pointAt": "b40b1deeb41dff2ee87f4b52a61f5c598ea2efb392e36188fc20d40cbd2daccb"
     }
   }
 }

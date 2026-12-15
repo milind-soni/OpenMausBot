@@ -8812,5 +8812,7 @@
   "point.recording.step.app": "{what}(으)로 전환",
   "point.recording.step.point": "{what} 가리킴",
   "point.recording.step.pointHere": "여기를 가리킴",
-  "native.point.stopRecording": "중지"
+  "native.point.stopRecording": "중지",
+  "point.chip.area": "영역",
+  "native.menu.pointAt": "무언가 가리키기"
 }

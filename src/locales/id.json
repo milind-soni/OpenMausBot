@@ -13911,5 +13911,7 @@
   "point.recording.step.app": "Beralih ke {what}",
   "point.recording.step.point": "Menunjuk {what}",
   "point.recording.step.pointHere": "Menunjuk ke sini",
-  "native.point.stopRecording": "Berhenti"
+  "native.point.stopRecording": "Berhenti",
+  "point.chip.area": "Sebuah area",
+  "native.menu.pointAt": "Tunjuk sesuatu"
 }

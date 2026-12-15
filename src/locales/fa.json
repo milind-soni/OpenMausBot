@@ -2772,5 +2772,7 @@
   "backup.busy.botMany": "{count} بات",
   "backup.waitExport.action": "خروجی گرفتن پس از تمام شدن کارشان",
   "backup.waitExport.waiting": "وقتی کار بات‌هایتان تمام شود خروجی گرفته می‌شود.",
-  "backup.waitExport.gaveUp": "بات‌های شما پس از ۳۰ دقیقه هنوز مشغول بودند، پس پشتیبانی گرفته نشد. بعداً دوباره امتحان کنید."
+  "backup.waitExport.gaveUp": "بات‌های شما پس از ۳۰ دقیقه هنوز مشغول بودند، پس پشتیبانی گرفته نشد. بعداً دوباره امتحان کنید.",
+  "point.chip.area": "یک ناحیه",
+  "native.menu.pointAt": "به چیزی اشاره کن"
 }
