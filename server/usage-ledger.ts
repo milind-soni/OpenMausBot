@@ -3,6 +3,7 @@ import { personOf } from "./usage-attribution.ts";
 import { closeSync, fstatSync, openSync, readdirSync, readFileSync } from "node:fs";
 import { appendFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
+import { OPENCODE_GO_MODEL_PREFIX, typedOpenCodeModel } from "../shared/opencode-model-id.ts";
 import type { TraceParent, TraceStatus, TraceUsageStatus } from "../shared/usage-trace.ts";
 import type { ResolvedSender } from "../shared/wire.ts";
 import type { CostSource } from "./model-prices.ts";
@@ -380,6 +381,28 @@ export function isOnPlanRow(
   if (!cache) return onPlan(row.instanceId);
   if (!cache.has(row.instanceId)) cache.set(row.instanceId, onPlan(row.instanceId));
   return cache.get(row.instanceId)!;
+}
+
+/** OpenCode runs Go subscription models and pay-per-use ones (Zen, provider keys) on one sign-in, so its turns take
+ * their billing from the model rather than from the engine. */
+export function openCodeBilling(row: Pick<UsageRow, "driverKind" | "model">): UsageBilling | undefined {
+  if (row.driverKind !== "opencodeGo") return undefined;
+  const model = typedOpenCodeModel(row.model) ?? row.model;
+  if (!model.includes("/")) return undefined;
+  return model.startsWith(OPENCODE_GO_MODEL_PREFIX) ? "subscription" : "metered";
+}
+
+/** Billing for a turn whose chosen engine is OpenCode, from what actually ran: an image turn can run on another engine
+ * (billed as that engine is), and OpenCode runs an offered default when the saved model is gone and reports it. */
+export function openCodeTurnBilling(
+  chosen: Pick<UsageRow, "driverKind" | "instanceId" | "model">,
+  ran: { instanceId: string; turnId?: string; billing?: UsageBilling },
+  reported?: { instanceId?: string; turnId?: string; model: string },
+): UsageBilling | undefined {
+  if (chosen.driverKind !== "opencodeGo") return undefined;
+  if (ran.instanceId !== chosen.instanceId) return ran.billing ?? "metered";
+  const model = reported && reported.instanceId === ran.instanceId && reported.turnId === ran.turnId ? reported.model : chosen.model;
+  return openCodeBilling({ driverKind: chosen.driverKind, model });
 }
 
 /** A turn split into a row per model counts once: true for its first row seen, and for any row without a turnId. */
