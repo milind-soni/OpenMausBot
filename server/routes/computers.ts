@@ -401,11 +401,11 @@ export function createComputerRoutes(deps: ComputerRouteDeps): RouteHandler {
         const locked = Boolean(stdout.trim());
         if (method === "PUT") {
           const previous = await savedFolders(target);
-          if (JSON.stringify(previous) !== JSON.stringify(body?.previous) ||
-              locked || busy() || store.bot(bot.id)?.computer !== "vm" || localVmMode(cfg) !== "per-bot") {
+          const canSave = () => !busy() && store.bot(bot.id)?.computer === "vm" && localVmMode(cfg) === "per-bot";
+          if (locked || !canSave() || JSON.stringify(previous) !== JSON.stringify(body?.previous)) {
             return json(res, 409, { error: "Desktop already exists or is changing" });
           }
-          await saveDesktopFolders(target, body?.folders);
+          await saveDesktopFolders(target, body?.folders, canSave);
         }
         return json(res, 200, { folders: await savedFolders(target), locked });
       } catch {

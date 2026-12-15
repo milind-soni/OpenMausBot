@@ -9017,7 +9017,6 @@ async function deleteBotWithLifecycle(botId: string, revalidate: () => void = ()
             localVmIdles.delete(localVmCleanup.target.key);
             localVmLeases.forget(localVmCleanup.target.key);
           }
-          await forgetDesktopFolders(perBotLocalVmTarget(bot.id));
           // Invalidate every bot-callable bearer before the first asynchronous teardown step.
           for (const task of store.tasks(bot.id)) revokeInternalCapabilitiesForThread(task.threadId);
           await interruptAllDirectThreads(bot.id);
@@ -9043,6 +9042,7 @@ async function deleteBotWithLifecycle(botId: string, revalidate: () => void = ()
           calendarCalls!.removeBot(bot.id);
           browserLive.closeForBot(bot.id);
           cacheKeepWarm.cancelBot(bot.id); warmSummaries.forgetBot(bot.id);
+          await forgetDesktopFolders(target);
           await forgetTemporaryBrowser(bot.id);
           dataSheets.delete(bot.id);
           if (dataEngine.unavailable() === null) await dataEngine.deleteBot(bot.id).catch((error) => console.warn(`data: could not delete ${bot.id}'s database`, error));

@@ -53,6 +53,7 @@ it("refuses sensitive and overlapping shares without replacing the previous list
   const { target, choices, path } = fixture();
   await saveDesktopFolders(target, choices);
   const saved = await savedFolders(target);
+  await expect(saveDesktopFolders(target, [], () => false)).rejects.toThrow();
   for (const denied of [parse(path).root, homedir(), target.workspaceDir, "relative", "/etc", join(path, "missing")]) {
     await expect(saveDesktopFolders(target, [{ path: denied, editable: true }])).rejects.toThrow();
   }
@@ -73,6 +74,7 @@ it("refuses replacement directories and symlinks on rebuild but still allows rev
   await saveDesktopFolders(target, choices);
   renameSync(path, path + "-old");
   mkdirSync(path);
+  await expect(saveDesktopFolders(target, choices)).rejects.toThrow();
   await expect(desktopFolders(target, "docker", local)).rejects.toThrow();
   rmSync(path, { recursive: true });
   symlinkSync(output, path, "junction");

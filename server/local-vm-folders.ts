@@ -76,11 +76,16 @@ async function validate(target: LocalVmTarget, folders: Array<z.infer<typeof cho
   return result;
 }
 
-export async function saveDesktopFolders(target: LocalVmTarget, input: unknown) {
+export async function saveDesktopFolders(target: LocalVmTarget, input: unknown, canSave = () => true) {
   const file = location(target);
   const folders = choice.array().max(16).parse(input);
   await mkdir(dirname(file), { recursive: true, mode: 0o700 });
-  const list = await validate(target, folders);
+  const previous = await grants(target);
+  const list = await validate(target, folders.map(folder => {
+    const current = previous.find(grant => grant.path === folder.path);
+    return current ? { ...current, editable: folder.editable } : folder;
+  }));
+  if (!canSave()) throw new Error("Desktop changed while validating folders");
   writeFileAtomic(file, JSON.stringify(list), { mode: 0o600 });
 }
 
