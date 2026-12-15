@@ -375,7 +375,7 @@ describe("the Extensions menu", () => {
     for (const url of [`chrome-extension://${ID}/options.html`, "chrome://extensions"]) {
       const result = await call("agent_browser_open", { url });
       expect(result.isError).toBe(true);
-      expect(result.content[0]?.text).toContain("Only http(s), about:blank and data: addresses open here");
+      expect(result.content[0]?.text).toContain("Only http(s), about:blank and inert data: addresses open here");
     }
     expect(navigations(chrome()).some((url) => !url?.startsWith("https:"))).toBe(false);
   });

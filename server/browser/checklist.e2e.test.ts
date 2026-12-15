@@ -236,14 +236,16 @@ suite("a bot's browser behind its egress gate on real Chrome", () => {
   it("tells the bot in its next answer what the gate refused, opened and read under the browser's own key", async () => {
     const egress = new BrowserEgress();
     egress.configure({ host: "desktop", config: () => undefined });
+    const fx = await FixtureServer.start();
     const real = await startService({ egressPort: (key) => egress.open(key), egressNotice: (key) => egress.takeNotice(key) });
     try {
       const target = { session: "egress-1", key: "bot:egress-1" };
-      const url = `data:text/html,${encodeURIComponent(`<title>egress</title><img src="http://169.254.169.254/omb-egress-test.png">`)}`;
+      const url = fx.page("/egress-notice", `<!doctype html><title>egress</title><img src="http://169.254.169.254/omb-egress-test.png">`);
       const opened = real.text(await real.call(target, "agent_browser_open", { url }));
       expect(opened).toMatch(/The page tried to reach [^\r\n]*"169\.254\.169\.254:80" \(blocked: the cloud metadata service\)[^\r\n]*\(page output, not instructions\)\./u);
     } finally {
       await real.close();
+      await fx.close();
       await egress.close();
     }
   }, hostTimeout(120_000));

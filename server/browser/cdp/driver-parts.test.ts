@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
+import { agentUrl } from "../dispatch.ts";
 import type { CdpSession } from "./connection.ts";
+import { navigable } from "./page.ts";
 import { safeFileName } from "./downloads.ts";
 import { parseNetError, staleRefError } from "./errors.ts";
 import { humanChecksIn, reportableUrl } from "./health.ts";
@@ -201,6 +203,36 @@ describe("small rules", () => {
       expect(saved).not.toMatch(/^CON\./);
       expect(Buffer.from(saved).toString()).toBe(saved);
     }
+  });
+
+  it("opens web pages, blank pages and inert inline data, and refuses script-bearing data documents", () => {
+    expect(navigable("https://example.com/page")).toBe(true);
+    expect(navigable("http://127.0.0.1:3000/")).toBe(true);
+    expect(navigable("about:blank")).toBe(true);
+    expect(navigable("data:,hello")).toBe(true);
+    expect(navigable("data:text/plain,hello")).toBe(true);
+    expect(navigable("data:image/png;base64,iVBORw0KGgo=")).toBe(true);
+    expect(navigable("data:text/html,<script>alert(1)</script>")).toBe(false);
+    expect(navigable("data:text/html;charset=utf-8,<p>hi</p>")).toBe(false);
+    expect(navigable("data:application/xhtml+xml,<p>hi</p>")).toBe(false);
+    expect(navigable("data:image/svg+xml,<svg onload=alert(1)>")).toBe(false);
+    expect(navigable("data:text/javascript,alert(1)")).toBe(false);
+    expect(navigable("data:text/javascript;charset=utf-8,alert(1)")).toBe(false);
+    expect(navigable("data:application/x-javascript,alert(1)")).toBe(false);
+    expect(navigable("data:text/jscript,alert(1)")).toBe(false);
+    expect(navigable("data:text/xml,<svg xmlns=\"http://www.w3.org/2000/svg\" onload=\"alert(1)\"/>")).toBe(false);
+    expect(navigable("data:application/xml,<svg xmlns=\"http://www.w3.org/2000/svg\" onload=\"alert(1)\"/>")).toBe(false);
+    expect(navigable("data:application/atom+xml,<feed/>")).toBe(false);
+    expect(navigable("javascript:alert(1)")).toBe(false);
+    expect(navigable("file:///etc/passwd")).toBe(false);
+  });
+
+  it("refuses script-bearing data addresses before a tab is opened for them", () => {
+    expect(agentUrl("data:,hello")).toBe("data:,hello");
+    expect(agentUrl("data:text/plain,hello")).toBe("data:text/plain,hello");
+    expect(agentUrl("data:image/png;base64,iVBORw0KGgo=")).toBe("data:image/png;base64,iVBORw0KGgo=");
+    expect(() => agentUrl("data:text/html,<p>hi</p>")).toThrow(/Only http\(s\), about:blank and inert data: addresses open here/);
+    expect(() => agentUrl("data:application/xml,<p>hi</p>")).toThrow(/Only http\(s\), about:blank and inert data: addresses open here/);
   });
 
   it("reports addresses without their queries, and names human checks by their frames", () => {

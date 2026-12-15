@@ -70,10 +70,13 @@ const withScheme = (text: string) => /^[a-z][a-z\d+.-]*:\/\//iu.test(text) ? tex
 /** What a bot passed as an address. */
 export function agentUrl(raw: string): string {
   const text = raw.trim();
-  if (text === "about:blank" || /^data:/iu.test(text)) return text;
+  if (text === "about:blank" || /^data:/iu.test(text)) {
+    if (!navigable(text)) throw new DriverError("refused", `Only http(s), about:blank and inert data: addresses open here, not ${text.slice(0, 80)}.`);
+    return text;
+  }
   let url: URL;
   try { url = new URL(withScheme(text)); } catch { throw new DriverError("refused", `${text.slice(0, 200)} is not an address the browser can open.`); }
-  if (!navigable(url.href)) throw new DriverError("refused", `Only http(s), about:blank and data: addresses open here, not ${url.protocol}.`);
+  if (!navigable(url.href)) throw new DriverError("refused", `Only http(s), about:blank and inert data: addresses open here, not ${url.protocol}.`);
   return url.href;
 }
 

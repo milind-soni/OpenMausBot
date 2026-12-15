@@ -60,9 +60,13 @@ export interface PageSnapshot extends Snapshot {
   image?: Screenshot;
 }
 
-/** Agent navigation goes to web pages, blank pages and inline documents only. */
+/** Mediatypes whose data document can run script in the tab. */
+const SCRIPT_BEARING_DATA = /^\s*data\s*:\s*(?:text\/(?:html|xml|javascript|ecmascript|x-javascript|jscript)|application\/(?:xml|xhtml\+xml|javascript|ecmascript|x-javascript)|image\/svg\+xml|[\w.+-]+\/[\w.+-]*\+xml)\s*(?:;|,)/i;
+
+/** Agent navigation goes to web pages, blank pages and inert inline documents only: a `data:` document that can run script (HTML, XHTML, SVG, JavaScript) never opens. */
 export function navigable(url: string): boolean {
-  return /^https?:\/\//i.test(url) || url === "about:blank" || /^data:/i.test(url);
+  if (/^data\s*:/i.test(url)) return !SCRIPT_BEARING_DATA.test(url);
+  return /^https?:\/\//i.test(url) || url === "about:blank";
 }
 
 /** One tab, driven without the Runtime domain. */
@@ -211,7 +215,7 @@ export class CdpPage implements ActionContext, WaitContext {
   }
 
   async navigate(url: string, { readiness = "load", timeoutMs = DEFAULT_NAVIGATION_TIMEOUT_MS, personExtension = false }: NavigateOptions = {}): Promise<NavigationResult> {
-    if (!navigable(url) && !(personExtension && extensionPage(url))) throw new DriverError("refused", `Only http(s), about:blank and data: addresses open here, not ${url.slice(0, 80)}.`);
+    if (!navigable(url) && !(personExtension && extensionPage(url))) throw new DriverError("refused", `Only http(s), about:blank and inert data: addresses open here, not ${url.slice(0, 80)}.`);
     this.#usable();
     await this.bringToFront();
     return this.dialogs.acceptingBeforeUnload(async () => {

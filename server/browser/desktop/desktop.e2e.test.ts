@@ -551,9 +551,9 @@ suite("a bot's browser on a private display", () => {
         return typeof text === "string" ? text : "";
       }, (text) => text.length > 0, 10_000);
     };
-    // The bot's tools open http(s), about:blank and data: only, here as everywhere.
+    // The bot's tools open http(s), about:blank and inert data: only, here as everywhere.
     const refused = real.text(await real.call(filesTarget, "agent_browser_open", { url: `file://${workspace}/report.html` }));
-    expect(refused).toMatch(/Only http\(s\), about:blank and data: addresses open here/);
+    expect(refused).toMatch(/Only http\(s\), about:blank and inert data: addresses open here/);
     expect((await real.call(filesTarget, "agent_browser_open", { url: page })).isError).toBeUndefined();
     startedOnDisplay();
     expect(await shown(real, filesTarget, `file://${workspace}/report.html`)).toContain("the bot's own report");

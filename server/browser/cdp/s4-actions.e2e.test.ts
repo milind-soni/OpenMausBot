@@ -227,9 +227,9 @@ suite("S4 snapshot, refs and actions on real Chrome", () => {
   });
 
   it("revokes refs after navigation even when labels are identical (t3)", async () => {
-    await page.navigate("data:text/html,<button>continue</button>");
+    await open("<button>continue</button>");
     const ref = refOf((await page.snapshot()).tree, "button", "continue");
-    await page.navigate("data:text/html,<button>continue</button><p>new document</p>");
+    await open("<button>continue</button><p>new document</p>");
     await expect(page.click({ ref })).rejects.toMatchObject({ code: "stale-ref" });
   });
 
