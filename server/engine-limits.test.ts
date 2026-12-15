@@ -89,6 +89,21 @@ describe("usage limits a bot reads", () => {
     });
   });
 
+  it("shows a Grok subscription's reported weekly limit and no guessed window when absent", () => {
+    const instances = [instance("personal", "grokAgent", "Grok")];
+    expect(read({ instances, report: report(row("personal", { driver: "grok", plan: null, fiveHour: closed })) })).toEqual([{
+      account: "Grok", engine: "grokAgent", status: "ok", checkedAt: AT,
+      windows: [{ name: "weekly", usedPercent: 70, resetsAt: "2026-11-02T12:00:00.000Z" }],
+    }]);
+    expect(read({ instances })[0]).toMatchObject({ status: "unsupported", windows: [] });
+  });
+
+  it("omits a signed-out Grok subscription even with a cached report", () => {
+    const instances = [instance("personal", "grokAgent", "Grok")];
+    expect(read({ instances, status: () => ({ ...ready, authenticated: false }),
+      report: report(row("personal", { driver: "grok" })) })).toEqual([]);
+  });
+
   it("calls a Grok Build account unsupported and points to Cursor's dashboard, reading nothing", () => {
     const [account] = read({ instances: [instance("grokBuild", "grokBuild", "Grok Build")], report: report() });
     expect(account).toEqual({

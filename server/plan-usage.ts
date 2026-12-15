@@ -13,7 +13,7 @@ import { claudeExtraLabel, claudeModelWindow, claudeScopedWeekly } from "./claud
 import { sealedFixture } from "./env-path.ts";
 import { AntigravityUsageSignedOut, readAntigravityUsage } from "./antigravity-usage.ts";
 
-export type PlanDriver = "claude" | "codex" | "opencode" | "antigravity";
+export type PlanDriver = "claude" | "codex" | "opencode" | "antigravity" | "grok";
 
 export interface PlanWindow {
   available: boolean;
@@ -74,7 +74,6 @@ export interface PlanAccount {
   driver: PlanDriver;
   environment: Record<string, string | undefined>;
   configDir?: string;
-  /** Antigravity only: the account's saved CLI path, resolved as its turns resolve it. */
   cli?: string;
   /** No usage reading: a ChatGPT plan signed in through OpenMausBot has no CLI login on disk, a Claude instance that runs on its own API key has no plan to read, and a Claude instance whose config sets `usageMeter: false` keeps its login unread (a refused turn still fails over). */
   noUsage?: true;
@@ -108,6 +107,7 @@ export interface PlanUsageDeps {
   timeoutMs?: number;
   /** Antigravity's report from its CLI; null when the account's runtime has none to give. */
   antigravity?: (account: PlanAccount) => Promise<unknown>;
+  grok?: (account: PlanAccount) => Promise<unknown>;
 }
 
 export interface CredentialSource {
@@ -138,13 +138,14 @@ const FIVE_HOUR_MAX_SECONDS = 8 * 3600;
 const WEEK_MIN_SECONDS = 5 * 86400;
 const WEEK_MAX_SECONDS = 9 * 86400;
 
-const DRIVER_OF: Record<string, PlanDriver> = { claudeAgent: "claude", codex: "codex", opencodeGo: "opencode", antigravityAgent: "antigravity" };
+const DRIVER_OF: Record<string, PlanDriver> = { claudeAgent: "claude", codex: "codex", opencodeGo: "opencode", antigravityAgent: "antigravity", grokAgent: "grok" };
 
 const PRODUCT_NAME: Record<PlanDriver, string> = {
   claude: "Claude",
   codex: "Codex",
   opencode: "OpenCode",
   antigravity: "Antigravity",
+  grok: "Grok",
 };
 
 export function planAccountsFromInstances(instances: InstanceConfigMap, env: NodeJS.ProcessEnv = process.env): PlanAccount[] {
@@ -153,6 +154,7 @@ export function planAccountsFromInstances(instances: InstanceConfigMap, env: Nod
     const driver = DRIVER_OF[entry.driver];
     if (!driver) continue;
     const config = asRecord(entry.config), configDir = typeof config?.configDir === "string" ? config.configDir : undefined;
+    if (driver === "grok" && (entry.enabled === false || config?.usageMeter === false)) continue;
     const ownCodexHome = driver === "codex" && chatgptAccountSignsInByDevice(config, env, id);
     accounts.push({
       id,
@@ -160,7 +162,7 @@ export function planAccountsFromInstances(instances: InstanceConfigMap, env: Nod
       driver,
       environment: { ...entry.environment, ...(ownCodexHome ? { CODEX_HOME: chatgptAccountHome(id) } : {}) },
       ...(configDir ? { configDir } : {}),
-      ...(driver === "antigravity" && typeof config?.cli === "string" ? { cli: config.cli } : {}),
+      ...((driver === "antigravity" || driver === "grok") && typeof config?.cli === "string" ? { cli: config.cli } : {}),
       // Reading ~/.codex/auth.json for a browser-signed ChatGPT plan would report (and hold it on) another account's limit.
       ...((config?.authMode === "chatgpt-plan" && !ownCodexHome) || (driver === "claude" && (config?.usageMeter === false || config?.requireApiKey === true)) ? { noUsage: true as const } : {}),
     });
@@ -315,6 +317,7 @@ export async function loadPlanUsage(input: {
   env?: NodeJS.ProcessEnv;
   timeoutMs?: number;
   antigravity?: PlanUsageDeps["antigravity"];
+  grok?: PlanUsageDeps["grok"];
 }): Promise<PlanUsageReport> {
   const now = input.now ?? Date.now();
   const key = planUsageCacheKey(input.accounts);
@@ -327,6 +330,10 @@ export async function loadPlanUsage(input: {
     credentials: input.credentials ?? defaultCredentialReader(input.env),
     now: () => now,
     timeoutMs: input.timeoutMs,
+    grok: input.grok ?? (async (account) => {
+      const { readGrokUsage } = await import("./grok-usage.ts");
+      return readGrokUsage(account.cli ?? "grok", { ...(input.env ?? process.env), ...account.environment }, input.timeoutMs ?? PROVIDER_TIMEOUT_MS);
+    }),
     antigravity: input.antigravity ?? ((account) => readAntigravityUsage(account.id, account.cli, { ...(input.env ?? process.env), ...account.environment })),
   });
   cachedReport = { at: now, key, accounts: new Set(input.accounts.map((account) => planUsageCacheKey([account]))), report };
@@ -835,6 +842,7 @@ function okRow(account: PlanAccount, windows: PlanWindows): PlanProviderRow {
 }
 
 async function fetchProvider(account: PlanAccount, deps: PlanUsageDeps): Promise<PlanProviderRow | null> { // null: OpenCode, in every fleet, with no key of its own
+  if (account.driver === "grok") return fetchGrok(account, deps);
   if (account.driver === "antigravity") return fetchAntigravity(account, deps);
   let credential: PlanCredential;
   try {
@@ -849,6 +857,41 @@ async function fetchProvider(account: PlanAccount, deps: PlanUsageDeps): Promise
     return await fetchOpenCode(account, credential.token, deps);
   } catch {
     return errorRow(account, couldNotReach(account.driver));
+  }
+}
+
+function grokFailed(report: Record<string, unknown>): boolean {
+  return Boolean(report.error) || report.ok === false || report.success === false || report.status === "error" || report.status === "failed";
+}
+
+// The CLI schema is unconfirmed. Accept only named windows with explicit percentage units.
+function grokWindow(value: unknown): PlanWindow {
+  const window = asRecord(value);
+  if (!window || grokFailed(window)) return closedWindow();
+  if (window.used_percent !== undefined && window.usedPercent !== undefined && window.used_percent !== window.usedPercent) return closedWindow();
+  if (window.remaining_percent !== undefined && window.remainingPercent !== undefined && window.remaining_percent !== window.remainingPercent) return closedWindow();
+  const used = window.used_percent ?? window.usedPercent;
+  const left = window.remaining_percent ?? window.remainingPercent;
+  const valid = (n: unknown): n is number => typeof n === "number" && n >= 0 && n <= 100;
+  if (used !== undefined && !valid(used)) return closedWindow();
+  if (left !== undefined && !valid(left)) return closedWindow();
+  if (valid(used) && valid(left) && Math.abs(used + left - 100) > 0.001) return closedWindow();
+  const percent = valid(used) ? used : valid(left) ? 100 - left : null;
+  return percent === null ? closedWindow() : openWindow(percent, isoOrNull(window.resets_at ?? window.resetsAt));
+}
+
+async function fetchGrok(account: PlanAccount, deps: PlanUsageDeps): Promise<PlanProviderRow | null> {
+  try {
+    const body = asRecord(await deps.grok?.(account));
+    if (!body || grokFailed(body)) return null;
+    const usage = asRecord(body.usage ?? body.limits ?? body);
+    if (!usage || grokFailed(usage)) return null;
+    const weekly = grokWindow(usage.weekly);
+    const fiveHour = grokWindow(usage.five_hour ?? usage.fiveHour);
+    if (!weekly.available && !fiveHour.available) return null;
+    return okRow(account, { plan: null, weekly, fiveHour, extra: [], models: [] });
+  } catch {
+    return null;
   }
 }
 

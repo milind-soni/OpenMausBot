@@ -346,7 +346,7 @@ export class LimitResetClock {
 
   async refresh(force: boolean): Promise<void> {
     if (this.loading) return this.loading;
-    const accounts = this.options.accounts();
+    const accounts = this.options.accounts().filter((account) => REPORTED_DRIVERS.has(account.driver));
     this.loading = (async () => {
       try {
         if (!accounts.length) { this.checkedAt = this.now(); this.failures = 0; return; }

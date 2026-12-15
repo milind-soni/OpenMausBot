@@ -35,7 +35,7 @@ export interface EngineLimitInstance {
   enabled: boolean;
 }
 
-const REPORTING_DRIVERS: ReadonlySet<string> = new Set(["claudeAgent", "codex", "opencodeGo", "antigravityAgent"]);
+const REPORTING_DRIVERS: ReadonlySet<string> = new Set(["claudeAgent", "codex", "opencodeGo", "antigravityAgent", "grokAgent"]);
 const UNSUPPORTED_WHY = "This AI does not report usage limits to this app.";
 const CHATGPT_PLAN_UNSUPPORTED_WHY = "OpenAI does not expose remaining ChatGPT plan usage to apps signed in with Continue with ChatGPT. ChatGPT shows it on its own Usage page: https://chatgpt.com/#settings/Usage";
 const GROK_BUILD_UNSUPPORTED_WHY = "Grok Build does not report usage limits to this app. Cursor shows the account's usage on its own dashboard: https://cursor.com/dashboard";
@@ -99,6 +99,7 @@ export function engineLimitsFor(input: {
   return input.instances.flatMap((instance): EngineLimitAccount[] => {
     const snapshot = input.status(instance.instanceId);
     if (!instance.enabled || snapshot?.state !== "available") return [];
+    if (instance.driverKind === "grokAgent" && snapshot.authenticated === false) return [];
     if (!accountReadableFrom(input.configs[instance.instanceId], input.turn, input.dataDir)) return [];
     const base = (() => {
       const name = shownName(instance), count = (seen.get(name) ?? 0) + 1;
