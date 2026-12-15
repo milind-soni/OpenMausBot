@@ -51,11 +51,12 @@ describe("clineTierModels", () => {
     expect(await clineTierModels(vi.fn(async () => { throw new Error("network"); }))).toEqual(valid);
   });
 
-  it("clears previously cached options when the provider returns explicit empty arrays", async () => {
-    const empty = await clineTierModels(vi.fn(async () => new Response(JSON.stringify({
-      clinePass: [],
-      free: [],
-    }), { status: 200 })));
+  it("clears previously cached options when the provider returns explicit empty arrays, including BOM-prefixed JSON", async () => {
+    const bomPayload = Buffer.concat([
+      Buffer.from([0xef, 0xbb, 0xbf]),
+      Buffer.from(JSON.stringify({ clinePass: [], free: [] }), "utf8"),
+    ]);
+    const empty = await clineTierModels(vi.fn(async () => new Response(bomPayload, { status: 200 })));
     expect(empty).toEqual([]);
     expect(clinePassModels()).toEqual([]);
   });
