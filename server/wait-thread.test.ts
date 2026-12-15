@@ -1,5 +1,5 @@
 import { automationStatePath } from "./automation-storage.ts";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -17,7 +17,7 @@ function fixture() {
   let now = 1_000_000, state: ThreadWaitState = "working";
   const read = vi.fn(() => state), post = vi.fn((_wait: WaitRecord, _notice: WaitNotice) => true), followUp = vi.fn();
   const make = () => {
-    const manager = new WaitManager({ file, now: () => now, sourceAlive: () => true, botBusy: () => true, threadState: read, post, followUp, showCard: () => "card", settleCard: () => {} });
+    const manager = new WaitManager({ file, now: () => now, sourceAlive: () => true, botBusy: () => true, watchedThreadBusy: () => false, threadState: read, post, followUp, showCard: () => "card", settleCard: () => {} });
     managers.push(manager); return manager;
   };
   const manager = make();
@@ -116,4 +116,25 @@ it("wakes on a secondary request during a pass without waking unrelated waits", 
   const next = f.manager.tick();
   f.state("succeeded"); f.manager.noteThreadChanged("other"); await next;
   expect(f.followUp).toHaveBeenCalledTimes(1);
+});
+
+it("hands a fired thread_idle wait to its automation like any other kind, and keeps it in the event file", async () => {
+  const f = fixture();
+  const created = await f.manager.create({ botId: "owner", threadId: "source", label: "the notes", condition: { kind: "thread_idle", threadId: "target", title: "Release notes" }, automationId: "automation-1" });
+  expect(created).toMatchObject({ state: "created", wait: { automationId: "automation-1", condition: { kind: "thread_idle" } } });
+  expect(JSON.parse(readFileSync(f.file, "utf8")).waits).toEqual([]);
+  expect(JSON.parse(readFileSync(automationStatePath(f.file), "utf8")).waits).toHaveLength(1);
+  await f.manager.tick();
+  expect(f.followUp).toHaveBeenCalledTimes(1);
+  expect(f.followUp.mock.calls[0]![0]).toMatchObject({ automationId: "automation-1", condition: { kind: "thread_idle", threadId: "target" }, ending: { status: "fired" } });
+  expect(f.read).not.toHaveBeenCalled();
+});
+
+it("keeps a plain thread_idle wait in the waits file an older release reads", async () => {
+  const f = fixture();
+  const busy = new WaitManager({ file: f.file, now: () => 1_000_000, sourceAlive: () => true, botBusy: () => true, watchedThreadBusy: () => true, post: f.post, followUp: f.followUp, showCard: () => "card", settleCard: () => {} });
+  managers.push(busy);
+  expect(await busy.create({ botId: "owner", threadId: "source", label: "the notes", condition: { kind: "thread_idle", threadId: "target", title: "Release notes" } })).toMatchObject({ state: "created" });
+  expect(JSON.parse(readFileSync(f.file, "utf8")).waits).toHaveLength(1);
+  expect(existsSync(automationStatePath(f.file))).toBe(false);
 });

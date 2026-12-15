@@ -921,6 +921,8 @@ export class RoutineManager {
   }
 
   get isTicking(): boolean { return this.ticking; }
+  /** A script is running (a routine's check or an event's code): its result is saved when it ends, outside any pass. */
+  get isChecking(): boolean { return this.checking.size > 0; }
   private tickInBackground(): void { this.tick().catch((error) => console.error("routines: a scheduler pass failed", error)); }
 
   start() {

@@ -2379,7 +2379,7 @@ describe("ACP turns (fake CLI)", () => {
       expect(error.text).toMatchObject({ key: "chat.notice.usageLimitResets", params: {
         provider: "Acme", resetsAt: error.limitResetsAt, timeZone: expect.any(String),
       } });
-      expect(error.message).toMatch(/^This Acme account has reached its usage limit \(Acme says: "\[1310\]\[Weekly\/Monthly Limit Exhausted"\), which resets .+\. Until then, switch this bot to another AI\.$/);
+      expect(error.message).toMatch(/^Your Acme usage limit is used up \(Acme says: "\[1310\]\[Weekly\/Monthly Limit Exhausted"\)\. It resets .+\. This is Acme's limit, not your MausBot plan\. Until then, switch this bot to another AI\.$/);
       expect(error.message).not.toMatch(/rate_limit_error|retry-after-ms|request_id/);
       expect(classifyError({ text: error.message }).reason).toBe("quota");
     });

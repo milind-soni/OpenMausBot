@@ -174,6 +174,23 @@ describe("a routine's script on the scheduler", () => {
     expect(h.manager.routineById(routine.id)?.scriptRun?.state).toEqual({ count: 4, type: "invoice.paid" });
   });
 
+  it("says a script is running from an event's start until its result is saved, so a backup waits for it", async () => {
+    const h = harness();
+    const routine = h.create('await tools.app("github", "GITHUB_LIST_WORKFLOW_RUNS_FOR_A_REPOSITORY", {}); return { state: { type: event.type } };', { schedule: { type: "event" } });
+    expect(h.manager.isChecking).toBe(false);
+    let release!: () => void;
+    h.hold.wait = new Promise(resolve => { release = resolve; });
+    h.manager.enqueueEvent(routine.id, { id: "delivery-1", type: "build.done" });
+    expect(h.manager.isChecking).toBe(false);
+    await h.tick();
+    expect(h.manager.isTicking).toBe(false);
+    expect(h.manager.isChecking).toBe(true);
+    expect(h.manager.routineById(routine.id)?.scriptRun?.state).toBeUndefined();
+    release(); await h.drain();
+    expect(h.manager.isChecking).toBe(false);
+    expect(h.manager.routineById(routine.id)?.scriptRun?.state).toEqual({ type: "build.done" });
+  });
+
   it("parks across restart, ignores unrelated events and resumes once with the matching key", async () => {
     const h = harness();
     const routine = h.create("if (!state) return {state: 'waiting', resume: {types:['approved'], key:'42', at:now + 60000}}; return {state:event.type};", { schedule: { type: "event" } });

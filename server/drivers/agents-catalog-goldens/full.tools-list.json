@@ -2287,7 +2287,7 @@
     },
     {
       "name": "wait_until",
-      "description": "Notify this chat. No AI runs while you wait. Hours (default 24, 1-168).",
+      "description": "Notify this chat. No AI runs while you wait. Hours (default 24, 1-168). Never re-check on a timer or wake yourself to poll.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -2308,9 +2308,10 @@
               "process_running",
               "process_gone",
               "bot_idle",
+              "thread_idle",
               "thread_settled"
             ],
-            "description": "url_* uses url and text, file_* path, process_* name or pid, bot_idle bot id or name. thread_settled pins another thread’s current request or given message id. Input waits stay pending."
+            "description": "url_* uses url and text, file_* path, process_* name or pid, bot_idle bot id or name. thread_idle: thread (id from list_threads) has nothing running or queued. thread_settled pins another thread’s current request or given message id. Input waits stay pending."
           },
           "url": {
             "type": "string"
@@ -2448,7 +2449,7 @@
     },
     {
       "name": "check_back",
-      "description": "Come back to this chat later on your own; no one is asked. No args lists; cancel: id or \"all\".",
+      "description": "Come back to this chat later on your own; no one is asked. No args lists; cancel: id or \"all\". To act when something happens, not at a time, use wait_until.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,

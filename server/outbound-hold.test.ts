@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { heldCallsIn } from "../shared/outbound.ts";
 import type { Notification } from "../shared/notification.ts";
 import { flushDecisionLog, readDecisions } from "./decision-log.ts";
 import { asksEveryTime, createOutboundHold, sendsWithoutAsking, UNATTENDED_CANNOT_FETCH, type OutboundHold, type OutboundHoldDeps } from "./outbound-hold.ts";
@@ -58,6 +59,7 @@ function setup(bot: HoldBot) {
     dataDir,
     outboundRequests,
     holdMs: 1_000,
+    activeRoutineRunForThread: () => null,
     connectorThread: () => ({ group: undefined }),
     activeGroupTurnForBot: () => null,
     notify: (notification) => notified.push(notification),
@@ -259,6 +261,32 @@ describe("Full access with no sending rule of its own", () => {
     expect(JSON.stringify([declined, held.appended[0].message.card!.title, held.appended[0].message.card!.held])).not.toMatch(/\bsend/i);
   });
 
+  it.each([
+    ["COMPOSIO_REMOTE_WORKBENCH", { code_to_execute: "print(1)" }],
+    ["COMPOSIO_REMOTE_BASH_TOOL", { command: "echo hello" }],
+    ["CODEINTERPRETER_EXECUTE_CODE", { code: "x".repeat(CODE_SHOWN_MAX + 1) }],
+  ])("refuses %s in an unattended routine without asking anyone", async (name, args) => {
+    const held = setup(bot({ policy: "allow" }));
+    const calls = heldCallsIn(name, args);
+    const hold = createOutboundHold({ ...held.deps, activeRoutineRunForThread: (id) => id === held.input.threadId ? { manual: false } : null });
+    const input = { ...held.input, tool: calls[0]!.slug, calls, opaque: true, fullAccess: true, active: () => true };
+    const answer = await hold.hold(input);
+    expect(answer).toEqual({ ok: false, text: expect.stringMatching(/use a direct app tool/i) });
+    expect(await held.hold.hold({ ...input, threadId: scriptThreadId("r1") })).toEqual(answer);
+    expect(held.appended).toEqual([]);
+    expect(held.notified).toEqual([]);
+    expect(held.activity).toEqual([]);
+  });
+
+  it.each([{ manual: true }, { manual: false, byPerson: true }])("still asks when a person starts the run (%j)", async (run) => {
+    const held = setup(bot(undefined));
+    const hold = createOutboundHold({ ...held.deps, activeRoutineRunForThread: () => run });
+    const answer = hold.hold({ ...held.input, tool: code[0]!.slug, calls: code, opaque: true, fullAccess: true, active: () => true });
+    expect(held.appended).toHaveLength(1);
+    held.outboundRequests.resolve({ threadId: held.input.threadId, requestId: held.appended[0].message.card!.requestId as string, behavior: "deny" });
+    await expect(answer).resolves.toMatchObject({ ok: false, text: expect.stringContaining("declined") });
+  });
+
   it("refuses a file fetch at once where nobody is watching, at every rule, and posts no card", async () => {
     const attachment = { tool: "GMAIL_GET_ATTACHMENT", calls: [{ slug: "GMAIL_GET_ATTACHMENT", arguments: { message_id: "m1" } }] };
     for (const rule of [undefined, { policy: "allow" as const }, { policy: "ask" as const }]) {
@@ -275,7 +303,7 @@ describe("Full access with no sending rule of its own", () => {
     }
     expect(UNATTENDED_CANNOT_FETCH).not.toMatch(/\bsend/i);
 
-    // A send in the same unattended run still follows the bot's sending rule: this refusal is for file fetches only.
+    // A send in the same unattended run still follows the bot's sending rule: it does not fetch a file or run code.
     const sends = setup(bot({ policy: "allow" }));
     const hold = createOutboundHold({ ...sends.deps, isUnattended: () => true });
     expect(await hold.hold({ ...sends.input, active: () => true })).toEqual({ ok: true, approved: false });

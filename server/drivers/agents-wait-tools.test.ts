@@ -52,13 +52,15 @@ describe("wait tools", () => {
     const properties = (waitUntil!.inputSchema as unknown as { properties: Record<string, { description?: string }> }).properties;
     expect(waitUntil!.description).toContain("No AI runs while you wait");
     expect(waitUntil!.description).toContain("(default 24, 1-168)");
-    for (const prefix of ["url_*", "file_*", "process_*", "bot_idle"]) expect(properties.kind!.description).toContain(prefix);
+    for (const prefix of ["url_*", "file_*", "process_*", "bot_idle", "thread_idle"]) expect(properties.kind!.description).toContain(prefix);
+    expect(properties.kind!.description).toContain("thread (id from list_threads)");
+    expect(waitUntil!.description).toContain("Never re-check on a timer or wake yourself to poll");
     expect(properties.follow_up!.description).toMatch(/^Only if the person asked for something to be done then.*You carry it out here\.$/);
     expect(properties.label!.description).toBe('A noun phrase in the person\'s words, e.g. "the build".');
     expect(list!.description).toMatch(/^Your waits in this chat that have not ended/);
     // The advertised bytes ride every turn that lists it: the catalog wire test budgets them, this keeps them small.
     const [advertised] = availableTools(catalogProfileFromEnv({ OMB_BOT_ID: "scout" })).filter((tool) => tool.name === "wait_until");
-    expect(Buffer.byteLength(JSON.stringify(advertised))).toBeLessThan(1_650);
+    expect(Buffer.byteLength(JSON.stringify(advertised))).toBeLessThan(1_700);
     expect(properties.kind!.description).toContain("thread_settled");
   });
 });

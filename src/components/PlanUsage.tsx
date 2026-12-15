@@ -1,6 +1,7 @@
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { Loader2, RefreshCw } from "lucide-react";
 import { api } from "@/state/store";
+import { cloudAsleep } from "@/lib/cloud-power";
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/cn";
 import { Card, SIMPLE_CARD, SettingsEmptyRow, SettingsGroup, SettingsLook, SettingsRows } from "./SettingsPrimitives";
@@ -151,24 +152,46 @@ function WindowRow({
   );
 }
 
+export const PLAN_USAGE_REFRESH_MS = 5 * 60_000;
+const QUIET_READ_TIMEOUT_MS = 30_000;
+const SERVER_ANSWER_KEPT_MS = 45_000;
+
 function usePlanUsage() {
   const [report, setReport] = useState<PlanUsageReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [now, setNow] = useState(() => Date.now());
   const refreshedDeadlines = useRef(new Set<string>());
+  const readAt = useRef(0);
+  const latestRead = useRef(0);
+  const askedReads = useRef(0);
 
-  const load = useCallback(async (refresh = false) => {
-    setLoading(true);
-    setError("");
+  const load = useCallback(async (refresh = false, quiet = false) => {
+    if (quiet && askedReads.current > 0) return;
+    const read = ++latestRead.current;
+    readAt.current = Date.now();
+    if (!quiet) {
+      askedReads.current += 1;
+      setLoading(true);
+      setError("");
+    }
     try {
-      const data = await api<PlanUsageReport>(refresh ? "/api/plan-usage?refresh=1" : "/api/plan-usage");
+      const data = await api<PlanUsageReport>(refresh ? "/api/plan-usage?refresh=1" : "/api/plan-usage",
+        quiet ? { background: true, timeoutMs: QUIET_READ_TIMEOUT_MS } : undefined);
+      if (read !== latestRead.current) return;
+      if (!Array.isArray(data?.providers)) throw new Error(t("planUsage.fetchError"));
       setReport(data);
+      setError("");
       setNow(Date.now());
     } catch (cause) {
+      if (read !== latestRead.current) return;
+      if (quiet && cloudAsleep()) {
+        readAt.current = 0;
+        return;
+      }
       setError(cause instanceof Error && cause.message ? cause.message : t("planUsage.fetchError"));
     } finally {
-      setLoading(false);
+      if (!quiet && --askedReads.current === 0) setLoading(false);
     }
   }, []);
 
@@ -177,15 +200,22 @@ function usePlanUsage() {
   }, [load]);
 
   useEffect(() => {
-    const tick = () => { if (typeof document === "undefined" || document.visibilityState !== "hidden") setNow(Date.now()); };
-    const timer = window.setInterval(tick, 30_000);
-    const onVisibility = () => { if (document.visibilityState === "visible") setNow(Date.now()); };
-    if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility);
+    const tick = (back = false) => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      const at = Date.now();
+      setNow(at);
+      if (at - readAt.current >= (back ? SERVER_ANSWER_KEPT_MS : PLAN_USAGE_REFRESH_MS)) void load(false, true);
+    };
+    const timer = window.setInterval(() => tick(), 30_000);
+    const onBack = () => tick(true);
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", onBack);
+    window.addEventListener("focus", onBack);
     return () => {
       window.clearInterval(timer);
-      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onBack);
+      window.removeEventListener("focus", onBack);
     };
-  }, []);
+  }, [load]);
 
   useEffect(() => {
     if (!report) return;

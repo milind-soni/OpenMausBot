@@ -15,3 +15,19 @@ test("queued voice follows the capture when the main composer declines it", () =
     assert.deepEqual(events, ["capture", "words"]);
   } finally { route.clear(); }
 });
+
+test("a recording goes to the window's message box when it takes it, else to the input, and is never asked about again", () => {
+  const events = [], sent = [];
+  const win = { webContents: Object.assign(new EventEmitter(), { getURL: () => "http://127.0.0.1/", send: (...args) => sent.push(args) }), isDestroyed: () => false };
+  const route = createPointRoute({ BrowserWindow: { getFocusedWindow: () => win }, origin: () => "http://127.0.0.1", cardOpen: () => false,
+    toCard: { capture: (_event, view, kind) => events.push([kind, view.id]) } });
+  try {
+    route.capture({}, { id: 1 }, "recording");
+    assert.deepEqual(sent[0], ["point:main", "recording", { id: 1 }]);
+    win.webContents.emit("ipc-message", {}, "point:taken", 1, true);
+    assert.deepEqual(events, []);
+    route.capture({}, { id: 2 }, "recording");
+    win.webContents.emit("ipc-message", {}, "point:taken", 2, false);
+    assert.deepEqual(events, [["recording", 2]]);
+  } finally { route.clear(); }
+});

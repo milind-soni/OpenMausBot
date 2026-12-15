@@ -37,7 +37,8 @@ export type NewWaitCondition =
   | { kind: "url_contains" | "url_missing"; url: string; text: string }
   | { kind: "file_exists" | "file_missing" | "file_changed"; path: string }
   | { kind: "process_running" | "process_gone"; process: string }
-  | { kind: "bot_idle"; botId: string; botName: string };
+  | { kind: "bot_idle"; botId: string; botName: string }
+  | { kind: "thread_idle"; threadId: string; title: string };
 export type WaitCondition =
   | ThreadWaitTarget
   | { kind: "url_contains"; url: string; text: string }
@@ -46,7 +47,8 @@ export type WaitCondition =
   | { kind: "file_exists" | "file_missing"; path: string }
   | { kind: "file_changed"; path: string; before: FileStamp | null }
   | { kind: "process_running" | "process_gone"; process: string }
-  | { kind: "bot_idle"; botId: string; botName: string; sawBusy: boolean };
+  | { kind: "bot_idle"; botId: string; botName: string; sawBusy: boolean }
+  | { kind: "thread_idle"; threadId: string; title: string };
 /** Whose turn set a wait: "owner" where only the Cloud's owner had spoken, "person" any other person's own request. */
 export type WaitSetBy = "owner" | "person";
 export interface WaitNotice { status: "fired" | "expired" | "stopped"; text: string }
@@ -86,6 +88,9 @@ export interface WaitManagerOptions {
   /** Undefined once that bot no longer exists. */
   botBusy(botId: string): boolean | undefined;
   threadState?(target: ThreadWaitTarget, sourceThreadId: string): ThreadWaitState;
+  /** Whether a turn runs or work is queued in `threadId`, as the bot that waits from `watcher` may see it. Undefined once
+   * that thread is deleted or archived, or that bot can no longer see it. */
+  watchedThreadBusy(watcher: { botId: string; threadId: string }, threadId: string): boolean | undefined;
   /** False while a turn runs in the chat: try again next tick. */
   post(wait: WaitRecord, notice: WaitNotice): boolean;
   followUp(wait: WaitRecord): void;
@@ -104,6 +109,7 @@ const conditionSchema = z.union([
   z.object({ kind: z.literal("file_changed"), path: z.string(), before: stampSchema.nullable() }),
   z.object({ kind: z.enum(["process_running", "process_gone"]), process: z.string() }),
   z.object({ kind: z.literal("bot_idle"), botId: z.string(), botName: z.string(), sawBusy: z.boolean() }),
+  z.object({ kind: z.literal("thread_idle"), threadId: z.string(), title: z.string() }),
 ]);
 const recordSchema = z.object({
   id: z.string(),
@@ -138,6 +144,7 @@ export function describeCondition(condition: NewWaitCondition | WaitCondition): 
     case "process_gone": return `${condition.process} has stopped`;
     case "thread_settled": return condition.others?.length ? [condition.match ?? "all", "of", condition.others.length + 1, "requests", condition.outcome].join(" ") : `request ${condition.messageId} in thread ${condition.threadId} ${condition.outcome === "succeeded" ? "succeeds" : "settles"}`;
     case "bot_idle": return `${condition.botName} finishes its work`;
+    case "thread_idle": return `#${condition.title} is idle`;
   }
 }
 
@@ -152,6 +159,15 @@ function firedDetail(condition: WaitCondition): string {
     case "process_gone": return `${condition.process} stopped.`;
     case "thread_settled": return `Request ${condition.messageId} settled.`;
     case "bot_idle": return `${condition.botName} finished.`;
+    case "thread_idle": return `#${condition.title} finished.`;
+  }
+}
+
+function goneDetail(condition: WaitCondition): string | undefined {
+  switch (condition.kind) {
+    case "bot_idle": return `${condition.botName} no longer exists.`;
+    case "thread_idle": return `#${condition.title} was archived or deleted, or is out of reach.`;
+    default: return undefined;
   }
 }
 
@@ -174,6 +190,7 @@ function cloneWait(wait: WaitRecord): WaitRecord {
   return structuredClone(wait);
 }
 
+type Watcher = { botId: string; threadId: string };
 type Verdict = { met: boolean; stopped?: string; detail?: string; gone?: boolean; unlisted?: boolean; page?: { ok: true } | { ok: false; refused: boolean; error: string } };
 
 export class WaitManager {
@@ -225,9 +242,9 @@ export class WaitManager {
     const full = this.limitRefusal(input);
     if (full) return full;
     const condition = await this.startingCondition(input.condition);
-    const verdict = condition.kind === "thread_settled" ? this.threadResult(condition, input.threadId) : await this.probe(condition, undefined, input.threadId);
+    const verdict = condition.kind === "thread_settled" ? this.threadResult(condition, input.threadId) : await this.probe(condition, undefined, input);
     if (verdict.stopped) return { state: "refused", status: 409, error: verdict.stopped };
-    if (verdict.gone) return { state: "refused", status: 400, error: `${(condition as { botName: string }).botName} no longer exists. Use a name or id from list_bots.` };
+    if (verdict.gone) return { state: "refused", status: 400, error: `${goneDetail(condition)} ${condition.kind === "thread_idle" ? "Use a thread id from list_threads." : "Use a name or id from list_bots."}` };
     if (verdict.unlisted) return { state: "refused", status: 400, error: NO_PROCESS_LIST };
     if (verdict.page && !verdict.page.ok && verdict.page.refused) return { state: "refused", status: 400, error: verdict.page.error };
     const ended = input.stillAllowed?.();
@@ -408,11 +425,11 @@ export class WaitManager {
       const readProcesses = () => (processes ??= this.probes.processes());
       const pages = this.pagesQueued > 0 ? [] : due.filter((w) => isPage(w.condition));
       const chain = async () => {
-        for (const w of pages) verdicts.set(w, await this.probe(w.condition, readProcesses, w.threadId));
+        for (const w of pages) verdicts.set(w, await this.probe(w.condition, readProcesses, w));
       };
       await Promise.all([
         chain(),
-        ...due.filter((w) => w.condition.kind !== "thread_settled" && !isPage(w.condition)).map(async (w) => { verdicts.set(w, await this.probe(w.condition, readProcesses, w.threadId)); }),
+        ...due.filter((w) => w.condition.kind !== "thread_settled" && !isPage(w.condition)).map(async (w) => { verdicts.set(w, await this.probe(w.condition, readProcesses, w)); }),
       ]);
       if (this.stopped) return;
       const at = this.now();
@@ -445,7 +462,7 @@ export class WaitManager {
         if (expired && wait.condition.kind === "thread_settled") wait.ending = this.expiredNotice(wait);
         else if (verdict.met) wait.ending = { status: "fired", text: `${wait.label}: done. ${verdict.detail ?? firedDetail(wait.condition)}` };
         else if (verdict.stopped) wait.ending = { status: "stopped", text: `Stopped waiting for ${wait.label}: ${verdict.stopped}` };
-        else if (verdict.gone && wait.condition.kind === "bot_idle") wait.ending = { status: "stopped", text: `Stopped waiting for ${wait.label}: ${wait.condition.botName} no longer exists.` };
+        else if (verdict.gone && goneDetail(wait.condition)) wait.ending = { status: "stopped", text: `Stopped waiting for ${wait.label}: ${goneDetail(wait.condition)}` };
         else if (expired) wait.ending = this.expiredNotice(wait);
         else {
           wait.errors = verdict.page && !verdict.page.ok ? wait.errors + 1 : 0;
@@ -502,9 +519,9 @@ export class WaitManager {
     return threadVerdict(condition, target => this.options.threadState?.(target, source) ?? "missing");
   }
 
-  private async probe(condition: WaitCondition, processes: (() => Promise<ProcessEntry[]>) | undefined, sourceThreadId: string): Promise<Verdict> {
+  private async probe(condition: WaitCondition, processes: (() => Promise<ProcessEntry[]>) | undefined, watcher: Watcher): Promise<Verdict> {
     switch (condition.kind) {
-      case "thread_settled": return this.threadResult(condition, sourceThreadId);
+      case "thread_settled": return this.threadResult(condition, watcher.threadId);
       case "url_contains":
       case "url_missing": {
         const page = await this.runPage(condition.url);
@@ -531,6 +548,10 @@ export class WaitManager {
         if (busy === undefined) return { met: false, gone: true };
         if (busy) { condition.sawBusy = true; return { met: false }; }
         return { met: condition.sawBusy };
+      }
+      case "thread_idle": {
+        const busy = this.options.watchedThreadBusy({ botId: watcher.botId, threadId: watcher.threadId }, condition.threadId);
+        return busy === undefined ? { met: false, gone: true } : { met: !busy };
       }
     }
   }

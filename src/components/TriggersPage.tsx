@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Pause, Play, Plus, Search, Zap } from "lucide-react";
 
 import { automationsFrom, automationSentence, automationStatus, capital, orderAutomations, runLine, statusLine, statusWord, type Automation } from "@/lib/automations";
@@ -17,6 +17,7 @@ import { type AutomationActions, SET_ALL_BUSY, useAllAutomationActions } from ".
 import { AutomationPanel } from "./automations/AutomationPanel";
 import { AutomationsCalendar } from "./automations/AutomationsCalendar";
 import { LimitWarnings } from "./automations/LimitWarnings";
+import { KeepAwakeCloudLine, MissedRunsLine } from "./automations/MissedRunsLine";
 import { NewAutomation, type SetUpKind } from "./automations/NewAutomation";
 import { groupByBot, matchesSearch } from "./automations/list-groups";
 import { FixButton, StatusMark } from "./automations/parts";
@@ -199,7 +200,8 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
                 </>
               )}
               {!open && actions.error && !listed.some((automation) => actions.errorFor?.endsWith(`:${automation.id}`)) && <p role="alert" className="mt-3 text-[12px] text-danger">{actions.error}</p>}
-              <RoutineWakeBar />
+              <RoutineWakeBar cloudLine={<KeepAwakeCloudLine runs={state.routineRuns} routines={state.routines} bots={bots} />} />
+              <MissedRunsLine runs={state.routineRuns} routines={state.routines} bots={bots} />
             </div>
           </div>
         )}
@@ -262,7 +264,7 @@ function usePauseAll(listed: readonly Automation[], everyAutomation: readonly Au
 }
 
 /** While a Mac sleeps no schedule runs: the shell can hold it awake the hour before one is due, plugged in only. */
-function RoutineWakeBar() {
+function RoutineWakeBar({ cloudLine }: { cloudLine: ReactNode }) {
   const bridge = typeof window !== "undefined" ? window.ogb?.routines : undefined;
   const [state, setState] = useState<DesktopRoutineWake | null>(null);
   const [busy, setBusy] = useState(false);
@@ -284,7 +286,10 @@ function RoutineWakeBar() {
   if (!bridge || !state) return null;
   return (
     <div className="mt-6 flex items-center justify-between gap-4 px-1 text-[12px] text-ink-secondary">
-      <span>{t("automations.wake")}{state.keepAwake && state.onBattery ? ` ${t("automations.wakeBattery")}` : ""}</span>
+      <div className="min-w-0">
+        <span>{t("automations.wake")}{state.keepAwake && state.onBattery ? ` ${t("automations.wakeBattery")}` : ""}</span>
+        {cloudLine}
+      </div>
       <Switch
         checked={state.keepAwake}
         disabled={busy}

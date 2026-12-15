@@ -18,12 +18,14 @@ export const WAIT_MESSAGES = {
   room: "Waits are made in a one-to-one chat with the person, not in a room.",
   notPerson: "A wait needs the person's own request in this chat or a verified continuation of its completed wait. Scheduled routines and outside events cannot set one. Work handed on by a bot needs the person's original request and can only create a wait.",
   handedStop: "Work handed to you by a bot can set one wait but not stop one: it ends on its own, or the person stops it.",
-  serverHost: "File and program waits look at the computer MausBot runs on, and here that is a server, not the computer you work on. Use url_contains, url_missing or bot_idle.",
-  guest: "File and program waits are only for the owner of this computer. Use url_contains, url_missing or bot_idle.",
+  serverHost: "File and program waits look at the computer MausBot runs on, and here that is a server, not the computer you work on. Use url_contains, url_missing, bot_idle or thread_idle.",
+  guest: "File and program waits are only for the owner of this computer. Use url_contains, url_missing, bot_idle or thread_idle.",
   guestFollowUp: "Guests can be told when something happens, but can't set a follow-up. Make the wait without follow_up.",
-  otherComputer: "You work on another computer this turn (a private desktop or a cloud desktop), and file and program waits look at the one MausBot runs on. Use url_contains, url_missing or bot_idle.",
+  otherComputer: "You work on another computer this turn (a private desktop or a cloud desktop), and file and program waits look at the one MausBot runs on. Use url_contains, url_missing, bot_idle or thread_idle.",
   noPeer: "No bot you can reach goes by that name. Use a name or id from list_bots.",
   self: "You cannot wait for yourself to finish. Tell the person yourself when you are done.",
+  noThread: "No thread you can see has that id. Use a thread id from list_threads.",
+  selfThread: "You cannot wait for this chat to settle: it is busy until your turn ends. Tell the person yourself when you are done.",
   noWait: "None of your waits in this chat has that id. Use list_waits.",
   none: "You are not waiting for anything in this chat.",
   noneToCancel: "You are not waiting for anything in this chat, so there is nothing to cancel.",
@@ -39,7 +41,7 @@ const FIELD_KINDS = {
   path: ["file_exists", "file_missing", "file_changed"],
   process: ["process_running", "process_gone"],
   bot: ["bot_idle"],
-  thread: ["thread_settled"],
+  thread: ["thread_idle", "thread_settled"],
 } as const satisfies Record<string, readonly WaitKind[]>;
 type WaitField = keyof typeof FIELD_KINDS;
 const FIELDS = Object.keys(FIELD_KINDS) as WaitField[];
@@ -111,10 +113,12 @@ export function parseWaitRequest(body: unknown, home: string): { ok: true; reque
     if (bot === null) return lengthError("bot", 128);
     request.bot = bot;
   }
-  if (kind === "thread_settled") {
+  if (needed.includes("thread")) {
     const thread = size("thread", 128, true);
-    if (!thread) return lengthError("thread", 128);
+    if (thread === null) return lengthError("thread", 128);
     request.thread = thread;
+  }
+  if (kind === "thread_settled") {
     if (body.others !== undefined || body.match !== undefined) {
       if (!Array.isArray(body.others) || !body.others.length || body.others.length > 9) return fail("Include one to nine additional requests.");
       if (body.match !== undefined && body.match !== "any" && body.match !== "all") return fail("match must be any or all.");
@@ -213,6 +217,8 @@ export interface WaitRouteContext {
   automationAllowed?: (id: string) => boolean;
   threadTarget?: (threadId: string, messageId?: string) => Omit<ThreadWaitTarget, "kind" | "outcome"> | null;
   peer: (nameOrId: string) => { id: string; name: string } | "self" | null;
+  /** A thread this turn's bot may see, by id; "self" for the chat this turn runs in. */
+  thread: (id: string) => { threadId: string; title: string } | "self" | null;
   /** Why no bot here has that name: where it lives among the person's other places, or that bots work as one place. */
   elsewhere?: (name: string) => { where: string } | { hint: string } | null;
 }
@@ -294,6 +300,11 @@ export function createWaitRoutes(deps: { waits: Pick<WaitManager, "create" | "li
         return void json(res, 400, { error: !away ? WAIT_MESSAGES.noPeer : "where" in away ? away.where : `${WAIT_MESSAGES.noPeer} ${away.hint}` });
       }
       condition = { kind: "bot_idle", botId: peer.id, botName: peer.name };
+    } else if (request.kind === "thread_idle") {
+      const thread = ctx.thread(request.thread!);
+      if (thread === "self") return void json(res, 400, { error: WAIT_MESSAGES.selfThread });
+      if (!thread) return void json(res, 400, { error: WAIT_MESSAGES.noThread });
+      condition = { kind: "thread_idle", threadId: thread.threadId, title: thread.title };
     } else if (request.kind === "url_contains" || request.kind === "url_missing") {
       condition = { kind: request.kind, url: request.url!, text: request.text! };
     } else if (request.kind === "process_running" || request.kind === "process_gone") {
