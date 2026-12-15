@@ -11,6 +11,9 @@ export interface XmlNode {
 
 const NAMED: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
 
+/** Text as it may sit inside an XML element. */
+export const encodeXml = (text: string) => text.replace(/[&<>"]/gu, (char) => `&${({ "&": "amp", "<": "lt", ">": "gt", '"': "quot" } as Record<string, string>)[char]};`);
+
 export function decodeXml(text: string): string {
   return text.replace(/&(#x[0-9a-fA-F]+|#[0-9]+|amp|lt|gt|quot|apos);/gu, (whole, name: string) => {
     if (name[0] !== "#") return NAMED[name]!;
