@@ -393,71 +393,36 @@ describe("a runtime that answers its own tool gate", () => {
 });
 
 describe("on a Windows server", () => {
-  /** The setting on, the server's platform Windows, and a reader that counts
-   * its calls: nothing should ever be handed to it. */
-  const bindOnWindows = () => {
-    const reader = vi.fn(floorReading);
-    bindSafetyFloor(() => ON, reader, "win32");
-    return reader;
-  };
+  it("applies the never-list to cmd and PowerShell commands", async () => {
+    bindSafetyFloor(() => ON, undefined, "win32");
+    expect(safetyFloorOn()).toBe(true);
+    expect(safetyFloorBlock("rd /s /q C:\\")?.rule).toBe("delete-root");
+    expect(safetyFloorBlock("Remove-Item -Recurse -Force C:\\Windows")?.rule).toBe("delete-system-directory");
+    expect(safetyFloorClears("npm test")).toBe(true);
 
-  it("is not applied: the gate behaves exactly as with the setting off", async () => {
-    const warnings = vi.spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      const reader = bindOnWindows();
-      expect(safetyFloorOn()).toBe(false);
-      expect(safetyFloorBlock("rm -rf /")).toBeNull();
-      expect(safetyFloorBlock("rd /s /q C:\\")).toBeNull();
-      expect(safetyFloorClears("rm -rf /")).toBe(true);
-      expect(safetyFloorClears("rd /s /q C:\\")).toBe(true);
-      const full = autoVerdict("full", "Bash");
-      expect(heldAtSafetyFloor({ threadId: "t", tool: "Bash", summary: "x", commandLine: 'dir "C:\\Users\\me\\"' }, full)).toBe(full);
-      // the fold's check: nothing denied, nothing said, nothing logged
-      const untouched = request("rm -rf /");
-      expect(untouched.blocked).toBe(false);
-      expect(untouched.adapter.answers).toEqual([]);
-      expect(untouched.said).toEqual([]);
-      expect(await untouched.rows()).toEqual([]);
-      // a runtime answering its own gate is not stopped either
-      expect(floorBlockForToolCall({ threadId: "thread-windows", tool: "shell_exec", input: { command: "rm -rf /" } })).toBeNull();
-      await flushDecisionLog(DATA_DIR);
-      expect(readDecisions(DATA_DIR, 200).filter((row) => row.threadId === "thread-windows")).toEqual([]);
-      // and no command was classified at all
-      expect(reader).not.toHaveBeenCalled();
-    } finally {
-      warnings.mockRestore();
-    }
+    const floored = request("rd /s /q C:\\");
+    expect(floored.blocked).toBe(true);
+    await floored.settled;
+    expect(floored.adapter.answers).toEqual([{
+      threadId: floored.threadId,
+      requestId: "request-1",
+      decision: { behavior: "deny", message: expect.stringContaining("Blocked by the safety floor: recursive delete of a drive root.") },
+    }]);
+    expect(await floored.rows()).toEqual([
+      expect.objectContaining({ decision: "auto-denied", source: "safety-floor", rule: "delete-root" }),
+    ]);
+
+    expect(floorBlockForToolCall({ threadId: "thread-windows", tool: "shell_exec", input: { command: "rd /s /q C:\\" } }))
+      .toMatchObject({ rule: "delete-root" });
   });
 
-  it("says so once at startup when the setting is on, and only then", async () => {
-    const warnings = vi.spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      // a fresh copy of the module: the notice is once per server process
-      vi.resetModules();
-      const fresh = await import("./safety-floor-gate.ts");
-      fresh.bindSafetyFloor(() => ({}), undefined, "win32");
-      fresh.bindSafetyFloor(() => ON, undefined, "linux");
-      fresh.bindSafetyFloor(() => ON, undefined, "darwin");
-      expect(warnings).not.toHaveBeenCalled();
-      fresh.bindSafetyFloor(() => ON, undefined, "win32");
-      fresh.bindSafetyFloor(() => ON, undefined, "win32");
-      expect(fresh.safetyFloorOn()).toBe(false);
-      fresh.safetyFloorClears("rm -rf /");
-      expect(warnings).toHaveBeenCalledTimes(1);
-      expect(String(warnings.mock.calls[0][0])).toMatch(/^\[safety-floor\] .*not applied on a Windows server yet/);
-      // the environment switch counts as "on" too
-      vi.resetModules();
-      const viaEnv = await import("./safety-floor-gate.ts");
-      process.env.OMB_SAFETY_FLOOR = "1";
-      try {
-        viaEnv.bindSafetyFloor(() => ({}), undefined, "win32");
-      } finally {
-        delete process.env.OMB_SAFETY_FLOOR;
-      }
-      expect(warnings).toHaveBeenCalledTimes(2);
-    } finally {
-      warnings.mockRestore();
-    }
+  it("holds an unreadable Windows command for a person instead of approving it", () => {
+    bindSafetyFloor(() => ON, () => ({ read: false }), "win32");
+    const full = autoVerdict("full", "Bash");
+    expect(heldAtSafetyFloor({ threadId: "t", tool: "Bash", summary: "x", commandLine: 'dir "C:\\Users\\me\\"' }, full))
+      .toEqual({ approve: null, source: "safety-floor" });
+    expect(floorBlockForToolCall({ threadId: "thread-windows", tool: "shell_exec", input: { command: 'dir "C:\\Users\\me\\"' } }))
+      .toMatchObject({ rule: "unreadable" });
   });
 });
 

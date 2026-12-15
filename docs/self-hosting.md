@@ -1760,15 +1760,14 @@ It is off unless you switch it on: set `safetyFloor.enabled` to `true` in
 `OMB_SAFETY_FLOOR=1`, which turns it on whatever the file says.
 `GET /api/config` reports whether it is in force as `safetyFloor.enabled`.
 
-**It is not applied on a Windows server yet.** There the setting is accepted
-and does nothing: no command is checked, denied or held, and every approval
-behaves as it does with the setting off. The server says so once at startup
-(`[safety-floor] … not applied on a Windows server yet`), and
-`GET /api/config` reports `safetyFloor.enabled: false`. Telling cmd,
-PowerShell and Git Bash apart needs to know which shell a request is for,
-which the server does not know yet.
+**It is applied on Windows too.** A Windows server reads each command as a
+POSIX shell line and as a cmd/PowerShell line, so destructive commands such
+as `rd /s /q C:\` and `Remove-Item -Recurse -Force C:\Windows` are denied too.
+Because the server does not know which shell produced a request, a line it
+cannot read completely is never approved automatically: it comes to you as a
+card instead, and is refused where there is no card to show.
 
-With it on, on macOS or Linux, a command on the list that a grant was about
+With it on, a command on the list that a grant was about
 to allow is denied instead. The bot is told why, the conversation shows
 `Blocked by the safety floor: …`, and the decision log gets an `auto-denied`
 row with source `safety-floor`. A card you answer yourself is not overridden:
@@ -1780,13 +1779,15 @@ comes to you as a card instead, and the server log says so once, without the
 command. An API-key bot at Full access has no card to show, so there the call
 is refused.
 
-It reads a command as a POSIX shell line. cmd commands (`rd /s /q`,
-`format C:`) are not evaluated: a Mac or Linux machine does not run them, so
-a server there that drives a Windows machine gets no protection for what
+On macOS and Linux it reads a command as a POSIX shell line. cmd commands
+(`rd /s /q`, `format C:`) are not evaluated there, so a server on either
+operating system that drives a Windows machine gets no protection for what
 runs on it. PowerShell is the exception, because PowerShell 7 runs on macOS
 and Linux: what follows `pwsh -c` or `powershell -Command` is read too, both
 as a POSIX line and as PowerShell, so `pwsh -c 'rm -rf /'` and
-`pwsh -c 'Remove-Item -Recurse -Force $HOME'` are blocked.
+`pwsh -c 'Remove-Item -Recurse -Force $HOME'` are blocked. On Windows the
+server applies both readings, because the request does not say which shell
+produced it.
 
 It holds wherever the engine asks the server, and only there. API-key models
 (the chat runtime) are covered in full, at Full access and under "Always

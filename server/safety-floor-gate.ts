@@ -1,7 +1,6 @@
 // Applies the safety floor only where the server would allow a command with nobody looking. A card a person answers
-// is never overridden; the floor is one more condition before an automatic allow. Inert on a Windows server, where
-// too many lines need two shells to read. It cannot reach an engine that never asks: Claude Code under
-// bypassPermissions, Codex with approvals off, an ACP agent in its own yolo mode.
+// is never overridden; the floor is one more condition before an automatic allow. It cannot reach an engine that never
+// asks: Claude Code under bypassPermissions, Codex with approvals off, an ACP agent in its own yolo mode.
 import { homedir } from "node:os";
 
 import type { RuntimeEvent } from "../shared/runtime-events.ts";
@@ -20,22 +19,17 @@ export function safetyFloorEnabled(cfg: AppConfig, env: NodeJS.ProcessEnv = proc
 let config: () => AppConfig = () => ({});
 let read: typeof floorReading = floorReading;
 let host: NodeJS.Platform = process.platform;
-let windowsNoticeGiven = false;
 
-/** Binds the live config at startup. An enabled floor does nothing on Windows, so that is said once, not silently. */
+/** Binds the live config at startup. */
 export function bindSafetyFloor(provider: () => AppConfig, reader: typeof floorReading = floorReading, platform: NodeJS.Platform = process.platform): void {
   config = provider;
   read = reader;
   host = platform;
-  if (host === "win32" && !windowsNoticeGiven && safetyFloorEnabled(config())) {
-    windowsNoticeGiven = true;
-    console.warn("[safety-floor] the safety floor is switched on, but it is not applied on a Windows server yet: no command is checked here");
-  }
 }
 
-/** Whether the floor is in force now; always false on Windows. */
+/** Whether the floor is in force now. */
 export function safetyFloorOn(): boolean {
-  return host !== "win32" && safetyFloorEnabled(config());
+  return safetyFloorEnabled(config());
 }
 
 export interface FloorBlock {

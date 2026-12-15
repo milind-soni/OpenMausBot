@@ -7,12 +7,11 @@ a fork bomb. It is off by default (`safetyFloor.enabled` in `config.json`, or
 `OMB_SAFETY_FLOOR=1`). No check here runs any of those commands: the
 classifier only reads text, and every permission request is a fake one.
 
-It is not applied on a Windows server yet. There the setting is accepted and
-does nothing, and the server says so once at startup. The classifier, gate,
-chat-runtime and driver suites give the server's platform explicitly (Linux)
-wherever they expect a denial, so they say the same thing on a Windows
-runner. The real-server test uses the machine's own platform: on a Windows
-runner it checks that nothing is applied, and stops there.
+The Windows classifier, gate, chat-runtime and driver suites give the
+server's platform explicitly wherever they expect a denial, so they say the
+same thing on every runner. The real-server test uses the machine's own
+platform and checks that the floor is enforced on Windows as well as macOS
+and Linux.
 
 ## Run
 
@@ -35,7 +34,7 @@ pnpm exec vitest run server/auto-approve.test.ts server/command-allowlist.e2e.te
   the reading, so every platform's rows run on any machine: a POSIX row is
   asserted on macOS, Linux and Windows; a cmd or PowerShell row must block on
   Windows and must not be blocked on macOS or Linux, where it is not
-  evaluated (the gate does not use the Windows rows yet). A third table pins
+  evaluated. A third table pins
   what is neither blocked nor clear, and what reading every line twice costs
   on Windows. Separate cases cover a reading
   that loses its place (never "clear"), the 32 KB cap, and a 20 KB body full
@@ -45,14 +44,14 @@ pnpm exec vitest run server/auto-approve.test.ts server/command-allowlist.e2e.te
   the setting is off by default and the environment can only add it; a
   never-list command is denied with a reason, one status line and one
   `auto-denied` decision row; anything else is left to the grant; a denial
-  that cannot be delivered stops the turn instead of leaving it waiting. With
-  the platform given as Windows the gate does none of this, and says so once
-  at startup. A
+  that cannot be delivered stops the turn instead of leaving it waiting. A
   request with no known working directory is still denied, from the command
   line it carries. A command the reader cannot read (forced with a reader
   that fails) is neither denied nor allowed: the grant's verdict becomes a
   card, the log says so once without the command, and a runtime with no card
-  to show refuses the call.
+  to show refuses the call. With the platform given as Windows the same gate
+  blocks cmd and PowerShell never-list commands and holds an unreadable
+  Windows line for a person.
 - `server/drivers/openai-chat-safety-floor.test.ts` drives the chat runtime
   against a local fake provider and a fixture MCP tool that records the
   command it is handed and runs nothing. At Full access and under "Always
@@ -84,16 +83,11 @@ pnpm exec vitest run server/auto-approve.test.ts server/command-allowlist.e2e.te
 
 ## Limits
 
-Not applied on a Windows server yet. The gate in
-`server/safety-floor-gate.ts` is inert there whatever the setting says. The
-classifier still has a Windows reading (every line read as POSIX and as
-cmd/PowerShell), and the win32 rows of the tables keep it tested through the
-platform argument, but nothing uses it: on a real Windows server it leaves
-too many ordinary commands unread. The gate tests check the inert path with
-the platform given as Windows: nothing is classified, denied, held or logged,
-and the startup notice is written once. On a Windows runner
-`server/safety-floor.e2e.test.ts` checks the same against the real server and
-stops there.
+On Windows a command is read as a POSIX shell line and as a cmd/PowerShell
+line. The server does not know which shell produced a request, so a line that
+one reading cannot finish is not approved automatically: it comes to a person
+as a card, or is refused where there is no card to show. This can hold some
+ordinary Windows commands, but it never lets an unreadable command through.
 
 On macOS and Linux a command is read as a POSIX shell line. cmd commands are
 not evaluated, so a Mac or Linux server driving a Windows machine gets no
