@@ -11049,6 +11049,8 @@
   "chat.notice.waitDone.processGone": "{label}：完了。{process} が停止しました。",
   "chat.notice.waitDone.botIdle": "{label}：完了。{botName} の作業が終わりました。",
   "chat.notice.waitBotGone": "{label} の待機を停止しました：{botName} はもう存在しません。",
+  "chat.notice.waitDone.threadIdle": "{label}：完了。#{title} の作業が終わりました。",
+  "chat.notice.waitThreadGone": "{label} の待機を停止しました：#{title} はアーカイブまたは削除されたか、もう見られません。",
   "chat.notice.waitFollowUpLost": "{label}：後続の処理を開始できなかったため、作業は実行されませんでした。",
   "chat.notice.waitExpiredOne": "{hours} 時間たったため、{label} の待機を停止しました。",
   "chat.notice.waitExpiredMany": "{hours} 時間たったため、{label} の待機を停止しました。",
@@ -13557,5 +13559,18 @@
   "chat.cloudSignIn.button": "{name} にサインイン",
   "chat.notice.cloudNotSignedIn": "My Cloud ではまだ {name} にサインインしていません。",
   "chat.notice.cloudNotSignedInResends": "My Cloud ではまだ {name} にサインインしていません。サインインすると、メッセージが自動でもう一度送信されます。",
-  "settings.voice.retry": "再試行"
+  "settings.voice.retry": "再試行",
+  "point.recording.chip": "録画 {time}",
+  "point.recording.steps": "ステップ: {count}",
+  "point.recording.removeStep": "{time} のステップ {label} を削除",
+  "point.recording.noSteps": "記録されたステップはありません",
+  "point.recording.step.click": "{what} をクリック",
+  "point.recording.step.clickHere": "ここをクリック",
+  "point.recording.step.type": "{what} と入力",
+  "point.recording.step.key": "{what} を押下",
+  "point.recording.step.scroll": "スクロール",
+  "point.recording.step.app": "{what} に切り替え",
+  "point.recording.step.point": "{what} を指し示した",
+  "point.recording.step.pointHere": "ここを指し示した",
+  "native.point.stopRecording": "停止"
 }

@@ -10719,6 +10719,8 @@
   "chat.notice.waitDone.processGone": "{label}: fatto. {process} si è fermato.",
   "chat.notice.waitDone.botIdle": "{label}: fatto. {botName} ha finito.",
   "chat.notice.waitBotGone": "Attesa interrotta per {label}: {botName} non esiste più.",
+  "chat.notice.waitDone.threadIdle": "{label}: fatto. #{title} ha finito.",
+  "chat.notice.waitThreadGone": "Attesa interrotta per {label}: #{title} è stata archiviata o eliminata, oppure non è più raggiungibile.",
   "chat.notice.waitExpiredOne": "Attesa interrotta per {label} dopo {hours} ora.",
   "chat.notice.waitExpiredMany": "Attesa interrotta per {label} dopo {hours} ore.",
   "mcp.personal.oneHeader": "Le connessioni MCP personali supportano una sola intestazione. Rimuovi le intestazioni extra prima di salvare.",
@@ -13735,5 +13737,18 @@
   "chat.cloudSignIn.button": "Accedi a {name}",
   "chat.notice.cloudNotSignedIn": "{name} non ha ancora effettuato l'accesso su My Cloud.",
   "chat.notice.cloudNotSignedInResends": "{name} non ha ancora effettuato l'accesso su My Cloud. Appena accedi, il tuo messaggio viene inviato di nuovo da solo.",
-  "settings.voice.retry": "Riprova"
+  "settings.voice.retry": "Riprova",
+  "point.recording.chip": "Registrazione {time}",
+  "point.recording.steps": "Passaggi: {count}",
+  "point.recording.removeStep": "Rimuovi il passaggio {label} a {time}",
+  "point.recording.noSteps": "Nessun passaggio registrato",
+  "point.recording.step.click": "Clic su {what}",
+  "point.recording.step.clickHere": "Clic qui",
+  "point.recording.step.type": "Digitato {what}",
+  "point.recording.step.key": "Premuto {what}",
+  "point.recording.step.scroll": "Scorrimento",
+  "point.recording.step.app": "Passato a {what}",
+  "point.recording.step.point": "Indicato {what}",
+  "point.recording.step.pointHere": "Indicato qui",
+  "native.point.stopRecording": "Interrompi"
 }

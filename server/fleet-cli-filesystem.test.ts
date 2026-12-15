@@ -176,6 +176,20 @@ describe.skipIf(process.platform === "win32" || process.getuid?.() === 0)("fleet
     expect(String(child.options.input)).not.toContain("fixture-private");
   });
 
+  it("counts a turn split into a row per model once, as the server's own summary does", () => {
+    const monthly = usageFile();
+    const rows = [
+      usageRow({ turnId: "turn-1", costUsd: 0.5 }),
+      usageRow({ turnId: "turn-1", model: "fixture-small", costUsd: 0.25 }),
+      usageRow({ turnId: "turn-1", threadId: "fixture-other-thread", costUsd: 0.25 }),
+      usageRow({ costUsd: 0.25 }),
+    ];
+    writeFileSync(monthly, rows.map((row) => JSON.stringify(row)).join("\n") + "\n");
+    const reference = summarizeUsage(readUsage(data, { from: new Date("2026-09-01T00:00:00Z"), to: now }), "bot").total;
+    expect(deps.usage(data, "omb-acme", now)).toEqual({ turns: reference.turns, costUsd: reference.costUsd, billableUsd: reference.billableUsd });
+    expect(deps.usage(data, "omb-acme", now)).toEqual({ turns: 3, costUsd: 1.25, billableUsd: null });
+  });
+
   it("ignores malformed, torn and out-of-date records, with inclusive UTC month/start and now boundaries", () => {
     const monthly = usageFile();
     const valid = usageRow({ at: now.toISOString(), costUsd: 0.5 });

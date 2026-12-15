@@ -4991,5 +4991,18 @@
   "automations.missedRuns.many": "{count} exécutions planifiées ont été manquées ces 7 derniers jours, car cet ordinateur était en veille ou {app} n'était pas lancé.",
   "automations.missedRuns.cloud": "Un Cloud exécute vos automatisations pendant que cet ordinateur est éteint.",
   "automations.missedRuns.addCloud": "Ajouter un Cloud",
-  "automations.missedRuns.notNow": "Pas maintenant"
+  "automations.missedRuns.notNow": "Pas maintenant",
+  "point.recording.chip": "Enregistrement {time}",
+  "point.recording.steps": "Étapes : {count}",
+  "point.recording.removeStep": "Retirer l’étape {label} à {time}",
+  "point.recording.noSteps": "Aucune étape enregistrée",
+  "point.recording.step.click": "Clic sur {what}",
+  "point.recording.step.clickHere": "Clic ici",
+  "point.recording.step.type": "Saisie de {what}",
+  "point.recording.step.key": "Touche {what}",
+  "point.recording.step.scroll": "Défilement",
+  "point.recording.step.app": "Passage à {what}",
+  "point.recording.step.point": "Désigné {what}",
+  "point.recording.step.pointHere": "Désigné ici",
+  "native.point.stopRecording": "Arrêter"
 }

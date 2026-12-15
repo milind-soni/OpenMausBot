@@ -9520,6 +9520,8 @@
   "chat.notice.waitDone.processGone": "{label}：完成。{process} 已停止。",
   "chat.notice.waitDone.botIdle": "{label}：完成。{botName} 已完成。",
   "chat.notice.waitBotGone": "已停止等待 {label}：{botName} 已不存在。",
+  "chat.notice.waitDone.threadIdle": "{label}：完成。#{title} 已完成。",
+  "chat.notice.waitThreadGone": "已停止等待 {label}：#{title} 已封存或刪除，或已無法存取。",
   "chat.notice.waitExpiredOne": "等待 {label} {hours} 小時後已停止。",
   "chat.notice.waitExpiredMany": "等待 {label} {hours} 小時後已停止。",
   "mcp.personal.oneHeader": "個人 MCP 連線只支援一個標頭。請在儲存前移除多餘的標頭。",
@@ -13801,5 +13803,18 @@
   "chat.cloudSignIn.button": "登入 {name}",
   "chat.notice.cloudNotSignedIn": "{name} 尚未在 My Cloud 登入。",
   "chat.notice.cloudNotSignedInResends": "{name} 尚未在 My Cloud 登入。你登入後，訊息會自動重新傳送。",
-  "settings.voice.retry": "重試"
+  "settings.voice.retry": "重試",
+  "point.recording.chip": "錄影 {time}",
+  "point.recording.steps": "步驟：{count}",
+  "point.recording.removeStep": "移除 {time} 的步驟 {label}",
+  "point.recording.noSteps": "未錄下任何步驟",
+  "point.recording.step.click": "點選了 {what}",
+  "point.recording.step.clickHere": "點選了這裡",
+  "point.recording.step.type": "輸入了 {what}",
+  "point.recording.step.key": "按下了 {what}",
+  "point.recording.step.scroll": "捲動了",
+  "point.recording.step.app": "切換到 {what}",
+  "point.recording.step.point": "指向 {what}",
+  "point.recording.step.pointHere": "指向這裡",
+  "native.point.stopRecording": "停止"
 }

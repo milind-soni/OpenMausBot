@@ -8308,5 +8308,18 @@
   "chat.cloudSignIn.button": "Войти в {name}",
   "chat.notice.cloudNotSignedIn": "В {name} пока не выполнен вход в Моём облаке.",
   "chat.notice.cloudNotSignedInResends": "В {name} пока не выполнен вход в Моём облаке. Как только вы войдёте, сообщение отправится снова само.",
-  "settings.voice.retry": "Повторить"
+  "settings.voice.retry": "Повторить",
+  "point.recording.chip": "Запись {time}",
+  "point.recording.steps": "Шагов: {count}",
+  "point.recording.removeStep": "Удалить шаг {label} в {time}",
+  "point.recording.noSteps": "Шаги не записаны",
+  "point.recording.step.click": "Нажато {what}",
+  "point.recording.step.clickHere": "Нажато здесь",
+  "point.recording.step.type": "Введено {what}",
+  "point.recording.step.key": "Нажато {what}",
+  "point.recording.step.scroll": "Прокрутка",
+  "point.recording.step.app": "Переход в {what}",
+  "point.recording.step.point": "Указано на {what}",
+  "point.recording.step.pointHere": "Указано сюда",
+  "native.point.stopRecording": "Остановить"
 }

@@ -11282,6 +11282,8 @@
   "chat.notice.waitDone.processGone": "Espera concluída: {label}. {process} parou.",
   "chat.notice.waitDone.botIdle": "Espera concluída: {label}. {botName} terminou.",
   "chat.notice.waitBotGone": "A espera por {label} foi encerrada: {botName} não existe mais.",
+  "chat.notice.waitDone.threadIdle": "Espera concluída: {label}. #{title} terminou.",
+  "chat.notice.waitThreadGone": "A espera por {label} foi encerrada: #{title} foi arquivada ou excluída, ou não está mais ao alcance.",
   "chat.notice.waitFollowUpLost": "{label}: não foi possível iniciar a continuação, então o trabalho não foi feito.",
   "chat.notice.waitExpiredOne": "A espera por {label} foi encerrada após {hours} h.",
   "chat.notice.waitExpiredMany": "A espera por {label} foi encerrada após {hours} h.",
@@ -14225,5 +14227,18 @@
   "chat.cloudSignIn.button": "Entrar em {name}",
   "chat.notice.cloudNotSignedIn": "Você ainda não entrou na conta de {name} no My Cloud.",
   "chat.notice.cloudNotSignedInResends": "Você ainda não entrou na conta de {name} no My Cloud. Assim que você entrar, sua mensagem é enviada de novo sozinha.",
-  "settings.voice.retry": "Tentar de novo"
+  "settings.voice.retry": "Tentar de novo",
+  "point.recording.chip": "Gravação {time}",
+  "point.recording.steps": "Etapas: {count}",
+  "point.recording.removeStep": "Remover a etapa {label} em {time}",
+  "point.recording.noSteps": "Nenhuma etapa gravada",
+  "point.recording.step.click": "Clicou em {what}",
+  "point.recording.step.clickHere": "Clicou aqui",
+  "point.recording.step.type": "Digitou {what}",
+  "point.recording.step.key": "Pressionou {what}",
+  "point.recording.step.scroll": "Rolou a tela",
+  "point.recording.step.app": "Mudou para {what}",
+  "point.recording.step.point": "Apontou para {what}",
+  "point.recording.step.pointHere": "Apontou aqui",
+  "native.point.stopRecording": "Parar"
 }

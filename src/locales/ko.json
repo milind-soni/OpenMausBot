@@ -8775,5 +8775,18 @@
   "chat.cloudSignIn.button": "{name}에 로그인",
   "chat.notice.cloudNotSignedIn": "내 클라우드에서 아직 {name}에 로그인하지 않았어요.",
   "chat.notice.cloudNotSignedInResends": "내 클라우드에서 아직 {name}에 로그인하지 않았어요. 로그인하면 메시지가 자동으로 다시 전송돼요.",
-  "settings.voice.retry": "다시 시도"
+  "settings.voice.retry": "다시 시도",
+  "point.recording.chip": "녹화 {time}",
+  "point.recording.steps": "단계: {count}",
+  "point.recording.removeStep": "{time}의 {label} 단계 삭제",
+  "point.recording.noSteps": "기록된 단계가 없습니다",
+  "point.recording.step.click": "{what} 클릭",
+  "point.recording.step.clickHere": "여기를 클릭",
+  "point.recording.step.type": "{what} 입력",
+  "point.recording.step.key": "{what} 누름",
+  "point.recording.step.scroll": "스크롤",
+  "point.recording.step.app": "{what}(으)로 전환",
+  "point.recording.step.point": "{what} 가리킴",
+  "point.recording.step.pointHere": "여기를 가리킴",
+  "native.point.stopRecording": "중지"
 }

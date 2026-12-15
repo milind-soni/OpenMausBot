@@ -5261,5 +5261,18 @@
   "automations.missedRuns.many": "Пропущено запланованих запусків за останні 7 днів: {count}. Цей комп’ютер спав або {app} не був запущений.",
   "automations.missedRuns.cloud": "Cloud виконує ваші автоматизації, поки цей комп’ютер вимкнено.",
   "automations.missedRuns.addCloud": "Додати Cloud",
-  "automations.missedRuns.notNow": "Не зараз"
+  "automations.missedRuns.notNow": "Не зараз",
+  "point.recording.chip": "Запис {time}",
+  "point.recording.steps": "Кроків: {count}",
+  "point.recording.removeStep": "Вилучити крок {label} о {time}",
+  "point.recording.noSteps": "Кроків не записано",
+  "point.recording.step.click": "Натиснуто {what}",
+  "point.recording.step.clickHere": "Натиснуто тут",
+  "point.recording.step.type": "Введено {what}",
+  "point.recording.step.key": "Натиснуто {what}",
+  "point.recording.step.scroll": "Прокручено",
+  "point.recording.step.app": "Перехід до {what}",
+  "point.recording.step.point": "Вказано на {what}",
+  "point.recording.step.pointHere": "Вказано сюди",
+  "native.point.stopRecording": "Зупинити"
 }

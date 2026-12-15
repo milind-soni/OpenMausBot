@@ -10770,6 +10770,8 @@
   "chat.notice.waitDone.processGone": "{label}: เสร็จแล้ว {process} หยุดแล้ว",
   "chat.notice.waitDone.botIdle": "{label}: เสร็จแล้ว {botName} ทำงานเสร็จแล้ว",
   "chat.notice.waitBotGone": "หยุดรอ {label}: ไม่มี {botName} แล้ว",
+  "chat.notice.waitDone.threadIdle": "{label}: เสร็จแล้ว #{title} ทำงานเสร็จแล้ว",
+  "chat.notice.waitThreadGone": "หยุดรอ {label}: #{title} ถูกเก็บถาวรหรือลบไปแล้ว หรือเข้าถึงไม่ได้แล้ว",
   "chat.notice.waitExpiredOne": "หยุดรอ {label} หลังผ่านไป {hours} ชั่วโมง",
   "chat.notice.waitExpiredMany": "หยุดรอ {label} หลังผ่านไป {hours} ชั่วโมง",
   "mcp.personal.oneHeader": "การเชื่อมต่อ MCP ส่วนตัวรองรับ header เดียว นำ header ส่วนเกินออกก่อนบันทึก",
@@ -13090,5 +13092,18 @@
   "chat.cloudSignIn.button": "ลงชื่อเข้าใช้ {name}",
   "chat.notice.cloudNotSignedIn": "{name} ยังไม่ได้ลงชื่อเข้าใช้บน My Cloud",
   "chat.notice.cloudNotSignedInResends": "{name} ยังไม่ได้ลงชื่อเข้าใช้บน My Cloud เมื่อคุณลงชื่อเข้าใช้แล้ว ข้อความของคุณจะถูกส่งอีกครั้งโดยอัตโนมัติ",
-  "settings.voice.retry": "ลองอีกครั้ง"
+  "settings.voice.retry": "ลองอีกครั้ง",
+  "point.recording.chip": "การบันทึก {time}",
+  "point.recording.steps": "ขั้นตอน: {count}",
+  "point.recording.removeStep": "ลบขั้นตอน {label} ที่ {time}",
+  "point.recording.noSteps": "ไม่มีขั้นตอนที่บันทึกไว้",
+  "point.recording.step.click": "คลิก {what}",
+  "point.recording.step.clickHere": "คลิกที่นี่",
+  "point.recording.step.type": "พิมพ์ {what}",
+  "point.recording.step.key": "กด {what}",
+  "point.recording.step.scroll": "เลื่อนหน้าจอ",
+  "point.recording.step.app": "สลับไปที่ {what}",
+  "point.recording.step.point": "ชี้ไปที่ {what}",
+  "point.recording.step.pointHere": "ชี้ที่นี่",
+  "native.point.stopRecording": "หยุด"
 }

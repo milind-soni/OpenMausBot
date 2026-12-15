@@ -7061,5 +7061,18 @@
   "automations.missedRuns.many": "Bu bilgisayar uykudayken veya {app} çalışmıyorken son 7 günde {count} planlanmış çalıştırma kaçırıldı.",
   "automations.missedRuns.cloud": "Bir Cloud, bu bilgisayar kapalıyken otomasyonlarınızı çalıştırır.",
   "automations.missedRuns.addCloud": "Cloud ekle",
-  "automations.missedRuns.notNow": "Şimdi değil"
+  "automations.missedRuns.notNow": "Şimdi değil",
+  "point.recording.chip": "Kayıt {time}",
+  "point.recording.steps": "Adımlar: {count}",
+  "point.recording.removeStep": "{time} anındaki {label} adımını kaldır",
+  "point.recording.noSteps": "Kaydedilen adım yok",
+  "point.recording.step.click": "{what} tıklandı",
+  "point.recording.step.clickHere": "Buraya tıklandı",
+  "point.recording.step.type": "{what} yazıldı",
+  "point.recording.step.key": "{what} basıldı",
+  "point.recording.step.scroll": "Kaydırıldı",
+  "point.recording.step.app": "{what} uygulamasına geçildi",
+  "point.recording.step.point": "{what} gösterildi",
+  "point.recording.step.pointHere": "Burası gösterildi",
+  "native.point.stopRecording": "Durdur"
 }
