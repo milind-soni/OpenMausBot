@@ -42,7 +42,7 @@ function safePath(path: string) {
   if (!isAbsolute(path) || path.trim() !== path || /[",\p{Cc}]/u.test(path)) return false;
   if (process.platform === "win32" && !/^[a-z]:[\\/][^:]*$/i.test(path)) return false;
   if (process.platform !== "win32" && path.includes("\\")) return false;
-  const parts = path.split(sep).filter(Boolean);
+  const parts = path.split(/[\\/]/).filter(Boolean);
   if (process.platform === "win32") parts.shift();
   const first = parts[0]?.toLowerCase() ?? "";
   if (parts.length < 2 || parts.some(p => p.startsWith(".") || p.trim() !== p)) return false;
@@ -82,7 +82,8 @@ export async function saveDesktopFolders(target: LocalVmTarget, input: unknown, 
   await mkdir(dirname(file), { recursive: true, mode: 0o700 });
   const previous = await grants(target);
   const list = await validate(target, folders.map(folder => {
-    const current = previous.find(grant => grant.path === folder.path);
+    const path = process.platform === "win32" ? folder.path.replaceAll("/", "\\") : folder.path;
+    const current = previous.find(grant => grant.path === path);
     return current ? { ...current, editable: folder.editable } : folder;
   }));
   if (!canSave()) throw new Error("Desktop changed while validating folders");

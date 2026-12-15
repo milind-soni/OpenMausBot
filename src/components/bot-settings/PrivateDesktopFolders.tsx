@@ -22,6 +22,7 @@ export function PrivateDesktopFolders({ botId }: { botId: string }) {
   const [path, setPath] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(false);
+  const [conflict, setConflict] = useState(false);
   useEffect(() => {
     let current = true;
     void api<unknown>(url).then(folderAccess).then(result => {
@@ -46,7 +47,18 @@ export function PrivateDesktopFolders({ botId }: { botId: string }) {
         method: "PUT", body: JSON.stringify({ folders, previous: access.folders }),
       })));
       setDraft(null);
-    } catch {
+      setConflict(false);
+    } catch (reason) {
+      if (reason instanceof ApiError && reason.status === 409) {
+        const latest = await api<unknown>(url).then(folderAccess).catch(() => null);
+        if (latest) {
+          setAccess(latest);
+          if (JSON.stringify(latest.folders) !== JSON.stringify(access.folders)) {
+            setConflict(true);
+            return;
+          }
+        }
+      }
       setError(true);
     } finally {
       setSaving(false);
@@ -59,6 +71,25 @@ export function PrivateDesktopFolders({ botId }: { botId: string }) {
       <p className="text-[12px] leading-relaxed text-ink-secondary">
         {access.locked ? t("botAccess.foldersLocked") : t("botAccess.foldersHint")}
       </p>
+      {conflict && (
+        <div className="space-y-2">
+          <p role="alert">{t("settings.profile.saveError")}</p>
+          <h4 className="font-medium">{t("common.saved")}</h4>
+          {access.folders.length === 0 && <p>{t("botPanel.none")}</p>}
+          {access.folders.map(folder => (
+            <p key={folder.path} className="break-all">
+              {t(folder.editable ? "native.lend.readWrite" : "native.lend.readOnly", { path: folder.path })}
+            </p>
+          ))}
+          <button type="button" className={button} onClick={() => {
+            setDraft(null);
+            setConflict(false);
+            setError(false);
+          }}>{t("botIdentity.soul.keepSaved")}</button>
+          <h4 className="font-medium">{t("chat.draftBlock.title")}</h4>
+          {folders.length === 0 && <p>{t("botPanel.none")}</p>}
+        </div>
+      )}
       {folders.map((folder, i) => (
         <div key={folder.path} className="border-t border-hairline pt-2">
           <div className="break-all" dir="ltr">{folder.path}</div>
@@ -90,7 +121,7 @@ export function PrivateDesktopFolders({ botId }: { botId: string }) {
               <button type="button" className={button} disabled={!path.trim()} onClick={() => add(path)}>{t("common.add")}</button>
             </>
           )}
-          {draft && <button type="button" className={button} onClick={save}>{t("computerSharing.save")}</button>}
+          {draft && <button type="button" className={button} onClick={save}>{conflict ? t("memory.overwrite") : t("computerSharing.save")}</button>}
         </div>
       )}
       {error && <p role="alert">{t("files.refusal.other")}</p>}

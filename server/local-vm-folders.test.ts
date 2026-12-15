@@ -1,15 +1,17 @@
-import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join, parse } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { containerRunArgs, dockerWorkspaceMountIsSafe, perBotLocalVmTarget, SHARED_LOCAL_VM_TARGET } from "./container-computer.ts";
 import { desktopFolders, forgetDesktopFolders, saveDesktopFolders, savedFolders } from "./local-vm-folders.ts";
 
 const roots: string[] = [];
 const local = async () => ({ stdout: "unix:///var/run/docker.sock" });
 function fixture() {
-  const root = mkdtempSync(join(process.cwd(), "vm-folders-"));
+  const root = realpathSync(mkdtempSync(join(process.platform === "darwin" ? "/tmp" : tmpdir(), "vm-folders-")));
   roots.push(root);
+  vi.stubEnv("DOCKER_HOST", process.platform === "win32" ? "npipe:////./pipe/test-docker" : "unix:///tmp/test-docker.sock");
+  vi.stubEnv("OMB_LOCAL_VM_PATH_MAP", undefined);
   const target = { ...perBotLocalVmTarget("test"), workspaceDir: join(root, "data", "vm-homes", "bot") };
   const path = join(root, "Notes");
   const output = join(root, "Work in progress");
@@ -19,12 +21,14 @@ function fixture() {
 }
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const root of roots.splice(0)) rmSync(root, { force: true, recursive: true });
 });
 
 it("recreates only this bot's chosen mounts with the exact source, destination and write access", async () => {
   const { target, choices, path, output } = fixture();
-  await saveDesktopFolders(target, choices);
+  await saveDesktopFolders(target, choices.map(folder => ({ ...folder, path: folder.path.replaceAll("\\", "/") })));
+  expect(await savedFolders(target)).toEqual(choices);
   expect(await savedFolders({ ...target, label: perBotLocalVmTarget("other").label })).toEqual([]);
   expect(await desktopFolders(SHARED_LOCAL_VM_TARGET, "docker", local)).toEqual([]);
   const folders = await desktopFolders(target, "docker", local);
