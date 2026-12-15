@@ -156,6 +156,19 @@ describe("MarkdownEditor", () => {
     expect(textarea().value).toBe("# Title\n\nsome **bold** words");
   });
 
+  it("saves with Ctrl+S from Preview too, and does not format the hidden text", () => {
+    const onSave = vi.fn();
+    mount(createElement(Harness, { initial: "word", onSave }));
+    select(textarea(), 0, 4);
+    act(() => radio(t("markdownEditor.preview")).click());
+    let save!: KeyboardEvent;
+    act(() => { keyDown(radio(t("markdownEditor.preview")), "b", { ctrl: true }); });
+    act(() => { save = keyDown(radio(t("markdownEditor.preview")), "s", { ctrl: true }); });
+    expect(textarea().value).toBe("word");
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(save.defaultPrevented).toBe(true);
+  });
+
   it("keeps the selection when going to Preview and back", () => {
     mount(createElement(Harness, { initial: "some words to keep selected" }));
     select(textarea(), 5, 10);

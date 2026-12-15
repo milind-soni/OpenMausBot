@@ -66,7 +66,7 @@ export function MarkdownEditor({ value, onChange, onSave, ariaLabel, disabled = 
     if (!typed) onChange(next.text);
   };
 
-  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.shiftKey || event.altKey || event.nativeEvent.isComposing) return;
     const key = event.key.toLowerCase();
     if (key === "s" && (event.metaKey || event.ctrlKey) && onSave) {
@@ -74,7 +74,7 @@ export function MarkdownEditor({ value, onChange, onSave, ariaLabel, disabled = 
       if (!disabled) onSave();
       return;
     }
-    if (!(isMacPlatform() ? event.metaKey : event.ctrlKey)) return;
+    if (mode !== "edit" || !(isMacPlatform() ? event.metaKey : event.ctrlKey)) return;
     const action = ACTIONS.find((item) => "shortcut" in item && item.shortcut === key);
     if (!action) return;
     event.preventDefault();
@@ -82,7 +82,7 @@ export function MarkdownEditor({ value, onChange, onSave, ariaLabel, disabled = 
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-1.5">
+    <div className="flex min-h-0 flex-1 flex-col gap-1.5" onKeyDown={onKeyDown}>
       <div className="flex flex-wrap items-center gap-1">
         <div role="toolbar" aria-label={t("markdownEditor.toolbar")} className="flex items-center gap-0.5">
           {ACTIONS.map(({ format: kind, label, icon: Icon }) => (
@@ -118,7 +118,6 @@ export function MarkdownEditor({ value, onChange, onSave, ariaLabel, disabled = 
         readOnly={disabled}
         aria-label={ariaLabel}
         onChange={(event) => onChange(event.target.value)}
-        onKeyDown={onKeyDown}
         className="min-h-[220px] flex-1 resize-none rounded-xl border border-hairline bg-inset p-3.5 font-mono text-[13px] leading-[1.6] text-ink outline-none focus:border-focus"
       />
       {mode === "preview" && <MarkdownView text={value} className="min-h-[220px] flex-1 overflow-auto" />}

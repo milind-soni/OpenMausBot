@@ -33,6 +33,7 @@ export function FinderInspector({
   onSelectFile,
   onToggleEnabled,
   onSaveFile,
+  onSaveError,
   onCreateFile,
   onDeleteFile,
   onDuplicate,
@@ -54,6 +55,7 @@ export function FinderInspector({
   onSelectFile: (file: string) => void;
   onToggleEnabled: (skill: WorkspaceSkillItem) => void;
   onSaveFile: (skill: WorkspaceSkillItem, path: string, content: string) => Promise<void>;
+  onSaveError?: (message: string) => void;
   onCreateFile: (skill: WorkspaceSkillItem, path: string) => Promise<void>;
   onDeleteFile: (skill: WorkspaceSkillItem, path: string) => Promise<void>;
   onDuplicate: (skill: WorkspaceSkillItem) => void;
@@ -121,7 +123,9 @@ export function FinderInspector({
         setEditing(false);
       }
     } catch (cause) {
-      if (shownFile.current === saved) setError(cause instanceof Error ? cause.message : t("skills.error.update"));
+      const message = cause instanceof Error ? cause.message : t("skills.error.update");
+      if (shownFile.current === saved) setError(message);
+      else onSaveError?.(`${selectedFile}: ${message}`);
     } finally {
       setSaving(false);
     }

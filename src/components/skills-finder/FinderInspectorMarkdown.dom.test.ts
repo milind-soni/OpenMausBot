@@ -52,10 +52,10 @@ afterEach(() => {
 
 const settle = () => act(async () => { for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setTimeout(resolve, 0)); });
 
-async function show(selectedFile: string, skill: WorkspaceSkillItem = SKILL): Promise<void> {
+async function show(selectedFile: string, skill: WorkspaceSkillItem = SKILL, onSaveError?: (message: string) => void): Promise<void> {
   const nothing = vi.fn();
   const props = {
-    skill, pluginSkills: [], locationLabel: "", selectedFile, busy: false,
+    skill, pluginSkills: [], locationLabel: "", selectedFile, busy: false, onSaveError,
     onSelectFile: nothing, onToggleEnabled: nothing, onSaveFile, onCreateFile: nothing, onDeleteFile: nothing, onDuplicate: nothing,
     onCopyToWorkspace: nothing, onRemove: nothing, onTogglePlugin: nothing, onRemovePlugin: nothing, onClose: nothing,
   } as ComponentProps<typeof FinderInspector>;
@@ -157,6 +157,33 @@ describe("switching files in the Skills Finder", () => {
     expect(host.querySelector("pre")?.textContent).toBe("echo hi\n");
     await edit();
     expect(host.querySelector("textarea")!.value).toBe("echo hi\n");
+  });
+
+  it("reports a save that fails after you left the file, and says which file", async () => {
+    const onSaveError = vi.fn();
+    let fail!: (reason: Error) => void;
+    onSaveFile.mockImplementationOnce(() => new Promise<void>((_resolve, reject) => { fail = reject; }));
+    await show("SKILL.md", SKILL, onSaveError);
+    await edit();
+    act(() => { host.querySelector("textarea")!.dispatchEvent(new KeyboardEvent("keydown", { key: "s", ctrlKey: true, bubbles: true, cancelable: true })); });
+    await show("run.sh", SKILL, onSaveError);
+    await act(async () => fail(new Error("Could not save file.")));
+    await settle();
+    expect(onSaveError).toHaveBeenCalledWith("SKILL.md: Could not save file.");
+    expect(host.querySelector("pre")?.textContent).toBe("echo hi\n");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("shows a save that fails on the file you are still on under the editor, not elsewhere", async () => {
+    const onSaveError = vi.fn();
+    onSaveFile.mockRejectedValueOnce(new Error("Could not save file."));
+    await show("SKILL.md", SKILL, onSaveError);
+    await edit();
+    act(() => host.querySelector<HTMLButtonElement>("[data-finder-save]")!.click());
+    await settle();
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("Could not save file.");
+    expect(host.querySelector("textarea")).not.toBeNull();
+    expect(onSaveError).not.toHaveBeenCalled();
   });
 
   it("does not leave the last file's text under a file that failed to load", async () => {
