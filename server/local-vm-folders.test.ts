@@ -105,11 +105,22 @@ it("retains the original choices if the final deletion check refuses", async () 
   await saveDesktopFolders(target, choices);
   const remove = vi.fn();
   const runner = async (_: string, args: string[]) => ({ stdout: args[0] === "ps" ? "" : "unix:///tmp/test.sock" });
-  await expect(forgetDesktopFolders(target, runner, () => { throw new Error("stale"); }, remove)).rejects.toThrow("stale");
+  await expect(forgetDesktopFolders(target, runner, {
+    revalidate: () => { throw new Error("stale"); }, remove, botExists: () => true,
+  })).rejects.toThrow("stale");
   expect(remove).not.toHaveBeenCalled();
   expect(await savedFolders(target)).toEqual(choices);
-  await expect(forgetDesktopFolders(target, runner, () => {}, () => { throw new Error("disk"); })).rejects.toThrow("disk");
-  expect(await savedFolders(target)).toEqual(choices);
+});
+
+it.each([true, false])("restores choices on failure only when the bot still exists (exists: %s)", async (exists) => {
+  const { target, choices } = fixture();
+  await saveDesktopFolders(target, choices);
+  const runner = async (_: string, args: string[]) => ({ stdout: args[0] === "ps" ? "" : "unix:///tmp/test.sock" });
+  await expect(forgetDesktopFolders(target, runner, {
+    revalidate: () => {}, remove: () => { throw new Error("storage"); }, botExists: () => exists,
+  })).rejects.toThrow("storage");
+  expect(hasDesktopFolderRecord(target)).toBe(exists);
+  expect(await savedFolders(target)).toEqual(exists ? choices : []);
 });
 
 it("recognizes an existing grant after normalizing its path", async () => {

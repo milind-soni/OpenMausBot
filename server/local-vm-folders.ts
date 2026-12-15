@@ -22,7 +22,7 @@ export function hasDesktopFolderRecord(target: LocalVmTarget) {
 
 export async function forgetDesktopFolders(
   target: LocalVmTarget, runner: CommandRunner,
-  revalidate: () => void = () => {}, deleteBot: () => void = () => {},
+  deletion?: { revalidate(): void; remove(): void; botExists(): boolean },
 ) {
   const saved = hasDesktopFolderRecord(target) ? await grants(target) : null;
   if (saved?.length) {
@@ -30,12 +30,12 @@ export async function forgetDesktopFolders(
     const { stdout } = await runner("docker", ["ps", "-aq", "--filter", "name=^/" + target.containerName + "$"]);
     if (stdout.trim()) throw new Error("Remove this bot's private desktop before deleting the bot");
   }
-  revalidate();
+  deletion?.revalidate();
   if (saved) unlinkSync(location(target));
   try {
-    deleteBot();
+    deletion?.remove();
   } catch (error) {
-    if (saved) writeFileAtomic(location(target), JSON.stringify(saved), { mode: 0o600 });
+    if (saved && deletion?.botExists()) writeFileAtomic(location(target), JSON.stringify(saved), { mode: 0o600 });
     throw error;
   }
 }

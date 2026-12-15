@@ -9030,7 +9030,11 @@ async function deleteBotWithLifecycle(botId: string, revalidate: () => void = ()
           localVmIdles.get(target.key)?.cancel();
           localVmIdles.delete(target.key);
           revalidate();
-          await forgetDesktopFolders(target, sh, revalidate, () => store.deleteBot(bot.id, setupRequest));
+          await forgetDesktopFolders(target, sh, {
+            revalidate,
+            remove: () => store.deleteBot(bot.id, setupRequest),
+            botExists: () => store.bots.some(candidate => candidate.id === bot.id),
+          });
           sharedVm.botDeleted(bot.id); computerControlRevision.delete(bot.id);
           if (localVmCleanup) await removeDirectory(target.workspaceDir, { recursive: true, force: true }).catch(() => {
             notice = [notice, serverLine(appLanguage(), "server.privateDesktop.workspaceLeft")].filter(Boolean).join(" ");
@@ -9118,6 +9122,7 @@ const teamSetupRequests = new TeamSetupRequestService({
   deleteBot: async (botId, revalidate, request) => {
     const result = await deleteBotWithLifecycle(botId, revalidate, request);
     if (result.status >= 400) throw new TeamSetupError(result.body.error ?? "The bot could not be deleted", result.status);
+    return result.body.notice;
   },
 });
 
