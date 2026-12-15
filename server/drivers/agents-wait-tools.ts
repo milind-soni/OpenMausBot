@@ -28,7 +28,7 @@ export const WAIT_TOOL_DEFINITIONS = [
         kind: {
           type: "string",
           enum: [...WAIT_KINDS],
-          description: "url_* uses url and text, file_* path, process_* name or pid, bot_idle bot id or name. thread_idle: thread (id from list_threads) has nothing running or queued. thread_settled pins another thread’s current request or given message id. Input waits stay pending.",
+          description: "url_* uses url and text, file_* path, process_* name or pid, bot_idle bot id or name. thread_idle: thread (id from list_threads) has nothing running or queued. thread_settled pins another thread’s current request or the request id given. Input waits stay pending.",
         },
         url: { type: "string" },
         text: { type: "string" },
