@@ -114,10 +114,8 @@ export async function readClaudeInitializeAccount(input: { cli: string; executab
   }
 }
 
-/** Starts the CLI in an empty folder, asks the SDK for the models the signed-in account can run and stops it: the same
- * short-lived query as the initialize read, answering `supportedModels`. The empty folder keeps a project's
- * `availableModels` narrowing out of the list. Never throws: a read that cannot finish answers null, where an empty
- * answer is a real list. */
+/** The models the signed-in account can run, from the SDK's `supportedModels` in an empty folder — a project's own
+ * `availableModels` would narrow the answer. A read that cannot finish answers null; an empty answer is a real list. */
 export async function readClaudeAccountModels(input: { cli: string; executable: string; env: NodeJS.ProcessEnv; timeoutMs?: number }): Promise<ModelInfo[] | null> {
   let sdk: Awaited<ReturnType<typeof loadClaudeSdk>>;
   try {
@@ -162,18 +160,18 @@ export async function readClaudeAccountModels(input: { cli: string; executable: 
   }
 }
 
-/** The picker's catalog plus the account's models, read beside it so the read's wait overlaps the local probes. A
- * hardened read or a small box goes without the engine start, as the account read does. A read that cannot finish
- * answers null — the caller keeps the list it had — where an empty answer just merges nothing. Under vitest the
- * engine start is skipped like the local-inject probes, so process-count tests stay about turns; a test that wants
- * the real read sets OPENMAUSBOT_READ_ACCOUNT_MODELS=1. */
+export type ClaudeAccountRows = readonly Partial<ModelInfo>[];
+
+/** The picker's catalog plus the account's models, read beside it so the read's wait overlaps the local probes.
+ * `rows` answers null when the account read could not finish; the catalog then carries the last rows it gave. */
 export async function withClaudeAccountModels(catalog: Promise<ModelCatalog>, input: {
   cli: string;
   env: NodeJS.ProcessEnv;
   hardened?: boolean;
   small?: boolean;
   timeoutMs?: number;
-}): Promise<ModelCatalog | null> {
+  accountRows?: ClaudeAccountRows;
+}): Promise<{ catalog: ModelCatalog; rows: ClaudeAccountRows | null }> {
   const vitest = input.env.VITEST ?? process.env.VITEST;
   const optedIn = (input.env.OPENMAUSBOT_READ_ACCOUNT_MODELS ?? process.env.OPENMAUSBOT_READ_ACCOUNT_MODELS) === "1";
   const skip = input.hardened || (input.small ?? isSmallBox(boxMemory().bytes)) || (vitest === "true" && !optedIn);
@@ -182,7 +180,7 @@ export async function withClaudeAccountModels(catalog: Promise<ModelCatalog>, in
     ? Promise.resolve<ModelInfo[] | null>([])
     : readClaudeAccountModels({ cli: cliToLaunch(input.cli, at), executable: at ?? input.cli, env: input.env, timeoutMs: input.timeoutMs });
   const [resolved, rows] = await Promise.all([catalog, read]);
-  return rows === null ? null : mergeClaudeAccountModels(resolved, rows);
+  return { catalog: mergeClaudeAccountModels(resolved, rows ?? input.accountRows ?? []), rows };
 }
 
 /** The account as `initialize` reports it, merged with `claude auth status`, which adds when a stored claude.ai login

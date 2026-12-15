@@ -10,7 +10,6 @@ import { ClaudeDriver, readClaudeModelCatalog, STATIC_CLAUDE_MODELS } from "./cl
 import { mergeClaudeAccountModels } from "./claude-model-extras.ts";
 import { withClaudeAccountModels } from "./claude-sign-in.ts";
 
-/** A box above the small line, whatever machine runs the tests: the small box's own paths are tested with explicit sizes. */
 vi.mock("../box-memory.ts", async (original) => ({
   ...await original<typeof import("../box-memory.ts")>(),
   boxMemory: () => ({ bytes: 16 * 1024 ** 3, cgroupLimit: null }),
@@ -324,15 +323,23 @@ describe("withClaudeAccountModels", () => {
   it("starts no engine where server reads are hardened or the box is small", async () => {
     const catalog = { default: "a", options: [{ id: "a", label: "a" }] };
     const missing = { cli: join(tmpdir(), "omb-no-such-claude"), env: { ...process.env } };
-    await expect(withClaudeAccountModels(Promise.resolve(catalog), { ...missing, hardened: true })).resolves.toBe(catalog);
-    await expect(withClaudeAccountModels(Promise.resolve(catalog), { ...missing, small: true })).resolves.toBe(catalog);
+    await expect(withClaudeAccountModels(Promise.resolve(catalog), { ...missing, hardened: true })).resolves.toEqual({ catalog, rows: [] });
+    await expect(withClaudeAccountModels(Promise.resolve(catalog), { ...missing, small: true })).resolves.toEqual({ catalog, rows: [] });
   });
 
-  it("answers null when the account read cannot finish, separate from an empty answer", async () => {
+  it("answers null rows when the account read cannot finish, separate from an empty answer", async () => {
     const catalog = { default: "a", options: [{ id: "a", label: "a" }] };
     await expect(
       withClaudeAccountModels(Promise.resolve(catalog), { cli: join(tmpdir(), "omb-no-such-claude"), env: { ...process.env, OPENMAUSBOT_READ_ACCOUNT_MODELS: "1" }, timeoutMs: 1_000 }),
-    ).resolves.toBeNull();
+    ).resolves.toEqual({ catalog, rows: null });
+  });
+
+  it("carries the last rows the account gave over the fresh local list when the read fails", async () => {
+    const catalog = { default: "a", options: [{ id: "a", label: "a" }] };
+    const accountRows = [{ value: "claude-account-fable", displayName: "Claude Account Fable" }];
+    await expect(
+      withClaudeAccountModels(Promise.resolve(catalog), { cli: join(tmpdir(), "omb-no-such-claude"), env: { ...process.env, OPENMAUSBOT_READ_ACCOUNT_MODELS: "1" }, timeoutMs: 1_000, accountRows }),
+    ).resolves.toEqual({ catalog: { default: "a", options: [{ id: "a", label: "a" }, { id: "claude-account-fable", label: "Claude Account Fable", custom: true }] }, rows: null });
   });
 });
 
@@ -386,10 +393,9 @@ describe("ClaudeDriver account model catalog", () => {
     }
   });
 
-  it("follows the account's later answers: an empty one removes its models, a failed read keeps them", async () => {
+  it.skipIf(process.platform === "win32")("follows the account's later answers: an empty one removes its models, a failed read keeps them", async () => {
     const home = mkdtempSync(join(tmpdir(), "omb-claude-models-flip-"));
     scratchDirs.push(home);
-    // The driver's read env is captured at create(), so a shim hands the fake each refresh's answer from a file.
     const answers = join(home, "models.json");
     const shim = join(home, "fake-claude.sh");
     writeFileSync(shim, [
@@ -420,9 +426,12 @@ describe("ClaudeDriver account model catalog", () => {
       writeFileSync(answers, JSON.stringify([fable]));
       await instance.refreshModels!();
       expect(listed()).toBe(true);
+      mkdirSync(join(home, ".claude"), { recursive: true });
+      writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ customModels: ["claude-local-glm"] }));
       writeFileSync(answers, "EXIT");
       await instance.refreshModels!();
       expect(listed()).toBe(true);
+      expect(instance.models.options.some((option) => option.id === "claude-local-glm")).toBe(true);
       expect(readStartupModelCacheEntry("claude-models-flip")?.checkedAt).toBe(0);
     } finally {
       await instance.dispose();
