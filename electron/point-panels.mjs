@@ -76,18 +76,30 @@ export function createPointCard({ BrowserWindow, screen, url, onClose, onMessage
   let mode = { chat: false, busy: false }, dragged = false, access = null, drawWatch = null, openedAt = null;
   /** What the open input was told: a page that loads again (it crashed, or development reloaded it) is told again. */
   const told = new Map();
+  /** An alert for whoever opens the input next (the mic refused), kept until the input has been seen with it: a page
+   * that loads again is told again, and so is the next capture after a reset. */
+  let alert = null;
   const live = () => win && !win.isDestroyed();
+  const deliver = (channel, value) => { if (live() && loaded) win.webContents.send(channel, value); };
+  const seen = () => { if (alert && live() && loaded && drawn && shown && win.isVisible()) alert = null; };
 
   const send = (channel, value) => {
     if (channel === "point-card:access") access = [channel, value];
-    else if (channel === "point-card:capture") {
+    else if (channel === "point-card:capture" || channel === "point-card:recording") {
       told.set(value.id, new Map([[channel, value]]));
       for (const id of [...told.keys()].slice(0, -32)) told.delete(id);
     } else if (value?.id !== undefined) {
       if (!told.has(value.id)) return;
       told.get(value.id).set(channel, value);
     }
-    if (live() && loaded) win.webContents.send(channel, value);
+    deliver(channel, value);
+  };
+
+  /** Said to the input until it has been seen with it, whatever resets or reloads it first. */
+  const sendUntilSeen = (channel, value) => {
+    alert = [channel, value];
+    deliver(channel, value);
+    seen();
   };
 
   function place() {
@@ -112,6 +124,7 @@ export function createPointCard({ BrowserWindow, screen, url, onClose, onMessage
       if (openedAt !== null) log(`point input shown ${now() - openedAt} ms after its capture arrived`);
       openedAt = null;
     }
+    seen();
   }
 
   function create() {
@@ -160,7 +173,7 @@ export function createPointCard({ BrowserWindow, screen, url, onClose, onMessage
     target.webContents.on("did-finish-load", () => {
       if (win !== target) return;
       loaded = true;
-      for (const [channel, value] of [...(access ? [access] : []), ...[...told.values()].flatMap(events => [...events])]) target.webContents.send(channel, value);
+      for (const [channel, value] of [...(access ? [access] : []), ...[...told.values()].flatMap(events => [...events]), ...(alert ? [alert] : [])]) target.webContents.send(channel, value);
       present();
     });
     const drop = () => {
@@ -233,8 +246,9 @@ export function createPointCard({ BrowserWindow, screen, url, onClose, onMessage
     prepare() {
       if (!live()) win = create();
     },
-    /** A capture lands in the input as a chip: the input opens under it, or takes it where it already is. */
-    add(capture, view) {
+    /** A capture (or a recording, `kind`) lands in the input as a chip: the input opens under it, or takes it where it
+     * already is. */
+    add(capture, view, kind = "capture") {
       if (!live()) win = create();
       if (!shown) {
         shown = true;
@@ -244,7 +258,9 @@ export function createPointCard({ BrowserWindow, screen, url, onClose, onMessage
         dragged = false;
         place();
       }
-      send("point-card:capture", view);
+      send(`point-card:${kind}`, view);
+      // A reset since the alert came cleared it from the page.
+      if (alert) deliver(...alert);
       // macOS can take the panel off screen while Electron still calls it visible (a screen recorder, a Space change):
       // each capture puts it back in front.
       if (live() && loaded && drawn && win.isVisible()) { win.showInactive(); win.moveTop(); }
@@ -261,6 +277,7 @@ export function createPointCard({ BrowserWindow, screen, url, onClose, onMessage
       }
     },
     send,
+    sendUntilSeen,
     close,
     window: () => (live() ? win : null),
     isOpen: () => shown,

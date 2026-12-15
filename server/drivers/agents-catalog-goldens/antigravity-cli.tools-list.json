@@ -1543,7 +1543,8 @@
               "file_changed",
               "process_running",
               "process_gone",
-              "bot_idle"
+              "bot_idle",
+              "thread_idle"
             ]
           },
           "url": {
@@ -1559,6 +1560,9 @@
             "type": "string"
           },
           "bot": {
+            "type": "string"
+          },
+          "thread": {
             "type": "string"
           },
           "follow_up": {

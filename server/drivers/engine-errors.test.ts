@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import { engineFailure, engineFailureKind, engineFailureMessage, errorReplyFailure, httpStatusOf, plainFailureMessage, providerReason, stopCause } from "./engine-errors.ts";
 import { classifyError } from "./retry.ts";
+import { TRIAL_CREDIT_NAME } from "../../shared/trial-credit.ts";
+import { settingFix } from "../../shared/setting-fixes.ts";
+import { classifiedCode } from "../cloud-health.ts";
+import { failedTurnTool } from "../../shared/failed-turn.ts";
 
 const reason = (text: string) => classifyError({ text }).reason;
 
@@ -30,7 +34,7 @@ describe("engineFailureMessage", () => {
     const cases: Array<[string, string, string, boolean]> = [
       [grok("402 Payment Required", "Grok Build us…"), "Your Grok account is out of credits", "quota", false],
       [grok("429 Too Many Requests", "You've reached your free Grok Build usage limit for now. Get SuperGrok for much higher limits"),
-        'This Grok account has reached its usage limit (Grok says: "You\'ve reached your free Grok Build usage limit for now"). Wait for it to reset', "quota", false],
+        'Your Grok usage limit is used up (Grok says: "You\'ve reached your free Grok Build usage limit for now"). This is Grok\'s limit, not your MausBot plan. Wait for it to reset', "quota", false],
       [grok("429 Too Many Requests", "slow down please"), 'Grok hit a rate limit (HTTP 429; Grok says: "slow down please"). Wait a minute', "rate_limited", true],
       [grok("529 Overloaded"), "Grok is overloaded right now (HTTP 529). This is usually temporary", "overloaded", true],
       [grok("503 Service Unavailable", "upstream connect error"), 'Grok had a temporary server problem (HTTP 503; Grok says: "upstream connect error")', "server_error", true],
@@ -135,10 +139,10 @@ describe("errorReplyFailure", () => {
   it("names a usage limit and its reset from a 429's retry-after, in the zone given", () => {
     const reply = `${anthropic(429, "rate_limit_error", "[1308][Usage limit reached for 5 hour. Your limit will reset at 2026-10-27 15:22:19][2026]")} retry-after-ms=4171000`;
     expect(errorReplyFailure("omp", reply, NOW, "UTC")).toEqual({
-      message: 'This omp account has reached its usage limit (omp says: "[1308][Usage limit reached for 5 hour"), which resets Oct 27, 7:22 AM (UTC). Until then, switch this bot to another AI.',
+      message: 'Your omp usage limit is used up (omp says: "[1308][Usage limit reached for 5 hour"). It resets Oct 27, 7:22 AM (UTC). This is omp\'s limit, not your MausBot plan. Until then, switch this bot to another AI.',
       text: { key: "chat.notice.usageLimitResets", params: {
         provider: "omp", detail: ' (omp says: "[1308][Usage limit reached for 5 hour")',
-        resetsAt: NOW + 4_171_000, timeZone: "UTC", resets: "Oct 27, 7:22 AM (UTC)",
+        resetsAt: NOW + 4_171_000, timeZone: "UTC", resets: "Oct 27, 7:22 AM (UTC)", app: "MausBot",
       } },
       stopReason: "quota",
       limit: "engine",
@@ -247,9 +251,9 @@ describe("engineFailure", () => {
   it("carries the reset instant and zone for the reader's language, with the same English fallback", () => {
     const resetsAt = Date.UTC(2026, 9, 27, 7, 22);
     const failure = engineFailure("Grok", "usage limit", { resetsAt, timeZone: "UTC" })!;
-    expect(failure.message).toBe('This Grok account has reached its usage limit (Grok says: "usage limit"), which resets Oct 27, 7:22 AM (UTC). Until then, switch this bot to another AI.');
+    expect(failure.message).toBe('Your Grok usage limit is used up (Grok says: "usage limit"). It resets Oct 27, 7:22 AM (UTC). This is Grok\'s limit, not your MausBot plan. Until then, switch this bot to another AI.');
     expect(failure.text).toEqual({ key: "chat.notice.usageLimitResets", params: {
-      provider: "Grok", detail: ' (Grok says: "usage limit")', resetsAt, timeZone: "UTC", resets: "Oct 27, 7:22 AM (UTC)",
+      provider: "Grok", detail: ' (Grok says: "usage limit")', resetsAt, timeZone: "UTC", resets: "Oct 27, 7:22 AM (UTC)", app: "MausBot",
     } });
     const unknownZone = engineFailure("Grok", "usage limit", { resetsAt, timeZone: "not-a-zone" })!;
     expect(unknownZone.message).toContain("2026-10-27 07:22 UTC");
@@ -261,7 +265,7 @@ describe("engineFailure", () => {
     const failure = engineFailure("Grok", "Internal error: API error (status 429): You have reached your usage limit for this month (session/prompt)", { kind: "usage_limit" });
     expect(failure?.text?.key).toBe("chat.notice.usageLimit");
     expect(failure?.message).toBe(engineFailureMessage("Grok", "Internal error: API error (status 429): You have reached your usage limit for this month (session/prompt)", { kind: "usage_limit" }));
-    expect(failure?.text?.params).toEqual({ provider: "Grok", detail: expect.stringMatching(/^ \(Grok says: ".+"\)$/) });
+    expect(failure?.text?.params).toEqual({ provider: "Grok", detail: expect.stringMatching(/^ \(Grok says: ".+"\)$/), app: "MausBot" });
     expect(engineFailure("Grok", "429 Too Many Requests", { kind: "rate_limit" })).toEqual({ message: expect.stringContaining("rate limit") });
   });
 });
@@ -380,5 +384,36 @@ describe("classifyError reads an explicit HTTP status before body text", () => {
       message: 'omp stopped with an error (HTTP 404; omp says: "Requested entity was not found").',
       stopReason: "rpc_error",
     });
+  });
+});
+
+describe("a usage limit in plain words", () => {
+  const resetsAt = Date.UTC(2026, 9, 27, 7, 22);
+
+  it("says whose limit it is and that it is not the person's plan, and still reads as the account's quota", () => {
+    const plain = engineFailure("Codex", "usage limit", { kind: "usage_limit" })!;
+    const timed = engineFailure("Codex", "usage limit", { kind: "usage_limit", resetsAt, timeZone: "UTC" })!;
+    expect(plain.message).toBe('Your Codex usage limit is used up (Codex says: "usage limit"). This is Codex\'s limit, not your MausBot plan. Wait for it to reset, or switch this bot to another AI.');
+    expect(timed.message).toBe('Your Codex usage limit is used up (Codex says: "usage limit"). It resets Oct 27, 7:22 AM (UTC). This is Codex\'s limit, not your MausBot plan. Until then, switch this bot to another AI.');
+    for (const failure of [plain, timed]) {
+      expect(classifyError({ text: failure.message })).toEqual({ transient: false, reason: "quota" });
+      expect(classifiedCode(failure.message)).toBe("quota");
+      expect(settingFix(failedTurnTool(failure.message, { text: failure.text }))).toBe("model");
+      expect(settingFix(failedTurnTool(failure.message)), "the words alone, as an older row or a phone has them").toBe("model");
+    }
+  });
+
+  it("never tells the trial credit's limit apart from the person's plan: that credit is the plan's", () => {
+    const plain = engineFailure(TRIAL_CREDIT_NAME, "usage limit", { kind: "usage_limit" })!;
+    const timed = engineFailure(TRIAL_CREDIT_NAME, "usage limit", { kind: "usage_limit", resetsAt, timeZone: "UTC" })!;
+    expect(plain.text?.key).toBe("chat.notice.usageLimitNoPlan");
+    expect(timed.text?.key).toBe("chat.notice.usageLimitNoPlanResets");
+    for (const failure of [plain, timed]) {
+      expect(failure.message).not.toContain("plan");
+      expect(failure.text?.params).not.toHaveProperty("app");
+      expect(classifyError({ text: failure.message }).reason).toBe("quota");
+      expect(settingFix(failedTurnTool(failure.message, { text: failure.text }))).toBe("model");
+    }
+    expect(timed.message).toBe(`Your ${TRIAL_CREDIT_NAME} usage limit is used up (${TRIAL_CREDIT_NAME} says: "usage limit"). It resets Oct 27, 7:22 AM (UTC). Until then, switch this bot to another AI.`);
   });
 });

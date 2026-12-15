@@ -9,7 +9,8 @@ describe("toolDetailPreview", () => {
     expect(preview).toContain("echo hello");
     expect(preview).toContain("hello");
     for (const secret of ["short", "session=private", "Bearer secret", "private-base64"]) expect(preview).not.toContain(secret);
-    expect(preview).toContain("[redacted]");
+    // redactSecrets re-masks a secret-named key's "[redacted]", so either marker shows the value is gone.
+    expect(preview).toMatch(/\[redacted\]|«redacted \d+ chars»/);
     expect(preview).toContain("[binary content omitted]");
   });
   it("redacts before shortening and bounds recursive or oversized payloads", () => {

@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { cn } from "@/lib/cn";
-import { t } from "@/lib/i18n";
+import { t, tFromServer } from "@/lib/i18n";
 import { SKINS, THEME_SKINS, applySkinChoice, readSkinChoice, subscribeSkin, type SkinChoice } from "@/lib/skins";
 import { SettingRow } from "./SettingsPrimitives";
 
@@ -10,13 +10,20 @@ const THEMES = [
   { choice: THEME_SKINS.dark, label: "settings.theme.dark" },
 ] as const satisfies readonly { choice: SkinChoice; label: string }[];
 
+/** A skin's name as shown, or the id itself for one this window does not know. Most skin names are proper names and
+ * stay as they are; one in plain words (Classic Daylight) is translated. */
+export function skinName(id: string): string {
+  const skin = SKINS.find((each) => each.id === id);
+  return skin ? tFromServer(`skins.name.${skin.id}`, skin.name) : id;
+}
+
 export function useSkinChoice(): SkinChoice {
   return useSyncExternalStore(subscribeSkin, readSkinChoice, readSkinChoice);
 }
 
 export function ThemeRow({ simple = false }: { simple?: boolean }) {
   const choice = useSkinChoice();
-  const look = THEMES.some((theme) => theme.choice === choice) ? undefined : SKINS.find((skin) => skin.id === choice)?.name;
+  const look = THEMES.some((theme) => theme.choice === choice) || !SKINS.some((skin) => skin.id === choice) ? undefined : skinName(choice);
   return (
     <SettingRow
       title={t(simple ? "settings.theme.lightOrDark" : "settings.theme.title")}
