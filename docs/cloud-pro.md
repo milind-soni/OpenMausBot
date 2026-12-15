@@ -2487,7 +2487,8 @@ launch: What's new comes first, and the card waits for a later one.
    website's Get Team with this slide's tag (the staging Admin's site for an app
    on staging), and for someone with a plan of their own, whom that page would
    only tell to write in, the Add a Cloud dialog with `source:
-   app_whats_new_team`, which lists the Team plan. A browser that won't open
+   app_whats_new_team`, which opens at the Team plan while the offer sells it. The account menu's **Create a
+   team** starts the same with its own tag, `app_team_menu`. A browser that won't open
    keeps the popup up and says so. Every
    button, Not now, its X, Escape (while focus is inside) and a click outside
    end it for good; until then it comes back on a later launch. It takes focus
@@ -2512,14 +2513,20 @@ launch: What's new comes first, and the card waits for a later one.
 4. **This computer's My Cloud card** (`CloudNotice`): a ready My Cloud for
    someone with a plan, or **Sign in again** where the sign-in ended (Not now
    kept per card).
-5. **ModelGo, a sponsor** (`ModelgoOfferCard`, id `modelgo-offer-2026-12`):
+5. **AdPlug, a partner** (`AdplugOfferCard`, id `adplug-offer-2026-12`): once
+   per person, after What's new and every notice to act on, ahead of ModelGo's
+   card, never in a launch another notice took. **Visit AdPlug** opens its
+   tracked page, **Set up in Apps** (where this person may save) opens Apps,
+   where AdPlug leads Suggested; either, Not now, its X or Escape end it for
+   good. Not on a branded build or with promotional messages off.
+6. **ModelGo, a sponsor** (`ModelgoOfferCard`, id `modelgo-offer-2026-12`):
    once per person, after What's new and every notice to act on, never in a
    launch another notice took. **Get a ModelGo key** opens its site, **Add
    key** (where this person may save one) opens Settings at its key; either,
    Not now, its X or Escape end it for good. Not for someone with ModelGo set
    up, a Team Cloud's members, a branded build, an organization that refuses
    ModelGo or with promotional messages off. What's new never counts it seen.
-6. **Star us on GitHub**, asked once.
+7. **Star us on GitHub**, asked once.
 
 None of them shows over setup (the welcome flow, the tour, and on My Cloud its
 engine sign-in and its setup checklist until that is done or hidden), a dialog,
@@ -2841,7 +2848,7 @@ screen's note.
   nothing was charged; `404`/`405`/`501` is an Admin before the route.
   `source` is one of `app_card`, `app_howto`, `app_menu`, `app_settings`,
   `app_routines`, `app_pages`, `app_whats_new_pro`, `app_whats_new_team`,
-  `app_onboarding`, `update_popup`, `cloud_popup`, `app_missed_runs` (main refuses any other, and any plan the
+  `app_onboarding`, `update_popup`, `cloud_popup`, `app_missed_runs`, `app_team_menu` (main refuses any other, and any plan the
   offer doesn't sell).
 - **Interest** `POST /api/cloud/desktop/interest` `{kind: "another_cloud"}` → `{ok: true}`.
 - Every signed-in request carries this app's version in `x-openmausbot-version`.

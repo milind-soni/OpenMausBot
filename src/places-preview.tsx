@@ -4,8 +4,8 @@
 // ?flag=0 (main sends no `places`: today's sidebar) &places=1|2|3 (this computer; with My Cloud; with a Mac mini of the
 //  person's own) &mini=ready|reconnecting|offline|signed-out|outdated|kept (kept: rows read back from disk after a
 //  restart) &cloud=ready|asleep|waking|signed-out &team=1 (a team's Cloud on the rail too, which the list never holds)
-//  &mode=simple|advanced &skin=midnight|daylight &lang=<locale> &width=<px> &place=<key> (the pill's choice)
-//  &icons=1 (the avatars-only sidebar) &open=filter|menu|search|namemenu|make (opens that once the page is up; make: the
+//  &mode=simple|advanced &skin=midnight|daylight &lang=<locale> &width=<px>
+//  &icons=1 (the avatars-only sidebar) &open=menu|search|namemenu|make (opens that once the page is up; make: the
 //  Mac mini's ＋, which makes a bot there and opens it here) &q=<words> (with open=search)
 import { StrictMode, useReducer } from "react";
 import { createRoot } from "react-dom/client";
@@ -28,8 +28,6 @@ const cloud = one("cloud", ["ready", "asleep", "waking", "signed-out"] as const)
 setAdvancedMode(params.get("mode") === "advanced");
 applySkinChoice(params.get("skin") === "daylight" ? "daylight" : "midnight");
 await loadLocale(params.get("lang") ?? "en");
-if (params.get("place")) try { sessionStorage.setItem("omb.sidebar.place", params.get("place")!); } catch {}
-else try { sessionStorage.removeItem("omb.sidebar.place"); } catch {}
 
 const NOW = Date.now(), AT = NOW - 40 * 60_000, MINI = "s9f3a61c2";
 const said = (id: string, minutes: number, text: string): Message => ({ id, at: AT + minutes * 60_000, role: "bot", kind: "text", text }) as Message;
@@ -133,7 +131,6 @@ createRoot(document.getElementById("root")!).render(<StrictMode><Gallery /></Str
 const click = (selector: string) => document.querySelector<HTMLElement>(selector)?.click();
 const opened = params.get("open");
 window.setTimeout(() => {
-  if (opened === "filter") click("[data-place-filter]");
   if (making) click(`[data-place-header="${MINI}"] [data-place-new-bot]`);
   if (opened === "menu") click(`[data-place-header="${params.get("of") ?? MINI}"] [data-place-menu-button]`);
   if (opened === "namemenu") { const account = document.querySelector<HTMLElement>("[data-sidebar-account]"); (account?.closest("button") ?? account)?.click(); }
