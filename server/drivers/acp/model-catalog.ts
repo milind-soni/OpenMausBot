@@ -107,8 +107,9 @@ export function acpModelCatalog(input: {
       const next = { fresh, beganAt: Date.now(), cache, done: (current?.done ?? Promise.resolve()).then(() => read(fresh, prepared, cache)) };
       current = next;
       void next.done.finally(() => {
+        if (current !== next) return;
         lastBeganAt = next.beganAt;
-        if (current === next) current = null;
+        current = null;
       });
       return next.done;
     },

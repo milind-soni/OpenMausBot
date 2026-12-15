@@ -137,15 +137,15 @@ function checkedAtOf(value: unknown): number | null {
 }
 
 export function readStartupModelCacheEntry(instanceId: string): StartupModelCacheEntry | null {
-  if (invalidated.has(instanceId)) return null;
   const path = startupModelCachePath(instanceId);
   if (!path) return null;
+  let checkedAt: number | null = null;
   try {
+    if (invalidated.has(instanceId)) return null;
     const raw = JSON.parse(readFileSync(path, "utf8")) as { checkedAt?: unknown; build?: unknown };
     const catalog = catalogFrom(raw);
     if (!catalog) return null;
-    const checkedAt = checkedAtOf(raw.checkedAt);
-    noteCheckedAt(instanceId, checkedAt);
+    checkedAt = checkedAtOf(raw.checkedAt);
     return {
       catalog,
       checkedAt,
@@ -153,6 +153,8 @@ export function readStartupModelCacheEntry(instanceId: string): StartupModelCach
     };
   } catch {
     return null;
+  } finally {
+    noteCheckedAt(instanceId, checkedAt);
   }
 }
 

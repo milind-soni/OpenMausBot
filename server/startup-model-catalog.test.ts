@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { DATA_DIR } from "./config.ts";
 import type { ModelCatalog, ProviderDriver, ProviderInstance, SendTurnInput } from "./contracts.ts";
 import { createAcpDriver, type AcpSupport } from "./drivers/acp/core.ts";
-import { modelReadBeganAt } from "./drivers/acp/model-catalog.ts";
+import { acpModelCatalog, modelReadBeganAt } from "./drivers/acp/model-catalog.ts";
 import { createOpenCodeDriver } from "./drivers/acp/opencode-go.ts";
 import { keepOpenCodeModelsFresh } from "./drivers/acp/opencode-model-refresh.ts";
 import { ProviderRegistry } from "./harness/registry.ts";
@@ -394,7 +394,6 @@ describe("startup model catalogs", () => {
     const withNew = { default: CACHED.default, options: [...CACHED.options, { id: modelId, label: "Qwen4 Max" }] };
     const gate = deferredCatalog();
     let calls = 0;
-    // The first fresh read is held open; it answers with the list from before the edit.
     const loadCatalog = vi.fn(async (_environment: unknown, _cli: unknown, options?: { refresh?: boolean }) => {
       if (!options?.refresh) return CACHED;
       calls += 1;
@@ -532,7 +531,7 @@ describe("startup model catalogs", () => {
     }
   });
 
-  it("reads again when opencode.json is saved at the start-up read's own stamp", async () => {
+  it("returns the new catalog to both listings when opencode.json is saved at the start-up read's own stamp", async () => {
     seedBots();
     const stamp = Math.floor(Date.now() / 1000) * 1000;
     const now = vi.spyOn(Date, "now").mockReturnValue(stamp);
@@ -542,16 +541,14 @@ describe("startup model catalogs", () => {
     const modelId = "bailian/qwen4-max";
     const withNew = { default: CACHED.default, options: [...CACHED.options, { id: modelId, label: "Qwen4 Max" }] };
     const gate = deferredCatalog();
-    let calls = 0;
-    const loadCatalog = vi.fn(async () => {
-      calls += 1;
-      return calls === 1 ? gate.promise : withNew;
-    });
+    const followGate = deferredCatalog();
+    const loadCatalog = vi.fn(() => followGate.promise).mockImplementationOnce(() => gate.promise);
     const driver = createOpenCodeDriver(loadCatalog, { everyMs: Infinity, liveLists: [] });
     const configHome = mkdtempSync(join(tmpdir(), "omb-opencode-startup-stamp-"));
     const registry = new ProviderRegistry([driver]);
     const releaseFirst = holdUntilFirstEngineRead();
     let picker: Promise<ModelCatalog | undefined> | undefined;
+    let concurrent: Promise<ModelCatalog | undefined> | undefined;
     try {
       const configDir = join(configHome, "opencode");
       mkdirSync(configDir);
@@ -566,21 +563,25 @@ describe("startup model catalogs", () => {
       const listed = async () => (await registry.describe({ reuse: { ms: 60_000, changed() {} } })).find((row) => row.instanceId === instanceId)?.models;
       picker = listed();
       releaseFirst();
-      await vi.waitFor(() => expect(calls).toBe(1));
+      await vi.waitFor(() => expect(loadCatalog).toHaveBeenCalledTimes(1));
+      concurrent = listed();
       expect(modelReadBeganAt(instanceId)).toBe(stamp);
       utimesSync(configPath, stamp / 1000, stamp / 1000);
-      expect(Math.abs(statSync(configPath).mtimeMs - stamp)).toBeLessThan(1);
+      expect(statSync(configPath).mtimeMs).toBe(stamp);
       gate.release(CACHED);
-      expect((await picker)?.options.map(({ id }) => id)).toContain(modelId);
-      expect(calls).toBe(2);
+      await vi.waitFor(() => expect(loadCatalog).toHaveBeenCalledTimes(2));
+      expect(await settledSoon(concurrent)).toBe(false);
+      followGate.release(withNew);
+      expect(await Promise.all([picker, concurrent])).toEqual([withNew, withNew]);
       expect(readStartupModelCacheEntry(instanceId)?.checkedAt).toBe(stamp);
       await listed();
-      expect(calls).toBe(2);
+      expect(loadCatalog).toHaveBeenCalledTimes(2);
     } finally {
       now.mockRestore();
       releaseFirst();
       gate.release(CACHED);
-      await picker?.catch(() => {});
+      followGate.release(withNew);
+      await Promise.allSettled([picker, concurrent]);
       await registry.disposeAll();
       rmSync(configHome, { recursive: true, force: true });
     }
@@ -716,7 +717,6 @@ describe("startup model catalogs", () => {
       writeFileSync(configPath, JSON.stringify({ provider: { bailian: { models: { "qwen4-max": {} } } } }));
       expect((await listed())?.options.map(({ id }) => id)).not.toContain(modelId);
       expect(loadCatalog).toHaveBeenCalledTimes(1);
-      // Within the retry wait the failed edit is not read again on every list.
       await listed();
       expect(loadCatalog).toHaveBeenCalledTimes(1);
       failing = false;
@@ -731,10 +731,10 @@ describe("startup model catalogs", () => {
     }
   });
 
-  it("retries an opencode.json edit after a snapshot supersedes its discovery with a changed Go login", async () => {
+  it.each(["config refresh", "start-up read"])("backs off when a changed Go login supersedes a %s", async (read) => {
     seedBots();
     vi.spyOn(procs, "execCli").mockImplementation((_cli, _args, _options, callback) => callback(null, "2.3.1"));
-    const instanceId = "opencode-live-go-login";
+    const instanceId = read === "start-up read" ? "opencode-startup-go-login" : "opencode-live-go-login";
     const checkedAt = Math.floor(Date.now() / 1000) * 1000 - 60_000;
     writeStartupModelCache(instanceId, CACHED, { checkedAt });
     const heldRead = deferredCatalog();
@@ -755,20 +755,22 @@ describe("startup model catalogs", () => {
         utimesSync(configPath, mtime, mtime);
       };
       const login = (key: string) => writeFileSync(join(configDir, "auth.json"), JSON.stringify({ "opencode-go": { type: "api", key } }));
-      save("opencode-go/old", -5);
+      const duringStartup = read === "start-up read";
+      save("opencode-go/old", duringStartup ? 5 : -5);
       login("fixture-old");
       await registry.load({
         [instanceId]: { driver: "opencodeGo", environment: { HOME: home, XDG_CONFIG_HOME: home, XDG_DATA_HOME: home, OPENCODE_AUTH_CONTENT: "" } },
       });
       const instance = registry.get(instanceId)!;
-      save("opencode-go/new", 5);
+      expect(Boolean(instance.startupModelRefresh)).toBe(duringStartup);
+      if (!duringStartup) save("opencode-go/new", 5);
       pendingList = listed();
       await vi.waitFor(() => expect(loadCatalog).toHaveBeenCalledTimes(1));
       login("fixture-new");
       expect(await instance.snapshot()).toMatchObject({ state: "available", authenticated: true });
       heldRead.release(CACHED);
       expect(await pendingList).toMatchObject({ models: { default: "", options: [] }, modelsUnconfirmed: true });
-      expect((await listed())?.modelsUnconfirmed).toBe(true);
+      expect(await listed()).toMatchObject({ modelsUnconfirmed: true });
       expect(loadCatalog).toHaveBeenCalledTimes(1);
       clock += 61_000;
       expect((await listed())?.models).toEqual(FRESH);
@@ -1066,6 +1068,46 @@ describe("startup model catalogs", () => {
     }
   });
 
+  it("remembers a missing startup catalog while empty OpenCode discovery backs off", async () => {
+    const instanceId = "opencode-live-no-cache";
+    let clock = Date.now();
+    const loadCatalog = vi.fn(async () => ({ default: "", options: [] }));
+    const driver = createOpenCodeDriver(loadCatalog, { everyMs: Infinity, liveLists: [], now: () => clock });
+    const configHome = mkdtempSync(join(tmpdir(), "omb-opencode-no-cache-"));
+    const registry = new ProviderRegistry([driver]);
+    const reads = vi.spyOn(startupModelCatalog, "readStartupModelCacheEntry");
+    try {
+      const configDir = join(configHome, "opencode");
+      mkdirSync(configDir);
+      const configPath = join(configDir, "opencode.json");
+      writeFileSync(configPath, "{}");
+      await registry.load({ [instanceId]: { driver: "opencodeGo", environment: { XDG_CONFIG_HOME: configHome } } });
+      const instance = registry.get(instanceId)!;
+      const list = instance.prepareModelList!;
+      await list();
+      const discoveries = loadCatalog.mock.calls.length;
+      expect(discoveries).toBeGreaterThan(0);
+      reads.mockClear();
+      await list();
+      await list();
+      expect(reads).not.toHaveBeenCalled();
+      expect(loadCatalog).toHaveBeenCalledTimes(discoveries);
+
+      startupModelCatalog.forgetStartupModelCache(instanceId);
+      await list();
+      await list();
+      expect(reads).toHaveBeenCalledExactlyOnceWith(instanceId);
+
+      writeStartupModelCache(instanceId, CACHED, { checkedAt: statSync(configPath).mtimeMs + 1 });
+      clock += 61_000;
+      await list();
+      expect(loadCatalog).toHaveBeenCalledTimes(discoveries);
+    } finally {
+      await registry.disposeAll();
+      rmSync(configHome, { recursive: true, force: true });
+    }
+  });
+
   it("keeps a failed read's mark on the copy the local-model merge makes of it", async () => {
     const { mergeLocalInject } = await import("./drivers/local-inject.ts");
     const failed: ModelCatalog = { ...CACHED };
@@ -1113,6 +1155,34 @@ describe("startup model catalogs", () => {
     await turn;
     expect(finished).toBe(true);
     expect(seenByTurn()).toEqual(FRESH);
+  });
+
+  it("keeps the newer ACP read's timestamp when a superseded read finishes last", async () => {
+    const instanceId = "acp-superseded-read";
+    const gate = deferredCatalog();
+    const firstContext = { superseded: false, cache: {} };
+    let context = firstContext;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1_000);
+    const resolve = vi.fn(async () => FRESH).mockImplementationOnce(() => gate.promise);
+    const catalog = acpModelCatalog({
+      instanceId, fixed: CACHED, startFromSaved: false, resolve, prepare: () => ({ env: {}, context }),
+    });
+    const first = catalog.refresh();
+    try {
+      await Promise.resolve();
+      expect(resolve).toHaveBeenCalledTimes(1);
+      firstContext.superseded = true;
+      context = { superseded: false, cache: {} };
+      clock.mockReturnValue(2_000);
+      await catalog.refresh();
+      expect(modelReadBeganAt(instanceId)).toBe(2_000);
+      gate.release(CACHED);
+      await first;
+      expect(modelReadBeganAt(instanceId)).toBe(2_000);
+    } finally {
+      gate.release(CACHED);
+      await first;
+    }
   });
 
   it("a saved catalog stands in without counting as confirmed, and Refresh drops ids the engine no longer returns", async () => {

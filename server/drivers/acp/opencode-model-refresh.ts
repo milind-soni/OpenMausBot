@@ -184,6 +184,11 @@ const CONFIG_REFRESH_RETRY_MS = 60_000;
 
 type ConfigCatalogRead = { done: Promise<void>; coversThrough: number };
 
+function catalogConfirmed(instance: ProviderInstance): boolean {
+  const models = instance.models;
+  return instance.modelsUnconfirmed !== true && !modelReadHasFailed(models) && !modelReadIsUnconfirmed(models);
+}
+
 /** Reads the instance's models again past every cache once they are `everyMs` old, and when `configMtimeMs` is newer
  * than the list already saved. Checked once its start-up read is done and every `checkMs` after, on the wall clock,
  * which keeps counting while a Cloud is suspended. Returns the check a model list runs, so an unchanged file does not
@@ -229,8 +234,7 @@ export function keepOpenCodeModelsFresh(instance: ProviderInstance, instanceId: 
         const startedHere = readStart !== undefined && readStart !== priorReadStart && readStart >= calledAt;
         entry.coversThrough = readCoverageThrough(configMtimeAtStart);
         await pending;
-        const models = instance.models;
-        confirmed = instance.modelsUnconfirmed !== true && !modelReadHasFailed(models) && !modelReadIsUnconfirmed(models);
+        confirmed = catalogConfirmed(instance);
         // A later save can have an earlier mtime than a future-dated file.
         if (confirmed && startedHere) coveredConfigMtime = mtime() === configMtimeAtStart ? configMtimeAtStart : null;
       } catch {}
@@ -258,9 +262,10 @@ export function keepOpenCodeModelsFresh(instance: ProviderInstance, instanceId: 
     const changedSinceRead = priorReadThrough !== undefined && edited > priorReadThrough;
     if (catalogCoveredThrough !== null && !(edited > catalogCoveredThrough) && !changedSinceRead) return;
     if (startupPending) {
+      const readThrough = priorReadThrough ?? readCoverageThrough(edited);
       await startupPending;
       if (disposed) return;
-      return refreshIfEdited(allowFollowUp, priorReadThrough);
+      return refreshIfEdited(allowFollowUp, readThrough);
     }
     if (now() < retryAt) return;
     const running = inflight;
@@ -288,7 +293,7 @@ export function keepOpenCodeModelsFresh(instance: ProviderInstance, instanceId: 
       // A save dated on this read's own stamp can still be newer than the mtime the wait began with.
       const changedSinceStartup = startupReadThrough < seenNow;
       if (catalogCoveredThrough !== null && !(seenNow > catalogCoveredThrough) && !changedSinceStartup) return;
-      if (modelReadHasFailed(instance.models) || modelReadIsUnconfirmed(instance.models)) retryAt = now() + CONFIG_REFRESH_RETRY_MS;
+      if (!catalogConfirmed(instance)) retryAt = now() + CONFIG_REFRESH_RETRY_MS;
       if (now() < retryAt) return;
       if (changedSinceStartup && allowFollowUp) return refreshIfEdited(false, startupReadThrough);
     }
