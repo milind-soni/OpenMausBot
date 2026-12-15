@@ -381,6 +381,15 @@ importers:
         specifier: 7.5.22
         version: 7.5.22
 
+  packages/credential-vault-client:
+    devDependencies:
+      '@types/node':
+        specifier: ^26.2.0
+        version: 26.2.0
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
+
 packages:
 
   '@1password/sdk-core@0.5.0':
