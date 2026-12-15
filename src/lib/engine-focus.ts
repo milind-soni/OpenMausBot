@@ -16,10 +16,15 @@ function publish(next: EngineFocusRequest | null) {
   for (const watch of Array.from(watchers)) watch();
 }
 
+/** How long a request waits for Settings → AI to show its card; past that, opening Settings later lands nowhere in particular. */
+export const ENGINE_FOCUS_MS = 10_000;
+
 /** The action that opens Settings → AI at `instanceId`'s card. */
 export function openEngineSettings(instanceId: string): typeof OPEN_ENGINES {
   nonce += 1;
-  publish({ instanceId, nonce });
+  const request = { instanceId, nonce };
+  publish(request);
+  setTimeout(() => finishEngineFocus(request), ENGINE_FOCUS_MS);
   return OPEN_ENGINES;
 }
 

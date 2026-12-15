@@ -82,6 +82,12 @@ describe("the line above the message box on a Cloud", () => {
     expect(line()).toBeNull();
   });
 
+  it("names a Team Cloud by its own name", () => {
+    render(claude({ authenticated: false }), { ...OWNER, teamRole: "admin", teamName: "Northwind" });
+    expect(line()?.textContent).toContain("Claude isn't signed in on Northwind yet, so Kai can't answer here. Your computer's sign-in doesn't carry over.");
+    expect(line()?.textContent).not.toContain("My Cloud");
+  });
+
   it("is never shown for a My Cloud bot opened in place on the computer's page", () => {
     render(claude({ authenticated: false }), OWNER, bot("cloud:kai"));
     expect(line()).toBeNull();

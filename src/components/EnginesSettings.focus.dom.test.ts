@@ -37,6 +37,12 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals(); });
 
 describe("Settings → AI opened at one AI, as the Cloud's sign-in prompts open it", () => {
+  it("forgets a request for an AI with no row here, so a later visit opens nothing by itself", async () => {
+    openEngineSettings("gone");
+    await act(async () => { root.render(createElement("div", null, createElement(EnginesSettings, { simple: true, more: { id: "more", open: false, onToggle: () => {} } }), createElement(Pending))); });
+    expect(pending).toBeNull();
+  });
+
   it("opens that AI's provider row, whose card then takes the request", async () => {
     openEngineSettings("claude");
     await act(async () => { root.render(createElement("div", null, createElement(EnginesSettings, { simple: true, more: { id: "more", open: false, onToggle: () => {} } }), createElement(Pending))); });
