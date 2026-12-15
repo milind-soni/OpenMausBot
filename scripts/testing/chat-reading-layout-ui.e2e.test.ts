@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
@@ -53,6 +53,7 @@ const measureExpression = `(() => {
 (enabled ? it : it.skip)("keeps a structured reply's reading rhythm across modes, skins and widths", async () => {
   let child: ChildProcess | undefined;
   let evidence: string | undefined;
+  let info: { ui: string; url: string; botId: string; dataDir: string; logPath: string } | undefined;
   const receipts: Record<string, unknown> = { measurements: [], textSizes: [] };
   try {
     child = spawn(process.execPath, ["--experimental-strip-types", join(ROOT, "scripts/control-omb.ts"), "ui", "launch"], {
@@ -63,7 +64,6 @@ const measureExpression = `(() => {
     let stdout = "", stderr = "";
     child.stdout!.on("data", (chunk: Buffer) => { stdout += String(chunk); });
     child.stderr!.on("data", (chunk: Buffer) => { stderr += String(chunk); });
-    let info: { ui: string; url: string; botId: string; logPath: string } | undefined;
     await expect.poll(() => {
       if (child!.exitCode !== null) throw new Error(`ui launch exited: ${stderr}`);
       try { info = JSON.parse(stdout.slice(stdout.indexOf("{"))); return Boolean(info?.ui); } catch { return false; }
@@ -121,16 +121,16 @@ const measureExpression = `(() => {
       expect(measurement.pageWidth).toBeLessThanOrEqual(measurement.viewport as number);
     }
     const consoleOutput = await ui("console");
-    expect(JSON.stringify(consoleOutput)).not.toContain('"level":"error"');
+    expect((consoleOutput.messages as Array<{ type: string }>).filter((message) => message.type === "error")).toEqual([]);
     receipts.completed = true;
     save();
     console.log(`Chat reading-layout evidence: ${evidence}`);
   } finally {
-    if (child) await waitForExit(child, { signal: "SIGINT" });
+    if (child) await waitForExit(child, { signal: "SIGINT", graceMs: 30_000 });
     if (evidence) {
-      receipts.cleanup = { launcherExited: !child || child.exitCode !== null || child.signalCode !== null };
+      receipts.cleanup = { fixtureRemoved: !existsSync(info!.dataDir) };
       writeFileSync(join(evidence, "receipt.json"), JSON.stringify(receipts, null, 2));
-      expect(receipts.cleanup).toEqual({ launcherExited: true });
+      expect(receipts.cleanup).toEqual({ fixtureRemoved: true });
     }
   }
-}, 360_000);
+}, forced ? 900_000 : 360_000);
