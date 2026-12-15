@@ -16,6 +16,41 @@ vi.mock("../box-memory.ts", async (original) => ({
   boxMemory: () => ({ bytes: 16 * 1024 ** 3, cgroupLimit: null }),
 }));
 
+// The organization filter reads the account file the CLI keeps. The mock below holds that read, so a refresh
+// can wait inside the filter while another one finishes.
+const overlap = vi.hoisted(() => {
+  let markReached = (): void => {};
+  let openGate = (): void => {};
+  const state = {
+    hold: false,
+    insideFilter: Promise.resolve(),
+    released: Promise.resolve(),
+    arm() {
+      state.insideFilter = new Promise<void>((resolve) => { markReached = resolve; });
+      state.released = new Promise<void>((resolve) => { openGate = resolve; });
+      state.hold = true;
+    },
+    reached: () => markReached(),
+    release: () => openGate(),
+  };
+  return state;
+});
+
+vi.mock("node:fs/promises", async (original) => {
+  const actual = await original<typeof import("node:fs/promises")>();
+  return {
+    ...actual,
+    readFile: vi.fn(async (path: unknown, options?: unknown) => {
+      if (overlap.hold && String(path).endsWith(".claude.json")) {
+        overlap.hold = false;
+        overlap.reached();
+        await overlap.released;
+      }
+      return (actual.readFile as (path: unknown, options?: unknown) => Promise<unknown>)(path, options);
+    }),
+  };
+});
+
 const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "testing", "fake-claude-cli.ts");
 
 const scratchDirs: string[] = [];
@@ -350,6 +385,55 @@ describe("the unconfirmed mark", () => {
     unconfirmedModelCatalog(catalog);
     writeStartupModelCache("unconfirmed-filtered", withOrgBlocks(catalog, new Set()), {});
     expect(readStartupModelCacheEntry("unconfirmed-filtered")?.checkedAt).toBe(0);
+  });
+
+  it("stays off a list a successful refresh confirmed while a failed one waited in the filter", async () => {
+    const home = mkdtempSync(join(tmpdir(), "omb-claude-overlap-"));
+    scratchDirs.push(home);
+    const plan = join(home, "plan");
+    const release = join(home, "release");
+    const shim = join(home, "claude");
+    writeFileSync(join(home, ".claude.json"), JSON.stringify({ modelAccessCache: [] }));
+    writeFileSync(plan, "fail");
+    writeFileSync(shim, [
+      "#!/usr/bin/env node",
+      `import { existsSync, readFileSync } from "node:fs";`,
+      `import { spawnSync } from "node:child_process";`,
+      `if (readFileSync(${JSON.stringify(plan)}, "utf8").trim() === "fail") process.exit(3);`,
+      `while (!existsSync(${JSON.stringify(release)})) await new Promise((resolve) => setTimeout(resolve, 5));`,
+      `const result = spawnSync(process.execPath, [${JSON.stringify(FAKE_CLI)}, ...process.argv.slice(2)], { stdio: "inherit" });`,
+      `process.exit(result.status ?? 1);`,
+      "",
+    ].join("\n"), { mode: 0o755 });
+    vi.stubEnv("OPENMAUSBOT_READ_ACCOUNT_MODELS", "1");
+    vi.stubEnv("FAKE_CLAUDE_MODELS", JSON.stringify([
+      { value: "claude-account-fable", resolvedModel: "claude-account-fable", displayName: "Claude Account Fable", description: "fixture" },
+    ]));
+    const instance = await ClaudeDriver.create({
+      instanceId: "claude-overlapping-refresh",
+      displayName: "Claude",
+      environment: { HOME: home },
+      enabled: true,
+      config: { ...ClaudeDriver.defaultConfig(), cli: shim },
+    });
+    try {
+      overlap.arm();
+      const failed = instance.refreshModels!();
+      await overlap.insideFilter;
+      writeFileSync(plan, "wait");
+      const succeeded = instance.refreshModels!();
+      writeFileSync(release, "go");
+      await succeeded;
+      expect(instance.models.options.some((option) => option.id === "claude-account-fable")).toBe(true);
+      expect(readStartupModelCacheEntry("claude-overlapping-refresh")?.checkedAt).toBeGreaterThan(0);
+      overlap.release();
+      await failed;
+      expect(readStartupModelCacheEntry("claude-overlapping-refresh")?.checkedAt).toBeGreaterThan(0);
+    } finally {
+      overlap.release();
+      await instance.dispose();
+      rmSync(startupModelCachePath("claude-overlapping-refresh")!, { force: true });
+    }
   });
 });
 
