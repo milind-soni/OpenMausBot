@@ -8967,10 +8967,7 @@ async function deleteBotWithLifecycle(botId: string, revalidate: () => void = ()
               error: `The container named ${vm.container_name} was not created by OpenMausBot. Remove it manually before deleting this bot`,
             });
           }
-          localVmCleanup = {
-            target,
-            removeContainer: vm.container !== "missing",
-          };
+          localVmCleanup = { target, removeContainer: vm.container !== "missing" };
         }
 
         const vpsInventory = await vps.listManagedVpsComputers(vpsConfigForBot(cfg, bot), managedBoatOwners());
@@ -8993,6 +8990,7 @@ async function deleteBotWithLifecycle(botId: string, revalidate: () => void = ()
 
         // Revalidate, re-check a person's holds (one may have come through another bot meanwhile) and record the browser cleanup intent before the first irreversible provider mutation.
         revalidate(); const heldNow = sharedVm.deletionRefusal(bot.id); if (heldNow) return deletionResponse(409, { error: heldNow });
+        let notice = vpsLeftOn ? vpsLeftBehindNotice("Deleted", vpsLeftOn, vps.vpsContainerName(bot.id)) : "";
         const browserCleanupRequest = browserCleanup.prepare("bot", bot.id);
         try {
           for (const instance of ownedBoatComputers) {
@@ -9011,7 +9009,6 @@ async function deleteBotWithLifecycle(botId: string, revalidate: () => void = ()
             if (localVmCleanup.removeContainer) {
               await containerComputerAction("remove", undefined, undefined, localVmCleanup.target);
             }
-            await removeDirectory(localVmCleanup.target.workspaceDir, { recursive: true, force: true });
             localVmSeen.delete(localVmCleanup.target.key);
             localVmIdles.get(localVmCleanup.target.key)?.cancel();
             localVmIdles.delete(localVmCleanup.target.key);
@@ -9032,10 +9029,12 @@ async function deleteBotWithLifecycle(botId: string, revalidate: () => void = ()
           lastReply.delete(bot.threadId);
           localVmIdles.get(target.key)?.cancel();
           localVmIdles.delete(target.key);
-          revalidate(); await forgetDesktopFolders(target, sh);
-          // Re-check the reviewed receipt at the final durable mutation, so a concurrent profile edit cannot be erased under a stale approval.
           revalidate();
-          store.deleteBot(bot.id, setupRequest); sharedVm.botDeleted(bot.id); computerControlRevision.delete(bot.id);
+          await forgetDesktopFolders(target, sh, revalidate, () => store.deleteBot(bot.id, setupRequest));
+          sharedVm.botDeleted(bot.id); computerControlRevision.delete(bot.id);
+          if (localVmCleanup) await removeDirectory(target.workspaceDir, { recursive: true, force: true }).catch(() => {
+            notice = [notice, "The bot was deleted but its private desktop workspace could not be removed."].filter(Boolean).join(" ");
+          });
           vps.stopVpsDesktopTunnel(bot.id); cancelVpsIdle(bot.id);
           skillReview.dropBot(bot.id);
           memoryUpkeep.forgetBot(bot.id);
@@ -9057,7 +9056,7 @@ async function deleteBotWithLifecycle(botId: string, revalidate: () => void = ()
           const acknowledged = await browserCleanup.ensure(committedCleanup);
           requireBrowserCleanupAcknowledged(acknowledged, `Browser data for ${bot.name}`);
         }
-        return deletionResponse(200, { ok: true, ...(vpsLeftOn ? { notice: vpsLeftBehindNotice("Deleted", vpsLeftOn, vps.vpsContainerName(bot.id)) } : {}) });
+        return deletionResponse(200, { ok: true, ...(notice ? { notice } : {}) });
       } finally {
         if (claimedLocalVmTarget) localVmLifecycleBusy.delete(claimedLocalVmTarget.key);
         releaseComputerLifecycle();

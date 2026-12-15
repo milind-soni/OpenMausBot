@@ -1,5 +1,5 @@
-import { existsSync } from "node:fs";
-import { lstat, mkdir, readFile, realpath, rm } from "node:fs/promises";
+import { existsSync, unlinkSync } from "node:fs";
+import { lstat, mkdir, readFile, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { z } from "zod";
@@ -20,12 +20,24 @@ export function hasDesktopFolderRecord(target: LocalVmTarget) {
   return existsSync(location(target));
 }
 
-export async function forgetDesktopFolders(target: LocalVmTarget, runner: CommandRunner) {
-  if (!hasDesktopFolderRecord(target)) return;
-  if (!(await localDocker(runner))) throw new Error("Start local Docker before deleting this bot");
-  const { stdout } = await runner("docker", ["ps", "-aq", "--filter", "name=^/" + target.containerName + "$"]);
-  if (stdout.trim()) throw new Error("Remove this bot's private desktop before deleting the bot");
-  await rm(location(target), { force: true });
+export async function forgetDesktopFolders(
+  target: LocalVmTarget, runner: CommandRunner,
+  revalidate: () => void = () => {}, deleteBot: () => void = () => {},
+) {
+  const saved = hasDesktopFolderRecord(target) ? await grants(target) : null;
+  if (saved?.length) {
+    if (!(await localDocker(runner))) throw new Error("Start local Docker before deleting this bot");
+    const { stdout } = await runner("docker", ["ps", "-aq", "--filter", "name=^/" + target.containerName + "$"]);
+    if (stdout.trim()) throw new Error("Remove this bot's private desktop before deleting the bot");
+  }
+  revalidate();
+  if (saved) unlinkSync(location(target));
+  try {
+    deleteBot();
+  } catch (error) {
+    if (saved) writeFileAtomic(location(target), JSON.stringify(saved), { mode: 0o600 });
+    throw error;
+  }
 }
 
 async function grants(target: LocalVmTarget): Promise<Grant[]> {
@@ -60,7 +72,7 @@ function safePath(path: string) {
   return !/^(etc|dev|proc|sys|bin|lib|lib64|sbin|boot|run|var|usr|opt|root|system|applications|library|windows|program files( \(x86\))?|programdata)$/i.test(first);
 }
 
-async function validate(target: LocalVmTarget, folders: Array<z.infer<typeof choice> | Grant>) {
+async function validate(target: LocalVmTarget, folders: z.infer<typeof choice>[], previous: Grant[]) {
   const result: Grant[] = [];
   if (!folders.length) return result;
   const home = await realpath(homedir());
@@ -69,11 +81,12 @@ async function validate(target: LocalVmTarget, folders: Array<z.infer<typeof cho
     if (!safePath(folder.path)) throw new Error("Choose a project folder");
     const path = await realpath(folder.path);
     const info = await lstat(folder.path, { bigint: true });
+    const current = previous.find(grant => relative(grant.path, folder.path) === "" || relative(grant.path, path) === "");
     const identity = [info.dev, info.ino, info.birthtimeNs].join(":");
     if (!info.isDirectory() || !safePath(path) || includesPath(path, home) ||
         includesPath(data, path) || includesPath(path, data) ||
         (includesPath(home, path) && /^(library|appdata)$/i.test(relative(home, path).split(sep)[0] ?? "")) ||
-        ("identity" in folder && (folder.identity !== identity || path !== folder.path))) {
+        (current && (current.identity !== identity || current.path !== path))) {
       throw new Error("Choose an existing project folder again");
     }
     if (result.some(other => includesPath(other.path, path) || includesPath(path, other.path) ||
@@ -90,11 +103,7 @@ export async function saveDesktopFolders(target: LocalVmTarget, input: unknown, 
   const folders = choice.array().max(16).parse(input);
   await mkdir(dirname(file), { recursive: true, mode: 0o700 });
   const previous = await grants(target);
-  const list = await validate(target, folders.map(folder => {
-    const path = process.platform === "win32" ? folder.path.replaceAll("/", "\\") : folder.path;
-    const current = previous.find(grant => grant.path === path);
-    return current ? { ...current, editable: folder.editable } : folder;
-  }));
+  const list = await validate(target, folders, previous);
   if (!canSave()) throw new Error("Desktop changed while validating folders");
   writeFileAtomic(file, JSON.stringify(list), { mode: 0o600 });
 }
@@ -114,7 +123,7 @@ export async function desktopFolders(target: LocalVmTarget, runtime: Runtime, ru
     const list = await grants(target);
     if (!list.length) return [];
     if (runtime !== "docker" || !(await localDocker(runner))) throw new Error("Local Docker required");
-    return (await validate(target, list)).map(({ path, editable }) => ({
+    return (await validate(target, list, list)).map(({ path, editable }) => ({
       path, editable, destination: "/mnt/shared/" + basename(path),
     }));
   } catch {

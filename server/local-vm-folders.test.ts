@@ -3,12 +3,13 @@ import { homedir, tmpdir } from "node:os";
 import { join, parse } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { containerRunArgs, dockerWorkspaceMountIsSafe, perBotLocalVmTarget, SHARED_LOCAL_VM_TARGET } from "./container-computer.ts";
-import { desktopFolders, forgetDesktopFolders, saveDesktopFolders, savedFolders } from "./local-vm-folders.ts";
+import { desktopFolders, forgetDesktopFolders, hasDesktopFolderRecord, saveDesktopFolders, savedFolders } from "./local-vm-folders.ts";
 
 const roots: string[] = [];
 const local = async () => ({ stdout: "unix:///var/run/docker.sock" });
 function fixture() {
-  const root = realpathSync(mkdtempSync(join(process.platform === "darwin" ? "/tmp" : tmpdir(), "vm-folders-")));
+  const base = process.platform === "win32" ? homedir() : process.platform === "darwin" ? "/tmp" : tmpdir();
+  const root = realpathSync.native(mkdtempSync(join(base, "vm-folders-")));
   roots.push(root);
   vi.stubEnv("DOCKER_HOST", process.platform === "win32" ? "npipe:////./pipe/test-docker" : "unix:///tmp/test-docker.sock");
   vi.stubEnv("OMB_LOCAL_VM_PATH_MAP", undefined);
@@ -88,4 +89,33 @@ it("refuses replacement directories and symlinks on rebuild but still allows rev
   await expect(saveDesktopFolders(target, choices.slice(0, 1))).rejects.toThrow();
   await saveDesktopFolders(target, []);
   expect(await desktopFolders(target, "docker", local)).toEqual([]);
+});
+
+it("removes a cleared list without Docker", async () => {
+  const { target } = fixture();
+  await saveDesktopFolders(target, []);
+  const offline = vi.fn(async () => { throw new Error("offline"); });
+  await forgetDesktopFolders(target, offline);
+  expect(offline).not.toHaveBeenCalled();
+  expect(hasDesktopFolderRecord(target)).toBe(false);
+});
+
+it("retains the original choices if the final deletion check refuses", async () => {
+  const { target, choices } = fixture();
+  await saveDesktopFolders(target, choices);
+  const remove = vi.fn();
+  const runner = async (_: string, args: string[]) => ({ stdout: args[0] === "ps" ? "" : "unix:///tmp/test.sock" });
+  await expect(forgetDesktopFolders(target, runner, () => { throw new Error("stale"); }, remove)).rejects.toThrow("stale");
+  expect(remove).not.toHaveBeenCalled();
+  expect(await savedFolders(target)).toEqual(choices);
+  await expect(forgetDesktopFolders(target, runner, () => {}, () => { throw new Error("disk"); })).rejects.toThrow("disk");
+  expect(await savedFolders(target)).toEqual(choices);
+});
+
+it("recognizes an existing grant after normalizing its path", async () => {
+  const { target, choices, path } = fixture();
+  await saveDesktopFolders(target, choices);
+  renameSync(path, path + "-old");
+  mkdirSync(path);
+  await expect(saveDesktopFolders(target, [{ path: path + "/", editable: true }])).rejects.toThrow();
 });

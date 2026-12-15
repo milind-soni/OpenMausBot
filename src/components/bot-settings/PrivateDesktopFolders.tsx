@@ -53,7 +53,7 @@ export function PrivateDesktopFolders({ botId }: { botId: string }) {
         const latest = await api<unknown>(url).then(folderAccess).catch(() => null);
         if (latest) {
           setAccess(latest);
-          if (JSON.stringify(latest.folders) !== JSON.stringify(access.folders)) {
+          if (latest.locked || JSON.stringify(latest.folders) !== JSON.stringify(access.folders)) {
             setConflict(true);
             return;
           }
