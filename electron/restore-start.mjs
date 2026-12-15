@@ -114,11 +114,11 @@ export function createRestoreStarts({ t, app, place, computer = () => null, tell
       if (!start) return;
       const ready = outcome === "ready", dir = folderKey(start.dir), name = start.id ?? "(unreadable)";
       if (current === start) { current = null; notify(); }
+      if (!ready && start.installing) failed.set(dir, outcome);
       start.settle(ready);
       if (start.installing) { try { ended(ready); } catch {} }
       if (!ready) {
         if (!start.installing) return;
-        failed.set(dir, outcome);
         log(`restore at start: ${start.dir} did not open while installing restore ${name} (${outcome} after ${Math.round((now() - start.startedAt) / 1000)}s); its next start tries again, and sets the restore aside once its starts run out`);
         return;
       }
@@ -132,12 +132,13 @@ export function createRestoreStarts({ t, app, place, computer = () => null, tell
       }
       if (start.installing) log(`restore at start: ${start.dir} opened, restore ${name} ${pendingRestoreId(start.dir, fs) === undefined ? "installed" : "still waiting"}`);
     },
-    /** Another click for `dir` while its start installs a restore: said once, and the click waits for that same start.
-     * Settles true once it answered; null when no such start runs. */
+    /** A click for `dir` while a start installs a restore: that it is restoring is said once. A click for the place
+     * restoring waits for that same start: settles true once it answered. Null for any other click, or with no such start
+     * (one server runs at a time: a click for another of this computer's places waits for the restore as before). */
     join(dir) {
-      if (!current || !same(current.dir, dir)) return null;
-      if (!current.told) { current.told = true; tell(words("restoring", dir)); }
-      return current.done;
+      if (!current) return null;
+      if (!current.told) { current.told = true; tell(words("restoring", current.dir)); }
+      return same(current.dir, dir) ? current.done : null;
     },
     /** Why the last start on `dir` did not open, when it was installing a restore; else null. */
     failureText(dir) {

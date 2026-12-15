@@ -55,11 +55,14 @@ export function createRestoringPage({ t, lang = () => "en", others, open, line =
       event.preventDefault();
       const id = restoreLinkPlace(url, tokens.get(page));
       if (id === null || !shows(page) || !others().some((place) => place.id === id)) { log("restoring page: a link to a place was refused"); return; }
-      tokens.delete(page);
-      waiting?.delete(win);
       void Promise.resolve().then(() => open(id)).catch((error) => log(`restoring page: ${id} did not open (${error?.message ?? error})`));
     });
-    page.on("did-navigate", (_event, url) => { if (!url.startsWith(PREFIX)) tokens.delete(page); });
+    // Gone to another place: no link of this page is honoured any more, and the restore finishing does not take it back.
+    page.on("did-navigate", (_event, url) => {
+      if (url.startsWith(PREFIX)) return;
+      tokens.delete(page);
+      if (!pageWaitsOnLocal(url, localOrigin())) waiting?.delete(win);
+    });
     // A reload, or any other load of this computer's page, while its server installs a restore: this page, not a blank one.
     page.on("did-fail-load", (_event, code, _description, url, isMainFrame) => {
       const said = line();

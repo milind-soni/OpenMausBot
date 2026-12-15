@@ -94,6 +94,8 @@ test("the page's links open another place, as the Server menu does; a link from 
   assert.equal(navigate(page, `https://${RESTORE_LINK_HOST}/${token}/cloud`), true);
   return Promise.resolve().then(() => {
     assert.deepEqual(opened, ["cloud"]);
+    assert.equal(waiting.has(win), true, "until the window really goes elsewhere, it still waits for this computer's page");
+    page.emit("did-navigate", {}, "https://cloud.example/");
     assert.equal(waiting.has(win), false, "the window went to another place: the restore finishing does not take it back");
     const other = fakePage("https://cloud.example");
     restoring.watch({}, other);
@@ -107,6 +109,8 @@ test("main shows this page wherever a window would wait blank on a restore", () 
   const source = readFileSync(new URL("./main.mjs", import.meta.url), "utf8").replace(/\r\n/g, "\n");
   const create = source.slice(source.indexOf("function createWindow("), source.indexOf("\n}\n", source.indexOf("function createWindow(")));
   assert.match(create, /restorePage\.watch\(win, page\); if \(deferNavigation\) \{ restorePage\.coverIfWaiting\(win, page\); return win; \} if \(!serverReady && !remote && !desktopRemoteAccess && restorePage\.coverIfWaiting\(win, page\)\) return win;/);
-  assert.match(source, /installing: line => \{ startupScreen\?\.status\(`\$\{nativeT\("native\.restore\.title"\)\} \$\{line\}`\); if \(mainWindow && !mainWindow\.isDestroyed\(\)\) restorePage\.coverIfWaiting\(mainWindow, pageOf\(mainWindow\)\); \}/);
+  assert.match(source, /installing: line => \{ startupScreen\?\.status\(`\$\{nativeT\("native\.restore\.title"\)\} \$\{line\}`\); if \(mainWindow && !mainWindow\.isDestroyed\(\)\) restorePage\.coverIfWaiting\(mainWindow, pageOf\(mainWindow\)\); else if \(startupScreen && !hiddenStart\) createWindow\(\{ deferNavigation: true \}\); \}/, "at launch the window comes at once, with the way to other places, rather than a splash for half an hour");
+  // Only places that don't need this computer's one server: a workspace of its own would wait for the restore.
+  assert.match(source, /others: \(\) => railList\(\)\.filter\(place => place\.opens && !place\.restoring && !place\.account && place\.kind !== "computer"\)/);
   assert.match(source, /open: id => rail\.open\(id\), waiting: serverUnavailableWindows/);
 });

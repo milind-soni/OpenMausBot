@@ -29,7 +29,7 @@ function harness(dir, { now = () => 1_000 } = {}) {
   let changes = 0;
   const shownFile = join(dir, "notes-shown.json");
   const starts = createRestoreStarts({ t, app: () => "OpenMausBot", place: () => ({ tile: "local", name: "This computer" }), tell: (text) => told.push(text),
-    installing: (line) => lines.push(line), ended: (ready) => ends.push(ready), shownFile: () => shownFile, changed: () => { changes++; }, log: (line) => logged.push(line), now });
+    installing: (line) => lines.push(line), ended: (ready) => ends.push([ready, starts.failureText(dir) !== null]), shownFile: () => shownFile, changed: () => { changes++; }, log: (line) => logged.push(line), now });
   return { starts, told, logged, lines, ends, changes: () => changes, dir };
 }
 
@@ -86,10 +86,22 @@ test("while a restore installs, the rail and the window say so; a second click i
     starts.end(start, "ready");
     assert.equal(await first, true);
     assert.equal(await second, true);
-    assert.deepEqual(ends, [true]);
+    assert.deepEqual(ends, [[true, false]]);
     assert.equal(starts.running(), null);
     assert.equal(starts.line(), null);
     assert.equal(told.length, 1, "a restore installed says nothing more");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a click for another of this computer's places while one restores is told so once, and does not wait on that start", () => {
+  const dir = folder();
+  try {
+    request(dir);
+    const { starts, told } = harness(dir);
+    starts.begin(dir);
+    assert.equal(starts.join(join(dir, "other")), null);
+    assert.equal(starts.join(join(dir, "another")), null);
+    assert.deepEqual(told, ["This computer is restoring a backup. This can take up to 30 minutes. Keep OpenMausBot open."]);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -116,7 +128,7 @@ test("a start that ends before it answers says why the place did not open, in on
     clock += 1_800_000;
     starts.end(start, "timeout");
     assert.equal(await joined, false);
-    assert.deepEqual(ends, [false]);
+    assert.deepEqual(ends, [[false, true]], "the window's error page, made as it ends, already has the restore's words");
     assert.equal(starts.failureText(dir), "This computer didn't open because it couldn't finish restoring a backup. Open This computer again and keep OpenMausBot open while it restores. If the restore still can't finish, This computer opens as it was, and nothing is lost.");
     assert.equal(logged.length, 1);
     assert.match(logged[0], new RegExp(`did not open while installing restore ${ID} \\(timeout after 1800s\\)`));
