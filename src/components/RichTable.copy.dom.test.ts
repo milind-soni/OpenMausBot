@@ -68,7 +68,7 @@ describe("RichTable rich HTML clipboard copy", () => {
     const html = await writtenItems[0]!["text/html"]!.text();
     const plain = await writtenItems[0]!["text/plain"]!.text();
 
-    expect(html).toContain("<table><thead><tr><th>Name</th><th>Link</th><th>Count</th></tr></thead>");
+    expect(html).toContain('<table dir="ltr"><thead><tr><th style="white-space:pre-wrap">Name</th><th style="white-space:pre-wrap">Link</th><th style="white-space:pre-wrap">Count</th></tr></thead>');
     expect(html).toContain("<strong>Alpha</strong>");
     expect(html).toContain("<code>ok</code>");
     expect(html).toContain('<a href="https://example.com/path?a=1&amp;b=2">Docs</a>');
@@ -103,8 +103,49 @@ describe("RichTable rich HTML clipboard copy", () => {
 
     expect(writeText).toHaveBeenCalledWith("Name\r\nOne\r\nTwo");
     expect(tableHtml([{ text: "Name" }], [[{ text: "One" }]], { headless: true }))
-      .toBe("<table><tbody><tr><td>One</td></tr></tbody></table>");
+      .toBe('<table><tbody><tr><td style="white-space:pre-wrap">One</td></tr></tbody></table>');
     expect(tableHtml([{ text: "Count", align: "right" }], [[{ text: "12", align: "right" }]]))
-      .toBe('<table><thead><tr><th style="text-align:right">Count</th></tr></thead><tbody><tr><td style="text-align:right">12</td></tr></tbody></table>');
+      .toBe('<table><thead><tr><th style="text-align:right;white-space:pre-wrap">Count</th></tr></thead><tbody><tr><td style="text-align:right;white-space:pre-wrap">12</td></tr></tbody></table>');
+  });
+
+  it("preserves RTL table direction, horizontal whitespace, and unsupported widget cell text fallback", async () => {
+    function FakeWidgetCell(props: { nodes: string[] }) {
+      void props;
+      return null;
+    }
+
+    const writtenItems: Record<string, Blob>[] = [];
+    class FakeClipboardItem {
+      constructor(data: Record<string, Blob>) {
+        writtenItems.push(data);
+      }
+    }
+    const write = vi.fn(async () => {});
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal("ClipboardItem", FakeClipboardItem);
+    vi.stubGlobal("navigator", { clipboard: { write, writeText } });
+
+    await act(async () => {
+      root.render(createElement(RichTable, {
+        columns: [{ text: "A  B" }, { text: "Status" }],
+        rows: [[
+          { text: "  lead\tgap\nnext", content: createElement("span", null, "  lead\tgap\nnext") },
+          { text: "<ok>", content: createElement(FakeWidgetCell, { nodes: ["ok"] }) },
+        ]],
+        direction: "rtl",
+      }));
+    });
+
+    const copyBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Copy results as CSV"]')!;
+    await act(async () => {
+      copyBtn.click();
+      await Promise.resolve();
+    });
+
+    const html = await writtenItems[0]!["text/html"]!.text();
+    expect(html).toBe(
+      '<table dir="rtl"><thead><tr><th style="white-space:pre-wrap">A  B</th><th style="white-space:pre-wrap">Status</th></tr></thead>'
+      + '<tbody><tr><td style="white-space:pre-wrap">  lead\tgap<br>next</td><td style="white-space:pre-wrap">&lt;ok&gt;</td></tr></tbody></table>',
+    );
   });
 });

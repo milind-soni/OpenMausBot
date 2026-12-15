@@ -79,7 +79,7 @@ export function RichTable({ columns, rows, name = t("table.title"), expanded = f
   const csv = () => tableCsv(columns.map((column) => column.text), order.map((index) => values[index]!));
   const copy = async () => {
     const visibleRows = order.map((index) => rows[index]!);
-    const result = await copyRichText(csv(), tableHtml(columns, visibleRows, { headless }));
+    const result = await copyRichText(csv(), tableHtml(columns, visibleRows, { headless, direction }));
     if (result !== "empty") setCopyState(result);
   };
   const download = () => {
