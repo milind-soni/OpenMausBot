@@ -287,15 +287,16 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
     void readFlag();
   }
 
-  // Development only: with holds simulated, each line of the file (a FIFO) at OMB_POINT_DEV_INPUT is one dev-hold, or
-  // `{"record":true}` in place of a triple tap.
+  // Development only: with holds simulated, each line of the file (a FIFO) at OMB_POINT_DEV_INPUT is one dev-hold,
+  // `{"record":true}` in place of a triple tap, or `{"area":{x,y,width,height}}` for a box dragged with the area keys.
   if (devArgs.includes("--dev-simulated") && env.OMB_POINT_DEV_INPUT) {
     const input = createReadStream(env.OMB_POINT_DEV_INPUT, { encoding: "utf8" });
     input.on("error", error => log(`point dev input: ${error?.message ?? error}`));
     createInterface({ input }).on("line", text => {
       try {
-        const { phase, x, y, record } = JSON.parse(text);
+        const { phase, x, y, record, area } = JSON.parse(text);
         if (record === true) recording.toggle();
+        else if (area) helper.send("dev-area", area);
         else helper.send("dev-hold", { phase, x, y });
       } catch {}
     });

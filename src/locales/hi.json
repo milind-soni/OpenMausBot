@@ -4884,5 +4884,6 @@
   "point.recording.step.app": "{what} पर गए",
   "point.recording.step.point": "{what} की ओर इशारा किया",
   "point.recording.step.pointHere": "यहाँ इशारा किया",
-  "native.point.stopRecording": "रोकें"
+  "native.point.stopRecording": "रोकें",
+  "point.chip.area": "एक हिस्सा"
 }
