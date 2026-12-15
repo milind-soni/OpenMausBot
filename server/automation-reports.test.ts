@@ -1,13 +1,15 @@
 import { rmSync } from "node:fs";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ROUTINE_HANDOFF_WAIT, type RoutineRunReport } from "../shared/routines.ts";
 import "./server-line-packs.ts";
 import { clipRunOutput } from "./routine-lines.ts";
 import { automationContextText, createAutomationReports, newestAutomationLines, readRunReply, recoveredText, routineRunNeedsReview, routineRunPushLine } from "./automation-reports.ts";
 import { DATA_DIR } from "./config.ts";
+import { readMessage } from "./message-db.ts";
 import type { RoutineRun } from "./routines.ts";
 import { Store, type BotRecord, type Message } from "./store.ts";
+import { createUnattendedWork } from "./unattended-work.ts";
 
 const selection = () => ({ instanceId: "claude", model: "claude-sonnet-5" });
 
@@ -37,7 +39,7 @@ describe("readRunReply", () => {
 
   it("turns a NEEDS INPUT line into the question the person answers", () => {
     expect(readRunReply("I drafted a reply to Acme.\nNEEDS INPUT: Should I send it?")).toEqual({
-      quiet: false, text: "I drafted a reply to Acme.\nShould I send it?", question: "Should I send it?",
+      quiet: false, text: "I drafted a reply to Acme.\nShould I send it?", question: "Should I send it?", report: "I drafted a reply to Acme.",
     });
   });
 });
@@ -97,7 +99,7 @@ describe("what the chat's own session reads", () => {
 });
 
 /** A real Store; the routine runs live in a stand-in for the RoutineManager, which keeps their report states. */
-function fixture(options: { threadLanguage?: (threadId: string) => string | undefined; notes?: Map<string, string> } = {}) {
+function fixture(options: { threadLanguage?: (threadId: string) => string | undefined; notes?: Map<string, string>; unattended?: boolean } = {}) {
   const store = new Store(selection);
   const bot = store.createBot({ name: "Pepper" });
   const main = bot.threadId;
@@ -122,8 +124,9 @@ function fixture(options: { threadLanguage?: (threadId: string) => string | unde
     },
   };
   let manager: typeof routines | null = routines;
-  const create = () => createAutomationReports({
-    store, routines: () => manager, busy: (_botId, threadId) => busy.has(threadId),
+  const unattended = options.unattended ? createUnattendedWork({ dir: DATA_DIR, policy: () => ({ enabled: true }), store, run: () => true }) : undefined;
+  const create = (work = unattended) => createAutomationReports({
+    store, unattended: work, routines: () => manager, busy: (_botId, threadId) => busy.has(threadId),
     wrote: (_bot: BotRecord, threadId) => wrote.push(threadId),
     notify: (kind, _bot, threadId, detail, run) => { notified.push({ kind, threadId, detail }); notifiedRuns.push(run.id); notifiedLines.push(run.pushLine); },
     ...(options.threadLanguage ? { threadLanguage: options.threadLanguage } : {}),
@@ -149,7 +152,7 @@ function fixture(options: { threadLanguage?: (threadId: string) => string | unde
   /** Everything written into the chat since the bot said hello. */
   const added = () => store.messagesFor(main).filter((message) => !greeting.has(message.id));
   return {
-    store, bot, main, runs, busy, notified, notifiedRuns, notifiedLines, wrote, reports, finished, lines, added, create,
+    store, bot, main, runs, busy, notified, notifiedRuns, notifiedLines, wrote, reports, finished, lines, added, create, unattended,
     offline: () => { manager = null; },
     online: () => { manager = routines; },
   };
@@ -158,6 +161,74 @@ function fixture(options: { threadLanguage?: (threadId: string) => string | unde
 describe("automation reports", () => {
   beforeEach(() => {
     rmSync(DATA_DIR, { recursive: true, force: true });
+  });
+
+  it("keeps a trailing question and its default together without posting an extra completion", () => {
+    const f = fixture({ unattended: true });
+    const question = "Which of your accounts should I use?";
+    const asked = `NEEDS INPUT: ${question}\r\n\r\nDefault: work`;
+    f.reports.runSettled(f.finished(`${question}\r\nChecked the other feeds.\r\n${asked}`));
+    f.reports.runSettled(f.finished(asked));
+    expect(f.lines()).toHaveLength(2);
+    expect(f.lines()[0]?.text).toBe(`${question}\nChecked the other feeds.`);
+    expect(f.lines()[1]?.automation?.question).toContain("Default: work");
+    expect(f.notified.map(({ kind }) => kind)).toEqual(["question", "done"]);
+  });
+
+  it.each([false, true])("recovers a missing question without duplicating the committed report (restart: %s)", (restart) => {
+    const f = fixture({ unattended: true });
+    const run = f.finished("Checked the feeds.\nNEEDS INPUT: Grant host-panel access to the mirror");
+    const append = f.store.appendMessage.bind(f.store);
+    const spy = vi.spyOn(f.store, "appendMessage").mockImplementation((threadId, message, command) => {
+      if (threadId === f.main && message.automation?.needsYou) throw new Error("question write failed");
+      return append(threadId, message, command);
+    });
+    try {
+      expect(() => f.reports.runSettled(run)).toThrow("question write failed");
+    } finally {
+      spy.mockRestore();
+    }
+    const report = f.lines()[0]!;
+    expect(f.lines()).toHaveLength(1);
+    expect(run.report?.state).toBe("pending");
+    const work = restart ? createUnattendedWork({ dir: DATA_DIR, policy: () => ({ enabled: true }), run: () => true }) : f.unattended!;
+    const reports = restart ? f.create(work) : f.reports;
+    reports.flush();
+    reports.flush();
+    expect(f.lines()).toHaveLength(2);
+    expect(f.lines()[0]?.id).toBe(report.id);
+    const question = f.lines()[1]!;
+    expect(question.automation).toMatchObject({ needsYou: true, question: expect.stringContaining("seen 1 time") });
+    expect(run.report).toEqual({ state: "posted", threadId: f.main, messageId: question.id });
+    expect(work.settledByPerson(question.id).woke).toBe(true);
+    expect(f.notified.map(({ kind }) => kind)).toEqual(["question", "done"]);
+  });
+
+  it("reattaches a question-only reply that was written before its blocker attachment saved", () => {
+    const f = fixture({ unattended: true });
+    const run = f.finished("NEEDS INPUT: Grant host-panel access to the mirror");
+    const attach = vi.spyOn(f.unattended!, "attached").mockImplementationOnce(() => { throw new Error("attachment write failed"); });
+    expect(() => f.reports.runSettled(run)).toThrow("attachment write failed");
+    attach.mockRestore();
+    const [question] = f.lines();
+    expect(readMessage(f.main, question!.id)?.unattendedQuestion).toMatchObject({ blockerId: expect.any(String) });
+    expect(run.report?.state).toBe("pending");
+    expect(f.unattended!.isOpen(question!.id)).toBe(false);
+
+    const answers: unknown[] = [];
+    const work = createUnattendedWork({
+      dir: DATA_DIR, store: f.store, policy: () => ({ enabled: true }),
+      run: (_id, _wakeKey, retry) => { answers.push(retry.answer); return true; },
+    });
+    const reports = f.create(work);
+    reports.flush();
+    reports.flush();
+    expect(f.lines().map((line) => line.id)).toEqual([question!.id]);
+    expect(run.report).toEqual({ state: "posted", threadId: f.main, messageId: question!.id });
+    expect(work.isOpen(question!.id)).toBe(true);
+    f.store.appendMessage(f.main, { role: "user", kind: "text", text: "Access granted", replyToId: question!.id });
+    expect(answers).toEqual([{ question: "Grant host-panel access to the mirror", text: "Access granted" }]);
+    expect(f.notified.map(({ kind }) => kind)).toEqual(["question"]);
   });
 
   it("writes a run's reply into the chat it reports to as one bot line named after the automation", () => {

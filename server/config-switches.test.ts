@@ -92,9 +92,22 @@ describe("in config.json", () => {
 });
 
 describe("unattendedWork", () => {
+  it("warns accurately for fractional and out-of-range reminder minutes", () => {
+    const warn = vi.fn();
+    expect(unattendedWorkSetting({ enabled: true, remindMinutes: 12.2 }, warn)).toEqual({ enabled: true, remindMinutes: 12 });
+    expect(unattendedWorkSetting({ enabled: true, remindMinutes: 43_201 }, warn)).toEqual({ enabled: true, remindMinutes: 43_200 });
+    expect(warn.mock.calls).toEqual([
+      [expect.stringContaining("must be whole minutes from 0-43200; using 12")],
+      [expect.stringContaining("must be whole minutes from 0-43200; using 43200")],
+    ]);
+  });
+
   it("stays off until enabled, and reads a reminder cadence", () => {
     const warn = vi.fn();
-    expect(unattendedWorkSetting(undefined)).toEqual({ enabled: false });
+    for (const raw of [undefined, null, {}, { enabled: false }]) {
+      expect(unattendedWorkSetting(raw, warn)).toEqual({ enabled: false });
+    }
+    expect(warn).not.toHaveBeenCalled();
     expect(unattendedWorkSetting({ enabled: true }, warn)).toEqual({ enabled: true });
     expect(unattendedWorkSetting({ enabled: true, remindMinutes: 60 })).toEqual({ enabled: true, remindMinutes: 60 });
     expect(unattendedWorkSetting({ enabled: true, remindMinutes: 0 })).toEqual({ enabled: true });

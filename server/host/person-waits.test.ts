@@ -1,5 +1,5 @@
 import { rmSync } from "node:fs";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CUSTOM_SECRET_TARGET } from "../../shared/credential-request.ts";
 import type { Notification } from "../../shared/notification.ts";
@@ -329,9 +329,10 @@ describe("a conversation resting on the person", () => {
     const { store, bot } = fixture();
     const first = Date.now() - NEEDS_YOU_WINDOW_MS - 60_000;
     const asked = report(store, bot.threadId, true, first);
+    store.appendMessage(bot.threadId, { role: "bot", kind: "text", text: "An intervening message.", at: first + 30_000 });
     const seen = Date.now();
     const watched = createPersonWaits({
-      store, notify: () => {}, threadsWithCards: () => [bot.threadId],
+      store, notify: () => {}, threadsWithCards: () => [], recentBlockerThreads: () => [bot.threadId],
       stillBlocked: () => true, blockerSeen: () => seen,
     });
     watched.boot();
@@ -342,6 +343,32 @@ describe("a conversation resting on the person", () => {
     });
     stale.boot();
     expect(stale.waiting()).toEqual([]);
+  });
+
+  it("finds a still-open routine question before a newer person message", () => {
+    const { store, bot } = fixture();
+    const asked = report(store, bot.threadId, true);
+    const closed = report(store, bot.threadId, true);
+    store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "Thanks." });
+    const path = store.activePath(bot.threadId);
+    expect(restingRoutineAsk(path, 0, (_routineId, messageId) => messageId === asked.id)?.messageId).toBe(asked.id);
+    expect(restingRoutineAsk(path, 0, (_routineId, messageId) => messageId === closed.id)?.messageId).toBe(closed.id);
+    expect(restingRoutineAsk(path, 0, () => false)).toBeUndefined();
+  });
+
+  it.each(["person message", "age cutoff"])("stops the ordinary wait scan at the %s in a thread outside the blocker index", (boundary) => {
+    const { store, thread } = fixture();
+    const now = Date.now();
+    report(store, thread, true, boundary === "age cutoff" ? now - NEEDS_YOU_WINDOW_MS - 1 : now);
+    if (boundary === "person message") store.appendMessage(thread, { role: "user", kind: "text", text: "Thanks." });
+    const stillBlocked = vi.fn(() => false);
+    const waits = createPersonWaits({
+      store, now: () => now, notify: () => {}, threadsWithCards: () => [thread],
+      recentBlockerThreads: () => ["other-thread"], stillBlocked,
+    });
+    waits.boot();
+    expect(waits.waiting()).toEqual([]);
+    expect(stillBlocked).not.toHaveBeenCalled();
   });
 
   it("restores a routine's open question after a restart", () => {

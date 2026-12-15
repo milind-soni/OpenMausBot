@@ -15,6 +15,7 @@ export interface PersonWaitsDeps {
   notify(notification: Notification | null): void;
   /** The conversations that may hold an open card asked since then. */
   threadsWithCards(since: number): readonly string[];
+  recentBlockerThreads?(since: number): readonly string[];
   now?: () => number;
   /** A card left open in handed-off work: the conversation that handed it on links to it. */
   waitingElsewhere?(threadId: string, wait: PersonWait, asker: BotRecord): void;
@@ -25,9 +26,9 @@ export interface PersonWaitsDeps {
   /** A person's message here still waits on its AI's sign-in: that waiting-on-you is not a card's to clear. */
   heldElsewhere?(threadId: string): boolean;
   /** This routine's human blocker is still unresolved: a later report that asks nothing does not hide it. */
-  stillBlocked?(routineId: string): boolean;
+  stillBlocked?(routineId: string, messageId: string): boolean;
   /** When that blocker is still open, when it was last seen. */
-  blockerSeen?(routineId: string): number | undefined;
+  blockerSeen?(routineId: string, messageId: string): number | undefined;
 }
 
 const NOTIFIED_ELSEWHERE: ReadonlySet<PersonWait["kind"]> = new Set(["question", "approval"]);
@@ -45,19 +46,24 @@ const lastParagraph = (text: string): string => text.trim().split(/\n\s*\n/).at(
  * would, so its chat shows under Needs you instead of among the chats to review. A later report from the same routine
  * that asks nothing settles it, unless `stillBlocked` says that routine's human blocker is still open. An open blocker
  * stays by `lastSeen`, not by the time of its first post. */
-export function restingRoutineAsk(path: readonly Message[], since: number, stillBlocked?: (routineId: string) => boolean, lastSeen?: (routineId: string) => number | undefined): PersonWait | undefined {
+export function restingRoutineAsk(path: readonly Message[], since: number, stillBlocked?: PersonWaitsDeps["stillBlocked"], lastSeen?: PersonWaitsDeps["blockerSeen"]): PersonWait | undefined {
   const settled = new Set<string>();
+  let pastPerson = false;
+  let pastCutoff = false;
   for (let index = path.length - 1; index >= 0; index -= 1) {
     const row = path[index]!;
-    if (personWrote(row)) return undefined;
+    if (personWrote(row)) pastPerson = true;
+    if (row.at < since) pastCutoff = true;
+    if (!stillBlocked && (pastPerson || pastCutoff)) return undefined;
     const line = row.automation;
-    if (line && routineAsk(row) && stillBlocked?.(line.routineId) && !settled.has(line.routineId)) {
-      const seen = lastSeen?.(line.routineId);
-      if (seen === undefined || seen >= since) return { kind: "question", messageId: row.id, at: seen ?? Math.max(row.at, since + 1), label: line.question ?? lastParagraph(row.text ?? "") };
-    }
-    if (row.at < since) return undefined;
     if (!line || !routineReport(row)) continue;
-    if (!routineAsk(row)) { if (!stillBlocked?.(line.routineId)) settled.add(line.routineId); }
+    if (routineAsk(row) && stillBlocked?.(line.routineId, row.id)) {
+      const seen = lastSeen?.(line.routineId, row.id);
+      if (seen === undefined || seen >= since) return { kind: "question", messageId: row.id, at: seen ?? Math.max(row.at, since + 1), label: line.question ?? lastParagraph(row.text ?? "") };
+      continue;
+    }
+    if (pastPerson || pastCutoff) continue;
+    if (!routineAsk(row)) settled.add(line.routineId);
     else if (!settled.has(line.routineId)) return { kind: "question", messageId: row.id, at: row.at, label: line.question ?? lastParagraph(row.text ?? "") };
   }
   return undefined;
@@ -82,7 +88,9 @@ export function createPersonWaits(deps: PersonWaitsDeps) {
     if (group && store.groupTaskByThread(group.id, threadId)?.closedBy) return undefined;
     const path = store.activePath(threadId);
     const card = restingOnPerson(path, Boolean(group));
-    const ask = restingRoutineAsk(path, now() - NEEDS_YOU_WINDOW_MS, deps.stillBlocked, deps.blockerSeen);
+    const since = now() - NEEDS_YOU_WINDOW_MS;
+    const hasRecentBlocker = deps.recentBlockerThreads?.(since).includes(threadId);
+    const ask = restingRoutineAsk(path, since, hasRecentBlocker ? deps.stillBlocked : undefined, deps.blockerSeen);
     const wait = card && !pastWindow(card) ? card : undefined;
     return wait && (!ask || wait.at >= ask.at) ? wait : ask;
   };
@@ -192,7 +200,8 @@ export function createPersonWaits(deps: PersonWaitsDeps) {
      * one with no open card and no sign-in wait behind it is stale and clears now. */
     boot(): void {
       for (const group of store.groups) for (const task of group.tasks ?? []) if (task.activity) store.patchGroupTask(group.id, task.threadId, { activity: null });
-      for (const threadId of deps.threadsWithCards(now() - NEEDS_YOU_WINDOW_MS)) {
+      const since = now() - NEEDS_YOU_WINDOW_MS;
+      for (const threadId of new Set([...deps.threadsWithCards(since), ...(deps.recentBlockerThreads?.(since) ?? [])])) {
         withCards.add(threadId);
         refresh(threadId);
         const bot = store.botByThread(threadId);

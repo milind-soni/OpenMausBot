@@ -26,7 +26,7 @@ const QUIET = /^[\s*_`"'.!-]*nothing new[\s*_`"'.!-]*$/i;
 const QUIET_JSON = /^[\s`]*\{\s*"quiet"\s*:\s*true\s*\}[\s`]*$/;
 const NEEDS_INPUT = /^\s*needs input:\s*/i;
 
-export type RunReply = { quiet: true } | { quiet: false; text: string; question?: string };
+export type RunReply = { quiet: true } | { quiet: false; text: string; question?: string; report?: string };
 
 /** What a run's last reply says to the person. Its last line alone being NOTHING NEW or {"quiet": true} keeps it quiet. */
 export function readRunReply(text: string, attached = false): RunReply {
@@ -36,7 +36,10 @@ export function readRunReply(text: string, attached = false): RunReply {
   const question = needsInputQuestion(text);
   if (question === undefined) return { quiet: false, text: text.trim() };
   const at = lines.findLastIndex((line) => NEEDS_INPUT.test(line));
-  return { quiet: false, text: [...lines.slice(0, at), lines[at]!.replace(NEEDS_INPUT, ""), ...lines.slice(at + 1)].join("\n").trim(), question };
+  return {
+    quiet: false, text: [...lines.slice(0, at), lines[at]!.replace(NEEDS_INPUT, ""), ...lines.slice(at + 1)].join("\n").trim(),
+    question, report: lines.slice(0, at).join("\n").trim(),
+  };
 }
 
 /** A run puts its chat under To review only when the person is needed: it failed or was missed, waits on them (not on teammates), or ended on a question. */
@@ -136,11 +139,10 @@ export interface AutomationReportDeps {
 
 /** The reply with the app's own line under it, apart from the bot's words. */
 const withNote = (reply: RunReply, note: string | null): RunReply =>
-  !note ? reply : reply.quiet ? { quiet: false, text: note } : { ...reply, text: `${reply.text}\n\n${note}` };
-
-function reportBeside(text: string, question: string): string {
-  return text.split(/\r?\n/).filter((line) => line.trim() !== question.trim()).join("\n").trim();
-}
+  !note ? reply : reply.quiet ? { quiet: false, text: note } : {
+    ...reply, text: `${reply.text}\n\n${note}`,
+    ...(reply.report !== undefined ? { report: [reply.report, note].filter(Boolean).join("\n\n") } : {}),
+  };
 
 /** Run `a` came before run `b` of the same automation: scheduled earlier, or for the same time, started earlier. */
 const ranBefore = (a: Pick<RoutineRun, "scheduledFor" | "startedAt">, b: Pick<RoutineRun, "scheduledFor" | "startedAt">) =>
@@ -314,7 +316,7 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     return approvalModeFor(task && (task.approvalMode !== undefined || task.autoApprove !== undefined) ? task : bot);
   };
 
-  const postUnattended = (run: RoutineRun, target: { bot: BotRecord; threadId: string }, asked: Exclude<Considered, { action: "leave" }>, files: ReturnType<typeof sentWith>, widgets: Message[]) => {
+  const postUnattended = (run: RoutineRun, target: { bot: BotRecord; threadId: string }, asked: Exclude<Considered, { action: "leave" }>, files: ReturnType<typeof sentWith>, widgets: Message[], writtenReport?: Message, writtenQuestion?: Message) => {
     const copyWidgets = () => {
       for (const widget of widgets) store.appendMessage(target.threadId, { role: "bot", kind: "widget", text: widget.text, widget: { ...widget.widget! }, automation: lineOf(run, { copyOf: widget.id }) });
     };
@@ -328,22 +330,28 @@ export function createAutomationReports(deps: AutomationReportDeps) {
       deps.notify("done", target.bot, target.threadId, `${run.routineName}: ${asked.text}`, run);
       return;
     }
-    const report = asked.report ? store.appendMessage(target.threadId, {
+    const unattendedQuestion = { blockerId: asked.blockerId, notify: asked.action === "post" || asked.notify };
+    const report = writtenReport ?? (asked.report ? store.appendMessage(target.threadId, {
       role: "bot", kind: "text", text: asked.report, ...(files.length ? { attachments: files } : {}), automation: lineOf(run, {}),
-    }) : undefined;
+      unattendedQuestion,
+    }) : undefined);
     let questionId = asked.action === "update" ? asked.messageId : "";
     const postQuestion = () => {
       const posted = store.appendMessage(target.threadId, {
         role: "bot", kind: "text", text: asked.text,
-        ...(files.length && !asked.report ? { attachments: files } : {}),
+        ...(files.length && !report ? { attachments: files } : {}),
         automation: lineOf(run, { needsYou: true, question: asked.text }),
+        unattendedQuestion,
       });
       deps.unattended?.attached(asked.blockerId, posted.id);
       return posted.id;
     };
-    if (asked.action === "update") {
+    if (writtenQuestion) {
+      questionId = writtenQuestion.id;
+      deps.unattended?.attached(asked.blockerId, questionId);
+    } else if (asked.action === "update") {
       const message = store.messagesFor(target.threadId).find((row) => row.id === asked.messageId);
-      if (message?.automation) store.patchMessage(target.threadId, message.id, { text: asked.text, ...(files.length && !asked.report ? { attachments: files } : {}), automation: { ...message.automation, needsYou: true, question: asked.text } });
+      if (message?.automation) store.patchMessage(target.threadId, message.id, { text: asked.text, ...(files.length && !report ? { attachments: files } : {}), automation: { ...message.automation, needsYou: true, question: asked.text }, unattendedQuestion });
       else questionId = postQuestion();
     } else questionId = postQuestion();
     copyWidgets();
@@ -351,7 +359,7 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     deps.wrote(target.bot, target.threadId);
     store.patchTask(target.bot.id, target.threadId, { unread: true });
     if (asked.action === "post" || asked.notify) deps.notify("question", target.bot, target.threadId, `${run.routineName}: ${asked.text}`, { ...run, pushLine: undefined });
-    if (report && asked.report) deps.notify("done", target.bot, target.threadId, `${run.routineName}: ${asked.report}`, run);
+    if (report?.text) deps.notify("done", target.bot, target.threadId, `${run.routineName}: ${report.text}`, run);
   };
 
   /** False while the chat it goes to is busy. */
@@ -367,10 +375,19 @@ export function createAutomationReports(deps: AutomationReportDeps) {
       writeCopy(line, target);
       return true;
     }
-    const written = store.messagesFor(target.threadId).find((message) =>
+    const messages = store.messagesFor(target.threadId);
+    const written = messages.find((message) =>
       (message.automation?.runId === run.id && (message.kind === "text" ? !message.automation.copyOf : message.kind === "widget" && message.automation.copyOf))
       || message.routineRun?.runId === run.id);
     if (written) {
+      const pending = written.unattendedQuestion;
+      const question = pending && deps.unattended?.resumeQuestion(pending.blockerId, pending.notify);
+      if (question) {
+        const writtenQuestion = messages.find((row) => row.automation?.runId === run.id && row.kind === "text" && row.automation.needsYou && !row.automation.copyOf);
+        const widgets = widgetsOf(run).filter((widget) => !copyOf(run, target.threadId, widget.id));
+        postUnattended(run, target, question, [], widgets, written === writtenQuestion ? undefined : written, writtenQuestion);
+        return true;
+      }
       deps.routines()?.noteReport(run.id, { state: "posted", threadId: target.threadId, messageId: written.id });
       return true;
     }
@@ -392,7 +409,7 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     if (asks && reply.question && deps.unattended) {
       const asked = deps.unattended.consider({
         routineId: run.routineId, runId: run.id, routineName: run.routineName, botId: target.bot.id, threadId: target.threadId,
-        approvalMode: levelOf(target.bot, target.threadId), question: reply.question, report: reportBeside(reply.text, reply.question), at: Date.now(), kind: "question",
+        approvalMode: levelOf(target.bot, target.threadId), question: reply.question, report: reply.report ?? "", at: Date.now(), kind: "question",
       });
       if (asked.action !== "leave") {
         postUnattended(run, target, asked, files, widgets);

@@ -19,6 +19,7 @@ import { writeFileAtomic } from "../atomic.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { conversationLanguage, serverLine } from "../server-lines.ts";
 import type { Message, Store, StoreChange } from "../store.ts";
+import type { BlockerSettlement } from "../unattended-work.ts";
 import { clip, oneLine } from "./text-clip.ts";
 
 export const PLACE_INBOX_FILE = "place-inbox.json";
@@ -88,7 +89,7 @@ export interface PlaceInboxDeps {
   waiting?(): Array<PersonWait & { threadId: string }>;
   now?: () => number;
   /** The person marked a routine question done. */
-  askSettled?(messageId: string): void;
+  settleBlocker?(messageId: string): BlockerSettlement;
 }
 
 
@@ -317,9 +318,11 @@ export function createPlaceInbox(deps: PlaceInboxDeps) {
       const threadId = ask.origin?.threadId;
       const said = threadId ? store.messagesFor(threadId).find((one) => one.id === lineId) : undefined;
       if (!threadId || said?.kind !== "text" || !said.automation?.needsYou || said.automation.copyOf) return "an ask";
+      const blocker = deps.settleBlocker?.(said.id);
+      if (blocker === "refused") return "an ask";
+      if (blocker === "queued" || blocker === "settled") return "done";
       const { needsYou: _settled, ...automation } = said.automation;
       store.patchMessage(threadId, said.id, { automation });
-      deps.askSettled?.(said.id);
       return "done";
     },
     /** The person opened this conversation: what waited there for them is read. */

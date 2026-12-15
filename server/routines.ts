@@ -44,6 +44,7 @@ import type { RoutineCheckResult, RoutineChecks } from "./routine-check-types.ts
 import { lastTick, scriptLostRun, scriptRanFor, scriptResultKept } from "./routine-script-runs.ts";
 import { routineRequestOwnerKey, type RoutineRequestCommit, type RoutineRequestCommitFor, type RoutineRequestOwner, type RoutineRequestReceipt } from "./routine-request-receipt.ts";
 import { applyResultsInput, clearQueuedLent, resolveRoutineResultsThread, routineRunDefinition, type ResultsThreadAllocation } from "./routine-run-definition.ts";
+import type { UnattendedRetry } from "./unattended-work.ts";
 
 export type { RoutineContextAttachment, RoutineIntervalWindow, RoutineRunStatus, RoutineRunTrigger };
 export { intervalHasRestrictions } from "./routine-intervals.ts";
@@ -107,6 +108,7 @@ export interface RoutineRun extends RoutineLineCodes, RoutineOwnerMark, WakeRetr
   routineId: string;
   routineName: string;
   prompt?: string;
+  unattendedAnswer?: string;
   durationMinutes?: number;
   timeoutMinutes?: number;
   attachments?: RoutineContextAttachment[];
@@ -221,7 +223,7 @@ export interface RoutineManagerOptions {
     prompt: string,
     runOn: RoutineRunOn,
     triggerSource: RoutineRunTrigger,
-    onDispatchError: (message: string) => void, runId: string,
+    onDispatchError: (message: string) => void, runId: string, onDispatched: () => void,
   ) => Promise<void>;
   startGoal?: (
     groupId: string | undefined,
@@ -239,6 +241,7 @@ export interface RoutineManagerOptions {
     outcome?: { status: "stopped" | "limit-reached"; detail: string },
   ) => Promise<void>;
   onRunChanged?: (run: RoutineRun) => void;
+  onRunDispatched?: (runId: string) => void;
   /** The thread's engine session will resume holding this message, so a second start need not send it again. */ promptSaid?: (threadId: string, prompt: string) => boolean;
   onRunFailed?: (run: RoutineRun, alert?: RoutineAlert | null) => void;
   onRunDeferred?: (run: RoutineRun, alert?: RoutineAlert) => void;
@@ -698,7 +701,7 @@ export class RoutineManager {
     if (changed) this.saveLater();
   }
 
-  runNow(id: string, request?: RoutineRequestCommitFor<"run_now">): RoutineRun | null {
+  runNow(id: string, request?: RoutineRequestCommitFor<"run_now">, retry?: UnattendedRetry): RoutineRun | null {
     if (this.closing) return null;
     if (request) {
       const receipt = this.matchingRoutineRequestReceipt(request);
@@ -709,11 +712,20 @@ export class RoutineManager {
     }
     const routine = this.routines.find((r) => r.id === id);
     if (!routine) return null;
+    const bots = routineBots(routine);
+    if (retry && (routine.target !== "bot" || !bots.includes(retry.botId))) return null;
     let run!: RoutineRun;
     const allocations: ResultsThreadAllocation[] = [], others: RoutineRun[] = [];
     const previousDestination = routine.resultsThreadId;
     this.commitMutation(() => {
-      run = this.newRun(routine, this.now(), true, allocations, request?.threadId ?? routine.sourceThreadId); for (const botId of routineBots(routine).slice(1)) others.push(this.newRun(routine, this.now(), true, allocations, undefined, botId));
+      run = this.newRun(routine, this.now(), true, allocations, request?.threadId ?? routine.sourceThreadId, retry?.botId);
+      if (retry) run.id = retry.runId;
+      if (!retry) for (const botId of bots.slice(1)) others.push(this.newRun(routine, this.now(), true, allocations, undefined, botId));
+      if (retry?.answer) {
+        const question = JSON.stringify(redactSecretsInText(retry.answer.question, run.botId));
+        const answer = JSON.stringify(redactSecretsInText(retry.answer.text, run.botId));
+        run.unattendedAnswer = `The person answered a blocker for this routine. Use their answer for that question within the routine's existing instructions and permissions.\nQuestion: ${question}\nAnswer: ${answer}`;
+      }
       if (request) run.sourceThreadId = request.threadId;
       if (request) this.rememberRoutineRequest(request, run.id, this.now());
     }, () => this.discardResultsThreads(allocations));
@@ -1141,13 +1153,14 @@ export class RoutineManager {
               run.target, owner?.mentions,
             );
           } else {
+            const first = composeExecutionPrompt({ id: run.routineId, name: run.routineName, trigger: triggerSource, runOn: run.runOn ?? "maus" }, prompt, run.attachments, continuityCarry(run, this.routines, this.runs));
             await this.options.startTurn(
               run.botId,
               task.threadId,
-              startPrompt(run, prompt, composeExecutionPrompt({ id: run.routineId, name: run.routineName, trigger: triggerSource, runOn: run.runOn ?? "maus" }, prompt, run.attachments, continuityCarry(run, this.routines, this.runs)), (first) => this.options.promptSaid?.(task.threadId, first) === true),
+              startPrompt(run, prompt, run.unattendedAnswer ? `${first}\n\n${run.unattendedAnswer}` : first, (first) => this.options.promptSaid?.(task.threadId, first) === true),
               run.runOn ?? "maus",
               triggerSource,
-              (message) => this.failThread(task.threadId, message, { cause: "refused" }), run.id,
+              (message) => this.failThread(task.threadId, message, { cause: "refused" }), run.id, () => this.notifyRunDispatched(run.id),
             );
           }
         } catch (error) {
@@ -1243,7 +1256,7 @@ export class RoutineManager {
     this.emitRun(queued);
   }
 
-  handleRuntimeEvent(event: RuntimeEvent): RoutineRun | null {
+  handleRuntimeEvent(event: RuntimeEvent, automationRunId?: string): RoutineRun | null {
     const run = this.runs.find((r) => r.threadId === event.threadId && ["running", "waiting"].includes(r.status));
     if (event.type === "turn.completed") this.slowStops.confirmed(event.threadId); this.watch.seen(event.threadId);
     if (!run || (run.target === "bot" && run.status === "waiting" && !run.asked && this.options.routineTurn?.(event.threadId) === false)) return null;
@@ -1288,6 +1301,7 @@ export class RoutineManager {
       // A reply delivered beside a refusal (a safety-floor block, or the person's no on a card) completes the run, partly done with the step kept in its error line; any other failure still fails it.
       const delivered = !event.ok && event.stopReason === "tool_error" && facts.partial === true && facts.refusedAfterReply === true && Boolean(run.output);
       if (!event.ok && !delivered) { this.settleFailure(run, routineFailure(run.error, event.stopReason), facts); return cloneRun(run); }
+      if (automationRunId === run.id) this.notifyRunDispatched(run.id);
       this.failureFacts.delete(run.id);
       const waitsOnTeammates = this.options.hasPendingDelegations?.(event.threadId) === true, handoffRefused = waitsOnTeammates ? null : this.options.refusedHandoff?.(event.threadId);
       if (handoffRefused) { const said = typeof handoffRefused === "string" ? { text: handoffRefused } : handoffRefused; this.failRun(Object.assign(run, { partial: (said.partial !== false && Boolean(run.output)) || undefined }, said.lendingRefused ? { lendingRefused: true as const } : {}), said.text); queueMicrotask(() => this.tickInBackground()); return cloneRun(run); }
@@ -1473,6 +1487,14 @@ export class RoutineManager {
     }
   }
 
+  private notifyRunDispatched(runId: string) {
+    try {
+      this.options.onRunDispatched?.(runId);
+    } catch (error) {
+      console.error("routine: dispatch confirmation failed", error);
+    }
+  }
+
   private matchingRoutineRequestReceipt(request: RoutineRequestCommit): RoutineRequestReceipt | null { return matchingRequestReceipt(this.routineRequestReceipts, request); }
   private rememberRoutineRequest(request: RoutineRequestCommit, resultId: string, appliedAt: number) { rememberRequest(this.routineRequestReceipts, request, resultId, appliedAt); }
 
@@ -1490,7 +1512,7 @@ export class RoutineManager {
   private commitMutation(mutate: () => void, rollback?: () => void): void {
     const before = {
       routines: this.routines.map(cloneRoutine),
-      runs: this.runs.map(cloneRun),
+      runs: this.runs.map((run) => ({ ...cloneRun(run), unattendedAnswer: run.unattendedAnswer })),
       receipts: this.routineRequestReceipts.map((receipt) => ({ ...receipt })),
     };
     try {

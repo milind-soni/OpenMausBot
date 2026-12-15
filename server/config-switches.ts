@@ -78,6 +78,6 @@ export function unattendedWorkSetting(raw: unknown, warn: (line: string) => void
     return { enabled };
   }
   const minutes = Math.min(UNATTENDED_REMIND_MINUTES_MAX, Math.max(0, Math.round(record.remindMinutes)));
-  if (minutes !== record.remindMinutes) warn(`config: unattendedWork.remindMinutes ${shown(record.remindMinutes)} is outside 0-${UNATTENDED_REMIND_MINUTES_MAX}; using ${minutes}`);
+  if (minutes !== record.remindMinutes) warn(`config: unattendedWork.remindMinutes must be whole minutes from 0-${UNATTENDED_REMIND_MINUTES_MAX}; using ${minutes} for ${shown(record.remindMinutes)}`);
   return minutes === 0 ? { enabled } : { enabled, remindMinutes: minutes };
 }
