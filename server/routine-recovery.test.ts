@@ -197,6 +197,26 @@ describe("an unattended run that fails for a passing reason", () => {
     expect(h.started).toHaveLength(2);
   });
 
+  it("explains a quiet AI stream when retrying and after the retry fails", async () => {
+    const h = harness();
+    const run = await h.start(h.routine().id);
+    h.fail("thread-1", "Streaming idle timeout elapsed");
+    expect(h.run(run.id)).toMatchObject({
+      status: "queued",
+      attention: "The AI stopped answering. This run will try again shortly.",
+      attentionCode: "routines.server.retryAfterStreamIdle",
+    });
+
+    await h.advance(16 * SECOND);
+    h.fail("thread-1", "Streaming idle timeout elapsed");
+    expect(h.run(run.id)).toMatchObject({
+      status: "failed",
+      error: "The AI stopped answering during the automatic retry. Run the automation again to try once more.",
+      errorCode: "routines.server.failedAfterStreamIdleRetry",
+    });
+    expect(h.started).toHaveLength(2);
+  });
+
   it("waits a minute after a rate limit", async () => {
     const h = harness();
     const run = await h.start(h.routine().id);

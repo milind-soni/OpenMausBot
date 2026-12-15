@@ -82,6 +82,7 @@ const NOT_RETRIED_STOPS = new Set(["cancelled", "interrupted", "refusal", "tool_
 /** What the provider answered for a reason a second start would meet again. */
 const REFUSED_KINDS = new Set(["refused", "tool_schema", "tool_count", "image_content"]);
 const OWNER_CAUSES = new Set<RoutineOwnerCause>(["signed_out", "credits", "usage_limit", "setup"]);
+const STREAM_IDLE_TIMEOUT = "Streaming idle timeout elapsed";
 
 const OWNER_ACTION: Record<Exclude<RoutineOwnerCause, "setup">, string> = {
   signed_out: "This bot's AI is signed out. Sign in again in Settings → AI.",
@@ -171,6 +172,7 @@ export function requeueOnce(run: RoutineRun, cause: RoutineRetryCause, failure: 
   run.retryAt = at;
   attend(run, cause === "usage_limit" ? codedLine("attention", "routines.server.limitWait", whenParams(at))
     : cause === "restarted" ? codedLine("attention", "routines.server.retryAfterRestart")
+      : failure === STREAM_IDLE_TIMEOUT ? codedLine("attention", "routines.server.retryAfterStreamIdle")
       : codedLine("attention", "routines.server.retryAfter", { why: RETRY_WHY[cause], failure }));
   delete run.error;
   return true;
@@ -221,7 +223,11 @@ function firstNotice(notices: RoutineOwnerNotice[], botId: string, cause: Routin
 /** What a failed attempt becomes. A queued run is changed in place; a failing one is the caller's to fail with `error`. */
 export function recoverRun(run: RoutineRun, failure: string, facts: RoutineFailureFacts, now: number, notices: RoutineOwnerNotice[]): RoutineRecovery {
   const verdict: RoutineFailureClass = run.target === "bot" ? classifyRoutineFailure(failure, facts) : { kind: "final" };
-  const again = run.retried ? codedLine("error", "routines.server.failedAfterRetry", { failure }) : fittedLine("error", failure, facts.text, run.botId);
+  const again = run.retried
+    ? failure === STREAM_IDLE_TIMEOUT
+      ? codedLine("error", "routines.server.failedAfterStreamIdleRetry")
+      : codedLine("error", "routines.server.failedAfterRetry", { failure })
+    : fittedLine("error", failure, facts.text, run.botId);
   const failed = (line: RoutineLine, alert?: RoutineAlert | null): RoutineRecovery => {
     Object.assign(run, line.codes);
     return { queued: false, error: line.text, ...(alert === undefined ? {} : { alert }) };
