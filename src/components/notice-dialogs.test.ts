@@ -9,6 +9,7 @@ vi.mock("@/components/Avatar", () => ({ MausAvatar: () => null }));
 vi.mock("@/components/EngineLibrary", () => ({ engineReady: () => true }));
 const { otherDialogOpen, useOtherDialogOpen } = await import("./notice-dialogs");
 const { WhatsNewPopup } = await import("./whats-new/WhatsNewPopup");
+const { TeamNewsPopup } = await import("./whats-new/TeamNewsPopup");
 const { Spotlight } = await import("./onboarding/Spotlight");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -63,6 +64,21 @@ it("any dialog on screen counts, modal or not, the tour's cards and the card tha
     expect(otherDialogOpen(), own).toBe(false);
     popup.remove();
   }
+});
+
+it("New in Team mode is the queue's own popup: it doesn't count as another dialog, so it stays up instead of hiding itself", async () => {
+  const blocked: boolean[] = [];
+  const Queue = () => {
+    const other = useOtherDialogOpen(true, true);
+    blocked.push(other);
+    return other || blocked.length > 20 ? null : createElement(TeamNewsPopup, { slides: ["ownApps", "ownClaude", "departments"], onDone: done });
+  };
+  await mount(createElement(Queue));
+  for (let tick = 0; tick < 5; tick++) await act(async () => { await Promise.resolve(); });
+  expect(otherDialogOpen(true)).toBe(false);
+  expect(blocked).not.toContain(true);
+  expect(blocked.length).toBeLessThan(5);
+  expect(document.querySelector("[data-team-news]")?.getAttribute("role")).toBe("dialog");
 });
 
 it("the first conversation's spotlight is a dialog the popup waits for, and an Escape meant for the spotlight reaches it", async () => {

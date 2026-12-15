@@ -22,7 +22,7 @@ export function CloudSignInLine({ bot }: { bot: Pick<Bot, "id" | "name" | "model
       <div role="status" data-cloud-sign-in-line="" className="pointer-events-auto flex w-fit max-w-[560px] flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-hairline/40 bg-panel px-3 py-2 text-[13px] text-ink-secondary">
         <span className="flex min-w-0 items-start gap-2">
           <LogIn size={13} aria-hidden="true" className="mt-0.5 shrink-0" />
-          <span className="min-w-0 break-words">{t("chat.cloudSignIn.line", { name, bot: bot.name })}</span>
+          <span className="min-w-0 break-words">{viewer?.teamName ? t("chat.cloudSignIn.lineTeam", { name, bot: bot.name, team: viewer.teamName }) : t("chat.cloudSignIn.line", { name, bot: bot.name })}</span>
         </span>
         <button type="button" className={pill} onClick={() => dispatch(openEngineSettings(engine.instanceId))}>
           {t("chat.cloudSignIn.button", { name })}

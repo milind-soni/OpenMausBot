@@ -325,6 +325,19 @@ it("keeps Connect your AI to do while a bot's AI is signed out on the Cloud, nam
   expect(render().html).not.toContain("needs a sign-in");
 });
 
+it("names a Team Cloud by its own name in the hint", () => {
+  const claude = { instanceId: "claude", driverKind: "claudeAgent", displayName: "Claude", snapshot: { state: "available", authenticated: false }, install: { signInCommand: "claude /login" } };
+  const trial = { instanceId: "trial-credit", driverKind: "openai-compat", displayName: "Trial credit · Claude", snapshot: { state: "available", authenticated: true } };
+  viewer = { ...owner, teamRole: "owner", teamName: "Northwind" };
+  f.state.instances = [trial, claude];
+  f.state.bots = [{ id: "b1", threadId: "t1", name: "Maus", modelSelection: { instanceId: "claude", model: "sonnet" } }];
+  f.state.activeView = "settings";
+  f.state.config.onboarding = { ...EMPTY_ONBOARDING, hintsSeen: [CLOUD_WELCOME_DONE], firstTurnAt: "2026-10-01T08:00:00.000Z" };
+  const { html } = render();
+  expect(html).toContain("Claude needs a sign-in on Northwind.");
+  expect(html).not.toContain("on My Cloud");
+});
+
 it("does not say the Cloud is ready again when a Cloud set up before only had an AI signed in again", async () => {
   const claude = { instanceId: "claude", driverKind: "claudeAgent", displayName: "Claude", snapshot: { state: "available", authenticated: false }, install: { signInCommand: "claude /login" } };
   setUpBeforeWelcome();

@@ -127,13 +127,17 @@ function TrialCreditFailedRow({ kind, onRetry }: { kind: TrialCreditRefusal; onR
 function CloudSignInRow({ tool, kind, engine, text, onRetry, quiet }: { tool: NonNullable<Message["tool"]>; kind: "plain" | "resends"; engine: InstanceInfo | undefined; text: string; onRetry?: () => void; quiet?: boolean }) {
   const dispatch = useStoreDispatch();
   const name = typeof tool.nameParams?.name === "string" ? tool.nameParams.name : engine?.displayName ?? "";
+  const team = typeof tool.nameParams?.team === "string" ? tool.nameParams.team : null;
   const state = cloudSignInState(engine);
   const signIn = { label: t("chat.notice.signIn"), onClick: () => dispatch(engine ? openEngineSettings(engine.instanceId) : { type: "toggleAppSettings", open: true, section: "engines" }) };
   // A row a later message came after is history: whatever it once said about sending again may no longer hold.
-  const headline = quiet ? t("chat.notice.cloudNotSignedIn", { name }) : kind === "plain" && state !== "signed-in" ? t("chat.error.cloudSignInBelow", { name }) : text;
+  const short = team ? t("chat.notice.teamCloudNotSignedIn", { name, team }) : t("chat.notice.cloudNotSignedIn", { name });
+  const below = team ? t("chat.error.teamCloudSignInBelow", { name, team }) : t("chat.error.cloudSignInBelow", { name });
+  const headline = quiet ? short : kind === "plain" && state !== "signed-in" ? below : text;
+  // Signed in: Retry, even where the Cloud said it sends the message again, in case it has not yet.
   return <ErrorRow message={headline} quiet={quiet}
-    onRetry={kind === "plain" && state === "signed-in" ? onRetry : undefined}
-    action={state === "signed-out" ? undefined : state === "unknown" ? signIn : kind === "resends" ? null : undefined}
+    onRetry={state === "signed-in" ? onRetry : undefined}
+    action={state === "unknown" ? signIn : undefined}
     setupInstance={state === "signed-out" ? engine : undefined} />;
 }
 

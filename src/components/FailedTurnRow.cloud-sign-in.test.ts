@@ -81,11 +81,24 @@ describe("a Cloud's failed turn whose AI isn't signed in there", () => {
     }
   });
 
-  it("keeps Retry once the AI is signed in, and nothing to press while its message goes again by itself", () => {
+  it("keeps Retry once the AI is signed in, also where the Cloud said it sends the message again, in case it has not yet", () => {
     const plain = show(refused(), signedIn);
     expect(plain.headline).toBe("Claude isn&#x27;t signed in on My Cloud yet.");
     expect(plain.buttons).toEqual(["Retry"]);
-    expect(show(refused(true), signedIn).buttons).toEqual([]);
+    expect(show(refused(true), signedIn).buttons).toEqual(["Retry"]);
+  });
+
+  it("names a Team Cloud by its own name", () => {
+    const team = (resends: boolean): NonNullable<Message["tool"]> => failedTurnTool(
+      resends ? "Claude isn't signed in on Northwind yet. Once you sign in, your message is sent again by itself." : "Claude isn't signed in on Northwind yet.",
+      { setup: true, text: { key: resends ? "chat.notice.teamCloudNotSignedInResends" : "chat.notice.teamCloudNotSignedIn", params: { name: "Claude", team: "Northwind" } } },
+    );
+    expect(show(team(false), signedOut).headline).toBe("Claude isn&#x27;t signed in on Northwind yet. Sign in below, then send your message again.");
+    expect(show(team(true), signedOut).headline).toBe("Claude isn&#x27;t signed in on Northwind yet. Once you sign in, your message is sent again by itself.");
+    expect(show(team(false), signedIn).headline).toBe("Claude isn&#x27;t signed in on Northwind yet.");
+    const past = renderToStaticMarkup(createElement(FailedTurnRow, { tool: team(true), engine: signedOut, botId: "scout", threadId: "thread-scout", quiet: true }));
+    expect(past).toContain(">Claude isn&#x27;t signed in on Northwind yet.</span>");
+    for (const tool of [team(false), team(true)]) expect(renderToStaticMarkup(createElement(FailedTurnRow, { tool, engine: signedOut, botId: "scout" }))).not.toContain("My Cloud");
   });
 });
 

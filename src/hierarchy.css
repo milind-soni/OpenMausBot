@@ -25,7 +25,6 @@
    The rows are display: contents, so the dimming sits on what they hold. */
 [data-earlier] > * {
   opacity: 0.6;
-  transition: opacity 150ms ease-out;
 }
 [data-earlier]:is(:hover, :focus-within) > * {
   opacity: 1;
