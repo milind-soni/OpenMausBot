@@ -29,7 +29,7 @@ async function waiting() {
   return { target, root, id: staged.id, stagedNote: join(root, staged.id, "staged", "data", "note.txt") };
 }
 /** What a start stopped part-way leaves: the record it wrote before the restore began, marked once every file was checked. */
-const stopped = (root: string, id: string, starts: number) => json(join(root, RESTORE_ATTEMPTS_FILE), { id, starts, startedAt: NOW.toISOString(), checked: true });
+const stopped = (root: string, id: string, starts: number) => json(join(root, RESTORE_ATTEMPTS_FILE), { id, starts, limit: RESTORE_START_LIMIT, startedAt: NOW.toISOString(), checked: true });
 const setAsideFiles = (root: string) => readdirSync(root).filter((name) => name.startsWith("pending-restore.set-aside-"));
 const start = (target: string, apply: typeof applyPendingWorkspaceRestore = applyPendingWorkspaceRestore, log: string[] = []) =>
   startPendingWorkspaceRestore(target, { apply, now: () => NOW, log: (line) => log.push(line) });
@@ -42,7 +42,7 @@ describe("a restore installed at start", () => {
       seen.push(readJson(join(root, RESTORE_ATTEMPTS_FILE)), check?.checked);
       return applyPendingWorkspaceRestore(dataDir, { ...check, onChecked: () => { check?.onChecked?.(); seen.push(readJson(join(root, RESTORE_ATTEMPTS_FILE))); } });
     });
-    expect(seen).toEqual([{ id, starts: 1, startedAt: NOW.toISOString() }, false, { id, starts: 1, startedAt: NOW.toISOString(), checked: true }]);
+    expect(seen).toEqual([{ id, starts: 1, limit: RESTORE_START_LIMIT, startedAt: NOW.toISOString() }, false, { id, starts: 1, limit: RESTORE_START_LIMIT, startedAt: NOW.toISOString(), checked: true }]);
     expect(result).toMatchObject({ restored: true, id });
     expect(readFileSync(join(target, "note.txt"), "utf8")).toBe("restored workspace");
     expect(existsSync(join(root, RESTORE_ATTEMPTS_FILE))).toBe(false);
@@ -82,7 +82,7 @@ describe("a restore installed at start", () => {
     expect(existsSync(join(root, RESTORE_ATTEMPTS_FILE))).toBe(false);
     expect(log.join("\n")).toMatch(new RegExp(`restore ${id} was set aside and not installed \\(2 starts did not finish it\\); the workspace opened as it was`));
     // Nothing that cleans up backups may take the staged copy of a restore set aside.
-    expect(() => removeWorkspaceBackupJob(target, id)).toThrow(/restore set aside/);
+    expect(() => removeWorkspaceBackupJob(target, id)).toThrow(/restore was set aside; it is kept/);
     // A later start has nothing to do; the same backup can be chosen again.
     expect(start(target)).toEqual({ restored: false });
     commitPendingWorkspaceRestore(target, id);

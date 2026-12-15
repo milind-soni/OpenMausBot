@@ -989,7 +989,7 @@ export function removeWorkspaceBackupJob(dataDir: string, id: string): void {
     const value = privateJson(join(root, name));
     if (record(value) && value.id === id) throw new Error("This backup is still needed for restore or recovery and cannot be removed.");
   }
-  if (existsSync(join(root, `safety-${id}`)) || readdirSync(root).some((name) => setAsideRequestFor(name, id))) throw new Error("This backup has a recovery copy or a restore set aside, and cannot be removed.");
+  if (existsSync(join(root, `safety-${id}`))) throw new Error("This backup has a recovery copy and cannot be removed."); else if (readdirSync(root).some((name) => setAsideRequestFor(name, id))) throw new Error("This backup's restore was set aside; it is kept so it can be restored again.");
   if (!entryExists(path)) return;
   if (!lstatSync(path).isDirectory() || lstatSync(path).isSymbolicLink()) throw new Error("Unsafe workspace backup cleanup target.");
   rmSync(path, { recursive: true, force: true });

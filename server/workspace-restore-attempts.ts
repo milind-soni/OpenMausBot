@@ -25,7 +25,8 @@ const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}
 /** The receipt a restore that was not installed leaves (`.backups/restore-set-aside.json`). `unfinished`: its starts ran out;
  * `failed`: one failed for `error`. `keptAs`: the request's new name in `.backups`, when it was set aside here. */
 export interface RestoreSetAside { id: string | null; at: string; reason: "unfinished" | "failed"; starts: number; error?: string; keptAs?: string }
-type Attempts = { id: string | null; starts: number; startedAt: string; checked?: true };
+/** `limit`: for the desktop, to say how many tries are left. */
+type Attempts = { id: string | null; starts: number; limit: number; startedAt: string; checked?: true };
 type Apply = typeof applyPendingWorkspaceRestore;
 
 const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -80,7 +81,7 @@ export function startPendingWorkspaceRestore(dataDir: string, { limit = RESTORE_
     return { restored: false };
   };
   if (before && before.starts >= limit) return setAside("unfinished");
-  const attempt: Attempts = { id, starts, startedAt: now().toISOString(), ...(before?.checked ? { checked: true } : {}) };
+  const attempt: Attempts = { id, starts, limit, startedAt: now().toISOString(), ...(before?.checked ? { checked: true } : {}) };
   try { write(attemptsFile, attempt); } catch (error) { return setAside("failed", message(error)); }
   log(`workspace restore: installing restore ${id ?? "(unreadable)"}, start ${starts} of at most ${limit}${before?.checked ? " (its files were checked by an earlier start)" : ""}`);
   let result: WorkspaceRestoreResult;
