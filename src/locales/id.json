@@ -8418,7 +8418,6 @@
   "memoryPage.everywhere": "Di semua tempat",
   "memoryPage.empty": "Belum ada yang diingat di sini. Tulis apa saja yang perlu diketahui bot ini.",
   "memory.enable": "Izinkan bot ini menggunakan memori",
-  "memory.enableHelp": "Jika nonaktif, prompt memori, pengingatan kembali, alat memori bawaan, pemeliharaan, dan log giliran otomatis akan berhenti. File yang sudah ada tetap tersedia untuk ditinjau.",
   "memory.notesHelp": "Catatan yang disimpan bot ini di antara tugas. Catatan ini berupa file markdown biasa di sebuah folder di komputer ini. Buka dengan editor apa pun, atau di Obsidian.",
   "memory.backToIndex": "Kembali ke MEMORY.md",
   "memory.discard": "Buang perubahan",
