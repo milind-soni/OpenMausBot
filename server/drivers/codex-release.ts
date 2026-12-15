@@ -50,7 +50,7 @@ async function readBoundedJson(response: Response, maxBytes: number): Promise<un
     } finally {
       reader.releaseLock();
     }
-    return JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
+    return JSON.parse(new TextDecoder().decode(Buffer.concat(chunks))) as unknown;
   }
 
   if (typeof response.text === "function") {
@@ -58,7 +58,7 @@ async function readBoundedJson(response: Response, maxBytes: number): Promise<un
     if (Buffer.byteLength(text, "utf8") > maxBytes) {
       throw new Error("Release lookup response too large");
     }
-    return JSON.parse(text) as unknown;
+    return JSON.parse(text.replace(/^\uFEFF/, "")) as unknown;
   }
 
   return await response.json();

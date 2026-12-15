@@ -79,4 +79,13 @@ describe("Codex stable releases", () => {
     expect(await createCodexReleaseReader(fetcher)()).toBeNull();
     expect(cancelled).toBe(true);
   });
+
+  it("parses UTF-8 BOM-prefixed JSON responses", async () => {
+    const payload = Buffer.concat([
+      Buffer.from([0xef, 0xbb, 0xbf]),
+      Buffer.from(JSON.stringify({ version: "0.156.1" }), "utf8"),
+    ]);
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(payload, { status: 200 }));
+    expect(await createCodexReleaseReader(fetcher)()).toBe("0.156.1");
+  });
 });
