@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -9,8 +9,8 @@ import * as procs from "../procs.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { recordEvents } from "../testing/events.ts";
 import {
-  MuseCodeDriver, museApprovalMode, museCatalog, museChoice, museModelLabel, museQuestions, museServeArgs,
-  museToolOutput, museToolStart,
+  MuseCodeDriver, cleanupMuseTempDir, museApprovalMode, museCatalog, museChoice, museModelLabel, museQuestions,
+  museServeArgs, museToolOutput, museToolStart,
 } from "./muse-code.ts";
 
 const choices = [
@@ -83,6 +83,23 @@ describe("Muse Code driver", () => {
       ["q1", "Which city?", false], ["q2", "Which days?", true],
     ]);
     expect(museQuestions("nope")).toBeNull();
+  });
+
+  it("retries temp directory cleanup and swallows transient removal errors", () => {
+    const dir = mkdtempSync(join(tmpdir(), "omb-muse-cleanup-"));
+    writeFileSync(join(dir, "probe.txt"), "ok");
+    const calls: Array<{ path: string; options: unknown }> = [];
+    cleanupMuseTempDir(dir, ((path, options) => {
+      calls.push({ path: String(path), options });
+    }) as typeof import("node:fs").rmSync);
+    expect(calls).toEqual([{ path: dir, options: { recursive: true, force: true, maxRetries: 5, retryDelay: 100 } }]);
+
+    cleanupMuseTempDir(dir);
+    expect(existsSync(dir)).toBe(false);
+
+    expect(() => cleanupMuseTempDir("ignored", () => {
+      throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+    })).not.toThrow();
   });
 });
 
