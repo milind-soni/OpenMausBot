@@ -1,5 +1,5 @@
 import type { ServerText } from "../../shared/server-text.ts";
-import { chatNotice, productParams, type ChatNoticeKey } from "../chat-notices.ts";
+import { chatNotice, noticePlan, productParams, type ChatNoticeKey } from "../chat-notices.ts";
 import { redactSecretsInText } from "../redact.ts";
 import { hostTimeZone } from "../turn-clock.ts";
 import { engineFailure, type EngineFailureKind } from "./engine-errors.ts";
@@ -72,9 +72,17 @@ export function claudeLimitMessage(limit: ClaudeLimit | null, said?: string, now
   return claudeLimitError(limit, said, now, timeZone).message;
 }
 
+const NO_PLAN: Partial<Record<ChatNoticeKey, ChatNoticeKey>> = {
+  "chat.notice.claudeLimit": "chat.notice.claudeLimitNoPlan",
+  "chat.notice.claudeLimitResets": "chat.notice.claudeLimitNoPlanResets",
+  "chat.notice.claudeLimitSaid": "chat.notice.claudeLimitNoPlanSaid",
+};
+const withoutPlan = (key: ChatNoticeKey): ChatNoticeKey => (noticePlan() ? key : NO_PLAN[key] ?? key);
+
 /** `limit` and `meanwhile` name `chat.notice.part.*` keys, and `resetsAt` is a moment in `timeZone`: the client words both. */
 export function claudeLimitError(limit: ClaudeLimit | null, said?: string, now = Date.now(), timeZone = hostTimeZone()): { message: string; text?: ServerText } {
-  const coded = (key: ChatNoticeKey, given?: Record<string, string | number>, shown = given) => {
+  const coded = (wanted: ChatNoticeKey, given?: Record<string, string | number>, shown = given) => {
+    const key = withoutPlan(wanted);
     const params = productParams(key, given);
     return { message: chatNotice(key, shown), text: { key, ...(params ? { params } : {}) } };
   };
@@ -89,7 +97,7 @@ export function claudeLimitError(limit: ClaudeLimit | null, said?: string, now =
       resets = `${new Date(at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone })} (${timeZone})`;
     } catch {
       resets = `${new Date(at).toISOString().slice(0, 16).replace("T", " ")} UTC`;
-      return { message: chatNotice("chat.notice.claudeLimitResets", { ...words, resets }) };
+      return { message: chatNotice(withoutPlan("chat.notice.claudeLimitResets"), { ...words, resets }) };
     }
     return coded("chat.notice.claudeLimitResets", { ...parts, resetsAt: at, timeZone, resets }, { ...words, resets });
   }

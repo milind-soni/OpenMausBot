@@ -211,7 +211,7 @@ describe("the Grok Bot link", () => {
     expect(kept.arrived.map(({ seq, text }) => ({ seq, bots: JSON.parse(text).bots.map((bot: { name: string }) => bot.name) }))).toEqual([{ seq: 1, bots: ["Tango"] }]);
     expect(kept.assets.map(({ seq, kind, name }) => ({ seq, kind, name }))).toEqual([{ seq: 2, kind: "page", name: "Sales" }, { seq: 3, kind: "file", name: "logo.png" }]);
     expect(again.move.assetsFor("Tango").find((asset) => asset.kind === "file")).toMatchObject({ data: Buffer.from([0, 1, 2, 255]) });
-    expect(statSync(join(first.keyFile!, "..", GROK_CONNECTOR_INBOX_DIR, "1.json")).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect(statSync(join(first.keyFile!, "..", GROK_CONNECTOR_INBOX_DIR, "1.json")).mode & 0o777).toBe(0o600);
 
     again.dials[0]!.events.open();
     again.call(again.dials[0]!, "c5", "send_file", { bot: "Tango", path: "later.txt", text: "after the restart" });

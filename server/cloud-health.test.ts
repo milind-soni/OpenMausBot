@@ -225,6 +225,14 @@ describe("the failure code a Cloud home reports", () => {
     expect(incidents(w)).toEqual([{ kind: "turn", code: "auth", engine: "codex", count: 1 }]);
   });
 
+  it("files a Cloud's sign-in row, refused before the turn started, under auth as the Admin's engine-auth alert reads it", () => {
+    const w = world();
+    w.emit(w.bot.threadId, { type: "turn.started" }, "claudeAgent");
+    w.fail("Claude isn't signed in on My Cloud yet.", { setup: true, unsent: true, text: { key: "chat.notice.cloudNotSignedIn", params: { name: "Claude" } } });
+    w.advance(6_000);
+    expect(incidents(w)).toEqual([{ kind: "turn", code: "auth", engine: "claudeAgent", count: 1 }]);
+  });
+
   it("names the failures the server writes itself, and a trial credit's refusal", () => {
     const w = world();
     w.fail("no activity for 20 minutes — the turn was stopped");
