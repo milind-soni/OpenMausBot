@@ -36,12 +36,16 @@ export async function launchTeamsCloud(kind: "team" | "personal") {
   await new Promise<void>((resolve) => admin.listen(0, "127.0.0.1", resolve));
   const env = { OMB_BOT_BOX: "0", FIXTURE_ADMIN_STAND_IN: `http://127.0.0.1:${(admin.address() as AddressInfo).port}` };
   const engine = 'process.env.FAKE_CLAUDE_MARKER_REPLIES = process.env.FAKE_CLAUDE_FIXTURE_DIR + "/markers.json";';
+  async function close() {
+    try { await fx?.close(); } finally { await new Promise<void>((resolve) => admin.close(() => resolve())); }
+  }
+  let home: string;
   try {
     fx = await launchCloudSendFixture({ onePasswordToken: `ops_fixture-${randomBytes(8).toString("hex")}`,
       ...(kind === "team" ? { team: { id: "team-acme-chat", name: "Acme", engine, env } } : { cloudEngine: engine, cloudEnv: env }) });
-  } catch (error) { admin.close(); throw error; }
-  const home = fx.team?.home ?? join(fx.root, "cloud");
-  writeFileSync(join(home, "markers.json"), JSON.stringify({ "Friday plans?": "Ship on Friday.", "Any news?": "All clear.", "Private notes": "Noted." }));
+    home = fx.team?.home ?? join(fx.root, "cloud");
+    writeFileSync(join(home, "markers.json"), JSON.stringify({ "Friday plans?": "Ship on Friday.", "Any news?": "All clear.", "Private notes": "Noted." }));
+  } catch (error) { await close(); throw error; }
   return {
     fx, data: (name: string) => join(home, ".openmausbot", name),
     async finished(id: string) {
@@ -50,8 +54,6 @@ export async function launchTeamsCloud(kind: "team" | "personal") {
       expect(forId().map((item) => [item.v, item.status])).toEqual([[1, "running"], [1, "completed"]]);
       return forId().at(-1)!;
     },
-    async close() {
-      try { await fx.close(); } finally { await new Promise<void>((resolve) => admin.close(() => resolve())); }
-    },
+    close,
   };
 }
