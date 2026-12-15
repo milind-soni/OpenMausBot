@@ -1,8 +1,9 @@
-import { useEffect, useRef, type ReactNode, type RefObject } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { AlertTriangle } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
+import { HoldDeleteButton } from "./HoldDeleteButton";
 import { Layer } from "./Layer";
 
 export type ConfirmTone = "danger" | "neutral";
@@ -23,6 +24,7 @@ export interface ConfirmDialogProps {
   pending?: boolean;
   /** The confirm button waits for a choice the body asks for. */
   confirmDisabled?: boolean;
+  holdToConfirm?: { from: number; title: string; target: string };
   returnFocusRef?: RefObject<HTMLElement | null>;
   /** Where it sits among open dialogs, when another one above the usual layer asked it. */
   layer?: string;
@@ -105,11 +107,20 @@ export function ConfirmDialogCard({
   alternative,
   pending = false,
   confirmDisabled = false,
+  holdToConfirm,
 }: ConfirmDialogProps & {
   ref?: React.Ref<HTMLDivElement>;
   cancelRef?: React.Ref<HTMLButtonElement>;
 }) {
   const danger = tone === "danger";
+  const [, refresh] = useState(0);
+  const from = holdToConfirm?.from;
+  const guard = holdToConfirm && Date.now() >= holdToConfirm.from ? holdToConfirm : undefined;
+  useEffect(() => {
+    if (from === undefined || guard) return;
+    const timer = window.setTimeout(() => refresh((value) => value + 1), Math.max(0, from - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [from, guard]);
   return (
     <div
       ref={ref}
@@ -129,15 +140,16 @@ export function ConfirmDialogCard({
           {icon ?? <AlertTriangle size={18} />}
         </span>
         <div className="min-w-0">
-          <h2 id="confirm-dialog-title" className="text-[15px] font-semibold text-ink">
-            {title}
+          <h2 id="confirm-dialog-title" className="break-words text-[15px] font-semibold text-ink">
+            {guard?.title ?? title}
           </h2>
           <p id="confirm-dialog-body" className="mt-1.5 text-[13px] leading-relaxed text-ink-secondary">
+            {guard && <strong className="mb-1 block text-danger">{t("sidebar.confirm.wholeBotWarning")}</strong>}
             {body}
           </p>
         </div>
       </div>
-      <div className="mt-5 flex justify-end gap-2">
+      <div className="mt-5 flex flex-wrap justify-end gap-2">
         <button
           ref={cancelRef}
           type="button"
@@ -149,9 +161,12 @@ export function ConfirmDialogCard({
         </button>
         {alternative && <button type="button" data-confirm-alternative onClick={alternative.onClick} disabled={pending}
           className="rounded-full bg-accent px-4 py-2 text-[13px] font-medium text-white hover:brightness-110">{alternative.label}</button>}
-        <button
+        {guard ? <HoldDeleteButton key={guard.target} disabled={pending || confirmDisabled} onConfirm={onConfirm} /> : <button
           type="button"
-          onClick={onConfirm}
+          onClick={() => {
+            if (from !== undefined && Date.now() >= from) refresh((value) => value + 1);
+            else onConfirm();
+          }}
           disabled={pending || confirmDisabled}
           className={cn(
             "rounded-full px-4 py-2 text-[13px] font-medium",
@@ -159,7 +174,7 @@ export function ConfirmDialogCard({
           )}
         >
           {confirmLabel}
-        </button>
+        </button>}
       </div>
     </div>
   );

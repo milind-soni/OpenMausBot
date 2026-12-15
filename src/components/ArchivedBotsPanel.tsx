@@ -30,6 +30,17 @@ export function botConfirmCopy(kind: BotConfirmKind, name: string, chief = false
       };
 }
 
+const WEEK = 7 * 24 * 60 * 60 * 1000;
+
+function protectDeletion(bots: readonly Bot[], title: string) {
+  const now = Date.now();
+  const from = bots.reduce((first, { createdAt }) => {
+    if (!createdAt || !Number.isFinite(createdAt) || createdAt < 0 || createdAt > now) return 0;
+    return Math.min(first, createdAt + WEEK);
+  }, Infinity);
+  return { from, title, target: JSON.stringify(bots.map(({ id }) => id)) };
+}
+
 /** The dialog that asks before a bot is archived or deleted; deleting a Chief of Staff offers to archive it instead. */
 export function botConfirmProps(confirm: { kind: BotConfirmKind; bot: Bot } | null, bots: readonly Bot[], act: {
   archive: (bot: Bot) => void;
@@ -40,6 +51,9 @@ export function botConfirmProps(confirm: { kind: BotConfirmKind; bot: Bot } | nu
   return {
     open: confirm !== null,
     ...(confirm ? botConfirmCopy(confirm.kind, confirm.bot.name, Boolean(chief)) : botConfirmCopy("archive", "")),
+    holdToConfirm: confirm?.kind === "delete"
+      ? protectDeletion([confirm.bot], t("sidebar.confirm.deleteWholeBot", { name: confirm.bot.name }))
+      : undefined,
     icon: confirm?.kind === "delete" ? <Trash2 size={18} /> : <Archive size={18} />,
     alternative: chief ? { label: t("sidebar.confirm.archiveInstead"), onClick: () => act.archiveInstead(chief) } : undefined,
     onConfirm: () => {
@@ -120,7 +134,7 @@ export function ArchivedBotsPanel({
   const dialogRef = useRef<HTMLDivElement>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [restoringAll, setRestoringAll] = useState(false);
-  const [pendingDelete, setPendingDelete] = useState<Bot | "all" | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<{ bots: Bot[]; all: boolean } | null>(null);
   const [error, setError] = useState("");
   const deleting = bots.some((bot) => Boolean(deletingBots[bot.id]));
   const locked = restoringAll || Boolean(busyId) || deleting || Boolean(pendingDelete);
@@ -130,7 +144,7 @@ export function ArchivedBotsPanel({
   }, [bots.length, onClose]);
 
   useEffect(() => {
-    dialogRef.current?.focus();
+    if (!locked) dialogRef.current?.focus();
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !locked) onClose();
     };
@@ -217,7 +231,7 @@ export function ArchivedBotsPanel({
             {bots.length > 0 && (
               <button
                 type="button"
-                onClick={() => setPendingDelete("all")}
+                onClick={() => setPendingDelete({ bots, all: true })}
                 disabled={locked}
                 className="flex items-center gap-2 rounded-full h-7 px-3.5 text-[13px] font-medium leading-4 text-danger hover:bg-danger/10 disabled:opacity-40"
               >
@@ -246,7 +260,7 @@ export function ArchivedBotsPanel({
                 deleting={Boolean(deletingBots[bot.id])}
                 disabled={locked}
                 onRestore={() => void restore(bot)}
-                onDelete={() => setPendingDelete(bot)}
+                onDelete={() => setPendingDelete({ bots: [bot], all: false })}
               />
             ))}
           </div>
@@ -255,20 +269,20 @@ export function ArchivedBotsPanel({
       </div>
       <ConfirmDialog
         open={pendingDelete !== null}
-        {...(pendingDelete === "all"
+        {...(pendingDelete?.all
           ? archivedDeleteAllCopy()
-          : botConfirmCopy("delete", pendingDelete?.name ?? ""))}
+          : botConfirmCopy("delete", pendingDelete?.bots[0]?.name ?? ""))}
+        holdToConfirm={pendingDelete && pendingDelete.bots.length ? protectDeletion(pendingDelete.bots,
+          pendingDelete.all ? t("sidebar.archived.deleteWholeBots", { count: pendingDelete.bots.length })
+            : t("sidebar.confirm.deleteWholeBot", { name: pendingDelete.bots[0]!.name })) : undefined}
         icon={<Trash2 size={18} />}
         onCancel={() => setPendingDelete(null)}
         onConfirm={() => {
           if (!pendingDelete) return;
-          const target = pendingDelete;
           setPendingDelete(null);
-          if (target === "all") {
-            for (const bot of bots) dispatch({ type: "deleteBot", botId: bot.id });
-            return;
+          for (const target of pendingDelete.bots) {
+            if (bots.some((bot) => bot.id === target.id)) dispatch({ type: "deleteBot", botId: target.id });
           }
-          dispatch({ type: "deleteBot", botId: target.id });
         }}
       />
     </div>,

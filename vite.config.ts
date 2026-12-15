@@ -36,7 +36,7 @@ const include = [
   "evals/**/*.test.ts",
   "server/**/*.test.ts",
   "electron/**/*.test.mjs",
-  "src/**/*.test.ts",
+  "src/**/*.test.{ts,tsx}",
   "shared/**/*.test.ts",
   "packages/**/*.test.ts",
   "companion/**/*.test.ts",
