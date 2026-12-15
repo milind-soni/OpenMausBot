@@ -1288,6 +1288,18 @@ describe("putting a turn's files back", () => {
     expect(await refused.putBackFiles("turn-kept", { threadId: refused.threadId })).toMatchObject({ status: 403, body: { error: "not yours" } });
   });
 
+  it("lets the asker retry it but not redo its step where they may not change the conversation, so its files stay", async () => {
+    const putBack = vi.fn(async () => ({ ok: true as const }));
+    const { store, bot, threadId, state, edit } = await fixture({ runOwners: createRunOwners({ shared: () => true, directRequest: () => undefined, roomRequestMessageId: () => undefined, isRoom: () => false,
+      messages: () => [], personName: () => undefined, language: () => undefined }), runActor: () => ({ person: "p_priyapriyapriyapriyapr", admin: false }), cloudThreadRefusal: () => "not yours", putBackFiles: putBack });
+    const request = store.appendMessage(threadId, { role: "user", kind: "text", text: "Tidy the report", sender: { name: "Priya", id: "p_priyapriyapriyapriyapr" } });
+    store.patchMessage(threadId, digestOf(store, threadId, bot.id, "turn-latest", { kept: true }).id, { requestMessageId: request.id });
+    expect(await edit(request.id, { threadId, text: request.text, redoTurnId: "turn-latest" })).toMatchObject({ status: 403, body: { error: "not yours" } });
+    expect(putBack).not.toHaveBeenCalled();
+    expect(state.started).toEqual([]);
+    expect((await edit(request.id, { threadId, text: request.text })).status).toBe(202);
+  });
+
   it("redoes the latest step: puts its kept files back, then runs its request again with the same words", async () => {
     const calls: unknown[][] = [];
     let result: { ok: true } | { ok: false; reason: "failed" } = { ok: false, reason: "failed" };
