@@ -22,16 +22,19 @@ function isEaddrinuse(error: unknown): boolean {
 }
 
 /** Bind at `start` or the first free port above it while EADDRINUSE lets the
- * walk continue; a pinned server gets exactly one attempt. Null when every
- * candidate was busy. */
+ * walk continue; a pinned server gets exactly one attempt. `exclude` is never
+ * a candidate: the caller's named receiver port stays free for the receiver —
+ * binding it would swap the pair's roles. Null when every candidate was busy. */
 async function bindFirstFreePort(options: {
   start: number;
   pinned: boolean;
+  exclude?: number;
   bind: (port: number) => Promise<void>;
 }): Promise<number | null> {
   const attempts = options.pinned ? 1 : PORT_FALLBACK_ATTEMPTS + 1;
   for (let offset = 0; offset < attempts; offset++) {
     const candidate = options.start + offset;
+    if (candidate === options.exclude) continue;
     try {
       await options.bind(candidate);
       return candidate;
@@ -117,6 +120,7 @@ export async function bootServer(options: {
   const port = await bindFirstFreePort({
     start: options.port,
     pinned: options.pinned,
+    exclude: options.webhookPort,
     bind: async (candidatePort) => {
       boundPort = candidatePort;
       options.assignPort(candidatePort);

@@ -150,6 +150,34 @@ describe("bootServer", () => {
     expect(status.error).toContain("EADDRINUSE");
   });
 
+  it("never lets the main walk take the receiver's named port", async () => {
+    // A landing on the caller's receiver port swaps the pair's roles: the API
+    // would answer where webhooks were published and the receiver has nowhere
+    // left to bind.
+    const base = await freePortBlock([0, 1, 2]);
+    await holdPort(base);
+    const bound = await bootServer({
+      server: mainListener(),
+      host: HOST,
+      port: base,
+      webhookPort: base + 1,
+      pinned: false,
+      assignPort: () => {},
+      onListening: () => {},
+      environmentId: ENVIRONMENT_ID,
+      sessions: {} as SessionRegistry,
+      closeSessionStreams: () => {},
+      webhooks: {} as WebhookManager,
+      webhookClaimRequest: () => () => {},
+      log: () => {},
+      error: () => {},
+    });
+    expect(bound.port).toBe(base + 2);
+    expect(bound.webhookPort).toBe(base + 1);
+    expect(bound.webhookIngressStatus().available).toBe(true);
+    bound.webhookIngress?.server.close();
+  });
+
   it("gives the receiver the resolved main port's neighbour when the caller named none", async () => {
     const base = await freePortBlock([0, 1, 2]);
     await holdPort(base);

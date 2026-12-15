@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import { mcpOAuthRedirectUri } from "../mcp-oauth.ts";
 import { forWorker } from "./worker-port.ts";
 
-const isFree = (port: number): Promise<boolean> =>
+export const isFree = (port: number): Promise<boolean> =>
   new Promise((resolve) => {
     const probe = createServer();
     probe.once("error", () => resolve(false));
