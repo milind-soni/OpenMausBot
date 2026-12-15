@@ -267,6 +267,22 @@ describe("a reply's Markdown while it streams", () => {
     check(reply);
   });
 
+  it("keeps a closed sum before a padded display and an image", async () => {
+    await ensureChatKatex();
+    const sum = "$$\na\n\n+ abc xy\n+ cde xy\n\n$$";
+    const pair = sum + "\nor\n$$\n\nz\n$$\n\n![Chart](/workspace/chart.png)";
+    for (const text of [sum, pair, pair + "\n\nLater:\n$$\nq"]) {
+      draw(text, true);
+      const formulas = Array.from(host.querySelectorAll(".katex-display annotation"), (node) =>
+        node.textContent?.trim().replace(/\s+/g, " "),
+      );
+      expect(formulas).toEqual(text === sum ? ["a + abc xy + cde xy"] : ["a + abc xy + cde xy", "z"]);
+      expect(host.querySelector("li")).toBeNull();
+      if (text !== sum) expect(host.querySelector("img")?.alt).toBe("Chart");
+      whole(text);
+    }
+  });
+
   it.each(["a", "\\frac{a}{b}"])("keeps the products in a single closed display starting with %s", async (start) => {
     await ensureChatKatex();
     const text = "$$\n" + start + "\n\n+ ab xy\n+ cd xy\n\n$$";
