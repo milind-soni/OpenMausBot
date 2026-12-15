@@ -359,13 +359,19 @@ export class ProviderRegistry {
     this.retries.delete(instanceId);
   }
 
-  /** Every engine's next status read probes its CLI again: an install, update, sign-in or key change may alter what it reports. */
-  forgetSnapshots(updatedDrivers?: ReadonlySet<string>): void {
-    if (updatedDrivers?.has("commandCodeAgent")) {
-      for (const instance of this.instances()) {
-        if (instance.driverKind === "commandCodeAgent") instance.invalidateModels?.();
-      }
+  engineUpdated(driverKind: string | undefined, changed: () => void): void {
+    this.forgetSnapshots();
+    const instances = driverKind === "commandCodeAgent" ? this.instances().filter((instance) => instance.driverKind === driverKind) : [];
+    if (!instances.length) {
+      changed();
+      return;
     }
+    for (const instance of instances) instance.invalidateModels?.();
+    void Promise.allSettled(instances.map((instance) => instance.refreshModels?.())).then(changed);
+  }
+
+  /** Every engine's next status read probes its CLI again: an install, update, sign-in or key change may alter what it reports. */
+  forgetSnapshots(): void {
     this.snapshotGeneration += 1;
     this.changedAt = Date.now();
     this.seeds.clear();

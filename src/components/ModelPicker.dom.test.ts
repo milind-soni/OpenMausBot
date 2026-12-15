@@ -4,6 +4,11 @@ import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { CommandCodeAgentDriver } from "../../server/drivers/acp/command-code";
+import { ProviderRegistry } from "../../server/harness/registry";
 import type { Bot, InstanceInfo } from "@/state/store";
 import { forgetFavoriteModelsForTest, toggleFavoriteModel } from "@/lib/favorite-models";
 
@@ -97,6 +102,7 @@ beforeEach(() => {
   fixture.bots = [];
   fixture.instances = [claude(three)];
   fixture.dispatch.mockReset();
+  fixture.refreshModels.mockClear();
   parentKey.mockReset();
   document.documentElement.dataset.reducedMotion = "true";
   vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => {});
@@ -108,6 +114,39 @@ beforeEach(() => {
 afterEach(() => {
   flushSync(() => root.unmount());
   host.remove();
+});
+
+it.each([false, true])("shows managed Command Code models when the picker is already open: %s", async (alreadyOpen) => {
+  const scratch = await mkdtemp(join(tmpdir(), "omb-command-picker-"));
+  const models = join(scratch, "models");
+  const registry = new ProviderRegistry([CommandCodeAgentDriver]);
+  const instanceId = "commandCode";
+  const bot = { ...scout(), modelSelection: { instanceId, model: "agent-default" } };
+  const reload = async () => {
+    fixture.instances = await registry.describe() as InstanceInfo[];
+    render(bot);
+  };
+  try {
+    await writeFile(models, "old-model");
+    await registry.load({ [instanceId]: { driver: "commandCodeAgent",
+      config: { cli: resolve("server/testing/fake-acp-cli.ts") },
+      environment: { COMMAND_CODE_API_KEY: "fixture-key", FAKE_ACP_MODELS_FILE: models } } });
+    await registry.refreshModels(instanceId);
+    await reload();
+    if (alreadyOpen) await openWith("click");
+    await writeFile(models, "old-model,new-model");
+    const configReload = new Promise<void>((resolve) => registry.engineUpdated("commandCodeAgent", resolve));
+    await configReload;
+    if (!alreadyOpen) await openWith("click");
+    expect(menu()?.textContent).not.toContain("new-model");
+    await reload();
+    await settle();
+    expect(menu()?.textContent).toContain("new-model");
+    expect(fixture.refreshModels).not.toHaveBeenCalled();
+  } finally {
+    await registry.disposeAll();
+    await rm(scratch, { recursive: true, force: true });
+  }
 });
 
 describe("choosing a model with the keyboard", () => {

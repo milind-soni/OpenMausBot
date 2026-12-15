@@ -100,7 +100,7 @@ describe("Command Code ACP driver", () => {
     ]);
   });
 
-  it("asks for models on the next picker open after a managed Command Code update", async () => {
+  it("refreshes Command Code while the next managed engine update is pending", async () => {
     const file = join(scratch, "models");
     const old = "tencent/hy4-preview";
     const added = "tencent/hy4-flash";
@@ -115,19 +115,29 @@ describe("Command Code ACP driver", () => {
       const ids = () => live.models.options.map((option) => option.id);
       expect(ids()).toEqual(["agent-default", old]);
       expect(live.modelsUnconfirmed).toBe(false);
+      const [plan] = enginePlans([CommandCodeAgentDriver]);
+      let resume!: () => void;
+      const pending = new Promise<void>((resolve) => { resume = resolve; });
+      let reachedNext!: () => void;
+      const nextStarted = new Promise<void>((resolve) => { reachedNext = resolve; });
+      const notifications: string[][] = [];
       const updater = createEngineUpdater({
-        plans: enginePlans([CommandCodeAgentDriver]), baseDir: scratch, statePath: join(scratch, "updates.json"),
-        turnRunning: () => false, liveCommands: () => [], updated: (kinds) => registry.forgetSnapshots(kinds),
+        plans: [plan!, { ...plan!, driverKind: "next", npm: "next" }], baseDir: scratch, statePath: join(scratch, "updates.json"),
+        turnRunning: () => false, liveCommands: () => [],
+        updated: (kind) => registry.engineUpdated(kind, () => notifications.push(ids())),
         steps: { npmVersion: () => "1.88.4", imageVersion: () => null, orderPath: () => {},
-          updateNpm: async () => writeFileSync(file, `${old},${added}`) },
+          updateNpm: async ({ pkg }) => {
+            if (pkg !== "next") writeFileSync(file, `${old},${added}`);
+            else { reachedNext(); await pending; }
+          } },
       });
-      await updater.check();
-      expect(updater.shown("commandCodeAgent").autoUpdated).toBeDefined();
-      const [row] = await registry.describe();
-      expect(row!.snapshot).toMatchObject({ state: "available", authenticated: true });
-      if (row && "modelsUnconfirmed" in row && row.modelsUnconfirmed) await registry.refreshModels(id);
-      expect(ids()).toEqual(["agent-default", old, added]);
-      expect(live.modelsUnconfirmed).toBe(false);
+      const pass = updater.check();
+      try {
+        await nextStarted;
+        expect(live.modelsUnconfirmed).toBe(true);
+        await expect.poll(() => notifications).toContainEqual(["agent-default", old, added]);
+        expect(live.modelsUnconfirmed).toBe(false);
+      } finally { resume(); await pass; }
     } finally { await registry.disposeAll(); }
   });
 
