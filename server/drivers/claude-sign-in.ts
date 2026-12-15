@@ -22,7 +22,7 @@ import { claudeSignInCommand } from "../claude-accounts.ts";
 import { findCliCandidates } from "../env-path.ts";
 import { claudeAuthStatus } from "./claude-auth-status.ts";
 import { ClaudeLoginController } from "./claude-login-auth.ts";
-import { mergeClaudeAccountModels } from "./claude-model-extras.ts";
+import { mergeClaudeAccountModels, withKnownRows } from "./claude-model-extras.ts";
 import { claudeSpawner, loadClaudeSdk, neverYields } from "./claude-sdk.ts";
 
 /** What the installed CLI says it is signed in as. */
@@ -163,14 +163,15 @@ export async function readClaudeAccountModels(input: { cli: string; executable: 
 export type ClaudeAccountRows = readonly Partial<ModelInfo>[];
 
 /** The picker's catalog plus the account's models, read beside it so the read's wait overlaps the local probes.
- * `rows` answers null when the account read could not finish; the catalog then carries the last rows it gave. */
+ * `rows` answers null when the account read could not finish; the catalog then keeps the rows it had. */
 export async function withClaudeAccountModels(catalog: Promise<ModelCatalog>, input: {
   cli: string;
   env: NodeJS.ProcessEnv;
   hardened?: boolean;
   small?: boolean;
   timeoutMs?: number;
-  accountRows?: ClaudeAccountRows;
+  /** The list to keep when the read fails, read when the merge happens so a newer refresh's list wins. */
+  fallback?: () => ModelCatalog;
 }): Promise<{ catalog: ModelCatalog; rows: ClaudeAccountRows | null }> {
   const vitest = input.env.VITEST ?? process.env.VITEST;
   const optedIn = (input.env.OPENMAUSBOT_READ_ACCOUNT_MODELS ?? process.env.OPENMAUSBOT_READ_ACCOUNT_MODELS) === "1";
@@ -180,7 +181,7 @@ export async function withClaudeAccountModels(catalog: Promise<ModelCatalog>, in
     ? Promise.resolve<ModelInfo[] | null>([])
     : readClaudeAccountModels({ cli: cliToLaunch(input.cli, at), executable: at ?? input.cli, env: input.env, timeoutMs: input.timeoutMs });
   const [resolved, rows] = await Promise.all([catalog, read]);
-  return { catalog: mergeClaudeAccountModels(resolved, rows ?? input.accountRows ?? []), rows };
+  return { catalog: rows === null ? withKnownRows(resolved, input.fallback?.() ?? resolved) : mergeClaudeAccountModels(resolved, rows), rows };
 }
 
 /** The account as `initialize` reports it, merged with `claude auth status`, which adds when a stored claude.ai login

@@ -334,12 +334,12 @@ describe("withClaudeAccountModels", () => {
     ).resolves.toEqual({ catalog, rows: null });
   });
 
-  it("carries the last rows the account gave over the fresh local list when the read fails", async () => {
-    const catalog = { default: "a", options: [{ id: "a", label: "a" }] };
-    const accountRows = [{ value: "claude-account-fable", displayName: "Claude Account Fable" }];
+  it("keeps the list it had and adds the local rows when the read fails", async () => {
+    const local = { default: "a", options: [{ id: "a", label: "a" }, { id: "local-1", label: "Local 1" }] };
+    const known = { default: "a", options: [{ id: "a", label: "a" }, { id: "claude-account-fable", label: "Claude Account Fable", custom: true }] };
     await expect(
-      withClaudeAccountModels(Promise.resolve(catalog), { cli: join(tmpdir(), "omb-no-such-claude"), env: { ...process.env, OPENMAUSBOT_READ_ACCOUNT_MODELS: "1" }, timeoutMs: 1_000, accountRows }),
-    ).resolves.toEqual({ catalog: { default: "a", options: [{ id: "a", label: "a" }, { id: "claude-account-fable", label: "Claude Account Fable", custom: true }] }, rows: null });
+      withClaudeAccountModels(Promise.resolve(local), { cli: join(tmpdir(), "omb-no-such-claude"), env: { ...process.env, OPENMAUSBOT_READ_ACCOUNT_MODELS: "1" }, timeoutMs: 1_000, fallback: () => known }),
+    ).resolves.toEqual({ catalog: { default: "a", options: [{ id: "a", label: "a" }, { id: "local-1", label: "Local 1" }, { id: "claude-account-fable", label: "Claude Account Fable", custom: true }] }, rows: null });
   });
 });
 
@@ -390,6 +390,41 @@ describe("ClaudeDriver account model catalog", () => {
       expect(readStartupModelCacheEntry("claude-models-failed-read")?.checkedAt).toBe(0);
     } finally {
       await instance.dispose();
+    }
+  });
+
+  it("keeps the rows the saved list had when the first read after a restart fails", async () => {
+    const home = mkdtempSync(join(tmpdir(), "omb-claude-models-restart-"));
+    scratchDirs.push(home);
+    vi.stubEnv("OPENMAUSBOT_READ_ACCOUNT_MODELS", "1");
+    vi.stubEnv("FAKE_CLAUDE_MODELS", JSON.stringify([
+      { value: "claude-account-fable", resolvedModel: "claude-account-fable", displayName: "Claude Account Fable", description: "fixture" },
+    ]));
+    const instance = await ClaudeDriver.create({
+      instanceId: "claude-models-restart",
+      displayName: "Claude",
+      environment: { HOME: home },
+      enabled: true,
+      config: { ...ClaudeDriver.defaultConfig(), cli: FAKE_CLI },
+    });
+    try {
+      await instance.refreshModels!();
+      expect(instance.models.options.some((option) => option.id === "claude-account-fable")).toBe(true);
+    } finally {
+      await instance.dispose();
+    }
+    const restarted = await ClaudeDriver.create({
+      instanceId: "claude-models-restart",
+      displayName: "Claude",
+      environment: { HOME: home },
+      enabled: true,
+      config: { ...ClaudeDriver.defaultConfig(), cli: join(tmpdir(), "omb-no-such-claude") },
+    });
+    try {
+      await restarted.startupModelRefresh;
+      expect(restarted.models.options.some((option) => option.id === "claude-account-fable")).toBe(true);
+    } finally {
+      await restarted.dispose();
     }
   });
 

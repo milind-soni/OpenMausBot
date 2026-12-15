@@ -96,12 +96,6 @@ export function unconfirmedModelCatalog(catalog: ModelCatalog): void {
   unconfirmed.add(catalog);
 }
 
-/** The org-block refresh hands back a new catalog object, so the mark moves with it. */
-export function carryUnconfirmedModelCatalog(from: ModelCatalog, to: ModelCatalog): ModelCatalog {
-  if (unconfirmed.has(from)) unconfirmed.add(to);
-  return to;
-}
-
 export interface StartupModelCacheEntry {
   catalog: ModelCatalog;
   checkedAt: number | null;

@@ -60,6 +60,15 @@ export function claudeModelExtras(settings: Record<string, unknown>, env: Record
 /** The bundled list, before any download: the picker reads `currentEngineCatalog("claude")`, which starts from this. */
 export const STATIC_CLAUDE_MODELS: ModelCatalog = bundledEngineCatalog("claude");
 
+/** The local read's list with the rows a list we keep holds that the local read does not: a failed account read drops
+ * nothing, so the rows the account gave stay until a read answers again. */
+export function withKnownRows(local: ModelCatalog, known: ModelCatalog): ModelCatalog {
+  const localIds = new Set(local.options.map((option) => option.id));
+  const kept = known.options.filter((option) => !localIds.has(option.id));
+  if (!kept.length) return local;
+  return { ...local, options: [...local.options, ...kept] };
+}
+
 /** Models the signed-in account can run (the SDK's ModelInfo rows), over the list the picker already has. An id the
  * list has, or a `resolvedModel` one of its options covers, is a duplicate; a new row joins as `custom` like the
  * settings extras. */

@@ -11,7 +11,7 @@ import { writeFileAtomicIfChanged } from "../atomic.ts";
 import { augmentedPath, findCliCandidates } from "../env-path.ts"; import { BASH_MAX_TIMEOUT_MS } from "../system-prompt.ts";
 import { boxAudienceKey, describeSpawnFailure, killCliTree } from "../procs.ts"; import { stopEngineTree, stopEngineTrees } from "../engine-stop.ts";
 import { execCliProbe } from "../cli-probe-cache.ts"; import { cliToLaunch, cliVersionProbe } from "../cli-version-probe.ts";
-import { claudeSignIn, readClaudeAccount, withClaudeAccountModels, type ClaudeAccountRead, type ClaudeAccountRows } from "./claude-sign-in.ts";
+import { claudeSignIn, readClaudeAccount, withClaudeAccountModels, type ClaudeAccountRead } from "./claude-sign-in.ts";
 import { CLAUDE_SESSION_TITLE, ClaudeInput, claudeSpawner, loadClaudeSdk, runClaudeOnce, withoutCanUseToolShadowedWarning, type ClaudeChild, type ClaudeQuery, type ClaudeQueryOptions, type SDKUserMessage } from "./claude-sdk.ts";
 import { ASK_SERVER, ASK_TOOL, claudeAskServer, claudeAsks, claudeCanUseTool, type Ask, type ClaudeAsks } from "./claude-asks.ts";
 import { projectMcpServers } from "./claude-project-mcp.ts";
@@ -429,16 +429,16 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       console.error(`claude (${instanceId}): OMB_CLAUDE_INHERIT_USER_CONFIG=1 — bots inherit this machine's Claude Code MCP servers, skills, hooks and CLAUDE.md on every turn; remove it unless a bot needs a user-scope server`);
     }
     let cliVersion: ClaudeCliVersion | null = null, cliVersionChecked = false;
-    let accountRows: ClaudeAccountRows = [], models = config.managedModels ? { default: config.managedModels[0], options: config.managedModels.map(id => ({ id, label: id })) }
+    let models = config.managedModels ? { default: config.managedModels[0], options: config.managedModels.map(id => ({ id, label: id })) }
       : endpointModelCatalog(config.endpointModels, config.endpointContextWindows) ?? currentEngineCatalog("claude");
     const orgBlocks = createOrgModelBlocks(() => engineHomes.everyHome(catalogEnv), (blocked) => { models = withOrgBlocks(models, blocked); });
     const refreshModels = async () => {
       if (config.managed || config.endpointModels) return;
       try {
-        const resolved = await withClaudeAccountModels(mergeLocalInject(readClaudeModelCatalog(catalogEnv), catalogEnv), { cli: config.cli, env: catalogEnv, hardened: botBox.hardensServerReads(), accountRows });
+        const resolved = await withClaudeAccountModels(mergeLocalInject(readClaudeModelCatalog(catalogEnv), catalogEnv), { cli: config.cli, env: catalogEnv, hardened: botBox.hardensServerReads(), fallback: () => models });
         if (resolved.catalog.options.length) models = withCliVersionGate(resolved.catalog, "claude", cliVersion);
-        if (resolved.rows === null || !resolved.catalog.options.length) unconfirmedModelCatalog(models); else accountRows = resolved.rows;
         await orgBlocks.refresh(true);
+        if (resolved.rows === null || !resolved.catalog.options.length) unconfirmedModelCatalog(models);
       } catch { unconfirmedModelCatalog(models); }
       try { writeStartupModelCache(instanceId, models); } catch {}
     };
