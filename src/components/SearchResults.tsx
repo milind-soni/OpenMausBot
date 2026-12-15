@@ -60,7 +60,10 @@ export function SearchResults({ query, onLanded }: { query: string; onLanded: ()
       </div>
       {error && <div role="status" className="flex flex-wrap items-center gap-2 px-3 py-2 text-[13px] text-danger">
         <span className="min-w-0 break-words">{t("search.failed", { error })}</span>
-        <button type="button" className="ui-button ui-button-sm" onClick={() => setRetry((value) => value + 1)}>{t("common.tryAgain")}</button>
+        <button type="button" className="ui-button ui-button-sm" onClick={(event) => {
+          event.currentTarget.closest("aside")?.querySelector<HTMLInputElement>("[data-sidebar-search]")?.focus();
+          setRetry((value) => value + 1);
+        }}>{t("common.tryAgain")}</button>
       </div>}
       {!hits && !error && <div role="status" className="px-3 py-3 text-[13px] text-ink-secondary">{t("chat.find.searching")}</div>}
       {hits && hits.length === 0 && !error && <div className="px-3 py-3 text-[13px] text-ink-secondary">{t("search.noMatch", { query: q })}</div>}

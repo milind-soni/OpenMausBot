@@ -760,7 +760,7 @@ export function SkillsFinderPage({ initialBotId }: { initialBotId?: string | nul
 
   return (
     <ToolPage label={t("skillsFinder.title")}>
-      <div className="flex min-h-0 flex-1 flex-col antialiased" style={{ fontFamily: FINDER_FONT }}>
+      <div className="@container/finder flex min-h-0 flex-1 flex-col antialiased" style={{ fontFamily: FINDER_FONT }}>
         <FinderToolbar
           canBack={historyIndex > 0}
           canForward={historyIndex < history.length - 1}

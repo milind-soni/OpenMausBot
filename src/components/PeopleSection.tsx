@@ -293,7 +293,7 @@ export function PeopleSection({ simple = false, startOpen = false }: { simple?: 
     }
     if (!(await save(withEntry(lists, entry, role)))) return;
     setDraft("");
-    showLink(entry);
+    setLink(inviteLink(base, entry));
   };
 
   if (!canPairDevices(session)) return null;

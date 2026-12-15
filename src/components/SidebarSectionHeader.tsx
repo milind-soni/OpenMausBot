@@ -167,7 +167,7 @@ export function SidebarSectionHeader({
 
   const mark = department && <><Mark size={markSize} aria-hidden="true" data-section-mark-icon="" className={cn("shrink-0", markTone)} />{dot}</>;
   return (
-    <div className={cn("flex items-center gap-1 rounded-md px-2 pb-1", dropMark)} data-section={name} data-section-drop={dropInto ? "" : undefined} tabIndex={onContextMenu ? -1 : undefined} onContextMenu={naming ? undefined : onContextMenu}>
+    <div className={cn("group/heading flex items-center gap-1 rounded-md px-2", dropMark)} data-section={name} data-section-drop={dropInto ? "" : undefined} tabIndex={onContextMenu ? -1 : undefined} onContextMenu={naming ? undefined : onContextMenu}>
       {naming ? <>{mark}<SectionNameField {...naming} /></> : onToggle ? (
         <button
           type="button"
@@ -176,7 +176,7 @@ export function SidebarSectionHeader({
           aria-expanded={!collapsed}
           aria-keyshortcuts={reorderable ? "Alt+ArrowUp Alt+ArrowDown" : undefined}
           title={toggleTitle}
-          className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1 py-0.5 text-left hover:bg-raised/50"
+          className="flex min-w-0 flex-1 items-center gap-1.5 min-h-8 rounded-md px-1 text-start hover:bg-ink/[0.06] touch:min-h-10"
         >
           {mark}
           <span className={cn("truncate", nameType)}>
@@ -226,7 +226,7 @@ export function SidebarSectionHeader({
           onDragStart={onDragStart}
           onDragEnd={onDragEnd}
           className={cn(
-            "flex size-6 shrink-0 cursor-grab items-center justify-center rounded text-ink-secondary hover:bg-raised hover:text-ink",
+            "flex size-6 shrink-0 cursor-grab items-center justify-center rounded text-ink-secondary hover:bg-raised hover:text-ink opacity-0 group-hover/heading:opacity-100 group-focus-within/heading:opacity-100 touch:opacity-100",
             dragging && "opacity-40",
           )}
         >

@@ -40,3 +40,32 @@ it.each(["ltr", "rtl"])("operates a segmented setting with arrows and one Tab st
     host.remove();
   }
 });
+
+it("keeps focus on a saving choice and suppresses additional changes until it is enabled", () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const changes: string[] = [];
+  const render = (disabled: boolean) => flushSync(() => root.render(createElement(Segmented, {
+    label: "Mode", disabled, value: "one", options: ["one", "two"].map(value => ({ value, label: value })),
+    onChange: (value) => changes.push(value),
+  })));
+  try {
+    render(false);
+    const first = host.querySelector<HTMLButtonElement>('[role="radio"]')!;
+    first.focus();
+    render(true);
+    expect(document.activeElement).toBe(first);
+    expect(first.getAttribute("aria-disabled")).toBe("true");
+    expect(host.querySelectorAll("button:disabled")).toHaveLength(1);
+    first.click();
+    first.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true, cancelable: true }));
+    expect(changes).toEqual([]);
+    render(false);
+    first.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true, cancelable: true }));
+    expect(changes).toEqual(["two"]);
+  } finally {
+    flushSync(() => root.unmount());
+    host.remove();
+  }
+});

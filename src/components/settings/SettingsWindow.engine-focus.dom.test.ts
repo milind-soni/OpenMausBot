@@ -1,6 +1,4 @@
 // @vitest-environment happy-dom
-// Settings opened at one AI's card (as a failed turn's row and a Cloud's sign-in line open it), through the real
-// Settings window with its search, its narrow page and its focus handling, and the real Settings → AI page.
 import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
