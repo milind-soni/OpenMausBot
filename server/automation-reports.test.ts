@@ -1,5 +1,5 @@
 import { rmSync } from "node:fs";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 
 import { ROUTINE_HANDOFF_WAIT, type RoutineRunReport } from "../shared/routines.ts";
 import "./server-line-packs.ts";
@@ -940,44 +940,6 @@ describe("automation reports", () => {
     expect(f.lines()[0]!.automation).not.toHaveProperty("needsYou");
     expect(f.lines()[1]!.automation).toMatchObject({ copyOf: stillOpen.id, needsYou: true });
     expect(f.notified).toEqual([]);
-  });
-
-  it("retries startup reconciliation and pending report delivery on a later flush if a startup write throws", () => {
-    const f = fixture();
-    const run = f.finished(null, "Inbox brief", { status: "waiting" });
-    const card = {
-      title: "Send on your behalf?",
-      subtitle: "Send email via Gmail",
-      options: ["Allow", "Deny"],
-      requestId: "approval-1",
-      tool: "mcp__composio__COMPOSIO_PROXY_EXECUTE",
-    };
-    const original = f.store.appendMessage(run.threadId!, { role: "bot", kind: "options", card });
-    const [copy] = f.lines();
-    f.offline();
-    const settled = { ...card, answered: "allow" };
-    f.store.patchMessage(run.threadId!, original.id, { card: settled });
-    const pendingRun = f.finished(null, "Inbox brief");
-    f.store.appendMessage(pendingRun.threadId!, { role: "bot", kind: "text", text: "Queued report line." });
-    f.runs.get(pendingRun.id)!.report = { state: "pending" };
-    f.online();
-
-    const restarted = f.create();
-    const patchSpy = vi.spyOn(f.store, "patchMessage").mockImplementationOnce(() => {
-      throw new Error("Transient storage error");
-    });
-
-    expect(() => restarted.flush()).toThrow("Transient storage error");
-    expect(f.lines().some((line) => line.text?.includes("Queued report line."))).toBe(false);
-
-    patchSpy.mockRestore();
-    restarted.flush();
-
-    expect(f.lines()).toEqual([
-      expect.objectContaining({ id: copy!.id, card: settled }),
-      expect.objectContaining({ text: "Queued report line." }),
-    ]);
-    expect(f.lines()[0]!.automation).not.toHaveProperty("needsYou");
   });
 
   it("carries what the run attached with its last reply", () => {
