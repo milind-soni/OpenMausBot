@@ -80,6 +80,8 @@ describe("the notice", () => {
     expect(signedOutNoticeText({ ...cloud, stuck: ["Kai", "Rosa"] })).toBe("Claude isn't signed in on My Cloud yet. Sign in in Settings → AI to use it. Until then Kai and Rosa can't run: they have no backup.");
     expect(signedOutNoticeText({ ...cloud, backup: "Codex" })).toBe("Claude isn't signed in on My Cloud yet, so Kai is using Codex meanwhile. Sign in in Settings → AI to use Claude.");
     expect(signedOutNoticeText({ engine: "Claude", bot: "Kai", where: "on this computer" })).toBe("Claude is signed out on this computer. Sign in again in Settings → AI to keep using it.");
+    expect(signedOutNoticeText({ ...cloud, team: "Northwind" })).toBe("Claude isn't signed in on Northwind yet. Sign in in Settings → AI to use it.");
+    expect(signedOutNoticeText({ ...cloud, team: "Northwind", backup: "Codex" })).toBe("Claude isn't signed in on Northwind yet, so Kai is using Codex meanwhile. Sign in in Settings → AI to use Claude.");
   });
 
   it("says in one line what carries on meanwhile, or that the bot waits", () => {

@@ -173,7 +173,7 @@ export function CloudSetup({ viewer, welcomeShown = false }: { viewer: WelcomeVi
   const details = (id: CloudSetupStep): { body: ReactNode; act?: ReactNode } => {
     const signIn = state.signIn;
     if (id === "engine" && signIn) return {
-      body: <p className="mt-1 text-[13px] leading-relaxed text-ink-secondary">{t("cloudSetup.engine.signInHint", { name: signIn.displayName })}</p>,
+      body: <p className="mt-1 text-[13px] leading-relaxed text-ink-secondary">{viewer?.teamName ? t("cloudSetup.engine.signInHintTeam", { name: signIn.displayName, team: viewer.teamName }) : t("cloudSetup.engine.signInHint", { name: signIn.displayName })}</p>,
       act: <button type="button" className={PRIMARY} onClick={() => dispatch(openEngineSettings(signIn.instanceId))}>{t("chat.cloudSignIn.button", { name: signIn.displayName })}<ArrowRight size={13} aria-hidden="true" /></button>,
     };
     const welcomeHint = WELCOME_HINT[id];
