@@ -24,10 +24,12 @@ function nodes(value: ReactNode): Node[] {
   const extra = node.props as { subtitle?: ReactNode; message?: ReactNode };
   return [node, ...Children.toArray(node.props.children).flatMap(nodes), ...Children.toArray(extra.subtitle).flatMap(nodes), ...Children.toArray(extra.message).flatMap(nodes)];
 }
+/** What the Import & export page hands the rows: the place it is for and the bots it may name. */
+let settingsProps: Parameters<typeof WorkspaceBackupSettings>[0];
 function render(recovery: boolean | "restart" | "cloud" = false) {
   fixture.index = 0; fixture.refIndex = 0; fixture.effects = [];
   let tree: ReactNode;
-  function Capture() { tree = recovery === "restart" ? WorkspaceBackupRestartNotice() : recovery === "cloud" ? WorkspaceBackupRestartNotice({ serverRestarts: true }) : recovery ? WorkspaceBackupRecovery({ children: createElement("p", null, "Normal app") }) : WorkspaceBackupSettings(); return tree; }
+  function Capture() { tree = recovery === "restart" ? WorkspaceBackupRestartNotice() : recovery === "cloud" ? WorkspaceBackupRestartNotice({ serverRestarts: true }) : recovery ? WorkspaceBackupRecovery({ children: createElement("p", null, "Normal app") }) : WorkspaceBackupSettings(settingsProps); return tree; }
   const html = renderToStaticMarkup(createElement(Capture));
   return { html, nodes: nodes(tree) };
 }
@@ -38,7 +40,7 @@ const summary: WorkspaceBackupSummary = { format: "openmaus.workspace-backup", v
 let storage: Map<string, string>;
 let session: Map<string, string>;
 beforeEach(() => {
-  fixture.values = []; fixture.refs = []; fixture.index = 0; fixture.effects = []; fixture.api.mockReset();
+  fixture.values = []; fixture.refs = []; fixture.index = 0; fixture.effects = []; fixture.api.mockReset(); settingsProps = undefined;
   storage = new Map();
   session = new Map();
   vi.stubGlobal("localStorage", { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value), removeItem: (key: string) => storage.delete(key) });
@@ -429,5 +431,188 @@ describe("Settings full backups", () => {
     expect(render(true).html).toContain("Storage unavailable"); expect(render(true).html).not.toContain("Normal app");
     expect(storage.get("omb-drafts")).toBe("keep"); expect(storage.get("omb-pending-workspace-restore")).toBe("stage-id");
     expect(window.location.reload).not.toHaveBeenCalled();
+  });
+});
+
+const CLOUD = { name: "My Cloud", kind: "cloud" as const, color: null, named: true };
+const COMPUTER = { name: "This computer", kind: "computer" as const, color: null, named: false };
+const TEAM = { name: "Acme", kind: "team" as const, color: null, named: true };
+const roster = { bots: new Map([["vic", "Vic"], ["eric", "Eric"], ["mike", "Mike"]]), groups: new Map<string, string>() };
+const OLD_BUSY_LINE = "Wait for bot turns, approvals, sign-ins, and computer actions to finish before backing up or restoring.";
+const node = (attribute: string, value = "") => render().nodes.find((one) => (one.props as Record<string, unknown>)[attribute] === value);
+async function readyWith(status: Record<string, unknown>) { fixture.api.mockResolvedValueOnce(status); render(); fixture.effects[0](); await flush(); }
+const typePassword = () => {
+  const passwords = render().nodes.filter((one) => one.type === "input" && one.props.type === "password");
+  change(passwords[0], "correct horse battery"); change(passwords[1], "correct horse battery");
+};
+const posts = () => fixture.api.mock.calls.filter(([, init]) => init?.method === "POST");
+
+describe("Settings full backups: where and what it waits for", () => {
+  it("says which place a backup is of and an import goes onto, on a Cloud's page", async () => {
+    settingsProps = { place: CLOUD, roster };
+    await readyWith({ busy: false, reasons: [] });
+    let html = render().html;
+    expect(html).toContain("This saves a backup of My Cloud.");
+    expect(html).toContain("This restores the backup onto My Cloud.");
+    open("import");
+    html = render().html;
+    expect(html).toMatch(/data-backup-place="import"[^>]*>This restores the backup onto My Cloud\.</);
+    expect(html).not.toContain("this computer");
+  });
+
+  it("says this computer on the computer's own page, and the workspace's name when it has one", async () => {
+    settingsProps = { place: COMPUTER, roster };
+    await readyWith({ busy: false, reasons: [] });
+    open("export");
+    let html = render().html;
+    expect(html).toContain("This saves a backup of this computer.");
+    expect(html).toMatch(/data-backup-place="export"[^>]*>This saves a backup of this computer\.</);
+    expect(html).toContain("This restores the backup onto this computer.");
+    settingsProps = { place: { ...COMPUTER, name: "Work", named: true }, roster };
+    html = render().html;
+    expect(html).toContain("This restores the backup onto Work.");
+  });
+
+  it("names what it waits for in the quiet hint colour before anyone clicks, and offers to export when they finish", async () => {
+    settingsProps = { place: CLOUD, roster };
+    await readyWith({ busy: false, reasons: [{ kind: "turn", botId: "vic", waitingOnPerson: false }, { kind: "turn", botId: "eric", waitingOnPerson: true }, { kind: "turn", botId: "mike", waitingOnPerson: true }] });
+    const html = render().html;
+    expect(html).toMatch(/role="status" data-backup-busy="waiting" class="block break-words">Waiting for Vic to finish, and for your answer to Eric and Mike\.</);
+    expect(html).not.toContain("text-danger");
+    expect(html).toContain("Export when they finish");
+  });
+
+  it("falls back to a count on a team for bots the page may not name, and says someone's answer there", async () => {
+    settingsProps = { place: TEAM, roster };
+    await readyWith({ busy: false, reasons: [{ kind: "turn", botId: "eric", waitingOnPerson: true }, { kind: "unseen", count: 2 }] });
+    expect(render().html).toContain("Waiting for 2 bots to finish, and for someone to answer Eric.");
+  });
+
+  it("says background work alone plainly", async () => {
+    await readyWith({ busy: false, reasons: [{ kind: "background" }] });
+    expect(render().html).toContain("Finishing background work. Try again in a moment.");
+  });
+
+  it("turns the line red only for the person just refused, in place of the old sentence", async () => {
+    settingsProps = { place: CLOUD, roster };
+    await readyWith({ busy: false, reasons: [] });
+    open("export");
+    typePassword();
+    fixture.api.mockResolvedValueOnce({ state: "running" });
+    submit(formOf("backup-export")); await flush();
+    const reasons = [{ kind: "turn", botId: "vic", waitingOnPerson: false }];
+    fixture.api.mockResolvedValueOnce({ state: "failed", error: OLD_BUSY_LINE, code: "workspace-busy", reasons }).mockResolvedValueOnce({ busy: false, reasons });
+    render();
+    const stop = fixture.effects[1]();
+    try {
+      await flush();
+      const html = render().html;
+      expect(html).toMatch(/role="alert" data-backup-busy="refused" class="block break-words text-danger">Waiting for Vic to finish\.</);
+      expect(html).not.toContain(OLD_BUSY_LINE);
+    } finally { (stop as (() => void) | undefined)?.(); }
+  });
+
+  it("shows today's line from an older server, and offers no wait", async () => {
+    await readyWith({ busy: false });
+    expect(render().html).not.toContain("data-backup-busy");
+    expect(render().html).not.toContain("Export when they finish");
+    open("export");
+    typePassword();
+    fixture.api.mockResolvedValueOnce({ state: "running" });
+    submit(formOf("backup-export")); await flush();
+    fixture.api.mockResolvedValueOnce({ state: "failed", error: OLD_BUSY_LINE }).mockResolvedValueOnce({ busy: false });
+    render();
+    const stop = fixture.effects[1]();
+    try {
+      await flush();
+      expect(render().html).toMatch(new RegExp(`role="alert"[^>]*>${OLD_BUSY_LINE.replace(/[.,]/g, "\\$&")}<`));
+    } finally { (stop as (() => void) | undefined)?.(); }
+  });
+});
+
+describe("Settings full backups: export when they finish", () => {
+  async function armed() {
+    settingsProps = { place: CLOUD, roster };
+    await readyWith({ busy: false, reasons: [{ kind: "turn", botId: "vic", waitingOnPerson: false }] });
+    node("data-backup-export-wait")!.props.onClick!();
+    expect(render().html).toMatch(/type="submit"[^>]*>Export when they finish</);
+    typePassword();
+    submit(formOf("backup-export")); await flush();
+  }
+
+  it("asks for the password up front, then starts one export as soon as the workspace is quiet", async () => {
+    await armed();
+    expect(posts()).toHaveLength(0);
+    let html = render().html;
+    expect(html).toContain("Will export when your bots finish.");
+    expect(html).not.toContain('id="backup-export"');
+    expect(html).not.toContain("Export when they finish");
+    vi.useFakeTimers();
+    try {
+      // Still busy at the first look, quiet at the second; a waiting page asks even while out of sight.
+      fixture.api.mockResolvedValueOnce({ busy: false, reasons: [{ kind: "turn", botId: "vic", waitingOnPerson: false }] }).mockResolvedValueOnce({ busy: false, reasons: [] });
+      render();
+      const stop = fixture.effects[2]() as () => void;
+      await vi.advanceTimersByTimeAsync(5_000);
+      render(); fixture.effects[3](); await flush();
+      expect(posts()).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(5_000);
+      stop();
+      expect(fixture.api.mock.calls.filter(([path]) => path === "/api/workspace-backup/status").at(-1)![1]).toMatchObject({ background: false });
+      fixture.api.mockResolvedValueOnce({ state: "running" });
+      render(); fixture.effects[3](); await flush();
+      render(); fixture.effects[3](); await flush();
+      expect(posts()).toHaveLength(1);
+      expect(JSON.parse(posts()[0][1].body)).toMatchObject({ password: "correct horse battery" });
+      html = render().html;
+      expect(html).toContain("Creating encrypted backup");
+      expect(html).not.toContain("Will export when your bots finish.");
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("goes back to waiting when the gate finds a turn started meanwhile, without a red refusal", async () => {
+    await armed();
+    fixture.api.mockResolvedValueOnce({ state: "running" });
+    fixture.values[0] = { busy: false, reasons: [] };
+    render(); fixture.effects[3](); await flush();
+    expect(posts()).toHaveLength(1);
+    const reasons = [{ kind: "turn", botId: "eric", waitingOnPerson: false }];
+    fixture.api.mockResolvedValueOnce({ state: "failed", error: OLD_BUSY_LINE, code: "workspace-busy", reasons }).mockResolvedValueOnce({ busy: false, reasons });
+    render();
+    const stop = fixture.effects[1]();
+    try {
+      await flush();
+      const html = render().html;
+      expect(html).toContain("Will export when your bots finish.");
+      expect(html).toMatch(/data-backup-busy="waiting"[^>]*>Waiting for Eric to finish\.</);
+      expect(html).not.toContain("text-danger");
+    } finally { (stop as (() => void) | undefined)?.(); }
+  });
+
+  it("stops on Cancel and when the page closes, and never starts after", async () => {
+    await armed();
+    node("data-backup-wait-cancel")!.props.onClick!();
+    expect(render().html).not.toContain("Will export when your bots finish.");
+    fixture.values[0] = { busy: false, reasons: [] };
+    render(); fixture.effects[3](); await flush();
+    expect(posts()).toHaveLength(0);
+    await armed();
+    render();
+    (fixture.effects[4]() as () => void)();
+    fixture.values[0] = { busy: false, reasons: [] };
+    render(); fixture.effects[3](); await flush();
+    expect(posts()).toHaveLength(0);
+  });
+
+  it("gives up after 30 minutes with a plain line", async () => {
+    vi.useFakeTimers();
+    try {
+      await armed();
+      vi.setSystemTime(Date.now() + 30 * 60_000);
+      render(); fixture.effects[3](); await flush();
+      const html = render().html;
+      expect(html).toContain("Your bots were still busy after 30 minutes, so no backup was made. Try again later.");
+      expect(posts()).toHaveLength(0);
+    } finally { vi.useRealTimers(); }
   });
 });
