@@ -17,10 +17,14 @@ export function isChatBubble(win) {
   return bubbles.has(win);
 }
 
-/** The saved record: whether the bubble is on, and where it was last put. Anything unreadable is off, with no place. */
+/**
+ * The saved record: whether the bubble is on, where it was last put, and the light or dark of the app's last skin.
+ * Anything unreadable is off, with no place and no theme.
+ */
 export function chatBubbleRecord(raw) {
   const record = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
-  return { shown: record.shown === true, bounds: parseWindowState(record)?.bounds ?? null };
+  const theme = record.theme === "light" || record.theme === "dark" ? record.theme : null;
+  return { shown: record.shown === true, bounds: parseWindowState(record)?.bounds ?? null, ...(theme ? { theme } : {}) };
 }
 
 /** `workAreas` puts the primary display first. With no saved place, the bubble sits bottom-right of the primary display. */
@@ -67,7 +71,7 @@ function mascotPng(nativeImage, iconPath) {
 
 /**
  * A small window that stays on top of other apps; its open button brings the main window back. `store` keeps
- * `{ shown, bounds }` (desktop-prefs.mjs jsonFile). `onOpen` shows the main window on the chat it had open. `app`
+ * `{ shown, bounds, theme }` (desktop-prefs.mjs jsonFile). `onOpen` shows the main window on the chat it had open. `app`
  * keeps the bubble on screen when the app hides on macOS.
  */
 export function createChatBubble({ BrowserWindow, screen, nativeImage, iconPath, store, onOpen, onChange = () => {}, app = null, windows = () => BrowserWindow.getAllWindows(), platform = process.platform, t = nativeText.englishText.t, log = () => {} }) {
@@ -75,7 +79,8 @@ export function createChatBubble({ BrowserWindow, screen, nativeImage, iconPath,
   try { record = chatBubbleRecord(store.read()); } catch {}
   let win = null;
   let loaded = false;
-  let theme = null;
+  // A launch that starts hidden paints no page, so the bubble starts in the skin it last saw.
+  let theme = record.theme ?? null;
   let page = null;
   let saveTimer = null;
   const putAway = new Set();
@@ -92,7 +97,8 @@ export function createChatBubble({ BrowserWindow, screen, nativeImage, iconPath,
     saveTimer = null;
     if (live(win)) record = { ...record, bounds: win.getBounds() };
     try {
-      store.write(record.bounds ? record : { shown: record.shown });
+      const { bounds, ...rest } = record;
+      store.write(bounds ? record : rest);
     } catch (error) {
       log(`chat bubble save failed: ${error?.message ?? error}`);
     }
@@ -253,6 +259,8 @@ export function createChatBubble({ BrowserWindow, screen, nativeImage, iconPath,
       const next = skins.skinIsLight(id) ? "light" : "dark";
       if (next === theme) return;
       theme = next;
+      record = { ...record, theme };
+      save();
       paint();
     },
     relabel: paint,

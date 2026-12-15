@@ -196,6 +196,18 @@ test("navigation and new windows are refused", () => {
   assert.deepEqual(made[0].openHandler(), { action: "deny" });
 });
 
+test("a hidden launch restores the bubble in the skin it last saw, before any page paints", async () => {
+  assert.deepEqual(chatBubbleRecord({ shown: true, theme: "light" }), { shown: true, bounds: null, theme: "light" });
+  assert.deepEqual(chatBubbleRecord({ shown: true, theme: "sepia" }), { shown: true, bounds: null });
+  const first = harness({ saved: { shown: false } });
+  first.bubble.skin("daylight");
+  assert.deepEqual(first.writes.at(-1), { shown: false, theme: "light" });
+  const { bubble, made } = harness({ saved: { shown: true, theme: "light" } });
+  bubble.restore();
+  await loaded(made[0]);
+  assert.equal(painted(made[0]).theme, "light");
+});
+
 test("the bubble follows the app's skin and language", async () => {
   const text = nativeText.createNativeText({ saved: "pt-br" });
   const { bubble, made } = harness({ t: text.t });
@@ -351,7 +363,7 @@ test("main keeps the bubble in its own file, offers it in the Window menu and th
   assert.match(main, /const chatBubble = createChatBubble\(\{ BrowserWindow, screen, nativeImage, iconPath: APP_ICON, store: jsonFile\(path\.join\(app\.getPath\("userData"\), "chat-bubble\.json"\)\), app, onOpen: \(\) => revealForLink\(\),/);
   assert.match(main, /onChange: \(\) => \{ refreshApplicationMenu\(\); desktopTray\?\.relabel\(\); linuxTray\?\.relabel\(\); \}/);
   assert.equal(main.match(/chatBubble: \{ checked: (?:\(\) => )?chatBubble\.shown\(\), onToggle: on => chatBubble\.set\(on\) \}/g).length, 2);
-  assert.match(main, /chatBubble\.restore\(\); talk\.start\(/);
+  assert.match(main, /if \(!desktopShutdownStarted\) chatBubble\.restore\(\); talk\.start\(/);
   assert.match(main, /talk\.skin\(skin\); chatBubble\.skin\(skin\);/);
   assert.match(main, /app\.on\("before-quit", \(e\) => \{\s*talk\.close\(\); chatBubble\.close\(\);/);
   assert.doesNotMatch(main, /desktop-prefs\.json"\)\)[^;]*chatBubble/);
