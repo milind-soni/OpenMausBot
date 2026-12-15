@@ -72,6 +72,7 @@ export function FinderInspector({
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
+  const [savingFiles, setSavingFiles] = useState<ReadonlySet<string>>(new Set());
   const [addingFile, setAddingFile] = useState(false);
   const [newFileName, setNewFileName] = useState("");
   const [error, setError] = useState("");
@@ -105,6 +106,7 @@ export function FinderInspector({
   }, [skill.id, selectedFile]);
 
   const isMarkdown = /\.(?:md|markdown)$/i.test(selectedFile);
+  const savingHere = savingFiles.has(`${skill.id}:${selectedFile}`);
   const sourceShown = rawView ?? !skill.editable;
   const enabledHere = botContextId ? skill.enabled && !skill.botOff.includes(botContextId) : skill.enabled;
 
@@ -114,7 +116,7 @@ export function FinderInspector({
 
   const save = async () => {
     const saved = shownFile.current;
-    setSaving(true);
+    setSavingFiles((now) => new Set(now).add(saved));
     setError("");
     try {
       await onSaveFile(skill, selectedFile, draft);
@@ -127,7 +129,11 @@ export function FinderInspector({
       if (shownFile.current === saved) setError(message);
       else onSaveError?.(`${selectedFile}: ${message}`);
     } finally {
-      setSaving(false);
+      setSavingFiles((now) => {
+        const left = new Set(now);
+        left.delete(saved);
+        return left;
+      });
     }
   };
 
@@ -275,7 +281,7 @@ export function FinderInspector({
                 aria-label={t("skillsFinder.newFile")}
                 className="h-7 min-w-0 flex-1 rounded-lg border border-hairline bg-inset px-2 font-mono text-[12px] text-ink outline-none focus:border-focus"
               />
-              <button type="submit" disabled={saving || !newFileName.trim()} className="ui-button ui-button-sm">
+              <button type="submit" disabled={saving || savingFiles.size > 0 || !newFileName.trim()} className="ui-button ui-button-sm">
                 {t("common.add")}
               </button>
             </form>
@@ -318,7 +324,7 @@ export function FinderInspector({
               <div className="flex items-center gap-1">
                 <button
                   type="button"
-                  disabled={saving}
+                  disabled={savingHere}
                   onClick={() => { setDraft(content); setEditing(false); }}
                   className="rounded-md px-1.5 py-0.5 text-[12px] text-ink-secondary hover:bg-ink/[0.06]"
                 >
@@ -327,12 +333,12 @@ export function FinderInspector({
                 <button
                   type="button"
                   data-finder-save
-                  disabled={saving}
+                  disabled={savingHere}
                   onClick={() => void save()}
                   className="ui-button ui-button-sm ui-button-primary"
                 >
                   <Save size={12} aria-hidden="true" />
-                  {saving ? t("skills.write.saving") : t("botAccess.folder.save")}
+                  {savingHere ? t("skills.write.saving") : t("botAccess.folder.save")}
                 </button>
               </div>
             )}
@@ -340,7 +346,7 @@ export function FinderInspector({
           {loading ? (
             <div className="rounded-xl bg-inset p-3 text-[12px] text-ink-tertiary">{t("skills.loading")}</div>
           ) : editing && isMarkdown ? (
-            <MarkdownEditor value={draft} onChange={setDraft} onSave={() => void save()} ariaLabel={selectedFile} disabled={saving} />
+            <MarkdownEditor value={draft} onChange={setDraft} onSave={() => void save()} ariaLabel={selectedFile} disabled={savingHere} />
           ) : isMarkdown && !sourceShown ? (
             <MarkdownView text={content} className="min-h-[160px] flex-1 overflow-auto" />
           ) : editing ? (

@@ -186,6 +186,42 @@ describe("switching files in the Skills Finder", () => {
     expect(onSaveError).not.toHaveBeenCalled();
   });
 
+  it("keeps the file that is saving locked, and leaves another file free", async () => {
+    let release!: () => void;
+    onSaveFile.mockImplementationOnce(() => new Promise<void>((resolve) => { release = resolve; }));
+    await show("SKILL.md");
+    await edit();
+    act(() => host.querySelector<HTMLButtonElement>("[data-finder-save]")!.click());
+    expect(host.querySelector("textarea")!.readOnly).toBe(true);
+    expect(host.querySelector<HTMLButtonElement>("[data-finder-save]")!.disabled).toBe(true);
+
+    await show("NOTES.md");
+    await edit();
+    expect(host.querySelector("textarea")!.readOnly).toBe(false);
+    expect(host.querySelector<HTMLButtonElement>("[data-finder-save]")!.disabled).toBe(false);
+    act(() => release());
+    await settle();
+  });
+
+  it("does not let an older save that finishes unlock a newer one", async () => {
+    const releases: Array<() => void> = [];
+    onSaveFile.mockImplementation(() => new Promise<void>((resolve) => { releases.push(resolve); }));
+    await show("SKILL.md");
+    await edit();
+    act(() => host.querySelector<HTMLButtonElement>("[data-finder-save]")!.click());
+    await show("NOTES.md");
+    await edit();
+    act(() => host.querySelector<HTMLButtonElement>("[data-finder-save]")!.click());
+    expect(releases).toHaveLength(2);
+
+    act(() => releases[0]!());
+    await settle();
+    expect(host.querySelector("textarea")!.readOnly).toBe(true);
+    act(() => releases[1]!());
+    await settle();
+    expect(host.querySelector("textarea")).toBeNull();
+  });
+
   it("does not leave the last file's text under a file that failed to load", async () => {
     await show("SKILL.md");
     expect(host.textContent).toContain("short");
