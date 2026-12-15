@@ -20,6 +20,7 @@
   "chat.emailDraft.edit": "Düzenle",
   "chat.emailDraft.openInGmail": "Gmail'de aç",
   "chat.emailDraft.sending": "Gönderiliyor…",
+  "server.privateDesktop.workspaceLeft": "Bot silindi ancak özel masaüstündeki çalışma klasörü kaldırılamadı.",
   "server.emailDraft.saved": "Taslak Gmail'e kaydedildi: {to} kişisine \"{subject}\".",
   "server.emailDraft.sent": "E-posta gönderildi: {to} kişisine \"{subject}\".",
   "server.emailDraft.noRecipient": "henüz alıcı yok",

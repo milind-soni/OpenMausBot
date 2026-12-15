@@ -221,6 +221,7 @@
   "fileComments.cells": "{sheet}, {cells}",
   "fileComments.passage": "Bagian teks",
   "fileComments.chipRemove": "Keluarkan {label} dari pesan",
+  "server.privateDesktop.workspaceLeft": "Bot telah dihapus, tetapi folder kerja desktop pribadinya tidak dapat dihapus.",
   "server.fileComments.one": "1 komentar pada {file}",
   "server.fileComments.many": "{count} komentar pada {file}",
   "code.plainText": "Ditampilkan sebagai teks biasa: file ini terlalu panjang untuk diwarnai.",

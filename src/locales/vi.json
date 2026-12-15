@@ -20,6 +20,7 @@
   "chat.emailDraft.edit": "Sửa",
   "chat.emailDraft.openInGmail": "Mở trong Gmail",
   "chat.emailDraft.sending": "Đang gửi…",
+  "server.privateDesktop.workspaceLeft": "Đã xóa bot nhưng không thể xóa thư mục làm việc trên màn hình riêng của bot.",
   "server.emailDraft.saved": "Đã lưu thư nháp trong Gmail: \"{subject}\" gửi {to}.",
   "server.emailDraft.sent": "Đã gửi email: \"{subject}\" gửi {to}.",
   "server.emailDraft.noRecipient": "chưa có người nhận",

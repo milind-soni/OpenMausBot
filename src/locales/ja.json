@@ -203,6 +203,7 @@
   "notice.dismiss": "今後表示しない",
   "notice.notNow": "今はしない",
   "notice.openFailed": "ブラウザーを開けませんでした。もう一度お試しください。",
+  "server.privateDesktop.workspaceLeft": "ボットは削除されましたが、専用デスクトップの作業フォルダは削除できませんでした。",
   "server.moves.connectorStayedMail": "ボットが My Cloud に移ったとき、{name} は {computer} に残ったため、ここのボットはそれを使ってメールを読んだり送ったりできません。アカウントは {computer} に保存されたままで、ここからはメールサーバーに接続できません。My Cloud からメールを読み書きするには、「連携アプリ」でメールボックスを接続してください。",
   "server.moves.connectorStayedProgram": "ボットが My Cloud に移ったとき、{name} は {computer} に残ったため、ここのボットはそれを使えません。{program} が必要ですが、My Cloud にはありません。",
   "server.moves.connectorStayedHere": "ボットが My Cloud に移ったとき、{name} は {computer} に残ったため、ここのボットはそれを使えません。{computer} にしかないファイルまたはアドレスを使っているためです。",

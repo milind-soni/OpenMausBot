@@ -208,6 +208,7 @@
   "notice.dismiss": "ปิดถาวร",
   "notice.notNow": "ไว้ก่อน",
   "notice.openFailed": "เปิดเบราว์เซอร์ไม่ได้ ลองอีกครั้ง",
+  "server.privateDesktop.workspaceLeft": "ลบบอตแล้ว แต่ไม่สามารถลบโฟลเดอร์งานบนเดสก์ท็อปส่วนตัวของบอตได้",
   "server.moves.connectorStayedMail": "{name} ยังอยู่บน {computer} หลังจากบอทย้ายไป My Cloud บอทที่นี่จึงอ่านหรือส่งอีเมลผ่านตัวเชื่อมต่อนี้ไม่ได้ บัญชียังคงอยู่บน {computer} และจากที่นี่ก็เชื่อมต่อกับเซิร์ฟเวอร์อีเมลไม่ได้ หากต้องการอ่านและส่งอีเมลจาก My Cloud ให้เชื่อมต่อกล่องจดหมายในแอปที่เชื่อมต่อ",
   "server.moves.connectorStayedProgram": "{name} ยังอยู่บน {computer} หลังจากบอทย้ายไป My Cloud บอทที่นี่จึงใช้งานไม่ได้ เพราะต้องใช้ {program} ซึ่งไม่มีใน My Cloud",
   "server.moves.connectorStayedHere": "{name} ยังอยู่บน {computer} หลังจากบอทย้ายไป My Cloud บอทที่นี่จึงใช้งานไม่ได้ เพราะใช้ไฟล์หรือที่อยู่ที่มีเฉพาะบน {computer}",

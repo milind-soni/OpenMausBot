@@ -21,6 +21,7 @@
   "chat.emailDraft.edit": "बदलें",
   "chat.emailDraft.openInGmail": "Gmail में खोलें",
   "chat.emailDraft.sending": "भेजा जा रहा है…",
+  "server.privateDesktop.workspaceLeft": "बॉट हट गया, लेकिन उसके निजी डेस्कटॉप का कार्य फ़ोल्डर नहीं हट सका।",
   "server.emailDraft.saved": "ड्राफ़्ट Gmail में सहेजा गया: {to} को \"{subject}\"।",
   "server.emailDraft.sent": "ईमेल भेजा गया: {to} को \"{subject}\"।",
   "server.emailDraft.noRecipient": "अभी कोई प्राप्तकर्ता नहीं",

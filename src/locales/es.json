@@ -20,6 +20,7 @@
   "chat.emailDraft.edit": "Editar",
   "chat.emailDraft.openInGmail": "Abrir en Gmail",
   "chat.emailDraft.sending": "Enviando…",
+  "server.privateDesktop.workspaceLeft": "Se eliminó el bot, pero no se pudo borrar la carpeta de trabajo de su escritorio privado.",
   "server.emailDraft.saved": "Borrador guardado en Gmail: \"{subject}\" para {to}.",
   "server.emailDraft.sent": "Correo enviado: \"{subject}\" para {to}.",
   "server.emailDraft.noRecipient": "aún no hay destinatario",

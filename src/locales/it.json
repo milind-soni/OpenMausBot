@@ -19,6 +19,7 @@
   "chat.emailDraft.edit": "Modifica",
   "chat.emailDraft.openInGmail": "Apri in Gmail",
   "chat.emailDraft.sending": "Invio…",
+  "server.privateDesktop.workspaceLeft": "Il bot è stato eliminato, ma non è stato possibile rimuovere la cartella di lavoro del suo desktop privato.",
   "server.emailDraft.saved": "Bozza salvata in Gmail: \"{subject}\" a {to}.",
   "server.emailDraft.sent": "Email inviata: \"{subject}\" a {to}.",
   "server.emailDraft.noRecipient": "nessun destinatario ancora",

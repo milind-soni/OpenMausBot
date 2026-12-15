@@ -19,6 +19,7 @@
   "chat.emailDraft.edit": "編輯",
   "chat.emailDraft.openInGmail": "在 Gmail 中開啟",
   "chat.emailDraft.sending": "傳送中…",
+  "server.privateDesktop.workspaceLeft": "已刪除機器人，但無法移除其私人桌面的工作資料夾。",
   "server.emailDraft.saved": "已將草稿儲存到 Gmail：寄給 {to} 的「{subject}」。",
   "server.emailDraft.sent": "已寄出電子郵件：寄給 {to} 的「{subject}」。",
   "server.emailDraft.noRecipient": "尚無收件者",

@@ -21,6 +21,7 @@
   "chat.emailDraft.edit": "Modifier",
   "chat.emailDraft.openInGmail": "Ouvrir dans Gmail",
   "chat.emailDraft.sending": "Envoi…",
+  "server.privateDesktop.workspaceLeft": "Le bot a été supprimé, mais le dossier de travail de son bureau privé n’a pas pu être supprimé.",
   "server.emailDraft.saved": "Brouillon enregistré dans Gmail : « {subject} » à {to}.",
   "server.emailDraft.sent": "E-mail envoyé : « {subject} » à {to}.",
   "server.emailDraft.noRecipient": "pas encore de destinataire",

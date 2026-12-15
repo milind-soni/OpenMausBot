@@ -26,6 +26,7 @@
   "chat.emailDraft.edit": "Editar",
   "chat.emailDraft.openInGmail": "Abrir no Gmail",
   "chat.emailDraft.sending": "Enviando…",
+  "server.privateDesktop.workspaceLeft": "O bot foi excluído, mas não foi possível remover a pasta de trabalho da área de trabalho privada dele.",
   "server.emailDraft.saved": "Rascunho salvo no Gmail: \"{subject}\" para {to}.",
   "server.emailDraft.sent": "E-mail enviado: \"{subject}\" para {to}.",
   "server.emailDraft.noRecipient": "nenhum destinatário ainda",

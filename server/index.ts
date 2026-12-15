@@ -9033,7 +9033,7 @@ async function deleteBotWithLifecycle(botId: string, revalidate: () => void = ()
           await forgetDesktopFolders(target, sh, revalidate, () => store.deleteBot(bot.id, setupRequest));
           sharedVm.botDeleted(bot.id); computerControlRevision.delete(bot.id);
           if (localVmCleanup) await removeDirectory(target.workspaceDir, { recursive: true, force: true }).catch(() => {
-            notice = [notice, "The bot was deleted but its private desktop workspace could not be removed."].filter(Boolean).join(" ");
+            notice = [notice, serverLine(appLanguage(), "server.privateDesktop.workspaceLeft")].filter(Boolean).join(" ");
           });
           vps.stopVpsDesktopTunnel(bot.id); cancelVpsIdle(bot.id);
           skillReview.dropBot(bot.id);

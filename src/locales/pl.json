@@ -20,6 +20,7 @@
   "chat.emailDraft.edit": "Edytuj",
   "chat.emailDraft.openInGmail": "Otwórz w Gmailu",
   "chat.emailDraft.sending": "Wysyłanie…",
+  "server.privateDesktop.workspaceLeft": "Bot został usunięty, ale nie udało się usunąć folderu roboczego jego prywatnego pulpitu.",
   "server.emailDraft.saved": "Wersja robocza zapisana w Gmailu: „{subject}” do {to}.",
   "server.emailDraft.sent": "E-mail wysłany: „{subject}” do {to}.",
   "server.emailDraft.noRecipient": "brak odbiorcy",

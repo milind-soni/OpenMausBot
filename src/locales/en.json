@@ -267,6 +267,7 @@
   "fileComments.cells": "{sheet}, {cells}",
   "fileComments.passage": "Passage",
   "fileComments.chipRemove": "Take {label} out of the message",
+  "server.privateDesktop.workspaceLeft": "The bot was deleted but its private desktop workspace could not be removed.",
   "server.fileComments.one": "1 comment on {file}",
   "server.fileComments.many": "{count} comments on {file}",
   "code.plainText": "Shown as plain text: this file is too long to colour.",

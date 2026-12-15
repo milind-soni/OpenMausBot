@@ -20,6 +20,7 @@
   "chat.emailDraft.edit": "Изменить",
   "chat.emailDraft.openInGmail": "Открыть в Gmail",
   "chat.emailDraft.sending": "Отправка…",
+  "server.privateDesktop.workspaceLeft": "Бот удалён, но удалить рабочую папку его личного рабочего стола не удалось.",
   "server.emailDraft.saved": "Черновик сохранён в Gmail: «{subject}» для {to}.",
   "server.emailDraft.sent": "Письмо отправлено: «{subject}» для {to}.",
   "server.emailDraft.noRecipient": "получателя пока нет",

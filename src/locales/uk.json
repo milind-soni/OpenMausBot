@@ -20,6 +20,7 @@
   "chat.emailDraft.edit": "Змінити",
   "chat.emailDraft.openInGmail": "Відкрити в Gmail",
   "chat.emailDraft.sending": "Надсилання…",
+  "server.privateDesktop.workspaceLeft": "Бота видалено, але не вдалося видалити робочу папку його приватного робочого столу.",
   "server.emailDraft.saved": "Чернетку збережено в Gmail: «{subject}» для {to}.",
   "server.emailDraft.sent": "Лист надіслано: «{subject}» для {to}.",
   "server.emailDraft.noRecipient": "одержувача ще немає",
