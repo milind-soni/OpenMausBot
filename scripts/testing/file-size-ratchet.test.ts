@@ -43,6 +43,7 @@ const LINES: Record<string, number> = {
   "server/cli.ts": 1052,
   "server/meetings/meetbot.ts": 1047,
   "server/mcp-oauth.ts": 1022,
+  "server/data/engine.ts": 1064, // The DuckDB instance lifecycle and the workspace admission budget share one file.
   "packages/phone-protocol/src/wire.ts": 1002, // The driver wire contract: one shared file keeps every request and reply shape together.
   "electron/data-dir-lease.node-test.mjs": 846, // the data-folder lease's own tests: many platform cases (Windows probes in data-dir-lease-windows.node-test.mjs)
 };
