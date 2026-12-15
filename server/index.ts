@@ -13223,9 +13223,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         if (!body || (body.action !== "forget" && !saved)) return json(res, 400, { error: "invalid team memory proposal" });
         const from = store.bot(body.fromBotId);
         if (!from) return json(res, 403, { error: "unknown sender" });
-        if (from.memoryEnabled === false) {
-          return json(res, 403, { error: "memory is off for this bot, so team memory cannot be read or written" });
-        }
+        if (from.memoryEnabled === false) return json(res, 403, { error: "memory is off for this bot, so team memory cannot be read or written" });
         const owner = connectorThread(from.id, body.fromThreadId);
         if (!owner) return json(res, 403, { error: "source conversation does not belong to sender" });
         if (!sameAudience(from.visibility, undefined) || (owner.group && !roomFeedsBot(owner.group, from)) || teamHost.privateTo(body.fromThreadId)) {
@@ -13368,15 +13366,9 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           return json(res, 400, { error: "scope must be all, conversations, memory, or team" });
         }
         const memoryHits = scope === "conversations" || scope === "team" || !q || from.memoryEnabled === false ? [] : teamHost.memoryIds(from.id, fromThreadId).flatMap((id) => searchMemoryFiles(id, q, limit)).slice(0, limit);
-        if (scope === "memory" || scope === "team") {
-          const teamMemoryDisabled = scope === "team" && from.memoryEnabled === false;
-          return json(res, 200, {
-            hits: [],
-            memoryHits,
-            teamHits: scope === "team" && from.memoryEnabled !== false ? teamMemory.search(from.section, q, limit, range) : [],
-            ...(teamMemoryDisabled ? { teamMemoryDisabled: true } : {}),
-          });
-        }
+        // Memory off: no team memory either, and a team search says why it found none.
+        const teamOff = from.memoryEnabled === false;
+        if (scope === "memory" || scope === "team") return json(res, 200, { hits: [], memoryHits, teamHits: scope === "team" && !teamOff ? teamMemory.search(from.section, q, limit, range) : [], ...(scope === "team" && teamOff ? { teamMemoryDisabled: true } : {}) });
         const { roomByThread, ownThreads } = recallThreads(from, internalCapability);
         const inRoom = Boolean(store.groupByThread(fromThreadId));
         const found = q ? recallMessages(q, ownThreads, limit, range) : recentMessages(ownThreads, range ?? {}, limit);

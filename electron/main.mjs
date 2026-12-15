@@ -1913,12 +1913,8 @@ function createWindow({ deferNavigation = false } = {}) {
   const primary = screen.getPrimaryDisplay();
   const displays = [primary, ...screen.getAllDisplays().filter((display) => display.id !== primary.id)];
   const restored = resolveWindowState(windowStateFile.read(), displays.map((display) => display.workArea));
-  const pagePreferences = {
-    contextIsolation: true,
-    preload: path.join(__dirname, "preload.cjs"),
-    additionalArguments: [...desktopCompanionRendererArguments(rendererOrigin(), desktopRemoteAccess),
-      ...(app.isPackaged && !desktopRemoteAccess ? ["--omb-company-desktop=1"] : []), `--omb-app-version=${app.getVersion()}`, ...(linuxSoftwareRendering ? [SOFTWARE_RENDERING_ARG] : [])],
-  };
+  const pagePreferences = { contextIsolation: true, preload: path.join(__dirname, "preload.cjs"), additionalArguments: [...desktopCompanionRendererArguments(rendererOrigin(), desktopRemoteAccess),
+    ...(app.isPackaged && !desktopRemoteAccess ? ["--omb-company-desktop=1"] : []), `--omb-app-version=${app.getVersion()}`, ...(linuxSoftwareRendering ? [SOFTWARE_RENDERING_ARG] : [])] };
   const win = new BrowserWindow({
     ...restored.bounds,
     minWidth: MIN_BOUNDS.width,
@@ -1931,8 +1927,7 @@ function createWindow({ deferNavigation = false } = {}) {
     webPreferences: placeWindowPreferences(pagePreferences),
   });
   // Behind the internal switch only (place-page.mjs): the place's page in a view of its own, before the rail is laid over it.
-  const pageInView = placePageIn(win, pagePreferences);
-  if (pageInView) launchRecord.watchPage(win, pageInView);
+  const pageInView = placePageIn(win, pagePreferences); if (pageInView) launchRecord.watchPage(win, pageInView);
   mainWindow = win; hiddenStart = false; chromeRail.attach(win);
   const page = pageOf(win);
   win.on("show", () => { desktopTray?.windowShown(win); cloudAccount?.freshen(); }); win.on("restore", () => cloudAccount?.freshen());
