@@ -247,6 +247,17 @@ describe("startup model catalogs", () => {
     expect(refreshes).toBe(3);
   });
 
+  it("does not save a list when the identity changes while its refresh runs", async () => {
+    seedBots();
+    let fingerprint: string | null = "account-a";
+    writeStartupModelCache("bound-switching", CACHED, { fingerprint: "account-a", ...STALE });
+    const opened = openStartupModelCatalog({ instanceId: "bound-switching", use: () => {}, current: () => FRESH,
+      // The account switches mid-refresh, so the current list may hold the other account's rows.
+      refresh: async () => { fingerprint = "account-b"; }, fingerprint: () => fingerprint });
+    await (opened as { pending: Promise<void> }).pending;
+    expect(readStartupModelCacheEntry("bound-switching")).toMatchObject({ catalog: CACHED, fingerprint: "account-a" });
+  });
+
   it("reads the list again when an engine opens a second time in one run: its key or settings just changed", async () => {
     seedBots();
     let refreshes = 0;

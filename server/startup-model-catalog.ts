@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { isEffortLevel } from "../shared/wire.ts";
@@ -15,10 +15,17 @@ const SAFE_INSTANCE_ID = /^[\w.-]+$/;
 export const STARTUP_MODEL_CACHE_FRESH_MS = 6 * 60 * 60_000;
 /** Engines opened since this server started: opening one again means its key or settings just changed. */
 const openedThisRun = new Set<string>();
+const invalidated = new Set<string>();
 
 export function startupModelCachePath(instanceId: string): string | null {
   if (!SAFE_INSTANCE_ID.test(instanceId)) return null;
   return join(DATA_DIR, "providers", "engine-models", `${instanceId}.json`);
+}
+
+export function forgetStartupModelCache(instanceId: string): void {
+  const path = startupModelCachePath(instanceId);
+  if (!path) return;
+  try { rmSync(path, { force: true }); } catch { invalidated.add(instanceId); }
 }
 
 export function laterStartup(): boolean {
@@ -98,6 +105,7 @@ export interface StartupModelCacheEntry {
 }
 
 export function readStartupModelCacheEntry(instanceId: string): StartupModelCacheEntry | null {
+  if (invalidated.has(instanceId)) return null;
   const path = startupModelCachePath(instanceId);
   if (!path) return null;
   try {
@@ -127,6 +135,7 @@ export function writeStartupModelCache(instanceId: string, catalog: ModelCatalog
   if (!stored) return;
   mkdirSync(dirname(path), { recursive: true });
   writeFileAtomic(path, JSON.stringify({ ...stored, checkedAt: read.checkedAt ?? (unconfirmed.has(catalog) ? 0 : read.observedAt ?? Date.now()), build: read.build ?? buildStamp(), ...(read.fingerprint !== undefined ? { fingerprint: read.fingerprint } : {}) }), { durable: false });
+  invalidated.delete(instanceId);
 }
 
 /** On a small box the saved lists' refreshes at start wait, past the first engine read, at most this long for the
@@ -195,7 +204,7 @@ export type DeferredStartupModelRefresh = { pending: Promise<void> };
 export function openStartupModelCatalog(input: {
   instanceId: string;
   use: (catalog: ModelCatalog) => void;
-  current: () => ModelCatalog;
+  current: () => ModelCatalog | null;
   refresh: () => Promise<void>;
   /** mtime of the engine's model config file: one changed after the list was saved refreshes it even when fresh. */
   modelConfigMtimeMs?: () => number | undefined;
@@ -220,7 +229,11 @@ export function openStartupModelCatalog(input: {
   if (cached) input.use(cached);
   const persist = (observedAt: number, fingerprint: string | null) => {
     try {
-      writeStartupModelCache(input.instanceId, input.current(), { observedAt, ...(input.fingerprint ? { fingerprint } : {}) });
+      // The identity changed while the refresh ran: the current list may be another identity's rows,
+      // and saving it under either fingerprint could restore it for the wrong one.
+      if (input.fingerprint && readFingerprint() !== fingerprint) return;
+      const catalog = input.current();
+      if (catalog) writeStartupModelCache(input.instanceId, catalog, { observedAt, ...(input.fingerprint ? { fingerprint } : {}) });
     } catch {
     }
   };
