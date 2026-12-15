@@ -3614,6 +3614,7 @@
   "composer.chatContext.aria": "Chats to add as context",
   "composer.chatContext.none": "No chats match",
   "composer.chatContext.empty": "That chat has no messages to add yet.",
+  "composer.chatContext.noRecentText": "No text in that chat's latest messages.",
   "composer.chatContext.failed": "Couldn't read that chat. Try again.",
   "composer.mention.aria": "Tag a bot",
   "composer.mention.people": "People",

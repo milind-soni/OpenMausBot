@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type KeyboardEvent, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { MessageSquare } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { activeLocale, t } from "@/lib/i18n";
@@ -17,18 +17,20 @@ import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { useMenuMotion } from "./MenuMotion";
 
 const NONE: ChatContextSource[] = [];
+const LOAD_TIMEOUT_MS = 15_000;
+const loading = new Set<string>();
 const sameSources = (a: ChatContextSource[], b: ChatContextSource[]) =>
   a.length === b.length && a.every((one, index) => one.threadId === b[index]!.threadId && one.title === b[index]!.title && one.activeAt === b[index]!.activeAt && one.ownerName === b[index]!.ownerName);
 
 export async function loadChatContext(source: ChatContextSource) {
   const page = await api<{ messages?: Message[]; activeLeafId?: string | null; hasMore?: boolean }>(
     `/api/threads/${encodeURIComponent(source.threadId)}/messages?limit=${CHAT_CONTEXT_PAGE}`,
+    { timeoutMs: LOAD_TIMEOUT_MS },
   );
   const messages: ChatContextMessage[] = visibleMessages({ messages: page.messages ?? [], activeLeafId: page.activeLeafId ?? undefined });
   return chatContextAttachment(source, messages, page.hasMore === true);
 }
 
-/** `/chat` in the composer's / menu, then a picker of the person's other chats; the pick is attached to the draft as a snapshot. */
 export function useChatContextPick({ text, caret, threadId, draftId, enabled, attachments, editText, setCaret, inputRef }: {
   text: string;
   caret: number;
@@ -54,6 +56,7 @@ export function useChatContextPick({ text, caret, threadId, draftId, enabled, at
   const open = Boolean(trigger) && trigger!.start !== dismissedAt;
   const choices = useMemo(() => (open ? chatContextChoices(sources, trigger!.query) : NONE), [open, sources, trigger?.query]);
   useEffect(() => setHighlight(0), [trigger?.start, trigger?.query]);
+  useEffect(() => setHighlight((current) => Math.min(current, Math.max(choices.length - 1, 0))), [choices.length]);
   useEffect(() => { if (!trigger) setDismissedAt(null); }, [Boolean(trigger)]);
 
   const offered = sources.length > 0, locale = activeLocale();
@@ -70,12 +73,19 @@ export function useChatContextPick({ text, caret, threadId, draftId, enabled, at
       inputRef.current?.focus();
       inputRef.current?.setSelectionRange(trigger.start, trigger.start);
     });
-    if (attachments.some((attachment) => attachment.kind === "paste" && attachment.chat?.threadId === source.threadId)) return;
+    const key = `${draftId}\n${source.threadId}`;
+    if (loading.has(key) || attachments.some((attachment) => attachment.kind === "paste" && attachment.chat?.threadId === source.threadId)) return;
+    loading.add(key);
     changeDraftAttachmentPending(draftId, true);
     void loadChatContext(source)
       .then((attachment) => appendDraftAttachments(draftId, [attachment]))
-      .catch((error: unknown) => dispatch({ type: "error", message: t(error instanceof ChatContextEmpty ? "composer.chatContext.empty" : "composer.chatContext.failed") }))
-      .finally(() => changeDraftAttachmentPending(draftId, false));
+      .catch((error: unknown) => dispatch({ type: "error", message: t(error instanceof ChatContextEmpty
+        ? error.hasMore ? "composer.chatContext.noRecentText" : "composer.chatContext.empty"
+        : "composer.chatContext.failed") }))
+      .finally(() => {
+        loading.delete(key);
+        changeDraftAttachmentPending(draftId, false);
+      });
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): boolean => {
@@ -94,6 +104,11 @@ export function useChatContextPick({ text, caret, threadId, draftId, enabled, at
       event.preventDefault();
       const delta = event.key === "ArrowDown" ? 1 : -1;
       setHighlight((current) => (current + delta + choices.length) % choices.length);
+      return true;
+    }
+    if (event.key === "Home" || event.key === "End") {
+      event.preventDefault();
+      setHighlight(event.key === "Home" ? 0 : choices.length - 1);
       return true;
     }
     if (event.key === "Enter" || event.key === "Tab") {
@@ -116,9 +131,15 @@ function ChatContextMenu({ open, choices, highlight, onPick, onHighlight }: {
   onHighlight: (index: number) => void;
 }) {
   const motion = useMenuMotion(open);
+  const listRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    listRef.current?.querySelector<HTMLElement>(`[data-chat-context-index="${highlight}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [highlight, open]);
   if (!motion.shown) return null;
   return (
     <div
+      ref={listRef}
       role="listbox"
       aria-label={t("composer.chatContext.aria")}
       data-chat-context-menu
@@ -134,6 +155,7 @@ function ChatContextMenu({ open, choices, highlight, onPick, onHighlight }: {
           type="button"
           role="option"
           aria-selected={index === highlight}
+          data-chat-context-index={index}
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => onPick(source)}
           onMouseEnter={() => onHighlight(index)}

@@ -10,7 +10,6 @@ export type PasteAttachment = {
   text: string;
   size: number;
   lines: number;
-  /** Set when the text is a snapshot of another chat picked from the / menu. */
   chat?: ChatContextOrigin;
 };
 

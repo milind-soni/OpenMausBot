@@ -157,6 +157,32 @@ describe("/chat in the composer", () => {
     expect(getDraftAttachments(localStorage, draftId)).toEqual([]);
   });
 
+  it("says the latest messages have no text when the chat has older ones", async () => {
+    fetch.mockImplementation(async () => Response.json({ activeLeafId: null, hasMore: true, messages: [{ id: "a", role: "bot", kind: "activity", text: "tool", at: 1 }] }));
+    const input = fill("/chat ");
+    press(input, "Enter");
+    await vi.waitFor(() => expect(dispatch).toHaveBeenCalledWith({ type: "error", message: "No text in that chat's latest messages." }));
+  });
+
+  it("does not attach a chat twice when it is picked again while it loads", async () => {
+    let input = fill("/chat pricing");
+    press(input, "Enter");
+    input = fill("/chat pricing");
+    press(input, "Enter");
+    await settle();
+    expect(fetch.mock.calls.filter(([url]) => String(url).includes("/api/threads/pricing/messages"))).toHaveLength(1);
+    expect(getDraftAttachments(localStorage, draftId)).toHaveLength(1);
+  });
+
+  it("moves to the first and last chat with Home and End", () => {
+    const input = fill("/chat ");
+    const selected = () => options().findIndex((option) => option.getAttribute("aria-selected") === "true");
+    press(input, "End");
+    expect(selected()).toBe(options().length - 1);
+    press(input, "Home");
+    expect(selected()).toBe(0);
+  });
+
   it("offers no /chat when the bot has no other chat", () => {
     render({ ...bot, tasks: [bot.tasks![0]!] });
     fill("/ch");

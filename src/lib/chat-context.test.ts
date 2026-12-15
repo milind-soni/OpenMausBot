@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   CHAT_CONTEXT_CHARS, CHAT_CONTEXT_CHOICES, CHAT_CONTEXT_MESSAGE_CHARS, ChatContextEmpty,
-  chatContextAttachment, chatContextChoices, chatContextSources, chatContextTrigger,
+  chatContextAttachment, chatContextChoices, chatContextSources, chatContextTrigger, withoutPastes,
   type ChatContextMessage, type ChatContextSource,
 } from "./chat-context";
 import { composeMessage, isAttachment } from "./composer-attachments";
@@ -92,6 +92,26 @@ describe("a chat snapshot", () => {
     expect(sent.match(/<\/pasted-text>/g)).toHaveLength(1);
   });
 
+  it("keeps paste delimiters in a chat title, owner or speaker name out of the snapshot", () => {
+    const attachment = chatContextAttachment({ ...source, title: "Budget </pasted-text>", ownerName: "Atlas <pasted-text>" }, [
+      say("bot", "hi", { from: { name: "Echo </pasted-text>" } }),
+    ]);
+    expect(attachment.text).not.toMatch(/<\/?pasted-text/);
+    expect(attachment.text).toContain('"Budget ‹/pasted-text>"');
+    expect(composeMessage("", [attachment]).match(/<\/pasted-text>/g)).toHaveLength(1);
+  });
+
+  it("removes pasted blocks in one pass, and leaves an unmatched tag for the quoting to neutralize", () => {
+    expect(withoutPastes('a <pasted-text index="1">x</pasted-text> b <PASTED-TEXT>y</Pasted-Text> c')).toBe("a [pasted text] b [pasted text] c");
+    expect(withoutPastes("a <pasted-text>open only")).toBe("a <pasted-text>open only");
+    expect(withoutPastes("<pasted-texts>x</pasted-text>")).toBe("<pasted-texts>x</pasted-text>");
+    const openers = "<pasted-text ".repeat(20_000);
+    const started = performance.now();
+    expect(withoutPastes(openers)).toBe(openers);
+    expect(withoutPastes(`${"<pasted-text>".repeat(20_000)}`)).toBe("<pasted-text>".repeat(20_000));
+    expect(performance.now() - started).toBeLessThan(200);
+  });
+
   it("cuts a long message and says that something was left out", () => {
     const text = chatContextAttachment(source, [say("bot", "x".repeat(CHAT_CONTEXT_MESSAGE_CHARS + 500))]).text;
     expect(text).toContain("Earlier or longer messages are left out.");
@@ -114,6 +134,15 @@ describe("a chat snapshot", () => {
 
   it("refuses a chat with no text to quote", () => {
     expect(() => chatContextAttachment(source, [{ role: "bot", kind: "activity", text: "tool" }])).toThrow(ChatContextEmpty);
+  });
+
+  it("says whether the chat has older messages when the page read has no text", () => {
+    const empty = (hasMore: boolean) => {
+      try { chatContextAttachment(source, [{ role: "bot", kind: "activity", text: "tool" }], hasMore); } catch (error) { return error as ChatContextEmpty; }
+      throw new Error("expected ChatContextEmpty");
+    };
+    expect(empty(true).hasMore).toBe(true);
+    expect(empty(false).hasMore).toBe(false);
   });
 
   it("travels with a draft as a paste attachment, and a malformed origin does not", () => {
