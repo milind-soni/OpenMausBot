@@ -199,6 +199,8 @@ export function AccountsSheet({ onClose, adding = null, note: given = null }: { 
           {active && !given && <p data-accounts-active className="truncate text-[14px] text-ink" title={active.email}>{t("accounts.heading")} {active.email}</p>}
           {note && <p role="status" data-accounts-note className="text-[13px] leading-5 text-ink-secondary">{note}</p>}
           {active && !given && <button type="button" data-accounts-sign-out className={PRIMARY} onClick={() => signOut(active.id)}>{t("accounts.signOut")}</button>}
+          {/* Signed out (a server's page has no other sign-in): the sheet would be an empty pill without a way in. */}
+          {view !== null && !active && <button type="button" data-accounts-sign-in className={PRIMARY} onClick={() => setAdd("")}>{t("accounts.signIn")}</button>}
         </div>}
     </div>
   </div></Layer>;

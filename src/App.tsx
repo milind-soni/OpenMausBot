@@ -6,6 +6,7 @@ import { sameFields, useStoreSelector } from "@/state/store-select";
 import { nextShortcutBot, shortcutBots, shownBotIds } from "@/lib/sidebar-shortcut-order";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { useWelcomeViewer } from "@/components/onboarding/welcome-viewer";
+import { PageViewerContext } from "@/lib/cloud-sign-in";
 import {
   LazyAppNotices, LazyConversationShareDialogs, LazyFirstConversationTour, LazyGuidedTour,
   LazyMausBotWelcome, LazyPublishTemplateHost, LazyWelcomeGate,
@@ -202,7 +203,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   useDesktopNotificationOpens({ hydrated, read: store.state }, dispatch);
   useNewBotFromOtherPlace(hydrated === true, useCallback(() => dispatch({ type: "newBot" }), [dispatch]));
   usePresence({ hydrated, language: config?.language, read: store.state }, dispatch);
-  useTeamPresence({ activeView, selectedId, bots, groups });
+  useTeamPresence({ activeView, selectedId, bots, groups, newChat });
   usePageLanguage(effectiveLanguage(useLanguageChoice(), config?.language), true);
   const [paletteOpen, setPaletteOpen] = useState(false);
   // Stays mounted once opened: a Cloud bought in it can arrive after the sheet is closed.
@@ -654,7 +655,7 @@ function Application() {
         <AppLoadSignal />
         <ServerPrivacy />
         <ThreadRefsProvider>
-          <Shell viewer={viewer} />
+          <PageViewerContext value={viewer}><Shell viewer={viewer} /></PageViewerContext>
         </ThreadRefsProvider>
         <LazyWelcomeGate viewer={viewer} />
         <LazyMausBotWelcome viewer={viewer} />

@@ -730,6 +730,18 @@ it("a routine the bot changes in the owner's own chat keeps the lent computer on
   expect(lent(await tuned.call("list_shared_computers")).computers).toHaveLength(1);
   expect((await tuned.ended()).status).toBe("completed");
 
+  // Kept in one conversation, each later run has the computer too: the earlier runs' prompt lines are the owner's routine's.
+  call = await ownerAsks("Read plan.md from my computer every day, in one conversation.");
+  const daily = made(await call("create_trigger", { when: "schedule", name: "Daily plan", instructions: "Read plan.md from my computer.", schedule: { type: "interval", every_minutes: 60 }, same_conversation: true }));
+  await stop();
+  for (const attempt of [1, 2]) {
+    const kept = await runOf(daily);
+    expect(lent(await kept.call("list_shared_computers")).computers, `run ${attempt}`).toHaveLength(1);
+    expect((await kept.ended()).status, `run ${attempt}`).toBe("completed");
+    // As an hour later, the next run starts its own engine, not this run's one still warm.
+    process.kill(Number(turnDump.replace(/\.json$/u, "")));
+  }
+
   // Deleted, Morning plan's report in the chat is no longer the owner's routine's, so the chat can't be proven theirs alone
   // (cloud-routine-level.e2e.test.ts pins this): the routine the bot makes there again is not confirmed for the computer.
   call = await ownerAsks("Replace Morning plan with a new one.");

@@ -13,7 +13,7 @@ export function createGoneCheck(deps: { ask(origin: string): Promise<string | nu
 
 type SendDeps = Parameters<typeof installCloudSend>[0];
 
-export function installOneHome(deps: Omit<SendDeps, "local" | "move" | "moveSession"> & {
+export function installOneHome(deps: Omit<SendDeps, "local" | "move" | "moveSession" | "copy" | "copySession"> & {
   /** This computer's server, as its owner. */
   localRequest(route: string, init?: RequestInit & { duplex?: "half" }): Promise<Response>;
   /** The MausBot Cloud sign-in (cloud-account.mjs). */
@@ -52,10 +52,14 @@ export function installOneHome(deps: Omit<SendDeps, "local" | "move" | "moveSess
   /** This computer's own data folder, the frozen copy's: given, turning keep on can take a profile that holds the moved
    * bots as home, and the frozen copy is never deleted while one does (one-home-stayed.mjs). */
   dataDir?(): string;
+  /** The clock the copy's offer reads (cloud-copy.mjs), Date.now by default. */
+  now?(): number;
 }): ReturnType<typeof installCloudSend> & {
   keep: { state(): KeepHereState; set(on: boolean): Promise<void> };
   /** The profile that is this computer's own copy now (one-home-stayed.mjs), or null. */
   stayed(): string | null;
+  /** Copy my bots to My Cloud (cloud-copy.mjs). */
+  copy: ReturnType<typeof import("./cloud-copy.mjs").createCloudCopy>;
   /** Why the account signed in can't be left now, else null. */
   holding(): "moving" | null;
   /** A move to My Cloud, its way home, or a bot's move is under way: the session is read every minute for it. */
