@@ -86,6 +86,7 @@ import { useTranscriptViewport } from "./use-transcript-viewport";
 import { TRANSCRIPT_WINDOW_MAX, TRANSCRIPT_WINDOW_STEP } from "@/lib/transcript-window";
 import { forgetTranscriptPositions } from "@/lib/transcript-follow";
 import { noteLiveReplyEvent, resetLiveReplies } from "@/state/live-reply";
+import { keepReadingPlaceFor } from "@/lib/drafts";
 import type { RuntimeEvent } from "../../shared/runtime-events";
 
 type Row = { id: string; role?: "user" | "bot" };
@@ -898,6 +899,29 @@ describe("following a reply and coming back to a conversation", () => {
     view.rerender({ messages: [...rows(60), { id: "optimistic-1", role: "user" }] });
     expect(view.current.following).toBe(true);
     expect(scroller.scrollTop).toBe(scroller.bottom);
+  });
+
+  it("keeps the reader's place when they send from the Cite card", () => {
+    const view = mount({ messages: rows(60) });
+    readUpTo(view, 300);
+    keepReadingPlaceFor("cited");
+    view.rerender({ messages: [...rows(60), { id: "optimistic-cited", role: "user" }] });
+    expect(view.current.following).toBe(false);
+    expect(scroller.scrollTop).toBe(300);
+  });
+
+  it("lets go of the end for a Cite-card send from a reader still following but scrolled off it", () => {
+    const view = mount({ messages: rows(60) });
+    expect(view.current.following).toBe(true);
+    view.act(() => {
+      scroller.scrollTop = 300;
+      view.current.scrollHandlers.onScroll();
+    });
+    expect(view.current.following, "a scroll alone does not let go of the end").toBe(true);
+    keepReadingPlaceFor("cited-off-end");
+    view.rerender({ messages: [...rows(60), { id: "optimistic-cited-off-end", role: "user" }] });
+    expect(view.current.following).toBe(false);
+    expect(scroller.scrollTop).toBe(300);
   });
 
   it("does not follow a message someone else sent while the reader is up the page", () => {

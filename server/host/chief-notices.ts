@@ -7,7 +7,7 @@ import {
   type Incident, type IncidentKind, type IncidentRetry,
 } from "../incidents.ts";
 import { buildNotification, type Notification } from "../notify.ts";
-import { quoteInNote } from "../peer-provenance.ts";
+import { quoteInNote, type WorkOrigin } from "../peer-provenance.ts";
 import { peerName } from "../peer-roster.ts";
 import { redactSecretsInText } from "../redact.ts";
 import { serverLine } from "../server-lines.ts";
@@ -28,7 +28,7 @@ export interface ChiefNoticeDeps {
   threadBusy(botId: string, threadId: string): boolean;
   botAtThreadCapacity(botId: string): boolean;
   groupTurnActive(botId: string): boolean;
-  startTurn(botId: string, text: string, opts: { threadId: string; unattended?: boolean; peerAsk: PeerAsk }): Promise<unknown>;
+  startTurn(botId: string, text: string, opts: { threadId: string; unattended?: boolean; peerAsk: PeerAsk; origin?: WorkOrigin }): Promise<unknown>;
   /** The thread's last run has ended but is still shutting down. */
   threadSettling?(threadId: string): boolean;
   /** The thread waits for a free slot and starts on its own. */
@@ -145,6 +145,8 @@ export function createChiefNotices(deps: ChiefNoticeDeps) {
    * thread whose bot is busy elsewhere (at its turn limit, or in a room's turn) waits in that thread's queue instead, and
    * the queue starts it when the bot frees up. A thread that still runs, shuts down or already waits is refused as before. */
   async function retryThread(input: { chief: BotRecord; bot: BotRecord; threadId: string; unattended: boolean; note?: string; automatic?: true;
+    /** The retrying turn's own origin, when an outside event drove it: the retry is its work too. */
+    origin?: WorkOrigin;
     /** The retrying Chief's own coordinate_bots, from its current turn; left out from a room, where it would address the room, not this thread. */
     coordinateBots?: (call: CoordinateBotsCall) => Promise<{ status: number; body: Record<string, unknown> }> }): Promise<"request" | "turn" | "queued"> {
     const refused = retryRefusal(input.bot.id, input.threadId);
@@ -168,10 +170,10 @@ export function createChiefNotices(deps: ChiefNoticeDeps) {
     const peerAsk = { botId: input.chief.id, name: input.chief.name, ...(input.unattended ? { unattended: true } : {}) };
     const atCapacity = !input.automatic && deps.botAtThreadCapacity(input.bot.id);
     if (atCapacity || (!input.automatic && deps.groupTurnActive(input.bot.id))) {
-      queueSteeredMessage(input.bot.id, input.threadId, text, { reason: atCapacity ? "capacity" : "group-turn", unattended: input.unattended, peerAsk });
+      queueSteeredMessage(input.bot.id, input.threadId, text, { reason: atCapacity ? "capacity" : "group-turn", unattended: input.unattended, peerAsk, ...(input.origin ? { origin: input.origin } : {}) });
       return "queued";
     }
-    await deps.startTurn(input.bot.id, text, { threadId: input.threadId, unattended: input.unattended, peerAsk });
+    await deps.startTurn(input.bot.id, text, { threadId: input.threadId, unattended: input.unattended, peerAsk, ...(input.origin ? { origin: input.origin } : {}) });
     return "turn";
   }
 

@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { DATA_RESULTS_SCHEMA } from "../shared/data-surface.ts";
 import { createDataEngine } from "./data/engine.ts";
 import { openRuntimeStore } from "./runtime/store.ts";
-import { applyPendingWorkspaceRestore, commitPendingWorkspaceRestore, createWorkspaceBackup, stageWorkspaceBackup } from "./workspace-backup.ts";
+import { applyPendingWorkspaceRestore, commitPendingWorkspaceRestore, createWorkspaceBackup, MAX_WORKSPACE_BACKUP_BYTES, MAX_WORKSPACE_BACKUP_UPLOAD_BYTES, stageWorkspaceBackup } from "./workspace-backup.ts";
 import { ONE_STEP, releaseDataForBackup, snapshotDatabases, tooLargeError } from "./workspace-backup-databases.ts";
 
 const PASSWORD = "correct horse battery staple";
@@ -278,12 +278,18 @@ function legacyBackup(source: string, out: string): string {
   return path;
 }
 
-describe("the 10 GB limit", () => {
+describe("the 50 GB limit", () => {
+  it("is 50 GB, and the whole file stays under what one AES-256-GCM stream can encrypt", () => {
+    expect(MAX_WORKSPACE_BACKUP_BYTES).toBe(50 * 1024 ** 3);
+    // GCM's 32-bit block counter: at most 2^32 - 2 blocks of 16 bytes under one IV (NIST SP 800-38D).
+    expect(MAX_WORKSPACE_BACKUP_UPLOAD_BYTES).toBeLessThan((2 ** 32 - 2) * 16);
+  });
+
   it("says how much of it is Data tables when they are most of it", () => {
-    expect(tooLargeError(11 * 1024 ** 3, 3 * 1024 ** 3).message).toBe("The workspace exceeds the 10 GB backup limit.");
-    const data = tooLargeError(11 * 1024 ** 3, 7.4 * 1024 ** 3);
-    expect(data).toMatchObject({ errorKey: "serverError.backup.tooLargeData", errorParams: { size: "7.4 GB" } });
-    expect(data.message).toBe("This installation exceeds the 10 GB backup limit; 7.4 GB of it is bots' Data tables.");
+    expect(tooLargeError(51 * 1024 ** 3, 3 * 1024 ** 3).message).toBe("The workspace exceeds the 50 GB backup limit.");
+    const data = tooLargeError(51 * 1024 ** 3, 37.4 * 1024 ** 3);
+    expect(data).toMatchObject({ errorKey: "serverError.backup.tooLargeData", errorParams: { size: "37.4 GB" } });
+    expect(data.message).toBe("This installation exceeds the 50 GB backup limit; 37.4 GB of it is bots' Data tables.");
   });
 });
 

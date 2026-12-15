@@ -1,5 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { normalizeImageGenerationUrl } from "./image-generation";
+import { IMAGE_DEFAULT_MODELS, IMAGE_MODEL_CHOICES, normalizeImageGenerationUrl } from "./image-generation";
+
+describe("OpenAI image models", () => {
+  it("drops models OpenAI has shut down and defaults to GPT Image 2.6 Flare", () => {
+    const offered = IMAGE_MODEL_CHOICES.openai.map((choice) => choice.id);
+    expect(offered).not.toContain("gpt-image-1");
+    expect(offered).not.toContain("gpt-image-1-mini");
+    expect(offered).toContain("gpt-image-2.6-sunburst");
+    expect(offered).toContain("gpt-image-2");
+    expect(IMAGE_DEFAULT_MODELS.openai).toBe("gpt-image-2.6-flare");
+    expect(offered).toContain(IMAGE_DEFAULT_MODELS.openai);
+  });
+});
 
 describe("avatar image endpoint", () => {
   it.each([

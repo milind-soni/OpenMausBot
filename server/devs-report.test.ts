@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { buildDevsReport, contactAddress, DEVS_REPORT_LIMITS, environmentSecrets, redactReportText, withoutContact, type DevsReportInput } from "./devs-report.ts";
+import { contactAddress } from "../shared/contact-address.ts";
+import { buildDevsReport, DEVS_REPORT_LIMITS, environmentSecrets, redactReportText, withoutContact, type DevsReportInput } from "./devs-report.ts";
 
 const ANTHROPIC = `sk-ant-${"a".repeat(40)}`;
 const GITHUB = `ghp_${"b".repeat(36)}`;
@@ -51,6 +52,12 @@ describe("a @devs report's redaction", () => {
     const secrets = environmentSecrets({ OMB_OPENAI_API_KEY: HELD, COMPOSIO_API_KEY: "short", OMB_DATA_DIR: "/Users/ada/OpenMausBot" });
     expect(secrets).toEqual([HELD]);
     expect(redactReportText(`upstream said ${HELD}!`, secrets)).toBe(`upstream said «redacted ${HELD.length} chars»!`);
+  });
+
+  it("masks URL parameters before replacing environment values that appear in the path", () => {
+    const out = redactReportText("fetch https://example.com/workspace?sig=abc failed", ["/workspace"]);
+    expect(out).not.toContain("sig=abc");
+    expect(out).toContain("https://example.com«redacted 10 chars»?«redacted URL parameters»");
   });
 
   it("is stable: redacting a redacted text changes nothing", () => {

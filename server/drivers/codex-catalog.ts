@@ -41,6 +41,9 @@ export function encodeCodexSelection(provider: string, model: string): string {
   return `${provider}${SEP}${model}`;
 }
 
+/** Official models whose own default service tier is a fast one, as the CLI last listed them. */
+const fastByDefault = new Set<string>();
+
 export function decodeCodexSelection(id: string | null | undefined): {
   model: string | null;
   modelProvider: string | null;
@@ -55,7 +58,9 @@ export function decodeCodexSelection(id: string | null | undefined): {
   if (!MODEL_ID.test(id)) return { model: id, modelProvider: null };
   const tiered = codexTierOf(id);
   if (tiered) return { model: tiered.model, modelProvider: OFFICIAL_CODEX_PROVIDER, serviceTier: tiered.tier };
-  return { model: id, modelProvider: OFFICIAL_CODEX_PROVIDER };
+  // Standard for the turn, unless the model's own default is fast: its plain row is that default, kept. A model not listed
+  // yet (the static list, a saved list before the CLI answers) is Standard.
+  return { model: id, modelProvider: OFFICIAL_CODEX_PROVIDER, ...(fastByDefault.has(id) ? {} : { serviceTier: "default" }) };
 }
 
 /** The model and provider a thread is started or resumed with: a routed (company or endpoint) instance and a ChatGPT plan
@@ -96,6 +101,15 @@ function supportedEffortLevels(row: CodexAppServerModel): readonly EffortLevel[]
     if (isEffortLevel(raw)) present.add(raw);
   }
   return present.size ? EFFORT_LEVELS.filter((level) => present.has(level)) : undefined;
+}
+
+/** Whether the model's own default service tier is one of its fast tiers (named Fast, Ultrafast, ...). */
+function defaultTierIsFast(row: CodexAppServerModel): boolean {
+  if (typeof row.defaultServiceTier !== "string" || !Array.isArray(row.serviceTiers)) return false;
+  return row.serviceTiers.some((tier) => {
+    const { id, name } = (tier && typeof tier === "object" ? tier : {}) as { id?: unknown; name?: unknown };
+    return id === row.defaultServiceTier && typeof name === "string" && FAST_TIER.test(name);
+  });
 }
 
 /** Non-default fast tiers the model advertises (e.g. Fast, Ultrafast), in advertised order without duplicates. */
@@ -205,6 +219,7 @@ export function readCodexAppServerModelCatalog(
           if (row.hidden === true || typeof row.id !== "string" || !MODEL_ID.test(row.id) || seenOptions.has(row.id)) continue;
           seen.add(row.id);
           seenOptions.add(row.id);
+          if (defaultTierIsFast(row)) fastByDefault.add(row.id); else fastByDefault.delete(row.id);
           const label = typeof row.displayName === "string" && row.displayName.trim() ? row.displayName : row.id;
           const effortLevels = supportedEffortLevels(row);
           const meta = effortLevels !== undefined ? { effortLevels } : {};

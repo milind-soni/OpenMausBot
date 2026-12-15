@@ -172,6 +172,41 @@ describe("CdpConnection", () => {
     await expect(child.send("Page.enable")).rejects.toMatchObject({ code: "closed" });
   });
 
+  it("settles a child detach delivered after its parent session is gone", async () => {
+    vi.useFakeTimers();
+    const browser = fakeBrowser();
+    const connection = new CdpConnection(browser.transport);
+    try {
+      browser.reply({ method: "Target.attachedToTarget", params: { sessionId: "page", targetInfo: { type: "page" } } });
+      browser.reply({ method: "Target.attachedToTarget", sessionId: "page", params: { sessionId: "frame", targetInfo: { type: "iframe" } } });
+      browser.reply({ method: "Target.attachedToTarget", params: { sessionId: "other", targetInfo: { type: "page" } } });
+      const child = connection.session("frame")!;
+      const detached = vi.fn();
+      child.onDetach(detached);
+      const pending = child.send("Page.enable").catch((error: unknown) => error);
+      const event = child.waitFor("Page.loadEventFired").catch((error: unknown) => error);
+      browser.reply({ method: "Target.detachedFromTarget", params: { sessionId: "page" } });
+      browser.reply({ method: "Target.detachedFromTarget", sessionId: "page", params: { sessionId: "frame" } });
+      expect(child.detached).toBe(true);
+      expect(connection.session("frame")).toBeUndefined();
+      expect(detached).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(0);
+      await expect(pending).resolves.toMatchObject({ code: "closed" });
+      await expect(event).resolves.toMatchObject({ code: "closed" });
+      await expect(child.send("Page.enable")).rejects.toMatchObject({ code: "closed" });
+      browser.reply({ method: "Target.detachedFromTarget", sessionId: "page", params: { sessionId: "frame" } });
+      expect(detached).toHaveBeenCalledTimes(1);
+      const sibling = connection.session("other")!;
+      const next = sibling.send("Page.enable");
+      browser.reply({ id: browser.sent.at(-1)!.id, sessionId: "other", result: {} });
+      await expect(next).resolves.toEqual({});
+      expect(sibling.detached).toBe(false);
+    } finally {
+      connection.close();
+      vi.useRealTimers();
+    }
+  });
+
   it("rejects a new event wait on an already detached renderer without registering a timer", async () => {
     vi.useFakeTimers();
     const browser = fakeBrowser();

@@ -64,7 +64,8 @@ export function VaultSettings({ botId }: { botId?: string } = {}) {
   const ownerOrAdmin = useOwnerOrAdmin();
   const member = ownerOrAdmin === false && Boolean(state.config?.team);
   const bots = allBots.map((bot) => ({ id: bot.id, name: bot.name }));
-  const newItemBots: LoginBots = botId ? [botId] : "all";
+  const scopedBots: LoginBots | undefined = botId ? [botId] : undefined;
+  const newItemBots: LoginBots = scopedBots ?? "all";
   const [logins, setLogins] = useState<LoginSummary[] | null>(null);
   const [secrets, setSecrets] = useState<Array<VaultSecret | LinkedSecret>>([]);
   const [onePassword, setOnePassword] = useState<OnePasswordStatus>({ connected: false });
@@ -269,7 +270,7 @@ export function VaultSettings({ botId }: { botId?: string } = {}) {
               <LoginForm site={{ value: site, onChange: setSite }} submitLabel={t("settings.logins.save")} autoFocus
                 onCancel={() => setAdding(null)}
                 onSubmit={async (fields) => {
-                  await addLogin(site, fields, addBots, addExact);
+                  await addLogin(site, fields, scopedBots ?? addBots, addExact);
                   setAdding(null);
                   setSite("");
                   setAddBots(newItemBots);
@@ -277,12 +278,12 @@ export function VaultSettings({ botId }: { botId?: string } = {}) {
                   await load();
                 }}>
                 <ExactHostChoice checked={addExact} onChange={setAddExact} label={t("settings.logins.exactHost")} />
-                <LoginBotPicker value={addBots} onChange={setAddBots} bots={bots} />
+                {!scopedBots && <LoginBotPicker value={addBots} onChange={setAddBots} bots={bots} />}
               </LoginForm>
             </div>
           )}
-          {adding === "secret" && <div className="p-4"><SecretForm bots={bots} initialBots={newItemBots} onCancel={() => setAdding(null)} onSaved={async () => { setAdding(null); await load(); }} /></div>}
-          {adding === "env" && <div className="p-4"><EnvImportForm bots={bots} initialBots={newItemBots} onCancel={() => setAdding(null)} onSaved={load} /></div>}
+          {adding === "secret" && <div className="p-4"><SecretForm bots={bots} fixedBots={scopedBots} onCancel={() => setAdding(null)} onSaved={async () => { setAdding(null); await load(); }} /></div>}
+          {adding === "env" && <div className="p-4"><EnvImportForm bots={bots} fixedBots={scopedBots} onCancel={() => setAdding(null)} onSaved={load} /></div>}
           {logins === null && !error && <SettingsEmptyRow>{t("settings.vault.loading")}</SettingsEmptyRow>}
           {empty && !adding && <SettingsEmptyRow>{t(botId ? "botSettings.vault.empty" : member ? "settings.vault.memberEmpty" : "settings.vault.emptyShort")}</SettingsEmptyRow>}
           {!empty && logins !== null && rows.length === 0 && <div data-vault-none className="contents"><SettingsEmptyRow>{t("settings.vault.noMatch")}</SettingsEmptyRow></div>}

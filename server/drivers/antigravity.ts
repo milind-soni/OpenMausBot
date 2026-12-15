@@ -4,7 +4,7 @@ import type { ChildProcess } from "node:child_process";
 import type { ApprovalMode } from "../../shared/approval-mode.ts";
 import { dirname } from "node:path";
 import { stageAntigravitySkills } from "./antigravity-skills.ts";
-import { antigravityProfileBox } from "./antigravity-profile-paths.ts";
+import { antigravityProfileBox, antigravitySessionOutputDirectory } from "./antigravity-profile-paths.ts";
 import type {
   DriverCreateInput,
   ModelCatalog,
@@ -160,6 +160,13 @@ function trackNative(instanceId: string, child: ChildProcess): void {
 }
 const tracked = (instanceId: string) => (child: ChildProcess) => trackNative(instanceId, child);
 
+/** A native CLI process started outside a turn (the quota read) waits out a sign-out and is tracked like a turn's, so the
+ * next sign-out stops it first. Call right before starting it, with nothing awaited between. */
+export async function antigravityCliProcessGate(instanceId: string): Promise<(child: ChildProcess) => void> {
+  await nativeSignOutDone(instanceId);
+  return tracked(instanceId);
+}
+
 const nativeRuntimeKey = (runtime: AntigravityRuntime) => `${runtime.executablePath}\0${runtime.version}`;
 
 /** Whether the native CLI accepts a session for this instance, as last learned. Throws when the CLI could not say: that
@@ -208,6 +215,8 @@ const support: AcpSupport = {
   // session/resume in a live process keeps the MCP registrations it opened first, so a rotated
   // app bearer is still sent (HTTP 401) alongside the new one until the process is replaced.
   restartOnMcpChange: true,
+  // A new process resuming a session opened under an older bearer still gets 401s from it: rebuild that session instead.
+  freshSessionOnBearerChange: true,
   // The packaged runtime unpacks and loads a ~1 GB Python bundle before it answers initialize (STARTUP_TIMEOUT_MS).
   coldStartCost: "expensive",
   // The startup model read is a second runtime process and a thinking-level survey: a saved list stands in for it.
@@ -225,7 +234,10 @@ const support: AcpSupport = {
   ownMcpOverHttp: "advertised",
   takesUnadvertisedHttpMcp: antigravityCliTakesHttpMcp,
   sessionToolBudget: antigravityCliToolBudget,
-  clientReadRoots: (turn) => (turn.skillFiles ?? []).map(dirname),
+  clientReadRoots: (turn, { instanceId, sessionId }) => {
+    const output = antigravitySessionOutputDirectory(antigravityProfileDirectory(instanceId), sessionId);
+    return [...(turn.skillFiles ?? []).map(dirname), ...(output ? [output] : [])];
+  },
   sanitizeToolPayload: true,
   updateFilter: antigravityUpdateFilter,
   steer: ANTIGRAVITY_STEER,
