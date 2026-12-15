@@ -85,21 +85,27 @@ describe("Muse Code driver", () => {
     expect(museQuestions("nope")).toBeNull();
   });
 
-  it("retries temp directory cleanup and swallows transient removal errors", () => {
+  it("retries temp directory cleanup and logs removal errors without rejecting", () => {
     const dir = mkdtempSync(join(tmpdir(), "omb-muse-cleanup-"));
     writeFileSync(join(dir, "probe.txt"), "ok");
     const calls: Array<{ path: string; options: unknown }> = [];
+    const warn = vi.fn();
     cleanupMuseTempDir(dir, ((path, options) => {
       calls.push({ path: String(path), options });
-    }) as typeof import("node:fs").rmSync);
+    }) as typeof import("node:fs").rmSync, warn);
     expect(calls).toEqual([{ path: dir, options: { recursive: true, force: true, maxRetries: 5, retryDelay: 100 } }]);
+    expect(warn).not.toHaveBeenCalled();
 
-    cleanupMuseTempDir(dir);
+    cleanupMuseTempDir(dir, undefined, warn);
     expect(existsSync(dir)).toBe(false);
+    expect(warn).not.toHaveBeenCalled();
 
-    expect(() => cleanupMuseTempDir("ignored", () => {
-      throw Object.assign(new Error("EPERM"), { code: "EPERM" });
-    })).not.toThrow();
+    const error = Object.assign(new Error("EPERM"), { code: "EPERM" });
+    expect(() => cleanupMuseTempDir("ignored-dir", () => {
+      throw error;
+    }, warn)).not.toThrow();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith("[muse-code] Failed to remove temp directory ignored-dir:", error);
   });
 });
 

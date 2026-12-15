@@ -40,10 +40,15 @@ const SHUTDOWN_DRAIN_MS = 10_000;
 const SHUTDOWN_KILL_GRACE_MS = 2_000;
 const MAX_TOOL_OUTPUT = 4_000;
 
-export function cleanupMuseTempDir(dir: string, remove: typeof rmSync = rmSync): void {
+export function cleanupMuseTempDir(
+  dir: string,
+  remove: typeof rmSync = rmSync,
+  warn: (message: string, error: unknown) => void = (message, error) => console.warn(message, error),
+): void {
   try {
     remove(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-  } catch {
+  } catch (error) {
+    warn(`[muse-code] Failed to remove temp directory ${dir}:`, error);
   }
 }
 
