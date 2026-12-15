@@ -512,6 +512,21 @@ describe("Settings full backups: where and what it waits for", () => {
     } finally { (stop as (() => void) | undefined)?.(); }
   });
 
+  it("keeps a refusal in sight when the workspace has nothing left to name by the time it is told", async () => {
+    await readyWith({ busy: false, reasons: [] });
+    open("export");
+    typePassword();
+    fixture.api.mockResolvedValueOnce({ state: "running" });
+    submit(formOf("backup-export")); await flush();
+    fixture.api.mockResolvedValueOnce({ state: "failed", error: OLD_BUSY_LINE, code: "workspace-busy", reasons: [{ kind: "background" }] }).mockResolvedValueOnce({ busy: false, reasons: [] });
+    render();
+    const stop = fixture.effects[1]();
+    try {
+      await flush();
+      expect(render().html).toMatch(/role="alert" data-backup-busy="refused"[^>]*>Finishing background work\. Try again in a moment\.</);
+    } finally { (stop as (() => void) | undefined)?.(); }
+  });
+
   it("shows today's line from an older server, and offers no wait", async () => {
     await readyWith({ busy: false });
     expect(render().html).not.toContain("data-backup-busy");

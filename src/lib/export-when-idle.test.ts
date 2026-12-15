@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createExportWhenIdle, EXPORT_WAIT_MS, type ExportWaitState } from "./export-when-idle";
+import { createExportWhenIdle, EXPORT_WAIT_MS, EXPORT_WAIT_RETRY_MS, type ExportWaitState } from "./export-when-idle";
 
 /** A wait on a clock the test moves, whose export starts are counted and can be held. */
 function fixture(began = true) {
@@ -36,12 +36,19 @@ describe("exporting once the workspace is quiet", () => {
     expect(states).toEqual(["waiting", "starting", "off"]);
   });
 
-  it("goes back to waiting when the server finds it busy again, and starts again later", async () => {
-    const { waiter, starts } = fixture();
+  it("goes back to waiting when the server finds it busy again, and starts again only after a pause", async () => {
+    const { waiter, starts, advance } = fixture();
     waiter.arm();
     waiter.seen(true);
     waiter.finished("busy");
     expect(waiter.state).toBe("waiting");
+    // A look straight after can say quiet while the gate would not: no new export at once.
+    waiter.seen(true);
+    advance(EXPORT_WAIT_RETRY_MS - 1);
+    waiter.seen(true);
+    await settle();
+    expect(starts()).toBe(1);
+    advance(1);
     waiter.seen(true);
     await settle();
     expect(starts()).toBe(2);

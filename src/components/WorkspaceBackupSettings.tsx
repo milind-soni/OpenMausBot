@@ -203,6 +203,8 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS, place, roster = NO
         setExportRequest(null);
         setExportReconnecting(false);
         if (autoDownload.current === exportRequest) autoDownload.current = null;
+        // A waited export that can no longer be followed ends the wait, with its reason below.
+        if (waitRequest.current === exportRequest) { waitRequest.current = null; waiter.finished("done"); }
         setExportJob({ state: "failed", error: missing
           ? t("backup.exportUnavailable")
           : cause instanceof Error ? cause.message : t("backup.exportUnavailable") });
@@ -344,7 +346,9 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS, place, roster = NO
     return layout({ exportRow: null, importRow: <div className="px-4 py-3"><WorkspaceBackupRestartNotice serverRestarts={status.restarts === true} /></div> });
   }
   // Busy bots are not an error: the line is red only for the person just refused.
-  const line = status && !status.busy && !exportPending && reasons ? busyLine(reasons, roster, !place || place.kind === "computer" || place.kind === "cloud") : null;
+  const shown = status && !status.busy && !exportPending && reasons;
+  // Refused, and by now nothing to name (requests still being answered, or done since): the refusal's plain words.
+  const line = shown ? busyLine(reasons, roster, !place || place.kind === "computer" || place.kind === "cloud") ?? (refused ? busyLine([{ kind: "background" }], roster, true) : null) : null;
   const refusedLine = refused && line ? line : null;
   const canWait = Boolean(line) && !waiting && waitState !== "starting";
   const placeLine = (which: "export" | "import") => place ? <><span data-backup-place={which} className="text-ink">{backupPlaceLine(place, which)}</span>{" "}</> : null;
