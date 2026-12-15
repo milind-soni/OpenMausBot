@@ -8291,5 +8291,7 @@
   "point.recording.step.app": "Przełączono na {what}",
   "point.recording.step.point": "Wskazano {what}",
   "point.recording.step.pointHere": "Wskazano tutaj",
-  "native.point.stopRecording": "Zatrzymaj"
+  "native.point.stopRecording": "Zatrzymaj",
+  "point.chip.area": "Obszar",
+  "native.menu.pointAt": "Wskaż coś"
 }

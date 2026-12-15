@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { writeFileAtomic } from "./atomic.ts";
 import { freePortBlock } from "./testing/ports.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
@@ -108,7 +108,7 @@ describe("surface pin provenance against the real server", () => {
     }, Boolean);
     // Chief first makes the seeded bot its team's Chief, which answers a teammate's failed run with a Problems to look at
     // turn of its own on the same slow Claude: its dump would stand in for the turn under test. Stepped down, each dump
-    // is the test's own. Only the first boot finds it a Chief.
+    // is the test's own. Only a home's first boot finds it a Chief.
     const seeded = (await apiOk("GET", "/api/bots?messages=0")).bots.find((bot: any) => bot.chiefOfStaff);
     if (seeded) await apiOk("PATCH", `/api/bots/${seeded.id}`, { chiefOfStaff: false });
   }
@@ -121,6 +121,19 @@ describe("surface pin provenance against the real server", () => {
   }
 
   beforeAll(async () => {
+    boatServer = createServer(async (req, res) => {
+      res.setHeader("content-type", "application/json");
+      const path = new URL(req.url ?? "/", "http://box.fixture").pathname;
+      if (boatDown && path.startsWith("/sandboxes")) { res.statusCode = 503; return res.end(JSON.stringify({ error: "Fixture Boat unavailable" })); }
+      if (path === "/sandboxes") return res.end(JSON.stringify({ sandboxes: [] }));
+      return res.end("{}");
+    });
+    await new Promise<void>(resolve => boatServer.listen(0, "127.0.0.1", resolve));
+    boatApi = `http://127.0.0.1:${(boatServer.address() as { port: number }).port}`;
+  });
+  // A home of its own for every test and every retry of one: a run a failed attempt left cut off would otherwise resume
+  // on the next boot, on the same fixture engine, and its dump would stand in for the turn under test.
+  beforeEach(() => {
     home = mkdtempSync(join(tmpdir(), "omb-surface-pins-"));
     data = join(home, "data");
     ui = join(home, "static");
@@ -135,15 +148,6 @@ describe("surface pin provenance against the real server", () => {
     mkdirSync(join(ui, "assets"), { recursive: true });
     writeFileSync(join(ui, "index.html"), "<title>Surface pins</title>");
     writeFileSync(join(ui, "assets", "test.css"), "body{}");
-    boatServer = createServer(async (req, res) => {
-      res.setHeader("content-type", "application/json");
-      const path = new URL(req.url ?? "/", "http://box.fixture").pathname;
-      if (boatDown && path.startsWith("/sandboxes")) { res.statusCode = 503; return res.end(JSON.stringify({ error: "Fixture Boat unavailable" })); }
-      if (path === "/sandboxes") return res.end(JSON.stringify({ sandboxes: [] }));
-      return res.end("{}");
-    });
-    await new Promise<void>(resolve => boatServer.listen(0, "127.0.0.1", resolve));
-    boatApi = `http://127.0.0.1:${(boatServer.address() as { port: number }).port}`;
     writeFileSync(join(data, "config.json"), JSON.stringify({ instances: { claude: {
       driver: "claudeAgent", config: { cli: join(ROOT, "server/testing/fake-claude-cli.ts") },
       // The first computer call is what reaches the Boat, as with a real model.
@@ -156,9 +160,13 @@ describe("surface pin provenance against the real server", () => {
   afterAll(async () => {
     await stop();
     if (boatServer) await new Promise<void>(resolve => boatServer.close(() => resolve()));
-    if (home) await removeTempDir(home);
   });
-  afterEach(async () => { await stop(); resetTurn(); boatDown = false; });
+  afterEach(async () => {
+    await stop();
+    boatDown = false;
+    if (home) await removeTempDir(home);
+    home = "";
+  });
 
   it("marks a person's thread pin as theirs and clears provenance with the pin", async () => {
     await start();

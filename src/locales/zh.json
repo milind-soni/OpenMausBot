@@ -13112,5 +13112,7 @@
   "point.recording.step.app": "切换到 {what}",
   "point.recording.step.point": "指向 {what}",
   "point.recording.step.pointHere": "指向这里",
-  "native.point.stopRecording": "停止"
+  "native.point.stopRecording": "停止",
+  "point.chip.area": "一个区域",
+  "native.menu.pointAt": "指向某处"
 }
