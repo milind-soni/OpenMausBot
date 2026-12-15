@@ -183,9 +183,18 @@ it("the Team step says what adding it charges today, by the Admin's word for thi
   expect(used).toContain("$40 + tax today, then each month");
   expect(used).not.toContain("Free for");
   // (c) A Cloud that ended: its session's offer is a first Cloud's (7 days on every plan), but adding one starts none.
-  const ended = await step(viewOf({ canAdd: true, trialDays: { team: 0 } }, [...OFFER.plans, { ...team, trialDays: 7 }].map(plan => ({ ...plan, trialDays: 7 }))));
+  const endedView = viewOf({ canAdd: true, trialDays: { team: 0 } }, [...OFFER.plans, { ...team, trialDays: 7 }].map(plan => ({ ...plan, trialDays: 7 })));
+  const ended = await step(endedView);
   expect(ended).toContain("$40 + tax today, then each month");
   expect(ended).not.toContain("Free for");
+  // Its Pro card, too, says today's charge: the Admin gives a Cloud added beside one no trial on a plan of one's own.
+  await act(async () => root?.unmount()); root = null;
+  view = endedView;
+  await mount();
+  expect(host.querySelector("[data-cloud-add='offer']"), "no trial on this sheet").toBeTruthy();
+  const proCard = host.querySelector("[data-plan='pro']")?.textContent ?? "";
+  expect(proCard).toContain("$49 + tax today, then each month");
+  expect(proCard).not.toMatch(/Free for|Start free trial/);
   // An older Admin says nothing: the plan and its monthly price only, no trial and no charge today.
   for (const plans of [[...OFFER.plans, team], [...OFFER.plans, { ...team, trialDays: 1 }]]) {
     const older = await step(viewOf(null, plans));
@@ -203,7 +212,7 @@ it("the Team step says what adding it charges today, by the Admin's word for thi
   await mount();
   expect(card()).not.toMatch(/Free for|today/);
   expect(card()).toContain("Get Team");
-  // A plan of one's own has no trial on another Cloud, whatever the Admin says of Team's: charged today, as before.
+  // A plan of one's own has no trial on another Cloud, whatever the Admin or the offer says: charged today, as before.
   for (const addCloud of [{ canAdd: true, trialDays: { team: 1 } }, null]) {
     const pro = await step(viewOf(addCloud, [...OFFER.plans.map(plan => ({ ...plan, trialDays: 7 })), team]), null, "pro");
     expect(pro).toContain("$49 + tax today, then each month");

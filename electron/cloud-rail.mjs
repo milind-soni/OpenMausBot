@@ -114,23 +114,23 @@ export function railPlaces({ saved, home = null, mine = null, state = null, offe
   return all;
 }
 
-/** What buying another Cloud looks like from a page: no account, address or checkout page, only what the sheet says. */
 /**
- * The plans as ＋ sells another Cloud: a team plan's free trial is the Admin's word on what adding one starts now for this
- * account (`trialDays` from its session's `addTrialDays`; none: charged from today), whatever the offer said, since the offer
- * is a first Cloud's. A team plan it doesn't name (an older Admin names none) has no trial and says nothing of one or of
- * today (`trialUnknown`). Every other plan as the offer has it.
+ * The plans as ＋ sells another Cloud, whatever trial the offer said (an offer is a first Cloud's): a plan of one's own has
+ * none, as the Admin gives none on a Cloud added beside one; a team plan's is the Admin's word on what adding one starts now
+ * for this account (`trialDays` from its session's `addTrialDays`; none: charged from today). A team plan it doesn't name (an
+ * older Admin names none) has no trial and says nothing of one or of today (`trialUnknown`).
  */
 function addPlans(offer, trialDays) {
   if (!offer) return null;
   return { ...offer, plans: offer.plans.map(plan => {
-    if (!CLOUD_TEAM_TIERS.includes(plan.tier)) return plan;
     const { trialDays: _offered, ...rest } = plan;
+    if (!CLOUD_TEAM_TIERS.includes(plan.tier)) return rest;
     if (!trialDays || !Object.hasOwn(trialDays, plan.tier)) return { ...rest, trialUnknown: true };
     return { ...rest, ...(trialDays[plan.tier] > 0 ? { trialDays: trialDays[plan.tier] } : {}) };
   }) };
 }
 
+/** What buying another Cloud looks like from a page: no account, address or checkout page, only what the sheet says. */
 export function addCloudView(state, offer) {
   const connected = state?.status === "connected" ? state : null;
   if (!connected) return { signedIn: false };
