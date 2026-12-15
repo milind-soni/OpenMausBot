@@ -3270,6 +3270,46 @@ describe("restoring the open conversation", () => {
       expect(seen.notice).toEqual({ kind: "thread-gone", botName: "bot-1" });
     });
 
+    it.each(["pending", "saved", "edited during switch", "rejected"])("keeps the writing helper choice across a delayed task switch (%s)", async (timing) => {
+      const { stream } = await boot();
+      stream.send(hello());
+      await settle();
+      const snapshot = Promise.withResolvers<Response>();
+      const patch = vi.fn(() => timing === "rejected"
+        ? Response.json({ error: "refused" }, { status: 403 })
+        : Response.json({ bot: { ...first, helperModel: false } }));
+      vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+        if (path.startsWith("/api/bots/bot-1/tasks/task-b?")) return snapshot.promise;
+        if (init?.method === "PATCH") return patch();
+        return Response.json({ bot: first });
+      });
+      const optOut = () => flushSync(() => dispatch({ type: "updateBot", botId: first.id, patch: { helperModel: false } }));
+      const current = () => seen.bots.find(bot => bot.id === first.id)!;
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        if (timing !== "edited during switch") optOut();
+        flushSync(() => dispatch({ type: "switchTask", botId: first.id, threadId: "task-b" }));
+        await vi.advanceTimersByTimeAsync(0);
+        if (timing === "edited during switch") optOut();
+        if (timing !== "pending") await vi.advanceTimersByTimeAsync(400);
+        expect(patch).toHaveBeenCalledTimes(timing === "pending" ? 0 : 1);
+        const expected = timing === "rejected" ? undefined : false;
+        expect(current().helperModel).toBe(expected);
+        snapshot.resolve(Response.json({ bot: { ...first, threadId: "task-b", ...(timing === "rejected" && { helperModel: false }) } }));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(current().threadId).toBe("task-b");
+        expect(current().helperModel).toBe(expected);
+        if (timing === "saved") {
+          flushSync(() => dispatch({ type: "switchTask", botId: first.id, threadId: first.threadId }));
+          await vi.advanceTimersByTimeAsync(0);
+          expect(current().threadId).toBe(first.threadId);
+          expect(current().helperModel).toBeUndefined();
+        }
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("clears a pictures notice while the next task snapshot is still pending", async () => {
       const { stream } = await boot();
       stream.send(hello());

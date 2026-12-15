@@ -20,7 +20,7 @@ import type { NotificationLogEntry } from "../../shared/notification";
 import { isNotificationFeedAction, reduceNotificationFeed, type NotificationFeedAction } from "./notification-feed";
 import { bumpThreadUpdatedAt, mergeTaskStamps, rewindThreadUpdatedAt } from "./thread-stamps";
 import { botOpensTo, closeTrayUnlessShown, closeUnpinnedTray, dropPendingSwitch, focusSwitchedWait, openBot, openThread, visibleNotificationThread, withRememberedTrayPin } from "./thread-navigation";
-import { patchGroupTask } from "./thread-edits"; import { unreadBeyondFrame, wholeBotFrame } from "./bot-thread-frame";
+import { patchGroupTask, taskPatchFields } from "./thread-edits"; import { unreadBeyondFrame, wholeBotFrame } from "./bot-thread-frame";
 import type { EngineInstall } from "./engine-install"; import { holdRestoredUnread, launchNavigation } from "./read-visible";
 import { leafAfterOptimisticRollback, optimisticMessageId, optimisticUserMessage, sendArrived, sendReconciled } from "./optimistic-send";
 import { patchedGroups, roomAnswers, snapshotPatch } from "./room-frames";
@@ -391,17 +391,6 @@ export type TaskUpdatePatch = Partial<Pick<Task, "modelSelection" | "approvalMod
   link?: string | null;
 };
 
-function taskPatchFields(patch: TaskUpdatePatch): Partial<Task> {
-  const { acknowledgeLocalAuto: _localAck, updateBotDefault: _modelDefault, resetApprovalToAsk, projectId, archivedAt, snoozedUntil, surface, pinned, link, ...fields } = patch;
-  return { ...fields, ...(resetApprovalToAsk ? { approvalMode: "ask", autoApprove: false, alwaysAllow: [] } : {}),
-    ...(projectId === undefined ? {} : { projectId: projectId ?? undefined }),
-    ...(archivedAt === undefined ? {} : { archivedAt: archivedAt ?? undefined }),
-    ...(snoozedUntil === undefined ? {} : { snoozedUntil: snoozedUntil ?? undefined }),
-    ...(surface === undefined ? {} : { surface: surface ?? undefined, surfaceAuto: undefined }),
-    ...(pinned === undefined ? {} : { pinned: pinned ? true : undefined }),
-    ...(link === undefined ? {} : { link: link ?? undefined }) };
-}
-
 function openedUnreadDivider(state: AppState, threadId: string, unread: boolean, messages: readonly Message[], lastReadMessageId?: string, hasMore?: boolean): AppState["unreadDivider"] {
   return unread ? unreadDividerFor(threadId, messages, lastReadMessageId, hasMore) : placeUnreadDivider(state.unreadDivider?.threadId === threadId ? state.unreadDivider : null, threadId, messages, Boolean(hasMore));
 }
@@ -702,7 +691,7 @@ export type Action =
   | { type: "newTask"; botId: string; projectId?: string; cwd?: string; onCreated?: () => void; onError?: (message: string) => void; blankChat?: number }
   | { type: "switchTask"; botId: string; threadId: string; whole?: true; auto?: true; focusWait?: true }
   | { type: "switchTaskFailed"; botId: string; threadId: string }
-  | { type: "taskSwitched"; bot: Bot }
+  | { type: "taskSwitched"; bot: Bot; keepHelperModel?: boolean }
   | { type: "renameTask"; botId: string; threadId: string; title: string }
   | { type: "regenerateTaskTitle"; botId: string; threadId: string; onSettled?: (ok: boolean) => void }
   | { type: "deleteTask"; botId: string; threadId: string }
@@ -1714,7 +1703,7 @@ function reduceApp(state: AppState, action: Action): AppState {
         ...bot,
         ...action.bot,
         computer: action.bot.computer,
-        helperModel: action.bot.helperModel,
+        helperModel: action.keepHelperModel ? bot.helperModel : action.bot.helperModel,
         toolScope: action.bot.toolScope, managedSections: action.bot.managedSections,
         vpsAlias: action.bot.vpsAlias, liveVoice: action.bot.liveVoice, liveOverride: action.bot.liveOverride, newThreadModel: action.bot.newThreadModel,
         messages: action.bot.messages ?? [],
@@ -2076,11 +2065,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [botPatchQueue]);
 
   const dispatch = useMemo(() => {
-    const navigation = new Map<string, number>();
+    const navigation = new Map<string, { keepHelperModel: boolean }>();
     const roomAnswer = roomAnswers(() => stateRef.current, rawDispatch);
     const olderPagesInFlight = new Set<string>();
     const newTaskOnce = createNewTaskOnce(), runNewChat = createNewChat({ state: () => store.getState(), rawDispatch, dispatch: (action) => wrapped(action), showError: (error) => showError(error),
-      settled: (botId, threadId) => waitForExecutionSettings(stateRef.current.bots.filter((bot) => bot.id === botId), threadId), navigated: (botId) => navigation.set(botId, (navigation.get(botId) ?? 0) + 1), create: (botId, projectId, sendId) => botPatchQueue.flush(botId).then(() => api<{ bot: Bot }>(`/api/bots/${botId}/tasks`, { method: "POST", body: JSON.stringify({ projectId, sendId }) })), prepare: (botId, projectId, sendId) => botPatchQueue.flush(botId).then(() => api<{ prepared?: string | null }>(`/api/bots/${botId}/tasks`, { method: "POST", body: JSON.stringify({ projectId, sendId, select: false, prepare: true }) })), discard: (botId, threadId) => api(`/api/bots/${botId}/prepared-tasks/${threadId}`, { method: "DELETE" }) });
+      settled: (botId, threadId) => waitForExecutionSettings(stateRef.current.bots.filter((bot) => bot.id === botId), threadId), navigated: (botId) => navigation.delete(botId), create: (botId, projectId, sendId) => botPatchQueue.flush(botId).then(() => api<{ bot: Bot }>(`/api/bots/${botId}/tasks`, { method: "POST", body: JSON.stringify({ projectId, sendId }) })), prepare: (botId, projectId, sendId) => botPatchQueue.flush(botId).then(() => api<{ prepared?: string | null }>(`/api/bots/${botId}/tasks`, { method: "POST", body: JSON.stringify({ projectId, sendId, select: false, prepare: true }) })), discard: (botId, threadId) => api(`/api/bots/${botId}/prepared-tasks/${threadId}`, { method: "DELETE" }) });
     let creatingBot = false;
     let noticeTimer: ReturnType<typeof setTimeout> | undefined;
     const showError = (e: unknown) => { if (isBotLimitRefusal(e)) return; if (isNoAiRefusal(e)) wrapped({ type: "notice", notice: { kind: "note", botName: null, text: e.message } }); else rawDispatch({ type: "error", message: e instanceof Error ? e.message : String(e) }); };
@@ -2703,7 +2692,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         case "switchTask": {
           const settle: ((failure: string | null) => void) | null = action.type === "newTask" ? newTaskOnce(action, () => dispatch(action)) : () => {};
           if (!settle) break;
-          const revision = (navigation.get(action.botId) ?? 0) + 1;
+          const revision = { keepHelperModel: botPatchQueue.overlayFor(action.botId).helperModel !== undefined };
           navigation.set(action.botId, revision);
           const selectedAtStart = selectionRevision.current;
           const ready = action.type === "newTask" ? botPatchQueue.flush(action.botId) : Promise.resolve();
@@ -2716,7 +2705,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               if (!r?.bot) { if (action.type === "switchTask") rawDispatch({ type: "switchTaskFailed", botId: action.botId, threadId: action.threadId }); return; }
               const selectsAfterCreation = action.type === "newTask" && action.cwd !== undefined;
               if (selectsAfterCreation && selectionRevision.current !== selectedAtStart) return;
-              dispatch({ type: "taskSwitched", bot: r.bot });
+              dispatch({ type: "taskSwitched", bot: r.bot, keepHelperModel: revision.keepHelperModel });
               if (selectsAfterCreation) rawDispatch({ type: "select", id: action.botId });
               else if (action.type === "switchTask" && action.focusWait && selectionRevision.current === selectedAtStart)
                 focusSwitchedWait(rawDispatch, store.getState(), action.botId, action.threadId, action.whole ? undefined : dispatch);
@@ -2797,6 +2786,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           break;
         case "updateBot": {
           if (botBeforeUpdate) {
+            const switching = navigation.get(action.botId);
+            if (switching && action.patch.helperModel !== undefined) switching.keepHelperModel = true;
             botPatchQueue.enqueue(action.botId, action.patch, botBeforeUpdate);
           }
           break;
