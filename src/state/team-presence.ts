@@ -60,13 +60,13 @@ export function useThreadPresence(threadId: string | null | undefined): { here: 
 }
 
 /** The conversation in front of the person when it is one others can read too: a team bot's shared chat or a group
- * chat. Null for a private chat, a member's own MausBot, and anywhere that is not a chat. */
-export function sharedThreadOf(state: Pick<AppState, "activeView" | "selectedId" | "bots" | "groups">): string | null {
+ * chat. Null for a private chat, a blank new chat, a member's own MausBot, and anywhere that is not a chat. */
+export function sharedThreadOf(state: Pick<AppState, "activeView" | "selectedId" | "bots" | "groups" | "newChat">): string | null {
   if (state.activeView !== "chat") return null;
   const group = state.groups.find((one) => one.id === state.selectedId);
   if (group) return group.threadId;
   const bot = state.bots.find((one) => one.id === state.selectedId);
-  if (!bot || bot.defaultBot?.person) return null;
+  if (!bot || bot.defaultBot?.person || state.newChat?.botId === bot.id) return null;
   const threadId = bot.switchingTo ?? bot.threadId;
   return bot.tasks?.find((task) => task.threadId === threadId)?.private === true ? null : threadId;
 }
@@ -75,7 +75,7 @@ const newTab = () => (globalThis.crypto?.randomUUID?.() ?? `${Date.now().toStrin
 
 /** On a team whose server says who is here: keeps the server told which shared conversation this window shows, and keeps
  * what it says back. */
-export function useTeamPresence(state: Pick<AppState, "activeView" | "selectedId" | "bots" | "groups">): void {
+export function useTeamPresence(state: Pick<AppState, "activeView" | "selectedId" | "bots" | "groups" | "newChat">): void {
   const team = useTeamPeople();
   const supported = team?.presence === true;
   const open = supported ? sharedThreadOf(state) : null;

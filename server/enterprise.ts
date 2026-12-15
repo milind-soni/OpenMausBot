@@ -84,6 +84,10 @@ export interface WorkspaceAccessOptions {
   cookieName: string;
   closeSessionStreams(sessionId: string): void;
   entitled(): boolean;
+  /** The `chrome-extension://` origins whose copy of MausBot may redeem an app grant here. */
+  extensionOrigins?(): ReadonlySet<string>;
+  /** This workspace's description, returned with an app session. */
+  environment?(): unknown;
   env?: NodeJS.ProcessEnv;
   fetchImpl?: typeof fetch;
   now?: () => number;

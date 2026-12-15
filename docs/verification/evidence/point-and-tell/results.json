@@ -1,0 +1,38 @@
+[
+  {
+    "skin": "midnight",
+    "reply": "The selected review card is ready.",
+    "retained": [],
+    "overflow": false,
+    "crop": {
+      "width": 440,
+      "height": 370,
+      "region": {
+        "x": 160,
+        "y": 150,
+        "width": 440,
+        "height": 370
+      },
+      "bytes": 6529,
+      "originalBytes": 15277
+    }
+  },
+  {
+    "skin": "daylight",
+    "reply": "The selected review card is ready.",
+    "retained": [],
+    "overflow": false,
+    "crop": {
+      "width": 440,
+      "height": 370,
+      "region": {
+        "x": 160,
+        "y": 150,
+        "width": 440,
+        "height": 370
+      },
+      "bytes": 6529,
+      "originalBytes": 15277
+    }
+  }
+]

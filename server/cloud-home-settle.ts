@@ -1,11 +1,10 @@
 // Settles a Cloud home's people before anything is served or any routine runs: who the owner is (cloud-owner.ts),
-// which routines a bot made from outside, which an earlier version left nobody's, and whether anyone but the owner has
-// ever used it (cloud-sharing.ts).
+// which routines a bot made where a Bot API key wrote, which an earlier version left nobody's, and whether anyone but
+// the owner has ever used it (cloud-sharing.ts).
 import type { createCloudRoutineAuthors } from "./cloud-lending.ts";
 import { recordCloudSharing, settleCloudOwnership, type CloudOwnership, type CloudOwnershipOptions } from "./cloud-owner.ts";
 import { approvalShape, createdShape, ownersRoutinesMadeInChat, routinesKeptAtSharing, type OwnersRoutinesInput } from "./cloud-routine-level.ts";
 import { CLOUD_OUTSIDE_KEY, cloudShared } from "./cloud-sharing.ts";
-import { outsideEvent } from "./host/outside-lineage.ts";
 import { routineOf } from "./routine-list.ts";
 import type { asSchedule } from "./routine-requests.ts";
 import type { RoutineManager } from "./routines.ts";
@@ -47,15 +46,14 @@ export function settleCloudHome(deps: CloudHomeSettleDeps): { solo(): boolean; s
   const routineById = (id: string) => routineOf(deps.routines(), id);
   const shapeOf = (id: string) => { const routine = routineById(id); return routine ? approvalShape(routine) : undefined; };
   const thread = (threadId: string) => store.botByThread(threadId) || store.groupByThread(threadId) ? store.messagesFor(threadId) : [];
-  const webhookRuns = new Set((deps.routines()?.listRuns() ?? []).flatMap((run) => outsideEvent(run) && run.threadId ? [run.threadId] : []));
-  const outsideThread = (threadId: string, lines: readonly Message[] = thread(threadId)) => webhookRuns.has(threadId) || lines.some((line) => line.webhookPost || line.via === "api");
-  /** Every conversation once: who wrote and answered, the owner's card approvals, and the routines a webhook-driven conversation made or changed. */
+  const apiThread = (threadId: string, lines: readonly Message[] = thread(threadId)) => lines.some((line) => line.via === "api");
+  /** Every conversation once: who wrote and answered, the owner's card approvals, and the routines a conversation a Bot API key wrote in made or changed. */
   const search = () => {
     const senders = new Set<string>(), answerers = new Set<string>(), outside = new Set<string>();
     const approvals: Array<[string, string, string]> = [];
     for (const threadId of new Set([...store.bots.flatMap((bot) => store.tasks(bot.id).map((task) => task.threadId)), ...store.groups.map((group) => group.threadId)])) {
       const lines = store.messagesFor(threadId);
-      const driven = outsideThread(threadId, lines);
+      const driven = apiThread(threadId, lines);
       for (const line of lines) {
         const sender = deps.linePersonKey(line);
         if (sender) senders.add(sender);
@@ -105,7 +103,7 @@ export function settleCloudHome(deps: CloudHomeSettleDeps): { solo(): boolean; s
 
   const record = { file: deps.file, machineId: deps.machineId, log: deps.log };
   const keep = () => {
-    for (const id of routinesKeptAtSharing({ ...level, routines: deps.routines()?.listRoutines() ?? [], outsideThread: (threadId) => outsideThread(threadId) })) {
+    for (const id of routinesKeptAtSharing({ ...level, routines: deps.routines()?.listRoutines() ?? [], apiThread: (threadId) => apiThread(threadId) })) {
       authors.wrote(id, deps.ownerKey);
     }
   };
@@ -115,7 +113,7 @@ export function settleCloudHome(deps: CloudHomeSettleDeps): { solo(): boolean; s
     // Someone but the owner first appeared since a start that found only the owner: what exists now was made by the owner alone.
     if (ownership.soloBefore && !ownership.restoring) keep();
     recordCloudSharing(record, { sharedSince: Date.now() });
-    deps.log("cloud home: someone besides the owner has used this Cloud, so what they or a webhook start runs confined from now on");
+    deps.log("cloud home: someone besides the owner has used this Cloud, so what they start runs confined from now on");
   } else if (solo && found) {
     recordCloudSharing(record, { peopleChecked: true });
   }
