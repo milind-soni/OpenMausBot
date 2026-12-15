@@ -139,24 +139,24 @@ describe("harness HTTP API", () => {
       const token = await mintTestCapability(BASE, bot.id, bot.threadId, { kind: "connectors" });
       const held = connectorRelayCalls.length;
       fx.connectorBrokerConnectedGate = gate;
-      const replied = new Promise<void>((resolve) => {
-        client = request(`${BASE}/api/internal/connectors/mcp`, {
-          method: "POST",
-          headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
-        });
-        client.on("response", () => resolve());
-        client.on("error", () => resolve());
-        client.end(JSON.stringify({
-          jsonrpc: "2.0",
-          id: 7,
-          method: "tools/call",
-          params: { name: "GMAIL_SEND_EMAIL", arguments: {} },
-        }));
+      client = request(`${BASE}/api/internal/connectors/mcp`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
       });
+      client.on("error", () => {});
+      client.end(JSON.stringify({
+        jsonrpc: "2.0",
+        id: 7,
+        method: "tools/call",
+        params: { name: "GMAIL_SEND_EMAIL", arguments: {} },
+      }));
       await gate.entered;
-      client?.destroy();
+      client.destroy();
+      // The caller's FIN must reach the server's loop before the parked slugs read may resume.
+      await new Promise((resolve) => setTimeout(resolve, 250));
       gate.release();
-      await replied;
+      const resumed = (row: any) => row.botId === bot.id && row.tool === "GMAIL_SEND_EMAIL" && row.decision === "auto-approved";
+      expect((await waitForConnectorRows(resumed)).some(resumed)).toBe(true);
       await new Promise((resolve) => setTimeout(resolve, 500));
       expect(connectorRelayCalls.length).toBe(held);
     } finally {
