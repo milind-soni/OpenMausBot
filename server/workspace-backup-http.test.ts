@@ -539,6 +539,14 @@ it("refuses a direct export and a restore with a 409 that keeps the English and 
   expect(archive.commit).not.toHaveBeenCalled();
 });
 
+it("names in a refused export job only what the person may see", async () => {
+  await listenBusy([{ kind: "turn", botId: "someone-elses", waitingOnPerson: false }, { kind: "turn", botId: "vic", waitingOnPerson: false }, { kind: "group", groupId: "private-room" }]);
+  const path = `/api/workspace-backup/export-jobs/${randomUUID()}`;
+  expect((await post(path, { password: PASSWORD })).status).toBe(202);
+  await expect.poll(async () => (await get(path)).json(), { timeout: 10_000 }).toEqual({ state: "failed", error: OLD_BUSY_LINE, code: "workspace-busy",
+    reasons: [{ kind: "turn", botId: "vic", waitingOnPerson: false }, { kind: "unseen", count: 2 }] });
+});
+
 it("ends a refused export job failed with the English, the code and the reasons", async () => {
   await listenBusy([{ kind: "background" }]);
   const path = `/api/workspace-backup/export-jobs/${randomUUID()}`;

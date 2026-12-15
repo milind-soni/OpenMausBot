@@ -14,7 +14,8 @@ vi.mock("react", async (original) => ({ ...await original<typeof import("react")
   useEffect: (effect: EffectCallback) => { fixture.effects.push(effect); },
 }));
 vi.mock("@/state/store", () => ({ api: fixture.api }));
-import { WorkspaceBackupRecovery, WorkspaceBackupRestartNotice, WorkspaceBackupSettings, WorkspaceBackupSummaryView } from "./WorkspaceBackupSettings";
+import { statusPollDelay, WorkspaceBackupRecovery, WorkspaceBackupRestartNotice, WorkspaceBackupSettings, WorkspaceBackupSummaryView } from "./WorkspaceBackupSettings";
+import { computerPagePlace } from "./settings/settings-place";
 
 type Node = ReactElement<{ children?: ReactNode; type?: string; disabled?: boolean; value?: string; onChange?: (event: unknown) => void; onSubmit?: (event: unknown) => void; onClick?: () => void }>;
 function nodes(value: ReactNode): Node[] {
@@ -473,6 +474,28 @@ describe("Settings full backups: where and what it waits for", () => {
     expect(html).toContain("This restores the backup onto Work.");
   });
 
+  it("on this computer's page names the place the header names: a workspace with its own folder or a named profile by its name", async () => {
+    const cases: Array<[Parameters<typeof computerPagePlace>[0], string, string]> = [
+      // This computer itself, before and after main says so, and a profile that keeps the computer's name.
+      [null, "This saves a backup of this computer.", "This restores the backup onto this computer."],
+      [{ local: true, name: "This computer" }, "This saves a backup of this computer.", "This restores the backup onto this computer."],
+      [{ local: true, name: "This computer", profile: "default" }, "This saves a backup of this computer.", "This restores the backup onto this computer."],
+      // A workspace of its own data folder: the header says "For APRS Chat", and so must the REPLACE dialog.
+      [{ local: true, name: "APRS Chat", localPath: "/Users/me/APRS Chat" }, "This saves a backup of APRS Chat.", "This restores the backup onto APRS Chat."],
+      [{ local: true, name: "Work", profile: "work", profileName: "Work" }, "This saves a backup of Work.", "This restores the backup onto Work."],
+    ];
+    for (const [state, exported, imported] of cases) {
+      fixture.values = []; fixture.refs = [];
+      settingsProps = { place: computerPagePlace(state), roster };
+      await readyWith({ busy: false, reasons: [] });
+      const html = render().html;
+      expect(html, JSON.stringify(state)).toContain(exported);
+      expect(html, JSON.stringify(state)).toContain(imported);
+      open("import");
+      expect(render().html).toMatch(new RegExp(`data-backup-place="import"[^>]*>${imported.replace(/\./g, "\\.")}<`));
+    }
+  });
+
   it("names what it waits for in the quiet hint colour before anyone clicks, and offers to export when they finish", async () => {
     settingsProps = { place: CLOUD, roster };
     await readyWith({ busy: false, reasons: [{ kind: "turn", botId: "vic", waitingOnPerson: false }, { kind: "turn", botId: "eric", waitingOnPerson: true }, { kind: "turn", botId: "mike", waitingOnPerson: true }] });
@@ -525,6 +548,58 @@ describe("Settings full backups: where and what it waits for", () => {
       await flush();
       expect(render().html).toMatch(/role="alert" data-backup-busy="refused"[^>]*>Finishing background work\. Try again in a moment\.</);
     } finally { (stop as (() => void) | undefined)?.(); }
+  });
+
+  it("says a restore's refusal in red in its own step, and never an export's refused before", async () => {
+    settingsProps = { place: CLOUD, roster };
+    await readyWith({ busy: false, reasons: [] });
+    // An export refused first: red in the row only.
+    open("export");
+    typePassword();
+    fixture.api.mockResolvedValueOnce({ state: "running" });
+    submit(formOf("backup-export")); await flush();
+    const reasons = [{ kind: "turn", botId: "vic", waitingOnPerson: false }];
+    fixture.api.mockResolvedValueOnce({ state: "failed", error: OLD_BUSY_LINE, code: "workspace-busy", reasons }).mockResolvedValueOnce({ busy: false, reasons });
+    render();
+    const stop = fixture.effects[1]() as (() => void) | undefined;
+    await flush();
+    stop?.();
+    // Then the restore step of an uploaded backup.
+    const file = new File(["encrypted fixture"], "fixture.ombbackup");
+    open("import");
+    render().nodes.find((one) => one.props.type === "file")!.props.onChange!({ target: { files: [file] } });
+    change(render().nodes.filter((one) => one.props.type === "password")[0], "correct horse battery");
+    fixture.api.mockResolvedValueOnce(whole(file)).mockResolvedValueOnce({ state: "ready", id: "stage-id", summary });
+    submit(formOf("backup-import")); await flush();
+    const restoreStep = () => { const html = render().html; return html.slice(html.indexOf("Type REPLACE to confirm")); };
+    expect(restoreStep()).not.toContain("Waiting for Vic to finish.");
+    change(render().nodes.filter((one) => one.type === "input" && !one.props.type)[0], "REPLACE");
+    fixture.api.mockRejectedValueOnce(Object.assign(new Error(OLD_BUSY_LINE), { status: 409, body: { error: OLD_BUSY_LINE, code: "workspace-busy", reasons } }));
+    render().nodes.find((one) => one.type === "button" && one.props.children === "Replace installation")!.props.onClick!(); await flush();
+    expect(restoreStep()).toMatch(/role="alert"[^>]*>Waiting for Vic to finish\.</);
+  });
+
+  it("looks again less often after looks that failed, and as usual once one works", async () => {
+    expect([0, 1, 2, 3, 4, 10].map(statusPollDelay)).toEqual([5_000, 10_000, 20_000, 40_000, 60_000, 60_000]);
+    await readyWith({ busy: false, reasons: [{ kind: "background" }] });
+    vi.useFakeTimers();
+    try {
+      const looks = () => fixture.api.mock.calls.filter(([path]) => path === "/api/workspace-backup/status").length;
+      const before = looks();
+      fixture.api.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce({ busy: false, reasons: [{ kind: "background" }] }).mockResolvedValue({ busy: false, reasons: [{ kind: "background" }] });
+      render();
+      const stop = fixture.effects[2]() as () => void;
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(looks() - before).toBe(1);
+      // Failed: the next look waits ten seconds, not five.
+      await vi.advanceTimersByTimeAsync(9_000);
+      expect(looks() - before).toBe(1);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(looks() - before).toBe(2);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(looks() - before).toBe(3);
+      stop();
+    } finally { vi.useRealTimers(); fixture.api.mockReset(); }
   });
 
   it("shows today's line from an older server, and offers no wait", async () => {

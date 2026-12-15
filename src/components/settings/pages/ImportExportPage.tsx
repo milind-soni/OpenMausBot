@@ -27,8 +27,9 @@ function useBusyRoster(): BusyRoster {
   const bots = useStoreSelector((state) => state.bots);
   const groups = useStoreSelector((state) => state.groups);
   return useMemo(() => ({
-    bots: new Map(bots.filter((bot) => !bot.hidden).map((bot) => [bot.id, bot.name])),
-    groups: new Map(groups.map((group) => [group.id, groupDisplayName(group)])),
+    // A page drawn before the first snapshot has neither list yet.
+    bots: new Map((bots ?? []).filter((bot) => !bot.hidden).map((bot) => [bot.id, bot.name])),
+    groups: new Map((groups ?? []).map((group) => [group.id, groupDisplayName(group)])),
   }), [bots, groups]);
 }
 

@@ -73,9 +73,14 @@ const NO_ROSTER: BusyRoster = { bots: new Map(), groups: new Map() };
 
 /** Which place a backup is made of or restored onto, as the page's header names it ("For My Cloud"). */
 export function backupPlaceLine(place: SettingsPlace, which: "export" | "import"): string {
-  // This computer's own unnamed workspace: its name is the capitalised "This computer".
-  if (place.kind === "computer" && !place.named) return t(which === "export" ? "backup.place.exportComputer" : "backup.place.importComputer");
+  // Only where the header itself says This computer: a workspace or profile of this computer's is named as it is there.
+  if (place.kind === "computer" && place.name === t("rail.thisComputer")) return t(which === "export" ? "backup.place.exportComputer" : "backup.place.importComputer");
   return t(which === "export" ? "backup.place.export" : "backup.place.import", { place: place.name });
+}
+
+/** How long before the next look at status, after `failures` looks in a row that failed. */
+export function statusPollDelay(failures: number): number {
+  return Math.min(EXPORT_WAIT_POLL_MS * 2 ** failures, 60_000);
 }
 
 /** A refusal because the workspace was not quiet: what it waits for, from a server that says. */
@@ -114,8 +119,8 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS, place, roster = NO
   const [importing, setImporting] = useState(false);
   const [more, setMore] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
-  /** The person was just refused because the workspace was busy: its line is red until it is quiet. */
-  const [refused, setRefused] = useState(false);
+  /** The person was just refused because the workspace was busy (by which action): its line is red until it is quiet. */
+  const [refused, setRefused] = useState<"export" | "restore" | null>(null);
   const [waitState, setWaitState] = useState<ExportWaitState>("off");
   /** The export dialog was opened to export once the workspace is quiet. */
   const [waitDialog, setWaitDialog] = useState(false);
@@ -175,7 +180,7 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS, place, roster = NO
             setExportJob(null);
           }
           waiter.finished(busyReasons ? "busy" : "done");
-        } else if (busyReasons) setRefused(true);
+        } else if (busyReasons) setRefused("export");
         if (autoDownload.current === exportRequest) {
           autoDownload.current = null;
           if (job.state === "ready") {
@@ -224,7 +229,7 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS, place, roster = NO
     try { await work(); }
     catch (cause) {
       const busyReasons = busyRefusalOf((cause as { body?: unknown } | null)?.body);
-      if (alive.current && busyReasons) { setStatus((current) => current && { ...current, reasons: busyReasons }); setRefused(true); }
+      if (alive.current && busyReasons) { setStatus((current) => current && { ...current, reasons: busyReasons }); setRefused(operation === "restore" ? "restore" : "export"); }
       else if (alive.current && (cause as { name?: string } | null)?.name !== "AbortError") setError(backupErrorText(cause));
     }
     finally { lock.current = false; if (alive.current) setBusy(null); }
@@ -257,9 +262,9 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS, place, roster = NO
   const exportBackup = () => {
     if (!validPassword(exportPassword) || exportPassword !== confirmPassword) return;
     // Asked for up front; the export itself starts once the workspace is quiet, while this page stays open.
-    if (waitDialog) { waitPassword.current = exportPassword; closeExport(); setRefused(false); waiter.arm(); return; }
+    if (waitDialog) { waitPassword.current = exportPassword; closeExport(); setRefused(null); waiter.arm(); return; }
     return perform("export", async () => {
-      setRefused(false);
+      setRefused(null);
       // Exported by hand: a wait for the same export ends, so it never makes a second.
       waiter.cancel();
       if (await requestExport(exportPassword)) closeExport();
@@ -326,15 +331,17 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS, place, roster = NO
   const watching = Array.isArray(reasons) && (reasons.length > 0 || waiting);
   useEffect(() => {
     if (!watching) return;
-    const timer = setInterval(() => {
-      void api<BackupStatus>("/api/workspace-backup/status", { background: !waiting, timeoutMs: 10_000 }).then((next) => {
-        if (!alive.current) return;
-        setStatus(next);
-        if (!next.reasons?.length) setRefused(false);
-      // Unanswered, it is not quiet; a wait still gives up on time.
-      }, () => waiter.seen(false));
-    }, EXPORT_WAIT_POLL_MS);
-    return () => clearInterval(timer);
+    // One look at a time; after a look that failed, longer between looks (up to a minute), back to the usual once one works.
+    let stopped = false, failures = 0, timer: ReturnType<typeof setTimeout>;
+    const look = () => void api<BackupStatus>("/api/workspace-backup/status", { background: !waiting, timeoutMs: 10_000 }).then((next) => {
+      failures = 0;
+      if (stopped || !alive.current) return;
+      setStatus(next);
+      if (!next.reasons?.length) setRefused(null);
+    // Unanswered, it is not quiet; a wait still gives up on time.
+    }, () => { failures++; waiter.seen(false); }).finally(() => { if (!stopped) timer = setTimeout(look, statusPollDelay(failures)); });
+    timer = setTimeout(look, EXPORT_WAIT_POLL_MS);
+    return () => { stopped = true; clearTimeout(timer); };
   }, [watching, waiting, waiter]);
   // Each fresh look tells a waiting export whether the workspace is quiet now (and whether it has waited too long).
   const quiet = Boolean(status && Array.isArray(reasons) && !reasons.length && !status.busy && !status.pendingRestore) && !exportPending && busy === null;
@@ -429,7 +436,8 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS, place, roster = NO
           <SettingsField label={t("backup.confirmReplace")}>
             <input value={confirmation} autoComplete="off" spellCheck={false} disabled={disabled} onChange={(event) => setConfirmation(event.target.value)} className={SETTINGS_INPUT} />
           </SettingsField>
-          {(error ?? refusedLine) && <p role="alert" className="break-words text-[12px] leading-4 text-danger">{error ?? refusedLine}</p>}
+          {/* Only a restore's own refusal: an export refused earlier is the row's to say. */}
+          {(error ?? (refused === "restore" ? refusedLine : null)) && <p role="alert" className="break-words text-[12px] leading-4 text-danger">{error ?? refusedLine}</p>}
           <div className="flex items-center justify-end gap-2">
             <button type="button" className="ui-button" onClick={closeImport}>{t("common.cancel")}</button>
             <button type="button" disabled={disabled || confirmation !== "REPLACE"} onClick={() => void restoreBackup()}
