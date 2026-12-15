@@ -473,6 +473,15 @@ describe("an answer passed on by another bot", () => {
     expect(theirs.routing.answersInstead({ sender: FUCHS, senderThreadId: "inbox", senderNode: { id: "root", carrying: [onlyPerson.id] } as HandoffView, target: DACHS })).toBeUndefined();
   });
 
+  it("names no question for a turn whose late answer the relay refuses once the person answered", () => {
+    const w = world({ wentToPerson: { as_1: "settled" } });
+    const node = parked(w);
+    const turn = { id: "root", carrying: [node.id] } as HandoffView;
+    expect(w.routing.answersInstead({ sender: FUCHS, senderThreadId: "inbox", senderNode: turn, target: DACHS, threadId: "other-work" })).toBeUndefined();
+    expect(w.answeredNodes).toEqual([]);
+    expect(w.rows("inbox")).toEqual([]);
+  });
+
   it("takes the requester's message to the thread its earlier work waits in as the answer, in a later turn and unnamed", async () => {
     const w = world();
     const node = parked(w);

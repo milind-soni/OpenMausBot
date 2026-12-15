@@ -203,8 +203,14 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
 
   const onlyPersonAnswers = (pick: Waiting): boolean => personOnly(pick.node?.question ?? pick.question) && !pick.node?.cards?.length;
 
+  /** A question the turn carried went to the person when it was left unanswered, and the work moved on since: a late
+   * answer from that turn is not a second one, nor an answer to a later question, nor a message into the work. */
+  const lateAnswer = (input: { senderNode?: HandoffView; target: BotRecord }): HandoffView | undefined =>
+    input.senderNode?.carrying?.map((id) => deps.node(id)).find((node) => node?.botId === input.target.id && deps.wentToPerson(node.id) === "settled");
+
   function answersInstead(input: { sender: BotRecord; senderThreadId: string; senderNode?: HandoffView; target: BotRecord; answers?: string;
     threadId?: string; selected?: boolean; sentThisTurn?: ReadonlySet<string> }): { threadId: string; question: string } | undefined {
+    if (lateAnswer(input)) return undefined;
     const pick = relayedTo(input);
     return pick && !onlyPersonAnswers(pick) ? { threadId: pick.threadId, question: pick.question } : undefined;
   }
@@ -226,9 +232,7 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
       return peerDeliveryReceipt({ botId: target.id, botName: target.name, outcome: "failed",
         detail: `only the person can answer "${pick.question}": it waits on them where it was asked, and a teammate's answer doesn't settle it. Tell them where it is if they ask` });
     }
-    // A question the turn carried went to the person when it was left unanswered, and the work moved on since: a late
-    // answer from that turn is not a second one, nor an answer to a later question, nor a message into the work.
-    const late = input.senderNode?.carrying?.map((id) => deps.node(id)).find((node) => node?.botId === target.id && deps.wentToPerson(node.id) === "settled");
+    const late = lateAnswer(input);
     if (late) {
       return peerDeliveryReceipt({ botId: target.id, botName: target.name, outcome: "failed", threadId: late.threadId,
         detail: `${target.name}'s question went to the person because it was not answered in time, and it was answered there; nothing was sent` });
