@@ -95,9 +95,16 @@ function callDeadline(label: string, timeoutMs: number | undefined, signal: Abor
 function deadlineRun(deadline: CallDeadline, run: (signal: AbortSignal) => Promise<unknown>): Promise<unknown> {
   if (deadline.own.aborted) return Promise.reject(deadline.timedOut);
   return new Promise((resolve, reject) => {
-    const timedOut = () => reject(deadline.timedOut);
-    deadline.own.addEventListener("abort", timedOut, { once: true });
-    run(deadline.limit).then(resolve, reject).finally(() => deadline.own.removeEventListener("abort", timedOut));
+    const done = () => deadline.limit.removeEventListener("abort", onAbort);
+    const onAbort = () => {
+      done();
+      reject(deadline.own.aborted ? deadline.timedOut : deadline.limit.reason);
+    };
+    deadline.limit.addEventListener("abort", onAbort, { once: true });
+    run(deadline.limit).then(
+      (value) => { done(); resolve(value); },
+      (error: unknown) => { done(); reject(error); },
+    );
   });
 }
 

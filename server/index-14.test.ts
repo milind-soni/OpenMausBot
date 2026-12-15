@@ -153,7 +153,6 @@ describe("harness HTTP API", () => {
           params: { name: "GMAIL_SEND_EMAIL", arguments: {} },
         }));
       });
-      // The route is parked on the managed broker's slugs read; the caller going away here is the window to cover.
       await gate.entered;
       client?.destroy();
       gate.release();
