@@ -78,3 +78,17 @@ export function cleanSuggestion(raw: string | null | undefined): string | null {
   if (text.length > SUGGESTION_MAX_CHARS || words(text) > SUGGESTION_MAX_WORDS + 2) return null;
   return text;
 }
+
+/** The most suggestions one request may ask for (the phones show up to three chips). */
+export const SUGGESTION_MAX_COUNT = 3;
+
+/** The model's answer as up to `count` different short lines, one per line it wrote. */
+export function cleanSuggestions(raw: string | null | undefined, count: number): string[] {
+  const kept = new Map<string, string>();
+  for (const line of (raw ?? "").split("\n")) {
+    const text = cleanSuggestion(line);
+    if (text && !kept.has(text.toLowerCase())) kept.set(text.toLowerCase(), text);
+    if (kept.size >= count) break;
+  }
+  return [...kept.values()];
+}
