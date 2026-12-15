@@ -65,7 +65,7 @@ export async function openOwnerSession(target, fetchImpl, { label = SESSION_LABE
  *   home: () => { origin: string, grant: () => Promise<{ origin: string, code: string }> } | null,
  *   cookieFetch: typeof fetch,
  *   reconnect: (origin: string) => Promise<boolean>,
- *   power: { asleep(): boolean },
+ *   power: { asleep(): boolean, hold?(): void },
  *   file: () => string,
  *   window: () => { isDestroyed(): boolean, webContents: { send(channel: string, value: unknown): void, mainFrame: { url: string } } } | null,
  *   localOrigin: () => string,

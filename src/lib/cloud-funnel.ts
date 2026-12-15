@@ -1,8 +1,7 @@
-import type { CloudAccountState, CloudCheckoutOutcome } from "../../electron/cloud-account.mjs";
 import { track } from "./analytics";
 import type { CloudAddRequest, CloudWebHop } from "./cloud-add-web";
 import { allow } from "./analytics-allowlist";
-import { CLOUD_SOURCES, cloudPlanView, sharedTrialDays, type CloudAddView } from "./cloud-plan";
+import { CLOUD_SOURCES, cloudPlanView, sharedTrialDays, type CloudAccountState, type CloudAddView, type CloudCheckoutOutcome } from "./cloud-plan";
 
 type Stage = CloudAddView["kind"] | "email" | "code" | "done";
 type Step = "compared" | "entered" | "screen" | "plan_selected" | "signin_requested" | "code_requested" | "code_resent" | "code_sent" | "code_submitted"

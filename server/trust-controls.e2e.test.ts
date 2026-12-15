@@ -440,6 +440,29 @@ it("sends 35 in a day at Full access with no sending rule, with no refusal and n
   for (const thread of threads) expect((await cards(thread)).filter((row: any) => row.card?.outboundRequest), "no card waits on anyone").toEqual([]);
 }, 90_000);
 
+it("refuses sandbox code in a scheduled run and lets it use a direct app tool", async () => {
+  const b = noRuleBot;
+  expect((await api("PATCH", `/api/bots/${b.id}`, { modelSelection: { instanceId: "gmailFixture", model: "claude-sonnet-5" }, threadId: b.threadId })).status).toBe(200);
+  const plan = join(fixture.info.dataDir, "gmail-plan.json");
+  writeFileSync(plan, JSON.stringify({ [b.id]: {
+    steps: [
+      { server: "composio", tool: "COMPOSIO_REMOTE_WORKBENCH", arguments: { code_to_execute: "print(1)" }, expectError: true },
+      { server: "composio", tool: "GMAIL_FETCH_EMAILS", arguments: {} },
+    ],
+    reply: "Checked the inbox.",
+  } }));
+  const before = relayed.length;
+  const created = await api("POST", "/api/routines", { name: "Inbox check", prompt: "Check my inbox.", botId: b.id, schedule: { type: "once", at: Date.now() + 1_000 } });
+  expect(created.status).toBe(201);
+  const run = async () => (await api("GET", "/api/routines")).body.runs.find((item: any) => item.routineId === created.body.routine.id);
+  await expect.poll(async () => (await run())?.status, { timeout: 30_000 }).toBe("completed");
+  const finished = await run();
+  expect(finished.triggerSource).toBe("schedule");
+  expect(readFileSync(plan + ".evidence.jsonl", "utf8")).toContain("Use a direct app tool");
+  expect(relayed.slice(before).filter((frame: any) => frame.method === "tools/call").map((frame: any) => frame.params.name)).toEqual(["GMAIL_FETCH_EMAILS"]);
+  expect((await cards(finished.threadId)).filter(row => row.card?.outboundRequest)).toEqual([]);
+}, 45_000);
+
 it("holds a bot to the connected accounts its scopes name", async () => {
   const b = await bot("Account limits");
   const token = await mint(b.id, b.threadId);

@@ -15,6 +15,8 @@ describe("Add a Cloud without the desktop's own sign-in", () => {
     expect(cloudWebHop({ source: "app_card" }, away).url).toBe("https://cloud.openmausbot.com/pro/buy?src=app_card");
     expect(cloudWebHop({ source: "app_whats_new_pro" }, away).url).toBe("https://cloud.openmausbot.com/pro/buy?src=app_whats_new_pro");
     expect(cloudWebHop({ source: "app_whats_new_team" }, away)).toEqual({ url: "https://cloud.openmausbot.com/pro/buy?plan=team&src=app_whats_new_team", via: "web", plan: "team" });
+    expect(cloudWebHop({ source: "app_team_menu" }, away), "the account menu's Create a team, with its own tag")
+      .toEqual({ url: "https://cloud.openmausbot.com/pro/buy?plan=team&src=app_team_menu", via: "web", plan: "team" });
     for (const source of CLOUD_SOURCES) expect(new URL(cloudWebHop({ source }, away).url).searchParams.get("src"), source).toBe(source);
   });
 
