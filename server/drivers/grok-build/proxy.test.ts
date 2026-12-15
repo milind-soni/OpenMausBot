@@ -93,7 +93,9 @@ describe("Grok Build behind the bot-box egress proxy", () => {
         const lines = output.split("\n");
         output = lines.pop() ?? "";
         for (const line of lines) {
-          const message = JSON.parse(line) as { id?: number; result?: unknown; error?: { message?: string } };
+          let message: { id?: number; result?: unknown; error?: { message?: string } };
+          // The bridge can print a stray non-JSON line (Windows does this now and then); it is not a reply.
+          try { message = JSON.parse(line); } catch { continue; }
           if (typeof message.id !== "number") continue;
           const request = pending.get(message.id);
           pending.delete(message.id);
