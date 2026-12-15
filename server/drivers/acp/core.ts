@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 
 import { PROVIDER_CREDENTIAL_ENV, stripControlPlaneEnv, stripCredentialEnv, WORKSPACE_CREDENTIAL_ENV } from "../../config.ts";
 import { openStartupModelCatalog, startupRefreshNow } from "../../startup-model-catalog.ts";
-import { acpModelCatalog } from "./model-catalog.ts";
+import { acpModelCatalog, type CatalogContext } from "./model-catalog.ts";
 import { acpDiscoveryProblem } from "./custom-model-catalog.ts";
 import { decodeInjectId } from "../local-inject.ts";
 import { DeviceAuthController, deviceAuthInstanceSurface, type DeviceSignIn } from "../device-auth.ts";
@@ -29,10 +29,10 @@ import { formatQuietLimit, lastSeenPhrase, LIMIT_WORDS, promptIdleTimeoutMs, typ
 import { acpMissingSession, retryTransient, transientEntityNotFoundBackoff } from "./rpc-error.ts"; import { busyOf } from "../../harness/probe-hold.ts"; import { sessionNewRetried } from "./busy-start.ts";
 import { readSessionReport } from "./session-reports.ts";
 import { promptTokenUsage } from "./prompt-usage.ts";
-import { advertisedCommands, turnAnswers, turnSteering, type AcpSteerSupport } from "./steer.ts";
-import { pickSessionModel, SessionModelControls, type AcpModelSelection } from "./session-model-controls.ts"; import { currentModeUpdateId, readSessionModes, withSessionMode, type AcpSessionModes } from "./session-modes.ts";
+import { advertisedCommands, deliverAcpImageSteer, turnAnswers, turnSteering, type AcpSteerSupport } from "./steer.ts";
+import { pickSessionModel, receiveConfigOptionUpdate, SessionModelControls, type AcpModelSelection } from "./session-model-controls.ts";
+import { currentModeUpdateId, readSessionModes, withSessionMode, type AcpSessionModes } from "./session-modes.ts";
 import { probeAcpVersion } from "./version-probe.ts"; import { engineHomes } from "../../engine-homes/engine-homes.ts"; import { apiKeyAccount } from "./api-key-account.ts";
-
 export function skipSubscriptionAuthForLocalInject(model: string | undefined): boolean {
   return Boolean(decodeInjectId(model));
 }
@@ -61,8 +61,7 @@ import { MAX_QUESTION_TEXT, parseAskQuestions, parseChoices, questionAnswersByQu
 import { appendNative } from "../native.ts";
 import { acpAnswersAlone, acpSessionOperationKey, acpShellRequest, permissionLaunchCwd } from "../permission-command.ts"; import { acpReadPaths } from "../../own-file-reads.ts";
 import { openQuestionRequest, questionRequestFor, type AcpQuestionRequest } from "./question-requests.ts";
-import { commandSummary, toolDetailPreview } from "../../tool-summary.ts";
-import { acpToolEndEvents } from "./tool-items.ts"; import { isOwnScreenToolName, ownScreenMounts } from "../../mcp-tool-images.ts";
+import { AcpToolTracker, acpToolEndEvents } from "./tool-items.ts"; import { isOwnScreenToolName, ownScreenMounts } from "../../mcp-tool-images.ts";
 import { AcpRetryPreparation, type AcpTurnOwner } from "./retry-preparation.ts";
 import { AcpHost } from "./host.ts"; import { ACP_CLIENT_INFO, LiveSwitchRefused, SignInRequests, type AcpDriverHooks } from "./driver-hooks.ts";
 import { exitBeforeResult } from "./exit-report.ts"; import { readNodeVersion } from "./node-version.ts";
@@ -124,6 +123,8 @@ export interface AcpSupport extends AcpDriverHooks, QuietHints {
   ): ModelCatalog | Promise<ModelCatalog>;
   /** Some managed agents are not probed at app startup; their Refresh is the only lookup. */
   resolveModelsOnCreate?: boolean;
+  /** Lifetime of the account whose last-good models may stand in for a failed read. */
+  modelCatalogContext?(environment: Record<string, string | undefined>): CatalogContext;
   modelConfigMtimeMs?(environment: Record<string, string | undefined>): number | undefined;
   /** Native-protocol log label, e.g. "grok.acp". */
   nativeSource: string;
@@ -346,11 +347,13 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         support.transformEnv?.(env, activeConfig, instanceId, input.environment);
         return withEngineTelemetryChoice(env);
       };
+      const modelContext = support.modelCatalogContext;
       const catalog = acpModelCatalog({
         instanceId,
+        prepare: modelContext && (() => { const env = childEnv(); return { env, context: modelContext(env) }; }),
         fixed: support.models,
         startFromSaved: Boolean(support.resolveModels) && support.resolveModelsOnCreate === false,
-        resolve: support.resolveModels && ((fresh) => { const env = childEnv(); return support.resolveModels!(env, config, instanceId, fresh, spawnAllowEnv(input.environment, env, support.credentialEnv)); }),
+        resolve: support.resolveModels && ((fresh, env = childEnv()) => support.resolveModels!(env, config, instanceId, fresh, spawnAllowEnv(input.environment, env, support.credentialEnv))),
         explain: (error) => acpDiscoveryProblem(error, support.classifyError) });
       const refreshModels = (fresh?: boolean) => catalog.refresh(fresh);
       let startupModelRefresh: Promise<void> | null = null, startupSaved = false;
@@ -358,7 +361,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         startupModelRefresh = (await openStartupModelCatalog({
           instanceId,
           use: (saved) => { catalog.models = saved; startupSaved = true; },
-          current: () => catalog.models,
+          current: () => catalog.startupModels,
           refresh: refreshModels,
           modelConfigMtimeMs: () => support.modelConfigMtimeMs?.(childEnv()),
         }))?.pending ?? null;
@@ -689,10 +692,8 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           session.commands = advertisedCommands(p.update) ?? session.commands;
           const updatedModeId = currentModeUpdateId(p.update); if (updatedModeId && (!p.sessionId || p.sessionId === session.sessionId)) { session.modeVersion += 1; session.sessionConfigResult = withSessionMode(session.sessionConfigResult, updatedModeId); return; }
           const current = session.current;
-          if (support.modelVariants && p.update?.sessionUpdate === "config_option_update") {
-            if (current && !current.state.settled && session.sessionId && p.sessionId === session.sessionId) current.receiveModelVariants(p.update);
-            else session.appliedConfig.clear(); // a change between turns is not read: the next turn sends its values again
-            return;
+          if (p.update?.sessionUpdate === "config_option_update" && (support.modelVariants || (!current && support.selectModel))) {
+            return receiveConfigOptionUpdate(session, p.sessionId, p.update);
           }
           if (current && ["agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan"].includes(p.update?.sessionUpdate)) {
             current.state.startupActivity = true; if (current.state.promptSent) { current.acknowledge(); clocks.get(current.turnId)?.firstUpdate(Date.now()); }
@@ -750,21 +751,17 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
               // tool_call_update after it.
               const itemId = (typeof u.toolCallId === "string" && u.toolCallId) ? u.toolCallId
                 : finished ? `acp-tool-unkeyed-${++unkeyedToolSeq}` : nextUnkeyedToolId(current);
-              emit({
-                ...base(threadId, current.turnId),
-                type: "item.started",
-                itemType: "tool",
-                itemId,
-                title: String(u.rawInput?.command ?? u.title ?? "tool").slice(0, 80),
-                summary: commandSummary(u.rawInput),
-                input: toolDetailPreview(u.rawInput),
-              });
+              emit({ ...base(threadId, current.turnId), type: "item.started", itemType: "tool", itemId, ...current.toolItems.start(itemId, u) });
               if (isOwnScreenToolName(u.title, current.ownScreen)) current.ownScreenToolIds.add(itemId); if (finished) toolEnded(itemId);
               break;
             }
             case "tool_call_update": {
               trackRunningTool(current, u); current.toolDetails.record(u);
-              if (finished) toolEnded((typeof u.toolCallId === "string" && u.toolCallId) ? u.toolCallId : current.unkeyedToolIds.shift());
+              const itemId = (typeof u.toolCallId === "string" && u.toolCallId) ? u.toolCallId : undefined;
+              if (itemId && isOwnScreenToolName(u.title, current.ownScreen)) current.ownScreenToolIds.add(itemId);
+              const updated = itemId ? current.toolItems.update(itemId, current.toolDetails.merged(u), current.endedToolIds) : null;
+              if (updated) emit({ ...base(threadId, current.turnId), ...updated });
+              if (finished) toolEnded(itemId ?? current.unkeyedToolIds.shift());
               break;
             }
             case "usage_update":
@@ -1015,7 +1012,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           asks,
           runningTools: new Set(),
           unkeyedToolIds: [],
-          endedToolIds: new Set(), ownScreenToolIds: new Set(), ownScreen: ownScreenMounts(mcpServers.map((server) => server.name)), toolDetails: new ToolCallDetails(),
+          endedToolIds: new Set(), ownScreenToolIds: new Set(), ownScreen: ownScreenMounts(mcpServers.map((server) => server.name)), toolDetails: new ToolCallDetails(), toolItems: new AcpToolTracker(),
           interruptTimer: null,
           stopQuietWatch: null,
           flushAssistantText,
@@ -1024,8 +1021,8 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
             open: () => state.promptSent && !state.settled && !state.stopped && !session.closing,
             commands: () => session.commands,
             initializeResult: () => session.initResult, env,
-            prompt: (text) => request("session/prompt", { sessionId: session.sessionId, prompt: [{ type: "text", text }] }, undefined, undefined, promptIdleTimeoutMs()),
-            extension: (method, text) => request(method, { sessionId: session.sessionId, prompt: [{ type: "text", text }] }, STEER_REQUEST_TIMEOUT_MS),
+            prompt: (text, images) => request("session/prompt", { sessionId: session.sessionId, prompt: [{ type: "text", text }, ...(images ?? [])] }, undefined, undefined, promptIdleTimeoutMs()),
+            extension: (method, text, images) => request(method, { sessionId: session.sessionId, prompt: [{ type: "text", text }, ...(images ?? [])] }, STEER_REQUEST_TIMEOUT_MS),
           }),
         };
 
@@ -1284,6 +1281,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
             } const promptOutcome = await support.promptOutcome?.(instanceId, sessionId), promptTokens = await support.promptTokens?.(session.env, sessionId);
             if (state.settled || state.stopped || session.closing) throw new Error("turn stopped");
             if (session.dead) return; if (expectedModeId !== undefined && readSessionModes(session.sessionConfigResult)?.currentModeId !== expectedModeId) throw new Error(`${support.displayName} changed mode before the prompt`);
+            modelControls.reportRetainedVariants();
             state.promptSent = true; clock.promptSent(Date.now());
             if (!support.promptUnreachedModel) acknowledge();
             const promptIdleMs = promptIdleTimeoutMs();
@@ -1472,8 +1470,8 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           capabilities: acpCapabilities(support),
           sendTurn,
           interruptTurn: async (threadId, turnId) => { const owner = active.get(threadId); if (turnId === undefined || owner?.turnId === turnId) owner?.interrupt(); },
-          ...(support.steer ? { steer: async (threadId: string, text: string, images?: readonly TurnImageInput[]) =>
-            images?.length ? "refused" as const : await sessions.get(threadId)?.current?.steering?.steer(text) ?? "refused" } : {}),
+          ...(support.steer ? { steer: (threadId: string, text: string, images?: readonly TurnImageInput[]) =>
+            deliverAcpImageSteer(support, sessions.get(threadId), text, images) } : {}),
           respondToRequest: async (threadId, requestId, decision) => {
             const turn = active.get(threadId);
             const finish = turn?.asks.get(requestId);

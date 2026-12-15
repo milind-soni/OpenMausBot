@@ -90,3 +90,28 @@ it("Try again is pressed once at a time: off while its look runs, so a held key 
   await click("[data-home-action='retry']");
   expect(offline.retry.mock.calls.length).toBe(before + 2);
 });
+
+it("the person's own server their bots moved to doesn't answer: Use this computer instead, asked first, and a failure is said", async () => {
+  const view: HomeView = { screen: "offline", name: "Garage server", reason: "Your bots are on Garage server.", here: true };
+  const useHere = vi.fn(async () => false);
+  await mount({ ...bridgeOf(view), useHere });
+  expect(host.querySelector("[data-home-action='retry']")?.textContent, "Try again stays").toBe("Try again");
+  expect(host.querySelector("[data-home-use-here-ask]")?.textContent).toBe("Use this computer instead");
+  await click("[data-home-use-here-ask]");
+  expect(host.querySelector("[data-home-use-here] [role='alertdialog'] p")?.textContent)
+    .toBe("Use this computer instead of Garage server? Your bots open here as they were when they moved. Anything they did on Garage server since stays there, and their automations stay off here until you turn them on.");
+  expect(useHere, "nothing changes before the person says yes").not.toHaveBeenCalled();
+  expect(document.activeElement, "the question takes focus, on Cancel").toBe(host.querySelector("[data-home-use-here-cancel]"));
+  await click("[data-home-use-here-cancel]");
+  expect(document.activeElement, "Cancel gives focus back to the choice").toBe(host.querySelector("[data-home-use-here-ask]"));
+  await click("[data-home-use-here-ask]");
+  await click("[data-home-use-here-confirm]");
+  expect(useHere).toHaveBeenCalledTimes(1);
+  expect(host.querySelector("[data-home-use-here] [role='alert']")?.textContent).toBe("This computer couldn't open your bots. Try again in a moment.");
+  await act(async () => root?.unmount());
+  await mount(bridgeOf(view));
+  expect(host.querySelector("[data-home-use-here]"), "an older app without the channel: no such choice").toBeNull();
+  await act(async () => root?.unmount());
+  await mount({ ...bridgeOf({ screen: "offline", name: "Acme" }), useHere });
+  expect(host.querySelector("[data-home-use-here]"), "a Cloud that didn't answer: Try again only").toBeNull();
+});

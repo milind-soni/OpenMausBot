@@ -31,9 +31,18 @@ const livenessEveryMs = () => {
   return Number.isSafeInteger(value) && value >= 100 ? value : LIVENESS_EVERY_MS;
 };
 /** Ollama, LM Studio or llama.cpp on this machine or a home or office network: asking it for its models is free. */
+function unwrapMappedIpv4(host: string): string {
+  const dotted = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(host);
+  if (dotted && isIP(dotted[1]!) === 4) return dotted[1]!;
+  const hex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(host);
+  if (!hex) return host;
+  const hi = Number.parseInt(hex[1]!, 16), lo = Number.parseInt(hex[2]!, 16);
+  return `${hi >> 8}.${hi & 0xff}.${lo >> 8}.${lo & 0xff}`;
+}
+
 export function onThisNetwork(url: string): boolean {
   let host: string;
-  try { host = new URL(url).hostname.replace(/^\[|\]$/g, ""); } catch { return false; }
+  try { host = unwrapMappedIpv4(new URL(url).hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "").toLowerCase()); } catch { return false; }
   if (isLoopback(host) || host.endsWith(".local")) return true;
   // A name is not an address: `10.example.com` is someone else's server, and only a literal in these ranges is ours.
   if (isIP(host) === 0) return false;
@@ -149,6 +158,11 @@ export function advertisedContextWindow(row: Record<string, unknown>): number | 
   const limits = ["context_length", "context_window", "max_model_len", "max_context_length", "contextWindow"].map((key) => positiveTokens(row[key]));
   const provider = row.top_provider;
   if (provider && typeof provider === "object") limits.push(positiveTokens((provider as Record<string, unknown>).context_length));
+  const metadata = row.metadata;
+  if (metadata && typeof metadata === "object" && !Array.isArray(metadata)) {
+    const nested = metadata as Record<string, unknown>;
+    limits.push(positiveTokens(nested.context_window), positiveTokens(nested.context_length));
+  }
   const valid = limits.filter((value): value is number => value !== undefined);
   return valid.length ? Math.min(...valid) : undefined;
 }
@@ -486,7 +500,7 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
       ...(config.customHeaders ? { customHeaders: config.customHeaders } : {}),
       ...(servesLocalModel(config) ? { livenessEveryMs: livenessEveryMs(), localModel: true, ...(config.localConcurrency ? { localConcurrency: config.localConcurrency } : {}) } : {}),
       reasoning: true,
-      billing: "metered",
+      billing: servesLocalModel(config) ? "local" : "metered",
       includeUsageInCompleted: true,
       retryScale: Number(process.env.FAKE_OPENAI_COMPAT_RETRY_SCALE ?? "1"),
       nativeLog: {

@@ -101,6 +101,13 @@ describe("spend against a monthly cap", () => {
     expect(() => assertWithinBudget({ budgets: { monthlyUsd: 9 } }, dataDir, now, yes)).toThrow(expect.objectContaining({ code: "spend_cap" }));
   });
 
+  it("keeps local model estimates in the spend cap", async () => {
+    appendUsage(dataDir, { ...row("2026-09-03T00:00:00.000Z", 6), billing: "local" as const, costSource: "estimated" as const });
+    await flushUsageLedger(dataDir);
+    expect(spendState({ budgets: { monthlyUsd: 10 } }, dataDir, now, yes)).toMatchObject({ spentUsd: 6, percent: 60 });
+    expect(() => assertWithinBudget({ budgets: { monthlyUsd: 6 } }, dataDir, now, yes)).toThrow(expect.objectContaining({ code: "spend_cap" }));
+  });
+
   it("is inert without the entitlement or a cap, warns at the threshold, and refuses at the cap", async () => {
     appendUsage(dataDir, row("2026-09-02T00:00:00.000Z", 8));
     await flushUsageLedger(dataDir);

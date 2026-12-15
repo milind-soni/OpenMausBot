@@ -17,6 +17,7 @@ import { type AutomationActions, SET_ALL_BUSY, useAllAutomationActions } from ".
 import { AutomationPanel } from "./automations/AutomationPanel";
 import { AutomationsCalendar } from "./automations/AutomationsCalendar";
 import { LimitWarnings } from "./automations/LimitWarnings";
+import { MissedRunsLine } from "./automations/MissedRunsLine";
 import { NewAutomation, type SetUpKind } from "./automations/NewAutomation";
 import { groupByBot, matchesSearch } from "./automations/list-groups";
 import { FixButton, StatusMark } from "./automations/parts";
@@ -200,6 +201,7 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
               )}
               {!open && actions.error && !listed.some((automation) => actions.errorFor?.endsWith(`:${automation.id}`)) && <p role="alert" className="mt-3 text-[12px] text-danger">{actions.error}</p>}
               <RoutineWakeBar />
+              <MissedRunsLine runs={state.routineRuns} routines={state.routines} bots={bots} />
             </div>
           </div>
         )}

@@ -85,6 +85,8 @@ export interface ScreenPick {
   startElement?: ScreenElement;
   /** The file name of the picture attached to the same message: the display with the gesture drawn on it. */
   picture?: string;
+  /** The attached image covers this rectangle in display points; absent means the whole display. */
+  pictureRect?: ScreenRect;
   /** What the person wrote about this pick; absent when they wrote nothing. */
   note?: string;
   said?: ScreenSaid;
