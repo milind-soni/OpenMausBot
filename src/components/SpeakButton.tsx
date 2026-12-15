@@ -15,6 +15,7 @@ type SpeakArgs = {
   playbackRate?: number;
   tts: ConfigStatus["tts"];
   localVoice: boolean;
+  onPlaybackError?: (error: string | null) => void;
 };
 
 /** Whether a message can be read aloud now: this device's own voice, or a set-up voice service with a voice picked. */
@@ -22,7 +23,7 @@ export function speakReady(tts: ConfigStatus["tts"], voiceId: string | undefined
   return localVoice || (Boolean(tts?.configured) && Boolean(voiceId || tts?.voice));
 }
 
-export function useSpeakAction({ text, botId, messageId, voiceId, playbackRate, tts, localVoice }: SpeakArgs) {
+export function useSpeakAction({ text, botId, messageId, voiceId, playbackRate, tts, localVoice, onPlaybackError }: SpeakArgs) {
   const speech = useSpeech();
   const configured = localVoice || Boolean(tts?.configured);
   const ready = speakReady(tts, voiceId, localVoice);
@@ -35,7 +36,8 @@ export function useSpeakAction({ text, botId, messageId, voiceId, playbackRate, 
       : t("chat.speak.read");
   const toggle = () => {
     if (mine) return speaker.stop();
-    void speaker.speak(text, { botId, messageId, voiceId, playbackRate });
+    onPlaybackError?.(null);
+    void speaker.speak(text, { botId, messageId, voiceId, playbackRate, onError: onPlaybackError });
   };
   return { ready, mine, preparing, paused: mine && speech.status === "paused", label, toggle };
 }

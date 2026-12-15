@@ -23,6 +23,7 @@ export function DraftBlockCard({ botId, threadId, message, viewOnly }: { botId: 
     setSaved(block.text);
     if (text === saved) setText(block.text);
   }
+  const [playbackError, setPlaybackError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { state: copied, copy } = useCopyFeedback(text);
@@ -49,7 +50,7 @@ export function DraftBlockCard({ botId, threadId, message, viewOnly }: { botId: 
         <bdi dir="auto" className="min-w-0 truncate">{block.title || t("chat.draftBlock.title")}</bdi>
         {block.editedAt && <span className="shrink-0 font-normal">{t("chat.draftBlock.edited")}</span>}
         <div className="ms-auto flex shrink-0 items-center empty:hidden">
-          <SpeakButton text={live ? text : block.text} botId={botId} messageId={message.id} voiceId={bot?.voice}
+          <SpeakButton onPlaybackError={setPlaybackError} text={live ? text : block.text} botId={botId} messageId={message.id} voiceId={bot?.voice}
             playbackRate={bot?.voicePlaybackRate ?? tts?.playbackRate ?? 1} tts={tts} localVoice={localSystemVoiceActive()} className="opacity-100" />
         </div>
       </div>
@@ -75,6 +76,7 @@ export function DraftBlockCard({ botId, threadId, message, viewOnly }: { botId: 
           }}>{t("chat.draftBlock.useInMessage")}</button>
         )}
       </div>
+      {playbackError && <p role="alert" dir="auto" className="text-[13px] text-danger">{playbackError}</p>}
       {error && <p role="alert" dir="auto" className="text-[13px] text-danger">{error}</p>}
     </div>
   );

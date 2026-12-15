@@ -624,7 +624,8 @@ describe("prefetch window", () => {
   it("aborts the prefetched syntheses left in flight when a block fails to render", async () => {
     installTts(["B0", "B1", "B2"]);
     const speaker = new Speaker();
-    const speaking = speaker.speak("fails on the first block");
+    const onError = vi.fn();
+    const speaking = speaker.speak("fails on the first block", { onError });
     await vi.waitFor(() => expect(synthOrder).toEqual(["B0", "B1", "B2"]));
 
     gates[0]!.respond(
@@ -636,6 +637,7 @@ describe("prefetch window", () => {
     await expect(speaking).resolves.toBeUndefined();
 
     expect(speaker.state).toEqual({ status: "idle", error: "voice exploded" });
+    expect(onError).toHaveBeenCalledExactlyOnceWith(speaker.state.error);
     expect(gates[1]!.signal?.aborted).toBe(true);
     expect(gates[2]!.signal?.aborted).toBe(true);
     expect(playedUrls).toEqual([]);
@@ -644,7 +646,8 @@ describe("prefetch window", () => {
   it("aborts the prefetched syntheses left in flight when playback fails", async () => {
     installTts(["B0", "B1", "B2"]);
     const speaker = new Speaker();
-    const speaking = speaker.speak("fails to play");
+    const onError = vi.fn();
+    const speaking = speaker.speak("fails to play", { onError });
     await vi.waitFor(() => expect(synthOrder).toEqual(["B0", "B1", "B2"]));
 
     gates[0]!.respond(clip());
@@ -653,6 +656,7 @@ describe("prefetch window", () => {
     await expect(speaking).resolves.toBeUndefined();
 
     expect(speaker.state).toEqual({ status: "idle", error: "The generated voice clip couldn't be played." });
+    expect(onError).toHaveBeenCalledExactlyOnceWith(speaker.state.error);
     expect(gates[1]!.signal?.aborted).toBe(true);
     expect(gates[2]!.signal?.aborted).toBe(true);
     expect(playedUrls).toEqual(["blob:block-1"]);
@@ -761,6 +765,17 @@ describe("local system voice stream", () => {
       speechSynthesis: synth,
       SpeechSynthesisUtterance: FakeUtterance,
     });
+  });
+
+  it.each(["interrupted", "canceled", "audio-busy"])("handles local speech failure %s", async (error) => {
+    const speaker = new Speaker();
+    const onError = vi.fn();
+    const finished = speaker.speak("Hello.", { onError });
+    await vi.waitFor(() => expect(spoken).toHaveLength(1));
+    spoken[0]!.onerror?.({ error });
+    await finished;
+    if (error === "audio-busy") expect(onError).toHaveBeenCalledExactlyOnceWith(expect.any(String));
+    else expect(onError).not.toHaveBeenCalled();
   });
 
   it("pauses and resumes the local voice without replacing the utterance", async () => {

@@ -24,6 +24,7 @@ interface SpeakOptions {
   playbackRate?: number;
   /** A stream not yet ended has played every block pushed so far. */
   onDrained?: () => void;
+  onError?: (error: string) => void;
 }
 
 /** One spoken reply, fed block by block: blocks come from the committed
@@ -80,6 +81,11 @@ export class Speaker {
   private set(next: SpeechSnapshot) {
     this.snapshot = next;
     for (const watcher of Array.from(this.watchers)) watcher(next);
+  }
+
+  private reportError(opts: SpeakOptions, error: string) {
+    this.set({ ...IDLE, error });
+    opts.onError?.(error);
   }
 
   isSpeaking(messageId?: string): boolean {
@@ -211,7 +217,7 @@ export class Speaker {
         closed = true;
         if (live()) {
           controller.abort();
-          this.set({ ...IDLE, error });
+          this.reportError(opts, error);
         }
         if (this.request === controller) this.request = null;
       },
@@ -272,7 +278,7 @@ export class Speaker {
         const rendered = await next;
         if ("error" in rendered) {
           if (live()) {
-            this.set({ ...IDLE, error: rendered.error instanceof Error ? rendered.error.message : String(rendered.error) });
+            this.reportError(opts, rendered.error instanceof Error ? rendered.error.message : String(rendered.error));
           }
           controller.abort();
           return;
@@ -285,7 +291,7 @@ export class Speaker {
         this.set({ status, botId: opts.botId, messageId: opts.messageId, caption: pending[at]! });
         const played = await this.play(rendered.blob, live, opts.messageId, at, opts.playbackRate ?? 1);
         if (!played || !live()) {
-          if (live()) this.set({ ...IDLE, error: t("voice.error.clip") });
+          if (live()) this.reportError(opts, t("voice.error.clip"));
           controller.abort();
           return;
         }
@@ -334,7 +340,7 @@ export class Speaker {
         if (wasLive) {
           if (this.settlePlayback) this.settlePlayback(false);
           else this.teardownAudio();
-          this.set({ ...IDLE, error });
+          this.reportError(opts, error);
         }
         if (this.request === controller) this.request = null;
         finish();
@@ -371,7 +377,10 @@ export class Speaker {
         utterance.onerror = null;
         if (this.localUtterance === utterance) this.localUtterance = null;
         if (this.settleLocalSpeech === finish) this.settleLocalSpeech = null;
-        if (live()) this.set(finished ? IDLE : { ...IDLE, ...(error ? { error } : {}) });
+        if (live()) {
+          if (!finished && error) this.reportError(opts, error);
+          else this.set(IDLE);
+        }
         resolve();
       };
       this.settleLocalSpeech = finish;

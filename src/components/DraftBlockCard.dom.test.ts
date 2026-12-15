@@ -74,6 +74,35 @@ describe("the draft block", () => {
     }
   });
 
+  it("reports failed playback only on its draft and keeps save errors on retry", async () => {
+    const { speaker } = await import("@/lib/tts");
+    const { DraftBlockCard } = await import("./DraftBlockCard");
+    const store = await import("@/state/store");
+    const save = vi.spyOn(store, "api").mockRejectedValueOnce(new Error("Save failed"));
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(Response.json({ error: "Voice unavailable" }, { status: 503 }))
+      .mockResolvedValueOnce(Response.json({ ready: true, utterances: [] })));
+    voice.configured = true;
+    try {
+      await act(async () => root.render(["m1", "m2"].map(id =>
+        createElement(DraftBlockCard, { key: id, botId: "b1", threadId: "t1", message: { ...block, id } }))));
+      await act(async () => type(container.querySelector("textarea")!, "Edited draft"));
+      await click("Save");
+      const read = () => container.querySelector<HTMLButtonElement>('[aria-label="Read this aloud"]')!.click();
+      const alerts = () => [...container.querySelectorAll('[data-draft-block="m1"] [role="alert"]')].map(el => el.textContent);
+      await act(async () => read());
+      expect(speaker.state.error).toBe("Voice unavailable");
+      expect(alerts().sort()).toEqual(["Save failed", "Voice unavailable"]);
+      expect(container.querySelector('[data-draft-block="m2"] [role="alert"]')).toBeNull();
+      await act(async () => read());
+      expect(alerts()).toEqual(["Save failed"]);
+    } finally {
+      await act(async () => speaker.stop());
+      save.mockRestore();
+      voice.configured = false;
+    }
+  });
+
   it("saves the person's edit", async () => {
     await shown();
     await act(async () => { type(container.querySelector("textarea")!, "We shipped it today."); });
