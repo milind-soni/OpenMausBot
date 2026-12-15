@@ -28,14 +28,23 @@ describe("image slots", () => {
     expect(imageSlots({ imageGen: { provider: "custom", customModel: "local/image" } })).toEqual({
       primary: { provider: "custom", model: "local/image" }, fallback: null,
     });
-    expect(imageSlots({})).toEqual({ primary: { provider: "openai", model: "gpt-image-2" }, fallback: null });
+    expect(imageSlots({})).toEqual({ primary: { provider: "openai", model: IMAGE_DEFAULT_MODELS.openai }, fallback: null });
   });
 
   it("prefers the saved base over the older provider field and fills each provider's default model", () => {
-    expect(imageSlots({ imageGen: { provider: "custom", primary: { provider: "xai" }, fallback: { provider: "openai", model: "gpt-image-1" } } })).toEqual({
+    expect(imageSlots({ imageGen: { provider: "custom", primary: { provider: "xai" }, fallback: { provider: "openai", model: "gpt-image-2" } } })).toEqual({
       primary: { provider: "xai", model: "grok-imagine-image-2.0" },
-      fallback: { provider: "openai", model: "gpt-image-1" },
+      fallback: { provider: "openai", model: "gpt-image-2" },
     });
+  });
+
+  it("replaces a saved shut-down OpenAI image model with the current default", () => {
+    expect(imageSlots({ imageGen: { primary: { provider: "openai", model: "gpt-image-1" } } }).primary).toEqual({ provider: "openai", model: IMAGE_DEFAULT_MODELS.openai });
+    expect(imageSlots({ imageGen: { primary: { provider: "xai" }, fallback: { provider: "openai", model: "gpt-image-1-mini" } } })).toEqual({
+      primary: { provider: "xai", model: "grok-imagine-image-2.0" },
+      fallback: { provider: "openai", model: IMAGE_DEFAULT_MODELS.openai },
+    });
+    expect(imageSlots({ imageGen: { primary: { provider: "modelgo", model: "gpt-image-1" } } }).primary.model).toBe("gpt-image-1");
   });
 
   it("ignores a backup identical to the base", () => {
@@ -328,7 +337,7 @@ describe("generateImage with a backup", () => {
   it("uses only the base when it succeeds", async () => {
     const fetchMock = vi.fn<typeof fetch>(async () => imageResponse());
     await expect(generateImage(BOTH, { prompt: "owl" }, { fetchImpl: fetchMock })).resolves.toMatchObject({
-      mime: "image/png", provider: "openai", model: "gpt-image-2", usedFallback: false,
+      mime: "image/png", provider: "openai", model: IMAGE_DEFAULT_MODELS.openai, usedFallback: false,
     });
     expect(fetchMock.mock.calls.map(hostOf)).toEqual(["api.openai.com"]);
   });
@@ -367,7 +376,7 @@ describe("generateImage with a backup", () => {
     ["a refused request, such as a moderation block", 400],
   ])("stays on the base after %s", async (_why, status) => {
     const fetchMock = vi.fn<typeof fetch>(async () => new Response("{}", { status }));
-    await expect(generateImage(BOTH, { prompt: "owl" }, { fetchImpl: fetchMock })).rejects.toThrow(`OpenAI image generation failed (HTTP ${status}, model gpt-image-2)`);
+    await expect(generateImage(BOTH, { prompt: "owl" }, { fetchImpl: fetchMock })).rejects.toThrow(`OpenAI image generation failed (HTTP ${status}, model ${IMAGE_DEFAULT_MODELS.openai})`);
     expect(fetchMock).toHaveBeenCalledOnce();
   });
 
@@ -382,7 +391,7 @@ describe("generateImage with a backup", () => {
   it("reports the base's own error when there is no backup", async () => {
     const fetchMock = vi.fn<typeof fetch>(async () => new Response("{}", { status: 429 }));
     await expect(generateImage({ imageGen: { key: "openai-secret" } }, { prompt: "owl" }, { fetchImpl: fetchMock }))
-      .rejects.toThrow("OpenAI image generation failed (HTTP 429, model gpt-image-2)");
+      .rejects.toThrow(`OpenAI image generation failed (HTTP 429, model ${IMAGE_DEFAULT_MODELS.openai})`);
   });
 
   it("uses only the backup when the caller asks for it", async () => {
@@ -428,13 +437,13 @@ describe("what the person learns when a provider fails", () => {
   it("keeps the base's reason when the backup made the image", async () => {
     const fetchMock = vi.fn<typeof fetch>(async (input) => new URL(String(input)).host === "api.openai.com" ? new Response("{}", { status: 401 }) : imageResponse());
     const made = await generateImage(BOTH, { prompt: "owl" }, { fetchImpl: fetchMock });
-    expect(made).toMatchObject({ provider: "xai", usedFallback: true, baseError: "OpenAI image generation failed (HTTP 401, model gpt-image-2)" });
+    expect(made).toMatchObject({ provider: "xai", usedFallback: true, baseError: `OpenAI image generation failed (HTTP 401, model ${IMAGE_DEFAULT_MODELS.openai})` });
   });
 
   it("reports both reasons when the base and the backup fail", async () => {
     const fetchMock = vi.fn<typeof fetch>(async (input) => new Response("{}", { status: new URL(String(input)).host === "api.openai.com" ? 402 : 429 }));
     await expect(generateImage(BOTH, { prompt: "owl" }, { fetchImpl: fetchMock })).rejects.toThrow(
-      "xAI image generation failed (HTTP 429, model grok-imagine-image-2.0); the base first failed: OpenAI image generation failed (HTTP 402, model gpt-image-2)",
+      `xAI image generation failed (HTTP 429, model grok-imagine-image-2.0); the base first failed: OpenAI image generation failed (HTTP 402, model ${IMAGE_DEFAULT_MODELS.openai})`,
     );
   });
 

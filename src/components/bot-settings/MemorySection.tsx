@@ -1,5 +1,5 @@
 import { FileText, FolderOpen, RotateCcw, Trash2 } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { cn } from "@/lib/cn";
 import {
@@ -66,6 +66,9 @@ interface Conflict {
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
+const fromDoc = ({ path, text, hash }: { path: string; text: string; hash: string }): Editing =>
+  ({ path, text, hash, base: text, dirty: false });
+
 const isLog = (path: string) => path.startsWith("memory/log/");
 
 const addsLinesTo = (current: string, earlier: string) => current.startsWith(earlier)
@@ -78,6 +81,7 @@ function keepAppended(edited: string, { base, unanswered }: Pick<Editing, "base"
   if (known === undefined) return null;
   const suffix = current.slice(known.length);
   const added = known && !known.endsWith("\n") ? suffix.replace(/^\n/, "") : suffix;
+  if (!added) return edited;
   return edited && !edited.endsWith("\n") ? `${edited}\n${added}` : edited + added;
 }
 
@@ -156,7 +160,19 @@ export function MemorySection({ bot, active = true, onToggle }: { bot: Bot; acti
   const [roomsSaving, setRoomsSaving] = useState(false);
   const [roomsError, setRoomsError] = useState("");
 
+  const reads = useRef(0);
+  const opening = useRef(0);
+  const dropPendingReads = () => {
+    reads.current += 1;
+  };
+  const startRead = () => {
+    dropPendingReads();
+    const mine = reads.current;
+    return () => mine === reads.current;
+  };
+
   const refresh = async (openPath?: string) => {
+    const latest = openPath && !opening.current ? startRead() : () => false;
     const [nextOverview, nextJournal] = await Promise.all([
       fetchMemoryOverview(bot.id),
       fetchMemoryJournal(bot.id),
@@ -166,7 +182,8 @@ export function MemorySection({ bot, active = true, onToggle }: { bot: Bot; acti
     setJournal(nextJournal);
     if (openPath) {
       const doc = await fetchMemoryDoc(bot.id, openPath);
-      setEditing((shown) => (shown !== editing ? shown : { path: doc.path, text: doc.text, hash: doc.hash, base: doc.text, dirty: false }));
+      if (!latest()) return;
+      setEditing((shown) => (shown !== editing ? shown : fromDoc(doc)));
     }
   };
 
@@ -187,19 +204,26 @@ export function MemorySection({ bot, active = true, onToggle }: { bot: Bot; acti
     if (saving) return;
     setError(null);
     setConflict(null);
+    const latest = startRead();
+    opening.current += 1;
     try {
       const doc = await fetchMemoryDoc(bot.id, path);
-      setEditing({ path: doc.path, text: doc.text, hash: doc.hash, base: doc.text, dirty: false });
+      if (!latest()) return;
+      setEditing((shown) => (shown !== editing && shown?.dirty ? shown : fromDoc(doc)));
     } catch (e) {
       setError(errorText(e));
+      if (!editing) await fetchMemoryDoc(bot.id, MEMORY_INDEX).then((doc) => setEditing((shown) => shown ?? fromDoc(doc)), () => {});
+    } finally {
+      opening.current -= 1;
     }
   };
 
   const showStored = (path: string, text: string, hash: string) =>
-    setEditing((shown) => (shown === editing && shown?.path === path && !shown.dirty ? { path, text, hash, base: text, dirty: false } : shown));
+    setEditing((shown) => (shown === editing && shown?.path === path && !shown.dirty ? fromDoc({ path, text, hash }) : shown));
 
   const save = async (expectedHash: string | undefined) => {
     if (!editing) return;
+    dropPendingReads();
     setSaving(true);
     setError(null);
     let { text, base } = editing;
@@ -210,6 +234,11 @@ export function MemorySection({ bot, active = true, onToggle }: { bot: Bot; acti
       for (let retry = 0; !result.ok && isLog(editing.path) && retry < 3; retry++) {
         const merged = keepAppended(text, { base, unanswered: editing.unanswered }, result.current);
         if (merged === null) break;
+        if (merged === result.current) {
+          const doc = { path: editing.path, text: merged, hash: result.currentHash, exists: true };
+          result = { ok: true, doc, overview: await fetchMemoryOverview(bot.id) };
+          break;
+        }
         [text, base] = [merged, result.current];
         showWhatIsSent(result.currentHash);
         result = await saveMemoryDoc(bot.id, editing.path, text, result.currentHash);
@@ -245,7 +274,7 @@ export function MemorySection({ bot, active = true, onToggle }: { bot: Bot; acti
       const { overview: next } = await deleteMemoryDoc(bot.id, file.path);
       setOverview(next);
       setJournal(await fetchMemoryJournal(bot.id));
-      if (editing?.path === file.path) setEditing(null);
+      setEditing((shown) => (shown?.path === file.path ? null : shown));
     } catch (e) {
       setError(errorText(e));
     }
@@ -260,7 +289,7 @@ export function MemorySection({ bot, active = true, onToggle }: { bot: Bot; acti
     }
     setNewTopic("");
     await open(`memory/${name}`);
-    setEditing((current) => (current ? { ...current, dirty: true, text: current.text || topicTemplate(name) } : current));
+    setEditing((current) => (current?.path === `memory/${name}` ? { ...current, dirty: true, text: current.text || topicTemplate(name) } : current));
   };
 
   const revert = async (row: MemoryJournalRow) => {

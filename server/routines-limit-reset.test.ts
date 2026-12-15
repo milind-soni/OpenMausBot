@@ -237,10 +237,10 @@ describe("a usage limit with a backup engine", () => {
 
   it("starts the run again at once, for the backup to take, instead of waiting for the reset", () => {
     const waiting = run();
-    expect(recoverRun(waiting, "This Claude account has reached its 5-hour limit", { limitResetsAt: START + 2 * HOUR }, START, [])).toMatchObject({ queued: true });
+    expect(recoverRun(waiting, "Your Claude 5-hour limit is used up", { limitResetsAt: START + 2 * HOUR }, START, [])).toMatchObject({ queued: true });
     expect(waiting.retryAt).toBe(START + 2 * HOUR + 60_000);
     const backup = run();
-    expect(recoverRun(backup, "This Claude account has reached its 5-hour limit", { limitResetsAt: START + 2 * HOUR, backupReady: true }, START, [])).toEqual({ queued: true });
+    expect(recoverRun(backup, "Your Claude 5-hour limit is used up", { limitResetsAt: START + 2 * HOUR, backupReady: true }, START, [])).toEqual({ queued: true });
     expect(backup.retryAt).toBe(START + 15_000);
     expect(backup.attention).toMatch(/backup AI/);
   });
