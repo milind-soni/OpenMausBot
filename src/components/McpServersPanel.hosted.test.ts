@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ADPLUG_SIGN_UP, HOSTED_MCP_APPS, PARTNER_APP, type HostedApp } from "@/lib/hosted-mcp-apps";
 import { setLocale } from "@/lib/i18n";
+import { publishLiveFrame } from "@/lib/live-events";
 
 const fixture = vi.hoisted(() => ({
   api: vi.fn(),
@@ -199,6 +200,33 @@ describe.each(HOSTED_MCP_APPS.filter((app) => !("key" in app)))("The $label card
     await settle();
     expect(fixture.api.mock.calls.map(([path]) => path).slice(-2)).toEqual([`/api/mcp/servers/${app.id}`, `/api/mcp/servers/${app.id}/sign-out`]);
     expect(calls("PATCH")).toEqual([[`/api/mcp/servers/${app.id}`, { enabled: false }]]);
+  });
+
+  it("acts on the ready server after a reconnect supersedes a failed sign-out", async () => {
+    servers = [listing(app, { enabled: true, auth: "signed-in" }), listing(app, { name: "backup", auth: "signed-in" })];
+    const answer = fixture.api.getMockImplementation()!;
+    let offline = true;
+    fixture.api.mockImplementation((path: string, init?: RequestInit) => {
+      if (offline && path === `/api/mcp/servers/${app.id}/sign-out`) { offline = false; return Promise.reject(new Error("offline")); }
+      return answer(path, init);
+    });
+    await mount();
+    await act(async () => button(app, "Disconnect").click());
+    await settle();
+    await connect();
+    expect(fixture.runMcpSignIn).toHaveBeenLastCalledWith(app.id, expect.anything());
+    await act(async () => testRequest!.resolve({ ok: true, tools: [] }));
+    await settle();
+    expect(servers.find((entry) => entry.name === app.id)?.enabled).toBe(true);
+
+    // Another session turns the reconnected server off and the signed-in duplicate on.
+    servers = [listing(app, { auth: "signed-in" }), listing(app, { name: "backup", enabled: true, auth: "signed-in" })];
+    publishLiveFrame({ kind: "mcp.changed" });
+    await settle();
+    fixture.api.mockClear();
+    await act(async () => button(app, "Disconnect").click());
+    await settle();
+    expect(fixture.api.mock.calls.map(([path]) => path)).toEqual(["/api/mcp/servers/backup", "/api/mcp/servers/backup/sign-out"]);
   });
 
   it("cannot connect a server the organization manages or a policy that allows no custom servers", async () => {

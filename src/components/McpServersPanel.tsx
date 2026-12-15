@@ -155,6 +155,13 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
   const loadGeneration = useRef(0);
   const mounted = useRef(true);
   const hostedOf = (server: McpServerListing) => isRemoteMcpListing(server) ? hostedMcpApp(server) : undefined;
+  // A successful reconnect supersedes a failed sign-out of the same server, so a later Disconnect acts on the ready one.
+  const clearSignOutRetry = (id: HostedMcpAppId, name: string) => setSignOutRetry((current) => {
+    if (current[id] !== name) return current;
+    const next = { ...current };
+    delete next[id];
+    return next;
+  });
   const connections = useMemo(() => servers && hostedConnections(servers), [servers]);
   const onConnections = hostedCards?.onConnections;
   useEffect(() => { if (connections) onConnections?.(connections); }, [connections, onConnections]);
@@ -385,7 +392,10 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
         const enabled = await api(`/api/mcp/servers/${server.name}`, { method: "PATCH", body: JSON.stringify({ enabled: true }) });
         if (!mounted.current) return;
         listed(enabled.servers);
-        if (hosted) setNotice({ key: "hostedMcp.connected", params: { service: hosted.label } });
+        if (hosted) {
+          clearSignOutRetry(hosted.id, server.name);
+          setNotice({ key: "hostedMcp.connected", params: { service: hosted.label } });
+        }
       } else if (result.phase !== "cancelled") {
         setProbe((current) => ({ ...current, [server.name]: { ok: false, error: result.message || t("mcp.auth.failed") } }));
       }
@@ -451,6 +461,7 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
       if (!tested.ok) return;
       listed((await api(`/api/mcp/servers/${name}`, { method: "PATCH", body: JSON.stringify({ enabled: true }) })).servers);
       setKeys((current) => ({ ...current, [app.id]: "" }));
+      clearSignOutRetry(app.id, name);
       setNotice({ key: "hostedMcp.connected", params: { service: app.label } });
     } catch (cause) {
       if (mounted.current) setCardFailure({ id: app.id, message: cause instanceof Error ? cause.message : String(cause) });
