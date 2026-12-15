@@ -1,9 +1,10 @@
 // The person's iCloud Calendar: connecting it (sign in and list the calendars before anything is saved, keep the password
-// sealed), what the app shows of it, and the reads its tools make.
+// sealed), what the app shows of it, and the reads and writes its tools make.
 import { ICLOUD_CALENDAR_SLUG, type ICloudCalendarAccountView, type ICloudCalendarConnectAnswer, type ICloudCalendarConnectRequest, type ICloudCalendarStatus } from "../../shared/icloud-calendar.ts";
 import { HELD_SECRET_MASK } from "../redact.ts";
 import { secretForms } from "../vault-store.ts";
 import { CalDavError, createCalDavClient, type CalDavClient, type CalDavDeps } from "./caldav.ts";
+import type { ICalChanges, ICalNewEvent } from "./ical.ts";
 import { ICloudCalendarStore, type ICloudCalendarAccount } from "./store.ts";
 
 /** An Apple ID is an email address or a phone number. */
@@ -42,7 +43,7 @@ export function createICloudCalendarService(deps: ICloudCalendarServiceDeps) {
     return account ? { state: "connected", account: view(account) } : { state: "signed-out" };
   };
 
-  /** Runs one read as the saved sign-in, noting on the account when iCloud refuses the password and clearing it once it works. */
+  /** Runs one call as the saved sign-in, noting on the account when iCloud refuses the password and clearing it once it works. */
   async function asAccount<T>(read: (client: CalDavClient, home: URL) => Promise<T>, signal?: AbortSignal): Promise<T> {
     const account = store.get();
     if (deps.refusal) throw new CalDavError("unavailable", deps.refusal);
@@ -103,6 +104,8 @@ export function createICloudCalendarService(deps: ICloudCalendarServiceDeps) {
 
     calendars: (signal?: AbortSignal) => asAccount((client, url) => client.listCalendars(url, signal), signal),
     events: (calendarId: string, from: Date, to: Date, signal?: AbortSignal) => asAccount((client, url) => client.listEvents(url, calendarId, from, to, signal), signal),
+    createEvent: (calendarId: string, event: ICalNewEvent, at: Date, signal?: AbortSignal) => asAccount((client, url) => client.createEvent(url, calendarId, event, at, signal), signal),
+    updateEvent: (calendarId: string, uid: string, changes: ICalChanges, at: Date, signal?: AbortSignal) => asAccount((client, url) => client.updateEvent(url, calendarId, uid, changes, at, signal), signal),
   };
 }
 

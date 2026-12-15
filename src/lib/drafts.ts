@@ -3,6 +3,7 @@ import type { PointedItem } from "../../shared/file-comment.js";
 import type { FollowUp } from "../../shared/follow-up.js";
 import type { BrowserPick } from "../../shared/browser-pick.js";
 import type { ScreenPick } from "../../shared/screen-pick.js";
+import type { DemonstrationPick } from "../../shared/demonstration.js";
 import { isAttachment, type Attachment } from "./composer-attachments.js";
 
 const KEY = "omb-drafts";
@@ -33,7 +34,7 @@ export interface FailedComposerSend {
   mentions?: string[];
   followUp?: FollowUp;
   /** The page parts, browser picks and file comments the send carried; a retry carries the same. */
-  pointed?: Array<PointedItem | BrowserPick | ScreenPick>;
+  pointed?: Array<PointedItem | BrowserPick | ScreenPick | DemonstrationPick>;
   /** The ids of the file comments in `pointed`, in their file's list. */
   commentIds?: string[];
 }

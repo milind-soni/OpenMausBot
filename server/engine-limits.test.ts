@@ -57,12 +57,13 @@ describe("usage limits a bot reads", () => {
 
   it("tells unknown from unsupported", () => {
     const accounts = read({
-      instances: [instance("signed-out", "claudeAgent", "Signed out"), instance("quiet", "codex", "Quiet"), instance("kimi", "kimiAgent", "Kimi"), instance("key", "claudeAgent", "Key")],
-      status: (id) => id === "key" ? { ...ready, billing: "metered" } : ready,
+      instances: [instance("signed-out", "claudeAgent", "Signed out"), instance("quiet", "codex", "Quiet"), instance("kimi", "kimiAgent", "Kimi"), instance("key", "claudeAgent", "Key"), instance("local", "codex", "Local")],
+      status: (id) => id === "key" ? { ...ready, billing: "metered" } : id === "local" ? { ...ready, billing: "local" } : ready,
       report: report(
         row("signed-out", { ok: false, error: "Sign in again in Claude", fiveHour: closed, weekly: closed }),
         row("quiet", { fiveHour: closed, weekly: closed, plan: null }),
         row("key"),
+        row("local"),
       ),
     });
     expect(accounts.map(({ account, status, checkedAt, windows, why }) => ({ account, status, checkedAt, windows: windows.length, why }))).toEqual([
@@ -70,6 +71,7 @@ describe("usage limits a bot reads", () => {
       { account: "Quiet", status: "unknown", checkedAt: AT, windows: 0, why: "The account answered but reported no usage windows." },
       { account: "Kimi", status: "unsupported", checkedAt: null, windows: 0, why: "This AI does not report usage limits to this app." },
       { account: "Key", status: "unsupported", checkedAt: null, windows: 0, why: "This AI does not report usage limits to this app." },
+      { account: "Local", status: "unsupported", checkedAt: null, windows: 0, why: "This AI does not report usage limits to this app." },
     ]);
   });
 
