@@ -158,7 +158,7 @@ cloudEntry.fromLaunch(process.argv); const teamLinks = installTeamJoin({ argv: p
 let pendingPackageInstallUrl = pendingOrganizationEntry ? null : packageUrlFromCommandLine(process.argv);
 let pendingChatLink = pendingOrganizationEntry ? null : chatLinkFromCommandLine(process.argv); const appLaunches = createAppLaunches(); appLaunches.fromArgs(process.argv);
 let organizationEntryReady = false;
-let mainWindow = null; installPlacePage({ window: () => mainWindow, BrowserWindow, webContents: electronWebContents, createView: pageViewWanted(app.commandLine) ? (options) => new WebContentsView(options) : null, quitting: () => desktopShutdownStarted, quit: () => app.quit() }); const browserPanes = createBrowserPanes({ createView: (options) => new WebContentsView(options), createPopup: (options) => new BrowserWindow(options), createParking: () => new BrowserWindow({ show: false, width: 1280, height: 800, skipTaskbar: true, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } }), keepsRunning: () => process.platform === "darwin" || hiddenStart || alwaysOnHome.on(), quitting: () => desktopShutdownStarted, fromPartition: (name) => session.fromPartition(name), owner: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow : null), chromeVersion: process.versions.chrome, log: (line) => slog(line) });
+let mainWindow = null; installPlacePage({ window: () => mainWindow, BrowserWindow, webContents: electronWebContents, createView: pageViewWanted(app.commandLine) ? (options) => new WebContentsView(options) : null, quitting: () => desktopShutdownStarted, quit: () => app.quit(), placed: (win, page) => launchRecord.watchPage(win, page) }); const browserPanes = createBrowserPanes({ createView: (options) => new WebContentsView(options), createPopup: (options) => new BrowserWindow(options), createParking: () => new BrowserWindow({ show: false, width: 1280, height: 800, skipTaskbar: true, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } }), keepsRunning: () => process.platform === "darwin" || hiddenStart || alwaysOnHome.on(), quitting: () => desktopShutdownStarted, fromPartition: (name) => session.fromPartition(name), owner: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow : null), chromeVersion: process.versions.chrome, log: (line) => slog(line) });
 const serverUnavailableWindows = new WeakSet();
 let unreadCount = 0;
 let unreadOverlayIcon;
@@ -1913,12 +1913,9 @@ function createWindow({ deferNavigation = false } = {}) {
   const primary = screen.getPrimaryDisplay();
   const displays = [primary, ...screen.getAllDisplays().filter((display) => display.id !== primary.id)];
   const restored = resolveWindowState(windowStateFile.read(), displays.map((display) => display.workArea));
-  const pagePreferences = {
-    contextIsolation: true,
-    preload: path.join(__dirname, "preload.cjs"),
+  const pagePreferences = { contextIsolation: true, preload: path.join(__dirname, "preload.cjs"),
     additionalArguments: [...desktopCompanionRendererArguments(rendererOrigin(), desktopRemoteAccess),
-      ...(app.isPackaged && !desktopRemoteAccess ? ["--omb-company-desktop=1"] : []), `--omb-app-version=${app.getVersion()}`, ...(linuxSoftwareRendering ? [SOFTWARE_RENDERING_ARG] : [])],
-  };
+      ...(app.isPackaged && !desktopRemoteAccess ? ["--omb-company-desktop=1"] : []), `--omb-app-version=${app.getVersion()}`, ...(linuxSoftwareRendering ? [SOFTWARE_RENDERING_ARG] : [])] };
   const win = new BrowserWindow({
     ...restored.bounds,
     minWidth: MIN_BOUNDS.width,
@@ -1930,9 +1927,7 @@ function createWindow({ deferNavigation = false } = {}) {
     ...windowChromeOptions(process.platform, windowFrameMade = desktopPrefs?.windowFrame() !== false),
     webPreferences: placeWindowPreferences(pagePreferences),
   });
-  // Behind the internal switch only (place-page.mjs): the place's page in a view of its own, before the rail is laid over it.
   const pageInView = placePageIn(win, pagePreferences);
-  if (pageInView) launchRecord.watchPage(win, pageInView);
   mainWindow = win; hiddenStart = false; chromeRail.attach(win);
   const page = pageOf(win);
   win.on("show", () => { desktopTray?.windowShown(win); cloudAccount?.freshen(); }); win.on("restore", () => cloudAccount?.freshen());
@@ -1945,7 +1940,6 @@ function createWindow({ deferNavigation = false } = {}) {
   });
   win.setTitle(mainWindowTitle());
   page.on("page-title-updated", (event, title) => {
-    // The window takes its own page's title by itself, not a view's: a page in a view of its own is given it.
     if (!desktopRemoteAccess && !activeEnvironment(environmentsState)) { if (pageInView) win.setTitle(title); return; }
     event.preventDefault();
     win.setTitle(mainWindowTitle());

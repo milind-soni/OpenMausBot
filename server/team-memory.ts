@@ -362,6 +362,21 @@ export class TeamMemory {
       });
   }
 
+  /**
+   * A bot's recall reply when it asks for its memory or team memory only (no conversations): the memory hits it was
+   * given, and for the team scope the team's facts. A bot whose memory is off gets no team facts and is told so
+   * (`teamMemoryDisabled`), and the team's facts are not searched for it.
+   */
+  scopedRecall<Hit>(scope: "memory" | "team", memoryEnabled: boolean, memoryHits: Hit[], section: string | null | undefined, query: string, limit?: number, range?: { since?: number; until?: number }) {
+    const teamMemoryDisabled = scope === "team" && !memoryEnabled;
+    return {
+      hits: [],
+      memoryHits,
+      teamHits: scope === "team" && memoryEnabled ? this.search(section, query, limit, range) : [],
+      ...(teamMemoryDisabled ? { teamMemoryDisabled: true } : {}),
+    };
+  }
+
   promptSelection(section: string | null | undefined): { text: string; loadedIds: string[]; total: number } {
     const accepted = this.entries(section).filter(entry => entry.status === "accepted");
     if (!accepted.length) return { text: "", loadedIds: [], total: 0 };
