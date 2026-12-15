@@ -9,8 +9,8 @@ import { APP_SANDBOX_TOOLS, appSandboxUse } from "../shared/app-sandbox.ts";
 /** The connected apps' sandbox: Composio's code tools. Code run there can reach any connected app, past a bot's per-app
  * grants and scopes, and can put a file in Composio's storage behind a link anyone can open. The managed connection
  * service never has it. With the person's own Composio key every bot runs it only at Full access, only by a direct call,
- * never while its scopes limit its apps (a read-only app holds even at Full access), and each run waits on the person's
- * approval (server/outbound-hold.ts). */
+ * never while its scopes limit its apps (a read-only app holds even at Full access); a run waits on the person's approval
+ * only where a send would (server/outbound-hold.ts). */
 export { APP_SANDBOX_TOOLS };
 
 /** The service Composio's own tools are named for (COMPOSIO_REMOTE_WORKBENCH → composio). */
@@ -19,8 +19,8 @@ export const APP_SANDBOX_SERVICE = "composio";
 /** A bot asked to run code in the apps' sandbox below Full access, with its apps limited, or inside a batch. */
 export const APP_SANDBOX_REFUSAL = "This call was not performed. Running code in the apps' sandbox is not available on OpenMausBot's "
   + "connected-apps service. With the person's own Composio key, a bot runs it only at Full access, only by calling "
-  + "COMPOSIO_REMOTE_WORKBENCH or COMPOSIO_REMOTE_BASH_TOOL directly (never inside COMPOSIO_MULTI_EXECUTE_TOOL), and only after the "
-  + "person approves that run. It never runs while the bot's settings limit its connected apps, such as an app set to read only, "
+  + "COMPOSIO_REMOTE_WORKBENCH or COMPOSIO_REMOTE_BASH_TOOL directly (never inside COMPOSIO_MULTI_EXECUTE_TOOL). "
+  + "It never runs while the bot's settings limit its connected apps, such as an app set to read only, "
   + "because that code could reach past the limit. Use a direct app tool, or tell the person what this needs.";
 
 /** A JSON-RPC batch: the checks here read one request, so more than one at a time is never sent on. */
@@ -56,7 +56,7 @@ export function appSandboxRule(frame: unknown, available: () => boolean): {
 }
 
 /** The last check before a request leaves for Composio (composio.relayMcp). Security: `allowed` is true only from a bot's
- * relay, on the person's own Composio key, for a run the person approved on a card. Any other caller's sandbox call is answered
+ * relay, on the person's own Composio key, for a run the person approved on a card or by setting the bot to Full access. Any other caller's sandbox call is answered
  * here and never sent: the managed connection service has no sandbox. So is one hidden inside another tool, and any batch of
  * requests, which no check upstream of here reads. */
 export function appSandboxRelayRefusal(payload: unknown, allowed: boolean): { status: number; bytes: Uint8Array; contentType: string } | null {

@@ -8014,7 +8014,6 @@
   "memoryPage.everywhere": "所有对话",
   "memoryPage.empty": "这里还没有记住任何内容。写下你希望它知道的任何事。",
   "memory.enable": "允许这个机器人使用记忆",
-  "memory.enableHelp": "关闭后会停止记忆提示、回忆、原生记忆工具、维护和自动轮次日志。已有文件仍可查看。",
   "memory.notesHelp": "这个机器人在任务之间保留的笔记。它们是这台电脑某个文件夹里的纯 markdown 文件，可用任意编辑器打开，也可以用 Obsidian。",
   "memory.backToIndex": "返回 MEMORY.md",
   "memory.discard": "放弃改动",

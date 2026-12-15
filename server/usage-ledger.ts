@@ -3,6 +3,7 @@ import { personOf } from "./usage-attribution.ts";
 import { closeSync, fstatSync, openSync, readdirSync, readFileSync } from "node:fs";
 import { appendFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
+import { OPENCODE_GO_MODEL_PREFIX, typedOpenCodeModel } from "../shared/opencode-model-id.ts";
 import type { TraceParent, TraceStatus, TraceUsageStatus } from "../shared/usage-trace.ts";
 import type { ResolvedSender } from "../shared/wire.ts";
 import type { CostSource } from "./model-prices.ts";
@@ -380,6 +381,76 @@ export function isOnPlanRow(
   if (!cache) return onPlan(row.instanceId);
   if (!cache.has(row.instanceId)) cache.set(row.instanceId, onPlan(row.instanceId));
   return cache.get(row.instanceId)!;
+}
+
+/** OpenCode runs Go subscription models and pay-per-use ones (Zen, provider keys) on one sign-in, so its turns take
+ * their billing from the model rather than from the engine. */
+export function openCodeBilling(row: Pick<UsageRow, "driverKind" | "model">): UsageBilling | undefined {
+  if (row.driverKind !== "opencodeGo") return undefined;
+  const model = typedOpenCodeModel(row.model) ?? row.model;
+  if (!model.includes("/")) return undefined;
+  return model.startsWith(OPENCODE_GO_MODEL_PREFIX) ? "subscription" : "metered";
+}
+
+/** Billing for a turn whose chosen engine is OpenCode, from what actually ran: an image turn can run on another engine
+ * (billed as that engine is), and OpenCode runs an offered default when the saved model is gone and reports it. */
+export function openCodeTurnBilling(
+  chosen: Pick<UsageRow, "driverKind" | "instanceId" | "model">,
+  ran: { instanceId: string; turnId?: string; billing?: UsageBilling },
+  reported?: { instanceId?: string; turnId?: string; model: string },
+): UsageBilling | undefined {
+  if (chosen.driverKind !== "opencodeGo") return undefined;
+  if (ran.instanceId !== chosen.instanceId) return ran.billing ?? "metered";
+  const model = reported && reported.instanceId === ran.instanceId && reported.turnId === ran.turnId ? reported.model : chosen.model;
+  return openCodeBilling({ driverKind: chosen.driverKind, model });
+}
+
+/** What a session said a turn runs on. */
+export interface SessionTurnModel { instanceId?: string; turnId?: string; model: string }
+/** What a completed turn's rows share: every field but the model, the tokens and the cost. */
+export type CompletedTurnShare = Omit<UsageRow, "at" | "costSource" | "model" | "input" | "output" | "costUsd">;
+/** The billing to spread into a completed turn's row for `model`; `session`: the row is the turn's own model, which the session may have reported. */
+export type TurnBilled = (model: string, session?: boolean) => { billing?: UsageBilling };
+
+/** The model a session says each turn runs on, by thread; OpenCode runs an offered default when the saved model is gone. */
+export function createSessionTurnModels() {
+  const models = new Map<string, SessionTurnModel>();
+  return {
+    note(threadId: string, model: SessionTurnModel): void { models.set(threadId, model); },
+    /**
+     * Takes what the session said for the completed turn's thread (it is forgotten), and answers the billing of each
+     * of the turn's rows (openCodeTurnBilling). `ran`: the engine and turn that completed; `snapshotBilling`: that
+     * engine's billing as last listed, asked once for every row.
+     */
+    billed(chosen: CompletedTurnShare, ran: { instanceId: string; turnId?: string }, snapshotBilling: (instanceId: string) => UsageBilling | undefined): TurnBilled {
+      const reported = models.get(chosen.threadId);
+      models.delete(chosen.threadId);
+      return (model, session = false) => {
+        const billing = openCodeTurnBilling({ ...chosen, model }, { ...ran, billing: snapshotBilling(ran.instanceId) }, session ? reported : undefined);
+        return billing ? { billing } : {};
+      };
+    },
+  };
+}
+
+/**
+ * The usage rows of a completed turn, one at a time: a row for each model the engine reported a share for, or with no
+ * such report (an empty one gives no row) a single row for `fallbackModel` with the turn's tokens and cost.
+ */
+export function* completedTurnRows(
+  booked: CompletedTurnShare,
+  fallbackModel: string,
+  tokens: { input?: number; output?: number; cachedInput?: number } | undefined,
+  turn: { modelUsage?: Record<string, { input: number; output: number; cachedInput?: number; costUsd: number | null }>; cost?: number | null },
+  billed: TurnBilled,
+): Generator<Omit<UsageRow, "at" | "costSource">> {
+  if (turn.modelUsage) {
+    for (const [model, share] of Object.entries(turn.modelUsage)) {
+      yield { ...booked, model, ...billed(model), input: share.input, output: share.output, cachedInput: share.cachedInput, costUsd: share.costUsd };
+    }
+    return;
+  }
+  yield { ...booked, model: fallbackModel, ...billed(fallbackModel, true), input: tokens?.input ?? 0, output: tokens?.output ?? 0, ...(typeof tokens?.cachedInput === "number" ? { cachedInput: tokens.cachedInput } : {}), costUsd: turn.cost ?? null };
 }
 
 /** A turn split into a row per model counts once: true for its first row seen, and for any row without a turnId. */

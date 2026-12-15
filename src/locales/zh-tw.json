@@ -7131,7 +7131,7 @@
   "memoryPage.everywhere": "所有對話",
   "memoryPage.empty": "這裡還沒有記住任何內容。寫下你希望它知道的任何事。",
   "memory.enable": "讓這個機器人使用記憶",
-  "memory.enableHelp": "關閉後會停止記憶提示、回想、原生記憶工具、維護和自動回合紀錄。現有檔案仍可供檢視。",
+  "memory.enableHelp": "關閉後會停止記憶提示、回想、原生記憶工具、部門（團隊）記憶讀寫、維護與自動回合紀錄。現有檔案仍可供檢視。",
   "memory.notesHelp": "這個機器人在工作之間保留的筆記。它們是這台電腦上某個資料夾中的純 Markdown 檔案。可以用任何編輯器或 Obsidian 開啟。",
   "memory.backToIndex": "返回 MEMORY.md",
   "memory.discard": "捨棄變更",
