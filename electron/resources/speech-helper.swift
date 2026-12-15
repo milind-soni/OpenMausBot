@@ -24,6 +24,7 @@
 // `--record-only` there is no recognizer and so no Speech Recognition ask:
 // only the microphone's. With `--on-device-only` the recognizer is used only
 // where it runs on this Mac; elsewhere the recording goes on without it.
+// A recording stops itself after 5 minutes, or 16 with `--record-long`.
 //
 // `--mic-status` prints {"mic":"authorized"|"denied"|"restricted"|"undetermined"}
 // without asking anything.
@@ -233,7 +234,7 @@ final class SilenceEndpointer {
 
 /// What the mic hears, as 16 kHz mono Float32 appended to a file only this user can read.
 final class PcmRecorder {
-  static let maxSeconds = 300.0
+  static let maxSeconds = CommandLine.arguments.contains("--record-long") ? 960.0 : 300.0
   private let path: String
   private let handle: FileHandle
   private let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!

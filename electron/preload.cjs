@@ -125,6 +125,11 @@ const HOME_PAGE = ["home", "onChatLink", "localApps", "onPackageInstall", "expor
 function updaterOffered() {
   try { return ipcRenderer.sendSync("update:offered") === true; } catch { return false; }
 }
+/** The self-hosted server chosen as home (main checks the sender again): its page is this app's too, for the app-level keys only. */
+const OWN_HOME_PAGE = ["exportDiagnostics", "openLogsFolder", "openAtLogin", "callActive"];
+function ownHomeProbe() {
+  try { return ipcRenderer.sendSync("own-home:page") === true; } catch { return false; }
+}
 function homePage() {
   try { return ipcRenderer.sendSync("home:page") === true; } catch { return false; }
 }
@@ -146,7 +151,8 @@ ipcRenderer.on("desktop-language:changed", (_event, language) => {
   for (const listener of languageListeners) listener(language);
 });
 const onHomePage = !isLocalPage && homePage();
-const remoteKeys = isLocalPage ? REMOTE_SAFE : new Set([...REMOTE_SAFE, ...(updaterOffered() ? ["updater"] : []), ...(onHomePage ? HOME_PAGE : [])]);
+const onOwnHomePage = !isLocalPage && !onHomePage && ownHomeProbe();
+const remoteKeys = isLocalPage ? REMOTE_SAFE : new Set([...REMOTE_SAFE, ...(updaterOffered() ? ["updater"] : []), ...(onHomePage ? HOME_PAGE : onOwnHomePage ? OWN_HOME_PAGE : [])]);
 
 // Keep in parity with shared/workspace-backup-client.ts (a sandboxed preload cannot import it).
 const COMPANY_BACKUP_CLIENT_KEYS = [
@@ -191,7 +197,7 @@ const bridge = {
   /** Linux without a GPU (electron/linux-gpu.mjs): the page drops its backdrop blurs. */
   softwareRendering: process.argv.includes("--omb-software-rendering=1"),
   /** This app's version, and whether this page is this app's own (served by this computer, not a server from the Server menu). */
-  app: { version: appVersion, ownPage: isLocalPage },
+  app: { version: appVersion, ownPage: isLocalPage, ownHomePage: onOwnHomePage },
   // Safe on a cloud page: the person chooses in a native menu, or a circle of the rail main listed (only for this app's
   // page and a hosted Cloud's, never addresses), and only from their click; no saved-list reads, host files or secrets.
   workspaces: {
@@ -528,10 +534,11 @@ const bridge = {
     state: () => ipcRenderer.invoke("always-on-home:state"),
     set: on => ipcRenderer.invoke("always-on-home:set", on === true),
   },
+  // A server's page (My Cloud's or a self-hosted home's) switches it either way only from the person's click.
   openAtLogin: {
     state: () => ipcRenderer.invoke("open-at-login:state"),
-    set: on => on !== true || isLocalPage || navigator.userActivation?.isActive === true
-      ? ipcRenderer.invoke("open-at-login:set", on === true) : Promise.reject(new Error("Turn on the switch to open OpenMausBot at login.")),
+    set: on => isLocalPage || navigator.userActivation?.isActive === true
+      ? ipcRenderer.invoke("open-at-login:set", on === true) : Promise.reject(new Error("Use the switch to change whether OpenMausBot opens at login.")),
   },
   setCredential: (name, value, options) => ipcRenderer.invoke("credential:set", name, value, options),
   // Saved keys this launch could not read, and "Reset saved keys" (main asks the person first, then restarts).
@@ -988,7 +995,7 @@ const bridge = {
   },
   /** Point and ask's captures made while this window is in front; the callback says whether its message box took one. */
   pointCaptures: (cb) => { if (!isLocalPage) return () => {};
-    const handler = (_event, kind, value) => { const answer = Promise.resolve().then(() => cb({ kind, value })).catch(() => false); if (kind === "capture") void answer.then((taken) => ipcRenderer.send("point:taken", value?.id, taken === true)); };
+    const handler = (_event, kind, value) => { const answer = Promise.resolve().then(() => cb({ kind, value })).catch(() => false); if (kind === "capture" || kind === "recording") void answer.then((taken) => ipcRenderer.send("point:taken", value?.id, taken === true)); };
     ipcRenderer.on("point:main", handler); return () => ipcRenderer.removeListener("point:main", handler);
   },
 };
