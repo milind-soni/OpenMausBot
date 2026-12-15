@@ -267,6 +267,31 @@ it("shows a settled delegation and its resume in the parent thread, and notifies
   } finally { stream.close(); }
 }), 45_000);
 
+it("honors a resumed goal decision instead of starting a stale goal turn", () => fixture(async f => {
+  const threadId = f.chief.activeTaskId;
+  const envelope = `<openmaus-goal>${JSON.stringify({ status: "completed", detail: "Finished from the resumed turn." })}</openmaus-goal>`;
+  f.plan[f.chief.id] = {
+    steps: [{ arguments: { bot_ids: [f.lead.id], message: "Check the fixture result." } }],
+    reply: "Assigned the check.",
+    resumeReply: `The check passed.\n${envelope}`,
+  };
+  f.plan[f.lead.id] = { reply: "The fixture result is 42." };
+  await f.save();
+
+  const sent = await f.api(`/api/bots/${f.chief.id}/messages`, { text: "Finish the bounded goal.", threadId, mode: "goal" });
+  expect(sent.message).toMatchObject({ role: "user", channelMode: "goal" });
+
+  const card = async () => (await f.messages(threadId)).find((message: any) => message.kind === "goal.run")?.goalRun;
+  await expect.poll(card, { timeout: 20_000 }).toMatchObject({ status: "completed", detail: "Finished from the resumed turn." });
+
+  const messages = await f.messages(threadId);
+  expect(JSON.stringify(messages)).not.toContain("openmaus-goal");
+  expect(messages.some((message: any) => message.text === "The check passed.")).toBe(true);
+  const chiefTurns = f.evidence().filter((turn: any) => turn.botId === f.chief.id);
+  expect(chiefTurns.filter((turn: any) => turn.resumed)).toHaveLength(1);
+  expect(chiefTurns).toHaveLength(2);
+}), 45_000);
+
 it.each(["resume", "stop", "failed resume", "failed root"] as const)("keeps a guarded Chief request exact through coordination and %s", action => fixture(async f => {
   const threadId = f.chief.activeTaskId;
   const sendId = randomUUID();

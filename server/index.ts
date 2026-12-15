@@ -4017,13 +4017,23 @@ const handedLines: HandedLineDeps | undefined = CLOUD_TEAM ? undefined : { store
         tool: noticeTool("chat.notice.cutOffByRestart", { name: bot.name }, { ok: true }),
         threadRef: { botId: bot.id, threadId: node.threadId, title: store.taskByThread(bot.id, node.threadId)?.title ?? "Teammate work" } });
       if (sender && parent && isUnattended(sender.id, parent.threadId)) markUnattended(bot.id, node.threadId);
+      const childrenSettled = coordinator.children(node.id).every((child) => ENDED.has(child.status) || child.question !== undefined);
       if (!group) return new Promise<HostTurnResult>(resolve => {
         let done = false;
+        let settleResumed: ((outcome: HostTurnResult) => void) | undefined;
+        if (resumed && !node.parentId && node.goalRunId && oneOnOneGoals.isLive(node.threadId, node.goalRunId) && childrenSettled) {
+          const candidate = goalTurns.begin(node.threadId);
+          const settled = new Promise<HostTurnResult>((settle) => { settleResumed = settle; });
+          if (!oneOnOneGoals.attachResumed(node.threadId, node.goalRunId, candidate, settled)) {
+            goalTurns.end(node.threadId, candidate, undefined);
+            settleResumed = undefined;
+          }
+        }
         const finish = (outcome: HostTurnResult) => {
           if (done) return;
           // Work that ran in one person's private chat hands back to a chat others read only where its result is.
           const person = teamHost.privateTo(node.threadId);
-          done = true; signal.removeEventListener("abort", abort); resolve(privateHandBack(outcome, { child: person, parent: parent ? teamHost.privateTo(parent.threadId) : null, bot: bot.name, person: (person && teamHost.personName(person)) || "them" }));
+          done = true; signal.removeEventListener("abort", abort); settleResumed?.(outcome); resolve(privateHandBack(outcome, { child: person, parent: parent ? teamHost.privateTo(parent.threadId) : null, bot: bot.name, person: (person && teamHost.personName(person)) || "them" }));
         };
         const abort = () => {
           void interruptDirectThread(bot.id, node.threadId, SYSTEM_STOP.turn).catch(() => {});
@@ -4038,6 +4048,7 @@ const handedLines: HandedLineDeps | undefined = CLOUD_TEAM ? undefined : { store
             ? directRequestOwners.get(node.threadId)?.messageId : undefined,
           origin: actingPeople.handedOrigin(coordinator.node(node.rootId)?.origin ?? OUTSIDE, node.id),
           unattended: isUnattended(bot.id, node.threadId),
+          ...(node.goalRunId ? { goalRunId: node.goalRunId } : {}),
           coordination: { id: node.id, resumed, settle: finish },
           onDispatchError: error => finish({ ok: false, text: error }),
         }).catch(error => finish({ ok: false, text: String(error) }));

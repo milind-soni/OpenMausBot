@@ -10,7 +10,7 @@ import { GROUP_GOAL_WAIT_MAX_MS, runGoalRun, type GoalRunEnd, type GoalStepOutco
 import { OUTSIDE, workOrigin, type WorkOrigin } from "../peer-provenance.ts";
 import type { BotRecord, Message, Store } from "../store.ts";
 import type { GoalCards, LiveGoalRun } from "./goal-cards.ts";
-import type { GoalTurns } from "./goal-turns.ts";
+import type { GoalLeadTurn, GoalTurns } from "./goal-turns.ts";
 
 export interface OneOnOneGoalDeps {
   store: Pick<Store, "appendMessage" | "bot" | "onChange" | "taskByThread" | "titleTaskFromFirstMessage">;
@@ -47,14 +47,42 @@ type LiveGoal = {
 
 type Availability = "ready" | "cancelled" | "unavailable" | "timed_out";
 
+type ResumedGoal = {
+  runId: string;
+  lead: GoalLeadTurn;
+  settled: Promise<HostTurnResult>;
+};
+
 const LOST_RACE_RETRY_MS = 250;
 
 export function createOneOnOneGoals(deps: OneOnOneGoalDeps) {
   const { store } = deps;
   const live = new Map<string, LiveGoal>();
+  const resumedGoals = new Map<string, ResumedGoal>();
 
   function finish(threadId: string, goal: LiveGoal, status: GoalRunEnd, detail: string, text?: ServerText): void {
     deps.cards.finish(threadId, goal.run, status, detail, () => Boolean(store.taskByThread(goal.botId, threadId)), text);
+  }
+
+  function attachResumed(threadId: string, runId: string, lead: GoalLeadTurn, settled: Promise<HostTurnResult>): boolean {
+    const goal = live.get(threadId);
+    if (!goal || goal.cancelled || goal.run.runId !== runId) return false;
+    resumedGoals.set(threadId, { runId, lead, settled });
+    return true;
+  }
+
+  function takeResumed(threadId: string, runId: string): ResumedGoal | undefined {
+    const resumed = resumedGoals.get(threadId);
+    if (!resumed || resumed.runId !== runId) return undefined;
+    resumedGoals.delete(threadId);
+    return resumed;
+  }
+
+  function clearResumed(threadId: string, outcome: GoalStepOutcome): void {
+    const resumed = resumedGoals.get(threadId);
+    if (!resumed) return;
+    resumedGoals.delete(threadId);
+    deps.turns.end(threadId, resumed.lead, outcome);
   }
 
   function availability(goal: LiveGoal, botId: string, threadId: string): Availability | null {
@@ -110,6 +138,22 @@ export function createOneOnOneGoals(deps: OneOnOneGoalDeps) {
       if (free === "cancelled") return { ran: false, replyText: "", outcome: "cancelled" };
       if (free === "unavailable") return { ran: false, replyText: "", outcome: "unavailable", stopReason: `${bot.name} is no longer available` };
       if (free === "timed_out") return stayedBusy();
+      const resumed = takeResumed(threadId, run.runId);
+      if (resumed) {
+        const result = await resumed.settled;
+        const outcome: GoalStepOutcome = goal.cancelled
+          ? "cancelled"
+          : result.stalled ? "stalled" : result.ok ? "settled" : "provider_failed";
+        run.turnCount += 1;
+        deps.turns.end(threadId, resumed.lead, outcome);
+        if (outcome === "cancelled") return { ran: false, replyText: "", outcome };
+        return {
+          ran: true,
+          replyText: result.ok ? resumed.lead.assistantItems.join("\n") : "",
+          outcome,
+          ...(result.ok ? {} : { stopReason: result.text }),
+        };
+      }
       let settle!: (outcome: HostTurnResult) => void;
       const settled = new Promise<HostTurnResult>((resolve) => { settle = resolve; });
       const lead = deps.turns.begin(threadId);
@@ -203,6 +247,7 @@ export function createOneOnOneGoals(deps: OneOnOneGoalDeps) {
       .finally(() => {
         const ended = noticeFailure("chat.notice.goalEnded");
         finish(threadId, goal, "failed", ended.message, ended.text);
+        clearResumed(threadId, "cancelled");
         if (live.get(threadId) === goal) live.delete(threadId);
       });
     return message;
@@ -214,6 +259,7 @@ export function createOneOnOneGoals(deps: OneOnOneGoalDeps) {
     if (!goal || goal.cancelled) return false;
     goal.cancelled = true;
     live.delete(threadId);
+    clearResumed(threadId, "cancelled");
     finish(threadId, goal, outcome.status, outcome.detail);
     goal.wake?.();
     return true;
@@ -224,7 +270,7 @@ export function createOneOnOneGoals(deps: OneOnOneGoalDeps) {
     return Boolean(goal && !goal.cancelled && goal.run.runId === runId);
   }
 
-  return { start, stop, isLive };
+  return { start, stop, isLive, attachResumed };
 }
 
 export type OneOnOneGoals = ReturnType<typeof createOneOnOneGoals>;

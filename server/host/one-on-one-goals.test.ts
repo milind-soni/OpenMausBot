@@ -18,6 +18,7 @@ vi.mock("../group-goal-run.ts", async (importOriginal) => ({
 }));
 
 const DONE = `${GROUP_GOAL_CONTROL_OPEN}{"status":"completed","detail":"Done."}${GROUP_GOAL_CONTROL_CLOSE}`;
+const CONTINUE = `${GROUP_GOAL_CONTROL_OPEN}{"status":"continue","next":"b","instruction":"Wait for the teammate"}${GROUP_GOAL_CONTROL_CLOSE}`;
 const refused = (code: string) => Object.assign(new Error("this thread is already working"), { code });
 
 /** A goal in a chat whose startTurn is scripted; the real goal-turns hold the lead, so a reply can be filled in. */
@@ -39,7 +40,7 @@ function goalChat(startTurn: (call: number, lead: GoalLeadTurn, settle: (outcome
   let lead!: GoalLeadTurn;
   let starts = 0;
   let botChanged: ((change: { type: "bot"; botId: string }) => void) | undefined;
-  createOneOnOneGoals({
+  const goals = createOneOnOneGoals({
     store: {
       bot: () => ({ id: "b", name: "Solo" } as BotRecord),
       taskByThread: () => ({} as TaskRecord),
@@ -68,10 +69,42 @@ function goalChat(startTurn: (call: number, lead: GoalLeadTurn, settle: (outcome
     canStart,
     isUnattended: () => false,
     startTurn: (_botId, _text, opts) => startTurn(++starts, lead, opts.onSettled),
-  }).start("b", "t", "Fix the build");
+  });
+  goals.start("b", "t", "Fix the build");
   // The store's change event for the bot, as the real store fires it when the bot's turn ends.
-  return { run, finished, ends, starts: () => starts, botChanged: () => botChanged?.({ type: "bot", botId: "b" }) };
+  return { run, finished, ends, goals, turns, starts: () => starts, botChanged: () => botChanged?.({ type: "bot", botId: "b" }) };
 }
+
+describe("a one-on-one goal resumed after delegated work", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("honors the resumed decision without starting the stale queued turn", async () => {
+    vi.useFakeTimers();
+    let busy = false;
+    const chat = goalChat(async (call, lead, settle) => {
+      if (call !== 1) return;
+      busy = true;
+      lead.assistantItems.push(CONTINUE);
+      settle({ ok: true, text: "" });
+    }, () => !busy);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(chat.starts()).toBe(1);
+
+    const resumed = chat.turns.begin("t");
+    resumed.assistantItems.push(DONE);
+    let settleResumed!: (outcome: HostTurnResult) => void;
+    const settled = new Promise<HostTurnResult>((resolve) => { settleResumed = resolve; });
+    chat.goals.attachResumed("t", "r", resumed, settled);
+    busy = false;
+    settleResumed({ ok: true, text: "" });
+    chat.botChanged();
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(chat.starts()).toBe(1);
+    expect(chat.run.turnCount).toBe(2);
+    expect(chat.finished).toEqual([{ status: "completed", detail: "Done." }]);
+  });
+});
 
 describe("a one-on-one goal whose turn keeps losing its slot", () => {
   afterEach(() => vi.useRealTimers());
