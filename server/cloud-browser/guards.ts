@@ -38,7 +38,7 @@ const METADATA_NAME = /^(?:metadata|metadata\.google\.internal|metadata\.goog|in
 const NETWORK_SCHEMES = new Set(["http:", "https:", "ws:", "wss:", "ftp:"]);
 /** No address of this machine is "this machine" for a browser elsewhere: an empty list keeps every class as it is. */
 const NO_OWN = new BlockList();
-/** How long a call waits for the home's resolver on a name not asked in the last minute: past it the call goes ahead, and
+/** How long a call waits for the home's resolver on a name not asked in the last minute: past it the call is refused, and
  * the answer, when it comes, is kept for the rest of that minute. */
 export const RESOLVE_MS = 1_500;
 const RESOLVED_TTL_MS = 60_000;
@@ -79,18 +79,18 @@ export function addressGuard(resolve: Resolve = systemResolve, now: () => number
   const resolved = new Map<string, { at: number; open?: boolean }>();
   async function nameOpens(host: string): Promise<boolean> {
     const known = resolved.get(host);
-    // Still unanswered from an earlier call: not waited for again (the home cannot tell yet).
-    if (known && now() - known.at < RESOLVED_TTL_MS) return known.open ?? true;
+    // Still unanswered from an earlier call: not waited for again, and refused until an answer is kept.
+    if (known && now() - known.at < RESOLVED_TTL_MS) return known.open ?? false;
     const entry: { at: number; open?: boolean } = { at: now() };
     if (resolved.size >= RESOLVED_MAX) resolved.delete(resolved.keys().next().value!);
     resolved.set(host, entry);
-    // Not resolvable here: the home cannot tell, so it does not refuse.
-    const answer = resolve(host).then((addresses) => addresses.every(publicAddress), () => true)
+    // Not resolvable here, or not in time: the home cannot tell the name is public, so it refuses.
+    const answer = resolve(host).then((addresses) => addresses.every(publicAddress), () => false)
       .then((open) => { entry.open = open; return open; });
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<null>((done) => { timer = setTimeout(() => done(null), waitMs); timer.unref?.(); });
     const open = await Promise.race([answer, late]).finally(() => clearTimeout(timer));
-    return open ?? true;
+    return open ?? false;
   }
   return async (params: unknown): Promise<string | null> => {
     const names = new Set<string>();

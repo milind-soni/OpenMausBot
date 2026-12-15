@@ -323,21 +323,31 @@ describe("the addresses a call in the sandbox may open", () => {
     expect(await guard({ name: "agent_browser_snapshot", arguments: {} })).toBeNull();
   });
 
-  it("goes ahead when the home cannot resolve a name, or not in time, and keeps every answer a minute, a late one too", async () => {
+  it("refuses when the home cannot resolve a name, or not in time, and keeps every answer a minute, a late one too", async () => {
     let now = 0;
     let answerSlow: (addresses: string[]) => void = () => {};
-    const slow = vi.fn((host: string) => (host === "slow.example" ? new Promise<string[]>((done) => { answerSlow = done; }) : resolve(host)));
+    let answerSlowPublic: (addresses: string[]) => void = () => {};
+    const slow = vi.fn((host: string) => {
+      if (host === "slow.example") return new Promise<string[]>((done) => { answerSlow = done; });
+      if (host === "slowpublic.example") return new Promise<string[]>((done) => { answerSlowPublic = done; });
+      return resolve(host);
+    });
     const guard = addressGuard(slow, () => now, 20);
-    expect(await guard(open("https://unknown.example/"))).toBeNull();
-    expect(await guard(open("https://unknown.example/again")), "a failed answer is kept").toBeNull();
+    expect(await guard(open("https://unknown.example/"))).toBe(PRIVATE_ADDRESS_REFUSAL);
+    expect(await guard(open("https://unknown.example/again")), "a failed answer is kept").toBe(PRIVATE_ADDRESS_REFUSAL);
     expect(slow.mock.calls.filter(([host]) => host === "unknown.example")).toHaveLength(1);
-    expect(await guard(open("https://slow.example/")), "not answered in time: goes ahead").toBeNull();
-    expect(await guard(open("https://slow.example/b")), "still unanswered: not waited for again").toBeNull();
+    expect(await guard(open("https://slow.example/")), "not answered in time: refused, not allowed through").toBe(PRIVATE_ADDRESS_REFUSAL);
+    expect(await guard(open("https://slow.example/b")), "still unanswered: refused without waiting again").toBe(PRIVATE_ADDRESS_REFUSAL);
     answerSlow(["10.0.0.7"]);
     await Promise.resolve();
     await Promise.resolve();
     expect(await guard(open("https://slow.example/c")), "the late answer counts for the rest of the minute").toBe(PRIVATE_ADDRESS_REFUSAL);
     expect(slow.mock.calls.filter(([host]) => host === "slow.example")).toHaveLength(1);
+    expect(await guard(open("https://slowpublic.example/")), "not answered in time: refused").toBe(PRIVATE_ADDRESS_REFUSAL);
+    answerSlowPublic(["93.184.215.14"]);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(await guard(open("https://slowpublic.example/again")), "a late public answer opens the name").toBeNull();
     await guard(open("https://rebind.example/a"));
     await guard(open("https://rebind.example/b"));
     expect(slow.mock.calls.filter(([host]) => host === "rebind.example")).toHaveLength(1);
