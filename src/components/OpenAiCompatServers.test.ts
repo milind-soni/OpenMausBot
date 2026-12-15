@@ -151,7 +151,11 @@ describe("adding another OpenAI-compatible server", () => {
     const button = (text: string) => form().find((node) => node.type === "button" && JSON.stringify(node.props.children ?? "").includes(text))!;
     const text = () => JSON.stringify(form().map((node) => node.props.children ?? ""));
     expect(text()).not.toContain("build.nvidia.com");
+    const keyInput = () => form().find((node) => node.props["aria-label"] === "API key")!;
+    // A key typed for another host is cleared when the preset changes the host.
+    keyInput().props.onChange!({ target: { value: "key-for-another-host" } });
     button("Fill in NVIDIA NIM").props.onClick!();
+    expect(keyInput().props.value).toBe("");
     expect(text()).toContain("build.nvidia.com");
     expect(text()).not.toContain("aistudio.google.com");
     form().find((node) => node.props["aria-label"] === "API key")!.props.onChange!({ target: { value: "nvapi-fixture" } });

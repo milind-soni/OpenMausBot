@@ -259,7 +259,11 @@ function AddedServers({ servers }: { servers: ReturnType<typeof addedServers> })
       <div className="mt-2 flex flex-col gap-1.5">
         <div className="flex flex-wrap justify-end gap-1.5">
           {FILL_PRESETS.map(({ preset, label }) => (
-            <button key={preset.url} type="button" onClick={() => { setName(preset.name); setUrl(preset.url); }} disabled={busy !== null} className="ui-button">
+            <button key={preset.url} type="button" onClick={() => {
+              // A key typed for another host is not sent to the preset host: the user enters it again.
+              if (url.trim() !== preset.url) setKey("");
+              setName(preset.name); setUrl(preset.url);
+            }} disabled={busy !== null} className="ui-button">
               {t(label)}
             </button>
           ))}
