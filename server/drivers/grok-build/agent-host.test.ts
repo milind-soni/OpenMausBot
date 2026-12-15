@@ -183,6 +183,18 @@ describe("AgentHost model selection", () => {
     expect(fake.sent[1]?.model).toEqual({ id: "composer-2.5", params: [{ id: "fast", value: "true" }] });
   });
 
+  it("keeps the bundled Fast choice on resume and send when the catalog is unavailable", async () => {
+    const fake = fakeSdk(async () => { throw new Error("network down"); });
+    const agents = host(fake.sdk, "composer-2.5-fast");
+    await agents.loadSession("agent-plus", scratch, []);
+    await agents.prompt("agent-plus", [{ type: "text", text: "hi" }]);
+
+    const fast = { id: "composer-2.5", params: [{ id: "fast", value: "true" }] };
+    expect(fake.created[0]?.model).toEqual(fast);
+    expect(agents.model("agent-plus")).toBe("composer-2.5-fast");
+    expect(fake.sent[0]?.model).toEqual(fast);
+  });
+
   it("keeps Standard composer-2.5 explicit when the catalog read fails, and still sends other ids alone", async () => {
     const fake = fakeSdk(async () => {
       throw new Error("network down");

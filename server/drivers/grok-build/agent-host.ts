@@ -186,13 +186,13 @@ export class AgentHost {
     this.apiKey = apiKey.trim();
   }
 
-  /** Without the catalog the id would be sent alone, and `@cursor/sdk` 1.5.3 bills a bare Composer 2.5 id as Fast:
-   * a model the bundled catalog knows at both speeds still states standard speed explicitly. */
+  /** SDK 1.5.3 bills a bare Composer 2.5 id as Fast. */
   private static selectionWithoutCatalog(id: string): ModelSelection {
-    return bundledFastLabel(id) !== null ? { id, params: [{ id: "fast", value: "false" }] } : { id };
+    const fast = id.endsWith("-fast");
+    const base = fast ? id.slice(0, -5) : id;
+    return bundledFastLabel(base) === null ? { id } : { id: base, params: [{ id: "fast", value: String(fast) }] };
   }
 
-  /** The model as the SDK takes it; a model list that can't be read in time leaves the id alone for this call only. */
   private async modelSelection(id: string): Promise<ModelSelection> {
     const apiKey = this.apiKey;
     const models = this.options.sdk.Cursor?.models;
@@ -201,7 +201,7 @@ export class AgentHost {
     const entry = this.selections;
     const selections = await entry.read;
     if (!selections && this.selections === entry) this.selections = null;
-    return selections?.get(id) ?? AgentHost.selectionWithoutCatalog(id);
+    return selections?.get(id) ?? (selections && id.endsWith("-fast") ? { id } : AgentHost.selectionWithoutCatalog(id));
   }
 
   /** The id the person picks for a model as the SDK reports it: a Fast run of a model offered at both speeds is its
@@ -210,7 +210,8 @@ export class AgentHost {
     const fast = `${model.id}-fast`;
     const selections = await this.selections?.read;
     const isFast = model.params?.some((param) => param.id === "fast" && param.value === "true");
-    return isFast && selections?.get(fast)?.id === model.id ? fast : model.id;
+    const hasAlias = selections ? selections.get(fast)?.id === model.id : bundledFastLabel(model.id) !== null;
+    return isFast && hasAlias ? fast : model.id;
   }
 
   private async agentOptions(cwd: string, mcpServers: Record<string, McpServerConfig>, model: string, store: GrokBuildStore, selection: GrokBuildToolSelection): Promise<AgentOptions> {
