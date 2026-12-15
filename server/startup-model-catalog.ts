@@ -96,6 +96,12 @@ export function unconfirmedModelCatalog(catalog: ModelCatalog): void {
   unconfirmed.add(catalog);
 }
 
+/** The list is handed on as a new object when it is filtered or re-gated, so the mark moves with it. */
+export function carryUnconfirmedModelCatalog(from: ModelCatalog, to: ModelCatalog): ModelCatalog {
+  if (unconfirmed.has(from)) unconfirmed.add(to);
+  return to;
+}
+
 export interface StartupModelCacheEntry {
   catalog: ModelCatalog;
   checkedAt: number | null;

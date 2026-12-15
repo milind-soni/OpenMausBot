@@ -5,8 +5,9 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { DATA_DIR } from "../config.ts";
-import { readStartupModelCache, readStartupModelCacheEntry, startupModelCachePath, writeStartupModelCache } from "../startup-model-catalog.ts";
+import { readStartupModelCache, readStartupModelCacheEntry, startupModelCachePath, unconfirmedModelCatalog, writeStartupModelCache } from "../startup-model-catalog.ts";
 import { ClaudeDriver, readClaudeModelCatalog, STATIC_CLAUDE_MODELS } from "./claude.ts";
+import { withOrgBlocks } from "./claude-model-access.ts";
 import { mergeClaudeAccountModels } from "./claude-model-extras.ts";
 import { withClaudeAccountModels } from "./claude-sign-in.ts";
 
@@ -340,6 +341,15 @@ describe("withClaudeAccountModels", () => {
     await expect(
       withClaudeAccountModels(Promise.resolve(local), { cli: join(tmpdir(), "omb-no-such-claude"), env: { ...process.env, OPENMAUSBOT_READ_ACCOUNT_MODELS: "1" }, timeoutMs: 1_000, fallback: () => known }),
     ).resolves.toEqual({ catalog: { default: "a", options: [{ id: "a", label: "a" }, { id: "local-1", label: "Local 1" }, { id: "claude-account-fable", label: "Claude Account Fable", custom: true }] }, rows: null });
+  });
+});
+
+describe("the unconfirmed mark", () => {
+  it("moves with the list when it is filtered", () => {
+    const catalog = { default: "a", options: [{ id: "a", label: "a" }] };
+    unconfirmedModelCatalog(catalog);
+    writeStartupModelCache("unconfirmed-filtered", withOrgBlocks(catalog, new Set()), {});
+    expect(readStartupModelCacheEntry("unconfirmed-filtered")?.checkedAt).toBe(0);
   });
 });
 
