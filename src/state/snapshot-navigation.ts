@@ -1,5 +1,28 @@
 import { branchLeafFrom, branchPath } from "../../shared/conversation-branch";
-import type { AppState, Bot, Group, Message } from "./store";
+import { botShowsUnread } from "@/lib/bot-unread";
+import type { AppState, Bot, Group, Message, Task } from "./store";
+
+export function switchedBot(previous: Bot, snapshot: Bot): Bot {
+  return {
+    ...previous, ...snapshot,
+    computer: snapshot.computer, toolScope: snapshot.toolScope, managedSections: snapshot.managedSections,
+    vpsAlias: snapshot.vpsAlias, liveVoice: snapshot.liveVoice, liveOverride: snapshot.liveOverride, newThreadModel: snapshot.newThreadModel,
+    messages: snapshot.messages ?? [], hasMore: snapshot.hasMore,
+    awaitingThreadSnapshot: false, switchingTo: undefined,
+  };
+}
+
+export function reconcileSwitchRead(bot: Bot, atStart: Task | undefined, current: Task | undefined, shown: boolean): Bot {
+  const changed = atStart && current && (current.unread !== atStart.unread || current.heldUnread !== atStart.heldUnread ||
+    current.lastReadMessageId !== atStart.lastReadMessageId);
+  if (!changed && !shown) return bot;
+  const tasks = bot.tasks?.map((task) => {
+    if (task.threadId !== bot.threadId) return task;
+    if (!changed) return { ...task, unread: false };
+    return { ...task, unread: current.unread, heldUnread: current.heldUnread, lastReadMessageId: current.lastReadMessageId };
+  });
+  return { ...bot, tasks, unread: botShowsUnread({ tasks }) };
+}
 
 export function switchBotBranch(state: AppState, botId: string, threadId: string, messageId: string): AppState {
   const panel = state.forkPanel;
