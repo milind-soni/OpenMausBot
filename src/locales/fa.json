@@ -953,6 +953,7 @@
   "rail.localPlace": "{name}: یک مکان جداگانه روی این کامپیوتر، با ربات‌های خودش",
   "rail.settling": "{name} وقتی {bot} تمام شود باز می‌شود",
   "rail.settlingAny": "{name} وقتی کار آنجا تمام شود باز می‌شود",
+  "rail.restoring": "در حال بازگرداندن نسخهٔ پشتیبان شما…",
   "rail.cloudLabel": "{label}، Cloud",
   "rail.rename": "تغییر نام",
   "rail.renameSave": "ذخیره",
@@ -2748,5 +2749,9 @@
   "point.recording.step.app": "به {what} رفت",
   "point.recording.step.point": "به {what} اشاره شد",
   "point.recording.step.pointHere": "به اینجا اشاره شد",
-  "native.point.stopRecording": "توقف"
+  "native.point.stopRecording": "توقف",
+  "native.places.restoring": "{place} در حال بازگرداندن یک نسخهٔ پشتیبان است. این کار ممکن است تا ۳۰ دقیقه طول بکشد. {app} را باز نگه دارید.",
+  "native.places.restoreUnfinished": "{place} باز نشد چون بازگرداندن یک نسخهٔ پشتیبان تمام نشد. {place} را دوباره باز کنید و تا پایان بازگرداندن {app} را باز نگه دارید. اگر بازگرداندن باز هم تمام نشود، {place} همان‌طور که بود باز می‌شود و چیزی از دست نمی‌رود.",
+  "native.places.restoreSetAside": "نسخهٔ پشتیبان روی {place} بازگردانده نشد، پس {place} همان‌طور که بود باز شد. چیزی از دست نرفت. می‌توانید فایل پشتیبان را دوباره از تنظیمات ← وارد کردن و خروجی گرفتن وارد کنید.",
+  "native.places.restoreFailed": "{reason} چیزی از دست نرفت. می‌توانید فایل پشتیبان را دوباره از تنظیمات ← وارد کردن و خروجی گرفتن وارد کنید."
 }
