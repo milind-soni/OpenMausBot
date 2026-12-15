@@ -93,7 +93,9 @@ describe("Grok Build behind the bot-box egress proxy", () => {
         const lines = output.split("\n");
         output = lines.pop() ?? "";
         for (const line of lines) {
-          const message = JSON.parse(line) as { id?: number; result?: unknown; error?: { message?: string } };
+          // A line that isn't a reply (a runtime notice on a loaded Windows runner, say) goes to the failure's context, not a throw.
+          let message: { id?: number; result?: unknown; error?: { message?: string } };
+          try { message = JSON.parse(line) as typeof message; } catch { errors += `${line}\n`; continue; }
           if (typeof message.id !== "number") continue;
           const request = pending.get(message.id);
           pending.delete(message.id);
