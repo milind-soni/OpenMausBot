@@ -126,9 +126,7 @@ export function MentionTextarea({ inputRef, peers, everyone = false, wrapperClas
     return () => { observer.disconnect(); settings.disconnect(); };
   }, [inputRef, relayout]);
   return <div data-composing={composing || undefined} data-ghost={ghostShown ? "" : undefined} className={cn("mention-editor relative min-w-0 flex-1 self-center", wrapperClassName)}>
-    {/* clientWidth rounds to whole pixels (CSSOM), so at 125% or 150% display scaling a copied width can be a fraction
-        wider than the field and wrap a line later. The mirror takes the field's box from layout instead, and scrolls on
-        the same axis so a classic scrollbar narrows both alike. */}
+    {/* clientWidth rounds to whole pixels (CSSOM): at 125% or 150% display scaling a copied width can wrap a line later than the field. */}
     <div ref={mirrorRef} dir={props.dir} aria-hidden="true" className="mention-editor-mirror pointer-events-none absolute inset-0 overflow-x-hidden overflow-y-auto">
       <MentionText text={String(props.value ?? "")} peers={peers} everyone={everyone} />{"\n"}
     </div>
