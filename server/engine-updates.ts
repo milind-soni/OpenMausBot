@@ -114,7 +114,7 @@ export interface EngineUpdaterOptions {
   /** CLI paths set on engines: an npm copy one of them runs is kept. */
   configuredClis?(): readonly string[];
   /** After an update: engine statuses are read again. */
-  updated?(): void;
+  updated?(driverKinds: ReadonlySet<string>): void;
   log?(line: string): void;
   now?(): number;
   steps?: Partial<UpdateSteps>;
@@ -388,7 +388,7 @@ export function createEngineUpdater(options: EngineUpdaterOptions): EngineUpdate
   async function pass(force = false): Promise<void> {
     await steps.sweep(baseDir).catch(() => {});
     let waiting = false;
-    let changed = false;
+    const changed = new Set<string>();
     for (const plan of options.plans) {
       const engine = state.engines[plan.driverKind] ?? {};
       if (!force && engine.retryAt !== undefined && engine.retryAt > now()) continue;
@@ -404,7 +404,7 @@ export function createEngineUpdater(options: EngineUpdaterOptions): EngineUpdate
       for (const move of moves) log(move.first ? `Engine update: ${plan.name} ${move.to} installed` : `Engine update: ${plan.name} ${move.from} → ${move.to}`);
       const shownMoves = moves.filter((move) => !move.first);
       const moved = shownMoves.length ? { updatedTo: shownMoves.at(-1)!.to, updatedVersions: shownMoves.map((move) => move.to), updatedAt: now() } : {};
-      if (moves.length) changed = true;
+      if (moves.length) changed.add(plan.driverKind);
       if (outcome.kind === "updated") {
         state.engines[plan.driverKind] = moved;
       } else if (outcome.kind === "failed") {
@@ -421,7 +421,7 @@ export function createEngineUpdater(options: EngineUpdaterOptions): EngineUpdate
     busyRetryAt = waiting ? now() + ENGINE_UPDATE_BUSY_RETRY_MS : null;
     if (!waiting) state.checkedAt = now();
     save();
-    if (changed) options.updated?.();
+    if (changed.size) options.updated?.(changed);
   }
 
   const dueAt = (): number => {

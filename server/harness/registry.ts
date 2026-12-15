@@ -360,7 +360,12 @@ export class ProviderRegistry {
   }
 
   /** Every engine's next status read probes its CLI again: an install, update, sign-in or key change may alter what it reports. */
-  forgetSnapshots(): void {
+  forgetSnapshots(updatedDrivers?: ReadonlySet<string>): void {
+    if (updatedDrivers?.has("commandCodeAgent")) {
+      for (const instance of this.instances()) {
+        if (instance.driverKind === "commandCodeAgent") instance.invalidateModels?.();
+      }
+    }
     this.snapshotGeneration += 1;
     this.changedAt = Date.now();
     this.seeds.clear();

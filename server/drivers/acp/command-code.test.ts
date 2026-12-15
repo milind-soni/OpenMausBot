@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { ensureDirs, instanceConfigs } from "../../config.ts";
 import type { ProviderInstance } from "../../contracts.ts";
+import { createEngineUpdater, enginePlans } from "../../engine-updates.ts";
+import { ProviderRegistry } from "../../harness/registry.ts";
 import { recordEvents, type EventRecorder } from "../../testing/events.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
 import { BUILT_IN_DRIVERS } from "../builtIn.ts";
@@ -96,6 +98,37 @@ describe("Command Code ACP driver", () => {
     expect(catalog.options.find((option) => option.id === "claude-sonnet-5-5")?.variants).toEqual([
       { id: "low", label: "Low" }, { id: "medium", label: "Medium" }, { id: "high", label: "High" },
     ]);
+  });
+
+  it("asks for models on the next picker open after a managed Command Code update", async () => {
+    const file = join(scratch, "models");
+    const old = "tencent/hy4-preview";
+    const added = "tencent/hy4-flash";
+    writeFileSync(file, old);
+    const registry = new ProviderRegistry([CommandCodeAgentDriver]);
+    const id = `cmd-${Math.random().toString(36).slice(2)}`;
+    await registry.load({ [id]: { driver: "commandCodeAgent", config: { cli: FAKE_CLI },
+      environment: { COMMAND_CODE_API_KEY: "fixture-key", FAKE_ACP_MODELS_FILE: file } } });
+    try {
+      await registry.refreshModels(id);
+      const live = registry.get(id)!;
+      const ids = () => live.models.options.map((option) => option.id);
+      expect(ids()).toEqual(["agent-default", old]);
+      expect(live.modelsUnconfirmed).toBe(false);
+      const updater = createEngineUpdater({
+        plans: enginePlans([CommandCodeAgentDriver]), baseDir: scratch, statePath: join(scratch, "updates.json"),
+        turnRunning: () => false, liveCommands: () => [], updated: (kinds) => registry.forgetSnapshots(kinds),
+        steps: { npmVersion: () => "1.88.4", imageVersion: () => null, orderPath: () => {},
+          updateNpm: async () => writeFileSync(file, `${old},${added}`) },
+      });
+      await updater.check();
+      expect(updater.shown("commandCodeAgent").autoUpdated).toBeDefined();
+      const [row] = await registry.describe();
+      expect(row!.snapshot).toMatchObject({ state: "available", authenticated: true });
+      if (row && "modelsUnconfirmed" in row && row.modelsUnconfirmed) await registry.refreshModels(id);
+      expect(ids()).toEqual(["agent-default", old, added]);
+      expect(live.modelsUnconfirmed).toBe(false);
+    } finally { await registry.disposeAll(); }
   });
 
   it("removes only the files the discovery session itself left in Command Code's projects", async () => {
