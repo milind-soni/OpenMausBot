@@ -152,7 +152,10 @@ ipcRenderer.on("desktop-language:changed", (_event, language) => {
 });
 const onHomePage = !isLocalPage && homePage();
 const onOwnHomePage = !isLocalPage && !onHomePage && ownHomeProbe();
-const remoteKeys = isLocalPage ? REMOTE_SAFE : new Set([...REMOTE_SAFE, ...(updaterOffered() ? ["updater"] : []), ...(onHomePage ? HOME_PAGE : onOwnHomePage ? OWN_HOME_PAGE : [])]);
+const pointCloud = !isLocalPage && !desktopRemoteClient && process.platform === "darwin" && (() => {
+  try { return ipcRenderer.sendSync("point-and-ask:cloud") === true; } catch { return false; }
+})();
+const remoteKeys = isLocalPage ? REMOTE_SAFE : new Set([...REMOTE_SAFE, ...(pointCloud ? ["pointAndAsk", "pointCaptures", "onChatLink"] : []), ...(updaterOffered() ? ["updater"] : []), ...(onHomePage ? HOME_PAGE : onOwnHomePage ? OWN_HOME_PAGE : [])]);
 
 // Keep in parity with shared/workspace-backup-client.ts (a sandboxed preload cannot import it).
 const COMPANY_BACKUP_CLIENT_KEYS = [
@@ -426,8 +429,9 @@ const bridge = {
   },
   ...(process.platform === "darwin" ? { pointAndAsk: {
     state: () => ipcRenderer.invoke("point-and-ask:state"),
-    set: (enabled) => ipcRenderer.invoke("point-and-ask:set", { enabled: enabled === true }),
-    voice: (action, id) => ipcRenderer.invoke("local-voice", { action: String(action), id: typeof id === "string" ? id : null }),
+    set: (enabled) => isLocalPage || navigator.userActivation?.isActive === true
+      ? ipcRenderer.invoke("point-and-ask:set", { enabled: enabled === true }) : Promise.reject(new Error("Choose Show and tell.")),
+    ...(isLocalPage ? { voice: (action, id) => ipcRenderer.invoke("local-voice", { action: String(action), id: typeof id === "string" ? id : null }) } : {}),
   } } : {}),
   callActive: (active) => ipcRenderer.invoke("call:active", active === true).then(() => undefined),
   onOpenAppSettings: (cb) => {
@@ -994,7 +998,7 @@ const bridge = {
     shown: language => { ipcRenderer.send("desktop-language:shown", String(language)); },
   },
   /** Point and ask's captures made while this window is in front; the callback says whether its message box took one. */
-  pointCaptures: (cb) => { if (!isLocalPage) return () => {};
+  pointCaptures: (cb) => { if (!isLocalPage && !pointCloud) return () => {};
     const handler = (_event, kind, value) => { const answer = Promise.resolve().then(() => cb({ kind, value })).catch(() => false); if (kind === "capture" || kind === "recording") void answer.then((taken) => ipcRenderer.send("point:taken", value?.id, taken === true)); };
     ipcRenderer.on("point:main", handler); return () => ipcRenderer.removeListener("point:main", handler);
   },
