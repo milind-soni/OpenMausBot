@@ -1,4 +1,5 @@
 {
+  "room.topics": "주제",
   "grokMove.connector.title": "MausBot MCP",
   "chat.draftBlock.title": "초안",
   "chat.draftBlock.edited": "수정됨",
