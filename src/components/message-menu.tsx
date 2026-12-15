@@ -81,7 +81,6 @@ export function useBotMessageMenu({
   onToggleRaw: () => void;
   onRegenerate?: () => void;
   pin?: PinAction;
-  /** Who sent the message and when, for "Download as .md". */
   reply?: { author: string; at: number };
 }): MessageMenuItem[] {
   const speak = useSpeakAction({ text, botId, messageId, voiceId, playbackRate, tts, localVoice });
