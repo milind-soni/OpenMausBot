@@ -107,11 +107,18 @@ second Grok engine next to Grok Build. It runs xAI's official `grok` CLI over
 ACP on the person's own grok.com (SuperGrok) sign-in, which the app starts only
 with `grok login --device-auth`. It exists because a SuperGrok subscriber's
 linked Grok Build account is Free, and Grok Build's backend refuses Free
-accounts. MausBot never opens the CLI's sign-in file (`~/.grok/auth.json`): it
-only checks that the file is there and asks `grok models` whether the login
-still works, and it reads no usage for this engine. Saved `grok` instances and
-their bots work again as they were, with their sessions. Grok Build stays the
-default for new setups.
+accounts. MausBot checks whether the CLI's sign-in file (`~/.grok/auth.json`)
+exists without reading its contents. It asks `grok models` whether the login
+still works.
+
+For an enabled SuperGrok account with usage metering on and a sign-in file
+present, MausBot runs `grok usage --json`. **Settings → Spending → Plan usage**
+shows the remaining allowance for each five-hour or weekly limit the CLI
+reports as a recognized percentage. If neither limit is available, the panel
+omits the account.
+
+Saved `grok` instances and their bots keep their sessions. Grok Build stays
+the default for new setups.
 
 A saved instance on the removed `cursorAgent` driver shows unavailable, saying
 Cursor is now part of Grok Build (`server/harness/registry.ts`). Nothing moves
