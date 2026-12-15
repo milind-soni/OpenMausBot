@@ -79,4 +79,14 @@ describe("cleanSuggestions", () => {
     expect(cleanSuggestions(`${"word ".repeat(20).trim()}\nBook it`, 3)).toEqual(["Book it"]);
     expect(cleanSuggestions(null, 3)).toEqual([]);
   });
+
+  it("reads one line exactly as cleanSuggestion does, so the computer's single suggestion is unchanged", () => {
+    expect(cleanSuggestions("NONE\nNo natural follow-up here.", 1)).toEqual([]);
+    expect(cleanSuggestions("Here is the next message:\nSend it to Priya too", 1)).toEqual([]);
+    expect(cleanSuggestions("Send it to Priya too", 1)).toEqual(["Send it to Priya too"]);
+  });
+
+  it("stops at NONE, so nothing the model wrote after giving up is offered", () => {
+    expect(cleanSuggestions("Book it\nNONE\nNo natural follow-up here.", 3)).toEqual(["Book it"]);
+  });
 });

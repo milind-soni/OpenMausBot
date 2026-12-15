@@ -82,10 +82,15 @@ export function cleanSuggestion(raw: string | null | undefined): string | null {
 /** The most suggestions one request may ask for (the phones show up to three chips). */
 export const SUGGESTION_MAX_COUNT = 3;
 
-/** The model's answer as up to `count` different short lines, one per line it wrote. */
+/** The model's answer as up to `count` different short lines, one per line it wrote; one is read exactly as `cleanSuggestion` reads it. */
 export function cleanSuggestions(raw: string | null | undefined, count: number): string[] {
+  if (count <= 1) {
+    const one = cleanSuggestion(raw);
+    return one ? [one] : [];
+  }
   const kept = new Map<string, string>();
   for (const line of (raw ?? "").split("\n")) {
+    if (/^\W*none\W*$/i.test(line)) break;
     const text = cleanSuggestion(line);
     if (text && !kept.has(text.toLowerCase())) kept.set(text.toLowerCase(), text);
     if (kept.size >= count) break;

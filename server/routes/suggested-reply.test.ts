@@ -163,6 +163,14 @@ describe("POST /api/suggested-reply", () => {
     expect(claude.calls[0]!.prompt).toContain("up to 3");
   });
 
+  it("offers nothing to the computer when the model's first line gives up, whatever follows", async () => {
+    const claude = engine("claude", "claudeAgent", { default: "claude-haiku-5-5", options: [{ id: "claude-haiku-5-5", label: "Haiku" }] }, "NONE\nNo natural follow-up here.");
+    const { jobs } = sideJobs([claude.instance]);
+    const { context, sent } = request({ botId: "claude", threadId: "t", after: "b1" });
+    await createSuggestedReplyRoutes(deps(jobs))(context);
+    expect(sent.body).toEqual({ text: null, texts: [] });
+  });
+
   it("rejects a count outside 1 to 3", async () => {
     const { jobs } = sideJobs([]);
     for (const count of [0, 4, 1.5]) {
