@@ -2,6 +2,7 @@
 // session's provider, yet takes a model it did not list. Cline's recommended-models list is public; the CLI reads it
 // without the account.
 import type { ModelCatalog } from "../../contracts.ts";
+import { JSON_BODY_LIMIT_BYTES, readBoundedJson } from "../openai-chat-fetch.ts";
 
 export const CLINE_RECOMMENDED_MODELS_URL = "https://api.cline.bot/api/v1/ai/cline/recommended-models";
 const FETCH_TIMEOUT_MS = 3_000;
@@ -69,7 +70,7 @@ export async function clineTierModels(fetchImpl: typeof fetch = fetch): Promise<
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
     if (!response.ok) return last;
-    const body = await response.json() as { free?: unknown; clinePass?: unknown };
+    const body = await readBoundedJson(response, JSON_BODY_LIMIT_BYTES) as { free?: unknown; clinePass?: unknown };
     const free = entries(body?.free);
     const pass = body?.clinePass === undefined ? [] : entries(body.clinePass);
     if (!free || !pass) return last;

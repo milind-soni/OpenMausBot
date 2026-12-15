@@ -1,4 +1,5 @@
 // Release freshness is independent of account-specific model availability.
+import { JSON_BODY_LIMIT_BYTES, readBoundedJson } from "./openai-chat-fetch.ts";
 function parseCodexReleaseVersion(value: string): { parts: number[]; prerelease: boolean } | null {
   const match = /^(?:.*\bcodex-cli\s+)?v?(\d+)\.(\d+)\.(\d+)(-[0-9a-z.-]+)?(?:\+[0-9a-z.-]+)?$/i.exec(value.trim());
   return match ? { parts: match.slice(1, 4).map(Number), prerelease: Boolean(match[4]) } : null;
@@ -27,7 +28,7 @@ export function createCodexReleaseReader(fetchImpl: typeof fetch = fetch, now = 
           headers: { Accept: "application/json" },
         });
         if (!response.ok) throw new Error("Release lookup failed");
-        const payload = await response.json() as { version?: unknown };
+        const payload = await readBoundedJson(response, JSON_BODY_LIMIT_BYTES) as { version?: unknown };
         const version = typeof payload.version === "string" ? payload.version : "";
         const parsed = parseCodexReleaseVersion(version);
         if (!parsed || parsed.prerelease) throw new Error("Invalid stable release");
