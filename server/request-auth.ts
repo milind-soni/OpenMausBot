@@ -765,6 +765,7 @@ const DESKTOP_OWNER_HEADER = "x-openmausbot-desktop-owner";
 
 function mutatingPublicRoute(method: string, path: string): boolean {
   const upper = method.toUpperCase();
+  if (path === "/api/automation-queues" || path.startsWith("/api/automation-queues/")) return true;
   // A legacy GET that syncs upstream state and can resume a paused turn: classify by effect, not verb.
   if (
     upper === "GET" &&

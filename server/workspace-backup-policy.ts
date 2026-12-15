@@ -72,6 +72,8 @@ export const setAsideRegistryCopy = (name: string): boolean => /^(?:bots\.json\.
 
 export function excludedWorkspaceAuthPath(path: string): boolean {
   if (inSecretFolder(path)) return true;
+  // A portable restore must never replay live deliveries or import worker credentials.
+  if (/^automation-queues\.db(?:-journal|-wal|-shm|\.key)?$/i.test(path)) return true;
   if (/^command-allowlist\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
   // MCP sign-ins, in plain text or sealed under a key only this computer's credential store holds, and the copies set
   // aside: a sealed file another key wrote, a plain file that did not parse.
