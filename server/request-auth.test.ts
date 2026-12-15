@@ -847,7 +847,7 @@ describe("loopback trust: owner on one person's machine, service on a shared wor
   const cookieName = "omb_session_8799_env";
   const local = { host: "127.0.0.1:8799" };
   const check = (method: string, path: string, options: { trust?: "owner" | "service"; headers?: Record<string, string>; desktopToken?: string; relayToken?: string; relayHeader?: string } = {}) => {
-    const headers = { ...local, ...options.headers };
+    const headers: Record<string, string> = { ...local, ...options.headers };
     if (options.relayHeader !== undefined) headers["x-openmausbot-relay-token"] = options.relayHeader;
     return resolveRequestAuth(request(headers, method), {
       sessions, cookieName, streamPath: "/api/events", url: new URL(path, "http://x"),
