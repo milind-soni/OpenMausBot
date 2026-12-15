@@ -9,7 +9,7 @@ import { existsSync, realpathSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { rm as removeDirectory } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { ToolResults, TOOL_RESULT_MAX_CHARS } from "./tool-results.ts"; import { startToolResultsSweep } from "./host/tool-results-sweep.ts"; import { openAiCompatSummaryFields, summarizeCustomHeaders } from "./openai-compat-endpoints.ts";
+import { ToolResults } from "./tool-results.ts"; import { startToolResultsSweep } from "./host/tool-results-sweep.ts"; import { openAiCompatSummaryFields, summarizeCustomHeaders } from "./openai-compat-endpoints.ts";
 import { basename, join } from "node:path";
 import { authorizeExternalRuntime, externalRuntimeIsActive, type ExternalRuntimeGrant } from "./external-runtime.ts";
 import { z } from "zod";
@@ -596,6 +596,7 @@ import { createInternalSignInRoutes } from "./routes/sign-in.ts";
 import { createTeamMapRoutes } from "./routes/team-map.ts";
 import { createAuthSessionRoutes } from "./routes/auth-sessions.ts";
 import { createSharedComputerControlRoutes } from "./routes/shared-computer-control.ts";
+import { createInternalToolResultRoutes } from "./routes/internal-tool-results.ts";
 import { createInternalMcpRoutes } from "./routes/internal-mcp.ts";
 import { createInternalAppSettingsRoutes, createWindowPrefs } from "./routes/app-settings.ts"; import { createCustomDomainRoutes } from "./routes/custom-domain.ts"; import { createThemeRoutes } from "./themes/routes.ts"; import { createThemeStore } from "./themes/store.ts"; import { createThemeTool } from "./themes/tool.ts";
 import { createAppSettings } from "./app-settings/host.ts"; import { createPictureFiles } from "./app-settings/picture-file.ts";
@@ -7220,7 +7221,7 @@ async function acceptDirectSend(
             sender,
             ...spokenLineFields(via, callId),
           });
-          store.setTaskAskedAt(botId, threadId, message.at);
+          store.setTaskAskedAt(botId, threadId, message.at, { reopen: true });
           handoffs.steered(threadId, steerTarget, instance?.instanceId, message.id);
           signInSettle.answerInChat(botId, threadId);
           if (personsOwn) personFirst.wait(threadId, steered === "steered" ? { requeue: (note) => void queueSteeredMessage(current.id, threadId, text, { prompt: note ? `${queuedPrompt}\n\n${note}` : queuedPrompt, rowId: message.id, first: true, queuedAt: message.at, replyToId: replyTo?.id, dataContext, sender, trigger, via, callId, mentions, aheadOfOthers: runOwners.askerFirst(threadId) }) } : {}); // An indeterminate steer may already be in the turn: watched, never queued again.
@@ -7593,7 +7594,7 @@ async function beginTurn(
   if (!opts?.cardContinuation) {
     if (commsDepth === 0 && opts?.automationSource === undefined && !opts?.unattended && !userMessage.peerAsk) {
       personAskAt.set(threadId, userMessage.at);
-      if (!userMessage.relayed) store.setTaskAskedAt(bot.id, threadId, userMessage.at);
+      if (!userMessage.relayed) store.setTaskAskedAt(bot.id, threadId, userMessage.at, { reopen: true });
       if (task.routineRunId) store.patchTask(bot.id, threadId, { routineRunId: undefined });
     } else {
       personAskAt.delete(threadId);
@@ -9077,7 +9078,7 @@ const teamMemoryRequests = createTeamMemoryRequests({ teamMemory, store, section
 const outsideWrites = createOutsideWrites({ store, notify, language: (threadId) => threadLanguage(threadId), decide: (row) => appendDecision(DATA_DIR, row),
   writeMemory: (botId, threadId, change) => { const written = botMemoryUpdate(teamHost.layer(botId, threadId), change, { source: memorySourceLabel({ room: store.groupByThread(threadId), task: store.taskByThread(teamHost.baseBotId(botId), threadId), threadId }), aboutMe: null, prefer: null }); return written.ok ? null : written.error; } });
 const outboundRequests = new OutboundRequestService();
-const outboundHold = createOutboundHold({ store, dataDir: DATA_DIR, outboundRequests, holdMs: OUTBOUND_HOLD_MS, connectorThread, activeGroupTurnForBot, notify, isUnattended, threadLanguage });
+const outboundHold = createOutboundHold({ store, dataDir: DATA_DIR, outboundRequests, holdMs: OUTBOUND_HOLD_MS, connectorThread, activeGroupTurnForBot, notify, isUnattended, threadLanguage, activeRoutineRunForThread });
 
 const { resolveAndSendTrust } = createTrustAnswers({ store, dataDir: DATA_DIR, teamMemoryRequests, outsideWrites, outboundRequests });
 
@@ -12854,23 +12855,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         const refused = internalBodyRefusal(body, internalSender.id, internalCapability.threadId); if (refused) return json(res, refused.status, { error: refused.error });
         return json(res, 200, ingestEngineHook(internalCapability, body, req.headers.authorization, turnEnded));
       }
-      if (method === "POST" && path === "/api/internal/tool-result") {
-        const body = await readInternalBody();
-        if (!body || typeof body.text !== "string" || !body.text || body.text.length > TOOL_RESULT_MAX_CHARS ||
-          (body.truncated !== undefined && typeof body.truncated !== "boolean")) {
-          return json(res, 400, { error: "Expected bounded text and an optional truncated boolean." });
-        }
-        return json(res, 201, toolResults.save(internalCapability, body.text, body.truncated));
-      }
-      if (method === "GET" && path === "/api/internal/tool-result") {
-        const id = url.searchParams.get("id") ?? "";
-        const offset = Number(url.searchParams.get("offset") ?? "0");
-        if (!/^r-[0-9a-f-]{36}$/.test(id) || !Number.isSafeInteger(offset) || offset < 0) {
-          return json(res, 400, { error: "Expected a saved result id and a non-negative integer offset." });
-        }
-        const result = toolResults.read(internalCapability, id, offset);
-        return result ? json(res, 200, result) : json(res, 404, { error: "Saved result unavailable in this bot's conversation, expired, or offset out of range. Do not repeat an action to retrieve its output." });
-      }
+      if (await dispatchRoutes([createInternalToolResultRoutes({ capability: internalCapability, readBody: readInternalBody, toolResults })], { req, res, url, path, method, auth, json, readBody })) return;
       if (method === "POST" && path === "/api/internal/options-card") {
         if (!connectorThread(internalSender.id, internalCapability.threadId)) {
           return json(res, 403, { error: "source conversation does not belong to sender" });
@@ -14178,6 +14163,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         }
       }
       if (method === "POST" && path === "/api/internal/connectors/mcp") {
+        const disconnect = new AbortController();
+        res.once("close", () => { if (!res.writableEnded) disconnect.abort(); });
         const body = await readInternalBody(); if (Array.isArray(body)) return json(res, 400, { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Send one request at a time: batches are not accepted." } }); // Security: every check below reads one request
         // Re-read the live bot right before relay, so turning Connected Apps off wins over a request authenticated under the old value.
         let currentSender = store.bot(internalCapability.botId);
@@ -14310,6 +14297,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             ? req.headers["mcp-session-id"][0]
             : req.headers["mcp-session-id"],
           async () => {
+            if (disconnect.signal.aborted) refuseDispatch("The caller went away before the call could be sent.");
             requireActiveInternalCapability();
             const fresh = store.bot(internalCapability.botId);
             if (!fresh || fresh.composio === false || !composio.configured(cfg) || managedPolicy.appsCallRefusal(connectorCalls, serviceSlugs)) refuseDispatch("Connected apps were disabled while this call waited.");
@@ -14333,8 +14321,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
                 refuseDispatch(error instanceof Error ? error.message : String(error));
               }
             }
-            const sent = files.upload ? await files.upload().catch((error: unknown) => refuseDispatch(error instanceof Error ? error.message : String(error))) : undefined; requireActiveInternalCapability(); for (const key of nextDrafts) reservedDrafts.add(key); return sent as typeof body | undefined;
-          }, undefined, teamConnections.via(actor.access)[1], outboundApproved,
+            const sent = files.upload ? await files.upload().catch((error: unknown) => refuseDispatch(error instanceof Error ? error.message : String(error))) : undefined; requireActiveInternalCapability(); if (disconnect.signal.aborted) refuseDispatch("The caller went away before the call could be sent."); for (const key of nextDrafts) reservedDrafts.add(key); return sent as typeof body | undefined;
+          }, disconnect.signal, teamConnections.via(actor.access)[1], outboundApproved,
         ); if (answer.status === 404 && req.headers["mcp-session-id"]) releaseGmailDrafts(connectorCalls, internalCapability.gmailDrafts); if (answer.status === 200 && connectorCalls.length) showDraftAnswer(store, internalCapability.threadId, internalCapability.botId, connectorCalls, answer.bytes, rpc?.id, conversationLanguage(internalCapability.threadId)); return answer; }); } catch (error) {
           if (dispatchRefusal) return refuseOutbound(dispatchRefusal);
           throw error;
