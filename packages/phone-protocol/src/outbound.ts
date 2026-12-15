@@ -156,7 +156,7 @@ export function trimOutboundPolicy(bot: { outbound?: OutboundPolicy }): boolean 
 export interface ConnectorCall {
   slug: string;
   arguments?: unknown;
-  /** The call runs code on Composio's servers (its sandbox). The person approves each such run, at every access level. */
+  /** The call runs code on Composio's servers (its sandbox). Below Full access on the person's own key, the person approves each such run. */
   code?: true;
   /** The connected account a multi-execute item names (its id or alias). */
   account?: string;
@@ -220,8 +220,8 @@ function isCodeTool(name: string): boolean {
 const FILE_FETCH_READS = new Set(["GET", "FETCH", "READ", "RETRIEVE"]);
 
 /** Does the tool, by its name, fetch a file (a download, an export, a mail attachment)? Composio answers such a call
- * with a link to a copy on its storage that opens without signing in, so the person approves each one, at every
- * access level. Names only: a tool not caught here still has its link withheld (server/connector-file-links.ts). */
+ * with a link to a copy on its storage that opens without signing in, so the person approves each one below Full access
+ * on their own Composio key. Names only: a tool not caught here still has its link withheld (server/connector-file-links.ts). */
 export function returnsFileLink(name: string): boolean {
   const tokens = actionTokens(canonicalToolName(name));
   if (tokens.includes("DOWNLOAD") || tokens.includes("EXPORT")) return true;
