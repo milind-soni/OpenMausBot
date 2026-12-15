@@ -13,11 +13,16 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import type { ModelInfo } from "@anthropic-ai/claude-agent-sdk";
+
 import { boxMemory, isSmallBox } from "../box-memory.ts";
-import type { ProviderInstance, ProviderSnapshot } from "../contracts.ts";
+import { cliToLaunch } from "../cli-version-probe.ts";
+import type { ModelCatalog, ProviderInstance, ProviderSnapshot } from "../contracts.ts";
 import { claudeSignInCommand } from "../claude-accounts.ts";
+import { findCliCandidates } from "../env-path.ts";
 import { claudeAuthStatus } from "./claude-auth-status.ts";
 import { ClaudeLoginController } from "./claude-login-auth.ts";
+import { mergeClaudeAccountModels } from "./claude-model-extras.ts";
 import { claudeSpawner, loadClaudeSdk, neverYields } from "./claude-sdk.ts";
 
 /** What the installed CLI says it is signed in as. */
@@ -107,6 +112,73 @@ export async function readClaudeInitializeAccount(input: { cli: string; executab
     abort.abort();
     try { rmSync(cwd, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }); } catch {}
   }
+}
+
+/** Starts the CLI in an empty folder, asks the SDK for the models the signed-in account can run and stops it: the same
+ * short-lived query as the initialize read, answering `supportedModels`. The empty folder keeps a project's
+ * `availableModels` narrowing out of the list. Never throws. */
+export async function readClaudeAccountModels(input: { cli: string; executable: string; env: NodeJS.ProcessEnv; timeoutMs?: number }): Promise<ModelInfo[]> {
+  let sdk: Awaited<ReturnType<typeof loadClaudeSdk>>;
+  try {
+    sdk = await loadClaudeSdk();
+  } catch {
+    return [];
+  }
+  const cwd = mkdtempSync(join(tmpdir(), "omb-claude-models-"));
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), input.timeoutMs ?? ACCOUNT_READ_TIMEOUT_MS);
+  timer.unref?.();
+  try {
+    const q = sdk.query({
+      prompt: neverYields(abort.signal),
+      options: {
+        cwd,
+        env: input.env,
+        abortController: abort,
+        persistSession: false,
+        strictMcpConfig: true,
+        // None of the person's settings: a hook or an apiKeyHelper there is a command.
+        settingSources: [],
+        tools: [],
+        systemPrompt: { type: "preset", preset: "claude_code" },
+        pathToClaudeCodeExecutable: input.executable,
+        spawnClaudeCodeProcess: claudeSpawner({ cli: input.cli, executable: input.executable, options: {} }),
+      },
+    });
+    const models = await Promise.race([
+      q.supportedModels(),
+      new Promise<never>((_, reject) => abort.signal.addEventListener("abort", () => reject(new Error("timed out")), { once: true })),
+    ]);
+    q.close();
+    return Array.isArray(models) ? models : [];
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+    abort.abort();
+    try { rmSync(cwd, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }); } catch {}
+  }
+}
+
+/** The picker's catalog plus the account's models, read beside it so the read's wait overlaps the local probes. A
+ * hardened read or a small box goes without the engine start, as the account read does; any failure leaves the
+ * catalog alone. Under vitest the engine start is skipped like the local-inject probes, so process-count tests stay
+ * about turns; a test that wants the real read sets OPENMAUSBOT_READ_ACCOUNT_MODELS=1. */
+export async function withClaudeAccountModels(catalog: Promise<ModelCatalog>, input: {
+  cli: string;
+  env: NodeJS.ProcessEnv;
+  hardened?: boolean;
+  small?: boolean;
+  timeoutMs?: number;
+}): Promise<ModelCatalog> {
+  const vitest = input.env.VITEST ?? process.env.VITEST;
+  const optedIn = (input.env.OPENMAUSBOT_READ_ACCOUNT_MODELS ?? process.env.OPENMAUSBOT_READ_ACCOUNT_MODELS) === "1";
+  const skip = input.hardened || (input.small ?? isSmallBox(boxMemory().bytes)) || (vitest === "true" && !optedIn);
+  const at = findCliCandidates(input.cli, input.env.PATH ?? "")[0];
+  const read = skip
+    ? Promise.resolve<ModelInfo[]>([])
+    : readClaudeAccountModels({ cli: cliToLaunch(input.cli, at), executable: at ?? input.cli, env: input.env, timeoutMs: input.timeoutMs });
+  return mergeClaudeAccountModels(await catalog, await read);
 }
 
 /** The account as `initialize` reports it, merged with `claude auth status`, which adds when a stored claude.ai login

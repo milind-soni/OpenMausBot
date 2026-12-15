@@ -1,15 +1,21 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { DATA_DIR } from "../config.ts";
 import { readStartupModelCache, startupModelCachePath, writeStartupModelCache } from "../startup-model-catalog.ts";
 import { ClaudeDriver, readClaudeModelCatalog, STATIC_CLAUDE_MODELS } from "./claude.ts";
+import { mergeClaudeAccountModels } from "./claude-model-extras.ts";
+import { withClaudeAccountModels } from "./claude-sign-in.ts";
+
+const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "testing", "fake-claude-cli.ts");
 
 const scratchDirs: string[] = [];
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const dir of scratchDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -259,6 +265,94 @@ describe("ClaudeDriver catalog", () => {
     try {
       expect(instance.models.options.some((option) => option.id === "local-glm" && option.custom)).toBe(true);
       expect(instance.refreshModels).toEqual(expect.any(Function));
+    } finally {
+      await instance.dispose();
+    }
+  });
+});
+
+// The rows below mirror `ModelInfo` in @anthropic-ai/claude-agent-sdk@0.3.321 (sdk.d.ts): `value` is the model
+// identifier, `resolvedModel` the canonical id an alias resolves to, `displayName` the human-readable name.
+describe("mergeClaudeAccountModels", () => {
+  it("adds models the account can run as custom rows, keeping the default", () => {
+    const catalog = mergeClaudeAccountModels(STATIC_CLAUDE_MODELS, [
+      { value: "claude-account-1", displayName: "Claude Account 1", description: "fixture" },
+      { value: "claude-account-2", displayName: "", description: "" },
+    ]);
+    expect(catalog.options.slice(STATIC_CLAUDE_MODELS.options.length)).toEqual([
+      { id: "claude-account-1", label: "Claude Account 1", custom: true },
+      { id: "claude-account-2", label: "claude-account-2", custom: true },
+    ]);
+    expect(catalog.default).toBe(STATIC_CLAUDE_MODELS.default);
+  });
+
+  it("skips rows already listed, by id and by the canonical model an alias resolves to", () => {
+    const catalog = mergeClaudeAccountModels(STATIC_CLAUDE_MODELS, [
+      { value: "claude-sonnet-5-5", displayName: "Listed already", description: "" },
+      { value: "sonnet", resolvedModel: "claude-sonnet-5-5", displayName: "Sonnet", description: "" },
+    ]);
+    expect(catalog.options.length).toBe(STATIC_CLAUDE_MODELS.options.length);
+  });
+
+  it("dedupes the answer itself, including an alias of a row it just added", () => {
+    const catalog = mergeClaudeAccountModels(STATIC_CLAUDE_MODELS, [
+      { value: "claude-account-1", displayName: "One", description: "" },
+      { value: "claude-account-1", displayName: "Two", description: "" },
+      { value: "latest", resolvedModel: "claude-account-1", displayName: "Latest", description: "" },
+    ]);
+    expect(catalog.options.slice(STATIC_CLAUDE_MODELS.options.length)).toEqual([
+      { id: "claude-account-1", label: "One", custom: true },
+    ]);
+  });
+
+  it("ignores unusable rows and leaves an empty answer alone", () => {
+    expect(mergeClaudeAccountModels(STATIC_CLAUDE_MODELS, [])).toBe(STATIC_CLAUDE_MODELS);
+    expect(mergeClaudeAccountModels(STATIC_CLAUDE_MODELS, [
+      { value: "  ", displayName: "Blank", description: "" },
+      { displayName: "No id", description: "" },
+    ])).toBe(STATIC_CLAUDE_MODELS);
+  });
+});
+
+describe("withClaudeAccountModels", () => {
+  it("starts no engine where server reads are hardened or the box is small", async () => {
+    const catalog = { default: "a", options: [{ id: "a", label: "a" }] };
+    const missing = { cli: join(tmpdir(), "omb-no-such-claude"), env: { ...process.env } };
+    await expect(withClaudeAccountModels(Promise.resolve(catalog), { ...missing, hardened: true })).resolves.toBe(catalog);
+    await expect(withClaudeAccountModels(Promise.resolve(catalog), { ...missing, small: true })).resolves.toBe(catalog);
+  });
+
+  it("keeps the catalog when the account read cannot finish", async () => {
+    const catalog = { default: "a", options: [{ id: "a", label: "a" }] };
+    await expect(
+      withClaudeAccountModels(Promise.resolve(catalog), { cli: join(tmpdir(), "omb-no-such-claude"), env: { ...process.env }, timeoutMs: 1_000 }),
+    ).resolves.toBe(catalog);
+  });
+});
+
+describe("ClaudeDriver account model catalog", () => {
+  it("lists models the signed-in account can run, skipping aliases of listed models", async () => {
+    const home = mkdtempSync(join(tmpdir(), "omb-claude-account-models-"));
+    scratchDirs.push(home);
+    vi.stubEnv("OPENMAUSBOT_READ_ACCOUNT_MODELS", "1");
+    vi.stubEnv("FAKE_CLAUDE_MODELS", JSON.stringify([
+      { value: "claude-account-fable", resolvedModel: "claude-account-fable", displayName: "Claude Account Fable", description: "fixture" },
+      { value: "sonnet", resolvedModel: "claude-sonnet-5-5", displayName: "Sonnet", description: "alias of a listed model" },
+    ]));
+    const instance = await ClaudeDriver.create({
+      instanceId: "claude-account-models",
+      displayName: "Claude",
+      environment: { HOME: home },
+      enabled: true,
+      config: { ...ClaudeDriver.defaultConfig(), cli: FAKE_CLI },
+    });
+    try {
+      expect(instance.refreshModels).toEqual(expect.any(Function));
+      await instance.refreshModels!();
+      const option = instance.models.options.find((candidate) => candidate.id === "claude-account-fable");
+      expect(option).toEqual({ id: "claude-account-fable", label: "Claude Account Fable", custom: true });
+      expect(instance.models.options.some((candidate) => candidate.id === "sonnet")).toBe(false);
+      expect(instance.models.default).toBe(STATIC_CLAUDE_MODELS.default);
     } finally {
       await instance.dispose();
     }
