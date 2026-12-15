@@ -133,9 +133,11 @@ it("tracks dialogs without searching the whole conversation on each edit", async
   card.setAttribute("role", "dialog");
   await mount(createElement(Probe));
   const scans = vi.spyOn(document, "querySelectorAll");
+  const bodyScans = vi.spyOn(document.body, "querySelectorAll");
   try {
     await act(async () => { editor.textContent = "First draft"; editor.className = "editing"; });
-    expect(scans.mock.calls.filter(([selector]) => selector.includes("[data-tour-card]"))).toHaveLength(0);
+    const searches = [...scans.mock.calls, ...bodyScans.mock.calls];
+    expect(searches.filter(([selector]) => selector.includes("[data-tour-card]"))).toHaveLength(0);
     await act(async () => { document.body.appendChild(panel); });
     expect(seen.at(-1)).toEqual([true, true, true]);
     await act(async () => { panel.style.display = "none"; });
@@ -151,6 +153,7 @@ it("tracks dialogs without searching the whole conversation on each edit", async
     await act(async () => { panel.remove(); });
     expect(seen.at(-1)).toEqual([false, false, false]);
   } finally {
+    bodyScans.mockRestore();
     scans.mockRestore();
   }
 });
