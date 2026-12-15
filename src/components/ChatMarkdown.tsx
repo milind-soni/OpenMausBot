@@ -18,7 +18,7 @@ import { streamedReply, StreamingReplyContext } from "@/state/live-reply";
 import { downloadSnippetFile, parseFenceInfo, startsWrapped } from "../lib/code-block";
 import { markdownImageName, markdownImageOpenUrl } from "../lib/markdown-image";
 import { repairMarkdownTables } from "../lib/markdown-tables";
-import { escapeLiteralDollars, formatDisplayMathBlock } from "../lib/markdown-math";
+import { escapeLiteralDollars, formatDisplayMathBlock, normalizeDisplayDollars } from "../lib/markdown-math";
 import { TRANSCRIPT_WINDOW_SIZE } from "../lib/transcript-window";
 import { windowsPathDestinations } from "../../shared/markdown-windows-paths";
 import { linkPlainPaths } from "../../shared/markdown-plain-paths";
@@ -551,23 +551,12 @@ export function normalizeMathDelimiters(text: string, imageOffsets?: Map<number,
     cursor = end;
   }
   pieces.push(text.slice(cursor));
-  text = pieces.join("");
-  let normalized = text
+  const tex = normalizeDisplayDollars(pieces.join(""))
     .replace(/(?:(^|\n)([ \t]*))?\\\[([\s\S]*?)\\\]/g, (_match, prefix: string | undefined, indent: string | undefined, math: string) =>
       formatDisplayMathBlock(prefix, indent, math),
     )
-    .replace(/\\\(([\s\S]*?)\\\)/g, (_match, math: string) => `$${math.trim()}$`)
-    // remark-math treats flow math as a block only when the fences occupy their own lines.
-    .replace(/(?:(^|\n)([ \t]*))?\$\$[ \t]*([^\n][\s\S]*?)[ \t]*\$\$/g, (_match, prefix: string | undefined, indent: string | undefined, math: string) =>
-      formatDisplayMathBlock(prefix, indent, math),
-    );
-  // An unpaired display fence makes remark-math swallow the rest of the message into one math block, so a KaTeX parse error paints the whole remainder red; escape the orphan fence.
-  const fences = [...normalized.matchAll(/\$\$/g)];
-  if (fences.length % 2 === 1) {
-    const last = fences.at(-1)!;
-    normalized = normalized.slice(0, last.index) + "\\$\\$" + normalized.slice(last.index + 2);
-  }
-  normalized = escapeLiteralDollars(normalized);
+    .replace(/\\\(([\s\S]*?)\\\)/g, (_match, math: string) => `$${math.trim()}$`);
+  let normalized = escapeLiteralDollars(tex);
   let shift = 0;
   // oxlint-disable-next-line no-control-regex -- restore opaque code and image sentinels
   normalized = normalized.replace(/\u0000OMB_CODE_(\d+)\u0000/g, (token, index: string, at: number) => {
