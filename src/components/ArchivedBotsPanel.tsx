@@ -32,13 +32,19 @@ export function botConfirmCopy(kind: BotConfirmKind, name: string, chief = false
 
 const WEEK = 7 * 24 * 60 * 60 * 1000;
 
-function protectDeletion(bots: readonly Bot[], title: string) {
+function protectDeletion(bots: readonly Bot[], all: boolean, chief = false) {
   const now = Date.now();
   const from = bots.reduce((first, { createdAt }) => {
     if (!createdAt || !Number.isFinite(createdAt) || createdAt < 0 || createdAt > now) return 0;
     return Math.min(first, createdAt + WEEK);
   }, Infinity);
-  return { from, title, target: JSON.stringify(bots.map(({ id }) => id)) };
+  const name = bots[0]!.name;
+  return {
+    from, target: JSON.stringify(bots.map(({ id }) => id)),
+    title: all ? t("sidebar.archived.deleteWholeBots", { count: bots.length }) : t("sidebar.confirm.deleteWholeBot", { name }),
+    body: all ? t("sidebar.archived.protectedDeleteBody") : chief
+      ? t("sidebar.confirm.deleteChiefBody", { name }) : t("sidebar.confirm.protectedDeleteBody"),
+  };
 }
 
 /** The dialog that asks before a bot is archived or deleted; deleting a Chief of Staff offers to archive it instead. */
@@ -52,7 +58,7 @@ export function botConfirmProps(confirm: { kind: BotConfirmKind; bot: Bot } | nu
     open: confirm !== null,
     ...(confirm ? botConfirmCopy(confirm.kind, confirm.bot.name, Boolean(chief)) : botConfirmCopy("archive", "")),
     holdToConfirm: confirm?.kind === "delete"
-      ? protectDeletion([confirm.bot], t("sidebar.confirm.deleteWholeBot", { name: confirm.bot.name }))
+      ? protectDeletion([confirm.bot], false, Boolean(chief))
       : undefined,
     icon: confirm?.kind === "delete" ? <Trash2 size={18} /> : <Archive size={18} />,
     alternative: chief ? { label: t("sidebar.confirm.archiveInstead"), onClick: () => act.archiveInstead(chief) } : undefined,
@@ -272,9 +278,7 @@ export function ArchivedBotsPanel({
         {...(pendingDelete?.all
           ? archivedDeleteAllCopy()
           : botConfirmCopy("delete", pendingDelete?.bots[0]?.name ?? ""))}
-        holdToConfirm={pendingDelete && pendingDelete.bots.length ? protectDeletion(pendingDelete.bots,
-          pendingDelete.all ? t("sidebar.archived.deleteWholeBots", { count: pendingDelete.bots.length })
-            : t("sidebar.confirm.deleteWholeBot", { name: pendingDelete.bots[0]!.name })) : undefined}
+        holdToConfirm={pendingDelete && pendingDelete.bots.length ? protectDeletion(pendingDelete.bots, pendingDelete.all) : undefined}
         icon={<Trash2 size={18} />}
         onCancel={() => setPendingDelete(null)}
         onConfirm={() => {

@@ -454,7 +454,7 @@ on. Simple is the default for new installs.
   hide their content with the `hidden` attribute.
 - **Dialogs trap focus and give it back** (`useModalDialog`, or
   `ConfirmDialog`, which does it itself). A destructive
-  confirmation focuses Cancel, so a stray Enter never deletes anything.
+  confirmation focuses Cancel, so a stray Enter never deletes anything. A bot deletion that requires a hold has a full-width danger banner and a separate warning about losing every thread and saved memory.
 - **Use the right role:** `role="switch"` with `aria-checked` for switches,
   `aria-pressed` for segmented buttons, `aria-live="polite"` or
   `role="status"` for messages that appear on their own.

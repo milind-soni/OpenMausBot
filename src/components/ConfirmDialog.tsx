@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle, OctagonAlert } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
@@ -24,7 +24,7 @@ export interface ConfirmDialogProps {
   pending?: boolean;
   /** The confirm button waits for a choice the body asks for. */
   confirmDisabled?: boolean;
-  holdToConfirm?: { from: number; title: string; target: string };
+  holdToConfirm?: { from: number; title: string; body: string; target: string };
   returnFocusRef?: RefObject<HTMLElement | null>;
   /** Where it sits among open dialogs, when another one above the usual layer asked it. */
   layer?: string;
@@ -128,29 +128,38 @@ export function ConfirmDialogCard({
       tabIndex={-1}
       aria-modal="true"
       aria-busy={pending}
-      aria-labelledby="confirm-dialog-title"
-      aria-describedby="confirm-dialog-body"
+      aria-labelledby={guard ? "confirm-dialog-banner confirm-dialog-title" : "confirm-dialog-title"}
+      aria-describedby={guard ? "confirm-dialog-body confirm-dialog-warning" : "confirm-dialog-body"}
       className={cn(
-        "w-full max-w-[420px] p-5",
+        "w-full max-w-[420px]", guard ? "bot-delete-warning overflow-x-hidden" : "p-5",
         holdToConfirm ? "ui-modal max-h-full overflow-y-auto" :
           cn("rounded-2xl border bg-panel shadow-2xl", danger ? "border-danger/30" : "border-hairline/50"),
       )}
     >
-      <div className="flex items-start gap-3">
-        <span aria-hidden="true" className={cn("mt-0.5 shrink-0", danger ? "text-danger" : "text-warning")}>
+      {guard && (
+        <div id="confirm-dialog-banner" className="flex items-center gap-2 bg-[var(--delete-warning-fill)] px-5 py-2 text-[13px] font-semibold text-white">
+          <OctagonAlert aria-hidden="true" size={17} className="shrink-0" />
+          {t("sidebar.confirm.permanentDeletion")}
+        </div>
+      )}
+      <div className={guard ? "px-5 py-4" : "flex items-start gap-3"}>
+        {!guard && <span aria-hidden="true" className={cn("mt-0.5 shrink-0", danger ? "text-danger" : "text-warning")}>
           {icon ?? <AlertTriangle size={18} />}
-        </span>
+        </span>}
         <div className="min-w-0">
           <h2 id="confirm-dialog-title" className={cn("break-words font-semibold text-ink", holdToConfirm ? "text-xl leading-6 tracking-[-0.01em] [overflow-wrap:anywhere]" : "text-[15px]")}>
             {guard?.title ?? title}
           </h2>
           <p id="confirm-dialog-body" className={cn("text-[13px] text-ink-secondary", holdToConfirm ? "mt-2 leading-[18px] [overflow-wrap:anywhere]" : "mt-1.5 leading-relaxed")}>
-            {guard && <strong className="mb-2 block font-semibold text-[color-mix(in_srgb,var(--color-danger)_85%,var(--color-ink))]">{t("sidebar.confirm.wholeBotWarning")}</strong>}
-            {body}
+            {guard?.body ?? body}
           </p>
+          {guard && <p id="confirm-dialog-warning" className="mt-4 rounded-e-md border-s-[3px] border-danger bg-danger/10 px-3 py-2 text-[13px] leading-[18px] text-ink">
+            <strong className="block font-semibold">{t("sidebar.confirm.cannotUndo")}</strong>
+            {t("sidebar.confirm.wholeBotWarning")}
+          </p>}
         </div>
       </div>
-      <div className="mt-5 flex flex-wrap justify-end gap-2">
+      <div className={cn("flex flex-wrap justify-end gap-2", guard ? "border-t border-hairline px-5 py-3" : "mt-5")}>
         <button
           ref={cancelRef}
           type="button"

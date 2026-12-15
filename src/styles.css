@@ -1875,6 +1875,7 @@ body {
   @media (hover: none), (pointer: coarse) {
     :root :is(.ui-button, .ui-icon-button).ui-button-ghost { min-height: 2.5rem; }
   }
+  .bot-delete-warning { --delete-warning-fill: color-mix(in srgb, var(--color-danger) 67%, black); }
   .delete-hold-progress { transform: scaleX(0); transition-property: none; }
   .delete-hold-progress[data-phase="ready"] { transform: scaleX(1); }
   @media (prefers-reduced-motion: no-preference) {

@@ -36,10 +36,12 @@ it("preserves the ordinary confirmation for a new bot and switches at seven days
   const target = bot("Atlas", Date.now() - week + 100);
   draw(target);
   expect(action().textContent).toBe("Delete");
+  expect(document.body.textContent).not.toContain("Permanent bot deletion");
   action().click();
   expect(remove).toHaveBeenCalledExactlyOnceWith(target);
   advance(100);
   expect(action().textContent).toContain("Hold");
+  expect(document.body.textContent).toContain("Permanent bot deletion");
   action().click();
   expect(remove).toHaveBeenCalledTimes(1);
 });
@@ -47,7 +49,8 @@ it("preserves the ordinary confirmation for a new bot and switches at seven days
 it.each([undefined, NaN, -1])("requires a hold with an unknown creation time (%s)", (date) => {
   draw(bot("Atlas", date));
   expect(document.activeElement?.textContent).toBe("Cancel");
-  expect(document.querySelector("h2")?.textContent).toContain("the bot “Atlas”");
+  expect(document.querySelector("h2")?.textContent).toBe("Delete Atlas forever?");
+  expect(document.querySelector("#confirm-dialog-warning")?.textContent).toContain("all saved memories");
   expect(action().textContent).toContain("Hold");
 });
 
