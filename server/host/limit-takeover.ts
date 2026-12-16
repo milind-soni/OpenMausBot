@@ -169,7 +169,9 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
   };
 
   /** The AI is signed in again, or a turn on it worked: every bot's next turn may use it, and its next sign-out is told. */
-  const signedIn = (instanceId: string): void => {
+  const signedIn = (instanceId: string, checkedSince?: number): void => {
+    const heldAt = signedOut.get(instanceId);
+    if (checkedSince !== undefined && heldAt !== undefined && heldAt >= checkedSince) return;
     if (!signedOut.delete(instanceId)) return;
     save();
     notices.endedEverywhere(signedOutKey(instanceId));

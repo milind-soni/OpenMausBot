@@ -492,6 +492,18 @@ describe("a sign-out that goes on", () => {
     expect(told).toHaveLength(4);
   });
 
+  it("keeps a newer sign-out when an earlier usage check succeeds", () => {
+    const { instance, now } = takeover();
+    instance.noteSignedOut("claude");
+    const started = ++now.at;
+    now.at++;
+    instance.noteSignedOut("claude");
+    instance.signedIn("claude", started);
+    expect(instance.stillSignedOut("claude")).toBe(true);
+    instance.signedIn("claude", now.at + 1);
+    expect(instance.stillSignedOut("claude")).toBe(false);
+  });
+
   it("speaks up when a bot had gone quiet under a long mark, and starts afresh after signing in", () => {
     const dir = freshDir();
     const before = takeover({}, dir);
