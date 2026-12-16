@@ -920,8 +920,8 @@ export class BrowserService {
         profile.hub.tabsChanged();
       },
       download: (id: string): Download | undefined => profile.run?.browser.downloads?.list().find((download) => download.id === id),
-      extensions: (options?: ExtensionsOptions) => (ownExtensions(profile.key) ? installedExtensions(profileDir(this.#options.dataDir, profile.key), options) : []),
-      pinExtension: (id: string, pinned: boolean) => { if (ownExtensions(profile.key)) pinExtension(profileDir(this.#options.dataDir, profile.key), id, pinned); },
+      extensions: async (options?: ExtensionsOptions) => (ownExtensions(profile.key) ? installedExtensions(profileDir(this.#options.dataDir, profile.key), options) : []),
+      pinExtension: async (id: string, pinned: boolean) => { if (ownExtensions(profile.key)) await pinExtension(profileDir(this.#options.dataDir, profile.key), id, pinned); },
     };
   }
 }

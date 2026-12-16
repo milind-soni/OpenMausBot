@@ -113,8 +113,8 @@ export interface HubHost {
   closeTab(tab: Tab): Promise<void>;
   showTab(tab: Tab): Promise<void>;
   download(id: string): Download | undefined;
-  extensions(options?: ExtensionsOptions): InstalledExtension[]; // installed in this browser's profile with a page to open; empty where OMB keeps none
-  pinExtension(id: string, pinned: boolean): void; desktop?(): boolean; // toolbar pins, kept in the profile's folder; desktop: its window fills a display the person sees as it is, so no viewer sizes it
+  extensions(options?: ExtensionsOptions): Promise<InstalledExtension[]>; // installed in this browser's profile with a page to open; empty where OMB keeps none
+  pinExtension(id: string, pinned: boolean): Promise<void>; desktop?(): boolean; // toolbar pins, kept in the profile's folder; desktop: its window fills a display the person sees as it is, so no viewer sizes it
 }
 
 const num = (value: unknown, fallback = 0) => (typeof value === "number" && Number.isFinite(value) ? value : fallback);

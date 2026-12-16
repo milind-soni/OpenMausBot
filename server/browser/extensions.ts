@@ -2,10 +2,12 @@
 // it. Only the person opens these pages, from the panel's toolbar; a bot's navigation stays limited to http(s),
 // about:blank and data: (cdp/page.ts).
 import { randomBytes } from "node:crypto";
-import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync, readSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { constants } from "node:fs";
+import fs from "node:fs/promises";
 import { extname, isAbsolute, join, resolve, sep } from "node:path";
 
 import type { CdpPage } from "./cdp/page.ts";
+import type { ControlledTab, ProfileControl } from "./control.ts";
 
 export interface InstalledExtension {
   id: string;
@@ -47,9 +49,9 @@ function readJsonText(raw: string): Record<string, unknown> | null {
   }
 }
 
-function readJson(path: string): Record<string, unknown> | null {
+async function readJson(path: string): Promise<Record<string, unknown> | null> {
   try {
-    return readJsonText(readFileSync(path, "utf8"));
+    return readJsonText(await fs.readFile(path, "utf8"));
   } catch {
     return null;
   }
@@ -57,23 +59,30 @@ function readJson(path: string): Record<string, unknown> | null {
 
 /** The bytes of a regular file of at most `max` bytes, else null. A pipe or a device is never read, and the open does not
  * wait on one. */
-function regularFileBytes(file: string, max: number): Buffer | null {
-  const fd = openSync(file, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+async function regularFileBytes(file: string, max: number, iconRoot?: string): Promise<Buffer | null> {
+  const fd = await fs.open(file, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOFOLLOW ?? 0));
   try {
-    const info = fstatSync(fd);
+    const info = await fd.stat({ bigint: true });
     if (!info.isFile() || info.size > max) return null;
-    const bytes = Buffer.alloc(info.size);
-    return readSync(fd, bytes, 0, info.size, 0) === info.size ? bytes : null;
+    if (iconRoot) {
+      // Check the opened file before reading it. A parent directory can change after the first realpath.
+      const actual = process.platform === "linux" ? await fs.readlink(`/proc/self/fd/${fd.fd}`) : await fs.realpath(file);
+      if (!actual.startsWith(iconRoot + sep)) return null;
+      const current = await fs.stat(actual, { bigint: true });
+      if (current.dev !== info.dev || current.ino !== info.ino) return null;
+    }
+    const bytes = Buffer.alloc(Number(info.size));
+    return (await fd.read(bytes, 0, bytes.length, 0)).bytesRead === bytes.length ? bytes : null;
   } finally {
-    closeSync(fd);
+    await fd.close();
   }
 }
 
 /** A JSON object from an extension's own folder, which can be an unpacked folder anywhere on disk: only a regular file
  * of at most MANIFEST_BYTES is read. */
-function readExtensionJson(path: string): Record<string, unknown> | null {
+async function readExtensionJson(path: string): Promise<Record<string, unknown> | null> {
   try {
-    const bytes = regularFileBytes(path, MANIFEST_BYTES);
+    const bytes = await regularFileBytes(path, MANIFEST_BYTES);
     return bytes ? readJsonText(bytes.toString("utf8")) : null;
   } catch {
     return null;
@@ -84,12 +93,12 @@ const text = (value: unknown) => (typeof value === "string" && value.trim() ? va
 const field = (value: unknown, key: string) => (value && typeof value === "object" ? (value as Record<string, unknown>)[key] : undefined);
 
 /** "__MSG_appName__" read from the extension's default locale, as Chrome shows it. */
-function localized(name: string, dir: string, manifest: Record<string, unknown>): string | null {
+async function localized(name: string, dir: string, manifest: Record<string, unknown>): Promise<string | null> {
   const key = /^__MSG_(\w+)__$/u.exec(name)?.[1];
   if (!key) return name;
   const locale = text(manifest.default_locale);
   if (!locale || !/^[\w-]{1,20}$/u.test(locale)) return null;
-  const messages = readExtensionJson(join(dir, "_locales", locale, "messages.json"));
+  const messages = await readExtensionJson(join(dir, "_locales", locale, "messages.json"));
   const entry = messages && Object.entries(messages).find(([candidate]) => candidate.toLowerCase() === key.toLowerCase())?.[1];
   return text(field(entry, "message"));
 }
@@ -113,16 +122,16 @@ function addressOf(id: string, page: string | null): string | null {
 
 /** A regular file of at most ICON_BYTES whose real path is inside `realDir`, else null. A link out of the folder is
  * never read. */
-function iconBytes(file: string, realDir: string): Buffer | null {
-  const real = realpathSync(file);
-  return real.startsWith(realDir + sep) ? regularFileBytes(real, ICON_BYTES) : null;
+async function iconBytes(file: string, realDir: string): Promise<Buffer | null> {
+  const real = await fs.realpath(file);
+  return real.startsWith(realDir + sep) ? regularFileBytes(real, ICON_BYTES, realDir) : null;
 }
 
 /** The toolbar icon closest to 32 px, else the largest, from the extension's own folder. Big or odd files are left out. */
-function iconOf(dir: string, manifest: Record<string, unknown>): string | null {
+async function iconOf(dir: string, manifest: Record<string, unknown>): Promise<string | null> {
   let realDir: string;
   try {
-    realDir = realpathSync(dir);
+    realDir = await fs.realpath(dir);
   } catch {
     return null;
   }
@@ -136,7 +145,7 @@ function iconOf(dir: string, manifest: Record<string, unknown>): string | null {
       const type = ICON_TYPES[extname(file).toLowerCase()];
       if (!type || !file.startsWith(dir + sep)) continue;
       try {
-        const bytes = iconBytes(file, realDir);
+        const bytes = await iconBytes(file, realDir);
         if (bytes) return `data:${type};base64,${bytes.toString("base64")}`;
       } catch {
         continue;
@@ -162,12 +171,12 @@ function disabled(entry: Record<string, unknown>): boolean {
 
 /** Each extension Chrome has installed and enabled in this profile, with the folder it runs from. Chrome keeps the list
  * in Default/Preferences, or in Default/Secure Preferences where it protects it; a folder with no entry is not loaded. */
-function enabledExtensions(userDataDir: string): Map<string, string> {
+async function enabledExtensions(userDataDir: string): Promise<Map<string, string>> {
   // Absolute, so the containment check below compares like with like when the data folder is relative.
   const root = resolve(userDataDir, "Default", "Extensions");
   const entries = new Map<string, Record<string, unknown>>();
   for (const file of ["Preferences", "Secure Preferences"]) {
-    const settings = field(field(readJson(join(userDataDir, "Default", file)), "extensions"), "settings");
+    const settings = field(field(await readJson(join(userDataDir, "Default", file)), "extensions"), "settings");
     if (!settings || typeof settings !== "object" || Array.isArray(settings)) continue;
     for (const [id, entry] of Object.entries(settings)) {
       if (ID.test(id) && entry && typeof entry === "object" && !Array.isArray(entry)) entries.set(id, { ...entries.get(id), ...entry as Record<string, unknown> });
@@ -194,40 +203,52 @@ const pinnedIn = (saved: Record<string, unknown> | null): string[] => {
 };
 
 /** The ids the person pinned to this profile's toolbar, in the order they pinned them. */
-export function pinnedExtensions(userDataDir: string): string[] {
-  return pinnedIn(readJson(join(userDataDir, PINNED_FILE)));
+export async function pinnedExtensions(userDataDir: string): Promise<string[]> {
+  return pinnedIn(await readJson(join(userDataDir, PINNED_FILE)));
 }
 
+const pinWrites = new Map<string, Promise<void>>();
+
 /** Pins or unpins an extension's icon. The file is replaced whole, so a crash never leaves half of it. */
-export function pinExtension(userDataDir: string, id: string, pinned: boolean): void {
+export async function pinExtension(userDataDir: string, id: string, pinned: boolean): Promise<void> {
   if (!ID.test(id)) return;
   const file = join(userDataDir, PINNED_FILE);
-  const saved = readJson(file);
+  const write = (pinWrites.get(file) ?? Promise.resolve()).catch(() => {}).then(() => savePin(file, id, pinned));
+  pinWrites.set(file, write);
+  try {
+    await write;
+  } finally {
+    if (pinWrites.get(file) === write) pinWrites.delete(file);
+  }
+}
+
+async function savePin(file: string, id: string, pinned: boolean): Promise<void> {
+  const saved = await readJson(file);
   // A file that is there but cannot be read keeps its pins: writing from an empty list would drop them.
-  if (!saved && existsSync(file)) return;
+  if (!saved && await fs.stat(file).then(() => true, (error: NodeJS.ErrnoException) => error.code !== "ENOENT")) return;
   const rest = pinnedIn(saved).filter((candidate) => candidate !== id);
   const next = pinned ? [...rest, id].slice(-MAX_EXTENSIONS) : rest;
   const temporary = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
-  writeFileSync(temporary, `${JSON.stringify({ pinned: next })}\n`, { mode: 0o600 });
-  renameSync(temporary, file);
+  await fs.writeFile(temporary, `${JSON.stringify({ pinned: next })}\n`, { mode: 0o600 });
+  await fs.rename(temporary, file);
 }
 
 /** Each extension Chrome has installed and enabled here, with a page to open, by name, with its icon and pin. Its folder
  * gives only the name, pages and icon. Disabled, unregistered, unreadable or page-less extensions are left out, and so is
  * a pin of one. `icons: false` skips reading the icons, for a lookup that only needs the id and pages. */
-export function installedExtensions(userDataDir: string, { icons = true }: ExtensionsOptions = {}): InstalledExtension[] {
-  const pinned = new Set(pinnedExtensions(userDataDir));
+export async function installedExtensions(userDataDir: string, { icons = true }: ExtensionsOptions = {}): Promise<InstalledExtension[]> {
+  const pinned = new Set(await pinnedExtensions(userDataDir));
   const found: InstalledExtension[] = [];
-  for (const [id, dir] of enabledExtensions(userDataDir)) {
+  for (const [id, dir] of await enabledExtensions(userDataDir)) {
     try {
-      const manifest = readExtensionJson(join(dir, "manifest.json"));
+      const manifest = await readExtensionJson(join(dir, "manifest.json"));
       if (!manifest) continue;
       const url = addressOf(id, pageOf(manifest));
       if (!url) continue;
       const name = text(manifest.name);
-      const shown = name ? localized(name, dir, manifest) : null;
+      const shown = name ? await localized(name, dir, manifest) : null;
       const popup = addressOf(id, popupOf(manifest));
-      const icon = icons ? iconOf(dir, manifest) : null;
+      const icon = icons ? await iconOf(dir, manifest) : null;
       found.push({ id, name: (shown ?? id).slice(0, 120), url, ...(popup ? { popup } : {}), ...(icon ? { icon } : {}), ...(pinned.has(id) ? { pinned: true } : {}) });
     } catch {
       continue;
@@ -243,9 +264,10 @@ export interface ExtensionsOptions {
 
 /** What the person's extension inputs need from the browser service. */
 export interface ExtensionHost {
-  extensions(options?: ExtensionsOptions): InstalledExtension[];
-  pinExtension(id: string, pinned: boolean): void;
-  openTab(url: null, owner: string): Promise<{ page: Pick<CdpPage, "navigate"> }>;
+  readonly control: Pick<ProfileControl, "human" | "canControl">;
+  extensions(options?: ExtensionsOptions): Promise<InstalledExtension[]>;
+  pinExtension(id: string, pinned: boolean): Promise<void>;
+  openTab(url: null, owner: string): Promise<ControlledTab & { page: Pick<CdpPage, "navigate"> }>;
 }
 
 const OPENING = { readiness: "none", timeoutMs: 15_000, personExtension: true } as const;
@@ -258,15 +280,15 @@ export async function extensionInput(
   viewer: { readonly options: { person: string }; push(output: { type: "extensions"; extensions: InstalledExtension[] }): void },
   page: Pick<CdpPage, "navigate">,
 ): Promise<void> {
-  if (message.type === "extensions") return viewer.push({ type: "extensions", extensions: host.extensions() });
+  if (message.type === "extensions") return viewer.push({ type: "extensions", extensions: await host.extensions() });
   // Open and pin need only the id and pages, so the lookup skips the icons. A pin change reads the full list once, after.
-  const extension = host.extensions({ icons: false }).find((candidate) => candidate.id === message.id);
-  if (!extension) return;
+  const extension = (await host.extensions({ icons: false })).find((candidate) => candidate.id === message.id);
+  if (!extension || !host.control.canControl(viewer.options.person)) return;
   if (message.type === "pinExtension") {
-    host.pinExtension(extension.id, message.pinned === true);
-    return viewer.push({ type: "extensions", extensions: host.extensions() });
+    await host.pinExtension(extension.id, message.pinned === true);
+    return viewer.push({ type: "extensions", extensions: await host.extensions() });
   }
   if (message.popup !== true) return void await page.navigate(extension.url, OPENING);
   const tab = await host.openTab(null, viewer.options.person);
-  await tab.page.navigate(extension.popup ?? extension.url, OPENING);
+  await host.control.human(viewer.options.person, tab, () => tab.page.navigate(extension.popup ?? extension.url, OPENING));
 }
