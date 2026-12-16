@@ -3,11 +3,13 @@ import { act, createElement, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const server = vi.hoisted(() => ({ calls: [] as Array<{ path: string; method: string; body?: unknown }>, view: null as null | { rows: Array<{ id: string; tab: string; kind?: string; unread?: boolean }> } }));
+const server = vi.hoisted(() => ({ items: [] as BoardItem[], calls: [] as Array<{ path: string; method: string; body?: unknown }>, view: null as null | { rows: Array<{ id: string; tab: string; kind?: string; unread?: boolean }> } }));
 vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => true }));
 vi.mock("../../state/api", () => ({
   api: vi.fn(async (path: string, init?: RequestInit) => {
     server.calls.push({ path, method: init?.method ?? "GET", ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}) });
+    if (path === "/api/board") return { items: server.items, you: "me" };
+    if (path.startsWith("/api/board/items/")) return { item: server.items[0] };
     const done = /^\/api\/inbox\/([\w-]+)\/done$/.exec(path);
     if (done && server.view) server.view = { ...server.view, rows: server.view.rows.map((row) => (row.id === done[1] ? { ...row, tab: "done", unread: false } : row)) };
     if (path === "/api/inbox/read-all" && server.view) server.view = { ...server.view, rows: server.view.rows.map((row) => (row.unread && row.kind === "result"
@@ -20,9 +22,11 @@ vi.mock("../../state/api", () => ({
 import { setAdvancedMode } from "@/lib/interface-mode";
 import { initialState, StoreContext, type AppState, type Bot } from "@/state/store";
 import { BOT_BUTTON, botButtonTone } from "@/lib/bot-button";
-import { closeInbox, currentInbox, currentInboxPanel, inboxVersion, openInbox, setInboxView, useInboxLoader } from "@/state/inbox";
+import { setTeamPeople } from "@/state/team-people";
+import { openInboxWork, closeInbox, currentInbox, currentInboxPanel, inboxVersion, openInbox, setInboxView, useInboxLoader } from "@/state/inbox";
 import { approvalRow, INBOX_NOW, inboxView, messageRow, questionRow, reportRow, settledRow } from "@/testing/inbox-fixture";
 import { menuOptions, openSelect, pickOption, selectTrigger } from "@/testing/select";
+import type { BoardItem } from "../../../shared/board";
 import type { InboxRow, InboxView } from "../../../shared/inbox";
 import { InboxCardSlot } from "./InboxCard";
 import { InboxPanel } from "./InboxPanel";
@@ -31,9 +35,9 @@ import { InboxPanel } from "./InboxPanel";
 
 let root: Root;
 const dispatch = vi.fn();
-const mount = (child: ReactElement, bots: Bot[] = []) => act(async () => {
+const mount = (child: ReactElement, bots: Bot[] = [], extra: Partial<AppState> = {}) => act(async () => {
   root.render(createElement(StoreContext.Provider,
-    { value: { state: { ...initialState, bots } as AppState, dispatch, flushBotPatches: vi.fn(), refreshInstances: vi.fn(), refreshModels: vi.fn() } as never }, child));
+    { value: { state: { ...initialState, bots, ...extra } as AppState, dispatch, flushBotPatches: vi.fn(), refreshInstances: vi.fn(), refreshModels: vi.fn() } as never }, child));
 });
 const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 const click = (selector: string) => act(async () => { document.querySelector<HTMLElement>(selector)!.click(); });
@@ -42,19 +46,74 @@ const shown = (view: InboxView) => { server.view = view; setInboxView(view); };
 beforeEach(() => {
   root = createRoot(document.body.appendChild(document.createElement("div")));
   server.calls.length = 0;
+  server.items = [];
   dispatch.mockClear();
   shown(inboxView());
 });
 afterEach(() => {
   act(() => root.unmount());
   closeInbox();
+  setTeamPeople(null);
   setInboxView(null);
   document.body.innerHTML = "";
   vi.unstubAllGlobals();
   setAdvancedMode(false);
 });
 
+const mountTeamInbox = () => mount(createElement(InboxPanel), [], {
+  config: { team: { id: "acme", name: "Acme" } } as AppState["config"],
+  groups: [{ id: "g", name: "Launch", threadId: "root", messages: [], memberIds: [], defaultResponder: { kind: "mentions" }, bulletin: "", unread: false, createdAt: INBOX_NOW }],
+});
+
 describe("the inbox panel", () => {
+  it("identifies the sender, keeps feedback optional and approves the displayed version", async () => {
+    setTeamPeople({ people: [], me: null, admin: false, needsYou: [] });
+    const reviewer = { key: "me", name: "Ada" };
+    server.items = [{
+      threadId: "review", groupId: "g", title: "Release notes", state: "ready", needs: [], labels: {}, attempts: 0,
+      createdBy: { kind: "person", id: "me", name: "Ada" }, forPerson: reviewer, createdAt: INBOX_NOW, updatedAt: INBOX_NOW,
+      handoff: { phase: "review", review: true, target: { kind: "person", name: "Ben", key: "ben" },
+        deliveries: [{ by: "Ben", text: "Friday at noon.", at: INBOX_NOW }] },
+    }];
+    openInboxWork({ threadId: "review" });
+    await mountTeamInbox();
+    const team = document.querySelector("[data-inbox-team]")!;
+    const button = (text: string) => [...team.querySelectorAll("button")].find(element => element.textContent === text)!;
+    expect(team.textContent).toContain("Ben asked for your approval");
+    expect(team.querySelector("textarea")).toBeNull();
+    expect(button("Cancel work").closest("details")?.open).toBe(false);
+    await act(async () => button("Request changes").click());
+    expect(team.querySelector("textarea")?.getAttribute("aria-label")).toBe("What should change?");
+    expect(button("Send feedback").disabled).toBe(true);
+    await act(async () => button("Cancel").click());
+    expect(server.calls.some(call => call.method === "PATCH")).toBe(false);
+    await act(async () => button("Approve").click());
+    expect(server.calls.filter(call => call.method === "PATCH")).toEqual([
+      { method: "PATCH", path: "/api/board/items/review", body: { action: "approve", expectedAt: INBOX_NOW } },
+    ]);
+  });
+
+  it("keeps All first, shares one work list, and opens private excerpts inside Inbox without posting", async () => {
+    setTeamPeople({ people: [], me: null, admin: false, needsYou: [] });
+    openInbox();
+    await mountTeamInbox();
+    expect(document.querySelector('[data-inbox-view-tab="all"]')?.getAttribute("aria-selected")).toBe("true");
+    await click('[data-inbox-view-tab="team"]');
+    expect(document.querySelector("[data-inbox-panel] [data-inbox-team]")).toBeTruthy();
+    expect(document.querySelector('[data-inbox-team] [role="dialog"]')).toBeNull();
+    expect(server.calls.filter(call => call.path === "/api/board")).toHaveLength(1);
+    await act(async () => openInboxWork({ text: "Selected text" }));
+    expect(document.querySelector<HTMLTextAreaElement>("[data-inbox-team] textarea")?.value).toBe("Selected text");
+    expect(document.querySelector<HTMLSelectElement>("[data-inbox-team] select")?.value).toBe("");
+    expect(document.querySelector("[data-inbox-team] details[open]")).toBeNull();
+    expect(server.calls.some(call => call.method === "POST")).toBe(false);
+    await click('[data-inbox-team] [aria-label="Back"]');
+    expect(currentInboxPanel().teamWork?.text).toBeUndefined();
+    await click('[data-inbox-view-tab="my-work"]');
+    expect(currentInboxPanel().teamWork).toBeUndefined();
+    expect(document.querySelector("[data-inbox-my-work]")).toBeTruthy();
+  });
+
   it("is one list, newest first, with a dot on what waits on the person and no tabs, and reads one line in full", async () => {
     openInbox();
     await mount(createElement(InboxPanel));

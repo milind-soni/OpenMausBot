@@ -85,6 +85,8 @@ describe("moves", () => {
     expect(resumed.question).toBeUndefined();
     expect(() => applyMove(working, { move: "ask", question: " " }, HOLDER, [], T)).toThrow(expect.objectContaining({ code: "board_bad_input" }));
     expect(() => applyMove(working, { move: "ask", question: "x".repeat(BOARD_LIMITS.questionMax + 1) }, HOLDER, [], T)).toThrow(BoardError);
+    expect(() => applyMove(working, { move: "ask", question: "Which client?", person: "p".repeat(201) }, HOLDER, [], T)).toThrow(expect.objectContaining({ code: "board_bad_input" }));
+    expect(() => applyMove(working, { move: "ask", question: "Which client?", person: "p_mira", name: "n".repeat(201) }, HOLDER, [], T)).toThrow(expect.objectContaining({ code: "board_bad_input" }));
   });
 
   it("release frees the item for any bot", () => {
