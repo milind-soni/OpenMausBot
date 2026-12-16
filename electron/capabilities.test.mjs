@@ -258,6 +258,19 @@ describe("desktop capabilities", () => {
       });
     });
 
+    it("refuses to suggest a reload when the installed plugin would crash Hyprland 0.57", () => {
+      const support = linuxLocalControlSupport("linux", hyprland, { hyprlandPlugin: "abi-mismatch" });
+      expect(support).toMatchObject({
+        available: false,
+        session: "wayland",
+        compositor: "hyprland",
+        reasonCode: "linux-hyprland-plugin-abi",
+      });
+      expect(support.message).toMatch(/CWindow::getPID\(\)/);
+      expect(support.message).toMatch(/cannot run without that plugin/);
+      expect(support.message).not.toMatch(/reload Hyprland/);
+    });
+
     it("gives one plain sentence on how to turn the plugin on when it is off", () => {
       for (const hyprlandPlugin of ["inactive", undefined, "anything"]) {
         const support = linuxLocalControlSupport("linux", hyprland, { hyprlandPlugin });
