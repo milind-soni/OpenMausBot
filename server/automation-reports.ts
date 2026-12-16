@@ -99,10 +99,10 @@ export function newestAutomationLines(messages: readonly Pick<Message, "id" | "a
 
 const saidLine = (message: Message) => message.role === "bot" && message.kind === "text";
 const turnOfLine = (message: Message) => message.turnId ?? message.sentInTurn;
-const settledQuestion = (message: Message) => {
+const settledOptionCard = (message: Message) => {
   const card = message.card;
-  return message.kind === "options" && !message.automation && card?.requestType === "question"
-    && card.requestId && !liveCardKind(card) ? card : undefined;
+  return message.kind === "options" && !message.automation
+    && card?.requestId && !liveCardKind(card) ? card : undefined;
 };
 
 type Waiting =
@@ -208,10 +208,10 @@ export function createAutomationReports(deps: AutomationReportDeps) {
   const copyOf = (run: RoutineRun, threadId: string, originalId: string) =>
     store.messagesFor(threadId).find((message) => message.automation?.runId === run.id && message.automation.copyOf === originalId);
 
-  const settleQuestionCopy = (threadId: string, executionThreadId: string, copy: Message, card: NonNullable<Message["card"]>) => {
+  const settleOptionCopy = (threadId: string, executionThreadId: string, copy: Message, card: NonNullable<Message["card"]>) => {
     const line = copy.automation;
     if (line?.executionThreadId !== executionThreadId || copy.kind !== "options"
-        || copy.card?.requestType !== "question" || copy.card.requestId !== card.requestId) return;
+        || !copy.card?.requestId || copy.card.requestId !== card.requestId) return;
     if (!line.needsYou && JSON.stringify(copy.card) === JSON.stringify(card)) return;
     const { needsYou: _settled, ...automation } = line;
     store.patchMessage(threadId, copy.id, { card: { ...card }, automation });
@@ -228,7 +228,7 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     store.patchMessage(threadId, copy.id, { automation });
   };
 
-  const reconcileQuestionCopies = (runs: RoutineRun[]) => {
+  const reconcileOptionCopies = (runs: RoutineRun[]) => {
     const runsById = new Map<string, RoutineRun>();
     const resultsThreads = new Set<string>();
     for (const run of runs) {
@@ -241,12 +241,12 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     for (const threadId of resultsThreads) {
       for (const copy of store.messagesFor(threadId)) {
         const line = copy.automation;
-        if (!line?.needsYou || !line.copyOf || copy.kind !== "options" || copy.card?.requestType !== "question") continue;
+        if (!line?.needsYou || !line.copyOf || copy.kind !== "options" || !copy.card?.requestId) continue;
         const run = runsById.get(line.runId);
         if (!run?.threadId || run.resultsThreadId !== threadId || run.threadId !== line.executionThreadId) continue;
         const original = store.messagesFor(run.threadId).find((message) => message.id === line.copyOf);
-        const card = original && settledQuestion(original);
-        if (card) settleQuestionCopy(threadId, run.threadId, copy, card);
+        const card = original && settledOptionCard(original);
+        if (card) settleOptionCopy(threadId, run.threadId, copy, card);
       }
     }
   };
@@ -358,7 +358,7 @@ export function createAutomationReports(deps: AutomationReportDeps) {
       if (!resumed) {
         resumed = true;
         const runs = manager.listRuns().reverse();
-        reconcileQuestionCopies(runs);
+        reconcileOptionCopies(runs);
         reconcileWaitingLineCopies(runs);
         for (const run of runs) {
           if (run.report?.state !== "pending" || waiting.has(run.id)) continue;
@@ -404,8 +404,8 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     if (run?.target !== "bot") return;
     const source = store.taskByThread(run.botId, change.threadId);
     if (!source) return;
-    const settled = change.type === "message.patch" ? settledQuestion(message) : undefined;
-    // Like a settled question, a copied waiting line follows its card after the person continued the run's conversation.
+    const settled = change.type === "message.patch" ? settledOptionCard(message) : undefined;
+    // Like a settled option card, a copied waiting line follows its card after the person continued the run's conversation.
     const settledLine = change.type === "message.patch" && settledWaitingLine(message);
     if (!settled && !settledLine && source.routineRunId !== run.id) return;
     const target = destination(run);
@@ -419,7 +419,7 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     const copy = copyOf(run, target.threadId, message.id);
     if (!copy) return;
     if (settled) {
-      settleQuestionCopy(target.threadId, change.threadId, copy, settled);
+      settleOptionCopy(target.threadId, change.threadId, copy, settled);
       return;
     }
     if (option && JSON.stringify(copy.card) !== JSON.stringify(message.card)) store.patchMessage(target.threadId, copy.id, { card: { ...message.card! } });
