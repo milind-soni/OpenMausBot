@@ -216,14 +216,14 @@ function deliverChatLink(win = mainWindow) {
   if (pendingChatLink && sendToPage(win, "chat:open", pendingChatLink)) pendingChatLink = null;
 }
 
-let openWindowForLink = null; let bubbleOpenWaiting = false; /* The bubble shows before the server starts: an Open with no window to show waits until one can be made. */ function openFromBubble() { if (openWindowForLink || desktopTray || appWindows().length > 0) return revealForLink(); bubbleOpenWaiting = true; }
+let openWindowForLink = null; let bubbleOpenWaiting = false; /* The bubble shows before the server starts: an Open with no window to show waits until one can be made. */ function openFromBubble() { bubbleOpenWaiting = !revealForLink(); }
 
 /** macOS open-url does not fire activate, so a link that finds no window opens one. */
 function revealForLink() {
-  if (desktopTray?.show()) return;
+  if (desktopTray?.show()) return true;
   const appWindow = !startupScreen && mainWindow && !mainWindow.isDestroyed() ? [mainWindow] : appWindows();
-  if (activateExistingWindow(appWindow)) return;
-  openWindowForLink?.();
+  if (activateExistingWindow(appWindow)) return true;
+  if (!openWindowForLink) return false; openWindowForLink(); return true;
 }
 
 function queuePackageInstall(rawLink) {

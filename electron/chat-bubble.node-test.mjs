@@ -382,7 +382,10 @@ test("main keeps the bubble in its own file, offers it in the Window menu and th
   const restore = main.indexOf("if (!desktopShutdownStarted) chatBubble.restore();");
   const serverStart = main.indexOf("const booted = await startServerPackaged();");
   assert.ok(restore >= 0 && serverStart > restore, "the saved bubble shows before the server start, which a restore install can hold");
-  assert.match(main, /function openFromBubble\(\) \{\s*if \(openWindowForLink \|\| desktopTray \|\| appWindows\(\)\.length > 0\) return revealForLink\(\);\s*bubbleOpenWaiting = true;\s*\}/);
+  const reveal = main.slice(main.indexOf("function openFromBubble()"), main.indexOf("\n}", main.indexOf("function revealForLink()")) + 2);
+  const open = Function("desktopTray", "appWindows", "activateExistingWindow", "startupScreen", "openWindowForLink", `let bubbleOpenWaiting = false; ${reveal}; openFromBubble(); return bubbleOpenWaiting;`);
+  assert.equal(open({ show: () => false }, () => [], () => false, true, null), true);
+  assert.equal(open({ show: () => true }, () => [], () => false, true, null), false);
   const handler = main.indexOf("openWindowForLink = () => {");
   const flush = main.indexOf("if (bubbleOpenWaiting && !desktopShutdownStarted) { bubbleOpenWaiting = false; revealForLink(); }");
   assert.ok(handler > serverStart && flush > handler, "an Open from the bubble during startup opens the window once the handler exists");
