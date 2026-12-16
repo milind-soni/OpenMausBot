@@ -30,6 +30,19 @@ describe("teamSlackMessageSchema", () => {
     for (const bot of [{ name: "Quotes" }, { default: true }]) expect(teamSlackMessageSchema.safeParse({ ...message, bot }).success).toBe(true);
     expect(teamSlackMessageSchema.safeParse({ ...message, slack: { ...message.slack, channelName: "sales" } }).success).toBe(true);
   });
+  it("accepts Slack and Teams v2, with bounded names and no Microsoft identifiers", () => {
+    const { slack, ...base } = message;
+    expect(teamSlackMessageSchema.parse({ ...base, v: 2, platform: "slack", slack }).v).toBe(2);
+    const teams = { ...base, v: 2, platform: "msteams", msteams: { scope: "channel", channelName: "General", teamName: "A".repeat(80) } };
+    expect(teamSlackMessageSchema.parse(teams)).toEqual(teams);
+    expect(teamSlackMessageSchema.safeParse({ ...teams, msteams: { scope: "channel" } }).success).toBe(true);
+    expect(teamSlackMessageSchema.safeParse({ ...teams, audience: "member", msteams: { scope: "personal" } }).success).toBe(true);
+    for (const invalid of [{ platform: "other" }, { msteams: undefined }, { slack }, { tenantId: "tenant" }, { audience: "member" },
+      ...[{ scope: "groupChat" }, { scope: "personal" }, { channelName: "A".repeat(81) }, { teamName: "A".repeat(81) },
+        { channelName: "bad\nname" }, { tenantId: "tenant" }, { userId: "user" }].map((fields) => ({ msteams: { ...teams.msteams, ...fields } }))]) {
+      expect(teamSlackMessageSchema.safeParse({ ...teams, ...invalid }).success, JSON.stringify(invalid)).toBe(false);
+    }
+  });
   it("refuses another version, an id that is no uuid, an unknown audience and a bot named two ways", () => {
     for (const wrong of [{ v: 2 }, { id: "not-a-uuid" }, { audience: "room" }, { bot: { id: "bot_1", name: "Quotes" } }, { bot: { default: false } }, { text: "" }, { conversationId: "../etc" }]) {
       expect(teamSlackMessageSchema.safeParse({ ...message, ...wrong }).success, JSON.stringify(wrong)).toBe(false);
