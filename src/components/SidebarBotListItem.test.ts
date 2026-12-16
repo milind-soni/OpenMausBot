@@ -429,7 +429,9 @@ describe("archive / delete confirmation", () => {
   it("delete copy names the bot and warns about its owned computer", () => {
     const copy = botConfirmCopy("delete", "Willow");
 
-    expect(copy.title).toContain("Willow");
+    expect(copy.title).toBe("Delete Willow and all its chats?");
+    expect(copy.body).toMatch(/its conversations, files, memory, automations/);
+    expect(copy.confirmLabel, "never the bare Delete a thread's dialog uses").toBe("Delete bot");
     expect(copy.body).toMatch(/permanently/i);
     expect(copy.body).toMatch(/any desktop it owns/i);
     expect(copy.body).toMatch(/files and browser sign-ins/i);
@@ -446,9 +448,8 @@ describe("archive / delete confirmation", () => {
     }));
 
     expect(markup).toContain('role="alertdialog"');
-    expect(markup).toContain("Delete Willow?");
-    expect(markup).toContain(">Cancel</button>");
-    expect(markup).toContain(">Delete</button>");
+    expect(markup).toContain("Delete Willow and all its chats?");
+    expect(markup.indexOf(">Cancel</button>")).toBeLessThan(markup.indexOf(">Delete bot</button>"));
     expect(markup).toContain("bg-danger");
   });
 });
@@ -472,7 +473,7 @@ describe("bot deletion feedback", () => {
       onClick: vi.fn(),
     }));
 
-    expect(markup).toContain(">Delete</button>");
+    expect(markup, "the bot menu says what goes, beside its thread deletes").toContain("Delete bot</button>");
     expect(markup).not.toContain('disabled=""');
   });
 });
