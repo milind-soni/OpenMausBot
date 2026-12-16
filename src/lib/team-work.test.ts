@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { BoardItem } from "../../shared/board";
 import type { Group, Message } from "@/state/store";
-import { catchUpBrief, catchUpThreads, late, needsAttention } from "./team-home";
+import { catchUpBrief, catchUpThreads, late, needsAttention } from "./team-work";
 
 const work = (extra: Partial<BoardItem> = {}): BoardItem => ({
   groupId: "launch", threadId: "one", createdBy: { id: "a", name: "Ada", kind: "person" },
   createdAt: 1, updatedAt: 12, attempts: 0, needs: [], labels: {}, title: "Release window", state: "ready", ...extra,
 });
 
-describe("Team home", () => {
+describe("Team work in Inbox", () => {
   it("limits catch-up to recent group work and ordinary shared lines", () => {
     const message = (text: string, extra: Partial<Message> = {}): Message => ({ id: text, text, kind: "text", role: "user", at: 11, ...extra });
     const brief = catchUpBrief("launch", 10, [

@@ -11,7 +11,6 @@ import {
   LazyAppNotices, LazyConversationShareDialogs, LazyFirstConversationTour, LazyGuidedTour,
   LazyMausBotWelcome, LazyPublishTemplateHost, LazyWelcomeGate,
 } from "@/components/lazy-overlays";
-import { TeamHomeHost } from "@/components/TeamHome";
 import { NewBotNameHost } from "@/components/NewBotName";
 import { CloudTimeZoneSync } from "@/components/CloudTimeZone";
 import { cloudSignInDue, noEnginesDue, spotlightsQuiet, workedEarlier, type WelcomeViewer } from "@/lib/onboarding";
@@ -589,7 +588,6 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       )}
       {!remoteClient && !forkPanel && inspectorOpen && bot && !isPlaceId(bot.id) && <InspectorPanel key={bot.threadId} bot={bot} />}
       {!remoteClient && activityOpen && bot && <ActivityPanel key={`activity:${bot.id}`} bot={bot} />}
-      {team && <TeamHomeHost key={team.id} />}
       {inboxShown && <InboxPanel overlay={sidePanels.wide && !twoSidePanelsFit} />}
       {notificationTray && notificationsOpen && <NotificationsPanel />}
       {notificationTray && !framed && <NotificationRail />}

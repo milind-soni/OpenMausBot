@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { BoardItem, BoardItemCreateBody, BoardItemPatchBody } from "../../shared/board";
 import { groupDisplayName } from "@/lib/group-name";
 import { t } from "@/lib/i18n";
-import { catchUpBrief, catchUpThreads, isPending } from "@/lib/team-home";
+import { catchUpBrief, catchUpThreads, isPending } from "@/lib/team-work";
 import { api } from "@/state/api";
 import type { Bot, Group, Message } from "@/state/store";
 import { useStoreSelector } from "@/state/store-select";
@@ -58,7 +58,7 @@ export function TeamAssignment({ mode, initialText, initialGroup, groups, items,
   const bots = useStoreSelector(state => state.bots);
   const recap = mode === "catch", decision = mode === "decision", moving = mode === "reassign";
   const [id, setId] = useState(current?.groupId ?? initialGroup ?? "");
-  const [title, setTitle] = useState(recap ? t("home.summary") : current?.title ?? "");
+  const [title, setTitle] = useState("");
   const [text, setText] = useState(initialText ?? "");
   const [days, setDays] = useState(1);
   const [owner, setOwner] = useState("");
@@ -71,7 +71,9 @@ export function TeamAssignment({ mode, initialText, initialGroup, groups, items,
   const candidates = useCandidates(!decision && !recap ? id : "");
   const people = candidates?.people ?? [];
   const deps = items.filter(item => item.groupId === id && isPending(item));
-  const valid = group && !readOnly && title.trim() && (decision || members.some(bot => owner === "b:" + bot.id)
+  const firstLine = text.trim().split(/\r?\n/, 1)[0];
+  const displayTitle = recap ? t("home.summary") : (!decision && title.trim()) || firstLine.slice(0, 120);
+  const valid = group && !readOnly && (moving || text.trim()) && (decision || members.some(bot => owner === "b:" + bot.id)
     || (!recap && people.some(one => owner === "p:" + one.email))) && (!recap || text.trim()) && text.length <= (decision ? 2000 : 20000);
   const submit = () => {
     if (!valid || busy) return;
@@ -80,7 +82,7 @@ export function TeamAssignment({ mode, initialText, initialGroup, groups, items,
     const target = { ...(owner.startsWith("b:") ? { forBotId: owner.slice(2) } : { forEmail: owner.slice(2) }),
       dueAt };
     if (moving) return send({ action: "assign", expectedAt: current?.updatedAt, ...target });
-    send({ groupId: id, title: title.trim(), text: text.trim(),
+    send({ groupId: id, title: displayTitle, text: text.trim(),
       ...(decision ? { decision: true } : { ...target, review, ...(wait ? { needs: [wait] } : {}) }) });
   };
   if (!groups.length) return <p>{t("home.noGroup")}</p>;
@@ -93,7 +95,7 @@ export function TeamAssignment({ mode, initialText, initialGroup, groups, items,
       </select>
     </label>}
     {readOnly && <p role="alert">{t("home.noAccess")}</p>}
-    {!moving && !recap && <p className="text-[13px] text-ink-secondary">{group ? t("home.preview", { group: groupDisplayName(group) }) : t("home.confirmScope")}</p>}
+    {initialText !== undefined && <p className="text-[13px] text-ink-secondary">{group ? t("home.preview", { group: groupDisplayName(group) }) : t("home.confirmScope")}</p>}
     {recap && <>
       <label className={field}>{t("home.period")}<select className={control} value={days} onChange={e => { setText(""); setDays(Number(e.target.value)); }}>
         <option value="1">{t("home.day")}</option><option value="7">{t("home.week")}</option>
@@ -102,12 +104,12 @@ export function TeamAssignment({ mode, initialText, initialGroup, groups, items,
       {group && (members.length && !readOnly ? <Recap key={id + days} group={group} items={items} days={days} change={setText} /> : <p>{t("home.noBot")}</p>)}
     </>}
     {!moving && <>
-      <label className={field}>{t("home.task")}<input className={control} maxLength={120} required value={title} onChange={e => setTitle(e.target.value)} /></label>
-      <label className={field}>{t("home.brief")}<textarea className={control} dir="auto" rows={recap ? 7 : 4} value={text} onChange={e => setText(e.target.value)} /></label>
+      <label className={field}>{t(recap ? "home.brief" : decision ? "home.whatDecision" : "home.whatWork")}
+        <textarea className={control} required dir="auto" rows={recap ? 7 : 3} value={text} onChange={e => setText(e.target.value)} />
+      </label>
       {text.length > (decision ? 2000 : 20000) && <p role="alert">{t("home.limit")}</p>}
     </>}
     {!decision && <>
-      <div className="grid gap-3 sm:grid-cols-2">
         <label className={field}>{t("home.who")}
           <select className={control} disabled={!group || readOnly} required value={owner} onChange={e => setOwner(e.target.value)}>
             <option value="">{t("home.pick")}</option>
@@ -115,17 +117,21 @@ export function TeamAssignment({ mode, initialText, initialGroup, groups, items,
             {members.length > 0 && <optgroup label={t("home.bots")}>{members.map(bot => <option key={bot.id} value={"b:" + bot.id}>{bot.name}</option>)}</optgroup>}
           </select>
         </label>
-        {!recap && <label className={field}>{t("home.due")}<input type="date" className={control} value={due} onChange={e => setDue(e.target.value)} /></label>}
-      </div>
+        {moving && <label className={field}>{t("home.due")}<input type="date" className={control} value={due} onChange={e => setDue(e.target.value)} /></label>}
       {candidates && !candidates.people && <p role="alert">{t("home.failed")}</p>}
-      {!moving && !recap && <>
+      {!moving && !recap && <details>
+        <summary className="cursor-pointer py-1 font-medium text-ink-secondary">{t("home.options")}</summary>
+        <div className="mt-2 flex flex-col gap-3">
+        <label className={field}>{t("home.task")}<input className={control} maxLength={120} placeholder={firstLine.slice(0, 120)} value={title} onChange={e => setTitle(e.target.value)} /></label>
+        <label className={field}>{t("home.due")}<input type="date" className={control} value={due} onChange={e => setDue(e.target.value)} /></label>
         {deps.length > 0 && <label className={field}>{t("home.depends")}<select className={control} value={wait} onChange={e => setWait(e.target.value)}>
           <option value="">{t("home.none")}</option>{deps.map(item => <option key={item.threadId} value={item.threadId}>{item.title}</option>)}
         </select></label>}
         <label className="flex min-h-10 items-center gap-2 text-[14px]"><input type="checkbox" className="size-4 accent-accent" checked={review} onChange={e => setReview(e.target.checked)} />{t("home.review")}</label>
-      </>}
+        </div>
+      </details>}
     </>}
-    <button type="submit" className={primary + " self-end"} disabled={!valid || busy}>
+    <button type="submit" className={primary + " w-full [overflow-wrap:anywhere]"} disabled={!valid || busy}>
       {moving ? t("home.reassign") : group ? t("home.send", { group: groupDisplayName(group) }) : t("home.choose")}
     </button>
   </form>;

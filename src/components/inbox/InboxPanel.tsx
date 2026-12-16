@@ -7,7 +7,7 @@ import { cn } from "@/lib/cn";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { t } from "@/lib/i18n";
 import { PHONE_LAYOUT, useMediaQuery } from "@/lib/use-media-query";
-import { closeInbox, markAllInboxRead, readInboxLine, useInboxMarkingAll, useInboxPanel, useInboxView, widenInbox } from "@/state/inbox";
+import { closeInbox, openInboxWork, markAllInboxRead, readInboxLine, useInboxMarkingAll, useInboxPanel, useInboxView, widenInbox } from "@/state/inbox";
 import { sameJson } from "@/state/same-json";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { useActiveLocale } from "@/lib/use-active-locale";
@@ -18,7 +18,8 @@ import { attentionUnpinAction, botFaces } from "../SidebarBotActivity";
 import { InboxReading } from "./InboxReading";
 import { InboxGroups } from "./InboxGroups";
 import { FINISHED_LIMIT, FinishedThreads, finishedThreads } from "./FinishedThreads";
-import { useEveryRoomWorkStatuses } from "../room-feed/use-room-work";
+import { TeamWork } from "./TeamWork";
+import { useRoomWork, useWorkStatuses } from "../room-feed/use-room-work";
 import { PinnedThreads, pinnedThreadRows } from "./PinnedThreads";
 import { MyWorkList } from "./MyWorkList";
 import { matchesSearch, nextAfter } from "./inbox-answer";
@@ -99,7 +100,9 @@ export const InboxPanel = memo(function InboxPanel({ overlay = false }: { overla
   };
   const faces = useStoreSelector((state) => botFaces(state.bots), sameJson);
   const botNames = useStoreSelector((state) => state.bots.map(({ id, name }) => ({ id, name })), sameJson);
-  const work = useEveryRoomWorkStatuses(botNames);
+  const [attempt, setAttempt] = useState(0);
+  const board = useRoomWork("*", attempt);
+  const work = useWorkStatuses(board, botNames);
   const pinnedRows = useStoreSelector((state) => pinnedThreadRows(state.bots, state.groups, state.pendingQueued), sameJson);
   const pinnedThreads = useMemo(() => new Set(pinnedRows.map((row) => row.task.threadId)), [pinnedRows]);
   // The filter picks from every finished conversation before the list keeps its newest ten.
@@ -133,7 +136,14 @@ export const InboxPanel = memo(function InboxPanel({ overlay = false }: { overla
   }, [myWorkAll, query]);
   const myWorkDepartments = useMemo(() => workQueueDepartments(myWorkAll), [myWorkAll]);
   const activeMyWorkDept = myWorkDept === "all" || myWorkDepartments.includes(myWorkDept) ? myWorkDept : "all";
-  const showMyWorkTabs = simpleDesk ? myWorkAll.length > 0 : Boolean(team) || myWorkAll.length > 0;
+  const teamWork = team ? panel.teamWork : undefined;
+  const showMyWorkTabs = Boolean(team) || myWorkAll.length > 0;
+  const queue = teamWork ? "team" : queueTab;
+  const choose = (tab: "all" | "my-work" | "team") => {
+    if (tab === "team") { if (!teamWork) openInboxWork(); return; }
+    if (teamWork) readInboxLine(null);
+    setQueueTab(tab);
+  };
   const fixes = inboxFixes(team?.needsYou, view).length;
   const count = forYouCount(view) + fixes;
   const tabs = !reading && showMyWorkTabs;
@@ -141,7 +151,7 @@ export const InboxPanel = memo(function InboxPanel({ overlay = false }: { overla
   const onlyWork = !count && !threads.unread && myWorkAll.length > 0;
   const headline = <h2 className="text-[24px] font-medium leading-7 text-ink">{tabs && queueTab === "my-work" ? t("inbox.myWork.tab") : onlyWork ? t("inbox.panel.title") : count === 0 ? threads.unread === 0 ? t("inbox.headline.none") : threads.unread === 1 ? t("inbox.headline.unreadOne") : t("inbox.headline.unreadMany", { count: threads.unread }) : count === 1 ? t("inbox.headline.one") : t("inbox.headline.many", { count })}</h2>;
   const hint = <p className="mt-1 text-[13px] leading-[18px] text-ink-secondary">{t(onlyWork ? "inbox.myWork.hint" : count ? "inbox.headline.hint" : threads.unread ? "inbox.headline.unreadHint" : "inbox.headline.noneHint")}</p>;
-  const headlineLeads = simpleDesk && !reading;
+  const headlineLeads = simpleDesk && !reading && !teamWork;
   const markAll = (className?: string) => view?.rows.some((row) => row.unread) && (
     <button type="button" data-inbox-mark-all onClick={markAllInboxRead} disabled={markingAll}
       className={cn("shrink-0 whitespace-nowrap text-[12px] text-accent hover:underline disabled:opacity-50 disabled:hover:no-underline", className)}>
@@ -185,7 +195,7 @@ export const InboxPanel = memo(function InboxPanel({ overlay = false }: { overla
             {count > 0 && !tabs && <span data-inbox-tab-count className="shrink-0 tabular-nums text-ink-tertiary">{count}</span>}
           </div>
         )}
-        {!headlineLeads && markAll("mt-[9px]")}
+        {!headlineLeads && !teamWork && markAll("mt-[9px]")}
         {!phone && (
           <button type="button" onClick={() => widenInbox(!panel.wide)} aria-pressed={Boolean(panel.wide)} aria-label={t(panel.wide ? "inbox.action.narrow" : "inbox.action.widen")}
             title={t(panel.wide ? "inbox.action.narrow" : "inbox.action.widen")} className={roundButtonCls}>
@@ -198,39 +208,21 @@ export const InboxPanel = memo(function InboxPanel({ overlay = false }: { overla
       </div>
       {tabs && (
         <div role="tablist" aria-label={t("inbox.myWork.views")} className={cn(simpleDesk ? "mx-4 mt-3" : "mx-[13px] mb-1.5", "flex shrink-0 rounded-lg border border-hairline/40 bg-inset/60 p-0.5")}>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={queueTab === "all"}
-            data-inbox-view-tab="all"
-            onClick={() => setQueueTab("all")}
-            className={cn(
-              "flex flex-1 items-center justify-center gap-1.5 rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors",
-              queueTab === "all" ? "bg-panel text-ink shadow-xs" : "text-ink-secondary hover:text-ink",
-            )}
-          >
-            <span>{t("inbox.myWork.allTab")}</span>
-            {tabCount(count, "all")}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={queueTab === "my-work"}
-            data-inbox-view-tab="my-work"
-            onClick={() => setQueueTab("my-work")}
-            className={cn(
-              "flex flex-1 items-center justify-center gap-1.5 rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors",
-              queueTab === "my-work" ? "bg-panel text-ink shadow-xs" : "text-ink-secondary hover:text-ink",
-            )}
-          >
-            <span>{t("inbox.myWork.tab")}</span>
-            {tabCount(myWorkAll.length, "my-work")}
-          </button>
+          {(["all", "my-work", "team"] as const).map(tab => tab === "team" && !team ? null :
+            <button key={tab} type="button" role="tab" aria-selected={queue === tab} data-inbox-view-tab={tab}
+              onClick={() => choose(tab)}
+              className={cn("flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md px-1.5 py-1 text-[12px] font-medium transition-colors max-md:min-h-10",
+                queue === tab ? "bg-panel text-ink shadow-xs" : "text-ink-secondary hover:text-ink")}>
+              <span className="truncate">{t(tab === "all" ? "inbox.myWork.allTab" : tab === "my-work" ? "inbox.myWork.tab" : "inbox.team")}</span>
+              {tab !== "team" && tabCount(tab === "all" ? count : myWorkAll.length, tab)}
+            </button>)}
         </div>
       )}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {reading && view ? (
           <InboxReading view={view} row={reading} now={now} position={at >= 0 ? { index: at, count: rows.length } : null} onStep={step} />
+        ) : teamWork ? (
+          <TeamWork key={teamWork.id} view={teamWork} work={board} retry={() => setAttempt(value => value + 1)} />
         ) : queueTab === "my-work" && showMyWorkTabs ? (
           <div className="min-h-0 flex-1 overflow-y-auto">
             {myWorkAll.length > (simpleDesk ? FILTERS_ABOVE_ROWS : 0) && search(simpleDesk ? "mx-4 my-2" : "mx-[13px] my-2")}
@@ -242,7 +234,11 @@ export const InboxPanel = memo(function InboxPanel({ overlay = false }: { overla
               departments={myWorkDepartments}
               departmentFilter={activeMyWorkDept}
               onDepartmentChange={setMyWorkDept}
-              onOpen={jump}
+              onOpen={entry => {
+                const threadId = entry.task.threadId;
+                if (team && board.byThread.get(threadId)?.handoff) openInboxWork({ threadId, fromMyWork: true });
+                else jump(entry);
+              }}
             />
           </div>
         ) : simpleDesk ? (
@@ -307,7 +303,7 @@ export const InboxPanel = memo(function InboxPanel({ overlay = false }: { overla
             </div>
           </>
         )}
-        {marked && (
+        {marked && !teamWork && (
           <p role="status" data-inbox-marked className="flex shrink-0 items-center justify-center gap-1.5 border-t border-hairline/40 px-3 py-2 text-[12px] text-ink-tertiary">
             {t("inbox.markedRead")}<span aria-hidden="true">·</span>
             <button type="button" data-inbox-undo onClick={undo} className="font-medium text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus">{t("common.undo")}</button>

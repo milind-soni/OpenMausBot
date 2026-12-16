@@ -1,5 +1,5 @@
 import { ThreadPresenceFaces } from "../TeamPresence";
-import { openTeamHome } from "@/lib/team-home";
+import { openInboxWork } from "@/state/inbox";
 import { groupDisplayName } from "@/lib/group-name";
 import { useMemo, useRef, useState } from "react";
 import { Check, Copy, Download, MoreHorizontal, Search, Timer, UserCheck } from "lucide-react";
@@ -103,12 +103,12 @@ export function ThreadPanelHeading({ group, task, messages, working, work, onClo
         ? <p data-thread-closed="" className="truncate text-[12px] leading-4 text-ink-tertiary">
           {t("room.thread.closedBy", { name: closer.name, when: threadUpdatedLabel(closer.at, now) })}
           {task.owner && <> · <span data-thread-owner={task.owner.id}>{t("room.thread.owner", { name: task.owner.name })}</span></>}
-          {work && <> · <button type="button" data-thread-work={work.kind} title={t("home.view")} className={WORK_INK[work.kind] + " hover:underline"} onClick={() => openTeamHome({ threadId: task.threadId })}>{work.label}</button></>}
+          {work && <> · <button type="button" data-thread-work={work.kind} title={t("home.view")} className={WORK_INK[work.kind] + " hover:underline"} onClick={() => openInboxWork({ threadId: task.threadId })}>{work.label}</button></>}
         </p>
         : <p className="truncate text-[12px] leading-4 text-ink-secondary">
           <span dir="auto">{groupDisplayName(group)}</span>
           {task.owner && <> · <span data-thread-owner={task.owner.id}>{t("room.thread.owner", { name: task.owner.name })}</span></>}
-          {work && <> · <button type="button" data-thread-work={work.kind} title={t("home.view")} className={WORK_INK[work.kind] + " hover:underline"} onClick={() => openTeamHome({ threadId: task.threadId })}>{work.label}</button></>}
+          {work && <> · <button type="button" data-thread-work={work.kind} title={t("home.view")} className={WORK_INK[work.kind] + " hover:underline"} onClick={() => openInboxWork({ threadId: task.threadId })}>{work.label}</button></>}
         </p>}
     </div>
     {teamPeople?.presence && <ThreadPresenceFaces threadId={task.threadId} />}

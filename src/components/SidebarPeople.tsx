@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { DirectMessages } from "./DirectMessages";
-import { openTeamHome } from "@/lib/team-home";
-import { PanelsTopLeft, UserPlus } from "lucide-react";
+import { UserPlus } from "lucide-react";
 import { botOwner } from "../../shared/bot-owner";
 import { openAsksOf } from "@/lib/bot-unread";
 import { cn } from "@/lib/cn";
@@ -66,13 +65,7 @@ export function SidebarPeople(props: { compact: boolean; onOpened?: () => void; 
   const team = useTeamPeople();
   const id = useStoreSelector(state => state.config?.team?.id);
   if (!team) return id && props.teamSide !== false ? <PeopleStatusLine compact={props.compact} /> : null;
-  return <>
-    {props.teamSide && <button type="button" onClick={() => { openTeamHome(); props.onOpened?.(); }} aria-label={t("home.title")} title={t("home.title")}
-      className={cn("mb-1 flex items-center gap-2.5 rounded-xl px-3 py-2 text-[14px] hover:bg-raised max-md:min-h-11", props.compact ? "mx-auto justify-center" : "mx-2 w-[calc(100%-1rem)]")}>
-      <PanelsTopLeft size={17} />{!props.compact && <span>{t("home.title")}</span>}
-    </button>}
-    <People key={JSON.stringify([id, team.me?.email])} {...props} team={team} />
-  </>;
+  return <People key={JSON.stringify([id, team.me?.email])} {...props} team={team} />;
 }
 
 function People({ team, compact, onOpened, teamSide = true }: { team: TeamPeople; compact: boolean; onOpened?: () => void; teamSide?: boolean }) {

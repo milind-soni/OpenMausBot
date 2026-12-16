@@ -14,12 +14,11 @@ export function NewRoomPanel({ onClose }: { onClose: () => void }) {
   const store = useStoreRef();
   const team = useStoreSelector(state => Boolean(state.config?.team));
   const [topic, setTopic] = useState("");
-  const [quiet, setQuiet] = useState(true);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const dialogRef = useRef<HTMLDivElement>(null);
   const bots = storeBots.filter(b => !b.hidden && !(team && (b.defaultBot?.person || b.yourAccess === "view")));
   useModalDialog(dialogRef, onClose);
-  useEffect(() => dialogRef.current?.querySelector<HTMLButtonElement>("button[role=checkbox]")?.focus(), []);
+  useEffect(() => dialogRef.current?.querySelector<HTMLElement>(team ? "input" : "button[role=checkbox]")?.focus(), [team]);
   const toggle = (id: string) =>
     setPicked((prev) => {
       const next = new Set(prev);
@@ -41,7 +40,7 @@ export function NewRoomPanel({ onClose }: { onClose: () => void }) {
       ...(peopleOnly ? { peopleOnly: true } : {}),
       name: (team && topic.trim()) || newRoomName(members.map((bot) => bot.name), current.groups.map((group) => group.name)),
       section,
-      setup: { bulletin: "", defaultResponder: team && (quiet || peopleOnly) ? { kind: "mentions" } : newRoomResponder(memberIds, jevRoomRoutingOn(current.config)) },
+      setup: { bulletin: "", defaultResponder: team ? { kind: "mentions" } : newRoomResponder(memberIds, jevRoomRoutingOn(current.config)) },
     });
     track("room_created", { members: memberIds.length, context: Boolean(section) });
     onClose();
@@ -60,18 +59,14 @@ export function NewRoomPanel({ onClose }: { onClose: () => void }) {
             placeholder={t("sidebar.newChannel.topic")}
             className="mt-1 block w-full rounded-lg border border-hairline bg-inset px-3 py-2 text-[14px] font-normal text-ink outline-none focus:border-focus" />
         </label>}
-        {team && <p className="mb-1 text-[13px] font-medium text-ink-secondary">{t("sidebar.newChannel.choose")}</p>}
-        <BotPickerList
+        {team && bots.length > 0 && <p className="mb-1 text-[13px] font-medium text-ink-secondary">{t("sidebar.newChannel.choose")}</p>}
+        {(!team || bots.length > 0) && <BotPickerList
           bots={bots}
           picked={picked}
           onToggle={toggle}
-          emptyHint={t(team ? "sidebar.newChannel.noShared" : "sidebar.newChannel.emptyHint")}
-        />
-        {peopleOnly && <p className="mt-2 text-[13px] text-ink-secondary">{t("sidebar.newChannel.peopleScope")}</p>}
-        {team && picked.size > 0 && <label className="mt-2 flex min-h-11 cursor-pointer items-center gap-2 border-t border-hairline pt-2 text-[14px] text-ink">
-          <input type="checkbox" checked={quiet} onChange={event => setQuiet(event.target.checked)} className="size-4 accent-accent" />
-          {t("sidebar.newChannel.quiet")}
-        </label>}
+          emptyHint={t("sidebar.newChannel.emptyHint")}
+        />}
+        {team && <p className="mt-2 text-[13px] text-ink-secondary">{t(peopleOnly ? "sidebar.newChannel.peopleScope" : "sidebar.newChannel.quiet")}</p>}
         <button
           onClick={create}
           disabled={peopleOnly ? !topic.trim() : !bots.some(bot => picked.has(bot.id))}

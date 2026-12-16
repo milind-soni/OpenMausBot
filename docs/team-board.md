@@ -7,10 +7,11 @@ thread stands. A person sees an item exactly when they can see its room thread.
 It is on every Team Cloud, with no switch; anywhere else the routes below answer 404 and the bots have no board tools.
 An older `config.json` that still has `features.teamBoard` loads as before, and the key is dropped.
 
-## Team home
+## Team work in Inbox
 
-On the Team side, open **Team home** to see recent work, your assignments and requests, items that need attention,
-decisions and finished results. Filter by group or search by title, result or person. A member can open the thread
+Open **Inbox**. **All** shows your updates, **My work** takes you to your assignments and reviews,
+and **Team** shows shared work in the groups you can see. Use the Recent menu to find decisions, finished results
+and work that needs attention. Search also lets you filter by group. A member can open the thread
 from its work details and return to the details from the thread status. Administrators can reassign stalled items,
 review results and open team management. Group visibility still applies.
 
@@ -19,8 +20,7 @@ sending. The new thread starts with that text or the title. The app does not cop
 file attachments or private thread identifier. A decision is settled immediately and starts no bot. A named
 people-only group is open to the whole team and stays bot-free.
 
-Assign work to a person or a group bot. Optionally set a due date, wait for another item in that group or require
-approval. A person can accept the work and deliver text, an HTTPS link or an existing Team file. The file stays in
+Assign work to a person or a group bot. Open **More options** to set a title or due date, wait for another item in that group or require approval. A person can accept the work and deliver text, an HTTPS link or an existing Team file. The file stays in
 Team files with its existing audience. The link checks size and modification time on download and approval. It is
 not a saved copy. Moving or changing the file may require another submission.
 

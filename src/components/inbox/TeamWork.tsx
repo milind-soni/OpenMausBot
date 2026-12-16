@@ -1,40 +1,28 @@
-import { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { ArrowLeft, ArrowUpRight, Bot, CheckCircle2, ChevronRight, Circle, CircleAlert, FileText, Plus, Search, Sparkles, X } from "lucide-react";
-import { TeamDeliverable, TeamDownload } from "./TeamDeliverable";
-import type { BoardFileRef, BoardItem, BoardItemCreateBody, BoardItemPatchBody, BoardItemResponse } from "../../shared/board";
-import { useModalDialog } from "@/hooks/use-modal-dialog";
+import { useState } from "react";
+import { closeInbox, readInboxLine, type TeamWorkView } from "@/state/inbox";
+import { ArrowLeft, ArrowUpRight, Bot, CheckCircle2, Circle, CircleAlert, FileText, Plus, Search, Sparkles } from "lucide-react";
+import { TeamDeliverable, TeamDownload } from "../TeamDeliverable";
+import type { BoardFileRef, BoardItem, BoardItemCreateBody, BoardItemPatchBody, BoardItemResponse } from "../../../shared/board";
 import { openExternalLink, teamAdminPage } from "@/lib/app-links";
 import { cn } from "@/lib/cn";
 import { groupDisplayName } from "@/lib/group-name";
 import { t, intlLocale } from "@/lib/i18n";
 import { workStatus } from "@/lib/room-work";
-import { isPending, late, needsAttention, needsOwner, TEAM_HOME, type TeamView } from "@/lib/team-home";
+import { isPending, late, needsAttention, needsOwner } from "@/lib/team-work";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { api, ApiError } from "@/state/api";
 import { openThread } from "@/state/store";
 import { useStoreSelector } from "@/state/store-select";
 import { useStoreRef } from "@/state/store-ref";
 import { useTeamPeople } from "@/state/team-people";
-import { useRoomWork } from "./room-feed/use-room-work";
-import { useRelativeNow } from "./SidebarThreadRow";
-import { TeamAssignment, control, option, primary, type FormMode } from "./TeamAssignment";
+import type { RoomWork } from "../room-feed/use-room-work";
+import { useRelativeNow } from "../SidebarThreadRow";
+import { TeamAssignment, control, option, primary, type FormMode } from "../TeamAssignment";
 
 const tabs = ["recent", "mine", "attention", "decisions", "finished"] as const;
-const modes = ["assign", "decision", "catch"] as const;
+const modes = ["assign", "decision"] as const;
 const date = (at: number) => new Date(at).toLocaleDateString(intlLocale(), { month: "short", day: "numeric" });
 const icon = "ui-icon-button size-9 shrink-0 hover:bg-raised max-md:size-11";
-
-export function TeamHomeHost() {
-  const [view, setView] = useState<TeamView>();
-  useEffect(() => {
-    const show = (event: Event) => setView((event as CustomEvent<TeamView>).detail);
-    window.addEventListener(TEAM_HOME, show);
-    return () => window.removeEventListener(TEAM_HOME, show);
-  }, []);
-  const [refresh, setRefresh] = useState(0);
-  return view ? <Workspace key={refresh} view={view} close={() => setView(undefined)} retry={() => setRefresh(refresh + 1)} /> : null;
-}
 
 function Result({ text }: { text: string }) {
   return <p className="whitespace-pre-wrap text-[14px] leading-5 [overflow-wrap:anywhere]" dir="auto">
@@ -77,10 +65,9 @@ function WorkActions({ item, you, manage, busy, patch, reassign }: {
   </fieldset>;
 }
 
-function Workspace({ view, close, retry }: { view: TeamView; close: () => void; retry: () => void }) {
-  const dialog = useRef<HTMLDivElement>(null);
+export function TeamWork({ view, work, retry }: { view: TeamWorkView; work: RoomWork; retry: () => void }) {
   const [busy, setBusy] = useState(false);
-  useModalDialog(dialog, () => { if (!busy) close(); });
+  const [filters, setFilters] = useState(false);
   const [error, setError] = useState("");
   const [tab, setTab] = useState<typeof tabs[number]>("recent");
   const [search, setSearch] = useState("");
@@ -96,7 +83,7 @@ function Workspace({ view, close, retry }: { view: TeamView; close: () => void; 
   const admin = people?.admin ? teamAdminPage(team) : null;
   const groups = useStoreSelector(state => state.groups).filter(g => !g.dm);
   const bots = useStoreSelector(state => state.bots);
-  const { byThread, you, failed } = useRoomWork("*");
+  const { byThread, you, failed } = work;
   const now = useRelativeNow();
   const all = [...byThread.values()].filter(item => groups.some(group => group.id === item.groupId)).sort((a, b) => b.updatedAt - a.updatedAt);
   const selected = all.find(item => item.threadId === thread);
@@ -132,33 +119,39 @@ function Workspace({ view, close, retry }: { view: TeamView; close: () => void; 
   };
   const back = () => {
     setError(""); setBase(undefined);
-    if (mode) { setMode(undefined); setSource(undefined); } else setThread(undefined);
+    if (mode) { setMode(undefined); setSource(undefined); }
+    else if (view.fromMyWork) readInboxLine(null);
+    else setThread(undefined);
   };
   const navigate = (item: BoardItem) => {
-    if (openThread(store.dispatch, { botId: item.groupId, threadId: item.threadId }, store.state(), showThreads)) close();
+    if (openThread(store.dispatch, { botId: item.groupId, threadId: item.threadId }, store.state(), showThreads)) closeInbox();
   };
   const last = selected?.handoff?.deliveries.at(-1);
   const manage = people?.admin || (selected?.createdBy.kind === "person" && selected.createdBy.id === you);
   const writable = selected && !room(selected).memberIds.some(id => bots.some(bot => bot.id === id && bot.yourAccess === "view"));
   const groupOptions = groups.map(group => <option key={group.id} value={group.id}>{groupDisplayName(group)}</option>);
-  return createPortal(<div className="ui-scrim fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-5">
-    <div ref={dialog} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="team-home-title" data-team-home=""
-      className="ui-modal flex max-h-[calc(100dvh-2rem)] w-full max-w-[680px] flex-col overflow-hidden text-ink outline-none">
-      <header className="flex min-h-16 shrink-0 items-center gap-2 border-b border-hairline px-4">
-        {(thread || mode) && <button className={icon} aria-label={t("home.back")} disabled={busy} onClick={back}><ArrowLeft size={18} className="rtl:rotate-180" /></button>}
-        <h2 id="team-home-title" className="min-w-0 flex-1 truncate text-[16px] font-semibold">{mode ? t(mode === "reassign" ? "home.reassign" : "home.new") : t(thread ? "home.details" : "home.title")}</h2>
-        {!mode && !thread && <>
-          <button className={option} title={t("home.catch")} aria-label={t("home.catch")} onClick={() => setMode("catch")}><Sparkles size={16} /><span className="max-sm:hidden">{t("home.catch")}</span></button>
-          <button className={primary} aria-label={t("home.new")} onClick={() => setMode("assign")}><Plus size={16} /><span className="max-sm:hidden">{t("home.new")}</span></button>
+  return <div data-inbox-team="" className="flex min-h-0 flex-1 flex-col text-ink" onKeyDown={event => {
+    if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing || !(thread || mode)) return;
+    event.preventDefault();
+    if (!busy) back();
+  }}>
+      <div className="flex shrink-0 items-center gap-1 px-3 py-2">
+        {thread || mode ? <>
+          <button className={icon} aria-label={t("home.back")} disabled={busy} onClick={back}><ArrowLeft size={17} className="rtl:rotate-180" /></button>
+          <h3 className="min-w-0 flex-1 truncate text-[15px] font-medium">{t(mode === "reassign" ? "home.reassign" : mode === "catch" ? "home.catch" : mode ? "home.new" : "home.details")}</h3>
+        </> : <>
+          <button className={primary} onClick={() => setMode("assign")}><Plus size={15} />{t("home.new")}</button>
+          <button className={option} onClick={() => setMode("catch")}><Sparkles size={15} />{t("home.catch")}</button>
+          <button className={cn(icon, "ms-auto", filters && "bg-raised")} aria-label={t("home.search")} title={t("home.search")}
+            aria-expanded={filters} onClick={() => { setFilters(!filters); setSearch(""); setGroupId(""); }}><Search size={16} /></button>
         </>}
-        <button className={icon} aria-label={t("common.close")} disabled={busy} onClick={close}><X size={18} /></button>
-      </header>
-      <div key={mode === "decision" ? "assign" : mode ?? thread ?? "list"} className="min-h-0 overflow-y-auto overscroll-contain p-4 text-[14px] sm:p-5">
+      </div>
+      <div key={mode === "decision" ? "assign" : mode ?? thread ?? "list"} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4 text-[14px]">
         {failed ? <p role="alert">{t("home.failed")} <button className={option} onClick={retry}>{t("home.retry")}</button></p> :
         !you ? <p role="status">{t("home.loading")}</p> :
         mode ? <>
-          {mode !== "reassign" && <div className="mb-4 flex flex-wrap gap-1">
-            {modes.filter(m => !source || m !== "catch").map(m => <button key={m} aria-pressed={mode === m} disabled={busy}
+          {mode !== "reassign" && mode !== "catch" && <div className="mb-4 flex flex-wrap gap-1">
+            {modes.map(m => <button key={m} aria-pressed={mode === m} disabled={busy}
               className={cn(option, m === mode ? "bg-raised" : "text-ink-secondary")} onClick={() => { setMode(m); setError(""); }}>{t(`home.${m}`)}</button>)}
           </div>}
           <TeamAssignment mode={mode} groups={groups} initialGroup={groupId} items={all} initialText={source} current={base} busy={busy} send={command} />
@@ -188,20 +181,16 @@ function Workspace({ view, close, retry }: { view: TeamView; close: () => void; 
           {writable && <WorkActions key={selected.threadId + (selected.handoff?.phase === "review" ? "review" : "work") + selected.handoff?.deliveries.length} item={selected} you={you} manage={Boolean(manage)} busy={busy} patch={command}
             reassign={() => { setBase(selected); setMode("reassign"); }} />}
         </div> : <>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-ink-secondary">
-            <span>{t("home.activeCount", { count: scoped.filter(isPending).length })}</span>
-            <button className={cn("hover:underline", urgent.length && "font-medium text-ink")} onClick={() => setTab("attention")}>{t("home.attention")} · {urgent.length}</button>
-            <button className="hover:underline" onClick={() => setTab("finished")}>{t("home.doneCount", { count: done.length })}</button>
-            {admin && <button className="ms-auto inline-flex items-center gap-1 hover:underline" onClick={() => void openExternalLink(admin)}>{t("home.admin")}<ArrowUpRight size={14} /></button>}
-          </div>
-          <div className="mt-4 flex gap-2">
-            <label className="flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-hairline bg-inset px-3 focus-within:border-focus">
-              <Search className="shrink-0 text-ink-secondary" size={16} /><input type="search" className="min-w-0 flex-1 bg-transparent outline-none" aria-label={t("home.search")} placeholder={t("home.search")} value={search} onChange={e => setSearch(e.target.value)} />
-            </label>
-            <select aria-label={t("home.filter")} className={control + " max-w-[40%]"} value={groupId} onChange={e => setGroupId(e.target.value)}><option value="">{t("home.all")}</option>{groupOptions}</select>
-          </div>
-          <div className="my-3 flex flex-wrap gap-1">
-            {tabs.map(key => <button key={key} className={cn(option, key === tab ? "bg-raised" : "text-ink-secondary")} aria-pressed={key === tab} onClick={() => setTab(key)}>{t(`home.${key}`)}</button>)}
+          {filters && <div className="mb-2 flex flex-col gap-2">
+            <input type="search" className={control} aria-label={t("home.search")} placeholder={t("home.search")} value={search} onChange={e => setSearch(e.target.value)} />
+            <select aria-label={t("home.filter")} className={control} value={groupId} onChange={e => setGroupId(e.target.value)}><option value="">{t("home.all")}</option>{groupOptions}</select>
+          </div>}
+          <div className="flex min-h-10 items-center justify-between gap-2 text-[13px] text-ink-secondary">
+            <select className="min-w-0 max-w-[65%] cursor-pointer rounded-md bg-transparent py-2 font-medium text-ink hover:bg-raised" aria-label={t("home.show")} value={tab}
+              onChange={e => setTab(tabs.find(key => key === e.target.value) ?? "recent")}>
+              {tabs.map(key => <option key={key} value={key}>{t(`home.${key}`)}</option>)}
+            </select>
+            {urgent.length > 0 && tab !== "attention" && <button className="truncate py-2 hover:underline" onClick={() => setTab("attention")}>{t("home.attention")} · {urgent.length}</button>}
           </div>
           {!rows.length && <div className="px-3 py-10 text-center">
             <p className="font-medium">{t(all.length ? "home.clear" : "home.empty")}</p>
@@ -212,7 +201,7 @@ function Workspace({ view, close, retry }: { view: TeamView; close: () => void; 
               const overdue = late(item, now);
               const Icon = item.decision ? FileText : item.state === "done" ? CheckCircle2 : needsAttention(item, now) ? CircleAlert : item.holder ? Bot : Circle;
               return <li key={item.threadId}>
-                <button className="flex w-full items-center gap-3 rounded-lg px-2 py-3 text-start hover:bg-raised" onClick={() => setThread(item.threadId)}>
+                <button className="flex w-full items-center gap-2 rounded-lg py-3 text-start hover:bg-raised" onClick={() => setThread(item.threadId)}>
                   <Icon size={18} className={cn("shrink-0", overdue || item.state === "failed" ? "text-danger" : "text-ink-secondary")} />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[15px] font-medium" dir="auto">{item.title}</span>
@@ -220,14 +209,14 @@ function Workspace({ view, close, retry }: { view: TeamView; close: () => void; 
                   </span>
                   <span className={cn("shrink-0 text-[12px]", overdue ? "font-medium text-danger" : "text-ink-secondary")}>
                     {overdue && <span className="block">{t("home.overdue")}</span>}{date(isPending(item) && item.handoff?.dueAt || item.updatedAt)}
-                  </span><ChevronRight size={15} className="shrink-0 text-ink-tertiary rtl:rotate-180" />
+                  </span>
                 </button>
               </li>;
             })}
           </ul>
+          {admin && <button className="mt-4 inline-flex min-h-10 items-center gap-1 text-[13px] text-ink-secondary hover:underline" onClick={() => void openExternalLink(admin)}>{t("home.admin")}<ArrowUpRight size={14} /></button>}
         </>}
         {error && <p className="mt-3 text-[14px] text-danger" role="alert">{error}</p>}
       </div>
-    </div>
-  </div>, document.body);
+  </div>;
 }

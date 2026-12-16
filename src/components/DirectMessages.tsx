@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { openTeamHome } from "@/lib/team-home";
+import { openInboxWork } from "@/state/inbox";
 import { Share, ArrowLeft, ArrowUp, AtSign, Lock, MessageCircle, Search, X } from "lucide-react";
 import type { DirectChat, DirectMessage, DirectPage } from "../../shared/direct-messages";
 import { useModalDialog } from "@/hooks/use-modal-dialog";
@@ -216,7 +216,7 @@ export function DirectMessages({ people, compact, teamSide, mention, selection, 
         </> : <h2 className="min-w-0 flex-1 truncate ps-2 text-[17px] font-semibold">{t("direct.title")}</h2>}
         <button type="button" aria-label={t("common.close")} className={icon} onClick={close}><X size={18} /></button>
       </header>
-      {selected ? <DirectThread share={text => { close(); openTeamHome({ text }); }} key={selected.email} person={selected} draft={drafts[selected.email]}
+      {selected ? <DirectThread share={text => { close(); openInboxWork({ text }); }} key={selected.email} person={selected} draft={drafts[selected.email]}
         update={value => setDrafts(old => ({ ...old, [selected.email]: value }))} sent={load} /> : <>
         <label className="mx-3 mt-3 flex items-center gap-2 rounded-xl bg-inset px-3 py-2 focus-within:ring-2 focus-within:ring-focus">
           <Search size={16} className="text-ink-secondary" />

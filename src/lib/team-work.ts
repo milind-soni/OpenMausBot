@@ -2,12 +2,6 @@ import type { BoardItem } from "../../shared/board";
 import type { Group, Message } from "@/state/store";
 import { t } from "@/lib/i18n";
 
-export type TeamView = { text?: string; groupId?: string; threadId?: string };
-export const TEAM_HOME = "omb:team-home";
-export function openTeamHome(detail: TeamView = {}) {
-  window.dispatchEvent(new CustomEvent(TEAM_HOME, { detail }));
-}
-
 export const isPending = (item: BoardItem) => !["done", "cancelled", "failed"].includes(item.state);
 export const needsOwner = (item: BoardItem) => item.state === "ready" && !item.forBotId && !item.forPerson && !item.forDepartment;
 export const late = (item: BoardItem, now: number) => isPending(item) && Boolean(item.handoff?.dueAt && item.handoff.dueAt < now);

@@ -6,7 +6,7 @@ import { api } from "@/state/api";
 import type { Bot } from "@/state/store";
 import { useStoreSelector } from "@/state/store-select";
 
-interface RoomWork {
+export interface RoomWork {
   groupId: string | null;
   byThread: ReadonlyMap<string, BoardItem>;
   you: string | null;
@@ -20,7 +20,7 @@ const EVERY_ROOM = "*";
 /** The work items of one room on a Team Cloud (GET /api/board?groupId=), or of every room the viewer sees for
  * `EVERY_ROOM`, kept current by `board.item` frames and read again after missed ones. Anywhere else there are none, and
  * nothing is asked. */
-export function useRoomWork(groupId: string | null | undefined): RoomWork {
+export function useRoomWork(groupId: string | null | undefined, retry = 0): RoomWork {
   const team = useStoreSelector((state) => Boolean(state.config?.team));
   const [work, setWork] = useState<RoomWork>(NONE);
   useEffect(() => {
@@ -64,7 +64,7 @@ export function useRoomWork(groupId: string | null | undefined): RoomWork {
       onMissedFrames: load,
     });
     return () => { alive = false; stop(); };
-  }, [team, groupId]);
+  }, [team, groupId, retry]);
   return team && work.groupId === groupId ? work : NONE;
 }
 
@@ -75,7 +75,10 @@ export function useEveryRoomWorkStatuses(bots: readonly Pick<Bot, "id" | "name">
 
 /** Each work thread's status in this room, by thread. */
 export function useRoomWorkStatuses(groupId: string | null | undefined, bots: readonly Pick<Bot, "id" | "name">[]): ReadonlyMap<string, WorkStatus> {
-  const { byThread, you } = useRoomWork(groupId);
+  return useWorkStatuses(useRoomWork(groupId), bots);
+}
+
+export function useWorkStatuses({ byThread, you }: RoomWork, bots: readonly Pick<Bot, "id" | "name">[]): ReadonlyMap<string, WorkStatus> {
   return useMemo(() => {
     const name = (botId: string) => bots.find((bot) => bot.id === botId)?.name;
     const statuses = new Map<string, WorkStatus>();

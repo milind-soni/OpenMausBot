@@ -1,4 +1,4 @@
-import { openTeamHome } from "@/lib/team-home";
+import { openInboxWork } from "@/state/inbox";
 import { useStoreSelector } from "@/state/store-select";
 import { Share, BookmarkPlus, Code, Copy, Eye, Pencil, Pin, PinOff, RefreshCw, Reply, Square, Volume2 } from "lucide-react";
 import { copyText } from "@/lib/copy-text";
@@ -14,7 +14,7 @@ export type PinAction = { pinned: boolean; onToggle: () => void; hint?: string }
 export function useShareWork(text: string, groupId?: string): MessageMenuItem[] {
   const team = useStoreSelector(state => Boolean(state.config?.team));
   return team && text.trim() ? [{ key: "team-work", icon: <Share {...ACTION_ICON} />, label: t("home.share"),
-    onSelect: () => openTeamHome({ text, groupId }) }] : [];
+    onSelect: () => openInboxWork({ text, groupId }) }] : [];
 }
 
 export function replyAndCopy(onReply: () => void, text: string): MessageMenuItem[] {

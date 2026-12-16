@@ -65,17 +65,29 @@ describe("New group chat panel", () => {
     return { onClose, atlas };
   }
 
-  it.each([true, false])("names a team room and offers replies by mention by default (%s)", (quiet) => {
+  it("starts a team conversation with just a name and no bots", () => {
+    fixture.team = true;
+    open();
+    const name = document.querySelector<HTMLInputElement>('input[type="text"]')!;
+    expect(document.activeElement).toBe(name);
+    const create = [...document.querySelectorAll("button")].find(b => b.textContent === "Create people-only group")!;
+    expect(create.disabled).toBe(true);
+    type(name, "Design");
+    flushSync(() => create.click());
+    expect(fixture.dispatch).toHaveBeenCalledWith(expect.objectContaining({
+      name: "Design", memberIds: [], peopleOnly: true, setup: { bulletin: "", defaultResponder: { kind: "mentions" } },
+    }));
+  });
+
+  it("keeps added team bots quiet until mentioned without a routing setting", () => {
     fixture.team = true;
     const { atlas } = open();
     type(document.querySelector('input[type="text"]')!, "  Launch  ");
     flushSync(() => atlas.click());
-    const box = document.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
-    expect(box.checked).toBe(true);
-    if (!quiet) flushSync(() => box.click());
+    expect(document.querySelector('input[type="checkbox"]')).toBeNull();
     flushSync(() => [...document.querySelectorAll("button")].find(b => b.textContent?.startsWith("Create group chat"))!.click());
     expect(fixture.dispatch).toHaveBeenCalledWith(expect.objectContaining({
-      name: "Launch", setup: { bulletin: "", defaultResponder: quiet ? { kind: "mentions" } : { kind: "member", botId: bot.id } },
+      name: "Launch", setup: { bulletin: "", defaultResponder: { kind: "mentions" } },
     }));
   });
 
