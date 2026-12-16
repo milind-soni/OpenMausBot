@@ -27,16 +27,16 @@ export const BUDGET_WAIT_MS = DATA_LIMITS.sqlTimeoutMs;
 /** Admits one opening at a time. A full budget closes the least recently used idle instance; with none idle it waits for
  * one to finish its statement, and refuses only when none has by the deadline. */
 export class InstanceBudget {
-  private readonly held = new Set<string>();
+  /** Keyed by database, not bot id: a deleted bot's instance that would not close still holds, and can still give back, its
+   * slot, and a bot re-created under the same id takes a slot of its own. */
+  private readonly held = new Set<BudgetHolder>();
   private queue: Promise<unknown> = Promise.resolve();
   private readonly waiters = new Set<() => void>();
   private readonly slots: number;
-  private readonly holder: (botId: string) => BudgetHolder | undefined;
   private readonly waitMs: number;
 
-  constructor(slots: number, holder: (botId: string) => BudgetHolder | undefined, waitMs: number = BUDGET_WAIT_MS) {
+  constructor(slots: number, waitMs: number = BUDGET_WAIT_MS) {
     this.slots = slots;
-    this.holder = holder;
     this.waitMs = waitMs;
   }
 
@@ -44,15 +44,15 @@ export class InstanceBudget {
     return this.held.size;
   }
 
-  admit(botId: string): Promise<void> {
+  admit(holder: BudgetHolder): Promise<void> {
     const deadline = Date.now() + this.waitMs;
-    const turn = this.queue.then(() => this.admitNow(botId, deadline));
+    const turn = this.queue.then(() => this.admitNow(holder, deadline));
     this.queue = turn.catch(() => undefined);
     return turn;
   }
 
-  release(botId: string): void {
-    this.held.delete(botId);
+  release(holder: BudgetHolder): void {
+    this.held.delete(holder);
     this.settled();
   }
 
@@ -61,18 +61,18 @@ export class InstanceBudget {
     for (const wake of this.waiters) wake();
   }
 
-  private async admitNow(botId: string, deadline: number): Promise<void> {
-    const wontClose = new Set<string>();
+  private async admitNow(holder: BudgetHolder, deadline: number): Promise<void> {
+    const wontClose = new Set<BudgetHolder>();
     for (;;) {
-      if (this.held.has(botId) || this.held.size < this.slots) {
-        this.held.add(botId);
+      if (this.held.has(holder) || this.held.size < this.slots) {
+        this.held.add(holder);
         return;
       }
-      const idle = this.leastRecentlyUsedIdle(botId, wontClose);
+      const idle = this.leastRecentlyUsedIdle(holder, wontClose);
       if (idle) {
         // shut() lets go of the instance synchronously, so no statement can start on it between the idle check and here.
         const shut = await idle.shut();
-        if (!shut.closed) wontClose.add(idle.botId);
+        if (!shut.closed) wontClose.add(idle);
         continue;
       }
       const left = deadline - Date.now();
@@ -88,12 +88,11 @@ export class InstanceBudget {
     }
   }
 
-  private leastRecentlyUsedIdle(requester: string, skip: ReadonlySet<string>): BudgetHolder | undefined {
+  private leastRecentlyUsedIdle(requester: BudgetHolder, skip: ReadonlySet<BudgetHolder>): BudgetHolder | undefined {
     let pick: BudgetHolder | undefined;
-    for (const botId of this.held) {
-      if (botId === requester || skip.has(botId)) continue;
-      const holder = this.holder(botId);
-      if (holder?.idle && (!pick || holder.lastUsed < pick.lastUsed)) pick = holder;
+    for (const holder of this.held) {
+      if (holder === requester || skip.has(holder)) continue;
+      if (holder.idle && (!pick || holder.lastUsed < pick.lastUsed)) pick = holder;
     }
     return pick;
   }
