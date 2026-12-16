@@ -150,8 +150,14 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
 
   const holdModel = (selection: ModelSelection, scope: "model" | "credits", resetsAt?: number): void => {
     const at = now(), named = resetsAt !== undefined && resetsAt > at ? resetsAt : undefined;
-    // A refusal that names no reset never shortens one an earlier refusal named: only a guessed hold replaces a guess.
-    if (!named && modelHeld(selection)?.resetsAt !== undefined) return;
+    const held = modelHeld(selection);
+    // A refusal that names no reset never shortens one an earlier refusal named: only a guessed hold replaces a guess. It
+    // does hold the model again from now, since this refusal says the model is still limited.
+    if (!named && held?.resetsAt !== undefined) {
+      heldModels.set(modelKey(selection), { until: Math.max(held.until, Math.min(held.resetsAt, at + UNNAMED_LIMIT_MS)), resetsAt: held.resetsAt, scope });
+      save();
+      return;
+    }
     heldModels.set(modelKey(selection), { until: Math.min(named ?? at + UNNAMED_LIMIT_MS, at + MODEL_HOLD_MS), ...(named ? { resetsAt: named } : {}), scope });
     save();
   };
@@ -279,7 +285,16 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
       notices.ended(who, selection.instanceId);
       notices.ended(who, modelKey(selection));
     }
-    if (heldModels.delete(modelKey(selection))) save();
+    // One refusal holds every id of one allowance (a thread's agent default and the model it resolves to, or the models a
+    // meter covers), so they carry the same deadline, reset and scope: the turn that works frees them all.
+    const freed = heldModels.get(modelKey(selection));
+    let ended = heldModels.delete(modelKey(selection));
+    if (freed) for (const [key, hold] of heldModels) {
+      if (hold.until !== freed.until || hold.resetsAt !== freed.resetsAt || hold.scope !== freed.scope) continue;
+      heldModels.delete(key);
+      ended = true;
+    }
+    if (ended) save();
     signedIn(selection.instanceId);
   };
 
@@ -316,7 +331,7 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
     /** This model alone, held by its own limit; null when it is not. */
     modelHeld,
     /** This model's own limit refused a turn: it is held until the reset the limit named, an hour when it named none,
-     * and at most MODEL_HOLD_MS. */
+     * and at most MODEL_HOLD_MS. A later refusal that names no reset keeps that reset and holds it an hour more from then. */
     holdModel,
     /** The AI refused a turn because it is signed out. */
     noteSignedOut,

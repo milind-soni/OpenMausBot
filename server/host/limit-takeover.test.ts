@@ -306,6 +306,30 @@ describe("a model's own limit", () => {
     expect(instance.modelHeld(model)).toEqual({ until: NOW + 2 * HOUR, resetsAt: NOW + 2 * HOUR, scope: "model" });
   });
 
+  it("holds a model again from a later refusal that names no reset, inside the reset it kept", () => {
+    const { instance, now } = takeover();
+    const model = on("claude", "claude-opus-5-5");
+    instance.noteRuntimeEvent("kai", model, error("model", NOW + 24 * HOUR));
+    expect(instance.modelHeld(model)).toEqual({ until: NOW + MODEL_HOLD_MS, resetsAt: NOW + 24 * HOUR, scope: "model" });
+    now.at = NOW + MODEL_HOLD_MS - 60_000;
+    instance.noteRuntimeEvent("kai", model, error("model"));
+    expect(instance.modelHeld(model), "an hour more from the later refusal, and the named reset kept")
+      .toEqual({ until: NOW + MODEL_HOLD_MS + UNNAMED_LIMIT_MS - 60_000, resetsAt: NOW + 24 * HOUR, scope: "model" });
+  });
+
+  it("frees every id one refusal held once a turn on any of them works", () => {
+    const { instance } = takeover();
+    const agentDefault = on("codex", "agent-default");
+    const resolved = on("codex", "gpt-6");
+    instance.holdModel(on("claude", "claude-sonnet-5"), "credits");
+    instance.noteRuntimeEvent("kai", agentDefault,
+      { ...error("model", NOW + 2 * HOUR), limitModels: ["gpt-6", "agent-default"] } as RuntimeEvent);
+    expect(instance.modelHeld(agentDefault)).toEqual({ until: NOW + 2 * HOUR, resetsAt: NOW + 2 * HOUR, scope: "model" });
+    instance.worked("kai", resolved);
+    expect(instance.modelHeld(agentDefault), "the default runs the model that worked").toBeNull();
+    expect(instance.modelHeld(on("claude", "claude-sonnet-5")), "another AI's own hold is untouched").not.toBeNull();
+  });
+
   it("holds every model one shared allowance covers", () => {
     const { instance } = takeover();
     instance.noteRuntimeEvent("kai", on("claude", "claude-opus-5-5"),
