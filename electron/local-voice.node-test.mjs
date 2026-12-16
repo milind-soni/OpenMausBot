@@ -153,8 +153,8 @@ test("a late result from a stopped dictation never reaches the page's next mic s
   }
 });
 
-test("calls, push-to-talk holds and a mic during a call keep the system recognizer, exactly as before", () => {
-  for (const [options, extra] of [[{ endpointMs: 900 }, {}], [{ finishOnRelease: ["control", "option"] }, {}], [{}, { call: true }]]) {
+test("calls and a mic during a call keep the system recognizer, exactly as before", () => {
+  for (const [options, extra] of [[{ endpointMs: 900 }, {}], [{}, { call: true }], [{ finishOnRelease: ["control", "option"] }, { call: true }]]) {
     const h = harness(extra);
     try {
       assert.equal(h.voice.start(h.win, options), undefined);
@@ -178,6 +178,82 @@ test("a voice helper that dies fails what it was hearing at once, so the page st
     h.voice.helperStopped();
     await tick();
     assert.deepEqual(h.win.webContents.sent.at(-1), ["speech:end", { code: 0, reason: "completed", session: 1 }]);
+  } finally {
+    h.done();
+  }
+});
+
+/** The talk shortcut's box as talk-session.mjs hands it to the mic. */
+function talkBox() {
+  const heard = [];
+  return { heard, transcript: (line) => heard.push(["transcript", line]), end: (info) => heard.push(["end", info]), replaced: () => heard.push(["replaced"]) };
+}
+
+test("the talk shortcut hears with the model in use: the system's live words while held, then the model's words before it ends", async () => {
+  const h = harness();
+  try {
+    const box = talkBox();
+    assert.equal(h.voice.start(box, { finishOnRelease: ["control", "option"] }), 1);
+    const { owner, options } = h.started[0];
+    assert.notEqual(owner, box, "the mic records for the model");
+    assert.deepEqual(options.finishOnRelease, ["control", "option"], "the hold still ends when the keys are let go");
+    assert.equal(options.onDeviceOnly, true);
+    assert.equal(h.sent[0].type, "voice-load", "the model is loaded while the person talks");
+    owner.transcript({ partial: true, text: "whats the wether" });
+    writeFileSync(options.record, Buffer.alloc(16));
+    owner.recording({ recorded: options.record, start: 2, seconds: 1.2 });
+    owner.end({ code: 0, reason: "completed" });
+    await tick();
+    const ask = h.sent.find((each) => each.type === "transcribe");
+    h.voice.event({ type: "transcript", job: ask.job, text: "What's the weather?", words: [], marks: [] });
+    await tick();
+    assert.deepEqual(box.heard, [
+      ["transcript", { partial: true, text: "whats the wether", session: 1 }],
+      ["transcript", { partial: false, text: "What's the weather?", local: true, session: 1 }],
+      ["end", { code: 0, reason: "completed", session: 1 }],
+    ]);
+    assert.equal(existsSync(options.record), false);
+  } finally {
+    h.done();
+  }
+});
+
+test("the talk shortcut goes with the system's live words when the model fails, and is let go when another mic takes over", async () => {
+  const h = harness();
+  try {
+    const box = talkBox();
+    h.voice.start(box, { finishOnRelease: ["control", "option"] });
+    const first = h.started[0];
+    first.owner.transcript({ partial: false, text: "open my notes" });
+    writeFileSync(first.options.record, Buffer.alloc(16));
+    first.owner.recording({ recorded: first.options.record, start: 2, seconds: 1 });
+    first.owner.end({ code: 0, reason: "completed" });
+    await tick();
+    h.voice.event({ type: "transcript", job: h.sent.find((each) => each.type === "transcribe").job, error: "failed" });
+    await tick();
+    assert.deepEqual(box.heard.map(([kind, line]) => [kind, line?.text ?? line?.reason]), [["transcript", "open my notes"], ["end", "completed"]]);
+    const next = talkBox();
+    h.voice.start(next, { finishOnRelease: ["control", "option"] });
+    h.started[1].owner.replaced();
+    assert.deepEqual(next.heard, [["replaced"]], "the box closes as it did when the system recognizer was replaced");
+    h.voice.stop(next);
+    assert.deepEqual(h.stopped, [next], "a replaced recording is already let go; the stop reaches the box itself, as a window's does");
+  } finally {
+    h.done();
+  }
+});
+
+test("with no model in use the talk shortcut's box is the system recognizer's alone, exactly as before", () => {
+  const h = harness({ installed: false });
+  try {
+    const box = talkBox();
+    assert.equal(h.voice.start(box, { finishOnRelease: ["control", "option"] }), undefined);
+    assert.deepEqual(h.started, [{ owner: box, options: { finishOnRelease: ["control", "option"] } }]);
+    h.voice.finish(box);
+    h.voice.stop(box);
+    assert.deepEqual(h.finished, [box]);
+    assert.deepEqual(h.stopped, [box]);
+    assert.deepEqual(h.life, []);
   } finally {
     h.done();
   }

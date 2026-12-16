@@ -176,6 +176,7 @@ export const PendingApprovalPanel = memo(function PendingApprovalPanel({
 }) {
   const [open, setOpen] = useState(false);
   const outbound = pending.message.card ? outboundSummary(pending.message.card) : undefined;
+  const appTool = outbound && pending.allowKey?.startsWith("app-tool:") ? pending.allowKey.slice("app-tool:".length) : undefined;
   const heldNote = outbound?.opaque && pending.heldCode === "approval.held.outbound"
     ? t("approval.opaqueCode")
     : tFromServer(pending.heldCode, pending.held);
@@ -240,7 +241,9 @@ export const PendingApprovalPanel = memo(function PendingApprovalPanel({
       {heldNote && (outbound ? (
         <p className="mt-2 flex items-center gap-1.5 text-[13px] leading-[18px] text-warning">
           <Send size={13} aria-hidden="true" className="shrink-0" />
-          <span title={heldNote}>{t("approval.compact.maySend")}</span>
+          <span className="min-w-0 break-words" title={appTool ? undefined : heldNote}>{appTool
+            ? t(outbound.opaque ? "approval.alwaysCode" : "approval.alwaysFile", { tool: appTool })
+            : t("approval.compact.maySend")}</span>
         </p>
       ) : (
         <p className="mt-2 flex items-start gap-1.5 text-[13px] leading-[18px] text-warning">
@@ -341,9 +344,11 @@ export function PendingApprovalActions({
       </>
     );
   }
-  const always = durableRequest ? null
+  const appGrant = Boolean(pending.message.card?.outboundRequest && pending.allowKey?.startsWith("app-tool:"));
+  const alwaysLabel = t(appGrant ? "approval.action.alwaysAllowForBot" : "approval.action.alwaysAllow");
+  const always = durableRequest || (appGrant && !ownerOrAdmin) ? null
     : bot && pending.allowKey
-      ? { label: t("approval.action.alwaysAllow"), name: t("approval.action.alwaysAllow"), hint: t("approval.action.stopAsking", { name: bot.name, key: pending.allowKey }), run: () => decide("allow", true) }
+      ? { label: alwaysLabel, name: alwaysLabel, hint: t("approval.action.stopAsking", { name: bot.name, key: pending.allowKey }), run: () => decide("allow", true) }
       : canRememberCommand && pending.commandAllowlist
         ? { label: t("approval.action.alwaysAllow"), name: t("approval.action.alwaysAllowCommand"), hint: t("approval.action.alwaysAllowCommandHint", { cwd: pending.commandAllowlist.cwd }), run: () => decide("allow", false, true) }
         : !pending.allowKey && pending.allowSession

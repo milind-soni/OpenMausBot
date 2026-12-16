@@ -120,3 +120,40 @@ it("reacts to dialogs opening and closing via MutationObserver without polling t
   await act(async () => { await Promise.resolve(); });
   expect(seen.at(-1)).toBe(false);
 });
+
+it("tracks dialogs without searching the whole conversation on each edit", async () => {
+  const seen: boolean[][] = [];
+  const Probe = () => {
+    seen.push([useOtherDialogOpen(true), useOtherDialogOpen(true, true), useOtherDialogOpen(true, true, true)]);
+    return null;
+  };
+  const editor = document.body.appendChild(document.createElement("div"));
+  const panel = document.createElement("section");
+  const card = panel.appendChild(document.createElement("div"));
+  card.setAttribute("role", "dialog");
+  await mount(createElement(Probe));
+  const scans = vi.spyOn(document, "querySelectorAll");
+  const bodyScans = vi.spyOn(document.body, "querySelectorAll");
+  try {
+    await act(async () => { editor.textContent = "First draft"; editor.className = "editing"; });
+    const searches = [...scans.mock.calls, ...bodyScans.mock.calls];
+    expect(searches.filter(([selector]) => selector.includes("[data-tour-card]"))).toHaveLength(0);
+    await act(async () => { document.body.appendChild(panel); });
+    expect(seen.at(-1)).toEqual([true, true, true]);
+    await act(async () => { panel.style.display = "none"; });
+    expect(seen.at(-1)).toEqual([false, false, false]);
+    await act(async () => { panel.style.display = ""; });
+    expect(seen.at(-1)).toEqual([true, true, true]);
+    await act(async () => { card.removeAttribute("role"); card.setAttribute("data-team-welcome", ""); });
+    expect(seen.at(-1)).toEqual([false, true, true]);
+    await act(async () => { card.removeAttribute("data-team-welcome"); });
+    expect(seen.at(-1)).toEqual([false, false, false]);
+    await act(async () => { card.setAttribute("data-ask-card", "pending"); });
+    expect(seen.at(-1)).toEqual([false, false, true]);
+    await act(async () => { panel.remove(); });
+    expect(seen.at(-1)).toEqual([false, false, false]);
+  } finally {
+    bodyScans.mockRestore();
+    scans.mockRestore();
+  }
+});
