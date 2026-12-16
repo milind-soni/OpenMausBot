@@ -344,12 +344,12 @@ class BotDb implements BotDatabase, BudgetHolder {
     mkdirSync(folder, { recursive: true, mode: 0o700 });
     const memoryBytes = this.engine.memoryBytes();
     const settings = instanceSettings(folder, this.engine.dataDir, binding.version(), this.engine.env, { cpus: boxCpus(), memoryBytes });
-    await this.engine.budget(memoryBytes).admit(this.botId);
+    await this.engine.budget(memoryBytes).admit(this);
     let instance: DuckDB.DuckDBInstance;
     try {
       instance = await binding.DuckDBInstance.create(join(folder, DATA_DB_FILE), settings);
     } catch (error) {
-      this.engine.budget(memoryBytes).release(this.botId);
+      this.engine.budget(memoryBytes).release(this);
       throw error;
     }
     let bot: DuckDB.DuckDBConnection | undefined;
@@ -369,7 +369,7 @@ class BotDb implements BotDatabase, BudgetHolder {
       panel?.closeSync();
       page?.closeSync();
       instance.closeSync();
-      this.engine.budget(memoryBytes).release(this.botId);
+      this.engine.budget(memoryBytes).release(this);
       throw error;
     }
   }
@@ -383,6 +383,12 @@ class BotDb implements BotDatabase, BudgetHolder {
       else void this.close();
     }, this.engine.idleMs);
     this.idleTimer.unref();
+  }
+
+  /** In flight from its first statement to its last, so the budget never closes the instance between them. */
+  private async hold<T>(work: () => Promise<T>): Promise<T> {
+    this.inFlight++;
+    try { return await work(); } finally { this.inFlight--; this.touch(); if (this.inFlight === 0) this.engine.settled(); }
   }
 
   private async statement<T>(connection: DataConnection, sql: string, options: { timeoutMs?: number; signal?: AbortSignal }, work: (open: Open, conn: DuckDB.DuckDBConnection) => Promise<T>): Promise<T> {
@@ -434,7 +440,8 @@ class BotDb implements BotDatabase, BudgetHolder {
     return { columns: this.resultColumns(result), rows, rowCount: result.rowCount, truncated: rows.length < result.rowCount, elapsedMs: Math.round(performance.now() - started) };
   }
 
-  async run(sql: string, options: RunOptions): Promise<RunResult> {
+  run(...args: Parameters<BotDb["runHeld"]>) { return this.hold(() => this.runHeld(...args)); }
+  private async runHeld(sql: string, options: RunOptions): Promise<RunResult> {
     const maxRows = options.maxRows === undefined ? Infinity : Math.max(0, options.maxRows);
     await this.loadExtensions(options);
     return this.statement(options.connection, sql, options, (open, conn) => this.read(open, conn, sql, maxRows));
@@ -555,7 +562,8 @@ class BotDb implements BotDatabase, BudgetHolder {
     return closeNames(table, entries.map((entry) => this.displayName(entry)));
   }
 
-  async resolveTable(name: string, connection: DataConnection = "panel"): Promise<string> {
+  resolveTable(...args: Parameters<BotDb["resolveTableHeld"]>) { return this.hold(() => this.resolveTableHeld(...args)); }
+  private async resolveTableHeld(name: string, connection: DataConnection = "panel"): Promise<string> {
     const entry = await this.lookup(name, connection);
     const open = await this.open();
     return this.qualified(entry, open.reserved);
@@ -607,7 +615,8 @@ class BotDb implements BotDatabase, BudgetHolder {
     return `(${text}) AS omb_described`;
   }
 
-  async describe(target: string, options: RunOptions): Promise<DescribeResult> {
+  describe(...args: Parameters<BotDb["describeHeld"]>) { return this.hold(() => this.describeHeld(...args)); }
+  private async describeHeld(target: string, options: RunOptions): Promise<DescribeResult> {
     const from = await this.source(target, options.connection);
     const all = await this.columnsOf(options.connection, from, options);
     const profiled = all.slice(0, DATA_LIMITS.describeColumnsMax);
@@ -626,7 +635,8 @@ class BotDb implements BotDatabase, BudgetHolder {
     return { rowCount, columns: [...columns, ...all.slice(DATA_LIMITS.describeColumnsMax)] };
   }
 
-  async stats(table: string, options: { signal?: AbortSignal } = {}): Promise<DataColumnStats> {
+  stats(...args: Parameters<BotDb["statsHeld"]>) { return this.hold(() => this.statsHeld(...args)); }
+  private async statsHeld(table: string, options: { signal?: AbortSignal } = {}): Promise<DataColumnStats> {
     const revision = this.statsRevision;
     const entry = await this.lookup(table);
     const open = await this.open();
@@ -648,7 +658,8 @@ class BotDb implements BotDatabase, BudgetHolder {
     return stats;
   }
 
-  async histogram(table: string, column: string, options: { bins?: number; signal?: AbortSignal } = {}): Promise<DataHistogram> {
+  histogram(...args: Parameters<BotDb["histogramHeld"]>) { return this.hold(() => this.histogramHeld(...args)); }
+  private async histogramHeld(table: string, column: string, options: { bins?: number; signal?: AbortSignal } = {}): Promise<DataHistogram> {
     const entry = await this.lookup(table);
     const open = await this.open();
     const from = this.qualified(entry, open.reserved);
@@ -692,7 +703,8 @@ FROM ${from} AS omb_source, omb_range WHERE ${finite} GROUP BY 1 ORDER BY bin`;
     return result;
   }
 
-  async page(target: string, options: { offset: number; limit: number; sort?: { column: string; direction: "asc" | "desc" }; filter?: string; filterColumn?: string; signal?: AbortSignal }): Promise<DataPage> {
+  page(...args: Parameters<BotDb["pageHeld"]>) { return this.hold(() => this.pageHeld(...args)); }
+  private async pageHeld(target: string, options: { offset: number; limit: number; sort?: { column: string; direction: "asc" | "desc" }; filter?: string; filterColumn?: string; signal?: AbortSignal }): Promise<DataPage> {
     const entry = await this.lookup(target);
     const open = await this.open();
     const from = this.qualified(entry, open.reserved);
@@ -728,7 +740,8 @@ FROM ${from} AS omb_source, omb_range WHERE ${finite} GROUP BY 1 ORDER BY bin`;
     });
   }
 
-  async listTables(): Promise<Array<{ name: string; sqlName?: string; rowCount: number; columns: DataColumn[] }>> {
+  listTables(...args: Parameters<BotDb["listTablesHeld"]>) { return this.hold(() => this.listTablesHeld(...args)); }
+  private async listTablesHeld(): Promise<Array<{ name: string; sqlName?: string; rowCount: number; columns: DataColumn[] }>> {
     const entries = (await this.catalog()).filter((entry) => entry.schema !== DATA_RESULTS_SCHEMA);
     if (!entries.length) return [];
     const open = await this.open();
@@ -780,7 +793,7 @@ FROM ${from} AS omb_source, omb_range WHERE ${finite} GROUP BY 1 ORDER BY bin`;
       const shut = await this.closeOpen(open);
       if (shut.closed) {
         this.kept = null;
-        this.engine.released(this.botId);
+        this.engine.released(this);
       } else {
         this.kept = pending;
         if (!this.state) this.state = pending;
@@ -870,8 +883,7 @@ class Engine implements DataEngine {
   }
 
   budget(memoryBytes: number): InstanceBudget {
-    this.instanceBudget ??= new InstanceBudget(instanceSlots(memoryBytes, SMALL_BOX_DUCKDB_MIB * 1024 ** 2, this.env),
-      (botId) => this.databases.get(botId), this.budgetWaitMs);
+    this.instanceBudget ??= new InstanceBudget(instanceSlots(memoryBytes, SMALL_BOX_DUCKDB_MIB * 1024 ** 2, this.env), this.budgetWaitMs);
     return this.instanceBudget;
   }
 
@@ -879,8 +891,8 @@ class Engine implements DataEngine {
     this.instanceBudget?.settled();
   }
 
-  released(botId: string): void {
-    this.instanceBudget?.release(botId);
+  released(db: BotDb): void {
+    this.instanceBudget?.release(db);
   }
 
   binding(): Binding {
