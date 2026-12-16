@@ -471,7 +471,7 @@ test("the window's IPC: the screen reads and retries, My Cloud's page renews its
   w.url = "https://other.example.test/";
   assert.throws(() => handlers.get("home:sign-in")(page), /only available/);
   await handlers.get("home:sign-in")({ ...page, cloudPage: "cloud" });
-  assert.deepEqual(w.signIns, ["begin", "begin"]);
+  assert.deepEqual(w.signIns, ["begin", "reopen"], "the sign-in the first click opened in the browser opens again");
 });
 
 test("My Cloud's page in the app is the Cloud's own page, never a remote client: only a desktop paired to another computer is one", () => {

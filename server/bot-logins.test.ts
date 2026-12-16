@@ -88,6 +88,21 @@ describe("a login kept to some bots, and bots that share a browser", () => {
     expect(loginHeldBackFor({ bots: ["scout"] }, bots)).toEqual([]);
   });
 
+  it("asks a linked manager for one more read when nothing fits, so a login added since its last load fills", async () => {
+    const items: Array<{ kind: "login"; id: string; site: string; hosts: string[]; exactHost: boolean; username: string; hasTotp: boolean; source: string; bots: string | string[]; createdAt: number }> = [];
+    const provider = {
+      id: "fake", label: "Fake manager", fresh: async () => {}, markUsed: () => {}, read: async () => ({}),
+      items: () => items,
+      refreshOnMiss: async () => { items.push({ kind: "login", id: "fake:9", site: "example.com", hosts: ["example.com"], exactHost: false, username: "late", hasTotp: false, source: "1password", bots: "all", createdAt: 0 }); },
+    };
+    const store = new VaultStore({ dataDir: mkdtempSync(join(tmpdir(), "omb-bot-logins-")) });
+    const logins = new BotLogins(store, provider as unknown as OnePasswordLogins);
+    expect((await logins.candidates("pepper", "example.com")).map((login) => login.username)).toEqual(["late"]);
+    // A manager without one more read never breaks the fill.
+    const still = new BotLogins(store, { ...provider, refreshOnMiss: undefined } as unknown as OnePasswordLogins);
+    expect((await still.candidates("pepper", "example.com")).map((login) => login.username)).toEqual(["late"]);
+  });
+
   it("is never filled into a browser a bot it isn't kept to also signs in through", async () => {
     const { store, logins, place } = world();
     store.create({ ...place, username: "ops", password: "hunter2", source: "settings", bots: ["payroll"] });

@@ -18,6 +18,10 @@ import { createCallPresence, createTalkShortcut, TALK_SHORTCUT_UNAVAILABLE } fro
 
 export { isTalkPanel } from "./talk-panel.mjs";
 
+let pointMenu = () => null;
+/** "Point at something" in the app's menu: what choosing it does while Show and tell runs here, else null. */
+export const pointAtMenu = () => pointMenu();
+
 /**
  * The microphone's IPC for this app's pages (dictation, calls, the talk setting), then the talk shortcut once the app
  * is ready. `speech`: speech.mjs's start/stop/finish/busy. `packaged`: asks go to `localRequest`, this computer's own
@@ -80,8 +84,9 @@ export function installTalk({ ipcMain, localOnly, localOrHome, BrowserWindow, ap
   return {
     /** `remote()`: this desktop is a remote client of another computer. `away()`: this computer's bots moved to My Cloud,
      * so its own copy is frozen, and no profile of its own is on screen. `starting()`: this computer's server is on its
-     * way up. `dataDir()`: the data folder this process runs. `origin()`: where the app's own page loads from. */
-    start({ pointPlace = () => ({}), cloudFetch, cookies, unavailable, globalShortcut, screen, prefs, remote, away, starting, localRequest, dataDir, origin = () => new URL(devUrl).origin }) {
+     * way up. `dataDir()`: the data folder this process runs. `origin()`: where the app's own page loads from.
+     * `menuChanged()`: the app's menu is built again, as "Point at something" comes and goes. */
+    start({ pointPlace = () => ({}), cloudFetch, cookies, unavailable, globalShortcut, screen, prefs, remote, away, starting, localRequest, dataDir, origin = () => new URL(devUrl).origin, menuChanged = () => {} }) {
       const request = (route, init) => (packaged ? localRequest(route, init) : fetch(new URL(route, devUrl), init));
       const helperPath = pointerHelper ?? pointerHelperPath({ packaged, resourcesPath, build: developmentPointerHelper });
       // Development only, with holds simulated: recordings are copies of an audio file and the mic is never opened.
@@ -94,12 +99,13 @@ export function installTalk({ ipcMain, localOnly, localOrHome, BrowserWindow, ap
       }
       if (platform === "darwin" && pointerSupported(systemVersion())) {
         try {
-          point = createPointPlaces({ here: pointPlace, remote, away, origin, request, cloudFetch, cookies, unavailable, openLink, reveal,
+          point = createPointPlaces({ here: pointPlace, remote, away, origin, request, cloudFetch, cookies, unavailable, openLink, reveal, changed: logged("menu", menuChanged),
             make: destination => createPointAndAsk({ BrowserWindow, screen, ...destination, t, log, packaged, helperPath,
               isTrusted: () => systemPreferences?.isTrustedAccessibilityClient(false) === true,
               openAccessibility: () => privacySettings("accessibility"), openScreenRecording: () => privacySettings("screen"), openExternal,
-              localVoice: voice, speech: mic, voiceInUse: () => callPresence.active() }),
+              localVoice: voice, speech: mic, voiceInUse: () => callPresence.active(), changed: logged("menu", menuChanged) }),
           });
+          pointMenu = () => (point?.running() ? () => point?.pointAt() : null);
           void point.sync();
         } catch (error) {
           point = null;
@@ -109,7 +115,8 @@ export function installTalk({ ipcMain, localOnly, localOrHome, BrowserWindow, ap
       try {
         panel = createTalkPanel({ t, BrowserWindow, screen, nativeImage, iconPath, theme, onOpen: logged("open", () => session.open()), onDismiss: logged("dismiss", () => session.dismiss()) });
         session = createTalkSession({
-          speech,
+          // The installed local model hears the talk shortcut too, through the same Speech helper's mic.
+          speech: voice ?? speech,
           server: createTalkServer({ request, prefs, starting, serverKey: () => (packaged ? dataDir() : devUrl) ?? "local" }),
           panel,
           voiceInUse: () => speech.busy() || callPresence.active(),

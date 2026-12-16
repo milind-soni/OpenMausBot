@@ -42,13 +42,20 @@ public enum HoldOutput: Equatable, Sendable {
     /// Escape with no modifier held and no hold going on.
     case escape
     case tripleTap
+    /// The area keys went down: a crosshair shows, to drag a box with.
+    case areaBegan(CGPoint)
+    /// The area keys were let go; a box being dragged carries on until the mouse button is let go.
+    case areaReleased
+    /// A key was typed with the area keys down, or another shortcut took them: the crosshair goes without a capture.
+    case areaCancelled
 }
 
 /// The hold-to-point gesture and the triple tap of Control, fed key and pointer events in order with their times in
 /// seconds. The moment exactly Control and Option are down the hold is live and the pointer shows; every pointer
 /// position from then on is kept. Let go after moving `moveDistance` or more and it is a trail; let go without moving
 /// it is a spot, but only after `stillHold`, so a quick ⌃⌥ tap captures nothing. A key typed during a hold (⌃⌥Space, a
-/// shortcut) ends it quietly and nothing more happens until every modifier is let go.
+/// shortcut) ends it quietly and nothing more happens until every modifier is let go. Control, Option and Command
+/// together (`area`) show a crosshair instead, whether they go down at once or Command joins a Control-Option hold.
 public struct HoldMachine: Sendable {
     public static let stillHold: Double = 0.4
     public static let moveDistance: CGFloat = 8
@@ -59,11 +66,14 @@ public struct HoldMachine: Sendable {
     private enum Phase: Equatable {
         case idle
         case holding(since: Double, from: CGPoint)
+        /// The area keys are down.
+        case area
         /// Waiting for every modifier to be let go.
         case latched
     }
 
     public let gesture: Modifiers
+    public let area: Modifiers
     private var phase: Phase = .idle
     private var held: Modifiers = []
     private var point: CGPoint = .zero
@@ -71,8 +81,9 @@ public struct HoldMachine: Sendable {
     private var controlDownAt: Double?
     private var taps: [Double] = []
 
-    public init(gesture: Modifiers = [.control, .option]) {
+    public init(gesture: Modifiers = [.control, .option], area: Modifiers = [.control, .option, .command]) {
         self.gesture = gesture
+        self.area = area
     }
 
     public var isHolding: Bool {
@@ -80,8 +91,10 @@ public struct HoldMachine: Sendable {
         return false
     }
 
-    /// Whether pointer moves matter now: a hold is showing.
-    public var wantsMoves: Bool { isHolding }
+    public var isArea: Bool { phase == .area }
+
+    /// Whether pointer moves matter now: a hold or the crosshair is showing.
+    public var wantsMoves: Bool { isHolding || isArea }
 
     public mutating func handle(_ input: HoldInput) -> [HoldOutput] {
         switch input {
@@ -96,6 +109,10 @@ public struct HoldMachine: Sendable {
             taps.removeAll()
             return keyDown(code)
         case .moved(let at, _):
+            if phase == .area {
+                point = at
+                return [.moved(at)]
+            }
             guard case .holding(_, let from) = phase else { return [] }
             point = at
             if !travelled, hypot(at.x - from.x, at.y - from.y) >= Self.moveDistance { travelled = true }
@@ -106,33 +123,47 @@ public struct HoldMachine: Sendable {
     /// Another shortcut took these keys: a hold showing ends quietly, and nothing more happens until every modifier is
     /// let go.
     public mutating func cancel() -> [HoldOutput] {
-        guard isHolding else { return [] }
+        guard isHolding || isArea else { return [] }
+        let wasArea = isArea
         phase = held.isEmpty ? .idle : .latched
-        return [.cancelled(.key)]
+        return [wasArea ? .areaCancelled : .cancelled(.key)]
     }
 
     /// Everything stops, as when the key watch goes away.
     public mutating func reset() -> [HoldOutput] {
-        let wasHolding = isHolding
+        let wasHolding = isHolding, wasArea = isArea
         phase = .idle
         held = []
         controlDownAt = nil
         taps.removeAll()
-        return wasHolding ? [.cancelled(.modifier)] : []
+        return wasHolding ? [.cancelled(.modifier)] : wasArea ? [.areaCancelled] : []
     }
 
     private mutating func modifiersChanged(_ modifiers: Modifiers, at time: Double) -> [HoldOutput] {
         switch phase {
         case .idle:
+            if modifiers == area {
+                phase = .area
+                return [.areaBegan(point)]
+            }
             guard modifiers == gesture else { return [] }
             phase = .holding(since: time, from: point)
             travelled = false
             return [.began(point)]
         case .holding(let since, _):
             if modifiers == gesture { return [] }
+            // Command joining the pair: the point goes quietly and the crosshair takes its place.
+            if modifiers == area {
+                phase = .area
+                return [.cancelled(.modifier), .areaBegan(point)]
+            }
             phase = modifiers.isEmpty ? .idle : .latched
             guard modifiers.isStrictSubset(of: gesture) else { return [.cancelled(.modifier)] }
             return travelled || time - since >= Self.stillHold - 1e-9 ? [.released(point)] : [.cancelled(.modifier)]
+        case .area:
+            if modifiers == area { return [] }
+            phase = modifiers.isEmpty ? .idle : .latched
+            return [.areaReleased]
         case .latched:
             if modifiers.isEmpty { phase = .idle }
             return []
@@ -144,6 +175,9 @@ public struct HoldMachine: Sendable {
         case .holding:
             phase = .latched
             return [.cancelled(code == Self.escapeKeyCode ? .escape : .key)]
+        case .area:
+            phase = .latched
+            return [.areaCancelled]
         case .idle:
             return code == Self.escapeKeyCode && held.isEmpty ? [.escape] : []
         case .latched:

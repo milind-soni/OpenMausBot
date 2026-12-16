@@ -18,9 +18,10 @@ export function displayFor(rect, displays) {
     ?? [...displays].sort((a, b) => distance(a.bounds, at) - distance(b.bounds, at))[0];
 }
 
-/** What the input sits under, in global points: the element let go over when it is a small one holding the point,
- * else the trail's box, else a spot just below the drawn pointer. */
+/** What the input sits under, in global points: an area's own box; the element let go over when it is a small one
+ * holding the point, else the trail's box, else a spot just below the drawn pointer. */
 export function captureAnchor(capture) {
+  if (capture.area) return capture.area;
   const at = capture.point;
   const found = capture.element?.rect;
   if (found && found.height <= ANCHOR_ELEMENT_MAX && found.width <= 600 && inside({ ...found, x: found.x - 1, y: found.y - 1, width: found.width + 2, height: found.height + 2 }, at)) return found;

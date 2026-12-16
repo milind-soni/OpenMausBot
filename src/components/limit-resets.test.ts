@@ -217,6 +217,23 @@ describe("the bars", () => {
     expect(limits.usageRows(antigravity).map((row) => limits.windowLabel(row.window, row.meter ?? antigravity.meter))).toEqual(["Other Models 5-hour", "Gemini Models weekly"]);
   });
 
+  it("list every bucket of each Antigravity model group, with its own meter and reset", () => {
+    const gemini = { ...claude(100), engine: "antigravity", name: "Antigravity", driver: "antigravity" as const, meter: "Claude and GPT models", window: "weekly" as const,
+      usedPercent: 100, resetsAt: MONDAY, blocked: false, windows: [
+        { window: "5-hour" as const, usedPercent: 13.7, resetsAt: RESET, meter: "Gemini Models" },
+        { window: "weekly" as const, usedPercent: 50, resetsAt: MONDAY, meter: "Gemini Models" },
+        { window: "5-hour" as const, usedPercent: 20, resetsAt: RESET + HOUR, meter: "Claude and GPT models" },
+        { window: "weekly" as const, usedPercent: 100, resetsAt: MONDAY, meter: "Claude and GPT models" },
+      ] };
+    expect(limits.usageRows(gemini).map((row) => [row.meter, row.window, row.left, row.tone])).toEqual([
+      ["Gemini Models", "5-hour", 86, "fine"], ["Gemini Models", "weekly", 50, "fine"],
+      ["Claude and GPT models", "5-hour", 80, "fine"], ["Claude and GPT models", "weekly", 0, "out"],
+    ]);
+    expect(limits.limitLine(gemini, NOW)).toBe("Antigravity (Claude and GPT models): 100% used · resets Mon 9:00 AM");
+    const rows = mount(createElement(UsageRows, { limit: gemini })).querySelectorAll("[data-usage-row]");
+    expect([...rows].map((row) => row.querySelector("span")?.textContent)).toEqual(["Gemini Models 5-hour", "Gemini Models weekly", "Claude and GPT models 5-hour", "Claude and GPT models weekly"]);
+  });
+
   it("put a blocked engine's deciding window at its limit until the engine's own reset", () => {
     const refused = windows(70, 20, { blocked: true, usedPercent: 100, resetsAt: RESET + HOUR });
     expect(limits.usageRows(refused)).toEqual([
@@ -380,6 +397,29 @@ describe("the calendar", () => {
     const shown = container.querySelector('[data-limit-marker="claude"]')!;
     expect(shown.textContent).toBe("Claude resets 3:40 PM");
     expect(shown.getAttribute("title")).toBe("Drop a bot or an automation here to run it when Claude's limit resets");
+  });
+
+  it("keeps a pending pill above the reset at the same minute and accepts drops on the reset", async () => {
+    const onOpenPending = vi.fn(), onDropOnReset = vi.fn();
+    const item = { id: "p", botId: bot.id, threadId: "t-main", kind: "checkBack" as const, text: "Check progress", at: RESET };
+    const container = mount(createElement(CalendarGrid, {
+      anchor: new Date(2026, 9, 19).getTime(), days: 1, items: [], bots: [bot], groups: [], markers: [marker],
+      pending: [item], onOpenPending, onOpen: vi.fn(), onCreate: vi.fn(), onMove: vi.fn(), onResize: vi.fn(), onDropOnReset,
+    }));
+    const pill = container.querySelector<HTMLButtonElement>("[data-calendar-pending]")!;
+    const reset = container.querySelector<HTMLElement>("[data-limit-marker]")!;
+    const layer = (node: HTMLElement) => Number(/(?:^| )z-\[?(\d+)/.exec(node.className)?.[1]);
+    expect(layer(pill)).toBeGreaterThan(layer(reset));
+    pill.click();
+    expect(onOpenPending).toHaveBeenCalledWith(item);
+    const cell = pill.closest('[role="gridcell"]')!;
+    const over = new MouseEvent("dragover", { bubbles: true, cancelable: true, clientY: 100 });
+    Object.defineProperty(over, "dataTransfer", { value: { types: ["application/x-openmaus-bot"] } });
+    pill.dispatchEvent(over);
+    await vi.waitFor(() => expect(cell.className).toContain("[&_[data-calendar-pending]]:pointer-events-none"));
+    drop(reset, "application/x-openmaus-bot", "scout");
+    expect(onDropOnReset).toHaveBeenCalledWith({ botId: "scout" }, marker);
+    expect(cell.className).not.toContain("[&_[data-calendar-pending]]:pointer-events-none");
   });
 
   it("turns a bot or an automation dropped on the marker into a limit-reset automation, not a fixed time", () => {

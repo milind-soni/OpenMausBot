@@ -25,7 +25,7 @@ function same(a, b) {
 }
 
 /** One pointer helper and one panel per destination. Leaving it retires the whole pair, including pending pictures. */
-export function createPointPlaces({ here, remote, away, origin, request, cloudFetch, cookies, make, openLink, reveal, unavailable }) {
+export function createPointPlaces({ here, remote, away, origin, request, cloudFetch, cookies, make, openLink, reveal, unavailable, changed = () => {} }) {
   let current = null, closed = false;
   const read = () => destination(here(), remote, away);
   const live = run => !closed && current === run && same(run.target, read());
@@ -34,7 +34,9 @@ export function createPointPlaces({ here, remote, away, origin, request, cloudFe
     const old = current;
     current = null;
     old?.abort.abort();
+    const wasRunning = old?.point?.running?.() === true;
     old?.point?.close();
+    if (wasRunning) changed(); // the app's menu drops "Point at something"
   }
 
   async function connect(run) {
@@ -152,6 +154,8 @@ export function createPointPlaces({ here, remote, away, origin, request, cloudFe
       else void sync();
     },
     cancel: () => current?.point?.cancel(),
+    running: () => current?.point?.running?.() === true,
+    pointAt: () => current?.point?.pointAt?.(),
     close() {
       closed = true;
       cookies?.off("changed", changed);
