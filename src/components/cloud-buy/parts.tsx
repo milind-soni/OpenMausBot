@@ -49,7 +49,7 @@ export function StepMark({ state, size = 20 }: { state: "done" | "now" | "next";
 export function Checklist({ items, label }: { label?: string; items: Array<{ key: string; state: "done" | "now" | "next"; title: string; detail?: string | null }> }) {
   return <ol aria-label={label} className="flex flex-col gap-0.5">
     {items.map(item => <li key={item.key} aria-current={item.state === "now" ? "step" : undefined}
-      className={cn("grid grid-cols-[20px_minmax(0,1fr)] items-start gap-3 rounded-[12px] px-3 py-2.5", item.state === "now" && "bg-ink/[0.04]")}>
+      className={cn("cloud-checklist-row grid grid-cols-[20px_minmax(0,1fr)] items-start gap-3 rounded-[12px] px-3 py-2.5", item.state === "now" && "bg-ink/[0.04]")}>
       <StepMark state={item.state} />
       <span className="min-w-0">
         <span className={cn("block text-[14px] leading-5", item.state === "next" ? "text-ink-secondary" : "text-ink")}>{item.title}</span>
@@ -62,7 +62,7 @@ export function Checklist({ items, label }: { label?: string; items: Array<{ key
 export function ProgressBar({ value, label }: { value: number; label: string }) {
   const percent = Math.round(Math.max(0, Math.min(1, value)) * 100);
   return <div role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} className="h-1 overflow-hidden rounded-full bg-ink/10">
-    <div className="h-full rounded-full bg-ink transition-[width] duration-500 ease-out motion-reduce:transition-none" style={{ width: `${percent}%` }} />
+    <div className="ui-progress-value h-full rounded-full bg-ink" style={{ transform: `scaleX(${percent / 100})` }} />
   </div>;
 }
 

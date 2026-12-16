@@ -309,6 +309,7 @@ describe("each screen of the sheet says one thing and offers one next step", () 
     inOrder(text(html), ["Pro trial started · $5 Claude credit added", "Setting up your new Cloud", "About 2 minutes. Keep working if you like, it opens when it's ready.",
       "Reserving your machine", "Preparing storage", "Starting Studio", "Checking it's ready", "Name it", "Pick a colour", "In your switcher", "Studio", "Pro · always on", "Open Studio"]);
     expect(html).toContain('aria-valuenow="25"');
+    expect(html).toContain("transform:scaleX(0.25)");
     expect(button(tree, "Open Studio")!.props.disabled).toBe(true);
     const name = tree.find(node => node.props.id === "cloud-add-name")!;
     expect([name.props.value, name.props.maxLength, name.props.placeholder]).toEqual(["Studio", 28, "My Cloud"]);
@@ -330,6 +331,7 @@ describe("each screen of the sheet says one thing and offers one next step", () 
     const { html, tree, handlers } = panel(view, { counting: 3 });
     inOrder(text(html), ["Studio is ready", "It keeps your bots running 24/7, even when this computer is off.", "Opening in 3…", "Not now", "Open Studio"]);
     expect(html).toContain('aria-valuenow="100"');
+    expect(html).toContain("transform:scaleX(1)");
     button(tree, "Not now")!.props.onClick(); expect(handlers.notNow).toHaveBeenCalledOnce();
     button(tree, "Open Studio")!.props.onClick(); expect(handlers.openCloud).toHaveBeenCalledOnce();
     const still = text(panel(view).html);

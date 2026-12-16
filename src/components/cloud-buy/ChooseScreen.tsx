@@ -50,7 +50,7 @@ function PlanCard({ card, shown, details, compare, busy, pending, onStart }: {
         </li>;
       })}
     </ul>
-    <ul id={detailsId(card.tier)} hidden={!compare} className="flex flex-col gap-2 border-t-[0.5px] border-ink/10 pt-4 text-[12px] leading-4 text-ink-secondary">
+    <ul id={detailsId(card.tier)} hidden={!compare} className="cloud-plan-details flex flex-col gap-2 border-t-[0.5px] border-ink/10 pt-4 text-[12px] leading-4 text-ink-secondary">
       {details.map(row => <li key={row.key} data-plan-row={row.key}>
         {row.text}{row.note && <small className="block text-[12px] leading-4 text-ink-tertiary">{row.note}</small>}
       </li>)}
