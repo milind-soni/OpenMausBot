@@ -163,13 +163,16 @@ export class LimitFailovers {
 
   /** `engine`'s hold ended before the reset it named (fresh usage showed room, a turn on it worked, Try again now): the
    * conversations waiting on that same reset, or on the hour a refusal naming none holds it, go back at their next turn
-   * instead. Returns how many rows were shortened. */
-  recoverHold(engine: string, heldUntil: number): number {
+   * instead. `model`, when the hold that ended names one, links each row to that hold: a conversation that moved later
+   * waits on its own move time, not on the refusal, so the wait alone would not find it. Returns how many rows were
+   * shortened. */
+  recoverHold(engine: string, heldUntil: number, model?: string): number {
     const now = this.deps.now?.() ?? Date.now();
     let changed = 0;
     this.rows = this.rows.map((row) => {
       if (row.from.instanceId !== engine || row.why === "signed-out" || row.meter) return row;
-      if (Math.abs(waitUntil(row) - heldUntil) > HOLD_MATCH_MS || waitUntil(row) <= now) return row;
+      const sameHold = model !== undefined ? row.from.model === model : Math.abs(waitUntil(row) - heldUntil) <= HOLD_MATCH_MS;
+      if (!sameHold || waitUntil(row) <= now) return row;
       changed++;
       return { ...row, resetsAt: now };
     });

@@ -77,9 +77,9 @@ export interface LimitTakeoverDeps {
   tell(bot: Bot, text: string): void;
   /** A conversation moved off a limited or signed-out AI: it goes back once that ends. */
   record(failover: LimitFailover): void;
-  /** One model's own hold ended before the wait it named, because a turn on it worked: the conversations moved off it
-   * go back at their next turn rather than wait that out. */
-  released?(instanceId: string, until: number): void;
+  /** One model's own hold ended before the wait it named, because a turn on it worked: the conversations moved off that
+   * model go back at their next turn rather than wait that out. */
+  released?(instanceId: string, model: string, until: number): void;
   /** OMB_QUOTA_SWITCH: off, nothing carries on by itself. */
   enabled?(): boolean;
   /** Where the AIs run, for the sign-out notice: "on the Cloud", "on this computer". */
@@ -117,6 +117,11 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
   /** What each thread's turn said in its last setup error, until that turn ends. */
   const setupSaid = new Map<string, string>();
   const modelKey = (selection: ModelSelection) => `${selection.instanceId}\u0000${selection.model}`;
+  /** The AI and model one of those ids names. */
+  const selectionOfKey = (key: string): ModelSelection => {
+    const at = key.indexOf("\u0000");
+    return { instanceId: key.slice(0, at), model: key.slice(at + 1) };
+  };
   const signedOutKey = (instanceId: string) => `signed-out\u0000${instanceId}`;
   const incidentKey = (botId: string) => `incident\u0000${botId}`;
   /** The notice and incident key of what refused: the account on an engine, a sign-in, or one model. */
@@ -182,6 +187,9 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
    * them frees them together and frees no other model's hold. */
   const holdModels = (selections: readonly ModelSelection[], scope: "model" | "credits", resetsAt?: number): void => {
     const at = now(), named = resetsAt !== undefined && resetsAt > at ? resetsAt : undefined;
+    // A group whose ids all ran out is over: only a group a sibling still holds keeps its refusal, so this refusal is a
+    // new stretch and no id of the old one frees it.
+    prune();
     const before = selections.map((selection) => {
       const kept = heldModels.get(modelKey(selection));
       return { selection, held: kept && kept.until > at ? kept : undefined, refusal: kept?.refusal };
@@ -328,17 +336,20 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
     const released = new Set([key]);
     if (freed) for (const [held, hold] of heldModels) if (hold.refusal === freed.refusal) released.add(held);
     // The wait each freed id named, so a conversation moved off it goes back at its next turn instead of waiting it out.
-    const waits = new Set<number>();
+    const waits = new Set<{ id: string; wait: number }>();
     let ended = false;
     for (const id of released) {
       const hold = heldModels.get(id);
       if (!hold) continue;
-      waits.add(hold.resetsAt ?? hold.until);
+      waits.add({ id, wait: hold.resetsAt ?? hold.until });
       heldModels.delete(id);
       ended = true;
     }
     if (ended) save();
-    for (const wait of waits) deps.released?.(selection.instanceId, wait);
+    for (const { id, wait } of waits) {
+      const freed = selectionOfKey(id);
+      deps.released?.(freed.instanceId, freed.model, wait);
+    }
     // The notice and incident marks of every id freed, so a refusal of one of them later is a new stretch, told again.
     for (const who of [botId, incidentKey(botId)]) {
       notices.ended(who, selection.instanceId);
