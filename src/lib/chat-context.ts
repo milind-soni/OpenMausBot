@@ -53,10 +53,14 @@ export function chatContextChoices(sources: readonly ChatContextSource[], query:
 
 export function chatContextTrigger(text: string, caretInput: number): ChatContextTrigger | null {
   const caret = Math.max(0, Math.min(text.length, Math.floor(caretInput)));
-  const match = /(?:^|\s)\/chat[ \t]+([^\n]*)$/iu.exec(text.slice(0, caret));
+  // Read only the caret's line, and find its first `/chat` once: a `$`-anchored pattern rescans the line from each
+  // `/chat` and gets slow on long drafts.
+  const lineStart = text.lastIndexOf("\n", caret - 1) + 1;
+  const line = text.slice(lineStart, caret);
+  const match = /(?:^|\s)\/chat[ \t]+/iu.exec(line);
   if (!match) return null;
-  const start = caret - match[0].trimStart().length;
-  return blankCode(text)[start] === "/" ? { query: match[1] ?? "", start, end: caret } : null;
+  const start = lineStart + match.index + match[0].length - match[0].trimStart().length;
+  return blankCode(text)[start] === "/" ? { query: line.slice(match.index + match[0].length), start, end: caret } : null;
 }
 
 export type ChatContextMessage = Pick<WireMessage, "role" | "kind" | "text" | "peerAsk"> & { from?: { name: string } };

@@ -817,7 +817,7 @@ export function Composer({
           )}
           <MentionTextarea
           wrapperClassName={stacked ? "basis-full" : undefined} ghost={suggestion.text ? <SuggestedReplyGhost text={suggestion.text} onUse={suggestion.accept} /> : undefined}
-          inputRef={inputRef} {...composerFocus}
+          inputRef={inputRef} {...composerFocus} {...chatPick.inputAria}
           peers={[...(group ? [...(members ?? []), ...(group.dm ? [] : [...departmentChoices(members ?? []), ...teamDepartmentChoices(bots, state.departmentMeta.members, departmentChoices(members ?? []))]) ] : [...bots.filter((member) => member.id !== bot?.id), ...teamDepartmentChoices(bots, state.departmentMeta.members), ...appChoices]), ...teammates.peers]}
           everyone={Boolean(group && !group.dm)}
           dir="auto"

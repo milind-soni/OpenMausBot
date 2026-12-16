@@ -165,6 +165,14 @@ describe("/chat in the composer", () => {
     expect(getDraftAttachments(localStorage, draftId)).toEqual([]);
   });
 
+  it("fails when the page leaves out the chat's active branch, instead of copying another branch", async () => {
+    fetch.mockImplementation(async () => Response.json({ activeLeafId: "a", hasMore: true, messages: [{ id: "b", role: "bot", kind: "text", text: "other branch", at: 2 }] }));
+    const input = fill("/chat ");
+    press(input, "Enter");
+    await vi.waitFor(() => expect(dispatch).toHaveBeenCalledWith({ type: "error", message: "Couldn't read that chat. Try again." }));
+    expect(getDraftAttachments(localStorage, draftId)).toEqual([]);
+  });
+
   it("says the latest messages have no text when the chat has older ones", async () => {
     fetch.mockImplementation(async () => Response.json({ activeLeafId: null, hasMore: true, messages: [{ id: "a", role: "bot", kind: "activity", text: "tool", at: 1 }] }));
     const input = fill("/chat ");
@@ -189,6 +197,17 @@ describe("/chat in the composer", () => {
     expect(selected()).toBe(options().length - 1);
     press(input, "Home");
     expect(selected()).toBe(0);
+  });
+
+  it("names the highlighted chat on the textarea while focus stays in it", () => {
+    const input = fill("/chat ");
+    const list = document.body.querySelector('[role="listbox"]')!;
+    expect(input.getAttribute("aria-controls")).toBe(list.id);
+    expect(input.getAttribute("aria-activedescendant")).toBe(options()[0]!.id);
+    press(input, "ArrowDown");
+    expect(input.getAttribute("aria-activedescendant")).toBe(options()[1]!.id);
+    press(input, "Escape");
+    expect(input.hasAttribute("aria-activedescendant")).toBe(false);
   });
 
   it("offers no /chat when the bot has no other chat", () => {

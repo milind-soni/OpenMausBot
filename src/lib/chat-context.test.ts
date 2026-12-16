@@ -21,6 +21,15 @@ describe("the /chat trigger", () => {
     expect(chatContextTrigger("`/chat x`", 8)).toBeNull();
     expect(chatContextTrigger("/chat x\nmore", 12)).toBeNull();
   });
+
+  it("reads only the caret's line, so a long draft stays fast", () => {
+    expect(chatContextTrigger("first line\nsay /chat pri", 24)).toEqual({ query: "pri", start: 15, end: 24 });
+    const long = "/chat ".repeat(16_000) + "\nmore";
+    const began = performance.now();
+    expect(chatContextTrigger(long, long.length)).toBeNull();
+    expect(chatContextTrigger(long, 16_000 * 6)).toMatchObject({ start: 0, end: 16_000 * 6 });
+    expect(performance.now() - began).toBeLessThan(250);
+  });
 });
 
 describe("chats to pick", () => {

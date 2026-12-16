@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { MessageSquare } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { activeLocale, t } from "@/lib/i18n";
@@ -29,7 +29,10 @@ export async function loadChatContext(source: ChatContextSource) {
   );
   // api() gives {} for a body that is not JSON: that is a failed read, not an empty chat.
   if (!Array.isArray(page.messages)) throw new Error("chat page has no messages list");
-  const messages: ChatContextMessage[] = visibleMessages({ messages: page.messages, activeLeafId: page.activeLeafId ?? undefined });
+  const leafId = page.activeLeafId ?? undefined;
+  // Without its leaf, visibleMessages falls back to every row, which can be another branch: fail instead.
+  if (leafId && !page.messages.some((message) => message.id === leafId)) throw new Error("chat page leaves out the active branch");
+  const messages: ChatContextMessage[] = visibleMessages({ messages: page.messages, activeLeafId: leafId });
   return chatContextAttachment(source, messages, page.hasMore === true);
 }
 
@@ -55,6 +58,7 @@ export function useChatContextPick({ text, caret, threadId, draftId, enabled, at
   );
   const [dismissedAt, setDismissedAt] = useState<number | null>(null);
   const [highlight, setHighlight] = useState(0);
+  const listId = useId();
   const open = Boolean(trigger) && trigger!.start !== dismissedAt;
   const choices = useMemo(() => (open ? chatContextChoices(sources, trigger!.query) : NONE), [open, sources, trigger?.query]);
   useEffect(() => setHighlight(0), [trigger?.start, trigger?.query]);
@@ -121,11 +125,18 @@ export function useChatContextPick({ text, caret, threadId, draftId, enabled, at
     return false;
   };
 
-  const menu = <ChatContextMenu open={open} choices={choices} highlight={highlight} onPick={pick} onHighlight={setHighlight} />;
-  return { command, menu, onKeyDown };
+  const menu = <ChatContextMenu id={listId} open={open} choices={choices} highlight={highlight} onPick={pick} onHighlight={setHighlight} />;
+  // The textarea keeps focus, so it names the list and its highlighted option for assistive tech.
+  const inputAria = open
+    ? { "aria-controls": listId, "aria-activedescendant": choices[highlight] ? chatContextOptionId(listId, highlight) : undefined }
+    : {};
+  return { command, menu, onKeyDown, inputAria };
 }
 
-function ChatContextMenu({ open, choices, highlight, onPick, onHighlight }: {
+const chatContextOptionId = (listId: string, index: number) => `${listId}-option-${index}`;
+
+function ChatContextMenu({ id, open, choices, highlight, onPick, onHighlight }: {
+  id: string;
   open: boolean;
   choices: ChatContextSource[];
   highlight: number;
@@ -142,6 +153,7 @@ function ChatContextMenu({ open, choices, highlight, onPick, onHighlight }: {
   return (
     <div
       ref={listRef}
+      id={id}
       role="listbox"
       aria-label={t("composer.chatContext.aria")}
       data-chat-context-menu
@@ -154,6 +166,7 @@ function ChatContextMenu({ open, choices, highlight, onPick, onHighlight }: {
       {choices.map((source, index) => (
         <button
           key={source.threadId}
+          id={chatContextOptionId(id, index)}
           type="button"
           role="option"
           aria-selected={index === highlight}
