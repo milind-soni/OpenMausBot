@@ -12,9 +12,15 @@ const MASCOT_PX = 28;
 const LIGHT = "color-scheme:light;--panel:#f7f7f7f5;--border:#0000001a;--ink:#0d0d0d;--ink2:#444444;--accent:#0b62c4;--hover:#0000000d";
 
 const bubbles = new WeakSet();
+const bubblePages = new WeakSet();
 
 export function isChatBubble(win) {
   return bubbles.has(win);
+}
+
+/** The bubble's own page. It has a fixed size, so the View menu's zoom commands leave it alone. */
+export function isChatBubblePage(contents) {
+  return bubblePages.has(contents);
 }
 
 /**
@@ -188,6 +194,7 @@ export function createChatBubble({ BrowserWindow, screen, nativeImage, iconPath,
       },
     });
     bubbles.add(target);
+    bubblePages.add(target.webContents);
     target.excludedFromShownWindowsMenu = true;
     target.setAlwaysOnTop(true, "floating");
     // Electron/macOS: skipTransformProcessType keeps the Dock icon.
@@ -209,11 +216,15 @@ export function createChatBubble({ BrowserWindow, screen, nativeImage, iconPath,
       }
     });
     target.on("move", saveSoon);
+    target.on("close", () => { if (win === target) record = { ...record, bounds: target.getBounds() }; });
     if (mac) target.on("hide", () => setTimeout(() => stayWhileAppHidden(target), 0));
+    // destroy() lets go of the window first, so only a close from outside, such as Ctrl+W on Windows and Linux, gets here.
+    // It turns the bubble off, as its hide button does.
     target.on("closed", () => {
       if (win !== target) return;
       win = null;
       loaded = false;
+      bubble.set(false);
     });
     target.loadURL(page).catch(() => {});
     return target;

@@ -36,7 +36,7 @@ const OWN_PAGES = {
   // The talk shortcut's floating panel window.
   "talk-panel.mjs": { "target": 7 },
   // The chat bubble: a small always-on-top window with its own page.
-  "chat-bubble.mjs": { "target": 5, "win": 1 },
+  "chat-bubble.mjs": { "target": 6, "win": 1 },
   // A saved app opened in a window of its own (openmausbot://app/<id>?window=1).
   "local-app-windows.mjs": { "win": 6 },
   // The lending activity window.

@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import test, { mock } from "node:test";
 import { fileURLToPath } from "node:url";
 import nativeText from "./native-text.cjs";
-import { CHAT_BUBBLE, chatBubbleBounds, chatBubbleHtml, chatBubbleRecord, createChatBubble, isChatBubble } from "./chat-bubble.mjs";
+import { CHAT_BUBBLE, chatBubbleBounds, chatBubbleHtml, chatBubbleRecord, createChatBubble, isChatBubble, isChatBubblePage } from "./chat-bubble.mjs";
 
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const settle = () => new Promise(resolve => setTimeout(resolve, 5));
@@ -166,6 +166,22 @@ test("quitting closes the bubble but keeps it on, with a move still waiting to b
   } finally {
     mock.timers.reset();
   }
+});
+
+test("a close from outside the bubble, such as Ctrl+W, turns it off and keeps its place", () => {
+  const { bubble, made, writes, changes } = harness();
+  bubble.set(true);
+  const win = made[0];
+  assert.equal(isChatBubblePage(win.webContents), true);
+  win.bounds = { ...win.bounds, x: 90, y: 60 };
+  win.events.emit("close");
+  win.destroyed = true;
+  win.events.emit("closed");
+  assert.equal(bubble.shown(), false);
+  assert.deepEqual(writes.at(-1), { shown: false, bounds: { x: 90, y: 60, ...SIZE } });
+  assert.deepEqual(changes, [true, false]);
+  bubble.set(true);
+  assert.equal(made.length, 2);
 });
 
 test("a save that fails is logged and the bubble stays as chosen", () => {

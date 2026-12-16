@@ -2,6 +2,7 @@
 import { Menu, app } from "electron";
 import nativeText from "./native-text.cjs";
 import { menuPage } from "./place-page.mjs";
+import { isChatBubblePage } from "./chat-bubble.mjs";
 
 const role = (t, name, key, params) => ({ role: name, label: t(key, params) });
 
@@ -14,8 +15,9 @@ const PAGE_COMMANDS = {
   forceReload: { accelerator: () => "Shift+CmdOrCtrl+R", owner: true, act: (page) => page.reloadIgnoringCache() },
   toggleDevTools: { accelerator: (isMac) => (isMac ? "Alt+Command+I" : "Ctrl+Shift+I"), owner: true, act: (page) => page.toggleDevTools() },
   resetZoom: { accelerator: () => "CommandOrControl+0", owner: false, act: (page) => { page.zoomLevel = 0; } },
-  zoomIn: { accelerator: () => "CommandOrControl+Plus", owner: false, act: (page) => { page.zoomLevel += 0.5; } },
-  zoomOut: { accelerator: () => "CommandOrControl+-", owner: false, act: (page) => { page.zoomLevel -= 0.5; } },
+  // The chat bubble has a fixed size: zoomed, its hide button falls outside it.
+  zoomIn: { accelerator: () => "CommandOrControl+Plus", owner: false, act: (page) => { if (!isChatBubblePage(page)) page.zoomLevel += 0.5; } },
+  zoomOut: { accelerator: () => "CommandOrControl+-", owner: false, act: (page) => { if (!isChatBubblePage(page)) page.zoomLevel -= 0.5; } },
 };
 const pageCommand = (t, name, key, isMac) => {
   const { accelerator, owner, act } = PAGE_COMMANDS[name];
