@@ -12,7 +12,7 @@ const session = { kind: "session", cloudHome: true, scopes: ["admin"] };
 function setup() {
   const page = Object.assign(new EventEmitter(), { mainFrame: { url: origin + "/" } });
   const h = { page, remote: false, away: true, active: { origin }, verified: origin, accountId: "me", session,
-    flag: true, calls: [], made: [], local: [], cookies: new EventEmitter(), links: [], notices: 0 };
+    flag: true, menus: 0, calls: [], made: [], local: [], cookies: new EventEmitter(), links: [], notices: 0 };
   const account = { homeTarget: () => ({ origin: h.verified }), state: () => ({ account: { id: h.accountId } }) };
   h.cookie = { name: "omb_session_123_test", domain: "mine.example.test", value: "test-session" };
   h.cookies.get = async () => [h.cookie];
@@ -29,9 +29,9 @@ function setup() {
       if (init.method === "PATCH") h.flag = JSON.parse(init.body).features.pointAndAsk;
       return Response.json({ features: { pointAndAsk: h.flag } });
     },
-    reveal() {}, openLink() {}, unavailable: () => h.notices++,
+    reveal() {}, openLink() {}, unavailable: () => h.notices++, changed: () => h.menus++,
     make: options => {
-      const point = { ...options, closed: false, start(flag) { this.initial = flag; }, close() { this.closed = true; },
+      const point = { ...options, closed: false, start(flag) { this.initial = flag; }, close() { this.closed = true; }, running: () => !point.closed, pointAt() { point.pointed = true; },
         state: () => ({ available: true, enabled: h.flag }),
         set: async enabled => { await options.request("/api/config", { method: "PATCH", body: JSON.stringify({ features: { pointAndAsk: enabled } }) }); return point.state(); } };
       h.made.push(point);
@@ -183,4 +183,17 @@ test("Show and tell is separate from Home and never gives the Cloud local voice 
     assert.equal(remote.pointCaptures, undefined);
   }
   assert.equal(typeof preload(LOCAL).bridge.pointAndAsk.voice, "function");
+});
+
+test("the app menu's Point at something follows the destination's helper, and leaving it rebuilds the menu", async () => {
+  const h = setup();
+  assert.equal(h.places.running(), false);
+  await h.places.sync();
+  assert.equal(h.places.running(), true);
+  h.places.pointAt();
+  assert.equal(h.made[0].pointed, true);
+  h.places.navigating();
+  assert.equal(h.places.running(), false);
+  assert.equal(h.menus, 1);
+  h.places.close();
 });
