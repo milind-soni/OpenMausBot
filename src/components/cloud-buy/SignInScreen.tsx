@@ -1,10 +1,17 @@
 // Screen 2: sign in inside the sheet with an emailed code; single sign-on and two-step accounts continue in the browser.
 import type { ClipboardEvent, FormEvent, KeyboardEvent } from "react";
-import { Check, ExternalLink, Loader2 } from "lucide-react";
+import { Check, Cloud, ExternalLink, Loader2 } from "lucide-react";
 import { cn } from "@/lib/cn";
-import type { CloudSignInPhase, CloudSignInProblem } from "@/lib/cloud-plan";
+import type { CloudPlanCard, CloudSignInPhase, CloudSignInProblem } from "@/lib/cloud-plan";
 import { t } from "@/lib/i18n";
 import { ACTIONS, BackLink, FIELD, Heading, LINK, PRIMARY, PRIMARY_WIDE, QUIET, SCREEN } from "./parts";
+
+function SelectedPlan({ plan }: { plan: CloudPlanCard }) {
+  return <div data-selected-plan={plan.tier} className="flex items-center gap-3 rounded-[12px] bg-ink/[0.04] px-4 py-3 text-[13px] leading-[18px] text-ink-secondary">
+    <Cloud size={18} aria-hidden="true" className="shrink-0" />
+    <div><p className="font-medium text-ink">{plan.name}</p>{plan.terms}</div>
+  </div>;
+}
 
 const DIGITS = 8;
 const BROWSER_PROBLEMS: ReadonlySet<CloudSignInProblem> = new Set(["sso", "two-factor", "browser"]);
@@ -37,8 +44,8 @@ const clock = (ms: number) => { const seconds = Math.max(0, Math.ceil(ms / 1000)
 
 /** `onReset`: a saved sign-in this computer can't read is cleared and a code sent; `onCancelBrowser`: the sign-in under way in
  * the browser ends and a code is sent instead. Each is the problem's one action, where the page offers it. */
-export function SignInScreen({ phase, email, code, profileEmail, busy, now, onBack, onEmail, onSend, onChangeEmail, onCode, onResend, onBrowser, onReset, onCancelBrowser }: {
-  phase: CloudSignInPhase; email: string; code: string; profileEmail: string | null; busy: boolean; now: number;
+export function SignInScreen({ plan, phase, email, code, profileEmail, busy, now, onBack, onEmail, onSend, onChangeEmail, onCode, onResend, onBrowser, onReset, onCancelBrowser }: {
+  plan?: CloudPlanCard; phase: CloudSignInPhase; email: string; code: string; profileEmail: string | null; busy: boolean; now: number;
   onBack: () => void; onEmail: (email: string) => void; onSend: () => void; onChangeEmail: () => void;
   onCode: (code: string) => void; onResend: () => void; onBrowser: () => void; onReset?: () => void; onCancelBrowser?: () => void;
 }) {
@@ -70,7 +77,8 @@ export function SignInScreen({ phase, email, code, profileEmail, busy, now, onBa
   return <div data-cloud-add={`sign-in-${phase.step}`} className={SCREEN}>
     <div className="flex flex-col gap-3">
       <BackLink label={t("cloudBuy.back")} onClick={onBack} />
-      <Heading title={title} sub={t("cloudBuy.signIn.sub")} />
+      <Heading title={title} sub={phase.step === "email" ? t("cloudBuy.signIn.sub") : undefined} />
+      {plan && <SelectedPlan plan={plan} />}
     </div>
     {phase.step === "email" && <form className="flex flex-col gap-1.5" onSubmit={submit} noValidate>
       <label htmlFor="cloud-add-email" className="text-[13px] leading-[18px] text-ink-secondary">{t("cloudBuy.signIn.email")}</label>
@@ -83,10 +91,10 @@ export function SignInScreen({ phase, email, code, profileEmail, busy, now, onBa
       {profileEmail && email.trim().toLowerCase() === profileEmail.trim().toLowerCase() && <p className="text-[13px] leading-[18px] text-ink-tertiary">{t("cloudBuy.signIn.fromProfile")}</p>}
     </form>}
     {phase.step === "code" && <div className="flex flex-col gap-2.5">
-      <p id="cloud-add-code-label" className="text-[13px] leading-[18px] text-ink-secondary">
+      <p id="cloud-add-code-label" className="[overflow-wrap:anywhere] text-[13px] leading-[18px] text-ink-secondary">
         {t("cloudBuy.signIn.codeLabel", { email: phase.email })} · <button type="button" className={LINK} disabled={busy} onClick={onChangeEmail}>{t("cloudBuy.signIn.change")}</button>
       </p>
-      <div role="group" aria-labelledby="cloud-add-code-label" className="grid grid-cols-8 gap-1.5" dir="ltr">
+      <div role="group" aria-labelledby="cloud-add-code-label" className="grid grid-cols-8 gap-1 sm:gap-1.5" dir="ltr">
         {Array.from({ length: DIGITS }, (_, index) => <input key={index} data-autofocus={index === Math.min(code.length, DIGITS - 1) || undefined}
           value={code[index] ?? ""} inputMode="numeric" pattern="[0-9]*" maxLength={DIGITS}
           autoComplete={index === 0 ? "one-time-code" : "off"} aria-label={t("cloudBuy.signIn.digit", { n: index + 1 })} disabled={busy}
@@ -97,7 +105,7 @@ export function SignInScreen({ phase, email, code, profileEmail, busy, now, onBa
       </div>
       {phase.signupOpen === false && <p data-cloud-signup-closed className="text-[13px] leading-[18px] text-ink-secondary">{t("cloudBuy.signIn.signupClosedNote")}</p>}
       <div className="flex min-h-6 items-center justify-between gap-3 text-[13px] text-ink-tertiary">
-        {busy ? <span role="status" className="inline-flex items-center gap-1.5"><Loader2 size={13} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />{t("cloudBuy.signIn.checking")}</span>
+        {problem === "expired" ? null : busy ? <span role="status" className="inline-flex items-center gap-1.5"><Loader2 size={13} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />{t("cloudBuy.signIn.checking")}</span>
           : phase.resendAt > now ? <span>{t("cloudBuy.signIn.resendIn", { time: clock(phase.resendAt - now) })}</span>
             : <button type="button" className={LINK} onClick={onResend}>{t("cloudBuy.signIn.resend")}</button>}
       </div>
@@ -119,11 +127,12 @@ export function SignInScreen({ phase, email, code, profileEmail, busy, now, onBa
 }
 
 /** The browser approval (single sign-on, two-step, or an older Cloud): the code to check, and the browser again. */
-export function BrowserSignInScreen({ code, checkout, trial, busy, onReopen, onCancel }: {
-  code: string | null; checkout: boolean; trial: boolean; busy: boolean; onReopen: () => void; onCancel: () => void;
+export function BrowserSignInScreen({ plan, code, checkout, trial, busy, onReopen, onCancel }: {
+  plan?: CloudPlanCard; code: string | null; checkout: boolean; trial: boolean; busy: boolean; onReopen: () => void; onCancel: () => void;
 }) {
   return <div data-cloud-add="signing-in" className={SCREEN}>
     <Heading title={t("cloudAdd.browserTitle")} />
+    {plan && <SelectedPlan plan={plan} />}
     {code ? <ol className="flex list-decimal flex-col gap-1.5 ps-5 text-[14px] leading-5 text-ink marker:text-ink-tertiary">
       <li>{t("cloudAdd.signInStep1")}</li>
       <li>{t("cloudAccount.codeCheck")}<code dir="ltr" className="mt-1.5 block w-fit select-all rounded-[8px] bg-ink/[0.05] px-3 py-1.5 font-mono text-[17px] font-medium tracking-[0.12em]">{code}</code></li>

@@ -14,7 +14,7 @@ import { readSessionState } from "@/lib/session";
  * here now (shared/team-presence.ts). */
 export interface TeamPerson extends PersonPresence { email: string; name: string; role: string; you?: true; pictureUrl?: string }
 /** `presence`: the server says who is here; an older one does not, and nothing about it shows. */
-export interface TeamPeople { people: TeamPerson[]; me: TeamPerson | null; admin: boolean; needsYou: NeedsYouItem[]; presence?: boolean }
+export interface TeamPeople { directMessages?: boolean; people: TeamPerson[]; me: TeamPerson | null; admin: boolean; needsYou: NeedsYouItem[]; presence?: boolean }
 
 let snapshot: TeamPeople | null = null;
 const listeners = new Set<() => void>();
@@ -110,9 +110,9 @@ export function askingWhom(bot: { createdBy?: string; reportsTo?: string }, task
 }
 
 async function loadPeople(): Promise<Omit<TeamPeople, "admin" | "needsYou">> {
-  const answer = await api<{ people?: TeamPerson[] }>("/api/team/people", { background: true });
+  const answer = await api<{ people?: TeamPerson[]; directMessages?: boolean }>("/api/team/people", { background: true });
   const people = Array.isArray(answer?.people) ? answer.people : [];
-  return { people, me: people.find((person) => person.you) ?? null, presence: people.some((person) => typeof person.here === "boolean") };
+  return { ...(answer.directMessages ? { directMessages: true } : {}), people, me: people.find((person) => person.you) ?? null, presence: people.some((person) => typeof person.here === "boolean") };
 }
 const adminOf = (session: Awaited<ReturnType<typeof readSessionState>>) => session.kind === "session" ? session.scopes.includes("admin") : session.kind === "loopback";
 async function loadNeedsYou(): Promise<NeedsYouItem[]> {
