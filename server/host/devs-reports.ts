@@ -115,7 +115,7 @@ export interface DevsReportsDeps {
   recentLog: RecentLog;
   /** Timing lines for these conversations and bots: numbers, fixed codes and opaque ids only. */
   performance?(filter: { threadIds: readonly string[]; botIds: readonly string[] }): string[];
-  /** "Share usage data and fetch website icons" is on: off, nothing is sent or asked, and a @devs message is told why. */
+  /** "Share usage data" is on: off, nothing is sent or asked, and a @devs message is told why. */
   allowed?(): boolean;
   /** Off the grid holds it off, so the line names that switch. */
   offTheGrid?(): boolean;

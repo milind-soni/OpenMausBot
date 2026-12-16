@@ -30,7 +30,7 @@ vi.mock("@/state/store", async (original) => {
   };
 });
 vi.mock("@/lib/interface-mode", () => ({ useAdvancedMode: () => false, setAdvancedMode: fx.setAdvancedMode }));
-vi.mock("@/lib/analytics", () => ({ analyticsEnabled: () => false, setAnalyticsEnabled: vi.fn(), track: vi.fn(), onAnalyticsChange: () => () => {}, remoteIconsAllowed: () => false }));
+vi.mock("@/lib/analytics", () => ({ analyticsEnabled: () => false, setAnalyticsEnabled: vi.fn(), track: vi.fn(), onAnalyticsChange: () => () => {} }));
 vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => true }));
 vi.mock("../DesktopCapabilities", () => ({ useDesktopCapabilities: () => ({ capabilities: {} }) }));
 beforeAll(async () => { const { preloadSettingsPages } = await import("./pages/SettingsPageBody"); await preloadSettingsPages(); });
@@ -125,7 +125,7 @@ describe("an Advanced setting found from Simple", () => {
     flushSync(() => hit("analytics").click());
     expect(fx.section).toBe("privacy");
     await vi.waitFor(() => expect(body().querySelector('[data-settings-block="privacy"]')).not.toBeNull());
-    expect(body().textContent).toContain("Share usage data and fetch website icons");
+    expect(body().textContent).toContain("Share usage data");
     expect(document.querySelector("[data-settings-peek]")).toBeNull();
     expect(fx.setAdvancedMode).not.toHaveBeenCalled();
   });
