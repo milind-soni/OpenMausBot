@@ -271,8 +271,30 @@ describe("extension inputs", () => {
     };
     const pushed: unknown[] = [];
     const viewer = { options: { person: "p" }, push: (output: unknown) => { pushed.push(output); } };
-    return { events, opened, tab, host, pushed, viewer, destination };
+    return { events, opened, tab: destination, host, pushed, viewer, destination };
   }
+
+  it("drops a list when the active viewer changes during the read", async () => {
+    const { host, viewer, tab, pushed } = await fake();
+    let current = true;
+    const listing = extensionInput({ type: "extensions" }, host, viewer, tab, () => current);
+    current = false;
+    await listing;
+    expect(pushed).toEqual([]);
+  });
+
+  it("drains a pin write before hand-back and sends no late list", async () => {
+    const { host, viewer, tab, pushed, events } = await fake();
+    let resume!: () => void;
+    host.pinExtension = () => new Promise<void>((resolve) => { resume = () => { events.push("saved"); resolve(); }; });
+    const pin = extensionInput({ type: "pinExtension", id: A, pinned: true }, host, viewer, tab, () => host.control.canControl("p"));
+    await vi.waitFor(() => expect(resume).toBeDefined());
+    const release = host.control.release("p", async () => { events.push("released"); return true; });
+    resume();
+    await Promise.all([pin, release]);
+    expect(events).toEqual(["list", "saved", "released"]);
+    expect(pushed).toEqual([]);
+  });
 
   it("queues the popup behind work on the destination tab", async () => {
     const { host, viewer, tab, opened, destination } = await fake();
@@ -280,7 +302,7 @@ describe("extension inputs", () => {
     let resume!: () => void;
     const gate = new Promise<void>((resolve) => { resume = resolve; });
     const work = destination.control.system(() => gate);
-    const opening = extensionInput({ type: "openExtension", id: A, popup: true }, host, viewer, tab);
+    const opening = extensionInput({ type: "openExtension", id: A, popup: true }, host, viewer, tab, () => host.control.canControl("p"));
     try {
       await vi.waitFor(() => expect(queued).toHaveBeenCalled());
       expect(opened).toEqual([]);
@@ -298,7 +320,7 @@ describe("extension inputs", () => {
       await host.control.release("p", async () => true);
       return destination;
     };
-    await expect(extensionInput({ type: "openExtension", id: A, popup: true }, host, viewer, tab)).rejects.toThrow("Take control");
+    await expect(extensionInput({ type: "openExtension", id: A, popup: true }, host, viewer, tab, () => host.control.canControl("p"))).rejects.toThrow("Take control");
     expect(opened).toEqual([]);
   });
 
@@ -314,22 +336,22 @@ describe("extension inputs", () => {
 
   it("finds the extension to open without reading any icon", async () => {
     const { events, opened, tab, host, viewer } = await fake();
-    await extensionInput({ type: "openExtension", id: A }, host, viewer, tab);
-    await extensionInput({ type: "openExtension", id: A, popup: true }, host, viewer, tab);
+    await extensionInput({ type: "openExtension", id: A }, host, viewer, tab, () => host.control.canControl("p"));
+    await extensionInput({ type: "openExtension", id: A, popup: true }, host, viewer, tab, () => host.control.canControl("p"));
     expect(events).toEqual(["list", "list"]);
     expect(opened).toEqual([page, popup]);
   });
 
   it("reads the icons once on a pin change, after the pin is saved", async () => {
     const { events, tab, host, pushed, viewer } = await fake();
-    await extensionInput({ type: "pinExtension", id: A, pinned: true }, host, viewer, tab);
+    await extensionInput({ type: "pinExtension", id: A, pinned: true }, host, viewer, tab, () => host.control.canControl("p"));
     expect(events).toEqual(["list", "pin true true", "list with icons"]);
     expect(pushed).toEqual([{ type: "extensions", extensions: [{ id: A, name: "Vault", url: page, popup, icon }] }]);
   });
 
   it("still sends the icons with the list", async () => {
     const { events, tab, host, pushed, viewer } = await fake();
-    await extensionInput({ type: "extensions" }, host, viewer, tab);
+    await extensionInput({ type: "extensions" }, host, viewer, tab, () => host.control.canControl("p"));
     expect(events).toEqual(["list with icons"]);
     expect(pushed).toEqual([{ type: "extensions", extensions: [{ id: A, name: "Vault", url: page, popup, icon }] }]);
   });

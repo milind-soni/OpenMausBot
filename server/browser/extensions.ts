@@ -278,17 +278,25 @@ const OPENING = { readiness: "none", timeoutMs: 15_000, personExtension: true } 
 export async function extensionInput(
   message: Record<string, unknown>, host: ExtensionHost,
   viewer: { readonly options: { person: string }; push(output: { type: "extensions"; extensions: InstalledExtension[] }): void },
-  page: Pick<CdpPage, "navigate">,
+  active: ControlledTab & { page: Pick<CdpPage, "navigate"> },
+  controls: () => boolean,
 ): Promise<void> {
-  if (message.type === "extensions") return viewer.push({ type: "extensions", extensions: await host.extensions() });
+  const sendList = async () => {
+    const extensions = await host.extensions();
+    if (controls()) viewer.push({ type: "extensions", extensions });
+  };
+  if (message.type === "extensions") return sendList();
   // Open and pin need only the id and pages, so the lookup skips the icons. A pin change reads the full list once, after.
   const extension = (await host.extensions({ icons: false })).find((candidate) => candidate.id === message.id);
-  if (!extension || !host.control.canControl(viewer.options.person)) return;
+  if (!extension || !controls()) return;
   if (message.type === "pinExtension") {
-    await host.pinExtension(extension.id, message.pinned === true);
-    return viewer.push({ type: "extensions", extensions: await host.extensions() });
+    await host.control.human(viewer.options.person, active, async () => {
+      if (controls()) await host.pinExtension(extension.id, message.pinned === true);
+    });
+    if (controls()) await sendList();
+    return;
   }
-  if (message.popup !== true) return void await page.navigate(extension.url, OPENING);
+  if (message.popup !== true) return void await active.page.navigate(extension.url, OPENING);
   const tab = await host.openTab(null, viewer.options.person);
   await host.control.human(viewer.options.person, tab, () => tab.page.navigate(extension.popup ?? extension.url, OPENING));
 }
