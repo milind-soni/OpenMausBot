@@ -573,10 +573,11 @@ describe("official Antigravity runtime", () => {
       auth: { type: "oauth-personal" },
     });
     expect(readdirSync(join(acpDirectory, "omb-skills"))).toEqual([]);
+    expect(readdirSync(join(profileDirectory, "omb-skills"))).toEqual([]);
     expect(readdirSync(acpDirectory).filter((name) => name.endsWith(".tmp"))).toEqual([]);
   });
 
-  it.each(["antigravity-acp", "antigravity-acp/omb-skills"])("refuses a link at %s during profile preparation", async (path) => {
+  it.each(["antigravity-acp", "antigravity-acp/omb-skills", "omb-skills"])("refuses a link at %s during profile preparation", async (path) => {
     const fake = fakeRuntime();
     const runtime = await resolveAntigravityRuntime(fake.executable);
     const profileDirectory = join(fake.directory, "profile");
@@ -972,7 +973,7 @@ describe("Antigravity driver over shared ACP", () => {
     expect(readFileSync(spill("fake-acp-session"), "utf8")).toBe("full output of fake-acp-session");
     const dumpState = JSON.parse(readFileSync(dump, "utf8"));
     const turnSpawn = vi.mocked(procs.spawnCli).mock.calls.find((call) => call[2].cwd === fake.directory);
-    expect(turnSpawn?.[2].box).toMatchObject({ rw: [tokenDirectory], ro: [join(tokenDirectory, "omb-skills")] });
+    expect(turnSpawn?.[2].box).toMatchObject({ rw: [tokenDirectory], ro: [join(tokenDirectory, "omb-skills"), join(dirname(tokenDirectory), "omb-skills")] });
     expect(dumpState.argv).toEqual(process.platform === "linux" ? ["--uid="] : []);
     expect(dumpState.env.GEMINI_HOME).toBe(antigravityProfileDirectory(instanceId));
     expect(dumpState.env.GEMINI_API_KEY).toBeUndefined();
