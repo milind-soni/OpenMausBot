@@ -1,8 +1,10 @@
 import { openInboxWork } from "@/state/inbox";
 import { useStoreSelector } from "@/state/store-select";
-import { Share, BookmarkPlus, Code, Copy, Eye, Pencil, Pin, PinOff, RefreshCw, Reply, Square, Volume2 } from "lucide-react";
+import { Share, BookmarkPlus, Code, Copy, Download, Eye, Pencil, Pin, PinOff, RefreshCw, Reply, Square, Volume2 } from "lucide-react";
 import { copyText } from "@/lib/copy-text";
+import { downloadMarkdownTranscript, formatReplyMarkdown, replyFilename } from "@/lib/export-transcript";
 import { t } from "@/lib/i18n";
+import { isLiveReply } from "@/state/live-reply";
 import { useContext } from "react";
 import type { ConfigStatus, Group, Message, useStore } from "@/state/store";
 import { ACTION_ICON, type MessageMenuItem } from "@/components/MessageActions";
@@ -75,6 +77,7 @@ export function useBotMessageMenu({
   onToggleRaw,
   onRegenerate,
   pin,
+  reply,
 }: {
   text: string;
   botId?: string;
@@ -90,6 +93,7 @@ export function useBotMessageMenu({
   onToggleRaw: () => void;
   onRegenerate?: () => void;
   pin?: PinAction;
+  reply?: { author: string; at: number };
 }): MessageMenuItem[] {
   const speak = useSpeakAction({ text, botId, messageId, voiceId, playbackRate, tts, localVoice });
   const teamMemory = useTeamMemoryItem(text, messageId, botId, threadId);
@@ -112,6 +116,14 @@ export function useBotMessageMenu({
       icon: viewRaw ? <Eye {...ACTION_ICON} /> : <Code {...ACTION_ICON} />,
       label: t(viewRaw ? "chat.showRenderedMarkdown" : "chat.showRawMarkdown"),
       onSelect: onToggleRaw,
+    });
+  }
+  if (reply && text.trim() && !isLiveReply({ id: messageId })) {
+    items.push({
+      key: "download",
+      icon: <Download {...ACTION_ICON} />,
+      label: t("chat.export.download"),
+      onSelect: () => downloadMarkdownTranscript(replyFilename(reply.author, reply.at), formatReplyMarkdown({ text, ...reply })),
     });
   }
   if (onRegenerate) items.push({ key: "regenerate", icon: <RefreshCw {...ACTION_ICON} />, label: t("chat.regenerate"), onSelect: onRegenerate, idleOnly: true });
