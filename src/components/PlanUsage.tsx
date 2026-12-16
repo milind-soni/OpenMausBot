@@ -187,8 +187,7 @@ function usePlanUsage() {
       setNow(Date.now());
     } catch (cause) {
       if (read !== latestRead.current) return;
-      const quiet = reason === "background";
-    if (quiet && cloudAsleep()) {
+      if (quiet && cloudAsleep()) {
         readAt.current = 0;
         return;
       }
