@@ -945,6 +945,7 @@ describe("steer-queue e2e (fake ACP fleet)", () => {
     const port = await freePortBlock([0, 1]);
     base = `http://127.0.0.1:${port}`;
     const env: NodeJS.ProcessEnv = {
+      ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}),
       HOME: home,
       USERPROFILE: home,
       OMB_PORT: String(port),

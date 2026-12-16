@@ -6,6 +6,7 @@ import { chmodSync, lstatSync } from "node:fs";
 import { join } from "node:path";
 
 import { EMAIL_FILE, EMAIL_KEY_FILE } from "../../email/store.ts";
+import { ICLOUD_CALENDAR_FILE, ICLOUD_CALENDAR_KEY_FILE } from "../../icloud-calendar/store.ts";
 import type { DoctorCheck } from "../types.ts";
 
 export const SECRET_FILES = [
@@ -14,8 +15,12 @@ export const SECRET_FILES = [
   "logins-key", "logins.json.enc", "member-secrets.json.enc",
   // The mailbox store's key unseals every saved mailbox password, and the blob is those passwords.
   EMAIL_KEY_FILE, EMAIL_FILE,
+  // The iCloud Calendar store's key unseals its app-specific password, and the blob is that password.
+  ICLOUD_CALENDAR_KEY_FILE, ICLOUD_CALENDAR_FILE,
   // Plaintext OAuth tokens for the MCP servers a person signed in to.
   "mcp-oauth.json",
+  // The same sign-ins sealed by the packaged desktop app.
+  "mcp-oauth.sealed",
   // A "Sign in with Boat" connection, where the app is run from source.
   "boat-sign-in.json",
 ] as const;

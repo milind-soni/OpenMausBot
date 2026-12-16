@@ -156,6 +156,31 @@ describe("Grok Build engine", () => {
     expect(log().filter((entry) => entry.call === "resume").map((entry) => entry.agentId)).toEqual([started!.sessionId]);
   });
 
+  it("removes the built-in tools a bot excludes, on a new session and on a resumed one", async () => {
+    await start({ CURSOR_API_KEY: "key_paid_account_p2p2" });
+    const selection = { allow: ["native:*"], deny: ["native:generateImage", "native:task"] };
+    await turn("First.", { toolScope: selection });
+    expect(log().find((entry) => entry.call === "create")).toMatchObject({ disallowedTools: ["generateImage", "task"], tools: null });
+
+    const started = recorder!.events.find((event) => event.type === "session.started") as { sessionId: string } | undefined;
+    await instance!.adapter.stopAll();
+    await instance!.adapter.sendTurn({ threadId: "thread-1", text: "Second.", cwd: scratch, approvalMode: "full", model: "composer-2.5", resumeCursor: started!.sessionId, toolScope: selection });
+    await recorder!.until((event) => event.type === "turn.completed" && recorder!.events.filter((e) => e.type === "turn.completed").length === 2, 20_000);
+    expect(log().find((entry) => entry.call === "resume")).toMatchObject({ agentId: started!.sessionId, disallowedTools: ["generateImage", "task"] });
+  });
+
+  it("offers only the built-in tools an Allow list names, beside the servers the turn mounts", async () => {
+    await start({ CURSOR_API_KEY: "key_paid_account_p2p2" });
+    await turn("First.", { toolScope: { allow: ["native:read", "native:edit"] } });
+    expect(log().find((entry) => entry.call === "create")).toMatchObject({ tools: ["read", "edit"], disallowedTools: null, mcpServers: [] });
+
+    await turn("Second.", { threadId: "thread-2", toolScope: { allow: ["native:read", "mcp:agents:list_bots"] }, integrations: { agents: { command: "node", args: ["agents"], env: {} } } });
+    expect(log().filter((entry) => entry.call === "create").at(-1)).toMatchObject({ tools: ["read", "mcp"], mcpServers: ["agents"] });
+
+    await turn("Third.", { threadId: "thread-3", toolScope: { deny: ["native:*"] } });
+    expect(log().filter((entry) => entry.call === "create").at(-1)).toMatchObject({ tools: [], disallowedTools: null });
+  });
+
   it("closes a reset session in the shared bridge process, which holds its memory otherwise", async () => {
     await start({ CURSOR_API_KEY: "key_from_settings_ab12" });
     // Two threads share one bridge process: the same spawn contract, different folders (a host never holds two
