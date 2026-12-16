@@ -3,19 +3,25 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { MAX_UNTRACKED_FILE_BYTES } from "./checkpoints-excludes.ts";
-import { CHECKPOINTS_DIR, release, snapshot } from "./checkpoints.ts";
+import { CHECKPOINTS_DIR, diffWorkingTree, prime, release, snapshot } from "./checkpoints.ts";
+import { isKept, keep, putBack } from "./checkpoints-keep.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 
-const hooks = vi.hoisted(() => ({ mode: "large", checked: 0, listings: 0, onListing: null as null | (() => void) }));
+const hooks = vi.hoisted(() => ({ mode: "large", checked: 0, listings: 0, onListing: null as null | (() => void), onStat: null as null | (() => Promise<void>), active: 0, peak: 0, scanSpawned: false, scanTimeout: null as null | (() => void) }));
 const paddingPath = Array.from({ length: 12 }, () => "x".repeat(249)).join("/");
 
-vi.mock("node:fs", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("node:fs")>();
-  const lstatSync: typeof actual.lstatSync = ((...args: Parameters<typeof actual.lstatSync>) => {
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  const lstat = (async (...args: Parameters<typeof actual.lstat>) => {
     if (String(args[0]).endsWith("x".repeat(249))) hooks.checked += 1;
-    return actual.lstatSync(...args);
-  }) as typeof actual.lstatSync;
-  return { ...actual, lstatSync };
+    hooks.active += 1;
+    hooks.peak = Math.max(hooks.peak, hooks.active);
+    try {
+      await hooks.onStat?.();
+      return await actual.lstat(...args);
+    } finally { hooks.active -= 1; }
+  }) as typeof actual.lstat;
+  return { ...actual, lstat };
 });
 
 vi.mock("node:child_process", async (importOriginal) => {
@@ -24,6 +30,7 @@ vi.mock("node:child_process", async (importOriginal) => {
     const command = args[1] as string[];
     if (args[0] !== "git" || command.length !== 4 || command[0] !== "ls-files" || !command.includes("--others")) return actual.spawn(...args);
     hooks.listings += 1;
+    hooks.scanSpawned = true;
     const script = hooks.mode === "large" ? `
       const { once } = require("node:events");
       const { execFileSync } = require("node:child_process");
@@ -35,7 +42,7 @@ vi.mock("node:child_process", async (importOriginal) => {
           if (!process.stdout.write(listing.subarray(offset, offset + 3))) await once(process.stdout, "drain");
         }
       })().catch(() => { process.exitCode = 1; });
-    ` : hooks.mode === "held" ? "setInterval(() => {}, 1000)" : hooks.mode === "truncated" ? 'process.stdout.write("unfinished")'
+    ` : hooks.mode === "metadata" ? 'process.stdout.write("source.txt\\0".repeat(20))' : hooks.mode === "held" ? "setInterval(() => {}, 1000)" : hooks.mode === "truncated" ? 'process.stdout.write("unfinished")'
       : 'process.stdout.write("source.txt\\0"); process.exitCode = 1';
     const child = actual.spawn(process.execPath, ["-e", script, ...command], args[2]);
     if (hooks.onListing) queueMicrotask(hooks.onListing);
@@ -46,7 +53,7 @@ vi.mock("node:child_process", async (importOriginal) => {
 
 const scratch: string[] = [];
 afterAll(async () => { for (const cwd of scratch) await removeTempDir(cwd); });
-afterEach(() => { hooks.mode = "large"; hooks.checked = 0; hooks.listings = 0; hooks.onListing = null; });
+afterEach(() => { hooks.mode = "large"; hooks.checked = 0; hooks.listings = 0; hooks.onListing = null; hooks.onStat = null; hooks.active = 0; hooks.peak = 0; hooks.scanSpawned = false; hooks.scanTimeout = null; vi.restoreAllMocks(); });
 
 function workspace() {
   const cwd = mkdtempSync(join(tmpdir(), "omb-listing-"));
@@ -68,7 +75,7 @@ describe("streamed untracked paths", () => {
     expect(first).toMatch(/^[0-9a-f]{40}$/);
     expect(hooks.checked).toBe(6000);
     sparse("later-模型");
-    expect(await snapshot(bot, cwd, "later")).toBe(first);
+    expect(await snapshot(bot, cwd, "later")).toMatch(/^[0-9a-f]{40}$/);
     expect(hooks.checked).toBeGreaterThanOrEqual(12000);
     expect(hooks.listings).toBeGreaterThanOrEqual(2);
     const entries = await import("node:fs/promises").then(({ readdir }) => readdir(join(CHECKPOINTS_DIR, bot)));
@@ -87,6 +94,65 @@ describe("streamed untracked paths", () => {
     hooks.mode = "large";
     hooks.onListing = null;
     expect(await snapshot(bot, cwd, "after cancellation")).toMatch(/^[0-9a-f]{40}$/);
+    await release(bot, cwd, "drain");
+  });
+
+  it.each(["snapshot", "prime", "diff", "putBack"])("keeps history usable after a scan timeout during %s", async (operation) => {
+    const { cwd, bot } = workspace();
+    hooks.mode = "large";
+    const hash = await snapshot(bot, cwd, "saved");
+    expect(await keep(bot, cwd, "saved", hash!)).toBe(true);
+    const realTimeout = globalThis.setTimeout;
+    vi.spyOn(globalThis, "setTimeout").mockImplementation(((callback: () => void, delay?: number) => {
+      if (hooks.scanSpawned && delay === 120_000) {
+        hooks.scanSpawned = false;
+        hooks.scanTimeout = callback;
+      }
+      return realTimeout(callback, delay);
+    }) as typeof setTimeout);
+    hooks.mode = "held";
+    hooks.onListing = () => hooks.scanTimeout!();
+    if (operation === "snapshot") for (let attempt = 0; attempt < 4; attempt++) expect(await snapshot(bot, cwd, "timeout")).toBeNull();
+    if (operation === "prime") expect(await prime(bot, cwd)).toBe(false);
+    if (operation === "diff") expect(await diffWorkingTree(bot, cwd, hash!)).toBeNull();
+    if (operation === "putBack") expect(await putBack(bot, "saved", "undo", ["source.txt"])).toEqual({ ok: false, reason: "failed" });
+    expect(await isKept(bot, "saved")).toBe(true);
+    hooks.mode = "large";
+    hooks.onListing = null;
+    writeFileSync(join(cwd, "source.txt"), "edited");
+    expect(await putBack(bot, "saved", "after-timeout", ["source.txt"])).toEqual({ ok: true });
+    expect(readFileSync(join(cwd, "source.txt"), "utf8")).toBe("source");
+    expect(await snapshot(bot, cwd, "recovered")).toMatch(/^[0-9a-f]{40}$/);
+    await release(bot, cwd, "drain");
+  });
+
+  it.each(["abort", "timeout"])("responds to %s while async metadata is stalled, with at most four checks active", async (mode) => {
+    const { cwd, bot } = workspace();
+    const controller = new AbortController();
+    let enter!: () => void, unblock!: () => void;
+    const entered = new Promise<void>((resolve) => { enter = resolve; });
+    const metadata = new Promise<void>((resolve) => { unblock = resolve; });
+    const realTimeout = globalThis.setTimeout;
+    vi.spyOn(globalThis, "setTimeout").mockImplementation(((callback: () => void, delay?: number) => {
+      if (hooks.scanSpawned && delay === 120_000) {
+        hooks.scanSpawned = false;
+        hooks.scanTimeout = callback;
+      }
+      return realTimeout(callback, delay);
+    }) as typeof setTimeout);
+    hooks.onStat = () => { enter(); return metadata; };
+    hooks.mode = "metadata";
+    const capture = snapshot(bot, cwd, "stalled", controller.signal);
+    await entered;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(hooks.peak).toBe(4);
+    if (mode === "abort") controller.abort();
+    else hooks.scanTimeout!();
+    expect(await capture).toBeNull();
+    expect(hooks.active).toBe(4);
+    hooks.onStat = null;
+    unblock();
+    expect(await snapshot(bot, cwd, "recovered")).toMatch(/^[0-9a-f]{40}$/);
     await release(bot, cwd, "drain");
   });
 

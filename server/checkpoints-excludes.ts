@@ -1,5 +1,6 @@
 import { lstatSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { lstat } from "node:fs/promises";
+import { join, sep } from "node:path";
 
 const CACHE_TAG = "CACHEDIR.TAG";
 export const MAX_UNTRACKED_FILE_BYTES = 100 * 1024 * 1024;
@@ -25,21 +26,30 @@ function cacheDirsIn(cwd: string, listing: string): string[] {
   return [...dirs].sort();
 }
 
-export function oversizedFile(cwd: string, path: string): boolean {
+export async function oversizedFile(cwd: string, path: Buffer): Promise<boolean> {
   try {
-    const stat = lstatSync(join(cwd, path));
+    const stat = await lstat(Buffer.concat([Buffer.from(cwd + sep), path]));
     return stat.isFile() && stat.size > MAX_UNTRACKED_FILE_BYTES;
-  } catch {
-    return false;
+  } catch (error) {
+    if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return false;
+    throw error;
   }
 }
 
-export function checkpointExcludes(cwd: string, tags: string, untracked: string | readonly string[], known: readonly string[] = [], includeOversized: readonly string[] = []): string[] {
-  const paths = new Set(cacheDirsIn(cwd, tags));
-  const included = new Set(includeOversized);
-  for (const path of [...(typeof untracked === "string" ? untracked.split("\0") : untracked), ...known]) {
-    if (!path || /[\r\n]/.test(path)) continue;
-    if (path.endsWith("/") ? cacheTagged(cwd, path) : !included.has(path) && oversizedFile(cwd, path)) paths.add(path);
+export function checkpointExcludes(cwd: string, tags: string, untracked: readonly Buffer[], known: readonly Buffer[] = []): Buffer[] {
+  const paths = new Map<string, Buffer>(cacheDirsIn(cwd, tags).map((path) => [Buffer.from(path).toString("hex"), Buffer.from(path)]));
+  for (const path of untracked) paths.set(path.toString("hex"), path);
+  for (const path of known) {
+    if (path[path.length - 1] === 47 && cacheTagged(cwd, path.toString("utf8"))) paths.set(path.toString("hex"), path);
   }
-  return [...paths].sort();
+  return [...paths.values()].sort(Buffer.compare);
+}
+
+export function excludedFromMessage(message: string): Buffer[] {
+  const encoded = /^Checkpoint-Excluded: ([A-Za-z0-9+/=]+)$/m.exec(message)?.[1];
+  return encoded ? Buffer.from(encoded, "base64").toString("ascii").split("\n").filter(Boolean).map((path) => Buffer.from(path, "hex")) : [];
+}
+
+export function excludedMessage(paths: readonly Buffer[]): string {
+  return paths.length ? `\n\nCheckpoint-Excluded: ${Buffer.from(paths.map((path) => path.toString("hex")).join("\n")).toString("base64")}` : "";
 }
