@@ -30,12 +30,10 @@ import type { GroupGoalRunCardData } from "../shared/group-goal-run.ts";
 import { tagsEveryone } from "../shared/everyone-mention.ts"; import { resolveMentions } from "../shared/room-mentions.ts"; import { departmentMentions, taggableDepartments } from "../shared/department-mention.ts";
 import type { HandedState } from "./delta-context.ts"; import { archivedOnResult } from "./host/finished-work.ts";
 import type { AgentPart, PartPair, RoomPart } from "./package-parts.ts";
-import type {
-  BotActivity, GroupDefaultResponder, GroupTask as GroupTaskRecord,
-  TaskClosedBy, TaskOpenedBy, TaskUsage, WireBot, WireGroup,
-  WireMessage, WireTask, BotProject as BotProjectRecord,
+import {
+  type BotActivity, type GroupDefaultResponder, type GroupTask as GroupTaskRecord, type TaskClosedBy, type TaskOpenedBy, type TaskUsage,
+  type WireBot, type WireGroup, type WireMessage, type WireTask, type BotProject as BotProjectRecord, movesThreadToTop, nextOpenThread,
 } from "../shared/wire.ts";
-import { movesThreadToTop, nextOpenThread } from "../shared/wire.ts";
 import { parseConnectorTools } from "./connector-tools.ts"; import { recoverThreadGrantsOnce, rewriteGrantLists, type GrantRewrite } from "./always-allow.ts";
 import { sameModelSelection } from "../shared/thread-model.ts";
 import { initialGreetingMessage } from "./initial-greeting.ts"; import { createDefaultBot, defaultBotRefusal, type DefaultBotIntro } from "./default-bot.ts";
@@ -775,7 +773,7 @@ export class Store {
     setup?: {
       bulletin?: string;
       defaultResponder?: GroupDefaultResponder;
-      completed?: boolean; id?: string; threadId?: string; defaultKind?: GroupRecord["defaultKind"]; crossDepartment?: boolean;
+      peopleOnly?: true; completed?: boolean; id?: string; threadId?: string; defaultKind?: GroupRecord["defaultKind"]; crossDepartment?: boolean;
     },
   ): GroupRecord {
     this.rememberSections([section]);
@@ -786,14 +784,13 @@ export class Store {
       threadId,
       name,
       memberIds,
-      defaultResponder: dm
-        ? { kind: "mentions" }
-        : normalizeGroupDefaultResponder(setup?.defaultResponder, memberIds, false),
+      defaultResponder: dm ? { kind: "mentions" } : normalizeGroupDefaultResponder(setup?.defaultResponder, memberIds, false),
       bulletin: setup?.bulletin ?? "",
       unread: false,
       createdAt,
       dm: dm || undefined,
       busyBotId: null,
+      ...(setup?.peopleOnly ? { peopleOnly: true } : {}),
       section, ...(setup?.defaultKind ? { defaultKind: setup.defaultKind } : {}), ...(setup?.crossDepartment ? { crossDepartment: true } : {}),
     };
     if (!dm) {
@@ -1975,14 +1972,14 @@ export class Store {
     };
   }
 
-  patchTask(botId: string, threadId: string, patch: TaskPatch, options: { turnEnd?: true } = {}): TaskRecord | null {
+  patchTask(botId: string, threadId: string, patch: TaskPatch, options: { turnEnd?: true; botAlwaysAllow?: string[] } = {}): TaskRecord | null {
     const bot = this.own(botId);
     const task = this.taskByThread(botId, threadId);
     if (!bot || !task) return null;
     if (patch.projectId !== undefined && !this.project(botId, patch.projectId)) return null;
     const revocation = keptRevocation(threadApproval(task, bot), threadApproval({ ...task, ...patch }, bot), patch);
     this.commitBotChange(bot, "the thread change", threadChanged(task), () => {
-      for (const key of TASK_PATCH_FIELDS) if (Object.hasOwn(patch, key)) Object.assign(task, { [key]: structuredClone(patch[key]) });
+      if (options.botAlwaysAllow && patch.alwaysAllow) bot.alwaysAllow = structuredClone(options.botAlwaysAllow); for (const key of TASK_PATCH_FIELDS) if (Object.hasOwn(patch, key)) Object.assign(task, { [key]: structuredClone(patch[key]) });
       if (patch.title !== undefined) { task.titleMode = patch.titleMode ?? "manual"; this.taskTitleChanges.set(task, Symbol()); }
       if (patch.unread !== undefined && !Object.prototype.hasOwnProperty.call(patch, "heldUnread")) delete task.heldUnread;
       if (task.snoozedUntil === 0 && patch.unread === true) task.snoozedUntil = undefined;
