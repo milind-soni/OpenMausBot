@@ -97,6 +97,16 @@ describe("the budget", () => {
     expect(busy.shuts).toBe(1);
     expect(budget.open).toBe(1);
   });
+
+  it("counts each opening's wait from when it asked, not from its turn in the queue", async () => {
+    const busy = holder("busy", false, 1);
+    budget = new InstanceBudget(1, () => busy, 150);
+    await budget.admit("busy");
+    const started = Date.now();
+    const refused = await Promise.all(["one", "two", "three"].map((id) => failure(budget.admit(id))));
+    expect(refused.map((one) => one.error.code)).toEqual(["engine_unavailable", "engine_unavailable", "engine_unavailable"]);
+    expect(Date.now() - started).toBeLessThan(400);
+  });
 });
 
 describe("a normal machine", () => {
@@ -154,9 +164,9 @@ describe("a small box", () => {
   });
 
   it("refuses, plainly and retryably, only when every instance stays busy past the wait", async () => {
-    const e = engine(1 * GiB, { budgetWaitMs: 300 });
+    const e = engine(1 * GiB, { budgetWaitMs: 200 });
     const [busy, next] = await Promise.all([e.forBot("busy"), e.forBot("next")]);
-    const running = failure(busy.run(LONG_QUERY, { ...bot, timeoutMs: 3_000 }));
+    const running = failure(busy.run(LONG_QUERY, { ...bot, timeoutMs: 1_000 }));
     await expect.poll(() => isOpen(busy)).toBe(true);
     const refused = await failure(next.run("SELECT 1", bot));
     expect(refused.error).toMatchObject({ code: "engine_unavailable", retryable: true });

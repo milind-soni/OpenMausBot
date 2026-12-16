@@ -45,7 +45,8 @@ export class InstanceBudget {
   }
 
   admit(botId: string): Promise<void> {
-    const turn = this.queue.then(() => this.admitNow(botId));
+    const deadline = Date.now() + this.waitMs;
+    const turn = this.queue.then(() => this.admitNow(botId, deadline));
     this.queue = turn.catch(() => undefined);
     return turn;
   }
@@ -60,8 +61,7 @@ export class InstanceBudget {
     for (const wake of this.waiters) wake();
   }
 
-  private async admitNow(botId: string): Promise<void> {
-    const deadline = Date.now() + this.waitMs;
+  private async admitNow(botId: string, deadline: number): Promise<void> {
     const wontClose = new Set<string>();
     for (;;) {
       if (this.held.has(botId) || this.held.size < this.slots) {
