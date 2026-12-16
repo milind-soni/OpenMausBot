@@ -95,3 +95,23 @@ it("a member links a Telegram account without access to the team token or group 
   await press("Open Telegram");
   expect(f.open).toHaveBeenCalledWith("https://t.me/TestMausBot?start=fixture");
 });
+
+it("links the selected shared bot and confirms before disconnecting a team", async () => {
+  const status = { team: true, manager: true, state: "connected", username: "TestMausBot", account: "@owner",
+    groupBots: [{ id: "one", name: "One" }, { id: "two", name: "Two" }] };
+  const requests: unknown[] = [];
+  f.api.mockImplementation(async (path: string, init?: RequestInit) => {
+    if (path !== "/api/telegram") return { apps };
+    if (init?.method === "POST") requests.push(JSON.parse(String(init.body)));
+    return status;
+  });
+  await show();
+  const select = host.querySelector("select")!;
+  act(() => { select.value = "two"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+  await press("Link a group");
+  expect(requests).toEqual([{ action: "group", botId: "two" }]);
+  await press("Disconnect team bot");
+  expect(requests).toHaveLength(1);
+  await press("Disconnect team bot");
+  expect(requests[1]).toEqual({ action: "removeBot" });
+});

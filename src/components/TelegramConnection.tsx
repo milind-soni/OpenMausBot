@@ -9,6 +9,7 @@ import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
 import type { TelegramIssue, TelegramStatus } from "../../shared/telegram";
 import { EMAIL_FIELD, EMAIL_PILL } from "./EmailMailbox";
+import { Select } from "./Select";
 import { ServiceIcon } from "./ServiceIcon";
 
 const errors: Record<TelegramIssue, LocaleKey> = {
@@ -173,9 +174,9 @@ export function TelegramConnection({ status, update, openUrl }: {
             </div>
           ) : botId ? (
             <div className="mt-3 flex flex-wrap items-center gap-2">
-              {status.team && <select className={EMAIL_FIELD + " max-w-xs"} aria-label={t("telegram.groupBot")} value={botId} onChange={event => setChosen(event.target.value)}>
+              {status.team && <Select size="sm" className="w-full max-w-xs" disabled={busy} aria-label={t("telegram.groupBot")} value={botId} onChange={event => setChosen(event.target.value)}>
                 {choices.map(bot => <option value={bot.id} key={bot.id}>{bot.name}</option>)}
-              </select>}
+              </Select>}
               <button type="button" className={EMAIL_PILL} disabled={busy} onClick={() => void act("group")}>{t("telegram.addGroup")}</button>
             </div>
           ) : <p className="mt-2">{t("telegram.needShared")}</p>}
