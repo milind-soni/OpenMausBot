@@ -126,7 +126,7 @@ export interface AutomationReportDeps {
   wrote(bot: BotRecord, threadId: string): void;
   /** `run`: the routine run this notice reports on. */
   notify(kind: "done" | "question", bot: BotRecord, threadId: string, detail: string, run: RoutineRun): void;
-  /** Set only when unattended work is on. Absent, a routine question is asked every run, as before. */
+  /** Set only when unattended work is on. */
   unattended?: UnattendedWork;
   /** A run that delivers to the brief completed: its answer is the brief's to read. */
   brief?(run: RoutineRun, turnId?: string): void;

@@ -215,7 +215,7 @@ describe("unattended work", () => {
     expect(work.consider(overflow).action).toBe("leave");
     const question = store.appendMessage(bot.threadId, {
       role: "bot", kind: "text", text: overflow.question,
-      automation: { routineId: overflow.routineId, runId: overflow.runId, name: overflow.routineName, trigger: "schedule", executionThreadId: "exec", needsYou: true, question: overflow.question },
+      automation: { routineId: overflow.routineId, runId: overflow.runId, name: overflow.routineName, trigger: "schedule", executionThreadId: "exec", scheduledFor: 0, needsYou: true, question: overflow.question },
     });
 
     store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "I granted analytics access" });
@@ -490,7 +490,7 @@ describe("routine reports under the policy", () => {
       if (opened.action !== "post") throw new Error("expected a blocker");
       const question = store.appendMessage(bot.threadId, {
         role: "bot", kind: "text", text: opened.text,
-        automation: { routineId: routine.id, runId: "run-1", name: routine.name, trigger: "schedule", executionThreadId: "exec", needsYou: true },
+        automation: { routineId: routine.id, runId: "run-1", name: routine.name, trigger: "schedule", executionThreadId: "exec", scheduledFor: 0, needsYou: true },
       });
       work.attached(opened.blockerId, question.id);
       const owner = { kind: "loopback", scopes: [] } as const;
