@@ -9,8 +9,10 @@ import { createInterface } from "node:readline";
 import nativeText from "./native-text.cjs";
 import { createPointerHelper } from "./point-helper.mjs";
 import { createPointCard } from "./point-panels.mjs";
+import { createPointRecording } from "./point-recording.mjs";
 import { createPointRoute } from "./point-route.mjs";
 import { screenPick } from "./point-protocol.mjs";
+import { DEFAULT_VOICE_MODEL } from "./voice-models.mjs";
 import { createPointVoice } from "./point-voice.mjs";
 
 export const POINT_PAGE = "/point";
@@ -95,8 +97,8 @@ export function pointerHelperPath({ packaged, resourcesPath, build }) {
  * reply, in the person's browser.
  */
 export function createPointAndAsk({ BrowserWindow, screen, request, origin, available, helperPath, isTrusted, openAccessibility, openScreenRecording = () => false, openExternal = () => {}, openLink = () => {}, spawn = spawnProcess, ownerPid = process.pid,
-  t = nativeText.englishText.t, log = () => {}, setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now, env = process.env, packaged = true, tmpdir = os.tmpdir(), localVoice = null, speech = null, voiceInUse = () => false }) {
-  let flag = false, known = false, accessibility = false, screenRecording = false, askedScreen = false, flagTimer = null, flagTries = 0, accessWatch = null, closed = false;
+  t = nativeText.englishText.t, log = () => {}, setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now, env = process.env, packaged = true, tmpdir = os.tmpdir(), localVoice = null, speech = null, voiceInUse = () => false, changed = () => {} }) {
+  let flag = false, known = false, runs = false, accessibility = false, screenRecording = false, askedScreen = false, flagTimer = null, flagTries = 0, accessWatch = null, closed = false;
   let look = { accent: "#1084fe", dark: false, bot: "" }, pictures = null, swept = false, captures = 0, cardWindow = null;
   /** This side's own number for each capture: the helper counts again from 1 each time it starts. */
   const numbers = new Map();
@@ -126,6 +128,8 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
       } else if (channel === "point-card:allow-screen") {
         askedScreen = true;
         helper.send("ask-screen-access");
+      } else if (channel === "point-card:voice-cancel") {
+        void localVoice?.act("cancel", DEFAULT_VOICE_MODEL);
       } else if (channel === "point-card:dictate") {
         const win = card.window();
         if (win && localVoice && value === true) localVoice.start(win, {});
@@ -137,12 +141,25 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
   });
   const route = createPointRoute({
     BrowserWindow, origin, setTimer, clearTimer, log, cardOpen: () => card.isOpen(), onMain: () => helper.send("clear"),
-    toCard: { capture: (event, view) => card.add(event, view), picture: view => card.send("point-card:picture", view), words: view => card.send("point-card:words", view) },
+    toCard: { capture: (event, view, kind) => card.add(event, view, kind), picture: view => card.send("point-card:picture", view), words: view => card.send("point-card:words", view) },
   });
   const voice = localVoice && speech
     ? createPointVoice({ voice: localVoice, speech, voiceInUse, setTimer, clearTimer, onWords: (id, said) => route.words({ id, said }),
-      onPreparing: (percent) => { const win = card.window(); if (win && !win.isDestroyed()) win.webContents.send("point-card:voice-ready", { percent }); } })
+      // The refused mic is said once, so it waits until the input is seen with it.
+      onError: reason => (reason === "permission" ? card.sendUntilSeen : card.send)("point-card:voice-error", { reason }),
+      onPreparing: (percent, megabytes) => { const win = card.window(); if (win && !win.isDestroyed()) win.webContents.send("point-card:voice-ready", percent === null ? { percent } : { percent, megabytes }); } })
     : null;
+  const recording = createPointRecording({
+    helper: { send: (type, fields) => helper.send(type, fields) }, speech, voice: localVoice, voiceInUse, tmpdir, ownerPid, log, setTimer, clearTimer,
+    stop: () => t("native.point.stopRecording"),
+    // Asked as a picture's Allow asks: macOS's own dialog once, then its pane; a grant starts a fresh helper.
+    noScreenAccess: () => { askedScreen = true; helper.send("ask-screen-access"); },
+    deliver: (made) => {
+      const id = ++captures;
+      const at = screen.getCursorScreenPoint?.() ?? { x: 0, y: 0 };
+      route.capture({ point: at }, { ...made, id }, "recording");
+    },
+  });
   /** The input's own mic stops with the input. */
   function stopCardMic() {
     const win = card.window();
@@ -163,9 +180,10 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
       card.prepare();
       // A helper that started again forgets the hold it had: a recording for it is dropped.
       voice?.cancelled();
+      recording.reset();
     },
     onEvent: event => {
-      if (voice?.event(event)) return;
+      if (voice?.event(event) || recording.event(event)) return;
       switch (event.type) {
         case "ready":
           accessibility = event.accessibility;
@@ -205,6 +223,9 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
         case "cancel":
           voice?.cancelled();
           break;
+        case "triple-tap":
+          recording.toggle();
+          break;
         case "allow":
           openAccessibility();
           watchAccess();
@@ -230,9 +251,13 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
   }
 
   function apply() {
-    if (!closed && known && flag && available()) {
+    const on = !closed && known && flag && available();
+    // The app's menu offers "Point at something" only while Show and tell runs.
+    if (on !== runs) { runs = on; changed(); }
+    if (on) {
       helper.start();
     } else {
+      recording.close();
       card.close();
       helper.stop();
       route.clear();
@@ -265,14 +290,17 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
     void readFlag();
   }
 
-  // Development only: with holds simulated, each line of the file (a FIFO) at OMB_POINT_DEV_INPUT is one dev-hold.
+  // Development only: with holds simulated, each line of the file (a FIFO) at OMB_POINT_DEV_INPUT is one dev-hold,
+  // `{"record":true}` in place of a triple tap, or `{"area":{x,y,width,height}}` for a box dragged with the area keys.
   if (devArgs.includes("--dev-simulated") && env.OMB_POINT_DEV_INPUT) {
     const input = createReadStream(env.OMB_POINT_DEV_INPUT, { encoding: "utf8" });
     input.on("error", error => log(`point dev input: ${error?.message ?? error}`));
     createInterface({ input }).on("line", text => {
       try {
-        const { phase, x, y } = JSON.parse(text);
-        helper.send("dev-hold", { phase, x, y });
+        const { phase, x, y, record, area } = JSON.parse(text);
+        if (record === true) recording.toggle();
+        else if (area) helper.send("dev-area", area);
+        else helper.send("dev-hold", { phase, x, y });
       } catch {}
     });
   }
@@ -299,12 +327,17 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
     refresh: reread,
     /** Another shortcut took the keys (the talk shortcut): a hold going on ends without opening anything. */
     cancel: () => void helper.send("cancel"),
+    /** Whether the app's menu offers "Point at something". */
+    running: () => runs,
+    /** The app's menu: the crosshair shows without the keys, to click a spot or drag a box. */
+    pointAt: () => { if (runs) helper.send("point-at"); },
     close() {
       closed = true;
       if (flagTimer) clearTimer(flagTimer);
       if (accessWatch) clearTimer(accessWatch);
       flagTimer = accessWatch = null;
       voice?.close();
+      recording.close();
       helper.stop();
       route.clear();
       card.destroy();

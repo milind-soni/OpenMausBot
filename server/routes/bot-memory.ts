@@ -23,6 +23,7 @@ import {
   type MemoryJournalEntry,
 } from "../memory-journal.ts";
 import { upkeepEnabled, type MemoryUpkeep } from "../memory-upkeep.ts";
+import { refusalBody } from "../user-errors.ts";
 import { listLearnedFacts, removeLearned } from "../profile-learned.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { PASS, type RouteHandler } from "./table.ts";
@@ -220,7 +221,7 @@ export function createBotMemoryRoutes(deps: BotMemoryRouteDeps): RouteHandler {
       await flushMemoryJournal(m[1]);
       const botId = m[1], changeId = m[2];
       const result = await write(botId, () => revertMemoryChange(botId, changeId));
-      if (!result.ok) return json(res, result.status, { error: result.error });
+      if (!result.ok) return json(res, result.status, refusalBody(result));
       return json(res, 200, { ok: true, ...result.doc, entry: result.entry ? journalEntryForClient(m[1], result.entry) : null, overview: memoryOverview(m[1]) });
     }
     if (method === "GET" && path === "/api/profile/learned") {

@@ -14,7 +14,7 @@ import { nextRename } from "@/lib/rename";
 import { imeComposing } from "@/lib/send-key";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { isTickable, opensRowMenuFromKey } from "@/lib/bulk-select";
-import { threadRefUrl, threadWebRefUrl } from "@/lib/thread-refs";
+import { threadLinkServer, threadRefUrl, threadWebRefUrl } from "@/lib/thread-refs";
 import { copyText } from "@/lib/copy-text";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { threadLinkLabel } from "../../shared/thread-link";
@@ -151,9 +151,8 @@ function FoldedThreadGroup<T>({ kind, label, tasks, renderThread }: { kind: "hel
   </div>;
 }
 
-/** Archived chats leave the open list. The one on screen, the bot's main chat, and a pinned chat stay where they are. */
 export function sidebarArchivedThreads<T extends ThreadRowTask>(tasks: T[], activeId: string, mainId?: string): T[] {
-  return orderedThreadList(tasks.filter((task) => isArchived(task) && task.pinned !== true && task.threadId !== activeId && task.threadId !== mainId));
+  return orderedThreadList(tasks.filter((task) => isArchived(task) && !isWorking(task) && task.pinned !== true && task.threadId !== activeId && task.threadId !== mainId));
 }
 
 /** Search and bulk selection keep every chat in place. Otherwise, Show all included, archived chats move into their own section. */
@@ -226,7 +225,7 @@ export function visibleSidebarThreads<T extends ThreadRowTask>(tasks: T[], activ
   return orderedThreadList(tasks).filter((task) => {
     if (task.pinned === true || task.threadId === mainId) return true;
     if (task.openedBy?.burstId) return task.threadId === activeId || demandsAttention(task, activeId);
-    if (isArchived(task)) return task.threadId === activeId;
+    if (isArchived(task)) return task.threadId === activeId || isWorking(task);
     const run = runOf.get(task.threadId);
     if (run && newestRun.get(run.routineId) !== run) return demandsAttention(task, activeId);
     return task.closedBy || isSnoozed(task)
@@ -489,16 +488,17 @@ type ThreadMenuProps = Pick<ThreadRowProps, "task" | "ownerId" | "folders" | "ma
 /** A thread row's menu and its delete confirmation, for every list that draws a thread with its actions. */
 export function useThreadRowMenu({ task, displayTitle, ownerId, folders, main = false, menu, setMenu, actionRef, onStartRename, onSelect, onRegenerateTitle, onDelete, onMove, onArchive, onPin, onSetMain, onSnooze, onLink, onRefreshPermissions, onSetClosed, onMemory, extra, deletable = true }: ThreadMenuProps): ReactNode {
   const advanced = useAdvancedMode();
-  const [webLink, setWebLink] = useState<string | null>(null);
+  const [publicUrl, setPublicUrl] = useState<string | null>(null);
   useEffect(() => {
-    setWebLink(null);
+    setPublicUrl(null);
     if (!menu) return;
     let active = true;
     void api<{ publicUrl?: string | null }>("/api/settings/custom-domain", { background: true }).then((domain) => {
-      if (active) setWebLink(domain.publicUrl ? threadWebRefUrl({ botId: ownerId, threadId: task.threadId }, domain.publicUrl) : null);
-    }).catch(() => { if (active) setWebLink(null); });
+      if (active) setPublicUrl(domain.publicUrl || null);
+    }).catch(() => { if (active) setPublicUrl(null); });
     return () => { active = false; };
-  }, [menu, ownerId, task.threadId]);
+  }, [menu]);
+  const webLink = publicUrl ? threadWebRefUrl({ botId: ownerId, threadId: task.threadId }, publicUrl) : null;
   const menuMotion = useHeldMenuMotion(menu);
   const [deleting, setDeleting] = useState(false);
   const [regenerating, setRegenerating] = useState(false);
@@ -507,7 +507,7 @@ export function useThreadRowMenu({ task, displayTitle, ownerId, folders, main = 
   const menuRef = useRef<HTMLDivElement>(null);
   const copyLink = () => {
     setMenu(null);
-    void copyText(threadRefUrl({ botId: ownerId, threadId: task.threadId }));
+    void copyText(threadRefUrl({ botId: ownerId, threadId: task.threadId }, publicUrl && threadLinkServer(publicUrl)));
   };
   const regenerateTitle = () => {
     if (!onRegenerateTitle || regenerating) return;

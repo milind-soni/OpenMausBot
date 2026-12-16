@@ -141,6 +141,9 @@ export interface Assignment {
   evidence?: TurnEvidence;
   /** The report reached the requester's conversation. */
   reportedAt?: number;
+  /** What its requester's latest resume turn was given: when, and why its words were withheld when they were. The stored
+   * `result` keeps the words either way; this is the read-time access verdict. */
+  delivered?: { at: number; withheld?: string };
   /** The same brief to the same assignee under one parent is one request;
    * a repeat lands on it unless rework is set. */
   rework: boolean;
@@ -150,9 +153,9 @@ export interface Assignment {
   question?: string;
   /** While parked: when the person was reminded of it, so a restart never reminds them twice. */
   remindedAt?: number;
-  /** While parked under Full access: the question is its requester's to answer, never the person's.
-   * Still unanswered when the requester's turn that carries it ends, the assignee goes on with `default`, or with its
-   * own pick when it named none. */
+  /** While parked: the question is its requester's to answer, not the person's. Still unanswered when the requester's
+   * turn that carries it ends, at Full access the assignee goes on with `default` (or its own pick when it named none);
+   * below Full access the question goes to the person, as it does after `decideWaitMs` too. */
   decide?: { default?: string };
   /** The answer, harness-quoted, carried into the next turn. */
   answer?: string;
@@ -202,7 +205,7 @@ export interface TurnEvidence {
 export type EventKind =
   | "enqueued" | "refused" | "admitted" | "started" | "progress" | "parked" | "answered"
   | "waiting" | "resume_due" | "settled" | "reported" | "woken" | "cancelled"
-  | "restart_reconciled" | "budget" | "stalled" | "continued" | "held" | "reminded";
+  | "restart_reconciled" | "budget" | "stalled" | "continued" | "held" | "reminded" | "bot_answered" | "to_person";
 
 export interface AssignmentEvent {
   id: number;
@@ -386,6 +389,9 @@ export interface Limits {
   /** How long that work waits before the person is reminded of it, once. The rest of inputWaitMs always follows the
    * reminder, however late a restart let it go out. Infinite: no reminder. */
   inputRemindMs: number;
+  /** How long a question below Full access waits on the bot that handed the work on (`decide`) before it goes to the
+   * person, as any other question does. On the wall clock, from when it parked. */
+  decideWaitMs: number;
 }
 
 export const DEFAULT_LIMITS: Limits = {
@@ -400,6 +406,7 @@ export const DEFAULT_LIMITS: Limits = {
   turnStallMs: 20 * 60_000,
   inputWaitMs: Number.POSITIVE_INFINITY,
   inputRemindMs: Number.POSITIVE_INFINITY,
+  decideWaitMs: 30 * 60_000,
 };
 
 export interface LiveEdge {

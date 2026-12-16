@@ -555,15 +555,15 @@
       }
     },
     {
-      "name": "burst",
-      "description": "Propose running many independent parts of one job in parallel threads of yours, with one merged result back here. Use it when the person says to burst something, or a request is clearly many independent items. Split the job into items yourself unless they gave a list. A card shows the plan; nothing runs until the person presses Run, so end your turn after calling this.",
+      "name": "swarm",
+      "description": "Propose a swarm: many independent parts of one job run in parallel threads of yours, with one merged result back here. Use it when the person asks for a swarm, or a request is clearly many independent items. Split the job into items yourself unless they gave a list. A card shows the plan; nothing runs until the person presses Run, so end your turn after calling this.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
           "task": {
             "type": "string",
-            "description": "What this burst is for, one short line."
+            "description": "What this swarm is for, one short line."
           },
           "instructions": {
             "type": "string",
@@ -797,6 +797,58 @@
             "type": "string"
           }
         }
+      }
+    },
+    {
+      "name": "pin_widget",
+      "description": "Make a home-screen widget for the person's phone whenever they ask for one, \"pin it to my phone\" included (their next meeting with a Join button, a to-do list). Needs no phone connected; not phone control. `widget` is a show_widget tree of only Card, ListView, ListViewItem, Box, Row, Col, Spacer, Divider, Text, Title, Caption, Label, Badge, Progress, Icon and Button: no inputs, images, charts or tables, and every action open_url or open_thread. small is 2 to 4 short lines, medium a Row of two Cols, large a short list. To keep it fresh, set a trigger that gathers the data and calls pin_widget again with its widget_id.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 60,
+            "description": "Its name in the home-screen picker."
+          },
+          "size": {
+            "type": "string",
+            "enum": [
+              "small",
+              "medium",
+              "large"
+            ]
+          },
+          "widget": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "widget_id": {
+            "type": "string",
+            "description": "Only to replace a widget you pinned."
+          }
+        },
+        "required": [
+          "title",
+          "size",
+          "widget"
+        ]
+      }
+    },
+    {
+      "name": "unpin_widget",
+      "description": "Remove a widget you pinned from the home screen.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "widget_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "widget_id"
+        ]
       }
     },
     {
@@ -2282,7 +2334,7 @@
     },
     {
       "name": "wait_until",
-      "description": "Tell the person in this chat when something happens. No AI runs while you wait. Ends after hours (default 24, 1-168).",
+      "description": "Tell the person in this chat when something happens. No AI runs while you wait. Ends after hours (default 24, 1-168). Never re-check on a timer or wake yourself to poll: wait.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -2302,9 +2354,10 @@
               "file_changed",
               "process_running",
               "process_gone",
-              "bot_idle"
+              "bot_idle",
+              "thread_idle"
             ],
-            "description": "url_*: the page at url has or lacks text. file_*: path exists, is gone or changes. process_*: process (name or pid) runs or stops. bot_idle: bot (name or id) finishes its work."
+            "description": "url_*: the page at url has or lacks text. file_*: path exists, is gone or changes. process_*: process (name or pid) runs or stops. bot_idle: bot (name or id) finishes its work. thread_idle: thread (id from list_threads) has nothing running or queued."
           },
           "url": {
             "type": "string"
@@ -2319,6 +2372,9 @@
             "type": "string"
           },
           "bot": {
+            "type": "string"
+          },
+          "thread": {
             "type": "string"
           },
           "follow_up": {
@@ -2368,7 +2424,7 @@
     },
     {
       "name": "check_back",
-      "description": "Come back to this chat later on your own; no one is asked. No args lists; cancel: id or \"all\".",
+      "description": "Come back to this chat later on your own; no one is asked. No args lists; cancel: id or \"all\". To act when something happens, not at a time, use wait_until.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -2715,7 +2771,7 @@
           },
           "changes": {
             "type": "array",
-            "description": "teammates: all apply or none do.",
+            "description": "teammates: own or approved library skills; all apply or none do.",
             "items": {
               "type": "object",
               "additionalProperties": false,

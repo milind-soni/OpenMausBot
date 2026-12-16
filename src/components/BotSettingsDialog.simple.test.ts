@@ -1160,7 +1160,7 @@ describe("the Bot settings page", () => {
     click(find(rendered, "data-panel-row", "delete"));
     const confirming = settingsPage(makeBot()).nodes.find((node) => node.props.kind === "delete")!;
     const dialog = ofType(draw(confirming), ConfirmDialog)!.props as { open: boolean; title: string; onConfirm: () => void };
-    expect(dialog).toMatchObject({ open: true, title: "Delete Scout?" });
+    expect(dialog).toMatchObject({ open: true, title: "Delete Scout and all its chats?", confirmLabel: "Delete bot" });
     dialog.onConfirm();
     expect(fixture.dispatch).toHaveBeenLastCalledWith({ type: "deleteBot", botId: "scout" });
     expect(has(settingsPage(makeBot({ defaultBot: {} })), "data-panel-row", "archive")).toBe(false);

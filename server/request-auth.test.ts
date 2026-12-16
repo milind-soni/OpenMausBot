@@ -846,12 +846,16 @@ describe("loopback trust: owner on one person's machine, service on a shared wor
   let sessions: SessionRegistry;
   const cookieName = "omb_session_8799_env";
   const local = { host: "127.0.0.1:8799" };
-  const check = (method: string, path: string, options: { trust?: "owner" | "service"; headers?: Record<string, string>; desktopToken?: string } = {}) =>
-    resolveRequestAuth(request({ ...local, ...options.headers }, method), {
+  const check = (method: string, path: string, options: { trust?: "owner" | "service"; headers?: Record<string, string>; desktopToken?: string; relayToken?: string; relayHeader?: string } = {}) => {
+    const headers: Record<string, string> = { ...local, ...options.headers };
+    if (options.relayHeader !== undefined) headers["x-openmausbot-relay-token"] = options.relayHeader;
+    return resolveRequestAuth(request(headers, method), {
       sessions, cookieName, streamPath: "/api/events", url: new URL(path, "http://x"),
       ...(options.trust ? { loopbackTrust: options.trust } : {}),
       ...(options.desktopToken !== undefined ? { loopbackMutationToken: options.desktopToken } : {}),
+      ...(options.relayToken !== undefined ? { slackRelayToken: options.relayToken } : {}),
     });
+  }
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), "omb-auth-trust-"));
@@ -1006,6 +1010,77 @@ describe("loopback trust: owner on one person's machine, service on a shared wor
     expect(as("POST", "/api/auth/pairing", "d".repeat(43)).auth).toBeNull();
     expect(as("POST", "/api/auth/pairing", "", null).auth).toBeNull();
     expect(as("POST", "/api/auth/pairing", secret, null).auth).toBeNull();
+  });
+
+  // The five Slack worker mutation routes a relay token protects under service trust.
+  const RELAY_ROUTES: Array<[string, string]> = [
+    ["POST", "/api/bots/bot-1/tasks"],
+    ["POST", "/api/bots/bot-1/messages/guarded"],
+    ["POST", "/api/bots/bot-1/requests/job_0123456789abcdef/interrupt"],
+    ["DELETE", "/api/bots/bot-1/queue/queue-1"],
+    ["POST", "/api/threads/thread-1/respond"],
+  ];
+  const relaySecret = "r".repeat(43);
+
+  it("with a relay token configured under service trust, a matching header admits the worker on each relay route", () => {
+    for (const [method, path] of RELAY_ROUTES) {
+      expect(check(method, path, { trust: "service", relayToken: relaySecret, relayHeader: relaySecret }).auth, `${method} ${path}`)
+        .toEqual({ kind: "loopback", scopes: ["client"], trust: "service" });
+    }
+  });
+
+  it("with a relay token configured under service trust, a missing or wrong header is refused on each relay route", () => {
+    for (const [method, path] of RELAY_ROUTES) {
+      const missing = check(method, path, { trust: "service", relayToken: relaySecret });
+      expect(missing.auth, `${method} ${path} missing`).toBeNull();
+      expect(missing.status, `${method} ${path} missing`).toBe(403);
+      const sameLength = "s".repeat(43);
+      const wrong = check(method, path, { trust: "service", relayToken: relaySecret, relayHeader: sameLength });
+      expect(wrong.auth, `${method} ${path} wrong`).toBeNull();
+      expect(wrong.status, `${method} ${path} wrong`).toBe(403);
+      const short = check(method, path, { trust: "service", relayToken: relaySecret, relayHeader: "short" });
+      expect(short.auth, `${method} ${path} short`).toBeNull();
+      expect(short.status, `${method} ${path} short`).toBe(403);
+      expect(short.errorKey, `${method} ${path} short`).toBe("serverError.auth.slackRelayTokenRequired");
+    }
+  });
+
+  it("with no relay token configured, service trust keeps admitting the worker's routes exactly as before", () => {
+    for (const [method, path] of RELAY_ROUTES) {
+      expect(check(method, path, { trust: "service" }).auth, `${method} ${path}`).toEqual({ kind: "loopback", scopes: ["client"], trust: "service" });
+    }
+  });
+
+  it("a relay token does not lock out the read-only service routes or the internal capability routes", () => {
+    for (const [method, path] of [
+      ["GET", "/api/health"],
+      ["GET", "/api/bots"],
+      ["GET", "/api/bots/bot-1/requests/job_0123456789abcdef"],
+      ["GET", "/api/threads/thread-1/messages"],
+      ["GET", "/api/attachments/0b3c9f2e-1a2b-4c5d-8e9f-0a1b2c3d4e5f.png"],
+      ["POST", "/api/internal/coordinate-bots"],
+      ["GET", "/api/internal/agents"],
+      ["POST", "/api/testing/internal-capability"],
+    ] as const) {
+      expect(check(method, path, { trust: "service", relayToken: relaySecret }).auth, `${method} ${path} no header`)
+        .toEqual({ kind: "loopback", scopes: ["client"], trust: "service" });
+    }
+  });
+
+  it("owner trust is unaffected by a configured relay token", () => {
+    for (const trust of [undefined, "owner"] as const) {
+      for (const [method, path] of RELAY_ROUTES) {
+        expect(check(method, path, { trust, relayToken: relaySecret }).auth, `${method} ${path}`).toEqual({ kind: "loopback", scopes: ["admin", "client"] });
+      }
+    }
+  });
+
+  it("a paired session still reaches a relay route without the relay header", () => {
+    const admin = sessions.issue({ label: "Laptop", scopes: ["admin", "client"] });
+    for (const [method, path] of RELAY_ROUTES) {
+      expect(check(method, path, { trust: "service", relayToken: relaySecret, headers: { authorization: `Bearer ${admin.token}` } }).auth?.kind, `${method} ${path}`)
+        .toBe("session");
+    }
   });
 });
 

@@ -147,6 +147,14 @@ describe("reads", () => {
     expect(got.help).not.toContain("Composio apps");
   });
 
+  it("shows every app limit in the New bot template, whatever letters the app's name holds", async () => {
+    const { host, cfg, turn } = fixture();
+    const connectorTools = { gmail: { tools: "*" as const }, surveymonkey: { tools: "*" as const } };
+    cfg.newBotDefaults = { profile: { connectorTools }, memory: {}, skills: [], routines: [] };
+    const got = JSON.parse(String((await host.handle({ action: "get", id: "bots.newBotTemplate" }, turn)).body.text)) as { value: string };
+    expect(got.value).toContain("surveymonkey");
+  });
+
   it("names real places only: find falls back to where a thing is, places lists them all", async () => {
     const { host, turn } = fixture();
     const owner = await host.handle({ action: "get", id: "phone.pairing" }, turn);
@@ -320,6 +328,17 @@ describe("safe tier", () => {
     expect((await open.set("appearance.skin", "midnight")).status).toBe(200);
     expect(open.windowValues.get("appearance.skin")).toBe("midnight");
     expect((await open.set("appearance.skin", "neon")).status).toBe(400);
+  });
+
+  it("offers the Classic skins (Daylight and Midnight in their earlier colours) as theme values", async () => {
+    const open = fixture();
+    const got = JSON.parse(String((await open.host.handle({ action: "get", id: "appearance.skin" }, open.turn)).body.text)) as { allowed: string };
+    expect(got.allowed).toContain("classic-daylight");
+    expect(got.allowed).toContain("classic-midnight");
+    for (const skin of ["classic-daylight", "classic-midnight"]) {
+      expect((await open.set("appearance.skin", skin)).status).toBe(200);
+      expect(open.windowValues.get("appearance.skin")).toBe(skin);
+    }
   });
 
   it(`stops after ${WRITE_BUDGET} writes in one turn and allows the next turn`, async () => {

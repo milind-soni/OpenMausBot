@@ -119,6 +119,15 @@ describe("the brief's cards", () => {
     expect(english["brief.card.openPage"]).toBe("Open page");
   });
 
+  it("opens Gmail in the connected account when it is known, else as before", () => {
+    const gmailOpen = (account?: string) => {
+      const card = briefCard({ ...facts, emails: [{ ...facts.emails[0]!, ...(account ? { account } : {}) }] }).card;
+      return widgetActions(card).find((entry) => entry.action.type === "open_url" && entry.label === "Open in Gmail")?.action.payload;
+    };
+    expect(gmailOpen("me+work@x.test")).toEqual({ url: "https://mail.google.com/mail/?authuser=me%2Bwork%40x.test#all/t1" });
+    expect(gmailOpen()).toEqual({ url: "https://mail.google.com/mail/#all/t1" });
+  });
+
   it("word a watch's failure as the catalog does", () => {
     for (const [key, words] of Object.entries(WATCH_FAILURE)) expect(english[key]).toBe(words);
   });

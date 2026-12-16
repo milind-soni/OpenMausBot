@@ -102,4 +102,9 @@ it("tells a resumed bot fill_login submits for it, never to ask for the password
   expect(prompt).toContain("saved a login for example.com");
   expect(prompt).toContain("call fill_login there: it fills the form and submits it.");
   expect(prompt).toContain("Never ask for a password or a one-time code in chat.");
+  expect(prompt).not.toContain("They added");
+});
+
+it("passes the person's note on with a saved login", () => {
+  expect(savedLoginResumePrompt("example.com", "Use the work account")).toContain("saved a login for example.com. They added: \"Use the work account\". Open its login page");
 });

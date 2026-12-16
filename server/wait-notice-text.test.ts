@@ -14,6 +14,7 @@ const cases: Array<[WaitCondition, string, string]> = [
   [{ kind: "process_running", process: "CaseSensitiveBuild" }, "processRunning", "CaseSensitiveBuild is running."],
   [{ kind: "process_gone", process: "CaseSensitiveBuild" }, "processGone", "CaseSensitiveBuild stopped."],
   [{ kind: "bot_idle", botId: "peer", botName: "Scout", sawBusy: true }, "botIdle", "Scout finished."],
+  [{ kind: "thread_idle", threadId: "t-2", title: "Release notes" }, "threadIdle", "#Release notes finished."],
 ];
 
 describe("wait notice codes", () => {
@@ -39,6 +40,10 @@ describe("wait notice codes", () => {
     expect(words.key).toBe("chat.notice.waitBotGone");
     expect(chatNotice("chat.notice.waitBotGone", words.params)).toBe(notice.text);
     expect(waitNoticeText(wait({ kind: "file_missing", path: "/fixture/Report.txt" }), notice)).toBeUndefined();
+    const gone = { status: "stopped", text: "Stopped waiting for the build: #Release notes was archived or deleted, or is out of reach." } as const;
+    const thread = waitNoticeText(wait({ kind: "thread_idle", threadId: "t-2", title: "Release notes" }), gone)!;
+    expect(thread.key).toBe("chat.notice.waitThreadGone");
+    expect(chatNotice("chat.notice.waitThreadGone", thread.params)).toBe(gone.text);
   });
 
   it("codes a fired wait whose follow-up never started as that, even when it waited on a bot", () => {
