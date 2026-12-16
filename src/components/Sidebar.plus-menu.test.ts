@@ -88,7 +88,7 @@ describe("the sidebar's + menu", () => {
 
   it("offers a team's User a new bot of their own, and departments, templates and Import… only to its admins in Advanced", () => {
     expect(plusMenu(false, true)).toEqual(["New bot", "New group chat"]);
-    expect(plusMenu(true, true)).toEqual(["New bot", "New group chat"]);
+    expect(plusMenu(true, true), "Simple keeps a team's + menu to bots and chats").toEqual(["New bot", "New group chat"]);
     fixture.advanced = true;
     try {
       expect(plusMenu(false, true)).toEqual(["New chat", "New bot", "New group chat"]);
