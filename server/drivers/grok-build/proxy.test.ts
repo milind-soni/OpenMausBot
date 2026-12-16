@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
+import { readStdioLines } from "../../stdio-lines.ts";
 import { removeTempDir, waitForExit } from "../../testing/cleanup.ts";
 import { makeTestTls, TEST_TLS_HOST } from "../../testing/test-tls.ts";
 
@@ -15,6 +16,10 @@ const scratch = mkdtempSync(join(tmpdir(), "omb-grok-build-proxy-"));
 const tls = makeTestTls(scratch);
 
 afterAll(() => removeTempDir(scratch));
+
+/** A log line of the SDK's own (`HH:MM:SS.mmm INFO  …`, the time in UTC): it writes these to stdout where a call has no
+ * run logger of its own, as on Windows. */
+const SDK_LOG_LINE = /^\d{2}:\d{2}:\d{2}\.\d{3} [A-Z]+ /;
 
 const [major, minor] = process.versions.node.split(".").map(Number);
 /** Node reads NODE_USE_ENV_PROXY for node:http and node:https from 24.5 on; below that the bridge refuses to start. */
@@ -85,21 +90,18 @@ describe("Grok Build behind the bot-box egress proxy", () => {
         stdio: ["pipe", "pipe", "pipe"],
       });
       const pending = new Map<number, { resolve: (value: any) => void; reject: (error: Error) => void }>();
-      let output = "";
+      // Framed as the ACP host reads the engine (server/drivers/acp/host.ts): whole lines, and a line that is not JSON is
+      // skipped there. Here it is kept for the assertion below, never thrown from the stream's handler.
+      const strays: string[] = [];
       let errors = "";
-      child.stdout.setEncoding("utf8");
-      child.stdout.on("data", (chunk: string) => {
-        output += chunk;
-        const lines = output.split("\n");
-        output = lines.pop() ?? "";
-        for (const line of lines) {
-          const message = JSON.parse(line) as { id?: number; result?: unknown; error?: { message?: string } };
-          if (typeof message.id !== "number") continue;
-          const request = pending.get(message.id);
-          pending.delete(message.id);
-          if (message.error) request?.reject(new Error(message.error.message));
-          else request?.resolve(message.result);
-        }
+      readStdioLines(child.stdout, (line) => {
+        let message: { id?: number; result?: unknown; error?: { message?: string } };
+        try { message = JSON.parse(line); } catch { strays.push(line); return; }
+        if (typeof message?.id !== "number") return;
+        const request = pending.get(message.id);
+        pending.delete(message.id);
+        if (message.error) request?.reject(new Error(message.error.message));
+        else request?.resolve(message.result);
       });
       child.stderr.setEncoding("utf8");
       child.stderr.on("data", (chunk: string) => { errors += chunk; });
@@ -108,7 +110,7 @@ describe("Grok Build behind the bot-box egress proxy", () => {
         const requestId = ++id;
         const timer = setTimeout(() => {
           pending.delete(requestId);
-          reject(new Error(`${method} timed out: ${errors}; paths=${JSON.stringify(paths)}; tunnels=${JSON.stringify(tunnels)}`));
+          reject(new Error(`${method} timed out: ${errors}; paths=${JSON.stringify(paths)}; tunnels=${JSON.stringify(tunnels)}; stdout=${JSON.stringify(strays)}`));
         }, 10_000);
         pending.set(requestId, {
           resolve: (value) => { clearTimeout(timer); resolve(value); },
@@ -140,6 +142,7 @@ describe("Grok Build behind the bot-box egress proxy", () => {
         .replace(/^(?:\(node:\d+\) )?ExperimentalWarning: Type Stripping is an experimental feature[^\n]*\r?\n?(?:\(Use `node --trace-warnings \.\.\.` to show where the warning was created\)\r?\n?)?/gm, "")
         .trim();
       expect(unexpectedErrors).toBe("");
+      expect(strays.filter((line) => !SDK_LOG_LINE.test(line)), "stdout: JSON-RPC frames and the SDK's own log lines only").toEqual([]);
     } finally {
       if (child?.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
       await waitForExit(child);

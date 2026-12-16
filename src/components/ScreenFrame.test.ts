@@ -19,15 +19,17 @@ describe("screen frame preview", () => {
     expect(screenFramePreview({ threadId: "t1", messageId: "shot" }, "image/jpeg").downloadName).toBe("screen.jpg");
   });
 
-  it("renders the frame as a zoomable button and keeps the viewer closed", () => {
+  it("shows a one-line thumbnail with a visible label and keeps the viewer closed", () => {
     const html = renderToStaticMarkup(createElement(ScreenFrame, { threadId: "t1", message: shot({ mime: "image/jpeg" }) }));
 
     expect(html).toContain("<button");
-    expect(html).toContain("aria-label=\"Preview Bot&#x27;s screen\"");
+    expect(html).toContain("aria-label=\"Preview MausBot&#x27;s screen\"");
     expect(html).toContain("src=\"/api/threads/t1/messages/shot%201/image\"");
-    expect(html).toContain("alt=\"Bot&#x27;s screen\"");
-    expect(html).toContain("group-hover/image:opacity-100");
-    expect(html).toContain("group-focus-within/image:opacity-100");
+    expect(html).toContain('aria-haspopup="dialog"');
+    expect(html).toContain('width="48"');
+    expect(html).toContain('height="32"');
+    expect(html).toContain("object-contain");
+    expect(html).toContain('<span class="truncate">MausBot&#x27;s screen</span>');
     expect(html).toContain("max-w-[min(var(--chat-bubble-max),var(--chat-bubble-pct))]");
     expect(html).not.toContain("role=\"dialog\"");
   });

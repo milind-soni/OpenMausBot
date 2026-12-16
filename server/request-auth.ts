@@ -418,8 +418,8 @@ export const CLIENT_ALLOW: ReadonlyArray<{
   { methods: ["POST"], path: /^\/api\/bots\/[\w-]+\/messages$/ },
   // Only says whether a line is a stop, so the Team map knows where an @everyone line goes (routes/stop-line.ts).
   { methods: ["POST"], path: /^\/api\/stop-line$/ },
-  // One suggested next line for a conversation the caller reads and may write in (routes/suggested-reply.ts).
-  { methods: ["POST"], path: /^\/api\/suggested-reply$/ },
+  // Suggested next lines for a conversation the caller reads and may write in, and whether they are on (routes/suggested-reply.ts).
+  { methods: ["GET", "POST"], path: /^\/api\/suggested-reply$/ },
   // A /btw side question on a conversation the caller reads and may write in, and its dismissal (routes/side-question.ts).
   { methods: ["POST"], path: /^\/api\/side-question$/ },
   { methods: ["DELETE"], path: /^\/api\/side-question\/[\w-]+$/ },
@@ -593,7 +593,7 @@ export const CLIENT_ALLOW: ReadonlyArray<{
   { methods: ["PATCH", "DELETE"], path: /^\/api\/board\/items\/[\w-]+$/ },
   // Slack for Clouds: the Admin calls these with the member's own session, and the handler answers each as that member
   // alone, on a personal Cloud its owner alone (routes/team-slack.ts); off a Cloud they answer 404
-  { methods: ["GET"], path: /^\/api\/slack\/team\/bots$/ },
+  { methods: ["GET"], path: /^\/api\/slack\/team\/(?:bots|capabilities)$/ },
   // Skill Burgers: the routes check who may change which (a bot's own: its editors; every chat: an admin).
   { methods: ["GET", "POST"], path: /^\/api\/skill-burgers$/ },
   // A name is lowercase letters, digits and single hyphens (shared/skill-md.ts). This path is still percent-encoded while

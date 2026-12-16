@@ -11,19 +11,22 @@ export function PointPicturePreview({ capture, locked, onScope, onClose }: { cap
     return () => { if (previous?.isConnected) previous.focus(); };
   }, []);
   if (!capture.picture) return null;
+  // An area's picture is the area alone: nothing more of the screen to choose.
+  const area = capture.pick.what === "area" ? capture.pick.area : undefined;
   const whole = capture.wholeScreen !== false;
-  const region = whole ? { x: 0, y: 0, ...capture.pick.display } : pictureRegion(capture.pick);
+  const shown = area ? { width: area.width, height: area.height } : capture.pick.display;
+  const region = area ? { x: 0, y: 0, ...shown } : whole ? { x: 0, y: 0, ...capture.pick.display } : pictureRegion(capture.pick);
   return <div ref={panel} onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); onClose(); } }} className="flex max-w-full flex-col gap-2 rounded-xl bg-panel p-3" data-point-preview="">
     <div className="flex items-center justify-between gap-2">
-      <span className="text-[13px] font-medium">{t(whole ? "point.picture.whole" : "point.picture.selection")}</span>
+      <span className="text-[13px] font-medium">{t(area ? "point.chip.area" : whole ? "point.picture.whole" : "point.picture.selection")}</span>
       <button type="button" className="ui-button ui-button-sm ui-button-ghost" onClick={onClose}>{t("point.picture.done")}</button>
     </div>
     <svg role="img" aria-label={t("point.picture.preview")} viewBox={`${region.x} ${region.y} ${region.width} ${region.height}`} className="max-h-40 w-full rounded-lg">
-      <image href={capture.picture.url} width={capture.pick.display.width} height={capture.pick.display.height} />
+      <image href={capture.picture.url} width={shown.width} height={shown.height} />
     </svg>
-    <div className="flex flex-wrap gap-2" aria-label={t("point.picture.area")}>
+    {area ? null : <div className="flex flex-wrap gap-2" aria-label={t("point.picture.area")}>
       <button type="button" className="ui-button ui-button-sm" aria-pressed={!whole} disabled={locked} onClick={() => onScope(false)}>{t("point.picture.selection")}</button>
       <button type="button" className="ui-button ui-button-sm" aria-pressed={whole} disabled={locked} onClick={() => onScope(true)}>{t("point.picture.whole")}</button>
-    </div>
+    </div>}
   </div>;
 }
