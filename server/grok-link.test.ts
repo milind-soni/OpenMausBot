@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { GROK_EXPORT_FORMAT } from "../shared/grok-import.ts";
 import { GROK_LINK_PATH_PREFIX, GROK_LINK_SECRET_HEADER, linkKey, type LinkSecret } from "../shared/grok-link.ts";
-import { createGrokMove, GROK_CONNECTOR_ENDED_FILE, GROK_CONNECTOR_INBOX_DIR, grokLinkBrokerUrl, type GrokMoveHost, type LinkSocketEvents } from "./grok-link.ts";
+import { cleanupGrokInboxDir, createGrokMove, GROK_CONNECTOR_ENDED_FILE, GROK_CONNECTOR_INBOX_DIR, grokLinkBrokerUrl, type GrokMoveHost, type LinkSocketEvents } from "./grok-link.ts";
 import { moveManifest } from "./grok-move-mcp.ts";
 
 const BASE = "https://broker.test";
@@ -394,5 +394,26 @@ describe("the Grok Bot link", () => {
     expect(grokLinkBrokerUrl({ OMB_COMPOSIO_BROKER_URL: "http://127.0.0.1:8787" })).toBe("http://127.0.0.1:8787");
     expect(grokLinkBrokerUrl({ OMB_COMPOSIO_BROKER_URL: "http://broker.example" })).toBe("");
     expect(grokLinkBrokerUrl({ OMB_COMPOSIO_BROKER_URL: "https://broker.example", OMB_COMPOSIO_BROKER: "off" })).toBe("");
+  });
+
+  it("removes inbox temp dirs with async retries and swallows removal failures", async () => {
+    const calls: Array<{ dir: string; options: unknown }> = [];
+    await cleanupGrokInboxDir("/tmp/omb-grok-inbox-1", (async (path, options) => {
+      calls.push({ dir: String(path), options });
+    }) as typeof import("node:fs/promises").rm);
+    expect(calls).toEqual([{
+      dir: "/tmp/omb-grok-inbox-1",
+      options: { recursive: true, force: true, maxRetries: 5, retryDelay: 100 },
+    }]);
+
+    const warnings: Array<{ message: string; error: unknown }> = [];
+    await expect(cleanupGrokInboxDir(
+      "/tmp/omb-grok-inbox-2",
+      (async () => { throw new Error("EPERM"); }) as typeof import("node:fs/promises").rm,
+      (message, error) => warnings.push({ message, error }),
+    )).resolves.toBeUndefined();
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]!.message).toContain("/tmp/omb-grok-inbox-2");
+    expect((warnings[0]!.error as Error).message).toBe("EPERM");
   });
 });

@@ -7,6 +7,7 @@
 // has the address can call its tools and can never attach in this app's place.
 import { randomBytes } from "node:crypto";
 import { readFileSync, rmSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { WebSocket } from "ws";
 
@@ -28,6 +29,18 @@ import {
   type LinkSecret,
 } from "../shared/grok-link.ts";
 import { writeFileAtomic } from "./atomic.ts";
+
+export async function cleanupGrokInboxDir(
+  dir: string,
+  remove: typeof rm = rm,
+  warn: (message: string, error: unknown) => void = console.warn,
+): Promise<void> {
+  try {
+    await remove(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  } catch (error) {
+    warn(`[grok-link] failed to remove inbox dir ${dir}:`, error);
+  }
+}
 import { createMoveLink, moveAssetsFor, moveBusy, moveManifest, moveMcp, moveRpcError, type HandoffState, type MoveAsset, type MoveHost, type MoveLink, type MoveMcpAnswer } from "./grok-move-mcp.ts";
 
 /** In the data folder while the link is on: its secret. */
@@ -368,7 +381,7 @@ export function createGrokMove(options: {
       await inTurn(async () => {
         const link = on;
         if (options.keyFile) rmSync(options.keyFile, { force: true });
-        if (inboxDir) rmSync(inboxDir, { recursive: true, force: true });
+        if (inboxDir) await cleanupGrokInboxDir(inboxDir);
         if (!link) return;
         drop(link);
         try {
