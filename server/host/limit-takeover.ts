@@ -77,6 +77,9 @@ export interface LimitTakeoverDeps {
   tell(bot: Bot, text: string): void;
   /** A conversation moved off a limited or signed-out AI: it goes back once that ends. */
   record(failover: LimitFailover): void;
+  /** One model's own hold ended before the wait it named, because a turn on it worked: the conversations moved off it
+   * go back at their next turn rather than wait that out. */
+  released?(instanceId: string, until: number): void;
   /** OMB_QUOTA_SWITCH: off, nothing carries on by itself. */
   enabled?(): boolean;
   /** Where the AIs run, for the sign-out notice: "on the Cloud", "on this computer". */
@@ -120,23 +123,38 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
   const limitedKey = (from: ModelSelection, scope: TakeoverScope) => scope === "engine" ? from.instanceId
     : scope === "signed-out" ? signedOutKey(from.instanceId) : modelKey(from);
 
-  /** What a restart left held, without what has run out. */
+  /** What a restart left held: an id that ran out is kept while another id of its refusal is still held. */
   const load = (file: string): void => {
     let saved: SavedHolds;
     try { saved = JSON.parse(readFileSync(file, "utf8")) as SavedHolds; } catch { return; }
     for (const [key, hold] of Object.entries(saved?.models ?? {})) {
       // A file written before holds named their refusal frees each id on its own, as that build did.
-      if (Number.isFinite(hold?.until) && hold.until > now() && (hold.scope === "model" || hold.scope === "credits")) {
+      if (Number.isFinite(hold?.until) && (hold.scope === "model" || hold.scope === "credits")) {
         heldModels.set(key, { ...hold, refusal: typeof hold.refusal === "string" ? hold.refusal : randomUUID() });
       }
     }
     for (const [instanceId, at] of Object.entries(saved?.signedOut ?? {})) {
       if (Number.isFinite(at) && at > now() - SIGNED_OUT_STRETCH_MS) signedOut.set(instanceId, at);
     }
+    prune();
   };
-  if (deps.holdsFile) load(deps.holdsFile);
+
+  /** Drops a hold that ran out, unless another id of its refusal is still held: a turn that works on the id that ran
+   * out still knows the refusal that frees its siblings. */
+  const prune = (): boolean => {
+    const live = new Set<string>();
+    for (const hold of heldModels.values()) if (hold.until > now()) live.add(hold.refusal);
+    let dropped = false;
+    for (const [id, hold] of heldModels) {
+      if (hold.until > now() || live.has(hold.refusal)) continue;
+      heldModels.delete(id);
+      dropped = true;
+    }
+    return dropped;
+  };
 
   const save = (): void => {
+    prune();
     if (!deps.holdsFile) return;
     const holds: SavedHolds = { models: Object.fromEntries(heldModels), signedOut: Object.fromEntries(signedOut) };
     try {
@@ -145,14 +163,13 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
       console.error(`limit takeover: could not save holds: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
+  if (deps.holdsFile) load(deps.holdsFile);
 
-  /** The hold kept for this model, dropped once it has run out. */
+  /** The hold kept for this model; one that has run out no longer holds it. */
   const heldEntry = (selection: ModelSelection): HeldModel | null => {
     const held = heldModels.get(modelKey(selection));
-    if (!held) return null;
-    if (held.until > now()) return held;
-    heldModels.delete(modelKey(selection));
-    save();
+    if (!held || held.until > now()) return held ?? null;
+    if (prune()) save();
     return null;
   };
 
@@ -165,9 +182,12 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
    * them frees them together and frees no other model's hold. */
   const holdModels = (selections: readonly ModelSelection[], scope: "model" | "credits", resetsAt?: number): void => {
     const at = now(), named = resetsAt !== undefined && resetsAt > at ? resetsAt : undefined;
-    const before = selections.map((selection) => ({ selection, held: heldEntry(selection) }));
-    // A later refusal of an id already held keeps that id's refusal, so the ids it held still free together.
-    const refusal = before.find((one) => one.held)?.held?.refusal ?? randomUUID();
+    const before = selections.map((selection) => {
+      const kept = heldModels.get(modelKey(selection));
+      return { selection, held: kept && kept.until > at ? kept : undefined, refusal: kept?.refusal };
+    });
+    // A later refusal of an id this stretch held keeps that id's refusal, so the ids it held still free together.
+    const refusal = before.find((one) => one.refusal !== undefined)?.refusal ?? randomUUID();
     for (const { selection, held } of before) {
       // A refusal that names no reset never shortens one an earlier refusal named: only a guessed hold replaces a guess. It
       // does hold the model again from now, since this refusal says the model is still limited.
@@ -307,9 +327,18 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
     // model's own hold stays, even one that names the same reset.
     const released = new Set([key]);
     if (freed) for (const [held, hold] of heldModels) if (hold.refusal === freed.refusal) released.add(held);
+    // The wait each freed id named, so a conversation moved off it goes back at its next turn instead of waiting it out.
+    const waits = new Set<number>();
     let ended = false;
-    for (const id of released) if (heldModels.delete(id)) ended = true;
+    for (const id of released) {
+      const hold = heldModels.get(id);
+      if (!hold) continue;
+      waits.add(hold.resetsAt ?? hold.until);
+      heldModels.delete(id);
+      ended = true;
+    }
     if (ended) save();
+    for (const wait of waits) deps.released?.(selection.instanceId, wait);
     // The notice and incident marks of every id freed, so a refusal of one of them later is a new stretch, told again.
     for (const who of [botId, incidentKey(botId)]) {
       notices.ended(who, selection.instanceId);
