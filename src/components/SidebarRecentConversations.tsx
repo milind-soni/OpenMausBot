@@ -10,7 +10,7 @@ import { localizedTaskTitle } from "@/lib/task-title";
 import { activityStepLabel } from "@/lib/live-activity";
 import { useMinuteTick } from "@/lib/minute-tick";
 import { lastNonReceipt } from "@/lib/receipts";
-import { visibleMessages, type AppState, type Bot, type Group } from "@/state/store";
+import { visibleMessages, type AppState, type Bot, type Group, type Task } from "@/state/store";
 import type { ThreadTarget } from "@/state/thread-navigation";
 import { readAheadIntent } from "@/state/use-thread-prefetch";
 import { attentionRowStatus, roomThreadActivity, runningRoutineRuns } from "./SidebarBotActivity";
@@ -37,7 +37,7 @@ export function SidebarRecentConversations({ bots, groups, routineRuns, viewerEm
   const { entries, runs } = useMemo(() => {
     const runThreads = new Set(routineRuns?.map((run) => run.threadId));
     const visibleBots = bots.filter((bot) => !bot.hidden && !isPlaceId(bot.id) && bot.id !== welcoming && !hiddenFromSidebar(bot, viewerEmail));
-    const runs = visibleBots.flatMap(owner => runningRoutineRuns(owner).map(task => ({ owner, task })));
+    const runs = visibleBots.flatMap((owner) => runningRoutineRuns(owner).map((task) => ({ owner, task })));
     const botEntries = visibleBots.flatMap((owner) => (owner.tasks ?? [{ threadId: owner.threadId, title: owner.title, createdAt: 0, updatedAt: owner.messages.at(-1)?.at,
         busy: owner.busy, activity: owner.activity, waitingForTeammates: owner.waitingForTeammates }])
         .filter((task) => !task.routineRunId).map((task) => ({ owner, task })));
@@ -66,7 +66,7 @@ export function SidebarRecentConversations({ bots, groups, routineRuns, viewerEm
     {expanded && entries.map(({ owner, task }) => {
       const current = selectedId === owner.id && task.threadId === (openRoomThread ?? owner.threadId);
       const title = task.title ? localizedTaskTitle(task.title) : t("task.untitledChat");
-      const live = { ...task, queued: Boolean(queued[task.threadId]?.length) };
+      const live: Task & { queued: boolean } = { ...task, queued: Boolean(queued[task.threadId]?.length) };
       const status = threadStatus(live);
       const { Icon, colorClass, label } = status === "finished"
         ? { Icon: CheckCircle2, colorClass: "text-ink-tertiary", label: t("inbox.filter.finished") }
@@ -74,11 +74,11 @@ export function SidebarRecentConversations({ bots, groups, routineRuns, viewerEm
       const active = status !== "finished";
       const last = status === "working" && owner.threadId === task.threadId && "modelSelection" in owner && !owner.switchingTo
         ? lastNonReceipt(visibleMessages(owner)) : undefined;
-      const started = "turnStartedAt" in task ? task.turnStartedAt : undefined;
-      const currentStep = (task.busy || task.activity === "working") && !("handoff" in task && task.handoff) && (!started || (last?.at ?? 0) >= started);
+      const started = live.turnStartedAt ?? 0;
+      const currentStep = (task.busy || task.activity === "working") && !live.handoff && (last?.at ?? 0) >= started;
       const activity = currentStep && last?.kind === "activity" && last.tool && last.tool.ok === undefined && !last.comm
         ? activityStepLabel({ name: last.tool.name }) : label;
-      const at = Math.max(task.updatedAt ?? 0, last?.at ?? 0, started ?? 0);
+      const at = Math.max(task.updatedAt ?? 0, last?.at ?? 0, started);
       const stamp = active && at > 0 && Number.isFinite(new Date(at).getTime()) ? formatUpdatedAt(at) : "";
       return <button key={`${owner.id}:${task.threadId}`} type="button" data-sidebar-recent-thread={task.threadId} data-sidebar-recent-status={status}
         aria-current={current ? "page" : undefined} title={`${title} · ${owner.name} · ${activity}${stamp ? " · " + stamp : ""}`}

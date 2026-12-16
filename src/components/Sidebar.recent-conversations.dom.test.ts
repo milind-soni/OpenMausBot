@@ -161,6 +161,9 @@ it("shows only the current thread's tool category and last update while active",
   expect(row("Scout-main").querySelector("time")?.dateTime).toBe(new Date(at).toISOString());
   expect(row("other").textContent).not.toContain("Reading a file");
   expect(row("other").querySelector("time")?.dateTime).toBe(new Date(at - 1000).toISOString());
+  await render([{ ...scout, switchingTo: "other" }], { groups: [] });
+  expect(row("Scout-main").textContent).not.toContain("Reading a file");
+  expect(row("other").textContent).not.toContain("Reading a file");
   await render([{ ...scout, tasks: [{ ...scout.tasks[0]!, turnStartedAt: at + 1000 }] }], { groups: [] });
   expect(row("Scout-main").textContent).not.toContain("Reading a file");
   await render([{ ...scout, tasks: scout.tasks.map(task => ({ ...task, busy: false })) }], { groups: [] });
