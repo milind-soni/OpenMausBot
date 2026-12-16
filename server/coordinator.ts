@@ -196,8 +196,6 @@ export interface Coordinator {
    * with reply none outside rooms. */
   answersTo(id: string): { botId: string; threadId: string } | undefined;
   has(id: string): boolean;
-  /** Whether an outside event (a webhook, a relay, a guest) started the work `id`; work the person or their routine started is not. */
-  outsideOrigin(id: string): boolean;
   /** Every row of the last thirty days, parsed: for tests and one-off tools, never for a path a turn takes. */
   all(): HandoffView[];
   /** The newest of the roots `ids` whose turn happens in this thread; reads those rows by id. */

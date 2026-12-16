@@ -224,11 +224,6 @@ export class RuntimeCoordinator implements Coordinator {
     return a && this.project(a);
   }
 
-  outsideOrigin(id: string): boolean {
-    this.ready();
-    return this.store.get(id)?.origin.kind === "outside";
-  }
-
   answersTo(id: string): { botId: string; threadId: string } | undefined {
     this.ready();
     const a = this.store.get(id);

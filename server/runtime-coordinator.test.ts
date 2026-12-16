@@ -515,31 +515,6 @@ describe("RuntimeCoordinator: refusals in the legacy words", () => {
     expect(routine.coordinator.node(nightly.id)).toMatchObject({ status: "completed", result: "It did not run." });
   });
 
-  it("gives work an outside origin only when an outside event started it, not a person or their routine", () => {
-    const person = world(() => "hold");
-    const { node: asked } = send(person, chief, "gen-1", undefined, builder, "Run the checks");
-    expect([person.coordinator.outsideOrigin("gen-1"), person.coordinator.outsideOrigin(asked.id)]).toEqual([false, false]);
-
-    const routine = world(() => "hold");
-    routine.coordinator.beginTurn({ id: "gen-1", address: chief, brief: "Nightly", level: "full",
-      opener: { requester: { kind: "routine_run", runId: "run-1" }, origin: { kind: "routine", source: "routine" } } });
-    const { node: nightly } = routine.coordinator.enqueue(chief, "gen-1", undefined, builder, "Run the checks");
-    expect(routine.coordinator.node("gen-1")?.origin).toEqual({ kind: "outside" });
-    expect([routine.coordinator.outsideOrigin("gen-1"), routine.coordinator.outsideOrigin(nightly.id)]).toEqual([false, false]);
-
-    const hook = world(() => "hold");
-    begun(hook, chief, "gen-1", "A webhook asked for the export", { origin: undefined });
-    const { node: hooked } = hook.coordinator.enqueue(chief, "gen-1", undefined, builder, "Export the report");
-    expect([hook.coordinator.outsideOrigin("gen-1"), hook.coordinator.outsideOrigin(hooked.id)]).toEqual([true, true]);
-    expect(hook.coordinator.outsideOrigin("missing")).toBe(false);
-
-    const webhookRoutine = world(() => "hold");
-    webhookRoutine.coordinator.beginTurn({ id: "gen-1", address: chief, brief: "On a new order", level: "full",
-      opener: { requester: { kind: "routine_run", runId: "run-2" }, origin: { kind: "outside", source: "webhook" } } });
-    webhookRoutine.coordinator.enqueue(chief, "gen-1", undefined, builder, "Export the order");
-    expect(webhookRoutine.coordinator.outsideOrigin("gen-1")).toBe(true);
-  });
-
   it("lets one Chief turn brief a room of 25 visitors and starts every one of them", async () => {
     const w = world((node) => node.botId.startsWith("visitor-") ? "hold" : undefined);
     const visitors = Array.from({ length: 25 }, (_, i) => ({ botId: `visitor-${i + 1}`, threadId: `visitor-${i + 1}-work` }));
