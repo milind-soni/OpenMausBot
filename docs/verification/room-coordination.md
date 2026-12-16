@@ -214,7 +214,7 @@ unless the result itself is withheld. Image-capable receivers also get up to
 five handoff pictures totaling 20 MB as native input in rooms; receivers without
 native image input keep the inbox path. A bot may attach or pass on a file from
 its own inbox; that read follows no link. One assignment carries at most 20
-files and 200 MB in all, one bot passes or returns at most 100 files and 500 MB
+files and 200 MB in all, one bot passes or returns at most 1,000 files and 500 MB
 a day, and `files` does not travel with `answers`. Inbox copies are removed
 when their record ages out (30 days) and when the conversation or the bot is
 deleted; the rest of a conversation's folder stays, as before.
