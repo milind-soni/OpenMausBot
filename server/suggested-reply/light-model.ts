@@ -25,6 +25,7 @@ const MINI = named(/(?:^|[-_./])mini(?:$|[-_.])/i);
 const FAST = named(/(?:^|[-_./])fast(?:$|[-_.])/i);
 const FLASH_LITE = named(/(?:^|[-_./])flash-lite(?:$|[-_.])/i);
 const FLASH = named(/(?:^|[-_./])flash(?:$|[-_.])/i);
+const GEMINI_HYDROGEN = named(/^gemini-4-hydrogen$/i);
 const CODEX_SMALL = /(?:^|[-.])(?:luna|mini|nano)(?:$|[-.])/i;
 
 /** First option the first matching rule picks; the engines list their newest first. */
@@ -53,7 +54,7 @@ export function lightModelFor(engine: LightModelEngine, refused: ReadonlySet<str
     case "claudeAgent": return text(first(engine.models, refused, HAIKU));
     case "grok": return text(first(engine.models, refused, MINI, FAST));
     case "codex": return background(codexLight(engine, refused));
-    case "antigravityAgent": return background(first(engine.models, refused, FLASH_LITE, FLASH));
+    case "antigravityAgent": return background(first(engine.models, refused, FLASH_LITE, FLASH, GEMINI_HYDROGEN));
     case "grokBuild": return background(first(engine.models, refused, MINI, FAST));
     case "grokAgent": return background(first(engine.models, refused, MINI, FAST));
     default: return null;

@@ -43,6 +43,15 @@ describe("lightModelFor", () => {
       .toEqual({ model: "gemini-3.8-flash", call: "background" });
   });
 
+  it("falls back to an available Gemini 4 Hydrogen for Antigravity", () => {
+    const models = catalog("gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen");
+    const engine = backgroundEngine("antigravityAgent", models);
+    expect(lightModelFor(engine)).toEqual({ model: "gemini-4-hydrogen", call: "background" });
+    expect(lightModelFor(engine, new Set(["gemini-4-hydrogen"]))).toBeNull();
+    expect(lightModelFor(backgroundEngine("antigravityAgent", catalog("gemini-4-hydrogen", "gemini-3.8-flash"))))
+      .toEqual({ model: "gemini-3.8-flash", call: "background" });
+  });
+
   it("is off when the provider lists no small model", () => {
     expect(lightModelFor(textEngine("claudeAgent", catalog("claude-opus-5-5", "claude-sonnet-5")))).toBeNull();
     expect(lightModelFor(backgroundEngine("grokAgent", catalog("grok-4.7", "grok-4.6")))).toBeNull();
