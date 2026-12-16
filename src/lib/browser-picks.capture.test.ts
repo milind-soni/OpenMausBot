@@ -75,6 +75,18 @@ describe("Show and tell captures in the app's own message box", () => {
     expect(takeAllPointed("t-1", [{ kind: "image", name: chip!.picture }])?.pointed).toEqual([{ ...PICK, picture: chip!.picture }]);
   });
 
+  it("puts an area in the open message box with the picture of the area as it came, and a send says the picture is that area", async () => {
+    await show(bot("t-area"));
+    const area = { x: 100, y: 150, width: 320, height: 200 };
+    const boxed: ScreenPick = { ...PICK, what: "area", path: undefined, point: { x: 260, y: 250 }, area, pictureRect: area };
+    expect(await answer(capture(21, boxed))).toBe(true);
+    const [chip] = browserPicksFor("t-area");
+    await answer({ kind: "picture", value: { id: 21, bytes: new Uint8Array([4, 5]), width: 640, height: 400 } });
+    expect(offered).toHaveLength(1);
+    expect(new Uint8Array(await offered[0]!.arrayBuffer())).toEqual(new Uint8Array([4, 5]));
+    expect(takeAllPointed("t-area", [{ kind: "image", name: chip!.picture }])?.pointed).toEqual([{ ...boxed, picture: chip!.picture }]);
+  });
+
   it("says no when the chip could not be seen, and takes it back, so the capture goes to the input", async () => {
     await show(bot("t-2"));
     box = HIDDEN;

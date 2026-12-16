@@ -1,7 +1,7 @@
 {
   "default": {
-    "bytes": 66041,
-    "sha256": "3bdc1af370888ae4fd9832c325bba0babfafe1b503a96310fffc19e40e135718",
+    "bytes": 66039,
+    "sha256": "304bdbbdc80388fc5207836e6b129e466d39d913035a8d34b310028dff7f662c",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -19,7 +19,7 @@
       "run_workflow",
       "workflow_edit",
       "start_thread",
-      "burst",
+      "swarm",
       "list_models",
       "vm_exec",
       "attach_file",
@@ -65,8 +65,8 @@
     ]
   },
   "voice": {
-    "bytes": 67269,
-    "sha256": "3b3eb298d9915e872afda1ab966d0a9b504fc16297578824a0c085610e450636",
+    "bytes": 67267,
+    "sha256": "f6c68a23037ad4b4da2056b20c5f87f2eed85f386ff4b1fe8379ed78e845090d",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -84,7 +84,7 @@
       "run_workflow",
       "workflow_edit",
       "start_thread",
-      "burst",
+      "swarm",
       "list_models",
       "vm_exec",
       "attach_file",
@@ -132,8 +132,8 @@
     ]
   },
   "shared": {
-    "bytes": 68306,
-    "sha256": "10e89fe96fca35a926f6fd2d1c34b9f19afd786b3e3974df9431231dad389a7a",
+    "bytes": 68304,
+    "sha256": "786b328008935fba3f64684a267ebaf8bd81a234593237ca210f88e39bac1565",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -153,7 +153,7 @@
       "run_workflow",
       "workflow_edit",
       "start_thread",
-      "burst",
+      "swarm",
       "list_models",
       "vm_exec",
       "attach_file",
@@ -199,8 +199,8 @@
     ]
   },
   "shared+voice": {
-    "bytes": 69534,
-    "sha256": "f25b6c14d3fe23649c6bf52176a5f9d3bef199d3c6b67ff6f7ebd65b92d574c2",
+    "bytes": 69532,
+    "sha256": "6ca66c5123782bf8cb61c666872a7f02b10cd44709ddec2e811066c97febee6f",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -220,7 +220,7 @@
       "run_workflow",
       "workflow_edit",
       "start_thread",
-      "burst",
+      "swarm",
       "list_models",
       "vm_exec",
       "attach_file",
@@ -268,8 +268,8 @@
     ]
   },
   "skills": {
-    "bytes": 70700,
-    "sha256": "fa028846e51682caea40062777dc1e70b8177cf17382a7c48cb677df7539a704",
+    "bytes": 70698,
+    "sha256": "5453af0980b65547f88f5f1010f8b77b6753f96d461c096903ecb55b2354650d",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -287,7 +287,7 @@
       "run_workflow",
       "workflow_edit",
       "start_thread",
-      "burst",
+      "swarm",
       "list_models",
       "vm_exec",
       "attach_file",
@@ -335,8 +335,8 @@
     ]
   },
   "skills+voice": {
-    "bytes": 71928,
-    "sha256": "a2ed587955c0897da989dd2c3a5b27c350107d1b61888b6e7aba1932c1de6389",
+    "bytes": 71926,
+    "sha256": "1deea3afbb6f3d486472e1c182105f8cca828a85a7e9c1ea2eb67d7071fab4c0",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -354,7 +354,7 @@
       "run_workflow",
       "workflow_edit",
       "start_thread",
-      "burst",
+      "swarm",
       "list_models",
       "vm_exec",
       "attach_file",
@@ -404,8 +404,8 @@
     ]
   },
   "skills+shared": {
-    "bytes": 72965,
-    "sha256": "9383fc8bb9379b85daed16b364fe8ba305add6e2fc8747da39265df8a98fa45f",
+    "bytes": 72963,
+    "sha256": "6055cc7f3a389b4e67fd1beae7c9c2a54b1cb05902ca6c3064b8b809d2436324",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -425,7 +425,7 @@
       "run_workflow",
       "workflow_edit",
       "start_thread",
-      "burst",
+      "swarm",
       "list_models",
       "vm_exec",
       "attach_file",
@@ -473,8 +473,8 @@
     ]
   },
   "skills+shared+voice": {
-    "bytes": 74193,
-    "sha256": "24e975708c33de2f331695f8da1e28aaebfde6650f2695b9d0a3b3d193ceae83",
+    "bytes": 74191,
+    "sha256": "ee98aeabda92a3611e892452dc3b68e2c7f6f34c855263982342d39678e574fa",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -494,7 +494,7 @@
       "run_workflow",
       "workflow_edit",
       "start_thread",
-      "burst",
+      "swarm",
       "list_models",
       "vm_exec",
       "attach_file",
@@ -544,8 +544,8 @@
     ]
   },
   "non-chief": {
-    "bytes": 57507,
-    "sha256": "de43f2b832adef15412870dbcf4303df5affb919061d80ee3bd1c23572f0dde6",
+    "bytes": 57505,
+    "sha256": "254de660a5b0bba8758c0733dc342249ef7b822ec16373ad6285f05e41df57f0",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -563,7 +563,7 @@
       "run_workflow",
       "workflow_edit",
       "start_thread",
-      "burst",
+      "swarm",
       "list_models",
       "vm_exec",
       "attach_file",
@@ -602,8 +602,8 @@
     ]
   },
   "voice+non-chief": {
-    "bytes": 58735,
-    "sha256": "79ff2632b616ce255c16c2583bacd0867a0fa76a419504dfd2cb3008bed550f4",
+    "bytes": 58733,
+    "sha256": "d2d0e7c14a805c7ae9b4545ad30055d6268707df013905302e0cfa21ef8214ad",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -621,7 +621,7 @@
       "run_workflow",
       "workflow_edit",
       "start_thread",
-      "burst",
+      "swarm",
       "list_models",
       "vm_exec",
       "attach_file",
@@ -662,8 +662,8 @@
     ]
   },
   "shared+non-chief": {
-    "bytes": 59772,
-    "sha256": "8d3fb9444ebfc532a18e641277cbe4ee8b793fb4a8f9632fbde11c8c0349423b",
+    "bytes": 59770,
+    "sha256": "849ed18cef968c64cee553f527263fd27f9fac9edbece946cf55439804e47619",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -683,7 +683,7 @@
       "run_workflow",
       "workflow_edit",
       "start_thread",
-      "burst",
+      "swarm",
       "list_models",
       "vm_exec",
       "attach_file",
@@ -722,8 +722,8 @@
     ]
   },
   "shared+voice+non-chief": {
-    "bytes": 61000,
-    "sha256": "46892bbb35a35f608b049ed6693ca4dd7397be7e455b27a7ddff2ef4bef4f1d0",
+    "bytes": 60998,
+    "sha256": "ffe69e24274a899d725a825b2aaddad843123698a6a9e2a067454e8f1892ac0a",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -743,7 +743,7 @@
       "run_workflow",
       "workflow_edit",
       "start_thread",
-      "burst",
+      "swarm",
       "list_models",
       "vm_exec",
       "attach_file",
@@ -784,8 +784,8 @@
     ]
   },
   "skills+non-chief": {
-    "bytes": 61746,
-    "sha256": "501b495ad59bfd7ac607a79b668ff8e77672b8532fd64b86669ed8f0f650864b",
+    "bytes": 61744,
+    "sha256": "1ddbb5b9034106678b7b01ea4bd388a1db58c22976015742b4f33f318c0e309f",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -803,7 +803,7 @@
       "run_workflow",
       "workflow_edit",
       "start_thread",
-      "burst",
+      "swarm",
       "list_models",
       "vm_exec",
       "attach_file",
@@ -844,8 +844,8 @@
     ]
   },
   "skills+voice+non-chief": {
-    "bytes": 62974,
-    "sha256": "4945b93b07305120d1b8c2100b3a270afbdbb45394df803060f7775643453a85",
+    "bytes": 62972,
+    "sha256": "0295a3803cbb39ad7f9cc5dc452f76e162e02fd99bffa3aac28bb7f6e2fdef02",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -863,7 +863,7 @@
       "run_workflow",
       "workflow_edit",
       "start_thread",
-      "burst",
+      "swarm",
       "list_models",
       "vm_exec",
       "attach_file",
@@ -906,8 +906,8 @@
     ]
   },
   "skills+shared+non-chief": {
-    "bytes": 64011,
-    "sha256": "1233b20492f6772394c64f9c47157d4a3e0cb71184a180c12b1e0e4d8ed79880",
+    "bytes": 64009,
+    "sha256": "749e43aa8fd18c5c82998edd161e91ba4a2733b7c959c78bec8a890c408edae7",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -927,7 +927,7 @@
       "run_workflow",
       "workflow_edit",
       "start_thread",
-      "burst",
+      "swarm",
       "list_models",
       "vm_exec",
       "attach_file",
@@ -968,8 +968,8 @@
     ]
   },
   "skills+shared+voice+non-chief": {
-    "bytes": 65239,
-    "sha256": "1b3dcd7228e5a600b2a06a75f2ab4e6a83be4c401281d5b8e0b093e78d384b34",
+    "bytes": 65237,
+    "sha256": "a5c5ca65acfe175bb71f98cbcdd8c9294cf6932fb55958dde3d21a160e2497dd",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -989,7 +989,7 @@
       "run_workflow",
       "workflow_edit",
       "start_thread",
-      "burst",
+      "swarm",
       "list_models",
       "vm_exec",
       "attach_file",
@@ -1032,8 +1032,8 @@
     ]
   },
   "skills+shared+voice+cloud-home": {
-    "bytes": 73949,
-    "sha256": "4442e9d2a28780f55fc57fdc61ce935f246662a207385bf4cc3ac826d2c0474f",
+    "bytes": 73947,
+    "sha256": "f952a2a9e39144881b34079a6e2eb5d5fd07db9b5dc2d0bce68e5f342ea0013a",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -1053,7 +1053,7 @@
       "run_workflow",
       "workflow_edit",
       "start_thread",
-      "burst",
+      "swarm",
       "list_models",
       "attach_file",
       "show_widget",
@@ -1103,8 +1103,8 @@
     ]
   },
   "skills+shared+voice+non-chief+cloud-home": {
-    "bytes": 64995,
-    "sha256": "209d1e782cfe03f26d2324efcf7f477d9f6cee9b55a1558a21c030585f22c4e9",
+    "bytes": 64993,
+    "sha256": "23250fee9b84450175f79c947204a0e322758b1666dcc4ec27ec0a9eba2548e4",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -1124,7 +1124,7 @@
       "run_workflow",
       "workflow_edit",
       "start_thread",
-      "burst",
+      "swarm",
       "list_models",
       "attach_file",
       "show_widget",
@@ -1167,8 +1167,8 @@
     ]
   },
   "skills+shared+voice+x": {
-    "bytes": 78032,
-    "sha256": "cc58759e73de355c703e5c3412b57693a5512d39751bf2ae70ab6b50caeb13a3",
+    "bytes": 78030,
+    "sha256": "3e11521ece9784e70040804a13da071cfe1c038c828d708fae1e23ce7a3cdd4b",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -1188,7 +1188,7 @@
       "run_workflow",
       "workflow_edit",
       "start_thread",
-      "burst",
+      "swarm",
       "list_models",
       "vm_exec",
       "attach_file",
@@ -1242,8 +1242,8 @@
     ]
   },
   "skills+shared+voice+x+team": {
-    "bytes": 78032,
-    "sha256": "cc58759e73de355c703e5c3412b57693a5512d39751bf2ae70ab6b50caeb13a3",
+    "bytes": 78030,
+    "sha256": "3e11521ece9784e70040804a13da071cfe1c038c828d708fae1e23ce7a3cdd4b",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -1263,7 +1263,7 @@
       "run_workflow",
       "workflow_edit",
       "start_thread",
-      "burst",
+      "swarm",
       "list_models",
       "vm_exec",
       "attach_file",
@@ -1317,8 +1317,8 @@
     ]
   },
   "skills+shared+voice+x+team+images": {
-    "bytes": 80350,
-    "sha256": "6ec60c5c9b64e9856ace049826c916300fa658d3a8f4a8fca54a49c447dd1b02",
+    "bytes": 80348,
+    "sha256": "535546bee09823733cc74f116c1d2c7747603e98c5f743bfc1e793918793432b",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -1338,7 +1338,7 @@
       "run_workflow",
       "workflow_edit",
       "start_thread",
-      "burst",
+      "swarm",
       "list_models",
       "vm_exec",
       "attach_file",
@@ -1394,8 +1394,8 @@
     ]
   },
   "default+legacy-switches": {
-    "bytes": 66041,
-    "sha256": "3bdc1af370888ae4fd9832c325bba0babfafe1b503a96310fffc19e40e135718",
+    "bytes": 66039,
+    "sha256": "304bdbbdc80388fc5207836e6b129e466d39d913035a8d34b310028dff7f662c",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -1413,7 +1413,7 @@
       "run_workflow",
       "workflow_edit",
       "start_thread",
-      "burst",
+      "swarm",
       "list_models",
       "vm_exec",
       "attach_file",
@@ -1459,8 +1459,8 @@
     ]
   },
   "default+mausbot": {
-    "bytes": 66692,
-    "sha256": "42e832084f9888e875c426ddb893aff39ed5913904e6ed14111a5bc5510eb573",
+    "bytes": 66690,
+    "sha256": "16130d222d2d7077ad353f583facd8af4294a4afa6708f29829cb8bcbb59c52f",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -1478,7 +1478,7 @@
       "run_workflow",
       "workflow_edit",
       "start_thread",
-      "burst",
+      "swarm",
       "list_models",
       "vm_exec",
       "attach_file",
@@ -1526,8 +1526,8 @@
     ]
   },
   "skills+shared+voice+mausbot": {
-    "bytes": 74844,
-    "sha256": "720cfe59a57b0a7ed72633792ade0acb410cdbceef49772e4671340201795ab9",
+    "bytes": 74842,
+    "sha256": "ef83c66b3b255f253e5fca25722d58768524ba82e0b13604fcf30de04cae4a9b",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -1547,7 +1547,7 @@
       "run_workflow",
       "workflow_edit",
       "start_thread",
-      "burst",
+      "swarm",
       "list_models",
       "vm_exec",
       "attach_file",
@@ -1599,8 +1599,8 @@
     ]
   },
   "default+no-computer-pick": {
-    "bytes": 64829,
-    "sha256": "59540edd489f71a92ceaad548e256e0660f776f4796445011df494680de0fa86",
+    "bytes": 64827,
+    "sha256": "3b12a177a8a658bfbfee8de096f7e222ff5d30b21d49f709e4830c46012f0516",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -1617,7 +1617,7 @@
       "run_workflow",
       "workflow_edit",
       "start_thread",
-      "burst",
+      "swarm",
       "list_models",
       "vm_exec",
       "attach_file",
@@ -1770,8 +1770,8 @@
     ]
   },
   "default+images": {
-    "bytes": 68359,
-    "sha256": "22b77d053d3aaced2abd3dc2ace8af4a96f112e411ff21445ec85c599629e12c",
+    "bytes": 68357,
+    "sha256": "e3af8ad38c42cdbc897d29f1fa36a5ec2e05aa47392e2a3a1d401de2af102e90",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -1789,7 +1789,7 @@
       "run_workflow",
       "workflow_edit",
       "start_thread",
-      "burst",
+      "swarm",
       "list_models",
       "vm_exec",
       "attach_file",
@@ -1837,8 +1837,8 @@
     ]
   },
   "skills+shared+voice+x+team+images+hosting": {
-    "bytes": 82274,
-    "sha256": "cbb9043eab631894f6bbaaf9b89ccd5a12dc579f731da2415d53d0cebc0af0d3",
+    "bytes": 82272,
+    "sha256": "755692786d31d36da6bdd566296d7e8b79feb40cc7ef821ad8b1a547b3c968f8",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -1858,7 +1858,7 @@
       "run_workflow",
       "workflow_edit",
       "start_thread",
-      "burst",
+      "swarm",
       "list_models",
       "vm_exec",
       "attach_file",
@@ -1916,8 +1916,8 @@
     ]
   },
   "default+hosting": {
-    "bytes": 67965,
-    "sha256": "2c5f2bc4c97d71e32a0bb03fb56a1a22af2d614f07fa56d7910036e5a3b879b6",
+    "bytes": 67963,
+    "sha256": "dd1d3ddaf5da20672e6fc6f4b0f3937606c9a1fc9d3b1df1f90fe2a000a75e98",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -1935,7 +1935,7 @@
       "run_workflow",
       "workflow_edit",
       "start_thread",
-      "burst",
+      "swarm",
       "list_models",
       "vm_exec",
       "attach_file",
@@ -1983,8 +1983,8 @@
     ]
   },
   "skills+shared+voice+x+team+images+hosting+video": {
-    "bytes": 84199,
-    "sha256": "e08ad5d7f41b4a02fca4e59a8bca249844613c21aa84abcfd4ca5bd0ae14ed0a",
+    "bytes": 84197,
+    "sha256": "3b20d67b4672845ba26e3b3e7ef441d0cd87024fd1b2e5468d3b11ef366576a2",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -2004,7 +2004,7 @@
       "run_workflow",
       "workflow_edit",
       "start_thread",
-      "burst",
+      "swarm",
       "list_models",
       "vm_exec",
       "attach_file",
@@ -2063,8 +2063,8 @@
     ]
   },
   "default+video": {
-    "bytes": 67966,
-    "sha256": "d5818a2297550be9b5a038491e9bfbce82c1d2efe0c3cfce7d4462508b379f51",
+    "bytes": 67964,
+    "sha256": "046192bcab5448f46268c380cc3f1d061f6f47a1aa3e0a27b2821acd1ac92707",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -2082,7 +2082,7 @@
       "run_workflow",
       "workflow_edit",
       "start_thread",
-      "burst",
+      "swarm",
       "list_models",
       "vm_exec",
       "attach_file",
@@ -2129,8 +2129,8 @@
     ]
   },
   "skills+shared+voice+x+team+board": {
-    "bytes": 80121,
-    "sha256": "139b3648ed6eadf28482bf58ee66989090294a2eb3914fab21ad6dcc134c76df",
+    "bytes": 80119,
+    "sha256": "57e4ce75cac3939341878beca1c6a3a82f73f671d408287a08e3dad9a396e0b4",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -2150,7 +2150,7 @@
       "run_workflow",
       "workflow_edit",
       "start_thread",
-      "burst",
+      "swarm",
       "list_models",
       "vm_exec",
       "attach_file",
@@ -2267,8 +2267,8 @@
     ]
   },
   "default+tools-off": {
-    "bytes": 61137,
-    "sha256": "c09643f5cb779bdbb7470fa08c44a9ea08cd074499d8cf56cd56e03a623be6f1",
+    "bytes": 61135,
+    "sha256": "80110730a07f094d64d949dbee2cafe3544ede0d12d9868ac4619580565ed571",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -2286,7 +2286,7 @@
       "run_workflow",
       "workflow_edit",
       "start_thread",
-      "burst",
+      "swarm",
       "list_models",
       "vm_exec",
       "attach_file",
@@ -2328,8 +2328,8 @@
     ]
   },
   "skills+teammates-off": {
-    "bytes": 70280,
-    "sha256": "79fd769a65d88583df16e652f99259113647b6df0284710f050694da4ac8c929",
+    "bytes": 70278,
+    "sha256": "27953cd349173c7e2c48d060b247762091e1b888a4903449a647710ce2ad703c",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -2347,7 +2347,7 @@
       "run_workflow",
       "workflow_edit",
       "start_thread",
-      "burst",
+      "swarm",
       "list_models",
       "vm_exec",
       "attach_file",

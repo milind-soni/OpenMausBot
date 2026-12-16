@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { z } from "zod";
-import type { WorkspaceBackupExportStatus, WorkspaceBackupPreviewStatus } from "../shared/workspace-backup.ts";
+import { WORKSPACE_BUSY_CODE, type WorkspaceBackupExportStatus, type WorkspaceBackupPreviewStatus, type WorkspaceBusyReason } from "../shared/workspace-backup.ts";
 import { WORKSPACE_BACKUP_CLIENT_KEYS } from "../shared/workspace-backup-client.ts";
 import {
   createWorkspaceBackup, commitPendingWorkspaceRestore,
@@ -16,9 +16,12 @@ import {
 import type { RequestAuth } from "./request-auth.ts";
 import { diskErrorText, freeBytes, NO_ROOM_TEXT, noRoomText, sendFile, stageWorkspaceBackupInWorker, UPLOAD_ROOM_FACTOR, uploadPartOf, writeUploadPart } from "./workspace-backup-transfer.ts";
 import { userErrorFields } from "./user-errors.ts";
+import { busyReasonsSeenBy } from "./workspace-busy.ts";
 
 /** For the gate's flush (server/index.ts): each bot's Data tables written into their files and let go. */
 export { releaseDataForBackup } from "./workspace-backup-databases.ts";
+/** For the gate's quiet check (server/index.ts): what keeps the workspace from being quiet. */
+export { workspaceBusyReasons } from "./workspace-busy.ts";
 
 const PREFIX = "/api/workspace-backup";
 const MAX_UPLOAD_BYTES = MAX_WORKSPACE_BACKUP_UPLOAD_BYTES;
@@ -49,10 +52,18 @@ type ExportJob =
   | Exclude<WorkspaceBackupExportStatus, { state: "ready" }>
   | { state: "ready"; id: string; filename: string; expiresAt: number };
 
-function backupError(error: unknown) {
+/** Who may be named to a person: the bots and groups their sidebar shows. */
+type Sees = { bot: (id: string) => boolean; group: (id: string) => boolean };
+/** Nobody named: where the server gives no way to tell who sees what, every bot and group is only counted. */
+const SEES_NONE: Sees = { bot: () => false, group: () => false };
+
+/** `sees`: whom the person told may be named, when the workspace was too busy. */
+function backupError(error: unknown, sees: Sees = SEES_NONE) {
+  const { code, reasons } = Object(error) as { code?: unknown; reasons?: unknown };
   return {
     error: error instanceof z.ZodError ? error.issues[0]?.message ?? "Invalid backup request." : noRoomText(error) ?? diskErrorText(error) ?? (error instanceof Error ? error.message : "Backup failed."),
     ...userErrorFields(error),
+    ...(code === WORKSPACE_BUSY_CODE && Array.isArray(reasons) ? { code: WORKSPACE_BUSY_CODE as typeof WORKSPACE_BUSY_CODE, reasons: busyReasonsSeenBy(reasons as WorkspaceBusyReason[], sees) } : {}),
   };
 }
 
@@ -70,6 +81,9 @@ export function createWorkspaceBackupRoutes(options: {
   exclusive: <T>(work: () => Promise<T>, keepLocked?: boolean) => Promise<T>;
   authorized: (req: IncomingMessage, auth: RequestAuth) => boolean;
   status: () => { busy: boolean; pendingRestore: boolean };
+  /** What keeps the workspace from being quiet now, and whom a person may be told of (as their sidebar shows). Without it
+   * status says nothing of it and a refusal names nobody. */
+  busy?: { reasons: () => WorkspaceBusyReason[]; sees: (auth: RequestAuth) => Sees };
   restored: RestoreResult;
   /** Starts this server again so startup installs a committed restore. Given only where a launcher always starts it
    * again (My Cloud), since the person there has no app to quit or process to restart. */
@@ -96,6 +110,7 @@ export function createWorkspaceBackupRoutes(options: {
     res.end(JSON.stringify(body));
   };
   const owner = (auth: RequestAuth) => auth.kind === "session" ? auth.session.id : "local-owner";
+  const seesFor = (auth: RequestAuth) => options.busy?.sees(auth) ?? SEES_NONE;
   const check = (req: IncomingMessage, auth: RequestAuth) => {
     if (!options.authorized(req, auth)) throw failure("Your session changed. Reopen Backups and try again.", 403);
   };
@@ -270,6 +285,8 @@ export function createWorkspaceBackupRoutes(options: {
       if (method === "GET" && path === `${PREFIX}/status`) {
         json(res, 200, {
           ...options.status(),
+          // A field of its own: older clients read `busy` as a backup already running.
+          ...(options.busy ? { reasons: busyReasonsSeenBy(options.busy.reasons(), seesFor(auth)) } : {}),
           ...(options.restart ? { restarts: true } : {}),
           lastRestoreId: options.restored.restored ? options.restored.id : null,
           safetyCopyPath: options.restored.safetyCopyPath ?? null,
@@ -320,7 +337,7 @@ export function createWorkspaceBackupRoutes(options: {
         watch?.unref();
         void runExport(req, auth, input, true, left.signal).then(
           ({ id, filename, expiresAt }) => finishExport(key, { state: "ready", id, filename, expiresAt }),
-          (error: unknown) => finishExport(key, { state: "failed", ...backupError(error) }),
+          (error: unknown) => finishExport(key, { state: "failed", ...backupError(error, seesFor(auth)) }),
         ).finally(() => clearInterval(watch));
         json(res, 202, running);
         return true;
@@ -465,7 +482,7 @@ export function createWorkspaceBackupRoutes(options: {
       json(res, 404, { error: "Unknown backup operation." });
     } catch (error) {
       if (res.headersSent) { res.destroy(); return true; }
-      json(res, error instanceof z.ZodError ? 400 : (error as { status?: number }).status ?? 400, backupError(error));
+      json(res, error instanceof z.ZodError ? 400 : (error as { status?: number }).status ?? 400, backupError(error, seesFor(auth)));
     }
     return true;
   };
