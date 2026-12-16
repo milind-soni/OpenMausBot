@@ -387,11 +387,16 @@ describe("a reply's Markdown while it streams", () => {
     whole(text);
   });
 
-  it.each(["\n", "\r\n"])("keeps the visible list when a chunk splits the blank line before a display with %j", async (eol) => {
+  it.each([
+    ["\n", "z"],
+    ["\r\n", "z"],
+    ["\n", "x+1"],
+    ["\r\n", "\\frac{1}{2}"],
+  ])("keeps the visible list across a split blank line with %j before %s", async (eol, formula) => {
     await ensureChatKatex();
     const list = ["$$", "x", "", "- first item", "- second item"].join(eol);
     const gap = eol + eol;
-    const display = ["$$", "z", "$$"].join(eol);
+    const display = ["$$", formula, "$$"].join(eol);
     const items = () => Array.from(host.querySelectorAll("li"), (node) => node.textContent);
     const expected = ["first item", "second item"];
     for (let cut = 0; cut <= gap.length; cut++) {
@@ -401,7 +406,7 @@ describe("a reply's Markdown while it streams", () => {
         draw(list + gap + display.slice(0, i), true);
         expect.soft(items(), `cut ${cut}, display length ${i}`).toEqual(expected);
       }
-      expect(host.querySelector(".katex-display annotation")?.textContent?.trim()).toBe("z");
+      expect(host.querySelector(".katex-display annotation")?.textContent?.trim()).toBe(formula);
       whole(list + gap + display);
     }
   });
