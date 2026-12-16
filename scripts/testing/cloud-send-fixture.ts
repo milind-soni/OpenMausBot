@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createLoginHandoffClient, type ConnectionAsk } from "../../electron/cloud-logins.mjs";
-import { createCloudSend, type CloudMoveCheck, type CloudSendOutcome, type CloudSendSnapshot } from "../../electron/cloud-send.mjs";
+import { createCloudSend, type CloudCopyState, type CloudCopyView, type CloudMoveCheck, type CloudSendOutcome, type CloudSendSnapshot } from "../../electron/cloud-send.mjs";
 import { openOwnerSession } from "../../electron/cloud-send-main.mjs";
 import { BACKGROUND_HEADERS } from "../../electron/cloud-power.mjs";
 import { installOneHome } from "../../electron/one-home-main.mjs";
@@ -64,6 +64,8 @@ export interface CloudSendFixture {
   move(options?: { final?: boolean }): Promise<CloudSendOutcome>;
   /** The move's check of what arrived, through main's own wiring. */
   check(): Promise<CloudMoveCheck>;
+  /** Copy my bots to My Cloud (cloud-copy.mjs), as main runs it in the app that is open now. */
+  copy: { look(): Promise<void>; start(): Promise<void>; view(): CloudCopyView | null; state(): CloudCopyState; decline(): void; seen(): void };
   /** The labels of the sessions each send made, and whether each counted as someone using My Cloud. */
   sessions: Array<{ label: string; background: boolean }>;
   /** Each request main sent My Cloud's chats route: the rows of each conversation it carried. */
@@ -205,7 +207,7 @@ exports.createClient = async ({ auth }) => {
  * with an installation of its own as the desktop app registers one, My Cloud registering itself as a Cloud home does.
  * `env`: more of both servers' environment. `cloudEngine`: lines run at the start of My Cloud's synthetic Claude CLI, to
  * script its turns (fake-claude-cli.ts). */
-export async function launchCloudSendFixture({ onePasswordToken, cloudOnePasswordToken = onePasswordToken, onePasswordItems = [], bitwarden, toolCalls = 0, broker, env = {}, cloudEnv = {}, cloudExecArgv = [], cloudEngine = "", desktopEngine = "", space, cloudSignedIn = true, team }: {
+export async function launchCloudSendFixture(options: {
   onePasswordToken: string; cloudOnePasswordToken?: string; toolCalls?: number;
   /** A fake Bitwarden tool already in each server's data folder, holding this one account (no download, no network). */
   bitwarden?: FakeBwAccount;
@@ -235,12 +237,26 @@ export async function launchCloudSendFixture({ onePasswordToken, cloudOnePasswor
   cloudSignedIn?: boolean;
 }): Promise<CloudSendFixture> {
   const root = mkdtempSync(join(tmpdir(), "omb-cloud-send-"));
+  const children = new Set<ChildProcess>();
+  const release = async () => {
+    await Promise.all([...children].map(child => waitForExit(child, { signal: "SIGTERM" })));
+    await removeTempDir(root);
+  };
+  try {
+    return await startCloudSendFixture(options, root, children, release);
+  } catch (error) {
+    await release();
+    throw error;
+  }
+}
+
+async function startCloudSendFixture({ onePasswordToken, cloudOnePasswordToken = onePasswordToken, onePasswordItems = [], bitwarden, toolCalls = 0, broker, env = {}, cloudEnv = {}, cloudExecArgv = [], cloudEngine = "", desktopEngine = "", space, cloudSignedIn = true, team }: Parameters<typeof launchCloudSendFixture>[0],
+  root: string, children: Set<ChildProcess>, release: () => Promise<void>): Promise<CloudSendFixture> {
   const secret = randomBytes(32).toString("base64url");
   const ownerCapability = randomBytes(32).toString("base64url");
   const answers: string[] = [];
   const labels: string[] = [];
   let logs = "";
-  const children = new Set<ChildProcess>();
   const remember = async (response: Response) => { answers.push(await response.clone().text()); return response; };
 
   async function start(name: string, own: NodeJS.ProcessEnv, port: number, extra: string[] = [], ipc = false, acceptedToken = onePasswordToken, calls = 0, engine = "", signedIn = true): Promise<ChildProcess> {
@@ -675,6 +691,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
     olderCompare: () => older().compare(),
     move: (options) => main.move(options),
     check: () => main.check(),
+    copy: { look: () => main.copy.look(), start: () => main.copy.start(), view: () => main.copy.view(), state: () => main.copy.state(), decline: () => main.copy.decline(), seen: () => main.copy.seen() },
     sessions,
     chatRequests,
     team: teamFixture,
@@ -684,8 +701,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
     async close() {
       main.close();
       for (const desk of desks) desk.close();
-      for (const child of children) await waitForExit(child, { signal: "SIGTERM" });
-      await removeTempDir(root);
+      await release();
     },
   };
 }

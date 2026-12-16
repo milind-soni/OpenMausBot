@@ -189,9 +189,9 @@ export function RoomFeedView({ group }: { group: Group }) {
               )
             ) : rows.length === 0 ? (
               <div data-feed-empty="" className="my-auto flex flex-col items-center gap-3 px-4 py-6 text-center">
-                <h2 className="text-balance text-[28px] font-semibold leading-[34px] tracking-[-0.01em] text-ink">{t("room.feed.emptyTitle")}</h2>
-                <p className="text-pretty text-[14px] text-ink-secondary">{t("room.feed.empty")}</p>
-                {team && <p data-feed-split-hint="" className="text-[13px] leading-[18px] text-ink-tertiary">{t("room.feed.splitHint")}</p>}
+                <h2 className="text-balance text-[28px] font-semibold leading-[34px] tracking-[-0.01em] text-ink">{team ? groupDisplayName(group) : t("room.feed.emptyTitle")}</h2>
+                <p className="text-pretty text-[14px] text-ink-secondary">{t(!team ? "room.feed.empty" : !group.memberIds.length ? "room.feed.people" : group.defaultResponder?.kind === "mentions" ? "room.feed.mention" : "room.feed.empty")}</p>
+                {team && members.length > 0 && <p data-feed-split-hint="" className="text-[13px] leading-[18px] text-ink-tertiary">{t("room.feed.splitHint")}</p>}
               </div>
             ) : (
               <ol aria-label={t("room.feed.aria", { name: groupDisplayName(group) })} className="flex flex-col gap-0.5 py-2">

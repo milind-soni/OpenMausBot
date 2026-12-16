@@ -97,7 +97,7 @@ export function buildSystemPrompt(
   agents?: { env?: Record<string, string | undefined> },
   /** `pagesOff`: the person turned off this bot's Pages and apps tools, so it has no publish_page. */
   opts?: { replyStyle?: ReplyStyle; rules?: string; pagesOff?: boolean },
-): { text: string; sections: PromptSection[]; stable: string; volatile: string; roster: string } {
+): { text: string; sections: PromptSection[]; stable: string; stableLayout: Array<[string, number, string]>; volatile: string; roster: string } {
   const ordered: PromptPart[] = [
     { id: "persona", label: "Identity", text: persona },
     { id: "every-bot-rules", label: "Rules for every bot", text: everyBotRulesPrompt(opts?.rules) },
@@ -115,7 +115,8 @@ export function buildSystemPrompt(
   const halves = (volatile: boolean) =>
     sections.filter((section) => VOLATILE_SECTIONS.has(section.id) === volatile).map((section) => section.text).join("");
   const roster = sections.find((section) => section.id === ROSTER_SECTION)?.text ?? "";
-  return { text: sections.map((section) => section.text).join(""), sections, stable: halves(false), volatile: halves(true), roster };
+  const stableLayout = sections.filter((section) => !VOLATILE_SECTIONS.has(section.id)).map((section): [string, number, string] => [section.id, section.text.length, section.label]);
+  return { text: sections.map((section) => section.text).join(""), sections, stable: halves(false), stableLayout, volatile: halves(true), roster };
 }
 
 // "box" is Boat's persisted kind literal.
@@ -330,7 +331,7 @@ export function longCommandsPrompt(computer: ComputerPromptKind | null): string 
   return LONG_COMMANDS_TEXT + (computer === "vm-private" || computer === "vm-shared" ? VM_LONG_COMMANDS_TEXT : "");
 }
 export const THREADS_PROMPT =
-  " A thread is one conversation with its own history and run, a row under its bot; several can run at once. start_thread opens one on yourself for separate work; coordinate_bots with thread \"new\" gives a teammate a job in a fresh one; list_threads shows how yours are going. Write a thread's title as #Title so it links. Never use a ticket comment, note or room post as a stand-in for a thread. When the person says to burst something, or a request is clearly many independent items in parallel, use burst: it shows a card, nothing runs until they press Run, and results come back here as one merged reply.";
+  " A thread is one conversation with its own history and run, a row under its bot; several can run at once. start_thread opens one on yourself for separate work; coordinate_bots with thread \"new\" gives a teammate a job in a fresh one; list_threads shows how yours are going. Write a thread's title as #Title so it links. Never use a ticket comment, note or room post as a stand-in for a thread. When the person asks for a swarm, or a request is clearly many independent items in parallel, use swarm: it shows a card, nothing runs until they press Run, and results come back here as one merged reply.";
 export const ROOM_CLOSE_PROMPT =
   "When the work in this thread is finished, close it with your final reply (close_thread with no thread_id). Leave it open only when you are waiting on a named person or thing, and say what.";
 /** Team Clouds only, where every bot has the board tools: splitting, and showing where the work stands, are the person's

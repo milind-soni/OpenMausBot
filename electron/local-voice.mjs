@@ -7,6 +7,8 @@ import { pageOf } from "./place-page.mjs";
 
 /** A transcript that has not come back by then is given up, and its audio deleted. */
 const HEAR_WAIT_MS = 120_000;
+/** The talk shortcut's box waits on the model at most this long, then goes with the system's live words. */
+const TALK_WAIT_MS = 30_000;
 /** The helper, and the model it holds, go once nothing has been heard for this long. */
 const IDLE_MS = 10 * 60_000;
 const SHORTEST_SECONDS = 0.3;
@@ -66,13 +68,13 @@ export function createLocalVoice({ models, helper, speech, supported, here = () 
 
   /** Hears `file` with the model in use; the promise gives what was said (`text` "" for silence), or null. The file is
    * deleted either way. `trail`: `{ startedAt, path }` of the trail it was recorded over, whose points the words are
-   * tied to. */
-  function hear(file, start, trail = null) {
+   * tied to. `waitMs`: how long the model may take. */
+  function hear(file, start, trail = null, { waitMs = HEAR_WAIT_MS } = {}) {
     const model = ref();
     if (!model || !existsSync(file)) { remove(file); return Promise.resolve(null); }
     const job = ++jobs;
     return new Promise((resolve) => {
-      const timer = setTimer(() => done(null), HEAR_WAIT_MS);
+      const timer = setTimer(() => done(null), waitMs);
       const done = (said) => {
         clearTimer(timer);
         waiting.delete(job);
@@ -116,35 +118,48 @@ export function createLocalVoice({ models, helper, speech, supported, here = () 
       queued.length = 0;
       for (const done of waiting.values()) done(null);
     },
-    /** One of the app's mics (`win`: the page asking) with the model in use: on-device live words while speaking, then
-     * the model's at the end; the session's number, which every line it sends carries. False when no local model is in
-     * use, for the system's recognizer alone, and always for a call or a push-to-talk hold, which keep it as they were. */
+    /** One of the app's mics with the model in use: on-device live words while speaking, then the model's at the end;
+     * the session's number, which every line it sends carries. `win` is the page asking, or a listener of speech.mjs's
+     * own shape (the talk shortcut's box: transcript, end, replaced), whose push-to-talk hold ends on the keys' release
+     * and waits on the model a shorter while. False when no local model is in use, for the system's recognizer alone,
+     * and always for a call, which keeps it as it was. */
     dictate(win, options = {}) {
-      if (!ref() || options.endpointMs || options.finishOnRelease?.length || voiceInUse()) return false;
+      if (!ref() || options.endpointMs || voiceInUse()) return false;
+      const listener = typeof win?.transcript === "function" ? win : null;
       const file = newFile();
       const session = ++sessions;
       newest.set(win, session);
       let recorded = null;
-      const tell = (channel, body) => { if (!win.isDestroyed() && newest.get(win) === session) pageOf(win).send(channel, { ...body, session }); };
+      const tell = (channel, body) => {
+        if (newest.get(win) !== session) return;
+        if (!listener) { if (!win.isDestroyed()) pageOf(win).send(channel, { ...body, session }); return; }
+        if (channel === "speech:transcript") listener.transcript({ ...body, session });
+        else listener.end({ ...body, session });
+      };
       const owner = {
         transcript: (line) => tell("speech:transcript", line),
         recording: (line) => { if (typeof line.recorded === "string") recorded = line; },
         end: (info) => {
           if (dictations.get(win) === owner) dictations.delete(win);
           if (!recorded || recorded.seconds < SHORTEST_SECONDS) { remove(file); tell("speech:end", info); return; }
-          void hear(file, recorded.start).then((said) => {
+          void hear(file, recorded.start, null, { waitMs: listener ? TALK_WAIT_MS : HEAR_WAIT_MS }).then((said) => {
             if (said?.text) tell("speech:transcript", { partial: false, text: said.text, local: true });
             tell("speech:end", said ? { code: 0, reason: "completed" } : info);
           });
         },
-        replaced: () => { if (dictations.get(win) === owner) dictations.delete(win); remove(file); },
-        whenGone: (listener) => {
+        replaced: () => {
+          if (dictations.get(win) === owner) dictations.delete(win);
+          remove(file);
+          if (listener && newest.get(win) === session) listener.replaced();
+        },
+        whenGone: (gone) => {
+          if (listener) return listener.whenGone?.(gone) ?? (() => {});
           const contents = pageOf(win);
-          win.on("closed", listener);
-          for (const each of PAGE_GONE) contents.on(each, listener);
+          win.on("closed", gone);
+          for (const each of PAGE_GONE) contents.on(each, gone);
           return () => {
-            win.removeListener("closed", listener);
-            for (const each of PAGE_GONE) contents.removeListener(each, listener);
+            win.removeListener("closed", gone);
+            for (const each of PAGE_GONE) contents.removeListener(each, gone);
           };
         },
       };
@@ -154,8 +169,8 @@ export function createLocalVoice({ models, helper, speech, supported, here = () 
       speech.start(owner, { ...options, record: file, onDeviceOnly: true });
       return session;
     },
-    /** speech.mjs's own start, stop and finish for a page's mic, through the model in use when there is one; the
-     * session's number when it is the model's. */
+    /** speech.mjs's own start, stop and finish for a page's mic or the talk shortcut's box, through the model in use
+     * when there is one; the session's number when it is the model's. */
     start(win, options) {
       const session = this.dictate(win, options);
       if (session) return session;

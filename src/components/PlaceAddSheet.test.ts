@@ -7,7 +7,9 @@ import { suggestedLocalName } from "@/lib/places";
 
 vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
 vi.mock("./cloud-buy/CloudMascotScene", () => ({ CloudMascotScene: () => null }));
-const { NewLocalFromMenu, OwnServerLink, RailSheet } = await import("./PlaceAddSheet");
+const flow = vi.hoisted(() => ({ props: null as null | Record<string, unknown> }));
+vi.mock("./cloud-buy/AddCloudFlow", () => ({ AddCloudFlow: (props: Record<string, unknown>) => { flow.props = props; return null; } }));
+const { NewLocalFromMenu, OwnServerLink, PlaceAddSheet, RailSheet } = await import("./PlaceAddSheet");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let host: HTMLDivElement, root: Root | null = null, ask: (() => void) | null = null;
@@ -40,6 +42,15 @@ it("the Server menu's New workspace on this computer opens the same step on this
   await act(async () => { ask!(); });
   await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
   expect(document.querySelector("[data-place-add-sheet]"), "Escape: no dead end").toBeNull();
+});
+
+it("the rail's ＋ Buy a Cloud tags its checkout as the app's menu", async () => {
+  flow.props = null;
+  root = createRoot(host);
+  await act(async () => { root!.render(createElement(PlaceAddSheet, { choices: { cloud: true, link: false, address: false }, onClose: () => {} })); });
+  const props = () => flow.props as Record<string, unknown> | null;
+  for (let i = 0; i < 5 && !props(); i++) await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  expect(props()?.source).toBe("app_menu");
 });
 
 it("a parent re-render with a new onClose keeps focus inside the sheet instead of handing it back to the opener", async () => {

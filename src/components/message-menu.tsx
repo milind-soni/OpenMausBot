@@ -1,4 +1,6 @@
-import { BookmarkPlus, Code, Copy, Eye, Pencil, Pin, PinOff, RefreshCw, Reply, Square, Volume2 } from "lucide-react";
+import { openInboxWork } from "@/state/inbox";
+import { useStoreSelector } from "@/state/store-select";
+import { Share, BookmarkPlus, Code, Copy, Eye, Pencil, Pin, PinOff, RefreshCw, Reply, Square, Volume2 } from "lucide-react";
 import { copyText } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
 import { useContext } from "react";
@@ -8,6 +10,16 @@ import { useSpeakAction } from "@/components/SpeakButton";
 import { openConversationDialog, TEAM_MEMORY_ITEM, TeamMemorySavesContext } from "@/components/conversation-share/conversation-share";
 
 export type PinAction = { pinned: boolean; onToggle: () => void; hint?: string };
+
+export function useShareWork(text: string, groupId?: string): MessageMenuItem[] {
+  return shareWorkItems(useStoreSelector(state => Boolean(state.config?.team)), text, groupId);
+}
+
+/** A chat's rows read `team` from their shared context, so a row does not subscribe to the store for it. */
+export function shareWorkItems(team: boolean, text: string, groupId?: string): MessageMenuItem[] {
+  return team && text.trim() ? [{ key: "team-work", icon: <Share {...ACTION_ICON} />, label: t("home.share"),
+    onSelect: () => openInboxWork({ text, groupId }) }] : [];
+}
 
 export function replyAndCopy(onReply: () => void, text: string): MessageMenuItem[] {
   return [

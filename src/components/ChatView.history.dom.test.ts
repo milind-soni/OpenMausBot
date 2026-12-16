@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
@@ -15,7 +16,7 @@ vi.mock("./ModelPicker", () => ({ ModelPicker: () => null }));
 const { ChatView } = await import("./ChatView");
 const { BotEditorStore, initialState } = await import("@/state/store");
 
-it("steps every row above the person's newest message back, and keeps the latest exchange at full strength", async ({ onTestFinished }) => {
+it("marks every row above the person's newest message as earlier, and shows them at full strength", async ({ onTestFinished }) => {
   const messages = Array.from({ length: 5 }, (_, index): Message => ({
     id: `m${index}`, parentId: index > 0 ? `m${index - 1}` : undefined, role: index % 2 === 0 ? "bot" : "user",
     kind: "text", text: `Message ${index}`, at: 1_000 + index,
@@ -44,6 +45,14 @@ it("steps every row above the person's newest message back, and keeps the latest
   });
 
   await act(async () => root.render(createElement(BotEditorStore, { value, children: createElement(ChatView, { bot }) })));
+
+  const style = document.createElement("style");
+  style.textContent = readFileSync("src/hierarchy.css", "utf8");
+  document.head.append(style);
+  onTestFinished(() => style.remove());
+  const history = host.querySelector<HTMLElement>('[data-mid="m0"] > *')!;
+  // Earlier messages show at full strength: only the rows are marked, for the burger pill's hover rule.
+  expect(getComputedStyle(history).opacity).not.toBe("0.6");
 
   const earlier = [...host.querySelectorAll<HTMLElement>("[data-mid]")].filter((row) => row.hasAttribute("data-earlier")).map((row) => row.dataset.mid);
   expect(earlier).toEqual(["m0", "m1", "m2"]);

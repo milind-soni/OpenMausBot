@@ -247,7 +247,7 @@ export function createHomeWindow(deps) {
     reopen = async () => false,
     remembered = () => null, remember = () => {}, left = () => {}, drop = (place) => { if (place.kind === "team") left(place.name); remember(null); },
     splash = () => null, lastInput = () => 0, publish = () => {}, rehomed = () => {}, versionEveryMs = VERSION_EVERY_MS, quietMs = QUIET_MS,
-    now = Date.now, timers = DEFAULT_TIMERS, hosts = () => null, readyStore = null, ownMove = () => null, log = () => {}, t = nativeText.englishText.t } = deps;
+    now = Date.now, timers = DEFAULT_TIMERS, hosts = () => null, readyStore = null, ownMove = () => null, useHere = null, log = () => {}, t = nativeText.englishText.t } = deps;
   let home = { kind: "computer" }, screen = null, status = null, opens = 0, retry = null, tries = 0, loaded = null, newer = false, repairing = null;
   let recovering = null;
   /** The next sign-in code's wait, and since when My Cloud's page failed to connect from here (home-pairing.mjs). */
@@ -358,6 +358,9 @@ export function createHomeWindow(deps) {
     try { const at = new URL(pageOf(win).getURL()); return at.origin === localOrigin() && at.pathname === HOME_SCREEN_PATH; } catch { return false; }
   };
   const clearRetry = () => { if (retry) timers.clear(retry); retry = null; };
+  /** The person's own server that this computer's frozen copy moved to doesn't answer: `here` while this app can open the
+   * copy here again instead. */
+  const parkedScreen = (parkedAt) => ({ screen: "offline", name: parkedAt.place, reason: `Your bots are on ${parkedAt.place}.`, ...(useHere ? { here: true } : {}) });
   /** Whatever was being opened for an earlier click stops; the window still shows what it showed. */
   function stopOpening() { opens++; recovering = null; clearRetry(); screen = null; status = null; }
 
@@ -660,7 +663,7 @@ export function createHomeWindow(deps) {
           timers.clear(slow);
           if (!wanted(token)) return;
           if (back) return;
-          toScreen({ screen: "offline", name: parkedAt.place, reason: `Your bots are on ${parkedAt.place}.` });
+          toScreen(parkedScreen(parkedAt));
           return later();
         } finally { if (recovering === mine) recovering = null; }
       }
@@ -777,6 +780,15 @@ export function createHomeWindow(deps) {
       await show({ place: "cloud" });
       return outcome;
     },
+    /** Use this computer instead, from the screen saying the person's own server doesn't answer (its own button, once the
+     * person said yes there): this computer's own copy opens again and the window shows it. False when nothing changed. */
+    async useHere() {
+      if (!screen?.here || !useHere) return false;
+      if (!(await useHere())) return false;
+      stopOpening(); away = true;
+      await show();
+      return true;
+    },
     /** My Cloud is asked for and not open yet: the window shows this computer's screen for it. */
     asking: () => Boolean(asked),
     refresh,
@@ -798,21 +810,33 @@ export function createHomeWindow(deps) {
       if (pressed) { waits.pressed(); const reading = account()?.freshen?.(); if (reading) void Promise.resolve(reading).then(() => show(), () => {}).catch(() => {}); }
       return show();
     },
-    /** The screen's one button: this device's MausBot Cloud sign-in, again. A sign-in already open in the browser opens
-     * again; one with an account My Cloud isn't (`other`) ends first, so the browser can sign in another; one that is still
-     * good only looks again. */
+    /** The screen's one button: this device's MausBot Cloud sign-in, again, and always something the person sees. A sign-in
+     * open in the browser and still good opens again; one that expired or never got that far starts afresh. One with an
+     * account My Cloud isn't (`other`) ends first, so the browser can sign in another; one that is still good reads the
+     * session and looks again, and if that still says sign in, it ends and the browser signs in afresh. A sign-in that
+     * can't start rejects, so the screen says so. */
     async signIn() {
       const client = account();
-      if (!client) return;
-      const status = client.state().status;
-      if (status === "reauth-required") return void await client.signInAgain();
-      if (status === "connecting") return void await client.reopen?.();
-      if (status !== "signed-out") {
-        const current = await refresh();
-        if (!current.other) return void await show();
+      if (!client) throw new Error("MausBot Cloud sign-in isn't available in this app.");
+      const started = () => {
+        if (["connecting", "connected"].includes(client.state().status)) return;
+        log(`home: Sign in did not start a sign-in (${client.state().status}${client.state().message ? `, ${client.state().message}` : ""})`);
+        throw new Error("MausBot Cloud sign-in could not start.");
+      };
+      const before = client.state();
+      if (before.status === "reauth-required") { await client.signInAgain(); return started(); }
+      if (before.status === "connecting" && client.reopen && before.enrollment?.expiresAt > now()) return void await client.reopen();
+      if (before.status !== "signed-out" && before.status !== "connecting") {
+        await Promise.resolve(client.refresh?.()).catch(() => {});
+        if (!(await refresh()).other) {
+          await show();
+          if (view().screen !== "signin") return;
+          log(`home: still the sign-in screen after a fresh look (${client.state().status}); signing in afresh`);
+        }
         await client.signOut?.();
       }
       await client.begin();
+      started();
     },
     repair,
     /** The MausBot Cloud sign-in changed: a window that waits on it, a home that changed, or a team shown that the
@@ -872,7 +896,7 @@ export function createHomeWindow(deps) {
       if (!place && parkedAt?.origin && at === parkedAt.origin) {
         ++opens;
         if (ownMove()) tell();
-        else { opening = null; toScreen({ screen: "offline", name: parkedAt.place, reason: `Your bots are on ${parkedAt.place}.` }); }
+        else { opening = null; toScreen(parkedScreen(parkedAt)); }
         later();
         return true;
       }
@@ -933,6 +957,7 @@ export function installHomeWindowIpc({ ipcMain, homeWindow, cloudPage, repairLoc
   ipcMain.handle("home:state", from("home:state", screenPage, () => homeWindow.view()));
   ipcMain.handle("home:retry", from("home:retry", screenPage, (pressed) => homeWindow.retry({ pressed: pressed === true }).then(() => homeWindow.view())));
   ipcMain.handle("home:remove", from("home:remove", screenPage, () => homeWindow.remove()));
+  ipcMain.handle("home:use-here", from("home:use-here", screenPage, () => homeWindow.useHere()));
   ipcMain.handle("home:sign-in", from("home:sign-in", (event) => screenPage(event) || cloudPage(event) === "cloud" || (homeWindow.homePage(event) && homeWindow.shown()?.kind === "own"), () => homeWindow.signIn()));
   ipcMain.handle("home:repair", (event) => {
     if (homeWindow.homePage(event)) return homeWindow.repair();

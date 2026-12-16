@@ -16,7 +16,7 @@ import { userErrorFields, userErrorThrown } from "./user-errors.ts";
 import { WORKSPACE_BACKUP_CLIENT_KEYS } from "../shared/workspace-backup-client.ts";
 import { INSTRUCTION_FILE, restoreWorkspacePaths, validRelative } from "./workspace-backup-paths.ts";
 import { cjkSearchText } from "./cjk-search.ts";
-import { setAsideRegistryCopy, threadRowsFile, LINK_STATE_FILES, linkStateFile, browserProfileFolder, bytecodeCache, carriedTwice, dataEngineSpillPath, dataRelativePath, dataRelativePaths, examplePaths, ephemeralWorkspaceTokenPath, excludedWorkspaceAuthPath, installedDependencyFolder, legacyMailboxCredentialPath, managedTaskSkillLink, pathUnder, portableWorkspaceConfig, redownloadedOrgLibraryPath, restoredWorkspaceConfig, topLevelLinksOut, type FollowedTopLevelLink } from "./workspace-backup-policy.ts";
+import { setAsideRegistryCopy, setAsideRequestFor, threadRowsFile, LINK_STATE_FILES, linkStateFile, browserProfileFolder, bytecodeCache, carriedTwice, dataEngineSpillPath, dataRelativePath, dataRelativePaths, examplePaths, ephemeralWorkspaceTokenPath, excludedWorkspaceAuthPath, installedDependencyFolder, legacyMailboxCredentialPath, managedTaskSkillLink, pathUnder, portableWorkspaceConfig, redownloadedOrgLibraryPath, restoredWorkspaceConfig, topLevelLinksOut, type FollowedTopLevelLink } from "./workspace-backup-policy.ts";
 import { omittedAsTeamPrivate, routinesWithoutTeamPrivate, stripTeamPrivate, TEAM_PRIVATE_NOTE, teamPrivateAttachments, teamPrivateThreads, withoutTeamPrivate } from "./workspace-backup-team-private.ts";
 import { flushLaterSaves } from "./save-batch.ts"; import { materializedRegistryRecords, readRegistryFolder, type RegistryPart } from "./registry-folder.ts";
 import { DATA_TABLES, foldLegacySidecars, LEGACY_SIDECARS, LIVE_DATABASE_SIDECARS, SNAPSHOT_DATABASES, snapshotDatabases, tooLargeError } from "./workspace-backup-databases.ts";
@@ -37,7 +37,7 @@ export const EXCLUDED = new Set([ // exported so a test can add a name that a la
   ".openmausbot-server-child", "environment-id", "sessions.json", "tunnel-account.json",
   "team-computers.json", ...LINK_STATE_FILES, // this place's links to the person's other places (workspace-backup-policy.ts linkStateFile)
   // Slack messages a Cloud took from the Admin (team-slack.ts): this machine's own, of no use anywhere else.
-  "team-slack-messages.json",
+  "team-slack-messages.json", "team-direct",
   "openmausbot-server.lease", "box-create-requests.lock", "messages.db-wal", "messages.db-shm",
   "runtime.db-wal", "runtime.db-shm", "registry.db", "registry.db-wal", "registry.db-shm", "registry.db-journal", "registry.generation", "registry-history.json", "bots.before-rows.json", "groups.before-rows.json", "registry-backups", // thread rows and their copies (workspace-backup-policy.ts threadRowsFile)
   "decider-log",
@@ -730,7 +730,7 @@ function prepareRestore(dataDir: string, id: string, manifest: Manifest): string
   for (const entry of installed.filter((entry) => entry.type === "directory")) folder(join(prepared, entry.path));
   for (const entry of installed) {
     const destination = join(prepared, entry.path);
-    if (entry.type === "file") copyRegular(join(job, "staged", "data", entry.path), destination);
+    if (entry.type === "file" && copyRegular(join(job, "staged", "data", entry.path), destination).sha256 !== entry.sha256) throw new Error("A workspace backup file failed its checksum.");
   }
   foldLegacySidecars(prepared);
   const changeJson = (name: string, change: (value: unknown) => void, read: (path: string) => unknown = privateJson) => {
@@ -770,7 +770,7 @@ function prepareRestore(dataDir: string, id: string, manifest: Manifest): string
   const vmHomes = join(dataDir, "vm-homes");
   if (entryExists(vmHomes)) {
     if (!lstatSync(vmHomes).isDirectory()) throw new Error("Stop managed desktops and repair the VM home directory before restoring.");
-    for (const name of readdirSync(vmHomes)) if (validRelative(name)) browserHomes.push(`vm-homes/${name}`);
+    for (const name of readdirSync(vmHomes)) if (validRelative(name) && !excludedWorkspaceAuthPath(`vm-homes/${name}`)) browserHomes.push(`vm-homes/${name}`);
   }
   for (const home of browserHomes) {
     const homePath = join(dataDir, home);
@@ -918,8 +918,8 @@ function finishRestore(dataDir: string, id: string, consumePending = true): Last
   return result;
 }
 
-/** Call after the data-directory lease, before anything reads app state; the old tree stays under .backups/safety-ID. */
-export function applyPendingWorkspaceRestore(dataDir: string): WorkspaceRestoreResult {
+/** Call after the data-directory lease, before anything reads app state; the old tree stays under .backups/safety-ID. `checked`: an earlier start checked every staged file against its checksum, and the copy checks each again. */
+export function applyPendingWorkspaceRestore(dataDir: string, { checked = false, onChecked = () => {} }: { checked?: boolean; onChecked?: () => void } = {}): WorkspaceRestoreResult {
   const root = backupRoot(dataDir);
   const journalFile = join(root, "restore-journal.json");
   const pendingFile = join(root, "pending-restore.json");
@@ -952,7 +952,7 @@ export function applyPendingWorkspaceRestore(dataDir: string): WorkspaceRestoreR
     return { restored: false, rolledBack: true, id: pending.id, safetyCopyPath };
   }
   const staged = join(jobPath(dataDir, pending.id), "staged");
-  const manifest = validateStaged(staged);
+  const manifest = checked ? validateManifest(privateJson(join(staged, "manifest.json"))) : validateStaged(staged); onChecked();
   const prepared = prepareRestore(dataDir, pending.id, manifest);
   folder(join(safetyCopyPath, "data"));
   const journal: RestoreJournal = {
@@ -989,7 +989,7 @@ export function removeWorkspaceBackupJob(dataDir: string, id: string): void {
     const value = privateJson(join(root, name));
     if (record(value) && value.id === id) throw new Error("This backup is still needed for restore or recovery and cannot be removed.");
   }
-  if (existsSync(join(root, `safety-${id}`))) throw new Error("This backup has a recovery copy and cannot be removed.");
+  if (existsSync(join(root, `safety-${id}`))) throw new Error("This backup has a recovery copy and cannot be removed."); else if (readdirSync(root).some((name) => setAsideRequestFor(name, id))) throw new Error("This backup's restore was set aside; it is kept so it can be restored again.");
   if (!entryExists(path)) return;
   if (!lstatSync(path).isDirectory() || lstatSync(path).isSymbolicLink()) throw new Error("Unsafe workspace backup cleanup target.");
   rmSync(path, { recursive: true, force: true });
