@@ -298,6 +298,18 @@ describe("a model's own limit", () => {
     expect(instance.modelHeld(on("claude", "claude-sonnet-5"))).toBeNull();
   });
 
+  it("keeps the model held when the turn that ends on it was stopped, and frees it when one works", () => {
+    const { instance } = takeover();
+    const model = on("claude", "claude-opus-5-5");
+    const completed = (stopReason?: string) => ({ eventId: "e2", provider: "claudeAgent", createdAt: new Date(NOW).toISOString(), threadId: "t1",
+      type: "turn.completed", ok: true, ...(stopReason ? { stopReason } : {}) }) as RuntimeEvent;
+    instance.noteRuntimeEvent("kai", model, error("model", NOW + 2 * HOUR));
+    instance.noteRuntimeEvent("kai", model, completed("cancelled"));
+    expect(instance.modelHeld(model), "a stopped turn says nothing about the limit").not.toBeNull();
+    instance.noteRuntimeEvent("kai", model, completed("end_turn"));
+    expect(instance.modelHeld(model)).toBeNull();
+  });
+
   it("keeps a reset it named when a later refusal names none", () => {
     const { instance } = takeover();
     const model = on("claude", "claude-opus-5-5");

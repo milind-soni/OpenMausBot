@@ -403,7 +403,8 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
         const held = event.limitModels?.length ? event.limitModels : [selection.model];
         holdModels(held.map((model) => ({ ...selection, model })), event.limit, event.limitResetsAt);
       }
-      else if (event.type === "turn.completed" && event.ok) worked(botId, selection);
+      // ACP answers a stopped prompt as a completed turn, so only a turn that was not stopped says the model works.
+      else if (event.type === "turn.completed" && event.ok && event.stopReason !== "cancelled") worked(botId, selection);
       else if (event.type === "turn.completed" && signedOutStop(event.stopReason, said)) noteSignedOut(selection.instanceId);
     },
     tell,

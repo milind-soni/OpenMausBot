@@ -125,11 +125,16 @@ export class LimitFailovers {
   /** A thread moved to `to` because `from`'s usage limit refused it, or `from` was signed out. */
   record(failover: LimitFailover): void {
     const earlier = this.rows.find((row) => row.threadId === failover.threadId);
-    // A second failover keeps the engine the conversation started on, so it still goes back there.
-    const from = earlier && sameModelSelection(earlier.to, failover.from) ? earlier.from : failover.from;
+    // A second failover keeps the engine the conversation started on, so it still goes back there, with the reason and
+    // the reset that engine has to clear: the newest hop's say nothing about it.
+    const chained = earlier !== undefined && sameModelSelection(earlier.to, failover.from);
+    const from = chained ? earlier.from : failover.from;
     // A reset already past when the limit refused names no time: the engine's own hold decides when it goes back.
-    const resetsAt = failover.resetsAt !== null && failover.resetsAt > failover.at ? failover.resetsAt : null;
-    this.rows = [...this.rows.filter((row) => row.threadId !== failover.threadId), { ...failover, from, resetsAt }].slice(-500);
+    const resetsAt = chained ? earlier.resetsAt
+      : failover.resetsAt !== null && failover.resetsAt > failover.at ? failover.resetsAt : null;
+    const kept = chained
+      ? { why: earlier.why, meter: earlier.meter, at: earlier.at } : {};
+    this.rows = [...this.rows.filter((row) => row.threadId !== failover.threadId), { ...failover, from, resetsAt, ...kept }].slice(-500);
     this.save();
   }
 

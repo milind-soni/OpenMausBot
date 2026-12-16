@@ -107,6 +107,21 @@ describe("LimitFailovers", () => {
     expect(f.switched).toEqual([expect.objectContaining({ from, to })]);
   });
 
+  it("keeps what the conversation's own engine must clear when a second AI refuses it too", () => {
+    let held = true;
+    const third = { instanceId: "opencode", model: "go-default" };
+    const f = fixture({ modelHeld: (engine, model) => held && engine === from.instanceId && model === from.model });
+    f.failovers.record({ botId: "scout", threadId: "t", from, to, resetsAt: NOW + HOUR, at: NOW });
+    f.at(NOW + 30 * 60_000);
+    f.failovers.record({ botId: "scout", threadId: "t", from: to, to: third, resetsAt: null, at: NOW + 30 * 60_000, why: "signed-out" });
+    f.state.current = third;
+    f.at(NOW + HOUR + 1);
+    expect(f.failovers.restore("scout", "t"), "the model it started on is still held").toBe(false);
+    held = false;
+    expect(f.failovers.restore("scout", "t")).toBe(true);
+    expect(f.switched).toEqual([expect.objectContaining({ from, to: third })]);
+  });
+
   it("with no known reset, waits an hour before trying the engine again", () => {
     const f = fixture();
     f.failovers.record({ botId: "scout", threadId: "t", from, to, resetsAt: null, at: NOW });
