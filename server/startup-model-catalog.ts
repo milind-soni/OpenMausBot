@@ -96,6 +96,11 @@ export function unconfirmedModelCatalog(catalog: ModelCatalog): void {
   unconfirmed.add(catalog);
 }
 
+export function carryUnconfirmedModelCatalog(from: ModelCatalog, to: ModelCatalog): ModelCatalog {
+  if (unconfirmed.has(from)) unconfirmed.add(to);
+  return to;
+}
+
 export interface StartupModelCacheEntry {
   catalog: ModelCatalog;
   checkedAt: number | null;

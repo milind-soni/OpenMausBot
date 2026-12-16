@@ -22,6 +22,7 @@ import {
 } from "./finder-model";
 
 export interface CanvasProps {
+  emptyState?: "loading" | "filtered" | "folder";
   location: FinderLocation;
   viewMode: FinderViewMode;
   sortKey: FinderSortKey;
@@ -332,9 +333,15 @@ export function FinderCanvas(props: CanvasProps) {
     >
       {isEmpty ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 py-12 text-center">
-          <FolderOpen size={28} className="text-ink-tertiary" aria-hidden="true" />
-          <p className="text-[13px] text-ink-secondary">{t("skillsFinder.emptyFolder")}</p>
-          <p className="text-[12px] text-ink-tertiary">{t("skillsFinder.dropHint")}</p>
+          {props.emptyState === "loading" || props.emptyState === "filtered" ? (
+            <p role="status" className="text-[13px] text-ink-secondary">{t(props.emptyState === "loading" ? "skills.loading" : "skills.library.noMatches")}</p>
+          ) : (
+            <>
+              <FolderOpen size={28} className="text-ink-tertiary" aria-hidden="true" />
+              <p className="text-[13px] text-ink-secondary">{t("skillsFinder.emptyFolder")}</p>
+              <p className="text-[12px] text-ink-tertiary touch:hidden">{t("skillsFinder.dropHint")}</p>
+            </>
+          )}
         </div>
       ) : viewMode === "icons" ? (
         <div

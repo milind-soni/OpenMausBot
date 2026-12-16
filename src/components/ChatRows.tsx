@@ -29,7 +29,7 @@ export interface ChatRows {
   bubbleStyle?: ReturnType<typeof userBubbleStyle>;
   dispatch: Dispatch<Action>;
   onBranch: (messageId: string) => boolean;
-  conversational: boolean; simple?: boolean; canReact: boolean;
+  conversational: boolean; simple?: boolean; canReact: boolean; team?: boolean;
   openedAt: number;
   phone: boolean;
 }
