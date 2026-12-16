@@ -82,6 +82,14 @@ it("shows an unconfirmed follow-up on its own line without claiming success or f
   expect(html).not.toContain("tool-activity");
 });
 
+it.each([false, true])("shows an unconfirmed addition on the receiving bot's row (folded: %s)", (folded) => {
+  const text = folded ? "Include the results. ".repeat(10) : "Include the results.";
+  const message = { ...bot.messages[0]!, text, peerAsk: { botId: "lead", name: "Lead" }, steered: true, steerUnconfirmed: true } as const;
+  const html = renderToStaticMarkup(createElement(ChatView, { bot: { ...bot, messages: [message] } }));
+  expect(html.includes('data-testid="peer-compact"')).toBe(folded);
+  expect(html.match(/Delivery unconfirmed/g)).toHaveLength(1);
+});
+
 it.each([["Simple", false], ["Advanced", true]] as const)("finishes the bot's bubble with the sheen and inset line in %s mode, and not the person's", (_mode, advanced) => {
   fixture.advanced = advanced;
   const html = renderToStaticMarkup(createElement(ChatView, { bot }));
