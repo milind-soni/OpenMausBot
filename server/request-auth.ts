@@ -417,8 +417,8 @@ export const CLIENT_ALLOW: ReadonlyArray<{
   { methods: ["POST"], path: /^\/api\/bots\/[\w-]+\/messages$/ },
   // Only says whether a line is a stop, so the Team map knows where an @everyone line goes (routes/stop-line.ts).
   { methods: ["POST"], path: /^\/api\/stop-line$/ },
-  // One suggested next line for a conversation the caller reads and may write in (routes/suggested-reply.ts).
-  { methods: ["POST"], path: /^\/api\/suggested-reply$/ },
+  // Suggested next lines for a conversation the caller reads and may write in, and whether they are on (routes/suggested-reply.ts).
+  { methods: ["GET", "POST"], path: /^\/api\/suggested-reply$/ },
   // A /btw side question on a conversation the caller reads and may write in, and its dismissal (routes/side-question.ts).
   { methods: ["POST"], path: /^\/api\/side-question$/ },
   { methods: ["DELETE"], path: /^\/api\/side-question\/[\w-]+$/ },

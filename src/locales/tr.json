@@ -1781,6 +1781,8 @@
   "chat.speak.needsKey": "Mesajları sesli okumak için bir ajan profiline ElevenLabs anahtarı ekleyin",
   "chat.speak.needsSetup": "Mesajları sesli okumak için bu ajanın profilinde bir ses sağlayıcısı ayarlayın",
   "chat.speak.needsVoice": "Mesajları sesli okumak için bu ajanın profilinden bir ses seçin",
+  "chat.speak.pause": "Okumayı duraklat",
+  "chat.speak.resume": "Okumaya devam et",
   "chat.speak.stop": "Konuşmayı durdur",
   "chat.speak.read": "Bunu sesli oku",
   "chat.voiceNote.play": "Sesli notu oynat",
