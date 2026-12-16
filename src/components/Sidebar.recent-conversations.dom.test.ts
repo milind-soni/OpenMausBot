@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { PHONE_LAYOUT } from "@/lib/use-media-query";
 import { setLocale } from "@/lib/i18n";
-import { BotEditorStore, initialState, type Bot, type Group } from "@/state/store";
+import { BotEditorStore, initialState, reducer, type Action, type Bot, type Group } from "@/state/store";
 import { Sidebar } from "./Sidebar";
 
 vi.mock("./DesktopCapabilities", async (original) => ({
@@ -90,7 +90,7 @@ it.each([false, true])("shows cross-department activity and opens the exact conv
   expect(departmentOrder()).toEqual(sections);
 
   await act(async () => rows()[1]!.click());
-  expect(dispatch).toHaveBeenCalledWith({ type: "switchTask", botId: "Builder", threadId: "Builder-main" });
+  expect(dispatch).toHaveBeenCalledWith({ type: "switchTask", botId: "Builder", threadId: "Builder-main", ...(phone ? {} : { preserveSidebar: true }) });
   await act(async () => rows()[2]!.click());
   expect(dispatch).toHaveBeenCalledWith({ type: "switchGroupTask", groupId: "room", threadId: "launch-plan" });
   expect(onClose).toHaveBeenCalledTimes(phone ? 2 : 0);
@@ -144,4 +144,25 @@ it("keeps every working conversation in the list, ahead of newer finished ones",
   scout.tasks = scout.tasks!.map((task) => ({ ...task, busy: false, activity: undefined }));
   await render([scout]);
   expect(order()).toEqual(["done-6", "done-5", "done-4", "done-3", "done-2", "done-1"]);
+});
+
+it("opens a recent chat without revealing its bot or scrolling away from Recents", async () => {
+  const builder = bot("Builder", "Engineering", 30);
+  builder.tasks!.push({ threadId: "notes", title: "Notes", createdAt: 1 });
+  const bots = [bot("Scout", "Research", 10), builder];
+  const state = { ...initialState, bots, selectedId: "Scout", appSettingsOpen: true,
+    revealThread: { threadId: "Scout-main", nonce: 1 } };
+  await render(bots, state);
+  const scroll = vi.spyOn(HTMLElement.prototype, "scrollIntoView");
+  dispatch.mockClear();
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-sidebar-recent-thread="Builder-main"]')!.click());
+  let next: typeof initialState = state;
+  for (const [action] of dispatch.mock.calls) {
+    next = reducer(next, action as Action);
+    expect(next.revealThread?.threadId).not.toBe("Builder-main");
+  }
+  expect(next).toMatchObject({ selectedId: "Builder", activeView: "chat", appSettingsOpen: false, revealThread: null });
+  await render(next.bots, next);
+  expect(host.querySelector('button[aria-label*="Builder"][aria-expanded]')?.getAttribute("aria-expanded")).toBe("false");
+  expect(scroll).not.toHaveBeenCalled();
 });
