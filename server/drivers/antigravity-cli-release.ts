@@ -9,15 +9,12 @@
 import { existsSync } from "node:fs";
 
 import { parseVersionTriple, versionAtLeast } from "./acp/version-probe.ts";
+import { readBoundedJson } from "./openai-chat-fetch.ts";
 
 export const ANTIGRAVITY_CLI_MANIFEST_BASE =
   "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests";
 const MANIFEST_TIMEOUT_MS = 10_000;
 const MANIFEST_MAX_BYTES = 64 * 1024;
-
-function cancelResponseBody(response: Response): void {
-  void response.body?.cancel?.().catch(() => {});
-}
 
 export interface AntigravityCliReleaseAsset {
   version: string;
@@ -85,47 +82,12 @@ export async function latestAntigravityCliRelease(options: {
     const response = await (options.fetchImpl ?? fetch)(`${ANTIGRAVITY_CLI_MANIFEST_BASE}/${target}.json`, {
       redirect: "error", signal: AbortSignal.timeout(MANIFEST_TIMEOUT_MS),
     });
-    if (!response.ok) {
-      cancelResponseBody(response);
+    // A manifest is a few hundred bytes: a failed answer, or one that announces more, is refused unread.
+    if (!response.ok || Number(response.headers.get("content-length")) > MANIFEST_MAX_BYTES) {
+      void response.body?.cancel().catch(() => {});
       return null;
     }
-    const lenHeader = response.headers?.get("content-length");
-    const contentLength = lenHeader != null ? Number(lenHeader) : NaN;
-    if (Number.isFinite(contentLength) && contentLength > MANIFEST_MAX_BYTES) {
-      cancelResponseBody(response);
-      return null;
-    }
-    if (response.body) {
-      const reader = response.body.getReader();
-      const chunks: Uint8Array[] = [];
-      let total = 0;
-      try {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (!value?.byteLength) continue;
-          total += value.byteLength;
-          if (total > MANIFEST_MAX_BYTES) {
-            await reader.cancel().catch(() => {});
-            return null;
-          }
-          chunks.push(value);
-        }
-      } finally {
-        reader.releaseLock();
-      }
-      const buffer = new Uint8Array(total);
-      let offset = 0;
-      for (const chunk of chunks) {
-        buffer.set(chunk, offset);
-        offset += chunk.byteLength;
-      }
-      const text = new TextDecoder().decode(buffer).replace(/^\uFEFF/, "");
-      return parseAntigravityCliRelease(JSON.parse(text), platform, arch, musl);
-    }
-    const text = await response.text();
-    if (new TextEncoder().encode(text).byteLength > MANIFEST_MAX_BYTES) return null;
-    return parseAntigravityCliRelease(JSON.parse(text.replace(/^\uFEFF/, "")), platform, arch, musl);
+    return parseAntigravityCliRelease(await readBoundedJson(response, MANIFEST_MAX_BYTES), platform, arch, musl);
   } catch {
     return null;
   }
