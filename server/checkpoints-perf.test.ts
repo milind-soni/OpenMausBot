@@ -1,4 +1,4 @@
-// Real git does the work; execFile is wrapped only to record calls and inject a timeout or object counts, readdirSync only to record calls.
+// Real git does the work; execFile and spawn record calls, execFile also injects failures or counts, readdirSync records calls.
 import { createHash } from "node:crypto";
 import { execFile as realExecFile, execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, utimesSync, writeFileSync } from "node:fs";
@@ -64,10 +64,20 @@ vi.mock("node:child_process", async (importOriginal) => {
       callback(...rest);
     });
   };
-  return { ...actual, execFile };
+  const spawn = ((...args: Parameters<typeof actual.spawn>) => {
+    if (args[0] === "git") {
+      hooks.calls.push(args[1] as string[]);
+      hooks.running += 1;
+      hooks.mostRunning = Math.max(hooks.mostRunning, hooks.running);
+    }
+    const child = actual.spawn(...args);
+    if (args[0] === "git") child.once("close", () => { hooks.running -= 1; });
+    return child;
+  }) as typeof actual.spawn;
+  return { ...actual, execFile, spawn };
 });
 
-// Checkpoints start git in a process group of their own; here every git run goes through the execFile above instead.
+// Buffered git calls go through execFile here so failures can be injected.
 vi.mock("./group-exec.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./group-exec.ts")>();
   const { execFile } = await import("node:child_process");

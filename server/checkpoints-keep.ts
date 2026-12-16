@@ -200,10 +200,11 @@ export async function putBack(botId: string, key: string, undoKey: string, paths
       const at = now();
       const versions = await keptVersions(worktree, env);
       if (at - target.at > KEEP_MS || !versions.some((version) => version.ref === target.ref)) return { ok: false, reason: "gone" };
-      const current = await commitAll(worktree, env, shadow, await prepare(worktree, env, shadow, signal), `before putting back ${key.slice(0, 8)}`, undefined, signal);
-      if (!current) return { ok: false, reason: "failed" };
       const changed = recordedPaths(shadow, key);
-      const restore = await restorable(worktree, env, target.hash, changed === null ? paths : paths.filter((path) => changed.includes(path)), signal);
+      const requested = changed === null ? paths : paths.filter((path) => changed.includes(path));
+      const current = await commitAll(worktree, env, shadow, await prepare(worktree, env, shadow, signal, requested), `before putting back ${key.slice(0, 8)}`, undefined, signal);
+      if (!current) return { ok: false, reason: "failed" };
+      const restore = await restorable(worktree, env, target.hash, requested, signal);
       const saved = !options.replaceUndo && versions.some((version) => version.key === keptKey(undoKey) && at - version.at <= KEEP_MS);
       if (!saved) await keepInQueue(worktree, shadow, env, undoKey, current.hash, at, signal, target.ref);
       recordPaths(shadow, undoKey, [...new Set([...(saved ? recordedPaths(shadow, undoKey) ?? [] : []), ...restore])]);

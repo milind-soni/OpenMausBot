@@ -25,7 +25,7 @@ function cacheDirsIn(cwd: string, listing: string): string[] {
   return [...dirs].sort();
 }
 
-function oversizedFile(cwd: string, path: string): boolean {
+export function oversizedFile(cwd: string, path: string): boolean {
   try {
     const stat = lstatSync(join(cwd, path));
     return stat.isFile() && stat.size > MAX_UNTRACKED_FILE_BYTES;
@@ -34,11 +34,12 @@ function oversizedFile(cwd: string, path: string): boolean {
   }
 }
 
-export function checkpointExcludes(cwd: string, tags: string, untracked: string, known: readonly string[] = []): string[] {
+export function checkpointExcludes(cwd: string, tags: string, untracked: string | readonly string[], known: readonly string[] = [], includeOversized: readonly string[] = []): string[] {
   const paths = new Set(cacheDirsIn(cwd, tags));
-  for (const path of [...untracked.split("\0"), ...known]) {
+  const included = new Set(includeOversized);
+  for (const path of [...(typeof untracked === "string" ? untracked.split("\0") : untracked), ...known]) {
     if (!path || /[\r\n]/.test(path)) continue;
-    if (path.endsWith("/") ? cacheTagged(cwd, path) : oversizedFile(cwd, path)) paths.add(path);
+    if (path.endsWith("/") ? cacheTagged(cwd, path) : !included.has(path) && oversizedFile(cwd, path)) paths.add(path);
   }
   return [...paths].sort();
 }

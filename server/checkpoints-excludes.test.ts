@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, truncateSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { MAX_UNTRACKED_FILE_BYTES, checkpointExcludes } from "./checkpoints-excludes.ts";
-import { CHECKPOINTS_DIR, release, snapshot } from "./checkpoints.ts";
+import { CHECKPOINTS_DIR, diffWorkingTree, release, snapshot } from "./checkpoints.ts";
+import { isKept, keep, putBack } from "./checkpoints-keep.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 
 const scratch: string[] = [];
@@ -72,6 +73,48 @@ describe("checkpoint file size excludes", () => {
     expect(hash).toMatch(/^[0-9a-f]{40}$/);
     expect(git("cat-file", "-s", `${hash}:tracked`)).toBe(String(MAX_UNTRACKED_FILE_BYTES + 1));
     expect(readFileSync(join(shadow, ".git/info/exclude"), "utf8")).not.toContain("/tracked\n");
+    await release(bot, cwd, "drain");
+  });
+
+  it("puts back a deleted file over an oversized replacement and saves that replacement for Undo", async () => {
+    const { cwd, bot, git, sparse } = workspace();
+    writeFileSync(join(cwd, "file"), "kept contents");
+    const before = await snapshot(bot, cwd, "before deletion");
+    expect(await keep(bot, cwd, "turn", before!)).toBe(true);
+    rmSync(join(cwd, "file"));
+    expect(await diffWorkingTree(bot, cwd, before!)).toEqual({ changed: [], added: [], deleted: ["file"] });
+    sparse("file");
+    sparse("unrelated");
+    const replacementHash = execFileSync("git", ["hash-object", join(cwd, "file")], { encoding: "utf8" }).trim();
+    await snapshot(bot, cwd, "replacement excluded");
+    expect(await putBack(bot, "turn", "undo", ["file"])).toEqual({ ok: true });
+    expect(statSync(join(cwd, "file")).size).toBe(Buffer.byteLength("kept contents"));
+    expect(readFileSync(join(cwd, "file"), "utf8")).toBe("kept contents");
+    expect(git("ls-tree", "-r", "--name-only", "HEAD")).not.toContain("unrelated");
+    expect(await putBack(bot, "undo", "redo", ["file"], { replaceUndo: true, dropSource: true })).toEqual({ ok: true });
+    expect(statSync(join(cwd, "file")).size).toBe(MAX_UNTRACKED_FILE_BYTES + 1);
+    expect(execFileSync("git", ["hash-object", join(cwd, "file")], { encoding: "utf8" }).trim()).toBe(replacementHash);
+    await release(bot, cwd, "drain");
+  });
+
+  it("restores the saved Undo contents before retiring its ref when an oversized replacement is untracked", async () => {
+    const { cwd, bot, git, sparse } = workspace();
+    writeFileSync(join(cwd, "file"), "before turn");
+    const before = await snapshot(bot, cwd, "before turn");
+    expect(await keep(bot, cwd, "turn", before!)).toBe(true);
+    writeFileSync(join(cwd, "file"), "only saved in Undo");
+    expect(await putBack(bot, "turn", "undo", ["file"])).toEqual({ ok: true });
+    rmSync(join(cwd, "file"));
+    await snapshot(bot, cwd, "absent");
+    expect(git("ls-files")).toBe("");
+    sparse("file");
+    expect(await isKept(bot, "undo")).toBe(true);
+    expect(await putBack(bot, "undo", "redo", ["file"], { replaceUndo: true, dropSource: true })).toEqual({ ok: true });
+    expect(statSync(join(cwd, "file")).size).toBe(Buffer.byteLength("only saved in Undo"));
+    expect(readFileSync(join(cwd, "file"), "utf8")).toBe("only saved in Undo");
+    expect(await isKept(bot, "undo")).toBe(false);
+    expect(await putBack(bot, "redo", "another-undo", ["file"])).toEqual({ ok: true });
+    expect(statSync(join(cwd, "file")).size).toBe(MAX_UNTRACKED_FILE_BYTES + 1);
     await release(bot, cwd, "drain");
   });
 });

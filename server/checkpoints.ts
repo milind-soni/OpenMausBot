@@ -7,7 +7,7 @@
 // override follows Gemini CLI's gitService, the sanitized GIT_* env list and
 // the exclude categories follow Roo-Code's checkpoint service, and the
 // snapshot-before-every-turn cadence follows Cline.
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { closeSync, copyFileSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { readdir } from "node:fs/promises";
@@ -15,11 +15,11 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, parse, resolve, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { checkpointExcludes } from "./checkpoints-excludes.ts";
+import { checkpointExcludes, oversizedFile } from "./checkpoints-excludes.ts";
 import { DATA_DIR } from "./config.ts";
 import { STALE_PACK_TEMP_MS, beginQuiescing, clearYielded, deferYielded, dropYielded, isQuiescing, serializeWorktree, sweepStalePackTemps, takeYielded, trackCollection, untrackCollection, yieldSiblings } from "./checkpoints-worktree.ts";
 export { STALE_PACK_TEMP_MS, serializeWorktree, sweepStalePackTemps } from "./checkpoints-worktree.ts";
-import { execFileInGroup } from "./group-exec.ts";
+import { OWN_GROUP, execFileInGroup, stopGroup } from "./group-exec.ts";
 import { checkpointGitSlots } from "./job-slots.ts";
 
 export const CHECKPOINTS_DIR = join(DATA_DIR, "checkpoints");
@@ -282,6 +282,47 @@ function startGit(args: string[], cwd: string, env: NodeJS.ProcessEnv, signal?: 
   });
 }
 
+function runGitPaths(args: string[], cwd: string, env: NodeJS.ProcessEnv, visit: (path: string) => void, signal?: AbortSignal): Promise<void> {
+  return checkpointGitSlots.run(() => new Promise<void>((resolvePromise, rejectPromise) => {
+    signal?.throwIfAborted();
+    const child = spawn("git", args, { cwd, env, ...OWN_GROUP, stdio: ["ignore", "pipe", "pipe"] });
+    let pending = "", stderr = "", timedOut = false;
+    let failure: Error | undefined;
+    const stop = () => stopGroup(child);
+    const timer = setTimeout(() => { timedOut = true; stop(); }, GIT_TIMEOUT_MS);
+    timer.unref();
+    child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+      if (failure) return;
+      const paths = (pending + chunk).split("\0");
+      pending = paths.pop()!;
+      try {
+        for (const path of paths) if (path) visit(path);
+      } catch (error) {
+        failure = error instanceof Error ? error : new Error(String(error));
+        stop();
+      }
+    });
+    child.stderr.setEncoding("utf8").on("data", (chunk: string) => { stderr = (stderr + chunk).slice(0, 400); });
+    const streamError = (error: Error) => { failure = error; stop(); };
+    child.stdout.once("error", streamError);
+    child.stderr.once("error", streamError);
+    child.once("error", (error) => { failure = error; });
+    child.once("close", (code, exitSignal) => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", stop);
+      if (signal?.aborted) return rejectPromise(signal.reason);
+      if (failure) return rejectPromise(failure);
+      if (timedOut || code !== 0 || exitSignal) {
+        return rejectPromise(gitFailure(args[0]!, Object.assign(new Error("path listing failed"), { code, killed: timedOut }), stderr, signal));
+      }
+      if (pending) return rejectPromise(new Error("git path listing ended without a NUL separator"));
+      resolvePromise();
+    });
+    if (signal?.aborted) stop();
+    else signal?.addEventListener("abort", stop, { once: true });
+  }), { signal });
+}
+
 // One operation at a time per shadow repo (git's index lock would fail the loser); the stored tail never rejects.
 const chains = new Map<string, Promise<void>>();
 function serialize<T>(key: string, fn: () => Promise<T>): Promise<T> {
@@ -461,15 +502,24 @@ const UNTRACKED_LISTING = ["ls-files", "--others", "--exclude-standard", "-z"];
 const STAGED_LISTING = ["ls-files", "--stage", "-z"];
 const IGNORED_LISTING = ["ls-files", "--cached", "--ignored", "--exclude-standard", "-z"];
 
+async function untrackedExcludes(cwd: string, env: NodeJS.ProcessEnv, includeOversized: readonly string[], signal?: AbortSignal): Promise<string[]> {
+  const paths: string[] = [];
+  const included = new Set(includeOversized);
+  await runGitPaths(UNTRACKED_LISTING, cwd, env, (path) => {
+    if (!included.has(path) && !/[\r\n]/.test(path) && oversizedFile(cwd, path)) paths.push(path);
+  }, signal);
+  return paths;
+}
+
 function excludeFile(shadow: string): string {
   return join(shadow, ".git", "info", "exclude");
 }
 
 /** The exclude file with only the fixed list, the scan under it, then the file with what the scan found. */
-async function scanExcludes(cwd: string, env: NodeJS.ProcessEnv, shadow: string, signal?: AbortSignal): Promise<string[]> {
+async function scanExcludes(cwd: string, env: NodeJS.ProcessEnv, shadow: string, signal: AbortSignal | undefined, includeOversized: readonly string[]): Promise<string[]> {
   writeFileSync(excludeFile(shadow), EXCLUDES);
-  const [tags, untracked] = await Promise.all([runGit(TAG_LISTING, cwd, env, signal), runGit(UNTRACKED_LISTING, cwd, env, signal)]);
-  const dirs = checkpointExcludes(cwd, tags, untracked);
+  const [tags, untracked] = await Promise.all([runGit(TAG_LISTING, cwd, env, signal), untrackedExcludes(cwd, env, includeOversized, signal)]);
+  const dirs = checkpointExcludes(cwd, tags, untracked, [], includeOversized);
   writeFileSync(excludeFile(shadow), EXCLUDES + dirs.map((directory) => "/" + directory.replace(/[\\*?[\]#! ]/g, "\\$&")).join("\n") + "\n");
   return dirs;
 }
@@ -484,7 +534,7 @@ type Prepared = { head: Head; staged: string | null; ignored: string | null };
 /** The first use in a process writes the shadow's exclude file, so a new exclude list reaches existing shadows.
  * Later uses find the exclude file naming the dynamic paths of the pass before, so the listings that read it run
  * beside the scan that checks it, and run again only when the scan disagrees. */
-async function prepare(cwd: string, env: NodeJS.ProcessEnv, shadow: string, signal?: AbortSignal): Promise<Prepared> {
+async function prepare(cwd: string, env: NodeJS.ProcessEnv, shadow: string, signal?: AbortSignal, includeOversized: readonly string[] = []): Promise<Prepared> {
   signal?.throwIfAborted();
   await takeOver(shadow, cwd, env);
   await clearStaleLocks(shadow);
@@ -496,18 +546,18 @@ async function prepare(cwd: string, env: NodeJS.ProcessEnv, shadow: string, sign
   });
   const known = excludedPaths.get(shadow);
   if (known !== undefined) {
-    const [tags, untracked, read, staged, ignored] = await Promise.all([runGit(TAG_LISTING, cwd, env, signal), runGit(UNTRACKED_LISTING, cwd, env, signal), readHead(cwd, env, signal).catch(() => null), list(STAGED_LISTING), list(IGNORED_LISTING)]);
+    const [tags, untracked, read, staged, ignored] = await Promise.all([runGit(TAG_LISTING, cwd, env, signal), untrackedExcludes(cwd, env, includeOversized, signal), readHead(cwd, env, signal).catch(() => null), list(STAGED_LISTING), list(IGNORED_LISTING)]);
     const head = read ?? (await baseHead(cwd, env, signal));
     // The scan skips what the file already excludes, so those are checked where they stand.
-    const dirs = checkpointExcludes(cwd, tags, untracked, known);
+    const dirs = checkpointExcludes(cwd, tags, untracked, known, includeOversized);
     if (dirs.length === known.length && dirs.every((directory, at) => directory === known[at])) return { head, staged, ignored };
     excludedPaths.delete(shadow);
-    excludedPaths.set(shadow, await scanExcludes(cwd, env, shadow, signal));
+    excludedPaths.set(shadow, await scanExcludes(cwd, env, shadow, signal, includeOversized));
     return { head, staged, ignored: await list(IGNORED_LISTING) };
   }
   mkdirSync(join(shadow, ".git", "info"), { recursive: true });
   const headRead = readHead(cwd, env, signal).catch(() => null);
-  const dirs = await scanExcludes(cwd, env, shadow, signal);
+  const dirs = await scanExcludes(cwd, env, shadow, signal, includeOversized);
   const head = (await headRead) ?? (await baseHead(cwd, env, signal));
   const [staged, ignored] = await Promise.all([list(STAGED_LISTING), list(IGNORED_LISTING)]);
   excludedPaths.set(shadow, dirs);
