@@ -2648,6 +2648,30 @@ body {
   scrollbar-width: none;
 }
 
+.ui-progress-value, .ui-browser-load { transform-origin: left; }
+:is(.ui-progress-value, .ui-browser-load):dir(rtl) { transform-origin: right; }
+
+.ui-browser-load { opacity: 0; }
+.ui-browser-load[data-loading="true"] { opacity: 1; transform: scaleX(0.67); }
+
+@keyframes browser-load-start {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(0.67); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduced-motion="true"]) {
+    .ui-progress-value { transition: transform 200ms ease-out; }
+    .ui-browser-load { transition: transform 160ms ease-out, opacity 120ms ease-out 60ms; }
+    .ui-browser-load[data-loading="true"] {
+      transition: none;
+      animation: browser-load-start 240ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .cloud-checklist-row { transition: background-color 120ms ease-out; }
+    .cloud-plan-details:not([hidden]) { animation: fade-in 120ms ease-out; }
+  }
+}
+
 @keyframes panel-in {
   from { transform: translateX(28px); opacity: 0; }
   to { transform: translateX(0); opacity: 1; }
@@ -4254,17 +4278,6 @@ button:disabled.bg-danger {
 :root[data-reduced-motion="true"] .teams-card-in,
 :root[data-reduced-motion="true"] .teams-face-in {
   animation: none !important;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .chat-run-log-actions {
-    animation: chat-run-log-reveal 160ms ease-out both;
-  }
-}
-
-@keyframes chat-run-log-reveal {
-  from { opacity: 0; transform: translateX(-0.375rem); }
-  to { opacity: 1; transform: translateX(0); }
 }
 
 /* The chat backdrop (GlassScrollFrame's ChatBackdrop) is a theme's to paint and animate; with reduced motion asked for,

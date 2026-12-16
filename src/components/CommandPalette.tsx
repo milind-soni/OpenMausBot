@@ -1,9 +1,12 @@
 import { groupDisplayName } from "@/lib/group-name";
 import { t } from "@/lib/i18n";
-import { memo, useEffect, useRef, useState } from "react";
-import { MessageSquare, Search, Sparkles, SunMoon, Users } from "lucide-react";
+import { memo, useId, useEffect, useRef, useState } from "react";
+import { MessageSquare, Search, Sparkles, SunMoon, Users, X } from "lucide-react";
 import { BotAvatar } from "./Avatar";
-import { api, openBot } from "@/state/store";
+import { useMessageSearch } from "@/hooks/use-message-search";
+import { useModalDialog } from "@/hooks/use-modal-dialog";
+import { useMediaQuery } from "@/lib/use-media-query";
+import { openBot } from "@/state/store";
 import { useBotsApartFromTurns, useGroupsApartFromTurns, type BotApartFromTurns, type GroupApartFromTurns } from "@/state/apart-from-turns";
 import { useStoreRef } from "@/state/store-ref";
 import { useActiveLocale } from "@/lib/use-active-locale";
@@ -30,14 +33,7 @@ export function openCommandPalette() {
 }
 
 export const CommandPalette = memo(function CommandPalette({ onOpenChange }: { onOpenChange?: (open: boolean) => void }) {
-  const store = useStoreRef(), dispatch = store.dispatch, allBots = useBotsApartFromTurns(), groups = useGroupsApartFromTurns();
-  useActiveLocale();
-  const showThreads = useShowThreads();
   const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState("");
-  const [messageHits, setMessageHits] = useState<SearchHit[]>([]);
-  const [cursor, setCursor] = useState(0);
-  const selectedRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -56,35 +52,29 @@ export const CommandPalette = memo(function CommandPalette({ onOpenChange }: { o
   }, []);
 
   useEffect(() => {
-    if (!open) return;
-    setQuery("");
-    setMessageHits([]);
-    setCursor(0);
-  }, [open]);
-
-  useEffect(() => {
     onOpenChange?.(open);
   }, [onOpenChange, open]);
 
-  const q = query.trim().toLowerCase();
+  return open ? <PaletteDialog onClose={() => setOpen(false)} /> : null;
+});
 
-  useEffect(() => {
-    if (!open || !q) {
-      setMessageHits([]);
-      return;
-    }
-    setMessageHits([]);
-    let alive = true;
-    const timer = setTimeout(() => {
-      api(`/api/search?q=${encodeURIComponent(q)}&limit=12`)
-        .then((result: { hits?: SearchHit[] }) => alive && setMessageHits(result.hits ?? []))
-        .catch(() => alive && setMessageHits([]));
-    }, 150);
-    return () => {
-      alive = false;
-      clearTimeout(timer);
-    };
-  }, [open, q]);
+function PaletteDialog({ onClose }: { onClose: () => void }) {
+  const store = useStoreRef(), dispatch = store.dispatch, allBots = useBotsApartFromTurns(), groups = useGroupsApartFromTurns();
+  useActiveLocale();
+  const showThreads = useShowThreads();
+  const [query, setQuery] = useState("");
+  const [cursor, setCursor] = useState(0);
+  const selectedRef = useRef<HTMLButtonElement>(null);
+
+  const dialog = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const listId = useId();
+  const narrow = useMediaQuery("(max-width: 480px)");
+  useModalDialog(dialog, onClose);
+  useEffect(() => { input.current?.focus(); }, []);
+
+  const q = query.trim().toLowerCase();
+  const { hits: messageHits, loading, failed, retry } = useMessageSearch(q, 12, 150);
 
   useEffect(() => setCursor(0), [q]);
 
@@ -92,7 +82,6 @@ export const CommandPalette = memo(function CommandPalette({ onOpenChange }: { o
     selectedRef.current?.scrollIntoView({ block: "nearest" });
   }, [cursor, messageHits]);
 
-  if (!open) return null;
 
   const bots = rankByName(allBots.filter((b) => !b.hidden), q);
   const rooms = rankByName(groups.map((group) => ({ ...group, name: groupDisplayName(group) })), q);
@@ -125,7 +114,7 @@ export const CommandPalette = memo(function CommandPalette({ onOpenChange }: { o
     } else {
       dispatch({ type: "select", id: entry.group.id });
     }
-    setOpen(false);
+    onClose();
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {
@@ -133,7 +122,7 @@ export const CommandPalette = memo(function CommandPalette({ onOpenChange }: { o
     if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
-      setOpen(false);
+      onClose();
     } else if (e.key === "ArrowDown") {
       e.preventDefault();
       setCursor(entries.length ? (selected + 1) % entries.length : 0);
@@ -155,12 +144,17 @@ export const CommandPalette = memo(function CommandPalette({ onOpenChange }: { o
   const row = (key: string, index: number, onPick: () => void, children: React.ReactNode, twoLine = false) => (
     <button
       key={key}
+      id={`${listId}-${index}`}
+      role="option"
+      aria-selected={index === selected}
+      tabIndex={-1}
+      onMouseDown={(event) => event.preventDefault()}
       ref={index === selected ? selectedRef : undefined}
       onClick={onPick}
       // mousemove, not mouseenter: rows shifting under a resting pointer must not steal the keyboard selection.
       onMouseMove={() => setCursor(index)}
       className={cn(
-        "flex min-h-10 w-full items-center gap-3 rounded-lg px-3 py-2 text-left",
+        "flex min-h-10 w-full items-center gap-3 rounded-lg px-3 py-2 text-start",
         twoLine && "flex-col items-stretch gap-0.5",
         index === selected ? "bg-menu-active" : "hover:bg-menu-hover",
       )}
@@ -171,125 +165,138 @@ export const CommandPalette = memo(function CommandPalette({ onOpenChange }: { o
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 p-6 pt-[14vh] [:root[data-skin=daylight]_&]:bg-black/[0.18] [:root[data-skin=classic-daylight]_&]:bg-black/[0.18]"
-      onMouseDown={(e) => e.target === e.currentTarget && setOpen(false)}
-      onKeyDown={onKeyDown}
+      className="fixed inset-0 z-50 flex items-start justify-center ui-scrim ui-scrim-light px-3 pt-[min(14dvh,120px)] sm:px-6"
+      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
     >
       <div
-        role="dialog" data-look="dialog"
+        ref={dialog} tabIndex={-1} role="dialog" data-look="dialog"
         aria-modal="true"
         aria-label={t("palette.label")}
-        className="popover-surface flex max-h-[min(480px,70vh)] w-full max-w-[560px] flex-col overflow-hidden rounded-[var(--radius-menu)] border border-hairline/50 bg-menu shadow-2xl shadow-black/60"
+        className="popover-surface flex max-h-[min(480px,72dvh)] w-full max-w-[560px] flex-col overflow-hidden rounded-[var(--radius-menu)] border border-hairline/50 bg-menu shadow-(--shadow-float)"
       >
-        <div className="flex items-center gap-3 border-b border-hairline/40 px-4 py-3">
-          <Search size={16} className="shrink-0 text-ink-secondary" />
+        <div className="flex shrink-0 items-center gap-3 border-b border-hairline/40 px-4 py-2 focus-within:border-focus">
+          <Search size={16} aria-hidden="true" className="shrink-0 text-ink-secondary" />
           <input
-            autoFocus
+            ref={input}
+            dir="auto"
+            role="combobox"
+            aria-expanded="true"
+            aria-autocomplete="list"
+            aria-controls={listId}
+            aria-activedescendant={entries.length ? `${listId}-${selected}` : undefined}
+            onKeyDown={onKeyDown}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             aria-label={t("commandPalette.searchLabel")}
-            placeholder={t("commandPalette.searchPlaceholder")}
-            className="w-full bg-transparent text-[14px] text-ink placeholder:text-ink-secondary focus:outline-none"
+            placeholder={narrow ? t("sidebar.search") : t("commandPalette.searchPlaceholder")}
+            className="min-w-0 flex-1 text-ellipsis bg-transparent text-[14px] text-ink placeholder:text-ink-secondary focus:outline-none"
           />
-          <kbd className="shrink-0 rounded-md border border-hairline/40 px-1.5 py-0.5 text-[11px] text-ink-secondary">
-            esc
-          </kbd>
+          <button type="button" onClick={onClose} aria-label={t("common.close")} className="flex h-8 min-w-8 shrink-0 items-center justify-center rounded-lg text-ink-secondary hover:bg-menu-hover hover:text-ink">
+            {narrow ? <X size={16} aria-hidden="true" /> : <kbd aria-hidden="true" className="rounded-md border border-hairline/40 px-1.5 py-0.5 text-[12px]">Esc</kbd>}
+          </button>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto p-2">
-          {entries.length === 0 && (
-            <div className="px-3 py-6 text-center text-[13px] text-ink-secondary">
-              {q ? t("sidebar.noMatch", { query }) : t("palette.empty")}
-            </div>
-          )}
-          {bots.length > 0 && (
-            <div className="px-3 pb-1 pt-1.5 text-[12px] font-medium text-ink-tertiary">
-              {t("palette.bots")}
-            </div>
-          )}
-          {bots.map((bot, i) =>
-            row(
-              `bot:${bot.id}`,
-              i,
-              () => void activate({ kind: "bot", bot }),
-              <>
-                <BotAvatar bot={bot} state="happy" size={22} animated={false} />
-                <span className="truncate text-[14px] text-ink">{bot.name}</span>
-                {bot.title && (
-                  <span className="min-w-0 truncate text-[13px] text-ink-secondary">{bot.title}</span>
-                )}
-              </>,
-            ),
-          )}
-          {rooms.length > 0 && (
-            <div className="px-3 pb-1 pt-2 text-[12px] font-medium text-ink-tertiary">
-              {t("palette.groups")}
-            </div>
-          )}
-          {rooms.map((group, i) =>
-            row(
-              `room:${group.id}`,
-              roomOffset + i,
-              () => void activate({ kind: "room", group }),
-              <>
-                <Users size={16} className="mx-[3px] shrink-0 text-ink-secondary" />
-                <span className="truncate text-[14px] text-ink">{groupDisplayName(group)}</span>
-              </>,
-            ),
-          )}
-          {(skillsCommand || themeCommand) && (
-            <div className="px-3 pb-1 pt-2 text-[12px] font-medium text-ink-tertiary">
-              {t("palette.commands")}
-            </div>
-          )}
-          {skillsCommand &&
-            row(
-              "command:skills",
-              skillsOffset,
-              () => void activate({ kind: "skills" }),
-              <>
-                <Sparkles size={16} className="mx-[3px] shrink-0 text-ink-secondary" />
-                <span className="truncate text-[14px] text-ink">{t("sidebar.nav.skills")}</span>
-              </>,
+        <div className="min-h-0 overflow-y-auto overscroll-contain p-2">
+          <div id={listId} role="listbox" aria-label={t("palette.label")}>
+            {bots.length > 0 && (
+              <div className="px-3 pb-1 pt-1.5 text-[12px] font-medium text-ink-tertiary">
+                {t("palette.bots")}
+              </div>
             )}
-          {themeCommand &&
-            row(
-              "command:theme",
-              themeOffset,
-              () => void activate({ kind: "theme" }),
-              <>
-                <SunMoon size={16} className="mx-[3px] shrink-0 text-ink-secondary" />
-                <span className="truncate text-[14px] text-ink">{t("palette.toggleTheme")}</span>
-              </>,
-            )}
-          {q && messageHits.length > 0 && (
-            <div className="px-3 pb-1 pt-2 text-[12px] font-medium text-ink-tertiary">
-              {t("palette.messages")}
-            </div>
-          )}
-          {q &&
-            messageHits.map((hit, i) => {
-              const before = hit.snippet.slice(0, hit.matchStart);
-              const match = hit.snippet.slice(hit.matchStart, hit.matchStart + hit.matchLength);
-              const after = hit.snippet.slice(hit.matchStart + hit.matchLength);
-              return row(
-                `msg:${hit.threadId}:${hit.messageId}`,
-                messageOffset + i,
-                () => void activate({ kind: "message", hit }),
+            {bots.map((bot, i) =>
+              row(
+                `bot:${bot.id}`,
+                i,
+                () => void activate({ kind: "bot", bot }),
                 <>
-                  <span className="flex items-center gap-2 truncate text-[13px] font-medium text-ink">
-                    <MessageSquare size={13} className="shrink-0 text-ink-secondary" />
-                    {hit.name}
-                    {hit.task ? <span className="font-normal text-ink-secondary"> · {hit.task}</span> : null}
-                  </span>
-                  <span className="line-clamp-2 text-[13px] text-ink-secondary">
-                    {before}<mark className="rounded-sm bg-accent/25 px-0.5 text-ink">{match}</mark>{after}
-                  </span>
+                  <BotAvatar bot={bot} state="happy" size={22} animated={false} />
+                  <span className="truncate text-[14px] text-ink">{bot.name}</span>
+                  {bot.title && (
+                    <span className="min-w-0 truncate text-[13px] text-ink-secondary">{bot.title}</span>
+                  )}
                 </>,
-                true,
-              );
-            })}
+              ),
+            )}
+            {rooms.length > 0 && (
+              <div className="px-3 pb-1 pt-2 text-[12px] font-medium text-ink-tertiary">
+                {t("palette.groups")}
+              </div>
+            )}
+            {rooms.map((group, i) =>
+              row(
+                `room:${group.id}`,
+                roomOffset + i,
+                () => void activate({ kind: "room", group }),
+                <>
+                  <Users size={16} aria-hidden="true" className="mx-[3px] shrink-0 text-ink-secondary" />
+                  <span className="truncate text-[14px] text-ink">{groupDisplayName(group)}</span>
+                </>,
+              ),
+            )}
+            {(skillsCommand || themeCommand) && (
+              <div className="px-3 pb-1 pt-2 text-[12px] font-medium text-ink-tertiary">
+                {t("palette.commands")}
+              </div>
+            )}
+            {skillsCommand &&
+              row(
+                "command:skills",
+                skillsOffset,
+                () => void activate({ kind: "skills" }),
+                <>
+                  <Sparkles size={16} aria-hidden="true" className="mx-[3px] shrink-0 text-ink-secondary" />
+                  <span className="truncate text-[14px] text-ink">{t("sidebar.nav.skills")}</span>
+                </>,
+              )}
+            {themeCommand &&
+              row(
+                "command:theme",
+                themeOffset,
+                () => void activate({ kind: "theme" }),
+                <>
+                  <SunMoon size={16} aria-hidden="true" className="mx-[3px] shrink-0 text-ink-secondary" />
+                  <span className="truncate text-[14px] text-ink">{t("palette.toggleTheme")}</span>
+                </>,
+              )}
+            {q && messageHits.length > 0 && (
+              <div className="px-3 pb-1 pt-2 text-[12px] font-medium text-ink-tertiary">
+                {t("palette.messages")}
+              </div>
+            )}
+            {q &&
+              messageHits.map((hit, i) => {
+                const before = hit.snippet.slice(0, hit.matchStart);
+                const match = hit.snippet.slice(hit.matchStart, hit.matchStart + hit.matchLength);
+                const after = hit.snippet.slice(hit.matchStart + hit.matchLength);
+                return row(
+                  `msg:${hit.threadId}:${hit.messageId}`,
+                  messageOffset + i,
+                  () => void activate({ kind: "message", hit }),
+                  <>
+                    <span className="flex items-center gap-2 truncate text-[13px] font-medium text-ink">
+                      <MessageSquare size={16} aria-hidden="true" className="shrink-0 text-ink-secondary" />
+                      {hit.name}
+                      {hit.task ? <span className="font-normal text-ink-secondary"> · {hit.task}</span> : null}
+                    </span>
+                    <span dir="auto" className="line-clamp-2 [overflow-wrap:anywhere] text-[13px] text-ink-secondary">
+                      {before}<mark className="rounded-sm bg-accent/25 px-0.5 text-ink">{match}</mark>{after}
+                    </span>
+                  </>,
+                  true,
+                );
+              })}
+          </div>
+          {failed ? (
+            <div className="flex flex-wrap items-center justify-center gap-2 px-3 py-2 text-[13px] text-ink-secondary">
+              <span role="status">{t("chat.find.failed")}</span>
+              <button type="button" className="ui-button ui-button-sm" onClick={() => { retry(); input.current?.focus(); }}>{t("chat.retry")}</button>
+            </div>
+          ) : entries.length === 0 && (
+            <div role="status" className="px-3 py-6 text-center text-[13px] text-ink-secondary [overflow-wrap:anywhere]">
+              {loading ? t("chat.find.searching") : q ? t("sidebar.noMatch", { query }) : t("palette.empty")}
+            </div>
+          )}
         </div>
       </div>
     </div>
   );
-});
+}

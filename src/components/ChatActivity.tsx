@@ -1,4 +1,5 @@
-import { useMemo, useState, type CSSProperties } from "react";
+import { useId, useMemo, useRef, useState, type CSSProperties } from "react";
+import { usePopoverDismiss } from "@/hooks/use-popover-dismiss";
 import { List } from "lucide-react";
 import { Switch } from "./SettingsPrimitives";
 import { t } from "@/lib/i18n";
@@ -53,29 +54,44 @@ export function chatActivityMessages(messages: Message[], advanced: boolean, act
 export function ChatActivityControls({ activity, botId, style }: { activity: ChatActivity; botId: string; style?: CSSProperties }) {
   const dispatch = useStoreDispatch();
   const [open, setOpen] = useState(false);
+  const id = useId();
+  const root = useRef<HTMLElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  usePopoverDismiss(open, root, () => {
+    if (root.current?.contains(document.activeElement)) trigger.current?.focus();
+    setOpen(false);
+  });
+  const label = t("chat.automation.activity");
   return (
-    <section aria-label={t("chat.automation.activity")} className="flex min-w-0 flex-wrap items-center gap-1.5" style={style}>
+    <section ref={root} aria-label={label} className="relative flex shrink-0 items-center" style={style}
+      onBlur={(event) => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}>
       <button
+        ref={trigger}
         type="button"
         aria-expanded={open}
+        aria-controls={id}
+        aria-label={label}
+        title={label}
         onClick={() => setOpen((was) => !was)}
-        className="ui-pill shrink-0"
-      ><List size={14} aria-hidden="true" />{t("chat.automation.activity")}</button>
-      {open && (
-        <section className="chat-run-log-actions flex min-w-0 flex-wrap items-center gap-1.5">
-          <label className="ui-pill shrink-0">
-            {t("chat.automation.showInChat")}
-            <Switch compact aria-label={t("chat.automation.showInChat")} checked={activity.routines} onClick={activity.toggleRoutines} />
-          </label>
-          <label className="ui-pill shrink-0">
-            {t("chat.automation.showTools")}
-            <Switch compact aria-label={t("chat.automation.showTools")} checked={activity.tools} onClick={activity.toggleTools} />
-          </label>
-          <button type="button" className="ui-pill" onClick={() => dispatch({ type: "showRoutines", section: "logs", botId })}>
-            {t("chat.automation.openLogs")}
-          </button>
-        </section>
-      )}
+        className="ui-pill shrink-0 @max-[30rem]/chathead:size-9 @max-[30rem]/chathead:justify-center @max-[30rem]/chathead:p-0"
+      >
+        <List size={16} aria-hidden="true" />
+        <span className="@max-[30rem]/chathead:hidden">{label}</span>
+      </button>
+      <div id={id} hidden={!open} className="popover-surface absolute start-0 top-full z-10 mt-2 w-60 max-w-[calc(100vw-5rem)] rounded-xl border border-hairline bg-menu p-1 text-[13px] text-ink shadow-(--shadow-float)">
+        <label className="flex min-h-9 cursor-pointer items-center justify-between gap-3 rounded-lg px-3 py-1 hover:bg-menu-hover">
+          {t("chat.automation.showInChat")}
+          <Switch compact aria-label={t("chat.automation.showInChat")} checked={activity.routines} onClick={activity.toggleRoutines} />
+        </label>
+        <label className="flex min-h-9 cursor-pointer items-center justify-between gap-3 rounded-lg px-3 py-1 hover:bg-menu-hover">
+          {t("chat.automation.showTools")}
+          <Switch compact aria-label={t("chat.automation.showTools")} checked={activity.tools} onClick={activity.toggleTools} />
+        </label>
+        <button type="button" className="min-h-9 w-full rounded-lg px-3 py-1 text-start hover:bg-menu-hover focus-visible:bg-menu-hover"
+          onClick={() => { setOpen(false); dispatch({ type: "showRoutines", section: "logs", botId }); }}>
+          {t("chat.automation.openLogs")}
+        </button>
+      </div>
     </section>
   );
 }

@@ -88,3 +88,18 @@ describe("Command palette with an input method", () => {
     expect(dialog()).toBeNull();
   });
 });
+
+it("keeps focus on the field as the active result changes and restores it on Escape", () => {
+  const before = document.createElement("button");
+  host.before(before);
+  before.focus();
+  const input = open();
+  press(input, "ArrowDown");
+  expect(document.activeElement).toBe(input);
+  const option = document.getElementById(input.getAttribute("aria-activedescendant")!);
+  expect(option?.textContent).toContain(room.name);
+  expect(option?.getAttribute("aria-selected")).toBe("true");
+  press(input, "Escape");
+  expect(document.activeElement).toBe(before);
+  before.remove();
+});
