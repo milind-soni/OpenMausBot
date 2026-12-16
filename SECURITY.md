@@ -35,9 +35,11 @@ You'll get a response as soon as possible, normally within a few days.
 - API keys live in `~/.openmausbot/config.json` and are write-only through the API (`configured`
   booleans out, never values). The packaged desktop app keeps AI provider and service keys in an
   OS-encrypted store (`credentials.bin`) instead; OpenCode provider keys, per-engine `environment`
-  or `key` values, MCP env and header values and `mcp-oauth.json` stay plaintext on every install,
+  or `key` values and MCP env and header values stay plaintext on every install,
   except a key a bot set from a secret card, which `config.json` holds only as a `vault:<id>` pointer
-  into the sealed Vault. Any path
+  into the sealed Vault. MCP sign-in tokens are sealed (`mcp-oauth.sealed`, AES-256-GCM) on the
+  packaged desktop app, under a key kept in `credentials.bin`; from source, on a server, in a Cloud
+  and on Linux without a keyring they stay in the owner-only plaintext `mcp-oauth.json`. Any path
   that echoes a stored secret back — API response, SSE event,
   log line, argv visible in `ps` — is a vulnerability.
 - Agents run real CLIs (`claude`, `codex`) with the user's own privileges, and the permission broker
@@ -51,4 +53,10 @@ You'll get a response as soon as possible, normally within a few days.
   non-https address, loads a picture from outside the repository's `announcements/` folder, or makes the download carry
   anything identifying the install or the person is a vulnerability.
 - Spawning must never route user-influenced strings through a shell. Report any `shell: true` /
-  `cmd.exe` string-building you find.
+  `cmd.exe` string-building you find. Two deliberate exceptions exist, both on a shared computer and both behind a
+  person's explicit `terminal` grant: the desktop's shared-computer `run_command`
+  (`electron/shared-computer-access.mjs`), which needs a shell because running the Cloud bot's own command is the
+  operation, and a lent MCP server whose configured launch is a `.cmd` or `.bat` shim, which Windows alone starts
+  through `cmd.exe` (`electron/lent-mcp.mjs`). A shell sees a bot's text at those two points only while the person
+  lends the terminal. A guard test (`scripts/testing/no-shell-spawn.test.ts`) fails on any `shell: true` spawn option in
+  product code, whether the value is a literal, a ternary, or read from the environment or platform.

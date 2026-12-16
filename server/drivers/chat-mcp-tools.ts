@@ -104,7 +104,7 @@ const REQUEST_TIMED_OUT = "MCP request timed out; execution outcome may be uncer
 const STDERR_TAIL_CHARS = 4_000, STDERR_LINE_CHARS = 300;
 /** Built-ins a turn can go on without, saying so. A turn can't run without the agents server, nor without a Local VM it
  * was given (mountChatTools `mustHave`). */
-const OPTIONAL_BUILT_INS: ReadonlySet<string> = new Set(["computer", "browser", "composio", OWN_APPS_SERVER, "data", "email", "device"]);
+const OPTIONAL_BUILT_INS: ReadonlySet<string> = new Set(["computer", "browser", "composio", OWN_APPS_SERVER, "data", "email", "device", "icloudcalendar"]);
 /** Built-ins always listed up front: what a computer-use turn acts through, and the connected apps' own search and run tools. */
 const CORE_BUILT_INS: ReadonlySet<string> = new Set(["computer", "browser", "composio", OWN_APPS_SERVER]);
 /** Optional built-in stdio proxies eligible for cached lazy spawn (spawned only on first tools/call). */
@@ -188,6 +188,7 @@ export class ChatMcpClient {
   private readonly frameBytes: number;
   private child: ReturnType<typeof spawnCli>;
   private buffer = "";
+  private bufferBytes = 0;
   private nextId = 1;
   private frames = 0;
   private closed = false;
@@ -253,6 +254,7 @@ export class ChatMcpClient {
     this.closed = true;
     this.pending.clear();
     this.buffer = "";
+    this.bufferBytes = 0;
     // Windows reaps the tree via taskkill /T, which can exceed shorter budgets on a loaded machine;
     // elsewhere the budget is the TERM grace before KILL, not a verdict race, so it stays short.
     this.closing = killCliTree(this.child, process.platform === "win32" ? 15_000 : 5_000).catch(() => false).then((stopped) => {
@@ -277,6 +279,13 @@ export class ChatMcpClient {
   private onData(chunk: string): void {
     if (this.closed) return;
     this.buffer += chunk;
+    // A chunk with no line end only grows the frame: count its bytes alone, since rescanning the whole buffer for each
+    // chunk of a frame tens of megabytes long is quadratic (seconds of this thread for one big screenshot).
+    if (!chunk.includes("\n")) {
+      this.bufferBytes += Buffer.byteLength(chunk);
+      if (this.bufferBytes > this.frameBytes) this.fail(new Error("MCP response exceeds the frame limit"));
+      return;
+    }
     let newline: number;
     while ((newline = this.buffer.indexOf("\n")) !== -1) {
       const line = this.buffer.slice(0, newline);
@@ -303,7 +312,8 @@ export class ChatMcpClient {
       else if (!("result" in message)) entry.reject(new Error("MCP response has no result"), true);
       else entry.resolve(message.result);
     }
-    if (Buffer.byteLength(this.buffer) > this.frameBytes) this.fail(new Error("MCP response exceeds the frame limit"));
+    this.bufferBytes = Buffer.byteLength(this.buffer);
+    if (this.bufferBytes > this.frameBytes) this.fail(new Error("MCP response exceeds the frame limit"));
   }
 
   async call(method: string, params: unknown, signal: AbortSignal, timeout: number, keepOnRefusal = false, startupMs?: number, keepOnTimeout = false): Promise<unknown> {
@@ -541,6 +551,7 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
   if (integrations?.composioOwn && eligible(OWN_APPS_SERVER)) servers.push([OWN_APPS_SERVER, integrations.composioOwn]);
   if (integrations?.data && eligible("data")) servers.push(["data", integrations.data]);
   if (integrations?.email && eligible("email")) servers.push(["email", integrations.email]);
+  if (integrations?.icloudcalendar && eligible("icloudcalendar")) servers.push(["icloudcalendar", integrations.icloudcalendar]);
   if (integrations?.device && eligible("device")) servers.push(["device", integrations.device]);
   // A failed mount of an optional built-in is skipped like a configured server's, which the model is told about, so one
   // dead helper can't fail every later turn. (CLI engines already drop them and go on.)

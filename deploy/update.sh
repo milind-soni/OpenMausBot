@@ -478,6 +478,8 @@ services:
       OMB_PHONE_RELAY:
       # The licence, when .env sets it. A license.key in the data folder is read first, and again while the server runs.
       OMB_LICENSE_KEY:
+      # Raises the most bots one workspace holds from 100, up to 10000, when .env sets it.
+      OMB_MAX_WORKSPACE_BOTS:
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8799/api/health | grep -q openmausbot"]
       interval: 30s

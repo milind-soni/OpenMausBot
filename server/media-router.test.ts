@@ -3,7 +3,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { createImageDailyCap } from "./image-daily-cap.ts";
 import type { ImageCredentials } from "./image-generation.ts";
 import { createMediaRouter, imageIntent, modelFamily, rankImages, rankVideos, VIDEO_GENERAL, type VideoRouteAsk } from "./media-router.ts";
 import { IncomingMessage, ServerResponse } from "node:http";
@@ -165,7 +164,7 @@ function imageDeps(cfg: ImageCredentials, t: Awaited<ReturnType<typeof providers
   return {
     cards: media.cards,
     deps: {
-      cfg, personTurn: true, daily: createImageDailyCap(scratch()), fetchImpl: t.fetchImpl, inFlight: new Map<string, number>(),
+      cfg, personTurn: true, fetchImpl: t.fetchImpl, inFlight: new Map<string, number>(),
       folders: async () => ({ roots: [], vmWorkspace: null }), attached: () => null, router: t.router,
       turn: { key: "thread:turn", shown: () => media.shown().length, card: (ask: Parameters<typeof media.open>[1]) => media.open({ threadId: "thread", turnId: "turn" }, ask), keep: (image: { mime: string }) => ({ path: "/store/1", mime: image.mime }) },
     },
@@ -294,7 +293,7 @@ describe("with no key connected", () => {
     const cfg: ImageCredentials = {};
     const media = recordMediaCards();
     const routes = createImageToolRoutes({
-      config: () => cfg, router: t.router, fetchImpl: t.fetchImpl, dataDir: scratch(), conversationImage: () => null, liveTurn: () => "turn",
+      config: () => cfg, router: t.router, fetchImpl: t.fetchImpl, conversationImage: () => null, liveTurn: () => "turn",
       key: (threadId, turnId) => `${threadId}:${turnId}`, images: () => 0, card: media.open, keep: (image) => ({ path: "/store/1", mime: image.mime }),
     });
     const first = context("/api/internal/images/generate", { prompt: "an owl" });

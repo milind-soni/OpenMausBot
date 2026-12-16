@@ -1,18 +1,21 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronUp, Search, SquarePen } from "lucide-react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { ChevronDown, MessageSquare, Plus, Search } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { activeLocale, t } from "@/lib/i18n";
+import { useAdvancedMode } from "@/lib/interface-mode";
 import { SIDEBAR_INLINE, useMediaQuery } from "@/lib/use-media-query";
+import type { LocaleKey } from "@/locales";
 import { api, currentTaskBot, openBotThread, visibleMessages, type Bot, type Message } from "@/state/store";
 import { lastLine } from "../sidebar-preview";
-import { isArchived, mainThreadFirst, orderedThreadList, SidebarThreadRow, stampClock, threadRecency, threadRowActions, useRelativeNow } from "../SidebarThreadRow";
-import { FolderIcon } from "../BotProjects";
-import { filterTasks, groupThreadTasks } from "../TaskPicker";
+import { formatUpdatedAt, isArchived, isWorking, mainThreadFirst, orderedThreadList, SidebarThreadRow, stampClock, threadRecency, threadRowActions, threadUpdatedLabel, useRelativeNow } from "../SidebarThreadRow";
+import { filterTasks } from "../TaskPicker";
 import { useConversationSide } from "../TeamSideSwitch";
 import { tasksOfSide } from "@/state/team-side";
-import { MENU_HEADING } from "../menu-recipe";
-import { CardLabel, panelActionCls } from "./rows";
+import type { SimplePageId } from "./page-registry";
+import { labelIconButtonCls, ListHeading, panelCardSurfaceCls, RowIcon, rowCls, ShowMoreRow } from "./rows";
+import { localizedTaskTitle } from "@/lib/task-title";
+import { useSettingsPlace } from "../settings/settings-place";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 
 export const CONVERSATIONS_SHOWN = 3;
@@ -173,12 +176,14 @@ export function useSidebarRecentMessages(bot: Bot, task: { threadId: string; upd
   return task.threadId === bot.threadId ? visibleMessages(bot) : fetched.get(key) ?? latestLines(key);
 }
 
-/** The sidebar's "N more" opens this list with every conversation showing, whether or not the panel is already open. */
-let showAllNext: string | null = null;
-const showAllListeners = new Set<(botId: string) => void>();
-export function showAllConversations(botId: string): void {
-  showAllNext = botId;
-  for (const listener of showAllListeners) listener(botId);
+let searchNext: string | null = null;
+export function searchThreadsNext(botId: string): void {
+  searchNext = botId;
+}
+function takeSearchNext(botId: string): boolean {
+  const asked = searchNext === botId;
+  searchNext = null;
+  return asked;
 }
 
 /** Tests only. */
@@ -192,30 +197,32 @@ export function forgetConversationLines(): void {
   requests.clear();
 }
 
-export function BotConversations({ bot }: { bot: Bot }) {
-  const state = useStoreSelector((s) => ({ instances: s.instances, pendingQueued: s.pendingQueued, transcriptGeneration: s.transcriptGeneration }), sameFields), dispatch = useStoreDispatch();
-  const now = useRelativeNow();
+function useStartNewThread(bot: Bot): (() => void) | undefined {
+  const dispatch = useStoreDispatch();
   const phone = !useMediaQuery(SIDEBAR_INLINE, true);
-  const [query, setQuery] = useState("");
-  const [searching, setSearching] = useState(false);
-  const projects = bot.projects ?? [];
-  const [expanded, setExpanded] = useState(() => {
-    const asked = showAllNext === bot.id;
-    if (asked) showAllNext = null;
-    return asked;
-  });
-  useEffect(() => {
-    const listener = (botId: string) => { if (botId !== bot.id) return; showAllNext = null; setExpanded(true); };
-    showAllListeners.add(listener);
-    return () => { showAllListeners.delete(listener); };
-  }, [bot.id]);
-  const [showArchived, setShowArchived] = useState(false);
-  const [showEnded, setShowEnded] = useState(false);
-  const actions = useMemo(() => {
-    const { onRename, onRegenerateTitle, onDelete, onMove, onPin, onSetMain, onArchive, onMemory } = threadRowActions(bot.id, dispatch);
-    return { onRename, onRegenerateTitle, onDelete, onMove, onPin, onSetMain, onArchive, onMemory };
-  }, [bot.id, dispatch]);
+  const side = useConversationSide(bot);
+  if (bot.yourAccess === "view" || side === "team") return undefined;
+  const project = bot.projects?.find((folder) => folder.id === bot.tasks?.find((task) => task.threadId === bot.threadId)?.projectId);
+  return () => {
+    dispatch({ type: "newTask", botId: bot.id, ...(project ? { projectId: project.id } : {}) });
+    if (phone) dispatch({ type: "toggleSettings", open: false });
+  };
+}
 
+export function NewThreadButton({ bot, className, iconSize }: { bot: Bot; className: string; iconSize: number }) {
+  const startNew = useStartNewThread(bot);
+  if (!startNew) return null;
+  const label = t("botPanel.threads.new");
+  return (
+    <button type="button" data-conversations-new aria-label={label} title={label} aria-keyshortcuts="Meta+T Control+T" onClick={startNew} className={className}>
+      <Plus size={iconSize} aria-hidden="true" />
+    </button>
+  );
+}
+
+function useBotThreads(bot: Bot) {
+  const state = useStoreSelector((s) => ({ instances: s.instances, pendingQueued: s.pendingQueued, transcriptGeneration: s.transcriptGeneration }), sameFields), dispatch = useStoreDispatch();
+  const phone = !useMediaQuery(SIDEBAR_INLINE, true);
   const side = useConversationSide(bot);
   const tasks = bot.tasks ?? [{ threadId: bot.threadId, title: t("task.newShort"), createdAt: 0 }];
   const threads = (side ? tasksOfSide({ ...bot, tasks }, side) : tasks)
@@ -231,22 +238,6 @@ export function BotConversations({ bot }: { bot: Bot }) {
   const conversations = mainThreadFirst(orderedThreadList(threads.filter((task) => kept(task) || (!isArchived(task) && !task.closedBy))), bot.mainThreadId);
   const ended = orderedThreadList(threads.filter((task) => !kept(task) && !isArchived(task) && Boolean(task.closedBy)));
   const archived = orderedThreadList(threads.filter((task) => isArchived(task) && !kept(task)));
-  const needle = query.trim();
-  const collapsed = conversations.filter((task, index) => index < CONVERSATIONS_SHOWN || task.threadId === bot.threadId || task.threadId === bot.mainThreadId);
-  const recent = useRecentMessages(bot, [...(needle || expanded ? conversations : collapsed), ...(needle || showEnded ? ended : []), ...(showArchived ? archived : [])], state.transcriptGeneration);
-  const preview = (threadId: string) => {
-    const messages = recent(threadId);
-    return messages ? lastLine(currentTaskBot(bot, threadId), messages, state.instances, false) : undefined;
-  };
-  const searched = [...conversations, ...ended];
-  const byTitle = filterTasks(searched, needle);
-  const matches = needle
-    ? [...byTitle, ...searched.filter((task) => !byTitle.includes(task) && preview(task.threadId)?.toLowerCase().includes(needle.toLowerCase()))]
-    : conversations;
-  const shown = needle ? matches : expanded ? conversations : collapsed;
-  const hidden = conversations.length - collapsed.length;
-  const project = projects.find((folder) => folder.id === bot.tasks?.find((task) => task.threadId === bot.threadId)?.projectId);
-
   const latest = useRef({ bot, phone });
   latest.current = { bot, phone };
   const closeOnPhone = useCallback(() => {
@@ -257,142 +248,188 @@ export function BotConversations({ bot }: { bot: Bot }) {
     if (task.threadId !== current.threadId) openBotThread(dispatch, current, task.threadId, false);
     closeOnPhone();
   }, [dispatch, closeOnPhone]);
-  const startNew = () => {
-    dispatch({ type: "newTask", botId: bot.id, ...(project ? { projectId: project.id } : {}) });
-    closeOnPhone();
-  };
-  const stopSearching = () => {
-    setQuery("");
-    setSearching(false);
-  };
+  return { conversations, ended, archived, select, instances: state.instances, transcriptGeneration: state.transcriptGeneration };
+}
+type PanelThread = ReturnType<typeof useBotThreads>["conversations"][number];
 
-  // Ended conversations count, since search finds them. An open search stays up even if archiving leaves one
-  // conversation, so it can still be cleared. An archived open conversation stays listed too, so it is not hidden while it is open.
-  const listed = conversations.length + ended.length >= 2 || searching || conversations.some((task) => task.threadId === bot.threadId && isArchived(task));
-  // Once a listed conversation is in a folder, the list reads like the sidebar's: the main conversation first, then each
-  // folder under its name, then the rest under "No folder".
-  const mainTask = shown.find((task) => task.threadId === bot.mainThreadId);
-  const folderGroups = projects.length > 0 ? groupThreadTasks(shown.filter((task) => task !== mainTask), projects, "") : [];
-  const groups = folderGroups.some((group) => group.project.id) ? folderGroups : null;
-  const row = (task: (typeof threads)[number]) => (
+function useThreadRows(bot: Bot, threads: ReturnType<typeof useBotThreads>, listed: readonly PanelThread[]) {
+  const dispatch = useStoreDispatch();
+  const now = useRelativeNow();
+  const settingsPlace = useSettingsPlace();
+  const placeName = settingsPlace.kind === "computer" ? "" : settingsPlace.name;
+  const actions = useMemo(() => {
+    const { onRename, onRegenerateTitle, onDelete, onMove, onPin, onSetMain, onArchive, onMemory } = threadRowActions(bot.id, dispatch);
+    return { onRename, onRegenerateTitle, onDelete, onMove, onPin, onSetMain, onArchive, onMemory };
+  }, [bot.id, dispatch]);
+  const recent = useRecentMessages(bot, listed, threads.transcriptGeneration);
+  const preview = (threadId: string) => {
+    const messages = recent(threadId);
+    return messages ? lastLine(currentTaskBot(bot, threadId), messages, threads.instances, false) : undefined;
+  };
+  const row = (task: PanelThread, inArchive = false) => (
     <div role="listitem" key={task.threadId} data-conversation={task.threadId}>
       <SidebarThreadRow panel preview={preview(task.threadId)} task={task} ownerId={bot.id} current={task.threadId === bot.threadId}
-        main={task.threadId === bot.mainThreadId} folders={bot.projects} now={stampClock(threadRecency(task), now)} locale={activeLocale()} onSelect={select} {...actions} />
+        main={task.threadId === bot.mainThreadId} place={placeName} inArchive={inArchive} folders={bot.projects} now={stampClock(threadRecency(task), now)} locale={activeLocale()} onSelect={threads.select} {...actions} />
     </div>
   );
+  return { preview, row };
+}
+
+function ThreadRows({ label, children }: { label: string; children: ReactNode }) {
+  return <div role="list" aria-label={label} className={cn("flex flex-col gap-px", PANEL_ROW_LOOK)}>{children}</div>;
+}
+
+function ThreadLine({ task, current, now, onSelect }: { task: PanelThread; current: boolean; now: number; onSelect: (task: PanelThread) => void }) {
+  const at = threadRecency(task);
+  const stamp = stampClock(at, now);
+  const when = at > 0 ? (stamp === undefined ? formatUpdatedAt(at) : threadUpdatedLabel(at, stamp)) : "";
+  const title = localizedTaskTitle(task.title) || t("task.newShort");
+  return (
+    <div role="listitem">
+    <button
+      type="button"
+      data-conversation={task.threadId}
+      aria-current={current || undefined}
+      onClick={() => onSelect(task)}
+      className={cn(rowCls, "min-h-0 w-full rounded-lg px-2.5 py-2 text-start", current ? "bg-ink/[0.06]" : "hover:bg-ink/[0.03]")}
+    >
+      <RowIcon icon={MessageSquare} />
+      <span className="flex min-w-0 flex-1 items-center gap-1.5">
+        <span className="truncate text-[14px] font-medium text-ink" title={title}>{title}</span>
+      </span>
+      {task.activity === "waiting-on-you" ? <span data-thread-status="" className="shrink-0 text-[12px] text-warning">{t("task.waiting")}</span>
+        : isWorking(task) ? <span data-thread-status="" data-thread-working="" className="shrink-0 text-[12px] text-success">{t("chat.activity.working")}</span>
+        : when && <time dateTime={new Date(at).toISOString()} className="shrink-0 text-[12px] tabular-nums text-ink-tertiary">{when}</time>}
+    </button>
+    </div>
+  );
+}
+
+export function BotConversations({ bot, onOpen }: { bot: Bot; onOpen: (page: SimplePageId) => void }) {
+  const { conversations, ended, archived, select } = useBotThreads(bot);
+  const top = conversations.slice(0, CONVERSATIONS_SHOWN);
+  const open = conversations.find((task) => task.threadId === bot.threadId);
+  const shown = open && !top.includes(open) ? [...top.slice(0, CONVERSATIONS_SHOWN - 1), open] : top;
+  const now = useRelativeNow();
+  const advanced = useAdvancedMode();
+  const title = t("botPanel.threads.title");
 
   return (
-    <section data-panel-card="conversations" aria-label={t("botPanel.conversations.title")}>
-      <CardLabel action={listed && (
+    <section data-panel-card="conversations" aria-label={title}>
+      <ListHeading action={<>
         <button
           type="button"
           data-conversations-search
-          aria-label={t("botPanel.conversations.search")}
-          title={t("botPanel.conversations.search")}
-          aria-pressed={searching}
-          onClick={() => (searching ? stopSearching() : setSearching(true))}
-          className={cn("-me-1 flex size-6 shrink-0 items-center justify-center rounded-[6px] text-ink-secondary transition-colors hover:bg-ink/[0.06] hover:text-ink", searching && "bg-ink/[0.06] text-ink")}
+          aria-label={t("botPanel.threads.search")}
+          title={t("botPanel.threads.search")}
+          onClick={() => { searchThreadsNext(bot.id); onOpen("threads"); }}
+          className={labelIconButtonCls}
         >
           <Search size={14} aria-hidden="true" />
         </button>
-      )}>{t("botPanel.conversations.title")}</CardLabel>
-      <div className={cn("flex items-center gap-2", listed && "mb-2")}>
-        {bot.yourAccess !== "view" && side !== "team" && (
-          <button
-            type="button"
-            data-conversations-new
-            aria-label={t("botPanel.conversations.new")}
-            onClick={startNew}
-            className={cn(panelActionCls, "flex-1")}
-          >
-            <SquarePen size={15} aria-hidden="true" className="shrink-0 text-ink-secondary" />
-            <span className="truncate">{t("botPanel.conversations.new")}</span>
-          </button>
-        )}
+        <NewThreadButton bot={bot} className={labelIconButtonCls} iconSize={14} />
+      </>}>{title}</ListHeading>
+      <div data-panel-card-surface="" className={cn("py-1", panelCardSurfaceCls(advanced))}>
+        <div role="list" aria-label={title} className="px-1">
+          {shown.map((task) => (
+            <ThreadLine key={task.threadId} task={task} current={task.threadId === bot.threadId} now={now} onSelect={select} />
+          ))}
+        </div>
+        {conversations.length + ended.length + archived.length > 0 && <ShowMoreRow data-panel-page="threads" onClick={() => onOpen("threads")} />}
       </div>
-      {listed && searching && (
+    </section>
+  );
+}
+
+type GroupId = "working" | "settled" | "ended" | "archived";
+const GROUP_LABEL: Record<GroupId, LocaleKey> = {
+  working: "botPanel.threads.working",
+  settled: "botPanel.threads.settled",
+  ended: "botPanel.threads.ended",
+  archived: "botPanel.threads.archived",
+};
+
+function ThreadGroup({ id, count, open, onToggle, children }: { id: GroupId; count: number; open: boolean; onToggle: () => void; children: ReactNode }) {
+  const body = useId();
+  const advanced = useAdvancedMode();
+  const label = t(GROUP_LABEL[id]);
+  return (
+    <section data-thread-group={id} className={panelCardSurfaceCls(advanced)}>
+      <button
+        type="button"
+        data-thread-group-toggle={id}
+        aria-expanded={open}
+        aria-controls={body}
+        onClick={onToggle}
+        className="flex h-9 w-full items-center gap-2 px-3.5 text-start text-[13px] font-medium text-ink transition-colors hover:bg-ink/[0.03] motion-reduce:transition-none"
+      >
+        <ChevronDown size={12} aria-hidden="true" className={cn("shrink-0 text-ink-tertiary transition-[rotate] duration-[120ms] ease-out motion-reduce:transition-none", !open && "-rotate-90 rtl:rotate-90")} />
+        <span className="min-w-0 flex-1 truncate">{label}</span>
+        <span className="shrink-0 font-normal tabular-nums text-ink-tertiary">{count}</span>
+      </button>
+      <div id={body} hidden={!open} className="px-1 pb-1">
+        {open && <ThreadRows label={label}>{children}</ThreadRows>}
+      </div>
+    </section>
+  );
+}
+
+export function ThreadsPage({ bot }: { bot: Bot }) {
+  const threads = useBotThreads(bot);
+  const { conversations, ended, archived } = threads;
+  const [query, setQuery] = useState("");
+  const [searchFirst] = useState(() => takeSearchNext(bot.id));
+  const [folded, setFolded] = useState<ReadonlySet<GroupId>>(() => new Set(["ended", "archived"]));
+  const needle = query.trim();
+  const { preview, row } = useThreadRows(bot, threads, [...conversations, ...ended, ...(needle || !folded.has("archived") ? archived : [])]);
+  const searched = [...conversations, ...ended, ...archived];
+  const byTitle = filterTasks(searched, needle);
+  const matches = new Set(needle
+    ? [...byTitle, ...searched.filter((task) => !byTitle.includes(task) && preview(task.threadId)?.toLowerCase().includes(needle.toLowerCase()))]
+    : searched);
+  const groups: [GroupId, PanelThread[]][] = [
+    ["working", conversations.filter(isWorking)],
+    ["settled", conversations.filter((task) => !isWorking(task))],
+    ["ended", ended],
+    ["archived", archived],
+  ];
+  const shown = groups.map(([id, tasks]) => [id, tasks.filter((task) => matches.has(task))] as const).filter(([, tasks]) => tasks.length > 0);
+  const toggle = (id: GroupId) => setFolded((current) => {
+    const next = new Set(current);
+    if (!next.delete(id)) next.add(id);
+    return next;
+  });
+
+  return (
+    <div data-panel-threads="" className="flex flex-col gap-3">
+      <label className="flex h-9 items-center gap-2 rounded-lg border border-hairline/60 bg-inset px-3 focus-within:border-focus">
+        <Search size={14} aria-hidden="true" className="shrink-0 text-ink-tertiary" />
         <input
-          autoFocus
+          autoFocus={searchFirst}
           type="search"
           data-conversations-query
+          dir="auto"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key !== "Escape") return;
+            if (event.key !== "Escape" || !query) return;
             event.preventDefault();
             event.stopPropagation();
-            stopSearching();
+            setQuery("");
           }}
-          placeholder={t("botPanel.conversations.searchPlaceholder", { name: bot.name })}
-          aria-label={t("botPanel.conversations.searchPlaceholder", { name: bot.name })}
-          className="mb-1.5 w-full rounded-[8px] border border-hairline/60 bg-inset px-3 py-1.5 text-[13px] text-ink outline-none placeholder:text-ink-tertiary focus:border-focus"
+          placeholder={t("botPanel.threads.searchPlaceholder", { name: bot.name })}
+          aria-label={t("botPanel.threads.searchPlaceholder", { name: bot.name })}
+          className="min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-tertiary [&::-webkit-search-cancel-button]:hidden"
         />
-      )}
-      {listed && (groups ? <>
-        {mainTask && <div role="list" aria-label={t("botPanel.conversations.title")} className={cn("flex flex-col gap-px", PANEL_ROW_LOOK)}>{row(mainTask)}</div>}
-        {groups.map(({ project, tasks }) => (
-          <div key={project.id} className="mb-1">
-            <div className={cn(MENU_HEADING, "flex items-center gap-1.5 px-3.5")}>
-              {project.id && <FolderIcon emoji={project.emoji} size={12} />}
-              <span className="truncate">{project.name}</span>
-            </div>
-            <div role="list" aria-label={project.name} className={cn("flex flex-col gap-px", PANEL_ROW_LOOK)}>{tasks.map(row)}</div>
-          </div>
-        ))}
-      </> : (
-        <div role="list" aria-label={t("botPanel.conversations.title")} className={cn("flex flex-col gap-px", PANEL_ROW_LOOK)}>
-          {shown.map(row)}
-        </div>
+      </label>
+      {shown.map(([id, tasks]) => (
+        <ThreadGroup key={id} id={id} count={tasks.length} open={Boolean(needle) || !folded.has(id)} onToggle={() => toggle(id)}>
+          {tasks.map((task) => row(task, id === "archived"))}
+        </ThreadGroup>
       ))}
-      {listed && needle && shown.length === 0 && (
+      {needle && shown.length === 0 && (
         <p className="px-3 py-3 text-[13px] text-ink-secondary">{t("task.noMatch", { query: needle })}</p>
       )}
-      {listed && !needle && hidden > 0 && (
-        <button
-          type="button"
-          data-conversations-more
-          aria-expanded={expanded}
-          onClick={() => setExpanded((open) => !open)}
-          className="mt-0.5 flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[13px] text-ink-secondary hover:bg-ink/[0.04] hover:text-ink"
-        >
-          {expanded ? <ChevronUp size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
-          {expanded ? t("botPanel.conversations.showFewer") : t("botPanel.conversations.showMore", { count: hidden })}
-        </button>
-      )}
-      {!needle && ended.length > 0 && (
-        <button
-          type="button"
-          data-conversations-ended
-          aria-expanded={showEnded}
-          onClick={() => setShowEnded((open) => !open)}
-          className="mt-0.5 flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[13px] text-ink-secondary hover:bg-ink/[0.04] hover:text-ink"
-        >
-          {showEnded ? <ChevronUp size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
-          {t("task.endedList", { count: ended.length })}
-        </button>
-      )}
-      {!needle && showEnded && ended.length > 0 && (
-        <div role="list" aria-label={t("task.endedList", { count: ended.length })} className={cn("flex flex-col gap-px", PANEL_ROW_LOOK)}>
-          {ended.map(row)}
-        </div>
-      )}
-      {!needle && archived.length > 0 && (
-        <button
-          type="button"
-          data-conversations-archived
-          aria-expanded={showArchived}
-          onClick={() => setShowArchived((open) => !open)}
-          className="mt-0.5 flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[13px] text-ink-secondary hover:bg-ink/[0.04] hover:text-ink"
-        >
-          {showArchived ? <ChevronUp size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
-          {t("task.archivedList", { count: archived.length })}
-        </button>
-      )}
-      {!needle && showArchived && archived.length > 0 && (
-        <div role="list" aria-label={t("task.archivedList", { count: archived.length })} className={cn("flex flex-col gap-px", PANEL_ROW_LOOK)}>
-          {archived.map(row)}
-        </div>
-      )}
-    </section>
+    </div>
   );
 }

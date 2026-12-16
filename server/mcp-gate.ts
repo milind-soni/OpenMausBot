@@ -2,6 +2,7 @@
 import { spawn } from "node:child_process";
 import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { redactSecretsInText } from "../shared/redact.ts";
 import { allowsTool, parseToolScope, type ToolScope } from "../shared/tool-scope.ts";
 
 import { bridgedCallTarget } from "./drivers/agents-bridge.ts";
@@ -147,7 +148,7 @@ function spill(tool: string, text: string): string | undefined {
   const path = join(SPILL_DIR, `${Date.now()}-${process.pid}-${spilled++}-${safeTool}.json`);
   try {
     mkdirSync(SPILL_DIR, { recursive: true, mode: 0o700 });
-    writeFileSync(path, text, { mode: 0o600 });
+    writeFileSync(path, redactSecretsInText(text), { mode: 0o600 });
     return path;
   } catch (error) {
     process.stderr.write(`mcp-gate(${NAME}): could not save the full result: ${String(error)}\n`);

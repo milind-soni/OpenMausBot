@@ -63,6 +63,11 @@ it("keeps a routine conversation across real HTTP runs until the setting is turn
     expect(replacement).not.toBe(fourthThread);
     expect(await run()).toBe(replacement);
 
+    const leftOut = { ...input, sameConversation: undefined };
+    expect((await api<{ routine: Routine }>("POST", "/api/routines", 201, leftOut)).routine.sameConversation).toBe(true);
+    expect((await api<{ routine: Routine }>("POST", "/api/routines", 201, { ...leftOut, sameConversation: false })).routine.sameConversation).toBeUndefined();
+    expect((await api<{ routine: Routine }>("POST", "/api/routines", 201, { ...leftOut, schedule: { type: "once", at: Date.now() + 3_600_000 } })).routine.sameConversation).toBeUndefined();
+    expect((await api<{ routine: Routine }>("POST", "/api/routines", 201, { ...leftOut, schedule: { type: "limit_reset", engine: "claude", repeat: "every_reset" } })).routine.sameConversation).toBeUndefined();
     const once = await api<{ routine: Routine }>("POST", "/api/routines", 201, { ...input, schedule: { type: "once", at: Date.now() + 3_600_000 } });
     expect((await patch({ name: "Renamed one-time routine" }, `/api/routines/${once.routine.id}`)).sameConversation).toBe(true);
     const limitReset = { type: "limit_reset", engine: "claude", repeat: "every_reset" } as const;

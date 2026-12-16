@@ -94,6 +94,7 @@
 //   FAKE_CLAUDE_SLOW_TAIL_TOOL  1: `slow` makes one more tool call right before its reply
 //   FAKE_CLAUDE_QUEUED_TURN_COUNT  unset | zero (what 2.1.282 reports for stdin words) | count
 //   FAKE_CLAUDE_COST_STATE  dir of each session's running cost, restored on --resume as 2.1.282 does
+//   FAKE_CLAUDE_SUBAGENT_MODEL  a native subagent's model: every result also counts its own usage and cost for it
 //   FAKE_CLAUDE_ROUTER_PING  1: POST $ANTHROPIC_BASE_URL/v1/messages with the CLI's auth headers before each reply
 //   FAKE_CLAUDE_RESUMED_API_ERROR  1: a --resume launch's first turn plays `api-error`
 //   FAKE_CLAUDE_EXIT_DELAY_MS  ms to keep running after SIGTERM, like a slow taskkill on Windows
@@ -351,6 +352,11 @@ const fullResult = (obj: any) => obj.type !== "result" ? obj : {
   ...(obj.subtype && obj.subtype !== "success" && !Array.isArray(obj.errors) ? { errors: [] } : {}),
 };
 const out = (obj: any) => process.stdout.write(JSON.stringify(answerModel && obj.type === "assistant" && !obj.message?.model ? { ...obj, message: { ...obj.message, model: answerModel } } : fullResult(obj)) + "\n");
+
+const extraFrames = (phase: "before" | "after") => {
+  const path = process.env.FAKE_CLAUDE_EXTRA_FRAMES;
+  if (path) for (const frame of JSON.parse(readFileSync(path, "utf8"))[phase] ?? []) out(frame);
+};
 
 // The Claude Agent SDK's side of the stream-json control protocol, as Claude Code 2.1.321 answers it: `initialize` first
 // (system prompt, the SDK's in-process MCP servers), `mcp_set_servers`, `interrupt`; and the CLI's own requests to the
@@ -1308,6 +1314,7 @@ const playTurnNow = (prompt: JsonValue, late = false) => {
     });
   }
 
+  extraFrames("before");
   if (process.env.FAKE_CLAUDE_CONNECT_APPS) connectApps(process.env.FAKE_CLAUDE_CONNECT_APPS.split(",").filter(Boolean));
 
   let replyParts = replyForPrompt(prompt) ?? nextScriptedReply();
@@ -1344,15 +1351,24 @@ const playTurnNow = (prompt: JsonValue, late = false) => {
   if (contextGrowth) writeContext(sessionId, sessionTokens += contextGrowth.perTurn);
   const cacheRead = Number(process.env.FAKE_CLAUDE_CACHE_READ_TOKENS);
   const usage = { input_tokens: 10, cache_read_input_tokens: contextGrowth ? Math.max(2, sessionTokens - 10) : Number.isSafeInteger(cacheRead) && cacheRead > 0 ? cacheRead : 2, output_tokens: 5 };
+  const subagentModel = process.env.FAKE_CLAUDE_SUBAGENT_MODEL;
+  const subagent = subagentModel ? { input: 100, cacheRead: 20, output: 20, cost: 0.02 } : null;
   const finish = () => {
     replaySteered();
     runHooks("Stop", { stop_hook_active: false });
-    runningCost.total = Number((runningCost.total + 0.01).toFixed(2));
+    runningCost.total = Number((runningCost.total + 0.01 + (subagent?.cost ?? 0)).toFixed(2));
     const counted = (runningCost.modelUsage[model] ??= { inputTokens: 0, outputTokens: 0, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, costUSD: 0 });
     counted.inputTokens += 10;
     counted.cacheReadInputTokens += 2;
     counted.outputTokens += 5;
     counted.costUSD = Number((counted.costUSD + 0.01).toFixed(2));
+    if (subagent && subagentModel) {
+      const child = (runningCost.modelUsage[subagentModel] ??= { inputTokens: 0, outputTokens: 0, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, costUSD: 0 });
+      child.inputTokens += subagent.input;
+      child.cacheReadInputTokens += subagent.cacheRead;
+      child.outputTokens += subagent.output;
+      child.costUSD = Number((child.costUSD + subagent.cost).toFixed(2));
+    }
     if (costStateFile) writeFileSync(costStateFile, JSON.stringify(runningCost));
     const queued = process.env.FAKE_CLAUDE_QUEUED_TURN_COUNT;
     out({
@@ -1360,13 +1376,43 @@ const playTurnNow = (prompt: JsonValue, late = false) => {
       is_error: false,
       stop_reason: "end_turn",
       total_cost_usd: runningCost.total,
-      usage: { input_tokens: 10, cache_read_input_tokens: 2, output_tokens: 5 },
+      usage: { input_tokens: 10 + (subagent?.input ?? 0), cache_read_input_tokens: 2 + (subagent?.cacheRead ?? 0), output_tokens: 5 + (subagent?.output ?? 0) },
       modelUsage: runningCost.modelUsage,
       ...(queued === "zero" ? { queued_turn_count: 0 } : queued === "count" ? { queued_turn_count: lateSteers.length } : {}),
     });
     turnRunning = false;
+    extraFrames("after");
     finishIfDone();
   };
+
+  if (mode === "subagents") {
+    const secret = "sk-ant-abcdefghijklmnop";
+    out({ type: "assistant", message: { content: [
+      { type: "tool_use", id: "task-explore", name: "Agent", input: { description: "Inspect the code", prompt: `Find the credential ${secret}`, subagent_type: "Explore" } },
+      { type: "tool_use", id: "task-plan", name: "Task", input: { description: "Plan the change", prompt: "Plan the work", subagent_type: "Plan" } },
+    ] } });
+    out({ type: "stream_event", parent_tool_use_id: "task-explore", event: { type: "content_block_delta", delta: { type: "text_delta", text: "CHILD_ONE_STREAM" } } });
+    out({ type: "assistant", parent_tool_use_id: "task-plan", message: { model: "plan-model", content: [{ type: "text", text: "CHILD_TWO_TEXT" }], usage: { input_tokens: 20, cache_read_input_tokens: 4, output_tokens: 6 } } });
+    out({ type: "assistant", parent_tool_use_id: "task-explore", message: { model: "haiku", content: [
+      { type: "text", text: "CHILD_ONE_TEXT" },
+      { type: "tool_use", id: "child-bash", name: "Bash", input: { command: `printf ${secret}` } },
+    ], usage: { input_tokens: 10, cache_read_input_tokens: 2, output_tokens: 5 } } });
+    out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "child-bash", content: `secret output ${secret}` }] } });
+    out({ type: "tool_progress", tool_use_id: "task-plan-heartbeat", tool_name: "Task", parent_tool_use_id: "task-plan", elapsed_time_seconds: 1, heartbeat: true });
+    out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "task-plan", is_error: true, content: "CHILD_TWO_FAILURE" }] } });
+    out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "task-explore", content: "CHILD_ONE_REPORT" }] } });
+    out({ type: "assistant", message: { content: [{ type: "text", text: "Parent answer." }], usage } });
+    finish();
+    return;
+  }
+
+  if (mode === "subagent-unfinished") {
+    out({ type: "assistant", message: { content: [{ type: "tool_use", id: "task-unfinished", name: "Agent", input: { description: "Never returned", prompt: "Keep working", subagent_type: "Explore" } }] } });
+    out({ type: "stream_event", parent_tool_use_id: "task-unfinished", event: { type: "content_block_delta", delta: { type: "text_delta", text: "unfinished child" } } });
+    out({ type: "assistant", message: { content: [{ type: "text", text: "Parent ended." }], usage } });
+    finish();
+    return;
+  }
 
   if (mode === "interrupted-tool") {
     const interrupted = "fixture-interrupted-tool";

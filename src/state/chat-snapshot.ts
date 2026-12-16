@@ -1,13 +1,12 @@
 import { api, snapshotArrays } from "./api";
+import { chatSnapshotPath, MESSAGE_PAGE_SIZE, takeFirstSnapshot } from "./first-snapshot";
 import { noteSnapshotTails } from "./held-tails";
-import { MESSAGE_PAGE_SIZE, shortHeld } from "./message-history";
+import { shortHeld } from "./message-history";
 import { hydratedSelectedId } from "./snapshot-navigation";
 import type { DepartmentMetaSnapshot } from "../../shared/departments";
 import type { Action, AppState, Bot, Group, Message } from "./store";
 
-/** The fewest rows the first snapshot carries of a conversation nobody has open; the server reaches back further when
- * the sidebar, the unread divider or the team map reads an older line. */
-export const SNAPSHOT_TAIL = 20;
+export { SNAPSHOT_TAIL } from "./first-snapshot";
 
 type ThreadPage = { messages: Message[]; hasMore?: boolean; activeLeafId?: string | null };
 type Hydrate = Extract<Action, { type: "hydrate" }>;
@@ -20,8 +19,9 @@ type Read = <T>(path: string) => Promise<T>;
  * cannot be read, the tail is applied and paged back once the snapshot lands.
  */
 export async function readChatSnapshot(current: () => Pick<AppState, "selectedId">, resumeId: string | undefined, read: Read = api): Promise<ChatSnapshot> {
-  const open = [...new Set([current().selectedId, resumeId ?? ""].filter(Boolean))].map(encodeURIComponent).join(",");
-  const snapshot = snapshotArrays(await read<ChatSnapshot>(`/api/bots?messages=${MESSAGE_PAGE_SIZE}&tail=${SNAPSHOT_TAIL}${open ? `&open=${open}` : ""}`), "bots");
+  const path = chatSnapshotPath([current().selectedId, resumeId]);
+  const started = await takeFirstSnapshot(path);
+  const snapshot = snapshotArrays(started ? started as ChatSnapshot : await read<ChatSnapshot>(path), "bots");
   const filled = new Set<string>();
   for (;;) {
     const id = hydratedSelectedId(current().selectedId, snapshot.bots, snapshot.groups ?? [], resumeId);
@@ -36,4 +36,25 @@ export async function readChatSnapshot(current: () => Pick<AppState, "selectedId
   }
   noteSnapshotTails(snapshot.bots.filter((bot) => shortHeld(bot)));
   return snapshot;
+}
+
+export interface PeripheralSnapshotLoad<Key extends string = string> {
+  key: Key;
+  load: () => Promise<void>;
+}
+
+export function normalizeSnapshotFailure(cause: unknown): Error {
+  return cause instanceof Error ? cause : new Error(String(cause));
+}
+
+export async function loadSnapshotBoundary<Key extends string>(
+  loadChat: () => Promise<void>,
+  peripherals: readonly PeripheralSnapshotLoad<Key>[],
+  onPeripheralFailure: (part: PeripheralSnapshotLoad<Key>, error: Error) => void,
+): Promise<boolean> {
+  const chat = Promise.resolve().then(loadChat);
+  for (const part of peripherals) {
+    void Promise.resolve().then(part.load).catch((error) => onPeripheralFailure(part, normalizeSnapshotFailure(error)));
+  }
+  return chat.then(() => true, () => false);
 }

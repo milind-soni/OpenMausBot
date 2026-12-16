@@ -191,7 +191,8 @@ describe("the Settings window", () => {
     expect(html).toMatch(/data-settings-page-open="devices"/);
     expect(html).toMatch(/<h2[^>]*>Devices<\/h2>/);
     expect(html).toContain('data-settings-block="phones"');
-    expect(html).toContain('data-settings-block="reach"');
+    const remoteHtml = render("remote");
+    expect(remoteHtml).toContain('data-settings-block="reach"');
   });
 
   it("on My Cloud's page in the window: Devices keeps its name and lists the Cloud's phones, and This app rows it can't reach say so", () => {

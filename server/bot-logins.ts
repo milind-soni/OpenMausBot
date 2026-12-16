@@ -97,13 +97,19 @@ export class BotLogins {
     return [...this.store.sitesFor(bots), ...this.providers.flatMap((provider) => linkedSites(provider, bots))];
   }
 
+  /** Saved logins that can be filled, including ones with no Settings site row. */
+  hasAutofillLogins(botId: string): boolean {
+    if (this.sitesFor(botId).length > 0) return true;
+    return this.providers.some((provider) => provider.hasAutofillLogins?.() === true);
+  }
+
   /** Reads each linked manager's list again if it is older than the manager allows. */
   async fresh(): Promise<void> {
     await Promise.all(this.providers.map((provider) => provider.fresh()));
   }
 
   /** Secrets are read only when one is filled. */
-  async candidates(botId: string, pageHost: string): Promise<FillCandidate[]> {
+  async candidates(botId: string, pageHost: string, pageUrl?: string): Promise<FillCandidate[]> {
     await this.fresh();
     const bots = this.cardBots(botId);
     return [
@@ -112,7 +118,7 @@ export class BotLogins {
         bots: login.bots, botId,
         secrets: async () => ({ password: login.password, totp: login.totp ?? null }),
       })),
-      ...this.providers.flatMap((provider) => linkedCandidates(provider, pageHost, bots).map((candidate) => ({ ...candidate, botId }))),
+      ...this.providers.flatMap((provider) => linkedCandidates(provider, pageHost, bots, pageUrl).map((candidate) => ({ ...candidate, botId }))),
     ];
   }
 
@@ -209,7 +215,11 @@ export class BotLogins {
           return true;
         },
         // Kept whole, even for an item not loaded here yet: it then opens no wider than the computer that chose it.
-        setItemGrants: (grants, keep) => this.store.setOnePasswordItemGrants(keep ? { ...this.store.onePasswordItemGrants(), ...grants } : grants),
+        setItemGrants: (grants, keep) => {
+          const had = Object.keys(this.store.onePasswordItemGrants()).length + Object.keys(this.store.onePasswordGrants()).length;
+          this.store.setOnePasswordItemGrants(keep ? { ...this.store.onePasswordItemGrants(), ...grants } : grants);
+          return had;
+        },
       },
       bitwarden: this.bitwarden ? bitwardenRoutes(this.store, this.bitwarden) : undefined,
       bitwardenSecrets: this.bitwardenSecrets ? bitwardenSecretsRoutes(this.store, this.bitwardenSecrets) : undefined,

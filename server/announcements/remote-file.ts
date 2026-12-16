@@ -85,12 +85,15 @@ export class RemoteJsonFile<T> {
     return this.inflight;
   }
 
-  /** A page's ask: refreshes in the background, waiting a moment for a first download only when nothing was ever fetched. */
-  async ready(firstWaitMs = REMOTE_FILE_FIRST_WAIT_MS): Promise<void> {
+  /** A page's ask: refreshes in the background, waiting a moment for a first download only when nothing was ever fetched.
+   * `waitWhenStale`: it waits that moment too once the copy here is past its hour, for a file whose newest word matters
+   * to the page that asks (a switch that turns something off). A download that fails or is slow leaves the copy it has. */
+  async ready(firstWaitMs = REMOTE_FILE_FIRST_WAIT_MS, waitWhenStale = false): Promise<void> {
     if (this.disabled) return;
     this.current();
+    const fresh = this.fetchedAtMs !== null && !(waitWhenStale && !(this.now >= this.fetchedAtMs && this.now - this.fetchedAtMs < REMOTE_FILE_TTL_MS));
     const refreshing = this.refresh().catch(() => this.value);
-    if (this.fetchedAtMs !== null) return;
+    if (fresh) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([refreshing, new Promise((resolve) => { timer = setTimeout(resolve, firstWaitMs); timer.unref?.(); })]);
     clearTimeout(timer);

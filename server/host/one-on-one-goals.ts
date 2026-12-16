@@ -5,8 +5,8 @@ import { userErrorThrown } from "../user-errors.ts";
 import { randomUUID } from "node:crypto";
 
 import { failedTurnTool } from "../../shared/failed-turn.ts";
-import type { HostTurnResult } from "../coordinator.ts";
-import { GROUP_GOAL_WAIT_MAX_MS, runGoalRun, type GoalRunEnd, type GoalStepOutcome, type GoalStepResult } from "../group-goal-run.ts";
+import type { HandoffView, HostTurnResult } from "../coordinator.ts";
+import { GROUP_GOAL_WAIT_MAX_MS, parseGroupGoalDecision, runGoalRun, type GoalRunEnd, type GoalStepOutcome, type GoalStepResult } from "../group-goal-run.ts";
 import { OUTSIDE, workOrigin, type WorkOrigin } from "../peer-provenance.ts";
 import type { BotRecord, Message, Store } from "../store.ts";
 import type { GoalCards, LiveGoalRun } from "./goal-cards.ts";
@@ -16,6 +16,7 @@ export interface OneOnOneGoalDeps {
   store: Pick<Store, "appendMessage" | "bot" | "onChange" | "taskByThread" | "titleTaskFromFirstMessage">;
   cards: GoalCards;
   turns: GoalTurns;
+  node(id: string): HandoffView | undefined;
   /** startTurn would admit a turn in this conversation now, and no teammate it handed work to is still working on it. */
   canStart(botId: string, threadId: string): boolean;
   startTurn(botId: string, text: string, opts: {
@@ -26,6 +27,7 @@ export interface OneOnOneGoalDeps {
     unattended: boolean;
     /** The goal run this step belongs to: the step is its own turn, so it can hand work to teammates. */
     goalRunId: string;
+    onGoalRoot(id: string): void;
     onSettled: (outcome: HostTurnResult) => void;
   }): Promise<unknown>;
   isUnattended(botId: string, threadId: string): boolean;
@@ -42,6 +44,8 @@ type LiveGoal = {
   run: LiveGoalRun;
   botId: string;
   cancelled: boolean;
+  rootId?: string;
+  resumed?: { execution: number; replyText: string };
   wake?: () => void;
 };
 
@@ -57,14 +61,37 @@ export function createOneOnOneGoals(deps: OneOnOneGoalDeps) {
     deps.cards.finish(threadId, goal.run, status, detail, () => Boolean(store.taskByThread(goal.botId, threadId)), text);
   }
 
-  function availability(goal: LiveGoal, botId: string, threadId: string): Availability | null {
+  async function resume(node: HandoffView, run: () => Promise<HostTurnResult & { turnId?: string }>): Promise<HostTurnResult> {
+    const { threadId } = node;
+    const goal = live.get(threadId);
+    const turn = deps.turns.begin(threadId);
+    let result: Awaited<ReturnType<typeof run>> | undefined;
+    try {
+      result = await run();
+      if (goal && live.get(threadId) === goal && !goal.run.finished && goal.run.runId === node.goalRunId &&
+          goal.botId === node.botId && goal.rootId === node.id && result.ok && !result.stalled &&
+          turn.turnId && turn.turnId === result.turnId && !turn.discard) {
+        goal.resumed = { execution: node.executions, replyText: turn.assistantItems.join("\n") };
+      }
+      return result;
+    } finally {
+      deps.turns.end(threadId, turn, result?.stalled ? "stalled" : undefined);
+    }
+  }
+
+  function availability(goal: LiveGoal, botId: string, threadId: string, rootId?: string): Availability | null {
     if (goal.cancelled) return "cancelled";
     if (!store.bot(botId) || !store.taskByThread(botId, threadId)) return "unavailable";
+    if (rootId) {
+      const root = deps.node(rootId);
+      if (!root) return "unavailable";
+      return root.status === "completed" || root.status === "failed" || root.status === "cancelled" ? "ready" : null;
+    }
     return deps.canStart(botId, threadId) ? "ready" : null;
   }
 
-  function waitUntilFree(goal: LiveGoal, bot: BotRecord, threadId: string, remainingMs: number): Promise<Availability> {
-    const now = availability(goal, bot.id, threadId);
+  function waitUntilFree(goal: LiveGoal, bot: BotRecord, threadId: string, remainingMs: number, rootId?: string): Promise<Availability> {
+    const now = availability(goal, bot.id, threadId, rootId);
     if (now) return Promise.resolve(now);
     if (remainingMs <= 0) return Promise.resolve("timed_out");
     const waiting = noticeFailure("chat.notice.goalWaiting", { name: bot.name });
@@ -72,11 +99,11 @@ export function createOneOnOneGoals(deps: OneOnOneGoalDeps) {
     return new Promise((resolve) => {
       let settled = false;
       const check = () => {
-        const next = availability(goal, bot.id, threadId);
+        const next = availability(goal, bot.id, threadId, rootId);
         if (next) done(next);
       };
-      const poll = setInterval(check, 1_000);
-      poll.unref?.();
+      const poll = rootId ? undefined : setInterval(check, 1_000);
+      poll?.unref?.();
       const cap = setTimeout(() => done("timed_out"), remainingMs);
       cap.unref?.();
       const unsubscribe = store.onChange((change) => {
@@ -123,6 +150,7 @@ export function createOneOnOneGoals(deps: OneOnOneGoalDeps) {
             origin: request.origin,
             unattended: deps.isUnattended(bot.id, threadId),
             goalRunId: run.runId,
+            onGoalRoot: (id) => { goal.rootId = id; goal.resumed = undefined; },
             onSettled: settle,
           });
         } catch (error) {
@@ -152,9 +180,20 @@ export function createOneOnOneGoals(deps: OneOnOneGoalDeps) {
           return { ran: false, replyText: "", outcome };
         }
         outcome = result.stalled ? "stalled" : result.ok ? "settled" : "provider_failed";
+        let replyText = result.ok ? lead.assistantItems.join("\n") : "";
+        const decision = parseGroupGoalDecision(replyText).decision;
+        if (outcome === "settled" && goal.rootId && (!decision || decision.status === "continue")) {
+          const free = await waitUntilFree(goal, bot, threadId, GROUP_GOAL_WAIT_MAX_MS, goal.rootId);
+          if (free === "timed_out") return stayedBusy();
+          if (free !== "ready") return { ran: false, replyText: "", outcome: free };
+          const root = deps.node(goal.rootId);
+          if (root?.status === "completed" && goal.resumed?.execution === root.executions && parseGroupGoalDecision(goal.resumed.replyText).decision) {
+            replyText = goal.resumed.replyText;
+          }
+        }
         return {
           ran: true,
-          replyText: result.ok ? lead.assistantItems.join("\n") : "",
+          replyText,
           outcome,
           ...(result.ok ? {} : { stopReason: result.text }),
         };
@@ -224,7 +263,7 @@ export function createOneOnOneGoals(deps: OneOnOneGoalDeps) {
     return Boolean(goal && !goal.cancelled && goal.run.runId === runId);
   }
 
-  return { start, stop, isLive };
+  return { start, stop, isLive, resume, changed: (threadId: string) => live.get(threadId)?.wake?.() };
 }
 
 export type OneOnOneGoals = ReturnType<typeof createOneOnOneGoals>;

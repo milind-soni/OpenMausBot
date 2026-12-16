@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, parse } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { APP_LIMITS, APP_PAGE_VERSIONS, type AppPayload } from "../shared/app.ts";
@@ -10,7 +10,7 @@ import { APP_HELPER_SOURCE, APP_ROOM_HELPER_SOURCE } from "../shared/app-frame/h
 import { AppDocs } from "./app-docs.ts";
 import {
   appContextBlock, appDocument, AppMessageRate, createAppCard, createChatApps, pageVersion, prepareAppMessage, publishablePage, rowRate, setAppContext,
-  showPublishedPage, withAppContext, type ChatApps,
+  showPublishedPage, withAppContext, type ChatApps, type LiveWake,
 } from "./chat-apps.ts";
 import { folderPageCsp } from "../shared/app-frame/csp.ts";
 import { PageBundleError, readPageBundle } from "./pages/bundle.ts";
@@ -672,7 +672,8 @@ describe("createChatApps", () => {
 });
 
 describe("a live folder page", () => {
-  function liveSetup(maxBytes?: number, paused?: () => boolean, liveRoots?: (threadId: string, botId: string | undefined) => readonly string[] | null) {
+  type LiveOptions = Pick<Parameters<typeof createChatApps>[0], "maxBytes" | "paused" | "liveRoots" | "wake">;
+  function liveSetup(options: LiveOptions = {}) {
     const fake = fakeStore();
     const base = mkdtempSync(join(tmpdir(), "omb-live-pages-"));
     const dash = join(base, "dash");
@@ -681,13 +682,32 @@ describe("a live folder page", () => {
     writeFileSync(join(dash, "app.js"), "draw()");
     writeFileSync(join(dash, "data.csv"), "day,sales\n1,10\n");
     const live = vi.fn((): Array<{ threadId: string; messageId: string }> => []);
-    const apps = createChatApps({ store: fake.store, dataDir: mkdtempSync(join(tmpdir(), "omb-chat-apps-")), sweeps: false, liveRows: live, ...(maxBytes ? { maxBytes } : {}), ...(paused ? { paused } : {}), ...(liveRoots ? { liveRoots } : {}) });
-    opened.push(apps);
+    const dataDir = mkdtempSync(join(tmpdir(), "omb-chat-apps-"));
+    const open = (more: LiveOptions = options) => {
+      const apps = createChatApps({ store: fake.store, dataDir, sweeps: false, liveRows: live, ...more });
+      opened.push(apps);
+      return apps;
+    };
+    const apps = open();
     const folders = async () => ({ roots: [base], vmWorkspace: null });
     const show = (input: Record<string, unknown>) => apps.createAppCard({ bot: SCOUT, threadId: THREAD, input: { tool: "show_html", title: "Dash", ...input }, folders });
     const row = (id: string) => fake.rows(THREAD).find((message) => message.id === id)!;
-    return { apps, base, dash, live, show, row, rows: () => fake.rows(THREAD), patch: fake.store.patchMessage };
+    return { apps, base, dash, live, show, row, open, folders, rows: () => fake.rows(THREAD), patch: fake.store.patchMessage };
   }
+
+  it("shows and reloads a folder page whose index.html is past the 256 KB inline limit, up to 2 MB", async () => {
+    const { apps, dash, show, row } = liveSetup();
+    const big = (fill: string) => `<h1>Dash</h1><script>const rows = "${fill.repeat(300 * 1024)}";</script>`;
+    writeFileSync(join(dash, "index.html"), big("a"));
+    expect(await show({ path: "dash", live: true })).toEqual({ ok: true, messageId: "m1" });
+    await apps.refreshLive();
+    writeFileSync(join(dash, "index.html"), big("b"));
+    expect(await apps.refreshLive()).toBe(1);
+    expect(apps.docs.read(row("m1").app!.doc)!.html).toBe(big("b"));
+    writeFileSync(join(dash, "index.html"), "x".repeat(2 * 1024 * 1024 + 1));
+    expect(await show({ path: "dash" })).toEqual({ ok: false, status: 400,
+      error: "path: index.html is 2097153 bytes, over the 2097152-byte limit for a page's index.html. Keep the data out of it: save it in files beside index.html and fetch them from the page by relative path." });
+  });
 
   it("is marked live only when asked, and only for a page from a folder", async () => {
     const { show, row } = liveSetup();
@@ -719,7 +739,7 @@ describe("a live folder page", () => {
 
   it("stops being live once its bot can no longer read the folder, or is gone", async () => {
     let roots: readonly string[] | null = null;
-    const { apps, base, dash, show, row } = liveSetup(undefined, undefined, () => roots);
+    const { apps, base, dash, show, row } = liveSetup({ liveRoots: () => roots });
     roots = [base];
     await show({ path: "dash", live: true });
     await apps.refreshLive();
@@ -802,7 +822,7 @@ describe("a live folder page", () => {
 
   it("waits while the workspace is being backed up or restored", async () => {
     let busy = false;
-    const { apps, dash, live, show, row } = liveSetup(undefined, () => busy);
+    const { apps, dash, live, show, row } = liveSetup({ paused: () => busy });
     await show({ path: "dash", live: true });
     live.mockReturnValue([{ threadId: THREAD, messageId: "m1" }]);
     await apps.refreshLive();
@@ -836,7 +856,7 @@ describe("a live folder page", () => {
 
   it("writes nothing when a backup starts while its folder is read, and a backup waits for that read", async () => {
     let busy = false;
-    const { apps, dash, live, show, row } = liveSetup(undefined, () => busy);
+    const { apps, dash, live, show, row } = liveSetup({ paused: () => busy });
     await show({ path: "dash", live: true });
     live.mockReturnValue([{ threadId: THREAD, messageId: "m1" }]);
     await apps.refreshLive();
@@ -863,7 +883,7 @@ describe("a live folder page", () => {
   it("keeps the page it shows when there is no room for a new version, and tries again later", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
-      const { apps, dash, live, show, row } = liveSetup(100_000);
+      const { apps, dash, live, show, row } = liveSetup({ maxBytes: 100_000 });
       await show({ path: "dash", live: true });
       expect(apps.docs.usage()).toBeLessThan(50_000);
       live.mockReturnValue([{ threadId: THREAD, messageId: "m1" }]);
@@ -928,5 +948,220 @@ describe("a live folder page", () => {
       clearIntervalSpy.mockRestore();
       vi.useRealTimers();
     }
+  });
+
+  describe("whose folder stops making a page", () => {
+    const GRACE = 15_000;
+    const later = (ms: number) => vi.setSystemTime(Date.now() + ms);
+    const tooBig = (dash: string) => writeFileSync(join(dash, "index.html"), "x".repeat(APP_LIMITS.pageIndexBytes + 1));
+    const tooMany = (dash: string) => { for (let n = 0; n < 200; n++) writeFileSync(join(dash, `f${n}.js`), "x"); };
+    async function held(options: LiveOptions = {}) {
+      const wake = vi.fn(async (_input: { threadId: string; botId: string | undefined; prompt: string }): Promise<LiveWake> => "started");
+      const setup = liveSetup({ wake, ...options });
+      await setup.show({ path: "dash", live: true });
+      setup.live.mockReturnValue([{ threadId: THREAD, messageId: "m1" }]);
+      await setup.apps.refreshLive();
+      return { ...setup, wake };
+    }
+    afterEach(() => { vi.useRealTimers(); });
+
+    it("writes nothing and wakes nobody while the refusal is shorter than the grace", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      const { apps, dash, row, wake } = await held();
+      tooBig(dash);
+      await apps.refreshLive();
+      later(GRACE - 1_000);
+      await apps.refreshLive();
+      expect(row("m1").app).not.toHaveProperty("liveHeld");
+      writeFileSync(join(dash, "index.html"), "<h1>Fixed</h1>");
+      expect(await apps.refreshLive()).toBe(1);
+      later(GRACE);
+      await apps.refreshLive();
+      expect(row("m1").app).not.toHaveProperty("liveHeld");
+      expect(wake).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["page-too-large", tooBig],
+      ["folder-too-large", (dash: string) => writeFileSync(join(dash, "data.csv"), "x".repeat(5 * 1024 * 1024 + 1))],
+      ["too-many-files", tooMany],
+      ["no-index", (dash: string) => rmSync(join(dash, "index.html"))],
+      ["missing", (dash: string) => rmSync(dash, { recursive: true, force: true })],
+    ] as const)("says why once the refusal outlasts the grace: %s", async (reason, breakIt) => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      const { apps, dash, row } = await held();
+      const since = Date.now();
+      breakIt(dash);
+      await apps.refreshLive();
+      later(GRACE);
+      expect(await apps.refreshLive()).toBe(0);
+      expect(row("m1").app).toMatchObject({ live: true, rev: 0, liveHeld: { reason, since, detail: expect.stringMatching(/\w/) } });
+    });
+
+    it("wakes the bot once for every held page in a conversation, and not again on a later check or after a restart", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      const { apps, base, dash, live, show, row, open, wake } = await held();
+      const other = join(base, "other");
+      mkdirSync(other);
+      writeFileSync(join(other, "index.html"), "<h1>Other</h1>");
+      await show({ path: "other", live: true, title: "Sales ] now" });
+      live.mockReturnValue([{ threadId: THREAD, messageId: "m1" }, { threadId: THREAD, messageId: "m2" }]);
+      await apps.refreshLive();
+      tooBig(dash);
+      tooBig(other);
+      await apps.refreshLive();
+      later(GRACE);
+      await apps.refreshLive();
+      expect(wake).toHaveBeenCalledTimes(1);
+      const { threadId, prompt } = wake.mock.calls[0]![0];
+      expect(threadId).toBe(THREAD);
+      for (const part of ["app_id m1", "app_id m2", realpathSync.native(dash), realpathSync.native(other), "update_html"]) expect(prompt).toContain(part);
+      expect(prompt.startsWith("[") && prompt.indexOf("]") === prompt.length - 1).toBe(true);
+      expect(row("m1").app!.liveHeld).toMatchObject({ told: Date.now() });
+      expect(row("m2").app!.liveHeld).toMatchObject({ told: Date.now() });
+      later(10 * 60_000);
+      await apps.refreshLive();
+      const restarted = vi.fn(async () => "started" as const);
+      await open({ wake: restarted }).refreshLive();
+      expect(wake).toHaveBeenCalledTimes(1);
+      expect(restarted).not.toHaveBeenCalled();
+    });
+
+    it("asks a busy bot on a later check, a refused one after five minutes, and never one it must skip", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      const busy = await held();
+      busy.wake.mockResolvedValueOnce("busy");
+      tooBig(busy.dash);
+      await busy.apps.refreshLive();
+      later(GRACE);
+      await busy.apps.refreshLive();
+      expect(busy.row("m1").app!.liveHeld).not.toHaveProperty("told");
+      await busy.apps.refreshLive();
+      expect(busy.wake).toHaveBeenCalledTimes(2);
+      expect(busy.row("m1").app!.liveHeld).toHaveProperty("told");
+
+      for (const answer of ["refused", "skip"] as const) {
+        const { apps, dash, row, wake } = await held();
+        wake.mockResolvedValue(answer);
+        tooBig(dash);
+        await apps.refreshLive();
+        later(GRACE);
+        await apps.refreshLive();
+        await apps.refreshLive();
+        later(4 * 60_000);
+        await apps.refreshLive();
+        expect(wake).toHaveBeenCalledTimes(1);
+        later(61_000);
+        await apps.refreshLive();
+        expect(wake).toHaveBeenCalledTimes(answer === "refused" ? 2 : 1);
+        expect(row("m1").app!.liveHeld).toMatchObject({ reason: "page-too-large" });
+        expect(row("m1").app!.liveHeld).not.toHaveProperty("told");
+      }
+    });
+
+    it.each([
+      ["no-index", (dash: string) => rmSync(join(dash, "index.html"))],
+      ["missing", (dash: string) => rmSync(dash, { recursive: true, force: true })],
+    ] as const)("says so but starts no bot for a folder that may be mid-rewrite or cleared on purpose: %s", async (reason, breakIt) => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      const { apps, dash, row, wake } = await held();
+      breakIt(dash);
+      await apps.refreshLive();
+      later(GRACE);
+      await apps.refreshLive();
+      later(GRACE);
+      await apps.refreshLive();
+      expect(row("m1").app!.liveHeld).toMatchObject({ reason });
+      expect(row("m1").app!.liveHeld).not.toHaveProperty("told");
+      expect(wake).not.toHaveBeenCalled();
+    });
+
+    it("goes on reloading pages while a bot it asked is still being started", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      let started!: () => void;
+      const { apps, dash, row, wake } = await held();
+      wake.mockImplementation(() => new Promise<LiveWake>((resolve) => { started = () => resolve("started"); }));
+      tooBig(dash);
+      await apps.refreshLive();
+      later(GRACE);
+      const asking = apps.refreshLive();
+      await vi.waitFor(() => expect(wake).toHaveBeenCalledTimes(1));
+      writeFileSync(join(dash, "index.html"), "<h1>Fixed while starting</h1>");
+      void apps.refreshLive();
+      await vi.waitFor(() => expect(row("m1").app).toMatchObject({ rev: 1 }));
+      expect(row("m1").app).not.toHaveProperty("liveHeld");
+      started();
+      await asking;
+      await apps.settleLive();
+      expect(row("m1").app).not.toHaveProperty("liveHeld");
+      expect(wake).toHaveBeenCalledTimes(1);
+    });
+
+    it("clears once a reload works, even to the same page as before, and a later refusal wakes the bot once more", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      const { apps, dash, row, wake } = await held();
+      const good = "<h1>Dash</h1><script src=\"app.js\"></script>";
+      tooBig(dash);
+      await apps.refreshLive();
+      later(GRACE);
+      await apps.refreshLive();
+      expect(row("m1").app!.liveHeld).toHaveProperty("told");
+      writeFileSync(join(dash, "index.html"), good);
+      expect(await apps.refreshLive()).toBe(0);
+      expect(row("m1").app).toMatchObject({ live: true, rev: 0 });
+      expect(row("m1").app).not.toHaveProperty("liveHeld");
+      tooBig(dash);
+      await apps.refreshLive();
+      later(GRACE);
+      await apps.refreshLive();
+      expect(wake).toHaveBeenCalledTimes(2);
+      expect(row("m1").app!.liveHeld).toMatchObject({ reason: "page-too-large", since: Date.now() - GRACE });
+    });
+
+    it("is dropped when update_html replaces the page, when live is turned off, and when the bot loses the folder", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      let roots = [parse(tmpdir()).root];
+      const { apps, dash, row, show, folders } = await held({ liveRoots: () => roots });
+      const holdIt = async (id: string) => {
+        tooBig(dash);
+        await apps.refreshLive();
+        later(GRACE);
+        await apps.refreshLive();
+        expect(row(id).app).toHaveProperty("liveHeld");
+      };
+      await holdIt("m1");
+      writeFileSync(join(dash, "index.html"), "<h1>Smaller</h1>");
+      expect(await apps.createAppCard({ bot: SCOUT, threadId: THREAD, input: { tool: "update_html", app_id: "m1", path: "dash" }, folders })).toEqual({ ok: true, messageId: "m1" });
+      expect(row("m1").app).toMatchObject({ live: true, rev: 1 });
+      expect(row("m1").app).not.toHaveProperty("liveHeld");
+      await holdIt("m1");
+      await apps.createAppCard({ bot: SCOUT, threadId: THREAD, input: { tool: "update_html", app_id: "m1", html: "<p>still</p>", live: false } });
+      expect(row("m1").app).not.toHaveProperty("liveHeld");
+      writeFileSync(join(dash, "index.html"), "<h1>Back</h1>");
+      await show({ path: "dash", live: true });
+      await apps.refreshLive();
+      await holdIt("m2");
+      roots = [mkdtempSync(join(tmpdir(), "omb-live-elsewhere-"))];
+      await apps.refreshLive();
+      expect(row("m2").app).not.toHaveProperty("live");
+      expect(row("m2").app).not.toHaveProperty("liveHeld");
+    });
+
+    it("writes nothing and wakes nobody while the workspace is being backed up", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      let busy = false;
+      const { apps, dash, row, wake } = await held({ paused: () => busy });
+      tooBig(dash);
+      await apps.refreshLive();
+      busy = true;
+      later(GRACE);
+      await apps.refreshLive();
+      expect(row("m1").app).not.toHaveProperty("liveHeld");
+      expect(wake).not.toHaveBeenCalled();
+      busy = false;
+      await apps.refreshLive();
+      expect(row("m1").app).toHaveProperty("liveHeld");
+      expect(wake).toHaveBeenCalledTimes(1);
+    });
   });
 });
