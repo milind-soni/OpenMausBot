@@ -10604,6 +10604,8 @@
   "app.blocked.tooLarge": "Este app é grande demais para guardar",
   "app.blocked.unavailable": "{server} não enviou a página deste app",
   "app.blocked.thisServer": "O servidor deste app",
+  "native.widgets.empty": "Peça a um bot para criar um widget para você",
+  "native.widgets.newest": "Mais recente",
   "native.menu.server": "Servidor",
   "native.menu.backToMyCloud": "Voltar ao My Cloud",
   "native.menu.addFromLink": "Adicionar servidor pelo link de pareamento copiado…",
