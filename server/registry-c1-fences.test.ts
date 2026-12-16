@@ -15,7 +15,7 @@ import { serverVersion } from "./environment.ts";
 import { closeMessageDb } from "./message-db.ts";
 import { registryDbCheck } from "./doctor/checks/registry-db.ts";
 import { openRegistryDb, REGISTRY_DB, REGISTRY_DB_VERSION, RegistryDbVersionError } from "./registry-db.ts";
-import { activeThreadRows, applyThreadRowsSwitch, createRegistry } from "./registry-dual.ts";
+import { activeFlippedRegistry, activeThreadRows, applyThreadRowsSwitch, closeThreadRows, createRegistry } from "./registry-dual.ts";
 import { RowRegistry, rowFaults } from "./registry-rows.ts";
 import { folderState, mayDiscardRows } from "./registry-state.ts";
 import { flushLaterSaves } from "./save-batch.ts";
@@ -357,13 +357,13 @@ describe("folder state is decided BEFORE any switch", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
       const reg = createRegistry(() => ({ bots: [], groups: [] }));
-      expect(activeThreadRows()).toBe(reg);
+      expect(activeFlippedRegistry()).toBe(reg);
       // Refreshed flag must NEVER retire a flipped registry.
       applyThreadRowsSwitch();
-      expect(activeThreadRows()).toBe(reg);
+      expect(activeFlippedRegistry()).toBe(reg);
     } finally {
       warn.mockRestore();
-      activeThreadRows()?.retire();
+      closeThreadRows();
     }
   });
 

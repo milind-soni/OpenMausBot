@@ -12,7 +12,7 @@ import { api } from "@/state/store";
 import { useStoreRef } from "@/state/store-ref";
 import { useStoreSelector } from "@/state/store-select";
 import type { LocaleKey } from "@/locales";
-import { GROK_EXPORT_MAX_CHARS, GROK_EXPORT_PROMPT, parseGrokExportWithConflicts, type GrokBot, type GrokMergeConflict } from "../../shared/grok-import";
+import { GROK_EXPORT_ALL_PROMPT, GROK_EXPORT_MAX_CHARS, GROK_EXPORT_PROMPT, parseGrokExportWithConflicts, type GrokBot, type GrokMergeConflict } from "../../shared/grok-import";
 import { GrokLink, grokReachLine } from "./GrokConnector";
 
 const PRIMARY = "ui-button ui-button-primary min-h-9 px-4 text-[14px]";
@@ -124,6 +124,7 @@ function BringBack({ connect, local, look, found, reply, error, onReply, onFiles
 }) {
   const picker = useRef<HTMLInputElement>(null);
   const { state: copied, copy } = useCopyFeedback(GROK_EXPORT_PROMPT);
+  const { state: copiedAll, copy: copyAll } = useCopyFeedback(GROK_EXPORT_ALL_PROMPT);
   return (
     <>
       <p className="text-[13px] leading-relaxed text-ink-secondary">{t("grokMove.intro")}</p>
@@ -136,6 +137,11 @@ function BringBack({ connect, local, look, found, reply, error, onReply, onFiles
           {copied === "copied" ? <Check size={15} /> : <Copy size={15} />}
           {copied === "copied" ? t("grokMove.copied") : copied === "failed" ? t("grokMove.copyFailed") : t("grokMove.copy")}
         </button>
+        <p className="mt-2 text-[13px] leading-relaxed text-ink-secondary">{t("grokMove.allHint")}</p>
+        <button type="button" data-grok-move-copy-all onClick={copyAll} className={cn(SECONDARY, "mt-1 inline-flex items-center gap-2")}>
+          {copiedAll === "copied" ? <Check size={15} /> : <Copy size={15} />}
+          {copiedAll === "copied" ? t("grokMove.copied") : copiedAll === "failed" ? t("grokMove.copyFailed") : t("grokMove.copyAll")}
+        </button>
       </section>
       <section className="flex flex-col gap-1.5">
         <h3 className="text-[14px] font-medium text-ink">{t("grokMove.step2")}</h3>
@@ -143,7 +149,7 @@ function BringBack({ connect, local, look, found, reply, error, onReply, onFiles
         {found.bots.length > 0 && (
           <div data-grok-move-found className="mt-1 flex items-center justify-between gap-3 rounded-xl border border-accent/40 bg-accent/[0.06] px-3 py-2">
             <span className="min-w-0 break-words text-[13px] text-ink">{t("grokMove.found", { names: found.bots.map((bot) => bot.name).join(", ") })}</span>
-            <button type="button" data-grok-move-use-found onClick={onFound} className={cn(PRIMARY, "shrink-0")}>{t("grokMove.useFound")}</button>
+            <button type="button" data-grok-move-use-found onClick={onFound} disabled={look.skipped.length > 0} className={cn(PRIMARY, "shrink-0")}>{t("grokMove.useFound")}</button>
           </div>
         )}
         {found.refused.map((item) => <p key={item.file} role="alert" className="text-[13px] leading-relaxed text-danger">{t("grokMove.refused", { file: item.file, reason: item.error })}</p>)}
@@ -185,7 +191,7 @@ export function GrokMoveDialog({ onClose, inline = false }: { onClose: () => voi
   }, [refresh]);
   useEffect(() => root.current?.focus({ preventScroll: true }), [preview, report]);
 
-  const found = useMemo(() => foundExports(look.files), [look.files]);
+  const found = useMemo(() => foundExports(look.files, look.skipped), [look.files, look.skipped]);
 
   const onStart = !preview && !report;
   const [connector, setConnector] = useState(NO_CONNECTOR);

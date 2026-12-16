@@ -65,6 +65,7 @@ a hand edit races the next save.
 | Letting an app or a script message one bot, or a bot on another server | `bot-api.md` |
 | Letting a script drive the whole server | `headless-cli.md` |
 | Which model picks between bots, and whose key decides | `decision-model.md` |
+| A thread's own model, and how to switch all of a bot's threads to one model | `thread-models.md` |
 | How a bot chooses a tool | `tool-selection.md` |
 | Work one bot hands to another, and what wakes it | `runtime-contract.md` |
 | Teams, shared departments, incidents | `team-sharing.md`, `team-cloud.md`, `team-incidents.md` |

@@ -6,6 +6,8 @@ import { peerLine } from "@/lib/peer-message";
 import { isReceipt } from "@/lib/receipts";
 import { activityPreview, botEngine, failedTurnCause, STATUS_MARKER } from "@/lib/failed-turn";
 import { newestWaitingHandoff } from "@/lib/handoff";
+import { restingOnPerson } from "../../shared/person-wait";
+import { NEEDS_YOU_WINDOW_MS } from "../../shared/today";
 import { t } from "@/lib/i18n";
 import { sidebarConnectorPreview, sidebarGoalRunPreview } from "@/lib/sidebar-layout";
 import { citationPreviewText } from "@/lib/citations";
@@ -22,7 +24,7 @@ export function lastPreviewable<T extends { kind: string }>(messages: readonly T
 }
 
 export function botPreview(bot: Bot, visible: Message[], instances: InstanceInfo[], advanced: boolean): string {
-  if (bot.activity === "waiting-on-you") return waitingHandoffPreview(visible) ?? t("sidebar.preview.waiting");
+  if (bot.activity === "waiting-on-you") return waitingPreview(visible);
   if (bot.waitingForTeammates) return t("sidebar.preview.waitingOnTeammate");
   if (bot.busy) return t("sidebar.preview.working");
   return lastLine(bot, visible, instances, advanced);
@@ -33,6 +35,13 @@ export function waitingHandoffPreview(visible: readonly Message[]): string | nul
   const id = newestWaitingHandoff(visible);
   const instruction = id ? visible.find((message) => message.id === id)?.signIn?.instruction : undefined;
   return instruction ? t("sidebar.preview.waitingFor", { what: instruction }) : null;
+}
+
+/** What a waiting bot waits for: the step it handed over, else the open card it rests on, named so the person can find it. A card past the Needs you window no longer keeps the bot waiting, so it is not named. */
+export function waitingPreview(visible: readonly Message[], now = Date.now()): string {
+  const card = restingOnPerson(visible);
+  const label = card && now - card.at < NEEDS_YOU_WINDOW_MS ? card.label.trim() : undefined;
+  return waitingHandoffPreview(visible) ?? (label ? t("sidebar.preview.waitingFor", { what: label }) : t("sidebar.preview.waiting"));
 }
 
 function plainStep(message: Message): boolean {
@@ -51,16 +60,19 @@ function quotedLine(messages: readonly Message[], last: Message, advanced: boole
   return last;
 }
 
+/** A question, approval or proposal card by what it asks, or by how it was settled; MausBot's intro by its first line, as each mode's intro says it. */
+function optionCardPreview(last: Message, name: string, chiefOfStaff: boolean, advanced: boolean): string {
+  if (last.helperIntro) return t(advanced ? "helperIntro.title" : chiefOfStaff ? "helperIntro.hello" : "helperIntro.hi.helper", { name });
+  const card = last.card!;
+  return (card.requestId && card.tool && !card.questionRequest && approvalCardOutcome(card)) || card.title;
+}
+
 /** The conversation's newest line as a preview shows it, whatever the bot is doing now. */
 export function lastLine(bot: Bot, visible: Message[], instances: InstanceInfo[], advanced: boolean): string {
   const newest = lastPreviewable(visible);
   if (!newest) return "";
   const last = quotedLine(visible, newest, advanced);
-  if (last.kind === "options" && last.card) {
-    // MausBot's intro by its first line, as each mode's intro says it.
-    if (last.helperIntro) return t(advanced ? "helperIntro.title" : bot.chiefOfStaff ? "helperIntro.hello" : "helperIntro.hi.helper", { name: bot.name });
-    return (last.card.requestId && last.card.tool && !last.card.questionRequest && approvalCardOutcome(last.card)) || last.card.title;
-  }
+  if (last.kind === "options" && last.card) return optionCardPreview(last, bot.name, Boolean(bot.chiefOfStaff), advanced);
   if (last.kind === "activity" && last.tool) return activityPreview(last.tool, botEngine(bot, instances), last.dataResult, advanced);
   if (last.kind === "connector" && last.connector) return sidebarConnectorPreview(last.connector, t);
   if (last.kind === "routine.run" && last.routineRun) return automationRunPreview(last.routineRun);
@@ -106,7 +118,9 @@ export function groupPreview(group: Group, bots: Bot[], instances: InstanceInfo[
       ? sidebarGoalRunPreview(last.goalRun)
       : last.kind === "connector" && last.connector
         ? sidebarConnectorPreview(last.connector, t)
-        : (last.text ?? "");
+        : last.kind === "options" && last.card
+          ? optionCardPreview(last, last.from?.name ?? "", false, advanced)
+          : (last.text ?? "");
   const readable = plainPreviewText(citationPreviewText(text));
   if (last.role === "user") return t("sidebar.preview.you", { text: readable });
   return last.from ? `${last.from.name}: ${readable}` : readable;

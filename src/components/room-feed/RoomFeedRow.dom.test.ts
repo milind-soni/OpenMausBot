@@ -51,6 +51,30 @@ describe("a room feed row", () => {
     expect(item().textContent).toContain("Last reply just now");
   });
 
+  it("shows the last replies under the first line, keeps the count, and still opens the thread", () => {
+    const onOpen = render(row({ replies: 3, lastReplyAt: NOW - 60_000, repliers: [{ botId: "kiwi" }, { person: { name: "Ana" } }], latest: [
+      { text: "Friday works, with **Ana**", speaker: { botId: "kiwi" }, at: NOW - 120_000 },
+      { text: "y".repeat(200), clipped: true, speaker: { person: { name: "Ana" } }, at: NOW - 60_000 },
+    ] }));
+    const lines = [...item().querySelectorAll("[data-feed-latest] li")].map((line) => line.lastElementChild?.textContent);
+    expect(lines).toEqual(["Kiwi Friday works, with Ana", `Ana ${"y".repeat(200)}…`]);
+    expect(item().textContent).toContain("3 replies");
+    expect(item().querySelector("button")!.getAttribute("aria-label"), "a screen reader hears the replies too")
+      .toBe(`Ana, Plan the launch, Kiwi, Friday works, with Ana, Ana, ${"y".repeat(200)}…, 3 replies`);
+    act(() => item().querySelector("button")!.click());
+    expect(onOpen).toHaveBeenCalledWith("t1");
+    act(() => root!.unmount());
+    render(row());
+    expect(item().querySelector("[data-feed-latest]"), "a thread with no replies lists none").toBeNull();
+  });
+
+  it("leaves out a quote the reply's clip cut short instead of showing its code", () => {
+    render(row({ replies: 1, lastReplyAt: NOW - 60_000, repliers: [{ person: { name: "Ana" } }], latest: [
+      { text: "See this\n<!--omb-citation-v1:eyJraW5kIjoiY2l0YXRp", clipped: true, speaker: { person: { name: "Ana" } }, at: NOW - 60_000 },
+    ] }));
+    expect(item().querySelector("[data-feed-latest] li")!.lastElementChild?.textContent).toBe("Ana See this…");
+  });
+
   it("names a bot in its colour, and a person with no name by the profile's", () => {
     render(row({ speaker: { botId: "pip" }, text: "**Morning** brief" }));
     expect(item().querySelector('[data-bot-color="purple"]')?.textContent).toBe("Pip");

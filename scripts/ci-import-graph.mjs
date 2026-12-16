@@ -47,15 +47,16 @@ export function importGraph(root, { types = false } = {}) {
     return importsOf.get(file);
   }
 
-  /** Every repository file the given files load, transitively, themselves included. */
-  function closure(entries) {
+  /** Every repository file the given files load, transitively, themselves included; a file in `stop` is included but
+   * what it loads is not followed. */
+  function closure(entries, { stop = new Set() } = {}) {
     const seen = new Set();
     const pending = [...entries];
     while (pending.length > 0) {
       const file = pending.pop();
       if (seen.has(file)) continue;
       seen.add(file);
-      pending.push(...imports(file).filter((target) => !seen.has(target)));
+      if (!stop.has(file)) pending.push(...imports(file).filter((target) => !seen.has(target)));
     }
     return [...seen];
   }

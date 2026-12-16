@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, type ConfigStatus } from "@/state/store";
 import { t } from "@/lib/i18n";
 import { avatarMarks } from "@/lib/avatar-marks";
@@ -9,11 +9,12 @@ import { botAvatarUrlFromStoredPath } from "../../shared/bot-avatar";
 import { AboutMeSettings } from "./AboutMeSettings";
 import { EveryBotRules } from "./EveryBotRules";
 import { SETTINGS_INPUT, SettingsField } from "./SettingsPrimitives";
-import { profileInitials } from "./SidebarProfileMenu";
-import { User } from "lucide-react";
+import { profileInitials } from "@/lib/profile-name";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { serverFetch } from "@/lib/relay-server";
 
+// DISPLAY_NAME_MAX in server/host/person-names.ts, which PUT /api/me holds a member's name to.
+const MEMBER_NAME_MAX = 60;
 const PHOTO_MIN_SIDE = 64;
 const PHOTO_MAX_SIDE = 8192;
 /** What is stored is always this square WebP, drawn fresh: the original's metadata (location, camera) never leaves the picker. */
@@ -82,9 +83,9 @@ function ProfilePhoto({ initials }: { initials: string }) {
   useEffect(() => () => {
     if (draftRef.current) URL.revokeObjectURL(draftRef.current.previewUrl);
   }, []);
-  const team = Boolean(state.config?.team);
+  const own = Boolean(state.config?.team) || state.config?.ownProfile === true;
   const store = async (next: string) => {
-    const profile = team
+    const profile = own
       ? await saveTeamProfile({ avatarUrl: next })
       : (await api<ConfigStatus>("/api/config", { method: "PUT", body: JSON.stringify({ profile: { avatarUrl: next } }) })).profile;
     dispatch({ type: "profileSaved", profile: { avatarUrl: profile?.avatarUrl } });
@@ -164,12 +165,19 @@ export function ProfileFields() {
     setEmail(state.config?.profile?.email ?? "");
   }, [state.config?.profile?.name, state.config?.profile?.email]);
 
-  const team = Boolean(state.config?.team);
+  const own = Boolean(state.config?.team) || state.config?.ownProfile === true;
+  // A member of a self-hosted server: their name goes to PUT /api/me, which keeps it to DISPLAY_NAME_MAX characters
+  // (server/host/person-names.ts). The route counts code points, so the field trims by code point rather than with
+  // maxLength, which counts UTF-16 units and would cut an emoji name short. A team's own limit and the owner's are the
+  // ones they already had.
+  const member = !state.config?.team && state.config?.ownProfile === true;
+  const [failed, setFailed] = useState(false);
   const save = () => {
-    if (team) {
+    if (own) {
+      setFailed(false);
       void saveTeamProfile({ name: name.trim() })
         .then((profile) => dispatch({ type: "profileSaved", profile: { name: profile.name, email: profile.email } }))
-        .catch(() => {});
+        .catch(() => { if (member) setFailed(true); });
       return;
     }
     void serverFetch("/api/config", {
@@ -188,7 +196,8 @@ export function ProfileFields() {
     <div className="flex flex-col gap-4">
       <ProfilePhoto initials={profileInitials({ name, email })} />
       <SettingsField label={t("settings.profile.name")}>
-        <input id="profile-name" aria-label={t("settings.profile.name")} value={name} onChange={(e) => setName(e.target.value)} onBlur={save} placeholder={t("settings.profile.name")} className={SETTINGS_INPUT} />
+        <input id="profile-name" aria-label={t("settings.profile.name")} value={name} onChange={(e) => setName(member ? [...e.target.value].slice(0, MEMBER_NAME_MAX).join("") : e.target.value)} onBlur={save} placeholder={t("settings.profile.name")} className={SETTINGS_INPUT} />
+        {failed && <div role="alert" className="text-[12px] text-danger">{t("settings.profile.displayNameError")}</div>}
       </SettingsField>
       <SettingsField label={t("phone.signIn.email")}>
         <input
@@ -196,61 +205,14 @@ export function ProfileFields() {
           aria-label={t("phone.signIn.email")}
           value={email}
           onChange={(e) => setEmail(e.target.value)}
-          onBlur={team ? undefined : save}
-          readOnly={team}
+          onBlur={own ? undefined : save}
+          readOnly={own}
           placeholder={t("common.emailPlaceholder")}
           className={SETTINGS_INPUT}
         />
       </SettingsField>
       <AboutMeSettings />
       <EveryBotRules />
-    </div>
-  );
-}
-
-function ProfileAvatar({ profile }: { profile?: { name?: string; email?: string; avatarUrl?: string } }) {
-  const [failed, setFailed] = useState<string | null>(null);
-  const initials = profileInitials(profile);
-  const photo = profile?.avatarUrl && failed !== profile.avatarUrl ? profile.avatarUrl : null;
-  return (
-    <span {...avatarMarks("person", photo ? "picture" : "initials")} className="flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-full bg-ink/[0.06] text-[15px] font-medium text-ink-secondary">
-      {photo ? <img src={photo} alt="" onError={() => setFailed(photo)} className="size-full object-cover" />
-        : initials !== "?" ? initials : <User size={20} aria-hidden="true" />}
-    </span>
-  );
-}
-
-export function ProfileSummaryRow() {
-  const state = useStoreSelector((s) => ({ config: s.config }), sameFields);
-  const [editing, setEditing] = useState(false);
-  const profile = state.config?.profile;
-  const name = profile?.name?.trim() ?? "";
-  const email = profile?.email?.trim() ?? "";
-  const fieldsId = useId();
-  const fields = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (editing) fields.current?.querySelector<HTMLInputElement>("input:not([type=file])")?.focus();
-  }, [editing]);
-  return (
-    <div data-profile-summary="" className="px-4 py-[13px]">
-      <div className="flex min-w-0 items-center gap-3">
-        <ProfileAvatar profile={profile} />
-        <div className="min-w-0 flex-1">
-          {name || email ? <>
-            <div className="truncate text-[14px] leading-5 text-ink">{name || email}</div>
-            {name && email && <div className="truncate text-[13px] leading-[18px] text-ink-secondary">{email}</div>}
-          </> : <>
-            <div className="truncate text-[14px] leading-5 text-ink">{t("settings.simple.account.yourName")}</div>
-            <div className="truncate text-[13px] leading-[18px] text-ink-secondary">{t("settings.simple.account.noNameHint")}</div>
-          </>}
-        </div>
-        <button type="button" aria-expanded={editing} aria-controls={fieldsId} className="ui-button shrink-0" onClick={() => setEditing(!editing)}>
-          {editing ? t("common.done") : t(name || email ? "settings.simple.account.edit" : "settings.simple.account.add")}
-        </button>
-      </div>
-      <div id={fieldsId} ref={fields} hidden={!editing} className="mt-4">
-        {editing && <ProfileFields />}
-      </div>
     </div>
   );
 }

@@ -230,8 +230,8 @@ with the bootstrap secret in its own context (`teamRosterSignature`). The answer
 
 ### Off a team
 
-Everyone has an Inbox: on a personal Cloud and in the desktop app with no account, the same row at the top of the sidebar
-opens the same panel. Each place keeps its own, where its bots live, and nothing syncs; the rail's "{name}: needs you"
+Everyone has an Inbox: on a personal Cloud and in the desktop app with no account, the same Inbox at the top of the sidebar
+(a button beside Search and New in Simple's framed window, a row otherwise) opens the same panel. Each place keeps its own, where its bots live, and nothing syncs; the rail's "{name}: needs you"
 says which place to open. There is one person, so nothing is routed and nobody's assistant answers. An approval or a
 question is the open card itself, listed from where it was asked, so one answer settles it however many surfaces show it
 and whatever was waiting before an upgrade is listed. `message_person` leaves out `to`: it posts one line in its
@@ -291,22 +291,24 @@ the usual Cloud home contract (`OMB_CLOUD_MACHINE_ID`, `OMB_CLOUD_ADMIN_URL`, `O
 
 What the role turns off: the personal settlement (`cloud-owner.ts`: no session is revoked at boot, no owner key, no
 earlier-owner adoption), lending a Mac (nobody's Mac serves a team), the guest confinement of a My Cloud (a member's turn
-runs at the bot's own level inside the box; only what came in from outside, a webhook, runs confined), and the "only the
+runs at the bot's own level inside the box; only the work an outside event, a webhook, starts runs confined), and the "only the
 owner" card rule (whoever started a conversation, or an Admin, answers its cards, as on a hosted workspace).
 
 `OMB_CLOUD_TEAM_LANGUAGE` (optional, one of the app's locales: `de`, `pt-br`…) is the team's default language, set on
 the Admin's Team admin → Settings. It is this server's language while its own settings set none (the app's words and the
 language new bots start in); a value that isn't a locale is ignored, never refused.
 
-## Work from outside stays with that work
+## Work an outside event starts stays confined
 
-What came in from outside (a webhook, an app's event) is confined, and the conversation it reached stays that way for good: a run or a hand-off ends, its words stay in the thread. The record is on the conversation (`outside`, `server/host/outside-lineage.ts`), and every turn is judged from it, at any level and after a restart.
+The turn an outside event starts (a webhook, an app's event, an outside agent's hand-off, a meeting's follow-up) is confined, and so is the work that turn starts. The record is on the work, never on the conversation: the run, and the origin every hand-off it makes carries (`event` on the work's origin, `server/host/outside-lineage.ts`), so it holds at any level and after a restart.
 
-- **What it starts stays outside.** A thread it hands work to, a one-way notice still queued when the run ends, a retry, a wake and a routine it makes or changes all run confined. A routine it made runs without full access until someone opens it and saves it once. An event's own results chat counts too.
-- **It reaches nothing else.** A confined turn can't open a thread, hand work to, post to or retry into a conversation or room that isn't already outside, can't answer a question in a person's work or be folded into a turn running there, and can't change, start, pause, resume or delete a person's routine. A skill its words name stays plain text, and a page it shows keeps its frame. It hears why in plain words and finishes where it is. Of the server's own routes it reaches only those `server/host/outside-fence.ts` lists; anything else is refused, whether or not its engine pre-allows the tool.
+- **What it starts stays confined.** A thread it hands work to, a one-way notice still queued when the run ends, a wait it sets and a routine it makes or changes all run confined. A routine it made runs without full access until someone opens it and saves it once, or asks for a change in their own line.
+- **It reaches nothing else.** A confined turn can't open a thread, hand work to, post to or retry into a conversation or room that isn't confined already or holding work an outside event handed there, can't answer a question in a person's work or be folded into a turn running there, and can't change, start, pause, resume or delete a person's routine. A skill its words name stays plain text, and a page it shows keeps its frame. It hears why in plain words and finishes where it is. Of the server's own routes it reaches only those `server/host/outside-fence.ts` lists; anything else is refused, whether or not its engine pre-allows the tool.
 - **What it writes for later turns waits on a card.** A room's bulletin and a bot's memory load into later turns as instructions, so an admin sees a card and nothing is saved until they say yes (`server/host/outside-writes.ts`). A memory log line and a preference are refused, and nothing such a conversation says reaches memory or the daily log on its own.
 - **Its problems reach a person.** A confined run that fails or needs someone notifies a person; it starts no turn on a Chief at the Chief's own level. None of what it says lands in a person's inbox thread, by naming them or as a copy of its question or report: the person gets the notification and opens the conversation.
-- **A person's own line there runs confined too.** The engine reads the outside words as context, whoever typed last, so the bot works without its shell and says so once. A new conversation with the same bot runs at the bot's own level; it doesn't read that conversation on its own (recall and the recent-work brief leave it out), and a person can paste what they want into it.
+- **A person's own line there runs at their own level.** The conversation keeps no mark: once the event's turn ends, a person's line in that chat, the routines they make or change there and the work they hand on run as their own, though the event's words stay in the history. A `outside` flag an earlier version saved on a conversation is ignored.
+
+On a Cloud only its owner has used, and on a desktop, nothing an outside event starts is confined: it runs at the owner's level, as their own scheduled routine would, and so does a routine an earlier version recorded as outside work's. A routine made in a Bot API key's conversation stays confined there.
 
 ## Team admin: the Admin's signed read
 
@@ -1092,8 +1094,8 @@ is now. Each line says first why it is there (`shared/inbox-reason.ts`): "Asked 
 "Replied to you", "Messaged you", "Needs a look", "Finished" or "Shared with you". Most follow from the line itself; a
 mention, a reply to the person, a share and a board item's question carry `InboxItem.reason`, because only the server
 can tell them apart. The app lists the lines in two groups: **For you** (what waits on the person or names them, the
-only lines the Inbox's number counts) and **Activity** (finished work and shares, which make the Inbox row bold and are
-never counted). The app shows the list in the right panel, opened from the card, the badge or the person's own row under
+only lines the Inbox's number counts) and **Activity** (finished work and shares, which make the Inbox row bold, or dot its button, and
+are never counted). The app shows the list in the right panel, opened from the card, the badge or the person's own row under
 People: rows with each line's quick answers, a reading view with the reply, and a sheet at phone width. An opened line is
 read after two seconds on screen with the window focused, or at once when the person answers it, with "Marked as read ·
 Undo"; it keeps its place in the list, read or settled, until the person picks another. Answering from a row answers the copy's

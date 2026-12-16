@@ -34,7 +34,9 @@ phone through the companion. Each call uses the person's own OpenAI key: the
 separate Live key when one is saved (`live.key`, `OMB_OPENAI_LIVE_KEY`, or the
 desktop credential `openaiLiveKey`), else the OpenAI API key from Settings →
 API keys (`openai.key`, `OMB_OPENAI_API_KEY`); `liveCallKey` in
-`server/live-settings.ts`. `GET /api/config` reports `live.configured` and
+`server/live-settings.ts`. A call on OpenAI itself sends `gpt-live-1.1` as
+`session.model` (`OPENAI_LIVE_MODEL` in `server/live-call.ts`); Azure and a
+custom endpoint keep `gpt-live-1` as their default name. `GET /api/config` reports `live.configured` and
 `live.keySource` (`live` or `openai`), never the key. Without either key,
 `POST /api/live/session` answers
 `409 { "error": "Live calls use your own OpenAI key. Add it in Settings → API keys.", "needsKey": true }`

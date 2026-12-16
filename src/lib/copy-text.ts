@@ -71,6 +71,37 @@ function writeLegacy(text: string): boolean {
   }
 }
 
+function writeRichWeb(plain: string, html: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    let done = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const finish = (ok: boolean) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve(ok);
+    };
+    try {
+      if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") return finish(false);
+      timer = setTimeout(() => finish(false), WEB_WRITE_TIMEOUT_MS);
+      const item = new ClipboardItem({
+        "text/html": new Blob([html], { type: "text/html" }),
+        "text/plain": new Blob([plain], { type: "text/plain" }),
+      });
+      Promise.resolve(navigator.clipboard.write([item])).then(() => finish(true), () => finish(false));
+    } catch {
+      finish(false);
+    }
+  });
+}
+
+/** Writes both HTML and plain text when the web ClipboardItem API is available, else falls back to `copyText`. Never throws. */
+export async function copyRichText(plain: string, html: string): Promise<CopyResult> {
+  if (!plain.trim()) return "empty";
+  if (html.trim() && await writeRichWeb(plain, html)) return "copied";
+  return copyText(plain);
+}
+
 /** Web Clipboard API, then the desktop bridge, then legacy execCommand (insecure-context mobile). Never throws. */
 export async function copyText(content: string | Promise<string>): Promise<CopyResult> {
   if (typeof content === "string" && !content.trim()) return "empty";
