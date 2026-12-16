@@ -39,7 +39,7 @@ import { TurnPresence } from "./TurnPresence";
 import { showToolCallsEnabled } from "@/lib/feature-flags";
 import { stateForBot } from "@/lib/mascot";
 import { flatPreview, peerLine, peerPreview, peerRequest } from "@/lib/peer-message"; import { PeerCompactRow, PeerLabel, PeerMessagesContext, PeerOpenedActions } from "./PeerExchange"; import { earlierAnswers } from "@/lib/check-rounds";
-import { lastRequests } from "@/lib/automation-note"; import { automationNoteRow } from "./AutomationNoteRow"; import { teammateNamed } from "./RoomClusterLabel";
+import { lastRequests } from "@/lib/automation-note"; import { useRunAgain, type RedoStep } from "@/lib/run-again"; import { automationNoteRow } from "./AutomationNoteRow"; import { teammateNamed } from "./RoomClusterLabel";
 import { regenerateTarget, showWorkingDots } from "@/lib/turn-tail";
 import { lastNonReceipt } from "@/lib/receipts";
 import { useTurnLive } from "@/state/turn-status"; import { isLiveReply, StreamingReplyContext, streamedReply, useHasLiveReply, useLiveRow, useLiveTranscriptLayout } from "@/state/live-reply"; import { useTurnNow } from "./NowCard"; import { useThreadRoutineRun } from "@/state/older-routine-runs";
@@ -387,10 +387,10 @@ const Bubble = memo(function Bubble({
               {fileGroup ? <AttachedFilesCard threadId={threadId} messages={fileGroup} eager={eagerAttachments} /> : !group && generatedPaths.length + linkedFiles.length > 0 && <AttachmentGallery images={generatedPaths} files={linkedFiles} originals={attached.originals} message={{ threadId, messageId: message.id }} className={text ? undefined : "mb-0"} eager={eagerAttachments} />}
               {split ? (
                 <ConversationalReply simple={simple} join={join} segments={reply.segments} firstNew={reply.firstNew} citation={{ messageId: message.id, botId, threadId }}
-                  renderSegment={(segment) => <ChatMarkdown text={segment} mentionPeers={mentionPeers} mentionPerson={mentionPerson} message={{ threadId, messageId: message.id }} delivered={group?.delivered} originals={group?.originals} />} />
+                  renderSegment={(segment, start) => <ChatMarkdown text={segment} sourceStart={start} mentionPeers={mentionPeers} mentionPerson={mentionPerson} message={{ threadId, messageId: message.id }} delivered={group?.delivered} originals={group?.originals} />} />
               ) : tabled && blocks ? (
                 <ReplyBlocks blocks={blocks} join={join} tray={botActions} after={gallery} citation={{ messageId: message.id, ownerType: "bot", ownerId: botId, threadId }}
-                  render={(block) => <ChatMarkdown text={block} mentionPeers={mentionPeers} mentionPerson={mentionPerson} message={{ threadId, messageId: message.id }} delivered={group?.delivered} originals={group?.originals} />} />
+                  render={(block, start) => <ChatMarkdown text={block} sourceStart={start} mentionPeers={mentionPeers} mentionPerson={mentionPerson} message={{ threadId, messageId: message.id }} delivered={group?.delivered} originals={group?.originals} />} />
               ) : viewRaw && text ? (
                 <div data-citation-source={message.id} data-citation-owner-type="bot" data-citation-owner={botId} data-citation-thread={threadId}><RawMarkdownView text={text} /></div>
               ) : text ? (
@@ -430,7 +430,7 @@ const MessagesList = memo(function MessagesList({
   editingId,
   lastBotTextId,
   emergingId,
-  canRetryLast,
+  canRetryLast, redo,
   engine,
   unreadDividerId,
   unreadDividerFading,
@@ -452,7 +452,7 @@ const MessagesList = memo(function MessagesList({
   editingId: string | null;
   lastBotTextId: string | undefined;
   emergingId?: string | null;
-  canRetryLast: boolean;
+  canRetryLast: boolean; redo: RedoStep | undefined;
   engine: InstanceInfo | undefined;
   unreadDividerId: string | null;
   unreadDividerFading: boolean;
@@ -549,7 +549,7 @@ const MessagesList = memo(function MessagesList({
               return <ActivityChip message={m} place={place} subagents={subagentsFor(m)} />;
             }
             case "digest": case "subagent":
-              return showToolCalls && m.kind === "digest" ? <DigestChip message={m} canPutBack={canReact} /> : null;
+              return showToolCalls && m.kind === "digest" ? <DigestChip message={m} canPutBack={canReact} onRedo={canRetryLast && redo && m.turnId === redo.turnId ? redo.run : undefined} /> : null;
             case "compaction":
               return <CompactionChip message={m} onNewChat={m.id === lookups.newChatHintId && canReact ? () => dispatch({ type: "newTask", botId }) : undefined} />;
             case "screen":
@@ -752,11 +752,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
     setBusySince(bot.busy ? bot.turnStartedAt ?? Date.now() : null);
   }, [bot.busy, bot.id, bot.threadId, bot.turnStartedAt]);
 
-  const regenerate = useCallback(() => {
-    if (lastUserMessage?.text && !bot.busy && !lastUserMessage.id.startsWith("optimistic-")) {
-      dispatch({ type: "editMessage", botId: bot.id, threadId: bot.threadId, messageId: lastUserMessage.id, text: lastUserMessage.text });
-    }
-  }, [lastUserMessage, bot.busy, bot.id, bot.threadId, dispatch]);
+  const { regenerate, redo } = useRunAgain(messages, lastUserMessage, bot, dispatch);
 
   const currentLink = profile.tasks?.find((task) => task.threadId === bot.threadId)?.link;
   const threadLink = useMemo(() => mayWrite
@@ -921,6 +917,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
               lastBotTextId={lastBotTextId}
               emergingId={popping}
               canRetryLast={!bot.busy && Boolean(lastUserMessage) && sharedRun.mayAct(lastUserMessage?.sender)}
+              redo={redo}
               engine={state.instances.find((i) => i.instanceId === bot.modelSelection.instanceId)}
               unreadDividerId={unreadDivider.messageId}
               unreadDividerFading={unreadDivider.fading}

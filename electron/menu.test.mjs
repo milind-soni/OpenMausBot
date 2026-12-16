@@ -137,6 +137,17 @@ describe("buildApplicationMenu", () => {
     expect(onOpenSettings).toHaveBeenCalledTimes(1);
   });
 
+  it("offers Point at something under Settings only while Show and tell runs, and choosing it shows the crosshair", () => {
+    const pointAt = vi.fn();
+    const items = build("darwin", { pointAt })[0].submenu;
+    const item = items.find((entry) => entry.id === "point-at-something");
+    expect(item.label).toBe("Point at something");
+    expect(items.indexOf(item)).toBe(items.findIndex((entry) => entry.label === "Settings…") + 1);
+    item.click();
+    expect(pointAt).toHaveBeenCalledTimes(1);
+    expect(build("darwin")[0].submenu.some((entry) => entry.id === "point-at-something")).toBe(false);
+  });
+
   it.each([["linux", false], ["linux", true], ["win32", false], ["win32", true]])(
     "registers Ctrl+, on %s with Open at Login present: %s",
     (platform, loginItem) => {

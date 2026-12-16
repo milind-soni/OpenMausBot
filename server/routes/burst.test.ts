@@ -47,8 +47,8 @@ describe("burst card routes", () => {
 
   it("sends a refusal back as a conflict", async () => {
     const { context, sent } = ctx("/api/bursts/b1/run", "POST");
-    await createBurstRoutes(deps({ run: () => ({ refused: "This burst has already started." }) }))(context);
-    expect(sent).toEqual({ status: 409, body: { error: "This burst has already started." } });
+    await createBurstRoutes(deps({ run: () => ({ refused: "This swarm has already started." }) }))(context);
+    expect(sent).toEqual({ status: 409, body: { error: "This swarm has already started." } });
   });
 
   it("validates an edit", async () => {
@@ -83,7 +83,7 @@ describe("the burst tool's route", () => {
 
   it("refuses a room or a hand-off", async () => {
     const { context, sent } = ctx("/api/internal/bursts", "POST");
-    await createBurstProposalRoutes({ ...base, refusal: () => "A burst runs from a bot's own chat, not a room." })(context);
+    await createBurstProposalRoutes({ ...base, refusal: () => "A swarm runs from a bot's own chat, not a room." })(context);
     expect(sent.status).toBe(403);
   });
 
