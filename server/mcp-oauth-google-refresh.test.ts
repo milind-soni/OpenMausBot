@@ -112,6 +112,28 @@ it("asks again with the same token when a 200 answer is too large to read", asyn
   expect(await second).toBe("retried-access");
 });
 
+it("waits before presenting the token again when a 200 answer is lost while being read", async () => {
+  const first = manager.accessToken(GOOGLE_ACCOUNT_KEY, resource);
+  const request = await nextRequest();
+  expect(request.form.get("refresh_token")).toBe("old-refresh");
+  // The headers arrive and the body is cut off: a reply lost on its way here, not a server that issued nothing.
+  request.response.writeHead(200, { "content-type": "application/json" });
+  request.response.end("{\"access_token\":\"cut");
+  expect(await first).toBeNull();
+  expect(manager.authState(GOOGLE_ACCOUNT_KEY, resource), "a lost body does not end the sign-in").toBe("signed-in");
+
+  // The attempt that sent the token may still answer: it is not presented again yet.
+  expect(await manager.accessToken(GOOGLE_ACCOUNT_KEY, resource)).toBeNull();
+  expect(requests).toHaveLength(0);
+
+  vi.setSystemTime(Date.now() + 2 * 60_000);
+  const second = manager.accessToken(GOOGLE_ACCOUNT_KEY, resource);
+  const again = await nextRequest();
+  expect(again.form.get("refresh_token")).toBe("old-refresh");
+  reply(again, 200, { access_token: "fresh-access", expires_in: 3600 });
+  expect(await second).toBe("fresh-access");
+});
+
 it("ends the sign-in when Google refuses the refresh token itself", async () => {
   const first = manager.accessToken(GOOGLE_ACCOUNT_KEY, resource);
   const request = await nextRequest();

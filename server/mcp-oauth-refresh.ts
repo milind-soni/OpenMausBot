@@ -96,12 +96,12 @@ export async function renewSignIn({ name, record, forced, store, google, backoff
     return { token: stillValid ? tokens.access : null, outcome: "unreachable" };
   }
   if (!isDeepStrictEqual(store.get(name, record.url), record)) return { token: null, outcome: null };
-  if (answer.tooLarge && answer.status >= 200 && answer.status < 300) {
-    // The server answered, but the token it sent is unreadable here: nothing usable reached this client, so a server
-    // that keeps its refresh token still has it, and presenting it again is no replay. One that replaces it may have
-    // rotated it already, and sending the old one again could revoke the grant: there its mark stands, as for any lost
-    // answer.
-    if (policy === "keeps") store.clearSpentRefresh(name, sent);
+  if (answer.status >= 200 && answer.status < 300 && (answer.tooLarge || answer.unreadable)) {
+    // The server answered, but the token it sent is unreadable here. One too large to read was processed in full, so a
+    // server that keeps its refresh token still has it, and is asked again at once. One lost while being read may have
+    // been replaced: its mark stands, and the wait it keeps holds the next attempt back until no answer can still be on
+    // its way.
+    if (answer.tooLarge && policy === "keeps") store.clearSpentRefresh(name, sent);
     const stillValidNow = !forced && tokens.expiresAt !== undefined && tokens.expiresAt > Date.now();
     return { token: stillValidNow ? tokens.access : null, outcome: "unreachable" };
   }
