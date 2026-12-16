@@ -1,5 +1,5 @@
 import { rmSync } from "node:fs";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ROUTINE_HANDOFF_WAIT, type RoutineRunReport } from "../shared/routines.ts";
 import "./server-line-packs.ts";
@@ -719,7 +719,7 @@ describe("automation reports", () => {
       expect(copy()).toMatchObject({ text: "Pick a day", widget: { settled: { label: "8 PM" } } });
     });
 
-    it("updates every unpressed copy of a widget when reports wait behind a busy chat", () => {
+    function queuedWidgets() {
       const f = fixture();
       f.busy.add(f.main);
       const first = f.finished("First report.");
@@ -734,6 +734,32 @@ describe("automation reports", () => {
 
       const copies = () => f.added().filter((message) => message.automation?.copyOf === original.id);
       expect(copies().map((copy) => copy.automation?.runId)).toEqual([first.id, later.id]);
+      return { f, later, original, copies };
+    }
+
+    it.each([0, 1])("refreshes the other widget copy when writing copy %i fails", (index) => {
+      const { f, later, original, copies } = queuedWidgets();
+      const failedId = copies()[index]!.id;
+      const patch = f.store.patchMessage.bind(f.store);
+      const error = new Error("failed widget write");
+      const log = vi.spyOn(console, "error").mockImplementation(() => {});
+      const writer = vi.spyOn(f.store, "patchMessage").mockImplementation((...args) => {
+        if (args[1] === failedId) throw error;
+        return patch(...args);
+      });
+      try {
+        f.store.patchMessage(later.threadId!, original.id, { text: "Pick a day", widget: { ...widget("Pick a day"), rev: 1 } });
+        expect(copies()[1 - index]).toMatchObject({ text: "Pick a day", widget: { rev: 1 } });
+        expect(writer.mock.calls.filter(([thread]) => thread === f.main).map(([, id]) => id)).toEqual([copies()[1]!.id, copies()[0]!.id]);
+        expect(log).toHaveBeenCalledWith("store: change listener threw", error);
+      } finally {
+        writer.mockRestore();
+        log.mockRestore();
+      }
+    });
+
+    it("updates every unpressed copy of a widget when reports wait behind a busy chat", () => {
+      const { f, later, original, copies } = queuedWidgets();
       f.store.patchMessage(later.threadId!, original.id, { text: "Pick a day", widget: { ...widget("Pick a day"), rev: 1 } });
       expect(copies().map((copy) => copy.text)).toEqual(["Pick a day", "Pick a day"]);
 
