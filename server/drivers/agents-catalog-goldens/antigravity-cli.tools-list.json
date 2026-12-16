@@ -189,6 +189,9 @@
         "properties": {
           "thread_id": {
             "type": "string"
+          },
+          "archive": {
+            "type": "boolean"
           }
         }
       }
@@ -360,6 +363,9 @@
           },
           "report_back": {
             "type": "boolean"
+          },
+          "helper": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -369,7 +375,7 @@
       }
     },
     {
-      "name": "burst",
+      "name": "swarm",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -574,6 +580,53 @@
       }
     },
     {
+      "name": "pin_widget",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "size": {
+            "type": "string",
+            "enum": [
+              "small",
+              "medium",
+              "large"
+            ]
+          },
+          "widget": {
+            "type": "object"
+          },
+          "widget_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "size",
+          "widget"
+        ]
+      }
+    },
+    {
+      "name": "unpin_widget",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "widget_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "widget_id"
+        ]
+      }
+    },
+    {
       "name": "post_to_room",
       "inputSchema": {
         "type": "object",
@@ -598,6 +651,29 @@
         "required": [
           "group_id",
           "message"
+        ]
+      }
+    },
+    {
+      "name": "react",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "message_id": {
+            "type": "string"
+          },
+          "emoji": {
+            "type": "string"
+          },
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "message_id",
+          "emoji",
+          "on"
         ]
       }
     },
@@ -1514,7 +1590,8 @@
               "file_changed",
               "process_running",
               "process_gone",
-              "bot_idle"
+              "bot_idle",
+              "thread_idle"
             ]
           },
           "url": {
@@ -1530,6 +1607,9 @@
             "type": "string"
           },
           "bot": {
+            "type": "string"
+          },
+          "thread": {
             "type": "string"
           },
           "follow_up": {
@@ -1616,6 +1696,9 @@
           },
           "speakReplies": {
             "type": "boolean"
+          },
+          "picture": {
+            "type": "string"
           },
           "browserProfile": {
             "type": "string",

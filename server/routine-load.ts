@@ -11,6 +11,7 @@ import { loadAttachments, loadTimeoutMinutes } from "./routine-attachments.ts";
 import { routineComputer } from "./routine-computer.ts";
 import { cleanRoutineBots } from "./routine-lanes.ts";
 import { isRoutineHoldCause } from "./routine-holds.ts";
+import { routinePushLine } from "./routine-push-line.ts";
 import { MAX_DATE_MS } from "./routine-intervals.ts";
 import { loadSchedule } from "./routine-schedules.ts";
 import { SCRIPT_USES_MAX } from "./routine-script.ts";
@@ -37,7 +38,7 @@ export function loadInstalledPackage(value: unknown): RoutinePackageStamp | unde
 }
 
 function loadTarget(value: unknown): RoutineTarget {
-  return value === "room-goal" ? "room-goal" : "bot";
+  return value === "room-goal" || value === "room-message" ? value : "bot";
 }
 
 const ROUTINE_GOAL_STATUSES = new Set<RoutineGoalStatus>([
@@ -57,7 +58,7 @@ function loadGoalStatus(value: unknown, target: RoutineTarget): RoutineGoalStatu
 }
 
 function loadGroupId(value: unknown, target: RoutineTarget): string | undefined {
-  if (target !== "room-goal" || typeof value !== "string") return undefined;
+  if (target === "bot" || typeof value !== "string") return undefined;
   return value.trim() || undefined;
 }
 
@@ -136,7 +137,8 @@ export function loadRoutine(routine: Routine, now: number): Routine | null {
     lastReportedThreadId: persistedSourceThreadId.parse(routine.lastReportedThreadId),
     overlap: routine.overlap === "queue" ? "queue" : undefined,
     runOnStartup: routine.runOnStartup === true ? true : undefined,
-    modelSelection: routine.target === "room-goal" ? undefined : loadModelSelection(routine.modelSelection),
+    pushLine: routinePushLine(routine.pushLine),
+    modelSelection: target === "bot" ? loadModelSelection(routine.modelSelection) : undefined,
     skippedRuns: Number.isSafeInteger(routine.skippedRuns) && routine.skippedRuns! > 0 ? routine.skippedRuns : undefined,
     lastSkippedAt: Number.isSafeInteger(routine.lastSkippedAt) && routine.lastSkippedAt! >= 0 && routine.lastSkippedAt! <= MAX_DATE_MS ? routine.lastSkippedAt : undefined,
     installedPackage: loadInstalledPackage(routine.installedPackage),
@@ -151,7 +153,7 @@ export function loadRoutine(routine: Routine, now: number): Routine | null {
   };
   delete loaded.failureStreak;
   delete loaded.noStartStreak;
-  return withCheckFields(withoutUndefined(loaded, ["botIds", "timeoutMinutes", "runOnStartup", "modelSelection", "installedPackage", "checkedAt", "checkTrouble", "checkTroubleCode", "wakeAt", "heldFor", "computer", "useLentComputer", "script", "scriptRun"]));
+  return withCheckFields(withoutUndefined(loaded, ["botIds", "timeoutMinutes", "runOnStartup", "pushLine", "modelSelection", "installedPackage", "checkedAt", "checkTrouble", "checkTroubleCode", "wakeAt", "heldFor", "computer", "useLentComputer", "script", "scriptRun"]));
 }
 
 const SCRIPT_OUTCOMES = new Set<RoutineScriptRun["outcome"]>(["quiet", "sent", "held", "failed", "done"]);
@@ -192,6 +194,7 @@ export function loadRun(run: RoutineRun): RoutineRun {
     resultsThreadId: persistedSourceThreadId.parse(run.resultsThreadId),
     access: run.access === "read-and-draft" ? "read-and-draft" : undefined,
     deliver: run.deliver === "brief" ? "brief" : undefined,
+    pushLine: routinePushLine(run.pushLine),
     computer: routineComputer(run.computer, { target, runOn: run.runOn }),
     laneId: typeof run.laneId === "string" && run.laneId.startsWith(run.routineId) && run.laneId.length <= run.routineId.length + 17 ? run.laneId : undefined,
     checkKey: typeof run.checkKey === "string" && /^[\w-]{1,128}$/.test(run.checkKey) ? run.checkKey : undefined,
@@ -201,7 +204,7 @@ export function loadRun(run: RoutineRun): RoutineRun {
     wakeRetries: loadWakeRetries(run.wakeRetries),
     wakeRetryUntil: instant(run.wakeRetryUntil),
   };
-  return withoutUndefined(loaded, ["laneId", "timeoutMinutes", "access", "deliver", "computer", "checkKey", "busyMs", "workedMs", "skipped", "wakeRetries", "wakeRetryUntil", "useLentComputer"]);
+  return withoutUndefined(loaded, ["laneId", "timeoutMinutes", "access", "deliver", "pushLine", "computer", "checkKey", "busyMs", "workedMs", "skipped", "wakeRetries", "wakeRetryUntil", "useLentComputer"]);
 }
 
 const REQUEST_ACTIONS = new Set<RoutineRequestOperation["action"]>(["create", "update", "pause", "resume", "run_now", "delete"]);

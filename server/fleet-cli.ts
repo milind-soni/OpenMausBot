@@ -136,8 +136,9 @@ if (action === "mkdir") {
     const to = Date.parse(content);
     const date = new Date(to);
     const from = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1);
-    // Scan one bounded month's text without retaining rows or allocating groups.
+    // Scan one bounded month's text without retaining rows or allocating groups; only the turn ids seen are kept.
     const text = result || "";
+    const seenTurns = new Set();
     for (let offset = 0; offset < text.length;) {
       const end = text.indexOf("\n", offset);
       const line = text.slice(offset, end < 0 ? text.length : end);
@@ -147,7 +148,9 @@ if (action === "mkdir") {
       if (!row || typeof row !== "object" || typeof row.at !== "string" || typeof row.botId !== "string" || typeof row.model !== "string" || typeof row.input !== "number" || typeof row.output !== "number" || !row.trigger || typeof row.trigger !== "object" || typeof row.trigger.kind !== "string") continue;
       const at = Date.parse(row.at);
       if (!(at >= from && at <= to)) continue;
-      totals.turns++;
+      // A turn split into a row per model is one turn.
+      const turn = typeof row.turnId === "string" && row.turnId ? row.threadId + "\0" + row.turnId : null;
+      if (turn === null || !seenTurns.has(turn)) { if (turn !== null) seenTurns.add(turn); totals.turns++; }
       if (typeof row.costUsd === "number" && Number.isFinite(row.costUsd) && row.costUsd >= 0) {
         const sum = (totals.costUsd || 0) + row.costUsd;
         if (!Number.isFinite(sum)) throw Error("workspace usage total exceeds numeric range");

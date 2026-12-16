@@ -24,7 +24,8 @@ import type { Message, Store } from "./store.ts";
 import { bearerSecret, header, json, readRawBody, type IngressDoor } from "./webhook-ingress.ts";
 import { ATTACHMENTS_DIR, deleteAttachment, saveImageUpload } from "./attachments.ts";
 import { sniffRaster } from "./generated-image.ts";
-import { MESSAGE_FILE_DOWNLOAD_MAX_BYTES, openMessageFile } from "./message-file.ts";
+import { MESSAGE_FILE_DOWNLOAD_MAX_BYTES, mimeFor, openMessageFile } from "./message-file.ts";
+import { retryPreservesLiveSession } from "./retry-live-session.ts";
 
 /** How long a call waits by default before answering "working" with its thread id. Under the 60 s that Fly's proxy is reported
  * (community.fly.io, staff replies, 2022-2024) to allow a connection with no bytes: a dropped answer would lose the thread id. */
@@ -59,7 +60,7 @@ export interface BotApiTurnOptions {
 }
 
 export interface BotApiHostDeps {
-  store: Pick<Store, "bot" | "taskByThread" | "createTask" | "patchTask" | "appendMessage" | "messagesFor" | "onChange" | "branchMessage" | "activeLeaf" | "setActiveLeaf">;
+  store: Pick<Store, "bot" | "taskByThread" | "createTask" | "patchTask" | "appendMessage" | "messagesFor" | "onChange" | "branchMessage" | "activeLeaf" | "setActiveLeaf" | "activePath">;
   startTurn(botId: string, text: string, opts: BotApiTurnOptions): Promise<unknown>;
   threadBusy(botId: string, threadId: string): boolean;
   /** Whether a new turn would start now, before anything is written. */
@@ -291,9 +292,10 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     const image = callerImage(source), imageLine = image ? imageTag(image.path) : "";
     const shown = imageLine.trim(), words = shown && message.endsWith(shown) ? message.slice(0, -shown.length).trimEnd() : message;
     const leafBefore = store.activeLeaf(threadId), rewoundBefore = task.rewound;
+    const preserveSession = retryPreservesLiveSession(store.activePath(threadId), source.id);
     const userMessage = store.branchMessage(threadId, source.id, message, sendId, undefined, undefined, { via: "api", ...(image ? { attachments: [image] } : {}), ...(owned ? { apiAsOwner: true as const } : {}) });
     if (!userMessage) return null;
-    store.patchTask(botId, threadId, { rewound: true });
+    if (!preserveSession) store.patchTask(botId, threadId, { rewound: true });
     markRunning(botId, threadId, true);
     try {
       await deps.startTurn(botId, (owned ? botApiOwnerPrompt(words) : botApiPrompt(words, source.at)) + imageLine, {
@@ -368,7 +370,9 @@ export function createBotApiHost(deps: BotApiHostDeps) {
           try {
             const file = await openMessageFile(pathToFileURL(attachment.path).href, [ATTACHMENTS_DIR], MESSAGE_FILE_DOWNLOAD_MAX_BYTES);
             try {
-              res.writeHead(200, { "content-type": "application/octet-stream", "content-length": file.bytes, "cache-control": "no-store", "x-content-type-options": "nosniff" });
+              const typed = mimeFor(attachment.path);
+              const contentType = typed.startsWith(`${attachment.mime};`) ? typed : attachment.mime;
+              res.writeHead(200, { "content-type": contentType, "content-length": file.bytes, "cache-control": "no-store", "x-content-type-options": "nosniff" });
               await pipeline(file.handle.createReadStream({ autoClose: false }), res);
             } finally { await file.handle.close(); }
           } catch {

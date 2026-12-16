@@ -239,7 +239,6 @@ async function onMyCloud(name: string) {
 }
 
 it("the app's engine moves a bot back from My Cloud: what it did there comes, webhooks and new command tools stay off, nothing of the person's comes, and it is live in one place at every step", async () => {
-  expect((await fx.local("PATCH", "/api/config", { features: { moveBetweenPlaces: true } })).status).toBe(200);
   expect((await fx.local("POST", "/api/mcp/servers", { name: "dodo", command: "node", args: ["-e", "process.stdin.resume()"] })).status).toBe(201);
   expect((await fx.local("PATCH", "/api/mcp/servers/dodo", { enabled: true })).status).toBe(200);
   const ivy = await onMyCloud("Ivy");

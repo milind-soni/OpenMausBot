@@ -212,7 +212,7 @@ describe("OpenRouter failures come back as reasons", () => {
     expect(unreachable).toMatchObject({ ok: false, reason: "unreachable" });
     expect(JSON.stringify(unreachable)).not.toContain(KEY);
 
-    const stalled = { ok: true, status: 200, json: () => new Promise(() => undefined), body: null } as unknown as Response;
+    const stalled = new Response(new ReadableStream({ pull() { return new Promise(() => undefined); } }));
     const slow = vi.fn<typeof fetch>().mockResolvedValue(stalled);
     const started = Date.now();
     await expect(decider(ON, slow).choose("roomRouting", STATE, QUESTION, { timeoutMs: 80 })).resolves.toMatchObject({ ok: false, reason: "timeout" });

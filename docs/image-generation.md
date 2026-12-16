@@ -29,10 +29,9 @@ link from the avatar editor opens it in Simple mode too). Choose:
 - **Images per reply**: the most images a bot may create in one turn (1–10,
   default 4). Images still being made count, so parallel calls cannot pass it.
   Images an engine makes with its own tool count toward the same limit.
-- **A day's images**: bots make at most 100 images a day on one installation,
-  counted on disk so a restart does not reset it, starting again at local
-  midnight. There is no setting for it. Avatars made in Settings are not
-  counted; images an engine makes with its own tool are.
+- **No daily limit**: there is no cap on how many images bots make in a day;
+  the per-reply limit above and "Only for a person" below are what hold a bot
+  back.
 - **Only for a person**: `generate_image` makes an image only in a turn a
   person's own message started (or work handed on from one). A routine, a
   webhook, an outside app or a guest's turn is refused with a line the bot
@@ -106,7 +105,7 @@ never dropped silently.
 
 | Provider | Key | Default model | Endpoint |
 | --- | --- | --- | --- |
-| OpenAI | your OpenAI connection (`openai.key`) | `gpt-image-2` | `api.openai.com/v1/images/generations` |
+| OpenAI | your OpenAI connection (`openai.key`) | `gpt-image-2.6-flare` | `api.openai.com/v1/images/generations` |
 | Grok (xAI) | your Grok (xAI) connection (`xai.key`) | `grok-imagine-image-2.0` | `api.x.ai/v1/images/generations` |
 | Gemini | your Gemini key (Google AI Studio): the one saved for voices (`tts.geminiKey`), else the one saved for images | `gemini-2.5-flash-image` | `generativelanguage.googleapis.com/v1beta/openai/images/generations` |
 | OpenRouter | your OpenRouter connection (`openrouter.key`) | `google/gemini-2.5-flash-image` | `openrouter.ai/api/v1/images` |
@@ -158,11 +157,10 @@ The same limits hold:
   the engine with its image tool off (`features.image_generation=false` for
   Codex). Titles, suggested replies and other background calls run with it
   off too.
-- **A day's images**: once today's 50 are made, turns start with the tool off.
 - **Images per reply**: the engine's tool cannot be stopped mid-turn, so an
   image past the limit is already made; it is not attached, and the chat
   shows a line saying why. The same holds for an image from a turn no person
-  started, and for one made after the day's cap was reached during the turn.
+  started.
 - A bot whose person turned off **Images** in its tools gets neither tool.
 
 ## When the backup is used
@@ -183,7 +181,7 @@ block) also stays on the base: OpenMausBot does not retry a refused prompt
 with another provider.
 
 When the backup makes the image, the bot is told why the base did not, such as
-`OpenAI image generation failed (HTTP 401, model gpt-image-2)`. When both fail,
+`OpenAI image generation failed (HTTP 401, model gpt-image-2.6-flare)`. When both fail,
 the error names both reasons.
 
 A provider chosen in Settings makes every image, whatever provider the bot's

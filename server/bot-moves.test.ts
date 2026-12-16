@@ -17,7 +17,7 @@ function waitsFor(settled: string[][]) {
   const dir = mkdtempSync(join(tmpdir(), "omb-bot-moves-"));
   dirs.push(dir);
   return new WaitManager({
-    file: join(dir, "waits.json"), probes: { stamp: async () => null }, sourceAlive: () => true, botBusy: () => false,
+    file: join(dir, "waits.json"), probes: { stamp: async () => null }, sourceAlive: () => true, botBusy: () => false, watchedThreadBusy: () => undefined,
     post: () => true, followUp: () => undefined, showCard: (wait) => `card-${wait.label}`, settleCard: (wait, how) => { settled.push([wait.label, how]); },
   });
 }

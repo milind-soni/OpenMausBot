@@ -467,6 +467,15 @@ export class SessionRegistry {
     return this.sessions.some((session) => session.audience === "guest");
   }
 
+  /** Someone other than the server's own person or a team member may sign in: a guest, or a chat-only device not
+   * shared to the person's own devices, has signed in or holds a code or link that has not expired yet. */
+  guestMaySignIn(): boolean {
+    this.prune();
+    const other = (one: { scopes: Scope[]; audience?: ShareAudience }, member: boolean) =>
+      one.audience === "guest" || (!member && !one.scopes.includes("admin") && one.audience !== "own");
+    return this.sessions.some((session) => other(session, session.teamRole !== undefined)) || this.pairings.some((pairing) => other(pairing, pairing.member !== undefined));
+  }
+
   /** The home network addresses an open link or a session that can still sign in was made for. */
   homeAddresses(): string[] {
     this.prune();
@@ -954,9 +963,7 @@ export class SessionRegistry {
     if (admitted === "removed") throw Object.assign(new Error(userError("serverError.auth.installationRemoved").error), { status: 403, code: "installation_removed" });
   }
 
-  issueStreamTicket(sessionId: string): { ticket: string; expiresAt: number } {
-    return this.issueTicket(sessionId, "events");
-  }
+  issueStreamTicket(sessionId: string): { ticket: string; expiresAt: number } { return this.issueTicket(sessionId, "events"); }
 
   /** A single-use ticket for one connection of `purpose` (session-tickets.ts). `bind.installation`: only a session of that
    * copy of MausBot redeems it. */
@@ -966,9 +973,7 @@ export class SessionRegistry {
   }
 
   /** Whose a stream ticket is, without spending it. */
-  ticketOwner(ticket: string): string | null {
-    return this.tickets.peek(ticket, "events")?.sessionId ?? null;
-  }
+  ticketOwner(ticket: string): string | null { return this.tickets.peek(ticket, "events")?.sessionId ?? null; }
 
   /** Spends a ticket of `purpose` whose session is live. Never renews the session. A ticket of another purpose stays unspent. */
   redeemTicket(ticket: string, purpose: TicketPurpose): { session: SessionRecord; installation?: string } | null {
@@ -990,7 +995,5 @@ export class SessionRegistry {
     return this.ended.reason(entry.tokenHash) ?? "session_unknown";
   }
 
-  redeemStreamTicket(ticket: string): SessionRecord | null {
-    return this.redeemTicket(ticket, "events")?.session ?? null;
-  }
+  redeemStreamTicket(ticket: string): SessionRecord | null { return this.redeemTicket(ticket, "events")?.session ?? null; }
 }

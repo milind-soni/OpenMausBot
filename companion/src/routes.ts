@@ -125,6 +125,10 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   // Display order only; the harness accepts just the departments the device can see.
   { method: "PUT", path: /^\/api\/sidebar-sections\/order$/ },
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/messages$/ },
+  // Next-message suggestions for a conversation the caller reads and may write in, and whether they are on
+  // (routes/suggested-reply.ts).
+  { method: "POST", path: /^\/api\/suggested-reply$/ },
+  { method: "GET", path: /^\/api\/suggested-reply$/ },
   { method: "PATCH", path: /^\/api\/bots\/[\w-]+\/cards\/[\w-]+$/ },
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/respond$/ },
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/interrupt$/ },
@@ -174,6 +178,8 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "PATCH", path: /^\/api\/bots\/[\w-]+\/skills\/[\w-]+$/ },
   { method: "DELETE", path: /^\/api\/bots\/[\w-]+\/skills\/[\w-]+$/ },
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/skill-template$/ },
+  // Read-only: a few requests a bot's new chat offers, written from what the bot is.
+  { method: "GET", path: /^\/api\/bots\/[\w-]+\/quick-actions$/ },
   // The bot's Data, read-only: the sheet and tables, a page of rows (a POST
   // only for its body), a chart card's picture. Running SQL stays on the host.
   { method: "GET", path: /^\/api\/bots\/[\w-]+\/data$/ },
@@ -234,6 +240,15 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "GET", path: /^\/api\/threads\/[\w-]+\/messages\/[\w-]+\/app(?:\/download)?$/ },
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/apps\/[\w-]+\/rpc$/ },
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/apps\/[\w-]+\/context$/ },
+  // Dashboards on the phone: the apps the person saved and the sites their bots put online, read only.
+  // The server lists only what this viewer may see; renaming, pinning, deleting and taking down stay on the computer.
+  { method: "GET", path: /^\/api\/local-apps$/ },
+  { method: "GET", path: /^\/api\/local-apps\/la_[A-Za-z0-9_-]{16}\/app$/ },
+  { method: "GET", path: /^\/api\/published-apps$/ },
+  // The widgets bots pinned for the home screen, and removing one from the phone; the server lists only what this
+  // viewer may see and removes only for someone who may edit the bot.
+  { method: "GET", path: /^\/api\/home-widgets$/ },
+  { method: "DELETE", path: /^\/api\/home-widgets\/hw[A-Za-z0-9]{6,32}$/ },
   MESSAGE_FILE_ROUTE,
   { method: "POST", path: /^\/api\/threads\/[\w-]+\/messages\/[\w-]+\/reactions$/ },
   { method: "GET", path: /^\/api\/threads\/[\w-]+\/export$/ },

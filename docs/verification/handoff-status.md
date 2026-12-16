@@ -29,3 +29,25 @@ through working, waiting on Writer and done while Coder's work conversation show
 
 **What it does not prove:** phones (they show the row's English words), and a Team Cloud end to end (the unit
 tests cover its names and the private case).
+
+## Recovering a missed completion
+
+`assignment_status` without an id and `list_threads` include up to five child
+assignments settled within seven days, newest first, with completion state,
+finish time and a result preview of at most 240 characters. They read the
+durable assignments without taking an inbox item or scheduling another turn.
+Only hand-offs requested by the calling bot in this conversation appear;
+another conversation's work and a teammate's nested hand-offs stay out. Current
+team access still applies, and `list_threads` also withholds results from
+threads the caller cannot read. Use an assignment id for its full result.
+
+```sh
+pnpm exec vitest run server/assignment-recent.test.ts server/routes/internal-threads.test.ts server/drivers/agents-proxy.test.ts server/drivers/agents-catalog-wire.test.ts
+pnpm exec vitest run server/thread-aware-bots.e2e.test.ts -t "recovers a completed handoff"
+pnpm exec vitest run server/runtime-paths.e2e.test.ts -t "R5 an external runtime"
+```
+
+The server checks use disposable homes and fake engines. One holds the parent
+turn open while its child finishes, then recovers the result before its wake
+runs and verifies another conversation cannot list it. The other reads a
+polling runtime's completed result again after restarting the isolated server.

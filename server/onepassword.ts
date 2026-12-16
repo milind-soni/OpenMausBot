@@ -247,6 +247,8 @@ export class OnePasswordLogins implements VaultProvider {
   private vaults: Array<Omit<OnePasswordVault, "bots">> = [];
   private itemCount = 0;
   private refreshedAt: number | null = null;
+  /** When the last miss-driven read finished, which bounds how often one may read again. */
+  private missRefreshedAt: number | null = null;
   private error: string | undefined;
   private refreshing: Promise<OnePasswordStatus> | null = null;
   private readonly lastUsed = new Map<string, number>();
@@ -389,6 +391,7 @@ export class OnePasswordLogins implements VaultProvider {
     this.vaults = [];
     this.itemCount = 0;
     this.refreshedAt = null;
+    this.missRefreshedAt = null;
     this.error = undefined;
     this.lastUsed.clear();
   }
@@ -396,6 +399,17 @@ export class OnePasswordLogins implements VaultProvider {
   async fresh(): Promise<void> {
     if (!this.token()) return;
     if (this.refreshedAt === null || this.now() - this.refreshedAt > STALE_MS) await this.refresh();
+  }
+
+  /** One more read when a fill found no candidate on the page, so a login added to a vault since the last load is found
+   * on the next fill instead of answered "No saved login"; at most once per STALE_MS, since a service account's
+   * requests are limited by the day. */
+  async refreshOnMiss(): Promise<void> {
+    if (!this.token()) return;
+    const at = this.missRefreshedAt;
+    if (at !== null && this.now() - at < STALE_MS) return;
+    await this.refresh();
+    this.missRefreshedAt = this.now();
   }
 
   private lastUsedOf(itemId: string): { lastUsedAt?: number } {

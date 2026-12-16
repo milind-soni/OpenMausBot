@@ -4,7 +4,7 @@
 import { randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
 
-import { redactSecretsInText } from "./redact.ts";
+import { maskValueAtEnd, redactSecretsInPrefix, redactSecretsInText } from "./redact.ts";
 
 const MB = 1_048_576;
 // Random base64url can hold a real key's shape after a dash or underscore (`-sk-…`, `_ghp_…`), which redaction masks by
@@ -80,5 +80,101 @@ describe("redactSecretsInText: names, schemes, JWTs and key blocks of any length
       .toBe(`a -----BEGIN RSA PRIVATE KEY-----\n«redacted 11 chars»\n-----END RSA PRIVATE KEY----- b -----BEGIN RSA PRIVATE KEY-----\n«redacted 12 chars»\n-----END RSA PRIVATE KEY----- c`);
     const open = "-----BEGIN PRIVATE KEY-----\nMIIEnoend";
     expect(redactSecretsInText(open)).toBe(open);
+  });
+});
+
+describe("redactSecretsInPrefix: a secret the cut left unterminated", () => {
+  // The trace title keeps only the first characters of a message, so a pattern that needs its closing token (an END
+  // line, the third dot, the `@` after a URL password) finds nothing and the opening stands as readable key material.
+  it("masks a private key block whose END line is past the cut", () => {
+    const block = `-----BEGIN RSA PRIVATE KEY-----\n${"MIIEkeybody".repeat(40)}`;
+    const out = redactSecretsInPrefix(block);
+    expect(out).toContain("«redacted");
+    expect(out).not.toContain("MIIEkeybody");
+    // The whole text, where the END line is still absent, is unchanged: the caller that cut keeps the mask.
+    expect(redactSecretsInText(block)).toBe(block);
+  });
+
+  it("masks a URL password whose `@` is past the cut", () => {
+    const url = `https://admin:${"hunter2".repeat(40)}`;
+    expect(redactSecretsInText(url)).toBe(url);
+    expect(redactSecretsInPrefix(url)).toBe(`https://admin:«redacted ${"hunter2".repeat(40).length} chars»`);
+  });
+
+  it("masks a JWT the cut left with fewer than three parts", () => {
+    const jwt = `eyJhbGciOiJIUzI1NiJ9.${"A".repeat(300)}.${"B".repeat(4)}`;
+    expect(redactSecretsInText(jwt)).toBe(jwt);
+    expect(redactSecretsInPrefix(jwt)).toBe(`«redacted ${jwt.length} chars»`);
+    // A run the cut ends mid-part, with only the first dot.
+    const two = `eyJ${"h".repeat(40)}.${"p".repeat(200)}`;
+    expect(redactSecretsInPrefix(two)).toBe(`«redacted ${two.length} chars»`);
+  });
+
+  it("masks a URL password whose scheme is uppercase", () => {
+    const url = `HTTPS://admin:${"hunter2".repeat(40)}`;
+    expect(redactSecretsInPrefix(url)).toBe(`HTTPS://admin:«redacted ${"hunter2".repeat(40).length} chars»`);
+  });
+
+  it("masks a quoted assignment whose closing quote is past the cut", () => {
+    const value = "v".repeat(80);
+    expect(redactSecretsInText(`api_key="${value}"`)).toBe(`api_key="«redacted ${value.length} chars»"`);
+    // No closing quote to match: the whole-text pattern finds nothing, the prefix one keeps the value masked.
+    expect(redactSecretsInText(`api_key="${value}`)).toBe(`api_key="${value}`);
+    expect(redactSecretsInPrefix(`api_key="${value}`)).toBe(`api_key="«redacted ${value.length} chars»`);
+  });
+
+  it("masks a URL password before a JWT-shaped run inside it can hide the opening", () => {
+    const password = `hunter2-eyJ${"a".repeat(300)}`;
+    const url = `https://admin:${password}`;
+    // The password is masked whole, not just from the `eyJ` run onward.
+    expect(redactSecretsInPrefix(url)).toBe(`https://admin:«redacted ${password.length} chars»`);
+    expect(redactSecretsInPrefix(url)).not.toContain("hunter2");
+  });
+
+  it("does not read a port as a URL password", () => {
+    expect(redactSecretsInPrefix("Open http://localhost:3000")).toBe("Open http://localhost:3000");
+    expect(redactSecretsInText("Open http://localhost:3000")).toBe("Open http://localhost:3000");
+  });
+
+  it("masks a quoted flag or assignment whose closing quote is past the cut", () => {
+    const value = "v".repeat(80);
+    // A closing quote that is present is kept, whether the value was masked by the whole-text pattern or the tail.
+    expect(redactSecretsInPrefix(`--token "${value}"`)).toBe(`--token "«redacted 80 chars»"`);
+    expect(redactSecretsInPrefix(`SERVICE_KEY="${value}"`)).toBe(`SERVICE_KEY="«redacted 80 chars»"`);
+    // The cut dropped it: only the opening stands, and the value behind it is masked.
+    expect(redactSecretsInPrefix(`--password "${value}`)).toBe("--password \"«redacted 80 chars»");
+    // A quote in prose opens nothing: no secret name or flag precedes it.
+    expect(redactSecretsInPrefix(`She said "I will pay v4.0 tomorrow" and left`)).toBe(`She said "I will pay v4.0 tomorrow" and left`);
+  });
+
+  it("masks an unfinished private key block the whole-text path deliberately leaves", () => {
+    const open = `-----BEGIN PRIVATE KEY-----\n${"MIIEkeybody".repeat(4)}`;
+    expect(redactSecretsInText(open)).toBe(open);
+    const masked = redactSecretsInPrefix(open);
+    expect(masked).toContain("«redacted");
+    expect(masked).not.toContain("MIIEkeybody");
+  });
+
+  it("leaves ordinary text and a complete secret as the whole-text redaction does", () => {
+    expect(redactSecretsInPrefix("Tidy the CRM please")).toBe("Tidy the CRM please");
+    const whole = "why does api_key=sk-ant-oat01-abcdefghijklmnop fail?";
+    expect(redactSecretsInPrefix(whole)).toBe(redactSecretsInText(whole));
+    expect(redactSecretsInPrefix(whole)).toContain("«redacted");
+  });
+});
+
+describe("maskValueAtEnd: a held value the cut left half shown", () => {
+  const password = "AbCdEf0123456789".repeat(4);
+  it("masks the longest prefix of the value the text ends with", () => {
+    expect(maskValueAtEnd(`Check ${password}`, password)).toBe("Check ••••••");
+    // The cut kept only the first forty characters of it.
+    expect(maskValueAtEnd(password.slice(0, 40), password)).toBe("••••••");
+    // A shorter tail than the eight-character floor is not treated as a secret, as the scrub does not.
+    expect(maskValueAtEnd(password.slice(0, 7), password)).toBe(password.slice(0, 7));
+  });
+  it("leaves text the value does not end", () => {
+    expect(maskValueAtEnd("Tidy the CRM please", password)).toBe("Tidy the CRM please");
+    // Masking by prefix is for an ending: the value at the start is the holder's own `scrub`, which runs first.
+    expect(maskValueAtEnd(`${password} and more`, password)).toBe(`${password} and more`);
   });
 });

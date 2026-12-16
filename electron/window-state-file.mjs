@@ -2,6 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
+import { pageOf } from "./place-page.mjs";
 
 const require = createRequire(import.meta.url);
 const { parseWindowState } = require("./window-state.cjs");
@@ -45,7 +46,7 @@ export function createWindowStateFile({ file, log = () => {} }) {
     win.on("move", schedule);
     const pushMaximized = () => {
       try {
-        if (!win.isDestroyed()) win.webContents.send("window:maximized-changed", win.isMaximized());
+        if (!win.isDestroyed()) pageOf(win).send("window:maximized-changed", win.isMaximized());
       } catch {}
     };
     win.on("maximize", pushMaximized);
