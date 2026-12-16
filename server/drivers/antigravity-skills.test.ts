@@ -17,7 +17,7 @@ function fixture(name: string) {
 }
 
 describe("Antigravity skill staging", () => {
-  // #8455: the native CLI refuses every read under its app-data folder; agy_acp_server reads only there in the profile.
+  // The native CLI refuses every read under its app-data folder; agy_acp_server reads only there in the profile.
   it.each([
     [true, ["omb-skills"]],
     [false, ["antigravity-acp", "omb-skills"]],

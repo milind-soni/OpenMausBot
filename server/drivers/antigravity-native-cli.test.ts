@@ -444,7 +444,7 @@ describe.skipIf(WINDOWS)("a native CLI set as the engine's own path", () => {
     expect(JSON.parse(readFileSync(`${fake.dump}.initialize.json`, "utf8")).clientInfo).toEqual({ name: "openmausbot", version: "0.0.0" });
   }, 90_000);
 
-  // #8455: the CLI refuses every read under its app-data folder, so a skill staged there could never be read.
+  // The CLI refuses every read under its app-data folder, so a skill staged there could never be read.
   it("stages a turn's skills outside the CLI's app-data folder, from the first turn on", async () => {
     const fake = cli();
     const skill = join(fake.directory, "skills", "report");

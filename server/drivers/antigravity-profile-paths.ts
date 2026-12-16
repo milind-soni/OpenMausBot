@@ -10,7 +10,7 @@ export function antigravitySessionOutputDirectory(profile: string, sessionId: st
   return join(realpathSync.native(profile), ANTIGRAVITY_APP_DATA_DIR, "brain", sessionId, ".system_generated");
 }
 
-/** Where staged skills go, by runtime (#8455). agy_acp_server's pre-tool hook lets the agent read only the turn's folder,
+/** Where staged skills go, by runtime. agy_acp_server's pre-tool hook lets the agent read only the turn's folder,
  * antigravity-acp and its own skill folders. Google's native CLI refuses every read under its app-data folder ("Matches
  * hardcoded system protection boundary rule") but reads the rest of the profile. Neither discovers skills in either. */
 function antigravitySkillsDirectory(profile: string, nativeCli: boolean): string {
