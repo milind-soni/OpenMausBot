@@ -9,6 +9,7 @@ import type { RequestAuth } from "../request-auth.ts";
 import { createBoardRoutes, type BoardPerson } from "../routes/board.ts";
 import { createBoardToolRoutes } from "../routes/board-tools.ts";
 import { conversationLanguage, serverLine } from "../server-lines.ts";
+import type { TeamFiles } from "../host/team-files.ts";
 import type { Store } from "../store.ts";
 import { createBoardDispatcher, type BoardBrief } from "./dispatcher.ts";
 import { createBoard } from "./host.ts";
@@ -19,6 +20,7 @@ const BRIEF_TEXT_MAX = 2_000;
 
 export interface TeamBoardDeps {
   dataDir: string;
+  files?: TeamFiles | null;
   /** A Team Cloud: the board exists only there. */
   team: boolean;
   store: Pick<Store, "group" | "groups" | "groupByThread" | "groupTaskByThread" | "createGroupTask" | "patchGroupTask" | "appendMessage" | "messagesFor" | "bot" | "onChange">;
@@ -46,6 +48,8 @@ export interface TeamBoardDeps {
   /** The team's departments, by name. */
   departments?(): readonly string[];
   /** A teammate by name or address who can see the room, or why not (team-messages.ts `personFor`). */
+  candidates?(groupId: string): Array<{ email: string; key: string; name: string }>;
+  notifyWork?(threadId: string, key: string, title: string): void;
   teammate?(raw: string, groupId: string): { key: string; name: string } | { error: string };
   /** Multiplies the dispatcher's waits and a later's minute; only tests set it (OMB_BOARD_TIME_SCALE, up to 1,000). */
   timeScale?: number;
@@ -73,6 +77,11 @@ export function createTeamBoard(deps: TeamBoardDeps) {
   });
   board.onChange((change) => deps.broadcast({ kind: "board.item", ...change } satisfies BoardItemFrame));
   const line = (threadId: string, key: Parameters<typeof serverLine>[1], params?: Record<string, string | number>) => serverLine(conversationLanguage(threadId), key, params);
+  board.onChange(({ threadId, item }) => {
+    if (!item?.handoff || item.state !== "ready" || !item.forPerson || item.handoff.phase === "accepted") return;
+    const key = item.handoff.phase === "review" ? "server.board.review" : "server.board.assignment";
+    deps.notifyWork?.(threadId, item.forPerson.key, line(threadId, key, { title: item.title }));
+  });
   const botName = (botId: string) => store.bot(botId)?.name ?? botId;
 
   /** The bot's first line for an item: its title, its thread's first line, what its needs came to, and how to finish. */
@@ -80,7 +89,9 @@ export function createTeamBoard(deps: TeamBoardDeps) {
     const { item, botId } = given;
     if (given.kind === "wake") return line(item.threadId, "server.board.wake", { bot: botName(botId), title: item.title, note: given.note });
     const first = store.messagesFor(item.threadId).find((message) => message.kind === "text" && message.text?.trim())?.text?.trim() ?? item.title;
-    const text = first.length > BRIEF_TEXT_MAX ? `${first.slice(0, BRIEF_TEXT_MAX - 1)}…` : first;
+    const original = first.length > BRIEF_TEXT_MAX ? `${first.slice(0, BRIEF_TEXT_MAX - 1)}…` : first;
+    const feedback = item.handoff?.deliveries.at(-1)?.feedback;
+    const text = feedback ? original + "\n\n" + line(item.threadId, "server.board.revise", { feedback }) : original;
     const needs = item.needs.map((id) => board.get(id)).filter((need): need is BoardItem => Boolean(need))
       .map((need) => `- ${need.title}: ${need.result ?? need.state}`);
     const body = line(item.threadId, "server.board.brief", { bot: botName(botId), title: item.title, text });
@@ -135,7 +146,9 @@ export function createTeamBoard(deps: TeamBoardDeps) {
 
   const routes = createBoardRoutes({
     board, on,
+    files: deps.files,
     person: deps.person,
+    candidates: deps.candidates,
     visible: deps.visible,
     room: (groupId) => {
       const room = store.group(groupId);
@@ -200,7 +213,7 @@ export function createTeamBoard(deps: TeamBoardDeps) {
     /** A person closed a room thread: a piece that was theirs is done. */
     closed(threadId: string, person: string): void {
       const item = board.get(threadId);
-      if (item?.forPerson && isOpen(item.state)) board.move(threadId, { move: "done" }, { kind: "person", person });
+      if (item?.forPerson && !item.handoff && isOpen(item.state)) board.move(threadId, { move: "done" }, { kind: "person", person });
     },
     start(): void {
       dispatcher.start();

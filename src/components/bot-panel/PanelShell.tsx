@@ -1,3 +1,4 @@
+import { moveTab } from "@/lib/tab-list-keys";
 import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { Settings, X } from "lucide-react";
 
@@ -166,6 +167,7 @@ export function BotPanel({ bot, derived, linkedSection, onClose }: {
             </div>
             <div
               role="tablist"
+              onKeyDown={moveTab}
               aria-label={t("botSettings.simple.tabs")}
               className="sticky top-0 z-[1] -mx-4 mt-[15px] flex justify-center bg-app px-4 pb-2.5 pt-1 after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-3 after:bg-linear-to-b after:from-app after:to-transparent"
             >
@@ -176,10 +178,12 @@ export function BotPanel({ bot, derived, linkedSection, onClose }: {
                   type="button"
                   role="tab"
                   aria-selected={tab === id}
+                  tabIndex={tab === id ? 0 : -1}
+                  title={t(TAB_LABEL[id])}
                   data-panel-tab={id}
                   onClick={() => openTab(id)}
                   className={cn(
-                    "h-[26px] min-w-0 shrink truncate rounded-full px-3 text-[13px] leading-[18px] transition-colors",
+                    "h-[26px] min-w-0 shrink truncate rounded-full px-3 text-[13px] leading-[18px] transition-colors motion-reduce:transition-none",
                     tab === id ? "bg-ink/[0.1] font-medium text-ink" : "text-ink-secondary hover:text-ink",
                   )}
                 >

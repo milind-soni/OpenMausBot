@@ -2146,13 +2146,13 @@ body {
 }
 [data-settings-look] [data-switch] > span {
   top: 2px;
-  left: 2px;
+  inset-inline-start: 2px;
   width: 16px;
   height: 16px;
   transition-duration: 150ms;
 }
 [data-settings-look] [data-switch][aria-checked="true"] > span {
-  left: 14px;
+  inset-inline-start: 14px;
 }
 /* One button family in Settings: 28 tall pills, 13/20 500; secondary on a 5% ink fill. */
 [data-settings-look] .ui-button {
@@ -2233,6 +2233,23 @@ body {
     width: 100%;
     max-width: none;
   }
+}
+@media (hover: none), (pointer: coarse) {
+  [data-settings-look] :is(.ui-button, .ui-icon-button, .settings-quiet, [data-look="select"], [data-settings-segmented] > button) {
+    min-height: 40px;
+  }
+  [data-settings-look] .ui-icon-button { min-width: 40px; }
+  [data-settings-look] [data-settings-segmented] { min-height: 44px; }
+  [data-settings-look] [data-switch]::before {
+    content: "";
+    position: absolute;
+    inset: -12px -6px;
+  }
+}
+[data-settings-rows][data-settings-icons]:dir(rtl) > :nth-child(n + 2 of :where(:not([hidden]))):not(.contents),
+[data-settings-rows][data-settings-icons]:dir(rtl) > .contents:nth-child(n + 2 of :where(:not([hidden]))) > :first-child,
+[data-settings-rows][data-settings-icons]:dir(rtl) > .contents > :nth-child(n + 2 of :where(:not([hidden]))):not(.contents) {
+  background-position: right 60px top 0;
 }
 /* Narrow Midnight remaps the app's surfaces for the phone layout; Settings keeps the desktop sheet and card colours. */
 @media (max-width: 767.98px) {
@@ -2648,6 +2665,30 @@ body {
   scrollbar-width: none;
 }
 
+.ui-progress-value, .ui-browser-load { transform-origin: left; }
+:is(.ui-progress-value, .ui-browser-load):dir(rtl) { transform-origin: right; }
+
+.ui-browser-load { opacity: 0; }
+.ui-browser-load[data-loading="true"] { opacity: 1; transform: scaleX(0.67); }
+
+@keyframes browser-load-start {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(0.67); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduced-motion="true"]) {
+    .ui-progress-value { transition: transform 200ms ease-out; }
+    .ui-browser-load { transition: transform 160ms ease-out, opacity 120ms ease-out 60ms; }
+    .ui-browser-load[data-loading="true"] {
+      transition: none;
+      animation: browser-load-start 240ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .cloud-checklist-row { transition: background-color 120ms ease-out; }
+    .cloud-plan-details:not([hidden]) { animation: fade-in 120ms ease-out; }
+  }
+}
+
 @keyframes panel-in {
   from { transform: translateX(28px); opacity: 0; }
   to { transform: translateX(0); opacity: 1; }
@@ -2930,6 +2971,18 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
   to { opacity: 1; transform: none; }
 }
 .animate-icon-morph { animation: icon-morph-in 140ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+:root:is([data-skin="daylight"], [data-skin="classic-daylight"]) [data-sidebar] {
+  --color-panel: #f2f2f2;
+  --color-raised: #dedede;
+  --color-ink: #191919;
+  --color-ink-secondary: #555;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  [data-section-chevron="open"] { opacity: 0; }
+  :is([data-section], [data-place-header], [data-sidebar-recent]):is(:hover, :has(:focus-visible)) [data-section-chevron] { opacity: 1; }
+}
+
 .chevron-turn { transition: rotate 150ms cubic-bezier(0.22, 1, 0.36, 1), transform 150ms cubic-bezier(0.22, 1, 0.36, 1); }
 .turn-now-toggle {
   display: flex;
@@ -4254,17 +4307,6 @@ button:disabled.bg-danger {
 :root[data-reduced-motion="true"] .teams-card-in,
 :root[data-reduced-motion="true"] .teams-face-in {
   animation: none !important;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .chat-run-log-actions {
-    animation: chat-run-log-reveal 160ms ease-out both;
-  }
-}
-
-@keyframes chat-run-log-reveal {
-  from { opacity: 0; transform: translateX(-0.375rem); }
-  to { opacity: 1; transform: translateX(0); }
 }
 
 /* The chat backdrop (GlassScrollFrame's ChatBackdrop) is a theme's to paint and animate; with reduced motion asked for,
