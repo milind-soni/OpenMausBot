@@ -31,7 +31,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import { AcpReportedFailure } from "./acp/failure-words.ts";
-import { engineFailure } from "./engine-errors.ts";
+import { engineFailure, limitQuietMs } from "./engine-errors.ts";
 
 // CORTEX_STEP_TYPE_ERROR_MESSAGE in the native trajectory.
 const ERROR_STEP_TYPE = 17;
@@ -172,8 +172,11 @@ export function antigravityLimitFacts(model: string | undefined, known: Iterable
 function usageLimit(provider: string, text: string, now: number, timeZone?: string, model?: string): AcpReportedFailure {
   const resetsAt = resetAtFrom(text, now);
   const allowance = antigravityAllowanceLabel(model);
-  const failure = engineFailure(provider, "", { kind: "usage_limit", status: null, resetsAt, timeZone, ...(allowance ? { allowance } : {}) })!;
-  return new AcpReportedFailure({ ...failure, ...(resetsAt === undefined ? {} : { limitResetsAt: resetsAt }) }, true);
+  // A 429 whose wait is shorter than an engine retries on its own is a per-minute rate limit, not an exhausted
+  // quota: an account with tokens left must not be told its usage limit is used up (issue 9818).
+  const limit = QUOTA_EXHAUSTED.test(text) || resetsAt === undefined || resetsAt - now > limitQuietMs();
+  const failure = engineFailure(provider, "", { kind: limit ? "usage_limit" : "rate_limit", status: null, resetsAt, timeZone, ...(allowance ? { allowance } : {}) })!;
+  return new AcpReportedFailure({ ...failure, ...(resetsAt === undefined ? {} : { limitResetsAt: resetsAt }) }, limit);
 }
 
 /** Reorders STATUS_ERROR's groups to API_ERROR's: HTTP status, message, status name. */
