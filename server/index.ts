@@ -5334,7 +5334,7 @@ const routineReviewGate = createRoutineReviewGate({ statePath: join(DATA_DIR, "s
       source: learnSource(REVIEW_SOURCE),
     });
     if ("error" in staged) return { ok: false, error: staged.error };
-    if (direct === "propose") { const room = skillProposalPersistence(botId, threadId); if (!room.ok) { rejectStagedSkillWrite(botId, staged.id); return { ok: false, error: room.error }; } const card = appendSkillRequestCard({ botId, threadId, staged }); appendDecision(DATA_DIR, { threadId, requestId: card.requestId, botId, botName: bot.name, tool: "stage_skill", summary: card.summary, decision: "card-shown", source: "skill" }); return { ok: true }; }
+    if (direct === "propose") { const room = skillProposalPersistence(botId, threadId); if (!room.ok) { rejectStagedSkillWrite(botId, staged.id); return { ok: false, error: room.error }; } const card = appendSkillRequestCard({ botId, threadId, staged, postTurnReview: true }); appendDecision(DATA_DIR, { threadId, requestId: card.requestId, botId, botName: bot.name, tool: "stage_skill", summary: card.summary, decision: "card-shown", source: "skill" }); return { ok: true }; }
     const applied = applyOwnStagedSkill(bot, threadId, staged, direct);
     return "error" in applied ? { ok: false, error: applied.error } : { ok: true };
   },
@@ -11107,7 +11107,7 @@ function appendSkillRequestCard(args: {
     referencesSha256?: string;
     warnings: string[];
   };
-} & Pick<SkillRequestCardData, "shared">): { requestId: string; summary: string } {
+} & Pick<SkillRequestCardData, "shared" | "postTurnReview">): { requestId: string; summary: string } {
   const copy = skillCardCopy(args.staged);
   const payload = skillRequestData(args), requestId = payload.requestId;
   const from = store.bot(args.botId);
@@ -11125,7 +11125,7 @@ function appendSkillRequestCard(args: {
       } : {}),
       requestId,
       tool: copy.tool,
-      skillRequest: payload,
+      skillRequest: args.postTurnReview ? { ...payload, postTurnReview: true } : payload,
     },
   });
   return {
