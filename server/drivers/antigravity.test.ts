@@ -10,6 +10,7 @@ import { recentTurnStarts } from "../perf/turn-starts.ts";
 import { TurnNotStartedError, type ProviderInstance } from "../contracts.ts";
 import { recordEvents, type EventRecorder } from "../testing/events.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
+import { lightModelFor } from "../suggested-reply/light-model.ts";
 import * as procs from "../procs.ts";
 import { botBox } from "../bot-box/box.ts";
 import { dialRelay, openBoxRelay } from "../bot-box/relay.ts";
@@ -839,6 +840,34 @@ describe("Antigravity driver over shared ACP", () => {
     expect(antigravityPermissionMode(false, "full")).toBe("yolo");
     expect(antigravityPermissionMode(true)).toBe("yolo");
     expect(antigravityPermissionMode(true, "edits")).toBe("yolo");
+  });
+
+  it("sends the selected Hydrogen model to the Antigravity background prompt", async () => {
+    ensureDirs();
+    const fake = fakeRuntime();
+    const dump = join(fake.directory, "dump.json");
+    const instanceId = "antigravity-hydrogen-background";
+    const tokenDirectory = join(antigravityProfileDirectory(instanceId), "antigravity-acp");
+    mkdirSync(tokenDirectory, { recursive: true });
+    writeFileSync(join(tokenDirectory, "acp_token.json"), "{}", { mode: 0o600 });
+    instance = await AntigravityDriver.create({
+      instanceId, displayName: "Antigravity", enabled: true, config: { cli: fake.executable, fullAuto: false },
+      environment: {
+        FAKE_ACP_AUTH_METHOD: "oauth-personal", FAKE_ACP_MODELS: "gemini-4-neon,gemini-4-carbon,gemini-4-hydrogen",
+        FAKE_ACP_MODES: "default,yolo,auto_edit", FAKE_ACP_TEXT_REPLY: "Send it to Priya too", FAKE_ACP_DUMP: dump,
+      },
+    });
+    await instance.refreshModels!();
+    const light = lightModelFor(instance);
+    expect(light).toEqual({ model: "gemini-4-hydrogen", call: "background" });
+    expect(await instance.generateMemoryText!("Suggest the next message.", {
+      model: light!.model, fallback: { model: light!.model, refused: new Set(), onRefused: () => {} }, timeoutMs: 10_000,
+    })).toBe("Send it to Priya too");
+    const prompts = readFileSync(`${dump}.prompts.jsonl`, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    expect(prompts).toEqual([expect.objectContaining({ model: "gemini-4-hydrogen" })]);
+    const session = JSON.parse(readFileSync(`${dump}.session.json`, "utf8"));
+    expect(session.mcpServers).toEqual([]);
+    expect(existsSync(session.cwd)).toBe(false);
   });
 
   it("returns staging failures as rejected promises before dispatch", async () => {
