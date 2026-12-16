@@ -513,8 +513,7 @@ export interface AppState {
   liveCallVersion: number;
   liveCallLookupSeq: number;
   selectedId: string;
-  directPeer?: string;
-  activeView: "team-bots" | "direct" | "chat" | "team-map" | "routines" | "files" | "web-panel" | "published-apps" | "team-files" | "announcements" | "skill-burgers" | "skills";
+  directPeer?: string; activeView: "team-bots" | "direct" | "chat" | "team-map" | "routines" | "files" | "web-panel" | "published-apps" | "team-files" | "announcements" | "skill-burgers" | "skills";
   /** Folders a finished move left on this computer, for Files to offer sharing. */
   filesSuggest: string[] | null; webPanelId?: string; skillsFocusBotId?: string | null;
   routines: Routine[]; routineRunLimits?: RoutineRunLimits;
@@ -954,10 +953,8 @@ function reduceApp(state: AppState, action: Action): AppState {
     case "forkPanelMessage": case "forkPanelActive": case "closeForkPanel":
       return reduceForkPanel(state, action);
     case "showTeamBots": case "showDirect":
-      return state.config?.team ? {
-        ...state, activeView: action.type === "showDirect" ? "direct" : "team-bots", directPeer: action.type === "showDirect" ? action.peer : undefined, forkPanel: null, settingsOpen: false,
-        computerOpen: false, inspectorOpen: false, activityOpen: false, notificationsOpen: false, appSettingsOpen: false, pluginsOpen: false,
-      } : state;
+      return state.config?.team ? { ...state, activeView: action.type === "showDirect" ? "direct" : "team-bots", directPeer: action.type === "showDirect" ? action.peer : undefined, forkPanel: null, settingsOpen: false,
+        computerOpen: false, inspectorOpen: false, activityOpen: false, notificationsOpen: false, appSettingsOpen: false, pluginsOpen: false } : state;
     case "showTeamMap":
     case "showFiles": case "showWebPanel": case "showPublishedApps": case "showSkillBurgers": case "showTeamFiles": case "showAnnouncements": case "showSkills":
       return {
@@ -2536,13 +2533,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         case "createGroup":
           api(`/api/groups`, {
             method: "POST",
-            body: JSON.stringify({
-              memberIds: action.memberIds,
-              peopleOnly: action.peopleOnly,
-              name: action.name,
-              section: action.section,
-              setup: action.setup,
-            }),
+            body: JSON.stringify({ memberIds: action.memberIds, peopleOnly: action.peopleOnly, name: action.name, section: action.section, setup: action.setup }),
           })
             .then(({ group }) => {
               rawDispatch({ type: "groupPatched", group });

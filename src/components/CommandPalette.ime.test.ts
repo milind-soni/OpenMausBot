@@ -51,11 +51,35 @@ function type(input: HTMLInputElement, value: string) {
   });
 }
 
-function press(input: HTMLInputElement, key: string, init: KeyboardEventInit = {}) {
+function press(input: HTMLElement, key: string, init: KeyboardEventInit = {}) {
   flushSync(() => input.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init })));
 }
 
 const dialog = () => document.querySelector('[role="dialog"]');
+
+it("contains keyboard focus, announces the selected result and returns focus on close", () => {
+  const opener = document.createElement("button");
+  document.body.append(opener);
+  opener.focus();
+  const input = open();
+  expect(document.activeElement).toBe(input);
+  expect(host.contains(dialog())).toBe(false);
+  expect(input.getAttribute("role")).toBe("combobox");
+  const selected = () => document.getElementById(input.getAttribute("aria-activedescendant")!);
+  expect(selected()?.getAttribute("aria-selected")).toBe("true");
+  const first = selected();
+  press(input, "ArrowDown");
+  expect(selected()).not.toBe(first);
+  const close = dialog()!.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!;
+  press(input, "Tab", { shiftKey: true });
+  expect(document.activeElement).toBe(close);
+  press(close, "Tab");
+  expect(document.activeElement).toBe(input);
+  flushSync(() => close.click());
+  expect(dialog()).toBeNull();
+  expect(document.activeElement).toBe(opener);
+  opener.remove();
+});
 
 describe("Command palette with an input method", () => {
   it.each([

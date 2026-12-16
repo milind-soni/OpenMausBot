@@ -1,8 +1,8 @@
 import { useRef } from "react";
-import { imeComposing } from "@/lib/send-key";
-import { Blocks, FolderOpen, Hamburger, LayoutGrid, Rocket, Search, UsersRound, X, Zap } from "lucide-react";
+import { Blocks, FolderOpen, Hamburger, LayoutGrid, Rocket, Search, Sparkles, UsersRound, X, Zap } from "lucide-react";
 
 import { useCloudFilesReady } from "@/lib/cloud-files";
+import { imeComposing } from "@/lib/send-key";
 import { t } from "@/lib/i18n";
 import { useFeature } from "@/lib/use-feature";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
@@ -15,9 +15,9 @@ import { UpdateIndicator } from "./UpdateIndicator";
 
 /** The phone's bottom bar: a round button for the tools that are rows in the desktop sidebar, and a search pill. */
 export function SidebarPhoneBar({ query, onQuery }: { query: string; onQuery: (query: string) => void }) {
-  const input = useRef<HTMLInputElement>(null);
   const { activeView, pluginsOpen } = useStoreSelector((state) => ({ activeView: state.activeView, pluginsOpen: state.pluginsOpen }), sameFields);
   const dispatch = useStoreDispatch();
+  const input = useRef<HTMLInputElement>(null);
   const automationsNeedYou = useAutomationsNeedYou();
   const filesReady = useCloudFilesReady();
   const skillBurger = useFeature("skillBurger");
@@ -29,6 +29,13 @@ export function SidebarPhoneBar({ query, onQuery }: { query: string; onQuery: (q
       active: activeView === "routines",
       attention: automationsNeedYou,
       onSelect: () => dispatch({ type: "showRoutines", view: "list" }),
+    },
+    {
+      key: "skills",
+      label: t("sidebar.nav.skills"),
+      icon: <Sparkles size={18} />,
+      active: activeView === "skills",
+      onSelect: () => dispatch({ type: "showSkills" }),
     },
     {
       key: "team-map",
@@ -83,11 +90,12 @@ export function SidebarPhoneBar({ query, onQuery }: { query: string; onQuery: (q
             </span>
           )}
         />
-        <div className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-full border border-hairline bg-card ps-3.5 pe-1.5 text-ink-secondary focus-within:border-focus">
+        <div className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-full border border-hairline bg-card ps-3 pe-0.5 text-ink-secondary focus-within:border-focus">
           <Search size={17} aria-hidden="true" className="shrink-0" />
           <input
             ref={input}
-            dir="auto"
+            data-sidebar-search=""
+            dir={query ? "auto" : undefined}
             value={query}
             onChange={(event) => onQuery(event.target.value)}
             onKeyDown={(event) => {
@@ -107,7 +115,7 @@ export function SidebarPhoneBar({ query, onQuery }: { query: string; onQuery: (q
               type="button"
               onClick={() => { onQuery(""); input.current?.focus(); }}
               aria-label={t("sidebar.searchClear")}
-              className="flex size-7 shrink-0 items-center justify-center rounded-full text-ink-secondary hover:bg-raised hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
+              className="flex size-10 shrink-0 items-center justify-center rounded-full text-ink-secondary hover:bg-raised hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
             >
               <X size={15} aria-hidden="true" />
             </button>

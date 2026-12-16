@@ -45,15 +45,15 @@ export function SidebarIconsSearch({ onClick }: { onClick: () => void }) {
 }
 
 /** Search at the start of Simple's top row on a computer: it fills the room the round buttons leave. */
-export function SidebarSearchPill({ query, onQuery, autoFocus = false, advanced = false }: { query: string; onQuery: (query: string) => void; autoFocus?: boolean; advanced?: boolean }) {
+export function SidebarSearchPill({ query, onQuery, autoFocus = false }: { query: string; onQuery: (query: string) => void; autoFocus?: boolean }) {
   const input = useRef<HTMLInputElement>(null);
   return (
-    <div data-sidebar-search-pill={!advanced || undefined} className={advanced
-      ? `flex h-8 min-w-0 items-center gap-2 rounded-full ps-3 pe-1.5 text-ink-secondary focus-within:ring-focus ${ELEVATED_CONTROL}`
-      : "flex h-9 min-w-0 items-center gap-2 rounded-full bg-ink/[0.06] ps-3 pe-1.5 text-ink-secondary focus-within:ring-2 focus-within:ring-focus"}>
+    <div data-sidebar-search-pill className="flex h-9 min-w-0 items-center gap-2 rounded-full touch:h-10 bg-ink/[0.06] ps-3 pe-1.5 text-ink-secondary focus-within:ring-2 focus-within:ring-focus">
       <Search size={16} aria-hidden="true" className="shrink-0" />
       <input
         ref={input}
+        data-sidebar-search=""
+        dir={query ? "auto" : undefined}
         autoFocus={autoFocus}
         value={query}
         onChange={(event) => onQuery(event.target.value)}
@@ -67,7 +67,6 @@ export function SidebarSearchPill({ query, onQuery, autoFocus = false, advanced 
         }}
         placeholder={t("sidebar.search")}
         aria-label={t("sidebar.searchAria")}
-        dir="auto"
         className="min-w-0 flex-1 bg-transparent text-[13px] text-ink placeholder:text-ink-tertiary focus:outline-none"
       />
       {query && <button
@@ -75,7 +74,7 @@ export function SidebarSearchPill({ query, onQuery, autoFocus = false, advanced 
         onClick={() => { onQuery(""); input.current?.focus(); }}
         aria-label={t("sidebar.searchClear")}
         title={t("sidebar.searchClear")}
-        className="flex size-6 shrink-0 items-center justify-center rounded-full text-ink-tertiary hover:bg-raised hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
+        className="flex size-6 shrink-0 items-center justify-center rounded-full touch:size-10 text-ink-tertiary hover:bg-raised hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
       >
         <X size={14} aria-hidden="true" />
       </button>}

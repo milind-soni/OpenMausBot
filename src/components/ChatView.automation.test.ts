@@ -85,7 +85,15 @@ describe("an automation's line in the chat", () => {
         { id: "approval", parentId: "pending-tool", role: "bot", kind: "text", text: "Please confirm.", at: at(6), automation: line("run-2", { needsYou: true }) },
       ]));
       const button = (name: string) => [...document.querySelectorAll("button")].find((item) => item.textContent?.trim() === name)!;
-      flushSync(() => button(t("chat.automation.activity")).click());
+      const trigger = button(t("chat.automation.activity"));
+      flushSync(() => trigger.click());
+      const panel = document.getElementById(trigger.getAttribute("aria-controls")!)!;
+      expect(panel.hidden).toBe(false);
+      panel.querySelector<HTMLButtonElement>('[role="switch"]')!.focus();
+      flushSync(() => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+      expect(panel.hidden).toBe(true);
+      expect(document.activeElement).toBe(trigger);
+      flushSync(() => trigger.click());
       flushSync(() => document.querySelector<HTMLButtonElement>('[role="switch"][aria-label="' + t("chat.automation.showInChat") + '"]')!.click());
       expect(document.querySelector('[data-mid="routine"]')).toBeNull();
       expect(document.querySelector('[data-mid="approval"]')?.textContent).toContain("Please confirm.");
@@ -104,7 +112,6 @@ describe("an automation's line in the chat", () => {
       dispatch.mockClear();
       flushSync(() => button(t("chat.automation.openLogs")).click());
       expect(dispatch).toHaveBeenCalledWith({ type: "showRoutines", section: "logs", botId: "pepper" });
-      const trigger = button(t("chat.automation.activity"));
       expect(trigger.getAttribute("aria-expanded")).toBe("false");
       flushSync(() => trigger.click());
       expect(trigger.getAttribute("aria-expanded")).toBe("true");
@@ -206,7 +213,6 @@ describe("an automation's line in the chat", () => {
     await draw(transcript([{ id: "r1", parentId: "m2", role: "bot", kind: "text", text: "Two tables are free.", at: at(3), automation: line("run-1") }, card("w1", "r1")]));
     expect(headers()).toHaveLength(1);
     expect(document.querySelector('[data-mid="r1"]')?.contains(headers()[0]!)).toBe(true);
-    await vi.dynamicImportSettled();
     await vi.waitFor(() => expect(document.querySelector('[data-mid="w1"]')?.textContent).toContain("Pick a time"));
     await draw(transcript([card("w1", "m2")]));
     expect(headers()).toHaveLength(1);

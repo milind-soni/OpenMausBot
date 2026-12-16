@@ -83,11 +83,13 @@ describe("modal dialog Escape", () => {
     document.body.append(host);
     root = createRoot(host);
     flushSync(() => root!.render(createElement(WithMenu)));
-    const escape = (text: string) => {
-      const event = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    const escape = (text: string, composition: KeyboardEventInit = {}) => {
+      const event = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, ...composition });
       named(text).dispatchEvent(event);
       return event;
     };
+    expect(escape("Disclosure", { isComposing: true }).defaultPrevented).toBe(false);
+    expect(escape("Disclosure", { keyCode: 229 }).defaultPrevented).toBe(false);
     expect(escape("Open menu").defaultPrevented).toBe(false);
     expect(closed).toBe(0);
     escape("Disclosure");

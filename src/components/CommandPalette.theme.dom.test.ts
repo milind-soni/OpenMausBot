@@ -104,11 +104,13 @@ it("distinguishes failed message lookup from no matches and retries the same sea
   const input = open("daylight");
   vi.mocked(api).mockRejectedValueOnce(new Error("offline"));
   type(input, "unmatched");
-  expect(host.textContent).not.toContain("Nothing matches");
-  await vi.waitFor(() => expect(host.textContent).toContain("Retry"));
-  const retry = [...host.querySelectorAll("button")].find((button) => button.textContent === "Retry")!;
+  const dialog = input.closest('[role="dialog"]')!;
+  expect(dialog.textContent).not.toContain("Nothing matches");
+  await vi.waitFor(() => expect(dialog.textContent).toContain("Try again"));
+  const retry = [...dialog.querySelectorAll("button")].find((button) => button.textContent === "Try again")!;
+  retry.focus();
   flushSync(() => retry.click());
   expect(document.activeElement).toBe(input);
-  await vi.waitFor(() => expect(host.textContent).toContain("Nothing matches"));
+  await vi.waitFor(() => expect(dialog.textContent).toContain("Nothing matches"));
   expect(input.value).toBe("unmatched");
 });

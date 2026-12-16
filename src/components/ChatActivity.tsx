@@ -1,6 +1,8 @@
 import { useId, useMemo, useRef, useState, type CSSProperties } from "react";
+import { History, List } from "lucide-react";
 import { usePopoverDismiss } from "@/hooks/use-popover-dismiss";
-import { List } from "lucide-react";
+import { MENU_ITEM_SEPARATOR, MENU_ROW, MENU_SHEET } from "./menu-recipe";
+import { cn } from "@/lib/cn";
 import { Switch } from "./SettingsPrimitives";
 import { t } from "@/lib/i18n";
 import type { Message } from "@/state/store";
@@ -54,42 +56,42 @@ export function chatActivityMessages(messages: Message[], advanced: boolean, act
 export function ChatActivityControls({ activity, botId, style }: { activity: ChatActivity; botId: string; style?: CSSProperties }) {
   const dispatch = useStoreDispatch();
   const [open, setOpen] = useState(false);
-  const id = useId();
   const root = useRef<HTMLElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  const panelId = useId();
+  const label = t("chat.automation.activity");
   usePopoverDismiss(open, root, () => {
     if (root.current?.contains(document.activeElement)) trigger.current?.focus();
     setOpen(false);
   });
-  const label = t("chat.automation.activity");
   return (
-    <section ref={root} aria-label={label} className="relative flex shrink-0 items-center" style={style}
+    <section ref={root} aria-label={label} className="relative shrink-0 justify-self-start" style={style}
       onBlur={(event) => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}>
       <button
         ref={trigger}
         type="button"
         aria-expanded={open}
-        aria-controls={id}
+        aria-controls={panelId}
         aria-label={label}
         title={label}
         onClick={() => setOpen((was) => !was)}
-        className="ui-pill shrink-0 @max-[30rem]/chathead:size-9 @max-[30rem]/chathead:justify-center @max-[30rem]/chathead:p-0"
+        className="flex h-9 items-center justify-center gap-2 rounded-full bg-ink/[0.06] px-3 text-[13px] text-ink-secondary hover:bg-ink/[0.1] hover:text-ink aria-expanded:bg-menu-active aria-expanded:text-ink @max-2xl/chathead:size-9 @max-2xl/chathead:px-0 touch:min-h-10 touch:min-w-10"
       >
         <List size={16} aria-hidden="true" />
-        <span className="@max-[30rem]/chathead:hidden">{label}</span>
+        <span className="max-w-36 truncate @max-2xl/chathead:hidden">{label}</span>
       </button>
-      <div id={id} hidden={!open} className="popover-surface absolute start-0 top-full z-10 mt-2 w-60 max-w-[calc(100vw-5rem)] rounded-xl border border-hairline bg-menu p-1 text-[13px] text-ink shadow-(--shadow-float)">
-        <label className="flex min-h-9 cursor-pointer items-center justify-between gap-3 rounded-lg px-3 py-1 hover:bg-menu-hover">
+      <div id={panelId} hidden={!open} className={cn(MENU_SHEET, "absolute start-0 top-full z-10 mt-2 w-64 max-w-[calc(100vw-80px)] [&[hidden]]:hidden")}>
+        <label className={cn(MENU_ROW, "cursor-pointer justify-between")}>
           {t("chat.automation.showInChat")}
           <Switch compact aria-label={t("chat.automation.showInChat")} checked={activity.routines} onClick={activity.toggleRoutines} />
         </label>
-        <label className="flex min-h-9 cursor-pointer items-center justify-between gap-3 rounded-lg px-3 py-1 hover:bg-menu-hover">
+        <label className={cn(MENU_ROW, "cursor-pointer justify-between")}>
           {t("chat.automation.showTools")}
           <Switch compact aria-label={t("chat.automation.showTools")} checked={activity.tools} onClick={activity.toggleTools} />
         </label>
-        <button type="button" className="min-h-9 w-full rounded-lg px-3 py-1 text-start hover:bg-menu-hover focus-visible:bg-menu-hover"
-          onClick={() => { setOpen(false); dispatch({ type: "showRoutines", section: "logs", botId }); }}>
-          {t("chat.automation.openLogs")}
+        <div className={MENU_ITEM_SEPARATOR} />
+        <button type="button" className={MENU_ROW} onClick={() => { setOpen(false); dispatch({ type: "showRoutines", section: "logs", botId }); }}>
+          <History size={16} aria-hidden="true" />{t("chat.automation.openLogs")}
         </button>
       </div>
     </section>

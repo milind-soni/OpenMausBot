@@ -37,7 +37,10 @@ export function SearchResults({ query, onLanded }: { query: string; onLanded: ()
           ? t("search.messagesCount", { count: `${hits.length}${hits.length === 40 ? "+" : ""}` })
           : t("search.noMatch", { query: q })}
       </div>
-      {failed && <button type="button" className="ui-button ui-button-sm ms-3" onClick={retry}>{t("chat.retry")}</button>}
+      {failed && <button type="button" className="ui-button ui-button-sm ms-3" onClick={(event) => {
+        event.currentTarget.closest("aside")?.querySelector<HTMLInputElement>("[data-sidebar-search]")?.focus();
+        retry();
+      }}>{t("common.tryAgain")}</button>}
       {hits.map((hit) => {
         const bot = hit.botId ? bots.find((b) => b.id === hit.botId) : undefined;
         const before = hit.snippet.slice(0, hit.matchStart);
@@ -45,9 +48,10 @@ export function SearchResults({ query, onLanded }: { query: string; onLanded: ()
         const after = hit.snippet.slice(hit.matchStart + hit.matchLength);
         return (
           <button
+            type="button"
             key={`${hit.threadId}:${hit.messageId}`}
             onClick={() => void land(hit)} {...(hit.botId && !showThreads ? readAheadIntent(hit.botId, hit.threadId) : {})}
-            className="flex w-full items-start gap-2.5 rounded-lg px-3 py-2 text-start hover:bg-raised/60"
+            className="flex w-full items-start gap-2.5 rounded-md px-3 py-2 text-start hover:bg-ink/[0.06] focus-visible:bg-ink/[0.06]"
           >
             {bot ? (
               <BotAvatar bot={bot} state="idle" size={26} animated={false} />
@@ -56,19 +60,19 @@ export function SearchResults({ query, onLanded }: { query: string; onLanded: ()
             )}
             <span className="min-w-0 flex-1">
               <span className="flex items-baseline gap-1.5 text-[12px] text-ink-secondary">
-                <span className="truncate font-medium text-ink">{hit.from ?? hit.name}</span>
-                {hit.task ? <span className="truncate">· {hit.task}</span> : null}
+                <span title={hit.from ?? hit.name} className="truncate font-medium text-ink">{hit.from ?? hit.name}</span>
+                {hit.task ? <span title={hit.task} className="truncate">· {hit.task}</span> : null}
                 <span className="ms-auto shrink-0 tabular-nums">{formatTime(hit.at)}</span>
               </span>
               <span dir="auto" className={cn("mt-0.5 line-clamp-2 [overflow-wrap:anywhere] text-[13px] leading-snug", hit.role === "user" ? "text-ink" : "text-ink-secondary")}>
-                {hit.kind === "activity" && <Wrench size={12} aria-hidden="true" className="me-1 inline text-ink-secondary" />}
+                {hit.kind === "activity" && <Wrench size={14} aria-hidden="true" className="me-1 inline text-ink-secondary" />}
                 {before}
                 <mark className="rounded-sm bg-accent/25 px-0.5 text-ink">{match}</mark>
                 {after}
               </span>
               {!hit.onActivePath && (
                 <span className="mt-0.5 flex items-center gap-1 text-[12px] text-ink-secondary">
-                  <GitBranch size={12} aria-hidden="true" /> {t("search.otherVersion")}
+                  <GitBranch size={14} aria-hidden="true" /> {t("search.otherVersion")}
                 </span>
               )}
             </span>
