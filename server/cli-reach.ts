@@ -1,6 +1,7 @@
 // How other devices reach a server `openmausbot serve` started, and the lines that say so. A route is chosen by a flag
 // (or the saved setup); the link always uses the first one in ROUTE_ORDER.
 import { allowedServerOrigin, isLoopbackHost } from "../electron/server-address.mjs";
+import { readBoundedJson } from "./drivers/openai-chat-fetch.ts";
 import { reachableAddresses, type ReachableAddresses } from "./lan-address.ts";
 
 export type Route = "public-url" | "domain" | "tunnel" | "tailscale" | "lan";
@@ -8,54 +9,13 @@ export type Route = "public-url" | "domain" | "tunnel" | "tailscale" | "lan";
 const DESCRIPTOR = "/.well-known/openmausbot/environment";
 const MAX_DESCRIPTOR_BYTES = 64 * 1024;
 
-function cancelResponseBody(response: Response): void {
-  void response.body?.cancel?.().catch(() => {});
-}
-
-async function readBoundedJson(response: Response, maxBytes: number): Promise<unknown> {
-  const lenHeader = response.headers?.get("content-length");
-  const contentLength = lenHeader != null ? Number(lenHeader) : NaN;
-  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
-    cancelResponseBody(response);
+/** A descriptor is a few hundred bytes: a failed answer, one that announces more, or one that is no JSON reads as null. */
+async function descriptorOf(response: Response): Promise<{ environmentId?: unknown } | null> {
+  if (!response.ok || Number(response.headers.get("content-length")) > MAX_DESCRIPTOR_BYTES) {
+    void response.body?.cancel().catch(() => {});
     return null;
   }
-
-  try {
-    if (response.body) {
-      const reader = response.body.getReader();
-      const chunks: Uint8Array[] = [];
-      let total = 0;
-      try {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (!value?.byteLength) continue;
-          total += value.byteLength;
-          if (total > maxBytes) {
-            await reader.cancel().catch(() => {});
-            return null;
-          }
-          chunks.push(value);
-        }
-      } finally {
-        reader.releaseLock();
-      }
-      const buffer = new Uint8Array(total);
-      let offset = 0;
-      for (const chunk of chunks) {
-        buffer.set(chunk, offset);
-        offset += chunk.byteLength;
-      }
-      const text = new TextDecoder().decode(buffer).replace(/^\uFEFF/, "");
-      return JSON.parse(text) as unknown;
-    }
-
-    const text = await response.text();
-    if (new TextEncoder().encode(text).byteLength > maxBytes) return null;
-    return JSON.parse(text.replace(/^\uFEFF/, "")) as unknown;
-  } catch {
-    return null;
-  }
+  return await readBoundedJson(response, MAX_DESCRIPTOR_BYTES).catch(() => null) as { environmentId?: unknown } | null;
 }
 
 /** `--public-url`: https anywhere, or http on a private network; never plain http on the open internet. */
@@ -84,20 +44,10 @@ export type ReachCheck = { ok: true; at: number } | { ok: false; kind: "other-se
 /** Whether `origin` answers with this server's own descriptor; never sends a code or a credential. */
 export async function checkReach(port: number, origin: string, fetchImpl: typeof fetch = fetch, now = Date.now): Promise<ReachCheck> {
   try {
-    const localResponse = await fetchImpl(`http://127.0.0.1:${port}${DESCRIPTOR}`, { signal: AbortSignal.timeout(3_000) });
-    if (!localResponse.ok) {
-      cancelResponseBody(localResponse);
-      return { ok: false, kind: "unreachable", reason: "this server didn't answer" };
-    }
-    const local = await readBoundedJson(localResponse, MAX_DESCRIPTOR_BYTES) as { environmentId?: unknown } | null;
+    const local = await descriptorOf(await fetchImpl(`http://127.0.0.1:${port}${DESCRIPTOR}`, { signal: AbortSignal.timeout(3_000) }));
     if (typeof local?.environmentId !== "string") return { ok: false, kind: "unreachable", reason: "this server didn't answer" };
-
     const response = await fetchImpl(`${origin}${DESCRIPTOR}`, { signal: AbortSignal.timeout(5_000), redirect: "error", cache: "no-store" });
-    if (!response.ok) {
-      cancelResponseBody(response);
-      return { ok: false, kind: "unreachable", reason: `HTTP ${response.status}` };
-    }
-    const remote = await readBoundedJson(response, MAX_DESCRIPTOR_BYTES) as { environmentId?: unknown } | null;
+    const remote = await descriptorOf(response);
     if (remote?.environmentId === local.environmentId) return { ok: true, at: now() };
     return remote?.environmentId ? { ok: false, kind: "other-server" } : { ok: false, kind: "unreachable", reason: `HTTP ${response.status}` };
   } catch (error) {
