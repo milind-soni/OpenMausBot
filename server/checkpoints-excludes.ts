@@ -31,7 +31,11 @@ export type ExcludedFile = { path: Buffer; fingerprint?: string };
 
 async function oversizedEntry(cwd: string, path: Buffer): Promise<ExcludedFile | undefined> {
   try {
-    const stat = await lstat(Buffer.concat([Buffer.from(cwd + sep), path]), { bigint: true });
+    const prefix = Buffer.from(cwd + sep);
+    for (let slash = path.indexOf(47); slash > 0; slash = path.indexOf(47, slash + 1)) {
+      if (!(await lstat(Buffer.concat([prefix, path.subarray(0, slash)]))).isDirectory()) return undefined;
+    }
+    const stat = await lstat(Buffer.concat([prefix, path]), { bigint: true });
     return stat.isFile() && stat.size > MAX_UNTRACKED_FILE_BYTES
       ? { path: Buffer.from(path), fingerprint: [stat.size, stat.mtimeNs, stat.ctimeNs, stat.ino].join(":") } : undefined;
   } catch (error) {
@@ -60,8 +64,15 @@ export async function untrackedExcludes(cwd: string, env: NodeJS.ProcessEnv, inc
   return [...paths.values()].sort((a, b) => Buffer.compare(a.path, b.path));
 }
 
-export function insideDirs(path: Buffer, dirs: readonly Buffer[]): boolean {
-  return dirs.some((dir) => path.length > dir.length && path.subarray(0, dir.length).equals(dir));
+export function insideDirSet(dirs: readonly Buffer[]): (path: Buffer) => boolean {
+  if (dirs.length === 0) return () => false;
+  const set = new Set(dirs.map((dir) => dir.toString("hex")));
+  return (path: Buffer) => {
+    for (let slash = path.indexOf(47); slash !== -1 && slash + 1 < path.length; slash = path.indexOf(47, slash + 1)) {
+      if (set.has(path.subarray(0, slash + 1).toString("hex"))) return true;
+    }
+    return false;
+  };
 }
 
 export function checkpointExcludes(cwd: string, tags: string, untracked: readonly Buffer[], known: readonly Buffer[] = []): Buffer[] {
@@ -69,10 +80,10 @@ export function checkpointExcludes(cwd: string, tags: string, untracked: readonl
   for (const path of known) {
     if (path[path.length - 1] === 47 && cacheTagged(cwd, path.toString("utf8"))) cacheDirs.set(path.toString("hex"), path);
   }
-  const tagged = [...cacheDirs.values()];
+  const inCacheDir = insideDirSet([...cacheDirs.values()]);
   const paths = new Map<string, Buffer>(cacheDirs);
   for (const path of untracked) {
-    if (!path.includes(10) && !path.includes(13) && !insideDirs(path, tagged)) paths.set(path.toString("hex"), path);
+    if (!path.includes(10) && !path.includes(13) && !inCacheDir(path)) paths.set(path.toString("hex"), path);
   }
   return [...paths.values()].sort(Buffer.compare);
 }

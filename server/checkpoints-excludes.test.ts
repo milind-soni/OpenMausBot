@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { MAX_UNTRACKED_FILE_BYTES, changedExclusions, excludedFromMessage, excludedMessage, oversizedFile } from "./checkpoints-excludes.ts";
+import { MAX_UNTRACKED_FILE_BYTES, changedExclusions, excludedFromMessage, excludedMessage, insideDirSet, oversizedFile } from "./checkpoints-excludes.ts";
 import { CHECKPOINTS_DIR, diffWorkingTree, prime, release, snapshot } from "./checkpoints.ts";
 import { isKept, keep, keepable, putBack } from "./checkpoints-keep.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
@@ -412,5 +412,32 @@ it("streams Checkpoint-Excluded commit metadata larger than 16 MiB without faili
   expect(readFileSync(join(cwd, "source.txt"), "utf8")).toBe("before");
   const next = await snapshot(bot, cwd, "after-large");
   expect(next).toMatch(/^[0-9a-f]{40}$/);
+  await release(bot, cwd, "drain");
+});
+
+it("matches cached directory ancestors by byte-exact trailing-slash lookup", () => {
+  const inCache = insideDirSet([Buffer.from("cache/"), Buffer.from("a/b/")]);
+  expect(inCache(Buffer.from("cache/blob"))).toBe(true);
+  expect(inCache(Buffer.from("cache/nested/blob"))).toBe(true);
+  expect(inCache(Buffer.concat([Buffer.from("a/b/raw-"), Buffer.from([0xff])]))).toBe(true);
+  expect(inCache(Buffer.from("cache/"))).toBe(false);
+  expect(inCache(Buffer.from("cache2/blob"))).toBe(false);
+  expect(inCache(Buffer.from("blob"))).toBe(false);
+});
+
+it.skipIf(process.platform === "win32")("does not traverse a symlinked ancestor outside the workspace when rechecking remembered paths", async () => {
+  const { cwd, bot, sparse, git } = workspace();
+  const outside = mkdtempSync(join(tmpdir(), "omb-checkpoint-outside-"));
+  scratch.push(outside);
+  writeFileSync(join(outside, "big.bin"), "");
+  truncateSync(join(outside, "big.bin"), MAX_UNTRACKED_FILE_BYTES + 1);
+  sparse("sub/big.bin");
+  writeFileSync(join(cwd, "source.txt"), "before");
+  const first = await snapshot(bot, cwd, "before-link");
+  expect(excludedFromMessage(git("show", "-s", "--format=%b", first!)).map(({ path }) => path.toString())).toEqual(["sub/big.bin"]);
+  rmSync(join(cwd, "sub"), { recursive: true, force: true });
+  symlinkSync(outside, join(cwd, "sub"));
+  const second = await snapshot(bot, cwd, "after-link");
+  expect(excludedFromMessage(git("show", "-s", "--format=%b", second!))).toEqual([]);
   await release(bot, cwd, "drain");
 });

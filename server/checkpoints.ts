@@ -15,7 +15,7 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, parse, resolve, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { changedExclusions, checkpointExcludes, excludedFromMessage, excludedMessage, insideDirs, removeStagedExclusions, untrackedExcludes, type ExcludedFile } from "./checkpoints-excludes.ts";
+import { changedExclusions, checkpointExcludes, excludedFromMessage, excludedMessage, insideDirSet, removeStagedExclusions, untrackedExcludes, type ExcludedFile } from "./checkpoints-excludes.ts";
 import { DATA_DIR } from "./config.ts";
 import type { DigestFiles } from "../shared/digest.ts";
 import { STALE_PACK_TEMP_MS, beginQuiescing, clearYielded, deferYielded, dropYielded, isQuiescing, serializeWorktree, sweepStalePackTemps, takeYielded, trackCollection, untrackCollection, yieldSiblings } from "./checkpoints-worktree.ts";
@@ -523,8 +523,8 @@ async function prepare(cwd: string, env: NodeJS.ProcessEnv, shadow: string, sign
     writeExcludes(shadow, dirs);
     excludedPaths.set(shadow, dirs);
   }
-  const tagged = dirs.filter((path) => path[path.length - 1] === 47);
-  const excluded = untracked.filter(({ path }) => !insideDirs(path, tagged));
+  const inCacheDir = insideDirSet(dirs.filter((path) => path[path.length - 1] === 47));
+  const excluded = untracked.filter(({ path }) => !inCacheDir(path));
   return { head, staged, ignored: changed ? await list(IGNORED_LISTING) : ignored, excluded };
 }
 
