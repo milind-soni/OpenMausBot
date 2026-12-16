@@ -6,8 +6,6 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { ensureDirs, instanceConfigs } from "../../config.ts";
 import type { ProviderInstance } from "../../contracts.ts";
-import { createEngineUpdater, enginePlans } from "../../engine-updates.ts";
-import { ProviderRegistry } from "../../harness/registry.ts";
 import { recordEvents, type EventRecorder } from "../../testing/events.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
 import { BUILT_IN_DRIVERS } from "../builtIn.ts";
@@ -98,47 +96,6 @@ describe("Command Code ACP driver", () => {
     expect(catalog.options.find((option) => option.id === "claude-sonnet-5-5")?.variants).toEqual([
       { id: "low", label: "Low" }, { id: "medium", label: "Medium" }, { id: "high", label: "High" },
     ]);
-  });
-
-  it("refreshes Command Code while the next managed engine update is pending", async () => {
-    const file = join(scratch, "models");
-    const old = "tencent/hy4-preview";
-    const added = "tencent/hy4-flash";
-    writeFileSync(file, old);
-    const registry = new ProviderRegistry([CommandCodeAgentDriver]);
-    const id = `cmd-${Math.random().toString(36).slice(2)}`;
-    await registry.load({ [id]: { driver: "commandCodeAgent", config: { cli: FAKE_CLI },
-      environment: { COMMAND_CODE_API_KEY: "fixture-key", FAKE_ACP_MODELS_FILE: file } } });
-    try {
-      await registry.refreshModels(id);
-      const live = registry.get(id)!;
-      const ids = () => live.models.options.map((option) => option.id);
-      expect(ids()).toEqual(["agent-default", old]);
-      expect(live.modelsUnconfirmed).toBe(false);
-      const [plan] = enginePlans([CommandCodeAgentDriver]);
-      let resume!: () => void;
-      const pending = new Promise<void>((resolve) => { resume = resolve; });
-      let reachedNext!: () => void;
-      const nextStarted = new Promise<void>((resolve) => { reachedNext = resolve; });
-      const notifications: string[][] = [];
-      const updater = createEngineUpdater({
-        plans: [plan!, { ...plan!, driverKind: "next", npm: "next" }], baseDir: scratch, statePath: join(scratch, "updates.json"),
-        turnRunning: () => false, liveCommands: () => [],
-        updated: (kind) => registry.engineUpdated(kind, () => notifications.push(ids())),
-        steps: { npmVersion: () => "1.88.4", imageVersion: () => null, orderPath: () => {},
-          updateNpm: async ({ pkg }) => {
-            if (pkg !== "next") writeFileSync(file, `${old},${added}`);
-            else { reachedNext(); await pending; }
-          } },
-      });
-      const pass = updater.check();
-      try {
-        await nextStarted;
-        expect(live.modelsUnconfirmed).toBe(true);
-        await expect.poll(() => notifications).toContainEqual(["agent-default", old, added]);
-        expect(live.modelsUnconfirmed).toBe(false);
-      } finally { resume(); await pass; }
-    } finally { await registry.disposeAll(); }
   });
 
   it("removes only the files the discovery session itself left in Command Code's projects", async () => {

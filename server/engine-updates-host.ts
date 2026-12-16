@@ -87,7 +87,7 @@ export function engineUpdatesFor(deps: {
   configuredClis(): readonly string[];
   /** Antigravity is in use on this server (antigravityInUse). */
   antigravityWanted?(): boolean;
-  updated(driverKind?: string): void;
+  updated(): void;
 }): EngineUpdater {
   return createEngineUpdater({
     plans: enginePlans(deps.drivers, managedRuntimes(() => deps.antigravityWanted?.() === true, deps.updated)),

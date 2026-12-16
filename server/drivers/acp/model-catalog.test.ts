@@ -22,31 +22,6 @@ function read(variant: string, extra: Record<string, string> = {}): Promise<Mode
 const effortsOf = (catalog: ModelCatalog) => Object.fromEntries(catalog.options.map((option) => [option.id, option.variants?.map((variant) => variant.id)]));
 
 describe("ACP model catalog reads", () => {
-  it("keeps the last list retryable after an update even if an older read finishes late", async () => {
-    const instanceId = `catalog-update-${Math.random().toString(36).slice(2)}`;
-    const old = { default: "old", options: [{ id: "old", label: "Old" }] };
-    const next = { default: "new", options: [{ id: "new", label: "New" }] };
-    let resolve = async () => old;
-    const catalog = acpModelCatalog({ instanceId, fixed: FIXED, startFromSaved: true, resolve: () => resolve() });
-    await catalog.refresh();
-    let finish!: (value: ModelCatalog) => void;
-    resolve = () => new Promise((done) => { finish = done; });
-    const pending = catalog.refresh(true);
-    await Promise.resolve();
-    catalog.invalidate();
-    resolve = async () => { throw new Error("offline"); };
-    await catalog.refresh(true);
-    finish(old);
-    await pending;
-    expect(catalog.models).toEqual(old);
-    expect(catalog.unconfirmed).toBe(true);
-    expect(readStartupModelCacheEntry(instanceId)?.checkedAt).toBe(0);
-    resolve = async () => next;
-    await catalog.refresh(true);
-    expect(catalog.models).toEqual(next);
-    expect(catalog.unconfirmed).toBe(false);
-  });
-
   it("keeps an earlier read's efforts for the models a cut-short read did not reach, and reads again at the next start", async () => {
     const instanceId = `catalog-cut-${Math.random().toString(36).slice(2)}`;
     let next = () => read("high");

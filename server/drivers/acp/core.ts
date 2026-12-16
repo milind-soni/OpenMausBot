@@ -1456,8 +1456,9 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         displayName: input.displayName,
         ...(support.backgroundText === false ? {} : { generateMemoryText }),
         enabled: input.enabled,
-        get models() { return catalog.models; },
-        invalidateModels: catalog.invalidate,
+        get models() {
+          return catalog.models;
+        },
         get modelsUnconfirmed() { return catalog.unconfirmed; },
         get modelsUnreadable() { return catalog.unreadable; },
         refreshModels: support.resolveModels ? () => refreshModels(true) : undefined,
