@@ -47,7 +47,12 @@ import { ANTIGRAVITY_CLI_TOKEN_FILE } from "./antigravity-cli-install.ts";
 import { acpVariantOption, surveyModelVariants } from "./acp/config-options.ts";
 import { versionAtLeast } from "./acp/version-probe.ts";
 import { StderrTail, exitDetail } from "./acp/exit-report.ts";
-import { ANTIGRAVITY_APP_DATA_DIR, antigravityProfileBox, ensureAntigravitySkillsDirectory } from "./antigravity-profile-paths.ts";
+import {
+  ANTIGRAVITY_APP_DATA_DIR,
+  antigravityProfileBox,
+  ensureAntigravitySkillsDirectory,
+  ensureRealProfileDirectory,
+} from "./antigravity-profile-paths.ts";
 import {
   VERIFICATION_TEMP_KEY,
   antigravityTempDir,
@@ -268,7 +273,8 @@ export async function prepareAntigravityProfile(input: {
   const directory = resolve(input.profileDirectory ?? antigravityProfileDirectory(input.instanceId, input.baseDir));
   const acpDirectory = join(directory, ANTIGRAVITY_APP_DATA_DIR);
   await mkdir(directory, { recursive: true, mode: 0o700 });
-  ensureAntigravitySkillsDirectory(directory);
+  ensureRealProfileDirectory(acpDirectory);
+  ensureAntigravitySkillsDirectory(directory, input.runtime.harnessPath === null);
   if (process.platform !== "win32") {
     const { chmod } = await import("node:fs/promises");
     await chmod(directory, 0o700);
@@ -384,7 +390,7 @@ export class AntigravityAcpClient {
     this.child = spawnCli(
       runtime.executablePath,
       antigravityLaunchArgs(runtime, profile.directory),
-      { cwd, env: profile.environment, stdio: ["pipe", "pipe", "pipe"], box: { ...antigravityProfileBox(profile.directory), ...(relay ? { relay: relay.socketPath } : {}) } },
+      { cwd, env: profile.environment, stdio: ["pipe", "pipe", "pipe"], box: { ...antigravityProfileBox(profile.directory, runtime.harnessPath === null), ...(relay ? { relay: relay.socketPath } : {}) } },
       "bot",
     );
     this.child.stdout!.setEncoding("utf8");

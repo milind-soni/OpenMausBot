@@ -5,6 +5,7 @@ import { engineInstallRoots } from "../engine-roots.ts";
 import { githubFolders } from "../github/sign-in.ts";
 import { chatgptAccountHome } from "../drivers/codex-account-home.ts";
 import { boxEnvironment } from "./env.ts";
+import { antigravityProfileBox } from "../drivers/antigravity-profile-paths.ts";
 import { BOX_MUTATIONS, BROWSER_ROOTS, CPU_LIST_FILES, argvPaths, bwrapArgs, planBox, taskWorkspaceIds, under, visibleInBox, type BoxAudience, type BoxMutation, type BoxRequest, type BoxSetup } from "./plan.ts";
 
 const home = "/data";
@@ -25,15 +26,39 @@ const turn = (mutate?: BoxMutation[]) => planBox(setup(mutate), {
 const linuxBox = describe.skipIf(process.platform === "win32");
 
 describe("explicit read-only grants", () => {
-  it("overrides a writable engine profile for its staged skills", () => {
+  it("overrides a writable engine profile for its native sibling staged skills", () => {
+    const home = join(process.cwd(), "box-fixture-home");
+    const dataDir = join(home, "data");
+    const profile = join(dataDir, "providers", "antigravity", "account");
+    const appData = join(profile, "antigravity-acp");
+    const skills = join(profile, "omb-skills");
+    const box = antigravityProfileBox(profile, true);
+    expect(box).toEqual({ ro: [skills] });
+    const plan = planBox({ dataDir, home, codeRoots: [], engineRoots: [], bridges: [] }, {
+      command: "antigravity", args: [], cwd: join(dataDir, "task-workspaces", "bot", "thread"),
+      env: { HOME: home, GEMINI_HOME: profile }, ...box,
+    });
+    expect(visibleInBox(plan, join(skills, "hash", "SKILL.md"))).toBe("ro");
+    expect(visibleInBox(plan, join(appData, "acp_token.json"))).toBe("rw");
+    expect(visibleInBox(plan, join(appData, "antigravity-oauth-token"))).toBe("rw");
+    const args = bwrapArgs(plan);
+    expect(args.indexOf(profile)).toBeLessThan(args.indexOf(skills));
+    expect(args.slice(args.indexOf(profile) - 1, args.indexOf(profile) + 2)).toEqual(["--bind", profile, profile]);
+    expect(args).toContain("--ro-bind-try");
+    expect(args.slice(args.indexOf(skills) - 1, args.indexOf(skills) + 2)).toEqual(["--ro-bind-try", skills, skills]);
+  });
+
+  it("overrides a writable engine profile for its legacy nested staged skills", () => {
     const home = join(process.cwd(), "box-fixture-home");
     const dataDir = join(home, "data");
     const profile = join(dataDir, "providers", "antigravity", "account");
     const appData = join(profile, "antigravity-acp");
     const skills = join(appData, "omb-skills");
+    const box = antigravityProfileBox(profile, false);
+    expect(box).toEqual({ rw: [appData], ro: [skills] });
     const plan = planBox({ dataDir, home, codeRoots: [], engineRoots: [], bridges: [] }, {
       command: "antigravity", args: [], cwd: join(dataDir, "task-workspaces", "bot", "thread"),
-      env: { HOME: home, GEMINI_HOME: profile }, rw: [appData], ro: [skills],
+      env: { HOME: home, GEMINI_HOME: profile }, ...box,
     });
     expect(visibleInBox(plan, join(skills, "hash", "SKILL.md"))).toBe("ro");
     expect(visibleInBox(plan, join(appData, "acp_token.json"))).toBe("rw");

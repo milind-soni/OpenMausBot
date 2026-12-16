@@ -10,24 +10,31 @@ export function antigravitySessionOutputDirectory(profile: string, sessionId: st
   return join(realpathSync.native(profile), ANTIGRAVITY_APP_DATA_DIR, "brain", sessionId, ".system_generated");
 }
 
-function antigravitySkillsDirectory(profile: string): string {
-  return join(profile, ANTIGRAVITY_APP_DATA_DIR, "omb-skills");
+// Google's native CLI blocks read_file inside --app-data-dir (antigravity-acp), while the legacy packaged harness
+// only allows reading under antigravity-acp, config/skills, and antigravity-cli/skills.
+export function antigravitySkillsDirectory(profile: string, nativeCli = true): string {
+  return nativeCli ? join(profile, "omb-skills") : join(profile, ANTIGRAVITY_APP_DATA_DIR, "omb-skills");
 }
 
-export function antigravityProfileBox(profile: string): { rw: string[]; ro: string[] } {
-  const skills = antigravitySkillsDirectory(profile);
+export function antigravityProfileBox(profile: string, nativeCli = true): { rw?: string[]; ro: string[] } {
+  const skills = antigravitySkillsDirectory(profile, nativeCli);
+  if (nativeCli) return { ro: [skills] };
   // On Linux a nested mount doesn't prevent renaming its parent. Bind the parent while allowing token replacement inside it.
   return { rw: [dirname(skills)], ro: [skills] };
 }
 
-export function ensureAntigravitySkillsDirectory(profile: string): string {
-  const skills = antigravitySkillsDirectory(profile);
-  for (const path of [dirname(skills), skills]) {
-    try { mkdirSync(path, { mode: 0o700 }); }
-    catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    }
-    if (!lstatSync(path).isDirectory()) throw new Error("Antigravity staging path must be a real directory.");
+export function ensureRealProfileDirectory(path: string): void {
+  try { mkdirSync(path, { mode: 0o700 }); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+  }
+  if (!lstatSync(path).isDirectory()) throw new Error("Antigravity staging path must be a real directory.");
+}
+
+export function ensureAntigravitySkillsDirectory(profile: string, nativeCli = true): string {
+  const skills = antigravitySkillsDirectory(profile, nativeCli);
+  for (const path of nativeCli ? [skills] : [dirname(skills), skills]) {
+    ensureRealProfileDirectory(path);
   }
   return skills;
 }
