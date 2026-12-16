@@ -982,9 +982,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         const asks = new Map<string, AcpAskFinish>();
         let reportedModel = turn.model;
         let variant = turn.variant;
-        let staleProcess = false;
-        /** session/new or load answered with no model list at all, as Antigravity's ACP server can just after a cold start. */
-        let modelsMissing = false;
+        let staleProcess = false, modelsMissing = false; // modelsMissing: the session listed no models, as Antigravity can just after a cold start
       // Still set if configuring throws: the pooled session may keep an earlier turn's looser mode.
         let approvalUnconfirmed = false, expectedModeId: string | undefined;
         const modelControls = new SessionModelControls({
@@ -1213,8 +1211,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
                   catalog: catalog.models, launchedThisTurn,
                 });
                 if (pick.accountModels) catalog.accountModels = pick.accountModels;
-                staleProcess = pick.staleProcess;
-                modelsMissing = !offeredModels(session.sessionConfigResult, support.selectModel.configId).length;
+                staleProcess = pick.staleProcess; modelsMissing = !offeredModels(session.sessionConfigResult, support.selectModel.configId).length;
                 if (pick.notice) emit({ ...base(threadId, turnId), type: "runtime.notice", message: pick.notice, text: pick.noticeText });
                 ({ turn: cliTurn, variant, reportedModel } = pick);
                 current.turn = cliTurn;
@@ -1333,13 +1330,8 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
             if (pendingSplitReceipt && state.promptSent && state.usageCompacted) deletePromptSplitReceipt(DRIVER_KIND, pendingSplitReceipt.key);
             if (!state.settled && !state.cancelling) {
               const untouched = retryOf === undefined && !state.producedItem && !state.text && !current.runningTools.size && !asks.size && !state.stopped && !session.closing;
-              if (untouched && standIn && !state.promptSent && modelRefused(e)) { // the saved list was stale: read it, then once more
-                return void retryTurn({ ...turn, startupRecovery: undefined }, startup.done(), "stale-models");
-              }
-              // A fresh process can answer before it has read the account's models and then refuses the one asked for: respawn
-              // and load the session once more, and report the refusal only if that process lists no models either.
-              if (untouched && modelsMissing && !state.promptSent && modelRefused(e)) {
-                return void retryTurn({ ...turn, startupRecovery: undefined }, undefined, "models-missing");
+              if (untouched && (standIn || modelsMissing) && !state.promptSent && modelRefused(e)) { // a stale saved list: read it, then once more; a cold process that listed no models: respawn once
+                return void retryTurn({ ...turn, startupRecovery: undefined }, standIn ? startup.done() : undefined, standIn ? "stale-models" : "models-missing");
               }
               if (untouched && retryUnderToolLimit(e, { key: toolLimitKey, model: resolvedModel, engine: DRIVER_KIND,
                 retry: () => retryTurn({ ...turn, startupRecovery: undefined, sessionReset: undefined, resumeCursor: session.sessionId ?? turn.resumeCursor }),
