@@ -1945,6 +1945,18 @@ body {
    own selection. */
 :is([data-sidebar-bot-row], [data-sidebar-thread-row]) { user-select: none; }
 :is([data-sidebar-bot-row], [data-sidebar-thread-row]) :is(input, textarea) { user-select: text; }
+:root, :root * {
+  -webkit-user-select: none;
+  user-select: none;
+}
+:root :is([data-citation-source], [data-citation-source] *) {
+  -webkit-user-select: text;
+  user-select: text;
+}
+:root :is(input, textarea, [contenteditable]:not([contenteditable="false"])) {
+  -webkit-user-select: text;
+  user-select: text;
+}
 @media (prefers-reduced-motion: no-preference) {
   :root:not([data-reduced-motion="true"]) [data-sidebar-bot-row]:active:not(:has(button:active)) {
     scale: 0.98;
