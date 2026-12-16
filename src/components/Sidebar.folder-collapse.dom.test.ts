@@ -78,6 +78,31 @@ describe("a bot's collapsed chat folders", () => {
     await unmount();
   });
 
+  it("keeps a folder collapsed through a Recents switch until an explicit jump", async () => {
+    let state: AppState = { ...initialState, bots: [bot], selectedId: bot.id };
+    const dispatch = (action: Parameters<typeof reducer>[1]) => { state = reducer(state, action); };
+    const refresh = async () => act(async () => {
+      root.render(createElement(BotThreadList, botRowProps(state, dispatch, state.bots[0]!, { density: "comfortable", query: "", onMenu: vi.fn() })));
+    });
+    await mount();
+    await click("Collapse Taxes threads");
+    const target = { botId: bot.id, threadId: "filed" };
+    openThread(dispatch, target, state, true, "preserve");
+    await refresh();
+    expect(state.bots[0]?.switchingTo).toBe("filed");
+    expect(saved()).toEqual(["maus\nfolder"]);
+    dispatch({ type: "taskSwitched", bot: inFolder });
+    await refresh();
+    expect(state.bots[0]?.threadId).toBe("filed");
+    expect(saved()).toEqual(["maus\nfolder"]);
+    expect(host.textContent).not.toContain("Filed chat");
+    openThread(dispatch, target, state, true);
+    await refresh();
+    expect(host.textContent).toContain("Filed chat");
+    expect(saved()).toEqual([]);
+    await unmount();
+  });
+
   it("reopens a collapsed folder on a notification after visiting the same chat from Recents", async () => {
     let state: AppState = { ...initialState, bots: [inFolder], selectedId: inFolder.id };
     const open = async (sidebar: "reveal" | "preserve") => {

@@ -449,7 +449,7 @@ export function currentArchivableBot(bots: readonly Bot[], id: string): Bot | un
 
 const NO_FOLDERS: BotProject[] = [];
 
-export function BotThreadList({ bot, selected, drafting, query, pendingQueued, routineRuns, transcriptGeneration, reveal, locale, dispatch, instances, activityLabel, hidden = false }: BotRowProps & {
+export function BotThreadList({ bot, selected, drafting, query, pendingQueued, routineRuns, transcriptGeneration, reveal, preserveFolder, locale, dispatch, instances, activityLabel, hidden = false }: BotRowProps & {
   activityLabel?: string;
   hidden?: boolean;
 }) {
@@ -472,7 +472,7 @@ export function BotThreadList({ bot, selected, drafting, query, pendingQueued, r
   const [showAll, setShowAll] = useSidebarShowAllThreads(bot.id);
   const [permissionRefresh, setPermissionRefresh] = useState<{ threadId: string; kind: "local-auto" } | null>(null);
   const currentProjectId = tasks.find((task) => task.threadId === bot.threadId)?.projectId;
-  useOpenCurrentFolder(bot.id, selected ? bot.threadId : null, currentProjectId, reveal);
+  useOpenCurrentFolder(bot.id, selected ? bot.threadId : null, currentProjectId, reveal, preserveFolder);
   useSnoozeExpiry(tasks);
   const bulk = useBulkSelect();
   const { own: ownTasks, helpers } = bulk.active ? { own: tasks, helpers: [] } : partitionHelperThreads(tasks, bot.threadId, query, projects, bot.mainThreadId);
@@ -629,7 +629,7 @@ export function BotThreadList({ bot, selected, drafting, query, pendingQueued, r
 
 export interface BotRowProps {
   bot: Bot;
-  selected: boolean; drafting?: boolean;
+  selected: boolean; drafting?: boolean; preserveFolder?: boolean;
   deleting: boolean;
   mascotMotion: AppState["mascotMotion"];
   reveal: AppState["revealThread"];
@@ -648,7 +648,7 @@ export interface BotRowProps {
   botDragging?: boolean; /** With the one list on: this page's place, for each row's device mark (place-rows.ts). */ placeHere?: BotHome | null;
 }
 
-export function botRowProps<State extends Pick<AppState, "activeView" | "selectedId" | "revealThread" | "deletingBots" | "mascotMotion" | "pendingQueued" | "routineRuns" | "instances" | "liveCall" | "config" | "newChat"> & Partial<Pick<AppState, "transcriptGeneration">>>(
+export function botRowProps<State extends Pick<AppState, "activeView" | "selectedId" | "revealThread" | "deletingBots" | "mascotMotion" | "pendingQueued" | "routineRuns" | "instances" | "liveCall" | "config" | "newChat"> & Partial<Pick<AppState, "transcriptGeneration" | "preserveFolderFor">>>(
   state: State,
   dispatch: Dispatch<Action>,
   bot: Bot,
@@ -659,7 +659,7 @@ export function botRowProps<State extends Pick<AppState, "activeView" | "selecte
   return {
     ...layout,
     bot,
-    selected, drafting: state.newChat?.botId === bot.id,
+    selected, drafting: state.newChat?.botId === bot.id, preserveFolder: !!state.preserveFolderFor && state.preserveFolderFor === (bot.switchingTo ?? bot.threadId),
     deleting: state.deletingBots[bot.id] === true,
     mascotMotion: selected && state.mascotMotion?.botId === bot.id ? state.mascotMotion : null,
     reveal: reveal && (bot.threadId === reveal.threadId || bot.tasks?.some((task) => task.threadId === reveal.threadId)) ? reveal : null,

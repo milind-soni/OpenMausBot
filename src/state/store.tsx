@@ -563,7 +563,7 @@ export interface AppState {
   error: string | null;
   notice: { kind: "thread-gone" | "bot-gone" | "steer-images" | "note"; botName: string | null; text?: string; threadId?: string } | null;
   revealThread: { threadId: string; nonce: number } | null;
-  revealNonce: number;
+  revealNonce: number; preserveFolderFor?: string;
   newChat?: NewChat | null;
   mascotMotion: {
     botId: string;
@@ -1045,6 +1045,7 @@ function reduceApp(state: AppState, action: Action): AppState {
         config: { ...state.config, profile: { name: "", email: "", ...state.config.profile, ...action.profile } },
       } : state;
     case "select": {
+      if (state.preserveFolderFor) state = { ...state, preserveFolderFor: undefined };
       const room = state.groups.find((g) => g.id === action.id);
       if (room) {
         return {
@@ -1692,11 +1693,11 @@ function reduceApp(state: AppState, action: Action): AppState {
     case "switchTask": {
       state = dropPendingSwitch(closeTrayUnlessShown(state, action.botId, action.threadId), action.botId);
       const { [action.threadId]: _old, ...backgroundThreadEvents } = state.backgroundThreadEvents;
-      return updateBot({ ...state, backgroundThreadEvents, selectedId: action.botId, forkPanel: null, activeView: "chat", ...threadReveal(state, action.preserveSidebar ? null : action.threadId) }, action.botId,
+      return updateBot({ ...state, backgroundThreadEvents, selectedId: action.botId, forkPanel: null, activeView: "chat", ...threadReveal(state, action.threadId, action.preserveSidebar) }, action.botId,
         (bot) => ({ ...bot, switchingTo: action.threadId }));
     }
     case "switchTaskFailed":
-      return dropPendingSwitch(state, action.botId, action.threadId);
+      return dropPendingSwitch(state.preserveFolderFor === action.threadId ? { ...state, preserveFolderFor: undefined } : state, action.botId, action.threadId);
     case "renameTask":
       return updateBot(state, action.botId, (bot) => ({
         ...bot,
