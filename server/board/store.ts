@@ -17,6 +17,16 @@ const itemSchema = z.looseObject({
   needs: z.array(id).max(BOARD_LIMITS.needsMax),
   labels: z.record(z.string().regex(BOARD_LABEL_KEY), z.string().max(BOARD_LIMITS.labelValueMax))
     .refine((labels) => Object.keys(labels).length <= BOARD_LIMITS.labelsMax, "at most 12 labels"),
+  decision: z.literal(true).optional(),
+  handoff: z.object({
+    target: z.discriminatedUnion("kind", [
+      z.object({ kind: z.literal("person"), key: id, name: z.string() }),
+      z.object({ kind: z.literal("bot"), id }),
+    ]),
+    dueAt: z.number().optional(), review: z.boolean(),
+    phase: z.enum(["assigned", "accepted", "review", "returned", "approved"]),
+    deliveries: z.array(z.object({ by: z.string(), at: z.number(), text: z.string(), file: z.object({ path: z.string().min(1), size: z.number(), modifiedAt: z.number() }).optional(), feedback: z.string().optional(), reviewer: z.string().optional() })),
+  }).optional(),
   forBotId: id.optional(),
   forPerson: z.object({ key: id, name: z.string().max(200) }).optional(),
   forDepartment: z.string().max(200).optional(),
