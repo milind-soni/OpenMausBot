@@ -146,7 +146,9 @@ it("never presents a refresh token it already sent, so a rotating server does no
   expect(manager.authState("docs", resource)).toBe("needs-sign-in");
 });
 
-it("keeps the spent refresh mark when an oversized 200 refresh answer is discarded", async () => {
+it("presents the refresh token again when an oversized 200 refresh answer cannot be read", async () => {
+  // A reply this app cannot read issued nothing it can use, so the sign-in is not ended over it: the next attempt asks
+  // again with the token it still has.
   const first = manager.accessToken("docs", resource);
   const request = await nextRequest();
   expect(request.form.get("refresh_token")).toBe("old-refresh");
@@ -156,11 +158,13 @@ it("keeps the spent refresh mark when an oversized 200 refresh answer is discard
     pad: "x".repeat(256 * 1024 + 128),
   });
   expect(await first).toBeNull();
-  expect(requests).toHaveLength(0);
+  expect(manager.authState("docs", resource)).not.toBe("needs-sign-in");
 
-  expect(await manager.accessToken("docs", resource)).toBeNull();
-  expect(requests).toHaveLength(0);
-  expect(manager.authState("docs", resource)).toBe("needs-sign-in");
+  const second = manager.accessToken("docs", resource);
+  const again = await nextRequest();
+  expect(again.form.get("refresh_token")).toBe("old-refresh");
+  reply(again, 200, { access_token: "retried-access", refresh_token: "new-refresh" });
+  expect(await second).toBe("retried-access");
 });
 
 it("clears the spent refresh mark when an oversized 503 refresh answer is discarded", async () => {
@@ -186,7 +190,8 @@ it("does not return an access token that expired while waiting on an oversized 2
   reply(request, 200, { access_token: "new-access", pad: "x".repeat(256 * 1024 + 128) });
   expect(await pending).toBeNull();
   expect(await manager.accessToken("docs", resource)).toBeNull();
-  expect(manager.authState("docs", resource)).toBe("needs-sign-in");
+  // Nothing usable came back, so the sign-in stays and the next attempt asks again.
+  expect(manager.authState("docs", resource)).not.toBe("needs-sign-in");
 });
 
 it("does not present a spent refresh token again after a restart", async () => {

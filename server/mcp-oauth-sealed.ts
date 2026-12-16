@@ -38,6 +38,8 @@ export interface SignInRecord {
 export interface SignInDocument<R extends SignInRecord = SignInRecord> {
   servers: Record<string, R>;
   spentRefresh: Record<string, string>;
+  /** When each spent refresh token went out, when the store keeps the time. */
+  spentAt?: Record<string, number>;
 }
 
 export interface SignInParsers<R extends SignInRecord> {
