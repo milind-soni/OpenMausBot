@@ -179,6 +179,7 @@ export interface VisibilityGroup {
   memberIds: readonly string[];
   section?: string;
   /** "department": the department's own group, which that department's people see (department-access.ts). */
+  peopleOnly?: true;
   defaultKind?: string;
   tasks?: ReadonlyArray<{ threadId: string }>;
   /** The narrowest audience the room has had: a bot leaving never widens it, only an admin's explicit reset. */
@@ -286,8 +287,8 @@ export class VisibleSet {
     if (!group) return false;
     const members = group.memberIds.filter((member) => this.bots.has(member));
     const memberMatch = group.crossDepartment ? members.some((member) => this.bot(member)) : members.every((member) => this.bot(member));
-    // "Everyone" with no bot everyone sees is a room for people alone; any other room without a bot it knows stays hidden.
-    if (members.length === 0 ? group.defaultKind !== "team" || group.memberIds.length > 0 : !memberMatch) return false;
+    const peopleRoom = group.memberIds.length === 0 && (group.defaultKind === "team" || group.peopleOnly);
+    if (members.length === 0 ? !peopleRoom : !memberMatch) return false;
     // A department's own group is its people's: they see every bot in it, whatever the room's older floor says.
     return viewerSees(this.viewer, group.audienceFloor) || (group.defaultKind === "department" && this.department?.member(this.viewer.email, group.section) === true);
   }
