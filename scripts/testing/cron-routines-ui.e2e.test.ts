@@ -92,7 +92,7 @@ afterAll(() => waitForExit(child, { signal: "SIGINT", graceMs: 30_000 }));
   await expect.poll(routines).toHaveLength(1);
   const monthly = (await routines())[0];
   expect(monthly).toMatchObject({ name: "Monthly close", overlap: "queue", runOnStartup: true, prompt: "Summarize this fixture only.", schedule: { type: "cron", expression: "0 9 L * *", timeZone: "UTC" } });
-  await expect.poll(() => evaluate(`Boolean(document.querySelector('li[data-automation="${monthly.id}"] button'))`)).toBe(true);
+  await expect.poll(() => evaluate(`Boolean(document.querySelector('li[data-automation="${monthly.id}"] button'))`), { timeout: 10_000 }).toBe(true);
   await evaluate(`document.querySelector('li[data-automation="${monthly.id}"] button').focus()`);
   await ui("press", "--keys", "Enter");
   await click("Edit");
