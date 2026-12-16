@@ -24,7 +24,9 @@ Assign work to a person or a group bot. Open **More options** to set a title or 
 Team files with its existing audience. The link checks size and modification time on download and approval. It is
 not a saved copy. Moving or changing the file may require another submission.
 
-A reviewed delivery waits on the requester. The requester or an administrator can approve or send feedback.
+When someone submits work for review, open it in **My work**. Choose **Approve** or **Request changes**.
+Only **Send feedback** sends the requested edits. Open the group name to see the conversation and expand
+**Work details** to see earlier versions. The requester or an administrator can review a delivery.
 Feedback goes back to the original person or bot in the same work thread. Only approval releases dependent work.
 The result, earlier deliveries and feedback stay on the item. Closing the chat does not approve a delivery.
 

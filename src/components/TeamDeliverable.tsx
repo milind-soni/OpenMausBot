@@ -7,7 +7,7 @@ import { api } from "@/state/api";
 
 export function TeamDownload({ file }: { file: BoardFileRef }) {
   const version = [file.size, file.modifiedAt].join("-");
-  return <a download={file.path.split("/").at(-1)} className="flex min-h-10 items-center gap-2 text-[14px] hover:underline"
+  return <a download={file.path.split("/").at(-1)} className="inline-flex min-h-10 max-w-full items-center gap-2 rounded-lg bg-raised px-3 text-[14px] hover:underline max-md:min-h-11"
     href={"/api/team-files/file?download=1&version=" + version + "&path=" + encodeURIComponent(file.path)}>
     <Download size={16} className="shrink-0" /><span className="min-w-0 truncate">{file.path}</span>
   </a>;

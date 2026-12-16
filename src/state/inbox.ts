@@ -167,6 +167,11 @@ export function openInboxWork(view: TeamWorkView = {}) {
   panel.set({ ...panel.get(), open: true, reading: null, teamWork: { ...view, id: ++workViewId } });
   if (!list.get()) void refreshInbox();
 }
+export function selectInboxWork(view: TeamWorkView, threadId?: string) {
+  const state = panel.get();
+  if (!state.teamWork || state.teamWork !== view) return;
+  panel.set({ ...state, teamWork: { id: state.teamWork.id, fromMyWork: view.fromMyWork, threadId } });
+}
 export const closeInbox = (): void => panel.set({ ...panel.get(), open: false, reading: null, teamWork: undefined });
 export const readInboxLine = (id: string | null): void => panel.set({ ...panel.get(), reading: id, teamWork: undefined });
 /** The panel at its usual width or wider, for a long message. */

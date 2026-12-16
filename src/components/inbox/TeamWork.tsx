@@ -1,6 +1,7 @@
-import { useState } from "react";
-import { closeInbox, readInboxLine, type TeamWorkView } from "@/state/inbox";
+import { useRef, useState } from "react";
+import { closeInbox, readInboxLine, selectInboxWork, type TeamWorkView } from "@/state/inbox";
 import { ArrowLeft, ArrowUpRight, Bot, CheckCircle2, Circle, CircleAlert, FileText, Plus, Search, Sparkles } from "lucide-react";
+import { PersonFace } from "../TeamOwner";
 import { TeamDeliverable, TeamDownload } from "../TeamDeliverable";
 import type { BoardFileRef, BoardItem, BoardItemCreateBody, BoardItemPatchBody, BoardItemResponse } from "../../../shared/board";
 import { openExternalLink, teamAdminPage } from "@/lib/app-links";
@@ -19,7 +20,7 @@ import type { RoomWork } from "../room-feed/use-room-work";
 import { useRelativeNow } from "../SidebarThreadRow";
 import { TeamAssignment, control, option, primary, type FormMode } from "../TeamAssignment";
 
-const tabs = ["recent", "mine", "attention", "decisions", "finished"] as const;
+const tabs = ["recent", "attention", "decisions", "finished"] as const;
 const modes = ["assign", "decision"] as const;
 const date = (at: number) => new Date(at).toLocaleDateString(intlLocale(), { month: "short", day: "numeric" });
 const icon = "ui-icon-button size-9 shrink-0 hover:bg-raised max-md:size-11";
@@ -36,32 +37,45 @@ function WorkActions({ item, you, manage, busy, patch, reassign }: {
   patch: (body: BoardItemPatchBody) => void; reassign: () => void;
 }) {
   const [text, setText] = useState("");
+  const [editing, setEditing] = useState(false);
+  const request = useRef<HTMLButtonElement>(null);
   const [file, setFile] = useState<BoardFileRef>();
   const flow = item.handoff;
   const reviewing = item.state === "ready" && flow?.phase === "review";
   const mine = flow && item.state === "ready" && !reviewing && item.forPerson?.key === you;
   const act = (action: BoardItemPatchBody["action"], result?: string) => patch({ action, expectedAt: item.updatedAt, result, file });
-  if (item.decision) return null;
+  const dismiss = () => {
+    setEditing(false);
+    setText("");
+    requestAnimationFrame(() => request.current?.focus());
+  };
+  if (item.decision || (!mine && !manage)) return null;
+  const reassignable = !reviewing && ["waiting", "ready", "failed", "cancelled"].includes(item.state);
   return <fieldset disabled={busy} className="flex min-w-0 flex-col gap-3">
-    {(mine || (reviewing && manage)) && <>
-      <textarea rows={3} className={control} maxLength={2000} value={text} onChange={e => setText(e.target.value)}
-        aria-label={t(reviewing ? "home.feedback" : "home.output")} placeholder={t(reviewing ? "home.feedback" : "home.output")} />
-      {mine && <TeamDeliverable file={file} change={setFile} />}
+    {reviewing && manage && (editing ? <div className="space-y-2" onKeyDown={event => {
+      if (event.key === "Escape" && !event.nativeEvent.isComposing && !busy) { event.preventDefault(); dismiss(); }
+    }}>
+      <textarea autoFocus rows={3} className={control} maxLength={2000} value={text} onChange={e => setText(e.target.value)}
+        aria-label={t("home.feedback")} placeholder={t("home.feedback")} />
       <div className="flex flex-wrap gap-2">
-        {reviewing ? <>
-          <button className={primary} disabled={Boolean(text.trim())} onClick={() => act("approve")}>{t("home.approve")}</button>
-          <button className={option} disabled={!text.trim()} onClick={() => act("return", text)}>{t("home.again")}</button>
-        </> : <>
-          {flow?.phase !== "accepted" && <button className={option} onClick={() => act("accept")}>{t("home.accept")}</button>}
-          <button className={primary} disabled={!text.trim() && !file} onClick={() => act("submit", text.trim() || file?.path)}>{t(flow?.review ? "home.submit" : "home.finish")}</button>
-        </>}
+        <button className={primary} disabled={!text.trim()} onClick={() => act("return", text.trim())}>{t("home.sendFeedback")}</button>
+        <button className={option} onClick={dismiss}>{t("common.cancel")}</button>
+      </div>
+    </div> : <div className="flex flex-wrap gap-2">
+      <button className={primary} onClick={() => act("approve")}>{t("home.approve")}</button>
+      <button ref={request} className={option + " bg-raised"} onClick={() => setEditing(true)}>{t("home.again")}</button>
+    </div>)}
+    {mine && <>
+      <textarea rows={3} className={control} maxLength={2000} value={text} onChange={e => setText(e.target.value)}
+        aria-label={t("home.output")} placeholder={t("home.output")} />
+      <TeamDeliverable file={file} change={setFile} />
+      <div className="flex flex-wrap gap-2">
+        {flow?.phase !== "accepted" && <button className={option} onClick={() => act("accept")}>{t("home.accept")}</button>}
+        <button className={primary} disabled={!text.trim() && !file} onClick={() => act("submit", text.trim() || file?.path)}>{t(flow?.review ? "home.submit" : "home.finish")}</button>
       </div>
     </>}
-    {manage && <div className="flex flex-wrap gap-1 border-t border-hairline pt-3">
-      {!reviewing && ["waiting", "ready", "failed", "cancelled"].includes(item.state) && <button className={option} onClick={reassign}>{t("home.reassign")}</button>}
-      {isPending(item) ? <button className={option + " text-ink-secondary"} onClick={() => { if (window.confirm(t("home.confirm"))) act("cancel"); }}>{t("home.stop")}</button>
-        : <button className={option} onClick={() => act("reopen")}>{t("home.reopen")}</button>}
-    </div>}
+    {manage && reassignable && <button className={option + " self-start bg-raised"} onClick={reassign}>{t("home.reassign")}</button>}
+    {manage && !isPending(item) && <button className={option + " self-start"} onClick={() => act("reopen")}>{t("home.reopen")}</button>}
   </fieldset>;
 }
 
@@ -72,9 +86,9 @@ export function TeamWork({ view, work, retry }: { view: TeamWorkView; work: Room
   const [tab, setTab] = useState<typeof tabs[number]>("recent");
   const [search, setSearch] = useState("");
   const [groupId, setGroupId] = useState(view.groupId ?? "");
-  const [thread, setThread] = useState(view.threadId);
+  const { threadId: thread, text: source } = view;
+  const setThread = (id?: string) => selectInboxWork(view, id);
   const [mode, setMode] = useState<FormMode | undefined>(view.text !== undefined ? "assign" : undefined);
-  const [source, setSource] = useState(view.text);
   const [base, setBase] = useState<BoardItem>();
   const store = useStoreRef();
   const showThreads = useShowThreads();
@@ -100,8 +114,7 @@ export function TeamWork({ view, work, retry }: { view: TeamWorkView; work: Room
   const urgent = scoped.filter(item => needsAttention(item, now));
   const done = scoped.filter(item => !item.decision && item.state === "done");
   const rows = (tab === "attention" ? urgent : tab === "finished" ? done :
-    tab === "decisions" ? scoped.filter(item => item.decision) :
-    tab === "mine" ? scoped.filter(item => isPending(item) && (item.forPerson?.key === you || item.question?.person === you || item.createdBy.id === you)) : scoped)
+    tab === "decisions" ? scoped.filter(item => item.decision) : scoped)
     .filter(item => [item.title, item.result, owner(item), item.createdBy.name, groupDisplayName(room(item))].join(" ").toLowerCase().includes(search.trim().toLowerCase()));
   const command = async (body: BoardItemCreateBody | BoardItemPatchBody) => {
     if (busy) return;
@@ -111,7 +124,8 @@ export function TeamWork({ view, work, retry }: { view: TeamWorkView; work: Room
       const { item } = await api<BoardItemResponse>("/api/board/items" + (creating ? "" : "/" + thread), {
         method: creating ? "POST" : "PATCH", body: JSON.stringify(body),
       });
-      setThread(item.threadId); setMode(undefined); setSource(undefined); setBase(undefined);
+      if (creating) setThread(item.threadId);
+      setMode(undefined); setBase(undefined);
       if (creating) { setTab("recent"); setSearch(""); setGroupId(""); }
     } catch (reason) {
       setError(reason instanceof ApiError && reason.status === 409 && reason.body?.code !== "board_file_changed" ? t("home.stale") : reason instanceof Error ? reason.message : t("home.failed"));
@@ -119,7 +133,7 @@ export function TeamWork({ view, work, retry }: { view: TeamWorkView; work: Room
   };
   const back = () => {
     setError(""); setBase(undefined);
-    if (mode) { setMode(undefined); setSource(undefined); }
+    if (mode) { setMode(undefined); if (source !== undefined) setThread(); }
     else if (view.fromMyWork) readInboxLine(null);
     else setThread(undefined);
   };
@@ -129,6 +143,12 @@ export function TeamWork({ view, work, retry }: { view: TeamWorkView; work: Room
   const last = selected?.handoff?.deliveries.at(-1);
   const manage = people?.admin || (selected?.createdBy.kind === "person" && selected.createdBy.id === you);
   const writable = selected && !room(selected).memberIds.some(id => bots.some(bot => bot.id === id && bot.yourAccess === "view"));
+  const review = selected?.state === "ready" && selected.handoff?.phase === "review";
+  const personalReview = review && selected.forPerson?.key === you && writable && manage;
+  const target = selected?.handoff?.target;
+  const senders = target?.kind === "person" && last?.by === target.name ? people?.people.filter(person => person.name === target.name) : undefined;
+  const author = senders?.length === 1 ? senders[0] : undefined;
+  const canCancel = selected && writable && manage && !selected.decision && isPending(selected);
   const groupOptions = groups.map(group => <option key={group.id} value={group.id}>{groupDisplayName(group)}</option>);
   return <div data-inbox-team="" className="flex min-h-0 flex-1 flex-col text-ink" onKeyDown={event => {
     if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing || !(thread || mode)) return;
@@ -138,7 +158,11 @@ export function TeamWork({ view, work, retry }: { view: TeamWorkView; work: Room
       <div className="flex shrink-0 items-center gap-1 px-3 py-2">
         {thread || mode ? <>
           <button className={icon} aria-label={t("home.back")} disabled={busy} onClick={back}><ArrowLeft size={17} className="rtl:rotate-180" /></button>
-          <h3 className="min-w-0 flex-1 truncate text-[15px] font-medium">{t(mode === "reassign" ? "home.reassign" : mode === "catch" ? "home.catch" : mode ? "home.new" : "home.details")}</h3>
+          {mode || !selected ? <h3 className="truncate text-[15px] font-medium">{t(mode === "reassign" ? "home.reassign" : mode === "catch" ? "home.catch" : mode ? "home.new" : "home.details")}</h3> :
+            <button className="inline-flex min-h-9 min-w-0 items-center gap-1 text-[13px] text-ink-secondary hover:text-ink hover:underline max-md:min-h-11"
+              aria-label={t("home.reply")} title={t("home.reply")} onClick={() => navigate(selected)}>
+              <span className="truncate">{groupDisplayName(room(selected))}</span><ArrowUpRight size={14} className="shrink-0" />
+            </button>}
         </> : <>
           <button className={primary} onClick={() => setMode("assign")}><Plus size={15} />{t("home.new")}</button>
           <button className={option} onClick={() => setMode("catch")}><Sparkles size={15} />{t("home.catch")}</button>
@@ -156,30 +180,44 @@ export function TeamWork({ view, work, retry }: { view: TeamWorkView; work: Room
           </div>}
           <TeamAssignment mode={mode} groups={groups} initialGroup={groupId} items={all} initialText={source} current={base} busy={busy} send={command} />
         </> : thread ? !selected ? <p>{t("home.unavailable")}</p> :
-        <div className="flex flex-col gap-4">
+        <div className="flex flex-col gap-4 [overflow-wrap:anywhere]">
           <div>
-            <p className="text-[13px] text-ink-secondary">{groupDisplayName(room(selected))} · {t("home.by", { name: selected.createdBy.name })}</p>
-            <h3 dir="auto" className="mt-1 text-[18px] font-semibold [overflow-wrap:anywhere]">{selected.title}</h3>
-            <p className="mt-1 text-[14px]">{[status(selected), owner(selected), selected.handoff?.dueAt && date(selected.handoff.dueAt)].filter(Boolean).join(" · ")}</p>
+            <h3 dir="auto" className="text-[18px] font-semibold leading-snug">{selected.title}</h3>
+            <p className="mt-1 text-[13px] text-ink-secondary">{[
+              !personalReview && status(selected),
+              !last && t("home.by", { name: selected.createdBy.name }),
+              isPending(selected) && selected.handoff?.dueAt && t("home.dueOn", { date: date(selected.handoff.dueAt) }),
+            ].filter(Boolean).join(" · ")}</p>
           </div>
           {selected.question && <Result text={selected.question.text} />}
           {selected.needs.map(key => byThread.get(key)).map(item => item && <button key={item.threadId} className="text-start underline" onClick={() => setThread(item.threadId)}>{t("home.need", { title: item.title })} · {status(item)}</button>)}
-          {(last || selected.result) && <div className="space-y-2 rounded-xl bg-inset p-3">
-            {last && <div className="text-[13px] text-ink-secondary">{botName(last.by) ?? last.by} · {date(last.at)}</div>}
-            <Result text={selected.result || last?.text || ""} />
+          {(last || selected.result) && <div className="space-y-2">
+            {last && <div className="flex items-center gap-2 text-[14px] font-medium">
+              {author && <PersonFace person={author} size={26} />}
+              <span>{personalReview ? t("home.asksApproval", { name: botName(last.by) ?? last.by }) : botName(last.by) ?? last.by}</span>
+            </div>}
+            {(!last?.file || (selected.result || last.text) !== last.file.path) && <Result text={selected.result || last?.text || ""} />}
             {last?.file && <TeamDownload file={last.file} />}
-            {last?.reviewer && <p className="text-[13px] font-medium">{t("home.reviewed", { name: last.reviewer })}</p>}
+            {last?.reviewer && <p className="pt-2 text-[13px] font-medium">{t("home.reviewed", { name: last.reviewer })}</p>}
             {last?.feedback && <Result text={last.feedback} />}
           </div>}
-          {(selected.handoff?.deliveries.length ?? 0) > 1 && <details><summary className="cursor-pointer">{t("home.history")}</summary>
-            {selected.handoff?.deliveries.slice(0, -1).map(d => <div key={d.at} className="mt-2 border-s-2 border-hairline ps-3">
-              <p className="text-[13px] text-ink-secondary">{botName(d.by) ?? d.by} · {date(d.at)}</p><Result text={d.text} />
-              {d.file && <TeamDownload file={d.file} />}
-              {d.reviewer && <p className="mt-1 font-medium">{d.reviewer}</p>}{d.feedback && <Result text={d.feedback} />}
-            </div>)}</details>}
-          <button className={option + " self-start bg-raised"} onClick={() => navigate(selected)}>{t("home.reply")}<ArrowUpRight size={16} /></button>
-          {writable && <WorkActions key={selected.threadId + (selected.handoff?.phase === "review" ? "review" : "work") + selected.handoff?.deliveries.length} item={selected} you={you} manage={Boolean(manage)} busy={busy} patch={command}
+          {writable && <WorkActions key={selected.threadId + (review ? "review" : "work") + selected.handoff?.deliveries.length} item={selected} you={you} manage={Boolean(manage)} busy={busy} patch={command}
             reassign={() => { setBase(selected); setMode("reassign"); }} />}
+          {(last || canCancel) && <details className="text-[13px] text-ink-secondary">
+            <summary className="cursor-pointer py-2 hover:text-ink">{t("home.details")}</summary>
+            {last && <p className="py-2">{t("home.by", { name: selected.createdBy.name })} · {date(selected.createdAt)}</p>}
+            {(selected.handoff?.deliveries.length ?? 0) > 1 && <>
+              <p className="py-1 font-medium">{t("home.history")}</p>
+              {selected.handoff?.deliveries.slice(0, -1).reverse().map(d => <div key={d.at} className="mt-2 border-s-2 border-hairline ps-3 text-ink">
+                <p className="text-[13px] text-ink-secondary">{botName(d.by) ?? d.by} · {date(d.at)}</p><Result text={d.text} />
+                {d.file && <TeamDownload file={d.file} />}
+                {d.reviewer && <p className="mt-1 font-medium">{d.reviewer}</p>}{d.feedback && <Result text={d.feedback} />}
+              </div>)}
+            </>}
+            {canCancel && <button className="min-h-10 text-danger hover:underline" disabled={busy} onClick={() => {
+              if (window.confirm(t("home.confirm"))) void command({ action: "cancel", expectedAt: selected.updatedAt });
+            }}>{t("home.stop")}</button>}
+          </details>}
         </div> : <>
           {filters && <div className="mb-2 flex flex-col gap-2">
             <input type="search" className={control} aria-label={t("home.search")} placeholder={t("home.search")} value={search} onChange={e => setSearch(e.target.value)} />
