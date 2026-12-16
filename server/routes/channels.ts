@@ -15,7 +15,7 @@ import {
 } from "../channel-queue.ts";
 import { DATA_DIR, type AppConfig } from "../config.ts";
 import type { ProviderInstance, SteerOutcome } from "../contracts.ts";
-import { cancelledChatFollowup } from "../message-db.ts";
+import { cancelledChatFollowup, readMessage } from "../message-db.ts";
 import { roomThreadSummaries } from "../message-db-thread-summaries.ts";
 import type { RoomThreadCloser, RoomThreadOwner, RoomThreadSummariesResponse } from "../../shared/room-threads.ts";
 import { messageTextRefusal } from "../message-text.ts";
@@ -291,7 +291,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       if (!body || typeof body !== "object" || Array.isArray(body)) {
         return json(res, 400, { error: "body must be a JSON object" });
       }
-      const allowed = new Set(["title", "pinned", "turnTimeoutMinutes", "archivedAt", "closed", "owner"]);
+      const allowed = new Set(["title", "pinned", "turnTimeoutMinutes", "archivedAt", "closed", "owner", "pinnedMessageId"]);
       if (Object.keys(body).some((key) => !allowed.has(key))) return json(res, 400, { error: "unsupported channel thread setting" });
       const existing = store.groupTaskByThread(group.id, m[2]);
       if (!existing || (deps.threadShown && !deps.threadShown(auth, m[2]))) return json(res, 404, { error: "no such channel task" });
@@ -301,10 +301,14 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       const archiving = body.archivedAt !== undefined;
       const closing = body.closed !== undefined;
       const owning = Object.prototype.hasOwnProperty.call(body, "owner");
-      if (!pinning && !renaming && !limiting && !archiving && !closing && !owning) return json(res, 400, { error: "unsupported channel thread setting" });
+      const pinningMessage = Object.prototype.hasOwnProperty.call(body, "pinnedMessageId");
+      if (!pinning && !renaming && !limiting && !archiving && !closing && !owning && !pinningMessage) return json(res, 400, { error: "unsupported channel thread setting" });
       if (closing && typeof body.closed !== "boolean") return json(res, 400, { error: "closed must be true or false" });
       if (pinning && typeof body.pinned !== "boolean") return json(res, 400, { error: "pinned must be a boolean" });
       if (renaming && typeof body.title !== "string") return json(res, 400, { error: "title must be a string" });
+      if (pinningMessage && body.pinnedMessageId !== null && body.pinnedMessageId !== "" && (typeof body.pinnedMessageId !== "string" || readMessage(m[2], body.pinnedMessageId) === null)) {
+        return json(res, 400, { error: "pinnedMessageId must belong to this thread" });
+      }
       if (archiving && body.archivedAt !== null && !(typeof body.archivedAt === "number" && Number.isFinite(body.archivedAt) && body.archivedAt >= 0)) {
         return json(res, 400, { error: "archivedAt must be a timestamp, or null to unarchive" });
       }
@@ -337,6 +341,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       const patch: GroupTaskPatch = {
         ...(parsedLimit?.ok ? { turnTimeoutMinutes: parsedLimit.minutes } : {}),
         ...(pinning ? { pinned: body.pinned === true } : {}),
+        ...(pinningMessage ? { pinnedMessageId: body.pinnedMessageId === null || body.pinnedMessageId === "" ? null : body.pinnedMessageId as string } : {}),
         ...(archiving ? { archivedAt: body.archivedAt as number | null } : {}),
         ...(titleChange ? { title: body.title } : {}),
         // Anyone who may post in the room may close or reopen any of its threads; who did comes from the session, never the body.
