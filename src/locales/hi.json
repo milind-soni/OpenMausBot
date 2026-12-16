@@ -990,6 +990,8 @@
   "chat.reply.file": "[फ़ाइल]",
   "chat.speak.needsKey": "संदेश ज़ोर से पढ़ने के लिए किसी एजेंट की प्रोफ़ाइल में ElevenLabs कुंजी जोड़ें",
   "chat.speak.needsVoice": "संदेश ज़ोर से पढ़ने के लिए इस एजेंट की प्रोफ़ाइल में आवाज़ चुनें",
+  "chat.speak.pause": "पढ़ना थोड़ी देर रोकें",
+  "chat.speak.resume": "पढ़ना जारी रखें",
   "chat.speak.stop": "पढ़ना रोकें",
   "chat.speak.read": "इसे ज़ोर से पढ़ें",
   "chat.activity.thinking": "सोच रहा है",

@@ -2248,6 +2248,8 @@
   "chat.speak.needsKey": "Dodaj klucz ElevenLabs w profilu agenta, aby czytać wiadomości na głos",
   "chat.speak.needsSetup": "Skonfiguruj dostawcę głosu w profilu tego agenta, aby czytać wiadomości na głos",
   "chat.speak.needsVoice": "Wybierz głos w profilu tego agenta, aby czytać wiadomości na głos",
+  "chat.speak.pause": "Wstrzymaj czytanie",
+  "chat.speak.resume": "Wznów czytanie",
   "chat.speak.stop": "Przestań czytać",
   "chat.speak.read": "Przeczytaj na głos",
   "chat.voiceNote.play": "Odtwórz wiadomość głosową",

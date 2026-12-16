@@ -3420,6 +3420,8 @@
   "chat.speak.needsKey": "Add an ElevenLabs key in an agent profile to read messages aloud",
   "chat.speak.needsSetup": "Set up a voice provider in this agent's profile to read messages aloud",
   "chat.speak.needsVoice": "Pick a voice in this agent's profile to read messages aloud",
+  "chat.speak.pause": "Pause reading",
+  "chat.speak.resume": "Resume reading",
   "chat.speak.stop": "Stop speaking",
   "chat.speak.read": "Read this aloud",
   "chat.voiceNote.play": "Play voice note",

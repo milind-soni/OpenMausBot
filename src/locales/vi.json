@@ -1773,6 +1773,8 @@
   "chat.speak.needsKey": "Thêm khóa ElevenLabs trong hồ sơ agent để đọc to tin nhắn",
   "chat.speak.needsSetup": "Thiết lập nhà cung cấp giọng nói trong hồ sơ của agent này để đọc to tin nhắn",
   "chat.speak.needsVoice": "Chọn một giọng nói trong hồ sơ của agent này để đọc to tin nhắn",
+  "chat.speak.pause": "Tạm dừng đọc",
+  "chat.speak.resume": "Tiếp tục đọc",
   "chat.speak.stop": "Dừng đọc",
   "chat.speak.read": "Đọc to tin nhắn này",
   "chat.voiceNote.play": "Phát ghi chú thoại",
