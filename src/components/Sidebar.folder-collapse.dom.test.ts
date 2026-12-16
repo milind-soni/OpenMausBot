@@ -2,7 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { initialState, type AppState, type Bot } from "@/state/store";
+import { initialState, openThread, reducer, type AppState, type Bot } from "@/state/store";
 import { forgetSidebarCollapsedFoldersForTests, forgetSidebarShowAllForTests, SIDEBAR_COLLAPSED_FOLDERS_KEY } from "@/lib/sidebar-preferences";
 import { forgetHandledRevealForTests } from "./sidebar-folder-reveal";
 
@@ -75,6 +75,22 @@ describe("a bot's collapsed chat folders", () => {
     await remount();
     expect(host.textContent).toContain("Filed chat");
     expect(saved()).toEqual([]);
+    await unmount();
+  });
+
+  it("reopens a collapsed folder on a notification after visiting the same chat from Recents", async () => {
+    let state: AppState = { ...initialState, bots: [inFolder], selectedId: inFolder.id };
+    const open = async (sidebar: "reveal" | "preserve") => {
+      openThread((action) => { state = reducer(state, action); }, { botId: inFolder.id, threadId: "filed" }, state, true, sidebar);
+      await render(inFolder, state.revealThread);
+    };
+    await mount(inFolder);
+    await open("reveal");
+    await open("preserve");
+    await click("Collapse Taxes threads");
+    expect(host.textContent).not.toContain("Filed chat");
+    await open("reveal");
+    expect(host.textContent).toContain("Filed chat");
     await unmount();
   });
 

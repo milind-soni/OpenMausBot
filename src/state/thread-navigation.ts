@@ -164,6 +164,12 @@ export function openRoomThread(dispatch: (action: Action) => void, comm: { group
   if (comm.threadId && room?.tasks?.some((task) => task.threadId === comm.threadId)) dispatch({ type: "switchGroupTask", groupId: comm.groupId, threadId: comm.threadId });
 }
 
+export function threadReveal(state: AppState, threadId: string | null) {
+  if (threadId === null) return { revealThread: null };
+  const nonce = state.revealNonce + 1;
+  return { revealNonce: nonce, revealThread: { threadId, nonce } };
+}
+
 export interface ThreadTarget {
   botId: string;
   threadId: string;
