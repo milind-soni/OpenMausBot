@@ -403,7 +403,7 @@ const Bubble = memo(function Bubble({
         {!tabled && botActions}
         {!timeBelow && <span
           className={cn(
-            "self-end pb-1 text-[12px] font-medium leading-4 tabular-nums whitespace-nowrap text-ink-tertiary opacity-0 transition-opacity motion-reduce:transition-none group-hover:opacity-100 touch:hidden",
+            "select-none self-end pb-1 text-[12px] font-medium leading-4 tabular-nums whitespace-nowrap text-ink-tertiary opacity-0 transition-opacity motion-reduce:transition-none group-hover:opacity-100 touch:hidden",
             user ? "order-first me-2" : "ms-2",
           )}
         >
