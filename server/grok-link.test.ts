@@ -396,7 +396,7 @@ describe("the Grok Bot link", () => {
     expect(grokLinkBrokerUrl({ OMB_COMPOSIO_BROKER_URL: "https://broker.example", OMB_COMPOSIO_BROKER: "off" })).toBe("");
   });
 
-  it("removes inbox temp dirs with async retries and swallows removal failures", async () => {
+  it("removes inbox temp dirs with async retries and propagates removal failures after logging", async () => {
     const calls: Array<{ dir: string; options: unknown }> = [];
     await cleanupGrokInboxDir("/tmp/omb-grok-inbox-1", (async (path, options) => {
       calls.push({ dir: String(path), options });
@@ -411,7 +411,7 @@ describe("the Grok Bot link", () => {
       "/tmp/omb-grok-inbox-2",
       (async () => { throw new Error("EPERM"); }) as typeof import("node:fs/promises").rm,
       (message, error) => warnings.push({ message, error }),
-    )).resolves.toBeUndefined();
+    )).rejects.toThrow("EPERM");
     expect(warnings).toHaveLength(1);
     expect(warnings[0]!.message).toContain("/tmp/omb-grok-inbox-2");
     expect((warnings[0]!.error as Error).message).toBe("EPERM");

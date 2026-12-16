@@ -39,6 +39,7 @@ export async function cleanupGrokInboxDir(
     await remove(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   } catch (error) {
     warn(`[grok-link] failed to remove inbox dir ${dir}:`, error);
+    throw error;
   }
 }
 import { createMoveLink, moveAssetsFor, moveBusy, moveManifest, moveMcp, moveRpcError, type HandoffState, type MoveAsset, type MoveHost, type MoveLink, type MoveMcpAnswer } from "./grok-move-mcp.ts";
