@@ -847,15 +847,21 @@ it.each(["ok", "rate limited", "offline", "rejected"])("times renewal at the CLI
   }
 });
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(done => { resolve = done; });
+  return { promise, resolve };
+}
+
 it.each(["older first", "newer first", "older delayed"])(
   "keeps the later CLI check across overlapping manual refreshes (%s)", async order => {
     const instance = { readTerminalSignIn: async () => true };
     const renewed = vi.fn();
     const start = (now: number) => {
-      const reading = Promise.withResolvers<void>();
-      const fresh = Promise.withResolvers<void>();
-      const fetching = Promise.withResolvers<void>();
-      const usage = Promise.withResolvers<PlanResponse>();
+      const reading = deferred<void>();
+      const fresh = deferred<void>();
+      const fetching = deferred<void>();
+      const usage = deferred<PlanResponse>();
       let expired = true;
       const result = loadPlanUsage({
         accounts: [account("claude")], refresh: true, now,
