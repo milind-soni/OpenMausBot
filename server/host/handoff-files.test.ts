@@ -130,7 +130,9 @@ describe("sending", () => {
 
   it("holds the day's limit under calls that run side by side, and charges only for teammates that got the files", async () => {
     const files = setup();
-    const big = (name: string) => ({ attachment: { kind: "file" as const, path: join(ATTACHMENTS_DIR, name), mime: "application/zip", name }, bytes: HANDOFF_BYTES_PER_DAY / 5, fresh: false });
+    const big = (name: string) => ({ attachment: { kind: "file" as const, path: join(ATTACHMENTS_DIR, name), mime: "application/zip", name }, bytes: 1, fresh: false });
+    // Room for four more files today: each call holds two (one per teammate) until it knows how many got them.
+    expect(files.reserveDay("ana", HANDOFF_FILES_PER_DAY - 4, 0)).toBeNull();
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
     const call = (name: string, id: string) => files.coordinate({
@@ -140,11 +142,11 @@ describe("sending", () => {
     const calls = [call("a.zip", "p1"), call("b.zip", "p2"), call("c.zip", "p3"), call("d.zip", "p4"), call("e.zip", "p5"), call("f.zip", "p6")];
     release();
     const results = await Promise.all(calls);
-    // Each call holds two teammates' worth (two fifths of the day) until it knows one of them failed: two fit at once.
+    // Each call holds two teammates' worth until it knows one of them failed: two fit at once.
     expect(results.map((result) => result.status)).toEqual([200, 200, 429, 429, 429, 429]);
     expect(results[2]!.body.error).toContain("daily limit");
-    // Two calls, one teammate each, cost two fifths in all: three more single sends fit, a fourth does not.
-    expect(files.reserveDay("ana", 3, 3 * (HANDOFF_BYTES_PER_DAY / 5))).toBeNull();
+    // Two calls, one teammate each, cost two files in all: two more fit, a third does not.
+    expect(files.reserveDay("ana", 2, 0)).toBeNull();
     expect(files.reserveDay("ana", 1, 1)).toContain("daily limit");
   });
 });

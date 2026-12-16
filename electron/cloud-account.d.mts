@@ -31,7 +31,9 @@ export interface CloudAccountState {
    * Absent from an older Admin, whose `machine` and `teams` say everything. */
   clouds?: import("./cloud-list.mjs").CloudListEntry[];
   /** With `clouds`: whether the Admin opens another Cloud's checkout now, and why not. */
-  addCloud?: { canAdd: true } | { canAdd: false; blocked: CloudAddBlock };
+  /** `trialDays`: the days of free trial adding a Cloud of each team plan starts now ({ team: 1 }; 0: none, charged from
+   * today), by the add checkout's own rule; absent while the Admin doesn't say (an older one). */
+  addCloud?: ({ canAdd: true } | { canAdd: false; blocked: CloudAddBlock }) & { trialDays?: Record<string, number> };
   /** With `clouds`, for the account a Team plan with organizations is billed to: whether ＋ may add one to it now. */
   organizations?: import("./cloud-list.mjs").CloudOrganizations;
   /** The newest OpenMausBot release the Admin knows, while it follows releases (with `clouds`); absent otherwise. */

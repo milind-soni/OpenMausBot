@@ -16,6 +16,7 @@ const LOCAL = "http://127.0.0.1:8799";
 const CLOUD = "https://home-7f3k2.fly.dev";
 const OTHER = "https://bots.example.test";
 const OWN = "https://omb-c-a.fly.dev";
+const HOMELAB = "https://homelab-deb.example.test";
 
 const fixture = vi.hoisted(() => ({
   autoUpdater: null, handlers: new Map(), home: "", appListeners: new Map(), powerListeners: new Map(), battery: false,
@@ -60,7 +61,7 @@ function mainRule() {
     mainWindow: window,
     environmentsState: { environments: [], activeId: environments.LOCAL_ID },
     cloudAccount: { homeTarget: () => ({ origin: CLOUD }), state: () => ({ status: "connected", account: { id: "a1" } }), isOwnCloud: () => false },
-    rememberedHome: null, savedCloudHomeOrigin, cloudSignInRestored: true,
+    ownHome: { home: () => ({ id: "homelab", origin: HOMELAB }) }, rememberedHome: null, savedCloudHomeOrigin, cloudSignInRestored: true,
     // ensureCloudAccount's world: a packaged app, and a sign-in client whose state the test sets.
     app: { isPackaged: true, getPath: () => "/unused", getVersion: () => "1.0.0" }, process: { platform: "darwin", env: {} }, cloudTarget,
     path: { join: (...parts) => parts.join("/") }, os: { hostname: () => "mac" }, shell: {}, safeStorage: {},
@@ -81,7 +82,7 @@ function mainRule() {
     window.webContents = shown.webContents;
     context.environmentsState = {
       environments: [{ id: "cloud", name: "My Cloud", origin: CLOUD }, { id: "vps", name: "VPS", origin: OTHER },
-        { id: "own", name: "Client A", origin: OWN, cloud: { id: "c-a", role: "owner" } }],
+        { id: "own", name: "Client A", origin: OWN, cloud: { id: "c-a", role: "owner" } }, { id: "homelab", name: "homelab-deb", origin: HOMELAB, kind: "remote" }],
       activeId,
     };
   };
@@ -128,8 +129,13 @@ const settle = async () => {
   for (let index = 0; index < 10; index += 1) await Promise.resolve();
 };
 
+const releasedResources = process.resourcesPath;
+const releaseResources = (folder) => writeFileSync(join(folder, "app-update.yml"), "provider: github\n");
+
 beforeEach(() => {
   fixture.home = mkdtempSync(join(tmpdir(), "omb-updater-home-"));
+  releaseResources(fixture.home);
+  process.resourcesPath = fixture.home;
   localOriginModule.setLocalOrigin(LOCAL);
   fixture.appListeners.clear();
   fixture.powerListeners.clear();
@@ -141,6 +147,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.clearAllTimers();
   vi.useRealTimers();
+  process.resourcesPath = releasedResources;
   rmSync(fixture.home, { recursive: true, force: true });
 });
 
@@ -234,11 +241,34 @@ it("another Cloud of the person's own gets the update bridge as My Cloud's page 
   expect(has(OWN, "own")).toBe(false);
 });
 
+it("the self-hosted server this app made its own home gets the update bridge; another server, or a stray frame of it, does not", () => {
+  const rule = mainRule();
+  const has = (origin, activeId) => {
+    rule.show(page(origin), activeId);
+    return "updater" in bridgeFor(origin, { rule }).bridge;
+  };
+  rule.show(page(HOMELAB), "homelab");
+  expect(rule.offered(page(HOMELAB).event)).toBe(false);
+  const shown = page(HOMELAB);
+  rule.show(shown, "homelab");
+  expect(rule.offered(shown.event)).toBe(true);
+  expect(rule.pageAllowed(shown.event)).toBe(true);
+  expect(has(HOMELAB, "homelab")).toBe(true);
+  expect(has(OTHER, "vps")).toBe(false);
+  // Not the main frame of the shown page, or another page altogether.
+  expect(rule.pageAllowed({ sender: shown.webContents, senderFrame: { url: `${HOMELAB}/` } })).toBe(false);
+  expect(rule.pageAllowed(page(HOMELAB).event)).toBe(false);
+  // The window shows the home server's origin only while it is the active server.
+  rule.show(shown, "vps");
+  expect(rule.pageAllowed(shown.event)).toBe(false);
+});
+
 it("a downloaded update installs when the app quits, except a system package, which is the person's to install", async () => {
   const platform = Object.getOwnPropertyDescriptor(process, "platform");
   const resourcesPath = process.resourcesPath;
   const appImage = process.env.APPIMAGE;
   const resources = mkdtempSync(join(tmpdir(), "omb-updater-package-"));
+  releaseResources(resources);
   try {
     for (const [os, marker, image, installsOnQuit] of [
       ["darwin", null, null, true],
@@ -285,6 +315,7 @@ it("a downloaded update installs by itself at a quiet moment on macOS and Window
   const resourcesPath = process.resourcesPath;
   const appImage = process.env.APPIMAGE;
   const resources = mkdtempSync(join(tmpdir(), "omb-updater-quiet-"));
+  releaseResources(resources);
   const quiet = { locked: () => true, idleMs: () => 0, typedAt: () => 0, shown: () => true, busy: () => null, work: async () => null, watch: () => {} };
   try {
     for (const [os, marker, image, installs] of [
@@ -390,6 +421,23 @@ it("My Cloud's page hears \"Restart to update\" once the sign-in it loaded befor
   rule.show(other, "vps");
   rule.signedIn({ status: "connected", account: { id: "a1" }, machine: { origin: CLOUD, status: "ready" } });
   expect(other.webContents.send).not.toHaveBeenCalled();
+});
+
+it("a local build without app-update.yml never checks for updates, so it shows no update error", async () => {
+  rmSync(join(fixture.home, "app-update.yml"));
+  const rule = mainRule();
+  const local = page(LOCAL);
+  rule.show(local);
+  const { updater, autoUpdater, handlers } = await load(rule.pageAllowed);
+  updater.attachUpdaterWindow(rule.window);
+  updater.startUpdater();
+
+  await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
+  await handlers.get("update:check")(local.event);
+  await settle();
+
+  expect(autoUpdater.checkForUpdates).not.toHaveBeenCalled();
+  expect(handlers.get("update:get-state")(local.event).status).toBe("idle");
 });
 
 it("downloads an update by itself: the first check after launch starts it, and nothing restarts", async () => {

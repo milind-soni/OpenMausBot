@@ -1,6 +1,6 @@
 import { userErrorThrown } from "./user-errors.ts";
 // Never writable by agents: a compromised or mistaken bot must not persist instructions into every teammate's turns.
-import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { z } from "zod";
@@ -52,6 +52,8 @@ interface SectionContextFile {
   defaults?: Record<string, DepartmentBotDefaults>;
   /** Each coloured department's colour, a bot palette name (keyed by department name). */
   colors?: Record<string, MausColor>;
+  /** The team deleted its "Everyone" room; cleared when it is opened again. */
+  everyoneRemoved?: true;
 }
 
 const sectionContextRecordSchema = z.object({ text: z.string(), updatedAt: z.number().finite() });
@@ -89,6 +91,7 @@ const sectionContextFileSchema = z.object({
   defaults: z.record(z.string(), departmentBotDefaultsSchema).optional(),
   // Any string loads: a colour this build does not know is dropped below, not a reason to refuse the whole file.
   colors: z.record(z.string(), z.string()).optional(),
+  everyoneRemoved: z.literal(true).optional(),
   contexts: z.record(
     z.string(),
     sectionContextRecordSchema,
@@ -105,8 +108,22 @@ export function sectionContextLabel(section?: string | null): string {
   return sectionContextKey(section) || "General";
 }
 
+let fileCache: { stamp: string; data: SectionContextFile } | null = null;
+
+/** The file's current identity, or null when it is absent; any part changing means it was rewritten. */
+function fileStamp(): string | null {
+  try {
+    const stat = statSync(SECTION_CONTEXTS_FILE);
+    return `${stat.ino}:${stat.mtimeMs}:${stat.size}`;
+  } catch {
+    return null;
+  }
+}
+
 function loadFile(forWrite = false): SectionContextFile {
-  if (!existsSync(SECTION_CONTEXTS_FILE)) return emptyFile();
+  const stamp = fileStamp();
+  if (stamp === null) return emptyFile();
+  if (!forWrite && fileCache?.stamp === stamp) return fileCache.data;
   try {
     const input: unknown = JSON.parse(readFileSync(SECTION_CONTEXTS_FILE, "utf8"));
     const candidate = sectionContextFileSchema.safeParse(input);
@@ -148,7 +165,7 @@ function loadFile(forWrite = false): SectionContextFile {
     ].map(sectionContextKey).filter(Boolean))];
     const colors: Record<string, MausColor> = Object.create(null);
     for (const [name, color] of Object.entries(candidate.data.colors ?? {})) if (sections.includes(name) && isMausColor(color)) colors[name] = color;
-    return {
+    const data: SectionContextFile = {
       version: 1,
       memoryKeys,
       ...(candidate.data.ordered ? { ordered: true } : {}),
@@ -156,9 +173,12 @@ function loadFile(forWrite = false): SectionContextFile {
       ...(coordination ? { coordination } : {}),
       ...(Object.keys(defaults).length > 0 ? { defaults } : {}),
       ...(Object.keys(colors).length > 0 ? { colors } : {}),
+      ...(candidate.data.everyoneRemoved ? { everyoneRemoved: true } : {}),
       sections,
       contexts,
     };
+    if (!forWrite) fileCache = { stamp, data };
+    return data;
   } catch {
     if (forWrite) throw userErrorThrown("serverError.department.readFailed");
     return emptyFile();
@@ -168,6 +188,7 @@ function loadFile(forWrite = false): SectionContextFile {
 function saveFile(data: SectionContextFile): void {
   mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
   writeFileAtomic(SECTION_CONTEXTS_FILE, JSON.stringify(data, null, 2), { mode: 0o600 });
+  fileCache = null;
 }
 
 export function readSections(): string[] {
@@ -349,6 +370,16 @@ export function writeDepartmentMembers(section: string, rawPeople: readonly Part
   return cleaned;
 }
 
+/** Records whether the team deleted its "Everyone" room; returns true when that changed. */
+export function writeEveryoneRemoved(removed: boolean): boolean {
+  const data = loadFile(true);
+  if (Boolean(data.everyoneRemoved) === removed) return false;
+  if (removed) data.everyoneRemoved = true;
+  else delete data.everyoneRemoved;
+  saveFile(data);
+  return true;
+}
+
 /** Reads the workspace's inter-department coordination policy. */
 export function readDepartmentCoordination(): DepartmentCoordination {
   const file = loadFile();
@@ -424,6 +455,7 @@ export function readDepartmentMeta(visibleSections?: readonly string[]): Departm
       : { ...DEFAULT_DEPARTMENT_COORDINATION },
     ...(Object.keys(defaults).length > 0 ? { defaults } : {}),
     ...(file.colors ? { colors: { ...file.colors } } : {}),
+    ...(file.everyoneRemoved ? { everyoneRemoved: true } : {}),
   };
   const floor = teamCoordinationRules()?.reach;
   if (floor) snapshot.ruleFloor = floor;

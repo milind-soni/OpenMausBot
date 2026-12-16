@@ -275,7 +275,7 @@ export async function relayMcp(
   cfg: AppConfig,
   payload: JsonValue,
   transportSessionId?: string,
-  beforeSend?: () => void | JsonValue | Promise<void | JsonValue>, signal?: AbortSignal, as?: BrokerAccess, approved = false, // approved: the person allowed this very call on a card (appSandboxRelayRefusal, withheldFileLinks)
+  beforeSend?: () => void | JsonValue | Promise<void | JsonValue>, signal?: AbortSignal, as?: BrokerAccess, approved: boolean | (() => boolean) = false, // approved: the person allowed this very call, on a card or by Full access on their own key; read right after beforeSend (appSandboxRelayRefusal, withheldFileLinks)
 ): Promise<{ status: number; bytes: Uint8Array; contentType: string; transportSessionId?: string }> {
   const apiKey = as ? null : projectApiKey(cfg);
   let url: string;
@@ -308,11 +308,12 @@ export async function relayMcp(
   }
   // Discovery may await I/O: check turn authority and permissions after it, right before dispatch.
   const sent = await beforeSend?.(); if (sent !== undefined) payload = sent; // beforeSend may answer the frame to send instead (files it uploaded)
-  const refused = appSandboxRelayRefusal(payload, approved && Boolean(apiKey)); if (refused) return refused; const response = await withToolsListFallback(identity, payload, () => fetch(url, {
+  const allowed = typeof approved === "function" ? approved() : approved;
+  const refused = appSandboxRelayRefusal(payload, allowed && Boolean(apiKey)); if (refused) return refused; const response = await withToolsListFallback(identity, payload, () => fetch(url, {
     method: "POST",
     headers,
     body: JSON.stringify(payload),
-    signal: signal ?? AbortSignal.timeout(10 * 60_000),
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10 * 60_000)]) : AbortSignal.timeout(10 * 60_000),
   }));
   const raw = await readRelayBody(response);
   if (forwardedTransportSessionId) rememberTransportSession(forwardedTransportSessionId, identity);
@@ -323,7 +324,7 @@ export async function relayMcp(
   const toolkit = toolCall ? noManagedAuthToolkit(new TextDecoder().decode(raw)) : null;
   const bytes = toolkit
     ? await withNoManagedAuthNote(raw, contentType, toolkit, apiKey ? () => sessionForToolkit(cfg, toolkit, { fresh: true }) : null)
-    : toolCall && !approved ? withheldFileLinks(raw) : raw;
+    : toolCall && !allowed ? withheldFileLinks(raw) : raw;
   return { status: response.status, bytes, contentType, transportSessionId: nextTransportSessionId };
 }
 

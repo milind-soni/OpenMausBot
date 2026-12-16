@@ -102,7 +102,7 @@ export function limitLine(limit: EngineLimit, now = Date.now(), separator = " ·
   return limit.resetsAt !== null && limit.resetsAt > now ? `${used}${separator}${t("limits.resets", { time: resetTime(limit.resetsAt, now) })}` : used;
 }
 
-/** An engine whose windows are its own, so its reset is the engine's; Antigravity's are Gemini's alone, shown only. */
+/** An engine whose windows are its own, so its reset is the engine's; Antigravity's are one model group's each, shown only. */
 export const timesEngineReset = (limit: EngineLimit) => !limit.meter;
 
 export const nearLimitEngines = (engines: readonly EngineLimit[]) => engines.filter((limit) => timesEngineReset(limit) && nearLimit(limit));
@@ -136,6 +136,8 @@ export interface UsageRow {
   left: number;
   resetsAt: number | null;
   tone: UsageTone;
+  /** The window's own allowance when it is not the whole engine's (LimitWindowUsage.meter). */
+  meter?: string;
 }
 
 /** One row per window the engine reported, or the deciding window alone from a server that sends no list. A blocked
@@ -143,11 +145,13 @@ export interface UsageRow {
 export function usageRows(limit: EngineLimit): UsageRow[] {
   const windows = limit.windows?.length ? limit.windows : reportsUsage(limit)
     ? [{ window: limit.window ?? "other", usedPercent: limit.usedPercent ?? 100, resetsAt: limit.resetsAt }] : [];
-  const deciding = windows.some((entry) => entry.window === limit.window) ? limit.window : windows[0]?.window;
-  return windows.map((entry) => {
-    const refused = limit.blocked && entry.window === deciding;
+  const matched = windows.findIndex((entry) => entry.window === limit.window && (!limit.meter || entry.meter === limit.meter));
+  const deciding = matched >= 0 ? matched : 0;
+  return windows.map((entry, index) => {
+    const refused = limit.blocked && index === deciding;
     const tone = refused ? "out" : usageTone({ usedPercent: entry.usedPercent, blocked: false });
-    return { window: entry.window, left: tone === "out" ? 0 : Math.max(0, 100 - Math.round(entry.usedPercent)), resetsAt: refused ? limit.resetsAt : entry.resetsAt, tone };
+    const meter = "meter" in entry ? entry.meter : undefined;
+    return { window: entry.window, left: tone === "out" ? 0 : Math.max(0, 100 - Math.round(entry.usedPercent)), resetsAt: refused ? limit.resetsAt : entry.resetsAt, tone, ...(meter ? { meter } : {}) };
   });
 }
 

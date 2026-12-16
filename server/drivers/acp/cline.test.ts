@@ -129,7 +129,7 @@ describe("Cline ACP driver", () => {
   });
 
   it("lists ClinePass then free models, keeping the last list Cline answered", async () => {
-    const answer = (body: unknown, ok = true) => (async () => ({ ok, json: async () => body })) as unknown as typeof fetch;
+    const answer = (body: unknown, ok = true) => (async () => new Response(JSON.stringify(body), { status: ok ? 200 : 500 })) as unknown as typeof fetch;
     const live = await clineTierModels(answer({
       free: [{ id: "cline-free/solar-mini4", name: "Solar Mini 4" }, { id: "openai/gpt-x" }],
       clinePass: [{ id: "cline-pass/glm-5.3", name: "cline-pass/glm-5.3" }],
@@ -215,7 +215,7 @@ describe("Cline ACP driver", () => {
 
   it("holds Cline default with the ClinePass models when the saved ClinePass provider runs out", () => {
     const failure = clinePlanLimit(new Error("You have reached your weekly Clinepass limit. The limit resets in 8h 30m, please try again later."))!;
-    expect(failure.message).toMatch(/^Your ClinePass allowance has run out, which resets .*pick a free Cline model or another AI/);
+    expect(failure.message).toMatch(/^Your ClinePass allowance has run out\. It resets .+\. This is Cline's limit, not your MausBot plan\. Until then, pick a free Cline model or another AI\.$/);
     // CLINE_MODEL unset: resolveTurnModel gives no model for Cline default.
     const facts = CLINE_SUPPORT.limitFacts!(failure.message, undefined);
     expect(facts.limit).toBe("model");

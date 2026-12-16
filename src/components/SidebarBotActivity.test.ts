@@ -95,12 +95,24 @@ describe("cross-bot attention", () => {
     expect(crossBotAttentionThreads([hidden, runner, plain], {}).map((entry) => entry.task.threadId)).toEqual(["p0"]);
   });
 
-  it("keeps an archived thread out of the bot's rows, and offers it across bots only while it waits on the person", () => {
+  it("shows archived work in the sidebar and Inbox only while running", () => {
+    const alpha = bot("a", "Alpha", "a0", [
+      task("a0", "Idle chat", { archivedAt: 5 }),
+      task("a3", "Busy", { archivedAt: 5, busy: true }),
+      task("a5", "Working", { archivedAt: 5, activity: "working" }),
+      task("a6", "Routine", { archivedAt: 5, routineRunId: "run", busy: true }),
+    ]);
+    expect(sidebarBotActivityTasks(alpha, {}).map((row) => row.threadId)).toEqual(["a3", "a5"]);
+    expect(threadsWhenTreeHidden(alpha, {}).map((row) => row.threadId).sort()).toEqual(["a3", "a5"]);
+    expect(crossBotAttentionThreads([alpha], {}).map((entry) => entry.task.threadId).sort()).toEqual(["a3", "a5"]);
+  });
+
+  it("keeps idle archived threads hidden and offers archived approvals across bots", () => {
     const alpha = bot("a", "Alpha", "a0", [
       task("a0", "Idle chat", {}),
       task("a1", "Archived approval", { archivedAt: 5, activity: "waiting-on-you" }),
       task("a2", "Archived reply", { archivedAt: 5, unread: true }),
-      task("a3", "Archived work", { archivedAt: 5, busy: true, activity: "working" }),
+      task("a3", "Archived chat", { archivedAt: 5 }),
       task("a4", "Archived queue", { archivedAt: 0 }),
     ]);
     expect(sidebarBotActivityTasks(alpha, { a4: [{}] })).toEqual([]);

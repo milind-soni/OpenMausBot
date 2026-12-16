@@ -203,6 +203,13 @@ export function closeUnpinnedTray<T extends NotificationTray>(state: T): T {
   return state.notificationsOpen && !state.notificationsPinned ? { ...state, notificationsOpen: false } : state;
 }
 
+export function dropPendingSwitch(state: AppState, botId: string, failedThread?: string): AppState {
+  const pending = state.bots.find((bot) => bot.id === botId)?.switchingTo;
+  if (!pending || (failedThread && failedThread !== pending)) return state;
+  const { [pending]: _discarded, ...backgroundThreadEvents } = state.backgroundThreadEvents;
+  return { ...state, backgroundThreadEvents, bots: state.bots.map((bot) => (bot.id === botId ? { ...bot, switchingTo: undefined } : bot)) };
+}
+
 /** Opening the chat already on screen is not leaving it. */
 export function closeTrayUnlessShown(state: AppState, id: string, threadId: string): AppState {
   const chat = [...state.bots, ...state.groups].find((candidate) => candidate.id === id);

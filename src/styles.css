@@ -59,6 +59,9 @@
   overflow-wrap: break-word;
   color: var(--color-ink);
 }
+.mention-editor-mirror, .mention-editor-ghost {
+  border-color: transparent;
+}
 .mention-editor textarea {
   position: relative;
   color: transparent;
@@ -311,7 +314,7 @@
 }
 /* Daylight's composer rests on that lift alone; its 0.5px ring comes back on hover and while it holds focus.
    Unlayered, so it wins over the ring utility the shell carries. */
-:root[data-skin="daylight"] .composer-shell:not(:hover, :focus-within) {
+:root:is([data-skin="daylight"], [data-skin="classic-daylight"]) .composer-shell:not(:hover, :focus-within) {
   --tw-ring-color: transparent;
 }
 
@@ -887,6 +890,137 @@
   --shadow-float: 0 4px 12px -1px rgb(28 28 28 / 0.08), 0 2px 4px -2px rgb(28 28 28 / 0.06);
 }
 
+/* ── Classic Daylight and Classic Midnight ─────────────────────────────────
+   Daylight and Midnight in the colours they had before the Simple mode pass:
+   Daylight's neutral greys (page #fcfcfc, sidebar #f5f5f5) and
+   #1c1c1c ink in place of the warm ground and near-black ink, and Midnight's
+   #121212 page in place of #171717. Only the colours are older: radii, type
+   and layout are today's, and every rule keyed on Daylight or Midnight names
+   its Classic twin too. Optional; the default stays Daylight and Midnight.
+   ───────────────────────────────────────────────────────────────────────── */
+[data-skin="classic-daylight"] {
+  --code-color-scheme: light;
+  --color-app: #fcfcfc;
+  --color-panel: #f5f5f5;
+  --color-raised: #e4e4e4;
+  --color-raised-hover: #d8d8d8;
+  --color-card: #efefef;
+  --color-inset: #e9e9e9;
+  --color-control: #e3e3e3;
+  /* 24% ink: whole, the firm line; at /50, the 12% line between surfaces. */
+  --color-hairline: #1c1c1c3d;
+  --color-edge: #1c1c1c1f;
+
+  --color-ink: #1c1c1c;
+  --color-ink-secondary: #1c1c1cad;
+  --color-ink-tertiary: #1c1c1ca6;
+
+  --color-accent: #126fd4;
+  --color-accent-border: #1680f3;
+  --color-accent-text: #0b69cc;
+  --color-focus: #0b6dd3;
+  --color-accent-ink: #ffffff;
+  --color-composer: #ffffff;
+  --color-composer-ring: #1c1c1c1f;
+  --color-menu: #ffffff;
+  --color-menu-hover: #1c1c1c0f;
+  --color-menu-active: #1c1c1c14;
+  --color-bubble-user: #1c1c1c;
+  --color-bubble-user-ink: #fcfcfc;
+
+  --color-success: #007a44;
+  --color-danger: #cd2834;
+  --color-danger-ink: #ffffff;
+  --color-success-ink: #ffffff;
+  --color-warning: #9c5b00;
+  --color-scrollbar: #c4c4c4;
+  --color-maus-line: #5f5f5f;
+
+  --font-sans: "Geist Variable", -apple-system, BlinkMacSystemFont,
+    "Segoe UI", system-ui, sans-serif;
+  --tracking-ui: 0.012em;
+  --radius-xs: 2px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+  --radius-2xl: 16px;
+  --radius-3xl: 16px;
+  --radius-4xl: 18px;
+  --identity-green: #00864c;
+  --identity-blue: #2271e3;
+  --identity-red: #d63a42;
+  --identity-orange: #b35e15;
+  --identity-purple: #8057C8;
+  --identity-cyan: #0b7f99;
+  --identity-pink: #d2357a;
+  --identity-yellow: #91701b;
+  --identity-teal: #018375;
+  --identity-coral: #d83920;
+  --identity-silver: #6e7580;
+  --identity-chrome: #697688;
+  --shadow-float: 0 4px 12px -1px rgb(28 28 28 / 0.08), 0 2px 4px -2px rgb(28 28 28 / 0.06);
+}
+
+[data-skin="classic-midnight"] {
+  --code-color-scheme: dark;
+  --color-app: #121212;
+  --color-panel: #0e0e0e;
+  --color-raised: #202020;
+  --color-raised-hover: #2c2c2c;
+  --color-composer: #1f1f1f;
+  --color-composer-ring: #2a2a2a;
+  --color-card: #1f1f1f;
+  --color-menu: #1f1f1f;    /* = card: unchanged */
+  --color-menu-hover: #f5f5f50f;
+  --color-menu-active: #f5f5f514;
+  --color-inset: #1b1b1b;
+  --color-control: #282828;
+  --color-hairline: #383838;
+  --color-ink: #f5f5f5;
+  --color-ink-secondary: #f5f5f5a8;
+  --color-ink-tertiary: #f5f5f591;
+  --color-accent: #1084fe;
+  --color-accent-border: #459ffe;
+  --color-accent-text: #7fc0ff;
+  --color-accent-ink: #ffffff;
+  --color-bubble-user: #5a5a5a;
+  --color-bubble-user-ink: #f5f5f5;   /* = ink: unchanged */
+  --color-success: #38d591;
+  --color-danger: #ff5667;
+  --color-danger-ink: #ffffff;
+  --color-success-ink: #072114;
+  --color-warning: #ff9800;
+  --color-scrollbar: #3d3d3d;
+  --color-maus-line: #f5f5f5;
+
+  --color-edge: #f5f5f50f;
+
+  --font-sans: "Geist Variable", -apple-system, BlinkMacSystemFont,
+    "Segoe UI", system-ui, sans-serif;
+  --tracking-ui: 0.012em;
+  --radius-xs: 2px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+  --radius-2xl: 16px;
+  --radius-3xl: 16px;
+  --radius-4xl: 18px;
+  --identity-green: #009957;
+  --identity-blue: #377FE6;
+  --identity-red: #D94B52;
+  --identity-orange: #E78531;
+  --identity-purple: #8d69ce;
+  --identity-cyan: #0EA5C6;
+  --identity-pink: #D84F8B;
+  --identity-yellow: #D8A729;
+  --identity-teal: #01A492;
+  --identity-coral: #E5634E;
+  --identity-silver: #A8ADB4;
+  --identity-chrome: #B3BAC4;
+}
+
 /* ── Meadow ───────────────────────────────────────────────────────────────
    The MausBot brand look: a white page, a sidebar washed in the faintest
    green, mint for the selected row and a calm green accent. The brand
@@ -1205,31 +1339,31 @@
 :where(svg.lucide[stroke-width="2"]) {
   stroke-width: 1.9;
 }
-:root[data-skin="midnight"] .popover-surface {
+:root:is([data-skin="midnight"], [data-skin="classic-midnight"]) .popover-surface {
   box-shadow: 0 14px 32px -10px rgb(0 0 0 / 0.7), 0 2px 8px rgb(0 0 0 / 0.35);
 }
-:root[data-skin="daylight"] .popover-surface {
+:root:is([data-skin="daylight"], [data-skin="classic-daylight"]) .popover-surface {
   box-shadow: 0 10px 20px -3px rgb(28 28 28 / 0.1), 0 4px 6px -4px rgb(28 28 28 / 0.1);
 }
 
 /* In Midnight and Daylight a primary action is a neutral pill: white on dark, black on light. Unlayered, so it wins
    over the accent fill a call site may still carry. */
-:root:is([data-skin="midnight"], [data-skin="daylight"]) .ui-button-primary {
+:root:is([data-skin="midnight"], [data-skin="daylight"], [data-skin="classic-midnight"], [data-skin="classic-daylight"]) .ui-button-primary {
   border-color: transparent;
   background: var(--color-ink);
   color: var(--color-app);
 }
-:root:is([data-skin="midnight"], [data-skin="daylight"]) .ui-button-primary:not(:disabled):is(:hover, :active) {
+:root:is([data-skin="midnight"], [data-skin="daylight"], [data-skin="classic-midnight"], [data-skin="classic-daylight"]) .ui-button-primary:not(:disabled):is(:hover, :active) {
   background: color-mix(in srgb, var(--color-ink) 88.5%, var(--color-app));
   color: var(--color-app);
   filter: none;
 }
-:root:is([data-skin="midnight"], [data-skin="daylight"]) .ui-button-primary:disabled {
+:root:is([data-skin="midnight"], [data-skin="daylight"], [data-skin="classic-midnight"], [data-skin="classic-daylight"]) .ui-button-primary:disabled {
   opacity: 1;
   background: color-mix(in srgb, var(--color-ink) 13%, transparent);
   color: color-mix(in srgb, var(--color-ink) 30%, transparent);
 }
-:root[data-skin="daylight"] .ui-button-primary:disabled {
+:root:is([data-skin="daylight"], [data-skin="classic-daylight"]) .ui-button-primary:disabled {
   background: color-mix(in srgb, var(--color-ink) 15%, transparent);
 }
 
@@ -1329,18 +1463,13 @@
 .chat-md :is(strong, b) {
   font-weight: 600;
 }
-/* Not `* + *`: a rule ending in "any element after a sibling" restyles all of a parent's children when one is put in front
-   of them (see the settings rows' hairlines below). */
-[data-chat-bubble="simple"] .chat-md > :where(:not(:first-child)) {
-  margin-top: 10px;
-}
 /* No lone last word in a bubble or a reply's paragraphs. */
 [data-chat-bubble="simple"],
 .chat-md :is(p, li, blockquote) {
   text-wrap: pretty;
 }
 .chat-md > * + .md-heading {
-  margin-top: 18px;
+  margin-top: 16px;
 }
 .chat-md > .md-heading:first-child {
   margin-top: 0;
@@ -1431,7 +1560,7 @@
 [data-reply-card] [data-table-card] thead {
   background: color-mix(in srgb, var(--color-app), var(--color-ink) 4%);
 }
-:root[data-skin="daylight"] [data-chat-bubble="simple"] [data-table-card] thead,
+:root:is([data-skin="daylight"], [data-skin="classic-daylight"]) [data-chat-bubble="simple"] [data-table-card] thead,
 [data-reply-card] [data-table-card] thead {
   background: color-mix(in srgb, var(--color-app), var(--color-ink) 3%);
 }
@@ -1713,21 +1842,21 @@ body {
   }
   /* A secondary action in Midnight and Daylight: a faint ink wash with a hairline of ink. Layered, so a
      call site's own fill (an ink pill, a danger outline) still wins. */
-  :root[data-skin="midnight"] .ui-button {
+  :root:is([data-skin="midnight"], [data-skin="classic-midnight"]) .ui-button {
     border-color: color-mix(in srgb, var(--color-ink) 10%, transparent);
     background: color-mix(in srgb, var(--color-ink) 4%, transparent);
   }
-  :root[data-skin="midnight"] .ui-button:enabled:is(:hover, :active) {
+  :root:is([data-skin="midnight"], [data-skin="classic-midnight"]) .ui-button:enabled:is(:hover, :active) {
     background: color-mix(in srgb, var(--color-ink) 8%, transparent);
   }
-  :root:is([data-skin="midnight"], [data-skin="daylight"]) :is(.ui-button, .ui-icon-button) {
+  :root:is([data-skin="midnight"], [data-skin="daylight"], [data-skin="classic-midnight"], [data-skin="classic-daylight"]) :is(.ui-button, .ui-icon-button) {
     border-radius: 9999px;
   }
-  :root[data-skin="daylight"] .ui-button {
+  :root:is([data-skin="daylight"], [data-skin="classic-daylight"]) .ui-button {
     border-color: color-mix(in srgb, var(--color-ink) 12%, transparent);
     background: color-mix(in srgb, var(--color-ink) 6%, transparent);
   }
-  :root[data-skin="daylight"] .ui-button:enabled:is(:hover, :active) {
+  :root:is([data-skin="daylight"], [data-skin="classic-daylight"]) .ui-button:enabled:is(:hover, :active) {
     background: color-mix(in srgb, var(--color-ink) 10%, transparent);
   }
   /* A quiet action beside a label, on `.ui-button` or `.ui-icon-button`: no border and no fill at rest, ink at 6% under
@@ -1759,11 +1888,11 @@ body {
     height: 0.5px;
     background: color-mix(in srgb, var(--color-ink) 10%, transparent);
   }
-  :root[data-skin="daylight"] .ui-modal {
+  :root:is([data-skin="daylight"], [data-skin="classic-daylight"]) .ui-modal {
     border-color: color-mix(in srgb, var(--color-ink) 12%, transparent);
     box-shadow: 0 20px 32px -5px rgb(28 28 28 / 0.1), 0 8px 12px -6px rgb(28 28 28 / 0.1);
   }
-  :root[data-skin="daylight"] .ui-modal-divider {
+  :root:is([data-skin="daylight"], [data-skin="classic-daylight"]) .ui-modal-divider {
     background: color-mix(in srgb, var(--color-ink) 12%, transparent);
   }
   /* Dims the app under a first-run dialog as a sheet does: half in a light skin, deeper in a dark one. */
@@ -1812,10 +1941,6 @@ body {
   transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1), cubic-bezier(0.4, 0, 0.2, 1), cubic-bezier(0.4, 0, 0.2, 1),
     cubic-bezier(0.4, 0, 0.2, 1), cubic-bezier(0.4, 0, 0.2, 1), cubic-bezier(0.4, 0, 0.2, 1), cubic-bezier(0.165, 0.84, 0.44, 1);
 }
-/* A sidebar row is a control, not text: a drag across it never selects its labels. A rename field inside keeps its
-   own selection. */
-:is([data-sidebar-bot-row], [data-sidebar-thread-row]) { user-select: none; }
-:is([data-sidebar-bot-row], [data-sidebar-thread-row]) :is(input, textarea) { user-select: text; }
 @media (prefers-reduced-motion: no-preference) {
   :root:not([data-reduced-motion="true"]) [data-sidebar-bot-row]:active:not(:has(button:active)) {
     scale: 0.98;
@@ -1979,10 +2104,10 @@ body {
   --switch-outline: color-mix(in srgb, var(--color-ink) 50%, transparent);
 }
 /* Written with :is() so this is not read as Midnight's own skin block (glass-surface.test.ts counts those). */
-:root:is([data-skin="midnight"]) {
+:root:is([data-skin="midnight"], [data-skin="classic-midnight"]) {
   --switch-outline: color-mix(in srgb, var(--color-ink) 40%, transparent);
 }
-:root:is([data-skin="midnight"], [data-skin="daylight"]) {
+:root:is([data-skin="midnight"], [data-skin="daylight"], [data-skin="classic-midnight"], [data-skin="classic-daylight"]) {
   --switch-on: var(--color-ink);
   --switch-knob-on: var(--color-app);
 }
@@ -2007,7 +2132,7 @@ body {
 [data-settings-look] {
   --settings-edge: color-mix(in srgb, var(--color-ink) 10%, transparent);
 }
-:root[data-skin="midnight"] [data-settings-look] {
+:root:is([data-skin="midnight"], [data-skin="classic-midnight"]) [data-settings-look] {
   --settings-edge: color-mix(in srgb, var(--color-ink) 9%, transparent);
 }
 /* The switch in Settings: 32 by 20. */
@@ -2017,13 +2142,13 @@ body {
 }
 [data-settings-look] [data-switch] > span {
   top: 2px;
-  left: 2px;
+  inset-inline-start: 2px;
   width: 16px;
   height: 16px;
   transition-duration: 150ms;
 }
 [data-settings-look] [data-switch][aria-checked="true"] > span {
-  left: 14px;
+  inset-inline-start: 14px;
 }
 /* One button family in Settings: 28 tall pills, 13/20 500; secondary on a 5% ink fill. */
 [data-settings-look] .ui-button {
@@ -2105,9 +2230,26 @@ body {
     max-width: none;
   }
 }
+@media (hover: none), (pointer: coarse) {
+  [data-settings-look] :is(.ui-button, .ui-icon-button, .settings-quiet, [data-look="select"], [data-settings-segmented] > button) {
+    min-height: 40px;
+  }
+  [data-settings-look] .ui-icon-button { min-width: 40px; }
+  [data-settings-look] [data-settings-segmented] { min-height: 44px; }
+  [data-settings-look] [data-switch]::before {
+    content: "";
+    position: absolute;
+    inset: -12px -6px;
+  }
+}
+[data-settings-rows][data-settings-icons]:dir(rtl) > :nth-child(n + 2 of :where(:not([hidden]))):not(.contents),
+[data-settings-rows][data-settings-icons]:dir(rtl) > .contents:nth-child(n + 2 of :where(:not([hidden]))) > :first-child,
+[data-settings-rows][data-settings-icons]:dir(rtl) > .contents > :nth-child(n + 2 of :where(:not([hidden]))):not(.contents) {
+  background-position: right 60px top 0;
+}
 /* Narrow Midnight remaps the app's surfaces for the phone layout; Settings keeps the desktop sheet and card colours. */
 @media (max-width: 767.98px) {
-  :root[data-skin="midnight"] [data-settings-look] {
+  :root:is([data-skin="midnight"], [data-skin="classic-midnight"]) [data-settings-look] {
     --color-app: #121212;
     --color-menu: #1f1f1f;
   }
@@ -2125,28 +2267,28 @@ body {
 @media (prefers-reduced-motion: reduce) {
   [data-settings-highlight] { animation: none; }
 }
-:root:is([data-skin="midnight"], [data-skin="daylight"]) [data-settings-look] .glass-surface {
+:root:is([data-skin="midnight"], [data-skin="daylight"], [data-skin="classic-midnight"], [data-skin="classic-daylight"]) [data-settings-look] .glass-surface {
   background: var(--color-app);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
   border: 1px solid color-mix(in srgb, var(--color-ink) 12%, transparent);
   box-shadow: none;
 }
-:root:is([data-skin="midnight"], [data-skin="daylight"]) [data-settings-look] .glass-rail {
+:root:is([data-skin="midnight"], [data-skin="daylight"], [data-skin="classic-midnight"], [data-skin="classic-daylight"]) [data-settings-look] .glass-rail {
   background: transparent;
   border-right: 0.5px solid var(--settings-edge);
 }
-:root:is([data-skin="midnight"], [data-skin="daylight"]) [data-settings-look] .glass-surface .bg-card {
+:root:is([data-skin="midnight"], [data-skin="daylight"], [data-skin="classic-midnight"], [data-skin="classic-daylight"]) [data-settings-look] .glass-surface .bg-card {
   background-color: var(--color-menu);
 }
-:root:is([data-skin="midnight"], [data-skin="daylight"]) [data-settings-look] .bg-inset {
+:root:is([data-skin="midnight"], [data-skin="daylight"], [data-skin="classic-midnight"], [data-skin="classic-daylight"]) [data-settings-look] .bg-inset {
   background-color: transparent;
   border-color: var(--settings-edge);
 }
-:root[data-skin="midnight"] [data-settings-look] > .glass-scrim {
+:root:is([data-skin="midnight"], [data-skin="classic-midnight"]) [data-settings-look] > .glass-scrim {
   background: rgb(0 0 0 / 0.55);
 }
-:root[data-skin="daylight"] [data-settings-look] > .glass-scrim {
+:root:is([data-skin="daylight"], [data-skin="classic-daylight"]) [data-settings-look] > .glass-scrim {
   background: rgb(0 0 0 / 0.18);
 }
 /* Settings fades its bottom edge only while more lies below: the fade rides the pane's own scroll, so it is absent
@@ -2187,7 +2329,7 @@ body {
   }
 }
 /* Over a light scrim the sheet needs its own lift. */
-:root[data-skin="daylight"] [data-settings-look] .glass-surface {
+:root:is([data-skin="daylight"], [data-skin="classic-daylight"]) [data-settings-look] .glass-surface {
   box-shadow: 0 24px 64px -16px rgb(28 28 28 / 0.28), 0 2px 8px rgb(28 28 28 / 0.06);
 }
 @media (min-width: 768px) {
@@ -2270,6 +2412,11 @@ body {
 }
 .glass-scroller[data-top-fade] .glass-scroller-content {
   padding-top: calc(var(--glass-top, 0px) + var(--top-rest));
+}
+/* While the header has faded (the person is reading back up), its band is free: the transcript runs up to the top
+   edge and fades over the last --top-fade only, instead of vanishing into an empty strip where the header sat. */
+[data-glass-frame]:has([data-chathead-faded]) .glass-scroller[data-top-fade] {
+  --scroller-top-mask: linear-gradient(to bottom, transparent, #000 var(--top-fade));
 }
 @media (max-width: 767.98px) {
   .glass-bar[data-glass-fade] {
@@ -2512,6 +2659,30 @@ body {
 [class*="scrollbar-width:none"],
 [class*="scrollbar]:hidden"] {
   scrollbar-width: none;
+}
+
+.ui-progress-value, .ui-browser-load { transform-origin: left; }
+:is(.ui-progress-value, .ui-browser-load):dir(rtl) { transform-origin: right; }
+
+.ui-browser-load { opacity: 0; }
+.ui-browser-load[data-loading="true"] { opacity: 1; transform: scaleX(0.67); }
+
+@keyframes browser-load-start {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(0.67); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduced-motion="true"]) {
+    .ui-progress-value { transition: transform 200ms ease-out; }
+    .ui-browser-load { transition: transform 160ms ease-out, opacity 120ms ease-out 60ms; }
+    .ui-browser-load[data-loading="true"] {
+      transition: none;
+      animation: browser-load-start 240ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .cloud-checklist-row { transition: background-color 120ms ease-out; }
+    .cloud-plan-details:not([hidden]) { animation: fade-in 120ms ease-out; }
+  }
 }
 
 @keyframes panel-in {
@@ -2796,6 +2967,18 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
   to { opacity: 1; transform: none; }
 }
 .animate-icon-morph { animation: icon-morph-in 140ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+:root:is([data-skin="daylight"], [data-skin="classic-daylight"]) [data-sidebar] {
+  --color-panel: #f2f2f2;
+  --color-raised: #dedede;
+  --color-ink: #191919;
+  --color-ink-secondary: #555;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  [data-section-chevron="open"] { opacity: 0; }
+  :is([data-section], [data-place-header], [data-sidebar-recent]):is(:hover, :has(:focus-visible)) [data-section-chevron] { opacity: 1; }
+}
+
 .chevron-turn { transition: rotate 150ms cubic-bezier(0.22, 1, 0.36, 1), transform 150ms cubic-bezier(0.22, 1, 0.36, 1); }
 .turn-now-toggle {
   display: flex;
@@ -3395,7 +3578,7 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
    quoted replies and attachment controls. Keep their normal semantic tokens
    together; overriding only the parent's color leaves explicit child ink dark.
    Stop at a nested skin so the picker previews retain their own palettes. */
-@scope ([data-skin="daylight"]) to ([data-skin]) {
+@scope (:is([data-skin="daylight"], [data-skin="classic-daylight"])) to ([data-skin]) {
   .bg-bubble-user {
     --color-ink: #fcfcfc;
     --color-ink-secondary: #c4c4c4;
@@ -3747,7 +3930,7 @@ button:disabled.bg-danger {
    On Display P3 the same hue is a little more chromatic, with lightness
    held, so the skin reads less dull without moving the neutrals. */
 @media (color-gamut: p3) {
-  :is([data-skin="midnight"]) {
+  :is([data-skin="midnight"], [data-skin="classic-midnight"]) {
     --color-accent: color(display-p3 0.2062 0.5041 0.9917);
     --color-accent-border: color(display-p3 0.3457 0.6136 0.9909);
     --color-accent-text: color(display-p3 0.5417 0.7465 0.9948);
@@ -3809,7 +3992,7 @@ button:disabled.bg-danger {
     --color-danger: color(display-p3 0.8279 0.4499 0.4734);
     --color-warning: color(display-p3 0.8014 0.6416 0.3675);
   }
-  :is([data-skin="daylight"]) {
+  :is([data-skin="daylight"], [data-skin="classic-daylight"]) {
     --color-accent: color(display-p3 0.1269 0.3689 0.7837);
     --color-accent-border: color(display-p3 0.2062 0.5041 0.9917);
     --color-accent-text: color(display-p3 0.1193 0.3464 0.7357);
@@ -3857,14 +4040,14 @@ button:disabled.bg-danger {
   outline-offset: -1.5px;
 }
 :root,
-:is([data-skin="midnight"], [data-skin="foundry"], [data-skin="graphite"], [data-skin="dusk"], [data-skin="halloween"], [data-skin="diwali"], [data-skin="aurora"]) {
+:is([data-skin="midnight"], [data-skin="classic-midnight"], [data-skin="foundry"], [data-skin="graphite"], [data-skin="dusk"], [data-skin="halloween"], [data-skin="diwali"], [data-skin="aurora"]) {
   --radius-menu: 12px;
   --menu-shadow: 0 14px 32px -10px rgb(0 0 0 / 0.7), 0 2px 8px rgb(0 0 0 / 0.35);
 }
 :is([data-skin="atelier"], [data-skin="lagoon"], [data-skin="linen"], [data-skin="meadow"], [data-skin="pop"]) {
   --menu-shadow: 0 8px 24px -6px rgb(0 0 0 / 0.12), 0 1px 2px rgb(0 0 0 / 0.04);
 }
-:is([data-skin="daylight"]) {
+:is([data-skin="daylight"], [data-skin="classic-daylight"]) {
   --menu-shadow: 0 10px 20px -3px rgb(28 28 28 / 0.1), 0 4px 6px -4px rgb(28 28 28 / 0.1);
 }
 
@@ -3885,6 +4068,26 @@ button:disabled.bg-danger {
   /* The window's frame keeps the desktop sidebar's colour at any width: the rail of places is a page 36px wide beside
      a full page, and both draw the frame's top bar or rail in one colour. */
   :is([data-skin="midnight"]) {
+    --color-frame: #0e0e0e;
+    --color-app: #141414;
+    --color-panel: #1c1c1e;
+    --color-raised: #2c2c2e;
+    --color-raised-hover: #3a3a3c;
+    --color-composer: #2c2c2e;
+    --color-composer-ring: #3a3a3c;
+    --color-card: #242426;
+    --color-menu: #2c2c2e;
+    --color-inset: #1c1c1e;
+    --color-control: #2c2c2e;
+    --color-hairline: #3a3a3c;
+    --radius-lg: 12px;
+    --radius-xl: 18px;
+    --radius-2xl: 22px;
+    --radius-3xl: 28px;
+    --radius-menu: 22px;
+  }
+  /* Classic Midnight takes the same phone ramp: Midnight's phone colours stayed as they were. */
+  :is([data-skin="classic-midnight"]) {
     --color-frame: #0e0e0e;
     --color-app: #141414;
     --color-panel: #1c1c1e;
@@ -4102,17 +4305,6 @@ button:disabled.bg-danger {
   animation: none !important;
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  .chat-run-log-actions {
-    animation: chat-run-log-reveal 160ms ease-out both;
-  }
-}
-
-@keyframes chat-run-log-reveal {
-  from { opacity: 0; transform: translateX(-0.375rem); }
-  to { opacity: 1; transform: translateX(0); }
-}
-
 /* The chat backdrop (GlassScrollFrame's ChatBackdrop) is a theme's to paint and animate; with reduced motion asked for,
    whatever a theme animates there stands still, whether or not its CSS says so. */
 @media (prefers-reduced-motion: reduce) {
@@ -4210,8 +4402,8 @@ button:disabled.bg-danger {
      tabs frame keeps the line: it draws its own card's edge with it. */
   :root:not([data-chat-tabs-frame]) [data-sidebar]:has(~ [data-window-card]) { border-right-width: 0; }
   :root[data-chat-tabs-frame] [data-window-card] { border-bottom-left-radius: 0; }
-  :root[data-skin="midnight"][data-chat-tabs-frame] { --color-frame: #0a0a0a; }
-  :root[data-skin="midnight"][data-chat-tabs-frame] :is([data-sidebar], [data-places-rail], [data-chathead-tabs]) { --color-panel: #0a0a0a; }
+  :root:is([data-skin="midnight"], [data-skin="classic-midnight"])[data-chat-tabs-frame] { --color-frame: #0a0a0a; }
+  :root:is([data-skin="midnight"], [data-skin="classic-midnight"])[data-chat-tabs-frame] :is([data-sidebar], [data-places-rail], [data-chathead-tabs]) { --color-panel: var(--color-frame); }
   :root[data-chat-tabs-frame="simple"] [data-sidebar-top-row="simple"] { padding-top: 14px; }
   :root[data-chat-tabs-frame="simple"] [data-sidebar-top-row="simple"] :is([data-rail-toggle], [data-sidebar-top-buttons] button.size-9) { width: 32px; height: 32px; }
   [data-chathead-tabs] [data-chathead-row] { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; height: 100%; }
