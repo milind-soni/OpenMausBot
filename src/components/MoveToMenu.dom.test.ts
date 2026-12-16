@@ -31,6 +31,7 @@ const { PlaceMovesSettled } = await import("./MoveTo");
 const { resetPlacesTogetherForTest } = await import("@/lib/places-together");
 const { resetPlaceRowsForTest } = await import("@/lib/place-rows");
 const { resetPlaceListForTest } = await import("@/lib/place-list");
+const { closeEdges, setEdgePin } = await import("@/lib/edge-pull");
 
 const MINI = { key: "s0a1b2c3d", name: "Mac mini" };
 const bot = (id: string, extra: Partial<Bot> = {}): Bot => ({
@@ -76,6 +77,10 @@ async function openMenu(botId = "scout") {
 }
 const click = async (element: HTMLElement | null) => { expect(element).toBeTruthy(); await act(async () => element!.click()); await flush(); };
 
+// Simple on a desktop pulls the sidebar in from the window's edge; these draw it kept open.
+beforeEach(() => setEdgePin("left", true));
+afterEach(() => closeEdges());
+
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("fetch", () => new Promise(() => {}));
@@ -98,11 +103,11 @@ describe("with the switch off, the bot menu and the moved rows are as they were"
     await render();
     await openMenu();
     const top = labels("[data-bot-menu]:not([data-bot-menu-flyout])");
-    expect(top).toEqual(["Pin", "Move to department", "Mark as unread", "New threadCtrl Shift N", "View threads", "Set as main thread", "Rename", "Publish", "Copy conversation ID", "More", "Archive", "Delete"]);
+    expect(top).toEqual(["Pin", "Move to department", "Mark as unread", "New threadCtrl Shift N", "View threads", "Set as main thread", "Rename", "Publish", "More", "Archive", "Delete bot"]);
     expect(top).not.toContain("Move to");
     expect(q("[data-bot-menu-place]")).toBeNull();
     await click(q("[data-bot-menu-more]"));
-    expect(labels("[data-bot-menu-flyout=more]")).toEqual(["Edit profile", "Pause bot", "Pause every bot", "Make Chief of Staff", "Duplicate", "Move to My Cloud"]);
+    expect(labels("[data-bot-menu-flyout=more]")).toEqual(["Edit profile", "Pause bot", "Pause every bot", "Make Chief of Staff", "Duplicate", "Move to My Cloud", "Copy conversation ID"]);
   });
 
   it("Advanced: Move to My Cloud is a flat item, and there is no Move to", async () => {
@@ -110,8 +115,8 @@ describe("with the switch off, the bot menu and the moved rows are as they were"
     await render();
     await openMenu();
     const items = labels("[data-bot-menu]");
-    expect(items, "exactly as on main, in order").toEqual(["New threadCtrl Shift N", "New thread in a working folder…", "New folder", "Delete all threads…", "Pin", "Make Chief of Staff", "Move to department", "Mark as Unread",
-      "Mark all conversations as read", "Edit Profile", "Duplicate", "Pause bot", "Pause every bot", "Publish", "Copy conversation ID", "Move to My Cloud", "Archive", "Delete"]);
+    expect(items).toEqual(["New threadCtrl Shift N", "New thread in a working folder…", "New folder", "Pin", "Make Chief of Staff", "Move to department", "Mark as Unread",
+      "Mark all conversations as read", "Edit Profile", "Duplicate", "Pause bot", "Pause every bot", "Publish", "Copy conversation ID", "Move to My Cloud", "Archive", "Delete bot", "Delete all threads…"]);
     expect(items).toContain("Move to My Cloud");
     expect(items).not.toContain("Move to");
     expect(q("[data-bot-menu-place]")).toBeNull();

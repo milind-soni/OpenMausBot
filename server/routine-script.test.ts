@@ -132,8 +132,129 @@ describe("runScript", () => {
 
   it("stops at its limit when a tool never answers, and when the program never yields", async () => {
     const stuck = tools({ app: () => new Promise(() => {}) });
-    expect(await run("await tools.app('github', 'GITHUB_X', {});", { tools: stuck, timeoutMs: 1_000 })).toEqual({ ok: false, error: "The script ran out of time (1 s)." });
+    expect(await run("await tools.app('github', 'GITHUB_X', {});", { tools: stuck, timeoutMs: 1_000 })).toEqual({
+      ok: false,
+      error: "The script ran out of time (1 s).",
+      output: expect.stringMatching(/^tool calls: 0 finished, 1 pending \(app \d+ ms\)$/),
+    });
     expect(await run("while (true) {}", { timeoutMs: 1_000 })).toMatchObject({ ok: false, error: expect.stringContaining("ran out of time") });
+  });
+
+  it("bounds one fetch by its own timeoutMs, so a stalled request fails without eating the run", async () => {
+    const stalled = tools({
+      fetch: ({ url, signal }) => url.endsWith("/slow")
+        ? new Promise<{ status: number; headers: Record<string, string>; body: string }>((_, reject) => signal.addEventListener("abort", () => reject(new Error("stopped")), { once: true }))
+        : Promise.resolve({ status: 200, headers: {}, body: JSON.stringify({ url }) }),
+    });
+    const started = Date.now();
+    const outcome = await run(`
+      const fast = await fetch("https://api.example.com/fast");
+      let stalled = "";
+      try { await fetch("https://api.example.com/slow", { timeoutMs: 100 }); }
+      catch (error) { stalled = error.message; }
+      return { state: { status: fast.status, stalled } };
+    `, { tools: stalled, timeoutMs: 10_000 });
+    expect(outcome).toEqual({ ok: true, state: { status: 200, stalled: "fetch timed out after 100 ms" } });
+    expect(Date.now() - started).toBeLessThan(9_000);
+  });
+
+  it("bounds an app call by its own timeoutMs", async () => {
+    const stalled = tools({ app: ({ signal }) => new Promise((_, reject) => signal.addEventListener("abort", () => reject(new Error("stopped")), { once: true })) });
+    const outcome = await run(`
+      let stalled = "";
+      try { await tools.app("github", "GITHUB_X", {}, null, { timeoutMs: 100 }); }
+      catch (error) { stalled = error.message; }
+      return { state: stalled };
+    `, { tools: stalled, timeoutMs: 10_000 });
+    expect(outcome).toEqual({ ok: true, state: "tools.app timed out after 100 ms" });
+  });
+
+  it("floors a fractional timeoutMs and caps a huge one instead of letting the scheduler throw or wrap", async () => {
+    const stalled = tools({
+      fetch: ({ url, signal }) => url.endsWith("/slow")
+        ? new Promise<{ status: number; headers: Record<string, string>; body: string }>((_, reject) => signal.addEventListener("abort", () => reject(new Error("stopped")), { once: true }))
+        : Promise.resolve({ status: 200, headers: {}, body: "{}" }),
+    });
+    const outcome = await run(`
+      let stalled = "";
+      try { await fetch("https://api.example.com/slow", { timeoutMs: 100.9 }); }
+      catch (error) { stalled = error.message; }
+      const huge = await fetch("https://api.example.com/ok", { timeoutMs: 1e15 });
+      return { state: { stalled, status: huge.status } };
+    `, { tools: stalled, timeoutMs: 10_000 });
+    expect(outcome).toEqual({ ok: true, state: { stalled: "fetch timed out after 100 ms", status: 200 } });
+  });
+
+  it("counts a call's timeoutMs from when the queue takes it, so a call stuck behind others still times out", async () => {
+    const stalled = tools({
+      app: ({ signal }) => new Promise((_, reject) => signal.addEventListener("abort", () => reject(new Error("stopped")), { once: true })),
+      fetch: ({ url, signal }) => url.endsWith("/slow")
+        ? new Promise<{ status: number; headers: Record<string, string>; body: string }>((_, reject) => signal.addEventListener("abort", () => reject(new Error("stopped")), { once: true }))
+        : Promise.resolve({ status: 200, headers: {}, body: "{}" }),
+    });
+    const started = Date.now();
+    const outcome = await run(`
+      const held = [];
+      for (let i = 0; i < ${SCRIPT_CALLS_AT_ONCE}; i++) held.push(tools.app("github", "GITHUB_X", {}));
+      let stalled = "";
+      try { await fetch("https://api.example.com/slow", { timeoutMs: 150 }); }
+      catch (error) { stalled = error.message; }
+      return { state: stalled };
+    `, { tools: stalled, timeoutMs: 10_000 });
+    expect(outcome).toEqual({ ok: true, state: "fetch timed out after 150 ms" });
+    expect(Date.now() - started).toBeLessThan(9_000);
+  });
+
+  it("bounds an app call's toolkit lookup by the call's own timeoutMs, so stalled discovery cannot hold the run", async () => {
+    const stalledDiscovery = tools({
+      toolkits: () => new Promise<readonly string[]>(() => {}),
+    });
+    const outcome = await run(`
+      let stalled = "";
+      try { await tools.app("github", "GITHUB_X", {}, null, { timeoutMs: 100 }); }
+      catch (error) { stalled = error.message; }
+      return { state: stalled };
+    `, { tools: stalledDiscovery, timeoutMs: 2_000 });
+    expect(outcome).toEqual({ ok: true, state: "tools.app timed out after 100 ms" });
+  });
+
+  it("never dispatches an app call whose toolkit lookup only answered after the call's deadline", async () => {
+    let reached = 0;
+    const lateDiscovery = tools({
+      toolkits: () => new Promise<readonly string[]>((resolve) => setTimeout(() => resolve(["github"]), 300)),
+      app: () => {
+        reached++;
+        return Promise.resolve({ app: "github" });
+      },
+    });
+    const outcome = await run(`
+      let stalled = "";
+      try { await tools.app("github", "GITHUB_X", {}, null, { timeoutMs: 100 }); }
+      catch (error) { stalled = error.message; }
+      return { state: stalled };
+    `, { tools: lateDiscovery, timeoutMs: 10_000 });
+    expect(outcome).toEqual({ ok: true, state: "tools.app timed out after 100 ms" });
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(reached, "the call's deadline had passed when discovery answered, so its host was never called").toBe(0);
+  });
+
+  it("keeps bounded, redacted tool-call diagnostics on a hard timeout, and the run's limit still bounds a call's timeoutMs", async () => {
+    const never = tools({
+      fetch: ({ url }) => url.endsWith("/slow")
+        ? new Promise<never>(() => {})
+        : Promise.resolve({ status: 200, headers: {}, body: "{}" }),
+    });
+    const outcome = await run(`
+      await fetch("https://api.example.com/fast");
+      await fetch("https://api.example.com/slow", { timeoutMs: 60_000 });
+      return { state: "never reached" };
+    `, { tools: never, timeoutMs: 1_000 });
+    expect(outcome).toEqual({
+      ok: false,
+      error: "The script ran out of time (1 s).",
+      output: expect.stringMatching(/^tool calls: 1 finished, 1 pending \(fetch \d+ ms\)$/),
+    });
+    expect(JSON.stringify(outcome)).not.toContain("api.example.com");
   });
 
   it("never holds the server's thread: a regular expression that backtracks for hours ends at the limit", async () => {
@@ -366,5 +487,95 @@ describe("what a run may reach", () => {
     const started = Date.now();
     expect(await run("await tools.app('github', 'GITHUB_X', {}); return;", { tools: odd, timeoutMs: 10_000 })).toMatchObject({ ok: false, error: expect.stringContaining("could not be handed to the script") });
     expect(Date.now() - started).toBeLessThan(9_000);
+  });
+
+  it("exercises multi-tick state transitions with synthetic fixtures and flags unexpected tool calls independently", async () => {
+    const ciWatcher = `
+      const res = await tools.app("github", "GITHUB_LIST_RUNS", { repo: args.repo });
+      const alerted = Array.isArray(state?.alerted) ? [...state.alerted] : [];
+      const failed = res.runs.filter((r) => r.status === "failed" && !alerted.includes(r.id));
+      if (failed.length === 0) return { state: { alerted } };
+      for (const r of failed) alerted.push(r.id);
+      return { state: { alerted }, send: { prompt: "Failed: " + failed.map((r) => r.id).join(", ") } };
+    `;
+    const scan = scanScript(ciWatcher);
+    expect(scan).toEqual({ ok: true, uses: ["app:github"] });
+
+    const queue: Array<() => Promise<unknown>> = [
+      async () => ({ runs: [{ id: "run-42", status: "running" }] }),
+      async () => ({ runs: [{ id: "run-42", status: "failed" }] }),
+      async () => ({ runs: [{ id: "run-42", status: "failed" }] }),
+      async () => { throw new Error("GitHub 503"); },
+    ];
+    const unexpected: string[] = [];
+    const fixtureTools: ScriptTools = {
+      app: async ({ app, tool, args }) => {
+        if (app === "github" && tool === "GITHUB_LIST_RUNS") {
+          const next = queue.shift();
+          if (next) return next();
+        }
+        unexpected.push(`app:${app}:${tool}:${JSON.stringify(args)}`);
+        throw new Error(`unexpected tool call: ${app}.${tool}`);
+      },
+      shell: async ({ command }) => { unexpected.push(`shell:${command}`); throw new Error("unexpected shell"); },
+      browser: async (name) => { unexpected.push(`browser:${name}`); throw new Error("unexpected browser"); },
+      fetch: async ({ url }) => { unexpected.push(`fetch:${url}`); throw new Error("unexpected fetch"); },
+    };
+
+    const schedule = { type: "interval" as const, everyMinutes: 5, anchorAt: 0 };
+    let scriptRun: Parameters<typeof scriptResult>[0]["scriptRun"];
+    const tick = async (at: number) => {
+      const outcome = await runScript({
+        code: ciWatcher,
+        args: { repo: "acme/app" },
+        uses: scan.ok ? scan.uses : [],
+        state: scriptRun?.state ?? null,
+        now: at,
+        runs: scriptRun?.runs ?? 0,
+        tools: fixtureTools,
+      });
+      const result = scriptResult({ prompt: "Check CI", schedule, scriptRun }, outcome, undefined, at);
+      scriptRun = result.script;
+      return result;
+    };
+
+    // 1. Running build stays quiet and is not recorded as alerted.
+    const t1 = await tick(1_000);
+    expect(t1.run).toBeUndefined();
+    expect(t1.script).toMatchObject({ outcome: "quiet", runs: 1, failures: 0, state: { alerted: [] } });
+
+    // 2. Same build transitions to failed -> wakes once and records run-42.
+    const t2 = await tick(2_000);
+    expect(t2.run?.prompt).toContain("Failed: run-42");
+    expect(t2.script).toMatchObject({ outcome: "sent", runs: 2, failures: 0, state: { alerted: ["run-42"] } });
+
+    // 3. Same failed build repeats -> stays quiet.
+    const t3 = await tick(3_000);
+    expect(t3.run).toBeUndefined();
+    expect(t3.script).toMatchObject({ outcome: "quiet", runs: 3, failures: 0, state: { alerted: ["run-42"] } });
+
+    // 4. Provider error -> failed check, previous state preserved, not quiet success.
+    const t4 = await tick(4_000);
+    expect(t4.trouble).toBeDefined();
+    expect(t4.run).toBeUndefined();
+    expect(t4.script).toMatchObject({ outcome: "failed", runs: 3, failures: 1, state: { alerted: ["run-42"] } });
+    expect(unexpected).toEqual([]);
+
+    // 5. Unexpected tool call caught by the script is still flagged independently.
+    const caughtUnexpected = `
+      try { await tools.app("github", "GITHUB_CREATE_ISSUE", { title: "oops" }); } catch {}
+      return { state: { ok: true } };
+    `;
+    const caughtScan = scanScript(caughtUnexpected);
+    const caughtOutcome = await runScript({
+      code: caughtUnexpected,
+      uses: caughtScan.ok ? caughtScan.uses : [],
+      state: null,
+      now: 5_000,
+      runs: 0,
+      tools: fixtureTools,
+    });
+    expect(caughtOutcome).toMatchObject({ ok: true, state: { ok: true } });
+    expect(unexpected).toEqual(['app:github:GITHUB_CREATE_ISSUE:{"title":"oops"}']);
   });
 });

@@ -3,6 +3,7 @@ import { activeLocale, loadLocale, setLocale, t } from "./i18n";
 import {
   composerSlashTrigger,
   goalTextFromComposer,
+  scheduleTextFromComposer,
   replaceComposerSlashTrigger,
   skillSlashCommands,
   slashCommandMatches,
@@ -76,6 +77,13 @@ describe("composer slash commands", () => {
     expect(goalTextFromComposer("discuss /goal later")).toBeNull();
   });
 
+  it("reads a scheduled room message command without treating lookalikes as commands", () => {
+    expect(scheduleTextFromComposer("/schedule")).toBe("");
+    expect(scheduleTextFromComposer("/SCHEDULE\n@everyone share the plan")).toBe("@everyone share the plan");
+    expect(scheduleTextFromComposer("/scheduled hello")).toBeNull();
+    expect(scheduleTextFromComposer("please /schedule hello")).toBeNull();
+  });
+
   it("reads a whole /archive or /delete as a command on the conversation", () => {
     expect(threadCommandFromComposer("/archive")).toBe("archive");
     expect(threadCommandFromComposer("/ARCHIVE  ")).toBe("archive");
@@ -136,14 +144,15 @@ describe("composer slash commands", () => {
   });
 });
 
-describe("burst", () => {
-  it("leaves /burst in the composer for the person to finish, and /goal only flips the mode", () => {
-    expect(builtInCommandText("burst")).toBe("/burst ");
+describe("swarm", () => {
+  it("leaves /swarm in the composer for the person to finish, and /goal only flips the mode", () => {
+    expect(builtInCommandText("swarm")).toBe("/swarm ");
     expect(builtInCommandText("setup")).toBe("/setup ");
     expect(builtInCommandText("archive")).toBe("/archive ");
     expect(builtInCommandText("delete")).toBe("/delete ");
     expect(builtInCommandText("new")).toBe("/new ");
     expect(builtInCommandText("goal")).toBe("");
+    expect(builtInCommandText("schedule")).toBe("/schedule ");
     expect(builtInCommandText("btw")).toBe("/btw ");
   });
 

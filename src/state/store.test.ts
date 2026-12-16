@@ -3098,6 +3098,8 @@ describe("restoring the open conversation", () => {
         "/api/bots/bot-1/queue/q-image/steer": { ok: true, queued: true, threadId: "bot-1-thread", blockedBy: "images" },
         "/api/groups/room-1/queue/q-room/steer": { ok: true, queued: true, threadId: "room-thread", blockedBy: "images" },
         "/api/groups/room-1/queue/q-room-plain/steer": { ok: true, queued: true, threadId: "room-thread" },
+        "/api/groups/room-1/queue/q-room-addressee/steer": { ok: true, queued: true, threadId: "room-thread", blockedBy: "addressee" },
+        "/api/groups/room-1/queue/q-room-engine/steer": { ok: true, queued: true, threadId: "room-thread", blockedBy: "engine" },
         "/api/bots/bot-1/queue/q-plain/steer": { ok: true, queued: true, threadId: "bot-1-thread" },
       };
       vi.stubGlobal("fetch", (path: string) => Promise.resolve(new Response(JSON.stringify(answers[path.replace(/\?since=[^&]*$/, "")] ?? {}))));
@@ -3125,6 +3127,14 @@ describe("restoring the open conversation", () => {
       await settle();
       expect(settled).toHaveBeenCalledTimes(4);
       expect(seen.notice).toMatchObject({ kind: "note", text: expect.stringContaining("Nothing was stopped"), threadId: "room-thread" });
+
+      flushSync(() => dispatch({ type: "steerGroupQueued", groupId: "room-1", queueId: "q-room-addressee", onSettled: settled }));
+      await settle();
+      expect(seen.notice).toMatchObject({ kind: "note", text: expect.stringContaining("for another bot"), threadId: "room-thread" });
+
+      flushSync(() => dispatch({ type: "steerGroupQueued", groupId: "room-1", queueId: "q-room-engine", onSettled: settled }));
+      await settle();
+      expect(seen.notice).toMatchObject({ kind: "note", text: expect.stringContaining("cannot take a message mid-turn"), threadId: "room-thread" });
     });
 
     it("a room send with the steer follow-up hands its fresh queue head to the running turn", async () => {
@@ -3491,6 +3501,15 @@ describe("notifications feed", () => {
       bots: [{ id: "bot-1", threadId: "t-1", switchingTo: "t-2" }] as AppState["bots"] };
     expect(reducer(open, { type: "switchTask", botId: "bot-1", threadId: "t-2" }).notificationsOpen).toBe(true);
     expect(reducer(open, { type: "switchTask", botId: "bot-1", threadId: "t-3" }).notificationsOpen).toBe(false);
+  });
+
+  it("opening a new chat drops the bot's pending switch, so menus guarded by it come back", () => {
+    const switching = { ...initialState, selectedId: "bot-1", bots: [{ id: "bot-1", threadId: "t-1", switchingTo: "t-2" }, { id: "bot-2", threadId: "u-1", switchingTo: "u-2" }] as AppState["bots"] };
+    for (const action of [{ type: "newTask", botId: "bot-1" }, { type: "newTask", botId: "bot-1", cwd: "/work" }] as const) {
+      const next = reducer(switching, action);
+      expect(next.bots.find((bot) => bot.id === "bot-1")?.switchingTo).toBeUndefined();
+      expect(next.bots.find((bot) => bot.id === "bot-2")?.switchingTo).toBe("u-2");
+    }
   });
 
   it("re-selecting the open chat or its open thread leaves the tray as it is", () => {

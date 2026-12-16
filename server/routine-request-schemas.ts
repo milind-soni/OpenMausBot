@@ -157,6 +157,7 @@ export const storedOperationSchema = z.discriminatedUnion("action", [
 ]);
 export const storedSnapshotSchema = storedDefinitionSchema.extend({
   enabled: z.boolean(),
+  pushLine: z.string().max(400).optional(),
   target: z.literal("room-goal").optional(),
   groupId: z.string().min(1).max(128).optional(),
   resultsThreadId: z.string().min(1).max(128).optional(),

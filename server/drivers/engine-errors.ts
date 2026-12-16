@@ -2,11 +2,12 @@
 // overloaded or failing service, or any other HTTP refusal names the provider and keeps its own short reason. Each
 // sentence keeps the words classifyError (retry.ts) reads, so retries, account switching and health codes are unchanged.
 import type { ServerText } from "../../shared/server-text.ts";
-import { chatNotice, noticeFailure } from "../chat-notices.ts";
+import { TRIAL_CREDIT_NAME } from "../../shared/trial-credit.ts";
+import { noticeFailure, noticePlan } from "../chat-notices.ts";
 import { redactSecretsInText } from "../redact.ts";
 import { hostTimeZone } from "../turn-clock.ts";
 import { toolCountLimitFromError } from "../tool-count-limit.ts";
-import { MODEL_NO_ROUTE, USAGE_LIMIT } from "./retry.ts";
+import { classifyError, isTransientEntityNotFound, MODEL_NO_ROUTE, USAGE_LIMIT } from "./retry.ts";
 
 /** How long an engine may stay quiet after a model request failed on a limit before the turn is ended as a usage limit,
  * so a backup the person chose carries on (or the bot waits for the reset): longer than any retry an engine makes without a provider's retry-after
@@ -101,6 +102,7 @@ export function engineFailureKind(text: string, status = httpStatusOf(text)): En
   if (toolCountLimitFromError(text) !== undefined) return "tool_count";
   if (IMAGE_CONTENT.test(text)) return "image_content";
   if (MODEL_NO_ROUTE.test(text)) return "model_no_route";
+  if (status === 404 && isTransientEntityNotFound(text, status) && classifyError({ text, status }).transient) return "server";
   if (status !== null) return status >= 500 ? "server" : "refused";
   return null;
 }
@@ -117,7 +119,7 @@ export function engineFailureMessage(
 export function engineFailure(
   provider: string,
   text: string,
-  { kind, status, resetsAt, timeZone }: { kind?: EngineFailureKind | null; status?: number | null; resetsAt?: number; timeZone?: string } = {},
+  { kind, status, resetsAt, timeZone, allowance }: { kind?: EngineFailureKind | null; status?: number | null; resetsAt?: number; timeZone?: string; allowance?: string } = {},
 ): { message: string; text?: ServerText } | null {
   const http = status === undefined ? httpStatusOf(text) : status;
   const what = kind ?? engineFailureKind(text, http);
@@ -127,14 +129,21 @@ export function engineFailure(
   const detail = (...parts: Array<string | null>) => parts.some(Boolean) ? ` (${parts.filter(Boolean).join("; ")})` : "";
   const code = http ? `HTTP ${http}` : null;
   if (what === "usage_limit") {
-    const params = { provider, detail: detail(says) };
+    const params = { provider, detail: detail(says), ...(allowance ? { allowance } : {}) };
+    const ours = provider === TRIAL_CREDIT_NAME || !noticePlan();
     if (resetsAt) {
       let zone = timeZone ?? hostTimeZone();
       try { new Intl.DateTimeFormat("en-US", { timeZone: zone }); } catch { zone = "UTC"; }
       const resets = limitResetTime(resetsAt, timeZone);
-      return noticeFailure("chat.notice.usageLimitResets", { ...params, resetsAt, timeZone: zone, resets });
+      const key = allowance
+        ? (ours ? "chat.notice.usageLimitNoPlanAllowanceResets" : "chat.notice.usageLimitAllowanceResets")
+        : (ours ? "chat.notice.usageLimitNoPlanResets" : "chat.notice.usageLimitResets");
+      return noticeFailure(key, { ...params, resetsAt, timeZone: zone, resets });
     }
-    return { message: chatNotice("chat.notice.usageLimit", params), text: { key: "chat.notice.usageLimit", params } };
+    const key = allowance
+      ? (ours ? "chat.notice.usageLimitNoPlanAllowance" : "chat.notice.usageLimitAllowance")
+      : (ours ? "chat.notice.usageLimitNoPlan" : "chat.notice.usageLimit");
+    return noticeFailure(key, params);
   }
   switch (what) {
     case "credits": return { message: `Your ${provider} account is out of credits${detail(says)}. Add credits with ${provider}, then run it again.` };

@@ -80,7 +80,10 @@ function parseRecent<T>(text: string, includeFirst: boolean, limit: number, vali
   return out.slice(-limit);
 }
 
-export function readRecentLines<T>(file: string, limit: number, valid: RecordGuard<T>): { lines: T[]; total: number } {
+/** Reads the last `limit` valid records of an NDJSON log, backward from the end within `MAX_TAIL_BYTES`.
+ * `options.total: false` skips the whole-file line count, which is what Activity wants: it reads just the
+ * tail, while the Inspector's pager keeps exact totals. */
+export function readRecentLines<T>(file: string, limit: number, valid: RecordGuard<T>, options: { total?: boolean } = {}): { lines: T[]; total: number } {
   let fd: number;
   try {
     fd = openSync(file, "r");
@@ -89,7 +92,7 @@ export function readRecentLines<T>(file: string, limit: number, valid: RecordGua
   }
   try {
     const stat = fstatSync(fd);
-    const total = countLines(fd, file, stat);
+    const total = options.total === false ? 0 : countLines(fd, file, stat);
     let position = stat.size;
     let bytes = Buffer.alloc(0);
     let lines: T[] = [];
@@ -98,7 +101,12 @@ export function readRecentLines<T>(file: string, limit: number, valid: RecordGua
       const start = Math.max(0, position - Math.min(READ_CHUNK, remaining));
       const length = position - start;
       const chunk = Buffer.allocUnsafe(length);
-      const read = readSync(fd, chunk, 0, length, start);
+      let read = 0;
+      while (read < length) {
+        const next = readSync(fd, chunk, read, length - read, start + read);
+        if (next <= 0) break;
+        read += next;
+      }
       if (read <= 0) break;
       bytes = Buffer.concat([chunk.subarray(0, read), bytes]);
       position = start;
@@ -198,7 +206,13 @@ export function isRuntimeEvent(value: unknown): value is RuntimeEvent {
     case "item.started":
       return (value.itemType === "tool" || value.itemType === "reasoning") && stringOrMissing(value.title);
     case "item.updated":
-      return (value.itemType === "tool" || value.itemType === "reasoning") && numberOrNullOrMissing(value.tokens);
+      return (
+        (value.itemType === "tool" || value.itemType === "reasoning") &&
+        numberOrNullOrMissing(value.tokens) &&
+        stringOrMissing(value.title) &&
+        stringOrMissing(value.summary) &&
+        stringOrMissing(value.input)
+      );
     case "item.completed":
       return value.itemType === "assistant_text" ? typeof value.text === "string" : value.itemType === "tool" && typeof value.ok === "boolean";
     case "content.delta":

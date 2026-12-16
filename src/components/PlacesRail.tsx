@@ -41,6 +41,7 @@ export const RAIL_SHOWN = 8;
  * own that signed in with their account says so, whether it is online, and why there is nothing to open when it is only
  * reachable on its own network. */
 export function placeLabel(place: RailPlace, now = Date.now()): string {
+  if (place.restoring) return t("rail.restoring");
   if (place.settling !== undefined) return place.settling ? t("rail.settling", { name: computerName(place), bot: place.settling }) : t("rail.settlingAny", { name: computerName(place) });
   if (place.profile) return place.named ? t("rail.localPlace", { name: computerName(place) }) : t("rail.profile", { name: computerName(place) });
   const own = place.kind === "account" ? null : place.email ?? null;
@@ -155,7 +156,7 @@ function PlaceTile({ place, canPair, pending, onOpen, onMenu }: { place: RailPla
       className={cn("pointer-events-none absolute -left-1.5 top-1/2 w-[3px] -translate-y-1/2 rounded-r-full bg-ink transition-[height,opacity] duration-150 motion-reduce:transition-none",
         place.active ? "h-4" : acts ? "h-2 opacity-0 group-hover/tile:opacity-100" : "hidden")} />
     <PlaceMark place={place} />
-    {(place.progress !== undefined || place.settling !== undefined || pending) && <ProgressRing value={place.progress} waiting={place.waiting === true || place.settling !== undefined || pending} />}
+    {(place.progress !== undefined || place.settling !== undefined || place.restoring || pending) && <ProgressRing value={place.progress} waiting={place.waiting === true || place.settling !== undefined || place.restoring === true || pending} />}
     {place.attention && <span aria-hidden="true" data-rail-dot className="absolute -right-1 -top-1 size-2.5 rounded-full border-2 border-(--rail-surface) bg-danger" />}
     {place.update && !place.attention && <span aria-hidden="true" data-rail-update className="absolute -right-1 -top-1 size-2.5 rounded-full border-2 border-(--rail-surface) bg-accent" />}
     <KindBadge place={place} />
@@ -442,6 +443,9 @@ export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
   }, [more, menu]);
   const going = clicked && clicked.id !== clicked.from ? state.places.find((place) => place.id === clicked.id) ?? null : null;
   const veil = chrome && going?.settling === undefined ? going : null;
+  // The place being opened: by this rail's own click while one is under way (none when it went back to the place on
+  // screen), else by a switch main started elsewhere (the menu bar's Server list).
+  const openingId = clicked ? going?.id ?? null : state.switching?.id ?? null;
   const covering = more || adding || connecting !== null || menu !== null || accounts !== null || veil !== null || footMenu || homeAsk !== null;
   useEffect(() => { if (chrome) void window.ogb?.rail?.expand?.(covering)?.catch(() => {}); }, [chrome, covering]);
   if (!state.places.length) return null;
@@ -499,14 +503,14 @@ export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
     {accounts && <AccountsSheet adding={accounts.adding} note={accounts.note} onClose={() => setAccounts(null)} />}
     {connecting !== null && <PlaceAddSheet choices={state.add} connect={{ name: connecting }} onClose={() => setConnecting(null)} />}
   </>;
-  const opening = veil && (state.switching?.id === veil.id && state.switching.waking ? t("homeScreen.waking") : t("homeScreen.openingNamed", { name: veil.kind === "computer" ? computerName(veil) : veil.name }));
+  const opening = veil && (veil.restoring ? t("rail.restoring") : state.switching?.id === veil.id && state.switching.waking ? t("homeScreen.waking") : t("homeScreen.openingNamed", { name: veil.kind === "computer" ? computerName(veil) : veil.name }));
   const moreLabel = t("rail.more", { count: state.places.length });
   const addPlace = () => { track("rail_add", { step: "opened" }); setAdding(true); };
   if (strip) {
     const spread = viewHeight > strip.height + 1;
     return <nav ref={navRef} aria-label={t("rail.label")} data-places-rail data-rail-tabs data-look="rail" style={{ ...drag, height: strip.height, width: strip.width, left: spread ? strip.x : 0 }}
       className="fixed top-0 flex items-center [--rail-surface:var(--color-frame)]">
-      {places.length > 1 && <PlaceTabs places={shown} pending={going?.id ?? null} label={t("rail.label")} width={strip.width} style={noDrag}
+      {places.length > 1 && <PlaceTabs places={shown} pending={openingId} label={t("rail.label")} width={strip.width} style={noDrag}
         acts={(place) => placeActs(place, canPair)} divides={(at) => startsGroup(shown, at)} tabLabel={tileLabel} tabTitle={placeLabel}
         onOpen={open} onMenu={(place) => menuOpener(place, openMenu)}
         end={<div ref={moreRef} className="relative flex shrink-0 items-center gap-1">
@@ -532,7 +536,7 @@ export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
     <ul className="flex min-h-0 w-full flex-col items-center gap-2 overflow-y-auto py-1" style={noDrag}>
       {shown.map((place, at) => <li key={place.id} className="flex flex-col items-center gap-2">
         {startsGroup(shown, at) && <span role="separator" data-rail-divider className="h-px w-4 bg-hairline" />}
-        <PlaceTile place={place} canPair={canPair} pending={place.id === going?.id} onOpen={open} onMenu={openMenu} />
+        <PlaceTile place={place} canPair={canPair} pending={place.id === openingId} onOpen={open} onMenu={openMenu} />
       </li>)}
     </ul>
     <div className="relative mt-2 flex flex-col items-center gap-2 pb-3" style={noDrag} ref={moreRef}>
