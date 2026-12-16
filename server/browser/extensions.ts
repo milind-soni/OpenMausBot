@@ -2,7 +2,7 @@
 // it. Only the person opens these pages, from the panel's toolbar; a bot's navigation stays limited to http(s),
 // about:blank and data: (cdp/page.ts).
 import { randomBytes } from "node:crypto";
-import { readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync, readSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { extname, isAbsolute, join, resolve, sep } from "node:path";
 
 import type { CdpPage } from "./cdp/page.ts";
@@ -77,8 +77,30 @@ function addressOf(id: string, page: string | null): string | null {
   return extensionPage(url) && new URL(url).hostname === id ? url : null;
 }
 
+/** A regular file of at most ICON_BYTES whose real path is inside `realDir`, else null. A link out of the folder, a pipe
+ * or a device is never read, and the open does not wait on one. */
+function iconBytes(file: string, realDir: string): Buffer | null {
+  const real = realpathSync(file);
+  if (!real.startsWith(realDir + sep)) return null;
+  const fd = openSync(real, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+  try {
+    const info = fstatSync(fd);
+    if (!info.isFile() || info.size > ICON_BYTES) return null;
+    const bytes = Buffer.alloc(info.size);
+    return readSync(fd, bytes, 0, info.size, 0) === info.size ? bytes : null;
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /** The toolbar icon closest to 32 px, else the largest, from the extension's own folder. Big or odd files are left out. */
 function iconOf(dir: string, manifest: Record<string, unknown>): string | null {
+  let realDir: string;
+  try {
+    realDir = realpathSync(dir);
+  } catch {
+    return null;
+  }
   const candidates = [field(manifest.action, "default_icon"), field(manifest.browser_action, "default_icon"), manifest.icons];
   for (const icons of candidates) {
     const sizes = typeof icons === "string" ? [[32, icons] as const]
@@ -89,8 +111,8 @@ function iconOf(dir: string, manifest: Record<string, unknown>): string | null {
       const type = ICON_TYPES[extname(file).toLowerCase()];
       if (!type || !file.startsWith(dir + sep)) continue;
       try {
-        if (statSync(file).size > ICON_BYTES) continue;
-        return `data:${type};base64,${readFileSync(file).toString("base64")}`;
+        const bytes = iconBytes(file, realDir);
+        if (bytes) return `data:${type};base64,${bytes.toString("base64")}`;
       } catch {
         continue;
       }
@@ -141,18 +163,25 @@ function enabledExtensions(userDataDir: string): Map<string, string> {
   return found;
 }
 
+const pinnedIn = (saved: Record<string, unknown> | null): string[] => {
+  const pinned = field(saved, "pinned");
+  return Array.isArray(pinned) ? [...new Set(pinned.filter((id): id is string => typeof id === "string" && ID.test(id)))].slice(0, MAX_EXTENSIONS) : [];
+};
+
 /** The ids the person pinned to this profile's toolbar, in the order they pinned them. */
 export function pinnedExtensions(userDataDir: string): string[] {
-  const pinned = field(readJson(join(userDataDir, PINNED_FILE)), "pinned");
-  return Array.isArray(pinned) ? [...new Set(pinned.filter((id): id is string => typeof id === "string" && ID.test(id)))].slice(0, MAX_EXTENSIONS) : [];
+  return pinnedIn(readJson(join(userDataDir, PINNED_FILE)));
 }
 
 /** Pins or unpins an extension's icon. The file is replaced whole, so a crash never leaves half of it. */
 export function pinExtension(userDataDir: string, id: string, pinned: boolean): void {
   if (!ID.test(id)) return;
-  const rest = pinnedExtensions(userDataDir).filter((candidate) => candidate !== id);
-  const next = pinned ? [...rest, id].slice(-MAX_EXTENSIONS) : rest;
   const file = join(userDataDir, PINNED_FILE);
+  const saved = readJson(file);
+  // A file that is there but cannot be read keeps its pins: writing from an empty list would drop them.
+  if (!saved && existsSync(file)) return;
+  const rest = pinnedIn(saved).filter((candidate) => candidate !== id);
+  const next = pinned ? [...rest, id].slice(-MAX_EXTENSIONS) : rest;
   const temporary = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
   writeFileSync(temporary, `${JSON.stringify({ pinned: next })}\n`, { mode: 0o600 });
   renameSync(temporary, file);

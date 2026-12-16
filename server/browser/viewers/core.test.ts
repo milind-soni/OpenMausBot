@@ -399,6 +399,22 @@ describe("the Extensions menu", () => {
     expect(latest(holder.outputs)).not.toMatchObject({ extensions: [{ pinned: true }] });
   });
 
+  it("opens a pinned popup while the viewer is still attaching to a new tab", async () => {
+    const { watch, chrome, page, dataDir, target } = await setup();
+    const dir = join(profileDir(dataDir, target.key), "Default", "Extensions", ID, "1.0_0");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "manifest.json"), JSON.stringify({ name: "Vault", action: { default_popup: "popup.html" } }));
+    registered(dataDir, target.key);
+    const holder = await watch();
+    await holder.viewer.input({ type: "takeControl" });
+    chrome().delay = (method) => method === "Target.attachToTarget" ? 200 : 0;
+    await holder.viewer.input({ type: "tabNew" });
+    const switched = page();
+    await holder.viewer.input({ type: "openExtension", id: ID, popup: true });
+    expect(page()).not.toBe(switched);
+    expect(navigations(chrome()).at(-1)).toBe(`chrome-extension://${ID}/popup.html`);
+  });
+
   it("neither lists, pins nor opens a folder Chrome does not run", async () => {
     const { watch, chrome, dataDir, target } = await setup();
     install(dataDir, target.key);

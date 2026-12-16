@@ -828,6 +828,8 @@ export class ViewerHub {
     switch (message.type) {
       // No page session, so a rebinding viewer still lists extensions and changes a pin.
       case "extensions": case "pinExtension": return extensionInput(message, this.host, viewer, tab.page);
+      // No page session either, so a pinned icon still opens its popup while the viewer rebinds after a tab switch.
+      case "openExtension": return void await control.human(viewer.options.person, tab, () => extensionInput(message, this.host, viewer, tab.page));
       case "dialog":
         if (typeof message.accept === "boolean") await tab.page.answerDialog({ accept: message.accept, ...(typeof message.promptText === "string" ? { promptText: message.promptText.slice(0, 4_000) } : {}) });
         this.broadcastControl();
@@ -961,7 +963,6 @@ export class ViewerHub {
         if (url) await tab.page.navigate(url, { readiness: "none", timeoutMs: 15_000 });
         return;
       }
-      case "openExtension": return extensionInput(message, this.host, viewer, tab.page);
       case "history":
         await (num(message.delta) < 0 ? tab.page.back({ readiness: "none" }) : tab.page.forward({ readiness: "none" }));
         return;

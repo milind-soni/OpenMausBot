@@ -1,4 +1,5 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -111,6 +112,19 @@ describe("installed extensions", () => {
     expect(pinnedExtensions(dir)).toEqual([A]);
     writeFileSync(join(dir, "omb-pinned-extensions.json"), "not json");
     expect(pinnedExtensions(dir)).toEqual([]);
+    pinExtension(dir, A, true);
+    expect(readFileSync(join(dir, "omb-pinned-extensions.json"), "utf8")).toBe("not json");
+  });
+
+  it.skipIf(process.platform === "win32")("reads no icon through a link out of the folder, and no icon that is not a regular file", () => {
+    const outside = mkdtempSync(join(tmpdir(), "omb-outside-"));
+    folders.push(outside);
+    writeFileSync(join(outside, "secret.png"), PNG);
+    const dir = profile({ [A]: { "1.0": { name: "Vault", options_page: "o.html", icons: { 16: "pipe.png", 32: "link.png" } } } });
+    const root = join(dir, "Default", "Extensions", A, "1.0");
+    symlinkSync(join(outside, "secret.png"), join(root, "link.png"));
+    execFileSync("mkfifo", [join(root, "pipe.png")]);
+    expect(installedExtensions(dir)).toEqual([{ id: A, name: "Vault", url: `chrome-extension://${A}/o.html` }]);
   });
 
   it("lists only what Chrome has installed and enabled, from the folder Chrome runs it from", () => {
