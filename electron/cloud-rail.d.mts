@@ -71,6 +71,8 @@ export interface RailState {
   places: RailPlace[];
   add: RailAddChoices;
   beside?: true;
+  /** With `beside`: the rail stands as tabs in the page's top bar, not at its left edge. */
+  tabs?: true;
   /** The place a click on this rail is opening, until its page has loaded; `waking` while My Cloud is being woken for it. */
   switching?: { id: string; waking?: true };
 }
@@ -85,6 +87,7 @@ export type AddCloudView =
     supported: boolean;
     canAdd: boolean;
     blocked?: import("./cloud-account.mjs").CloudAddBlock;
+    /** What may be bought, a team plan's trial as adding one starts it (see `trialUnknown`). */
     offer: import("./cloud-home.mjs").CloudOffer | null;
     /** How many Clouds of their own they have: the next one is suggested as "Cloud {count + 1}". */
     count: number;

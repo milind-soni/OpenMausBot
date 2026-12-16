@@ -73,8 +73,11 @@ const UPDATE_APP = { error: "update_app" } as const;
 
 const PAIRING_SESSION_PATHS = new Set(["POST /api/pair", "GET /api/health"]);
 
-/** Requests whose body carries a provider key. */
-const KEY_CARRYING = new Set(["PUT /api/config", "POST /api/keys/test"]);
+/** Requests whose body carries a provider key or an engine server's token. */
+const KEY_CARRYING = /^(?:PUT \/api\/config|POST \/api\/keys\/test|POST \/api\/instances\/(?:openai-compat|claude-endpoint|codex-endpoint)|PATCH \/api\/instances\/[\w.-]+\/(?:claude|codex)-endpoint)$/;
+
+/** Requests whose body can carry a Vault secret's value or a login's password. */
+const VAULT_VALUE_CARRYING = /^(?:POST \/api\/vault\/secrets|PATCH \/api\/vault\/secrets\/[^/]+|POST \/api\/logins|PATCH \/api\/logins\/[^/]+)$/;
 
 const RELEASE_VERSION = /^[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}(-[0-9A-Za-z.-]{1,64})?(\+[0-9A-Za-z.-]{1,64})?$/;
 
@@ -96,10 +99,19 @@ const HEADERS_TIMEOUT_MS = 30_000;
 // the hosted proxy's.
 const PHONE_SECRET_HEADERS_TIMEOUT_MS = 105_000;
 const PHONE_SECRET_PROVIDE_PATH = /^\/api\/bots\/[\w-]+\/secret-cards\/[\w-]+\/provide(?:\?|$)/;
+// The harness answers an engine install only once npm or the download is done; the phone waits 11 minutes for it.
+const ENGINE_INSTALL_HEADERS_TIMEOUT_MS = 11 * 60_000;
+const ENGINE_INSTALL_PATH = /^\/api\/instances\/[\w.-]+\/install(?:\?|$)/;
+
+// The harness answers an Antigravity sign-in's code only once the engine confirms it, which can take up to 90 seconds.
+const ENGINE_SIGN_IN_COMPLETE_HEADERS_TIMEOUT_MS = 105_000;
+const ENGINE_SIGN_IN_COMPLETE_PATH = /^\/api\/instances\/[\w.-]+\/auth\/complete(?:\?|$)/;
 
 export function proxyHeadersTimeoutMs(url: string, override?: number): number {
   return override
-    ?? (PHONE_SECRET_PROVIDE_PATH.test(url) ? PHONE_SECRET_HEADERS_TIMEOUT_MS : HEADERS_TIMEOUT_MS);
+    ?? (PHONE_SECRET_PROVIDE_PATH.test(url) ? PHONE_SECRET_HEADERS_TIMEOUT_MS
+      : ENGINE_INSTALL_PATH.test(url) ? ENGINE_INSTALL_HEADERS_TIMEOUT_MS
+        : ENGINE_SIGN_IN_COMPLETE_PATH.test(url) ? ENGINE_SIGN_IN_COMPLETE_HEADERS_TIMEOUT_MS : HEADERS_TIMEOUT_MS);
 }
 
 /** A JSON reply up to this size is scrubbed whole; past it, it is scrubbed as it streams, so a long history reaches a
@@ -445,8 +457,12 @@ export function createProxyHandler(options: ProxyOptions) {
     if (denial) return sendJson(res, denial.status, { error: denial.error });
 
     // A provider key never crosses the LAN in the clear: on the plain listener it must arrive inside an encrypted session.
-    if (!e2e && listener === "lan" && KEY_CARRYING.has(`${method} ${path}`)) {
+    if (!e2e && listener === "lan" && KEY_CARRYING.test(`${method} ${path}`)) {
       return sendJson(res, 403, { error: "API keys can only be sent over an encrypted connection. Update the app and try again." });
+    }
+    // Nor does a Vault secret or password.
+    if (!e2e && listener === "lan" && VAULT_VALUE_CARRYING.test(`${method} ${path}`)) {
+      return sendJson(res, 403, { error: "Passwords and secrets can only be sent over an encrypted connection. Update the app and try again." });
     }
 
     // Pairing grants the ordinary companion surface, not a computer's browser

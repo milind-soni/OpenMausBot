@@ -478,6 +478,37 @@ describe.skipIf(WINDOWS)("a native CLI set as the engine's own path", () => {
       expect(await turn.instance.adapter.steer!(turn.threadId, "too late")).toBe("refused");
     }, 90_000);
 
+    it("steers an attached picture into the running turn as an image block", async () => {
+      const fake = cli();
+      const imagePath = join(fake.directory, "shot.png");
+      const bytes = Buffer.from("steer-png");
+      writeFileSync(imagePath, bytes);
+      const rpc = join(fake.directory, "rpc.jsonl");
+      const instance = await create("antigravity-cli-steer-image", fake.executable, {
+        FAKE_ACP_MODES: "default,plan", FAKE_ACP_MODE: "agy-steer", FAKE_ACP_AGENT_VERSION: "1.5.7",
+        FAKE_ACP_GATE_FILE: gateOf(fake), FAKE_ACP_RPC_APPEND_FILE: rpc,
+        FAKE_ACP_IMAGE_CAPABILITY: "1", FAKE_ACP_DUMP: fake.dump, FAKE_ACP_DUMP_PROMPT: "1",
+      });
+      const recorder = recordEvents(instance.adapter);
+      const threadId = "cli-steer-image";
+      const { turnId } = await instance.adapter.sendTurn({ threadId, text: "Build the report.", cwd: fake.directory });
+      await recorder.until((event) => event.turnId === turnId && event.type === "content.delta" && event.delta.includes("working"));
+      expect(instance.adapter.capabilities.steerImages).toBe(true);
+      const text = `look\n\n<attached-file path="${imagePath}" name="shot.png" />`;
+      expect(await instance.adapter.steer!(threadId, text, [{ path: imagePath, mime: "image/png", bytes: bytes.length }])).toBe("steered");
+      const methods = () => existsSync(rpc) ? readFileSync(rpc, "utf8").trim().split("\n").map((line) => JSON.parse(line).method as string) : [];
+      for (let tries = 0; !methods().includes("session/prompt.steer"); tries += 1) {
+        if (tries > 200) throw new Error("the CLI never received the picture steer");
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      expect(JSON.parse(readFileSync(`${fake.dump}.prompt.json`, "utf8"))).toEqual([
+        { type: "text", text: text.trim() },
+        { type: "image", data: bytes.toString("base64"), mimeType: "image/png" },
+      ]);
+      writeFileSync(gateOf(fake), "finish");
+      expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId)).toMatchObject({ ok: true });
+    }, 90_000);
+
     it("is refused, and waits for the next turn, on a CLI whose initialize names no release", async () => {
       const turn = await running("test");
       expect(await turn.instance.adapter.steer!(turn.threadId, "Use the March figures.")).toBe("refused");
@@ -541,7 +572,7 @@ describe.skipIf(WINDOWS)("a native CLI set as the engine's own path", () => {
     expect(recorder.events.some((event) => event.type === "runtime.error" && /did not report its permission mode/u.test(event.message))).toBe(true);
   }, 90_000);
 
-  const RULES = "Rules. If the user sends /learn or asks you to save a procedure, use skill_manage.";
+  const RULES = "Rules. If the user sends /goal, keep working until the task is done.";
   const MEMORY = " Memory: likes /plan mode.";
 
   /** Turns on one thread, each returning the prompt the CLI received, with the thread's session/new and session/resume calls. */
@@ -553,9 +584,10 @@ describe.skipIf(WINDOWS)("a native CLI set as the engine's own path", () => {
     });
     const recorder = recordEvents(instance.adapter);
     let resumeCursor: string | undefined;
-    const send = async (text: string, stable: string, volatile: string) => {
+    const send = async (text: string, stable: string, volatile: string, roster?: string) => {
       const { turnId } = await instance.adapter.sendTurn({
-        threadId: name, text, cwd: fake.directory, system: stable + volatile, systemStable: stable, systemVolatile: volatile, resumeCursor,
+        threadId: name, text, cwd: fake.directory, system: stable + volatile, systemStable: stable, systemVolatile: volatile,
+        ...(roster === undefined ? {} : { systemRoster: roster }), resumeCursor,
       });
       expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId)).toMatchObject({ ok: true });
       resumeCursor ??= (recorder.events.find((event) => event.type === "session.started") as { sessionId: string }).sessionId;
@@ -568,8 +600,8 @@ describe.skipIf(WINDOWS)("a native CLI set as the engine's own path", () => {
 
   it("gives the session its system prompt where the CLI takes one, so no /word in it runs as a command", async () => {
     const thread = await systemThread("system-prompt", { FAKE_ACP_CAPABILITIES_META: JSON.stringify({ antigravity: { systemPrompt: { append: true } } }) });
-    expect(await thread.send("/learn what we did", RULES, MEMORY)).toEqual([
-      { type: "text", text: "/learn what we did" },
+    expect(await thread.send("/goal finish what we did", RULES, MEMORY)).toEqual([
+      { type: "text", text: "/goal finish what we did" },
       { type: "text", text: expect.stringContaining(MEMORY.trim()) },
       WAIT_NOTE,
     ]);
@@ -587,6 +619,44 @@ describe.skipIf(WINDOWS)("a native CLI set as the engine's own path", () => {
     expect(thread.setups().at(-1)).toEqual(expect.objectContaining({
       method: "session/resume", sessionId: thread.sessionId(), meta: { antigravity: { systemPrompt: { append: revised } } },
     }));
+  }, 90_000);
+
+  it("delivers team roster changes in the turn note without resuming or replacing the live session", async () => {
+    const thread = await systemThread("system-prompt-roster", { FAKE_ACP_CAPABILITIES_META: JSON.stringify({ antigravity: { systemPrompt: { append: true } } }) });
+    const rosterOne = "\nTeam roster: Alice.";
+    const rosterTwo = "\nTeam roster: Alice, Bob.";
+
+    const first = await thread.send("hello", RULES + rosterOne, MEMORY, rosterOne);
+    expect(first).toEqual([
+      { type: "text", text: "hello" },
+      { type: "text", text: expect.stringContaining("Team roster: Alice.") },
+      WAIT_NOTE,
+    ]);
+    expect(first[1].text).toContain(MEMORY.trim());
+    expect(thread.setups()).toEqual([expect.objectContaining({ method: "session/new", meta: { antigravity: { systemPrompt: { append: RULES } } } })]);
+
+    expect(await thread.send("same", RULES + rosterOne, MEMORY, rosterOne)).toEqual([{ type: "text", text: "same" }, WAIT_NOTE]);
+    expect(thread.setups()).toHaveLength(1);
+
+    const updated = await thread.send("added bob", RULES + rosterTwo, MEMORY, rosterTwo);
+    expect(updated).toEqual([
+      { type: "text", text: "added bob" },
+      { type: "text", text: expect.stringContaining("Team roster: Alice, Bob.") },
+      WAIT_NOTE,
+    ]);
+    expect(updated[1].text).not.toContain(MEMORY.trim());
+    expect(thread.setups()).toHaveLength(1);
+
+    const cleared = await thread.send("alone", RULES, MEMORY, "");
+    expect(cleared).toEqual([
+      { type: "text", text: "alone" },
+      { type: "text", text: expect.stringContaining("has no members now") },
+      WAIT_NOTE,
+    ]);
+    expect(thread.setups()).toHaveLength(1);
+
+    expect(await thread.send("still alone", RULES, MEMORY, "")).toEqual([{ type: "text", text: "still alone" }, WAIT_NOTE]);
+    expect(thread.setups()).toHaveLength(1);
   }, 90_000);
 
   it("keeps the system prompt in the text for a CLI that does not say it takes one", async () => {

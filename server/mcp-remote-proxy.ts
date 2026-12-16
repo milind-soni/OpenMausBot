@@ -131,7 +131,10 @@ const configured: string[] = (() => {
     for (const value of url.searchParams.values()) if (value.length >= 4) values.add(value);
   } catch {}
   for (const value of Object.values(spec.headers)) {
-    if (value.trim().length >= 4) values.add(value.trim());
+    const trimmed = value.trim();
+    if (trimmed.length >= 4) values.add(trimmed);
+    const authPayload = /^(?:bearer|basic|token|digest|apikey|api-key)\s+(.+)$/i.exec(trimmed)?.[1]?.trim();
+    if (authPayload && authPayload.length >= 4) values.add(authPayload);
     for (const word of value.split(/\s+/)) if (word.length >= 8) values.add(word);
   }
   return [...values].filter((value) => value.length >= 4).sort((a, b) => b.length - a.length);
@@ -139,12 +142,12 @@ const configured: string[] = (() => {
 function remoteErrorText(detail: string): string {
   let text = detail.slice(0, REMOTE_ERROR_CHARS * 8);
   for (const value of configured) text = text.split(value).join("«redacted»");
-  text = redactSecretsInText(text).trim();
+  text = redactSecretsInText(text).replace(/\s+/g, " ").trim();
   if (text.length > REMOTE_ERROR_CHARS) text = `${text.slice(0, REMOTE_ERROR_CHARS - 1)}…`;
   return text || "Remote MCP request failed";
 }
 /** What a refused HTTP request means, in words a person can act on. The status code itself carries no secret. */
-function remoteStatusText(status: number | undefined): string {
+function remoteStatusText(status: number | undefined, detail?: string): string {
   if (status === 403) {
     return "This MCP server refused the request (HTTP 403). Its sign-in may be missing a permission (scope) it needs, "
       + "or the service may not be turned on for that account or project.";
@@ -152,7 +155,9 @@ function remoteStatusText(status: number | undefined): string {
   if (status === 404) return "This MCP server's address was not found (HTTP 404). Check its URL in Plugins → MCP servers.";
   if (status === 429) return "This MCP server is limiting requests right now (HTTP 429). Try again in a moment.";
   if (status !== undefined && status >= 500) return `This MCP server had a problem on its side (HTTP ${status}). Try again later.`;
-  return status === undefined ? "Remote MCP request failed" : `Remote MCP request failed (HTTP ${status})`;
+  const clean = detail ? remoteErrorText(detail) : undefined;
+  if (status === undefined) return clean ?? "Remote MCP request failed";
+  return clean ? `Remote MCP request failed (HTTP ${status}): ${clean}` : `Remote MCP request failed (HTTP ${status})`;
 }
 const allowed = (name: string) => !directory?.scope || allowsTool(directory.scope, { kind: "mcp", server: directory.server, name });
 
@@ -189,13 +194,41 @@ let closing = false;
  * negotiated its own and a strict server refuses a foreign one. server/discover reads that _meta
  * as its input, so it is the one method forwarded whole. */
 const PROTOCOL_VERSION_META = "io.modelcontextprotocol/protocolVersion";
-function upstreamParams(method: string, params: unknown): unknown {
-  if (method === "server/discover" || !isRecord(params) || !isRecord(params._meta) || !Object.hasOwn(params._meta, PROTOCOL_VERSION_META)) return params;
+/** What a discovery exchange opens its session with: the upstream judges every later request, and not
+ * only the engine's own, by the client identity and revision that discovery carried. */
+const DISCOVERY_META = [PROTOCOL_VERSION_META, "io.modelcontextprotocol/clientInfo", "io.modelcontextprotocol/clientCapabilities"] as const;
+/** Unset on servers without discovery, which stay on the initialize handshake. */
+let discoveryMeta: Record<string, unknown> | undefined;
+
+/** The initialize path: the upstream session speaks the revision it negotiated, never the engine's. */
+function withoutForeignVersion(params: unknown): unknown {
+  if (!isRecord(params) || !isRecord(params._meta) || !Object.hasOwn(params._meta, PROTOCOL_VERSION_META)) return params;
   const meta = { ...params._meta };
   delete meta[PROTOCOL_VERSION_META];
   const clean = { ...params };
   if (Object.keys(meta).length) clean._meta = meta; else delete clean._meta;
   return clean;
+}
+
+/** After discovery the upstream keeps one exchange per client identity: a request that leaves those
+ * fields out, as this proxy's own catalog pages do, is refused as a session it never opened. */
+function withDiscoveryMeta(params: unknown): unknown {
+  if (!discoveryMeta) return params;
+  const clean = isRecord(params) ? { ...params } : {};
+  clean._meta = { ...(isRecord(clean._meta) ? clean._meta : {}), ...discoveryMeta };
+  return clean;
+}
+
+function upstreamParams(method: string, params: unknown): unknown {
+  if (method === "server/discover") return params;
+  return discoveryMeta ? withDiscoveryMeta(params) : withoutForeignVersion(params);
+}
+
+function discoveryFields(params: unknown): Record<string, unknown> | undefined {
+  if (!isRecord(params) || !isRecord(params._meta)) return undefined;
+  const fields: Record<string, unknown> = {};
+  for (const key of DISCOVERY_META) if (Object.hasOwn(params._meta, key)) fields[key] = params._meta[key];
+  return Object.keys(fields).length ? fields : undefined;
 }
 
 /** A tool only an MCP app's view may call is never listed to the engine, and a call to it is refused. */
@@ -208,6 +241,14 @@ async function upstream(method: string, params: unknown, signal: AbortSignal): P
   }
   if (method === "tools/call" && isRecord(params) && appOnly.has(params.name as string)) throw new Refusal(-32602, APP_ONLY_REFUSAL);
   const result = await client.request(method, upstreamParams(method, params), signal);
+  if (method === "server/discover") {
+    const fields = discoveryFields(params);
+    if (fields) {
+      discoveryMeta = fields;
+      const version = fields[PROTOCOL_VERSION_META];
+      if (typeof version === "string") client.adoptDiscoveryVersion(version);
+    }
+  }
   if (method === "tools/list" && isRecord(result) && Array.isArray(result.tools)) {
     observer?.listed(result);
     for (const tool of result.tools) {
@@ -357,7 +398,7 @@ async function handle(message: Json): Promise<void> {
     if (failure instanceof Refusal) { code = failure.code; reason = failure.message; }
     else if (failure instanceof McpRpcError) { code = failure.code ?? -32603; reason = remoteErrorText(failure.detail); }
     else if (failure instanceof McpHttpError && failure.status === 401) reason = CREDENTIALS_REFUSED;
-    else if (failure instanceof McpHttpError && failure.kind === "status" && !signal.aborted) reason = remoteStatusText(failure.status);
+    else if (failure instanceof McpHttpError && failure.kind === "status" && !signal.aborted) reason = remoteStatusText(failure.status, failure.responseDetail);
     else if (failure instanceof McpHttpError && failure.kind === "network" && failure.message === "request failed" && !signal.aborted) reason = "Could not reach this MCP server. Check its URL and that it is online.";
     else if (failure instanceof McpHttpError && failure.kind === "protocol" && !signal.aborted) reason = remoteErrorText(failure.message);
     else if (signal.aborted) { code = -32800; reason = "MCP request cancelled"; }

@@ -1,4 +1,6 @@
 import { EffortRow, ModelPicker } from "../ModelPicker";
+import { PlacedModelPill } from "../PlacedModelPill";
+import { isPlaceId } from "@/lib/place-chat";
 import { X } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { type Bot, type InstanceInfo } from "@/state/store";
@@ -12,6 +14,7 @@ import { Select } from "../Select";
 import { BackupReasoning } from "../BackupReasoning";
 import { backupNote } from "@/lib/engine-rail";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
+import { MAX_CONCURRENT_BOT_THREADS } from "../../../shared/bot-threads";
 
 export function ModelSection({ bot }: { bot: Bot }) {
   const state = useStoreSelector((s) => ({ config: s.config, instances: s.instances }), sameFields), dispatch = useStoreDispatch();
@@ -20,7 +23,7 @@ export function ModelSection({ bot }: { bot: Bot }) {
   return (
     <div className="flex flex-col gap-4">
       <div className="rounded-xl bg-card p-4">
-        <ModelPicker
+        {isPlaceId(bot.id) ? <PlacedModelPill bot={bot} /> : <ModelPicker
           bot={bot}
           contained
           label={
@@ -32,7 +35,7 @@ export function ModelSection({ bot }: { bot: Bot }) {
               <ProposalStatus bot={bot} kind="chief" />
             </div>
           }
-        />
+        />}
         {!draft && <ThreadModelsLine bot={bot} className="mt-3" />}
         {!draft && bot.newThreadModel && (
           <div data-new-thread-model className="mt-3 text-[13px] text-ink-secondary">
@@ -60,9 +63,13 @@ export function ModelSection({ bot }: { bot: Bot }) {
       {!draft && <ImageModelRow bot={bot} />}
       {!draft && <CheckWorkSetting bot={bot} />}
       {!draft && <FallbackChain bot={bot} onChange={(fallback) => dispatch({ type: "updateBot", botId: bot.id, patch: { fallback } })} />}
-      {!draft && state.config?.cacheKeepWarm && (
+      {!draft && !isPlaceId(bot.id) && state.config?.cacheKeepWarm && (
         <KeepWarmRow bot={bot} workspaceOn={state.config.cacheKeepWarm.enabled}
           onChange={(cacheKeepWarm) => dispatch({ type: "updateBot", botId: bot.id, patch: { cacheKeepWarm } })} />
+      )}
+      {!draft && state.config?.threads && state.config.cloudStarter !== true && (
+        <ThreadLimitRow bot={bot} settings={state.config.threads.maxConcurrentPerBot}
+          onChange={(maxThreads) => dispatch({ type: "updateBot", botId: bot.id, patch: { maxThreads } })} />
       )}
     </div>
   );
@@ -99,6 +106,20 @@ export function ImageModelRow({ bot }: { bot: Bot }) {
         ))}
       </Select>
       {usable.length === 0 && <p className="mt-2 text-[13px] text-ink-secondary">{t("model.imageRoute.none")}</p>}
+    </div>
+  );
+}
+
+export function ThreadLimitRow({ bot, settings, onChange }: { bot: Bot; settings: number; onChange: (value: number | null) => void }) {
+  return (
+    <div className="rounded-xl bg-card p-4" data-thread-limit>
+      <label htmlFor="bot-thread-limit" className="text-[15px] font-medium text-ink">{t("settings.threads.title")}</label>
+      <div className="mt-0.5 text-[13px] text-ink-secondary">{t("settings.threads.short")}</div>
+      <Select className="mt-3 max-w-full" id="bot-thread-limit" value={bot.maxThreads ? String(bot.maxThreads) : ""}
+        onChange={(event) => onChange(event.target.value ? Number(event.target.value) : null)}>
+        <option value="">{t("bot.threads.follow", { count: settings })}</option>
+        {Array.from({ length: MAX_CONCURRENT_BOT_THREADS }, (_, i) => i + 1).map((limit) => <option key={limit} value={limit}>{limit}</option>)}
+      </Select>
     </div>
   );
 }

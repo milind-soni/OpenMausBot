@@ -77,6 +77,10 @@ export interface LimitTakeoverDeps {
   enabled?(): boolean;
   /** Where the AIs run, for the sign-out notice: "on the Cloud", "on this computer". */
   where?: string;
+  /** A Cloud: its sign-out notice says the AI isn't signed in there yet. */
+  cloud?: boolean;
+  /** A Team Cloud's own name, which its sign-out notice says instead of My Cloud. */
+  team?: string;
   /** The AI's status, as last read, says it is signed out. */
   signedOutNow?(instanceId: string): boolean;
   /** A sign-out was first noticed: what the app shows of that AI's sign-in is read again. */
@@ -251,7 +255,7 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
     if (!first && !scheduled) return null;
     const backup = facts.backup ? { backup: label(facts.backup, from) } : {};
     const stuck = signOut && !facts.backup ? (deps.botsOn?.(from.instanceId) ?? []).filter((one) => backups(one.id, one.modelSelection, "signed-out", approvalModeFor(one)).length === 0).map((one) => one.name) : [];
-    const text = signOut ? signedOutNoticeText({ engine: refusedName(from, scope), bot: bot.name, where: deps.where ?? "on this computer", ...backup, ...(stuck.length ? { stuck } : {}) })
+    const text = signOut ? signedOutNoticeText({ engine: refusedName(from, scope), bot: bot.name, where: deps.where ?? "on this computer", cloud: deps.cloud === true, ...(deps.team ? { team: deps.team } : {}), ...backup, ...(stuck.length ? { stuck } : {}) })
       : limitNoticeText({ engine: refusedName(from, scope), bot: bot.name, ...(facts.resetsAt ? { resetsAt: facts.resetsAt } : {}), ...(scope === "credits" ? { credits: true } : {}), ...backup });
     deps.tell(bot, text);
     return text;

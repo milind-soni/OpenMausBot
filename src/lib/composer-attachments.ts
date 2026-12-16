@@ -143,7 +143,7 @@ export type AttachProblem =
   | { kind: "too-large"; name: string; limitMb: number }
   | { kind: "unsupported"; names: string[] }
   | { kind: "image-limit"; names: string[] }
-  | { kind: "upload-failed"; name: string; reason: string };
+  | { kind: "upload-failed"; name: string; reason: string; errorKey?: string; errorParams?: unknown };
 
 type TooLarge = Extract<AttachProblem, { kind: "too-large" }>;
 
@@ -264,6 +264,56 @@ export function clipboardImageFiles(
   return [];
 }
 
+export interface FileDropDataTransfer {
+  types?: Iterable<string> | null;
+  files?: Iterable<File> | null;
+  items?: Iterable<{ kind: string; getAsFile(): File | null }> | null;
+}
+
+export function dataTransferHasFiles(dataTransfer: FileDropDataTransfer | null | undefined): boolean {
+  if (!dataTransfer) return false;
+  if (dataTransfer.types) {
+    for (const type of dataTransfer.types) {
+      if (type === "Files") return true;
+    }
+  }
+  if (dataTransfer.items) {
+    for (const item of dataTransfer.items) {
+      if (item.kind === "file") return true;
+    }
+  }
+  if (dataTransfer.files) {
+    for (const _ of dataTransfer.files) return true;
+  }
+  return false;
+}
+
+/** Chromium and Electron can expose dropped files via items while DataTransfer.files stays empty. */
+export function dataTransferFiles(dataTransfer: FileDropDataTransfer | null | undefined): File[] {
+  if (!dataTransfer) return [];
+  const fromFiles = dataTransfer.files ? Array.from(dataTransfer.files) : [];
+  if (!dataTransfer.items) return fromFiles;
+  const fromItems: File[] = [];
+  for (const item of dataTransfer.items) {
+    if (item.kind !== "file") continue;
+    const file = item.getAsFile();
+    if (file) fromItems.push(file);
+  }
+  if (fromFiles.length === 0) return fromItems;
+  if (fromItems.length === 0) return fromFiles;
+  const result = [...fromFiles];
+  const fileKey = (file: File) => `${file.name}\0${file.size}\0${file.lastModified}\0${file.type}`;
+  const seen = new Set(fromFiles.map(fileKey));
+  for (const file of fromItems) {
+    if (result.includes(file)) continue;
+    const key = fileKey(file);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(file);
+  }
+  return result;
+}
+
 /** A file copied in Finder or Explorer reaches a paste in clipboardData.files (Chromium), with only its name as text.
  * Anything there but pictures is attached the way a picked file is; pictures alone keep the image paste. */
 export function clipboardFilesToAttach<T extends { type: string }>(
@@ -308,6 +358,12 @@ function retryableUploadStatus(status: number): boolean {
   return status === 408 || status === 425 || status === 429 || status >= 500;
 }
 
+/** A refusal's language-pack key, kept so the notice can show it in the person's language. */
+function serverErrorFields(error: unknown): { errorKey?: string; errorParams?: unknown } {
+  const { errorKey, errorParams } = Object(error) as { errorKey?: unknown; errorParams?: unknown };
+  return typeof errorKey === "string" ? { errorKey, ...(errorParams !== undefined ? { errorParams } : {}) } : {};
+}
+
 async function uploadWithRetry<T>(url: string, init: RequestInit): Promise<T> {
   for (let attempt = 0; attempt < UPLOAD_ATTEMPTS; attempt += 1) {
     let response: Response;
@@ -323,8 +379,8 @@ async function uploadWithRetry<T>(url: string, init: RequestInit): Promise<T> {
         await response.body?.cancel().catch(() => undefined);
         continue;
       }
-      const detail = (await response.json().catch(() => ({ error: response.statusText }))) as { error?: string };
-      throw Object.assign(new Error(detail.error ?? "upload failed"), { status: response.status });
+      const detail = (await response.json().catch(() => ({ error: response.statusText }))) as { error?: string; errorKey?: unknown; errorParams?: unknown };
+      throw Object.assign(new Error(detail.error ?? "upload failed"), { status: response.status, errorKey: detail.errorKey, errorParams: detail.errorParams });
     }
     try {
       return await response.json() as T;
@@ -834,7 +890,7 @@ export async function intakeFiles<T extends DroppedFile & { type: string }>(
   });
   const failed = (file: T, err: unknown): { uploadError: AttachProblem; uploadErrorText: string } => ({
     uploadError: err instanceof AttachError ? err.problem
-      : { kind: "upload-failed", name: file.name, reason: err instanceof Error ? err.message : "upload failed" },
+      : { kind: "upload-failed", name: file.name, reason: err instanceof Error ? err.message : "upload failed", ...serverErrorFields(err) },
     uploadErrorText: `${file.name}: ${err instanceof Error ? err.message : "upload failed"}`,
   });
   const results = await Promise.all(files.map(async (file): Promise<{

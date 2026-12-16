@@ -131,14 +131,12 @@ describe("the organization library in the real renderer", () => {
       .find(([, entry]) => entry.role === "button" && /Open .+ profile/.test(entry.name));
     expect(profile).toBeDefined();
     await ui("click", "--ref", `@${profile![0]}`);
-    // The bot's panel: where it came from, and the organization's skills under Skills, are on Bot settings, in the
-    // panel's ⋯. The panel is a lazy chunk that slides in, so open the menu and its item once they have painted.
+    // The bot's panel: where it came from, and the organization's skills under Skills, are on Bot settings, the
+    // panel's gear. The panel is a lazy chunk that slides in, so click the gear once it has painted.
     await expect.poll(async () => (await ui("eval", "--js", `(() => {
       if (document.querySelector('[data-panel-page-view="settings"]')) return true;
-      const item = document.querySelector('[role=menu] [data-menu-key="bot-settings"]');
-      if (item) { item.click(); return false; }
-      const more = document.querySelector('[data-panel-more]')?.closest('button');
-      if (more && more.getAttribute('aria-expanded') !== 'true') more.click();
+      const gear = document.querySelector('[data-panel-gear]');
+      if (gear) gear.click();
       return false;
     })()`)).result, { timeout: 10_000 }).toBe(true);
     await expect.poll(snapshot, { timeout: 10_000 }).toContain("From Sales desk 1.3.0 · Acme Partners");

@@ -20,6 +20,8 @@ const hardDeath = process.env.OMB_SMOKE_HARD_DEATH === "1";
 const bundled = process.env.OMB_SMOKE_BUNDLED_CUA === "1";
 const sessionBlocked = process.env.OMB_SMOKE_LINUX_CUA_BLOCKED === "1";
 const signalShutdown = process.env.OMB_SMOKE_SIGNAL_SHUTDOWN === "1";
+// The place's page in a view of its own (electron/place-page.mjs): the app is started with its internal switch.
+const placePageView = process.argv.includes("--place-page-view");
 if ([hardDeath, bundled, sessionBlocked].filter(Boolean).length > 1) {
   throw new Error("hard-death, bundled, and release-safety smoke modes are mutually exclusive");
 }
@@ -211,6 +213,7 @@ let smokeResult = null;
 // prompt cannot block the headless renderer before did-finish-load.
 const electronArgs = ["--password-store=basic"];
 if (wayland) electronArgs.push("--ozone-platform=x11");
+if (placePageView) electronArgs.push("--omb-place-page-view");
 const child = spawn(executable, electronArgs, {
   cwd: root,
   detached: true,
@@ -283,6 +286,9 @@ try {
     location,
     title,
   } = result;
+  if (result.pageInView !== placePageView) {
+    throw new Error(`the place's page ${result.pageInView ? "is" : "is not"} in a view of its own, though the switch was ${placePageView ? "given" : "not given"}`);
+  }
   if (health?.app !== "openmausbot" || health.static !== true) {
     throw new Error(`unexpected embedded health response: ${JSON.stringify(health)}`);
   }

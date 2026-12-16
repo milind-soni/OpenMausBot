@@ -1,6 +1,6 @@
 import { userErrorThrown } from "./user-errors.ts";
 // Never writable by agents: a compromised or mistaken bot must not persist instructions into every teammate's turns.
-import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { z } from "zod";
@@ -22,6 +22,7 @@ import {
   type DepartmentPerson,
   type DepartmentReach,
 } from "../shared/departments.ts";
+import { isMausColor, type MausColor } from "../shared/wire.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { DATA_DIR } from "./config.ts";
 import { renamePublishedTeam } from "./published-teams.ts";
@@ -49,6 +50,10 @@ interface SectionContextFile {
   coordination?: DepartmentCoordination;
   /** Per-department defaults inherited by newly created bots (keyed by department name). */
   defaults?: Record<string, DepartmentBotDefaults>;
+  /** Each coloured department's colour, a bot palette name (keyed by department name). */
+  colors?: Record<string, MausColor>;
+  /** The team deleted its "Everyone" room; cleared when it is opened again. */
+  everyoneRemoved?: true;
 }
 
 const sectionContextRecordSchema = z.object({ text: z.string(), updatedAt: z.number().finite() });
@@ -61,6 +66,7 @@ const departmentPersonSchema = z.object({
 });
 const departmentCoordinationSchema = z.object({
   reach: z.enum(DEPARTMENT_REACHES as [DepartmentReach, ...DepartmentReach[]]).optional(),
+  coordinator: z.boolean().optional(),
   enabled: z.boolean(),
   mode: z.enum(["all", "chiefs"]).optional(),
   links: z.array(z.tuple([z.string().min(1), z.string().min(1)])).optional(),
@@ -83,6 +89,9 @@ const sectionContextFileSchema = z.object({
   members: z.record(z.string(), z.array(departmentPersonSchema)).optional(),
   coordination: departmentCoordinationSchema.optional(),
   defaults: z.record(z.string(), departmentBotDefaultsSchema).optional(),
+  // Any string loads: a colour this build does not know is dropped below, not a reason to refuse the whole file.
+  colors: z.record(z.string(), z.string()).optional(),
+  everyoneRemoved: z.literal(true).optional(),
   contexts: z.record(
     z.string(),
     sectionContextRecordSchema,
@@ -99,8 +108,22 @@ export function sectionContextLabel(section?: string | null): string {
   return sectionContextKey(section) || "General";
 }
 
+let fileCache: { stamp: string; data: SectionContextFile } | null = null;
+
+/** The file's current identity, or null when it is absent; any part changing means it was rewritten. */
+function fileStamp(): string | null {
+  try {
+    const stat = statSync(SECTION_CONTEXTS_FILE);
+    return `${stat.ino}:${stat.mtimeMs}:${stat.size}`;
+  } catch {
+    return null;
+  }
+}
+
 function loadFile(forWrite = false): SectionContextFile {
-  if (!existsSync(SECTION_CONTEXTS_FILE)) return emptyFile();
+  const stamp = fileStamp();
+  if (stamp === null) return emptyFile();
+  if (!forWrite && fileCache?.stamp === stamp) return fileCache.data;
   try {
     const input: unknown = JSON.parse(readFileSync(SECTION_CONTEXTS_FILE, "utf8"));
     const candidate = sectionContextFileSchema.safeParse(input);
@@ -134,21 +157,28 @@ function loadFile(forWrite = false): SectionContextFile {
       const cleaned = normalizeDepartmentBotDefaults(entry);
       if (cleaned) defaults[key] = cleaned;
     }
-    return {
+    const sections = [...new Set([
+      ...(candidate.data.sections ?? []),
+      ...Object.keys(contexts),
+      ...Object.keys(members),
+      ...Object.keys(defaults),
+    ].map(sectionContextKey).filter(Boolean))];
+    const colors: Record<string, MausColor> = Object.create(null);
+    for (const [name, color] of Object.entries(candidate.data.colors ?? {})) if (sections.includes(name) && isMausColor(color)) colors[name] = color;
+    const data: SectionContextFile = {
       version: 1,
       memoryKeys,
       ...(candidate.data.ordered ? { ordered: true } : {}),
       ...(Object.keys(members).length > 0 ? { members } : {}),
       ...(coordination ? { coordination } : {}),
       ...(Object.keys(defaults).length > 0 ? { defaults } : {}),
-      sections: [...new Set([
-        ...(candidate.data.sections ?? []),
-        ...Object.keys(contexts),
-        ...Object.keys(members),
-        ...Object.keys(defaults),
-      ].map(sectionContextKey).filter(Boolean))],
+      ...(Object.keys(colors).length > 0 ? { colors } : {}),
+      ...(candidate.data.everyoneRemoved ? { everyoneRemoved: true } : {}),
+      sections,
       contexts,
     };
+    if (!forWrite) fileCache = { stamp, data };
+    return data;
   } catch {
     if (forWrite) throw userErrorThrown("serverError.department.readFailed");
     return emptyFile();
@@ -158,6 +188,7 @@ function loadFile(forWrite = false): SectionContextFile {
 function saveFile(data: SectionContextFile): void {
   mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
   writeFileAtomic(SECTION_CONTEXTS_FILE, JSON.stringify(data, null, 2), { mode: 0o600 });
+  fileCache = null;
 }
 
 export function readSections(): string[] {
@@ -236,6 +267,12 @@ export function changeEmptySection(name: string, nextName: string | null): void 
     delete data.defaults[name];
     if (nextName !== null && entry) data.defaults[nextName] = entry;
     if (Object.keys(data.defaults).length === 0) delete data.defaults;
+  }
+  if (data.colors) {
+    const color = data.colors[name];
+    delete data.colors[name];
+    if (nextName !== null && color) data.colors[nextName] = color;
+    if (Object.keys(data.colors).length === 0) delete data.colors;
   }
   if (data.coordination?.links?.length) {
     const updatedLinks: Array<[string, string]> = [];
@@ -333,6 +370,16 @@ export function writeDepartmentMembers(section: string, rawPeople: readonly Part
   return cleaned;
 }
 
+/** Records whether the team deleted its "Everyone" room; returns true when that changed. */
+export function writeEveryoneRemoved(removed: boolean): boolean {
+  const data = loadFile(true);
+  if (Boolean(data.everyoneRemoved) === removed) return false;
+  if (removed) data.everyoneRemoved = true;
+  else delete data.everyoneRemoved;
+  saveFile(data);
+  return true;
+}
+
 /** Reads the workspace's inter-department coordination policy. */
 export function readDepartmentCoordination(): DepartmentCoordination {
   const file = loadFile();
@@ -377,6 +424,19 @@ export function writeDepartmentDefaults(section: string, raw: Partial<Department
   return cleaned ?? null;
 }
 
+/** Sets or (null) clears an existing department's colour; what it now is. */
+export function writeDepartmentColor(section: string, color: MausColor | null): MausColor | null {
+  const data = loadFile(true);
+  if (!data.sections.includes(section)) throw userErrorThrown("serverError.department.notFound");
+  const colors: Record<string, MausColor> = Object.assign(Object.create(null), data.colors ?? {});
+  if (color) colors[section] = color;
+  else delete colors[section];
+  if (Object.keys(colors).length > 0) data.colors = colors;
+  else delete data.colors;
+  saveFile(data);
+  return color;
+}
+
 /** Full department metadata snapshot, optionally filtered to a caller's visible sections. */
 export function readDepartmentMeta(visibleSections?: readonly string[]): DepartmentMetaSnapshot {
   const file = loadFile();
@@ -394,6 +454,8 @@ export function readDepartmentMeta(visibleSections?: readonly string[]): Departm
       ? normalizeDepartmentCoordination(file.coordination)
       : { ...DEFAULT_DEPARTMENT_COORDINATION },
     ...(Object.keys(defaults).length > 0 ? { defaults } : {}),
+    ...(file.colors ? { colors: { ...file.colors } } : {}),
+    ...(file.everyoneRemoved ? { everyoneRemoved: true } : {}),
   };
   const floor = teamCoordinationRules()?.reach;
   if (floor) snapshot.ruleFloor = floor;

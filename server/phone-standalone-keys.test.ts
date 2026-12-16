@@ -1,5 +1,6 @@
 // The standalone companion (`pnpm companion` beside a headless server) forwards a phone as plain loopback carrying only
-// its mark: the harness still lets that phone change nothing but keys, and test nothing but the key it pasted.
+// its mark: the harness still lets that phone change nothing but keys (an OpenAI-compatible address only with its key),
+// and test nothing but the key it pasted.
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -40,6 +41,18 @@ it("a phone through the standalone companion changes only keys, keeps them in co
     expect(elsewhere.heard).toEqual([]);
     // The server's own model discovery calls the saved address too, so this hears more than the test.
     expect(saved.heard).toContain("Bearer pasted-key");
+
+    // An https address the phone typed is tested with the key it pasted; nothing listens there, so the saved one was not used.
+    expect(await (await fetch(`${fixture.info.url}/api/keys/test`, { method: "POST", headers: { "content-type": "application/json", ...PHONE },
+      body: JSON.stringify({ provider: "openaiCompat", key: "pasted-key", url: "https://127.0.0.1:9/v1" }) })).json()).toMatchObject({ ok: false, reason: "unreachable" });
+    // Its address goes with the key it typed, never alone.
+    expect(await send("PUT", "/api/config", { openaiCompat: { url: "https://127.0.0.1:9/v1" } })).toBe(403);
+    expect(disk().openaiCompat.url).toBe(saved.url);
+    expect(await send("PUT", "/api/config", { openaiCompat: { url: "https://127.0.0.1:9/v1", key: "phone-compat-key", model: "m" } })).toBe(200);
+    expect(disk().openaiCompat).toMatchObject({ url: "https://127.0.0.1:9/v1", key: "phone-compat-key", model: "m" });
+    expect(await send("PUT", "/api/config", { deepseek: { key: "phone-deepseek" }, opencodeGo: { apiKey: "phone-opencode" } })).toBe(200);
+    expect(disk()).toMatchObject({ deepseek: { key: "phone-deepseek" }, opencodeGo: { apiKey: "phone-opencode" } });
+    expect(await send("PUT", "/api/config", { openaiCompat: { url: saved.url, key: "saved-key" } }, {})).toBe(200);
 
     // The computer itself still tests its saved key against an address it names.
     expect(await send("POST", "/api/keys/test", { provider: "openaiCompat", url: elsewhere.url }, {})).toBe(200);

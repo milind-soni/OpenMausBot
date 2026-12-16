@@ -56,7 +56,7 @@ test("only the local main app frame can open the skill picker", async (t) => {
   const p = picker(t, () => ({ canceled: true, filePaths: [] }));
   const remoteFrame = { url: "https://remote.example/" };
   assert.throws(() => p.choose({ sender: p.event.sender, senderFrame: remoteFrame }), /only available while using the local server/);
-  await assert.rejects(p.choose({ sender: p.event.sender, senderFrame: { url: `${ORIGIN}/` } }), /main app window/);
+  assert.throws(() => p.choose({ sender: p.event.sender, senderFrame: { url: `${ORIGIN}/` } }), /only available while using the local server/);
   const other = { mainFrame: { url: `${ORIGIN}/` } };
   await assert.rejects(p.choose({ sender: other, senderFrame: other.mainFrame }), /main app window/);
   assert.deepEqual(p.calls, []);

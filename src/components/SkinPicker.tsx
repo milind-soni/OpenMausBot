@@ -10,7 +10,7 @@ import { FESTIVALS, isFestival, type CostumeColor, type FestivalId } from "../..
 import { MausAvatar } from "./Avatar";
 import { useContext } from "react";
 import { SettingsLook, Switch } from "./SettingsPrimitives";
-import { useSkinChoice } from "./ThemeRow";
+import { skinName, useSkinChoice } from "./ThemeRow";
 
 function Miniature({ skin }: { skin: SkinId }) {
   return (
@@ -100,7 +100,7 @@ export function SkinPicker() {
                   <Miniature skin={skin.id} />
                   {selected && <span aria-hidden="true" data-skin-check="" className="absolute -right-2 -top-2 flex size-4 items-center justify-center rounded-full bg-ink text-app"><Check size={12} strokeWidth={2.5} /></span>}
                 </span>
-                <span className="truncate text-[13px] leading-[18px] text-ink">{skin.name}</span>
+                <span className="truncate text-[13px] leading-[18px] text-ink">{skinName(skin.id)}</span>
               </button>
             );
           })}
@@ -134,7 +134,7 @@ export function SkinPicker() {
               <Miniature skin={skin.id} />
               <div className="flex items-start gap-1.5 px-0.5 pb-0.5">
                 <div className="min-w-0 flex-1">
-                  <div className="text-[13px] font-medium text-ink">{skin.name}</div>
+                  <div className="text-[13px] font-medium text-ink">{skinName(skin.id)}</div>
                   <div className="mt-0.5 text-[11px] leading-snug text-ink-secondary">
                     {tFromServer(`skins.tagline.${skin.id}`, skin.tagline)}
                   </div>
