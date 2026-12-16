@@ -123,6 +123,56 @@ export interface UpdateCheck {
   restart?: boolean;
 }
 
+const MAX_UPDATE_RESPONSE_BYTES = 512 * 1024;
+
+async function cancelResponseBody(response: Response): Promise<void> {
+  if (typeof response.body?.cancel === "function") {
+    await response.body.cancel().catch(() => {});
+  }
+}
+
+async function readBoundedJson(response: Response, maxBytes: number): Promise<unknown> {
+  const lengthHeader = response.headers?.get?.("content-length");
+  if (lengthHeader !== null && lengthHeader !== undefined) {
+    const contentLength = Number(lengthHeader);
+    if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+      await cancelResponseBody(response);
+      throw new Error("Update check response too large");
+    }
+  }
+
+  if (response.body && typeof response.body.getReader === "function") {
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        totalBytes += value.byteLength;
+        if (totalBytes > maxBytes) {
+          await reader.cancel().catch(() => {});
+          throw new Error("Update check response too large");
+        }
+        chunks.push(value);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    return JSON.parse(new TextDecoder().decode(Buffer.concat(chunks))) as unknown;
+  }
+
+  if (typeof response.text === "function") {
+    const text = await response.text();
+    if (Buffer.byteLength(text, "utf8") > maxBytes) {
+      throw new Error("Update check response too large");
+    }
+    return JSON.parse(text.replace(/^\uFEFF/, "")) as unknown;
+  }
+
+  return await response.json();
+}
+
 type Found = { version: string; releaseUrl?: string };
 
 /** One cached lookup an hour, shared by every caller. */
@@ -157,17 +207,32 @@ export function createUpdateChecker(options: {
   /** Null until a first version has been promoted: the record does not exist yet. */
   async function stable(): Promise<Found | null> {
     const response = await ask(STABLE_CHANNEL_URL);
-    if (response.status === 404) return null;
-    if (!response.ok) throw new Error(`The stable channel answered ${response.status}`);
-    const record = await response.json() as { version?: unknown; releaseUrl?: unknown };
+    if (response.status === 404) {
+      await cancelResponseBody(response);
+      return null;
+    }
+    if (!response.ok) {
+      await cancelResponseBody(response);
+      throw new Error(`The stable channel answered ${response.status}`);
+    }
+    const raw = await readBoundedJson(response, MAX_UPDATE_RESPONSE_BYTES);
+    const record = raw !== null && typeof raw === "object" && !Array.isArray(raw)
+      ? raw as { version?: unknown; releaseUrl?: unknown }
+      : {};
     if (typeof record.version !== "string" || !/^\d+\.\d+\.\d+$/.test(record.version)) throw new Error("The stable channel named no version");
     return { version: record.version, ...(typeof record.releaseUrl === "string" ? { releaseUrl: record.releaseUrl } : {}) };
   }
 
   async function newest(): Promise<Found> {
     const response = await ask(LATEST_RELEASE_URL);
-    if (!response.ok) throw new Error(`GitHub answered ${response.status}`);
-    const release = await response.json() as { tag_name?: unknown; html_url?: unknown };
+    if (!response.ok) {
+      await cancelResponseBody(response);
+      throw new Error(`GitHub answered ${response.status}`);
+    }
+    const raw = await readBoundedJson(response, MAX_UPDATE_RESPONSE_BYTES);
+    const release = raw !== null && typeof raw === "object" && !Array.isArray(raw)
+      ? raw as { tag_name?: unknown; html_url?: unknown }
+      : {};
     if (typeof release.tag_name !== "string") throw new Error("GitHub sent no release tag");
     return { version: release.tag_name.replace(/^v/, ""), ...(typeof release.html_url === "string" ? { releaseUrl: release.html_url } : {}) };
   }
