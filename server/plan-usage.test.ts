@@ -297,6 +297,37 @@ describe("an OpenCode Go allowance", () => {
 });
 
 describe("plan usage fetcher", () => {
+  it("checks only expired Claude instances on manual Refresh and rereads their usage", async () => {
+    const accounts = [account("claude", { id: "work" }), account("claude"), account("codex")];
+    const checkClaude = vi.fn(async (_id: string) => true);
+    const credentials = { read: ({ id }: PlanAccount) => {
+      const expired = id === "codex" || (id === "work" && !checkClaude.mock.calls.length);
+      return { expired, token: expired ? null : SECRET, accountId: null };
+    } };
+    const fetch = vi.fn<PlanFetch>(async () => jsonResponse({ five_hour: { utilization: 12 } }));
+    const input = { accounts, credentials, fetch, now: NOW };
+    await loadPlanUsage({ ...input, checkClaude });
+    await loadPlanUsage({ ...input, refresh: true });
+    expect(checkClaude).not.toHaveBeenCalled();
+    const report = await loadPlanUsage({ ...input, refresh: true, checkClaude });
+    expect(checkClaude.mock.calls).toEqual([["work"]]);
+    expect(report.providers.find(row => row.id === "work")?.fiveHour.usedPercent).toBe(12);
+  });
+
+  it.each([false, true])("reports persistent expiry without sending a stale token (CLI unavailable: %s)", async unavailable => {
+    const fetch = vi.fn<PlanFetch>();
+    const report = await loadPlanUsage({
+      accounts: [account("claude")], refresh: true, fetch,
+      credentials: { read: () => ({ expired: true, token: null, accountId: null }) },
+      checkClaude: async () => {
+        if (unavailable) throw new Error("unavailable");
+        return true;
+      },
+    });
+    expect(report.providers[0]?.error).toContain("expired");
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("does not call fetch when the Claude token is expired", async () => {
     const fetchImpl = vi.fn<PlanFetch>();
     const configDir = join(tmpdir(), "omb-plan-usage-claude");

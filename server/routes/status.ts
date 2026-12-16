@@ -43,6 +43,7 @@ export interface StatusRouteDeps {
   eventLogDrops?(): EventLogDrops;
   /** The plan usage this page just read: the limit clock takes it too, so a limit it shows has reset no longer holds turns. */
   planUsageRead?(report: PlanUsageReport): void;
+  checkClaude?(id: string): Promise<unknown>;
 }
 
 
@@ -144,6 +145,7 @@ export function createStatusRoutes(deps: StatusRouteDeps): RouteHandler {
       const report = await loadPlanUsage({
         accounts: planAccountsFromInstances(instanceConfigs(cfg)),
         refresh: url.searchParams.get("refresh") === "1",
+        checkClaude: url.searchParams.get("manual") === "1" ? deps.checkClaude : undefined,
       });
       deps.planUsageRead?.(report);
       return json(res, 200, report);

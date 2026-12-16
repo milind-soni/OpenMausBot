@@ -107,6 +107,7 @@ export interface PlanUsageDeps {
   now?: () => number;
   timeoutMs?: number;
   /** Antigravity's report from its CLI; null when the account's runtime has none to give. */
+  checkClaude?: (id: string) => Promise<unknown>;
   antigravity?: (account: PlanAccount) => Promise<unknown>;
 }
 
@@ -309,6 +310,7 @@ export function clearPlanUsageCache(): void {
 export async function loadPlanUsage(input: {
   accounts: PlanAccount[];
   refresh?: boolean;
+  checkClaude?: PlanUsageDeps["checkClaude"];
   now?: number;
   fetch?: PlanFetch;
   credentials?: CredentialReader;
@@ -327,6 +329,7 @@ export async function loadPlanUsage(input: {
     credentials: input.credentials ?? defaultCredentialReader(input.env),
     now: () => now,
     timeoutMs: input.timeoutMs,
+    checkClaude: input.refresh ? input.checkClaude : undefined,
     antigravity: input.antigravity ?? ((account) => readAntigravityUsage(account.id, account.cli, { ...(input.env ?? process.env), ...account.environment })),
   });
   cachedReport = { at: now, key, accounts: new Set(input.accounts.map((account) => planUsageCacheKey([account]))), report };
@@ -839,6 +842,11 @@ async function fetchProvider(account: PlanAccount, deps: PlanUsageDeps): Promise
   let credential: PlanCredential;
   try {
     credential = await deps.credentials.read(account);
+    if (account.driver === "claude" && credential.expired && deps.checkClaude) {
+      await deps.checkClaude(account.id).catch(() => undefined);
+      credential = await deps.credentials.read(account);
+      if (credential.expired) return errorRow(account, "Claude’s access token expired. Open Claude Code, then refresh usage again.");
+    }
   } catch {
     return account.driver === "opencode" ? null : errorRow(account, signInAgain(account.driver));
   }

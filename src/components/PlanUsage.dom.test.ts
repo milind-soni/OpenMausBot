@@ -166,7 +166,7 @@ it("never lets a background read replace a Refresh the person pressed, and keeps
   await mount();
   await tick(60_000);
   await act(async () => { refreshButton()!.click(); });
-  expect(calls.at(-1)).toEqual({ path: "/api/plan-usage?refresh=1", background: false });
+  expect(calls.at(-1)).toEqual({ path: "/api/plan-usage?refresh=1&manual=1", background: false });
   expect(refreshButton()?.disabled).toBe(true);
 
   await show("hidden");
