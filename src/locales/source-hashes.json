@@ -5520,7 +5520,17 @@
       "chat.speak.pause": "02b13ec22d708fd84867bd07b99feb657e92a8465bd27488d5256544a0ad85e1",
       "chat.speak.resume": "b4c5939242ee02a4833e89bc3c3cf88719f73b996d6018667491b151ca24d94d",
       "botAccess.foldersHint": "e296830d8d435f386a54be7a9b7197a2fea7650d036efb3c0b54916b43bb0a19",
-      "botAccess.foldersLocked": "6242658e5fc21cd64b62930ef39796d578d1a5d6779d3150bc92c50216e4f124"
+      "botAccess.foldersLocked": "6242658e5fc21cd64b62930ef39796d578d1a5d6779d3150bc92c50216e4f124",
+      "voice.defaults.readAloud": "c18b6778f08706abc0c52e05ed5a7365d47be2243eaa0ebb4acc8539abc0dffc",
+      "voice.defaults.readAloudHelp": "f95b46e88538552c527b5b23330d81da40e6bb66dfc5f5d5f09c726782eb70ad",
+      "voice.defaults.readAloudSetUp": "9d0cc49adebd0383796aa5feb88d87ee94bacab01389f8c0e7f1bbde73a06070",
+      "voice.defaults.none": "1e0a4a82f5294a0915cfaeaba210c09054e1d41c39d7e0cc9a6049101835b80a",
+      "voice.defaults.hear": "c6f1b192101846481493dd1cf92b9b261af25fe7bc9b843c4ff6be3072a27bbc",
+      "voice.defaults.live": "68c8c2235af4603a9d57f6dd2ac59775c55e2f1e382484e5303dcf311e43073a",
+      "voice.defaults.liveHelp": "2df4ba9c21183552abd15edd1221d2c56c1569903c13cf6a221d96c9198a25ad",
+      "voice.defaults.noOverrides": "dd10024ac2f5e1dc1440b17088227851662ca4457e2ee8c16147073186b692ec",
+      "voice.defaults.overrides": "d04d49b814accec98b28ee235f90058c490c9adc5b31727825647efc05ab2cb2",
+      "voice.defaults.overridesMore": "c492debf99f9312b8331f6c1759a337275af14f429c0ef15631d0bcd2c502ccc"
     },
     "es": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -13150,7 +13160,17 @@
       "chat.speak.pause": "02b13ec22d708fd84867bd07b99feb657e92a8465bd27488d5256544a0ad85e1",
       "chat.speak.resume": "b4c5939242ee02a4833e89bc3c3cf88719f73b996d6018667491b151ca24d94d",
       "botAccess.foldersHint": "e296830d8d435f386a54be7a9b7197a2fea7650d036efb3c0b54916b43bb0a19",
-      "botAccess.foldersLocked": "6242658e5fc21cd64b62930ef39796d578d1a5d6779d3150bc92c50216e4f124"
+      "botAccess.foldersLocked": "6242658e5fc21cd64b62930ef39796d578d1a5d6779d3150bc92c50216e4f124",
+      "voice.defaults.readAloud": "c18b6778f08706abc0c52e05ed5a7365d47be2243eaa0ebb4acc8539abc0dffc",
+      "voice.defaults.readAloudHelp": "f95b46e88538552c527b5b23330d81da40e6bb66dfc5f5d5f09c726782eb70ad",
+      "voice.defaults.readAloudSetUp": "9d0cc49adebd0383796aa5feb88d87ee94bacab01389f8c0e7f1bbde73a06070",
+      "voice.defaults.none": "1e0a4a82f5294a0915cfaeaba210c09054e1d41c39d7e0cc9a6049101835b80a",
+      "voice.defaults.hear": "c6f1b192101846481493dd1cf92b9b261af25fe7bc9b843c4ff6be3072a27bbc",
+      "voice.defaults.live": "68c8c2235af4603a9d57f6dd2ac59775c55e2f1e382484e5303dcf311e43073a",
+      "voice.defaults.liveHelp": "2df4ba9c21183552abd15edd1221d2c56c1569903c13cf6a221d96c9198a25ad",
+      "voice.defaults.noOverrides": "dd10024ac2f5e1dc1440b17088227851662ca4457e2ee8c16147073186b692ec",
+      "voice.defaults.overrides": "d04d49b814accec98b28ee235f90058c490c9adc5b31727825647efc05ab2cb2",
+      "voice.defaults.overridesMore": "c492debf99f9312b8331f6c1759a337275af14f429c0ef15631d0bcd2c502ccc"
     },
     "fr": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -18202,7 +18222,17 @@
       "chat.speak.pause": "02b13ec22d708fd84867bd07b99feb657e92a8465bd27488d5256544a0ad85e1",
       "chat.speak.resume": "b4c5939242ee02a4833e89bc3c3cf88719f73b996d6018667491b151ca24d94d",
       "botAccess.foldersHint": "e296830d8d435f386a54be7a9b7197a2fea7650d036efb3c0b54916b43bb0a19",
-      "botAccess.foldersLocked": "6242658e5fc21cd64b62930ef39796d578d1a5d6779d3150bc92c50216e4f124"
+      "botAccess.foldersLocked": "6242658e5fc21cd64b62930ef39796d578d1a5d6779d3150bc92c50216e4f124",
+      "voice.defaults.readAloud": "c18b6778f08706abc0c52e05ed5a7365d47be2243eaa0ebb4acc8539abc0dffc",
+      "voice.defaults.readAloudHelp": "f95b46e88538552c527b5b23330d81da40e6bb66dfc5f5d5f09c726782eb70ad",
+      "voice.defaults.readAloudSetUp": "9d0cc49adebd0383796aa5feb88d87ee94bacab01389f8c0e7f1bbde73a06070",
+      "voice.defaults.none": "1e0a4a82f5294a0915cfaeaba210c09054e1d41c39d7e0cc9a6049101835b80a",
+      "voice.defaults.hear": "c6f1b192101846481493dd1cf92b9b261af25fe7bc9b843c4ff6be3072a27bbc",
+      "voice.defaults.live": "68c8c2235af4603a9d57f6dd2ac59775c55e2f1e382484e5303dcf311e43073a",
+      "voice.defaults.liveHelp": "2df4ba9c21183552abd15edd1221d2c56c1569903c13cf6a221d96c9198a25ad",
+      "voice.defaults.noOverrides": "dd10024ac2f5e1dc1440b17088227851662ca4457e2ee8c16147073186b692ec",
+      "voice.defaults.overrides": "d04d49b814accec98b28ee235f90058c490c9adc5b31727825647efc05ab2cb2",
+      "voice.defaults.overridesMore": "c492debf99f9312b8331f6c1759a337275af14f429c0ef15631d0bcd2c502ccc"
     },
     "hi": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -23111,7 +23141,17 @@
       "chat.speak.pause": "02b13ec22d708fd84867bd07b99feb657e92a8465bd27488d5256544a0ad85e1",
       "chat.speak.resume": "b4c5939242ee02a4833e89bc3c3cf88719f73b996d6018667491b151ca24d94d",
       "botAccess.foldersHint": "e296830d8d435f386a54be7a9b7197a2fea7650d036efb3c0b54916b43bb0a19",
-      "botAccess.foldersLocked": "6242658e5fc21cd64b62930ef39796d578d1a5d6779d3150bc92c50216e4f124"
+      "botAccess.foldersLocked": "6242658e5fc21cd64b62930ef39796d578d1a5d6779d3150bc92c50216e4f124",
+      "voice.defaults.readAloud": "c18b6778f08706abc0c52e05ed5a7365d47be2243eaa0ebb4acc8539abc0dffc",
+      "voice.defaults.readAloudHelp": "f95b46e88538552c527b5b23330d81da40e6bb66dfc5f5d5f09c726782eb70ad",
+      "voice.defaults.readAloudSetUp": "9d0cc49adebd0383796aa5feb88d87ee94bacab01389f8c0e7f1bbde73a06070",
+      "voice.defaults.none": "1e0a4a82f5294a0915cfaeaba210c09054e1d41c39d7e0cc9a6049101835b80a",
+      "voice.defaults.hear": "c6f1b192101846481493dd1cf92b9b261af25fe7bc9b843c4ff6be3072a27bbc",
+      "voice.defaults.live": "68c8c2235af4603a9d57f6dd2ac59775c55e2f1e382484e5303dcf311e43073a",
+      "voice.defaults.liveHelp": "2df4ba9c21183552abd15edd1221d2c56c1569903c13cf6a221d96c9198a25ad",
+      "voice.defaults.noOverrides": "dd10024ac2f5e1dc1440b17088227851662ca4457e2ee8c16147073186b692ec",
+      "voice.defaults.overrides": "d04d49b814accec98b28ee235f90058c490c9adc5b31727825647efc05ab2cb2",
+      "voice.defaults.overridesMore": "c492debf99f9312b8331f6c1759a337275af14f429c0ef15631d0bcd2c502ccc"
     },
     "ja": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -36733,7 +36773,17 @@
       "chat.speak.pause": "02b13ec22d708fd84867bd07b99feb657e92a8465bd27488d5256544a0ad85e1",
       "chat.speak.resume": "b4c5939242ee02a4833e89bc3c3cf88719f73b996d6018667491b151ca24d94d",
       "botAccess.foldersHint": "e296830d8d435f386a54be7a9b7197a2fea7650d036efb3c0b54916b43bb0a19",
-      "botAccess.foldersLocked": "6242658e5fc21cd64b62930ef39796d578d1a5d6779d3150bc92c50216e4f124"
+      "botAccess.foldersLocked": "6242658e5fc21cd64b62930ef39796d578d1a5d6779d3150bc92c50216e4f124",
+      "voice.defaults.readAloud": "c18b6778f08706abc0c52e05ed5a7365d47be2243eaa0ebb4acc8539abc0dffc",
+      "voice.defaults.readAloudHelp": "f95b46e88538552c527b5b23330d81da40e6bb66dfc5f5d5f09c726782eb70ad",
+      "voice.defaults.readAloudSetUp": "9d0cc49adebd0383796aa5feb88d87ee94bacab01389f8c0e7f1bbde73a06070",
+      "voice.defaults.none": "1e0a4a82f5294a0915cfaeaba210c09054e1d41c39d7e0cc9a6049101835b80a",
+      "voice.defaults.hear": "c6f1b192101846481493dd1cf92b9b261af25fe7bc9b843c4ff6be3072a27bbc",
+      "voice.defaults.live": "68c8c2235af4603a9d57f6dd2ac59775c55e2f1e382484e5303dcf311e43073a",
+      "voice.defaults.liveHelp": "2df4ba9c21183552abd15edd1221d2c56c1569903c13cf6a221d96c9198a25ad",
+      "voice.defaults.noOverrides": "dd10024ac2f5e1dc1440b17088227851662ca4457e2ee8c16147073186b692ec",
+      "voice.defaults.overrides": "d04d49b814accec98b28ee235f90058c490c9adc5b31727825647efc05ab2cb2",
+      "voice.defaults.overridesMore": "c492debf99f9312b8331f6c1759a337275af14f429c0ef15631d0bcd2c502ccc"
     },
     "pt-br": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -51022,7 +51072,17 @@
       "chat.speak.pause": "02b13ec22d708fd84867bd07b99feb657e92a8465bd27488d5256544a0ad85e1",
       "chat.speak.resume": "b4c5939242ee02a4833e89bc3c3cf88719f73b996d6018667491b151ca24d94d",
       "botAccess.foldersHint": "e296830d8d435f386a54be7a9b7197a2fea7650d036efb3c0b54916b43bb0a19",
-      "botAccess.foldersLocked": "6242658e5fc21cd64b62930ef39796d578d1a5d6779d3150bc92c50216e4f124"
+      "botAccess.foldersLocked": "6242658e5fc21cd64b62930ef39796d578d1a5d6779d3150bc92c50216e4f124",
+      "voice.defaults.readAloud": "c18b6778f08706abc0c52e05ed5a7365d47be2243eaa0ebb4acc8539abc0dffc",
+      "voice.defaults.readAloudHelp": "f95b46e88538552c527b5b23330d81da40e6bb66dfc5f5d5f09c726782eb70ad",
+      "voice.defaults.readAloudSetUp": "9d0cc49adebd0383796aa5feb88d87ee94bacab01389f8c0e7f1bbde73a06070",
+      "voice.defaults.none": "1e0a4a82f5294a0915cfaeaba210c09054e1d41c39d7e0cc9a6049101835b80a",
+      "voice.defaults.hear": "c6f1b192101846481493dd1cf92b9b261af25fe7bc9b843c4ff6be3072a27bbc",
+      "voice.defaults.live": "68c8c2235af4603a9d57f6dd2ac59775c55e2f1e382484e5303dcf311e43073a",
+      "voice.defaults.liveHelp": "2df4ba9c21183552abd15edd1221d2c56c1569903c13cf6a221d96c9198a25ad",
+      "voice.defaults.noOverrides": "dd10024ac2f5e1dc1440b17088227851662ca4457e2ee8c16147073186b692ec",
+      "voice.defaults.overrides": "d04d49b814accec98b28ee235f90058c490c9adc5b31727825647efc05ab2cb2",
+      "voice.defaults.overridesMore": "c492debf99f9312b8331f6c1759a337275af14f429c0ef15631d0bcd2c502ccc"
     },
     "zh": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -64163,7 +64223,17 @@
       "chat.notice.usageLimitAllowance": "92fd74b5924d68525acb7ea2f5c5ba63e4c08e5076645f77b8615f4d99c0d254",
       "chat.notice.usageLimitNoPlanAllowance": "a64f5e4f803d002ca8342ebe06890174be76c479fd72283260e80f2b1c65b54c",
       "chat.notice.usageLimitAllowanceResets": "54ce6e625c52eec6a086cebce2624f726d76bfd51a32917eece729b2aa4f8068",
-      "chat.notice.usageLimitNoPlanAllowanceResets": "50da942d671de2e4ac9ff33b9b2ce5f1d1e7282af499bddb8e449eb7624bfb24"
+      "chat.notice.usageLimitNoPlanAllowanceResets": "50da942d671de2e4ac9ff33b9b2ce5f1d1e7282af499bddb8e449eb7624bfb24",
+      "voice.defaults.readAloud": "c18b6778f08706abc0c52e05ed5a7365d47be2243eaa0ebb4acc8539abc0dffc",
+      "voice.defaults.readAloudHelp": "f95b46e88538552c527b5b23330d81da40e6bb66dfc5f5d5f09c726782eb70ad",
+      "voice.defaults.readAloudSetUp": "9d0cc49adebd0383796aa5feb88d87ee94bacab01389f8c0e7f1bbde73a06070",
+      "voice.defaults.none": "1e0a4a82f5294a0915cfaeaba210c09054e1d41c39d7e0cc9a6049101835b80a",
+      "voice.defaults.hear": "c6f1b192101846481493dd1cf92b9b261af25fe7bc9b843c4ff6be3072a27bbc",
+      "voice.defaults.live": "68c8c2235af4603a9d57f6dd2ac59775c55e2f1e382484e5303dcf311e43073a",
+      "voice.defaults.liveHelp": "2df4ba9c21183552abd15edd1221d2c56c1569903c13cf6a221d96c9198a25ad",
+      "voice.defaults.noOverrides": "dd10024ac2f5e1dc1440b17088227851662ca4457e2ee8c16147073186b692ec",
+      "voice.defaults.overrides": "d04d49b814accec98b28ee235f90058c490c9adc5b31727825647efc05ab2cb2",
+      "voice.defaults.overridesMore": "c492debf99f9312b8331f6c1759a337275af14f429c0ef15631d0bcd2c502ccc"
     },
     "zh-tw": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -78571,7 +78641,17 @@
       "chat.notice.usageLimitAllowance": "92fd74b5924d68525acb7ea2f5c5ba63e4c08e5076645f77b8615f4d99c0d254",
       "chat.notice.usageLimitNoPlanAllowance": "a64f5e4f803d002ca8342ebe06890174be76c479fd72283260e80f2b1c65b54c",
       "chat.notice.usageLimitAllowanceResets": "54ce6e625c52eec6a086cebce2624f726d76bfd51a32917eece729b2aa4f8068",
-      "chat.notice.usageLimitNoPlanAllowanceResets": "50da942d671de2e4ac9ff33b9b2ce5f1d1e7282af499bddb8e449eb7624bfb24"
+      "chat.notice.usageLimitNoPlanAllowanceResets": "50da942d671de2e4ac9ff33b9b2ce5f1d1e7282af499bddb8e449eb7624bfb24",
+      "voice.defaults.readAloud": "c18b6778f08706abc0c52e05ed5a7365d47be2243eaa0ebb4acc8539abc0dffc",
+      "voice.defaults.readAloudHelp": "f95b46e88538552c527b5b23330d81da40e6bb66dfc5f5d5f09c726782eb70ad",
+      "voice.defaults.readAloudSetUp": "9d0cc49adebd0383796aa5feb88d87ee94bacab01389f8c0e7f1bbde73a06070",
+      "voice.defaults.none": "1e0a4a82f5294a0915cfaeaba210c09054e1d41c39d7e0cc9a6049101835b80a",
+      "voice.defaults.hear": "c6f1b192101846481493dd1cf92b9b261af25fe7bc9b843c4ff6be3072a27bbc",
+      "voice.defaults.live": "68c8c2235af4603a9d57f6dd2ac59775c55e2f1e382484e5303dcf311e43073a",
+      "voice.defaults.liveHelp": "2df4ba9c21183552abd15edd1221d2c56c1569903c13cf6a221d96c9198a25ad",
+      "voice.defaults.noOverrides": "dd10024ac2f5e1dc1440b17088227851662ca4457e2ee8c16147073186b692ec",
+      "voice.defaults.overrides": "d04d49b814accec98b28ee235f90058c490c9adc5b31727825647efc05ab2cb2",
+      "voice.defaults.overridesMore": "c492debf99f9312b8331f6c1759a337275af14f429c0ef15631d0bcd2c502ccc"
     },
     "uk": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -83893,7 +83973,17 @@
       "chat.speak.pause": "02b13ec22d708fd84867bd07b99feb657e92a8465bd27488d5256544a0ad85e1",
       "chat.speak.resume": "b4c5939242ee02a4833e89bc3c3cf88719f73b996d6018667491b151ca24d94d",
       "botAccess.foldersHint": "e296830d8d435f386a54be7a9b7197a2fea7650d036efb3c0b54916b43bb0a19",
-      "botAccess.foldersLocked": "6242658e5fc21cd64b62930ef39796d578d1a5d6779d3150bc92c50216e4f124"
+      "botAccess.foldersLocked": "6242658e5fc21cd64b62930ef39796d578d1a5d6779d3150bc92c50216e4f124",
+      "voice.defaults.readAloud": "c18b6778f08706abc0c52e05ed5a7365d47be2243eaa0ebb4acc8539abc0dffc",
+      "voice.defaults.readAloudHelp": "f95b46e88538552c527b5b23330d81da40e6bb66dfc5f5d5f09c726782eb70ad",
+      "voice.defaults.readAloudSetUp": "9d0cc49adebd0383796aa5feb88d87ee94bacab01389f8c0e7f1bbde73a06070",
+      "voice.defaults.none": "1e0a4a82f5294a0915cfaeaba210c09054e1d41c39d7e0cc9a6049101835b80a",
+      "voice.defaults.hear": "c6f1b192101846481493dd1cf92b9b261af25fe7bc9b843c4ff6be3072a27bbc",
+      "voice.defaults.live": "68c8c2235af4603a9d57f6dd2ac59775c55e2f1e382484e5303dcf311e43073a",
+      "voice.defaults.liveHelp": "2df4ba9c21183552abd15edd1221d2c56c1569903c13cf6a221d96c9198a25ad",
+      "voice.defaults.noOverrides": "dd10024ac2f5e1dc1440b17088227851662ca4457e2ee8c16147073186b692ec",
+      "voice.defaults.overrides": "d04d49b814accec98b28ee235f90058c490c9adc5b31727825647efc05ab2cb2",
+      "voice.defaults.overridesMore": "c492debf99f9312b8331f6c1759a337275af14f429c0ef15631d0bcd2c502ccc"
     },
     "vi": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -91196,7 +91286,17 @@
       "chat.speak.pause": "02b13ec22d708fd84867bd07b99feb657e92a8465bd27488d5256544a0ad85e1",
       "chat.speak.resume": "b4c5939242ee02a4833e89bc3c3cf88719f73b996d6018667491b151ca24d94d",
       "botAccess.foldersHint": "e296830d8d435f386a54be7a9b7197a2fea7650d036efb3c0b54916b43bb0a19",
-      "botAccess.foldersLocked": "6242658e5fc21cd64b62930ef39796d578d1a5d6779d3150bc92c50216e4f124"
+      "botAccess.foldersLocked": "6242658e5fc21cd64b62930ef39796d578d1a5d6779d3150bc92c50216e4f124",
+      "voice.defaults.readAloud": "c18b6778f08706abc0c52e05ed5a7365d47be2243eaa0ebb4acc8539abc0dffc",
+      "voice.defaults.readAloudHelp": "f95b46e88538552c527b5b23330d81da40e6bb66dfc5f5d5f09c726782eb70ad",
+      "voice.defaults.readAloudSetUp": "9d0cc49adebd0383796aa5feb88d87ee94bacab01389f8c0e7f1bbde73a06070",
+      "voice.defaults.none": "1e0a4a82f5294a0915cfaeaba210c09054e1d41c39d7e0cc9a6049101835b80a",
+      "voice.defaults.hear": "c6f1b192101846481493dd1cf92b9b261af25fe7bc9b843c4ff6be3072a27bbc",
+      "voice.defaults.live": "68c8c2235af4603a9d57f6dd2ac59775c55e2f1e382484e5303dcf311e43073a",
+      "voice.defaults.liveHelp": "2df4ba9c21183552abd15edd1221d2c56c1569903c13cf6a221d96c9198a25ad",
+      "voice.defaults.noOverrides": "dd10024ac2f5e1dc1440b17088227851662ca4457e2ee8c16147073186b692ec",
+      "voice.defaults.overrides": "d04d49b814accec98b28ee235f90058c490c9adc5b31727825647efc05ab2cb2",
+      "voice.defaults.overridesMore": "c492debf99f9312b8331f6c1759a337275af14f429c0ef15631d0bcd2c502ccc"
     },
     "tr": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -98317,7 +98417,17 @@
       "chat.speak.pause": "02b13ec22d708fd84867bd07b99feb657e92a8465bd27488d5256544a0ad85e1",
       "chat.speak.resume": "b4c5939242ee02a4833e89bc3c3cf88719f73b996d6018667491b151ca24d94d",
       "botAccess.foldersHint": "e296830d8d435f386a54be7a9b7197a2fea7650d036efb3c0b54916b43bb0a19",
-      "botAccess.foldersLocked": "6242658e5fc21cd64b62930ef39796d578d1a5d6779d3150bc92c50216e4f124"
+      "botAccess.foldersLocked": "6242658e5fc21cd64b62930ef39796d578d1a5d6779d3150bc92c50216e4f124",
+      "voice.defaults.readAloud": "c18b6778f08706abc0c52e05ed5a7365d47be2243eaa0ebb4acc8539abc0dffc",
+      "voice.defaults.readAloudHelp": "f95b46e88538552c527b5b23330d81da40e6bb66dfc5f5d5f09c726782eb70ad",
+      "voice.defaults.readAloudSetUp": "9d0cc49adebd0383796aa5feb88d87ee94bacab01389f8c0e7f1bbde73a06070",
+      "voice.defaults.none": "1e0a4a82f5294a0915cfaeaba210c09054e1d41c39d7e0cc9a6049101835b80a",
+      "voice.defaults.hear": "c6f1b192101846481493dd1cf92b9b261af25fe7bc9b843c4ff6be3072a27bbc",
+      "voice.defaults.live": "68c8c2235af4603a9d57f6dd2ac59775c55e2f1e382484e5303dcf311e43073a",
+      "voice.defaults.liveHelp": "2df4ba9c21183552abd15edd1221d2c56c1569903c13cf6a221d96c9198a25ad",
+      "voice.defaults.noOverrides": "dd10024ac2f5e1dc1440b17088227851662ca4457e2ee8c16147073186b692ec",
+      "voice.defaults.overrides": "d04d49b814accec98b28ee235f90058c490c9adc5b31727825647efc05ab2cb2",
+      "voice.defaults.overridesMore": "c492debf99f9312b8331f6c1759a337275af14f429c0ef15631d0bcd2c502ccc"
     },
     "pl": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -106633,7 +106743,17 @@
       "chat.speak.pause": "02b13ec22d708fd84867bd07b99feb657e92a8465bd27488d5256544a0ad85e1",
       "chat.speak.resume": "b4c5939242ee02a4833e89bc3c3cf88719f73b996d6018667491b151ca24d94d",
       "botAccess.foldersHint": "e296830d8d435f386a54be7a9b7197a2fea7650d036efb3c0b54916b43bb0a19",
-      "botAccess.foldersLocked": "6242658e5fc21cd64b62930ef39796d578d1a5d6779d3150bc92c50216e4f124"
+      "botAccess.foldersLocked": "6242658e5fc21cd64b62930ef39796d578d1a5d6779d3150bc92c50216e4f124",
+      "voice.defaults.readAloud": "c18b6778f08706abc0c52e05ed5a7365d47be2243eaa0ebb4acc8539abc0dffc",
+      "voice.defaults.readAloudHelp": "f95b46e88538552c527b5b23330d81da40e6bb66dfc5f5d5f09c726782eb70ad",
+      "voice.defaults.readAloudSetUp": "9d0cc49adebd0383796aa5feb88d87ee94bacab01389f8c0e7f1bbde73a06070",
+      "voice.defaults.none": "1e0a4a82f5294a0915cfaeaba210c09054e1d41c39d7e0cc9a6049101835b80a",
+      "voice.defaults.hear": "c6f1b192101846481493dd1cf92b9b261af25fe7bc9b843c4ff6be3072a27bbc",
+      "voice.defaults.live": "68c8c2235af4603a9d57f6dd2ac59775c55e2f1e382484e5303dcf311e43073a",
+      "voice.defaults.liveHelp": "2df4ba9c21183552abd15edd1221d2c56c1569903c13cf6a221d96c9198a25ad",
+      "voice.defaults.noOverrides": "dd10024ac2f5e1dc1440b17088227851662ca4457e2ee8c16147073186b692ec",
+      "voice.defaults.overrides": "d04d49b814accec98b28ee235f90058c490c9adc5b31727825647efc05ab2cb2",
+      "voice.defaults.overridesMore": "c492debf99f9312b8331f6c1759a337275af14f429c0ef15631d0bcd2c502ccc"
     },
     "ru": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -115000,7 +115120,17 @@
       "chat.speak.pause": "02b13ec22d708fd84867bd07b99feb657e92a8465bd27488d5256544a0ad85e1",
       "chat.speak.resume": "b4c5939242ee02a4833e89bc3c3cf88719f73b996d6018667491b151ca24d94d",
       "botAccess.foldersHint": "e296830d8d435f386a54be7a9b7197a2fea7650d036efb3c0b54916b43bb0a19",
-      "botAccess.foldersLocked": "6242658e5fc21cd64b62930ef39796d578d1a5d6779d3150bc92c50216e4f124"
+      "botAccess.foldersLocked": "6242658e5fc21cd64b62930ef39796d578d1a5d6779d3150bc92c50216e4f124",
+      "voice.defaults.readAloud": "c18b6778f08706abc0c52e05ed5a7365d47be2243eaa0ebb4acc8539abc0dffc",
+      "voice.defaults.readAloudHelp": "f95b46e88538552c527b5b23330d81da40e6bb66dfc5f5d5f09c726782eb70ad",
+      "voice.defaults.readAloudSetUp": "9d0cc49adebd0383796aa5feb88d87ee94bacab01389f8c0e7f1bbde73a06070",
+      "voice.defaults.none": "1e0a4a82f5294a0915cfaeaba210c09054e1d41c39d7e0cc9a6049101835b80a",
+      "voice.defaults.hear": "c6f1b192101846481493dd1cf92b9b261af25fe7bc9b843c4ff6be3072a27bbc",
+      "voice.defaults.live": "68c8c2235af4603a9d57f6dd2ac59775c55e2f1e382484e5303dcf311e43073a",
+      "voice.defaults.liveHelp": "2df4ba9c21183552abd15edd1221d2c56c1569903c13cf6a221d96c9198a25ad",
+      "voice.defaults.noOverrides": "dd10024ac2f5e1dc1440b17088227851662ca4457e2ee8c16147073186b692ec",
+      "voice.defaults.overrides": "d04d49b814accec98b28ee235f90058c490c9adc5b31727825647efc05ab2cb2",
+      "voice.defaults.overridesMore": "c492debf99f9312b8331f6c1759a337275af14f429c0ef15631d0bcd2c502ccc"
     },
     "it": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -128800,7 +128930,17 @@
       "chat.speak.pause": "02b13ec22d708fd84867bd07b99feb657e92a8465bd27488d5256544a0ad85e1",
       "chat.speak.resume": "b4c5939242ee02a4833e89bc3c3cf88719f73b996d6018667491b151ca24d94d",
       "botAccess.foldersHint": "e296830d8d435f386a54be7a9b7197a2fea7650d036efb3c0b54916b43bb0a19",
-      "botAccess.foldersLocked": "6242658e5fc21cd64b62930ef39796d578d1a5d6779d3150bc92c50216e4f124"
+      "botAccess.foldersLocked": "6242658e5fc21cd64b62930ef39796d578d1a5d6779d3150bc92c50216e4f124",
+      "voice.defaults.readAloud": "c18b6778f08706abc0c52e05ed5a7365d47be2243eaa0ebb4acc8539abc0dffc",
+      "voice.defaults.readAloudHelp": "f95b46e88538552c527b5b23330d81da40e6bb66dfc5f5d5f09c726782eb70ad",
+      "voice.defaults.readAloudSetUp": "9d0cc49adebd0383796aa5feb88d87ee94bacab01389f8c0e7f1bbde73a06070",
+      "voice.defaults.none": "1e0a4a82f5294a0915cfaeaba210c09054e1d41c39d7e0cc9a6049101835b80a",
+      "voice.defaults.hear": "c6f1b192101846481493dd1cf92b9b261af25fe7bc9b843c4ff6be3072a27bbc",
+      "voice.defaults.live": "68c8c2235af4603a9d57f6dd2ac59775c55e2f1e382484e5303dcf311e43073a",
+      "voice.defaults.liveHelp": "2df4ba9c21183552abd15edd1221d2c56c1569903c13cf6a221d96c9198a25ad",
+      "voice.defaults.noOverrides": "dd10024ac2f5e1dc1440b17088227851662ca4457e2ee8c16147073186b692ec",
+      "voice.defaults.overrides": "d04d49b814accec98b28ee235f90058c490c9adc5b31727825647efc05ab2cb2",
+      "voice.defaults.overridesMore": "c492debf99f9312b8331f6c1759a337275af14f429c0ef15631d0bcd2c502ccc"
     },
     "ko": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -137634,7 +137774,17 @@
       "chat.speak.pause": "02b13ec22d708fd84867bd07b99feb657e92a8465bd27488d5256544a0ad85e1",
       "chat.speak.resume": "b4c5939242ee02a4833e89bc3c3cf88719f73b996d6018667491b151ca24d94d",
       "botAccess.foldersHint": "e296830d8d435f386a54be7a9b7197a2fea7650d036efb3c0b54916b43bb0a19",
-      "botAccess.foldersLocked": "6242658e5fc21cd64b62930ef39796d578d1a5d6779d3150bc92c50216e4f124"
+      "botAccess.foldersLocked": "6242658e5fc21cd64b62930ef39796d578d1a5d6779d3150bc92c50216e4f124",
+      "voice.defaults.readAloud": "c18b6778f08706abc0c52e05ed5a7365d47be2243eaa0ebb4acc8539abc0dffc",
+      "voice.defaults.readAloudHelp": "f95b46e88538552c527b5b23330d81da40e6bb66dfc5f5d5f09c726782eb70ad",
+      "voice.defaults.readAloudSetUp": "9d0cc49adebd0383796aa5feb88d87ee94bacab01389f8c0e7f1bbde73a06070",
+      "voice.defaults.none": "1e0a4a82f5294a0915cfaeaba210c09054e1d41c39d7e0cc9a6049101835b80a",
+      "voice.defaults.hear": "c6f1b192101846481493dd1cf92b9b261af25fe7bc9b843c4ff6be3072a27bbc",
+      "voice.defaults.live": "68c8c2235af4603a9d57f6dd2ac59775c55e2f1e382484e5303dcf311e43073a",
+      "voice.defaults.liveHelp": "2df4ba9c21183552abd15edd1221d2c56c1569903c13cf6a221d96c9198a25ad",
+      "voice.defaults.noOverrides": "dd10024ac2f5e1dc1440b17088227851662ca4457e2ee8c16147073186b692ec",
+      "voice.defaults.overrides": "d04d49b814accec98b28ee235f90058c490c9adc5b31727825647efc05ab2cb2",
+      "voice.defaults.overridesMore": "c492debf99f9312b8331f6c1759a337275af14f429c0ef15631d0bcd2c502ccc"
     },
     "th": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -150789,7 +150939,17 @@
       "chat.speak.pause": "02b13ec22d708fd84867bd07b99feb657e92a8465bd27488d5256544a0ad85e1",
       "chat.speak.resume": "b4c5939242ee02a4833e89bc3c3cf88719f73b996d6018667491b151ca24d94d",
       "botAccess.foldersHint": "e296830d8d435f386a54be7a9b7197a2fea7650d036efb3c0b54916b43bb0a19",
-      "botAccess.foldersLocked": "6242658e5fc21cd64b62930ef39796d578d1a5d6779d3150bc92c50216e4f124"
+      "botAccess.foldersLocked": "6242658e5fc21cd64b62930ef39796d578d1a5d6779d3150bc92c50216e4f124",
+      "voice.defaults.readAloud": "c18b6778f08706abc0c52e05ed5a7365d47be2243eaa0ebb4acc8539abc0dffc",
+      "voice.defaults.readAloudHelp": "f95b46e88538552c527b5b23330d81da40e6bb66dfc5f5d5f09c726782eb70ad",
+      "voice.defaults.readAloudSetUp": "9d0cc49adebd0383796aa5feb88d87ee94bacab01389f8c0e7f1bbde73a06070",
+      "voice.defaults.none": "1e0a4a82f5294a0915cfaeaba210c09054e1d41c39d7e0cc9a6049101835b80a",
+      "voice.defaults.hear": "c6f1b192101846481493dd1cf92b9b261af25fe7bc9b843c4ff6be3072a27bbc",
+      "voice.defaults.live": "68c8c2235af4603a9d57f6dd2ac59775c55e2f1e382484e5303dcf311e43073a",
+      "voice.defaults.liveHelp": "2df4ba9c21183552abd15edd1221d2c56c1569903c13cf6a221d96c9198a25ad",
+      "voice.defaults.noOverrides": "dd10024ac2f5e1dc1440b17088227851662ca4457e2ee8c16147073186b692ec",
+      "voice.defaults.overrides": "d04d49b814accec98b28ee235f90058c490c9adc5b31727825647efc05ab2cb2",
+      "voice.defaults.overridesMore": "c492debf99f9312b8331f6c1759a337275af14f429c0ef15631d0bcd2c502ccc"
     },
     "fa": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -153584,7 +153744,17 @@
       "chat.speak.pause": "02b13ec22d708fd84867bd07b99feb657e92a8465bd27488d5256544a0ad85e1",
       "chat.speak.resume": "b4c5939242ee02a4833e89bc3c3cf88719f73b996d6018667491b151ca24d94d",
       "botAccess.foldersHint": "e296830d8d435f386a54be7a9b7197a2fea7650d036efb3c0b54916b43bb0a19",
-      "botAccess.foldersLocked": "6242658e5fc21cd64b62930ef39796d578d1a5d6779d3150bc92c50216e4f124"
+      "botAccess.foldersLocked": "6242658e5fc21cd64b62930ef39796d578d1a5d6779d3150bc92c50216e4f124",
+      "voice.defaults.readAloud": "c18b6778f08706abc0c52e05ed5a7365d47be2243eaa0ebb4acc8539abc0dffc",
+      "voice.defaults.readAloudHelp": "f95b46e88538552c527b5b23330d81da40e6bb66dfc5f5d5f09c726782eb70ad",
+      "voice.defaults.readAloudSetUp": "9d0cc49adebd0383796aa5feb88d87ee94bacab01389f8c0e7f1bbde73a06070",
+      "voice.defaults.none": "1e0a4a82f5294a0915cfaeaba210c09054e1d41c39d7e0cc9a6049101835b80a",
+      "voice.defaults.hear": "c6f1b192101846481493dd1cf92b9b261af25fe7bc9b843c4ff6be3072a27bbc",
+      "voice.defaults.live": "68c8c2235af4603a9d57f6dd2ac59775c55e2f1e382484e5303dcf311e43073a",
+      "voice.defaults.liveHelp": "2df4ba9c21183552abd15edd1221d2c56c1569903c13cf6a221d96c9198a25ad",
+      "voice.defaults.noOverrides": "dd10024ac2f5e1dc1440b17088227851662ca4457e2ee8c16147073186b692ec",
+      "voice.defaults.overrides": "d04d49b814accec98b28ee235f90058c490c9adc5b31727825647efc05ab2cb2",
+      "voice.defaults.overridesMore": "c492debf99f9312b8331f6c1759a337275af14f429c0ef15631d0bcd2c502ccc"
     },
     "id": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -167517,7 +167687,17 @@
       "chat.speak.pause": "02b13ec22d708fd84867bd07b99feb657e92a8465bd27488d5256544a0ad85e1",
       "chat.speak.resume": "b4c5939242ee02a4833e89bc3c3cf88719f73b996d6018667491b151ca24d94d",
       "botAccess.foldersHint": "e296830d8d435f386a54be7a9b7197a2fea7650d036efb3c0b54916b43bb0a19",
-      "botAccess.foldersLocked": "6242658e5fc21cd64b62930ef39796d578d1a5d6779d3150bc92c50216e4f124"
+      "botAccess.foldersLocked": "6242658e5fc21cd64b62930ef39796d578d1a5d6779d3150bc92c50216e4f124",
+      "voice.defaults.readAloud": "c18b6778f08706abc0c52e05ed5a7365d47be2243eaa0ebb4acc8539abc0dffc",
+      "voice.defaults.readAloudHelp": "f95b46e88538552c527b5b23330d81da40e6bb66dfc5f5d5f09c726782eb70ad",
+      "voice.defaults.readAloudSetUp": "9d0cc49adebd0383796aa5feb88d87ee94bacab01389f8c0e7f1bbde73a06070",
+      "voice.defaults.none": "1e0a4a82f5294a0915cfaeaba210c09054e1d41c39d7e0cc9a6049101835b80a",
+      "voice.defaults.hear": "c6f1b192101846481493dd1cf92b9b261af25fe7bc9b843c4ff6be3072a27bbc",
+      "voice.defaults.live": "68c8c2235af4603a9d57f6dd2ac59775c55e2f1e382484e5303dcf311e43073a",
+      "voice.defaults.liveHelp": "2df4ba9c21183552abd15edd1221d2c56c1569903c13cf6a221d96c9198a25ad",
+      "voice.defaults.noOverrides": "dd10024ac2f5e1dc1440b17088227851662ca4457e2ee8c16147073186b692ec",
+      "voice.defaults.overrides": "d04d49b814accec98b28ee235f90058c490c9adc5b31727825647efc05ab2cb2",
+      "voice.defaults.overridesMore": "c492debf99f9312b8331f6c1759a337275af14f429c0ef15631d0bcd2c502ccc"
     }
   }
 }
