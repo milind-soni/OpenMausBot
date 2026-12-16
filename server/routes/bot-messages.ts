@@ -516,12 +516,9 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       }
       // The steer awaited adapter work: re-read every ownership invariant before writing anything.
       const current = store.projectBotForTask(bot.id, bot.threadId);
-      // "indeterminate" never restores: the words may already be in the live turn, and a replay would run them twice.
-      if (
-        (steered === "steered" && current?.busy ||
-          steered === "indeterminate" && current) &&
-        store.taskByThread(bot.id, bot.threadId)
-      ) {
+      // An acknowledgement can arrive with the turn's last output. Only a refusal is safe to replay.
+      const delivered = steered !== "refused";
+      if (delivered && current && store.taskByThread(bot.id, bot.threadId)) {
         if (auth.kind === "session" || DESKTOP_MANAGED) clearUnattended(bot.threadId);
         const messages = held.items.map((item) => store.appendMessage(bot.threadId, {
           role: "user",
@@ -545,7 +542,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         settleHeldSteeredQueue(held);
         return json(res, 200, { ok: true, steered: true, threadId: bot.threadId, messages, queueIds });
       }
-      if (steered === "indeterminate") {
+      if (delivered) {
         // No destination left: settle, so a restart cannot replay words a dead turn may have run.
         settleHeldSteeredQueue(held);
         if (!store.taskByThread(bot.id, bot.threadId)) {

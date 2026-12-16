@@ -218,7 +218,7 @@ posixOnly("mid-turn steering e2e", () => {
     40_000,
   );
 
-  it("a steer the engine acknowledges only after the turn ended is recorded, not sent again", async () => {
+  it.each(["direct", "queued"])("records a %s steer acknowledged after the turn ended without sending it again", async (delivery) => {
     rmSync(opencodeGate, { force: true });
     rmSync(opencodeSteerHold, { force: true });
     rmSync(opencodeRpc, { force: true });
@@ -238,18 +238,25 @@ posixOnly("mid-turn steering e2e", () => {
     // busy flips before the engine's own prompt goes out; only a sent prompt can take a steer.
     await waitFor(async () => calls().some((call) => call.method === "session/prompt"), "the turn's prompt");
 
-    // Hold _session/steering's answer, send, and let the turn end before the acknowledgement lands.
+    const queued = delivery === "queued"
+      ? await api("POST", `/api/bots/${created.id}/messages`, { text: "steer me", followUp: "queue" })
+      : undefined;
+    if (queued) expect(queued.body).toMatchObject({ queued: true, queueId: expect.any(String) });
     writeFileSync(opencodeSteerHold, "hold the steering answer");
-    const second = api("POST", `/api/bots/${created.id}/messages`, { text: "steer me" });
+    const second = queued
+      ? api("POST", `/api/bots/${created.id}/queue/${queued.body.queueId}/steer`, { threadId: created.threadId })
+      : api("POST", `/api/bots/${created.id}/messages`, { text: "steer me" });
     await waitFor(async () => calls().some((call) => call.method === "_session/steering"), "the steering request");
     writeFileSync(opencodeGate, "finish");
     await waitFor(async () => (await getBot(created.id)).busy === false, "the turn to settle");
     rmSync(opencodeSteerHold);
 
     const sent = await second;
-    expect(sent.status).toBe(202);
+    expect(sent.status).toBe(queued ? 200 : 202);
     expect(sent.body).toMatchObject({ ok: true, steered: true, threadId: created.threadId });
-    expect(sent.body.message).toMatchObject({ role: "user", kind: "text", text: "steer me", steered: true });
+    const message = { role: "user", kind: "text", text: "steer me", steered: true };
+    if (queued) expect(sent.body).toMatchObject({ queueIds: [queued.body.queueId], messages: [message] });
+    else expect(sent.body.message).toMatchObject(message);
 
     const bot = await getBot(created.id);
     expect(bot.messages.filter((m: any) => m.role === "user" && m.kind === "text").map((m: any) => m.text)).toEqual(["first", "steer me"]);
