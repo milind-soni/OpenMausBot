@@ -79,6 +79,23 @@ describe("a bot's collapsed chat folders", () => {
     await unmount();
   });
 
+  it("reveals a later folder move after a Recents switch", async () => {
+    const refresh = async (candidate: Bot) => act(async () => {
+      const state = { ...initialState, selectedId: bot.id, preserveFolderFor: "filed" };
+      root.render(createElement(BotThreadList, botRowProps(sidebarState(state), vi.fn(), candidate, { density: "comfortable", query: "", onMenu: vi.fn() })));
+    });
+    await mount();
+    await click("Collapse Taxes threads");
+    await click("Collapse Trips threads");
+    await refresh(inFolder);
+    expect(host.textContent).not.toContain("Filed chat");
+    const tasks = inFolder.tasks!.map(task => task.threadId === "filed" ? { ...task, projectId: "other" } : task);
+    await refresh({ ...inFolder, tasks });
+    expect(host.textContent).toContain("Filed chat");
+    expect(saved()).toEqual(["maus\nfolder"]);
+    await unmount();
+  });
+
   it("keeps a folder collapsed through a Recents switch until an explicit jump", async () => {
     let state: AppState = { ...initialState, bots: [bot], selectedId: bot.id };
     const dispatch = (action: Parameters<typeof reducer>[1]) => { state = reducer(state, action); };
