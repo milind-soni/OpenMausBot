@@ -117,6 +117,23 @@ describe("checkpoint file size excludes", () => {
     await release(bot, cwd, "turn");
   });
 
+  it("keeps Put files back when an omitted file the turn never listed only grows", async () => {
+    const { cwd, bot, sparse } = workspace();
+    sparse("data.db");
+    writeFileSync(join(cwd, "source.txt"), "before");
+    const before = await snapshot(bot, cwd, "before");
+    expect(await keep(bot, cwd, "turn", before!)).toBe(true);
+    sparse("data.db", MAX_UNTRACKED_FILE_BYTES + 4096);
+    writeFileSync(join(cwd, "source.txt"), "after");
+    const diff = await diffWorkingTree(bot, cwd, before!);
+    expect(diff).toEqual({ changed: ["source.txt"], added: [], deleted: [] });
+    expect(keepable(diff!, false)).toBe(true);
+    expect(await putBack(bot, "turn", "undo", ["source.txt"])).toEqual({ ok: true });
+    expect(readFileSync(join(cwd, "source.txt"), "utf8")).toBe("before");
+    expect(statSync(join(cwd, "data.db")).size).toBe(MAX_UNTRACKED_FILE_BYTES + 4096);
+    await release(bot, cwd, "drain");
+  });
+
   it("marks new oversized outputs as missing from the settled file list", async () => {
     const { cwd, bot, sparse } = workspace();
     sparse("existing");
@@ -213,10 +230,11 @@ describe("checkpoint exclusion integrity", () => {
     expect(excludedFromMessage(`Checkpoint-Excluded: ${Buffer.from("616263").toString("base64")}`)).toEqual([{ path: Buffer.from("abc") }]);
     const entry = { path: Buffer.from([255, 98]), fingerprint: "100:-200:300:400" };
     expect(excludedFromMessage(excludedMessage([entry]))).toEqual([entry]);
-    expect(changedExclusions(excludedFromMessage(legacy), [{ path: Buffer.from("blob"), fingerprint: "100:200:300:400" }]).size).toBe(1);
+    expect(changedExclusions(excludedFromMessage(legacy), [{ path: Buffer.from("blob"), fingerprint: "100:200:300:400" }]).size).toBe(0);
+    expect(changedExclusions(excludedFromMessage(legacy), [{ path: Buffer.from("other") }]).size).toBe(2);
   });
 
-  it.each(["deleted", "overwritten", "replaced", "shrunk", "directory"])("detects an old omitted file that is %s, including after another snapshot and restart", async (mode) => {
+  it.each(["deleted", "overwritten", "replaced", "shrunk", "directory"])("tells an old omitted file that is %s, including after another snapshot and restart", async (mode) => {
     const { cwd, bot, git, sparse } = workspace();
     sparse("existing");
     writeFileSync(join(cwd, "source.txt"), "before");
@@ -233,8 +251,10 @@ describe("checkpoint exclusion integrity", () => {
     writeFileSync(join(cwd, "source.txt"), "after");
     const diff = await diffWorkingTree(bot, cwd, before!);
     expect(diff?.changed).toEqual(["source.txt"]);
-    expect(diff?.truncated).toBe(1);
-    expect(keepable(diff!, false)).toBe(false);
+    // Still omitted and still oversized: left out of the list, so Put files back stays.
+    const stillOmitted = mode === "overwritten" || mode === "replaced";
+    expect(diff?.truncated).toBe(stillOmitted ? undefined : 1);
+    expect(keepable(diff!, false)).toBe(stillOmitted);
     const next = await snapshot(bot, cwd, "next");
     expect(next).not.toBe(before);
     if (mode === "overwritten" || mode === "replaced") expect(git("rev-parse", `${next}^{tree}`)).not.toBe("");
@@ -276,7 +296,7 @@ describe("checkpoint exclusion integrity", () => {
     writeFileSync(join(cwd, "large"), "small");
     expect((await fresh.diffWorkingTree(bot, cwd, second!))?.truncated).toBe(1);
     sparse("large");
-    expect((await fresh.diffWorkingTree(bot, cwd, second!))?.truncated).toBe(1);
+    expect((await fresh.diffWorkingTree(bot, cwd, second!))?.truncated).toBeUndefined();
     await fresh.release(bot, cwd, "drain");
   });
 

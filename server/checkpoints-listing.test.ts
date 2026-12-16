@@ -7,7 +7,7 @@ import { CHECKPOINTS_DIR, diffWorkingTree, prime, release, snapshot } from "./ch
 import { isKept, keep, putBack } from "./checkpoints-keep.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 
-const hooks = vi.hoisted(() => ({ mode: "large", target: "untracked", checked: 0, listings: 0, onListing: null as null | (() => void), onStat: null as null | (() => Promise<void>), active: 0, peak: 0, scanSpawned: false, scanTimeout: null as null | (() => void) }));
+const hooks = vi.hoisted(() => ({ mode: "large", target: "untracked", checked: 0, listings: 0, onListing: null as null | (() => void), onStat: null as null | ((path: string) => Promise<void>), active: 0, peak: 0, scanSpawned: false, scanTimeout: null as null | (() => void) }));
 const paddingPath = Array.from({ length: 12 }, () => "x".repeat(249)).join("/");
 
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -17,7 +17,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
     hooks.active += 1;
     hooks.peak = Math.max(hooks.peak, hooks.active);
     try {
-      await hooks.onStat?.();
+      await hooks.onStat?.(String(args[0]));
       return await actual.lstat(...args);
     } finally { hooks.active -= 1; }
   }) as typeof actual.lstat;
@@ -171,7 +171,7 @@ describe("streamed untracked paths", () => {
 
 
 describe("scan failure isolation", () => {
-  it.each(["snapshot", "prime", "diff", "putBack"].flatMap((operation) => ["abort", "EACCES"].map((failure) => ({ operation, failure }))))("recovers from $failure in $operation without losing kept history", async ({ operation, failure }) => {
+  it.each(["snapshot", "prime", "diff", "putBack"].map((operation) => ({ operation, failure: "abort" })))("recovers from $failure in $operation without losing kept history", async ({ operation, failure }) => {
     hooks.mode = "real";
     const { cwd, bot, sparse } = workspace();
     const hash = await snapshot(bot, cwd, "saved");
@@ -192,6 +192,27 @@ describe("scan failure isolation", () => {
     expect(await putBack(bot, "saved", "recovered", ["source.txt"])).toEqual({ ok: true });
     expect(readFileSync(join(cwd, "source.txt"), "utf8")).toBe("source");
     expect(await snapshot(bot, cwd, "recovered")).toMatch(/^[0-9a-f]{40}$/);
+    await release(bot, cwd, "drain");
+  });
+
+  it("takes the checkpoint when one path's size cannot be read", async () => {
+    hooks.mode = "real";
+    const { cwd, bot, sparse } = workspace();
+    const hash = await snapshot(bot, cwd, "saved");
+    expect(await keep(bot, cwd, "saved", hash!)).toBe(true);
+    sparse("new-large");
+    writeFileSync(join(cwd, "unreadable.txt"), "kept anyway");
+    hooks.onStat = async (path) => {
+      if (path.endsWith("unreadable.txt")) throw Object.assign(new Error("metadata unavailable"), { code: "EACCES" });
+    };
+    const next = await snapshot(bot, cwd, "one unreadable path");
+    expect(next).toMatch(/^[0-9a-f]{40}$/);
+    expect(next).not.toBe(hash);
+    writeFileSync(join(cwd, "source.txt"), "edited");
+    expect(await diffWorkingTree(bot, cwd, hash!)).toEqual({ changed: ["source.txt"], added: ["unreadable.txt"], deleted: [], truncated: 1 });
+    expect(await putBack(bot, "saved", "undo", ["source.txt"])).toEqual({ ok: true });
+    expect(readFileSync(join(cwd, "source.txt"), "utf8")).toBe("source");
+    hooks.onStat = null;
     await release(bot, cwd, "drain");
   });
 

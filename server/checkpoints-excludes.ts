@@ -38,9 +38,9 @@ async function oversizedEntry(cwd: string, path: Buffer): Promise<ExcludedFile |
     const stat = await lstat(Buffer.concat([prefix, path]), { bigint: true });
     return stat.isFile() && stat.size > MAX_UNTRACKED_FILE_BYTES
       ? { path: Buffer.from(path), fingerprint: [stat.size, stat.mtimeNs, stat.ctimeNs, stat.ino].join(":") } : undefined;
-  } catch (error) {
-    if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return undefined;
-    throw error;
+  } catch {
+    // A file whose size cannot be read is left to `git add --ignore-errors`: one unreadable path never costs the checkpoint.
+    return undefined;
   }
 }
 
@@ -109,10 +109,13 @@ export function excludedMessage(paths: readonly ExcludedFile[]): string {
   return paths.length ? `\n\nCheckpoint-Excluded: ${Buffer.from(JSON.stringify(paths.map(({ path, fingerprint }) => ({ path: path.toString("hex"), fingerprint })))).toString("base64")}` : "";
 }
 
+/** Paths omitted on one side only: an oversized file the turn made, or an omitted one it removed or shrank. A file omitted
+ * on both sides is left out of the turn's list whatever its contents did, so a database or log that only grows beside the
+ * turn never takes Put files back away. */
 export function changedExclusions(before: readonly ExcludedFile[], after: readonly ExcludedFile[]): Set<string> {
-  const previous = new Map(before.map(({ path, fingerprint }) => [path.toString("hex"), fingerprint]));
-  const current = new Map(after.map(({ path, fingerprint }) => [path.toString("hex"), fingerprint]));
-  return new Set([...previous.keys(), ...current.keys()].filter((path) => !previous.has(path) || !current.has(path) || previous.get(path) !== current.get(path)));
+  const previous = new Set(before.map(({ path }) => path.toString("hex")));
+  const current = new Set(after.map(({ path }) => path.toString("hex")));
+  return new Set([...previous, ...current].filter((path) => !previous.has(path) || !current.has(path)));
 }
 
 export async function removeStagedExclusions(cwd: string, env: NodeJS.ProcessEnv, excluded: ExcludedFile[], signal?: AbortSignal): Promise<ExcludedFile[]> {
