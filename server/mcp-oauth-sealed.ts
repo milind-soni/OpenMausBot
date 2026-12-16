@@ -140,10 +140,15 @@ const markFor = (sealedMark: string | undefined, plainMark: string | undefined, 
   // Either side's mark that names the refresh token kept is the one that guards it.
   [sealedMark, plainMark].find((mark) => mark !== undefined && mark === refresh) ?? sealedMark ?? plainMark;
 
-/** When the mark that guards the refresh token kept went out: a time means nothing beside another mark. */
-const timeFor = <R extends SignInRecord>(sealedDoc: SignInDocument<R> | null, plain: SignInDocument<R>, name: string, mark: string): number | undefined =>
-  sealedDoc?.spentRefresh[name] === mark ? sealedDoc.spentAt?.[name]
-    : plain.spentRefresh[name] === mark ? plain.spentAt?.[name] : undefined;
+/** When the mark that guards the refresh token kept went out: a time means nothing beside another mark, and both files
+ * can name the same mark, so the later send is the one that says how recently it was presented. */
+const timeFor = <R extends SignInRecord>(sealedDoc: SignInDocument<R> | null, plain: SignInDocument<R>, name: string, mark: string): number | undefined => {
+  const times = [
+    sealedDoc?.spentRefresh[name] === mark ? sealedDoc.spentAt?.[name] : undefined,
+    plain.spentRefresh[name] === mark ? plain.spentAt?.[name] : undefined,
+  ].filter((at): at is number => at !== undefined);
+  return times.length ? Math.max(...times) : undefined;
+};
 
 /** The sealed record stays unless the plain one is demonstrably newer: it holds tokens the sealed one lacks, or tokens
  * that expire later. The spent mark kept is the one that guards the refresh token kept, with the time it went out. */
