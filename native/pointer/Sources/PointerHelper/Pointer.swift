@@ -3,8 +3,9 @@ import ApplicationServices
 import PointerCore
 import QuartzCore
 
-/// Keys in, the drawn pointer and trail out, and a capture at each let-go. It observes only: it never clicks, types or
-/// moves anything.
+/// Keys in, the drawn pointer and trail out, and a capture at each let-go; with the area keys, a crosshair and a capture
+/// of the box dragged. It never clicks, types or moves anything; the one press it keeps from other apps is the drag
+/// that makes a box.
 final class Pointer {
     private static let trustCheckSeconds = 3.0
     /// A capture is sent this long after the keys are let go at the latest: accessibility that answers later is left out.
@@ -35,6 +36,14 @@ final class Pointer {
     private var cardOpen = false
     private var captures = 0
     private let icons = AppIcons()
+    private lazy var recorder = Recorder(hits: hits)
+    /// The crosshair showing: where its box began once the button went down, the display it is kept on, and whether it
+    /// came from the app's menu rather than the keys.
+    private var area: (start: CGPoint?, display: CGRect, menu: Bool)?
+    private var areaTap: AreaTap?
+    /// A crosshair from the menu goes by itself after this long with nothing pressed.
+    private static let menuAreaSeconds = 30.0
+    private var menuAreaTimer: Timer?
 
     /// `simulated`: development only; holds come over stdin and no key is watched.
     init(ownerPid: pid_t, simulated: Bool) {
@@ -79,6 +88,7 @@ final class Pointer {
             capturer.directory = URL(fileURLWithPath: directory, isDirectory: true)
         case .exclude(let windows):
             capturer.excluded = Set(windows)
+            recorder.exclude(Set(windows))
         case .askScreenAccess:
             // macOS asks once; after that the answer is only changed in System Settings.
             _ = CGRequestScreenCaptureAccess()
@@ -94,8 +104,24 @@ final class Pointer {
             case .move: apply([.moved(point)])
             case .up: apply([.released(point)])
             }
+        case .devArea(let rect):
+            guard simulated else { return }
+            boxed(rect)
+        case .pointAt:
+            let point = Screens.pointer()
+            guard !simulated else { return }
+            guard watching else { return askForAccess(at: point) }
+            guard !holding, area == nil else { return }
+            beginArea(at: point, menu: true)
+            followPointer(true)
         case .voice:
             break
+        case .record(.start(let directory, let stop)):
+            recorder.start(directory: URL(fileURLWithPath: directory, isDirectory: true), stop: stop, excluded: capturer.excluded)
+        case .record(.stop):
+            recorder.stop()
+        case .record(.cancel):
+            recorder.cancel()
         case .quit:
             exit(0)
         }
@@ -118,6 +144,12 @@ final class Pointer {
 
     private func handle(_ events: [KeyEvent]) {
         for event in events {
+            // A key ends a crosshair from the menu, or a box still being dragged after the area keys were let go, and
+            // does nothing else here.
+            if event.kind == .key, area != nil, !machine.isArea {
+                endArea()
+                continue
+            }
             switch event.kind {
             case .flags, .disabled:
                 apply(machine.handle(.modifiers(event.modifiers, at: event.time, point: event.location)))
@@ -133,18 +165,11 @@ final class Pointer {
             case .began(let point):
                 timing.began(at: CACurrentMediaTime())
                 guard watching else {
-                    guard !askedForAccess else { continue }
-                    askedForAccess = true
-                    chip.show(at: point, strings: strings) { Pipe.send(.allow) }
-                    Pipe.send(.needsAccess(point))
-                    // The chip asks once: left alone, the modifier poll stops until Show and tell is turned on again,
-                    // and only the cheap grant check keeps running.
-                    DispatchQueue.main.asyncAfter(deadline: .now() + AccessChip.visibleFor + 1) { [weak self] in
-                        guard let self, !AXIsProcessTrusted() else { return }
-                        self.poll.stop()
-                    }
+                    askForAccess(at: point)
                     continue
                 }
+                // The keys take over from a crosshair the menu showed.
+                if area?.menu == true { endArea() }
                 chip.hide()
                 holding = true
                 trail.begin(at: point, time: CACurrentMediaTime())
@@ -160,10 +185,15 @@ final class Pointer {
                 CATransaction.flush()
                 Pipe.send(.hold(point))
             case .moved(let point):
+                if let area {
+                    overlay.area(at: point, from: area.start)
+                    continue
+                }
                 guard holding else { continue }
                 let wasTrail = trail.isTrail
                 moved(to: point)
-                if !wasTrail, trail.isTrail {
+                // While recording the mic is already the narration's.
+                if !wasTrail, trail.isTrail, !recorder.isBusy {
                     timing.trailStarted(at: CACurrentMediaTime())
                     Pipe.send(.voice(.trail(at: CACurrentMediaTime(), startedAt: trail.startedAt)))
                 }
@@ -173,7 +203,7 @@ final class Pointer {
                 trail.add(point, time: CACurrentMediaTime())
                 overlay.fade()
                 timing.released(at: CACurrentMediaTime())
-                release(at: point)
+                if recorder.isRecording { recorder.pointed(at: point, still: !trail.isTrail) } else { release(at: point) }
             case .cancelled(let reason):
                 guard holding else { continue }
                 holding = false
@@ -183,9 +213,90 @@ final class Pointer {
                 if cardOpen { Pipe.send(.escape) }
             case .tripleTap:
                 Pipe.send(.tripleTap)
+            case .areaBegan(let point):
+                guard watching else {
+                    askForAccess(at: point)
+                    continue
+                }
+                if area?.menu == true { endArea() }
+                beginArea(at: point, menu: false)
+            case .areaReleased:
+                // A box being dragged carries on until the button is let go.
+                if area?.menu == false, area?.start == nil { endArea() }
+            case .areaCancelled:
+                endArea()
             }
         }
+        followPointer(watching && !simulated && (machine.wantsMoves || area != nil))
+    }
+
+    /// No Accessibility: the chip asks for it, once.
+    private func askForAccess(at point: CGPoint) {
+        guard !askedForAccess else { return }
+        askedForAccess = true
+        chip.show(at: point, strings: strings) { Pipe.send(.allow) }
+        Pipe.send(.needsAccess(point))
+        // The chip asks once: left alone, the modifier poll stops until Show and tell is turned on again, and only the
+        // cheap grant check keeps running.
+        DispatchQueue.main.asyncAfter(deadline: .now() + AccessChip.visibleFor + 1) { [weak self] in
+            guard let self, !AXIsProcessTrusted() else { return }
+            self.poll.stop()
+        }
+    }
+
+    private func beginArea(at point: CGPoint, menu: Bool) {
+        guard area == nil else { return }
+        chip.hide()
+        guard let tap = AreaTap.start({ [weak self] in self?.areaMouse($0) }) else {
+            Pipe.send(.log("the crosshair could not take the mouse button"))
+            return
+        }
+        areaTap = tap
+        area = (start: nil, display: Screens.display(containing: point), menu: menu)
+        overlay.area(at: point, from: nil)
+        CATransaction.flush()
+        if menu {
+            menuAreaTimer = Timer.scheduledTimer(withTimeInterval: Self.menuAreaSeconds, repeats: false) { [weak self] _ in
+                guard let self, self.area?.menu == true, self.area?.start == nil else { return }
+                self.endArea()
+            }
+        }
+    }
+
+    private func areaMouse(_ event: AreaTap.Event) {
+        switch event {
+        case .down(let point):
+            guard let menu = area?.menu else { return }
+            area = (start: point, display: Screens.display(containing: point), menu: menu)
+            overlay.area(at: point, from: point)
+        case .drag(let point):
+            guard let area, area.start != nil else { return }
+            overlay.area(at: point, from: area.start)
+        case .up(let point):
+            guard let area, let start = area.start else { return }
+            let box = PointGeometry.area(from: start, to: point, in: area.display)
+            endArea()
+            if let box { boxed(box) }
+            // From the menu, a click with no box points at the spot clicked.
+            else if area.menu { recorder.isRecording ? recorder.pointed(at: point, still: true) : release(at: point, spot: true) }
+        }
+    }
+
+    private func endArea() {
+        guard area != nil else { return }
+        area = nil
+        menuAreaTimer?.invalidate()
+        menuAreaTimer = nil
+        areaTap?.disarm()
+        areaTap = nil
+        overlay.clearArea()
         followPointer(watching && !simulated && machine.wantsMoves)
+    }
+
+    /// A box dragged: while recording, a moment at its middle; otherwise a capture whose picture is the box.
+    private func boxed(_ box: CGRect) {
+        let middle = CGPoint(x: box.midX, y: box.midY)
+        if recorder.isRecording { recorder.pointed(at: middle, still: true) } else { release(at: middle, area: box) }
     }
 
     private func moved(to point: CGPoint) {
@@ -196,10 +307,10 @@ final class Pointer {
     /// What was pointed at where the gesture ended is asked of accessibility, and where a trail began was asked when the
     /// hold began. The capture goes to Electron within `releaseDeadline` even when accessibility is slow; its picture
     /// follows.
-    private func release(at point: CGPoint) {
+    private func release(at point: CGPoint, area box: CGRect? = nil, spot: Bool = false) {
         captures += 1
         let id = captures
-        let path = trail.simplified()
+        let path = box == nil && !spot ? trail.simplified() : []
         let start = path.first?.point
         let display = Screens.display(containing: point)
         let begin = start.flatMap { hypot($0.x - point.x, $0.y - point.y) > TrailRecorder.threshold ? startTarget : nil }
@@ -212,7 +323,7 @@ final class Pointer {
                 id: id, point: point, display: display, path: path,
                 app: app, windowTitle: end?.windowTitle ?? begin?.windowTitle,
                 element: end?.element, startElement: begin?.element == end?.element ? nil : begin?.element,
-                icon: app.flatMap { self.icons.dataURL($0.pid) }
+                icon: app.flatMap { self.icons.dataURL($0.pid) }, area: box
             )
             self.cardOpen = true
             Pipe.send(.capture(capture))
@@ -237,6 +348,8 @@ final class Pointer {
             let point = Screens.pointer()
             guard point != self.lastMove else { return }
             self.lastMove = point
+            // A crosshair from the menu has no keys held for the gesture to follow.
+            if let area = self.area, area.menu { return self.overlay.area(at: point, from: area.start) }
             self.apply(self.machine.handle(.moved(point, at: CACurrentMediaTime())))
         }
     }

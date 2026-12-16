@@ -138,11 +138,11 @@ describe("what is for sale, as the Admin says", () => {
 
   it("one card per plan on sale, in the Admin's order: name, price, promise, its own button and the money in one line; Most popular is the Admin's recommended plan", () => {
     expect(planCards(OFFER).map(({ rows: _rows, ...card }) => card)).toEqual([
-      { tier: "starter", name: "Starter", price: "$15", popular: false, current: false, promise: "Your bots keep working with your laptop closed, at the lowest price.",
+      { tier: "starter", name: "Starter", price: "$15", popular: false, current: false, promise: "For daily briefings, reminders and light browsing.",
         action: "Start free trial", terms: "Free for 7 days, then $15/month + tax" },
-      { tier: "pro", name: "Pro", price: "$49", popular: true, current: false, promise: "Your bots keep working 24/7, even when your laptop is closed.",
+      { tier: "pro", name: "Pro", price: "$49", popular: true, current: false, promise: "For regular research and browser routines throughout the day.",
         action: "Start free trial", terms: "Free for 7 days, then $49/month + tax" },
-      { tier: "max", name: "Max", price: "$99", popular: false, current: false, promise: "The biggest cloud machine, for bots that use computers all day.",
+      { tier: "max", name: "Max", price: "$99", popular: false, current: false, promise: "For long jobs and bots working across several desktops.",
         action: "Start free trial", terms: "Free for 7 days, then $99/month + tax" },
     ]);
     expect(planCards({ ...OFFER, recommended: "max" }).map(card => card.popular), "never Pro by itself").toEqual([false, false, true]);
@@ -227,7 +227,7 @@ describe("what is for sale, as the Admin says", () => {
     expect(promise(5)).not.toMatch(/\d/);
     expect(promise()).toBeNull();
     const pro = planCards({ plans: [{ tier: "pro", amount: 4900, allowances: { ...allowances, seats: 5 } }], recommended: "pro" })[0]!.promise;
-    expect(pro, "a plan with its own words keeps them").toBe("Your bots keep working 24/7, even when your laptop is closed.");
+    expect(pro, "a plan with its own words keeps them").toBe("For regular research and browser routines throughout the day.");
   });
 
   it("says a 1-day trial in the singular, in English and every language, and leaves other lengths as they read", () => {
@@ -235,7 +235,7 @@ describe("what is for sale, as the Admin says", () => {
     const terms = (trialDays: number) => planCards({ plans: [{ tier: "team", amount: 4000, trialDays, allowances }], recommended: "team" })[0]!.terms;
     expect(terms(1)).toBe("Free for 1 day, then $40/month + tax");
     expect(terms(3)).toBe("Free for 3 days, then $40/month + tax");
-    const badge = (trialDays: number) => cloudIntroView({ plans: [{ tier: "team", amount: 4000, trialDays }], recommended: "team" })!.badge;
+    const badge = (trialDays: number) => cloudIntroView({ plans: [{ tier: "pro", amount: 4000, trialDays }], recommended: "pro" })!.badge;
     expect(badge(1)).toBe("Free for 1 day");
     expect(badge(3)).toBe("Free for 3 days");
     setLocale("de");
@@ -267,6 +267,23 @@ describe("what is for sale, as the Admin says", () => {
     expect(offerPlan(OFFER).tier).toBe("pro"); expect(offerPlan(OFFER, "max").tier).toBe("max"); expect(offerPlan(OFFER, "team").tier).toBe("pro");
     expect(moneyBackLine(OFFER)).toBe("14-day money-back on every plan.");
     expect(moneyBackLine({ ...OFFER, refundDays: undefined })).toBeNull();
+  });
+
+  it("a trial only Team or Business has is never offered as one's own: no trial days, no intro card, no Team price", () => {
+    const team: CloudOfferPlan = { tier: "team", label: "Team", amount: 4000, trialDays: 3 };
+    const business: CloudOfferPlan = { tier: "business", label: "Business", amount: 900, trialDays: 14 };
+    const teamOnly: CloudOffer = { ...noTrial(OFFER), plans: [...noTrial(OFFER).plans, team, business] };
+    expect(offerTrialDays(teamOnly)).toBeNull();
+    expect(offerTrialDays({ ...teamOnly, recommended: "team" }), "even when the Admin recommends Team").toBeNull();
+    expect(cloudIntroView(teamOnly)).toBeNull();
+    expect(offerTrialDays({ plans: [team], recommended: "team" }), "an offer of Team alone").toBeNull();
+    expect(planCards(teamOnly).find(card => card.tier === "team")!.terms, "Team's own card keeps its trial").toBe("Free for 3 days, then $40/month + tax");
+    const both: CloudOffer = { ...OFFER, plans: [...PLANS, team, business] };
+    expect(offerTrialDays(both)).toBe(7);
+    expect(offerTrialDays({ ...both, recommended: "business" }), "a personal plan's days, not Business's").toBe(7);
+    expect(cloudIntroView(both)).toMatchObject({ badge: "Free for 7 days", price: "Then from $15/month + tax. Cancel any time." });
+    const proOnly: CloudOffer = { ...both, plans: both.plans.map(plan => plan.tier === "starter" ? { ...plan, trialDays: undefined } : plan) };
+    expect(cloudIntroView(proOnly)!.price, "the cheapest personal plan with the trial, never Business's price").toBe("Then from $49/month + tax. Cancel any time.");
   });
 
   it("the account's own terms are the same as those shown only with the same price and the same trial for that plan", () => {

@@ -38,12 +38,13 @@ function setup(options: { hosted?: boolean; needsYou?: NeedsYouItem[]; language?
   const kept: string[] = [];
   const items = new Map<string, { mail: EmailHeader[]; prep: Array<{ key: string; event: CalendarEvent }> }>();
   const runs: RoutineRun[] = [];
+  const addresses = new Map<string, string>();
   let busy = false;
   const make = () => createBrief({
     store, dataDir: dir, now: () => now, hosted: options.hosted ?? false, watching: () => watching, mainThread: () => store.bot(chief.id)!.threadId, threadBusy: () => busy,
     notify: (_bot, _thread, detail) => notified.push(detail), runs: () => runs, needsYou: () => options.needsYou ?? [], engineName: () => "Claude",
     hostTimeZone: () => "UTC", language: () => options.language, session: () => options.session ?? null, address: () => "me@x.test",
-    failRun: (id, why) => failed.push([id, why]), keep: (key) => kept.push(key), items: (key) => items.get(key) ?? null,
+    addressOf: (key) => addresses.get(key), failRun: (id, why) => failed.push([id, why]), keep: (key) => kept.push(key), items: (key) => items.get(key) ?? null,
     ideas: (botId) => (botId === chief.id && options.ideas ? { ideas: options.ideas, conversations: 3 } : { ideas: [], conversations: 0 }),
   });
   let brief = make();
@@ -58,7 +59,7 @@ function setup(options: { hosted?: boolean; needsYou?: NeedsYouItem[]; language?
       manual: false, threadId: runThread, checkKey: key, deliver: "brief", access: "read-and-draft", createdAt: now };
   };
   return {
-    get brief() { return brief; }, store, chief, notified, failed, kept, items, runs, rows, card, shown, watchRun, thread,
+    get brief() { return brief; }, store, chief, notified, failed, kept, items, runs, addresses, rows, card, shown, watchRun, thread,
     advance: (ms: number) => { now += ms; }, now: () => now, busy: (value: boolean) => { busy = value; }, restart: () => { brief = make(); },
     watch: (on: boolean) => { watching = on; },
   };
@@ -257,6 +258,27 @@ describe("the brief", () => {
     expect(s.notified).toEqual(["Prep ready: Standup, Today, 9:00 AM to 9:30 AM", "Your brief: 1 needs you"]);
     await s.brief.refresh();
     expect(s.notified).toHaveLength(2);
+  });
+
+  it("opens a Gmail email in the connected Gmail account, not the browser's first one", async () => {
+    const s = setup();
+    await s.brief.active("desktop", "UTC");
+    await s.brief.report({ routine: {} as never, at: s.now(), gmail: { connected: true, address: "me@x.test" }, picked: [{ email: { ...ada, at: s.now() - 5 * MINUTE }, why: "Due Friday.", needsReply: true }], trouble: [] });
+    const opens = widgetActions(s.card()!.widget!.root as WidgetRoot).filter((entry) => entry.action.type === "open_url").map((entry) => [entry.label, entry.action.payload]);
+    expect(opens).toEqual([["Open in Gmail", { url: "https://mail.google.com/mail/?authuser=me%40x.test#all/t1" }]]);
+  });
+
+  it("opens each Gmail email in the account of the routine that found it, and names none when that is unknown", async () => {
+    const s = setup();
+    await s.brief.active("desktop", "UTC");
+    s.addresses.set("chk-work", "work@x.test");
+    s.items.set("chk-work", { mail: [{ ...ada, at: s.now() - 5 * MINUTE }], prep: [] });
+    await s.brief.consume(s.watchRun("chk-work", '{"important": [{"id": "m1", "why": "Due Friday.", "needsReply": true}], "prep": []}'), "turn-1");
+    const grace: EmailHeader = { id: "m2", threadId: "t2", at: s.now() - 4 * MINUTE, from: "Grace <grace@x.test>", subject: "Plan", preview: "Look?" };
+    await s.brief.report({ routine: {} as never, at: s.now(), picked: [{ email: grace, why: "Due Monday.", needsReply: true }], trouble: [] });
+    const opens = widgetActions(s.card()!.widget!.root as WidgetRoot).filter((entry) => entry.action.type === "open_url").map((entry) => entry.action.payload);
+    expect(opens).toEqual(expect.arrayContaining([{ url: "https://mail.google.com/mail/?authuser=work%40x.test#all/t1" }, { url: "https://mail.google.com/mail/#all/t2" }]));
+    expect(opens).toHaveLength(2);
   });
 
   it("an answer that is not the JSON asked for fails the run and posts nothing", async () => {

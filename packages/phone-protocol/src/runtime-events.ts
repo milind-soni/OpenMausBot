@@ -79,6 +79,10 @@ export type RuntimeEvent = RuntimeEventBase &
          * one figure the harness accumulates. thread.token-usage.updated means
          * something different per driver and must never be summed. */
         usage?: { input: number; output: number; cachedInput?: number };
+        /** The models this turn ran, each with its share of the turn's tokens and cost, when the
+         * engine reports a per-model breakdown that adds up to `usage` and `cost` (Claude's native
+         * subagents). Absent: the turn is one row under the turn's own model. */
+        modelUsage?: Record<string, { input: number; output: number; cachedInput: number; costUsd: number | null }>;
       }
     | {
         /** A resumable terminal: the turn exhausted its model/tool budget and
@@ -123,7 +127,19 @@ export type RuntimeEvent = RuntimeEventBase &
         /** What the call works on, read from `summary` and `input` as the event passes the bus. */
         step?: LiveStep;
       }
-    | { type: "item.updated"; itemType: "tool" | "reasoning"; tokens?: number | null }
+    | {
+        type: "item.updated";
+        itemType: "tool" | "reasoning";
+        tokens?: number | null;
+        title?: string;
+        /** The shell command the call runs, on one redacted line of at most
+         * 200 characters, when a tool call update refines the call. */
+        summary?: string;
+        /** Bounded, redacted display preview; never raw tool arguments. */
+        input?: string;
+        /** What the call works on, read from `summary` and `input` as the event passes the bus. */
+        step?: LiveStep;
+      }
     /** Output a running call printed, as its engine streams it: a chunk to append, or with `whole` all of it so far.
      * Live only: the bus folds it into the status line's `tail` and never logs or forwards it. */
     | { type: "item.output"; itemType: "tool"; text: string; whole?: boolean }
@@ -169,7 +185,7 @@ export type RuntimeEvent = RuntimeEventBase &
          * summary, tool title, or argv. Absent when either value is unknown. */
         command?: { command: string; cwd: string };
         /** The shell command line exactly as the engine sent it, even when `command` is absent for want of a cwd.
-         * Read only by the safety floor; no grant is ever made from it, and like `command` it is never broadcast. */
+         * Used by the safety floor and repeat counter. Never broadcast or used to grant permission. */
         commandLine?: string;
         /** The files a read tool's ask reads (absolute): a request that reads only the bot's own files is answered
          * without the person. Like `command`, never broadcast. */

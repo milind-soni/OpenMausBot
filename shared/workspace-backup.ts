@@ -27,10 +27,28 @@ export interface WorkspaceLeftBehind {
 
 export type WorkspaceBackupClientState = Record<string, string>;
 
+/** What keeps the workspace from being quiet enough to back up or restore, by id: never a word anyone said. A turn's
+ * `waitingOnPerson` says a card in it waits for an answer. `unseen` counts bots and groups the asker may not see. */
+export type WorkspaceBusyReason =
+  | { kind: "turn"; botId: string; waitingOnPerson: boolean }
+  | { kind: "automation"; botId: string }
+  | { kind: "computer"; botId: string }
+  | { kind: "group"; groupId: string }
+  | { kind: "teamComputer" }
+  | { kind: "signIn" }
+  | { kind: "background" }
+  | { kind: "unseen"; count: number };
+
+/** The `code` of a refusal because the workspace is not quiet; its `reasons` say what it waits for. */
+export const WORKSPACE_BUSY_CODE = "workspace-busy";
+
+/** A refusal while the workspace is not quiet (older clients read only `error`). */
+export interface WorkspaceBusyRefusal { code?: typeof WORKSPACE_BUSY_CODE; reasons?: WorkspaceBusyReason[] }
+
 export type WorkspaceBackupExportStatus =
   | { state: "running" }
   | { state: "ready"; id: string; filename: string; expiresInMs: number }
-  | { state: "failed"; error: string; errorKey?: string; errorParams?: Record<string, string | number> };
+  | ({ state: "failed"; error: string; errorKey?: string; errorParams?: Record<string, string | number> } & WorkspaceBusyRefusal);
 
 export interface WorkspaceBackupPrivateMetadata {
   summary: WorkspaceBackupSummary;

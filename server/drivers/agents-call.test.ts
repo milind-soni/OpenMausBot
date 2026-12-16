@@ -978,6 +978,18 @@ describe("blank optional arguments", () => {
     expect(paths).toEqual(["/api/internal/session-search?fromBotId=bot-voice&fromThreadId=thread-voice&q=launch+post"]);
   });
 
+  it("explains that team memory is off when session_search scope=team returns teamMemoryDisabled", async () => {
+    const result = await callTool("session_search", { query: "Amber", scope: "team" }, context({
+      client: {
+        api: async () => ({ hits: [], memoryHits: [], teamHits: [], teamMemoryDisabled: true }),
+        apiResponse: async () => ({ ok: true, status: 200, body: {} }),
+      },
+    }));
+    expect(result.isError).toBeFalsy();
+    expect(result.text).toContain("Memory is off for this bot");
+    expect(result.text).toContain("team memory");
+  });
+
   it("drops a blank jsx from show_html, so the html page is shown", async () => {
     const calls: Array<{ path: string; body: unknown }> = [];
     const result = await callTool("show_html", { html: "<p>hi</p>", jsx: "", title: "Hi" }, context({

@@ -21,26 +21,6 @@
   70%, 100% { transform: scale(1.04, 1.32); opacity: 0; }
 }
 
-/* Rows above the person's newest message are history: they step back until hovered (ChatView.tsx sets data-earlier).
-   The rows are display: contents, so the dimming sits on what they hold. */
-[data-earlier] > * {
-  opacity: 0.6;
-  transition: opacity 150ms ease-out;
-}
-[data-earlier]:is(:hover, :focus-within) > * {
-  opacity: 1;
-}
-
-/* Bot faces in the sidebar and its tiles rest dimmed; the open bot and one that needs the person stay at full strength,
-   and a hovered or focused row lights its face. Only the face dims: the status dots and the name keep their contrast. */
-[data-face-rest] > :first-child {
-  opacity: 0.55;
-  transition: opacity 150ms ease-out;
-}
-:is(:hover, :focus-visible) > [data-face-rest] > :first-child {
-  opacity: 1;
-}
-
 /* The header model's usage ring (EngineUsage.tsx UsageOutline): a status, not a button. Light green while every window has
    room; amber once any is at 30% or under, flashing twice as it turns; red at 10% or under. */
 [data-usage-outline] {

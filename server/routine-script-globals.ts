@@ -13,10 +13,10 @@ export type BrowserStep = (name: string, args: readonly unknown[], signal: Abort
 
 /** What a run's tools reach: each call goes through the bot's own door (server/host/routine-script-tools.ts). */
 export interface ScriptTools {
-  app(input: { app: string; tool: string; args: Record<string, unknown>; account?: string; signal: AbortSignal }): Promise<unknown>;
+  app(input: { app: string; tool: string; args: Record<string, unknown>; account?: string; timeoutMs?: number; signal: AbortSignal }): Promise<unknown>;
   shell(input: { command: string; cwd?: string; where?: "vm"; signal: AbortSignal }): Promise<{ ok: boolean; output: string }>;
   browser: BrowserStep;
-  fetch(input: { url: string; method: string; headers: Record<string, string>; body?: string; signal: AbortSignal }): Promise<{ status: number; headers: Record<string, string>; body: string }>;
+  fetch(input: { url: string; method: string; headers: Record<string, string>; body?: string; timeoutMs?: number; signal: AbortSignal }): Promise<{ status: number; headers: Record<string, string>; body: string }>;
   /** The connected apps' toolkits (zoho_mail beside zoho), to tell which app a tool's slug belongs to. */
   toolkits?(): Promise<readonly string[]>;
   /** Ends what the run opened (its capabilities). */
@@ -35,6 +35,13 @@ export interface ScriptBindings {
 const text = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
 const record = (value: unknown): Record<string, unknown> => (value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {});
 const failed = (error: unknown) => Host.fail("ToolFailed", error instanceof Error ? error.message : String(error));
+
+/** A call's own deadline, when the program asks for one: a positive number of milliseconds, enforced server-side. */
+const timeoutMs = (value: unknown, tool: string): number | undefined => {
+  if (value === undefined) return undefined;
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) throw Host.fail("ToolFailed", `${tool} takes timeoutMs as a positive number of milliseconds.`);
+  return value;
+};
 
 /** Composio's own tools (COMPOSIO_*) and an app's connection cards: they reach past the one app a call names (a
  * multi-execute or workbench call runs any app's tools), so a routine script never calls them. */
@@ -76,14 +83,15 @@ export function appRefusal(uses: ReadonlySet<string>, app: string, tool: string,
 }
 
 function appTool(tools: ScriptTools, uses: ReadonlySet<string>, signal: AbortSignal) {
-  return Host.fn(async ([app, tool, args, account]) => {
+  return Host.fn(async ([app, tool, args, account, options]) => {
     const slug = text(app), name = text(tool);
     if (!slug || !name) throw Host.fail("ToolFailed", "tools.app needs the app and the tool, as tools.app(\"github\", \"GITHUB_LIST_REPOS\", { ... }).");
     const refused = appRefusal(uses, slug, name);
     if (refused) throw Host.fail("ToolFailed", refused);
     const who = text(account);
+    const deadline = timeoutMs(record(options).timeoutMs, "tools.app");
     try {
-      return await tools.app({ app: slug, tool: name, args: record(args), ...(who ? { account: who } : {}), signal }) as Json;
+      return await tools.app({ app: slug, tool: name, args: record(args), ...(who ? { account: who } : {}), ...(deadline === undefined ? {} : { timeoutMs: deadline }), signal }) as Json;
     } catch (error) {
       throw failed(error);
     }
@@ -131,9 +139,10 @@ function fetchTool(tools: ScriptTools, signal: AbortSignal) {
     const options = record(init);
     const headers = Object.fromEntries(Object.entries(record(options.headers)).flatMap(([key, value]) => (typeof value === "string" ? [[key, value]] : [])));
     const body = typeof options.body === "string" ? options.body : options.body === undefined ? undefined : JSON.stringify(options.body);
+    const deadline = timeoutMs(options.timeoutMs, "fetch");
     let answer: { status: number; headers: Record<string, string>; body: string };
     try {
-      answer = await tools.fetch({ url: address, method: (text(options.method) ?? "GET").toUpperCase(), headers, ...(body === undefined ? {} : { body }), signal });
+      answer = await tools.fetch({ url: address, method: (text(options.method) ?? "GET").toUpperCase(), headers, ...(body === undefined ? {} : { body }), ...(deadline === undefined ? {} : { timeoutMs: deadline }), signal });
     } catch (error) {
       throw failed(error);
     }

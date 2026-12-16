@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { GROK_EXPORT_FORMAT } from "../shared/grok-import.ts";
 import { GROK_LINK_PATH_PREFIX, GROK_LINK_SECRET_HEADER, linkKey, type LinkSecret } from "../shared/grok-link.ts";
-import { createGrokMove, GROK_CONNECTOR_ENDED_FILE, grokLinkBrokerUrl, type GrokMoveHost, type LinkSocketEvents } from "./grok-link.ts";
+import { createGrokMove, GROK_CONNECTOR_ENDED_FILE, GROK_CONNECTOR_INBOX_DIR, grokLinkBrokerUrl, type GrokMoveHost, type LinkSocketEvents } from "./grok-link.ts";
 import { moveManifest } from "./grok-move-mcp.ts";
 
 const BASE = "https://broker.test";
@@ -193,6 +193,45 @@ describe("the Grok Bot link", () => {
     again.dials[0]!.events.open();
     expect(again.move.look(0).link).toEqual(made.link);
     expect(again.dials[0]!.headers).toEqual(first.dials[0]!.headers);
+  });
+
+  it("keeps what arrived when the app starts again, until it is imported, and numbers what comes after it", async () => {
+    const first = harness();
+    await first.on();
+    first.call(first.dials[0]!, "c1", "send_export", { document: { format: GROK_EXPORT_FORMAT, version: 1, bots: [{ name: "Tango", memories: ["likes cheese"] }] } });
+    first.call(first.dials[0]!, "c2", "send_page", { bot: "Tango", title: "Sales", page: "export default function Page() { return <p>12 sold</p>; }" });
+    first.call(first.dials[0]!, "c3", "send_file", { bot: "Tango", path: "logo.png", base64: Buffer.from([0, 1, 2, 255]).toString("base64") });
+    first.call(first.dials[0]!, "c4", "send_file", { bot: "Tango", path: "gone.txt", text: "dropped" });
+    await vi.waitFor(() => expect(first.answered(first.dials[0]!, "c4")).toBeDefined());
+    first.move.dropAssets([4]);
+
+    const again = harness({ keyFile: first.keyFile });
+    await again.dialled(1);
+    const kept = again.move.look(0);
+    expect(kept.arrived.map(({ seq, text }) => ({ seq, bots: JSON.parse(text).bots.map((bot: { name: string }) => bot.name) }))).toEqual([{ seq: 1, bots: ["Tango"] }]);
+    expect(kept.assets.map(({ seq, kind, name }) => ({ seq, kind, name }))).toEqual([{ seq: 2, kind: "page", name: "Sales" }, { seq: 3, kind: "file", name: "logo.png" }]);
+    expect(again.move.assetsFor("Tango").find((asset) => asset.kind === "file")).toMatchObject({ data: Buffer.from([0, 1, 2, 255]) });
+    if (process.platform !== "win32") expect(statSync(join(first.keyFile!, "..", GROK_CONNECTOR_INBOX_DIR, "1.json")).mode & 0o777).toBe(0o600);
+
+    again.dials[0]!.events.open();
+    again.call(again.dials[0]!, "c5", "send_file", { bot: "Tango", path: "later.txt", text: "after the restart" });
+    await vi.waitFor(() => expect(again.answered(again.dials[0]!, "c5")).toBeDefined());
+    expect(again.move.look(0).assets.map((asset) => asset.seq), "numbered after what was kept").toEqual([2, 3, 4]);
+    again.move.taken(1);
+    again.move.dropAssets([2, 3, 4]);
+    const third = harness({ keyFile: first.keyFile });
+    await third.dialled(1);
+    expect(third.move.look(0), "what was imported stays imported").toMatchObject({ arrived: [], assets: [] });
+  });
+
+  it("forgets what arrived when the link is turned off", async () => {
+    const { move, keyFile, dials, on, call, answered, make } = harness();
+    await on();
+    call(dials[0]!, "c1", "send_file", { bot: "Tango", path: "a.txt", text: "words" });
+    await vi.waitFor(() => expect(answered(dials[0]!, "c1")).toBeDefined());
+    await move.end();
+    expect(existsSync(join(keyFile!, "..", GROK_CONNECTOR_INBOX_DIR))).toBe(false);
+    expect(make().look(0).assets).toEqual([]);
   });
 
   it("shows the app who a page or file is for and how large it is, never what is in it, and lets go of the ones imported", async () => {

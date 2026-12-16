@@ -19,6 +19,10 @@ import { spareServers } from "./testing/spare-server.ts";
 const SETTLED = "Your downstream room requests have settled.";
 const REPORT_FROM_MIRA = "[From @Mira (bot) · report on assignment";
 const QUESTION_FROM_MIRA = "[From @Mira (bot) · question on assignment";
+// Mira's question is a typed NEEDS INPUT line, which carries no type of its own: below Full access it waits on the person,
+// not on Clive.
+const ASKED = "which repository?";
+
 
 type Row = Record<string, any>;
 const jsonl = (path: string): any[] => existsSync(path)
@@ -114,7 +118,7 @@ it("Q1 takes Clive's later reply to Mira's thread as the answer to the question 
     { key: "C1", match: [SETTLED, REPORT_FROM_MIRA], reply: "Q1-FINAL: the release is tagged." });
   f.script(f.mira.id,
     { key: "M2", match: ["Q1-BRIEF", "@Clive answered"], reply: "Q1-RESULT: tagged v1.2.0 in the main repository." },
-    { key: "M1", match: ["Q1-BRIEF"], reply: "I can tag it once I know where.\nNEEDS INPUT: which repository?" });
+    { key: "M1", match: ["Q1-BRIEF"], reply: `I can tag it once I know where.\nNEEDS INPUT: ${ASKED}` });
   await f.say(f.clive.id, f.job, "Q1-JOB: have Mira tag the release.");
   await expect.poll(() => f.children()[0]?.status, { timeout: 30_000 }).toBe("needs_input");
   await expect.poll(async () => await f.said(f.job, "C-ASKED") === 1 && f.roots()[0]?.status === "waiting", { timeout: 30_000 }).toBe(true);
@@ -126,7 +130,7 @@ it("Q1 takes Clive's later reply to Mira's thread as the answer to the question 
   expect(f.turns(f.mira.id).map((record: any) => record.threadId)).toEqual([work, work]);
   const [sent] = f.replies("C-REPLY");
   expect(sent.receipts).toEqual([expect.objectContaining({ outcome: "injected", threadId: work, requestId: f.children()[0].id,
-    detail: expect.stringContaining('answered its question "which repository?"') })]);
+    detail: expect.stringContaining(`answered its question "${ASKED}"`) })]);
   await expect.poll(async () => await f.said(f.job, "Q1-FINAL"), { timeout: 30_000 }).toBe(1);
   expect(f.children(), "the reply started no second job").toHaveLength(1);
   expect(f.children()[0]).toMatchObject({ status: "completed", executions: 2, result: "Q1-RESULT: tagged v1.2.0 in the main repository." });

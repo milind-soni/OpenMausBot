@@ -109,7 +109,7 @@ describe("classifyRoutineFailure", () => {
     ["Your xAI account is out of credits (xAI says: \"Your team has run out of credits\"). Add credits with xAI, then run it again.", {}, { kind: "owner", cause: "credits" }],
     ["Internal error: API error (status 402 Payment Required): pay up", { setup: true, stopReason: "auth_required" }, { kind: "owner", cause: "credits" }],
     [TRIAL_CREDIT_REFUSED.used_up, { setup: true, trialCredit: "used_up" }, { kind: "owner", cause: "credits" }],
-    ["This Claude account has reached its 5-hour limit.", { stopReason: "quota", limitResetsAt: START + 3_600_000 }, { kind: "owner", cause: "usage_limit", resetsAt: START + 3_600_000 }],
+    ["Your Claude 5-hour limit is used up.", { stopReason: "quota", limitResetsAt: START + 3_600_000 }, { kind: "owner", cause: "usage_limit", resetsAt: START + 3_600_000 }],
     ["You've hit your weekly limit · resets Oct 12 at 2:30pm (Asia/Calcutta)", {}, { kind: "owner", cause: "usage_limit" }],
     ["Claude Code is too old for this model. Update it.", { setup: true, stopReason: "update_required" }, { kind: "owner", cause: "setup" }],
     ["The engine stopped without saying why (stop reason: cancelled).", { stopReason: "cancelled" }, { kind: "final" }],
@@ -415,7 +415,7 @@ describe("an unattended run only its owner can fix", () => {
   it("waits out a usage limit that resets within twelve hours, once, and says so once", async () => {
     const h = harness();
     const resetsAt = START + 2 * 3_600_000;
-    const limit = "This Claude account has reached its 5-hour limit, which resets soon. Until then, switch this bot to another AI or Claude account.";
+    const limit = "Your Claude 5-hour limit is used up. It resets soon. This is Claude's limit, not your MausBot plan. For now, switch this bot to another AI or Claude account.";
     const run = await h.start(h.routine().id);
     h.fail("thread-1", limit, { stopReason: "quota", limitResetsAt: resetsAt });
     expect(h.run(run.id)).toMatchObject({ status: "queued", retried: "usage_limit", retryAt: resetsAt + MINUTE, threadId: "thread-1",
@@ -439,7 +439,7 @@ describe("an unattended run only its owner can fix", () => {
 
   it("lets a recurring routine's next scheduled run do the work a usage limit stopped, when it comes within one interval of the reset", async () => {
     const h = harness();
-    const limit = "This Claude account has reached its 5-hour limit, which resets soon. Until then, switch this bot to another AI or Claude account.";
+    const limit = "Your Claude 5-hour limit is used up. It resets soon. This is Claude's limit, not your MausBot plan. For now, switch this bot to another AI or Claude account.";
     const hourly = h.manager.create({ name: "Price check", prompt: "Check the price", botId: "maus-1", schedule: { type: "interval", everyMinutes: 60, anchorAt: START } });
     const daily = h.manager.create({ name: "Brief", prompt: "Write the brief", botId: "maus-2", schedule: { type: "daily", time: "09:00", weekdays: [0, 1, 2, 3, 4, 5, 6] } });
     await h.advance(60 * MINUTE);
@@ -456,7 +456,7 @@ describe("an unattended run only its owner can fix", () => {
 
   it("still starts a run again at the reset when its routine's next run is further off, or it was started by hand, or runs once", async () => {
     const h = harness();
-    const limit = "This Claude account has reached its 5-hour limit.";
+    const limit = "Your Claude 5-hour limit is used up.";
     const resetsAt = START + 3 * 3_600_000;
     const mondays = h.manager.create({ name: "Weekly plan", prompt: "Plan the week", botId: "maus-1", schedule: { type: "daily", time: "09:00", weekdays: [1] } });
     const once = h.manager.create({ name: "Reminder", prompt: "Remind me", botId: "maus-2", schedule: { type: "once", at: START + 30 * MINUTE } });
@@ -494,7 +494,7 @@ describe("an unattended run only its owner can fix", () => {
     h.fail("thread-1", "You've hit your weekly limit · resets Oct 12 at 2:30pm (Asia/Calcutta)", { stopReason: "quota" });
     expect(h.run(run.id).status).toBe("failed");
     const far = await h.start(h.routine("maus-2").id);
-    h.fail(far.threadId!, "This Claude account has reached its weekly limit.", { stopReason: "quota", limitResetsAt: START + 13 * 3_600_000 });
+    h.fail(far.threadId!, "Your Claude weekly limit is used up.", { stopReason: "quota", limitResetsAt: START + 13 * 3_600_000 });
     expect(h.run(far.id).status).toBe("failed");
     const action = "This bot's AI reached its usage limit. Its routines work again once it resets, or choose another AI for this bot now.";
     expect(h.failed.map(({ alert }) => alert)).toEqual([{ detail: action }, { detail: action }]);

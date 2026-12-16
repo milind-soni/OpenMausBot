@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { finishEngineFocus, useEngineFocus } from "@/lib/engine-focus";
 import { Check, Loader2, RefreshCw, TriangleAlert } from "lucide-react";
 
 import { api, type InstanceInfo } from "@/state/store";
@@ -536,6 +537,17 @@ function SimpleEngines({ rows, isReady, renderEngine, more, accountsOnly = false
   offerModelgo?: boolean;
 }) {
   const [opened, setOpened] = useState<string | null>(null);
+  const focus = useEngineFocus();
+  useEffect(() => {
+    if (!focus) return;
+    const asked = rows.find((instance) => instance.instanceId === focus.instanceId);
+    // An AI with no row here (hidden, or an account its provider's row stands for) is not asked for again later.
+    if (!asked) return finishEngineFocus(focus);
+    setOpened(asked.instanceId);
+    if (!more.open && !main.includes(asked)) more.onToggle();
+    // Only a new request opens a provider: the person's own folding afterwards stands.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focus]);
   // A hidden provider is gone from the instance list, so without these rows nothing in Settings brings it back.
   const allHidden = useHiddenProviders(), hidden = accountsOnly ? [] : allHidden;
   const featured = rows.filter((instance) => accountsOnly || isReady(instance) || instance.authentication !== undefined || hasGeminiServer([instance]));

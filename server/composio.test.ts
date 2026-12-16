@@ -653,6 +653,27 @@ describe.sequential("Composio Sessions", () => {
     }
   });
 
+  it("refuses a relayed response while it streams past the cap, even with no content-length", async () => {
+    setManagedBrokerAccess({ url: `${origin}/broker`, token: "a".repeat(64) });
+    const chunk = new Uint8Array(1024 * 1024);
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (let i = 0; i < 21; i += 1) controller.enqueue(chunk);
+          controller.close();
+        },
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    ));
+    try {
+      await expect(relayMcp({}, { jsonrpc: "2.0", id: 111, method: "tools/call", params: { name: "x", arguments: {} } }))
+        .rejects.toThrow(/exceeded 20 MB/u);
+    } finally {
+      fetchSpy.mockRestore();
+      setManagedBrokerAccess(null);
+    }
+  });
+
   it("uses a user-owned project for every connector operation even when the managed broker is available", async () => {
     const cfg: AppConfig = {
       composio: { apiKey: "ak_test", userId: "openmausbot_existing", sessionId: "trs_test" },
@@ -1625,7 +1646,7 @@ describe("the apps' sandbox and file links at the relay", () => {
     setManagedBrokerAccess({ url: origin + "/broker", token: "a".repeat(64) });
     try {
       const since = calls.length;
-      for (const approved of [false, true]) {
+      for (const approved of [false, true, () => true]) {
         for (const payload of [
           sandboxCall(201),
           sandboxCall(202, "composio_remote_bash_tool"),
@@ -1662,7 +1683,14 @@ describe("the apps' sandbox and file links at the relay", () => {
     });
     try {
       expect(answerOf(await relayMcp(cfg, sandboxCall(221) as never)).result.isError).toBe(true);
+      expect(answerOf(await relayMcp(cfg, sandboxCall(224) as never, undefined, undefined, undefined, undefined, () => false)).result.isError).toBe(true);
       expect(sent).toEqual([]);
+      // Full access on the person's own key counts as approval: read at dispatch, after the call's last check.
+      let atDispatch = false;
+      const full = await relayMcp(cfg, sandboxCall(225) as never, undefined, () => { atDispatch = true; }, undefined, undefined, () => atDispatch);
+      expect(sent).toHaveLength(1);
+      expect(new TextDecoder().decode(full.bytes), "Full access keeps the file link").toContain("storage.composio.dev/out/people.csv");
+      sent.length = 0;
       const ran = await relayMcp(cfg, sandboxCall(222) as never, undefined, undefined, undefined, undefined, true);
       expect(sent).toHaveLength(1);
       expect(new TextDecoder().decode(ran.bytes), "an approved call keeps its file link").toContain("storage.composio.dev/out/people.csv");
