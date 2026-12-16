@@ -1,18 +1,19 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 
-import { workflowSchema } from "../../shared/skill-burger/format.ts";
+import { WORKFLOW_FILE, workflowSchema } from "../../shared/skill-burger/format.ts";
 import { RUN_STEP_MARK } from "../../shared/skill-burger/layers.ts";
 import { runText } from "../drivers/agents-workflow-tool.ts";
 import { json, readBody } from "../harness/http.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { dispatchRoutes } from "../routes/table.ts";
 import { createSkillBurgerRuns, type BurgerTurn, type StepEvent } from "./runs.ts";
-import { saveWorkflowSkill } from "./store.ts";
+import { librarySkillDirectory } from "../skill-library.ts";
+import { findWorkflowSkill, removeWorkflowSkill, saveWorkflowSkill } from "./store.ts";
 
 const servers: Server[] = [];
 afterEach(async () => {
@@ -51,7 +52,7 @@ async function serve() {
   await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const post = async (path: string, body: unknown) => (await fetch(`${base}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json() as Promise<Record<string, any>>;
-  return { post, events, calls, bot, actAs: (id: string) => { as = id; }, teamCloud: () => { mayEdit = false; } };
+  return { post, events, calls, bot, root, actAs: (id: string) => { as = id; }, teamCloud: () => { mayEdit = false; } };
 }
 
 it("runs a bot's Skill Burger, hands its AI step back, and goes on once the bot resumes it", async () => {
@@ -72,6 +73,37 @@ it("runs a bot's Skill Burger, hands its AI step back, and goes on once the bot 
   expect(h.calls.at(-1)).toBe('GMAIL_SEND_EMAIL {"to":"priya@example.com","body":"One row."}');
   expect(h.events.filter((event) => event.type === "item.started").map((event) => event.title)).toEqual(["Read the sheet", "Write the body", "Send email"]);
   expect(await h.post("/api/internal/skill-burgers/resume", { run: paused.run, response: "again" })).toHaveProperty("error");
+});
+
+it("ends a paused run whose Skill Burger was removed before it was resumed", async () => {
+  const h = await serve();
+  const paused = await h.post("/api/internal/skill-burgers/run", { name: "email-the-sheet" });
+  expect(paused).toMatchObject({ ok: true, status: "needs_input" });
+  removeWorkflowSkill("email-the-sheet", findWorkflowSkill(h.bot, "email-the-sheet", h.root)!.sha256, h.root);
+  expect(await h.post("/api/internal/skill-burgers/resume", { run: paused.run, response: "One row." })).toEqual({ error: 'No Skill Burger named "email-the-sheet" here any more, so this run has ended.' });
+  expect(h.calls.filter((call) => call.startsWith("GMAIL_SEND_EMAIL"))).toEqual([]);
+});
+
+it("keeps a paused run waiting when its Skill Burger is still listed but can't be read", async () => {
+  const h = await serve();
+  const paused = await h.post("/api/internal/skill-burgers/run", { name: "email-the-sheet" });
+  const file = join(librarySkillDirectory(h.root, "email-the-sheet"), WORKFLOW_FILE);
+  const kept = readFileSync(file, "utf8");
+  writeFileSync(file, "{ not json");
+  expect(await h.post("/api/internal/skill-burgers/resume", { run: paused.run, response: "One row." })).toEqual({ error: 'The Skill Burger "email-the-sheet" couldn\'t be read just now. The run still waits: resume it again once that is fixed.' });
+  writeFileSync(file, kept);
+  expect(await h.post("/api/internal/skill-burgers/resume", { run: paused.run, response: "One row." })).toMatchObject({ ok: true, status: "ok" });
+});
+
+it("keeps a paused run waiting when the skills library index can't be read", async () => {
+  const h = await serve();
+  const paused = await h.post("/api/internal/skill-burgers/run", { name: "email-the-sheet" });
+  const index = join(h.root, "index.json");
+  const kept = readFileSync(index, "utf8");
+  writeFileSync(index, "{ not json");
+  expect(await h.post("/api/internal/skill-burgers/resume", { run: paused.run, response: "One row." })).toEqual({ error: 'The Skill Burger "email-the-sheet" couldn\'t be read just now. The run still waits: resume it again once that is fixed.' });
+  writeFileSync(index, kept);
+  expect(await h.post("/api/internal/skill-burgers/resume", { run: paused.run, response: "One row." })).toMatchObject({ ok: true, status: "ok" });
 });
 
 it("changes the steps when asked, with an undo, and refuses a burger that isn't there", async () => {

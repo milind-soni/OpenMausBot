@@ -6,6 +6,7 @@ import { join } from "node:path";
 
 import type { ModelCatalog, ProviderInstance } from "../contracts.ts";
 import { isContextName, pickedName, servedModel, serveWithWindow } from "./ollama-context.ts";
+import { JSON_BODY_LIMIT_BYTES, readBoundedJson } from "./openai-chat-fetch.ts";
 
 export interface LocalHost {
   id: string;
@@ -249,7 +250,7 @@ async function timedJson(
     if (rapidMlx && response.status === 401 && env.RAPID_MLX_API_KEY) {
       const healthResponse = await fetchImpl(`${anthropicBaseUrl(host)}/health`, { signal: controller.signal, redirect: "manual" });
       if (!healthResponse.ok) return null;
-      const health: unknown = await healthResponse.json();
+      const health: unknown = await readBoundedJson(healthResponse, JSON_BODY_LIMIT_BYTES);
       if (!health || typeof health !== "object" || Array.isArray(health)) return null;
       const row = health as Record<string, unknown>;
       if (typeof row.ready !== "boolean" || typeof row.model_loaded !== "boolean" ||
@@ -261,7 +262,7 @@ async function timedJson(
       });
     }
     if (!response.ok) return null;
-    return await response.json();
+    return await readBoundedJson(response, JSON_BODY_LIMIT_BYTES);
   } catch {
     return null;
   } finally {

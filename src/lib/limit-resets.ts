@@ -145,9 +145,10 @@ export interface UsageRow {
 export function usageRows(limit: EngineLimit): UsageRow[] {
   const windows = limit.windows?.length ? limit.windows : reportsUsage(limit)
     ? [{ window: limit.window ?? "other", usedPercent: limit.usedPercent ?? 100, resetsAt: limit.resetsAt }] : [];
-  const deciding = windows.some((entry) => entry.window === limit.window) ? limit.window : windows[0]?.window;
-  return windows.map((entry) => {
-    const refused = limit.blocked && entry.window === deciding;
+  const matched = windows.findIndex((entry) => entry.window === limit.window && (!limit.meter || entry.meter === limit.meter));
+  const deciding = matched >= 0 ? matched : 0;
+  return windows.map((entry, index) => {
+    const refused = limit.blocked && index === deciding;
     const tone = refused ? "out" : usageTone({ usedPercent: entry.usedPercent, blocked: false });
     const meter = "meter" in entry ? entry.meter : undefined;
     return { window: entry.window, left: tone === "out" ? 0 : Math.max(0, 100 - Math.round(entry.usedPercent)), resetsAt: refused ? limit.resetsAt : entry.resetsAt, tone, ...(meter ? { meter } : {}) };
