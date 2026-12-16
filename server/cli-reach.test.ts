@@ -43,6 +43,46 @@ describe("the Reach line", () => {
     expect(await checkReach(8799, "https://maus.example.com", refused)).toEqual({ ok: false, kind: "unreachable", reason: "connection refused" });
   });
 
+  it("cancels unread non-OK bodies, rejects oversized responses, and decodes UTF-8 BOM JSON", async () => {
+    let nonOkCancelled = false;
+    const nonOkBody = new ReadableStream<Uint8Array>({
+      cancel() { nonOkCancelled = true; },
+    });
+    expect(await checkReach(8799, "https://maus.example.com", fetching(() => new Response(nonOkBody, { status: 502 }))))
+      .toEqual({ ok: false, kind: "unreachable", reason: "HTTP 502" });
+    expect(nonOkCancelled).toBe(true);
+
+    let headerCancelled = false;
+    const headerBody = new ReadableStream<Uint8Array>({
+      cancel() { headerCancelled = true; },
+    });
+    expect(await checkReach(8799, "https://maus.example.com", fetching(() => new Response(headerBody, {
+      status: 200,
+      headers: { "content-length": String(70 * 1024) },
+    })))).toEqual({ ok: false, kind: "unreachable", reason: "HTTP 200" });
+    expect(headerCancelled).toBe(true);
+
+    let chunkedCancelled = false;
+    let pulled = 0;
+    const hugeStream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulled += 1;
+        controller.enqueue(new Uint8Array(32 * 1024).fill(0x61));
+        if (pulled >= 10) controller.close();
+      },
+      cancel() { chunkedCancelled = true; },
+    });
+    expect(await checkReach(8799, "https://maus.example.com", fetching(() => new Response(hugeStream, { status: 200 }))))
+      .toEqual({ ok: false, kind: "unreachable", reason: "HTTP 200" });
+    expect(chunkedCancelled).toBe(true);
+    expect(pulled).toBeLessThan(10);
+
+    const jsonBytes = new TextEncoder().encode('{"environmentId":"mine"}');
+    const bomBytes = new Uint8Array([0xef, 0xbb, 0xbf, ...jsonBytes]);
+    expect(await checkReach(8799, "https://maus.example.com", fetching(() => new Response(bomBytes, { status: 200 })), () => 42))
+      .toEqual({ ok: true, at: 42 });
+  });
+
   it("says what to fix when it doesn't, as a command that pastes", () => {
     expect(reachLines("public-url", "https://maus.example.com", 8799, "npx openmausbot", { ok: false, kind: "unreachable", reason: "connection refused" })).toEqual([
       "Reach    ✗ https://maus.example.com doesn't reach this server (connection refused).",

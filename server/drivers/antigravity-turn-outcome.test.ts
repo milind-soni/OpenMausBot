@@ -104,7 +104,9 @@ describe("watchAntigravityPromptOutcome", () => {
     // The earlier error step is outside this turn.
     expect(await turn([[USER_INPUT, input], [PLANNER_RESPONSE, QUOTED_NOTICE]], { stopReason: "end_turn", usage: { inputTokens: 42, outputTokens: 3, totalTokens: 54 } }))
       .toBeUndefined();
-    expect(await turn([[USER_INPUT, input], [ERROR_MESSAGE, RATE_LIMIT_ERROR]])).toMatchObject({ acpUsageLimit: true, facts: { limitResetsAt: 42_000 } });
+    expect(await turn([[USER_INPUT, input], [ERROR_MESSAGE, RATE_LIMIT_ERROR]])).toMatchObject({ acpUsageLimit: false, message: `${NAME} hit a rate limit. Wait a minute, then run it again.`, facts: { limitResetsAt: 42_000 } });
+    expect(await turn([[USER_INPUT, input], [ERROR_MESSAGE, errorText("Error 429, Message: Resource has been exhausted (e.g. check quota)., Status: RESOURCE_EXHAUSTED, Details: [map[@type:type.googleapis.com/google.rpc.ErrorInfo domain:cloudcode-pa.googleapis.com reason:RATE_LIMIT_EXCEEDED] map[@type:type.googleapis.com/google.rpc.RetryInfo retryDelay:12m]]")]]))
+      .toMatchObject({ acpUsageLimit: true, facts: { limitResetsAt: 720_000 } });
     const stamped = async (stamp: string, at: number) => {
       const check = await watchAntigravityPromptOutcome(NAME, directory, sessionId, () => at);
       append(join(conversations, `${sessionId}.db`), [[USER_INPUT, input], [ERROR_MESSAGE, TIMESTAMP_ERROR.replace("2026-11-20T10:00:00Z", stamp)]]);
@@ -240,6 +242,8 @@ describe("watchAntigravityPromptOutcome", () => {
       .toMatchObject({ acpUsageLimit: true, facts: { limitResetsAt: 282_000 } });
     expect(antigravityTurnFailure(NAME, "end_turn", step(errorText("Error 502, Message: Bad gateway., Status: 502 Bad Gateway, Details: []")), 0))
       .toMatchObject({ acpUsageLimit: false, acpSessionFailure: true, message: expect.stringContaining("temporary server problem (HTTP 502") });
+    // A typed refusal is the SDK's exhausted quota: a short retry delay beside it does not make it a rate limit.
+    expect(antigravityTurnFailure(NAME, "refusal", step(RATE_LIMIT_ERROR), 0)).toMatchObject({ acpUsageLimit: true, facts: { limitResetsAt: 42_000 } });
   });
 
   it("names the allowance that ran out, not the whole Antigravity account", () => {

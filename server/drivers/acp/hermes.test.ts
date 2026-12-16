@@ -204,6 +204,8 @@ describe("hermesAcpModelId", () => {
 
   it("forwards Hermes' own provider-scoped ids untouched", () => {
     expect(hermesAcpModelId("openrouter:qwen/qwen3.8-max")).toBe("openrouter:qwen/qwen3.8-max");
+    // Context-size suffixes in brackets are part of the catalog id, not decoration to strip or reject.
+    expect(hermesAcpModelId("prov:claude-opus-5-5[1m]")).toBe("prov:claude-opus-5-5[1m]");
     expect(hermesAcpModelId("openrouter:deepseek/deepseek-v4-flash")).toBe(
       "openrouter:deepseek/deepseek-v4-flash",
     );
