@@ -267,6 +267,40 @@ describe("a reply's Markdown while it streams", () => {
     check(reply);
   });
 
+  it.each(["abc xy\n+ abc uv", "Ab xy\n+ cd uv"])("keeps a sum with factors %s in one display", async (terms) => {
+    await ensureChatKatex();
+    const text = "$$\na\n\n+ " + terms + "\n\n$$";
+    draw(text, true);
+    expect(host.querySelector(".katex-display annotation")?.textContent?.trim().replace(/\s+/g, " ")).toBe(
+      "a + " + terms.replace("\n", " "),
+    );
+    expect(host.querySelector("li")).toBeNull();
+    whole(text);
+  });
+
+  it.each(["\n", "\r\n"])("keeps a list and an image between displays with %j line breaks", async (eol) => {
+    await ensureChatKatex();
+    const pair = "$$\nx\n\n- ab\n\n$$\nA\n\n+ B\n$$\nAb c\n$$";
+    const message = { threadId: "thread-1", messageId: "message-1" };
+    vi.stubGlobal("IntersectionObserver", undefined);
+    try {
+      for (const tail of ["", "\n\n$$\nq", "\n\n$$\nq\n$$"]) {
+        const text = (pair + "\n\n![Chart](file:///work/chart.png)" + tail).replaceAll("\n", eol);
+        draw(text, true);
+        act(() => root.render(createElement(ChatMarkdown, { text, message })));
+        const formulas = Array.from(host.querySelectorAll(".katex-display annotation"), (node) =>
+          node.textContent?.trim().replace(/\s+/g, " "),
+        );
+        expect.soft(formulas).toEqual(tail.endsWith("$$") ? ["x - ab", "Ab c", "q"] : ["x - ab", "Ab c"]);
+        expect.soft(host.querySelector("li")?.textContent).toBe("B");
+        const images = Array.from(host.querySelectorAll("img"), (img) => new URL(img.src, "https://example.test").searchParams.get("ref"));
+        expect.soft(images).toEqual([String(text.indexOf("!["))]);
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("keeps a closed sum before a padded display and an image", async () => {
     await ensureChatKatex();
     const sum = "$$\na\n\n+ abc xy\n+ cde xy\n\n$$";
