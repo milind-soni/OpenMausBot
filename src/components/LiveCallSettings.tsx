@@ -131,7 +131,7 @@ export function LiveCallSettings({ bot, onClose }: { bot?: Pick<Bot, "id" | "nam
       <LiveProviderSettings locked={keySaving} onSaving={setProviderSaving} />
       {/* Fish Audio and ElevenLabs calls speak in their agent's own voice. */}
       {!codex && bot && botProvider !== "fish" && botProvider !== "elevenlabs" && (
-        <BotLiveVoiceSelect bot={bot} gemini={botProvider === "gemini"} defaultVoice={(botProvider === "gemini") === gemini ? voice : undefined} onChange={(liveVoice) => dispatch({ type: "updateBot", botId: bot.id, patch: { liveVoice } })} />
+        <BotLiveVoiceSelect bot={bot} gemini={botProvider === "gemini"} onChange={(liveVoice) => dispatch({ type: "updateBot", botId: bot.id, patch: { liveVoice } })} />
       )}
       {!codex && !fish && !elevenlabs && <>
       <label className="flex items-center justify-between gap-2">

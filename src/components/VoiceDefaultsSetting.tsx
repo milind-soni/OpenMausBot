@@ -12,11 +12,11 @@ import {
 import type { LiveProvider, LiveSettings } from "../../shared/wire";
 import { useDesktopCapabilities } from "./DesktopCapabilities";
 import { Select } from "./Select";
-import { SettingRow, SettingsLook, SettingsTag } from "./SettingsPrimitives";
+import { SettingRow, SettingsLook } from "./SettingsPrimitives";
 
 type TtsProvider = NonNullable<NonNullable<ConfigStatus["tts"]>["provider"]>;
 
-export const LIVE_SERVICE: Record<LiveProvider, LocaleKey> = {
+const LIVE_SERVICE: Record<LiveProvider, LocaleKey> = {
   openai: "call.live.provider.openai",
   azure: "call.live.provider.azure",
   fish: "call.live.provider.fish",
@@ -40,11 +40,6 @@ function ttsServiceName(provider: TtsProvider, windows: boolean): string {
   }
 }
 
-/** Whether a voice control changes every bot or only the one being edited. */
-export function VoiceScopeTag({ all = false }: { all?: boolean }) {
-  return <SettingsTag>{t(all ? "voice.scope.allBots" : "voice.scope.thisBot")}</SettingsTag>;
-}
-
 function overridesLine(names: string[]): string {
   if (names.length === 0) return t("voice.defaults.noOverrides");
   const { shown, more } = nameList(names);
@@ -53,19 +48,18 @@ function overridesLine(names: string[]): string {
 
 function Row({ data, title, subtitle, error, children }: { data: string; title: string; subtitle: ReactNode; error: string | null; children?: ReactNode }) {
   const settings = useContext(SettingsLook);
-  const tag = t("voice.scope.allBots");
   const alert = error ? <span role="alert" className="text-danger">{error}</span> : undefined;
   if (settings) {
     return (
       <div {...{ [data]: "" }} className="contents">
-        <SettingRow title={title} tag={tag} subtitle={subtitle} leading={<span aria-hidden="true" />} message={alert}>{children}</SettingRow>
+        <SettingRow title={title} subtitle={subtitle} leading={<span aria-hidden="true" />} message={alert}>{children}</SettingRow>
       </div>
     );
   }
   return (
     <div {...{ [data]: "" }} className="flex items-center justify-between gap-4 px-3 py-2.5">
       <div className="min-w-0">
-        <div className="flex items-center gap-1.5 text-[14px] font-medium leading-5 text-ink">{title}<SettingsTag>{tag}</SettingsTag></div>
+        <div className="flex items-center gap-1.5 text-[14px] font-medium leading-5 text-ink">{title}</div>
         <div className="mt-0.5 text-[12px] leading-4 text-ink-secondary">{subtitle}</div>
         {alert && <div className="mt-1 text-[12px]">{alert}</div>}
       </div>

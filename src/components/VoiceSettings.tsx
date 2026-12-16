@@ -27,8 +27,6 @@ import { voiceKeyDraftValue, type VoiceKeyDraft } from "@/lib/voice-key-draft";
 import { VoicePicker, type PickerVoice } from "./VoicePicker";
 import { Select } from "./Select";
 import { Switch } from "./SettingsPrimitives";
-import { VoiceScopeTag } from "./VoiceDefaultsSetting";
-import { defaultVoiceName } from "@/lib/voice-defaults";
 import { KeysLink } from "./keys/KeysLink";
 import { VOICE_PLAYBACK_RATES } from "../../shared/voice-playback";
 import { imeComposing } from "@/lib/send-key";
@@ -300,12 +298,10 @@ export function VoiceSettings({
   const selectedDescription = voices.find((voice) => voice.id === selectedVoice)?.description;
   const providerName = cloudProvider?.name ?? (provider === "xai" ? "Grok" : provider === "chatterbox" ? "Chatterbox" : provider === "deepseek" ? "DeepSeek" : builtInLabel);
   const everyReply = bot.voiceNoteEveryReply ?? tts?.everyReply === true;
-  const defaultName = defaultVoiceName(tts.voice, voices, providerName);
-  const defaultLabel = tts.voice ? t("voice.useDefault", { name: defaultName }) : t("voice.noDefault");
 
   return (
     <div className="rounded-xl bg-card p-4">
-      <div className="text-[15px] font-medium text-ink">{t("voice.scope.readAloudTitle")}</div>
+      <div className="text-[15px] font-medium text-ink">{t("voice.title")}</div>
       <div className="mt-0.5 text-[13px] text-ink-secondary">
         {localMacClient
           ? t("voice.macChoice")
@@ -322,8 +318,7 @@ export function VoiceSettings({
                   ? ` ${t("voice.deepseek.sharedKey")}`
                 : provider === "chatterbox"
                   ? ` ${t("voice.chatterboxShared")}`
-                  : ` ${t("voice.providerShared", { provider: cloudProvider?.name ?? t("voice.provider") })}`}
-              {` ${t("voice.defaults.where")}`}</>}
+                  : ` ${t("voice.providerShared", { provider: cloudProvider?.name ?? t("voice.provider") })}`}</>}
       </div>
 
       {localMacClient && (
@@ -356,7 +351,7 @@ export function VoiceSettings({
 
       {!workspaceConfigurationLocked && (
         <div className="mt-4">
-          <div className="mb-2 flex items-center gap-1.5 text-[13px] text-ink-secondary">{t("voice.engine")}<VoiceScopeTag all /></div>
+          <div className="mb-2 text-[13px] text-ink-secondary">{t("voice.engine")}</div>
           <div className="grid grid-cols-4 gap-1 rounded-xl bg-inset p-1" role="radiogroup" aria-label={t("voice.engine")}>
             {([
               { value: "elevenlabs", label: t("voice.elevenlabs.label"), available: true, span: "col-span-1" },
@@ -395,7 +390,6 @@ export function VoiceSettings({
         <div className="mb-1.5 flex items-center gap-2 text-[13px] text-ink-secondary">
           <span className={cn("size-1.5 rounded-full", configured ? "bg-success" : "bg-raised-hover")} />
           <span>{t("voice.providerKey", { provider: cloudProvider.name })}</span>
-          <VoiceScopeTag all />
           {configured && <span className="text-[11px] text-success">{included ? t("keys.includedWithCloudPro") : t("voice.connected")}</span>}
         </div>
         <div className="flex gap-2">
@@ -432,7 +426,7 @@ export function VoiceSettings({
 
       {!workspaceConfigurationLocked && provider === "fish" && (
         <div className="mt-4">
-          <div className="mb-1.5 flex items-center gap-1.5 text-[13px] text-ink-secondary">{t("voice.fish.model")}<VoiceScopeTag all /></div>
+          <div className="mb-1.5 text-[13px] text-ink-secondary">{t("voice.fish.model")}</div>
           <Select
             value={tts.fishModel ?? "s2.1-pro"}
             onChange={(e) => saveFishModel(e.target.value as FishTtsModel)}
@@ -475,7 +469,6 @@ export function VoiceSettings({
         <div className="mb-1.5 flex items-center gap-2 text-[13px] text-ink-secondary">
           <span className={cn("size-1.5 rounded-full", configured ? "bg-success" : "bg-raised-hover")} />
           <span>{t("voice.chatterboxServer")}</span>
-          <VoiceScopeTag all />
           {configured && <span className="text-[11px] text-success">{t("common.saved")}</span>}
         </div>
         <div className="flex gap-2">
@@ -525,7 +518,7 @@ export function VoiceSettings({
 
       {!workspaceConfigurationLocked && provider === "gemini" && (
         <label className="mt-4 block text-[13px] text-ink-secondary">
-          <span className="flex items-center gap-1.5">{t("voice.gemini.model")}<VoiceScopeTag all /></span>
+          {t("voice.gemini.model")}
           <Select value={tts.model || "gemini-3.8-flash-lite-tts"} className="mt-2 w-full" onChange={(event) => {
             void api("/api/config", { method: "PUT", body: JSON.stringify({ tts: { model: event.target.value } }) })
               .then((status: ConfigStatus) => dispatch({ type: "configStatus", config: status }))
@@ -539,7 +532,7 @@ export function VoiceSettings({
 
       {configured && (
         <div className="mt-4">
-          <div className="mb-1.5 flex items-center gap-1.5 text-[13px] text-ink-secondary">{t("voice.title")}<VoiceScopeTag /></div>
+          <div className="mb-1.5 text-[13px] text-ink-secondary">{t("voice.title")}</div>
           <div className="flex gap-2">
             {searchable ? (
               <VoicePicker
@@ -551,7 +544,7 @@ export function VoiceSettings({
                 onQuery={setVoiceQuery}
                 onPick={pickVoice}
                 pending={addingVoice ?? undefined}
-                defaultLabel={defaultLabel}
+                defaultLabel={tts.voice ? t("voice.yourVoice", { provider: providerName }) : t("voice.pick")}
                 ariaLabel={t("voice.pickerLabel", { name: bot.name })}
               />
             ) : (
@@ -567,7 +560,9 @@ export function VoiceSettings({
                     ? t("voice.loading")
                     : usesLocalSystem
                       ? t("voice.macDefault")
-                      : defaultLabel}
+                      : tts.voice
+                        ? t("voice.yourVoice", { provider: providerName })
+                        : t("voice.pick")}
                 </option>
                 {selectedVoice && !voices.some((voice) => voice.id === selectedVoice) && (
                   <option value={selectedVoice}>{t("voice.current")}</option>
@@ -596,7 +591,7 @@ export function VoiceSettings({
           )}
           {!usesLocalSystem && (selectedVoice || tts.voice) && (
             <div data-voice-whose className="mt-1.5 text-[12px] leading-relaxed text-ink-secondary">
-              {selectedVoice ? t("voice.usesOwnKept") : t("voice.usesDefault", { name: defaultName })}
+              {selectedVoice ? t("voice.usesOwn") : t("voice.usesYours", { provider: providerName })}
             </div>
           )}
         </div>
@@ -604,7 +599,7 @@ export function VoiceSettings({
 
       <div className="mt-4 flex items-center justify-between gap-4 border-t border-hairline/40 pt-4">
         <div>
-          <div className="flex items-center gap-1.5 text-[13px] font-medium text-ink">{t("voice.readReplies")}<VoiceScopeTag /></div>
+          <div className="text-[13px] font-medium text-ink">{t("voice.readReplies")}</div>
           <div className="mt-0.5 text-[12px] leading-relaxed text-ink-secondary">
             {t("voice.readRepliesHelp")}
           </div>
@@ -618,7 +613,7 @@ export function VoiceSettings({
 
       <div className="mt-4 flex items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-1.5 text-[13px] font-medium text-ink">{t("voice.notes")}<VoiceScopeTag /></div>
+          <div className="text-[13px] font-medium text-ink">{t("voice.notes")}</div>
           <div className="mt-0.5 text-[12px] leading-relaxed text-ink-secondary">
             {t("voice.notesHelp")}
           </div>
@@ -632,7 +627,7 @@ export function VoiceSettings({
 
       {(advanced || bot.voicePlaybackRate !== undefined) && <div data-bot-voice-playback-rate className="mt-4 flex items-center justify-between gap-4">
         <div className="min-w-0">
-          <div className="flex items-center gap-1.5 text-[13px] font-medium text-ink">{t("voice.playbackRate")}<VoiceScopeTag /></div>
+          <div className="text-[13px] font-medium text-ink">{t("voice.playbackRate")}</div>
           <div className="mt-0.5 text-[12px] leading-relaxed text-ink-secondary">{t("voice.playbackRate.botHelp")}</div>
         </div>
         <Select size="sm" aria-label={t("voice.playbackRate")} value={String(bot.voicePlaybackRate ?? "")}
@@ -644,7 +639,7 @@ export function VoiceSettings({
 
       <div data-voice-every-reply className="mt-4 flex items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-1.5 text-[13px] font-medium text-ink">{t("voice.everyReply")}<VoiceScopeTag /></div>
+          <div className="text-[13px] font-medium text-ink">{t("voice.everyReply")}</div>
           <div className="mt-0.5 text-[12px] leading-relaxed text-ink-secondary">
             {bot.voiceNoteEveryReply == null
               ? t(tts?.everyReply ? "voice.everyReply.followsOn" : "voice.everyReply.followsOff")

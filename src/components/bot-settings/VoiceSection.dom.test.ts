@@ -53,7 +53,7 @@ afterEach(() => {
 describe("a bot's Live call voice in its voice settings", () => {
   it("shows the bot's own call voice and saves a new pick to the same setting the call uses", () => {
     render(openAiLive, { ...atlas, liveVoice: "cedar" });
-    expect(card()?.textContent).toContain("Live calls");
+    expect(card()?.textContent).toContain("Live call voice");
     expect(card()?.textContent).toContain("Voice for Atlas");
     expect(picker()?.value).toBe("cedar");
     picker()!.value = "marin";
@@ -64,7 +64,6 @@ describe("a bot's Live call voice in its voice settings", () => {
   it("follows the default call voice until the bot has one of the provider's own", () => {
     render(openAiLive);
     expect(picker()?.value).toBe("");
-    expect(picker()?.selectedOptions[0]?.textContent).toBe("Use default (Marin)");
     render({ ...openAiLive, provider: "gemini" }, { ...atlas, liveVoice: "cedar" });
     expect(picker()?.value).toBe("");
     expect([...picker()!.options].map((option) => option.value)).toContain("Kore");
@@ -85,7 +84,6 @@ describe("a bot's Live call voice in its voice settings", () => {
     admin = true;
     render(openAiLive);
     expect(picker()?.value).toBe("");
-    expect(picker()?.selectedOptions[0]?.textContent).toBe("Use default (OpenAI)");
     picker()!.value = "fish";
     flushSync(() => picker()!.dispatchEvent(new Event("change", { bubbles: true })));
     expect(patch).toHaveBeenLastCalledWith({ liveOverride: { provider: "fish" } });

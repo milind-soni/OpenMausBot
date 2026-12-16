@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  botsWithOwnLiveVoice, botsWithOwnReadAloudVoice, defaultVoiceName, liveDefaultVoice, livePicksVoice, liveVoiceShortName, nameList,
+  botsWithOwnLiveVoice, botsWithOwnReadAloudVoice, defaultVoiceName, liveDefaultVoice, livePicksVoice, nameList,
 } from "./voice-defaults";
 
 describe("voice defaults", () => {
@@ -37,13 +37,6 @@ describe("voice defaults", () => {
     const voices = [{ id: "v1", label: "Rachel" }];
     expect(defaultVoiceName("v1", voices, "ElevenLabs")).toBe("Rachel");
     expect(defaultVoiceName("v2", voices, "ElevenLabs")).toBe("ElevenLabs");
-  });
-
-  it("shortens a Live call voice label to its name", () => {
-    expect(liveVoiceShortName("Marin (default)")).toBe("Marin");
-    expect(liveVoiceShortName("Gleam — North American, feminine")).toBe("Gleam");
-    expect(liveVoiceShortName("Puck — upbeat (default)")).toBe("Puck");
-    expect(liveVoiceShortName("Cedar")).toBe("Cedar");
   });
 
   it("lists a few names and counts the rest", () => {

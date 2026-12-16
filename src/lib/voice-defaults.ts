@@ -37,8 +37,3 @@ export function defaultVoiceName(id: string, voices: ReadonlyArray<VoiceChoice>,
 export function nameList(names: readonly string[], limit = 3): { shown: string; more: number } {
   return { shown: names.slice(0, limit).join(", "), more: Math.max(0, names.length - limit) };
 }
-
-/** A Live call voice's name without its description or default mark: "Gleam — North American, feminine" reads "Gleam". */
-export function liveVoiceShortName(label: string): string {
-  return label.split(" — ")[0]!.replace(/\s*\(default\)$/, "");
-}

@@ -48,14 +48,13 @@ afterEach(async () => {
 });
 
 describe("the read-aloud voice for all bots", () => {
-  it("picks the default voice outside any call, says it applies to all bots, and names the bots that keep their own", async () => {
+  it("picks the default voice outside any call and names the bots that keep their own", async () => {
     fx.api.mockImplementation(async (path: string) => path === "/api/tts/voices"
       ? { voices: [{ id: "alloy", label: "Alloy" }, { id: "nova", label: "Nova" }] }
       : { tts: { ...openAiTts, voice: "nova" } });
     await show(ReadAloudDefaultVoiceSetting, { tts: openAiTts }, [bot("Atlas", { voice: "echo" }), bot("Pepper")]);
     const row = host.querySelector("[data-voice-default-read-aloud]")!;
     expect(row.textContent).toContain("Default read-aloud voice");
-    expect(row.textContent).toContain("All bots");
     expect(row.textContent).toContain("with OpenAI");
     expect(row.textContent).toContain("Bots with their own voice keep it: Atlas.");
     const select = row.querySelector("select")!;
@@ -88,7 +87,6 @@ describe("the Live call voice for all bots", () => {
     await show(LiveDefaultVoiceSetting, { live: openAiLive }, bots);
     const row = host.querySelector("[data-voice-default-live]")!;
     expect(row.textContent).toContain("Default Live call voice");
-    expect(row.textContent).toContain("All bots");
     expect(row.textContent).toContain("Bots with their own voice keep it: Atlas, Salt, Echo and 1 more.");
     const select = row.querySelector("select")!;
     expect(select.value).toBe("marin");
