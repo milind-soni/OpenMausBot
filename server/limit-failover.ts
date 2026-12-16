@@ -90,6 +90,9 @@ export interface LimitFailoverDeps {
   recheck?: () => void;
   /** This engine refused a turn because it is signed out, and has not been signed in again since. */
   signedOut?: (engine: string) => boolean;
+  /** This engine's model is held by its own limit, which a later refusal can extend past the reset this move was
+   * recorded with: the conversation stays on its backup while it is. */
+  modelHeld?: (engine: string, model: string) => boolean;
   /** The thread's model now, or null when the thread is gone. */
   threadModel: (botId: string, threadId: string) => ModelSelection | null;
   /** Switches the thread back; false when that is not allowed now (a busy thread, a permission change). */
@@ -146,6 +149,7 @@ export class LimitFailovers {
       return false;
     }
     if (row.why === "signed-out" && this.deps.signedOut?.(row.from.instanceId)) return false;
+    if (row.why !== "signed-out" && this.deps.modelHeld?.(row.from.instanceId, row.from.model)) return false;
     if (!this.deps.switchBack(row)) return false;
     this.forget(threadId);
     this.deps.note(threadId, backLine(this.deps.engineName(row.from.instanceId), row.why), row.why === "signed-out" ? { key: "chat.notice.failoverSignedInAgain", params: { engine: this.deps.engineName(row.from.instanceId) } } : undefined);
