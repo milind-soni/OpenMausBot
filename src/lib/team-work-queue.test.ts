@@ -19,6 +19,41 @@ const makeGroup = (overrides: Partial<Group> & { id: string; name: string }): Gr
 } as Group);
 
 describe("team-work-queue", () => {
+  it("uses the delivered mention even when the thread is unloaded, and distinguishes namesakes", () => {
+    const groups = [makeGroup({ id: "g", name: "Launch", threadId: "current",
+      messages: [{ id: "1", at: 5, role: "user", kind: "text", text: "@Maya Singh please review" }],
+      tasks: [
+        { threadId: "current", createdAt: 1, title: "Check", unread: true },
+        { threadId: "old", createdAt: 2, title: "Release" },
+        { threadId: "other", createdAt: 3, title: "Ship", owner: { id: "p2", name: viewer.name, email: "someone@acme.com" } },
+      ],
+    })];
+    const input = { groups, bots: [], pendingQueued: {}, viewer };
+    expect(buildMyWorkQueue({ ...input, mentions: new Set(["old"]) }).map(row => row.title)).toEqual(["Release"]);
+    expect(buildMyWorkQueue({ ...input, mentions: new Set() })).toEqual([]);
+  });
+
+  it("shows the blocker on assigned work and drops finished items even when the room thread stays open", () => {
+    const groups = [makeGroup({ id: "g", name: "Launch", tasks: [
+      { threadId: "publish", title: "Post", createdAt: 2, owner: { id: "p", ...viewer } },
+    ] })];
+    const input = { groups, bots: [], pendingQueued: {}, viewer };
+    expect(buildMyWorkQueue({ ...input, work: new Map([["publish", { kind: "stopped", label: "Blocked by approval" }]]) })[0]?.preview).toBe("Blocked by approval");
+    expect(buildMyWorkQueue({ ...input, work: new Map([["publish", { kind: "done", label: "Done" }]]) })).toEqual([]);
+  });
+
+  it("follows the current assignee and leaves another person's review out of my work", () => {
+    const groups = [makeGroup({ id: "g", name: "Launch", tasks: [
+      { threadId: "draft", title: "Post", createdAt: 2 },
+      { threadId: "review", title: "Review", createdAt: 3, activity: "waiting-on-you" },
+    ] })];
+    const rows = buildMyWorkQueue({ groups, bots: [], pendingQueued: {}, viewer, work: new Map([
+      ["draft", { kind: "needs", label: "Needs you" }],
+      ["review", { kind: "needs", someoneElse: true, label: "Needs Mira" }],
+    ]) });
+    expect(rows.map(row => row.title)).toEqual(["Post"]);
+  });
+
   it("matches viewer by email, display name, or @handle", () => {
     expect(matchesViewer("maya@acme.com", viewer)).toBe(true);
     expect(matchesViewer("MAYA PATEL", viewer)).toBe(true);

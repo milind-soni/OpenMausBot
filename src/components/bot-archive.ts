@@ -26,15 +26,15 @@ export function announceArchiveNotice(notice: ArchiveNotice | null): boolean {
   return listeners.size > 0;
 }
 
-/** A Chief of Staff its delete dialog offers to archive instead, keeping its chats: never the place's own MausBot, and
- * never the last active bot. */
-export function archivableChief(bots: readonly Bot[], id: string): Bot | undefined {
+/** A bot its delete dialog offers to archive instead, keeping its chats: any active bot, a Chief of Staff too, but never
+ * the place's own MausBot, and never the last active bot. */
+export function archivableInstead(bots: readonly Bot[], id: string): Bot | undefined {
   const active = bots.filter((candidate) => !candidate.hidden);
-  return active.length > 1 ? active.find((candidate) => candidate.id === id && candidate.chiefOfStaff && !candidate.defaultBot) : undefined;
+  return active.length > 1 ? active.find((candidate) => candidate.id === id && !candidate.defaultBot) : undefined;
 }
 
 /**
- * Archives a bot already checked with currentArchivableBot (or archivableChief), moves to another bot when it was the open one, and reports
+ * Archives a bot already checked with currentArchivableBot (or archivableInstead), moves to another bot when it was the open one, and reports
  * through `notify`: nothing first, then the Undo notice or the error.
  */
 export async function archiveBotWithNotice(bot: Bot, context: {

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -110,6 +110,57 @@ describe("OpenCode catalog", () => {
     await expect(canRunOpenCode({}, "counting-opencode", discover)).resolves.toBe(true);
 
     expect(discover).toHaveBeenCalledOnce();
+  });
+
+  it("shares pending and settled setup checks only for equivalent provider environments", async () => {
+    resetOpenCodeModelCache();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(0);
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    const load = vi.fn(async (env: Record<string, string | undefined>) => {
+      await pending;
+      if (env.NANO_GPT_API_KEY === "fixture-b") throw new Error("offline");
+      return catalog("provider/a");
+    });
+    const a = { HOME: tmpdir(), NANO_GPT_API_KEY: "fixture-a" };
+    const b = { ...a, NANO_GPT_API_KEY: "fixture-b" };
+    const ready = (env: typeof a, allow = ["HOME", "NANO_GPT_API_KEY"]) => canRunOpenCode(env, FAKE_CLI, load, allow);
+    try {
+      const first = ready(b);
+      clock.mockReturnValue(40_000);
+      const checks = [first, ready(a), ready({ NANO_GPT_API_KEY: a.NANO_GPT_API_KEY, HOME: a.HOME }, ["NANO_GPT_API_KEY", "HOME"]), ready(b)];
+      release();
+      expect(await Promise.all(checks)).toEqual([false, true, true, false]);
+      clock.mockReturnValue(69_999);
+      expect(await ready(a)).toBe(true);
+      expect(await ready(b)).toBe(false);
+      expect(load).toHaveBeenCalledTimes(2);
+      clock.mockReturnValue(70_000);
+      expect(await ready(b)).toBe(false);
+      expect(load).toHaveBeenCalledTimes(3);
+      resetOpenCodeModelCache();
+      expect(await ready(b)).toBe(false);
+      expect(load).toHaveBeenCalledTimes(4);
+    } finally {
+      release();
+      clock.mockRestore();
+      resetOpenCodeModelCache();
+    }
+  });
+
+  it("checks readiness again for a different config, login or boxed provider allowance", async () => {
+    resetOpenCodeModelCache();
+    const env = { HOME: tmpdir(), NANO_GPT_API_KEY: "fixture" };
+    const load = vi.fn(async () => ({ default: "", options: [] }));
+    const cli = "configured-opencode";
+    await canRunOpenCode(env, cli, load);
+    for (const change of [
+      { XDG_DATA_HOME: "data" }, { XDG_CONFIG_HOME: "config" }, { OPENCODE_CONFIG: "other.json" },
+      { OPENCODE_CONFIG_CONTENT: '{"model":"provider/other"}' }, { OPENCODE_AUTH_CONTENT: '{"provider":{"key":"fixture"}}' },
+    ]) await canRunOpenCode({ ...env, ...change }, cli, load);
+    await canRunOpenCode(env, cli, load, ["NANO_GPT_API_KEY"]);
+    expect(load).toHaveBeenCalledTimes(7);
+    resetOpenCodeModelCache();
   });
 
   it("accepts header-only output from older CLIs and rejects malformed lines", () => {
@@ -821,14 +872,16 @@ describe("OpenCode catalog discovery from the ACP session", () => {
     const scratch = mkdtempSync(join(tmpdir(), "omb-opencode-go-hold-"));
     try {
       const goEnv = {
-        ...process.env, HOME: scratch,
+        ...process.env, HOME: scratch, XDG_DATA_HOME: scratch, FAKE_ACP_MODELS_FILE: join(scratch, "models"),
         OPENCODE_AUTH_CONTENT: JSON.stringify({ "opencode-go": { access: "tok", type: "oauth" } }),
       };
-      const full = await discoverOpenCodeModels({ ...goEnv, FAKE_ACP_MODELS: "opencode/big-pickle,opencode-go/minimax-m3" }, FAKE_CLI);
+      writeFileSync(goEnv.FAKE_ACP_MODELS_FILE, "opencode/big-pickle,opencode-go/minimax-m3");
+      const full = await discoverOpenCodeModels(goEnv, FAKE_CLI);
       expect(full.options.some((option) => option.id === "opencode-go/minimax-m3")).toBe(true);
       // OpenCode 2's shared service can answer before its catalog refetch has reached Go: the partial read keeps the
       // earlier Go models instead of hiding the provider.
-      const partial = await discoverOpenCodeModels({ ...goEnv, FAKE_ACP_MODELS: "opencode/big-pickle" }, FAKE_CLI);
+      writeFileSync(goEnv.FAKE_ACP_MODELS_FILE, "opencode/big-pickle");
+      const partial = await discoverOpenCodeModels({ ...goEnv }, FAKE_CLI);
       expect(partial.options.map((option) => option.id)).toEqual(["opencode/big-pickle", "opencode-go/minimax-m3"]);
       // Saved for the next start as unconfirmed, so that start reads the catalog again.
       const cacheId = `opencode-go-hold-${process.pid}`;
@@ -838,12 +891,34 @@ describe("OpenCode catalog discovery from the ACP session", () => {
       } finally {
         rmSync(startupModelCachePath(cacheId)!, { force: true });
       }
-      // Without a Go login on file the same partial listing is taken as it is.
-      const loggedOut = await discoverOpenCodeModels({ ...process.env, HOME: scratch, FAKE_ACP_MODELS: "opencode/big-pickle" }, FAKE_CLI);
+      const other = await discoverOpenCodeModels({ ...goEnv, OPENCODE_AUTH_CONTENT: JSON.stringify({ "opencode-go": { key: "other" } }) }, FAKE_CLI);
+      expect(other.options.map((option) => option.id)).toEqual(["opencode/big-pickle"]);
+      const loggedOut = await discoverOpenCodeModels({ ...goEnv, OPENCODE_AUTH_CONTENT: "" }, FAKE_CLI);
       expect(loggedOut.options.map((option) => option.id)).toEqual(["opencode/big-pickle"]);
     } finally {
       await removeTempDir(scratch);
     }
+  });
+
+  it("retains partial Go models only until the key in the same auth file rotates", async () => {
+    const scratch = mkdtempSync(join(tmpdir(), "omb-go-rotation-"));
+    try {
+      const env = { ...process.env, HOME: scratch, XDG_DATA_HOME: scratch, OPENCODE_AUTH_CONTENT: "", FAKE_ACP_MODELS_FILE: join(scratch, "models") };
+      const auth = join(scratch, "opencode", "auth.json");
+      mkdirSync(dirname(auth));
+      const login = (key: string) => {
+        writeFileSync(auth, JSON.stringify({ "opencode-go": { type: "api", key } }));
+        utimesSync(auth, 1000, 1000);
+      };
+      const read = async () => (await discoverOpenCodeModels(env, FAKE_CLI)).options.map((option) => option.id);
+      login("fixture-a");
+      writeFileSync(env.FAKE_ACP_MODELS_FILE, "opencode/big-pickle,opencode-go/minimax-m3");
+      expect(await read()).toEqual(["opencode/big-pickle", "opencode-go/minimax-m3"]);
+      writeFileSync(env.FAKE_ACP_MODELS_FILE, "opencode/big-pickle");
+      expect(await read()).toEqual(["opencode/big-pickle", "opencode-go/minimax-m3"]);
+      login("fixture-b");
+      expect(await read()).toEqual(["opencode/big-pickle"]);
+    } finally { await removeTempDir(scratch); }
   });
 
   it("offers each model's efforts on OpenCode 2, where only its ACP session names them", async () => {
@@ -1576,6 +1651,11 @@ describe("OpenCode session variants", () => {
       expect((await f.run({ variant })).done).toMatchObject({ ok: true });
       expect(JSON.parse(readFileSync(`${f.dump}.selection.json`, "utf8"))).toMatchObject({ sessionId: "fake-acp-session", variant });
     }
+    const unchanged = await f.run({ variant: "default" });
+    expect(unchanged.done).toMatchObject({ ok: true });
+    expect(unchanged.events.filter((event) => event.type === "session.model-variants")).toMatchObject([
+      { model, variants: { currentValue: "default" } },
+    ]);
     expect(f.calls().map((entry) => entry.params)).toEqual(["high", "low", "default"].map((value) => (
       { sessionId: "fake-acp-session", configId: "effort", value }
     )));
@@ -1583,7 +1663,9 @@ describe("OpenCode session variants", () => {
 
   it.each(["FAKE_ACP_VARIANT_STICKS", "FAKE_ACP_EMPTY_VARIANT_ACK"])("requires confirmation when %s", async (flag) => {
     const f = await fixture({ [model]: variantConfig(["low", "high"]) }, { [flag]: "1" });
-    expect((await f.run({ variant: "high" })).done).toMatchObject({ ok: false });
+    const { done, events } = await f.run({ variant: "high" });
+    expect(done).toMatchObject({ ok: false });
+    expect(events.some((event) => event.type === "session.model-variants" && event.variants.currentValue === "high")).toBe(false);
     expect(f.prompted()).toBe(false);
   });
 

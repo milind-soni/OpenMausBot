@@ -125,7 +125,16 @@ describe("Boat create idempotency", () => {
         if (url.pathname === `/api/v1/sandboxes/${boxId()}` && req.method === "DELETE") {
           deletedBoats.push(boxId());
           res.writeHead(202);
-          return res.end(JSON.stringify({ ok: true }));
+          return res.end(JSON.stringify({
+            ok: true,
+            type: "sandbox.deleting",
+            operation: {
+              id: "bdop_0123456789abcdef0123456789abcdef",
+              kind: "sandbox",
+              targetId: boxId(),
+              status: "completed",
+            },
+          }));
         }
         res.writeHead(404).end(JSON.stringify({ ok: false, message: `unexpected ${req.method} ${url.pathname}` }));
       });

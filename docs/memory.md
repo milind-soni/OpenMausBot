@@ -401,8 +401,12 @@ editing.* **Reload** shows the bot's version and keeps your draft under the
 editor so nothing you typed is lost; **Overwrite with mine** saves yours over it.
 Either way the change is in the journal and can be undone.
 
-Daily logs are read-only in the panel (they are the bot's own record) but can
-be deleted. `MEMORY.md` can be emptied but never deleted — the bot expects it
+Daily logs can be edited and deleted too. A bot adds to its log after every
+turn, so lines that arrived while you were editing are kept and saved with your
+edit. If anything else in the log changed, nothing is saved and there is no
+overwrite. A log that grew past the 256 KB cap can be saved once your edit makes
+it smaller; a request is still limited to about 1 MB, and Undo cannot put a log
+back over the cap. `MEMORY.md` can be emptied but never deleted — the bot expects it
 to exist. Topic names are one file name under `memory/`: letters, numbers,
 spaces, dots and dashes, ending in `.md`. Nothing nested, nothing starting
 with a dot.
@@ -451,9 +455,13 @@ record the bot could edit would not be a record.
 
 Each row says who (bot, person, or import), how (in Settings, during a task,
 from which chat, changed outside the app, undo), which file, when, the
-before/after hashes, a short diff, and the full earlier text so **Undo** can put
-the file back without anything else. Undo is itself a journaled change, so it
-can be undone in turn. Two kinds of row cannot be undone and say so: one
+before/after hashes, a short diff, and the full earlier text. **Undo** takes back
+that one change and keeps everything written later. It writes nothing and says
+why when a later change touched the same lines or changed the heading a
+removed line sat under, when a line it would restore has
+already been added again, when a deleted file or an edit made elsewhere gets in
+the way, or when the change is no longer in the file. Undo is itself a journaled
+change, so it can be undone in turn. Two kinds of row cannot be undone and say so: one
 whose earlier text contained a credential (the stored copy is redacted, and
 restoring it would write the redaction marker into the bot's memory), and one
 whose earlier text was too large to keep.
@@ -506,7 +514,7 @@ free form, or one you rewrite by hand, works the same.
 | `PUT` | `/api/bots/:id/memory/file` | `{ path, text, expectedHash? }` — `409` with the current text when the hash no longer matches. |
 | `DELETE` | `/api/bots/:id/memory/file?path=` | Removes a topic or log; refuses `MEMORY.md`. |
 | `GET` | `/api/bots/:id/memory/journal?limit=` | Recent changes, newest first. |
-| `POST` | `/api/bots/:id/memory/journal/:entryId/revert` | Puts the file back to that row's earlier text. |
+| `POST` | `/api/bots/:id/memory/journal/:entryId/revert` | Takes back that row's change and keeps later ones; `409` when the two cannot be separated. |
 | `POST` | `/api/bots/:id/memory/open` | `{ target: "obsidian" \| "folder" }` — opens the folder on this computer; loopback only. |
 | `GET`, `PUT`, `DELETE` | `/api/bots/:id/memory/thread/:threadId` | One conversation's notes, with `scoped`: whether its saves go there. `PUT` takes `{ text, expectedHash? }`; `409` as above. Not journaled. |
 | `GET` | `/api/bots/:id/memory/upkeep` | Whether upkeep is on, whether the engine can run the model steps, and the last tidy-up and capture. |

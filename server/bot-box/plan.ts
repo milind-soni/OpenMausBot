@@ -23,7 +23,7 @@
 //     routes of this server). Nothing else on the server's loopback is reachable. A box that waits for a sign-in callback
 //     also dials out to one more socket, through which the server reaches the box's own loopback, never the other way.
 import { statSync } from "node:fs";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { isLayerId } from "../audience.ts";
 
@@ -158,10 +158,10 @@ export const RELAY_SOCKET_NAME = "relay";
 export const BOX_HOSTNAME = "omb-box";
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
 
-/** `child` is `parent` or below it. */
+/** `child` is `parent` or below it. A name like `..custom` is an ordinary segment, not a traversal out. */
 export function under(child: string, parent: string): boolean {
   const rel = relative(parent, child);
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+  return rel === "" || (!(rel === ".." || rel.startsWith(`..${sep}`)) && !isAbsolute(rel));
 }
 
 /** The bot and conversation of a task workspace (`<data>/task-workspaces/<bot>/<thread>`), or null. */
@@ -171,16 +171,20 @@ export function taskWorkspaceIds(cwd: string, dataDir: string): { botId: string;
   return { botId: rel[0]!, threadId: rel[1]! };
 }
 
-/** The conversation whose uploads a box in `cwd` sees: a conversation folder's own, or for a turn working in its bot's own
- * folder (workspaces/<bot>: a room, a bot whose folder is its own), that turn's conversation. Null for any other folder. */
+export function isTurnProjectFolder(cwd: string, dataDir: string, botId: string): boolean {
+  const workspaces = join(dataDir, "workspaces");
+  return !under(cwd, join(dataDir, "task-workspaces")) && cwd !== workspaces &&
+    (dirname(cwd) !== workspaces || cwd === join(workspaces, botId));
+}
+
+/** A task workspace identifies its own conversation. Project and bot folders need the server's turn identity. */
 export function uploadsConversation(cwd: string, dataDir: string, turn?: { botId: string; threadId: string } | null): { botId: string; threadId: string } | null {
   const ids = taskWorkspaceIds(cwd, dataDir);
   if (ids || !turn || !ID.test(turn.botId) || !ID.test(turn.threadId)) return ids;
-  return cwd === join(dataDir, "workspaces", turn.botId) ? { botId: turn.botId, threadId: turn.threadId } : null;
+  return isTurnProjectFolder(cwd, dataDir, turn.botId) ? { botId: turn.botId, threadId: turn.threadId } : null;
 }
 
-/** The conversation whose uploads a box for `request` sees: its conversation folder's, or for a turn in its bot's own
- * folder, that turn's (`request.conversationFolder`, of the same bot). Null for any other box. */
+/** Outside a task workspace, only a conversation folder belonging to the requested bot can supply uploads. */
 export function boxUploadsConversation(request: BoxRequest, dataDir: string): { botId: string; threadId: string } | null {
   const cwd = request.cwd ? resolve(request.cwd) : null;
   if (!cwd) return null;
@@ -333,8 +337,7 @@ export function planBox(setup: BoxSetup, request: BoxRequest, signIns?: SignInMa
     mounts.push({ kind: mutate.has("engines-rw") ? "bind" : "ro", source: engines, target: engines, optional: true });
   }
   // The person's uploads for this conversation, after every read-write line: readable, but never writable or swappable.
-  // A turn in its bot's own folder sees only its own conversation's: a process there is never shared with another
-  // conversation (procs.ts sharedBoxScope), so this holds for one started for several of them too.
+  // Outside task workspaces a process serves only one conversation, even when the engine supports sharing.
   const uploadsOf = boxUploadsConversation(request, dataDir);
   if (uploadsOf) {
     const shown = scoped ? [...scoped.rw, ...scoped.ro].filter((id) => ID.test(id)).map((id) => boxUploadsDir(dataDir, threads!, id))

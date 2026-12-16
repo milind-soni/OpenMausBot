@@ -7,7 +7,7 @@ import { closeSync, constants, lstatSync, mkdirSync, openSync, realpathSync, wri
 import { dirname, isAbsolute, relative, resolve as resolvePath, sep } from "node:path";
 
 import { OTHER_COMPUTER, STDERR_TAIL_CHARS, STDOUT_TAIL_CHARS, UNKNOWN_PROCESS } from "../cloud-computer-background.ts";
-import { appToolCall } from "../connector-app-tools.ts";
+import { appToolCall, AppToolRefused } from "../connector-app-tools.ts";
 import { toolData } from "../connected-reads.ts";
 import { killCliTree, spawnCli } from "../procs.ts";
 import { unsafeFileNameProblem } from "../skill-folder.ts";
@@ -339,7 +339,14 @@ export function createExecutors(context: ExecutorContext): StepExecutors {
     shell: (input) => (input.where === "vm" ? runOnVm(context, input) : runInBox(context, input)),
     job: createJobs(context),
     async app(input) {
-      const { slug, frame } = appFrame(input.tool, input.args, input.account, rpcId());
+      let call: ReturnType<typeof appFrame>;
+      try {
+        call = appFrame(input.tool, input.args, input.account, rpcId());
+      } catch (error) {
+        if (error instanceof AppToolRefused) return { ok: false, error: error.message };
+        throw error;
+      }
+      const { slug, frame } = call;
       const answer = await context.internal("connectors", "/api/internal/connectors/mcp", frame, input.signal);
       if (!answer.ok) return { ok: false, error: String(answer.body.error ?? "the app call was refused") };
       if (Buffer.byteLength(JSON.stringify(answer.body)) > input.maxBytes) return tooLarge(input.maxBytes);

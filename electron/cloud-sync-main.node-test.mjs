@@ -109,3 +109,65 @@ test("a folder added on the Files page is lent, read only, and Stop sharing take
   await handlers.get("files:stop")({}, shared.shared[0].id);
   assert.equal(saves.at(-1), "revoked", "it was all that was lent");
 });
+
+test("My Cloud's own page shares a folder only through main's picker and main's question, and learns just its name", async (t) => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "omb-files-cloud-")));
+  const picked = join(dir, "home", "Clients");
+  mkdirSync(picked, { recursive: true });
+  const handlers = new Map(), asked = [];
+  let pick = { canceled: false, filePaths: [picked] }, answer = 1, page = "local";
+  const installed = installCloudFiles({
+    app: { getPath: (name) => join(dir, name) }, ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) },
+    dialog: { showOpenDialog: async () => pick, showMessageBox: async (box) => { asked.push(box.message); return { response: answer }; } },
+    shell: { trashItem: async () => {} }, powerMonitor: { on: () => {} }, fetch: async () => { throw new Error("offline"); },
+    localWorkspaceOnly: (_channel, handler) => handler, cloudPage: () => page, send: () => {}, cloudOrigin: () => null,
+    cloudAccount: () => ({ openDashboard: async () => {}, state: () => ({}) }), localDataDir: join(dir, "home", ".openmausbot"),
+    t: (key, values) => `${key}${values?.name ? `:${values.name}` : ""}`,
+  });
+  // Close before removing: Windows will not delete a folder whose Files database is still open.
+  t.after(() => { installed.close(); rmSync(dir, { recursive: true, force: true }); });
+  const share = handlers.get("files:share-from-cloud");
+  for (page of ["local", null]) await assert.rejects(share({}), /only available on My Cloud's page/);
+  page = "cloud";
+  assert.equal(await share({}), null, "the person said no");
+  assert.deepEqual(asked, ["native.files.share.title:Clients"]);
+  assert.equal((await handlers.get("files:state")({})).shared.length, 0);
+  answer = 0;
+  assert.deepEqual(await share({}), { name: "Clients" });
+  assert.deepEqual((await handlers.get("files:state")({})).shared.map((folder) => folder.pcPath), [picked]);
+  assert.deepEqual(await share({}), { refusal: "already-shared" });
+  pick = { canceled: true, filePaths: [] };
+  assert.equal(await share({}), null);
+  assert.equal(asked.length, 2, "a refused or cancelled pick asks nothing");
+});
+
+test("My Cloud's page gets one picker at a time, on the app's window", async (t) => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "omb-files-cloud-one-")));
+  const picked = join(dir, "home", "Clients");
+  mkdirSync(picked, { recursive: true });
+  const handlers = new Map(), parents = [], appWindow = { id: "app" };
+  let release;
+  const installed = installCloudFiles({
+    app: { getPath: (name) => join(dir, name) }, ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) },
+    dialog: {
+      showOpenDialog: async (...args) => { parents.push(args.length > 1 ? args[0] : null); await new Promise((resolve) => { release = resolve; }); return { canceled: false, filePaths: [picked] }; },
+      showMessageBox: async (...args) => { parents.push(args.length > 1 ? args[0] : null); return { response: 1 }; },
+    },
+    shell: { trashItem: async () => {} }, powerMonitor: { on: () => {} }, fetch: async () => { throw new Error("offline"); },
+    localWorkspaceOnly: (_channel, handler) => handler, cloudPage: () => "cloud", parentWindow: () => appWindow, send: () => {}, cloudOrigin: () => null,
+    cloudAccount: () => ({ openDashboard: async () => {}, state: () => ({}) }), localDataDir: join(dir, "home", ".openmausbot"),
+    t: (key) => key,
+  });
+  t.after(() => { installed.close(); rmSync(dir, { recursive: true, force: true }); });
+  const share = handlers.get("files:share-from-cloud");
+  const first = share({});
+  await new Promise((resolve) => setImmediate(resolve));
+  await assert.rejects(share({}), /already open/, "a second ask while the picker is open is refused");
+  release();
+  assert.equal(await first, null, "the person said no");
+  assert.deepEqual(parents, [appWindow, appWindow], "the picker and the question both sit on the app's window");
+  const again = share({});
+  await new Promise((resolve) => setImmediate(resolve));
+  release();
+  assert.equal(await again, null, "once the first is done, the page may ask again");
+});

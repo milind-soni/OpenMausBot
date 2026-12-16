@@ -219,6 +219,10 @@ export function createCheckBacks(deps: CheckBackDeps) {
       return live().filter((record) => record.botId === botId && record.threadId === threadId && record.startingAt === undefined)
         .sort((a, b) => a.dueAt - b.dueAt).map((record) => ({ ...record }));
     },
+    /** Pending ones in all of the bot's conversations. */
+    forBot(botId: string): CheckBackRecord[] {
+      return live().filter((record) => record.botId === botId && record.startingAt === undefined).map((record) => ({ ...record }));
+    },
     /** The bot's conversations with one pending. */
     threads(botId: string): string[] {
       return live().filter((record) => record.botId === botId && record.startingAt === undefined).map((record) => record.threadId);

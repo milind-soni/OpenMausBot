@@ -159,7 +159,7 @@ describe("a usage-limit refusal", () => {
     type: "assistant", error: "rate_limit", is_api_error_message: true, api_error: "usage_limit_reached",
     message: { model: "<synthetic>", content: [{ type: "text", text: said }] },
   };
-  const limitError: RuntimeEvent = { ...base, type: "runtime.error", message: "This Claude account has reached its 5-hour limit, which resets Oct 19, 3:40 PM (UTC).", limitResetsAt: 1_760_888_400_000 };
+  const limitError: RuntimeEvent = { ...base, type: "runtime.error", message: "Your Claude 5-hour limit is used up. It resets Oct 19, 3:40 PM (UTC).", limitResetsAt: 1_760_888_400_000 };
   const quota: RuntimeEvent = { ...base, type: "turn.completed", ok: false, stopReason: "quota", cost: null };
   const refuse = (f: ReturnType<typeof fixture>) => {
     f.recovery.frame("thread", { type: "rate_limit_event" });

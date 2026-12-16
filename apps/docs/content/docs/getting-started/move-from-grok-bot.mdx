@@ -53,14 +53,16 @@ Choose **Copy the message**, then paste it into your Bot's chat in Grok Bot and 
 
 The message asks the Bot to write its whole setup as one file named `grok-bot-export-<its name>.json`: in your Downloads folder if it can write to your computer, otherwise attached to its reply, or as a JSON block in the reply. It also asks the Bot for a handover note, saying what it is working on and where each piece stands, and asks it to change nothing, to leave out keys and passwords, and to say what it couldn't read instead of guessing.
 
-If the setup is too long for one message, the Bot splits it into several parts. Bring back all of them: MausBot puts them together.
+If the setup is too long for one message, the Bot splits it into several parts. Bring back all of them: MausBot puts them together. When a Bot that can't attach files sends its parts over several replies, write to it after each one to get the next, then save each reply that holds a part as its own `.txt` file and choose all of them at once: pasting the replies one by one does not put the parts together.
+
+**Moving several Bots?** Choose **Copy the message for all Bots** instead, and send it to any one of your Bots. It asks that Bot to write the same file for itself and for each other Bot in your account whose setup it can read, one file per Bot, and to end its reply with the names of any Bots it couldn't read. Send each of those the message for one Bot. Which Bots one Bot can read is up to Grok Bot, so check the names under *Found in Downloads* or *What would come over* against your list of Bots.
 
 ### 3. Bring back what it wrote
 
 Any of these works:
 
 - **Paste** the Bot's whole reply into the box. Text around the JSON is fine, and so are the curly quotes and trailing commas a chat window adds.
-- **Choose a file**, or drop it on the dialog: the `.json`, `.md` or `.txt` file the Bot made, up to 4 MB.
+- **Choose a file**, or drop it on the dialog: the `.json`, `.md` or `.txt` file the Bot made, up to 4 MB. For the message for all Bots, or a Bot whose parts came over several replies, choose or drop all its files at once.
 - **On the desktop app, with your bots on this computer:** MausBot looks in your Downloads folder for files named `grok-bot-export…` and shows *Found in Downloads* with the Bots' names. Choose **Use these**. It looks again whenever you come back to the window, so you can send the message to several Bots, then bring them all in at once.
 
 Then choose **Continue**.
@@ -122,7 +124,7 @@ If you moved Bots into MausBot on this computer before you had MausBot Cloud, yo
 
 Only while **Move from Grok Bot** is open in the desktop app, and only when your bots live on this computer:
 
-- files named `grok-bot-export…` (`.json`, `.md` or `.txt`) in your Downloads folder, up to 20 of them;
+- files named `grok-bot-export…` (`.json`, `.md` or `.txt`) in your Downloads folder, the newest 100 of them, each up to 4 MB and 16 MB in all. When there are more, or one is larger or can't be opened, the dialog names the files it left unread and moves nothing from Downloads, since a Bot may be missing a part: take the named files, or some Bots' files, out (each Bot's parts together), or choose one Bot's files yourself;
 - the names of your Bots, from the list the Grok Bot app keeps on this computer, to show *Your Bots on this computer*;
 - when you choose **Import**, the chat the Grok Bot app keeps for each Bot you move, and no other.
 
@@ -133,7 +135,7 @@ It never opens Grok Bot's sign-in files or cookies, or the chat of a Bot you are
 | MausBot says | What to do |
 | --- | --- |
 | *That doesn't look like what your Bot writes.* | Copy the Bot's whole reply, or choose the file it made. |
-| *Your Bot's reply looks cut off.* | Ask the Bot to send the rest as another message in the same shape, then paste both. |
+| *Your Bot's reply looks cut off.* | A document in it never ends. Ask the Bot to send that document again in a new message, split into smaller complete documents if it doesn't fit in one. Then bring in the complete documents and the new ones together, in one paste or one choice of files: a Bot that has already moved doesn't take parts brought in later, so bringing in only the complete ones first would leave it without the rest. |
 | *That's larger than 4 MB.* | Ask the Bot to split it into several messages. |
 | *This has passwords or keys in it, so nothing was read.* | Ask the Bot to write it again without them. |
 | *This was written for a newer OpenMausBot.* | Update MausBot, then try again. |

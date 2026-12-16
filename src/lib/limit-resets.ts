@@ -50,10 +50,12 @@ export async function releaseLimit(engine: string): Promise<void> {
 /** When the server last read the engines' usage; 0 before any read. */
 export const limitsCheckedAt = () => report?.checkedAt ?? 0;
 
-/** Every engine's limit, kept fresh while something on screen shows it. */
-export function useEngineLimits(): EngineLimit[] {
+/** Every engine's limit, kept fresh while something on screen shows it. `enabled` false reads nothing: another place's
+ * engine is never this computer's to ask about. */
+export function useEngineLimits(enabled = true): EngineLimit[] {
   const [engines, setEngines] = useState<EngineLimit[]>(() => report?.engines ?? []);
   useEffect(() => {
+    if (!enabled) return;
     const listener = (next: EngineLimitsReport) => setEngines(next.engines);
     listeners.add(listener);
     if (report) setEngines(report.engines);
@@ -82,7 +84,7 @@ export function useEngineLimits(): EngineLimit[] {
         }
       }
     };
-  }, []);
+  }, [enabled]);
   return engines;
 }
 
@@ -100,7 +102,7 @@ export function limitLine(limit: EngineLimit, now = Date.now(), separator = " ·
   return limit.resetsAt !== null && limit.resetsAt > now ? `${used}${separator}${t("limits.resets", { time: resetTime(limit.resetsAt, now) })}` : used;
 }
 
-/** An engine whose windows are its own, so its reset is the engine's; Antigravity's are Gemini's alone, shown only. */
+/** An engine whose windows are its own, so its reset is the engine's; Antigravity's are one model group's each, shown only. */
 export const timesEngineReset = (limit: EngineLimit) => !limit.meter;
 
 export const nearLimitEngines = (engines: readonly EngineLimit[]) => engines.filter((limit) => timesEngineReset(limit) && nearLimit(limit));
@@ -134,6 +136,8 @@ export interface UsageRow {
   left: number;
   resetsAt: number | null;
   tone: UsageTone;
+  /** The window's own allowance when it is not the whole engine's (LimitWindowUsage.meter). */
+  meter?: string;
 }
 
 /** One row per window the engine reported, or the deciding window alone from a server that sends no list. A blocked
@@ -141,12 +145,27 @@ export interface UsageRow {
 export function usageRows(limit: EngineLimit): UsageRow[] {
   const windows = limit.windows?.length ? limit.windows : reportsUsage(limit)
     ? [{ window: limit.window ?? "other", usedPercent: limit.usedPercent ?? 100, resetsAt: limit.resetsAt }] : [];
-  const deciding = windows.some((entry) => entry.window === limit.window) ? limit.window : windows[0]?.window;
-  return windows.map((entry) => {
-    const refused = limit.blocked && entry.window === deciding;
+  const matched = windows.findIndex((entry) => entry.window === limit.window && (!limit.meter || entry.meter === limit.meter));
+  const deciding = matched >= 0 ? matched : 0;
+  return windows.map((entry, index) => {
+    const refused = limit.blocked && index === deciding;
     const tone = refused ? "out" : usageTone({ usedPercent: entry.usedPercent, blocked: false });
-    return { window: entry.window, left: tone === "out" ? 0 : Math.max(0, 100 - Math.round(entry.usedPercent)), resetsAt: refused ? limit.resetsAt : entry.resetsAt, tone };
+    const meter = "meter" in entry ? entry.meter : undefined;
+    return { window: entry.window, left: tone === "out" ? 0 : Math.max(0, 100 - Math.round(entry.usedPercent)), resetsAt: refused ? limit.resetsAt : entry.resetsAt, tone, ...(meter ? { meter } : {}) };
   });
+}
+
+export type LeftTone = "plenty" | "some" | "low" | "out";
+
+/** How a share left reads on the gauges and the model button's outline: low from 30% down, out from 10% down. */
+export const leftTone = (left: number): LeftTone => (left <= 10 ? "out" : left <= 30 ? "low" : left < 70 ? "some" : "plenty");
+
+const DAY_MS = 24 * 60 * 60_000;
+
+/** The weekly gauge's lit blocks of seven: whole days until the reset, or the share left when no reset is known. */
+export function weekBlocks(row: Pick<UsageRow, "left" | "resetsAt">, now = Date.now()): number {
+  const lit = row.resetsAt === null ? Math.round((row.left * 7) / 100) : Math.ceil((row.resetsAt - now) / DAY_MS);
+  return Math.max(0, Math.min(7, lit));
 }
 
 /** "5-hour", or "Gemini 5-hour" when the windows measure one allowance of the engine's (EngineLimit.meter). */
