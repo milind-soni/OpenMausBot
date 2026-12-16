@@ -32,6 +32,13 @@ describe("after an app restart", () => {
       vi.advanceTimersByTime(4_000);
       expect(kicks).toHaveLength(2);
       expect(kicks).not.toContain(-1);
+      armBackground([{ id: "restart-a", createdAt: 1_000 }], 13_000, 10_000, () => kicks.push(-1));
+      vi.advanceTimersByTime(100);
+      expect(kicks, "still waiting: its deadline was looked at once").not.toContain(-1);
+      armBackground([], 13_100, 10_000, () => kicks.push(-1));
+      armBackground([{ id: "restart-a", createdAt: 20_000 }], 21_000, 10_000, () => kicks.push(99));
+      vi.advanceTimersByTime(10_050);
+      expect(kicks, "work that ended is forgotten, so the set keeps only waiting work").toContain(99);
     } finally { vi.useRealTimers(); }
     const { readFileSync } = await import("node:fs");
     expect(readFileSync(new URL("./link.ts", import.meta.url), "utf8")).toMatch(/tidy\(\): void \{ prune\(\); expire\(\); sweep\(\); if \(state\?\.role === "dialer"\) armBackground\(/u);

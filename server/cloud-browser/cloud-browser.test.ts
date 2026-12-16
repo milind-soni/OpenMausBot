@@ -47,8 +47,8 @@ afterEach(async () => {
 
 function browser(overrides: Partial<CloudBrowserDeps> & { budget?: number; awakeMinutes?: number } = {}) {
   const now = () => clock;
-  const { budget, awakeMinutes, ...rest } = overrides;
-  const created = createCloudBrowser({
+  const { budget, awakeMinutes } = overrides;
+  const deps: CloudBrowserDeps = {
     dataDir: dir,
     ops: () => providerOps(() => ({}) as AppConfig),
     used: (owner, windowMs) => { used.push([owner, windowMs]); },
@@ -60,8 +60,13 @@ function browser(overrides: Partial<CloudBrowserDeps> & { budget?: number; awake
     rails: createCloudBrowserRails({ dataDir: dir, now, ...(budget ? { budget } : {}), ...(awakeMinutes ? { awakeMinutes } : {}) }),
     // A roomy disk, whatever this machine's own is.
     disk: () => ({ free: 100 * 1024 ** 3, total: 200 * 1024 ** 3 }),
-    ...rest,
-  });
+  };
+  // Copied as written, getters included (a spread would read them once): a test can change a dep between calls.
+  const rest = Object.getOwnPropertyDescriptors(overrides);
+  delete rest.budget;
+  delete rest.awakeMinutes;
+  Object.defineProperties(deps, rest);
+  const created = createCloudBrowser(deps);
   browsers.push(created);
   return created;
 }
@@ -329,21 +334,25 @@ describe("a personal Cloud's bot browsers in the Cloud's browser sandbox", () =>
   it("never keeps a call waiting past the open deadline: a sandbox stuck coming up opens the home's browser, and is ready for the next call", async () => {
     expect(OPEN_DEADLINE_MS).toBe(12_000);
     fake.state = "archived";
-    fake.stall.set("/browser", 600);
-    const cloud = browser({ openDeadlineMs: 150 });
+    fake.stall.set("/browser", 1_500);
+    let openDeadlineMs = 150;
+    const cloud = browser({ get openDeadlineMs() { return openDeadlineMs; } });
     const started = Date.now();
     expect(await cloud.open(request())).toEqual({ home: "slow" });
-    expect(Date.now() - started, "answered at the deadline, not when the sandbox was").toBeLessThan(550);
+    expect(Date.now() - started, "answered at the deadline, not when the sandbox was").toBeLessThan(1_400);
     expect(cloud.report().fallbacks).toMatchObject({ slow: 1 });
     // It went on coming up meanwhile, timed by the idle path from its start: the next call finds it awake.
-    await vi.waitFor(() => expect(fake.launches()).toBe(1));
-    await vi.waitFor(() => expect(cloud.busy(BROWSER_SANDBOX_OWNER)).toBe(false));
+    await vi.waitFor(() => expect(fake.launches()).toBe(1), { timeout: 10_000 });
+    await vi.waitFor(() => expect(cloud.busy(BROWSER_SANDBOX_OWNER)).toBe(false), { timeout: 10_000 });
     // Given up during the launch: nothing more was spent on the abandoned call: no connection, no carry, its Chrome quit.
     expect(fake.upgrades).toEqual([]);
     expect(fake.commands, "no cookie carried").toEqual([]);
     expect(fake.quits()).toEqual([`quit:${profileKey("scout")}`]);
     expect(used[0]).toEqual([BROWSER_SANDBOX_OWNER, CLOUD_BROWSER_IDLE_MS]);
     expect(cloud.active("bot-scout"), "this call stayed in the home: its session is not on the sandbox").toBeNull();
+    // The next call has the real deadline: a whole open (probe, launch, door, companion) can take longer than 150 ms on a
+    // busy runner, which would send it home too and leave its own launch running into the next test's fake.
+    openDeadlineMs = OPEN_DEADLINE_MS;
     urlOf(await cloud.open(request()));
     expect(fake.resumes(), "the next call needs no start").toBe(1);
   });
@@ -766,6 +775,8 @@ describe("what a browser in the sandbox is kept from", () => {
       expect(localSchemeRefusal({ name: "agent_browser_open", arguments: { url } }), url).toBe(LOCAL_SCHEME_REFUSAL);
     }
     expect(localSchemeRefusal({ name: "agent_browser_tab_new", arguments: { options: { url: "file:///tmp/x" } } })).toBe(LOCAL_SCHEME_REFUSAL);
+    const deep = (value: unknown, levels: number): unknown => levels === 0 ? value : { a: deep(value, levels - 1) };
+    expect(localSchemeRefusal({ name: "agent_browser_batch", arguments: deep("file:///tmp/x", 8) }), "eight levels deep").toBe(LOCAL_SCHEME_REFUSAL);
     expect(localSchemeRefusal({ name: "agent_browser_open", arguments: { url: "https://example.com/file:x" } })).toBeNull();
     expect(localSchemeRefusal({ name: "agent_browser_snapshot", arguments: {} })).toBeNull();
   });

@@ -25,9 +25,9 @@ import { RemoteComputerSection } from "../../RemoteComputerSection";
 import { SettingRow, SettingsGroup, SettingsLinkRow, SettingsRows, Switch } from "../../SettingsPrimitives";
 import { SkinPicker } from "../../SkinPicker";
 import { TalkShortcutRow } from "../../TalkShortcutRow";
-import { useSkinChoice, ThemeRow } from "../../ThemeRow";
+import { skinName, useSkinChoice, ThemeRow } from "../../ThemeRow";
 import { WindowFrameRow } from "../../WindowFrameRow";
-import { resolveSkin, SKINS } from "@/lib/skins";
+import { resolveSkin } from "@/lib/skins";
 import { versionLine } from "../settings-context";
 import { useSettingsShell } from "../settings-shell";
 import { PlaceBadge } from "../SettingsNav";
@@ -112,7 +112,7 @@ function PlacesFromHere() {
         {/* On a server's own page: the same switch its row has on This computer's page. */}
         {lend && <LendComputerSwitch id={null} className="mx-4 mb-3 ms-[60px]" onChoose={choose && (() => void choose(null).catch(() => {}))} />}
         {/* Make … my home is This computer's to start: it moves that computer's bots here. */}
-        {place.kind === "server" && !ctx.home && computer.open && <SettingsLinkRow title={t("rail.makeHome", { name: place.name })} leading={<span aria-hidden="true" />}
+        {place.kind === "server" && !ctx.home && !window.ogb?.app?.ownHomePage && computer.open && <SettingsLinkRow title={t("rail.makeHome", { name: place.name })} leading={<span aria-hidden="true" />}
           value={t("settings.account.onPlace", { place: computer.name })} external onClick={computer.open} data={{ "data-make-home-elsewhere": "" }} />}
         {others.map((other) => (
           <SettingRow key={other.key} title={other.name} leading={<PlaceBadge place={{ kind: other.kind === "computer" ? "computer" : "cloud", name: other.name, color: other.color }} size={24} />}
@@ -162,7 +162,7 @@ export function PrivacyPage() {
 
 function ThemePickerRow({ open, onToggle }: { open: boolean; onToggle: () => void }) {
   const choice = useSkinChoice();
-  const current = SKINS.find((skin) => skin.id === resolveSkin(choice))?.name;
+  const current = skinName(resolveSkin(choice));
   return (
     <SettingRow title={t("settings.theme.title")} subtitle={choice === "system" ? t("settings.simple.themes.followHint") : current}>
       <button type="button" className="ui-button" aria-expanded={open} data-settings-themes="" onClick={onToggle}>{t(open ? "settings.appearance.hideThemes" : "settings.simple.themes.browse")}</button>

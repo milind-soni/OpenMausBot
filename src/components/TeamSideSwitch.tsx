@@ -64,9 +64,9 @@ export function TeamSideSwitch({ compact, listOnly = false }: { compact: boolean
     if (next === side) return;
     setTeamSide(next, team);
     const state = store.state();
-    if (listOnly || state.activeView !== "chat") return;
+    if (listOnly || (state.activeView !== "chat" && state.activeView !== "direct" && state.activeView !== "team-bots")) return;
     const there = teamSideView(state.bots, state.groups, team, next);
-    if (there.groups.some((group) => group.id === state.selectedId)) return;
+    if (state.activeView === "chat" && there.groups.some((group) => group.id === state.selectedId)) return;
     const target = there.bots.find((bot) => bot.id === state.selectedId) ?? there.bots.find((bot) => !hiddenFromSidebar(bot, team.person));
     const bot = target && state.bots.find((candidate) => candidate.id === target.id);
     if (bot) openBot(dispatch, bot, showThreads);

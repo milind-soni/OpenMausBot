@@ -307,7 +307,7 @@ const support: AcpSupport = {
   // Security: only a file edit inside the turn's folder is answered; one that names a command or another place is asked.
   allowsAlone: (instanceId, turn, toolCall) => launched.get(instanceId)?.nativeCli === true
     && (turn.approvalModeNow?.() ?? turn.approvalMode) === "edits" && acpFileEditWithin(toolCall, turn.cwd),
-  promptOutcome: (instanceId, sessionId) => watchAntigravityPromptOutcome(support.displayName, antigravityProfileDirectory(instanceId), sessionId),
+  promptOutcome: (instanceId, sessionId, model) => watchAntigravityPromptOutcome(support.displayName, antigravityProfileDirectory(instanceId), sessionId, undefined, model),
   requireAuthenticationBeforeSpawn: true,
   // Before a native turn only a refusal the CLI gave recently stops it: otherwise the turn's own session/new is the
   // question, and its refusal ends the turn as a sign-in request.
@@ -448,7 +448,12 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
       ...base,
       adapter: {
         ...base.adapter,
-        sendTurn: async (turn) => base.adapter.sendTurn(stageAntigravitySkills(turn, antigravityProfileDirectory(input.instanceId))),
+        sendTurn: async (turn) => {
+          // The runtime this turn's process starts with. One that cannot be found fails the turn's launch instead.
+          const runtime = await resolveAntigravityRuntime(input.config.cli, environmentNow()).catch(() => null);
+          const nativeCli = runtime === null || runtime.harnessPath === null;
+          return base.adapter.sendTurn(stageAntigravitySkills(turn, antigravityProfileDirectory(input.instanceId), nativeCli));
+        },
       },
       get models() {
         return base.models;

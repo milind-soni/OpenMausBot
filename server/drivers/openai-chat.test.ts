@@ -52,6 +52,37 @@ async function runTurn(body: string | (() => Response), driver: "openai-compat" 
   return events;
 }
 
+it("bounds how much of an endless error body it reads", async () => {
+  let pulls = 0;
+  const endless = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      return new Promise<void>((resolve) => setTimeout(() => {
+        pulls++;
+        if (pulls < 400) controller.enqueue(new Uint8Array(8192).fill(120));
+        else controller.close();
+        resolve();
+      }, 5));
+    },
+  });
+  vi.stubGlobal("fetch", vi.fn(async (url: string | URL) => String(url).endsWith("/chat/completions")
+    ? new Response(endless, { status: 500, headers: { "content-type": "application/json" } })
+    : new Response("", { status: 404 })));
+  const instance = await OpenAICompatDriver.create({
+    instanceId: "minimax", displayName: "MiniMax", enabled: true,
+    config: OpenAICompatDriver.decodeConfig({ url: "https://api.minimax.io/v1", apiKeyEnv: "MINIMAX_API_KEY", model: "MiniMax-M3" }),
+    environment: { MINIMAX_API_KEY: "secret" },
+  });
+  const events: RuntimeEvent[] = [];
+  instance.adapter.onEvent((event) => events.push(event));
+  await instance.adapter.sendTurn({ threadId: "thread", text: "hi" });
+  await vi.waitFor(() => {
+    if (!events.some((event) => event.type === "turn.completed")) throw new Error("turn still running");
+  }, { timeout: 20_000 });
+  await instance.dispose();
+  expect(events.find(event => event.type === "turn.completed")).toMatchObject({ ok: false });
+  expect(pulls).toBeLessThan(50);
+}, 30_000);
+
 it.each(["\n", "\r\n", "\r"])("reads a multiline chat-completion SSE event with %j line endings", async (newline) => {
   const frame = { choices: [{ index: 0, delta: { content: "Hello 世界🐭." }, finish_reason: "stop" }] };
   const body = "\ufeff: keepalive" + newline + "event: message" + newline
@@ -1072,7 +1103,7 @@ describe("createOpenAIChatRuntime rejected keys", () => {
     const failed = await turn(instance);
     expect(failed.find((event) => event.type === "runtime.error")).toMatchObject({ message: expect.stringContaining("HTTP 401") });
     const snapshot = await instance.snapshot();
-    expect(snapshot).toEqual({ state: "available", authenticated: false, reason: expect.stringContaining("rejected this key"), version: null });
+    expect(snapshot).toEqual({ state: "available", authenticated: false, reason: expect.stringContaining("rejected this key"), version: null, billing: "metered" });
     expect(JSON.stringify(snapshot)).not.toContain("fixture-revoked-key");
 
     const replacement = await create("fixture-replacement-key");
@@ -1422,22 +1453,60 @@ describe("createOpenAIChatRuntime output-limit continuation", () => {
     expect(events.at(-1)).toMatchObject({ type: "turn.completed", ok: false });
   });
 
-  it("still fails a reasoning-only length finish", async () => {
+  it("continues a reasoning-only length finish without exposing reasoning as the answer", async () => {
+    const secret = "abcdefgh12345678";
     let requests = 0;
-    const events = await runTurn(() => (requests++, sse(stream({ reasoning_content: "thinking" }, "length"))));
-    expect(requests).toBe(1);
-    expect(events.find((event) => event.type === "runtime.error")).toMatchObject({ message: expect.stringContaining("provider did not finish the response (length)") });
-    expect(events.at(-1)).toMatchObject({ type: "turn.completed", ok: false });
+    const events = await runTurn(
+      () => ++requests === 1
+        ? sse(stream({ reasoning_content: "thinking abcdefgh" }, "length"))
+        : sse(two({ reasoning_content: "12345678 again" }, { content: "Done." }, "stop")),
+      "openai-compat",
+      { MINIMAX_API_KEY: secret },
+    );
+    expect(requests).toBe(2);
+    expect(textOf(events)).toEqual(["Done."]);
+    expect(events.some((event) => event.type === "runtime.error")).toBe(false);
+    expect(events.at(-1)).toMatchObject({ type: "turn.completed", ok: true });
+    const reasoning = events.flatMap((event) => event.type === "content.delta" && event.streamKind === "reasoning_text" ? [event.delta] : []).join("");
+    expect(reasoning).toContain("[redacted]");
+    expect(reasoning).not.toContain("abcdefgh");
+    expect(reasoning).not.toContain("12345678");
+    const bodies = vi.mocked(fetch).mock.calls
+      .filter(([url]) => String(url).endsWith("/chat/completions"))
+      .map(([, init]) => JSON.parse(String(init?.body)) as { messages: Array<{ role: string; content: unknown }> });
+    expect(bodies[1]!.messages.slice(-2)).toEqual([
+      { role: "assistant", content: "", reasoning_content: "thinking abcdefgh" },
+      { role: "user", content: LENGTH_CONTINUATION },
+    ]);
   });
 
-  it("stops at the continuation cap instead of looping forever", async () => {
+  it.each(["text", "reasoning"] as const)("stops %s continuations at the cap and commits partial text once", async (kind) => {
+    const dataDir = mkdtempSync(join(tmpdir(), "omb-output-cap-"));
+    process.env.OMB_DATA_DIR = dataDir;
     let requests = 0;
-    const events = await runTurn(() => (requests++, sse(text(`part ${requests}`, "length"))));
-    expect(requests).toBe(9);
-    expect(textOf(events)).toHaveLength(1);
-    expect(textOf(events)[0]).toContain("part 1");
-    expect(textOf(events)[0]).toContain("part 9");
-    expect(events.find((event) => event.type === "runtime.error")).toMatchObject({ message: expect.stringContaining("output limit") });
-    expect(events.at(-1)).toMatchObject({ type: "turn.completed", ok: false });
+    try {
+      const events = await runTurn(() => {
+        requests += 1;
+        return kind === "text" || requests === 1
+          ? sse(text(`part ${requests}`, "length"))
+          : sse(stream({ reasoning_content: `thinking ${requests}` }, "length"));
+      });
+      expect(requests).toBe(9);
+      expect(textOf(events)).toHaveLength(1);
+      expect(textOf(events)[0]).toContain("part 1");
+      if (kind === "text") expect(textOf(events)[0]).toContain("part 9");
+      expect(textOf(events)[0]).not.toContain("thinking");
+      expect(events.find((event) => event.type === "runtime.error")).toMatchObject({ message: expect.stringContaining("output limit") });
+      expect(events.find((event) => event.type === "cap.exhausted")).toMatchObject({ reason: "cap" });
+      const handoff = events.find((event) => event.type === "cap.exhausted")!;
+      const handoffText = readFileSync(handoff.handoffPath, "utf8");
+      expect(handoffText).toContain("after 8 continuations");
+      expect(handoffText).toContain("part 1");
+      if (kind === "text") expect(handoffText).toContain("part 9");
+      expect(events.at(-1)).toMatchObject({ type: "turn.completed", ok: false });
+    } finally {
+      delete process.env.OMB_DATA_DIR;
+      rmSync(dataDir, { recursive: true, force: true });
+    }
   });
 });

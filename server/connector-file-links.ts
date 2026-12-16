@@ -1,7 +1,8 @@
 // A connected-app tool that fetches a file (a mail attachment, a Drive download) answers with a link to a copy Composio
 // staged on its own storage. Whoever holds that link can open it without signing in. A bot is handed one only from a
-// call the person approved on a card (server/outbound-hold.ts asks every time for tools named as fetching a file). In
-// every other answer the link is taken out here, so a tool not known by name to return one fails closed.
+// call the person approved: on a card (below Full access server/outbound-hold.ts asks every time for tools named as
+// fetching a file), or by Full access on their own Composio key. In every other answer the link is taken out here, so a
+// tool not known by name to return one fails closed.
 // Only Composio's staged copies: a link an app gives to a file of its own (a notes app's image on its own storage) is
 // that app's answer and is left as it is.
 import { composioStorageHost } from "../shared/composio-storage.ts";

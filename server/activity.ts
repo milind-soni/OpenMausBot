@@ -146,12 +146,15 @@ const TEAM_ACTION_KEYS: Record<string, string> = {
   show_html: "activity.tool.team.showHtml",
   show_widget: "activity.tool.team.showWidget",
   show_draft: "activity.tool.team.showDraft",
+  pin_widget: "activity.tool.team.pinWidget",
+  unpin_widget: "activity.tool.team.unpinWidget",
   skill_manage: "activity.tool.team.skillManage",
   skills_list: "activity.tool.team.skillsList",
   run_workflow: "activity.tool.team.runWorkflow",
   workflow_edit: "activity.tool.team.workflowEdit",
   start_thread: "activity.tool.team.startThread",
-  burst: "activity.tool.team.burst",
+  swarm: "activity.tool.team.burst",
+  burst: "activity.tool.team.burst", // the swarm tool's earlier name, in activity saved before it changed
   tool_result_read: "activity.tool.team.toolResultRead",
   unpublish_page: "activity.tool.team.unpublishPage",
   update_html: "activity.tool.team.updateHtml",
@@ -238,6 +241,7 @@ export function describedTool(name: string, input?: unknown): Described {
     }
     if (server === "email") return { app: "Email", appKey: "activity.app.email", label: humanize(action.replace(/^EMAIL_/, "")) };
     if (server === "device") return { app: "Phone", label: humanize(action.replace(/^PHONE_/, "")) };
+    if (server === "icloudcalendar") return { app: "iCloud Calendar", label: humanize(action.replace(/^ICLOUDCALENDAR_/, "")) };
     if (server.startsWith("claude_ai_")) {
       return { app: server.slice("claude_ai_".length).replace(/_/g, " "), label: humanize(action) };
     }

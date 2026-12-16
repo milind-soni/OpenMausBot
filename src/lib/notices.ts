@@ -41,6 +41,10 @@ export const WHATS_NEW_COVERS = [PREVIOUS_WHATS_NEW_NOTICE, OLDER_WHATS_NEW_NOTI
  * Only closing or using it counts it as seen. Counted on modelgo_offer with MODELGO_CARD_CAMPAIGN. */
 export const MODELGO_CARD_NOTICE = "modelgo-offer-2026-12";
 export const MODELGO_CARD_CAMPAIGN = "2026-12";
+/** AdPlug, a partner: its corner card, once per person, wherever promotional messages are on, after What's new and every
+ * notice to act on, ahead of the sponsor's card, so one launch shows one of them. Only closing or using it counts it as seen;
+ * nothing else does, the sponsor's card included. Counted on adplug_offer. */
+export const ADPLUG_CARD_NOTICE = "adplug-offer-2026-12";
 /** The MausBot Cloud popup (src/lib/cloud-offer-popup.ts): once per desktop, to someone on this computer's page with no Cloud
  * plan, the first time the window is quiet after this update, ahead of What's new and every other offer. Get MausBot Cloud,
  * Not now, the X and Escape count it seen; a new id shows it once more. */
@@ -71,6 +75,7 @@ export const NOTICES = [
   CLOUD_TRIAL_NOTICE,
   CLOUD_NOTICE,
   TOGETHER_NOTICE,
+  ADPLUG_CARD_NOTICE,
   MODELGO_CARD_NOTICE,
   ANNOUNCEMENT_NOTICE,
   STAR_NOTICE,

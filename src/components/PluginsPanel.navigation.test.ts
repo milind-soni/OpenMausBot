@@ -60,6 +60,7 @@ vi.mock("./GoogleCard", () => ({ GOOGLE_CARD_SEARCH: "google gmail calendar driv
 vi.mock("./EmailCard", () => ({
   EmailCard: () => createElement("div", { "data-email-card": true }, "Email"),
 }));
+vi.mock("./ICloudCalendarCard", () => ({ ICloudCalendarCard: () => null }));
 vi.mock("./PostizCard", () => ({
   PostizCard: () => createElement("div", { "data-postiz-card": true }, "Postiz"),
 }));
@@ -79,6 +80,7 @@ const CATEGORY = 20;
 const POSTIZ_CONNECTED = 22;
 const EMAIL_CONNECTED = 23;
 const GOOGLE_CONNECTED = 24;
+const ICLOUD_CONNECTED = 34;
 const MODE = 4;
 const SEARCH = 15;
 const HOSTED_CONNECTED = 18;
@@ -674,12 +676,12 @@ describe("Apps pop-up", () => {
     expect(vi.mocked(api).mock.calls).toEqual([["/api/connectors/suggestions/pick", { method: "POST" }]]);
   });
 
-  it("offers the partner's card third in Suggested, in place of the last suggestion, until it connects", () => {
+  it("offers the partner's card first in Suggested, above every suggestion, in place of the last one, until it connects", () => {
     fixture.overrides.set(SUGGESTIONS, { cards: ["notion", "gmail", "linear", "jira", "asana", "trello"].map(card), pick: "available" });
     const suggested = (html: string) => html.slice(html.indexOf('data-apps-section="apps-section-suggested"'), html.indexOf('id="apps-grid-title"'));
     let { html } = render();
     expect(suggested(html).match(/data-app-tile="[^"]*"|data-suggested-partner="[^"]*"/g)).toEqual([
-      'data-app-tile="notion"', 'data-app-tile="gmail"', 'data-suggested-partner="adplug"', 'data-app-tile="linear"', 'data-app-tile="jira"', 'data-app-tile="asana"',
+      'data-suggested-partner="adplug"', 'data-app-tile="notion"', 'data-app-tile="gmail"', 'data-app-tile="linear"', 'data-app-tile="jira"', 'data-app-tile="asana"',
     ]);
     fixture.overrides.set(HOSTED_CONNECTED, { ...Object.fromEntries(HOSTED_MCP_APPS.map((app) => [app.id, false])), adplug: true });
     ({ html } = render());
@@ -749,7 +751,7 @@ describe("Apps pop-up", () => {
   it("doesn't call the Connected view empty while an MCP server is listed there", () => {
     fixture.overrides.set(STATUS, {});
     fixture.overrides.set(TAB, "connected");
-    fixture.overrides.set(21, false); fixture.overrides.set(22, false); fixture.overrides.set(23, false); fixture.overrides.set(GOOGLE_CONNECTED, false);
+    for (const index of [X_CONNECTED, POSTIZ_CONNECTED, EMAIL_CONNECTED, GOOGLE_CONNECTED, ICLOUD_CONNECTED]) fixture.overrides.set(index, false);
     fixture.overrides.set(18, Object.fromEntries(HOSTED_MCP_APPS.map((app) => [app.id, false])));
     const emptyTitle = connectedInventoryCopy("ready").title;
     expect(render().html).toContain(emptyTitle);
