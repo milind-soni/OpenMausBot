@@ -9,6 +9,7 @@ const CHIEF = { id: "chief-1", name: "Chief", color: "teal" } as const;
 function buildDeps(options: {
   body?: unknown;
   group?: boolean;
+  missingChief?: boolean;
   owned?: boolean;
   proposed?: unknown;
 } = {}) {
@@ -29,7 +30,7 @@ function buildDeps(options: {
   const deps: InternalTeamSetupDeps = {
     readBody: async () => options.body ?? {},
     threadId: "t-chief",
-    bot: () => (options.owned === false ? null : CHIEF),
+    bot: () => (options.missingChief ? null : CHIEF),
     connectorThread: () => (options.owned === false ? null : (options.group ? { group: { id: "room-1" } } : {})),
     canCommit: () => true,
     teamSetupRequests: { submit, submitDeletion },
@@ -54,11 +55,19 @@ describe("internal team-setup and bot-deletion routes", () => {
     );
     expect(invalid).toEqual({ status: 400, body: { error: "Invalid team setup request" } });
 
-    const refused = await callRoute(
-      createInternalTeamSetupRoutes(buildDeps({ body: { plan: { name: "Ops" } }, owned: false }).deps),
-      { method: "POST", path: "/api/internal/team-setup-requests", auth: AUTH },
-    );
-    expect(refused).toEqual({ status: 403, body: { error: "Source conversation no longer belongs to the Chief" } });
+    const missingChief = buildDeps({ body: { plan: { name: "Ops" } }, missingChief: true });
+    expect(await callRoute(createInternalTeamSetupRoutes(missingChief.deps), {
+      method: "POST", path: "/api/internal/team-setup-requests", auth: AUTH,
+    })).toEqual({ status: 403, body: { error: "Source conversation no longer belongs to the Chief" } });
+    expect(missingChief.submit).not.toHaveBeenCalled();
+    expect(missingChief.decisions).toEqual([]);
+
+    const unownedThread = buildDeps({ body: { plan: { name: "Ops" } }, owned: false });
+    expect(await callRoute(createInternalTeamSetupRoutes(unownedThread.deps), {
+      method: "POST", path: "/api/internal/team-setup-requests", auth: AUTH,
+    })).toEqual({ status: 403, body: { error: "Source conversation no longer belongs to the Chief" } });
+    expect(unownedThread.submit).not.toHaveBeenCalled();
+    expect(unownedThread.decisions).toEqual([]);
 
     const { deps, decisions, submit } = buildDeps({
       body: { plan: { name: "Ops" } },
