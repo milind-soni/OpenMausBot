@@ -1,3 +1,4 @@
+import { imeComposing } from "@/lib/send-key";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { Download, FileText, Folder, FolderPlus, Image as ImageIcon, Pencil, Trash2, Upload, X } from "lucide-react";
 
@@ -269,21 +270,27 @@ export function TeamFilesPage() {
                 {activeScope === "all" ? t("teamFiles.title") : activeScope}
               </button>
               {crumbs.map((part, index) => (
-                <span key={part.path} className="flex items-center gap-1">
+                <span key={part.path} className="flex min-w-0 max-w-full items-center gap-1">
                   <span className="text-ink-secondary">/</span>
-                  <button type="button" aria-current={index === crumbs.length - 1 ? "page" : undefined} className="rounded px-1 text-ink hover:underline"
+                  <button type="button" aria-current={index === crumbs.length - 1 ? "page" : undefined} title={part.label} dir="auto" className="truncate rounded px-1 text-ink hover:underline"
                     onClick={() => { setPreview(null); setFolder(part.path); }}>{part.label}</button>
                 </span>
               ))}
             </nav>
           )}
           {listing && activeScope === "all" && <p data-team-files-used={`${listing.used}/${listing.cap}`} className="mb-3 text-[12px] text-ink-secondary">{t("teamFiles.used", { used: formatSize(listing.used), cap: formatSize(listing.cap) })}</p>}
-          {uploading && <p role="status" className="mb-2 text-[13px] text-ink-secondary">{t("teamFiles.uploading", { name: uploading })}</p>}
+          {uploading && <p role="status" className="mb-2 [overflow-wrap:anywhere] text-[13px] text-ink-secondary">{t("teamFiles.uploading", { name: uploading })}</p>}
           {problem && <p role="alert" className="mb-2 text-[13px] text-danger">{problem}</p>}
           {editing && (
-            <form className="mb-3 flex items-center gap-2" onSubmit={(event) => { event.preventDefault(); submitName(); }}>
-              <input autoFocus aria-label={t(editing.kind === "folder" ? "teamFiles.folderName" : "teamFiles.newName")} className="min-w-0 flex-1 rounded-lg bg-inset px-3 py-2 text-[13px] text-ink outline-none focus:ring-1 focus:ring-accent" value={name} onChange={(event) => setName(event.target.value)} />
-              <button type="submit" className="ui-button ui-button-primary">{t(editing.kind === "folder" ? "teamFiles.create" : "teamFiles.save")}</button>
+            <form className="mb-3 flex flex-wrap items-center justify-end gap-2" onSubmit={(event) => { event.preventDefault(); submitName(); }}>
+              <input autoFocus dir="auto" onKeyDown={(event) => {
+                if (event.key !== "Escape") return;
+                event.stopPropagation();
+                if (imeComposing(event.nativeEvent)) return;
+                event.preventDefault();
+                setEditing(null);
+              }} aria-label={t(editing.kind === "folder" ? "teamFiles.folderName" : "teamFiles.newName")} className="min-w-0 grow basis-44 rounded-lg bg-inset px-3 py-2 text-[13px] text-ink outline-none focus:ring-1 focus:ring-accent" value={name} onChange={(event) => setName(event.target.value)} />
+              <button type="submit" disabled={!name.trim()} className="ui-button ui-button-primary">{t(editing.kind === "folder" ? "teamFiles.create" : "teamFiles.save")}</button>
               <button type="button" className="ui-button" onClick={() => setEditing(null)}>{t("common.cancel")}</button>
             </form>
           )}
@@ -308,7 +315,7 @@ export function TeamFilesPage() {
                 return (
                   <li key={entry.path} data-team-file={entry.path} className="flex items-center gap-3 px-3 py-2.5">
                     <Icon size={18} className="shrink-0 text-ink-secondary" aria-hidden />
-                    <button type="button" className="min-w-0 flex-1 text-left" aria-label={t("teamFiles.open", { name: entry.name })} onClick={() => void open(entry)}>
+                    <button type="button" className="min-w-0 flex-1 text-start" aria-label={t("teamFiles.open", { name: entry.name })} onClick={() => void open(entry)}>
                       <span className="block truncate text-[14px] text-ink">{entry.name}</span>
                       <span className="block truncate text-[12px] text-ink-secondary">{[entry.kind === "file" ? formatSize(entry.size) : "", line].filter(Boolean).join(" · ")}</span>
                     </button>

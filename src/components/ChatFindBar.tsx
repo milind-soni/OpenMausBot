@@ -4,7 +4,7 @@ import { ChevronDown, ChevronUp, Search, X } from "lucide-react";
 import { landOnSearchHit } from "@/lib/focus-message";
 import { t } from "@/lib/i18n";
 import { imeComposing } from "@/lib/send-key";
-import type { SearchHit } from "@/lib/search-hit";
+import { useMessageSearch } from "@/hooks/use-message-search";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { api } from "@/state/store";
 import { useStoreRef } from "@/state/store-ref";
@@ -15,13 +15,9 @@ export function ChatFindBar({ threadId, onClose, inForkPanel = false }: { thread
   const showThreads = useShowThreads();
   const inputRef = useRef<HTMLInputElement>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
-  const requestRef = useRef(0);
   const [query, setQuery] = useState("");
-  const [hits, setHits] = useState<SearchHit[]>([]);
   const [index, setIndex] = useState(0);
-  const [loading, setLoading] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const [retry, setRetry] = useState(0);
+  const { hits, loading, failed, retry } = useMessageSearch(query.trim(), 100, 180, threadId);
 
   useEffect(() => {
     if (document.activeElement !== inputRef.current && document.activeElement instanceof HTMLElement) returnFocusRef.current = document.activeElement;
@@ -33,38 +29,6 @@ export function ChatFindBar({ threadId, onClose, inForkPanel = false }: { thread
     onClose();
     if (returnFocusRef.current?.isConnected) returnFocusRef.current.focus({ preventScroll: true });
   };
-
-  useEffect(() => {
-    const trimmed = query.trim();
-    const request = ++requestRef.current;
-    setFailed(false);
-    if (!trimmed) {
-      setHits([]);
-      setIndex(0);
-      setLoading(false);
-      return;
-    }
-    setHits([]);
-    setIndex(0);
-    setLoading(true);
-    const timer = window.setTimeout(() => {
-      void api(`/api/search?q=${encodeURIComponent(trimmed)}&limit=100&threadId=${encodeURIComponent(threadId)}`)
-        .then((body) => {
-          if (request !== requestRef.current) return;
-          setHits(Array.isArray(body?.hits) ? body.hits : []);
-          setIndex(0);
-        })
-        .catch(() => {
-          if (request !== requestRef.current) return;
-          setHits([]);
-          setFailed(true);
-        })
-        .finally(() => {
-          if (request === requestRef.current) setLoading(false);
-        });
-    }, 180);
-    return () => { window.clearTimeout(timer); requestRef.current++; };
-  }, [query, threadId, retry]);
 
   const land = (next: number) => {
     const hit = hits[next];
@@ -116,7 +80,8 @@ export function ChatFindBar({ threadId, onClose, inForkPanel = false }: { thread
             onKeyDown={(event) => {
               if (event.key === "Enter" && !imeComposing(event.nativeEvent)) {
                 event.preventDefault();
-                move(event.shiftKey ? -1 : 1);
+                if (failed) retry();
+                else move(event.shiftKey ? -1 : 1);
               }
             }}
             placeholder={t("chat.find.placeholder")}
@@ -167,7 +132,7 @@ export function ChatFindBar({ threadId, onClose, inForkPanel = false }: { thread
       </div>
       {failed && <div role="status" className="flex flex-wrap items-center gap-2 px-2 pt-2 text-[13px] text-danger">
         <span>{t("chat.find.failed")}</span>
-        <button type="button" className="ui-button ui-button-sm" onClick={() => { inputRef.current?.focus(); setRetry((value) => value + 1); }}>{t("common.tryAgain")}</button>
+        <button type="button" className="ui-button ui-button-sm" onClick={() => { inputRef.current?.focus(); retry(); }}>{t("common.tryAgain")}</button>
       </div>}
     </div>
   );

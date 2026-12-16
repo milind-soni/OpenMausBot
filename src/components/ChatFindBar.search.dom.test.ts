@@ -58,16 +58,20 @@ it("disables old matches during a new search and ignores replies from an older q
   expect(next().disabled).toBe(false);
 });
 
-it("keeps the query after failure and retries in place", async () => {
+it.each(["button", "Enter"])("keeps the query after failure and retries via %s", async (method) => {
   fixture.api.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce({ hits: [hit("recovered")] });
   await type("match");
   await act(async () => { await vi.waitFor(() => expect(fixture.api).toHaveBeenCalledTimes(1)); });
   expect(host.textContent).toContain("Search didn't work");
   expect(host.textContent).not.toContain("No results");
   expect(next().disabled).toBe(true);
-  const retry = [...host.querySelectorAll("button")].find((button) => button.textContent === "Try again")!;
-  retry.focus();
-  await act(async () => retry.click());
+  if (method === "Enter") {
+    await act(async () => { host.querySelector("input")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+  } else {
+    const retry = [...host.querySelectorAll("button")].find((button) => button.textContent === "Try again")!;
+    retry.focus();
+    await act(async () => retry.click());
+  }
   expect(document.activeElement).toBe(host.querySelector("input"));
   await act(async () => { await vi.waitFor(() => expect(fixture.api).toHaveBeenCalledTimes(2)); });
   expect(host.querySelector("input")!.value).toBe("match");

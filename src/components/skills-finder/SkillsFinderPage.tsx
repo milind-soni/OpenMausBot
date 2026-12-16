@@ -800,6 +800,7 @@ export function SkillsFinderPage({ initialBotId }: { initialBotId?: string | nul
           />
 
           <FinderCanvas
+            emptyState={loading ? "loading" : query.trim() ? "filtered" : "folder"}
             location={location}
             viewMode={viewMode}
             sortKey={sortKey}

@@ -114,6 +114,7 @@ describe("an automation's line in the chat", () => {
       expect(dispatch).toHaveBeenCalledWith({ type: "showRoutines", section: "logs", botId: "pepper" });
       expect(trigger.getAttribute("aria-expanded")).toBe("false");
       flushSync(() => trigger.click());
+      expect(trigger.getAttribute("aria-expanded")).toBe("true");
       flushSync(() => document.querySelector<HTMLButtonElement>('[role="switch"][aria-label="' + t("chat.automation.showInChat") + '"]')!.click());
       expect(document.querySelector('[data-mid="routine"]')?.textContent).toContain("No new calls.");
     } finally {

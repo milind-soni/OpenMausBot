@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useMessageSearch } from "@/hooks/use-message-search";
 import { GitBranch, Wrench } from "lucide-react";
-import { api, formatTime } from "@/state/store";
+import { formatTime } from "@/state/store";
 import { useStoreRef } from "@/state/store-ref";
 import { useStoreSelector } from "@/state/store-select";
 import { BotAvatar } from "./Avatar";
@@ -17,31 +17,8 @@ export function SearchResults({ query, onLanded }: { query: string; onLanded: ()
   const bots = useStoreSelector((state) => state.bots);
   const store = useStoreRef();
   const showThreads = useShowThreads();
-  const [hits, setHits] = useState<SearchHit[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [retry, setRetry] = useState(0);
   const q = query.trim();
-
-  useEffect(() => {
-    if (q.length < MIN_QUERY) {
-      setHits(null);
-      setError(null);
-      return;
-    }
-    setHits(null);
-    setError(null);
-    let alive = true;
-    const t = setTimeout(() => {
-      api(`/api/search?q=${encodeURIComponent(q)}&limit=40`)
-        .then((r: { hits: SearchHit[] }) => alive && (setHits(r.hits), setError(null)))
-        .catch((e: unknown) => alive && setError(e instanceof Error ? e.message : String(e)));
-    }, DEBOUNCE_MS);
-    return () => {
-      alive = false;
-      clearTimeout(t);
-    };
-  }, [q, retry]);
-
+  const { hits, loading, failed, retry } = useMessageSearch(q.length >= MIN_QUERY ? q : "", 40, DEBOUNCE_MS);
   if (q.length < MIN_QUERY) return null;
 
   const land = async (hit: SearchHit) => {
@@ -55,19 +32,16 @@ export function SearchResults({ query, onLanded }: { query: string; onLanded: ()
 
   return (
     <div className="mt-2 border-t border-hairline/40 pt-2">
-      <div role="status" aria-atomic="true" className="px-3 pb-1 text-[12px] font-medium text-ink-secondary">
-        {hits ? t("search.messagesCount", { count: `${hits.length}${hits.length === 40 ? "+" : ""}` }) : t("search.messages")}
+      <div role="status" className="px-3 pb-1 text-[12px] font-medium text-ink-secondary [overflow-wrap:anywhere]">
+        {loading ? t("chat.find.searching") : failed ? t("chat.find.failed") : hits.length
+          ? t("search.messagesCount", { count: `${hits.length}${hits.length === 40 ? "+" : ""}` })
+          : t("search.noMatch", { query: q })}
       </div>
-      {error && <div role="status" className="flex flex-wrap items-center gap-2 px-3 py-2 text-[13px] text-danger">
-        <span className="min-w-0 break-words">{t("search.failed", { error })}</span>
-        <button type="button" className="ui-button ui-button-sm" onClick={(event) => {
-          event.currentTarget.closest("aside")?.querySelector<HTMLInputElement>("[data-sidebar-search]")?.focus();
-          setRetry((value) => value + 1);
-        }}>{t("common.tryAgain")}</button>
-      </div>}
-      {!hits && !error && <div role="status" className="px-3 py-3 text-[13px] text-ink-secondary">{t("chat.find.searching")}</div>}
-      {hits && hits.length === 0 && !error && <div className="px-3 py-3 text-[13px] text-ink-secondary">{t("search.noMatch", { query: q })}</div>}
-      {hits?.map((hit) => {
+      {failed && <button type="button" className="ui-button ui-button-sm ms-3" onClick={(event) => {
+        event.currentTarget.closest("aside")?.querySelector<HTMLInputElement>("[data-sidebar-search]")?.focus();
+        retry();
+      }}>{t("common.tryAgain")}</button>}
+      {hits.map((hit) => {
         const bot = hit.botId ? bots.find((b) => b.id === hit.botId) : undefined;
         const before = hit.snippet.slice(0, hit.matchStart);
         const match = hit.snippet.slice(hit.matchStart, hit.matchStart + hit.matchLength);
@@ -82,7 +56,7 @@ export function SearchResults({ query, onLanded }: { query: string; onLanded: ()
             {bot ? (
               <BotAvatar bot={bot} state="idle" size={26} animated={false} />
             ) : (
-              <span className="flex size-[26px] shrink-0 items-center justify-center rounded-full bg-raised text-[11px] text-ink-secondary">#</span>
+              <span className="flex size-[26px] shrink-0 items-center justify-center rounded-full bg-raised text-[12px] text-ink-secondary">#</span>
             )}
             <span className="min-w-0 flex-1">
               <span className="flex items-baseline gap-1.5 text-[12px] text-ink-secondary">
@@ -90,7 +64,7 @@ export function SearchResults({ query, onLanded }: { query: string; onLanded: ()
                 {hit.task ? <span title={hit.task} className="truncate">· {hit.task}</span> : null}
                 <span className="ms-auto shrink-0 tabular-nums">{formatTime(hit.at)}</span>
               </span>
-              <span dir="auto" className={cn("mt-0.5 line-clamp-2 text-[13px] leading-snug", hit.role === "user" ? "text-ink" : "text-ink-secondary")}>
+              <span dir="auto" className={cn("mt-0.5 line-clamp-2 [overflow-wrap:anywhere] text-[13px] leading-snug", hit.role === "user" ? "text-ink" : "text-ink-secondary")}>
                 {hit.kind === "activity" && <Wrench size={14} aria-hidden="true" className="me-1 inline text-ink-secondary" />}
                 {before}
                 <mark className="rounded-sm bg-accent/25 px-0.5 text-ink">{match}</mark>

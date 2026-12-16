@@ -2,6 +2,7 @@ import { useRef } from "react";
 import { Blocks, FolderOpen, Hamburger, LayoutGrid, Rocket, Search, Sparkles, UsersRound, X, Zap } from "lucide-react";
 
 import { useCloudFilesReady } from "@/lib/cloud-files";
+import { imeComposing } from "@/lib/send-key";
 import { t } from "@/lib/i18n";
 import { useFeature } from "@/lib/use-feature";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
@@ -98,7 +99,9 @@ export function SidebarPhoneBar({ query, onQuery }: { query: string; onQuery: (q
             value={query}
             onChange={(event) => onQuery(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key !== "Escape" || event.nativeEvent.isComposing || !query) return;
+              if (event.key !== "Escape" || !query) return;
+              event.stopPropagation();
+              if (imeComposing(event.nativeEvent)) return;
               event.preventDefault();
               onQuery("");
             }}
@@ -111,7 +114,7 @@ export function SidebarPhoneBar({ query, onQuery }: { query: string; onQuery: (q
             <button
               type="button"
               onClick={() => { onQuery(""); input.current?.focus(); }}
-              aria-label={t("sidebar.searchClose")}
+              aria-label={t("sidebar.searchClear")}
               className="flex size-10 shrink-0 items-center justify-center rounded-full text-ink-secondary hover:bg-raised hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
             >
               <X size={15} aria-hidden="true" />

@@ -1,6 +1,7 @@
 import { Search, X } from "lucide-react";
 import { useRef } from "react";
 
+import { imeComposing } from "@/lib/send-key";
 import { t } from "@/lib/i18n";
 import { ELEVATED_CONTROL, ELEVATED_HOVER } from "./elevated";
 
@@ -57,7 +58,9 @@ export function SidebarSearchPill({ query, onQuery, autoFocus = false }: { query
         value={query}
         onChange={(event) => onQuery(event.target.value)}
         onKeyDown={(event) => {
-          if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+          if (event.key !== "Escape") return;
+          event.stopPropagation();
+          if (imeComposing(event.nativeEvent)) return;
           event.preventDefault();
           if (query) onQuery("");
           else event.currentTarget.blur();
