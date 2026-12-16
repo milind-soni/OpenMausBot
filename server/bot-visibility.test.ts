@@ -265,6 +265,15 @@ describe("live frames for a member", () => {
     ]) expect(frameForMember(frame, ctx, seen()), JSON.stringify(frame)).toBeUndefined();
   });
 
+  it("sends a pinned widget only to someone who sees both its bot and its chat", () => {
+    const ctx = context(new VisibleSet(bots, groups, BOB));
+    const shown = { kind: "home-widget", widget: { id: "hwabcdef12", botId: "pub", threadId: "t-pub-2" } };
+    expect(frameForMember(shown, ctx, seen())).toBe(shown);
+    for (const widget of [{ botId: "hr", threadId: "t-hr" }, { botId: "pub", threadId: "t-hr" }, { threadId: "t-pub-2" }]) {
+      expect(frameForMember({ kind: "home-widget", widget }, ctx, seen()), JSON.stringify(widget)).toBeUndefined();
+    }
+  });
+
   it("withdraws a bot once when it becomes hidden, and sends it whole when it appears", () => {
     const state = seen();
     const before = new VisibleSet(bots, groups, BOB);
