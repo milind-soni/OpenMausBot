@@ -145,11 +145,12 @@ describe("the session's tool budget over every server", () => {
       const lists = shown(planned);
       expect(lists.workspace!.map((tool) => tool.name)).toEqual(["search_tools", "describe_tool", "call_tool"]);
       for (const [server, tools] of Object.entries(OWN)) expect(lists[server]!.map((tool) => tool.name)).toEqual(tools.map((tool) => tool.name));
-      // The relay gets what the own servers leave. That is all its tools but at most two: the browser's script tool
-      // (about 330 bytes even at its shortest) and propose_profile's picture took the room the last ones had.
+      // The relay gets what the own servers leave. That is all its tools but at most three: the browser's script tool
+      // (about 330 bytes even at its shortest), propose_profile's picture and the home-screen widget tools took the room
+      // the last ones had.
       const relayed = lists.composio!.map((tool) => tool.name);
       expect(relayed).toEqual(LISTS.composio!.map((tool) => tool.name).filter((name) => relayed.includes(name)));
-      expect(LISTS.composio!.length - relayed.length).toBeLessThanOrEqual(2);
+      expect(LISTS.composio!.length - relayed.length).toBeLessThanOrEqual(3);
       expect(cliDrops(flat(lists), CLI_DROP_FLOOR)).toEqual([]);
       expect(logged[0]).toBe("[mcp] this session's MCP tools are over the 55000-byte tool budget, so workspace is served through a tool search");
     } finally {

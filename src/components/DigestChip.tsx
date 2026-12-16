@@ -18,6 +18,7 @@ const WORK_KEY: Record<"noFiles" | "oneFile" | "files", Record<"oneTool" | "tool
   files: { oneTool: "chat.digestChipOneTool", tools: "chat.digestChip" },
 };
 const one = (count: number | string) => String(count) === "1";
+const link = "shrink-0 text-accent hover:underline";
 
 function PutBackFiles({ botId, threadId, turnId, files, onError }: { botId: string; threadId: string; turnId: string; files: DigestFiles; onError: (error: string | null) => void }) {
   const [step, setStep] = useState<"idle" | "confirm" | "working">("idle");
@@ -35,7 +36,6 @@ function PutBackFiles({ botId, threadId, turnId, files, onError }: { botId: stri
     }
     setStep("idle");
   };
-  const link = "shrink-0 text-accent hover:underline";
   return (
     <span className="flex flex-wrap items-center gap-x-2 text-[12px] text-ink-secondary" data-testid="put-back-files">
       {step === "idle" && !back && <button type="button" className={link} onClick={() => setStep("confirm")}>{t("chat.putBackFiles")}</button>}
@@ -57,7 +57,20 @@ function PutBackFiles({ botId, threadId, turnId, files, onError }: { botId: stri
   );
 }
 
-export const DigestChip = memoInLocale(function DigestChip({ message, canPutBack = false }: { message: Message; canPutBack?: boolean }) {
+/** The latest step again: its files go back as they were before it, then the person's request runs again. */
+function RedoStep({ onRedo, filesBack }: { onRedo: () => void; filesBack: boolean }) {
+  const [confirming, setConfirming] = useState(false);
+  if (!confirming) return <button type="button" className={`${link} text-[12px]`} onClick={() => setConfirming(true)} data-testid="redo-step">{t("chat.redoStep")}</button>;
+  return (
+    <span className="flex flex-wrap items-center gap-x-2 text-[12px] text-ink-secondary">
+      <span>{t(filesBack ? "chat.redoStepAgainConfirm" : "chat.redoStepConfirm")}</span>
+      <button type="button" className={link} onClick={() => { setConfirming(false); onRedo(); }} data-testid="redo-step-confirm">{t("chat.redoStepYes")}</button>
+      <button type="button" className={link} onClick={() => setConfirming(false)}>{t("files.cancel")}</button>
+    </span>
+  );
+}
+
+export const DigestChip = memoInLocale(function DigestChip({ message, canPutBack = false, onRedo }: { message: Message; canPutBack?: boolean; onRedo?: () => void }) {
   const [tracing, setTracing] = useState(false);
   const [putBackError, setPutBackError] = useState<string | null>(null);
   const digest = message.digest;
@@ -82,7 +95,12 @@ export const DigestChip = memoInLocale(function DigestChip({ message, canPutBack
           {t("trace.view")}
         </button>
       </span>
-      {canPutBack && digest.files?.kept && !digest.files.truncated && (digest.files.putBack || Date.now() - digest.at <= KEPT_FILES_MS) && <PutBackFiles botId={digest.botId} threadId={digest.threadId} turnId={digest.turnId} files={digest.files} onError={setPutBackError} />}
+      {canPutBack && digest.files?.kept && !digest.files.truncated && (digest.files.putBack || Date.now() - digest.at <= KEPT_FILES_MS) && (
+        <>
+          <PutBackFiles botId={digest.botId} threadId={digest.threadId} turnId={digest.turnId} files={digest.files} onError={setPutBackError} />
+          {onRedo && <RedoStep onRedo={onRedo} filesBack={digest.files.putBack === true} />}
+        </>
+      )}
       {canPutBack && putBackError && <span role="alert" className="text-[12px] text-ink-secondary">{putBackError}</span>}
       {tracing && <TraceDialog id={traceRootId(digest.threadId, digest.turnId)} at={digest.at} onClose={() => setTracing(false)} />}
     </div>
