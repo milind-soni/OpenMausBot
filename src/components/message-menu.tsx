@@ -28,13 +28,13 @@ export function replyAndCopy(onReply: () => void, text: string): MessageMenuItem
   ];
 }
 
-export function roomPin(group: Pick<Group, "id" | "pinnedMessageId">, message: Message, dispatch: ReturnType<typeof useStore>["dispatch"]): PinAction | undefined {
+export function roomPin(group: Pick<Group, "id" | "threadId" | "pinnedMessageId">, message: Message, dispatch: ReturnType<typeof useStore>["dispatch"]): PinAction | undefined {
   if (window.ogb?.remoteClient?.active) return undefined;
   const pinned = group.pinnedMessageId === message.id;
   return {
     pinned,
     hint: t("room.pinHint"),
-    onToggle: () => dispatch({ type: "patchGroup", groupId: group.id, patch: { pinnedMessageId: pinned ? "" : message.id } }),
+    onToggle: () => dispatch({ type: "pinGroupMessage", groupId: group.id, threadId: group.threadId, messageId: pinned ? "" : message.id }),
   };
 }
 

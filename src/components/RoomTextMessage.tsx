@@ -112,7 +112,7 @@ export const RoomTextMessage = memo(function RoomTextMessage({
   const speakerBot = members.find((member) => member.id === m.from?.botId);
   const botText = rawText; const teammates = useTeammates(); const peers = useMemo(() => [...members, ...(dm ? [] : departmentChoices(members)), ...teammates.peers], [members, dm, teammates]);
   const shareWork = useShareWork(m.kind === "text" ? (user ? display : botText) : "", dm ? undefined : groupId);
-  const pin = roomPin({ id: groupId, pinnedMessageId: pinned ? m.id : undefined }, m, dispatch);
+  const pin = roomPin({ id: groupId, threadId, pinnedMessageId: pinned ? m.id : undefined }, m, dispatch);
   const forkAction = !phone && !dm && m.kind === "text" && !m.id.startsWith("optimistic-")
     ? [forkMessageItem({ kind: "group", ownerId: groupId, threadId, messageId: m.id }, dispatch, working)] : [];
   const botMenu = useBotMessageMenu({
