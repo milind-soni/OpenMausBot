@@ -51,6 +51,7 @@
 //   FAKE_DROID_HELP  file `exec --help` prints (the droid model catalog); without it, nothing
 //   FAKE_ACP_VERSION  what `--version` prints (default "fake-acp 1.0.0"); a CLI the driver checks the shape of needs its own
 //   FAKE_ACP_PROMPT_STDERR  a line written to stderr when a prompt arrives; FAKE_ACP_PROMPT_STDERR_THEN=hang leaves it open
+//   FAKE_ACP_PROMPT_LOG  append {"text"} for each session/prompt, including one that then fails
 //   FAKE_ACP_RPC_DUMP  this process's method list, rewritten after every request
 //   FAKE_ACP_RPC_APPEND_FILE  one {"pid","method","cwd"} line appended per request
 //   FAKE_ACP_RPC_FAILURE_FILE  JSON-RPC error for session/prompt; once read the process stays poisoned
@@ -1467,6 +1468,10 @@ function handle(msg: any) {
       break;
     }
     case "session/prompt": {
+      if (process.env.FAKE_ACP_PROMPT_LOG) {
+        const text = (Array.isArray(msg.params?.prompt) ? msg.params.prompt : []).map((block: { text?: string }) => block?.text ?? "").join("");
+        appendFileSync(process.env.FAKE_ACP_PROMPT_LOG, JSON.stringify({ text }) + "\n");
+      }
       if (process.env.FAKE_ACP_DUMP && (modes.length || models.length)) {
         appendFileSync(`${process.env.FAKE_ACP_DUMP}.prompts.jsonl`, JSON.stringify({
           pid: process.pid, sessionId: msg.params?.sessionId, mode: currentMode, model: currentModel,
