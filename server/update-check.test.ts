@@ -235,4 +235,75 @@ describe("server update check", () => {
     fetch.mockImplementation(async () => release("v0.1.93"));
     expect(await check()).toMatchObject({ available: true, command: "git pull && pnpm install", restart: true });
   });
+
+  it("cancels unread response bodies on 404 in stable() and on non-OK responses in both feeds", async () => {
+    const stable404Cancel = vi.fn(async () => {});
+    const stable404 = new Response("", { status: 404 });
+    Object.defineProperty(stable404, "body", { value: { cancel: stable404Cancel } });
+
+    const newest503Cancel = vi.fn(async () => {});
+    const newest503 = new Response("down", { status: 503 });
+    Object.defineProperty(newest503, "body", { value: { cancel: newest503Cancel } });
+
+    const fetcher = vi.fn(async (url: string | URL | Request) =>
+      String(url) === STABLE_CHANNEL_URL ? stable404 : newest503);
+    await expect(createUpdateChecker({ current: "0.1.92", install: "docker", fetch: fetcher })()).rejects.toThrow("GitHub answered 503");
+    expect(stable404Cancel).toHaveBeenCalledTimes(1);
+    expect(newest503Cancel).toHaveBeenCalledTimes(1);
+
+    const stable503Cancel = vi.fn(async () => {});
+    const stable503 = new Response("down", { status: 503 });
+    Object.defineProperty(stable503, "body", { value: { cancel: stable503Cancel } });
+    await expect(createUpdateChecker({ current: "0.1.92", install: "docker", fetch: vi.fn(async () => stable503) })())
+      .rejects.toThrow("The stable channel answered 503");
+    expect(stable503Cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it("cancels and rejects oversized Content-Length and oversized streamed responses", async () => {
+    const oversizedCancel = vi.fn(async () => {});
+    const oversized = new Response(JSON.stringify({ tag_name: "v0.1.93" }), {
+      status: 200,
+      headers: { "content-length": String(512 * 1024 + 1) },
+    });
+    Object.defineProperty(oversized, "body", { value: { cancel: oversizedCancel } });
+
+    await expect(createUpdateChecker({
+      current: "0.1.92",
+      install: "docker",
+      channel: "newest",
+      fetch: vi.fn(async () => oversized),
+    })()).rejects.toThrow("Update check response too large");
+    expect(oversizedCancel).toHaveBeenCalledTimes(1);
+
+    let cancelled = false;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.enqueue(new Uint8Array(256 * 1024).fill(97));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    await expect(createUpdateChecker({
+      current: "0.1.92",
+      install: "docker",
+      channel: "stable",
+      fetch: vi.fn(async () => new Response(stream, { status: 200 })),
+    })()).rejects.toThrow("Update check response too large");
+    expect(cancelled).toBe(true);
+  });
+
+  it("parses UTF-8 BOM-prefixed JSON responses in update feeds", async () => {
+    const payload = Buffer.concat([
+      Buffer.from([0xef, 0xbb, 0xbf]),
+      Buffer.from(JSON.stringify({ version: "0.1.93" }), "utf8"),
+    ]);
+    const result = await createUpdateChecker({
+      current: "0.1.92",
+      install: "docker",
+      channel: "stable",
+      fetch: vi.fn(async () => new Response(payload, { status: 200 })),
+    })();
+    expect(result).toMatchObject({ channel: "stable", latest: "0.1.93", available: true });
+  });
 });

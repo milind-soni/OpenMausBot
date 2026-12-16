@@ -338,14 +338,41 @@ describe("an Antigravity account's usage", () => {
     expect(instance.limit("antigravity")?.meter).toBeUndefined();
   });
 
-  it("names the group each window came from when another group than Gemini is tightest", () => {
+  it("names the group each window came from and keeps every group's buckets when another group than Gemini is tightest", () => {
     const limit = engineLimitFromUsage(row("antigravity", "antigravity", parseAntigravityUsage({ command: { data: { groups: [
       { name: "Gemini Models", buckets: [{ window: "5h", remaining_fraction: 0.9, reset_time: iso(NOW + 2 * HOUR) }, { window: "weekly", remaining_fraction: 0.4, reset_time: iso(NOW + 90 * HOUR) }] },
       { name: "Other Models", buckets: [{ window: "5h", remaining_fraction: 0.1, reset_time: iso(NOW + 3 * HOUR) }, { window: "weekly", remaining_fraction: 0.8, reset_time: iso(NOW + 80 * HOUR) }] },
     ] } } })));
-    expect(limit).toMatchObject({ meter: "Other Models", window: "5-hour", usedPercent: 90, resetsAt: NOW + 3 * HOUR, blocked: false,
-      windows: [{ window: "5-hour", usedPercent: 90, resetsAt: NOW + 3 * HOUR, meter: "Other Models" }, { window: "weekly", usedPercent: 60, resetsAt: NOW + 90 * HOUR, meter: "Gemini Models" }] });
+    expect(limit).toMatchObject({ meter: "Other Models", window: "5-hour", usedPercent: 90, resetsAt: NOW + 3 * HOUR, blocked: false, windows: [
+      { window: "5-hour", usedPercent: 10, resetsAt: NOW + 2 * HOUR, meter: "Gemini Models" },
+      { window: "weekly", usedPercent: 60, resetsAt: NOW + 90 * HOUR, meter: "Gemini Models" },
+      { window: "5-hour", usedPercent: 90, resetsAt: NOW + 3 * HOUR, meter: "Other Models" },
+      { window: "weekly", usedPercent: 20, resetsAt: NOW + 80 * HOUR, meter: "Other Models" },
+    ] });
     expect(nearLimitNote(limit!, "Antigravity", "UTC")).toBe("");
+  });
+
+  it("keeps an exhausted Claude and GPT bucket from hiding Gemini's remaining quota", () => {
+    const limit = engineLimitFromUsage(row("antigravity", "antigravity", parseAntigravityUsage({ command: { data: { groups: [
+      { name: "Gemini Models", buckets: [{ window: "5h", remaining_fraction: 0.863, reset_time: iso(NOW + 2 * HOUR) }, { window: "weekly", remaining_fraction: 0.5, reset_time: iso(NOW + 90 * HOUR) }] },
+      { name: "Claude and GPT models", buckets: [{ window: "5h", remaining_fraction: 0.8, reset_time: iso(NOW + 3 * HOUR) }, { window: "weekly", remaining_fraction: 0, reset_time: iso(NOW + 4 * HOUR) }] },
+    ] } } })));
+    expect(limit).toMatchObject({ meter: "Claude and GPT models", window: "weekly", usedPercent: 100, resetsAt: NOW + 4 * HOUR, blocked: false });
+    expect(limit!.windows).toHaveLength(4);
+    expect(limit!.windows![0]).toMatchObject({ window: "5-hour", resetsAt: NOW + 2 * HOUR, meter: "Gemini Models" });
+    expect(limit!.windows![0]!.usedPercent).toBeCloseTo(13.7, 5);
+    expect(limit!.windows![3]).toEqual({ window: "weekly", usedPercent: 100, resetsAt: NOW + 4 * HOUR, meter: "Claude and GPT models" });
+  });
+
+  it("does not mix reset times between Antigravity allowances when both are at their limit", () => {
+    const bothFull = (geminiReset: number | null, claudeReset: number | null) => engineLimitFromUsage(row("antigravity", "antigravity", parseAntigravityUsage({ command: { data: { groups: [
+      { name: "Gemini Models", buckets: [{ window: "5h", remaining_fraction: 0, reset_time: geminiReset === null ? null : iso(geminiReset) }] },
+      { name: "Claude and GPT models", buckets: [{ window: "weekly", remaining_fraction: 0, reset_time: claudeReset === null ? null : iso(claudeReset) }] },
+    ] } } })));
+    // The latest known reset of one meter decides, and the other meter's missing reset does not erase it.
+    expect(bothFull(NOW + 2 * HOUR, NOW + 4 * HOUR)).toMatchObject({ meter: "Claude and GPT models", window: "weekly", resetsAt: NOW + 4 * HOUR, blocked: false });
+    expect(bothFull(NOW + 2 * HOUR, null)).toMatchObject({ meter: "Gemini Models", window: "5-hour", resetsAt: NOW + 2 * HOUR, blocked: false });
+    expect(bothFull(null, NOW + 4 * HOUR)).toMatchObject({ meter: "Claude and GPT models", window: "weekly", resetsAt: NOW + 4 * HOUR, blocked: false });
   });
 
   it("never ends a refusal's hold or sends a conversation back, however much room it shows", async () => {

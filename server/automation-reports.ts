@@ -11,6 +11,7 @@ import type { AutomationLine } from "../shared/routine-run.ts";
 import { ROUTINE_HANDOFF_WAIT } from "../shared/routines.ts";
 import { signInWaits } from "../shared/sign-in-request.ts";
 import { intlLocale } from "./language.ts";
+import { openCardRows } from "./message-db.ts";
 import { needsInputQuestion } from "./runtime-coordinator.ts";
 import type { RoutineManager, RoutineRun } from "./routines.ts";
 import { serverLine } from "./server-lines.ts";
@@ -150,7 +151,7 @@ export function createAutomationReports(deps: AutomationReportDeps) {
   /** Runs still waiting for their chat whose question a later quiet run of the same automation already answered. */
   const settled = new Set<string>();
 
-  const destination = (run: RoutineRun): { bot: BotRecord; threadId: string } | null => {
+  const destination = (run: Pick<RoutineRun, "botId" | "threadId" | "resultsThreadId">): { bot: BotRecord; threadId: string } | null => {
     const bot = run.resultsThreadId && run.resultsThreadId !== run.threadId ? store.bot(run.botId) : undefined;
     const task = bot && !bot.hidden ? store.taskByThread(bot.id, run.resultsThreadId!) : undefined;
     return bot && task && !task.routineRunId && !task.archivedAt && !task.closedBy ? { bot, threadId: task.threadId } : null;
@@ -226,6 +227,26 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     if (!line?.needsYou) return;
     const { needsYou: _settled, ...automation } = line;
     store.patchMessage(threadId, copy.id, { automation });
+  };
+
+  const settleSkillCopiesWithoutRun = (filter: { retained: Set<string> } | { originalId: string; threadId: string }) => {
+    for (const { threadId, id, copyOf } of openCardRows()) {
+      if (!copyOf || ("originalId" in filter && copyOf !== filter.originalId)) continue;
+      const copy = store.messagesFor(threadId).find((row) => row.id === id);
+      if (!copy?.card?.skillRequest || !liveCardKind(copy.card)) continue;
+      const line = copy.automation;
+      const request = copy.card.skillRequest;
+      if (!line?.needsYou || line.copyOf !== copyOf || !line.runId || !request.stagedId) continue;
+      const { botId, threadId: execution } = request;
+      if ("retained" in filter ? filter.retained.has(line.runId) : filter.threadId !== execution) continue;
+      if (line.executionThreadId !== execution || store.taskByThread(botId, execution)?.routineRunId !== line.runId
+          || !destination({ botId, threadId: execution, resultsThreadId: threadId })) continue;
+      const original = store.messagesFor(execution).find((row) => row.id === copyOf);
+      const card = original && settledOptionCard(original);
+      const skill = card?.skillRequest;
+      if (!card || !skill || skill.botId !== botId || skill.threadId !== execution || skill.stagedId !== request.stagedId) continue;
+      settleOptionCopy(threadId, execution, copy, card);
+    }
   };
 
   const reconcileOptionCopies = (runs: RoutineRun[]) => {
@@ -359,6 +380,8 @@ export function createAutomationReports(deps: AutomationReportDeps) {
         resumed = true;
         const runs = manager.listRuns().reverse();
         reconcileOptionCopies(runs);
+        const retained = new Set(runs.map((run) => run.id));
+        settleSkillCopiesWithoutRun({ retained });
         reconcileWaitingLineCopies(runs);
         for (const run of runs) {
           if (run.report?.state !== "pending" || waiting.has(run.id)) continue;
@@ -400,7 +423,13 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     }
     const option = message.kind === "options" && Boolean(message.card?.requestId);
     if (message.automation || (!option && message.kind !== "signin" && message.kind !== "connector" && message.kind !== "secret")) return;
-    const run = deps.routines()?.runForThread(change.threadId);
+    const manager = deps.routines();
+    if (!manager) return;
+    const run = manager.runForThread(change.threadId);
+    if (!run && change.type === "message.patch" && message.card?.skillRequest && settledOptionCard(message)
+        && store.taskByThread(message.card.skillRequest.botId, change.threadId)?.routineRunId) {
+      settleSkillCopiesWithoutRun({ originalId: message.id, threadId: change.threadId });
+    }
     if (run?.target !== "bot") return;
     const source = store.taskByThread(run.botId, change.threadId);
     if (!source) return;

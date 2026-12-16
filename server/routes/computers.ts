@@ -4,6 +4,8 @@ import { boatHealth } from "../boat-health.ts";
 import type { ComputerControl } from "../computer-control.ts";
 import { isValidSshAlias, localVmMaxInstances, localVmMode, localVmResources, perBotLocalVmLimitProblem, type AppConfig } from "../config.ts";
 import {
+  containerRuntimeStatus,
+  sh,
   containerComputerAction,
   containerComputerExists,
   containerComputerScreenshot,
@@ -13,6 +15,7 @@ import {
   type LocalVmTarget,
   type Runtime,
 } from "../container-computer.ts";
+import { localDocker, savedFolders, saveDesktopFolders } from "../local-vm-folders.ts";
 import { viewerTargetId } from "../../shared/desktop-viewer.ts";
 import { localVmSetupCommandsForAuth, localVmViewerStatus } from "../desktop-viewer-targets.ts";
 import { keepFirefoxProfileBeforeRemove } from "../local-vm-profiles.ts";
@@ -367,6 +370,50 @@ export function createComputerRoutes(deps: ComputerRouteDeps): RouteHandler {
       ownerOrAdmin(caller) || (caller.kind === "session" && Boolean(caller.session.email?.trim()) && localVmMode(cfg) === "per-bot" && !bot?.hidden
         && (!bot || !deps.levelOf || ["chat", "edit"].includes(deps.levelOf(caller, bot.id))));
 
+    m = path.match(/^\/api\/bots\/([\w-]+)\/local-computer\/folders$/);
+    if (m && (method === "GET" || method === "PUT")) {
+      res.setHeader("cache-control", "private, no-store");
+      if (auth.kind !== "loopback" || !auth.desktopViewer || auth.trust || !ownerOrAdmin(auth)) {
+        return json(res, 403, { error: "Local desktop owner required" });
+      }
+      if (method === "PUT" && !/^application\/json(?:;|$)/i.test(String(req.headers["content-type"]))) {
+        return json(res, 415, { error: "Expected JSON" });
+      }
+      const body = method === "PUT" ? await readBody(req) : null;
+      const bot = store.bot(m[1]);
+      if (!bot || bot.hidden) return json(res, 404, { error: "No such bot" });
+      const target = localVmTargetForBot(bot.id);
+      if (localVmMode(cfg) !== "per-bot" || target.botId !== bot.id || bot.computer !== "vm") {
+        return json(res, 409, { error: "Choose a dedicated Private desktop" });
+      }
+      const busy = () => boatLifecycleBusyBots.has(bot.id) || localVmImageBusy.get() || localVmModeChangeBusy.get() ||
+        localVmActiveThreads.has(target.key) || localVmLeaseFor(target).current(localVmOwnerBusy);
+      if (method === "PUT") {
+        if (busy() || localVmLifecycleBusy.has(target.key)) return json(res, 409, { error: "Desktop busy" });
+        localVmLifecycleBusy.add(target.key);
+      }
+      try {
+        const { runtime, daemonUp } = await containerRuntimeStatus();
+        if (runtime !== "docker" || !daemonUp || !(await localDocker(sh))) {
+          return json(res, 409, { error: "Local Docker required" });
+        }
+        const { stdout } = await sh("docker", ["ps", "-aq", "--filter", "name=^/" + target.containerName + "$"]);
+        const locked = Boolean(stdout.trim());
+        if (method === "PUT") {
+          const previous = await savedFolders(target);
+          const canSave = () => !busy() && store.bot(bot.id)?.computer === "vm" && localVmMode(cfg) === "per-bot";
+          if (locked || !canSave() || JSON.stringify(previous) !== JSON.stringify(body?.previous)) {
+            return json(res, 409, { error: "Desktop already exists or is changing" });
+          }
+          await saveDesktopFolders(target, body?.folders, canSave);
+        }
+        return json(res, 200, { folders: await savedFolders(target), locked });
+      } catch {
+        return json(res, 400, { error: "Could not load or save desktop folders" });
+      } finally {
+        if (method === "PUT") localVmLifecycleBusy.delete(target.key);
+      }
+    }
     m = path.match(/^\/api\/bots\/([\w-]+)\/local-computer$/);
     if (m && method === "GET") {
       if (!memberPerBotVmAllowed(auth)) return json(res, 403, { error: "forbidden: this session lacks the admin scope" });
