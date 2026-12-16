@@ -616,7 +616,7 @@ export function ModelPicker({
     <button
       {...triggerProps}
       className={cn(
-        cn("group flex items-center gap-1.5 rounded-full pl-2 pr-2.5 text-[13px] text-ink disabled:cursor-not-allowed", contained || quiet ? "py-1" : "h-9"),
+        cn("group flex min-w-0 max-w-full items-center gap-1.5 rounded-full ps-2 pe-2.5 text-[13px] text-ink disabled:cursor-not-allowed", contained ? "min-h-9 bg-ink/[0.06] py-1.5 touch:min-h-10" : quiet ? "h-8 touch:h-10" : "h-9"),
         contained || quiet
           ? "hover:bg-ink/[0.06] aria-expanded:bg-ink/[0.08] disabled:opacity-50 disabled:hover:bg-transparent"
           : cn(ELEVATED_FLOAT, ELEVATED_HOVER, "disabled:text-ink-tertiary disabled:hover:bg-composer"),
@@ -630,7 +630,7 @@ export function ModelPicker({
         <span data-model-account-compact className="hidden max-w-20 truncate @max-4xl/chathead:inline">{engineDisplayName(active)}</span>
       )}
       <span className={cn("flex min-w-0 items-center gap-1", !contained && active && "@max-4xl/chathead:hidden")}>
-        <span className="max-w-[160px] truncate">
+        <span className={contained ? "min-w-0 text-start [overflow-wrap:anywhere]" : "max-w-[160px] truncate"}>
           {active && showActiveAccount && (
             <span data-model-account className="text-ink-secondary">{engineDisplayName(active)} · </span>
           )}
@@ -642,7 +642,7 @@ export function ModelPicker({
         {selectedVariantLabel !== undefined ? (
           <span data-model-variant className="max-w-[120px] truncate text-ink-secondary">· {selectedVariantLabel}</span>
         ) : selection.effort && (
-          <span data-model-effort className="shrink-0 text-ink-secondary">
+          <span data-model-effort className="min-w-0 truncate text-ink-secondary">
             · {effortLabel(selection.effort)}
           </span>
         )}
@@ -965,7 +965,7 @@ export function ModelPicker({
   return (
     <div ref={rootRef} className={cn(contained ? "w-full" : "relative", className)}>
       {contained ? (
-        <div className="flex items-center justify-between gap-4">
+        <div className={advanced ? "flex flex-col items-start gap-3" : "flex items-center justify-between gap-4"}>
           {label}
           {trigger}
         </div>

@@ -170,6 +170,21 @@ describe("the Team files page", () => {
     expect(host.querySelector("[role='alert']")).toBeNull();
   });
 
+  it("keeps an unfinished folder name through IME cancellation and dismisses on Escape", async () => {
+    await render();
+    await act(async () => button("New folder").click());
+    const input = host.querySelector<HTMLInputElement>("form input")!;
+    expect(host.querySelector<HTMLButtonElement>("form button")!.disabled).toBe(true);
+    const escape = (isComposing: boolean) => act(async () => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, isComposing }));
+    });
+    await escape(true);
+    expect(host.querySelector("form input")).toBe(input);
+    await escape(false);
+    expect(host.querySelector("form")).toBeNull();
+    expect(calls.some((call) => call.method === "POST")).toBe(false);
+  });
+
   it("makes a folder and deletes after asking", async () => {
     await render();
     await act(async () => button("New folder").click());
