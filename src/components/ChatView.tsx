@@ -359,7 +359,7 @@ const Bubble = memo(function Bubble({
               />}
               {message.steered && (
                 <div className="mt-1 text-[12px] leading-4 text-ink-tertiary">
-                  {t("chat.sentMidTurn")}
+                  {message.steerUnconfirmed ? t("chat.notice.steerUnconfirmed") : t("chat.sentMidTurn")}
                 </div>
               )}
               {message.quickModel && <QuickModelNote model={message.quickModel} />}

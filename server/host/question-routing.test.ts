@@ -675,7 +675,7 @@ describe("a message to the thread where work the sender handed on is running", (
     const receipt = await w.routing.relay({ sender: FUCHS, senderThreadId: "inbox", target: DACHS, message: "Use column B", threadId: "work" });
     expect(receipt).toMatchObject({ outcome: "indeterminate", requestId: node.id, threadId: "work", detail: expect.stringContaining("Do not resend") });
     expect(w.steered).toHaveLength(1);
-    expect(w.rows("work")).toEqual([expect.objectContaining({ text: "Use column B", steered: true })]);
+    expect(w.rows("work")).toEqual([expect.objectContaining({ text: "Use column B", steered: true, steerUnconfirmed: true })]);
     expect(w.rows("inbox")).toEqual([]);
   });
 

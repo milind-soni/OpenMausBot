@@ -257,7 +257,8 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
     try {
       const task = store.taskByThread(target.id, running.threadId);
       if (!task) return receipt;
-      store.appendMessage(running.threadId, { role: "user", kind: "text", text: escapeNotes(message), peerAsk: { botId: sender.id, name: sender.name }, aside: true, steered: true });
+      store.appendMessage(running.threadId, { role: "user", kind: "text", text: escapeNotes(message), peerAsk: { botId: sender.id, name: sender.name },
+        aside: true, steered: true, ...(outcome === "indeterminate" ? { steerUnconfirmed: true } : {}) });
       if (outcome === "steered" && (store.taskByThread(sender.id, input.senderThreadId) || store.groupByThread(input.senderThreadId)?.memberIds.includes(sender.id))) {
         store.appendMessage(input.senderThreadId, sentRow({ sender, recipient: target, threadId: running.threadId, via: "direct",
           language: conversationLanguage(input.senderThreadId), title: task.title }));

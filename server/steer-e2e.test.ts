@@ -261,7 +261,7 @@ posixOnly("mid-turn steering e2e", () => {
     else expect(sent.body.message).toMatchObject(message);
 
     const bot = await getBot(created.id);
-    expect(bot.messages.filter((m: any) => m.tool?.nameCode === "chat.notice.steerUnconfirmed")).toHaveLength(timedOut ? 1 : 0);
+    expect(bot.messages.filter((m: any) => m.steerUnconfirmed)).toHaveLength(timedOut ? 1 : 0);
     expect((queued ? sent.body.messages[0] : sent.body.message).steerUnconfirmed).toBe(timedOut ? true : undefined);
     expect(bot.messages.filter((m: any) => m.role === "user" && m.kind === "text").map((m: any) => m.text)).toEqual(["first", "steer me"]);
     expect(bot.messages.find((m: any) => m.text === "steer me").steered).toBe(true);

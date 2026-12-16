@@ -71,6 +71,17 @@ it("marks a steered message as sent mid-turn without claiming the bot read it", 
   expect(html).not.toContain("It saw this before its next step");
 });
 
+it("shows an unconfirmed follow-up on its own line without claiming success or failure", () => {
+  const followUp: Bot = {
+    ...bot,
+    messages: [{ ...bot.messages[0]!, steered: true, steerUnconfirmed: true }, bot.messages[1]!],
+  };
+  const html = renderToStaticMarkup(createElement(ChatView, { bot: followUp }));
+  expect(html.match(/Delivery unconfirmed/g)).toHaveLength(1);
+  expect(html).not.toContain(">sent mid-turn</div>");
+  expect(html).not.toContain("tool-activity");
+});
+
 it.each([["Simple", false], ["Advanced", true]] as const)("finishes the bot's bubble with the sheen and inset line in %s mode, and not the person's", (_mode, advanced) => {
   fixture.advanced = advanced;
   const html = renderToStaticMarkup(createElement(ChatView, { bot }));
