@@ -21,10 +21,15 @@ You'll get a response as soon as possible, normally within a few days.
   (service loopback trust, see `docs/self-hosting.md`) a session-less loopback caller — which
   includes every bot's shell — may use only the routes in `SERVICE_ALLOW`
   (`server/request-auth.ts`); reaching an admin route or approving a card that way is a
-  vulnerability. Known and documented, not yet closed: that caller keeps the Slack worker's
-  guarded routes, so a bot's shell can post into an existing Full-access thread, or open one while
-  shared Full access is on, and get Full-access work done without a card. A worker-only relay token
-  is the planned fix.
+  vulnerability. The Slack worker's five mutation routes (open a thread, the guarded send, stopping
+  a request, withdrawing a queued line, declining a card) can also be put behind a relay token only
+  the worker holds: with `OMB_SLACK_RELAY_TOKEN` set on the server, a session-less loopback caller
+  reaches them only with the matching `x-openmausbot-relay-token` header, and the server removes the
+  variable from its own environment after reading it so engines it starts do not inherit it. It is
+  off by default and changes nothing until set; the worker must be updated to send the header before
+  the server enables it, or its calls start answering 403. Without it, those routes stay open to
+  that caller: a bot's shell can post into an existing Full-access thread, or open one while shared
+  Full access is on, and get Full-access work done without a card.
 - `openmausbot login` asks through `POST /api/auth/cli-login`, which needs no session and grants
   nothing: only Allow in the owner's or an admin's window (an admin route behind the same gate)
   mints a session, and the terminal collects it once with a secret only it holds. A way to get a
