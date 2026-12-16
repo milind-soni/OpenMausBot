@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initialState, openThread, reducer, type AppState, type Bot } from "@/state/store";
 import { forgetSidebarCollapsedFoldersForTests, forgetSidebarShowAllForTests, SIDEBAR_COLLAPSED_FOLDERS_KEY } from "@/lib/sidebar-preferences";
+import { sidebarState } from "./sidebar-state";
 import { forgetHandledRevealForTests } from "./sidebar-folder-reveal";
 
 vi.mock("./DesktopCapabilities", () => ({ useDesktopCapabilities: () => ({}) }));
@@ -82,7 +83,7 @@ describe("a bot's collapsed chat folders", () => {
     let state: AppState = { ...initialState, bots: [bot], selectedId: bot.id };
     const dispatch = (action: Parameters<typeof reducer>[1]) => { state = reducer(state, action); };
     const refresh = async () => act(async () => {
-      root.render(createElement(BotThreadList, botRowProps(state, dispatch, state.bots[0]!, { density: "comfortable", query: "", onMenu: vi.fn() })));
+      root.render(createElement(BotThreadList, botRowProps(sidebarState(state), dispatch, state.bots[0]!, { density: "comfortable", query: "", onMenu: vi.fn() })));
     });
     await mount();
     await click("Collapse Taxes threads");
