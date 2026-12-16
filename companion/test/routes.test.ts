@@ -592,6 +592,21 @@ describe("what it may not", () => {
     ] as const) expect(allowed(method, path), `${method} ${path}`).toBe(false);
   });
 
+  it("lists pinned home-screen widgets and removes one, and pins none", () => {
+    expect(allowed("GET", "/api/home-widgets")).toBe(true);
+    expect(allowed("DELETE", "/api/home-widgets/hwAbC123xyz0987654")).toBe(true);
+    for (const [method, path] of [
+      ["POST", "/api/home-widgets"],
+      ["GET", "/api/home-widgets/hwAbC123xyz0987654"],
+      ["PATCH", "/api/home-widgets/hwAbC123xyz0987654"],
+      ["DELETE", "/api/home-widgets"],
+      ["DELETE", "/api/home-widgets/hw-short"],
+      ["DELETE", "/api/home-widgets/hwAbC123/../../config"],
+      ["POST", "/api/internal/home-widgets/pin"],
+      ["POST", "/api/internal/home-widgets/unpin"],
+    ] as const) expect(allowed(method, path), `${method} ${path}`).toBe(false);
+  });
+
   it("reads a bot's Data and nothing that runs, changes or exports it", () => {
     expect(allowed("GET", "/api/bots/bot_123/data")).toBe(true);
     expect(allowed("POST", "/api/bots/bot_123/data/page")).toBe(true);

@@ -688,6 +688,8 @@ export function frameForMember(payload: Record<string, unknown>, ctx: FrameConte
     }
     case "board.item":
       return visible.group(str(payload.groupId)) && visible.thread(str(payload.threadId)) ? payload : undefined;
+    case "home-widget":
+      return homeWidgetVisible(field("widget"), visible) ? payload : undefined;
     case "config":
     case "routine.deleted":
     case "webhook.deleted":
@@ -710,6 +712,11 @@ export function noteSeen(payload: Record<string, unknown>, seen: StreamSeen): vo
     case "group": if (id(payload.group)) seen.groups.add(id(payload.group)); break;
     case "group.deleted": if (typeof payload.groupId === "string") seen.groups.delete(payload.groupId); break;
   }
+}
+
+/** A pinned widget shows what its chat holds, so it is shown only to someone who reads that chat. */
+export function homeWidgetVisible(widget: { botId?: unknown; threadId?: unknown }, visible: Pick<VisibleSet, "bot" | "thread">): boolean {
+  return typeof widget.botId === "string" && typeof widget.threadId === "string" && visible.bot(widget.botId) && visible.thread(widget.threadId);
 }
 
 /** A room webhook's attempts preview what it posted there, so it is shown only to someone who sees the room as well as the bot. */
