@@ -107,7 +107,7 @@ describe("Codex instruction receipts", () => {
   it("does not acknowledge an update that Codex rejected", async () => {
     const key = randomUUID();
     const rejected = vi.fn().mockRejectedValue(new Error("method not found"));
-    await expect(syncCodexInstructions(key, "native", "rules", "", true, rejected)).rejects.toThrow("method not found");
+    await expect(syncCodexInstructions(key, "native", "rules", "", true, rejected, false, false)).rejects.toThrow("method not found");
     const accepted = vi.fn().mockResolvedValue({});
     await syncCodexInstructions(key, "native", "rules", "", true, accepted);
     await syncCodexInstructions(key, "native", "rules", "", true, accepted);
@@ -127,10 +127,18 @@ describe("Codex instruction receipts", () => {
     expect(log).toHaveBeenCalledWith(expect.objectContaining({ instructions: "inject", injected: "rules".length + sent }));
   });
 
-  it("asks for a Codex update when an older app-server rejects inject_items as an unknown variant", async () => {
+  it("asks for a Codex update when an older app-server rejects inject_items as an unknown variant and no reset is possible", async () => {
     const key = randomUUID();
     const rejected = vi.fn().mockRejectedValue(new Error("Invalid request: unknown variant `thread/inject_items`, expected one of `initialize`, `thread/start`, `thread/resume`"));
-    await expect(syncCodexInstructions(key, "native", "rules", "", true, rejected)).rejects.toThrow("This Codex version cannot update bot instructions in a resumed session. Update Codex and retry");
+    await expect(syncCodexInstructions(key, "native", "rules", "", true, rejected, false, false)).rejects.toThrow("This Codex version cannot update bot instructions in a resumed session. Update Codex and retry");
+  });
+
+  it("moves a resumable thread to a fresh session when an older app-server rejects inject_items", async () => {
+    const key = randomUUID();
+    const rejected = vi.fn().mockRejectedValue(new Error("method not found"));
+    const result = await syncCodexInstructions(key, "native", "rules", "", true, rejected, false, true);
+    expect(result.resetSession).toBe(true);
+    expect(rejected).toHaveBeenCalledTimes(1);
   });
 
   it("keeps native sessions independent even for one OpenMausBot task", async () => {

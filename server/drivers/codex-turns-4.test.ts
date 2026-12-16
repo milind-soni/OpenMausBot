@@ -588,6 +588,24 @@ describe("CodexDriver turns (fake app-server)", () => {
     expect(calls.some((call: { method: string }) => call.method === "turn/start" || call.method === "thread/start")).toBe(false);
   });
 
+  it.each(["instructions-unsupported", "instructions-unknown-variant"])("moves to a fresh session with the full block when native instruction updates are unsupported and recovery text is available (%s)", async (mode) => {
+    await fx.create({ mode });
+    const dump = join(fx.scratch, "unsupported-recovery.json");
+    process.env.FAKE_CODEX_DUMP = dump;
+    const { turnId } = await fx.instance.adapter.sendTurn({
+      threadId: "t-old-codex", text: "go", system: "rules", resumeCursor: "old-session", recoveryText: "History\nUser: earlier",
+    });
+    await expect(fx.recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId)).resolves.toMatchObject({ ok: true });
+    const calls = JSON.parse(readFileSync(dump, "utf8")).calls as Array<{ method: string; params?: Record<string, unknown> }>;
+    expect(calls.filter((call) => call.method === "thread/start")).toHaveLength(1);
+    expect(calls.filter((call) => call.method === "turn/start")).toHaveLength(1);
+    const started = calls.find((call) => call.method === "thread/start")!;
+    expect(String(started.params?.developerInstructions)).toContain("rules");
+    const turn = calls.find((call) => call.method === "turn/start")!;
+    expect(JSON.stringify(turn.params?.input)).toContain("earlier");
+    expect(fx.recorder.events.some((event) => event.type === "runtime.error" && String(event.message).includes("Update Codex"))).toBe(false);
+  });
+
   it.each([
     ["resume", "codex-thread-1"],
     ["config-profile-unsupported", "codex-thread-1"],

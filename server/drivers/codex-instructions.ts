@@ -372,6 +372,10 @@ export async function syncCodexInstructions(
         else rmSync(path, { force: true });
       }
       if (error instanceof Error && /method not found|unknown method|unknown variant `thread\/inject_items`/i.test(error.message)) {
+        if (canReset) {
+          logUpdate("reset");
+          return { deliverVolatile: false, hadVolatile, deliverRoster: false, hadRoster, commitVolatile: null, resetSession: true };
+        }
         throw new Error(`This Codex version cannot update bot instructions in a resumed session. Update Codex and retry: ${error.message}`, { cause: error });
       }
       throw error;
