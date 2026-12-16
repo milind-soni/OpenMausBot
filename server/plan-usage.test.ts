@@ -813,3 +813,36 @@ describe("plan usage fetcher", () => {
     expect((await load({})).providers.map((row) => row.id)).toEqual(["claude"]);
   });
 });
+
+it.each(["ok", "rate limited", "offline", "rejected"])("times renewal at the CLI check and completes it once usage succeeds (%s)", async scenario => {
+  let at = NOW;
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => at);
+  try {
+    let expired = true;
+    const instance = { readTerminalSignIn: vi.fn(async () => { expired = false; return true; }) };
+    const renewed = vi.fn();
+    const credentials = { read: async () => {
+      at += 100;
+      return { expired, token: expired ? null : SECRET, accountId: null };
+    } };
+    let first = true;
+    const fetch: PlanFetch = async () => {
+      if (first) {
+        first = false;
+        if (scenario === "offline") throw new Error("offline");
+        if (scenario === "rejected") return jsonResponse({}, 401);
+        if (scenario === "rate limited") return jsonResponse({}, 429);
+      }
+      return jsonResponse({ five_hour: { utilization: 12 } });
+    };
+    const input = { accounts: [account("claude")], refresh: true, credentials, fetch, claudeRefresh: { get: () => instance, renewed } };
+    await loadPlanUsage(input);
+    expect(renewed).toHaveBeenCalledTimes(scenario === "ok" ? 1 : 0);
+    await loadPlanUsage(input);
+    await loadPlanUsage(input);
+    expect(instance.readTerminalSignIn).toHaveBeenCalledTimes(1);
+    expect(renewed.mock.calls).toEqual(scenario === "rejected" ? [] : [["claude", NOW + 100]]);
+  } finally {
+    clock.mockRestore();
+  }
+});

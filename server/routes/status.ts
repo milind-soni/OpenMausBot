@@ -26,14 +26,13 @@ import { fromPairedDevice, type RequestAuth } from "../request-auth.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
 export function claudeRefreshHooks(
-  registry: Pick<ProviderRegistry, "get" | "forgetSnapshots">,
+  registry: Pick<ProviderRegistry, "get" | "refreshAfterRenewal">,
   limitTakeover: Pick<LimitTakeover, "signedIn">,
 ): NonNullable<PlanUsageDeps["claudeRefresh"]> {
   return {
     get: (id) => registry.get(id),
     renewed(id, since) {
-      registry.forgetSnapshots();
-      limitTakeover.signedIn(id, since);
+      if (limitTakeover.signedIn(id, since)) return registry.refreshAfterRenewal(id);
     },
   };
 }

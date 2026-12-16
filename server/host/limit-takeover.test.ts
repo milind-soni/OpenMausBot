@@ -498,9 +498,9 @@ describe("a sign-out that goes on", () => {
     const started = ++now.at;
     now.at++;
     instance.noteSignedOut("claude");
-    instance.signedIn("claude", started);
+    expect(instance.signedIn("claude", started)).toBe(false);
     expect(instance.stillSignedOut("claude")).toBe(true);
-    instance.signedIn("claude", now.at + 1);
+    expect(instance.signedIn("claude", now.at + 1)).toBe(true);
     expect(instance.stillSignedOut("claude")).toBe(false);
   });
 
