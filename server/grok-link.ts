@@ -381,9 +381,9 @@ export function createGrokMove(options: {
       await inTurn(async () => {
         const link = on;
         if (options.keyFile) rmSync(options.keyFile, { force: true });
+        if (link) drop(link);
         if (inboxDir) await cleanupGrokInboxDir(inboxDir);
         if (!link) return;
-        drop(link);
         try {
           if (endedFile) writeFileAtomic(endedFile, JSON.stringify({ v: 1, keys: [...endedKeys(endedFile), await linkKey(link.secret)].slice(-ENDED_KEPT) }), { mode: 0o600 });
         } catch (error) {
