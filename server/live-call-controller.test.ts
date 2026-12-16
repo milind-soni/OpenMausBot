@@ -124,8 +124,8 @@ describe("LiveCallController lifecycle", () => {
     expect(t.deps.send).toHaveBeenCalledWith(expect.objectContaining({ botId: BOT.botId, threadId: BOT.threadId, text: "Calculate 17 times 23" }));
     t.message({ id: "progress", kind: "activity", tool: { name: "Bash", spoken: "Checked the numbers" } });
     await vi.advanceTimersByTimeAsync(0);
-    expect(codexProgress).toHaveBeenNthCalledWith(1, { kind: "live.codex.progress", callId: result.call.callId, text: `For progress questions only. ${LIVE_COPY.working}` });
-    expect(codexProgress).toHaveBeenNthCalledWith(2, { kind: "live.codex.progress", callId: result.call.callId, text: `For progress questions only. ${LIVE_COPY.progress("Checked the numbers")}` });
+    expect(codexProgress).toHaveBeenNthCalledWith(1, { kind: "live.codex.progress", callId: result.call.callId, text: `For progress questions only. ${LIVE_COPY.working}` }, owner);
+    expect(codexProgress).toHaveBeenNthCalledWith(2, { kind: "live.codex.progress", callId: result.call.callId, text: `For progress questions only. ${LIVE_COPY.progress("Checked the numbers")}` }, owner);
     expect(socket.appends("thinking")).toEqual([]);
     t.message({ id: "approval", kind: "options", card: { title: "Approval needed", subtitle: "echo hello", options: ["Allow", "Deny"], requestId: "r1", tool: "Bash" } });
     await vi.advanceTimersByTimeAsync(0);

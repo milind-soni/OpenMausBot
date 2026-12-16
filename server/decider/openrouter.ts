@@ -2,6 +2,7 @@
 // schema. Error bodies are never read into a message: they can echo the request.
 import type { BackendRequest, BackendResult, DeciderBackend, DeciderQuestion, OpenRouterApi } from "./types.ts";
 import { keySafeUrl } from "../provider-key-check.ts";
+import { JSON_BODY_LIMIT_BYTES, readBoundedJson } from "../drivers/openai-chat-fetch.ts";
 import { jevRequestBody, parseJevResponse, questionsFit, refusal } from "./jev.ts";
 
 export const OPENROUTER_DEFAULT_BASE_URL = "https://openrouter.ai/api/v1";
@@ -156,7 +157,7 @@ async function decide(request: BackendRequest): Promise<BackendResult> {
   }
   let body: unknown;
   try {
-    body = await response.json();
+    body = await readBoundedJson(response, JSON_BODY_LIMIT_BYTES);
   } catch {
     return { ok: false, reason: "malformed" };
   }
