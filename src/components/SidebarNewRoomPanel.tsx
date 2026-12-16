@@ -27,9 +27,10 @@ export function NewRoomPanel({ onClose }: { onClose: () => void }) {
       else next.add(id);
       return next;
     });
+  const peopleOnly = team && picked.size === 0;
   const create = () => {
     const members = [...picked].flatMap((id) => bots.filter((bot) => bot.id === id));
-    if (!members.length) return;
+    if (peopleOnly ? !topic.trim() : !members.length) return;
     const memberIds = members.map((bot) => bot.id);
     const sections = new Set(members.map((bot) => bot.section?.trim() ?? ""));
     const section = sections.size === 1 ? [...sections][0] || undefined : undefined;
@@ -37,9 +38,10 @@ export function NewRoomPanel({ onClose }: { onClose: () => void }) {
     store.dispatch({
       type: "createGroup",
       memberIds,
+      ...(peopleOnly ? { peopleOnly: true } : {}),
       name: (team && topic.trim()) || newRoomName(members.map((bot) => bot.name), current.groups.map((group) => group.name)),
       section,
-      setup: { bulletin: "", defaultResponder: team && quiet ? { kind: "mentions" } : newRoomResponder(memberIds, jevRoomRoutingOn(current.config)) },
+      setup: { bulletin: "", defaultResponder: team && (quiet || peopleOnly) ? { kind: "mentions" } : newRoomResponder(memberIds, jevRoomRoutingOn(current.config)) },
     });
     track("room_created", { members: memberIds.length, context: Boolean(section) });
     onClose();
@@ -65,17 +67,18 @@ export function NewRoomPanel({ onClose }: { onClose: () => void }) {
           onToggle={toggle}
           emptyHint={t(team ? "sidebar.newChannel.noShared" : "sidebar.newChannel.emptyHint")}
         />
-        {team && bots.length > 0 && <label className="mt-2 flex min-h-11 cursor-pointer items-center gap-2 border-t border-hairline pt-2 text-[14px] text-ink">
+        {peopleOnly && <p className="mt-2 text-[13px] text-ink-secondary">{t("sidebar.newChannel.peopleScope")}</p>}
+        {team && picked.size > 0 && <label className="mt-2 flex min-h-11 cursor-pointer items-center gap-2 border-t border-hairline pt-2 text-[14px] text-ink">
           <input type="checkbox" checked={quiet} onChange={event => setQuiet(event.target.checked)} className="size-4 accent-accent" />
           {t("sidebar.newChannel.quiet")}
         </label>}
         <button
           onClick={create}
-          disabled={!bots.some(bot => picked.has(bot.id))}
+          disabled={peopleOnly ? !topic.trim() : !bots.some(bot => picked.has(bot.id))}
           className="mt-3 w-full rounded-lg bg-accent py-2 text-[14px] font-medium text-accent-ink hover:brightness-110 disabled:opacity-40"
         >
           {picked.size === 0
-            ? t("sidebar.newChannel.create")
+            ? t(peopleOnly ? "sidebar.newChannel.people" : "sidebar.newChannel.create")
             : picked.size === 1
               ? t("sidebar.newChannel.createOne")
               : t("sidebar.newChannel.createMany", { count: picked.size })}

@@ -4,6 +4,7 @@ import { t } from "@/lib/i18n";
 /** Where a room thread's piece of work stands, in a few words: shown on its feed row and over it when it is open. Only a
  * thread a bot split off as work (a board item, docs/team-board.md) has one. */
 export interface WorkStatus {
+  delivery?: string;
   kind: "next" | "working" | "needs" | "done" | "stopped";
   label: string;
   /** `needs` only: it waits on someone else, so it does not wait on the viewer. */
@@ -31,6 +32,10 @@ export function workStatus(item: BoardItem | undefined, viewer: string | null, b
       return { kind: "next", label: pending[0] ? t("room.work.waitingFor", { title: pending[0].title }) : t("room.work.waiting") };
     }
     case "ready": {
+      if (item.forPerson && item.handoff?.phase === "review") {
+        return item.forPerson.key === viewer ? { kind: "needs", label: t("home.yourReview") }
+          : { kind: "needs", label: t("home.reviewBy", { name: item.forPerson.name }), someoneElse: true };
+      }
       if (item.forPerson) {
         return item.forPerson.key === viewer ? { kind: "needs", label: t("room.work.needsYou") }
           : { kind: "needs", label: t("room.work.needsName", { name: item.forPerson.name }), someoneElse: true };
@@ -49,7 +54,7 @@ export function workStatus(item: BoardItem | undefined, viewer: string | null, b
       return { kind: "needs", label: name ? t("room.work.needsName", { name }) : t("room.work.needsAnswer"), someoneElse: true };
     }
     case "done":
-      return { kind: "done", label: t("room.work.done") };
+      return { kind: "done", label: t(item.decision ? "home.decision" : item.handoff?.phase === "approved" ? "home.approved" : "room.work.done") };
     case "failed":
       return { kind: "stopped", label: t("room.work.stopped") };
     case "cancelled":

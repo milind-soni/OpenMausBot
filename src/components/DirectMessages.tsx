@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeft, ArrowUp, AtSign, Lock, MessageCircle, Search, X } from "lucide-react";
+import { openTeamHome } from "@/lib/team-home";
+import { Share, ArrowLeft, ArrowUp, AtSign, Lock, MessageCircle, Search, X } from "lucide-react";
 import type { DirectChat, DirectMessage, DirectPage } from "../../shared/direct-messages";
 import { useModalDialog } from "@/hooks/use-modal-dialog";
 import { cn } from "@/lib/cn";
@@ -37,7 +38,8 @@ function useUpdates(refresh: () => void) {
   }, [refresh]);
 }
 
-function DirectThread({ person, draft, update, sent }: {
+function DirectThread({ person, draft, update, sent, share }: {
+  share: (text: string) => void;
   person: TeamPerson;
   draft?: Draft;
   update: (next?: Draft) => void;
@@ -131,7 +133,10 @@ function DirectThread({ person, draft, update, sent }: {
           {!grouped && <div className="mb-1 max-w-full truncate px-1 text-[12px] text-ink-secondary">
             {message.mine ? t("direct.you") : person.name} · {time(message.at)}
           </div>}
+          <div className={cn("group flex w-full items-center gap-1", message.mine && "flex-row-reverse")}>
           <p dir="auto" title={time(message.at)} className={cn("max-w-[85%] whitespace-pre-wrap rounded-2xl px-3.5 py-2 text-[15px] leading-[22px] [overflow-wrap:anywhere]", message.mine ? "bg-accent/15" : "bg-raised")}>{message.text}</p>
+          <button type="button" title={t("home.share")} aria-label={t("home.share")} className={cn(icon, "opacity-0 group-hover:opacity-100 focus:opacity-100 touch:opacity-100 max-md:opacity-100")} onClick={() => share(message.text)}><Share size={15} /></button>
+          </div>
         </div>;
       })}
     </div>
@@ -211,7 +216,7 @@ export function DirectMessages({ people, compact, teamSide, mention, selection, 
         </> : <h2 className="min-w-0 flex-1 truncate ps-2 text-[17px] font-semibold">{t("direct.title")}</h2>}
         <button type="button" aria-label={t("common.close")} className={icon} onClick={close}><X size={18} /></button>
       </header>
-      {selected ? <DirectThread key={selected.email} person={selected} draft={drafts[selected.email]}
+      {selected ? <DirectThread share={text => { close(); openTeamHome({ text }); }} key={selected.email} person={selected} draft={drafts[selected.email]}
         update={value => setDrafts(old => ({ ...old, [selected.email]: value }))} sent={load} /> : <>
         <label className="mx-3 mt-3 flex items-center gap-2 rounded-xl bg-inset px-3 py-2 focus-within:ring-2 focus-within:ring-focus">
           <Search size={16} className="text-ink-secondary" />

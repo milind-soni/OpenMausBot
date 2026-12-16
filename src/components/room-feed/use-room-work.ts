@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import type { BoardItem, BoardListResponse } from "../../../shared/board";
+import type { BoardItem, BoardItemFrame, BoardListResponse } from "../../../shared/board";
 import { listenLiveFrames } from "@/lib/live-events";
 import { workStatus, type WorkStatus } from "@/lib/room-work";
 import { api } from "@/state/api";
@@ -10,6 +10,7 @@ interface RoomWork {
   groupId: string | null;
   byThread: ReadonlyMap<string, BoardItem>;
   you: string | null;
+  failed?: boolean;
 }
 
 const NONE: RoomWork = { groupId: null, byThread: new Map(), you: null };
@@ -25,14 +26,35 @@ export function useRoomWork(groupId: string | null | undefined): RoomWork {
   useEffect(() => {
     if (!team || !groupId) return;
     let alive = true;
-    const load = () => void api<BoardListResponse>(groupId === EVERY_ROOM ? "/api/board" : `/api/board?groupId=${encodeURIComponent(groupId)}`)
-      .then((answer) => { if (alive) setWork({ groupId, byThread: new Map(answer.items.map((item) => [item.threadId, item])), you: answer.you ?? null }); })
-      .catch(() => {});
+    let pending: BoardItemFrame[] | null = null;
+    const load = () => {
+      const updates: BoardItemFrame[] = [];
+      pending = updates;
+      void api<BoardListResponse>(groupId === EVERY_ROOM ? "/api/board" : `/api/board?groupId=${encodeURIComponent(groupId)}`)
+        .then((answer) => {
+          if (!alive || pending !== updates) return;
+          pending = null;
+          const byThread = new Map(answer.items.map(item => [item.threadId, item]));
+          for (const { threadId, item } of updates) {
+            if (!item) byThread.delete(threadId);
+            else if ((byThread.get(threadId)?.updatedAt ?? 0) <= item.updatedAt) byThread.set(threadId, item);
+          }
+          setWork({ groupId, byThread, you: answer.you ?? null });
+        })
+        .catch(() => {
+          if (!alive || pending !== updates) return;
+          pending = null;
+          setWork({ ...NONE, groupId, failed: true });
+        });
+    };
     load();
     const stop = listenLiveFrames({
       onFrame: (frame) => {
+        if (frame.kind === "team.people") { load(); return; }
         if (frame.kind !== "board.item" || (groupId !== EVERY_ROOM && frame.groupId !== groupId)) return;
+        if (pending) { pending.push(frame); return; }
         setWork((current) => {
+          if (current.failed) return current;
           const byThread = new Map(current.groupId === groupId ? current.byThread : []);
           if (frame.item) byThread.set(frame.threadId, frame.item);
           else byThread.delete(frame.threadId);
@@ -59,7 +81,9 @@ export function useRoomWorkStatuses(groupId: string | null | undefined, bots: re
     const statuses = new Map<string, WorkStatus>();
     for (const [threadId, item] of byThread) {
       const status = workStatus(item, you, name, byThread);
-      if (status) statuses.set(threadId, status);
+      const last = item.handoff?.deliveries.at(-1);
+      const delivery = item.handoff?.phase === "returned" ? last?.feedback : last?.text;
+      if (status) statuses.set(threadId, delivery ? { ...status, delivery } : status);
     }
     return statuses;
   }, [byThread, you, bots]);

@@ -42,6 +42,18 @@ describe("team-work-queue", () => {
     expect(buildMyWorkQueue({ ...input, work: new Map([["publish", { kind: "done", label: "Done" }]]) })).toEqual([]);
   });
 
+  it("follows the current assignee and leaves another person's review out of my work", () => {
+    const groups = [makeGroup({ id: "g", name: "Launch", tasks: [
+      { threadId: "draft", title: "Post", createdAt: 2 },
+      { threadId: "review", title: "Review", createdAt: 3, activity: "waiting-on-you" },
+    ] })];
+    const rows = buildMyWorkQueue({ groups, bots: [], pendingQueued: {}, viewer, work: new Map([
+      ["draft", { kind: "needs", label: "Needs you" }],
+      ["review", { kind: "needs", someoneElse: true, label: "Needs Mira" }],
+    ]) });
+    expect(rows.map(row => row.title)).toEqual(["Post"]);
+  });
+
   it("matches viewer by email, display name, or @handle", () => {
     expect(matchesViewer("maya@acme.com", viewer)).toBe(true);
     expect(matchesViewer("MAYA PATEL", viewer)).toBe(true);

@@ -49,6 +49,9 @@ export function composerPlaceholder({ simple, approval, attaching, listening, re
   if (attaching) return t("composer.placeholder.attaching");
   if (listening) return t("composer.placeholder.listening");
   if (replying && !busy) return t("composer.placeholder.reply");
+  if (group && !group.dm && group.memberIds.length === 0) {
+    return t(startsThread ? "composer.placeholder.newThread" : "composer.placeholder.bot", { name: groupDisplayName(group) });
+  }
   if (startsThread && group && !goal) {
     if (!group.dm && effectiveDefaultResponder(group, members).kind === "mentions") return t("composer.placeholder.quietThread");
     return t("composer.placeholder.newThread", { name: groupDisplayName(group) });

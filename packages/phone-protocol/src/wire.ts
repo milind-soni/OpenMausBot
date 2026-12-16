@@ -856,6 +856,8 @@ export interface WireGroup {
   cwd?: string;
   pinnedCwd?: string | null;
   pinnedMessageId?: string;
+  /** A team-wide group created without bots. Losing a room's last bot does not set this. */
+  peopleOnly?: true;
   /** sidebar section heading this room is filed under, plus optional default-group & cross-department markers. */
   section?: string; defaultKind?: DefaultGroupKind; crossDepartment?: boolean;
   /** New user-created rooms start with setup pending. */

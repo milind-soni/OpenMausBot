@@ -200,11 +200,11 @@ export function buildMyWorkQueue(input: {
       const preview = lastMessagePreview(messages);
       const work = input.work?.get(task.threadId);
       const isOpen = !task.closedAt && work?.kind !== "done";
-      const assigned = Boolean(viewer && isOpen && ownerMatchesViewer(task.owner, viewer));
+      const assigned = Boolean(viewer && isOpen && (work?.kind === "needs" ? !work.someoneElse : ownerMatchesViewer(task.owner, viewer)));
       const mentioned = Boolean(viewer && (input.mentions ? input.mentions.has(task.threadId) : unread && recentMentionInMessages(messages, viewer)));
 
       let reason: MyWorkReason | null = null;
-      if (task.activity === "waiting-on-you") reason = "approval";
+      if (task.activity === "waiting-on-you" && !work?.someoneElse) reason = "approval";
       else if (assigned) reason = "assigned";
       else if (mentioned) reason = "mention";
       if (!reason) continue;

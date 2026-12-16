@@ -589,7 +589,7 @@ export const CLIENT_ALLOW: ReadonlyArray<{
   { methods: ["POST"], path: /^\/api\/team-files\/(?:folder|rename|delete)$/ },
   // a Team Cloud's board: the handler shows and changes an item only for someone who sees its room thread and may write in
   // the room (routes/board.ts); off a Team Cloud, or with the board off, they answer 404
-  { methods: ["GET"], path: /^\/api\/board$/ },
+  { methods: ["GET"], path: /^\/api\/board(?:\/people)?$/ },
   { methods: ["POST"], path: /^\/api\/board\/items$/ },
   { methods: ["PATCH", "DELETE"], path: /^\/api\/board\/items\/[\w-]+$/ },
   // Slack for Clouds: the Admin calls these with the member's own session, and the handler answers each as that member
