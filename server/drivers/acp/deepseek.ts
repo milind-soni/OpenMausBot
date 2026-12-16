@@ -42,6 +42,7 @@ import { createAcpDriver, type AcpSupport } from "./core.ts";
 import { acpVariantOption } from "./config-options.ts";
 import { watchDeepSeekPromptTokens } from "./deepseek-usage.ts";
 import { DSH_APPROVAL_PLUGIN } from "./dsh-approval-plugin.ts";
+import { SESSION_STEERING } from "./steer.ts";
 import { semVerAtLeast } from "./version-probe.ts";
 
 export const DEEPSEEK_MODELS: ModelCatalog = {
@@ -408,6 +409,7 @@ export const deepseekSupport: AcpSupport = {
   selectModel: { configId: "model" },
   modelVariants: true,
   resumeMethod: "resume",
+  steer: SESSION_STEERING,
   // dsh 0.2 rejects session/resume of a session still open in the same process
   // ("session is already active"), so a turn with new tools needs a new process.
   restartOnMcpChange: true,
