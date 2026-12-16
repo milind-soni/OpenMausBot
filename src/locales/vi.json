@@ -7278,5 +7278,7 @@
   "point.recording.step.app": "Đã chuyển sang {what}",
   "point.recording.step.point": "Đã chỉ vào {what}",
   "point.recording.step.pointHere": "Đã chỉ vào đây",
-  "native.point.stopRecording": "Dừng"
+  "native.point.stopRecording": "Dừng",
+  "point.chip.area": "Một vùng",
+  "native.menu.pointAt": "Chỉ vào thứ gì đó"
 }
