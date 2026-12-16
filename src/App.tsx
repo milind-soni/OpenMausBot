@@ -6,6 +6,7 @@ import { sameFields, useStoreSelector } from "@/state/store-select";
 import { nextShortcutBot, shortcutBots, shownBotIds } from "@/lib/sidebar-shortcut-order";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { useWelcomeViewer } from "@/components/onboarding/welcome-viewer";
+import { PageViewerContext } from "@/lib/cloud-sign-in";
 import {
   LazyAppNotices, LazyConversationShareDialogs, LazyFirstConversationTour, LazyGuidedTour,
   LazyMausBotWelcome, LazyPublishTemplateHost, LazyWelcomeGate,
@@ -654,7 +655,7 @@ function Application() {
         <AppLoadSignal />
         <ServerPrivacy />
         <ThreadRefsProvider>
-          <Shell viewer={viewer} />
+          <PageViewerContext value={viewer}><Shell viewer={viewer} /></PageViewerContext>
         </ThreadRefsProvider>
         <LazyWelcomeGate viewer={viewer} />
         <LazyMausBotWelcome viewer={viewer} />

@@ -43,8 +43,10 @@ export function parseEnv(text: string): Array<{ name: string; value: string }> {
     const match = /^\s*(?:export\s+)?([A-Za-z_][\w.-]*)\s*=\s*(.*?)\s*$/u.exec(line);
     if (!match) continue;
     const raw = match[2]!;
-    const quoted = /^(["'`])(.*)\1$/su.exec(raw);
-    const value = quoted ? (quoted[1] === '"' ? quoted[2]!.replace(/\\n/gu, "\n").replace(/\\(["\\])/gu, "$1") : quoted[2]!) : raw.replace(/\s+#.*$/u, "").trim();
+    // A backslash escapes only inside double quotes; single quotes and backticks keep it as typed (C:\dir\). Each
+    // character is consumed by one alternative only, so an unclosed quote cannot make the matcher backtrack exponentially.
+    const quoted = /^(?:"((?:\\.|[^"\\])*)"|'([^']*)'|`([^`]*)`)\s*(?:#.*)?$/u.exec(raw);
+    const value = quoted ? (quoted[1] !== undefined ? quoted[1].replace(/\\n/gu, "\n").replace(/\\(["\\])/gu, "$1") : (quoted[2] ?? quoted[3])!) : raw.replace(/\s+#.*$/u, "").trim();
     if (value) found.set(match[1]!, value);
   }
   return [...found].map(([name, value]) => ({ name, value }));

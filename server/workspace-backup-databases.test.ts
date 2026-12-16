@@ -332,7 +332,7 @@ describe("backups older releases made", () => {
     writeFileSync(join(target, "notes.md"), "here");
     const staged = await stageWorkspaceBackup(target, backup, { password: PASSWORD });
     expect(() => commitPendingWorkspaceRestore(target, staged.id)).toThrow(expect.objectContaining({ errorKey: "serverError.backup.legacyBursts",
-      message: "This backup's burst records (bursts.db) are damaged, so nothing was restored and nothing here changed. Make a new backup where it came from." }));
+      message: "This backup's swarm records (bursts.db) are damaged, so nothing was restored and nothing here changed. Make a new backup where it came from." }));
     expect(applyPendingWorkspaceRestore(target)).toEqual({ restored: false });
     expect(readFileSync(join(target, "notes.md"), "utf8")).toBe("here");
   }, TIMEOUT_MS);

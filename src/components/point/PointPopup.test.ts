@@ -139,6 +139,37 @@ describe("the Show and tell input", () => {
     expect(body.pointed[0]!.said).toEqual({ text: "make this bigger", words: [["make", 0, 100, null]] });
   });
 
+  it("shows an area as one, previews its picture whole with nothing to choose, and sends the picture as it came", async () => {
+    vi.spyOn(URL, "createObjectURL").mockImplementation(() => "blob:area");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    calls.answer = (path) => {
+      if (path.startsWith("/api/bots?")) return Promise.resolve(BOTS);
+      if (path.endsWith("/tasks")) return Promise.resolve({ task: { threadId: "t-area" } });
+      if (path.startsWith("/api/attachments")) return Promise.resolve({ path: "/uploads/area.jpg", mime: "image/jpeg", bytes: 3 });
+      return Promise.resolve({});
+    };
+    await settle();
+    const area = { x: 200, y: 100, width: 300, height: 150 };
+    const pick: ScreenPick = { ...PICK, what: "area", point: { x: 350, y: 175 }, area, pictureRect: area,
+      element: { role: "AXButton", title: "Save", rect: { x: 300, y: 160, width: 80, height: 24 } } };
+    await say({ kind: "capture", value: { id: 5, pick, app: "Notes", icon: null } });
+    await say({ kind: "picture", value: { id: 5, bytes: new Uint8Array([7, 7, 7]), width: 600, height: 300 } });
+    const chip = host.querySelector('[data-point-chip="5"]')!;
+    expect(chip.textContent).toContain("An area");
+    expect(chip.textContent).not.toContain("Save");
+    expect(chip.textContent).not.toContain("Whole screen");
+    await act(async () => { chip.querySelector<HTMLButtonElement>("[data-point-thumb]")!.click(); });
+    const preview = host.querySelector("[data-point-preview]")!;
+    expect(preview.querySelector("svg")!.getAttribute("viewBox")).toBe("0 0 300 150");
+    expect(preview.querySelectorAll("[aria-pressed]")).toHaveLength(0);
+    await act(async () => { preview.querySelector<HTMLButtonElement>("button")!.click(); });
+    await type("what is in here?");
+    await send();
+    expect([...(posts("/api/attachments")[0]!.init!.body as Uint8Array)]).toEqual([7, 7, 7]);
+    const body = JSON.parse(String(posts("/messages")[0]!.init!.body)) as { pointed: Array<Record<string, unknown>> };
+    expect(body.pointed[0]).toMatchObject({ what: "area", area, pictureRect: area });
+  });
+
   it("drops words heard after their capture was taken off", async () => {
     await settle();
     await capture(1);

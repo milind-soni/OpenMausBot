@@ -3,7 +3,7 @@ import { Pin } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import {
-  armEdge, disarmEdge, dismissEdges, EDGES, edgeShown, leaveEdge, openEdge, readEdgePull, setEdgePin, stayOnEdge, toggleEdgePin, useEdgePull, type Edge,
+  armEdge, disarmEdge, dismissEdges, EDGES, edgeShown, leaveEdge, moveOnEdge, openEdge, readEdgePull, setEdgePin, stayOnEdge, toggleEdgePin, useEdgePull, type Edge,
 } from "@/lib/edge-pull";
 import { t } from "@/lib/i18n";
 import { isMacPlatform } from "@/lib/keyboard-shortcuts";
@@ -107,7 +107,9 @@ export function EdgePull({ top, botPanel, canOpenBotPanel, captionRoom = 0 }: { 
     {edges.map((edge) => {
       const shown = edgeShown(pull, edge) || (edge === "right" && botPanel);
       return <div key={edge} aria-hidden="true" data-edge-zone={edge} style={{ ...NO_DRAG, ...(edge === "top" && captionRoom ? { right: captionRoom } : null) }}
-        onPointerEnter={() => armEdge(edge)} onPointerLeave={() => disarmEdge(edge)}
+        // A cursor dragging something, or sliding along the edge on its way elsewhere, is not pushing: see moveOnEdge.
+        onPointerEnter={(event) => { if (event.buttons === 0) armEdge(edge, { x: event.clientX, y: event.clientY }); }}
+        onPointerMove={(event) => moveOnEdge(edge, { x: event.clientX, y: event.clientY }, event.buttons)} onPointerLeave={() => disarmEdge(edge)}
         // A touch screen has no cursor to rest on an edge: there the zones would only take taps meant for what is under them.
         className={cn("fixed z-[45] pointer-coarse:hidden", ZONE[edge], shown && "pointer-events-none")} />;
     })}
