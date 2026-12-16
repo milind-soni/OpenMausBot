@@ -25,9 +25,7 @@ export interface PersonWaitsDeps {
   waitResumed?(threadId: string, cardMessageId: string): void;
   /** A person's message here still waits on its AI's sign-in: that waiting-on-you is not a card's to clear. */
   heldElsewhere?(threadId: string): boolean;
-  /** This routine's human blocker is still unresolved: a later report that asks nothing does not hide it. */
   stillBlocked?(routineId: string, messageId: string): boolean;
-  /** When that blocker is still open, when it was last seen. */
   blockerSeen?(routineId: string, messageId: string): number | undefined;
 }
 
@@ -42,10 +40,6 @@ const routineAsk = (row: Message): boolean => routineReport(row) && row.automati
 /** A report from before `AutomationLine.question` ended on its question: its last paragraph says what was asked. */
 const lastParagraph = (text: string): string => text.trim().split(/\n\s*\n/).at(-1)!.trim();
 
-/** The newest routine question on this branch the person has not written past since `since`: it rests on them as a card
- * would, so its chat shows under Needs you instead of among the chats to review. A later report from the same routine
- * that asks nothing settles it, unless `stillBlocked` says that routine's human blocker is still open. An open blocker
- * stays by `lastSeen`, not by the time of its first post. */
 export function restingRoutineAsk(path: readonly Message[], since: number, stillBlocked?: PersonWaitsDeps["stillBlocked"], lastSeen?: PersonWaitsDeps["blockerSeen"]): PersonWait | undefined {
   const settled = new Set<string>();
   let pastPerson = false;

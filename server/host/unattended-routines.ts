@@ -1,3 +1,4 @@
+import { runsOnce } from "../../shared/limit-reset.ts";
 import type { RoutineManager, RoutineManagerOptions, RoutineRun, RoutineRunOn, RoutineRunTrigger } from "../routines.ts";
 import type { Store } from "../store.ts";
 import { createUnattendedWork, type UnattendedWorkDeps } from "../unattended-work.ts";
@@ -33,6 +34,7 @@ export function createUnattendedRoutines(deps: UnattendedRoutinesDeps) {
         throw error;
       }
     },
+    retryRun: (id) => routines()?.runById(id),
     routineExists: (id) => {
       const manager = routines();
       return manager && !manager.schedulerState().unreadable ? manager.routineHeld(id) !== undefined : undefined;
@@ -45,13 +47,30 @@ export function createUnattendedRoutines(deps: UnattendedRoutinesDeps) {
     },
   });
 
-  const routineHooks: Pick<RoutineManagerOptions, "startTurn" | "onRunDispatched" | "onRunChanged"> = {
+  function retryRefusal(run: RoutineRun): string | undefined {
+    const pending = work.retryPending(run.id);
+    if (!pending && !run.unattendedRetry) return;
+    const routine = routines()?.routineHeld(run.routineId);
+    if (!policy().enabled || !pending || !routine?.enabled || runsOnce(routine.schedule)) {
+      return "The unattended retry is no longer available. The routine's blocker was not resolved by this retry.";
+    }
+  }
+
+  const routineHooks: Pick<RoutineManagerOptions, "startTurn" | "onRunDispatched" | "onRunChanged" | "unattendedRetryRefusal" | "hasUnattendedReservation"> = {
+    unattendedRetryRefusal: retryRefusal,
+    hasUnattendedReservation: work.retryPending,
     startTurn: async (botId, threadId, prompt, runOn, triggerSource, onDispatchError, runId, onDispatched) => {
       if (deps.shuttingDown()) {
         onDispatchError("The server is shutting down");
         return;
       }
-      deps.starterWake()?.running(botId, routines()?.runForThread(threadId)?.routineName ?? "");
+      const run = routines()?.runById(runId);
+      const refusal = run && retryRefusal(run);
+      if (refusal) {
+        onDispatchError(refusal);
+        return;
+      }
+      deps.starterWake()?.running(botId, run?.routineName ?? "");
       await deps.startTurn(botId, prompt, { threadId, runOn, automationSource: triggerSource, automationRunId: runId, onDispatchError, onDispatched });
     },
     onRunDispatched: (runId) => work.runDispatched(runId),

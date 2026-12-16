@@ -39,6 +39,7 @@ export interface AcpConnection {
     receive?: (result: any) => void,
     idleMs?: number,
     idleMessage?: string | (() => string),
+    submitted?: () => void,
   ): Promise<any>;
   readonly lastInboundAt: number;
   touch(): void;
@@ -107,8 +108,8 @@ export class AcpLink implements AcpConnection {
   }
 
   request(method: string, params: unknown, timeoutMs?: number, receive?: (result: any) => void, idleMs?: number,
-    idleMessage?: string | (() => string)): Promise<any> {
-    return this.host.request(this, method, params, timeoutMs, receive, idleMs, idleMessage);
+    idleMessage?: string | (() => string), submitted?: () => void): Promise<any> {
+    return this.host.request(this, method, params, timeoutMs, receive, idleMs, idleMessage, submitted);
   }
 
   touch(): void { this.host.touch(this); }
@@ -249,15 +250,15 @@ export class AcpHost {
     return running;
   }
 
-  write(obj: unknown, threadId: string | null): void {
+  write(obj: unknown, threadId: string | null, submitted?: () => void): void {
     try {
-      this.child.stdin.write(JSON.stringify(obj) + "\n");
+      this.child.stdin.write(JSON.stringify(obj) + "\n", submitted && ((error) => { if (!error) submitted(); }));
     } catch {}
     if (threadId !== null) appendNative(threadId, { dir: "out", source: this.options.source, msg: this.options.logMessage(obj) });
   }
 
   request(link: AcpLink | null, method: string, params: unknown, timeoutMs?: number, receive?: (result: any) => void,
-    idleMs?: number, idleMessage?: string | (() => string)): Promise<any> {
+    idleMs?: number, idleMessage?: string | (() => string), submitted?: () => void): Promise<any> {
     return new Promise<any>((resolve, reject) => {
       const id = this.#nextId++;
       if (method === "_x.ai/mcp/list") this.#privateResponses.add(id);
@@ -307,7 +308,7 @@ export class AcpHost {
         armIdle,
         prompt,
       });
-      this.write({ jsonrpc: "2.0", id, method, params }, link?.threadId ?? null);
+      this.write({ jsonrpc: "2.0", id, method, params }, link?.threadId ?? null, submitted);
     });
   }
 

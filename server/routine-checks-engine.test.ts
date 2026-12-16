@@ -1,3 +1,4 @@
+import { createUnattendedWork } from "./unattended-work.ts";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -462,6 +463,32 @@ describe("routines with checks", () => {
     await h.tick();
     expect(h.manager.listRuns().find((run) => run.id === found.id)).toMatchObject({ status: "running", checkKey: "batch-1", manual: true });
     expect(h.started).toHaveLength(1);
+  });
+
+  it("reports a quiet blocker retry as undelivered and releases the open blocker", async () => {
+    const h = harness();
+    const routine = h.watch();
+    const wakes: string[] = [];
+    const work = createUnattendedWork({
+      policy: () => ({ enabled: true }),
+      run: (id, key, retry) => { wakes.push(key); return h.manager.runNow(id, undefined, retry); },
+    });
+    const opened = work.consider({
+      routineId: routine.id, runId: "blocked", schedule: routine.schedule, threadId: "results", botId: routine.botId,
+      approvalMode: "ask", question: "Grant access to the database", report: "", at: Date.now(),
+    });
+    if (opened.action !== "post") throw new Error("expected a blocker");
+    work.attached(opened.blockerId, "question");
+    h.advance(CHECK_BOOT_HOLD_MS);
+    expect(work.settledByPerson("question").outcome).toBe("queued");
+    await h.settle();
+    const [retry] = h.manager.listRuns();
+    expect(retry).toMatchObject({ status: "failed", error: expect.stringContaining("The blocker retry was not delivered") });
+    expect(h.started).toEqual([]);
+    work.runChanged(retry!);
+    expect(work.isOpen("question")).toBe(true);
+    expect(work.settledByPerson("question").outcome).toBe("queued");
+    expect(wakes).toEqual([`${opened.blockerId}:1`, `${opened.blockerId}:1`]);
   });
 
   it("pausing the routine stops its checks, and a run found as it paused is released", async () => {

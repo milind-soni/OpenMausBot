@@ -165,7 +165,7 @@ function attend(run: RoutineRun, line: RoutineLine): void {
 /** Queues the run's one second start; false when it already had it or is not a bot's run. */
 export function requeueOnce(run: RoutineRun, cause: RoutineRetryCause, failure: string, now: number,
   at = now + (cause === "rate_limited" ? RATE_LIMIT_RETRY_MS : ROUTINE_RETRY_MS)): boolean {
-  if (run.target !== "bot" || run.retried !== undefined) return false;
+  if (run.target !== "bot" || run.retried !== undefined || run.unattendedRetry === "dispatched") return false;
   run.status = "queued";
   run.retried = cause;
   run.retryAt = at;

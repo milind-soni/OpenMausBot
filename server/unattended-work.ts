@@ -5,9 +5,11 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { personWrote } from "../shared/person-wait.ts";
+import { runsOnce } from "../shared/limit-reset.ts";
+import { personWrote, restingOnPerson } from "../shared/person-wait.ts";
 import { writeFileAtomic } from "./atomic.ts";
-import type { RoutineRun } from "./routines.ts";
+import { restingRoutineAsk } from "./host/person-waits.ts";
+import type { Routine, RoutineRun } from "./routines.ts";
 import { personOnly, withDefault } from "./runtime/questions.ts";
 import type { Store } from "./store.ts";
 
@@ -29,7 +31,7 @@ export type WorkState = "blocked" | "active" | "idle";
 export interface RoutineAsk {
   routineId: string;
   runId: string;
-  routineName: string;
+  schedule: Routine["schedule"] | undefined;
   botId: string;
   threadId: string;
   /** The approval level the run already had. A retry does not change it. */
@@ -65,6 +67,12 @@ export type Considered =
   | { action: "post"; blockerId: string; text: string; report?: string }
   | { action: "update"; blockerId: string; messageId: string; text: string; notify: boolean; report?: string };
 
+interface Occurrence {
+  runId: string;
+  notify: boolean;
+  delivered?: true;
+}
+
 interface Blocker {
   id: string;
   routineId: string;
@@ -76,6 +84,7 @@ interface Blocker {
   lastSeen: number;
   count: number;
   lastNotifiedAt: number;
+  occurrences?: Occurrence[];
   status: "open" | "resolved";
   retries: number;
   wakeKey?: string;
@@ -95,11 +104,13 @@ export interface UnattendedWorkDeps {
   /** The queued run, a confirmed synchronous start, or a refusal. */
   run?(routineId: string, wakeKey: string, retry: UnattendedRetry): { id: string } | boolean | null;
   routineExists?(routineId: string): boolean | undefined;
+  retryRun?(runId: string): RetryRun | undefined;
   closed?(threadId: string, messageId: string): void;
   store?: Pick<Store, "activePath" | "onChange">;
 }
 
 export type BlockerSettlement = "untracked" | "queued" | "settled" | "refused";
+type RetryRun = Pick<RoutineRun, "status" | "unattendedRetry">;
 type WakeResult = { woke: boolean; wakeKey?: string };
 
 /** A question the routine must not decide: only the person can answer it, or it is access they have to grant. */
@@ -113,7 +124,10 @@ export function asksConsent(question: string): boolean {
 }
 
 function normalised(question: string): string {
-  const words = question.toLowerCase().replace(/host[-\s]?panel/gu, "host panel").match(/[\p{L}\p{N}]+/gu) ?? [];
+  const words = question.toLowerCase().match(/[\p{L}\p{N}]+(?:[^\s\p{L}\p{N}]+[\p{L}\p{N}]+)*/gu) ?? [];
+  for (const [index, word] of words.entries()) {
+    if (word === "host-panel" || word === "hostpanel") words[index] = "host panel";
+  }
   const meaningful = words.filter((word) => !STOP.has(word));
   return (meaningful.length ? meaningful : words).join(" ");
 }
@@ -130,10 +144,9 @@ export function blockerNotice(summary: string, count: number, lastSeen: number):
 }
 
 function decidedText(report: string, question: string): string {
-  const named = withDefault(question);
-  const choice = named.default ? `Continued with ${named.default}.` : "Continued without asking.";
+  const { default: proposed } = withDefault(question);
   const body = report.trim();
-  return body ? `${body}\n\n${choice}` : choice;
+  return proposed ? [body, `Proposed default: ${proposed}.`].filter(Boolean).join("\n\n") : body || "No default was proposed.";
 }
 
 function remindMs(minutes: number | undefined): number {
@@ -149,7 +162,9 @@ function isBlocker(value: unknown): value is Blocker {
     && Number.isSafeInteger(row.firstSeen) && Number.isSafeInteger(row.lastSeen) && Number.isSafeInteger(row.count) && row.count! >= 1
     && Number.isSafeInteger(row.lastNotifiedAt) && (row.status === "open" || row.status === "resolved")
     && Number.isSafeInteger(row.retries) && row.retries! >= 0 && row.retries! <= UNATTENDED_RETRY_LIMIT
-    && (row.pendingRunId === undefined || typeof row.pendingRunId === "string");
+    && (row.pendingRunId === undefined || typeof row.pendingRunId === "string")
+    && (row.occurrences === undefined || (Array.isArray(row.occurrences)
+      && row.occurrences.every((one) => one && typeof one.runId === "string" && typeof one.notify === "boolean")));
 }
 
 function loadBlockers(dir: string | undefined): { blockers: Blocker[]; save: boolean } {
@@ -168,14 +183,25 @@ function loadBlockers(dir: string | undefined): { blockers: Blocker[]; save: boo
 
 export function createUnattendedWork(deps: UnattendedWorkDeps) {
   const loaded = loadBlockers(deps.dir);
-  const blockers = loaded.blockers;
+  let blockers = loaded.blockers;
+  const available = !deps.dir || loaded.save;
   const latest = new Map<string, { runId: string; state: "active" | "idle" }>();
   const openRoutine = (routineId: string) => blockers.some((blocker) => blocker.routineId === routineId && blocker.status === "open");
 
-  const save = () => {
-    if (!deps.dir || !loaded.save) return;
+  const save = (next: Blocker[]) => {
+    if (!deps.dir) return;
     mkdirSync(deps.dir, { recursive: true });
-    writeFileAtomic(join(deps.dir, FILE), JSON.stringify({ version: 1, blockers }), { mode: 0o600 });
+    writeFileAtomic(join(deps.dir, FILE), JSON.stringify({ version: 1, blockers: next }), { mode: 0o600 });
+  };
+
+  const replace = (next: Blocker[]) => {
+    save(next);
+    blockers = next;
+  };
+
+  const update = (blocker: Blocker, patch: Partial<Blocker>) => {
+    save(blockers.map((one) => one === blocker ? { ...blocker, ...patch } : one));
+    Object.assign(blocker, patch);
   };
 
   const viewOf = (blocker: Blocker): BlockerView => ({
@@ -195,8 +221,13 @@ export function createUnattendedWork(deps: UnattendedWorkDeps) {
       : { action: "post", blockerId: blocker.id, text };
   };
 
-  function consider(input: RoutineAsk): Considered {
-    if (!deps.policy().enabled) return { action: "leave" };
+  function consider(input: RoutineAsk, persistReport?: () => void): Considered {
+    const prior = blockers.find((blocker) => blocker.occurrences?.some((one) => one.runId === input.runId));
+    const occurrence = prior?.occurrences?.find((one) => one.runId === input.runId);
+    if (prior && occurrence) return { ...questionFor(prior, occurrence.notify && !occurrence.delivered), ...reportOf(input.report) };
+
+    const policy = deps.policy();
+    if (!available || !policy.enabled || !input.schedule || runsOnce(input.schedule)) return { action: "leave" };
     if ((input.kind ?? "question") !== "question" || asksConsent(input.question)) return { action: "leave" };
     if (!humanOnlyQuestion(input.question)) {
       latest.set(input.routineId, { runId: input.runId, state: "active" });
@@ -204,55 +235,68 @@ export function createUnattendedWork(deps: UnattendedWorkDeps) {
     }
     const key = normalised(input.question);
     const at = input.at;
-    if (input.report.trim()) latest.set(input.routineId, { runId: input.runId, state: "active" });
     const existing = blockers.find((blocker) => blocker.routineId === input.routineId && blocker.threadId === input.threadId && normalised(blocker.summary) === key);
-    if (!existing) {
-      if (blockers.length >= MAX_BLOCKERS) {
-        const oldestResolved = blockers.findIndex((blocker) => blocker.status === "resolved");
-        if (oldestResolved < 0) return { action: "leave" };
-        blockers.splice(oldestResolved, 1);
+    const notify = !existing || existing.status === "resolved" || !existing.lastNotifiedAt || at - existing.lastNotifiedAt >= remindMs(policy.remindMinutes);
+    const receipt = { runId: input.runId, notify };
+    persistReport?.();
+    try {
+      if (existing) {
+        update(existing, {
+          status: "open", summary: input.question.trim(), lastSeen: at, count: existing.count + 1,
+          occurrences: [...existing.occurrences ?? [], receipt],
+        });
+      } else {
+        const next = [...blockers];
+        if (next.length >= MAX_BLOCKERS) {
+          const oldestResolved = next.findIndex((blocker) => blocker.status === "resolved" && !blocker.occurrences?.length);
+          if (oldestResolved < 0) return { action: "leave" };
+          next.splice(oldestResolved, 1);
+        }
+        next.push({
+          id: randomUUID(), routineId: input.routineId, botId: input.botId, threadId: input.threadId, approvalMode: input.approvalMode,
+          summary: input.question.trim(), firstSeen: at, lastSeen: at, count: 1, lastNotifiedAt: 0,
+          status: "open", retries: 0, occurrences: [receipt],
+        });
+        replace(next);
       }
-      const blocker: Blocker = {
-        id: randomUUID(), routineId: input.routineId, botId: input.botId, threadId: input.threadId, approvalMode: input.approvalMode,
-        summary: input.question.trim(), firstSeen: at, lastSeen: at, count: 1, lastNotifiedAt: at,
-        status: "open", retries: 0,
-      };
-      blockers.push(blocker);
-      save();
-      return { ...questionFor(blocker, true), ...reportOf(input.report) };
+    } catch (error) {
+      console.error("unattended work: could not save blocker", error);
+      return { action: "leave" };
     }
-    const returned = existing.status === "resolved";
-    const due = at - existing.lastNotifiedAt >= remindMs(deps.policy().remindMinutes);
-    existing.status = "open";
-    existing.summary = input.question.trim();
-    existing.lastSeen = at;
-    existing.count += 1;
-    const notify = returned || due;
-    if (notify) existing.lastNotifiedAt = at;
-    save();
-    return { ...questionFor(existing, notify), ...reportOf(input.report) };
+    if (input.report.trim()) latest.set(input.routineId, { runId: input.runId, state: "active" });
+    return { ...questionFor(existing ?? blockers.at(-1)!, notify), ...reportOf(input.report) };
   }
 
   const launching = new Set<string>();
   const wakeKeyOf = (blocker: Blocker) => `${blocker.id}:${blocker.retries + 1}`;
 
-  function close(blocker: Blocker) {
-    delete blocker.pendingRunId;
-    blocker.status = "resolved";
-    save();
+  function close(blocker: Blocker, patch: Partial<Blocker> = {}) {
+    update(blocker, { ...patch, pendingRunId: undefined, status: "resolved" });
     if (blocker.messageId) deps.closed?.(blocker.threadId, blocker.messageId);
   }
 
   function started(blocker: Blocker, wakeKey: string) {
-    blocker.retries += 1;
-    blocker.wakeKey = wakeKey;
-    close(blocker);
+    if (!deps.policy().enabled) {
+      update(blocker, { pendingRunId: undefined });
+      return;
+    }
+    close(blocker, { retries: blocker.retries + 1, wakeKey });
+  }
+
+  function reconcileWake(blocker: Blocker, run: RetryRun | undefined) {
+    if (run?.unattendedRetry === "dispatched") {
+      started(blocker, wakeKeyOf(blocker));
+    } else if (run?.status !== "queued" && run?.status !== "waiting" && run?.status !== "running") {
+      update(blocker, { pendingRunId: undefined });
+    }
   }
 
   function finish(blocker: Blocker | undefined, answer?: string): WakeResult & { outcome: BlockerSettlement } {
-    if (!deps.policy().enabled || !blocker) return { outcome: "untracked", woke: false };
+    if (!available || !deps.policy().enabled || !blocker) return { outcome: "untracked", woke: false };
+    if (launching.has(blocker.id)) return { outcome: "queued", woke: false };
+    if (blocker.pendingRunId && deps.retryRun) reconcileWake(blocker, deps.retryRun(blocker.pendingRunId));
     if (blocker.status === "resolved") return { outcome: "settled", woke: false, wakeKey: blocker.wakeKey };
-    if (launching.has(blocker.id) || blocker.pendingRunId) return { outcome: "queued", woke: false };
+    if (blocker.pendingRunId) return { outcome: "queued", woke: false };
     if (blocker.retries >= UNATTENDED_RETRY_LIMIT) {
       close(blocker);
       return { outcome: "settled", woke: false };
@@ -262,8 +306,11 @@ export function createUnattendedWork(deps: UnattendedWorkDeps) {
     const runId = randomUUID();
     launching.add(blocker.id);
     try {
-      blocker.pendingRunId = runId;
-      try { save(); } catch (error) { delete blocker.pendingRunId; throw error; }
+      try { update(blocker, { pendingRunId: runId }); }
+      catch (error) {
+        console.error("unattended work: could not reserve retry", error);
+        return { outcome: "refused", woke: false };
+      }
       let result: ReturnType<NonNullable<UnattendedWorkDeps["run"]>> = null;
       try {
         result = deps.run(blocker.routineId, wakeKey, {
@@ -276,63 +323,72 @@ export function createUnattendedWork(deps: UnattendedWorkDeps) {
         started(blocker, wakeKey);
         return { outcome: "settled", woke: true, wakeKey };
       }
-      delete blocker.pendingRunId;
-      save();
+      update(blocker, { pendingRunId: undefined });
       return { outcome: "refused", woke: false };
     } finally {
       launching.delete(blocker.id);
     }
   }
 
-  function releaseWake(blocker: Blocker, run: Pick<RoutineRun, "status"> | undefined) {
-    if (run?.status === "queued" || run?.status === "waiting" || run?.status === "running") return;
-    delete blocker.pendingRunId;
-    save();
-  }
-
   const openIn = (threadId: string) => blockers.filter((blocker) => blocker.threadId === threadId && blocker.status === "open");
 
-  function answeredBy(threadId: string, message?: { replyToId?: string }): Blocker | undefined {
+  function answeredBy(threadId: string, message?: { id: string; replyToId?: string }): Blocker | undefined {
     const open = openIn(threadId);
     if (message?.replyToId) return open.find((blocker) => blocker.messageId === message.replyToId);
     if (open.length !== 1) return undefined;
     const blocker = open[0]!;
-    if (blockers.length >= MAX_BLOCKERS && deps.store?.activePath(threadId).some((row) => {
-      const line = row.automation;
-      return row.id !== blocker.messageId && row.kind === "text" && line?.needsYou && !line.copyOf
-        && line.question && humanOnlyQuestion(line.question) && !asksConsent(line.question);
-    })) return undefined;
+    const path = deps.store?.activePath(threadId).filter((row) => row.id !== blocker.messageId && row.id !== message?.id);
+    if (path && (restingRoutineAsk(path, 0) || restingOnPerson(path) || path.some((row) => row.automation?.copyOf && row.automation.needsYou))) return undefined;
     return blocker;
   }
 
   // Security: a teammate's line is not the person's approval, so it cannot clear a human blocker or start the retry.
   deps.store?.onChange((change) => {
+    if (change.type === "thread.deleted") {
+      const next = blockers.filter((blocker) => blocker.threadId !== change.threadId);
+      if (next.length !== blockers.length) replace(next);
+      return;
+    }
     if (!deps.policy().enabled || change.type !== "message" || !personWrote(change.message)) return;
     finish(answeredBy(change.threadId, change.message), change.message.text);
   });
 
   return {
     consider,
+    retryPending: (id: string) => blockers.some((blocker) => blocker.pendingRunId === id),
     runDispatched(runId: string): void {
       const blocker = blockers.find((one) => one.pendingRunId === runId);
       if (blocker) started(blocker, wakeKeyOf(blocker));
     },
-    runChanged(run: Pick<RoutineRun, "id" | "status">): void {
+    runChanged(run: RetryRun & { id: string }): void {
       const blocker = blockers.find((one) => one.pendingRunId === run.id);
-      if (blocker) releaseWake(blocker, run);
+      if (blocker) reconcileWake(blocker, run);
     },
-    restoreWakes(runById: (id: string) => Pick<RoutineRun, "status"> | undefined): void {
-      for (const blocker of blockers) if (blocker.pendingRunId) releaseWake(blocker, runById(blocker.pendingRunId));
+    restoreWakes(runById: (id: string) => RetryRun | undefined): void {
+      for (const blocker of blockers) if (blocker.pendingRunId) reconcileWake(blocker, runById(blocker.pendingRunId));
     },
-    resumeQuestion(blockerId: string, notify: boolean) {
+    resumeQuestion(blockerId: string, runId: string, notify: boolean) {
       const blocker = blockers.find((one) => one.id === blockerId && one.status === "open");
-      return blocker && questionFor(blocker, notify);
+      const occurrence = blocker?.occurrences?.find((one) => one.runId === runId);
+      return blocker && questionFor(blocker, occurrence ? occurrence.notify && !occurrence.delivered : notify);
+    },
+    notified(blockerId: string, runId: string, at = Date.now()): void {
+      const blocker = blockers.find((one) => one.id === blockerId);
+      if (!blocker) return;
+      update(blocker, {
+        lastNotifiedAt: at,
+        occurrences: blocker.occurrences?.map((one) => one.runId === runId ? { ...one, delivered: true } : one),
+      });
+    },
+    reported(blockerId: string, runId: string): void {
+      const blocker = blockers.find((one) => one.id === blockerId);
+      if (blocker?.occurrences?.some((one) => one.runId === runId)) {
+        update(blocker, { occurrences: blocker.occurrences.filter((one) => one.runId !== runId) });
+      }
     },
     attached(blockerId: string, messageId: string): void {
       const blocker = blockers.find((one) => one.id === blockerId);
-      if (!blocker) return;
-      blocker.messageId = messageId;
-      save();
+      if (blocker && blocker.messageId !== messageId) update(blocker, { messageId });
     },
     isOpen(messageId: string): boolean {
       return blockers.some((blocker) => blocker.status === "open" && blocker.messageId === messageId);

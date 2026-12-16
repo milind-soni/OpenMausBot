@@ -1,4 +1,4 @@
-import { mkdtempSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -9,6 +9,7 @@ import { createAutomationReports } from "./automation-reports.ts";
 import { DATA_DIR } from "./config.ts";
 import { createPersonWaits, restingRoutineAsk } from "./host/person-waits.ts";
 import { createPlaceInbox } from "./host/place-inbox.ts";
+import { createUnattendedRoutines } from "./host/unattended-routines.ts";
 import { personOnly } from "./runtime/questions.ts";
 import { RoutineManager, type RoutineRun } from "./routines.ts";
 import { Store } from "./store.ts";
@@ -18,6 +19,7 @@ const HOST = "Need host-panel access to the database mirror";
 const HOST_LATER = "Host-panel access to the database mirror is still required";
 const selection = () => ({ instanceId: "claude", model: "claude-sonnet-5" });
 const MINUTE = 60_000;
+const recurring = { type: "interval", everyMinutes: 60, anchorAt: 0 } as const;
 
 function ledger(over: { remindMinutes?: number; enabled?: boolean; dir?: string; store?: Store } = {}) {
   const wakes: Array<{ routineId: string; wakeKey: string }> = [];
@@ -29,7 +31,7 @@ function ledger(over: { remindMinutes?: number; enabled?: boolean; dir?: string;
     run: (routineId, wakeKey) => { wakes.push({ routineId, wakeKey }); return true; },
   });
   const ask = (patch: Partial<RoutineAsk> = {}): RoutineAsk => ({
-    routineId: "coms", runId: "run-1", routineName: "COMS", botId: "koda", threadId: "main", approvalMode: "full",
+    routineId: "coms", runId: "run-1", schedule: recurring, botId: "koda", threadId: "main", approvalMode: "full",
     question: HOST, report: "Checked the other feeds.", at, kind: "question", ...patch,
   });
   return { work, wakes, ask, at: (next: number) => { at = next; }, clock: () => at };
@@ -44,6 +46,7 @@ describe("unattended work", () => {
     expect(first).toMatchObject({ action: "post", report: "Checked the other feeds." });
     if (first.action !== "post") return;
     work.attached(first.blockerId, "blocker");
+    work.notified(first.blockerId, "run-1", clock());
     at(clock() + 20 * MINUTE);
     const second = work.consider(ask({ runId: "run-2", at: clock() }));
     at(clock() + 20 * MINUTE);
@@ -62,6 +65,7 @@ describe("unattended work", () => {
     at(clock() + 61 * MINUTE);
     const reminded = work.consider(ask({ runId: "run-remind", at: clock() }));
     expect(reminded).toMatchObject({ action: "update", notify: true, text: blockerNotice(HOST, 4, clock()) });
+    work.notified(first.blockerId, "run-remind", clock());
     at(clock() + MINUTE);
     const changed = work.consider(ask({ runId: "run-4", question: HOST_LATER, at: clock() }));
     expect(changed).toMatchObject({ action: "update", notify: false, text: expect.stringContaining("seen 5") });
@@ -73,10 +77,10 @@ describe("unattended work", () => {
   it("decides an ordinary question and leaves approvals, sign-ins, credentials and payments alone", () => {
     const { work, ask } = ledger();
     expect(work.consider(ask({ question: "Which folder should the export use?", report: "The export is ready." }))).toEqual({
-      action: "decide", text: "The export is ready.\n\nContinued without asking.",
+      action: "decide", text: "The export is ready.",
     });
-    expect(work.consider(ask({ question: "Which folder? Default: Inbox", report: "" }))).toEqual({ action: "decide", text: "Continued with Inbox." });
-    expect(work.consider(ask({ question: "Which format should I use for the report?\nDefault: PDF", report: "" }))).toEqual({ action: "decide", text: "Continued with PDF." });
+    expect(work.consider(ask({ question: "Which folder? Default: Inbox", report: "" }))).toEqual({ action: "decide", text: "Proposed default: Inbox." });
+    expect(work.consider(ask({ question: "Which format should I use for the report?\nDefault: PDF", report: "" }))).toEqual({ action: "decide", text: "Proposed default: PDF." });
     expect(work.consider(ask({ question: "Would you be okay with me changing the delivery date?\nDefault: yes" }))).toEqual({ action: "leave" });
     expect(work.consider(ask({ kind: "question", question: "May I delete the backup? Default: yes", report: "The backup is old." }))).toEqual({ action: "leave" });
     for (const kind of ["approval", "sign-in", "secret", "payment"] as const) {
@@ -142,6 +146,7 @@ describe("unattended work", () => {
     expect(first.action).toBe("post");
     if (first.action !== "post") return;
     work.attached(first.blockerId, "db-a");
+    work.notified(first.blockerId, "run-1", clock());
     at(clock() + MINUTE);
     expect(work.consider(ask({ question: "Grant access to DB A?", runId: "run-2", report: "", at: clock() }))).toMatchObject({ action: "update", notify: false, messageId: "db-a" });
     at(clock() + MINUTE);
@@ -150,6 +155,16 @@ describe("unattended work", () => {
     expect(work.work().blocked).toHaveLength(1);
     expect(work.consider(ask({ question: "Grant access to DB B", runId: "run-b", report: "", at: clock() })).action).toBe("post");
     expect(work.work().blocked).toHaveLength(2);
+  });
+
+  it("distinguishes punctuated access targets and ignores trailing question punctuation", () => {
+    const { work, ask } = ledger();
+    const host = work.consider(ask({ question: "Grant access to db.prod" }));
+    if (host.action !== "post") throw new Error("expected a blocker");
+    work.attached(host.blockerId, "dot");
+    expect(work.consider(ask({ runId: "hyphen", question: "Grant access to db-prod?" }))).toMatchObject({ action: "post" });
+    expect(work.consider(ask({ runId: "trailing", question: "Grant access to db.prod?!" }))).toMatchObject({ action: "update", messageId: "dot" });
+    expect(work.work().blocked.map(({ count }) => count)).toEqual([2, 1]);
   });
 
   it("preserves the direction of an access request", () => {
@@ -184,9 +199,10 @@ describe("unattended work", () => {
     try {
       const { work, ask } = ledger({ dir });
       for (let index = 0; index < 200; index += 1) {
-        const opened = work.consider(ask({ question: `Grant access to DB ${index}` }));
+        const opened = work.consider(ask({ runId: `db-run-${index}`, question: `Grant access to DB ${index}` }));
         if (opened.action !== "post") throw new Error("expected a blocker");
         work.attached(opened.blockerId, `db-${index}`);
+        work.reported(opened.blockerId, `db-run-${index}`);
       }
       const overflow = ask({ question: "Grant access to DB overflow" });
       expect(work.consider(overflow)).toEqual({ action: "leave" });
@@ -200,7 +216,7 @@ describe("unattended work", () => {
     }
   });
 
-  it("requires a reply target when a tracked blocker shares a chat with an overflow question", () => {
+  it.each([true, false])("requires a reply target when another actionable question is open (at capacity: %s)", (capacity) => {
     const store = new Store(selection);
     const bot = store.createBot({ name: "Koda" });
     const { work, wakes, ask } = ledger({ store });
@@ -208,51 +224,53 @@ describe("unattended work", () => {
     if (tracked.action !== "post") throw new Error("expected a tracked blocker");
     const trackedLine = store.appendMessage(bot.threadId, { role: "bot", kind: "text", text: tracked.text });
     work.attached(tracked.blockerId, trackedLine.id);
-    for (let index = 0; index < 199; index += 1) {
-      expect(work.consider(ask({ routineId: `other-${index}` })).action).toBe("post");
+    for (let index = 0; capacity && index < 199; index += 1) {
+      expect(work.consider(ask({ runId: `other-run-${index}`, routineId: `other-${index}` })).action).toBe("post");
     }
-    const overflow = ask({ threadId: bot.threadId, routineId: "overflow", question: "Grant access to the analytics account" });
+    const overflow = ask({ runId: "overflow-run", threadId: bot.threadId, routineId: "overflow", question: capacity ? "Grant access to the analytics account" : "May I delete the backup?" });
     expect(work.consider(overflow).action).toBe("leave");
     const question = store.appendMessage(bot.threadId, {
       role: "bot", kind: "text", text: overflow.question,
       automation: { routineId: overflow.routineId, runId: overflow.runId, name: overflow.routineName, trigger: "schedule", executionThreadId: "exec", scheduledFor: 0, needsYou: true, question: overflow.question },
     });
 
-    store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "I granted analytics access" });
-    store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "I granted analytics access", replyToId: question.id });
+    store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "Yes" });
+    store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "Yes", replyToId: question.id });
     expect(wakes).toEqual([]);
     expect(work.isOpen(trackedLine.id)).toBe(true);
     store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "The mirror is open", replyToId: trackedLine.id });
     expect(wakes.map(({ routineId }) => routineId)).toEqual(["coms"]);
   });
 
-  it("releases the launch guard after a failed ledger write", () => {
-    const dir = mkdtempSync(join(tmpdir(), "unattended-write-"));
-    const ledgerDir = join(dir, "ledger");
-    const moved = join(dir, "saved-ledger");
-    let starts = 0;
+  it("retires a deleted Results chat's blocker across restart without waking it", () => {
+    const dir = mkdtempSync(join(tmpdir(), "unattended-deleted-"));
     try {
-      const work = createUnattendedWork({
-        dir: ledgerDir, policy: () => ({ enabled: true }),
-        run: () => {
-          expect(work.settledByPerson("blocker").woke).toBe(false);
-          if (++starts === 1) {
-            renameSync(ledgerDir, moved);
-            writeFileSync(ledgerDir, "");
-          }
-          return true;
-        },
-      });
-      const ask = ledger().ask;
-      const opened = work.consider(ask());
-      if (opened.action !== "post") throw new Error("expected a blocker");
-      work.attached(opened.blockerId, "blocker");
-      expect(() => work.settledByPerson("blocker")).toThrow();
-      rmSync(ledgerDir);
-      renameSync(moved, ledgerDir);
-      expect(work.consider(ask({ runId: "run-2" })).action).toBe("update");
-      expect(work.settledByPerson("blocker").woke).toBe(true);
-      expect(starts).toBe(2);
+      const store = new Store(selection);
+      const bot = store.createBot({ name: "Koda" });
+      const threadId = store.createTask(bot.id, "Results", false)!.threadId;
+      const { work, ask, wakes } = ledger({ store, dir });
+      expect(work.consider(ask({ threadId })).action).toBe("post");
+      store.patchTask(bot.id, threadId, { archivedAt: Date.now() });
+      expect(work.work().blocked).toHaveLength(1);
+      store.deleteTask(bot.id, threadId);
+      expect(work.work().blocked).toEqual([]);
+      expect(ledger({ dir }).work.work().blocked).toEqual([]);
+      expect(wakes).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("preserves an unreadable ledger and leaves the question on the ordinary reporting path", () => {
+    const dir = mkdtempSync(join(tmpdir(), "unattended-corrupt-"));
+    const file = join(dir, "unattended-work.json");
+    try {
+      writeFileSync(file, "missing JSON");
+      const { work, ask, wakes } = ledger({ dir });
+      expect(work.consider(ask()).action).toBe("leave");
+      expect(work.settledByPerson("blocker").outcome).toBe("untracked");
+      expect(wakes).toEqual([]);
+      expect(readFileSync(file, "utf8")).toBe("missing JSON");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -297,6 +315,26 @@ describe("unattended work", () => {
     }
   });
 
+  it("leaves a blocker open and its retry unused if dispatch confirms while disabled", () => {
+    let enabled = true;
+    const keys: string[] = [];
+    let pending: string | undefined;
+    const work = createUnattendedWork({
+      policy: () => ({ enabled }),
+      run: (_id, key, retry) => { keys.push(key); pending = retry.runId; return { id: pending }; },
+    });
+    const opened = work.consider(ledger().ask());
+    if (opened.action !== "post") throw new Error("expected a blocker");
+    work.attached(opened.blockerId, "blocker");
+    expect(work.settledByPerson("blocker").outcome).toBe("queued");
+    enabled = false;
+    work.runDispatched(pending!);
+    expect(work.isOpen("blocker")).toBe(true);
+    enabled = true;
+    expect(work.settledByPerson("blocker").outcome).toBe("queued");
+    expect(keys).toEqual([`${opened.blockerId}:1`, `${opened.blockerId}:1`]);
+  });
+
   it("keeps the retry until a launch succeeds", () => {
     let mode: "throw" | "no" | "yes" = "throw";
     const wakes: string[] = [];
@@ -310,7 +348,7 @@ describe("unattended work", () => {
       },
     });
     const opened = work.consider({
-      routineId: "coms", runId: "run-1", routineName: "COMS", botId: "koda", threadId: "main", approvalMode: "full",
+      routineId: "coms", runId: "run-1", schedule: recurring, botId: "koda", threadId: "main", approvalMode: "full",
       question: HOST, report: "", at: 1, kind: "question",
     });
     if (opened.action !== "post") throw new Error("expected a blocker");
@@ -333,6 +371,105 @@ describe("unattended work", () => {
 
 describe("routine reports under the policy", () => {
   beforeEach(() => { rmSync(DATA_DIR, { recursive: true, force: true }); });
+
+  it.each(["paused", "once"])("refuses an unattended retry for a %s routine while accepting Run now", (kind) => {
+    const manager = new RoutineManager({ botState: () => "busy", createTask: () => null, startTurn: async () => {} });
+    try {
+      const schedule = kind === "once" ? { type: "once" as const, at: Date.now() + 60 * MINUTE } : recurring;
+      const routine = manager.create({ name: "Check", prompt: "Check.", botId: "koda", schedule, enabled: kind !== "paused" });
+      expect(manager.runNow(routine.id, undefined, { runId: "retry", botId: "koda" })).toBeNull();
+      expect(manager.runNow(routine.id)).not.toBeNull();
+    } finally {
+      manager.close();
+    }
+  });
+
+  it("releases a queued retry when unattended work is disabled before dispatch", async () => {
+    const store = new Store(selection);
+    const bot = store.createBot({ name: "Koda" });
+    let enabled = true;
+    let busy = true;
+    const started: string[] = [];
+    let manager: RoutineManager;
+    const { work, routineHooks } = createUnattendedRoutines({
+      dir: DATA_DIR, store, policy: () => ({ enabled }), routines: () => manager, shuttingDown: () => false,
+      starterWake: () => undefined, syncRun: () => {},
+      startTurn: async (_bot, _prompt, args) => { started.push(args.automationRunId); args.onDispatched(); },
+    });
+    manager = new RoutineManager({
+      ...routineHooks,
+      botState: () => busy ? "busy" : "ready",
+      createTask: () => ({ threadId: "execution" }),
+    });
+    try {
+      const routine = manager.create({ name: "Check", prompt: "Check.", botId: bot.id, schedule: recurring });
+      const blocker = work.consider(ledger().ask({ routineId: routine.id, botId: bot.id, threadId: bot.threadId }));
+      if (blocker.action !== "post") throw new Error("expected a blocker");
+      work.attached(blocker.blockerId, "question");
+      expect(work.settledByPerson("question").outcome).toBe("queued");
+      await manager.tick();
+      const retry = manager.listRuns()[0]!;
+      expect(retry.status).toBe("queued");
+      enabled = false;
+      busy = false;
+      const ordinary = manager.runNow(routine.id)!;
+      await manager.tick();
+      expect(started).toEqual([ordinary.id]);
+      expect(manager.runById(retry.id)?.status).toBe("failed");
+      expect(work.isOpen("question")).toBe(true);
+      enabled = true;
+      expect(work.settledByPerson("question").outcome).toBe("queued");
+      expect(manager.listRuns()).toHaveLength(3);
+    } finally {
+      manager.close();
+    }
+  });
+
+  it("reconciles a confirmed retry after a blocker ledger failure and never dispatches it again on restart", async () => {
+    const dir = join(DATA_DIR, "blocker-ledger");
+    const moved = join(DATA_DIR, "moved-ledger");
+    const started: string[] = [];
+    let work = createUnattendedWork({
+      dir, policy: () => ({ enabled: true }),
+      run: (id, _wakeKey, retry) => manager.runNow(id, undefined, retry),
+    });
+    const options = {
+      botState: () => "ready" as const,
+      createTask: () => ({ threadId: "execution" }),
+      startTurn: async (...args: Parameters<ConstructorParameters<typeof RoutineManager>[0]["startTurn"]>) => {
+        started.push(args[6]);
+        renameSync(dir, moved);
+        writeFileSync(dir, "");
+        args[7]();
+      },
+      onRunChanged: (run: RoutineRun) => work.runChanged(run),
+      onRunDispatched: (id: string) => work.runDispatched(id),
+    };
+    let manager = new RoutineManager(options);
+    try {
+      const routine = manager.create({ name: "Check", prompt: "Check.", botId: "koda", schedule: recurring });
+      const opened = work.consider(ledger().ask({ routineId: routine.id }));
+      if (opened.action !== "post") throw new Error("expected a blocker");
+      work.attached(opened.blockerId, "question");
+      work.settledByPerson("question");
+      await manager.tick();
+      expect(started).toHaveLength(1);
+      expect(work.isOpen("question")).toBe(true);
+      rmSync(dir);
+      renameSync(moved, dir);
+      manager.close();
+      work = createUnattendedWork({ dir, policy: () => ({ enabled: true }) });
+      manager = new RoutineManager(options);
+      work.restoreWakes((id) => manager.runById(id));
+      expect(work.settledByPerson("question")).toMatchObject({ outcome: "settled", wakeKey: `${opened.blockerId}:1` });
+      expect(work.isOpen("question")).toBe(false);
+      expect(manager.runById(started[0]!)?.status).toBe("failed");
+      await manager.tick();
+      expect(started).toHaveLength(1);
+    } finally {
+      manager.close();
+    }
+  });
 
   it("passes a targeted answer to the fresh execution of an interval routine", async () => {
     const store = new Store(selection);
@@ -519,7 +656,7 @@ describe("routine reports under the policy", () => {
     const runs = new Map<string, RoutineRun>();
     const notified: Array<{ kind: string; detail: string }> = [];
     const reports = createAutomationReports({
-      store, unattended: work, routines: () => ({ listRuns: () => [...runs.values()], noteReport: (id: string, report: RoutineRunReport | undefined) => { const run = runs.get(id); if (run && report) run.report = report; return run ?? null; }, runForThread: () => null }),
+      store, unattended: work, routines: () => ({ routineHeld: () => ({ schedule: recurring }), listRuns: () => [...runs.values()], noteReport: (id: string, report: RoutineRunReport | undefined) => { const run = runs.get(id); if (run && report) run.report = report; return run ?? null; }, runForThread: () => null }),
       busy: () => false, wrote: () => {}, notify: (kind, _bot, _threadId, detail) => { notified.push({ kind, detail }); },
     });
     let serial = 0;
@@ -579,7 +716,7 @@ describe("routine reports under the policy", () => {
     const work = createUnattendedWork({ policy: () => ({ enabled: true }), run: () => true, store });
     const runs = new Map<string, RoutineRun>();
     const reports = createAutomationReports({
-      store, unattended: work, routines: () => ({ listRuns: () => [...runs.values()], noteReport: (id: string, report: RoutineRunReport | undefined) => { const run = runs.get(id); if (run && report) run.report = report; return run ?? null; }, runForThread: () => null }),
+      store, unattended: work, routines: () => ({ routineHeld: () => ({ schedule: recurring }), listRuns: () => [...runs.values()], noteReport: (id: string, report: RoutineRunReport | undefined) => { const run = runs.get(id); if (run && report) run.report = report; return run ?? null; }, runForThread: () => null }),
       busy: () => false, wrote: () => {}, notify: () => {},
     });
     const id = "run-consent";

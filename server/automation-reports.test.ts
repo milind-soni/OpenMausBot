@@ -7,7 +7,7 @@ import { clipRunOutput } from "./routine-lines.ts";
 import { automationContextText, createAutomationReports, newestAutomationLines, readRunReply, recoveredText, routineRunNeedsReview, routineRunPushLine } from "./automation-reports.ts";
 import { DATA_DIR } from "./config.ts";
 import { readMessage } from "./message-db.ts";
-import type { RoutineRun } from "./routines.ts";
+import type { Routine, RoutineRun } from "./routines.ts";
 import { Store, type BotRecord, type Message } from "./store.ts";
 import { createUnattendedWork } from "./unattended-work.ts";
 
@@ -99,7 +99,7 @@ describe("what the chat's own session reads", () => {
 });
 
 /** A real Store; the routine runs live in a stand-in for the RoutineManager, which keeps their report states. */
-function fixture(options: { threadLanguage?: (threadId: string) => string | undefined; notes?: Map<string, string>; unattended?: boolean } = {}) {
+function fixture(options: { threadLanguage?: (threadId: string) => string | undefined; notes?: Map<string, string>; unattended?: boolean; schedule?: Routine["schedule"]; remindMinutes?: number } = {}) {
   const store = new Store(selection);
   const bot = store.createBot({ name: "Pepper" });
   const main = bot.threadId;
@@ -110,6 +110,7 @@ function fixture(options: { threadLanguage?: (threadId: string) => string | unde
   const notifiedLines: (string | undefined)[] = [];
   const wrote: string[] = [];
   const routines = {
+    routineHeld: (): Pick<Routine, "schedule"> => ({ schedule: options.schedule ?? { type: "interval", everyMinutes: 60, anchorAt: 0 } }),
     listRuns: () => [...runs.values()].map((run) => ({ ...run })).reverse(),
     noteReport: (id: string, report: RoutineRunReport | undefined) => {
       const run = runs.get(id);
@@ -124,7 +125,7 @@ function fixture(options: { threadLanguage?: (threadId: string) => string | unde
     },
   };
   let manager: typeof routines | null = routines;
-  const unattended = options.unattended ? createUnattendedWork({ dir: DATA_DIR, policy: () => ({ enabled: true }), store, run: () => true }) : undefined;
+  const unattended = options.unattended ? createUnattendedWork({ dir: DATA_DIR, policy: () => ({ enabled: true, remindMinutes: options.remindMinutes }), store, run: () => true }) : undefined;
   const create = (work = unattended) => createAutomationReports({
     store, unattended: work, routines: () => manager, busy: (_botId, threadId) => busy.has(threadId),
     wrote: (_bot: BotRecord, threadId) => wrote.push(threadId),
@@ -161,6 +162,14 @@ function fixture(options: { threadLanguage?: (threadId: string) => string | unde
 describe("automation reports", () => {
   beforeEach(() => {
     rmSync(DATA_DIR, { recursive: true, force: true });
+  });
+
+  it("reports a one-time routine’s question without creating a blocker", () => {
+    const f = fixture({ unattended: true, schedule: { type: "once", at: Date.now() } });
+    const question = "Grant host-panel access to the mirror";
+    f.reports.runSettled(f.finished(`NEEDS INPUT: ${question}`));
+    expect(f.lines()).toEqual([expect.objectContaining({ text: question, automation: expect.objectContaining({ needsYou: true }) })]);
+    expect(f.unattended!.work().blocked).toEqual([]);
   });
 
   it("keeps a trailing question and its default together without posting an extra completion", () => {
@@ -1026,6 +1035,47 @@ describe("automation reports", () => {
   const pdf = (name: string) => ({ kind: "file" as const, path: `${name}-1.pdf`, mime: "application/pdf", name: `${name}.pdf` });
   const sent = (store: Store, threadId: string, sentInTurn: string, file: NonNullable<Message["attachments"]>[number]) =>
     store.appendMessage(threadId, { role: "bot", kind: "text", text: "", attachments: [file], sentInTurn });
+
+  it.each(["before append", "after patch"])("replays a blocker recurrence once after failure %s", (failure) => {
+    const f = fixture({ unattended: true, remindMinutes: 1 });
+    const question = "NEEDS INPUT: Grant host-panel access to the mirror";
+    const finish = (name: string, text: string) => {
+      const run = f.finished(null);
+      f.store.appendMessage(run.threadId!, { role: "bot", kind: "text", text, attachments: [pdf(name)], turnTerminal: true });
+      return run;
+    };
+    f.reports.runSettled(finish("First", question));
+    const [first] = f.lines();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 120_000);
+    const second = finish("Second", failure === "before append" ? `Checked the feeds.\n${question}` : question);
+    const append = f.store.appendMessage.bind(f.store);
+    const markUnread = f.store.patchTask.bind(f.store);
+    const fault = failure === "before append"
+      ? vi.spyOn(f.store, "appendMessage").mockImplementation((thread, message, command) => {
+        if (thread === f.main) throw new Error("report write failed");
+        return append(thread, message, command);
+      })
+      : vi.spyOn(f.store, "patchTask").mockImplementation((bot, thread, patch, options) => {
+        if (thread === f.main) throw new Error("report write failed");
+        return markUnread(bot, thread, patch, options);
+      });
+    try {
+      expect(() => f.reports.runSettled(second)).toThrow("report write failed");
+    } finally {
+      fault.mockRestore();
+      clock.mockRestore();
+    }
+
+    const work = createUnattendedWork({ dir: DATA_DIR, policy: () => ({ enabled: true, remindMinutes: 1 }) });
+    const reports = f.create(work);
+    reports.flush();
+    reports.flush();
+    const questionRows = f.lines().filter((row) => row.automation?.needsYou);
+    expect(questionRows).toEqual([expect.objectContaining({ id: first!.id, text: expect.stringContaining("seen 2 times") })]);
+    expect(f.lines().flatMap((row) => row.attachments ?? [])).toEqual([pdf("First"), pdf("Second")]);
+    expect(work.work().blocked).toMatchObject([{ count: 2 }]);
+    expect(f.notified.filter(({ kind }) => kind === "question")).toHaveLength(2);
+  });
 
   it("carries only a reply's own files after a restart when no line of the run names a turn", () => {
     const f = fixture();

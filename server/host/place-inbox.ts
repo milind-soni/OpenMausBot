@@ -88,7 +88,6 @@ export interface PlaceInboxDeps {
    * connect, or an ask left open after its turn ended. */
   waiting?(): Array<PersonWait & { threadId: string }>;
   now?: () => number;
-  /** The person marked a routine question done. */
   settleBlocker?(messageId: string): BlockerSettlement;
 }
 

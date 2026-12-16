@@ -13,7 +13,7 @@ import { ROUTINE_HANDOFF_WAIT } from "../shared/routines.ts";
 import { signInWaits } from "../shared/sign-in-request.ts";
 import { intlLocale } from "./language.ts";
 import { needsInputQuestion } from "./runtime-coordinator.ts";
-import type { RoutineManager, RoutineRun } from "./routines.ts";
+import type { Routine, RoutineManager, RoutineRun } from "./routines.ts";
 import { serverLine } from "./server-lines.ts";
 import type { BotRecord, Message, Store } from "./store.ts";
 import { hostTimeZone } from "./turn-clock.ts";
@@ -119,7 +119,9 @@ type Waiting =
 
 export interface AutomationReportDeps {
   store: Pick<Store, "activePath" | "appendMessage" | "bot" | "botByThread" | "messagesFor" | "onChange" | "patchMessage" | "patchTask" | "taskByThread">;
-  routines(): Pick<RoutineManager, "listRuns" | "noteReport" | "runForThread"> | null;
+  routines(): (Pick<RoutineManager, "listRuns" | "noteReport" | "runForThread"> & {
+    routineHeld?(id: string): Pick<Routine, "schedule"> | undefined;
+  }) | null;
   /** A turn runs or settles in this conversation. */
   busy(botId: string, threadId: string): boolean;
   /** After a line this conversation's session did not write: it reaches the next turn. The chat is marked unread here. */
@@ -351,14 +353,24 @@ export function createAutomationReports(deps: AutomationReportDeps) {
       deps.unattended?.attached(asked.blockerId, questionId);
     } else if (asked.action === "update") {
       const message = store.messagesFor(target.threadId).find((row) => row.id === asked.messageId);
-      if (message?.automation) store.patchMessage(target.threadId, message.id, { text: asked.text, ...(files.length && !report ? { attachments: files } : {}), automation: { ...message.automation, needsYou: true, question: asked.text }, unattendedQuestion });
-      else questionId = postQuestion();
+      if (message?.automation) {
+        const previous = message.attachments ?? [];
+        const attachments = files.filter((file) => !previous.some((old) => old.path === file.path));
+        store.patchMessage(target.threadId, message.id, {
+          text: asked.text, ...(attachments.length && !report ? { attachments: [...previous, ...attachments] } : {}),
+          automation: { ...message.automation, needsYou: true, question: asked.text }, unattendedQuestion,
+        });
+      } else questionId = postQuestion();
     } else questionId = postQuestion();
     copyWidgets();
-    deps.routines()?.noteReport(run.id, { state: "posted", threadId: target.threadId, messageId: questionId });
     deps.wrote(target.bot, target.threadId);
     store.patchTask(target.bot.id, target.threadId, { unread: true });
-    if (asked.action === "post" || asked.notify) deps.notify("question", target.bot, target.threadId, `${run.routineName}: ${asked.text}`, { ...run, pushLine: undefined });
+    if (asked.action === "post" || asked.notify) {
+      deps.notify("question", target.bot, target.threadId, `${run.routineName}: ${asked.text}`, { ...run, pushLine: undefined });
+      deps.unattended?.notified(asked.blockerId, run.id);
+    }
+    deps.routines()?.noteReport(run.id, { state: "posted", threadId: target.threadId, messageId: questionId }, true);
+    deps.unattended?.reported(asked.blockerId, run.id);
     if (report?.text) deps.notify("done", target.bot, target.threadId, `${run.routineName}: ${report.text}`, run);
   };
 
@@ -381,7 +393,7 @@ export function createAutomationReports(deps: AutomationReportDeps) {
       || message.routineRun?.runId === run.id);
     if (written) {
       const pending = written.unattendedQuestion;
-      const question = pending && deps.unattended?.resumeQuestion(pending.blockerId, pending.notify);
+      const question = pending && deps.unattended?.resumeQuestion(pending.blockerId, run.id, pending.notify);
       if (question) {
         const writtenQuestion = messages.find((row) => row.automation?.runId === run.id && row.kind === "text" && row.automation.needsYou && !row.automation.copyOf);
         const widgets = widgetsOf(run).filter((widget) => !copyOf(run, target.threadId, widget.id));
@@ -408,9 +420,9 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     const widgets = line.kind === "reply" && !recovered ? widgetsOf(run).filter((widget) => !copyOf(run, target.threadId, widget.id)) : [];
     if (asks && reply.question && deps.unattended) {
       const asked = deps.unattended.consider({
-        routineId: run.routineId, runId: run.id, routineName: run.routineName, botId: target.bot.id, threadId: target.threadId,
+        routineId: run.routineId, runId: run.id, schedule: deps.routines()?.routineHeld?.(run.routineId)?.schedule, botId: target.bot.id, threadId: target.threadId,
         approvalMode: levelOf(target.bot, target.threadId), question: reply.question, report: reply.report ?? "", at: Date.now(), kind: "question",
-      });
+      }, () => { deps.routines()?.noteReport(run.id, { state: "pending" }, true); });
       if (asked.action !== "leave") {
         postUnattended(run, target, asked, files, widgets);
         return true;
@@ -465,7 +477,10 @@ export function createAutomationReports(deps: AutomationReportDeps) {
   };
 
   const hold = (key: string, line: Waiting) => {
-    if (line.kind !== "card") deps.routines()?.noteReport(line.run.id, { state: "pending" });
+    if (line.kind !== "card") {
+      if (line.run.report?.state === "posted") return;
+      deps.routines()?.noteReport(line.run.id, { state: "pending" });
+    }
     waiting.set(key, line);
     flush();
   };

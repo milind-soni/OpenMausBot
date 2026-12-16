@@ -4,6 +4,9 @@ import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AcpHost, type AcpInbound } from "./host.ts";
+import { createAcpDriver } from "./core.ts";
+import * as procs from "../../procs.ts";
+import { recordEvents } from "../../testing/events.ts";
 
 function fakeChild() {
   const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), exitCode: null, pid: undefined });
@@ -30,6 +33,52 @@ function hostWith(key: string | null) {
   };
   return { host, written, say, refused, heard, link };
 }
+
+it("confirms prompt submission without startup recovery only after ACP setup succeeds", async () => {
+  const driver = createAcpDriver({
+    driverKind: "submission-test", displayName: "Submission test", defaultCli: process.execPath,
+    nativeSource: "test.acp", models: { default: "fake", options: [{ id: "fake", label: "Fake" }] },
+    loginNote: "Sign in", spawnArgs: () => [], pickAuthMethod: () => null, authFailure: "continue", isAuthenticated: () => true,
+  });
+  const peers: ReturnType<typeof fakeChild>[] = [];
+  const spawn = vi.spyOn(procs, "spawnCli").mockImplementation(() => {
+    const peer = fakeChild();
+    peers.push(peer);
+    peer.child.stdin.on("data", (chunk: Buffer) => {
+      const { id, method } = JSON.parse(chunk.toString());
+      if (method === "initialize") peer.say({ jsonrpc: "2.0", id, result: { protocolVersion: 1 } });
+      else if (method === "session/new") {
+        peer.say(peers.length === 1
+          ? { jsonrpc: "2.0", id, error: { code: -32603, message: "Permission denied" } }
+          : { jsonrpc: "2.0", id, result: { sessionId: "ready" } });
+      }
+    });
+    return peer.child;
+  });
+  try {
+    const { adapter } = await driver.create({ instanceId: "submission", displayName: undefined, environment: {}, enabled: true, config: driver.defaultConfig() });
+    const events = recordEvents(adapter);
+    const submitted = vi.fn();
+    const failed = await adapter.sendTurn({ threadId: "unsent", text: "go", onPromptSubmitted: submitted });
+    expect(await events.until((event) => event.type === "runtime.error" && event.turnId === failed.turnId)).toMatchObject({ unsent: true });
+    expect(submitted).not.toHaveBeenCalled();
+    expect(peers[0]?.written.map((call) => call.method)).toEqual(["initialize", "session/new"]);
+
+    const sent = await adapter.sendTurn({ threadId: "sent", text: "go", onPromptSubmitted: submitted });
+    await vi.waitFor(() => expect(submitted).toHaveBeenCalledTimes(1));
+    const session = peers.at(-1)!;
+    const prompt = session.written.find((call) => call.method === "session/prompt");
+    expect(prompt).toBeDefined();
+    session.say({ jsonrpc: "2.0", method: "session/update", params: {
+      sessionId: "ready", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Done." } },
+    } });
+    session.say({ jsonrpc: "2.0", id: prompt.id, result: { stopReason: "end_turn" } });
+    expect(await events.until((event) => event.type === "turn.completed" && event.turnId === sent.turnId)).toMatchObject({ ok: true });
+  } finally {
+    for (const { child } of peers) child.emit("close", 0, null);
+    spawn.mockRestore();
+  }
+});
 
 describe("an ACP process's exit", () => {
   it("hands each listening thread the code and signal, with the last stderr lines kept masked", async () => {
