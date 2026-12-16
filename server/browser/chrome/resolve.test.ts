@@ -65,6 +65,11 @@ describe("which Chrome the bots' browser runs", () => {
     const edgeOnly = host("win32", [edge], { env: { "ProgramFiles(x86)": "C:\\Program Files (x86)" } });
     expect(installedMicrosoftEdge(edgeOnly)).toBe(edge);
     expect(resolveChromePlan(edgeOnly, managed)).toEqual({ kind: "chrome", chrome: { path: edge, source: "installed" }, fallback: null });
+    for (const edgePolicy of ["HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge", "HKCU\\SOFTWARE\\Policies\\Microsoft\\Edge"]) {
+      const managedEdge = host("win32", [edge], { env: { "ProgramFiles(x86)": "C:\\Program Files (x86)" }, keys: [edgePolicy] });
+      expect(installedMicrosoftEdge(managedEdge)).toBeNull();
+      expect(resolveChromePlan(managedEdge, managed)).toEqual({ kind: "legacy", reason: "no Chrome is installed and none is pinned for this platform", noChrome: true });
+    }
     const perUser = host("win32", ["C:\\Users\\ada\\AppData\\Local\\Google\\Chrome\\Application\\chrome.exe"], { env: { LOCALAPPDATA: "C:\\Users\\ada\\AppData\\Local" } });
     expect(installedGoogleChrome(perUser)).toMatch(/AppData.Local.Google.Chrome.Application.chrome\.exe$/u);
   });

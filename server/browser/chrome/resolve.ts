@@ -50,6 +50,10 @@ const WINDOWS_POLICIES = [
 ];
 const WINDOWS_APP_PATHS = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\chrome.exe";
 const WINDOWS_EDGE_APP_PATHS = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\msedge.exe";
+const WINDOWS_EDGE_POLICIES = [
+  "HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge",
+  "HKCU\\SOFTWARE\\Policies\\Microsoft\\Edge",
+];
 const LINUX_CHROME = "/opt/google/chrome/chrome";
 const LINUX_POLICIES = "/etc/opt/chrome/policies/managed";
 const AGENT_BROWSER_LAYOUTS: Partial<Record<NodeJS.Platform, string>> = {
@@ -88,7 +92,8 @@ export function installedGoogleChrome(host: ChromeHost): string | null {
 
 /** Microsoft Edge ships with Windows 10/11 and speaks CDP headless like Chrome, avoiding the console headless shell when Google Chrome is absent or policy-managed. */
 export function installedMicrosoftEdge(host: ChromeHost): string | null {
-  if (host.platform !== "win32") return null;
+  // An organization's Edge policies can switch off remote debugging or force extensions in, as Chrome's can.
+  if (host.platform !== "win32" || WINDOWS_EDGE_POLICIES.some((key) => host.registryKeyExists(key))) return null;
   const { join } = paths(host.platform);
   const candidates: string[] = [];
   for (const hive of ["HKLM", "HKCU"]) {
