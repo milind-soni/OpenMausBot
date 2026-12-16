@@ -231,7 +231,7 @@ describe("unattended work", () => {
     expect(work.consider(overflow).action).toBe("leave");
     const question = store.appendMessage(bot.threadId, {
       role: "bot", kind: "text", text: overflow.question,
-      automation: { routineId: overflow.routineId, runId: overflow.runId, name: overflow.routineName, trigger: "schedule", executionThreadId: "exec", scheduledFor: 0, needsYou: true, question: overflow.question },
+      automation: { routineId: overflow.routineId, runId: overflow.runId, name: "Overflow", trigger: "schedule", executionThreadId: "exec", scheduledFor: 0, needsYou: true, question: overflow.question },
     });
 
     store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "Yes" });
