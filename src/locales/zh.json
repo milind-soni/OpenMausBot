@@ -3073,6 +3073,8 @@
   "chat.speak.needsKey": "要朗读消息，请在某个智能体的资料中添加 ElevenLabs 密钥",
   "chat.speak.needsSetup": "请先在此智能体的配置中设置语音提供方，才能朗读消息",
   "chat.speak.needsVoice": "要朗读消息，请在这个智能体的资料中选择一个声音",
+  "chat.speak.pause": "暂停朗读",
+  "chat.speak.resume": "继续朗读",
   "chat.speak.stop": "停止朗读",
   "chat.speak.read": "朗读这条",
   "chat.voiceNote.play": "播放语音消息",

@@ -2404,6 +2404,8 @@
   "chat.speak.needsKey": "메시지를 소리 내어 읽으려면 에이전트 프로필에서 ElevenLabs 키를 추가하세요",
   "chat.speak.needsSetup": "메시지를 소리 내어 읽으려면 이 에이전트의 프로필에서 음성 제공자를 설정하세요",
   "chat.speak.needsVoice": "메시지를 소리 내어 읽으려면 이 에이전트의 프로필에서 목소리를 고르세요",
+  "chat.speak.pause": "읽기 일시 중지",
+  "chat.speak.resume": "읽기 다시 시작",
   "chat.speak.stop": "읽기 중지",
   "chat.speak.read": "소리 내어 읽기",
   "chat.voiceNote.play": "음성 메모 재생",

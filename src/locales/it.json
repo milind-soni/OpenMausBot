@@ -3057,6 +3057,8 @@
   "chat.speak.needsKey": "Aggiungi una chiave ElevenLabs nel profilo di un agente per leggere i messaggi ad alta voce",
   "chat.speak.needsSetup": "Configura un provider vocale nel profilo di questo agente per leggere i messaggi ad alta voce",
   "chat.speak.needsVoice": "Scegli una voce nel profilo di questo agente per leggere i messaggi ad alta voce",
+  "chat.speak.pause": "Pausa lettura",
+  "chat.speak.resume": "Riprendi lettura",
   "chat.speak.stop": "Interrompi la lettura",
   "chat.speak.read": "Leggi ad alta voce",
   "chat.voiceNote.play": "Riproduci la nota vocale",

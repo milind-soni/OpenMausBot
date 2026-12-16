@@ -1144,6 +1144,8 @@
   "chat.reply.file": "[файл]",
   "chat.speak.needsKey": "Додайте ключ ElevenLabs у профілі агента, щоб читати повідомлення вголос",
   "chat.speak.needsVoice": "Оберіть голос у профілі цього агента, щоб читати повідомлення вголос",
+  "chat.speak.pause": "Призупинити читання",
+  "chat.speak.resume": "Продовжити читання",
   "chat.speak.stop": "Зупинити озвучення",
   "chat.speak.read": "Прочитати вголос",
   "chat.activity.thinking": "Думає",
