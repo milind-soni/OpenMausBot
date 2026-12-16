@@ -1,4 +1,4 @@
-import { ImageOff, MousePointer2, Spline, X } from "lucide-react";
+import { ImageOff, MousePointer2, Spline, SquareDashed, X } from "lucide-react";
 import { t } from "@/lib/i18n";
 import type { CSSProperties } from "react";
 import type { PointCapture } from "@/lib/point-chat";
@@ -6,8 +6,10 @@ import { screenPickWords, type ScreenPick } from "../../../shared/screen-pick";
 
 const CHIP = "inline-flex h-8 max-w-full items-center gap-1.5 rounded-full border border-[color-mix(in_srgb,var(--color-composer),var(--color-accent)_40%)] bg-[color-mix(in_srgb,var(--color-composer),var(--color-accent)_10%)] ps-1 pe-1 text-[13px] text-ink animate-[msg-in_160ms_ease-out] motion-reduce:animate-none";
 
-/** What a chip names a capture by: the element's words, else the kind of mark; then its app. */
+/** What a chip names a capture by: the element's words, else the kind of mark; then its app. An area is always named
+ * as one: the element at its middle is only where it lies. */
 export function captureLabel(capture: Pick<PointCapture, "pick" | "app">): string {
+  if (capture.pick.what === "area") return t("point.chip.area");
   const words = screenPickWords(capture.pick.element);
   const line = words.length > 28 ? `${words.slice(0, 27)}…` : words;
   return line || (capture.pick.what === "trail" ? t("point.chip.trail") : t("point.chip.spot"));
@@ -22,8 +24,10 @@ export function saidQuote(capture: Pick<PointCapture, "pick">): string {
 /** How much of the display, in points across, a chip's picture shows around the gesture. */
 const THUMB_SPAN = 280;
 
-/** A chip's picture is the part of the display around what was pointed at, not the whole display shrunk. */
-export function thumbStyle(pick: Pick<ScreenPick, "point" | "path" | "display">, url: string): CSSProperties {
+/** A chip's picture is the part of the display around what was pointed at, not the whole display shrunk; an area's
+ * picture is the area alone, shown whole. */
+export function thumbStyle(pick: Pick<ScreenPick, "what" | "point" | "path" | "display">, url: string): CSSProperties {
+  if (pick.what === "area") return { backgroundImage: `url("${url}")`, backgroundSize: "cover", backgroundPosition: "center" };
   const xs = pick.path?.map(([x]) => x) ?? [pick.point.x];
   const ys = pick.path?.map(([, y]) => y) ?? [pick.point.y];
   const at = { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 };
@@ -40,7 +44,7 @@ export function PointChips({ captures, onRemove, onPreview, locked = false }: { 
       {captures.map((capture) => {
         const label = captureLabel(capture);
         const quote = saidQuote(capture);
-        const Mark = capture.pick.what === "trail" ? Spline : MousePointer2;
+        const Mark = capture.pick.what === "trail" ? Spline : capture.pick.what === "area" ? SquareDashed : MousePointer2;
         return (
           <span key={capture.id} data-point-chip={capture.id} title={[label, capture.app, capture.pick.said?.text].filter(Boolean).join(" · ")} className={CHIP}>
             {capture.picture
@@ -51,7 +55,7 @@ export function PointChips({ captures, onRemove, onPreview, locked = false }: { 
                 </span>
               )}
             <bdi dir="auto" className="min-w-0 truncate">{label}</bdi>
-            {capture.picture ? <span className="shrink-0 whitespace-nowrap text-[12px] text-ink-secondary">{t(capture.wholeScreen === false ? "point.picture.selection" : "point.picture.whole")}</span> : null}
+            {capture.picture && capture.pick.what !== "area" ? <span className="shrink-0 whitespace-nowrap text-[12px] text-ink-secondary">{t(capture.wholeScreen === false ? "point.picture.selection" : "point.picture.whole")}</span> : null}
             {quote ? <bdi dir="auto" data-point-said="" className="max-w-28 shrink-0 truncate text-[12px] italic text-ink-tertiary">{quote}</bdi>
               : capture.app && !capture.picture ? <bdi dir="auto" className="max-w-20 shrink-0 truncate text-[12px] text-ink-tertiary">{capture.app}</bdi> : null}
             <button type="button" disabled={locked} onClick={() => onRemove(capture.id)} aria-label={t("point.chip.remove", { label })}
