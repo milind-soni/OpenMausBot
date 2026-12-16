@@ -601,6 +601,9 @@ function existingHermesHome(profileHome: string, cli: string): string {
   if (botBox.enabled() && privateBoxPath(home)) {
     throw new Error("The existing Hermes profile is in a path private to the bot box. Select a profile in the service user’s home, outside the box’s private paths. No replacement profile was created.");
   }
+  if (botBox.overlapsServerData(home)) {
+    throw new Error("The existing Hermes profile overlaps a protected server-data directory. Select a separate profile directory. No replacement profile was created.");
+  }
   if (botBox.hidesServerHomePath(home)) {
     throw new Error("The existing Hermes profile is in a server-only directory hidden by the bot box. Select a profile outside that directory. No replacement profile was created.");
   }

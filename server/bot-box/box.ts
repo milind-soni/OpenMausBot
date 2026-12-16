@@ -5,7 +5,7 @@
 // Security: with OMB_BOT_BOX=required a box that could not start refuses each spawn it would have wrapped (wrap throws
 // BoxRequiredError), so a bot never runs unconfined on a server that asked for the box.
 import { randomBytes } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 
 import { writeFileAtomic } from "../atomic.ts";
@@ -445,6 +445,17 @@ export class BotBox {
   }
 
   enabled(): boolean { return this.runner !== null; }
+
+  overlapsServerData(realPath: string): boolean {
+    const configured = this.runner?.setup.dataDir;
+    if (configured === undefined) return false;
+    try {
+      const dataDir = realpathSync(configured);
+      return under(realPath, dataDir) || under(dataDir, realPath);
+    } catch {
+      return true;
+    }
+  }
 
   hidesServerHomePath(realPath: string): boolean {
     const setup = this.runner?.setup;

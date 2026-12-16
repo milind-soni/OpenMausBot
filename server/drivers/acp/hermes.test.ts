@@ -1030,6 +1030,17 @@ describe("Hermes explicit existing profile", () => {
         })).rejects.toThrow(/server-only directory hidden by the bot box/);
       }
       expect(isHidden).toHaveBeenCalledWith(profileHome);
+      const overlaps = vi.spyOn(botBox, "overlapsServerData").mockReturnValue(true);
+      try {
+        await expect(HermesAgentDriver.create({
+          instanceId: "protected-hermes-profile", displayName: "Existing Hermes", enabled: true,
+          environment: { HOME: scratch, HERMES_HOME: join(scratch, "unselected") },
+          config: { cli, fullAuto: false, profileHome: selected },
+        })).rejects.toThrow(/protected server-data directory/);
+        expect(overlaps).toHaveBeenCalledWith(profileHome);
+      } finally {
+        overlaps.mockRestore();
+      }
       expect(existsSync(launchMarker)).toBe(false);
       expect(existsSync(join(scratch, "unselected"))).toBe(false);
       expect(readFileSync(config, "utf8")).toBe("model: fixture-owner-model\n");
