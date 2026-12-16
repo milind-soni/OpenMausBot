@@ -287,6 +287,17 @@ describe("a reply's Markdown while it streams", () => {
     check();
   });
 
+  it.each(["Then", "1. result"])("shows a closed sum once the next line reads %s", async (next) => {
+    await ensureChatKatex();
+    const list = "$$\na\n\n+ abc xy\n+ abc uv";
+    draw(list, true);
+    expect(host.querySelectorAll("li")).toHaveLength(2);
+    const text = list + "\n\n$$\n" + next;
+    draw(text, true);
+    expect(host.querySelector(".katex-display annotation")?.textContent?.trim().replace(/\s+/g, " ")).toBe("a + abc xy + abc uv");
+    whole(text);
+  });
+
   it.each([
     "abc xy\n+ abc uv",
     "Ab xy\n+ cd uv",

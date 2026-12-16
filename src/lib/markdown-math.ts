@@ -83,6 +83,10 @@ export function pendingDisplayList(text: string, previous: string): string {
     if (dollar !== -1 && /^\s*$/.test(text.slice(previous.length, dollar)) && TRAILING_BLANK.test(text.slice(0, dollar))) {
       const suffix = text.slice(dollar).replace(/\r\n?/g, "\n");
       if (suffix === "$" || /^\$\$\n{0,2}(?:\p{L}(?:\n\$?)?)?$/u.test(suffix)) return previous;
+      const line = /^\$\$\n([^\n$]+)(?:\n\$?)?$/.exec(suffix)?.[1];
+      if (line && !/^(?:[-+]|\d+[.)])\s/.test(line)) {
+        if (/^[\\(\p{N}.+-]/u.test(line) || /^\p{L}\s*(?:$|[^\p{L}\s])/u.test(line)) return previous;
+      }
     }
   }
   if (!/[\p{L}\s]$/u.test(text)) return "";
