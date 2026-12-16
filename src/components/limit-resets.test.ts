@@ -342,7 +342,7 @@ describe("the chat", () => {
   it("offers Continue on a turn its limit stopped, which sets up the automation in this conversation", async () => {
     const created = routine("continue", RESET + 60_000, { schedule: { type: "limit_reset", engine: "claude", repeat: "once", at: RESET + 60_000 } });
     fixture.api.mockImplementation(async (path: unknown) => String(path) === "/api/limit-resets/continue" ? { routine: created } : { checkedAt: NOW, engines: [claude(100, true)] });
-    const tool = failedTurnTool("This Claude account has reached its 5-hour limit, which resets Oct 19, 3:40 PM (UTC).", { limitResetsAt: RESET });
+    const tool = failedTurnTool("Your Claude 5-hour limit is used up. It resets Oct 19, 3:40 PM (UTC).", { limitResetsAt: RESET });
     const container = mount(createElement(FailedTurnRow, { tool, engine: undefined, botId: "scout", threadId: "t-1", onRetry: vi.fn() }));
     expect([...container.querySelectorAll("button")].map((candidate) => candidate.textContent?.trim())).toEqual(["Continue at 3:40 PM when your limit resets"]);
     flushSync(() => button(container, "Continue at 3:40 PM when your limit resets").click());
@@ -380,6 +380,29 @@ describe("the calendar", () => {
     const shown = container.querySelector('[data-limit-marker="claude"]')!;
     expect(shown.textContent).toBe("Claude resets 3:40 PM");
     expect(shown.getAttribute("title")).toBe("Drop a bot or an automation here to run it when Claude's limit resets");
+  });
+
+  it("keeps a pending pill above the reset at the same minute and accepts drops on the reset", async () => {
+    const onOpenPending = vi.fn(), onDropOnReset = vi.fn();
+    const item = { id: "p", botId: bot.id, threadId: "t-main", kind: "checkBack" as const, text: "Check progress", at: RESET };
+    const container = mount(createElement(CalendarGrid, {
+      anchor: new Date(2026, 9, 19).getTime(), days: 1, items: [], bots: [bot], groups: [], markers: [marker],
+      pending: [item], onOpenPending, onOpen: vi.fn(), onCreate: vi.fn(), onMove: vi.fn(), onResize: vi.fn(), onDropOnReset,
+    }));
+    const pill = container.querySelector<HTMLButtonElement>("[data-calendar-pending]")!;
+    const reset = container.querySelector<HTMLElement>("[data-limit-marker]")!;
+    const layer = (node: HTMLElement) => Number(/(?:^| )z-\[?(\d+)/.exec(node.className)?.[1]);
+    expect(layer(pill)).toBeGreaterThan(layer(reset));
+    pill.click();
+    expect(onOpenPending).toHaveBeenCalledWith(item);
+    const cell = pill.closest('[role="gridcell"]')!;
+    const over = new MouseEvent("dragover", { bubbles: true, cancelable: true, clientY: 100 });
+    Object.defineProperty(over, "dataTransfer", { value: { types: ["application/x-openmaus-bot"] } });
+    pill.dispatchEvent(over);
+    await vi.waitFor(() => expect(cell.className).toContain("[&_[data-calendar-pending]]:pointer-events-none"));
+    drop(reset, "application/x-openmaus-bot", "scout");
+    expect(onDropOnReset).toHaveBeenCalledWith({ botId: "scout" }, marker);
+    expect(cell.className).not.toContain("[&_[data-calendar-pending]]:pointer-events-none");
   });
 
   it("turns a bot or an automation dropped on the marker into a limit-reset automation, not a fixed time", () => {

@@ -463,7 +463,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
       text: `${opened}${timing}${approval} Its result will be delivered to this conversation automatically (assignment id: ${assignmentId || "unknown"}). Acknowledge it, mention it to the person as #${threadTitle}, and finish your turn; do not check or wait for it in this turn.`,
     };
   }
-  if (name === "burst") return callBurstTool(args, api);
+  if (name === "swarm") return callBurstTool(args, api);
   if (name === "list_models") {
     const search = typeof args.search === "string" ? args.search.trim() : "";
     const r = await api(`/api/internal/models${search ? `?search=${encodeURIComponent(search)}` : ""}`);
@@ -807,6 +807,9 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     const memoryHits = Array.isArray(r.memoryHits) ? r.memoryHits.filter(jsonRecord) : [];
     const teamHits = Array.isArray(r.teamHits) ? r.teamHits.filter(jsonRecord) : [];
     const memoryBlock = memorySearchText(memoryHits, teamHits);
+    if (args.scope === "team" && r.teamMemoryDisabled === true && !teamHits.length) {
+      return { text: "Memory is off for this bot, so team memory cannot be read or searched." };
+    }
     const asked = q ? `matches "${q}"` : `is there since ${since}${until ? ` until ${until}` : ""}`;
     if (!hits.length && !memoryHits.length && !teamHits.length) {
       return { text: q

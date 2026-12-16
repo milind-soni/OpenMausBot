@@ -120,3 +120,19 @@ describe("a config frame", () => {
     expect(seen.config?.cloudStarter).toBe(false);
   });
 });
+
+describe("the privacy switches", () => {
+  const privacy = { offTheGrid: false, usageDataChoice: false, dailyCheckinChoice: false, usageData: false, dailyCheckin: false };
+
+  it("keep the server's saved choice when a config frame lands", async () => {
+    flushSync(() => dispatch({ type: "configStatus", config: { ...settings, ...place, privacy } as unknown as ConfigStatus }));
+    await configFrame({ ...settings, ...place, privacy });
+    expect(seen.config?.privacy).toEqual(privacy);
+  });
+
+  it("take the new choice a config frame carries", async () => {
+    flushSync(() => dispatch({ type: "configStatus", config: { ...settings, ...place, privacy } as unknown as ConfigStatus }));
+    await configFrame({ ...settings, ...place, privacy: { ...privacy, dailyCheckinChoice: true, dailyCheckin: true } });
+    expect(seen.config?.privacy?.dailyCheckin).toBe(true);
+  });
+});

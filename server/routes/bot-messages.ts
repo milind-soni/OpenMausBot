@@ -45,7 +45,7 @@ import { engineSessionOutdated, startFresh } from "../fresh-start.ts";
 import { parseMentionPicks } from "../../shared/room-mentions.ts";
 import { pinnedClientThreadGuard } from "./pinned-client-thread.ts";
 import { refusalBody, refusalText, userError } from "../user-errors.ts";
-import { createPutBackTurnFiles, type PutBackFiles } from "./put-back-files.ts";
+import { createPutBackTurnFiles, redoStep, type PutBackFiles } from "./put-back-files.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 import type { ReviewReport } from "../skill-review.ts";
 import { refineFocus } from "../review-signals.ts";
@@ -214,6 +214,8 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
     cancelGroupTurnOperations, closeOpenApprovals, harnessCardOutcome, pressRecords, serverPress, relayedReaction, answeredIn, fromPhone, notePhoneSend, goals,
   } = deps; const owners = routeRunOwners(deps.runOwners, deps.runActor);
   const putBackTurnFiles = createPutBackTurnFiles(store, deps.putBackFiles);
+  // Any turn may be writing in the same folder: a room's bots share one.
+  const anyBotBusy = () => store.bots.some((other) => other.busy || activeGroupTurnForBot(other.id) || store.tasks(other.id).some((task) => threadBusy(other.id, task.threadId)));
   const pinnedClientThread = pinnedClientThreadGuard(store);
   /** Security: a bot's own shell must never approve its own card, so a local request counts only from the desktop app, or
    * from a browser while every bot is idle. */
@@ -537,7 +539,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
           ...(item.pointedRefs ? { pointed: item.pointedRefs } : {}),
         }));
         const asked = messages.filter((_, index) => !held.items[index]?.unattended && !held.items[index]?.peerAsk).at(-1);
-        if (asked) store.setTaskAskedAt(bot.id, bot.threadId, asked.at);
+        if (asked) store.setTaskAskedAt(bot.id, bot.threadId, asked.at, { reopen: true });
         for (const message of messages) handoffs.steered(bot.threadId, steerTarget, instance?.instanceId, message.id);
         const queueIds = held.items.map((item) => item.messageId);
         settleHeldSteeredQueue(held);
@@ -674,6 +676,8 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       const rerunInstance = registry.get(rerunSelection.instanceId)!;
       const rerunRefusal = policyModelRefusal(rerunInstance);
       if (rerunRefusal) return json(res, 409, { error: rerunRefusal });
+      const redoRefused = typeof body.redoTurnId === "string" ? await redoStep(store, putBackTurnFiles, bot, body.redoTurnId, messageId, anyBotBusy, () => threadBusy(bot.id, bot.threadId), cloudThreadRefusal(auth, bot.threadId)) : null;
+      if (redoRefused) return json(res, redoRefused.status, redoRefused.body);
       // The same words again on a caller's line: the caller's message again, never the person's own.
       const apiRetry = source.via === "api" && text === source.text?.trim() ? await deps.botApiRetry?.(bot.id, bot.threadId, source, sendId) : null;
       if (apiRetry) return json(res, 202, { ok: true, message: apiRetry });
@@ -708,8 +712,6 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       const bot = requestedTaskBot(m[1], body.threadId);
       const notYours = cloudThreadRefusal(auth, bot.threadId);
       if (notYours) return json(res, 403, { error: notYours });
-      // Any turn may be writing in the same folder: a room's bots share one.
-      const anyBotBusy = () => store.bots.some((other) => other.busy || activeGroupTurnForBot(other.id) || store.tasks(other.id).some((task) => threadBusy(other.id, task.threadId)));
       const answer = await putBackTurnFiles(bot, m[2]!, body.undo === true, anyBotBusy);
       return json(res, answer.status, answer.body);
     }

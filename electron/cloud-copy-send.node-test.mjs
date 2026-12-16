@@ -534,4 +534,12 @@ test("a copy that stops once it began writing to My Cloud says so (`began`), and
   const t = sides({ here: [bot("ember", { soul: "s" })], bots: { ember: { soul: "s" } },
     onCall: (method, route) => { if (`${method} ${route}` === "GET /api/cloud-send?move=1" && ++closing > 1) throw new TypeError("fetch failed"); return null; } });
   await assert.rejects(createCloudSend(t.deps).send({ reason: "copy" }), (error) => error.began === true && error.message === "fetch failed", "stopped after its writes: it began");
+
+  // It counts as begun before its first write: the step that writes first (apps and keys) stops as it opens.
+  let connections = 0;
+  const u = sides({ here: [bot("ember", { soul: "s" })], bots: { ember: { soul: "s" } },
+    onCall: (method, route) => { if (`${method} ${route}` === "GET /api/cloud-connections" && ++connections > 1) throw new TypeError("fetch failed"); return null; } });
+  await assert.rejects(createCloudSend(u.deps).send({ reason: "copy" }), (error) => error.began === true, "stopped at the step that writes first: it began");
+  const before = u.calls.filter((call) => !call.startsWith("HERE ") && call !== "logout");
+  assert.ok(connections > 1 && before.every((call) => call.startsWith("GET ")), `nothing was written before it: ${before.join(", ")}`);
 });

@@ -14,7 +14,7 @@ import { PlaceMenu } from "./PlacesRail";
 
 /** Reachable: a quiet filled dot (green stays a bot's "working"). Not answering: a hollow ring, never an alarm colour.
  * On its way back: the same dot, pulsing. */
-export function PlaceDot({ dot }: { dot: PlaceHealthLine["dot"] }) {
+function PlaceDot({ dot }: { dot: PlaceHealthLine["dot"] }) {
   return <span aria-hidden="true" data-place-dot={dot} className={cn("size-1.5 shrink-0 rounded-full",
     dot === "off" ? "border border-ink-tertiary" : cn("bg-ink-tertiary", dot === "pulse" && "animate-pulse motion-reduce:animate-none"))} />;
 }

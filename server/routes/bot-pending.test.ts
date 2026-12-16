@@ -37,7 +37,7 @@ function setup(over: Partial<BotPendingDeps> = {}) {
   const waits = [wait("w1", "t1", "Wait for the deploy", T0 + 2 * HOUR), wait("w2", "t9", "Someone else's chat", T0 + 4 * HOUR), wait("w3", "room", "A room's conversation", T0 + HOUR)];
   const route = createBotPendingRoutes({
     checkBacks, waits: { list: (botId) => waits.filter((one) => one.botId === botId) },
-    known: (botId) => botId !== "gone", botOf: (threadId) => threadId === "room" ? undefined : "scout",
+    bots: () => ["scout", "other"], botOf: (threadId) => threadId === "room" ? undefined : threadId === "t3" ? "other" : "scout",
     visible: () => ({ bot: () => true, thread: (threadId) => threadId !== "t9" }), ...over,
   });
   return async (path: string, method?: string) => {
@@ -74,5 +74,30 @@ describe("GET /api/bots/:botId/pending", () => {
     const call = setup();
     expect((await call("/api/bots/scout/pending", "POST")).status).toBe(405);
     expect((await call("/api/bots/scout/tasks")).out).toBe(PASS);
+  });
+});
+
+describe("GET /api/pending", () => {
+  it("lists every bot's pending items with their bot, soonest first", async () => {
+    const got = await setup()("/api/pending");
+    expect(got.status).toBe(200);
+    const items = got.body!.items as { botId: string; kind: string; threadId: string; at: number }[];
+    expect(items.map(({ botId, kind, threadId, at }) => [botId, kind, threadId, at])).toEqual([
+      ["scout", "checkBack", "t2", T0 + HOUR],
+      ["other", "checkBack", "t3", T0 + HOUR],
+      ["scout", "wait", "t1", T0 + 2 * HOUR],
+      ["scout", "checkBack", "t1", T0 + 3 * HOUR],
+    ]);
+  });
+
+  it("leaves out bots and conversations the viewer can't see", async () => {
+    const got = await setup({ visible: () => ({ bot: (botId) => botId === "other", thread: () => true }) })("/api/pending");
+    expect((got.body!.items as { botId: string }[]).map((item) => item.botId)).toEqual(["other"]);
+    const hidden = await setup({ visible: () => ({ bot: () => true, thread: (threadId) => threadId !== "t3" && threadId !== "t9" }) })("/api/pending");
+    expect((hidden.body!.items as { threadId: string }[]).map((item) => item.threadId)).toEqual(["t2", "t1", "t1"]);
+  });
+
+  it("only reads", async () => {
+    expect((await setup()("/api/pending", "POST")).status).toBe(405);
   });
 });

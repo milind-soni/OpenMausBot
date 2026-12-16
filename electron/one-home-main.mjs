@@ -29,7 +29,7 @@ import { installPlaceMove } from "./place-move-main.mjs";
 import { patience } from "./patient-fetch.mjs";
 import nativeText from "./native-text.cjs";
 import { pageOf } from "./place-page.mjs";
-import { BACKGROUND_HEADERS } from "./cloud-power.mjs";
+import { BACKGROUND_HEADERS, asleepAnswer } from "./cloud-power.mjs";
 
 const MOVE_LABEL = "Move to My Cloud";
 const COPY_LABEL = "Copy to My Cloud";
@@ -150,7 +150,8 @@ async function answer(response) {
  *   openPlace?(place: { id: string }): void,
  *   placeJournal?: { read(): unknown, write(value: unknown): void },
  *   linkKeyFile?(): string | null,
- * }} deps `linkKeyFile`: where this computer's own copy keeps its MausBot MCP link's secret (mcp-link-handover.mjs). `accountsHere`: how many accounts are signed in on this device: with more than one, which Cloud this computer's bots
+ *   now?(): number,
+ * }} deps `now`: the clock the copy's offer reads (cloud-copy.mjs), Date.now by default. `linkKeyFile`: where this computer's own copy keeps its MausBot MCP link's secret (mcp-link-handover.mjs). `accountsHere`: how many accounts are signed in on this device: with more than one, which Cloud this computer's bots
  * belong in is the person's to say, so no first move starts by itself. `localRequest`: this computer's server, as its owner (main adds the owner's header), and only its own copy while `clean`
  * (the clean workspace) runs. `account`: the MausBot
  * Cloud sign-in (cloud-account.mjs). `journal`: where the move's journal is kept, journalFile by default; `keep`: the
@@ -162,7 +163,7 @@ async function answer(response) {
  * is the one this computer's page shows. The rest are installCloudSend's.
  */
 export function installOneHome({ localRequest: anyServer, clean = null, account, journalFile, tempRoot, lend, phone, openHome, openLocal, restart, version, log = () => {}, journal: kept, keep: keptChoice, openTeam, teamJournal,
-  reportTimers, linkTimers, other = () => null, ownPlaces = () => null, openPlace, placeJournal, linkKeyFile = () => null, dataDir = null, accountsHere = () => 1, chooses = false, t = nativeText.englishText.t, moveLending = () => null, allowCommands = async () => false, ...sendDeps }) {
+  reportTimers, linkTimers, other = () => null, ownPlaces = () => null, openPlace, placeJournal, linkKeyFile = () => null, dataDir = null, accountsHere = () => 1, chooses = false, t = nativeText.englishText.t, moveLending = () => null, allowCommands = async () => false, now = Date.now, ...sendDeps }) {
   const fetchImpl = sendDeps.fetch ?? globalThis.fetch;
   const localRequest = clean ? clean.realCopy(anyServer) : anyServer;
   const onOwnCopy = (work) => (clean ? clean.holding(work) : work());
@@ -386,17 +387,24 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
     },
     asks: () => accountsHere() <= 1 && !home.keeps(),
     // Whether My Cloud knows a copy: its public description, read as background work (never the person using it), and
-    // never while the Admin says it sleeps, which would start it. Asked only when the offer would come up otherwise.
+    // never while the Admin says it sleeps, which would start it. Asked only when the offer would come up otherwise, and
+    // at most once an hour until it says yes (cloud-copy.mjs). My Cloud answering that it is going to sleep holds the
+    // other background work too, as their own calls do.
     knows: async () => {
       const mine = oneHomeCloud(account()?.state());
       if (!mine?.origin || sendDeps.power?.asleep?.() === true) return null;
       const answer = await fetchImpl(`${mine.origin}/.well-known/openmausbot/environment`, { cache: "no-store", redirect: "error", credentials: "omit",
         signal: AbortSignal.timeout(10_000), headers: { accept: "application/json", ...BACKGROUND_HEADERS } });
+      if (asleepAnswer(answer)) {
+        await answer.body?.cancel?.().catch(() => {});
+        sendDeps.power?.hold?.();
+        return false;
+      }
       const capabilities = answer.ok ? (await answer.json())?.capabilities : null;
       return Number(capabilities?.move) >= 1 && Number(capabilities?.copyChief) >= 1;
     },
     release: () => copySession.end(),
-    onChange: () => send.publish(), log, t,
+    onChange: () => send.publish(), now, log, t,
   });
 
   /** The switch "Keep this computer's bots on this computer": `shown` only to someone with a Cloud of their own the move

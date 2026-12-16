@@ -2318,7 +2318,7 @@ describe("RuntimeCoordinator: who answers a teammate's question", () => {
     expect(w.host.runs.find(run => run.node.id === node.id)?.text).toContain("If something genuinely needs Milind");
   });
 
-  it("below Full access hands the question to the bot that handed the work on, when that bot could decide it itself, and goes on with the asker's default when it sends no answer", async () => {
+  it("below Full access hands the question to the bot that handed the work on, when that bot could decide it itself, and asks the person when it sends no answer: the asker never goes on with its own default", async () => {
     const w = world(asks("Two formats would work.\nNEEDS INPUT: CSV or Excel?\nDefault: CSV"));
     w.host.levels.builder = { level: "ask" };
     const asked: string[] = [];
@@ -2331,12 +2331,68 @@ describe("RuntimeCoordinator: who answers a teammate's question", () => {
     w.coordinator.tick(); await flush();
     const resume = w.host.runs.find(run => run.node.id === "gen-1")!;
     expect(resume.text).toContain(`[From @builder (bot) · question on assignment ${node.id}: yours to answer · information only]\nIt asks: "CSV or Excel?". Its default: "CSV".`);
-    expect(resume.text).not.toContain("waiting on Milind");
+    expect(resume.text).toContain("Milind is not asked yet: answer it yourself");
+    expect(resume.text).toContain("If you cannot tell, send nothing: it goes to Milind instead.");
+    w.coordinator.tick(); await flush();
+    expect(w.host.runs.filter(run => run.node.id === node.id), "the asker did not go on").toHaveLength(1);
+    expect(w.coordinator.node(node.id)).toMatchObject({ status: "waiting", question: "Two formats would work.\nNEEDS INPUT: CSV or Excel?\nDefault: CSV".replace(/^[\s\S]*NEEDS INPUT: /, "") });
+    expect(w.coordinator.node(node.id)?.decide).toBeUndefined();
+    expect(w.host.parks.map(p => p.node.decide), "parked again, on the person").toEqual([{ default: "CSV" }, undefined]);
+    expect(w.coordinator.wentToPerson(node.id)).toBe("waiting");
+    expect(w.coordinator.answerNode(node.id, "Excel")).toBe(true);
+    expect(w.coordinator.wentToPerson(node.id), "the work moved on from that question").toBe("settled");
     w.coordinator.tick(); await flush();
     const answered = w.host.runs.filter(run => run.node.id === node.id).at(-1)!;
-    expect(answered.node).toMatchObject({ answer: "CSV", answeredBy: { kind: "default" } });
-    expect(w.coordinator.node(node.id)?.status).toBe("completed");
+    expect(answered.text).toContain('The person answered: "Excel".');
+    expect(w.coordinator.answerNode(node.id, "CSV", { kind: "bot", botId: "chief" }), "one answer, not two").toBe(false);
     expect(asked, "the host weighs the asker's level against the requester's own").toEqual(["ask"]);
+  });
+
+  it("below Full access asks the person once the bot that handed the work on has not answered within its wait, though it never took a turn for it; at Full access the question stays with that bot", async () => {
+    const w = clocked(asks("NEEDS INPUT: CSV or Excel?\nDefault: CSV"));
+    w.host.levels.builder = { level: "ask" };
+    w.host.answersDelegates = () => true;
+    const { node } = send(w, chief, "gen-1", undefined, builder, "Export the report");
+    w.coordinator.tick(); await flush();
+    expect(w.coordinator.node(node.id)).toMatchObject({ status: "waiting", decide: { default: "CSV" } });
+    w.advance(30 * 60_000);
+    w.coordinator.tick(); await flush();
+    expect(w.coordinator.node(node.id)?.decide, "not before its wait is up").toEqual({ default: "CSV" });
+    w.advance(1);
+    w.coordinator.tick(); await flush();
+    expect(w.coordinator.node(node.id)).toMatchObject({ status: "waiting", question: "CSV or Excel?\nDefault: CSV" });
+    expect(w.coordinator.node(node.id)?.decide).toBeUndefined();
+    expect(w.host.parks.map(p => p.node.decide)).toEqual([{ default: "CSV" }, undefined]);
+    expect(w.host.runs.filter(run => run.node.id === node.id)).toHaveLength(1);
+    // The requester's turn ends later without an answer: the question is the person's already, and nothing more happens.
+    ended(w, "gen-1");
+    w.coordinator.tick(); await flush();
+    w.coordinator.tick(); await flush();
+    expect(w.coordinator.node(node.id)).toMatchObject({ status: "waiting" });
+    expect(w.host.parks).toHaveLength(2);
+
+    const full = clocked(asks("NEEDS INPUT: CSV or Excel?\nDefault: CSV"));
+    full.host.levels.builder = { level: "full" };
+    const { node: atFull } = send(full, chief, "gen-1", undefined, builder, "Export the report");
+    full.coordinator.tick(); await flush();
+    full.advance(31 * 60_000);
+    full.coordinator.tick(); await flush();
+    expect(full.coordinator.node(atFull.id)?.decide).toEqual({ default: "CSV" });
+  });
+
+  it("below Full access puts a later question of the same work to the person once the bot that handed it on left one unanswered", async () => {
+    let turns = 0;
+    const w = world((node) => node.botId === "builder" ? { ok: true, text: ++turns === 1 ? "NEEDS INPUT: CSV or Excel?" : "NEEDS INPUT: Comma or semicolon?" } : undefined);
+    w.host.levels.builder = { level: "ask" };
+    w.host.answersDelegates = () => true;
+    const { node } = send(w, chief, "gen-1", undefined, builder, "Export the report");
+    ended(w, "gen-1");
+    for (let i = 0; i < 3; i++) { w.coordinator.tick(); await flush(); }
+    expect(w.coordinator.wentToPerson(node.id)).toBe("waiting");
+    expect(w.coordinator.answerNode(node.id, "CSV")).toBe(true);
+    for (let i = 0; i < 3; i++) { w.coordinator.tick(); await flush(); }
+    expect(w.coordinator.node(node.id)).toMatchObject({ status: "waiting", question: "Comma or semicolon?" });
+    expect(w.coordinator.node(node.id)?.decide).toBeUndefined();
   });
 
   it("takes that bot's own answer over the default, and says which bot gave it", async () => {
