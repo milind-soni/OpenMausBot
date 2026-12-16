@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -11,6 +11,18 @@ const account: PlanAccount = { id: "personal", name: "Personal", driver: "grok",
 const secret = "usage-fixture-private";
 const credentials = { read: vi.fn(async () => ({ token: secret, accountId: null, expired: false })) };
 const fetch = vi.fn(async () => { throw new Error("unexpected network read"); });
+// grok-build's own sample for the reply (crates/codegen/xai-grok-shell/src/extensions/billing.rs tests), with the
+// subscription_tier its handler adds beside `config`.
+const BILLING = {
+  config: {
+    creditUsagePercent: 42.5,
+    currentPeriod: { type: "USAGE_PERIOD_TYPE_WEEKLY", start: "2026-06-01T00:00:00Z", end: "2026-06-08T00:00:00Z" },
+    onDemandCap: { val: 5000 }, onDemandUsed: { val: 300 }, prepaidBalance: { val: 1250 }, isUnifiedBillingUser: true,
+    productUsage: [{ product: "PRODUCT_GROK_BUILD", usagePercent: 61.2 }],
+    history: [{ period: { type: "USAGE_PERIOD_TYPE_WEEKLY", start: "2026-05-25T00:00:00Z", end: "2026-06-01T00:00:00Z" }, onDemandUsed: { val: 120 } }],
+  },
+  subscription_tier: "SuperGrok Heavy",
+};
 const read = async (body: unknown) => (await fetchPlanUsage([account], { grok: async () => body, credentials, fetch })).providers;
 
 afterEach(() => {
@@ -36,11 +48,11 @@ describe("Grok plan usage", () => {
     expect(loadUsage).not.toHaveBeenCalled();
   });
 
-  it("reports explicit weekly use without inventing a short window, leaking output or blocking turns", async () => {
-    const rows = await read({ weekly: { used_percent: 67.5, resets_at: at }, plan: secret, account: secret });
+  it("reads SuperGrok's weekly pool from Grok's x.ai/billing reply, with no five-hour window and no hold", async () => {
+    const rows = await read(BILLING);
     expect(rows).toEqual([{
-      id: account.id, name: account.name, driver: "grok", ok: true, error: null, plan: null, extra: [], models: [],
-      weekly: { available: true, usedPercent: 67.5, remainingPercent: 32.5, resetsAt: at },
+      id: account.id, name: account.name, driver: "grok", ok: true, error: null, plan: "SuperGrok Heavy", extra: [], models: [],
+      weekly: { available: true, usedPercent: 42.5, remainingPercent: 57.5, resetsAt: "2026-06-08T00:00:00.000Z" },
       fiveHour: { available: false, usedPercent: null, remainingPercent: null, resetsAt: null },
     }]);
     expect(engineLimitFromUsage(rows[0]!)).toBeNull();
@@ -48,49 +60,72 @@ describe("Grok plan usage", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("handles named windows with explicit percentages left, including zero and an absent reset", async () => {
-    const [row] = await read({ usage: { weekly: { remainingPercent: 0 }, fiveHour: { usedPercent: 0, resetsAt: Date.parse(at) / 1000 } } });
-    expect(row?.weekly).toEqual({ available: true, usedPercent: 100, remainingPercent: 0, resetsAt: null });
-    expect(row?.fiveHour).toEqual({ available: true, usedPercent: 0, remainingPercent: 100, resetsAt: at });
-    expect(engineLimitFromUsage(row!)).toBeNull();
+  it("counts a weekly period with no percent as 0% used and accepts the reply wrapped in result", async () => {
+    const config = { currentPeriod: { type: "USAGE_PERIOD_TYPE_WEEKLY", start: "2026-06-01T00:00:00Z", end: "2026-06-08T00:00:00Z" } };
+    expect((await read({ config }))[0]?.weekly).toEqual({ available: true, usedPercent: 0, remainingPercent: 100, resetsAt: "2026-06-08T00:00:00.000Z" });
+    expect((await read({ result: BILLING }))[0]?.weekly.usedPercent).toBe(42.5);
   });
 
-  it("omits unrecognized or failed reports and never interprets token counts or ambiguous fractions as percentages", async () => {
-    for (const body of [null, [], {}, { usage: { tokens: 900 } }, { used_percent: 75 }, { weekly: { usage: 0.6 } },
-      { weekly: { usedPercent: "0" } }, { weekly: { used_percent: -1 } }, { weekly: { remaining_percent: 101 } },
-      { weekly: { used_percent: Number.NaN } }, { weekly: { used_percent: 70, remaining_percent: 60 } },
-      { status: "failed", weekly: { used_percent: 25 } }, { limits: { ok: false, weekly: { used_percent: 25 } } },
-      { weekly: { ok: false, usedPercent: 50 } }, { weekly: { usedPercent: 45, used_percent: 67 } },
-      { error: secret, weekly: { used_percent: 25 } }]) {
+  it("leaves out legacy monthly, unrecognized and failed replies", async () => {
+    const weekly = BILLING.config.currentPeriod;
+    for (const body of [null, [], {}, { config: null }, { weekly: { usedPercent: 42 } },
+      // grok-build's legacy GetGrokBuildBillingConfig sample: a monthly credit budget, not SuperGrok's weekly pool.
+      { config: { monthlyLimit: { val: 2000 }, used: { val: 1234 }, billingPeriodStart: "2025-04-01T00:00:00Z", billingPeriodEnd: "2025-05-01T00:00:00Z" } },
+      { config: { creditUsagePercent: 40, currentPeriod: { ...weekly, type: "USAGE_PERIOD_TYPE_MONTHLY" } } },
+      { config: { creditUsagePercent: 40 } },
+      { config: { creditUsagePercent: "40", currentPeriod: weekly } },
+      { config: { creditUsagePercent: -1, currentPeriod: weekly } },
+      { config: { creditUsagePercent: Number.NaN, currentPeriod: weekly } }]) {
       expect(await read(body)).toEqual([]);
     }
     const report = await fetchPlanUsage([account], { grok: async () => { throw new Error(secret); }, credentials, fetch });
     expect(report.providers).toEqual([]);
-    expect(credentials.read).not.toHaveBeenCalled();
-    expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("passes usage --json to the configured CLI with the right sign-in and no API key", async () => {
-    const home = mkdtempSync(join(tmpdir(), "grok-usage-"));
+  it("asks the configured CLI over ACP with the account's sign-in and no API key, and hides what it cannot read", async () => {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), "grok-usage-")));
     try {
-      const file = join(home, "usage fixture.cjs");
-      writeFileSync(file, `
-        if (process.argv.slice(2).join(" ") !== "usage --json" || process.env.GROK_HOME !== __dirname || process.env.XAI_API_KEY) process.exit(1);
-        process.stdout.write(JSON.stringify({ weekly: { usedPercent: 42 } }));
+      const file = join(home, "acp fixture.cjs");
+      const agent = (answer: string) => writeFileSync(file, `
+        if (process.argv.slice(2).join(" ") !== "agent --no-leader stdio" || process.env.GROK_HOME !== __dirname || process.env.XAI_API_KEY) process.exit(1);
+        const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\\n");
+        let pending = "";
+        process.stdin.on("data", (chunk) => {
+          pending += chunk;
+          for (let at = pending.indexOf("\\n"); at >= 0; at = pending.indexOf("\\n")) {
+            const request = JSON.parse(pending.slice(0, at));
+            pending = pending.slice(at + 1);
+            if (request.method === "initialize") send({ id: request.id, result: { protocolVersion: 1, agentInfo: { name: "grok" } } });
+            else { ${answer} }
+          }
+        });
       `);
+      const billing = JSON.stringify(BILLING);
       const accounts = [{ ...account, cli: `"${process.execPath}" "${file}"`, environment: { GROK_HOME: home, XAI_API_KEY: secret } }];
-      const load = () => loadPlanUsage({ accounts, refresh: true, credentials, fetch });
-      expect((await load()).providers).toEqual([]);
+      const load = async () => (await loadPlanUsage({ accounts, refresh: true, credentials, fetch, timeoutMs: 3_000 })).providers;
+
+      agent(`send({ id: request.id, result: ${billing} });`);
+      expect(await load()).toEqual([]);
       writeFileSync(join(home, "auth.json"), "{}");
-      expect((await load()).providers[0]?.weekly.usedPercent).toBe(42);
-      writeFileSync(file, 'process.stdout.write("not JSON")');
-      expect((await load()).providers).toEqual([]);
-      writeFileSync(file, 'process.stdout.write(JSON.stringify({ weekly: { usedPercent: 75 } })); process.exitCode = 1');
-      expect((await load()).providers).toEqual([]);
+      expect((await load())[0]?.weekly.usedPercent).toBe(42.5);
+
+      agent(`if (request.method === "_x.ai/billing") send({ id: request.id, error: { code: -32601, message: "Method not found" } });
+        else if (request.method === "x.ai/billing") send({ id: request.id, result: ${billing} });`);
+      expect((await load())[0]?.weekly.usedPercent).toBe(42.5);
+
+      for (const answer of [
+        `send({ id: request.id, error: { code: -32000, message: "Billing data requires auth with grok.com." } });`,
+        `send({ id: request.id, error: { code: -32601, message: "Method not found" } });`,
+        `process.stdout.write("not JSON\\n"); process.exit(0);`,
+        "",
+      ]) {
+        agent(answer);
+        expect(await load()).toEqual([]);
+      }
       expect(credentials.read).not.toHaveBeenCalled();
       expect(fetch).not.toHaveBeenCalled();
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
-  });
+  }, 30_000);
 });

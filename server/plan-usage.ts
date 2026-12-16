@@ -74,6 +74,7 @@ export interface PlanAccount {
   driver: PlanDriver;
   environment: Record<string, string | undefined>;
   configDir?: string;
+  /** Antigravity and Grok only: the account's saved CLI path, resolved as its turns resolve it. */
   cli?: string;
   /** No usage reading: a ChatGPT plan signed in through OpenMausBot has no CLI login on disk, a Claude instance that runs on its own API key has no plan to read, and a Claude instance whose config sets `usageMeter: false` keeps its login unread (a refused turn still fails over). */
   noUsage?: true;
@@ -107,6 +108,7 @@ export interface PlanUsageDeps {
   timeoutMs?: number;
   /** Antigravity's report from its CLI; null when the account's runtime has none to give. */
   antigravity?: (account: PlanAccount) => Promise<unknown>;
+  /** SuperGrok's `x.ai/billing` reply from its CLI; null when it has none to give. */
   grok?: (account: PlanAccount) => Promise<unknown>;
 }
 
@@ -332,7 +334,7 @@ export async function loadPlanUsage(input: {
     timeoutMs: input.timeoutMs,
     grok: input.grok ?? (async (account) => {
       const { readGrokUsage } = await import("./grok-usage.ts");
-      return readGrokUsage(account.cli ?? "grok", { ...(input.env ?? process.env), ...account.environment }, input.timeoutMs ?? PROVIDER_TIMEOUT_MS);
+      return readGrokUsage(account.cli ?? "grok", { ...(input.env ?? process.env), ...account.environment }, input.timeoutMs);
     }),
     antigravity: input.antigravity ?? ((account) => readAntigravityUsage(account.id, account.cli, { ...(input.env ?? process.env), ...account.environment })),
   });
@@ -860,36 +862,20 @@ async function fetchProvider(account: PlanAccount, deps: PlanUsageDeps): Promise
   }
 }
 
-function grokFailed(report: Record<string, unknown>): boolean {
-  return Boolean(report.error) || report.ok === false || report.success === false || report.status === "error" || report.status === "failed";
-}
-
-// The CLI schema is unconfirmed. Accept only named windows with explicit percentage units.
-function grokWindow(value: unknown): PlanWindow {
-  const window = asRecord(value);
-  if (!window || grokFailed(window)) return closedWindow();
-  if (window.used_percent !== undefined && window.usedPercent !== undefined && window.used_percent !== window.usedPercent) return closedWindow();
-  if (window.remaining_percent !== undefined && window.remainingPercent !== undefined && window.remaining_percent !== window.remainingPercent) return closedWindow();
-  const used = window.used_percent ?? window.usedPercent;
-  const left = window.remaining_percent ?? window.remainingPercent;
-  const valid = (n: unknown): n is number => typeof n === "number" && n >= 0 && n <= 100;
-  if (used !== undefined && !valid(used)) return closedWindow();
-  if (left !== undefined && !valid(left)) return closedWindow();
-  if (valid(used) && valid(left) && Math.abs(used + left - 100) > 0.001) return closedWindow();
-  const percent = valid(used) ? used : valid(left) ? 100 - left : null;
-  return percent === null ? closedWindow() : openWindow(percent, isoOrNull(window.resets_at ?? window.resetsAt));
-}
-
+/** SuperGrok's `x.ai/billing` reply (xai-org/grok-build extensions/billing.rs): `config.creditUsagePercent` of the pool and
+ * `config.currentPeriod` {type: "USAGE_PERIOD_TYPE_WEEKLY", start, end}, with `subscription_tier` beside `config`. Proto3
+ * JSON leaves a zero out, so a weekly period with no percent is 0% used, as Grok's own `/usage` reads it. SuperGrok has
+ * one weekly pool and no five-hour window; a monthly (legacy) or unrecognized period leaves the account out. */
 async function fetchGrok(account: PlanAccount, deps: PlanUsageDeps): Promise<PlanProviderRow | null> {
   try {
-    const body = asRecord(await deps.grok?.(account));
-    if (!body || grokFailed(body)) return null;
-    const usage = asRecord(body.usage ?? body.limits ?? body);
-    if (!usage || grokFailed(usage)) return null;
-    const weekly = grokWindow(usage.weekly);
-    const fiveHour = grokWindow(usage.five_hour ?? usage.fiveHour);
-    if (!weekly.available && !fiveHour.available) return null;
-    return okRow(account, { plan: null, weekly, fiveHour, extra: [], models: [] });
+    const reply = asRecord(await deps.grok?.(account));
+    // Grok's own client also accepts the reply wrapped once more in `result`.
+    const body = asRecord(reply?.config) ? reply : asRecord(reply?.result);
+    const config = asRecord(body?.config), period = asRecord(config?.currentPeriod);
+    if (!config || typeof period?.type !== "string" || !period.type.toUpperCase().endsWith("WEEKLY")) return null;
+    const used = config.creditUsagePercent ?? 0;
+    if (typeof used !== "number" || !Number.isFinite(used) || used < 0) return null;
+    return okRow(account, { plan: planLabel(body?.subscription_tier), weekly: openWindow(used, isoOrNull(period.end)), fiveHour: closedWindow(), extra: [], models: [] });
   } catch {
     return null;
   }

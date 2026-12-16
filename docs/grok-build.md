@@ -115,10 +115,22 @@ checks that the file exists without reading its contents and asks `grok models`
 whether the login still works.
 
 For an enabled SuperGrok account with usage metering on and a sign-in file
-present, MausBot runs `grok usage --json`. **Settings → Spending → Plan usage**
-shows the remaining allowance for each five-hour or weekly limit the CLI
-reports as a recognized percentage. If neither limit is available, the panel
-omits the account.
+present, MausBot reads the plan's weekly pool the way Grok's own `/usage` does
+(`server/grok-usage.ts`). It starts `grok agent --no-leader stdio`, sends ACP
+`initialize` and then the `_x.ai/billing` extension request, and stops the
+process after the reply. The CLI makes the signed-in call itself. No session
+opens and no prompt is sent. The reply carries `config.creditUsagePercent` and
+`config.currentPeriod` (`type` `USAGE_PERIOD_TYPE_WEEKLY` and an `end` time),
+plus `subscription_tier` (xai-org/grok-build
+`crates/codegen/xai-grok-shell/src/extensions/billing.rs`). A weekly period
+with no percent counts as 0% used, because the reply leaves zeros out.
+
+**Settings → Spending → Plan usage** shows the weekly allowance left, its
+reset time and the plan name. SuperGrok has one weekly pool shared across Grok
+products and no five-hour window. The panel omits the account when the CLI is
+too old to answer, the request fails, or the reply has no weekly period, as on
+a legacy monthly plan. `grok usage <session-id>` is a different command: it
+prints one session's token counts. The reading never holds a turn.
 
 Saved `grok` instances and their bots keep their sessions. Grok Build stays
 the default for new setups.
