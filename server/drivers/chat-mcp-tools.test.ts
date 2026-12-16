@@ -471,7 +471,8 @@ describe("Chat MCP session", () => {
         const { session, signal } = await pair(`if (message.method === "tools/call") { process.kill(process.pid, "SIGKILL"); return; }`);
         const result = await session.execute("audit_write", { value: "x" }, signal);
         expect(result.ok).toBe(false);
-        expect(result.text).toContain("MCP server exited before the session closed (SIGKILL).");
+        // Windows has no signals: a process that kills itself there exits with code 1.
+        expect(result.text).toContain(`MCP server exited before the session closed (${process.platform === "win32" ? "code 1" : "SIGKILL"}).`);
       } finally { warn.mockRestore(); }
     });
 
