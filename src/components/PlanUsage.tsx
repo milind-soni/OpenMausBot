@@ -102,6 +102,7 @@ function providerLabel(provider: Pick<PlanProvider, "name">): string {
 function providerError(provider: Pick<PlanProvider, "error">): string | null {
   const message = provider.error?.trim();
   if (!message) return null;
+  if (message === "claude_access_expired") return t("planUsage.claudeExpired");
   const signIn = /^Sign in again in (.+)$/i.exec(message);
   return signIn ? t("planUsage.signInAgain", { provider: providerLabel({ name: signIn[1]! }) }) : message;
 }

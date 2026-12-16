@@ -7,6 +7,7 @@ import { setLocale } from "@/lib/i18n";
 
 const calls: Array<{ path: string; background: boolean }> = [];
 let used = 32;
+let expired = false;
 let failing = false;
 let cutShort = false;
 let asleep = false;
@@ -28,7 +29,7 @@ vi.mock("@/state/store", async (actual) => ({
     return {
       fetchedAt: new Date().toISOString(),
       providers: [{
-        id: "claude", name: "Claude", driver: "claude", plan: "Pro", ok: true, error: null, extra: [],
+        id: "claude", name: "Claude", driver: "claude", plan: "Pro", ok: !expired, error: expired ? "claude_access_expired" : null, extra: [],
         fiveHour: { available: true, remainingPercent: 100 - used, usedPercent: used, resetsAt: null },
         weekly: { available: false, remainingPercent: null, usedPercent: null, resetsAt: null },
       }],
@@ -55,6 +56,7 @@ const meter = () => host.querySelector('[role="meter"]')?.getAttribute("aria-val
 const refreshButton = () => host.querySelector<HTMLButtonElement>('button[aria-label="Refresh"]');
 
 beforeEach(() => {
+  expired = false;
   vi.useFakeTimers();
   setLocale("en");
   calls.length = 0;
@@ -179,4 +181,10 @@ it("never lets a background read replace a Refresh the person pressed, and keeps
   await act(async () => { answer!(undefined); });
   expect(meter()).toBe("70");
   expect(refreshButton()?.disabled).toBe(false);
+});
+
+it("explains how to retry when Claude access stays expired", async () => {
+  expired = true;
+  await mount();
+  expect(host.textContent).toContain("Open Claude Code, then refresh usage again.");
 });

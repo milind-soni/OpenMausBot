@@ -845,7 +845,7 @@ async function fetchProvider(account: PlanAccount, deps: PlanUsageDeps): Promise
     if (account.driver === "claude" && credential.expired && deps.checkClaude) {
       await deps.checkClaude(account.id).catch(() => undefined);
       credential = await deps.credentials.read(account);
-      if (credential.expired) return errorRow(account, "Claude’s access token expired. Open Claude Code, then refresh usage again.");
+      if (credential.expired) return errorRow(account, "claude_access_expired");
     }
   } catch {
     return account.driver === "opencode" ? null : errorRow(account, signInAgain(account.driver));

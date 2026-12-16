@@ -4755,6 +4755,7 @@
   "keys.vps.servers.removeAria": "Hapus {name}",
   "keys.vps.limitsHint": "Memori dan core adalah batas maksimum yang boleh dipakai desktop setiap bot di server. Jika dikosongkan, server bernama menggunakan nilai server bawaan, dan server bawaan menggunakan 4 GB dan 2 core. Perubahan berlaku pada desktop yang sedang berjalan saat desktop itu dimulai lagi. Saat menyimpan, sistem memeriksa apakah mesin memiliki sumber daya tersebut.",
   "usage.title": "Penggunaan",
+  "planUsage.claudeExpired": "Akses Claude telah kedaluwarsa. Buka Claude Code, lalu perbarui penggunaan lagi.",
   "planUsage.title": "Penggunaan paket",
   "planUsage.subtitle": "Sisa kuota di setiap penyedia tempat Anda masuk. Jendela 5 jam dan mingguan, jika paket tersebut memilikinya.",
   "planUsage.fiveHour": "5 jam",

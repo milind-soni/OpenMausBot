@@ -1,4 +1,5 @@
 {
+  "planUsage.claudeExpired": "دسترسی به Claude منقضی شده است. Claude Code را باز کنید و مصرف را دوباره به‌روز کنید.",
   "apps.accountCount": "{count} حساب",
   "apps.section.signedOut": "خارج‌شده ({count})",
   "apps.accountsSignedOut": "{count} خارج‌شده",
