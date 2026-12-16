@@ -35,7 +35,7 @@ afterEach(() => { act(() => root.unmount()); host.remove(); });
 
 it("lists only the member's own apps, with no word about an installation's admin or an unavailable service", async () => {
   await show();
-  expect(calls()).toEqual(["GET /api/team/my-connections"]);
+  expect(calls().sort()).toEqual(["GET /api/team/my-connections", "GET /api/telegram"]);
   expect(host.textContent).toContain("Yours to connect");
   expect([...host.querySelectorAll("[data-app-tile]")].map((tile) => `${tile.getAttribute("data-app-tile")}: ${tile.querySelector("button")!.textContent}`))
     .toEqual(["gmail: Connect", "googlecalendar: Disconnect"]);
@@ -74,4 +74,24 @@ it("puts the member's own GitHub sign-in first among their apps, even when no ap
   await show();
   expect(host.querySelector("[data-github-card]")).not.toBeNull();
   expect(host.querySelector("[data-member-apps-none]")).toBeNull();
+});
+
+it("a member links a Telegram account without access to the team token or group controls", async () => {
+  apps = [];
+  f.api.mockImplementation(async (path: string, init?: RequestInit) => {
+    if (path !== "/api/telegram") return { apps };
+    if (init?.method === "POST") {
+      expect(JSON.parse(String(init.body))).toEqual({ action: "join" });
+      return { team: true, state: "pairing", username: "TestMausBot", startUrl: "https://t.me/TestMausBot?start=fixture" };
+    }
+    return { team: true, state: "join", username: "TestMausBot" };
+  });
+  await show();
+  expect(host.querySelector("[data-member-apps-none]")).toBeNull();
+  await press("Connect");
+  expect(host.querySelector("input[type=password]")).toBeNull();
+  expect(host.querySelector("input[inputmode=numeric]")).toBeTruthy();
+  expect(host.textContent).not.toContain("Disconnect team bot");
+  await press("Open Telegram");
+  expect(f.open).toHaveBeenCalledWith("https://t.me/TestMausBot?start=fixture");
 });

@@ -1,37 +1,45 @@
 # Telegram for MausBot
 
-## Connect a personal account
+## Link your account
 
-1. Open **Apps → Messaging → Telegram → Connect** on a personal server. The built-in connector works independently of the app catalog and needs no Composio key or public webhook.
-2. Open [BotFather](https://t.me/BotFather), send `/newbot` and follow the prompts. Use a dedicated bot. Paste its token in the password field in OpenMausBot. Keep the token out of chat.
-3. Choose **Open Telegram**, check the bot username and tap **Start**. Enter the six-digit code from the private chat in OpenMausBot within ten minutes. Five wrong attempts invalidate the link.
-4. Check the linked account and choose **Send test message**. Send a message or a photo with an optional caption. The first request starts a separate conversation with your built-in MausBot. Open Apps again or refresh it to see **View in OpenMausBot**.
+1. On a running desktop, personal server or Cloud, open **Apps → Messaging → Telegram → Connect**. In Team Cloud, an owner or admin sets up one Telegram bot for the team. Other members can use **Connect** once the admin has finished and skip step 2.
+2. Open [BotFather](https://t.me/BotFather), send `/newbot` and create a dedicated bot. Paste its token into the password field in OpenMausBot. Keep the token out of chat.
+3. Choose **Open Telegram**, check the bot username and tap **Start**. Enter the six-digit code from your private chat in OpenMausBot within ten minutes. Five wrong attempts invalidate the link.
+4. Choose **Send test message**. Send text, a photo with an optional caption or a voice note. The first request starts a separate conversation with your own MausBot. Reopen Apps to see **View in OpenMausBot**.
 
-Anyone using the linked Telegram account can ask MausBot to act with your permissions. Only link your own account. Messages, photos and answers pass through Telegram. Approve actions and answer interactive questions in OpenMausBot. The connector sends text replies back to the private chat. It ignores other people, groups and bot messages.
+Only link your own account. Someone with access to it can ask MausBot to act with your permissions. Messages, media and answers pass through Telegram. Approve actions and answer interactive questions in OpenMausBot. In Team Cloud, each person links separately. Signing out of the session used for pairing or losing access stops requests and delivery for that person. Sign in and link again to resume.
 
-Send `/status` to check for pending work, `/new` to start fresh after the current work ends, or `/help` for a reminder. These commands run locally without a model turn.
+Send `/status` to check pending work, `/new` to start fresh once the current work finishes, or `/help` for a reminder. These commands run locally without a model turn.
 
-**Disconnect** stops receiving updates and removes the saved token, key and link. It leaves existing OpenMausBot conversations and Telegram history intact. Stop any work already in progress from OpenMausBot. Revoke the token in BotFather if it may have been exposed.
+## Link a group or forum topic
 
-## Availability and delivery
+1. Add the Telegram bot to a group you administer. Telegram only [guarantees membership checks](https://core.telegram.org/bots/api#getchatmember) when the bot is an administrator. If verification fails, check its permissions.
+2. In Apps choose **Link a group**. In Team Cloud, an owner or admin selects a shared bot they can chat with. A personal server uses its built-in MausBot.
+3. Copy the single-use `/link@YourBot …` command. Send it from your paired account in the intended group or forum topic within ten minutes. Wait for confirmation. **Check connection** refreshes the list in Apps. Cancel an unused command before choosing a different bot.
+4. Send `/ask@YourBot What changed today?` or reply to a bot message with text, a photo or a voice note. A leading `@YourBot` also works if Telegram forwards the message. With [privacy mode](https://core.telegram.org/bots/faq#what-messages-will-my-bot-get), use the addressed command or a direct reply. Use `/status@YourBot` to check progress. Only a workspace manager can reset a shared conversation with `/new@YourBot`.
 
-- Use a running desktop, single-owner server or awake personal Cloud. This connector does not wake a sleeping server. Team and shared workspaces are excluded.
-- Telegram [long polling](https://core.telegram.org/bots/api#getupdates) uses an outbound connection. There is no polling while disconnected. A bot with a webhook is refused without changing its settings. If another consumer is polling, disconnect and use a fresh bot.
-- The connector stores the token and pending reply references in an encrypted file with a separate key in the same data directory. Protect that directory. Both files are excluded from workspace backups. Reconnect after restoring a backup.
-- Photos use [getFile](https://core.telegram.org/bots/api#getfile) and the usual 10 MiB image limit. Other attachments and voice notes are unsupported.
+**Everyone in the Telegram group can see answers.** Link only groups you trust with the selected bot's output. A personal link accepts requests only from its paired owner. Team requests require a paired member with current chat access to the chosen bot. Group conversations are shared in OpenMausBot with the team subject to bot access. Each linked topic gets its own conversation. Link up to 50 groups or topics per workspace.
+
+## Voice and photos
+
+- Configure speech recognition in OpenMausBot. The connector uses the existing Fish Audio, ElevenLabs or DeepSeek settings and sends decoded audio to that provider. An included voice allowance alone does not enable recognition.
+- Send an [Ogg Opus voice note](https://core.telegram.org/bots/api#voice) up to two minutes and 4 MiB. The connector converts it to mono 16 kHz WAV in memory and sends the transcript to the bot. Photos use [getFile](https://core.telegram.org/bots/api#getfile) with the usual 10 MiB image limit. Other files are unsupported.
+- With a voice configured, send `/voice on` in private to hear answers up to 500 characters. Text arrives first. MP3 uses [sendVoice](https://core.telegram.org/bots/api#sendvoice), WAV arrives as a file. Use `/voice off` to stop. Group answers are text only.
+
+## Availability, recovery and disconnect
+
+- The connector uses outbound [long polling](https://core.telegram.org/bots/api#getupdates) while pairing or linked. It needs no public webhook or Composio key. It cannot wake a sleeping server. A bot with a webhook is refused without changing its settings. If another consumer is polling, use a dedicated bot.
+- Token, links and pending reply references live in an encrypted file with a separate key in the same data directory. Protect that directory. Both files are excluded from workspace backups. Reconnect after restoring a backup.
 - The server saves the update offset before submitting work and tracks delivered parts of [long answers](https://core.telegram.org/bots/api#sendmessage). A crash during submission can leave a request without an answer. A lost response from Telegram after delivery can cause a repeated answer. Check the conversation before repeating work.
+- Removing a group stops routing that group or topic. Unlinking a team account leaves other members connected. **Disconnect team bot** affects the whole workspace. Disconnecting the bot removes the saved token, key and links. Existing conversations and Telegram history remain. Stop active work in OpenMausBot. Revoke compromised tokens in BotFather.
 
 ## Verify without contacting Telegram
 
-Run from the repository root.
-
 ```sh
-pnpm exec vitest run --maxWorkers=2 server/telegram.test.ts server/telegram.e2e.test.ts src/components/PluginsPanel.listing.test.ts server/request-auth.test.ts server/workspace-backup-policy.test.ts
+OMB_VITEST_WORKERS=3 pnpm exec vitest run --maxWorkers=1 server/telegram*.test.ts src/components/MemberApps.dom.test.ts src/components/PluginsPanel.listing.test.ts server/request-auth.test.ts server/workspace-backup-policy.test.ts
 ```
 
-The end-to-end test launches the verification server with a disposable home and fake engine. The test-only transport answers Bot API requests from files in that home. It exercises pairing, invalid codes, duplicate updates, unrelated senders, groups, text, photos, thread changes and disconnect. Unit tests cover timeouts, conflicts, credential handling, retry delays, interrupted requests and resumed work.
-
-The screenshots use the disposable Apps preview at 1440 × 900 and 390 × 844.
+The personal and Team Cloud fixtures use disposable homes and a scripted engine. Local test transports simulate Telegram and speech providers. A synthetic Opus recording exercises the real decoder. The fixtures check identity, private and shared routing, topic isolation, replies, restarts, sign-out and disconnect. The screenshots use the isolated Apps preview at 1440 × 900 and 390 × 844.
 
 | View | Midnight | Daylight |
 | --- | --- | --- |
@@ -39,3 +47,4 @@ The screenshots use the disposable Apps preview at 1440 × 900 and 390 × 844.
 | Apps after | [After](evidence/telegram/after-midnight.png) | [After](evidence/telegram/after-daylight.png) |
 | Setup | [Token entry](evidence/telegram/setup-midnight.png) | [Token entry](evidence/telegram/setup-daylight.png) |
 | Connected at phone width | [Connected](evidence/telegram/phone-midnight.png) | [Connected](evidence/telegram/phone-daylight.png) |
+| Linked group | [Group](evidence/telegram/group-midnight.png) | [Group](evidence/telegram/group-daylight.png) |

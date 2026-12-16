@@ -162,8 +162,8 @@ AgentPhone, Vapi and Telnyx cards: a pasted key that is refused, replaced and
 deleted on Disconnect, kept in a header and out of every listing, against a
 loopback stand-in for Vapi.
 
-The [Telegram fixture](telegram.md) verifies private account pairing, text and photo
-delivery, replies and disconnect against a simulated Telegram Bot API.
+The [Telegram fixtures](telegram.md) exercise private chats, groups, topics, photos,
+voice notes and Team Cloud permissions with simulated Telegram and speech APIs.
 
 The [Postiz fixture](postiz.md) checks the Apps page's Postiz card in the Social
 category: Postiz Cloud's sign-in and an API key for a person's own Postiz, the

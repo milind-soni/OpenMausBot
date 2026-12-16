@@ -4,7 +4,7 @@ import type { TelegramIssue } from "../shared/telegram.ts";
 
 export const telegramToken = z.string().trim().regex(/^\d{5,16}:[a-zA-Z0-9_-]{30,80}$/);
 export const telegramUser = z.string().regex(/^[a-zA-Z0-9_]{4,32}$/);
-const me = z.object({ is_bot: z.literal(true), username: telegramUser });
+const me = z.object({ id: z.number().int().positive(), is_bot: z.literal(true), username: telegramUser });
 const webhook = z.object({ url: z.string() });
 const response = z.object({
   ok: z.boolean(), result: z.unknown().optional(), error_code: z.number().optional(),
@@ -39,11 +39,11 @@ export function telegramChunks(text: string) {
 }
 
 export function telegramApi(token: string, signal: AbortSignal, request = fetch) {
-  async function call(method: string, body: Record<string, unknown>, timeout = 12_000) {
+  async function call(method: string, body: Record<string, unknown> | FormData, timeout = 12_000) {
     try {
       const res = await request("https://api.telegram.org/bot" + token + "/" + method, {
-        method: "POST", redirect: "error", headers: { "content-type": "application/json" },
-        signal: AbortSignal.any([signal, AbortSignal.timeout(timeout)]), body: JSON.stringify(body),
+        method: "POST", redirect: "error", headers: body instanceof FormData ? undefined : { "content-type": "application/json" },
+        signal: AbortSignal.any([signal, AbortSignal.timeout(timeout)]), body: body instanceof FormData ? body : JSON.stringify(body),
       });
       const parsed = response.safeParse(await res.json());
       if (!parsed.success) throw new TelegramError("network");
@@ -60,12 +60,16 @@ export function telegramApi(token: string, signal: AbortSignal, request = fetch)
     async verify() {
       const bot = me.parse(await call("getMe", {}));
       if (webhook.parse(await call("getWebhookInfo", {})).url) throw new TelegramError("webhook");
-      return bot.username;
+      return bot;
     },
-    async photo(fileId: string) {
+    async groupAdmin(chat: number, user: number) {
+      const member = await call("getChatMember", { chat_id: chat, user_id: user });
+      return z.object({ status: z.enum(["creator", "administrator"]) }).safeParse(member).success;
+    },
+    async download(fileId: string, limit = IMAGE_MAX_BYTES) {
       const info = z.object({
         file_path: z.string().regex(/^(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+\.[a-zA-Z0-9]+$/),
-        file_size: z.number().int().positive().max(IMAGE_MAX_BYTES).optional(),
+        file_size: z.number().int().positive().max(limit).optional(),
       }).safeParse(await call("getFile", { file_id: fileId }));
       if (!info.success) throw new TelegramError("delivery");
       try {
@@ -80,7 +84,7 @@ export function telegramApi(token: string, signal: AbortSignal, request = fetch)
           const next = await reader.read();
           if (next.done) break;
           bytes += next.value.byteLength;
-          if (bytes > IMAGE_MAX_BYTES) {
+          if (bytes > limit) {
             await reader.cancel();
             throw new TelegramError("delivery");
           }
@@ -92,11 +96,18 @@ export function telegramApi(token: string, signal: AbortSignal, request = fetch)
     async poll(offset: number) {
       return z.array(update).parse(await call("getUpdates", { offset, timeout: 30, limit: 20, allowed_updates: ["message"] }, 40_000));
     },
-    async send(chatId: number, text: string) {
-      await call("sendMessage", { chat_id: chatId, text, link_preview_options: { is_disabled: true } });
+    async speak(chatId: number, audio: { bytes: Uint8Array; mime: string }) {
+      const data = new FormData();
+      data.set("chat_id", String(chatId));
+      const wav = audio.mime === "audio/wav";
+      data.set(wav ? "document" : "voice", new Blob([new Uint8Array(audio.bytes)], { type: audio.mime }), wav ? "MausBot.wav" : "MausBot.mp3");
+      await call(wav ? "sendDocument" : "sendVoice", data, 30_000);
     },
-    async typing(chatId: number) {
-      await call("sendChatAction", { chat_id: chatId, action: "typing" });
+    async send(chatId: number, text: string, topic?: number) {
+      await call("sendMessage", { chat_id: chatId, text, message_thread_id: topic, link_preview_options: { is_disabled: true } });
+    },
+    async typing(chatId: number, topic?: number) {
+      await call("sendChatAction", { chat_id: chatId, message_thread_id: topic, action: "typing" });
     },
   };
 }

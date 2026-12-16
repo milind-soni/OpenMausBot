@@ -1,10 +1,15 @@
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
+import { hostTimeout } from "./testing/host-timeout.ts";
+import type { TelegramStatus } from "../shared/telegram.ts";
 import { launchVerificationServer } from "../scripts/control-omb.ts";
 
 it("pairs a private Telegram account and carries messages through the real direct send path", async () => {
-  const fixture = await launchVerificationServer({ ...process.env, OMB_TEST_TELEGRAM: "1", FAKE_CLAUDE_MODE: "happy" });
+  const fixture = await launchVerificationServer({ ...process.env, OMB_TEST_TELEGRAM: "1", FAKE_CLAUDE_MODE: "happy" },
+    undefined, undefined, undefined, undefined, undefined, [], undefined, undefined, config => {
+      config.tts = { provider: "fish", fishKey: "fixture", voice: "a".repeat(32) };
+    });
   const { url, dataDir } = fixture.info;
   const api = async (body?: unknown, status = 200) => {
     const res = await fetch(url + "/api/telegram", {
@@ -12,7 +17,7 @@ it("pairs a private Telegram account and carries messages through the real direc
       headers: { origin: url, "content-type": "application/json" },
       body: body ? JSON.stringify(body) : undefined,
     });
-    const result = await res.json() as { state: string; startUrl?: string; threadId?: string; working?: boolean };
+    const result = await res.json() as TelegramStatus;
     expect(res.status, JSON.stringify(result)).toBe(status);
     return result;
   };
@@ -57,8 +62,40 @@ it("pairs a private Telegram account and carries messages through the real direc
     expect((await api()).threadId).toBe(next);
     expect(readdirSync(join(dataDir, "attachments")).some(file => file.endsWith(".png"))).toBe(true);
     expect(sent().every(row => row.chat_id === 123)).toBe(true);
+    const note = (id: number, duration: number) => ({ update_id: id, message: {
+      ...update(id, "").message, voice: { file_id: "tone", duration },
+    } });
+    send(update(10, "/voice on"), note(11, 180), note(12, 1));
+    await expect.poll(() => sent().some(row => row.bytes > 0), { timeout: 20_000 }).toBe(true);
+    expect(sent().some(row => row.text?.includes("under two minutes"))).toBe(true);
+    expect(readFileSync(join(dataDir, "fake-claude-dump.json"), "utf8")).toContain("synthetic spoken question");
+    const cancelled = await api({ action: "group", botId: paired.botId });
+    expect(await api({ action: "cancelGroup" })).not.toHaveProperty("groupCommand");
+    const { groupCommand } = await api({ action: "group", botId: paired.botId });
+    const group = (id: number, text: string, chatId = -22, topic = 5, sender = 123) => ({ update_id: id, message: {
+      ...update(id, text, sender).message, chat: { type: "supergroup", id: chatId, title: "Fixtures" }, is_topic_message: true, message_thread_id: topic,
+    } });
+    expect(groupCommand).not.toBe(cancelled.groupCommand);
+    send(group(13, groupCommand!, -99), group(14, groupCommand!), group(15, "ignore"), group(16, "@FixtureMausBot ignore", -22, 6),
+      group(17, "@FixtureMausBot ignore", -22, 5, 987), group(18, "@FixtureMausBot hello"));
+    await expect.poll(() => replies().at(-1)?.chat_id, { timeout: 15_000 }).toBe(-22);
+    expect(replies().at(-1).message_thread_id).toBe(5);
+    expect(replies()).toHaveLength(5);
+    const groups = (await api()).groups!;
+    expect(groups).toHaveLength(1);
+    expect(groups[0]?.threadId).not.toBe(next);
+    const reply = group(19, "");
+    send({ ...reply, message: { ...reply.message, reply_to_message: { from: { id: 4567, is_bot: true } },
+      voice: { file_id: "tone", duration: 1 } } });
+    await expect.poll(() => replies().length, { timeout: 20_000 }).toBe(6);
+    expect(replies().at(-1)).toMatchObject({ chat_id: -22, message_thread_id: 5 });
+    expect(sent().filter(row => row.bytes > 0)).toHaveLength(1);
+    expect((await api({ action: "removeGroup", key: groups[0]!.key })).groups).toEqual([]);
+    send(group(20, "@FixtureMausBot after removal"), update(21, "/status"));
+    await expect.poll(() => sent().at(-1)?.text).toContain("ready");
+    expect(sent().filter(row => row.chat_id === -22 && row.action === "typing")).toHaveLength(2);
     expect(await api(null)).toEqual({ state: "off" });
     expect(existsSync(join(dataDir, "telegram.json.enc"))).toBe(false);
     expect(existsSync(join(dataDir, "telegram-key"))).toBe(false);
   } finally { await fixture.close(); }
-}, 55_000);
+}, hostTimeout(90_000));

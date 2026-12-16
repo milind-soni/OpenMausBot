@@ -423,7 +423,7 @@ export function PluginsPanel({ paged = false }: { paged?: boolean } = {}) {
       .finally(() => setBusySlug(null));
   };
 
-  const telegram = useTelegram(surface !== "mcp" && !teamName, cardsRefresh);
+  const telegram = useTelegram(surface !== "mcp", cardsRefresh);
   const search = useDeferredValue(typed);
   const shownCards = useMemo(() => cards ? withConnectedCards(cards, status, connectedOnlyCard) : null, [cards, status]);
   const matching = useMemo(() => (shownCards ?? []).filter((c) => (!managedConnectorUnavailableReason(mode, c.slug) || listedConnection(status[c.slug]))
