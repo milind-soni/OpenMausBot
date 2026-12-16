@@ -44,9 +44,9 @@ export function windowEntries(windowPref: WindowPref, read: (id: WindowPrefId) =
     flag("general.notificationFeed", "Notification feed", "Keep a feed of what bots did in the notifications panel.", "notifications", ["feed", "notification feed", "inbox"],
       "Keep a feed of bot updates", "Turn off the feed of bot updates"),
     // A privacy choice: a bot may turn it off, but only the person turns it on.
-    windowPref("general.analytics", "Share usage data and fetch website icons", "Anonymous usage data helps improve MausBot. Turning this off also turns off @devs feedback and loads no website icons.", "analytics",
-      ["analytics", "telemetry", "privacy", "tracking", "usage data", "website icons", "favicons", "@devs"], "false (turning it on is done by the person, in Settings)",
-      { says: () => "Stop sharing usage data: @devs feedback and website icons turn off too", refusal: (on: boolean) => (on ? personOnly("Turning on Share usage data and fetch website icons", "analytics") : null) }),
+    windowPref("general.analytics", "Share usage data", "Anonymous usage data helps improve MausBot. Turning this off also turns off @devs feedback.", "analytics",
+      ["analytics", "telemetry", "privacy", "tracking", "usage data", "@devs"], "false (turning it on is done by the person, in Settings)",
+      { says: () => "Stop sharing usage data: @devs feedback turns off too", refusal: (on: boolean) => (on ? personOnly("Turning on Share usage data", "analytics") : null) }),
     flag("general.openAtLogin", "Open at login", "Start MausBot when you log in to this computer (desktop app).", "startup", ["startup", "launch", "login", "open at login"],
       "Open MausBot when you log in", "Don't open MausBot at login"),
     windowPref("general.talkShortcut", "Talk shortcut", "A key held anywhere on this Mac to talk to MausBot (desktop app).", "talk", ["talk", "voice", "dictation", "microphone", "hotkey"],
