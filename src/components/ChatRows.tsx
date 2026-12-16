@@ -31,7 +31,7 @@ export interface ChatRows {
   onBranch: (messageId: string) => boolean;
   conversational: boolean; simple?: boolean; canReact: boolean; team?: boolean;
   openedAt: number;
-  phone: boolean; team?: boolean;
+  phone: boolean;
 }
 
 export const ChatRowsContext = createContext<ChatRows | null>(null);
