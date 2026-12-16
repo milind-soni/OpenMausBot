@@ -33,6 +33,13 @@ type Call = { pid: number; method: string; params: any };
 const calls = (): Call[] => existsSync(callLog)
   ? readFileSync(callLog, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
 const turnText = (call: Call | undefined): string => (call?.params?.input ?? []).map((item: { text?: string }) => item.text ?? "").join("\n");
+const instructionText = (params: unknown): string => {
+  if (!params || typeof params !== "object" || !("items" in params) || !Array.isArray(params.items)) return "";
+  const first: unknown = params.items[0];
+  if (!first || typeof first !== "object" || !("content" in first) || !Array.isArray(first.content)) return "";
+  const part: unknown = first.content[0];
+  return part && typeof part === "object" && "text" in part && typeof part.text === "string" ? part.text : "";
+};
 
 async function until(done: () => Promise<boolean>, what: string) {
   const deadline = Date.now() + 20_000;
@@ -174,4 +181,56 @@ it("reuses a warm ephemeral room session and rebuilds cold or compacted sessions
   const messages = (await api("GET", `/api/threads/${group.threadId}/messages`)).body.messages;
   expect(messages.filter((message: any) => message.kind === "activity").map((message: any) => message.tool?.name ?? ""))
     .not.toContainEqual(expect.stringContaining("could not reopen"));
+}, 90_000);
+
+it("keeps a warm Codex room session when only the skills index changes and injects the new section", async () => {
+  const created = (await api("POST", "/api/bots")).body.bot;
+  expect((await api("PATCH", `/api/bots/${created.id}`, { modelSelection: { instanceId: "codex", model: "fake-model" } })).status).toBe(200);
+  expect((await api("PATCH", "/api/config", { context: { roomSessions: true } })).status).toBe(200);
+  expect((await api("POST", `/api/bots/${created.id}/skill-template`, { name: "alpha-room-skill", description: "First skill", source: "test", text: "---\nname: alpha-room-skill\ndescription: First skill\n---\n\nFollow alpha-room-skill.\n", enabled: true })).status).toBe(201);
+  const { group } = (await api("POST", "/api/groups", {
+    name: "Skills room", memberIds: [created.id],
+    setup: { bulletin: "", defaultResponder: { kind: "member", botId: created.id } },
+  })).body;
+  let answerCount = 0;
+  const send = async (text: string) => {
+    expect((await api("POST", `/api/groups/${group.id}/messages`, { text, threadId: group.threadId })).status).toBe(202);
+    answerCount += 1;
+    await until(async () => {
+      const messages = (await api("GET", `/api/threads/${group.threadId}/messages`)).body.messages as Array<{ kind?: string; text?: string }>;
+      const state = ((await api("GET", "/api/bots")).body.bots as Array<{ id: string; busy?: boolean }>).find((item) => item.id === created.id);
+      const replies = messages.filter((message) => message.kind === "text" && message.text === "done from fake codex").length;
+      return !state?.busy && replies === answerCount;
+    }, text);
+  };
+
+  const before = calls().length;
+  await send("first skills message ROOM_SKILL_ALPHA");
+  const first = calls().slice(before);
+  const firstStart = first.find((call) => call.method === "thread/start")!;
+  const firstTurn = first.find((call) => call.method === "turn/start")!;
+  expect(firstStart.params?.developerInstructions).toContain("alpha-room-skill");
+  expect(turnText(firstTurn)).toContain("ROOM_SKILL_ALPHA");
+
+  expect((await api("DELETE", `/api/bots/${created.id}/skills/alpha-room-skill`)).status).toBe(200);
+  expect((await api("POST", `/api/bots/${created.id}/skill-template`, { name: "beta-room-skill", description: "Second skill", source: "test", text: "---\nname: beta-room-skill\ndescription: Second skill\n---\n\nFollow beta-room-skill.\n", enabled: true })).status).toBe(201);
+
+  const after = calls().length;
+  await send("second skills message ROOM_SKILL_BETA");
+  const second = calls().slice(after);
+  expect(second.filter((call) => call.method === "thread/start")).toEqual([]);
+  expect(second.filter((call) => call.method === "thread/resume")).toEqual([]);
+  const secondTurn = second.find((call) => call.method === "turn/start")!;
+  expect(secondTurn.pid).toBe(firstTurn.pid);
+  expect(secondTurn.params.threadId).toBe(firstTurn.params.threadId);
+  expect(turnText(secondTurn)).toContain("ROOM_SKILL_BETA");
+  expect(turnText(secondTurn)).not.toContain("ROOM_SKILL_ALPHA");
+  const injects = second.filter((call) => call.method === "thread/inject_items");
+  expect(injects).toHaveLength(1);
+  const injected = instructionText(injects[0]!.params);
+  expect(injected).toContain('## "Skills index" section: the earlier text that began');
+  const updated = injected.split("is replaced and now reads:\n")[1] ?? "";
+  expect(updated).toContain("beta-room-skill");
+  expect(updated).not.toContain("alpha-room-skill");
+  expect(injected).not.toContain("You are ");
 }, 90_000);
