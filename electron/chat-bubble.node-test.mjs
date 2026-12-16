@@ -379,7 +379,9 @@ test("main keeps the bubble in its own file, offers it in the Window menu and th
   assert.match(main, /const chatBubble = createChatBubble\(\{ BrowserWindow, screen, nativeImage, iconPath: APP_ICON, store: jsonFile\(path\.join\(app\.getPath\("userData"\), "chat-bubble\.json"\)\), app, onOpen: \(\) => revealForLink\(\),/);
   assert.match(main, /onChange: \(\) => \{ refreshApplicationMenu\(\); desktopTray\?\.relabel\(\); linuxTray\?\.relabel\(\); \}/);
   assert.equal(main.match(/chatBubble: \{ checked: (?:\(\) => )?chatBubble\.shown\(\), onToggle: on => chatBubble\.set\(on\) \}/g).length, 2);
-  assert.match(main, /if \(!desktopShutdownStarted\) chatBubble\.restore\(\); talk\.start\(/);
+  const handler = main.indexOf("openWindowForLink = () => {");
+  const restore = main.indexOf("if (!desktopShutdownStarted) chatBubble.restore();");
+  assert.ok(handler >= 0 && restore > handler, "a hidden launch can open the window as soon as the bubble appears");
   assert.match(main, /talk\.skin\(skin\); chatBubble\.skin\(skin\);/);
   assert.match(main, /app\.on\("before-quit", \(e\) => \{\s*talk\.close\(\); chatBubble\.close\(\);/);
   assert.doesNotMatch(main, /desktop-prefs\.json"\)\)[^;]*chatBubble/);
