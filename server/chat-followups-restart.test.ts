@@ -185,6 +185,10 @@ it("survives a real server crash: queued sends keep receipts, cancellation and u
     const confirmed = { threadId: holder.threadId, text: "Already recorded", sendId: "direct_steer_recorded_1234" };
     const original = await api("POST", `/api/bots/${bot.id}/messages`, confirmed, 202);
     expect(original).toMatchObject({ steered: true, message: { sendId: confirmed.sendId } });
+    const folded = { threadId: holder.threadId, text: "Already folded", sendId: "queued_steer_recorded_1234" };
+    const pending = await api("POST", `/api/bots/${bot.id}/messages`, { ...folded, followUp: "queue" }, 202);
+    const receipt = await api("POST", `/api/bots/${bot.id}/queue/${pending.queueId}/steer`, { threadId: holder.threadId });
+    expect(receipt).toMatchObject({ steered: true, queueIds: [pending.queueId] });
     expect(journal()).toEqual(expect.arrayContaining([
       { id: queued.queueId, status: "pending" }, { id: cancelled.queueId, status: "cancelled" },
       { id: claimed.queueId, status: "dispatching" }, { id: channelQueued.queueId, status: "pending" },
@@ -208,6 +212,8 @@ it("survives a real server crash: queued sends keep receipts, cancellation and u
         JSON.stringify({ text: addition.text, sendId: addition.sendId, directSteer: true, sender: PAIRED_ROW }));
       steer.run("direct_steer_recorded", bot.id, holder.threadId, confirmed.sendId,
         JSON.stringify({ text: confirmed.text, sendId: confirmed.sendId, directSteer: true }));
+      steer.run(pending.queueId, bot.id, holder.threadId, folded.sendId,
+        JSON.stringify({ text: folded.text, sendId: folded.sendId }));
       crashed.prepare("UPDATE messages SET json = json_set(json, '$.text', '') WHERE thread_id = ? AND id = ?")
         .run(lost.threadId, lostTarget.message.id);
     } finally { crashed.close(); }
@@ -221,6 +227,8 @@ it("survives a real server crash: queued sends keep receipts, cancellation and u
     expect(recorded.message.id).toBe(original.message.id);
     expect(recorded.message.steerUnconfirmed).toBeUndefined();
     expect((await messages(holder.threadId)).filter((message) => message.sendId === confirmed.sendId)).toHaveLength(1);
+    expect((await messages(holder.threadId)).filter((message) => message.queueId === pending.queueId))
+      .toMatchObject([{ id: receipt.messages[0].id, steered: true }]);
     expect((await messages(stoppedTask.threadId)).some((message) => message.queueId === stoppedReceipt.queueId && message.kind === "activity")).toBe(false);
     expect(prompts(stoppedTask.threadId)).toHaveLength(1);
     await expect.poll(async () => (await messages(bot.threadId)).filter((message) => message.sendId === body.sendId).length, { timeout: 15_000 }).toBe(1);

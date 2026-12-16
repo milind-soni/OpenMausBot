@@ -219,6 +219,41 @@ posixOnly("mid-turn steering e2e", () => {
     40_000,
   );
 
+  it.each(["direct", "queued"])("keeps a recorded %s steer successful when journal cleanup fails", async (delivery) => {
+    rmSync(steerFinishGate, { force: true });
+    const created = (await api("POST", "/api/bots")).body.bot;
+    const path = `/api/bots/${created.id}`;
+    await api("PATCH", path, { modelSelection: { instanceId: "claudeSteer", model: "claude-fake" } });
+    await api("POST", `${path}/messages`, { text: "first" });
+    await waitFor(async () => (await getBot(created.id)).messages.some((m: any) => m.kind === "activity"), "the tool chip");
+    const body = { text: "also this", sendId: "cleanup_steer_123456789", threadId: created.threadId };
+    const queued = delivery === "queued" ? await api("POST", `${path}/messages`, { ...body, followUp: "queue" }) : undefined;
+    const db = new DatabaseSync(join(home, ".openmausbot", "messages.db"));
+    const claim = () => db.prepare("SELECT status FROM chat_followups WHERE thread_id = ? AND send_id = ?").get(created.threadId, body.sendId);
+    try {
+      db.exec(`CREATE TRIGGER fail_steer_cleanup BEFORE DELETE ON chat_followups
+        WHEN OLD.send_id = 'cleanup_steer_123456789' BEGIN SELECT RAISE(ABORT, 'cleanup failed'); END`);
+      const sent = queued
+        ? await api("POST", `${path}/queue/${queued.body.queueId}/steer`, { threadId: created.threadId })
+        : await api("POST", `${path}/messages`, body);
+      db.exec("DROP TRIGGER fail_steer_cleanup");
+      expect(sent.status).toBe(queued ? 200 : 202);
+      expect(sent.body.steered).toBe(true);
+      expect(claim()).toEqual({ status: "dispatching" });
+      const message = queued ? sent.body.messages[0] : sent.body.message;
+      expect(askedAt(created.id, created.threadId)).toBe(message.at);
+      const retry = await api("POST", `${path}/messages`, body);
+      expect(retry.body.message.id).toBe(message.id);
+      if (!queued) expect(claim()).toBeUndefined();
+      expect((await getBot(created.id)).messages.filter((m: any) => m.sendId === body.sendId)).toHaveLength(1);
+    } finally {
+      db.exec("DROP TRIGGER IF EXISTS fail_steer_cleanup");
+      db.close();
+      writeFileSync(steerFinishGate, "finish");
+    }
+    await waitFor(async () => (await getBot(created.id)).busy === false, "the steered turn to settle");
+  }, 40_000);
+
   it.each(["direct", "queued", "queued timeout"])("records a %s steer with a late acknowledgement without sending it again", async (delivery) => {
     rmSync(opencodeGate, { force: true });
     rmSync(opencodeSteerHold, { force: true });
@@ -260,6 +295,10 @@ posixOnly("mid-turn steering e2e", () => {
     if (queued) expect((await retry).body).toMatchObject({ queued: true, queueId: queued.body.queueId, at: queued.body.at });
     const timedOut = delivery === "queued timeout";
     if (timedOut) await second;
+    else {
+      const archived = await api("PATCH", `/api/bots/${created.id}/tasks/${created.threadId}`, { archivedAt: 1 });
+      expect(archived.status).toBe(200);
+    }
     writeFileSync(opencodeGate, "finish");
     await waitFor(async () => (await getBot(created.id)).busy === false, "the turn to settle");
     rmSync(opencodeSteerHold);
@@ -277,6 +316,7 @@ posixOnly("mid-turn steering e2e", () => {
     else expect(sent.body.message).toMatchObject(message);
 
     const bot = await getBot(created.id);
+    if (!timedOut) expect(bot.tasks.find((task: any) => task.threadId === created.threadId).archivedAt).toBe(1);
     expect(bot.messages.filter((m: any) => m.steerUnconfirmed)).toHaveLength(timedOut ? 1 : 0);
     expect((queued ? sent.body.messages[0] : sent.body.message).steerUnconfirmed).toBe(timedOut ? true : undefined);
     expect(bot.messages.filter((m: any) => m.role === "user" && m.kind === "text").map((m: any) => m.text)).toEqual(["first", "steer me"]);

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import * as journal from "./message-db.ts";
 import { priorDirectSend, sendDirectSteer, type DirectSendInput } from "./direct-send.ts";
 import { cancelChannelMessage, drainChannelMessages, queuedChannelMessage, queueChannelMessage, restoreChannelMessages } from "./channel-queue.ts";
-import { cancelSteeredMessage, drainSteeredMessages, queuedSteerSnapshot, queueSteeredMessage, restoreSteeredMessages, type SteerStore } from "./steer-queue.ts";
+import { cancelSteeredMessage, drainSteeredMessages, holdSteeredQueue, queuedSteerSnapshot, queueSteeredMessage, restoreSteeredMessages, type SteerStore } from "./steer-queue.ts";
 import type { BotRecord, Message } from "./store.ts";
 
 afterEach(() => {
@@ -47,6 +47,42 @@ describe("durable accepted follow-ups", () => {
     expect(retry()).toEqual(recovered);
     expect(store.messages).toHaveLength(1);
     expect(journal.chatFollowups()).toEqual([]);
+  });
+
+  it("keeps an unconfirmed receipt when recovery cannot retire its claim and retries only the cleanup", async () => {
+    const held = await sendDirectSteer(direct, async () => "indeterminate");
+    const store = storeFor("bot", "thread");
+    const retry = () => priorDirectSend({ ...store, messagesFor: () => store.messages }, direct, () => undefined);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const cleanup = vi.spyOn(journal, "settleChatFollowups").mockImplementation(() => { throw new Error("disk full"); });
+    const receipt = retry();
+    expect(receipt).toMatchObject({ steered: true, message: { sendId: direct.sendId, steerUnconfirmed: true } });
+    expect(retry()).toEqual(receipt);
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(journal.chatFollowups()).toMatchObject([{ id: held?.id, status: "dispatching" }]);
+    cleanup.mockRestore();
+    expect(retry()).toEqual(receipt);
+    expect(store.messages).toHaveLength(1);
+    expect(journal.chatFollowups()).toEqual([]);
+  });
+
+  it("leaves a conflicting claim alone even if its sendId matches the recorded message", async () => {
+    const { botId, threadId, text, sendId } = direct;
+    const claim = await sendDirectSteer({ ...direct, text: "different" }, async () => "steered");
+    const store = storeFor(botId, threadId);
+    const message = store.appendMessage(threadId, { role: "user", kind: "text", text, sendId, steered: true });
+    expect(priorDirectSend({ ...store, messagesFor: () => store.messages }, direct, () => undefined)).toMatchObject({ message });
+    expect(journal.chatFollowups()).toMatchObject([{ id: claim?.id, status: "dispatching" }]);
+  });
+
+  it("never retires a held queue on a matching send retry", () => {
+    const { botId, threadId, text, sendId } = direct;
+    const queued = queueSteeredMessage(botId, threadId, text, { sendId });
+    expect(holdSteeredQueue(botId, threadId, queued.id)).not.toBeNull();
+    const store = storeFor(botId, threadId);
+    const message = store.appendMessage(threadId, { role: "user", kind: "text", text, sendId, queueId: queued.id, steered: true });
+    expect(priorDirectSend({ ...store, messagesFor: () => store.messages }, direct, () => undefined)).toMatchObject({ message });
+    expect(journal.chatFollowups()).toMatchObject([{ id: queued.id, status: "dispatching" }]);
   });
 
   it("restores bot order, receipt, attachments, reply context, unattended provenance and who to bill", async () => {

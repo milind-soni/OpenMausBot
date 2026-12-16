@@ -54,6 +54,12 @@ export function pendingDirectSend(botId: string, threadId: string, sendId: strin
   return queued ? { id: queued.id, payload: queued } : dispatchingBotFollowup(botId, threadId, sendId);
 }
 
+/** Only after the transcript holds the receipt. A leftover dispatching claim is recoverable without redelivery. */
+export function settleRecordedSteers(ids: string[]): void {
+  try { settleChatFollowups(ids, null); }
+  catch (error) { console.warn("direct-send: could not retire recorded steers", error); }
+}
+
 /** Called inside the send sequencer, so a direct claim left without a receipt has no live sender. */
 export function priorDirectSend(
   store: Pick<Store, "messagesFor" | "appendMessage">, input: DirectSendInput,
@@ -67,6 +73,12 @@ export function priorDirectSend(
   const accepted = acceptedSendMatch(store.messagesFor(threadId), sendId, text, replyTo?.id);
   if (accepted.kind === "match") {
     const { message } = accepted;
+    if (message.steered && !message.queueId) {
+      const claim = dispatchingBotFollowup(botId, threadId, sendId);
+      if (claim?.payload.directSteer && claim.payload.text === text && claim.payload.replyToId === replyTo?.id) {
+        settleRecordedSteers([claim.id]);
+      }
+    }
     return { ok: true, threadId, message, ...(message.steered ? { steered: true } : {}) };
   }
   const pending = pendingDirectSend(botId, threadId, sendId);
@@ -77,7 +89,7 @@ export function priorDirectSend(
   const { id, payload } = pending;
   if (payload.directSteer) {
     const message = recordDirectSteer(store, threadId, payload);
-    settleChatFollowups([id], null);
+    settleRecordedSteers([id]);
     return { ok: true, threadId, steered: true, message };
   }
   return {
