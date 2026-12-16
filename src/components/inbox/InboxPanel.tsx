@@ -1,3 +1,5 @@
+import { moveTab } from "@/lib/tab-list-keys";
+import { imeComposing } from "@/lib/send-key";
 import { useSharedClock } from "@/lib/shared-clock";
 import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
@@ -54,8 +56,11 @@ export const InboxPanel = memo(function InboxPanel({ overlay = false }: { overla
   const [myWorkDept, setMyWorkDept] = useState("all");
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key !== "Escape" || event.defaultPrevented) return;
+    event.stopPropagation();
+    if (imeComposing(event.nativeEvent)) return;
     event.preventDefault();
     if (panel.reading) readInboxLine(null);
+    else if (query) setQuery("");
     else closeInbox();
   };
   const reading = panel.reading ? view?.rows.find((row) => row.id === panel.reading) : undefined;
@@ -159,10 +164,10 @@ export const InboxPanel = memo(function InboxPanel({ overlay = false }: { overla
     </button>
   );
   const search = (className: string) => (
-    <label className={cn("flex h-8 items-center gap-2 rounded-lg bg-ink/[0.045] px-2.5 ring-[0.5px] ring-ink/[0.12] focus-within:ring-ink/30", className)}>
+    <label className={cn("flex h-8 items-center gap-2 rounded-lg bg-ink/[0.045] px-2.5 ring-[0.5px] ring-ink/[0.12] focus-within:ring-focus", className)}>
       <Search size={14} aria-hidden="true" className="shrink-0 text-ink-tertiary" />
-      <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("inbox.search")} aria-label={t("inbox.search")}
-        className="min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-tertiary [&::-webkit-search-cancel-button]:hidden" />
+      <input type="search" dir="auto" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("inbox.search")} aria-label={t("inbox.search")}
+        className="min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-tertiary" />
     </label>
   );
   const searching = Boolean(query.trim());
@@ -207,11 +212,11 @@ export const InboxPanel = memo(function InboxPanel({ overlay = false }: { overla
         </button>
       </div>
       {tabs && (
-        <div role="tablist" aria-label={t("inbox.myWork.views")} className={cn(simpleDesk ? "mx-4 mt-3" : "mx-[13px] mb-1.5", "flex shrink-0 rounded-lg border border-hairline/40 bg-inset/60 p-0.5")}>
+        <div role="tablist" onKeyDown={moveTab} aria-label={t("inbox.myWork.views")} className={cn(simpleDesk ? "mx-4 mt-3" : "mx-[13px] mb-1.5", "flex shrink-0 rounded-lg border border-hairline/40 bg-inset/60 p-0.5")}>
           {(["all", "my-work", "team"] as const).map(tab => tab === "team" && !team ? null :
-            <button key={tab} type="button" role="tab" aria-selected={queue === tab} data-inbox-view-tab={tab}
+            <button key={tab} type="button" role="tab" aria-selected={queue === tab} tabIndex={queue === tab ? 0 : -1} data-inbox-view-tab={tab}
               onClick={() => choose(tab)}
-              className={cn("flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md px-1.5 py-1 text-[12px] font-medium transition-colors max-md:min-h-10",
+              className={cn("flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md px-1.5 py-1 text-[12px] font-medium transition-colors duration-[120ms] motion-reduce:transition-none max-md:min-h-10",
                 queue === tab ? "bg-panel text-ink shadow-xs" : "text-ink-secondary hover:text-ink")}>
               <span className="truncate">{t(tab === "all" ? "inbox.myWork.allTab" : tab === "my-work" ? "inbox.myWork.tab" : "inbox.team")}</span>
               {tab !== "team" && tabCount(tab === "all" ? count : myWorkAll.length, tab)}
@@ -225,7 +230,7 @@ export const InboxPanel = memo(function InboxPanel({ overlay = false }: { overla
           <TeamWork key={teamWork.id} view={teamWork} work={board} retry={() => setAttempt(value => value + 1)} />
         ) : queueTab === "my-work" && showMyWorkTabs ? (
           <div className="min-h-0 flex-1 overflow-y-auto">
-            {myWorkAll.length > (simpleDesk ? FILTERS_ABOVE_ROWS : 0) && search(simpleDesk ? "mx-4 my-2" : "mx-[13px] my-2")}
+            {(searching || myWorkAll.length > (simpleDesk ? FILTERS_ABOVE_ROWS : 0)) && search(simpleDesk ? "mx-4 my-2" : "mx-[13px] my-2")}
             <MyWorkList
               items={myWork}
               faces={faces}
@@ -246,7 +251,7 @@ export const InboxPanel = memo(function InboxPanel({ overlay = false }: { overla
             {hint}
             <div data-inbox-list className="mt-3 flex flex-col gap-2 empty:hidden">
               {(listed.length > FILTERS_ABOVE_ROWS || searching) && search("")}
-              {rows.length === 0 && searching && <p className="py-6 text-center text-[13px] text-ink-secondary">{t("inbox.noMatch")}</p>}
+              {rows.length === 0 && searching && done.length === 0 && <p role="status" className="py-6 text-center text-[13px] text-ink-secondary">{t("inbox.noMatch")}</p>}
               <InboxGroups groups={{ ...groups, activity: [] }} now={now} current={held} onOpen={open} onAction={act} moreForYou className="" />
               {!searching && <InboxActive view={view} current={openThread} exclude={pinnedThreads} faces={faces} filter={filter} work={work} pin={false} className="" />}
               <InboxGroups groups={{ ...groups, "for-you": [] }} now={now} current={held} onOpen={open} onAction={act} moreForYou className="" />
@@ -280,18 +285,10 @@ export const InboxPanel = memo(function InboxPanel({ overlay = false }: { overla
               <div data-inbox-headline className="px-4 pb-2 pt-1">{headline}{hint}</div>
               {/* The conversations each bot and room pinned, at the top of the list. */}
               {!searching && <PinnedThreads rows={pinnedRows} faces={faces} now={now} current={openThread} onOpen={jump} onUnpin={(row) => dispatch(attentionUnpinAction(row))} />}
-              {listed.length > 0 && search("mx-[13px] my-2.5")}
+              {(listed.length > 0 || searching) && search("mx-[13px] my-2.5")}
               <div data-inbox-list className="px-1.5 pb-1.5">
                 {rows.length === 0
-                  ? searching && listed.length
-                    ? <p className="px-4 py-8 text-center text-[13px] text-ink-secondary">{t("inbox.noMatch")}</p>
-                    : (
-                      <div data-inbox-empty className="mx-auto flex max-w-[16rem] flex-col items-center px-4 py-10 text-center">
-                        <Inbox size={22} aria-hidden="true" className="text-ink-tertiary" />
-                        <p className="mt-3 text-[14px] font-medium text-ink">{t("inbox.empty")}</p>
-                        <p className="mt-1 text-[13px] leading-[18px] text-ink-tertiary">{t("inbox.emptyHint")}</p>
-                      </div>
-                    )
+                  ? searching && done.length === 0 && <p role="status" className="px-4 py-8 text-center text-[13px] text-ink-secondary">{t("inbox.noMatch")}</p>
                   : <InboxGroups groups={groups} now={now} current={held} onOpen={open} onAction={act} moreForYou={fixes > 0} />}
               </div>
               {!searching && threads.owners.length > 0 && <ThreadFilterBar owners={threads.owners} filter={filter} onChange={setFilter} />}

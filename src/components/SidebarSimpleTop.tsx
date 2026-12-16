@@ -1,6 +1,7 @@
 import { Search, X } from "lucide-react";
 import { useRef } from "react";
 
+import { imeComposing } from "@/lib/send-key";
 import { t } from "@/lib/i18n";
 import { ELEVATED_CONTROL, ELEVATED_HOVER } from "./elevated";
 
@@ -47,15 +48,19 @@ export function SidebarIconsSearch({ onClick }: { onClick: () => void }) {
 export function SidebarSearchPill({ query, onQuery, autoFocus = false }: { query: string; onQuery: (query: string) => void; autoFocus?: boolean }) {
   const input = useRef<HTMLInputElement>(null);
   return (
-    <div data-sidebar-search-pill className="flex h-9 min-w-0 items-center gap-2 rounded-full bg-ink/[0.06] ps-3 pe-1.5 text-ink-secondary focus-within:ring-2 focus-within:ring-focus">
+    <div data-sidebar-search-pill className="flex h-9 min-w-0 items-center gap-2 rounded-full touch:h-10 bg-ink/[0.06] ps-3 pe-1.5 text-ink-secondary focus-within:ring-2 focus-within:ring-focus">
       <Search size={16} aria-hidden="true" className="shrink-0" />
       <input
         ref={input}
+        data-sidebar-search=""
+        dir={query ? "auto" : undefined}
         autoFocus={autoFocus}
         value={query}
         onChange={(event) => onQuery(event.target.value)}
         onKeyDown={(event) => {
           if (event.key !== "Escape") return;
+          event.stopPropagation();
+          if (imeComposing(event.nativeEvent)) return;
           event.preventDefault();
           if (query) onQuery("");
           else event.currentTarget.blur();
@@ -69,7 +74,7 @@ export function SidebarSearchPill({ query, onQuery, autoFocus = false }: { query
         onClick={() => { onQuery(""); input.current?.focus(); }}
         aria-label={t("sidebar.searchClear")}
         title={t("sidebar.searchClear")}
-        className="flex size-6 shrink-0 items-center justify-center rounded-full text-ink-tertiary hover:bg-raised hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
+        className="flex size-6 shrink-0 items-center justify-center rounded-full touch:size-10 text-ink-tertiary hover:bg-raised hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
       >
         <X size={14} aria-hidden="true" />
       </button>}
