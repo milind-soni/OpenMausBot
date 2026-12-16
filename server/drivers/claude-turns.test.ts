@@ -390,7 +390,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     await fx.recorder.until((event) => event.type === "turn.completed");
     const errors = fx.recorder.events.filter((event) => event.type === "runtime.error");
     expect(errors).toEqual([expect.objectContaining({ message: claudeLimitMessage({ window: "seven_day", resetsAt }), limitResetsAt: resetsAt * 1000, limit: "engine" })]);
-    expect((errors[0] as any).message).toMatch(/^This Claude account has reached its weekly limit, which resets .+\. Until then, /);
+    expect((errors[0] as any).message).toMatch(/^Your Claude weekly limit is used up\. It resets .+\. This is Claude's limit, not your MausBot plan\. For now, /);
     expect(errors[0]).not.toHaveProperty("setup");
     expect(errors[0]).not.toHaveProperty("claudeUpdate");
     expect(fx.recorder.events.some((event) => event.type === "item.completed" && event.itemType === "assistant_text")).toBe(false);

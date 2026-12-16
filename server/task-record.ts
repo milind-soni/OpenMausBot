@@ -18,6 +18,17 @@ export function newTaskIdentity(title: string, creationKey?: string) {
   return { threadId: newId(), title, createdAt, updatedAt: createdAt, ...(creationKey ? { creationKey } : {}) };
 }
 
+export function taskCountsAsBotUnread(task: Pick<TaskRecord, "unread" | "routineRunId" | "archivedAt">): boolean {
+  return Boolean(task.unread) && !task.routineRunId && task.archivedAt === undefined;
+}
+
+export function reopenForAsk(bot: BotRecord, task: TaskRecord, at: number): void {
+  delete task.archivedAt;
+  delete task.closedBy;
+  task.askedAt = at;
+  bot.unread = bot.tasks!.some(taskCountsAsBotUnread);
+}
+
 export function unreadTargetTask(bot: BotRecord, active: TaskRecord | undefined, unread: boolean | undefined): TaskRecord | undefined {
   if (unread !== true) return active && !active.routineRunId ? active : undefined;
   if (active && !active.routineRunId && active.archivedAt === undefined) return active;

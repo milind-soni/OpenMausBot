@@ -271,6 +271,12 @@ export function readSkillLibraryIndex(root: string = skillsLibraryRoot()): Recor
   return "error" in result ? {} : result.index;
 }
 
+/** null when the index can't be read (or a skill rename is still being recovered), so a missing entry proves nothing. */
+export function readSkillLibraryIndexIfReadable(root: string = skillsLibraryRoot()): Record<string, SkillLibraryEntry> | null {
+  const result = readSkillLibraryIndexState(root);
+  return "error" in result ? null : result.index;
+}
+
 function writeSkillLibraryIndex(root: string, index: Record<string, SkillLibraryEntry>): void {
   mkdirSync(root, { recursive: true, mode: 0o700 });
   writeFileAtomic(libraryIndexPath(root), `${JSON.stringify(index, null, 2)}\n`, { mode: 0o600 });
@@ -438,10 +444,11 @@ export function librarySkillsForBot(
   dataDir: string = DATA_DIR,
 ): Array<LibrarySkillListing & { via: LibraryGrant }> {
   const grant = libraryGrantFor(bot, assigned, { dataDir });
-  return listLibrarySkills(skillsLibraryRoot(dataDir)).flatMap((skill) => {
-    const via = owned.has(skill.name) ? null : grant(skill);
-    return via ? [{ ...skill, via }] : [];
-  });
+  const root = skillsLibraryRoot(dataDir);
+  return Object.values(readSkillLibraryIndex(root)).flatMap((entry) => {
+    const via = owned.has(entry.name) ? null : grant(entry);
+    return via ? [{ ...librarySkillListing(root, entry), via }] : [];
+  }).sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /** Drops one bot's assignment. A skill it has from every bot or its department is opted out here so the others keep it. */

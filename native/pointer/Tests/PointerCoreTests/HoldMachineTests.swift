@@ -86,8 +86,79 @@ final class HoldMachineTests: XCTestCase {
     func testAnotherModifierJoiningTheHoldCancelsIt() {
         var machine = HoldMachine()
         _ = press(&machine, gesture, at: 0)
-        XCTAssertEqual(press(&machine, [.control, .option, .command], at: 0.5), [.cancelled(.modifier)])
+        XCTAssertEqual(press(&machine, [.control, .option, .shift], at: 0.5), [.cancelled(.modifier)])
         XCTAssertEqual(press(&machine, gesture, at: 0.6), [])
+    }
+
+    // MARK: The area keys
+
+    private let area: Modifiers = [.control, .option, .command]
+
+    func testTheAreaKeysShowTheCrosshairAndFollowThePointer() {
+        var machine = HoldMachine()
+        XCTAssertEqual(press(&machine, [.command], at: 0), [])
+        XCTAssertEqual(press(&machine, [.command, .control], at: 0.02), [])
+        XCTAssertEqual(press(&machine, area, at: 0.04), [.areaBegan(here)])
+        XCTAssertTrue(machine.isArea)
+        XCTAssertFalse(machine.isHolding, "never a point hold")
+        XCTAssertTrue(machine.wantsMoves)
+        XCTAssertEqual(machine.handle(.moved(CGPoint(x: 140, y: 260), at: 0.1)), [.moved(CGPoint(x: 140, y: 260))])
+        XCTAssertEqual(press(&machine, [], at: 2), [.areaReleased])
+        XCTAssertFalse(machine.wantsMoves)
+        XCTAssertEqual(machine.handle(.moved(here, at: 2.1)), [])
+    }
+
+    func testCommandJoiningAPointHoldTurnsItIntoTheCrosshairWithNoCapture() {
+        var machine = HoldMachine()
+        XCTAssertEqual(press(&machine, gesture, at: 0), [.began(here)])
+        _ = machine.handle(.moved(CGPoint(x: 160, y: 200), at: 0.2))
+        XCTAssertEqual(press(&machine, area, at: 0.6), [.cancelled(.modifier), .areaBegan(CGPoint(x: 160, y: 200))],
+                       "the point ends with the cancel that drops a trail's voice, then the crosshair")
+        XCTAssertTrue(machine.isArea)
+        XCTAssertEqual(press(&machine, [], at: 1), [.areaReleased])
+    }
+
+    func testLettingCommandGoFirstNeverStartsAPointHold() {
+        var machine = HoldMachine()
+        _ = press(&machine, area, at: 0)
+        XCTAssertEqual(press(&machine, gesture, at: 0.5), [.areaReleased])
+        XCTAssertFalse(machine.isHolding)
+        XCTAssertEqual(press(&machine, [.control], at: 1.2), [], "no spot from the pair left down")
+        XCTAssertEqual(press(&machine, [], at: 1.3), [])
+        XCTAssertEqual(press(&machine, gesture, at: 2), [.began(here)], "a fresh hold works again")
+    }
+
+    func testAKeyWithTheAreaKeysCancelsQuietly() {
+        var machine = HoldMachine()
+        _ = press(&machine, area, at: 0)
+        XCTAssertEqual(machine.handle(.key(code: 8, at: 0.3)), [.areaCancelled])
+        XCTAssertFalse(machine.wantsMoves)
+        XCTAssertEqual(press(&machine, [], at: 0.5), [], "nothing more once let go")
+        _ = press(&machine, area, at: 1)
+        XCTAssertEqual(machine.handle(.key(code: HoldMachine.escapeKeyCode, at: 1.1)), [.areaCancelled])
+    }
+
+    func testCancelAndResetEndTheCrosshair() {
+        var machine = HoldMachine()
+        _ = press(&machine, area, at: 0)
+        XCTAssertEqual(machine.cancel(), [.areaCancelled])
+        XCTAssertEqual(press(&machine, area, at: 0.5), [], "latched until everything is let go")
+        XCTAssertEqual(press(&machine, [], at: 0.6), [])
+        _ = press(&machine, area, at: 1)
+        XCTAssertEqual(machine.reset(), [.areaCancelled])
+        XCTAssertFalse(machine.isArea)
+        XCTAssertEqual(machine.reset(), [])
+    }
+
+    func testTheAreaKeysAreNotTripleTaps() {
+        var machine = HoldMachine()
+        var outputs: [HoldOutput] = []
+        for start in [0.0, 0.3, 0.6] {
+            outputs += press(&machine, [.control], at: start)
+            outputs += press(&machine, area, at: start + 0.02)
+            outputs += press(&machine, [], at: start + 0.1)
+        }
+        XCTAssertEqual(outputs, Array(repeating: [HoldOutput.areaBegan(here), .areaReleased], count: 3).flatMap { $0 })
     }
 
     func testTripleTapOfControl() {

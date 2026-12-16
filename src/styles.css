@@ -59,6 +59,9 @@
   overflow-wrap: break-word;
   color: var(--color-ink);
 }
+.mention-editor-mirror, .mention-editor-ghost {
+  border-color: transparent;
+}
 .mention-editor textarea {
   position: relative;
   color: transparent;
@@ -1460,18 +1463,13 @@
 .chat-md :is(strong, b) {
   font-weight: 600;
 }
-/* Not `* + *`: a rule ending in "any element after a sibling" restyles all of a parent's children when one is put in front
-   of them (see the settings rows' hairlines below). */
-[data-chat-bubble="simple"] .chat-md > :where(:not(:first-child)) {
-  margin-top: 10px;
-}
 /* No lone last word in a bubble or a reply's paragraphs. */
 [data-chat-bubble="simple"],
 .chat-md :is(p, li, blockquote) {
   text-wrap: pretty;
 }
 .chat-md > * + .md-heading {
-  margin-top: 18px;
+  margin-top: 16px;
 }
 .chat-md > .md-heading:first-child {
   margin-top: 0;
@@ -2401,6 +2399,11 @@ body {
 }
 .glass-scroller[data-top-fade] .glass-scroller-content {
   padding-top: calc(var(--glass-top, 0px) + var(--top-rest));
+}
+/* While the header has faded (the person is reading back up), its band is free: the transcript runs up to the top
+   edge and fades over the last --top-fade only, instead of vanishing into an empty strip where the header sat. */
+[data-glass-frame]:has([data-chathead-faded]) .glass-scroller[data-top-fade] {
+  --scroller-top-mask: linear-gradient(to bottom, transparent, #000 var(--top-fade));
 }
 @media (max-width: 767.98px) {
   .glass-bar[data-glass-fade] {
@@ -4362,7 +4365,7 @@ button:disabled.bg-danger {
   :root:not([data-chat-tabs-frame]) [data-sidebar]:has(~ [data-window-card]) { border-right-width: 0; }
   :root[data-chat-tabs-frame] [data-window-card] { border-bottom-left-radius: 0; }
   :root:is([data-skin="midnight"], [data-skin="classic-midnight"])[data-chat-tabs-frame] { --color-frame: #0a0a0a; }
-  :root:is([data-skin="midnight"], [data-skin="classic-midnight"])[data-chat-tabs-frame] :is([data-sidebar], [data-places-rail], [data-chathead-tabs]) { --color-panel: #0a0a0a; }
+  :root:is([data-skin="midnight"], [data-skin="classic-midnight"])[data-chat-tabs-frame] :is([data-sidebar], [data-places-rail], [data-chathead-tabs]) { --color-panel: var(--color-frame); }
   :root[data-chat-tabs-frame="simple"] [data-sidebar-top-row="simple"] { padding-top: 14px; }
   :root[data-chat-tabs-frame="simple"] [data-sidebar-top-row="simple"] :is([data-rail-toggle], [data-sidebar-top-buttons] button.size-9) { width: 32px; height: 32px; }
   [data-chathead-tabs] [data-chathead-row] { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; height: 100%; }

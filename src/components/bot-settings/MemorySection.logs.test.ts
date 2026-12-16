@@ -10,6 +10,7 @@ const fixture = vi.hoisted(() => ({
   saveMemoryDoc: vi.fn(),
   revertMemoryChange: vi.fn(),
   tidyMemoryNow: vi.fn(),
+  deleteMemoryDoc: vi.fn(),
   journal: [] as unknown[],
 }));
 
@@ -49,6 +50,7 @@ vi.mock("@/lib/memory", async (importOriginal) => ({
   fetchMemoryJournal: async () => fixture.journal,
   revertMemoryChange: (...args: unknown[]) => fixture.revertMemoryChange(...args),
   tidyMemoryNow: (...args: unknown[]) => fixture.tidyMemoryNow(...args),
+  deleteMemoryDoc: (...args: unknown[]) => fixture.deleteMemoryDoc(...args),
   fetchMemoryDoc: (...args: unknown[]) => fixture.fetchMemoryDoc(...args),
   saveMemoryDoc: (...args: unknown[]) => fixture.saveMemoryDoc(...args),
 }));
@@ -93,6 +95,7 @@ beforeEach(async () => {
   fixture.fetchMemoryDoc.mockReset();
   fixture.revertMemoryChange.mockReset();
   fixture.tidyMemoryNow.mockReset();
+  fixture.deleteMemoryDoc.mockReset();
   fixture.journal = [{ id: "r1", at: 0, botId: "scout", path: LOG, actor: "person", via: "ui", kind: "edited", beforeHash: "a", afterHash: "b", diff: "", added: 0, removed: 1, canRevert: true }];
   fixture.fetchMemoryDoc.mockImplementation(async (_bot: string, path: string) =>
     path === LOG ? { path, text: WRONG + RIGHT, hash: "h1", exists: true } : { path, text: "", hash: "i1", exists: true });
@@ -190,7 +193,9 @@ describe("a slow or lost save", () => {
     await click(t("memory.save"));
     await click(t("memory.save"));
 
-    expect(fixture.saveMemoryDoc.mock.calls[2]).toEqual(["scout", LOG, edited, "h2"]);
+    expect(fixture.saveMemoryDoc).toHaveBeenCalledTimes(2);
+    expect(button(t("memory.save"))!.disabled).toBe(true);
+    expect(textarea().value).toBe(edited);
   });
 });
 
@@ -458,5 +463,124 @@ describe("a blank line the bot added", () => {
     await click(t("memory.save"));
 
     expect(fixture.saveMemoryDoc.mock.calls[1][2]).toBe(`${RIGHT}\n${ADDED}`);
+  });
+});
+
+describe("a file being read while you carry on", () => {
+  const NEWER = WRONG + RIGHT + ADDED;
+  const later = (mock: ReturnType<typeof vi.fn>) => {
+    let resolve!: (value: unknown) => void;
+    mock.mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
+    return (value: unknown) => act(async () => resolve(value));
+  };
+  const logDoc = (text: string, hash: string) => ({ path: LOG, text, hash, exists: true });
+  const clickLogRow = () => act(async () => [...host.querySelectorAll("button")].find((node) => node.textContent?.startsWith("2026-12-08.md"))!.click());
+  const show = (active: boolean) => act(async () => root.render(createElement(MemorySection, { bot, active, onToggle: vi.fn() })));
+
+  it("keeps what you typed while it loaded", async () => {
+    const reply = later(fixture.fetchMemoryDoc);
+    await clickLogRow();
+    await type(RIGHT);
+    await reply(logDoc(NEWER, "h5"));
+
+    expect(textarea().value).toBe(RIGHT);
+  });
+
+  it("does not replace your text once you have saved", async () => {
+    const read = later(fixture.fetchMemoryDoc);
+    const write = later(fixture.saveMemoryDoc);
+    await type(RIGHT);
+    await clickLogRow();
+    await click(t("memory.save"));
+    await read(logDoc(NEWER, "h5"));
+    expect(textarea().value).toBe(RIGHT);
+    await write(saved(RIGHT, "h2"));
+
+    expect(textarea().value).toBe(RIGHT);
+  });
+
+  it("shows the newest read when an older one answers first", async () => {
+    await show(false);
+    const older = later(fixture.fetchMemoryDoc);
+    await show(true);
+    await show(false);
+    const newest = later(fixture.fetchMemoryDoc);
+    await show(true);
+    await older(logDoc(RIGHT, "h4"));
+    await newest(logDoc(NEWER, "h5"));
+
+    expect(textarea().value).toBe(NEWER);
+  });
+
+  it("does not turn the open file into the new topic's draft", async () => {
+    const reply = later(fixture.fetchMemoryDoc);
+    const name = host.querySelector<HTMLInputElement>(`input[aria-label="${t("memory.newTopicLabel")}"]`)!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "clients");
+      name.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click(t("memory.newTopic"));
+    await type(RIGHT);
+    await reply({ path: "memory/clients.md", text: "", hash: "h0", exists: false });
+
+    expect(textarea().getAttribute("aria-label")).toBe(t("memory.fileLabel", { path: LOG }));
+    expect(textarea().value).toBe(RIGHT);
+  });
+});
+
+describe("a click while something else is still running", () => {
+  const deferred = (mock: ReturnType<typeof vi.fn>) => {
+    let resolve!: (value: unknown) => void;
+    let reject!: (reason: unknown) => void;
+    mock.mockImplementationOnce(() => new Promise((done, fail) => { resolve = done; reject = fail; }));
+    return { reply: (value: unknown) => act(async () => resolve(value)), fail: () => act(async () => reject(new Error("Failed to fetch"))) };
+  };
+  const index = { path: "MEMORY.md", text: "- index\n", hash: "i1", exists: true };
+  const show = (active: boolean) => act(async () => root.render(createElement(MemorySection, { bot, active, onToggle: vi.fn() })));
+  const label = () => textarea().getAttribute("aria-label");
+  const clickLogRow = () => act(async () => [...host.querySelectorAll("button")].find((node) => node.textContent?.startsWith("2026-12-08.md"))!.click());
+
+  it("keeps a draft when an earlier delete finishes", async () => {
+    window.confirm = () => true;
+    const gone = deferred(fixture.deleteMemoryDoc);
+    await act(async () => host.querySelector<HTMLButtonElement>(`button[aria-label="${t("memory.deleteFile", { name: "2026-12-08.md" })}"]`)!.click());
+    await click(t("memory.backToIndex"));
+    await type("- my index draft\n");
+    await gone.reply({ overview });
+
+    expect(textarea()?.value).toBe("- my index draft\n");
+  });
+
+  it("opens the file even if an Undo redraws the old one first", async () => {
+    const read = deferred(fixture.fetchMemoryDoc);
+    fixture.revertMemoryChange.mockResolvedValueOnce({ ok: true, text: WRONG, hash: "h9", overview });
+    await click(t("memory.backToIndex"));
+    await click(t("memory.undo"));
+    await read.reply(index);
+
+    expect(label()).toBe(t("memory.botMemory"));
+  });
+
+  it("opens the file even if the panel is hidden and shown meanwhile", async () => {
+    const read = deferred(fixture.fetchMemoryDoc);
+    await click(t("memory.backToIndex"));
+    await show(false);
+    await show(true);
+    await read.reply(index);
+
+    expect(label()).toBe(t("memory.botMemory"));
+  });
+
+  it("still shows MEMORY.md if a file clicked during the first load fails", async () => {
+    act(() => root.unmount());
+    root = createRoot(host);
+    const first = deferred(fixture.fetchMemoryDoc);
+    await show(true);
+    const clicked = deferred(fixture.fetchMemoryDoc);
+    await clickLogRow();
+    await clicked.fail();
+    await first.reply(index);
+
+    expect(label()).toBe(t("memory.botMemory"));
   });
 });
