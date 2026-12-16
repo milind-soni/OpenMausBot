@@ -17,7 +17,7 @@ describe("chat text selection", () => {
     expect(disabled).toContain("-webkit-user-select: none;");
     expect(disabled).toContain("user-select: none;");
 
-    const messages = declarations(/:root :is\(\[data-citation-source\], \[data-citation-source\] \*\)\s*\{([^}]*)\}/);
+    const messages = declarations(/:root :is\(\[data-citation-source\], \[data-citation-source\] \*, \[data-point-line\], \[data-point-line\] \*\)\s*\{([^}]*)\}/);
     expect(messages).toContain("-webkit-user-select: text;");
     expect(messages).toContain("user-select: text;");
 
@@ -26,9 +26,18 @@ describe("chat text selection", () => {
     expect(fields).toContain("user-select: text;");
   });
 
-  it("keeps direct-chat and room messages inside the selectable source region", () => {
-    for (const file of ["src/components/ChatView.tsx", "src/components/RoomTextMessage.tsx"]) {
-      expect(readFileSync(join(root, file), "utf8")).toContain("data-citation-source");
+  it("keeps direct-chat, room, and Point messages inside selectable regions", () => {
+    for (const [file, marker] of [
+      ["src/components/ChatView.tsx", "data-citation-source"],
+      ["src/components/RoomTextMessage.tsx", "data-citation-source"],
+      ["src/components/point/PointChat.tsx", "data-point-line"],
+    ]) {
+      expect(readFileSync(join(root, file), "utf8")).toContain(marker);
+    }
+
+    const pointChat = readFileSync(join(root, "src/components/point/PointChat.tsx"), "utf8");
+    for (const marker of ["data-point-line=\"user\"", "data-point-line=\"bot\"", "data-point-line=\"streaming\"", "data-point-header=\"\""]) {
+      expect(pointChat).toContain(marker);
     }
   });
 });

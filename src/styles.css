@@ -1949,7 +1949,7 @@ body {
   -webkit-user-select: none;
   user-select: none;
 }
-:root :is([data-citation-source], [data-citation-source] *) {
+:root :is([data-citation-source], [data-citation-source] *, [data-point-line], [data-point-line] *) {
   -webkit-user-select: text;
   user-select: text;
 }
