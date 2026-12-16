@@ -70,21 +70,25 @@ export class ChatContextEmpty extends Error {
   }
 }
 
-const PASTE_OPEN = /<pasted-text(?![\w-])/gi;
-const PASTE_CLOSE = /<\/pasted-text>/gi;
+const PASTE_TAG = /<pasted-text(?![\w-])|<\/pasted-text>/gi;
 
-/** One pass: once an opening tag has no `>` or no closing tag after it, no later one has either. */
+/**
+ * Each outermost pasted block becomes `[pasted text]`, with any block nested inside it. One pass: once an opening tag
+ * has no `>`, no later one has either. A block left open keeps its text, which `neutral` then disarms.
+ */
 export function withoutPastes(raw: string): string {
-  let out = "", at = 0;
-  PASTE_OPEN.lastIndex = 0;
-  for (let open = PASTE_OPEN.exec(raw); open; open = PASTE_OPEN.exec(raw)) {
-    const end = raw.indexOf(">", PASTE_OPEN.lastIndex);
-    if (end < 0) break;
-    PASTE_CLOSE.lastIndex = end + 1;
-    const close = PASTE_CLOSE.exec(raw);
-    if (!close) break;
-    out += `${raw.slice(at, open.index)}[pasted text]`;
-    at = PASTE_OPEN.lastIndex = close.index + close[0].length;
+  let out = "", at = 0, depth = 0, start = 0;
+  PASTE_TAG.lastIndex = 0;
+  for (let tag = PASTE_TAG.exec(raw); tag; tag = PASTE_TAG.exec(raw)) {
+    if (tag[0][1] !== "/") {
+      const end = raw.indexOf(">", PASTE_TAG.lastIndex);
+      if (end < 0) break;
+      if (depth++ === 0) start = tag.index;
+      PASTE_TAG.lastIndex = end + 1;
+    } else if (depth > 0 && --depth === 0) {
+      out += `${raw.slice(at, start)}[pasted text]`;
+      at = PASTE_TAG.lastIndex;
+    }
   }
   return out + raw.slice(at);
 }

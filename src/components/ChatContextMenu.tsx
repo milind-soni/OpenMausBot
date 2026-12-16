@@ -27,7 +27,9 @@ export async function loadChatContext(source: ChatContextSource) {
     `/api/threads/${encodeURIComponent(source.threadId)}/messages?limit=${CHAT_CONTEXT_PAGE}`,
     { timeoutMs: LOAD_TIMEOUT_MS },
   );
-  const messages: ChatContextMessage[] = visibleMessages({ messages: page.messages ?? [], activeLeafId: page.activeLeafId ?? undefined });
+  // api() gives {} for a body that is not JSON: that is a failed read, not an empty chat.
+  if (!Array.isArray(page.messages)) throw new Error("chat page has no messages list");
+  const messages: ChatContextMessage[] = visibleMessages({ messages: page.messages, activeLeafId: page.activeLeafId ?? undefined });
   return chatContextAttachment(source, messages, page.hasMore === true);
 }
 

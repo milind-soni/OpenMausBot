@@ -107,7 +107,7 @@ describe("/chat in the composer", () => {
     const chip = container.querySelector("[data-chat-context='pricing']")!;
     expect(chip.textContent).toContain("Pricing plan");
     expect(chip.textContent).toContain("2 messages");
-    expect(container.querySelector('[aria-label="Remove chat"]')).not.toBeNull();
+    expect(container.querySelector('[aria-label="Remove chat Pricing plan"]')).not.toBeNull();
     const [attachment] = getDraftAttachments(localStorage, draftId);
     expect(attachment).toMatchObject({ kind: "paste", chat: { threadId: "pricing", title: "Pricing plan", ownerName: "Atlas", messages: 2 } });
   });
@@ -154,6 +154,14 @@ describe("/chat in the composer", () => {
     const input = fill("/chat ");
     press(input, "Enter");
     await vi.waitFor(() => expect(dispatch).toHaveBeenCalledWith({ type: "error", message: "That chat has no messages to add yet." }));
+    expect(getDraftAttachments(localStorage, draftId)).toEqual([]);
+  });
+
+  it("reports a page that is not JSON as a failed read, not an empty chat", async () => {
+    fetch.mockImplementation(async () => new Response("<html>bad gateway</html>", { headers: { "Content-Type": "text/html" } }));
+    const input = fill("/chat ");
+    press(input, "Enter");
+    await vi.waitFor(() => expect(dispatch).toHaveBeenCalledWith({ type: "error", message: "Couldn't read that chat. Try again." }));
     expect(getDraftAttachments(localStorage, draftId)).toEqual([]);
   });
 

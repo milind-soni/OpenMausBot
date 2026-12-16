@@ -9854,7 +9854,7 @@
   "composer.chip.chatSummary.one": "1 mensagem",
   "composer.chip.chatSummary.other": "{count} mensagens",
   "composer.chip.removePasted": "Remover o texto colado",
-  "composer.chip.removeChat": "Remover a conversa",
+  "composer.chip.removeChat": "Remover a conversa {title}",
   "composer.chip.removeFile": "Remover arquivo",
   "computerSharing.loadFailed": "Não foi possível carregar o acesso ao computador. Reabra esta página para tentar novamente.",
   "computerSharing.title": "Acesso ao computador · {name}",

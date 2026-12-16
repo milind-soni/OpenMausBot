@@ -105,6 +105,8 @@ describe("a chat snapshot", () => {
     expect(withoutPastes('a <pasted-text index="1">x</pasted-text> b <PASTED-TEXT>y</Pasted-Text> c')).toBe("a [pasted text] b [pasted text] c");
     expect(withoutPastes("a <pasted-text>open only")).toBe("a <pasted-text>open only");
     expect(withoutPastes("<pasted-texts>x</pasted-text>")).toBe("<pasted-texts>x</pasted-text>");
+    expect(withoutPastes("a <pasted-text><pasted-text>inner</pasted-text>OUTER-TAIL</pasted-text> b")).toBe("a [pasted text] b");
+    expect(withoutPastes("a </pasted-text> b <pasted-text>x</pasted-text>")).toBe("a </pasted-text> b [pasted text]");
     const openers = "<pasted-text ".repeat(20_000);
     const started = performance.now();
     expect(withoutPastes(openers)).toBe(openers);
