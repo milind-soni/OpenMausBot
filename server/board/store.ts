@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { z } from "zod";
 
-import { BOARD_LIMITS, type BoardItem } from "../../shared/board.ts";
+import { BOARD_LABEL_KEY, BOARD_LIMITS, type BoardItem } from "../../shared/board.ts";
 import { writeFileAtomic } from "../atomic.ts";
 
 export const BOARD_FILE = "board.json";
@@ -15,13 +15,14 @@ const itemSchema = z.looseObject({
   title: z.string().min(1).max(BOARD_LIMITS.titleMax),
   state: z.enum(["waiting", "ready", "working", "needs_person", "done", "failed", "cancelled"]),
   needs: z.array(id).max(BOARD_LIMITS.needsMax),
-  labels: z.record(z.string(), z.string()),
+  labels: z.record(z.string().regex(BOARD_LABEL_KEY), z.string().max(BOARD_LIMITS.labelValueMax))
+    .refine((labels) => Object.keys(labels).length <= BOARD_LIMITS.labelsMax, "at most 12 labels"),
   forBotId: id.optional(),
   forPerson: z.object({ key: id, name: z.string().max(200) }).optional(),
   forDepartment: z.string().max(200).optional(),
   holder: z.object({ botId: id, since: z.number() }).optional(),
   attempts: z.number().int().min(0),
-  question: z.object({ text: z.string(), askedAt: z.number(), person: z.string().optional(), name: z.string().optional() }).optional(),
+  question: z.object({ text: z.string().max(BOARD_LIMITS.questionMax), askedAt: z.number(), person: z.string().max(200).optional(), name: z.string().max(200).optional() }).optional(),
   later: z.object({ at: z.number(), note: z.string() }).optional(),
   laterCount: z.number().int().min(0).optional(),
   result: z.string().optional(),

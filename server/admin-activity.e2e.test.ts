@@ -7,11 +7,13 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { SessionRegistry } from "./sessions.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
-import { workerPort } from "./testing/worker-port.ts";
+import { freePortBlock } from "./testing/ports.ts";
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
-const PORT = workerPort(28800, 10_000);
-const BASE = `http://127.0.0.1:${PORT}`;
+// Probed when the server starts, below every OS's ephemeral range: an unprobed pick in 28800-38800 could land on a port a
+// client connection already held (Linux hands those out from 32768), and the server then never came up.
+let PORT = 0;
+let BASE = "";
 const posixOnly = describe.skipIf(process.platform === "win32");
 const BOSS = "boss@example.test";
 const ADA = "ada@example.test";
@@ -42,6 +44,8 @@ const api = async (method: string, path: string, body?: unknown, as?: string, ex
 };
 
 async function start() {
+  PORT = await freePortBlock([0, 1]);
+  BASE = `http://127.0.0.1:${PORT}`;
   child = spawn(process.execPath, [join(SERVER_DIR, "index.ts")], {
     cwd: join(SERVER_DIR, ".."),
     env: {

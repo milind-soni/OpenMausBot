@@ -59,6 +59,9 @@
   overflow-wrap: break-word;
   color: var(--color-ink);
 }
+.mention-editor-mirror, .mention-editor-ghost {
+  border-color: transparent;
+}
 .mention-editor textarea {
   position: relative;
   color: transparent;

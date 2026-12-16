@@ -593,7 +593,7 @@ export const CLIENT_ALLOW: ReadonlyArray<{
   { methods: ["PATCH", "DELETE"], path: /^\/api\/board\/items\/[\w-]+$/ },
   // Slack for Clouds: the Admin calls these with the member's own session, and the handler answers each as that member
   // alone, on a personal Cloud its owner alone (routes/team-slack.ts); off a Cloud they answer 404
-  { methods: ["GET"], path: /^\/api\/slack\/team\/bots$/ },
+  { methods: ["GET"], path: /^\/api\/slack\/team\/(?:bots|capabilities)$/ },
   // Skill Burgers: the routes check who may change which (a bot's own: its editors; every chat: an admin).
   { methods: ["GET", "POST"], path: /^\/api\/skill-burgers$/ },
   // A name is lowercase letters, digits and single hyphens (shared/skill-md.ts). This path is still percent-encoded while
