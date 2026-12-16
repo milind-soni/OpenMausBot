@@ -1,3 +1,5 @@
+import { ThreadPresenceFaces } from "../TeamPresence";
+import { openInboxWork } from "@/state/inbox";
 import { groupDisplayName } from "@/lib/group-name";
 import { useMemo, useRef, useState } from "react";
 import { Check, Copy, Download, MoreHorizontal, Search, Timer, UserCheck } from "lucide-react";
@@ -101,14 +103,15 @@ export function ThreadPanelHeading({ group, task, messages, working, work, onClo
         ? <p data-thread-closed="" className="truncate text-[12px] leading-4 text-ink-tertiary">
           {t("room.thread.closedBy", { name: closer.name, when: threadUpdatedLabel(closer.at, now) })}
           {task.owner && <> · <span data-thread-owner={task.owner.id}>{t("room.thread.owner", { name: task.owner.name })}</span></>}
-          {work && <> · <span data-thread-work={work.kind} className={WORK_INK[work.kind]}>{work.label}</span></>}
+          {work && <> · <button type="button" data-thread-work={work.kind} title={t("home.view")} className={WORK_INK[work.kind] + " hover:underline"} onClick={() => openInboxWork({ threadId: task.threadId })}>{work.label}</button></>}
         </p>
         : <p className="truncate text-[12px] leading-4 text-ink-secondary">
           <span dir="auto">{groupDisplayName(group)}</span>
           {task.owner && <> · <span data-thread-owner={task.owner.id}>{t("room.thread.owner", { name: task.owner.name })}</span></>}
-          {work && <> · <span data-thread-work={work.kind} className={WORK_INK[work.kind]}>{work.label}</span></>}
+          {work && <> · <button type="button" data-thread-work={work.kind} title={t("home.view")} className={WORK_INK[work.kind] + " hover:underline"} onClick={() => openInboxWork({ threadId: task.threadId })}>{work.label}</button></>}
         </p>}
     </div>
+    {teamPeople?.presence && <ThreadPresenceFaces threadId={task.threadId} />}
     {closer && <button type="button" data-thread-reopen="" className="ui-button ui-button-sm shrink-0" onClick={() => actions.onSetClosed(task, false)}>{t("task.reopenThread")}</button>}
     <button ref={moreRef} type="button" aria-label={t("task.actions", { title })} title={t("task.actions", { title })} aria-expanded={Boolean(menu)}
       className="ui-icon-button shrink-0"
