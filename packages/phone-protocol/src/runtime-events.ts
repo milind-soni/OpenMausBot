@@ -185,7 +185,7 @@ export type RuntimeEvent = RuntimeEventBase &
          * summary, tool title, or argv. Absent when either value is unknown. */
         command?: { command: string; cwd: string };
         /** The shell command line exactly as the engine sent it, even when `command` is absent for want of a cwd.
-         * Read only by the safety floor; no grant is ever made from it, and like `command` it is never broadcast. */
+         * Used by the safety floor and repeat counter. Never broadcast or used to grant permission. */
         commandLine?: string;
         /** The files a read tool's ask reads (absolute): a request that reads only the bot's own files is answered
          * without the person. Like `command`, never broadcast. */

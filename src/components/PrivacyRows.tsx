@@ -32,7 +32,7 @@ export function OffTheGridRow() {
 
 const useOffTheGrid = () => useStoreSelector((s) => s.config?.privacy?.offTheGrid === true);
 
-/** "Share usage data and fetch website icons": this page's own choice, and the server's for whoever may change its settings. */
+/** "Share usage data": this page's own choice, and the server's for whoever may change its settings. */
 export function UsageDataRow() {
   const on = useUsageDataOn();
   const canSave = useOwnerOrAdmin() === true;
