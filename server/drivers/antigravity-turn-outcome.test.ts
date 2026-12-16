@@ -242,6 +242,8 @@ describe("watchAntigravityPromptOutcome", () => {
       .toMatchObject({ acpUsageLimit: true, facts: { limitResetsAt: 282_000 } });
     expect(antigravityTurnFailure(NAME, "end_turn", step(errorText("Error 502, Message: Bad gateway., Status: 502 Bad Gateway, Details: []")), 0))
       .toMatchObject({ acpUsageLimit: false, acpSessionFailure: true, message: expect.stringContaining("temporary server problem (HTTP 502") });
+    // A typed refusal is the SDK's exhausted quota: a short retry delay beside it does not make it a rate limit.
+    expect(antigravityTurnFailure(NAME, "refusal", step(RATE_LIMIT_ERROR), 0)).toMatchObject({ acpUsageLimit: true, facts: { limitResetsAt: 42_000 } });
   });
 
   it("names the allowance that ran out, not the whole Antigravity account", () => {

@@ -169,12 +169,12 @@ export function antigravityLimitFacts(model: string | undefined, known: Iterable
   return { limit: "model", limitModels: [...new Set([model, ...[...known].filter((id) => antigravityQuotaFamily(id) === family)])] };
 }
 
-function usageLimit(provider: string, text: string, now: number, timeZone?: string, model?: string): AcpReportedFailure {
+function usageLimit(provider: string, text: string, now: number, timeZone?: string, model?: string, exhausted = false): AcpReportedFailure {
   const resetsAt = resetAtFrom(text, now);
   const allowance = antigravityAllowanceLabel(model);
   // A 429 whose wait is shorter than an engine retries on its own is a per-minute rate limit, not an exhausted
-  // quota: an account with tokens left must not be told its usage limit is used up (issue 9818).
-  const limit = QUOTA_EXHAUSTED.test(text) || resetsAt === undefined || resetsAt - now > limitQuietMs();
+  // quota: an account with tokens left must not be told its usage limit is used up.
+  const limit = exhausted || QUOTA_EXHAUSTED.test(text) || resetsAt === undefined || resetsAt - now > limitQuietMs();
   const failure = engineFailure(provider, "", { kind: limit ? "usage_limit" : "rate_limit", status: null, resetsAt, timeZone, ...(allowance ? { allowance } : {}) })!;
   return new AcpReportedFailure({ ...failure, ...(resetsAt === undefined ? {} : { limitResetsAt: resetsAt }) }, limit);
 }
@@ -209,7 +209,7 @@ export function antigravityTurnFailure(
   if (errorText === undefined && stopReason !== "refusal") return undefined;
   const text = errorText ?? "";
   const apiError = API_ERROR.exec(text) ?? statusError(text);
-  if (stopReason === "refusal" || QUOTA_EXHAUSTED.test(text)) return restarting(usageLimit(provider, text, now, timeZone, model));
+  if (stopReason === "refusal" || QUOTA_EXHAUSTED.test(text)) return restarting(usageLimit(provider, text, now, timeZone, model, true));
   if (INVALID_THINKING_SIGNATURE.test(text) || UNDECODABLE_MEDIA.test(text)) return brokenSession(provider);
   if (apiError === null) return restarting(new AcpReportedFailure(engineFailure(provider, "", { kind: "refused", status: null })!, false));
   const [, httpStatus, message, status] = apiError;
