@@ -237,7 +237,7 @@ test("a helper that cannot be found or built is asked for again later", async ()
 });
 
 function harness({ flag = true, available = true, trusted = false, localVoice = null, speech = null } = {}) {
-  const h = { requests: [], windows: [], opened: 0, logs: [], links: [], external: [], screenPane: 0, trusted, available, flag, tmp: mkdtempSync(path.join(os.tmpdir(), "omb-point-harness-")) };
+  const h = { requests: [], windows: [], opened: 0, logs: [], links: [], external: [], screenPane: 0, menus: 0, trusted, available, flag, tmp: mkdtempSync(path.join(os.tmpdir(), "omb-point-harness-")) };
   const { spawn, spawned } = fakeSpawn();
   const clock = fakeTimers();
   h.spawned = spawned;
@@ -287,7 +287,7 @@ function harness({ flag = true, available = true, trusted = false, localVoice = 
     openLink: link => h.links.push(link),
     openExternal: link => h.external.push(link),
     openScreenRecording: () => { h.screenPane += 1; },
-    tmpdir: h.tmp, env: {}, packaged: true,
+    tmpdir: h.tmp, env: {}, packaged: true, changed: () => { h.menus += 1; },
     ...(localVoice ? { localVoice, speech: speech ?? { start() {}, stop() {}, finish() {}, busy: () => false } } : {}),
   });
   h.helper = () => spawned.at(-1)?.proc;
@@ -332,6 +332,28 @@ test("the flag is read again while this computer's server is starting, then only
   assert.equal(h.requests.length, 10);
   assert.equal(h.spawned.length, 1);
   assert.equal(h.clock.timers.length, 0);
+  h.point.close();
+});
+
+test("the app's menu offers Point at something only while Show and tell runs, and it shows the crosshair without the keys", async () => {
+  const h = harness({ flag: false });
+  h.point.start();
+  await settle();
+  assert.equal(h.point.running(), false);
+  assert.equal(h.menus, 0, "the menu is not built again for nothing");
+  h.point.pointAt();
+  assert.equal(h.spawned.length, 0);
+  await h.point.set(true);
+  await settle();
+  assert.equal(h.point.running(), true);
+  assert.equal(h.menus, 1);
+  h.point.pointAt();
+  assert.deepEqual(JSON.parse(h.helper().written.at(-1)), { type: "point-at" });
+  h.available = false;
+  h.point.refresh();
+  await settle();
+  assert.equal(h.point.running(), false);
+  assert.equal(h.menus, 2, "going away takes it off the menu");
   h.point.close();
 });
 
