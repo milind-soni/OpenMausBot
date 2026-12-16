@@ -45,6 +45,9 @@ export interface BotSkillsRouteDeps {
 export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
   const { store, cfg, listBotSkills, readBotSkillFile, toggleWorkspaceSkill, stagedSkillListing, team } = deps;
   return async ({ req, res, url, path, method, json, readBody, auth }) => {
+    if (method === "GET" && path === "/api/skills") {
+      return json(res, 404, { error: "Use GET /api/bots/<bot-id>/skills to list a bot's skills." });
+    }
     let m: RegExpMatchArray | null = null;
     // Imports land DISABLED: a person enables one after reading SKILL.md and its scan warnings.
     m = path.match(/^\/api\/bots\/([\w-]+)\/skill-template$/);

@@ -132,8 +132,9 @@ export function hermesAcpModelId(
     return `custom:${inject.host}:${inject.model}`;
   }
   // Hermes' own ACP ids are `<provider>:<model>` (`openrouter:qwen/qwen3.8-max`), forwarded untouched.
+  // Some catalogs suffix a context size in brackets (`<provider>:claude-opus-5-5[1m]`); brackets are part of the id.
   const native = typeof modelId === "string" ? modelId.trim() : "";
-  if (native && !native.includes(INJECT_SEP) && /^[a-z0-9_-]+:[\w./:+@-]+$/i.test(native)) return native;
+  if (native && !native.includes(INJECT_SEP) && /^[a-z0-9_-]+:[\w./:+@[\]-]+$/i.test(native)) return native;
   return null;
 }
 
