@@ -17,7 +17,7 @@ export const PRIMARY_WIDE = `${PRIMARY} ui-button-lg w-full`;
 export const QUIET_WIDE = `${QUIET} ui-button-lg w-full`;
 export const ACTIONS = "flex flex-wrap items-center justify-end gap-2";
 export const LINK = "rounded-sm text-[13px] font-medium text-ink underline decoration-ink/30 underline-offset-[3px] hover:decoration-ink disabled:opacity-50";
-export const FIELD = "h-9 w-full rounded-[8px] border border-ink/15 bg-transparent px-3 text-[14px] text-ink outline-none transition-[border-color] duration-150 placeholder:text-ink-tertiary disabled:opacity-60 motion-reduce:transition-none";
+export const FIELD = "h-9 w-full rounded-[8px] border border-ink/15 bg-transparent px-3 text-[14px] text-ink outline-none focus:border-ink/60 transition-[border-color] duration-150 placeholder:text-ink-tertiary disabled:opacity-60 motion-reduce:transition-none";
 const TAG = "inline-flex min-h-5 items-center gap-1 rounded-full bg-ink/[0.06] px-2 text-[12px] font-medium leading-4 text-ink-secondary";
 
 export function Heading({ title, sub }: { title: string; sub?: ReactNode }) {
@@ -49,7 +49,7 @@ export function StepMark({ state, size = 20 }: { state: "done" | "now" | "next";
 export function Checklist({ items, label }: { label?: string; items: Array<{ key: string; state: "done" | "now" | "next"; title: string; detail?: string | null }> }) {
   return <ol aria-label={label} className="flex flex-col gap-0.5">
     {items.map(item => <li key={item.key} aria-current={item.state === "now" ? "step" : undefined}
-      className={cn("grid grid-cols-[20px_minmax(0,1fr)] items-start gap-3 rounded-[12px] px-3 py-2.5", item.state === "now" && "bg-ink/[0.04]")}>
+      className={cn("cloud-checklist-row grid grid-cols-[20px_minmax(0,1fr)] items-start gap-3 rounded-[12px] px-3 py-2.5", item.state === "now" && "bg-ink/[0.04]")}>
       <StepMark state={item.state} />
       <span className="min-w-0">
         <span className={cn("block text-[14px] leading-5", item.state === "next" ? "text-ink-secondary" : "text-ink")}>{item.title}</span>
@@ -62,7 +62,7 @@ export function Checklist({ items, label }: { label?: string; items: Array<{ key
 export function ProgressBar({ value, label }: { value: number; label: string }) {
   const percent = Math.round(Math.max(0, Math.min(1, value)) * 100);
   return <div role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} className="h-1 overflow-hidden rounded-full bg-ink/10">
-    <div className="h-full rounded-full bg-ink transition-[width] duration-500 ease-out motion-reduce:transition-none" style={{ width: `${percent}%` }} />
+    <div className="ui-progress-value h-full rounded-full bg-ink" style={{ transform: `scaleX(${percent / 100})` }} />
   </div>;
 }
 

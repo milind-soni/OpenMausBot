@@ -3,7 +3,7 @@ import { Children, isValidElement, type ReactElement, type ReactNode } from "rea
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { closeEdges, setEdgePin } from "@/lib/edge-pull";
 
-const fixture = vi.hoisted(() => ({ values: [] as unknown[], index: 0, admin: true as boolean | null, team: false, state: {} as Record<string, unknown>, dispatch: vi.fn() }));
+const fixture = vi.hoisted(() => ({ values: [] as unknown[], index: 0, admin: true as boolean | null, team: false, advanced: false, state: {} as Record<string, unknown>, dispatch: vi.fn() }));
 vi.mock("react", async (original) => ({
   ...await original<typeof import("react")>(),
   useState: (initial: unknown) => {
@@ -34,7 +34,7 @@ vi.mock("./DesktopCapabilities", async () => {
   return { useDesktopCapabilities: () => ({ capabilities: initialDesktopCapabilities() }), windowFramed: () => false };
 });
 vi.mock("@/lib/thread-preferences", () => ({ useShowThreads: () => true }));
-vi.mock("@/lib/interface-mode", () => ({ useAdvancedMode: () => false, setAdvancedMode: () => {} }));
+vi.mock("@/lib/interface-mode", () => ({ useAdvancedMode: () => fixture.advanced, setAdvancedMode: () => {} }));
 vi.mock("@/state/store-select", async (importOriginal) => (await import("@/testing/plain-store-select")).plainStoreSelect(await importOriginal()));
 vi.mock("@/state/store", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/state/store")>();
@@ -86,9 +86,14 @@ describe("the sidebar's + menu", () => {
     for (const admin of [true, null]) expect(plusMenu(admin)).toEqual(["New bot", "New group chat", "Add department", "Templates", "Import…"]);
   });
 
-  it("offers a team's User a new bot of their own, and departments, templates and Import… only to its admins", () => {
+  it("offers a team's User a new bot of their own, and departments, templates and Import… only to its admins in Advanced", () => {
     expect(plusMenu(false, true)).toEqual(["New bot", "New group chat"]);
-    expect(plusMenu(true, true)).toEqual(["New bot", "New group chat", "Add department", "Templates", "Import…"]);
+    expect(plusMenu(true, true), "Simple keeps a team's + menu to bots and chats").toEqual(["New bot", "New group chat"]);
+    fixture.advanced = true;
+    try {
+      expect(plusMenu(false, true)).toEqual(["New chat", "New bot", "New group chat"]);
+      expect(plusMenu(true, true)).toEqual(["New chat", "New bot", "New group chat", "Add department", "Templates", "Import…"]);
+    } finally { fixture.advanced = false; }
   });
 
   it("makes the new bot where the person is, as before", () => {
