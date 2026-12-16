@@ -40,6 +40,18 @@ const SHUTDOWN_DRAIN_MS = 10_000;
 const SHUTDOWN_KILL_GRACE_MS = 2_000;
 const MAX_TOOL_OUTPUT = 4_000;
 
+export function cleanupMuseTempDir(
+  dir: string,
+  remove: typeof rmSync = rmSync,
+  warn: (message: string, error: unknown) => void = (message, error) => console.warn(message, error),
+): void {
+  try {
+    remove(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  } catch (error) {
+    warn(`[muse-code] Failed to remove temp directory ${dir}:`, error);
+  }
+}
+
 // Muse's catalog for a signed-in account (`model/list`), until the live list answers.
 const DEFAULT_MODELS: ModelCatalog = {
   default: "muse-wonder-1.0",
@@ -346,7 +358,7 @@ export const MuseCodeDriver: ProviderDriver<MuseConfig> = {
         catalogError = error instanceof Error ? error.message : String(error);
       } finally {
         await host?.close().catch(() => {});
-        if (cwd) rmSync(cwd, { recursive: true, force: true });
+        if (cwd) cleanupMuseTempDir(cwd);
       }
     };
 

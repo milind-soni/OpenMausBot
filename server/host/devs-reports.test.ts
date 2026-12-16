@@ -355,7 +355,7 @@ describe("a message that tags @devs", () => {
   });
 });
 
-describe("with \"Share usage data and fetch website icons\" off", () => {
+describe("with \"Share usage data\" off", () => {
   it("sends nothing for @devs and says so plainly in the chat, with a link to the switch", async () => {
     const fx = fixture({ allowed: () => false, profileEmail: "ada@example.com" });
     fx.person("scout-main", "@devs the send button froze");

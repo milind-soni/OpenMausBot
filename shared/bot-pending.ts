@@ -6,3 +6,8 @@ export interface BotPendingItem {
   text: string;
   at: number;
 }
+
+/** A pending item on the Automations calendar, which shows every bot's at once. */
+export interface PendingOnCalendar extends BotPendingItem {
+  botId: string;
+}

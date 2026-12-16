@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { COPY_FEEDBACK_MS, WEB_WRITE_TIMEOUT_MS, copyText, createCopyFeedback, type CopyFeedback, type CopyResult } from "./copy-text";
+import { COPY_FEEDBACK_MS, WEB_WRITE_TIMEOUT_MS, copyRichText, copyText, createCopyFeedback, type CopyFeedback, type CopyResult } from "./copy-text";
 
 const setEnv = (writeText: ((t: string) => Promise<void>) | undefined, bridge?: (t: string) => Promise<boolean>) => {
   vi.stubGlobal("navigator", writeText ? { clipboard: { writeText } } : {});
@@ -81,6 +81,44 @@ describe("copyText", () => {
     expect(await copyText("  \n ")).toBe("empty");
     expect(writeText).not.toHaveBeenCalled();
     expect(bridge).not.toHaveBeenCalled();
+  });
+});
+
+describe("copyRichText", () => {
+  it("writes text/html and text/plain blobs when ClipboardItem is supported", async () => {
+    const write = vi.fn(async () => {});
+    const items: Record<string, Blob>[] = [];
+    class FakeClipboardItem {
+      constructor(data: Record<string, Blob>) {
+        items.push(data);
+      }
+    }
+    vi.stubGlobal("navigator", { clipboard: { write, writeText: vi.fn(async () => {}) } });
+    vi.stubGlobal("ClipboardItem", FakeClipboardItem);
+
+    expect(await copyRichText("Col\r\nVal", "<table><tbody><tr><td>Val</td></tr></tbody></table>")).toBe("copied");
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(await items[0]!["text/html"]!.text()).toBe("<table><tbody><tr><td>Val</td></tr></tbody></table>");
+    expect(await items[0]!["text/plain"]!.text()).toBe("Col\r\nVal");
+  });
+
+  it("falls back to copyText plain text when rich clipboard write is unavailable or rejects", async () => {
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    vi.stubGlobal("ClipboardItem", undefined);
+    expect(await copyRichText("Col\r\nVal", "<table></table>")).toBe("copied");
+    expect(writeText).toHaveBeenCalledWith("Col\r\nVal");
+
+    writeText.mockClear();
+    class FakeClipboardItem {
+      constructor(_data: Record<string, Blob>) {}
+    }
+    vi.stubGlobal("ClipboardItem", FakeClipboardItem);
+    vi.stubGlobal("navigator", { clipboard: { write: async () => { throw new Error("not allowed"); }, writeText } });
+    expect(await copyRichText("Col\r\nVal", "<table></table>")).toBe("copied");
+    expect(writeText).toHaveBeenCalledWith("Col\r\nVal");
+
+    expect(await copyRichText("  ", "<table></table>")).toBe("empty");
   });
 });
 

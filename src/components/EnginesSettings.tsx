@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { useEngineFocus } from "@/lib/engine-focus";
+import { finishEngineFocus, useEngineFocus } from "@/lib/engine-focus";
 import { Check, Loader2, RefreshCw, TriangleAlert } from "lucide-react";
 
 import { api, type InstanceInfo } from "@/state/store";
@@ -539,8 +539,10 @@ function SimpleEngines({ rows, isReady, renderEngine, more, accountsOnly = false
   const [opened, setOpened] = useState<string | null>(null);
   const focus = useEngineFocus();
   useEffect(() => {
-    const asked = focus && rows.find((instance) => instance.instanceId === focus.instanceId);
-    if (!asked) return;
+    if (!focus) return;
+    const asked = rows.find((instance) => instance.instanceId === focus.instanceId);
+    // An AI with no row here (hidden, or an account its provider's row stands for) is not asked for again later.
+    if (!asked) return finishEngineFocus(focus);
     setOpened(asked.instanceId);
     if (!more.open && !main.includes(asked)) more.onToggle();
     // Only a new request opens a provider: the person's own folding afterwards stands.
