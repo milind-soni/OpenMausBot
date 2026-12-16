@@ -7,7 +7,7 @@ import { CHECKPOINTS_DIR, diffWorkingTree, prime, release, snapshot } from "./ch
 import { isKept, keep, putBack } from "./checkpoints-keep.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 
-const hooks = vi.hoisted(() => ({ mode: "large", checked: 0, listings: 0, onListing: null as null | (() => void), onStat: null as null | (() => Promise<void>), active: 0, peak: 0, scanSpawned: false, scanTimeout: null as null | (() => void) }));
+const hooks = vi.hoisted(() => ({ mode: "large", target: "untracked", checked: 0, listings: 0, onListing: null as null | (() => void), onStat: null as null | (() => Promise<void>), active: 0, peak: 0, scanSpawned: false, scanTimeout: null as null | (() => void) }));
 const paddingPath = Array.from({ length: 12 }, () => "x".repeat(249)).join("/");
 
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -28,7 +28,9 @@ vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:child_process")>();
   const spawn = ((...args: Parameters<typeof actual.spawn>) => {
     const command = args[1] as string[];
-    if (args[0] !== "git" || command.length !== 4 || command[0] !== "ls-files" || !command.includes("--others")) return actual.spawn(...args);
+    const matches = hooks.target === "untracked" ? command.length === 4 && command.includes("--others") : command.length === 3 && command.includes("--cached");
+    if (args[0] !== "git" || command[0] !== "ls-files" || !matches) return actual.spawn(...args);
+    if (hooks.mode === "real") return actual.spawn(...args);
     hooks.listings += 1;
     hooks.scanSpawned = true;
     const script = hooks.mode === "large" ? `
@@ -53,7 +55,7 @@ vi.mock("node:child_process", async (importOriginal) => {
 
 const scratch: string[] = [];
 afterAll(async () => { for (const cwd of scratch) await removeTempDir(cwd); });
-afterEach(() => { hooks.mode = "large"; hooks.checked = 0; hooks.listings = 0; hooks.onListing = null; hooks.onStat = null; hooks.active = 0; hooks.peak = 0; hooks.scanSpawned = false; hooks.scanTimeout = null; vi.restoreAllMocks(); });
+afterEach(() => { hooks.mode = "large"; hooks.target = "untracked"; hooks.checked = 0; hooks.listings = 0; hooks.onListing = null; hooks.onStat = null; hooks.active = 0; hooks.peak = 0; hooks.scanSpawned = false; hooks.scanTimeout = null; vi.restoreAllMocks(); });
 
 function workspace() {
   const cwd = mkdtempSync(join(tmpdir(), "omb-listing-"));
@@ -165,4 +167,85 @@ describe("streamed untracked paths", () => {
     expect(await snapshot(bot, cwd, "retry")).toMatch(/^[0-9a-f]{40}$/);
     await release(bot, cwd, "drain");
   });
+});
+
+
+describe("scan failure isolation", () => {
+  it.each(["snapshot", "prime", "diff", "putBack"].flatMap((operation) => ["abort", "EACCES"].map((failure) => ({ operation, failure }))))("recovers from $failure in $operation without losing kept history", async ({ operation, failure }) => {
+    hooks.mode = "real";
+    const { cwd, bot, sparse } = workspace();
+    const hash = await snapshot(bot, cwd, "saved");
+    expect(await keep(bot, cwd, "saved", hash!)).toBe(true);
+    sparse("new-large");
+    const controller = new AbortController();
+    hooks.onStat = async () => {
+      if (failure === "abort") controller.abort();
+      throw Object.assign(new Error("metadata unavailable"), { code: "EACCES" });
+    };
+    if (operation === "snapshot") for (let attempt = 0; attempt < 4; attempt++) expect(await snapshot(bot, cwd, "failed", controller.signal)).toBeNull();
+    if (operation === "prime") expect(await prime(bot, cwd, controller.signal)).toBe(false);
+    if (operation === "diff") expect(await diffWorkingTree(bot, cwd, hash!, controller.signal)).toBeNull();
+    if (operation === "putBack") expect(await putBack(bot, "saved", "undo", ["source.txt"], { signal: controller.signal })).toEqual({ ok: false, reason: "failed" });
+    hooks.onStat = null;
+    expect(await isKept(bot, "saved")).toBe(true);
+    writeFileSync(join(cwd, "source.txt"), "edited");
+    expect(await putBack(bot, "saved", "recovered", ["source.txt"])).toEqual({ ok: true });
+    expect(readFileSync(join(cwd, "source.txt"), "utf8")).toBe("source");
+    expect(await snapshot(bot, cwd, "recovered")).toMatch(/^[0-9a-f]{40}$/);
+    await release(bot, cwd, "drain");
+  });
+
+  it("handles rejected metadata after cancellation without an unhandled rejection", async () => {
+    hooks.mode = "metadata";
+    const { cwd, bot } = workspace();
+    const controller = new AbortController();
+    let enter!: () => void, reject!: (error: Error) => void;
+    const entered = new Promise<void>((resolve) => { enter = resolve; });
+    const metadata = new Promise<void>((_, rejectPromise) => { reject = rejectPromise; });
+    hooks.onStat = () => { enter(); return metadata; };
+    const capture = snapshot(bot, cwd, "cancelled metadata", controller.signal);
+    await entered;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(hooks.active).toBe(4);
+    controller.abort();
+    expect(await capture).toBeNull();
+    hooks.onStat = null;
+    reject(new Error("late metadata rejection"));
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    hooks.mode = "real";
+    expect(await snapshot(bot, cwd, "after late rejection")).toMatch(/^[0-9a-f]{40}$/);
+    await release(bot, cwd, "drain");
+  });
+});
+
+
+it.each(["snapshot", "prime", "diff", "putBack"])("keeps history usable when staged omission verification times out during %s", async (operation) => {
+  hooks.mode = "real";
+  const { cwd, bot, sparse } = workspace();
+  sparse("omitted");
+  const hash = await snapshot(bot, cwd, "saved");
+  expect(await keep(bot, cwd, "saved", hash!)).toBe(true);
+  const realTimeout = globalThis.setTimeout;
+  vi.spyOn(globalThis, "setTimeout").mockImplementation(((callback: () => void, delay?: number) => {
+    if (hooks.scanSpawned && delay === 120_000) {
+      hooks.scanSpawned = false;
+      hooks.scanTimeout = callback;
+    }
+    return realTimeout(callback, delay);
+  }) as typeof setTimeout);
+  hooks.target = "staged";
+  hooks.mode = "held";
+  hooks.onListing = () => hooks.scanTimeout!();
+  if (operation === "snapshot") for (let attempt = 0; attempt < 4; attempt++) expect(await snapshot(bot, cwd, "timeout")).toBeNull();
+  if (operation === "prime") expect(await prime(bot, cwd)).toBe(false);
+  if (operation === "diff") expect(await diffWorkingTree(bot, cwd, hash!)).toBeNull();
+  if (operation === "putBack") expect(await putBack(bot, "saved", "undo", ["source.txt"])).toEqual({ ok: false, reason: "failed" });
+  hooks.mode = "real";
+  hooks.onListing = null;
+  expect(await isKept(bot, "saved")).toBe(true);
+  writeFileSync(join(cwd, "source.txt"), "edited");
+  expect(await putBack(bot, "saved", "recovered", ["source.txt"])).toEqual({ ok: true });
+  expect(readFileSync(join(cwd, "source.txt"), "utf8")).toBe("source");
+  expect(await snapshot(bot, cwd, "recovered")).toMatch(/^[0-9a-f]{40}$/);
+  await release(bot, cwd, "drain");
 });

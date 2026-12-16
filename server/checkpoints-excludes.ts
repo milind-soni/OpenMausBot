@@ -1,6 +1,7 @@
 import { lstatSync, readFileSync } from "node:fs";
 import { lstat } from "node:fs/promises";
 import { join, sep } from "node:path";
+import { UntrackedScanError, runGitPaths } from "./checkpoints-paths.ts";
 
 const CACHE_TAG = "CACHEDIR.TAG";
 export const MAX_UNTRACKED_FILE_BYTES = 100 * 1024 * 1024;
@@ -26,30 +27,85 @@ function cacheDirsIn(cwd: string, listing: string): string[] {
   return [...dirs].sort();
 }
 
-export async function oversizedFile(cwd: string, path: Buffer): Promise<boolean> {
+export type ExcludedFile = { path: Buffer; fingerprint?: string };
+
+async function oversizedEntry(cwd: string, path: Buffer): Promise<ExcludedFile | undefined> {
   try {
-    const stat = await lstat(Buffer.concat([Buffer.from(cwd + sep), path]));
-    return stat.isFile() && stat.size > MAX_UNTRACKED_FILE_BYTES;
+    const stat = await lstat(Buffer.concat([Buffer.from(cwd + sep), path]), { bigint: true });
+    return stat.isFile() && stat.size > MAX_UNTRACKED_FILE_BYTES
+      ? { path: Buffer.from(path), fingerprint: [stat.size, stat.mtimeNs, stat.ctimeNs, stat.ino].join(":") } : undefined;
   } catch (error) {
-    if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return false;
+    if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return undefined;
     throw error;
   }
 }
 
+export async function oversizedFile(cwd: string, path: Buffer): Promise<boolean> {
+  return (await oversizedEntry(cwd, path)) !== undefined;
+}
+
+export async function untrackedExcludes(cwd: string, env: NodeJS.ProcessEnv, includeOversized: readonly string[], signal?: AbortSignal, known: readonly Buffer[] = []): Promise<ExcludedFile[]> {
+  const paths = new Map<string, ExcludedFile>();
+  const included = new Set(includeOversized.map((path) => Buffer.from(path).toString("hex")));
+  try {
+    await runGitPaths(["ls-files", "--others", "--exclude-standard", "-z"], cwd, env, async (path) => {
+      if (path.includes(10) || path.includes(13) || included.has(path.toString("hex"))) return;
+      const entry = await oversizedEntry(cwd, path);
+      if (entry) paths.set(path.toString("hex"), entry);
+    }, signal, known.filter((path) => path[path.length - 1] !== 47));
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    throw new UntrackedScanError(error instanceof Error ? error.message : String(error));
+  }
+  return [...paths.values()].sort((a, b) => Buffer.compare(a.path, b.path));
+}
+
 export function checkpointExcludes(cwd: string, tags: string, untracked: readonly Buffer[], known: readonly Buffer[] = []): Buffer[] {
   const paths = new Map<string, Buffer>(cacheDirsIn(cwd, tags).map((path) => [Buffer.from(path).toString("hex"), Buffer.from(path)]));
-  for (const path of untracked) paths.set(path.toString("hex"), path);
+  for (const path of untracked) {
+    if (!path.includes(10) && !path.includes(13)) paths.set(path.toString("hex"), path);
+  }
   for (const path of known) {
     if (path[path.length - 1] === 47 && cacheTagged(cwd, path.toString("utf8"))) paths.set(path.toString("hex"), path);
   }
   return [...paths.values()].sort(Buffer.compare);
 }
 
-export function excludedFromMessage(message: string): Buffer[] {
+export function excludedFromMessage(message: string): ExcludedFile[] {
   const encoded = /^Checkpoint-Excluded: ([A-Za-z0-9+/=]+)$/m.exec(message)?.[1];
-  return encoded ? Buffer.from(encoded, "base64").toString("ascii").split("\n").filter(Boolean).map((path) => Buffer.from(path, "hex")) : [];
+  if (!encoded) return [];
+  const decoded = Buffer.from(encoded, "base64").toString("utf8");
+  let records: unknown;
+  try { records = decoded.startsWith("[") ? JSON.parse(decoded) : decoded.split("\n").filter(Boolean); } catch { return []; }
+  if (!Array.isArray(records)) return [];
+  return records.flatMap((record: unknown) => {
+    const path = typeof record === "string" ? record : (record as { path?: unknown } | null)?.path;
+    const fingerprint = typeof record === "object" && record !== null ? (record as { fingerprint?: unknown }).fingerprint : undefined;
+    if (typeof path !== "string" || !/^(?:[0-9a-f]{2})+$/.test(path)) return [];
+    const bytes = Buffer.from(path, "hex");
+    if (bytes.includes(0) || bytes.includes(10) || bytes.includes(13)) return [];
+    return [{ path: bytes, ...(typeof fingerprint === "string" && /^\d+:-?\d+:-?\d+:\d+$/.test(fingerprint) ? { fingerprint } : {}) }];
+  });
 }
 
-export function excludedMessage(paths: readonly Buffer[]): string {
-  return paths.length ? `\n\nCheckpoint-Excluded: ${Buffer.from(paths.map((path) => path.toString("hex")).join("\n")).toString("base64")}` : "";
+export function excludedMessage(paths: readonly ExcludedFile[]): string {
+  return paths.length ? `\n\nCheckpoint-Excluded: ${Buffer.from(JSON.stringify(paths.map(({ path, fingerprint }) => ({ path: path.toString("hex"), fingerprint })))).toString("base64")}` : "";
+}
+
+export function changedExclusions(before: readonly ExcludedFile[], after: readonly ExcludedFile[]): Set<string> {
+  const previous = new Map(before.map(({ path, fingerprint }) => [path.toString("hex"), fingerprint]));
+  const current = new Map(after.map(({ path, fingerprint }) => [path.toString("hex"), fingerprint]));
+  return new Set([...previous.keys(), ...current.keys()].filter((path) => !previous.has(path) || !current.has(path) || previous.get(path) !== current.get(path)));
+}
+
+export async function removeStagedExclusions(cwd: string, env: NodeJS.ProcessEnv, excluded: ExcludedFile[], signal?: AbortSignal): Promise<ExcludedFile[]> {
+  if (excluded.length === 0) return excluded;
+  const omitted = new Map(excluded.map((entry) => [entry.path.toString("hex"), entry]));
+  try {
+    await runGitPaths(["ls-files", "--cached", "-z"], cwd, env, async (path) => { omitted.delete(path.toString("hex")); }, signal);
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    throw new UntrackedScanError(error instanceof Error ? error.message : String(error));
+  }
+  return [...omitted.values()];
 }

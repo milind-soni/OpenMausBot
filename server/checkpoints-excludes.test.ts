@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { MAX_UNTRACKED_FILE_BYTES, oversizedFile } from "./checkpoints-excludes.ts";
-import { CHECKPOINTS_DIR, diffWorkingTree, release, snapshot } from "./checkpoints.ts";
+import { MAX_UNTRACKED_FILE_BYTES, changedExclusions, excludedFromMessage, excludedMessage, oversizedFile } from "./checkpoints-excludes.ts";
+import { CHECKPOINTS_DIR, diffWorkingTree, prime, release, snapshot } from "./checkpoints.ts";
 import { isKept, keep, keepable, putBack } from "./checkpoints-keep.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 
@@ -32,7 +32,7 @@ describe("checkpoint file size excludes", () => {
     const { cwd, sparse } = workspace();
     sparse("at-limit", MAX_UNTRACKED_FILE_BYTES);
     sparse("above-limit");
-    expect(await Promise.all(["at-limit", "above-limit", "missing"].map((path) => oversizedFile(cwd, Buffer.from(path))))).toEqual([false, true, false]);
+    expect(await Promise.all(["at-limit", "above-limit", "missing", "at-limit/child"].map((path) => oversizedFile(cwd, Buffer.from(path))))).toEqual([false, true, false, false]);
   });
 
   it("excludes extensionless blobs on first and later captures and reconsiders shrinking files", async () => {
@@ -200,4 +200,160 @@ describe("checkpoint file size excludes", () => {
     expect(statSync(join(cwd, "file")).size).toBe(MAX_UNTRACKED_FILE_BYTES + 1);
     await release(bot, cwd, "drain");
   });
+});
+
+
+describe("checkpoint exclusion integrity", () => {
+  it("reads legacy and malformed metadata without throwing or losing valid paths", () => {
+    const legacy = `Checkpoint-Excluded: ${Buffer.from("626c6f62\nnot-hex\n6\n").toString("base64")}`;
+    expect(excludedFromMessage(legacy)).toEqual([{ path: Buffer.from("blob") }]);
+    for (const value of ["{}", "null", '[null,12,{}, {"path":"zz"}, {"path":"00"}]']) {
+      expect(excludedFromMessage(`Checkpoint-Excluded: ${Buffer.from(value).toString("base64")}`)).toEqual([]);
+    }
+    expect(excludedFromMessage(`Checkpoint-Excluded: ${Buffer.from("616263").toString("base64")}`)).toEqual([{ path: Buffer.from("abc") }]);
+    const entry = { path: Buffer.from([255, 98]), fingerprint: "100:-200:300:400" };
+    expect(excludedFromMessage(excludedMessage([entry]))).toEqual([entry]);
+    expect(changedExclusions(excludedFromMessage(legacy), [{ path: Buffer.from("blob"), fingerprint: "100:200:300:400" }]).size).toBe(1);
+  });
+
+  it.each(["deleted", "overwritten", "replaced", "shrunk", "directory"])("detects an old omitted file that is %s, including after another snapshot and restart", async (mode) => {
+    const { cwd, bot, git, sparse } = workspace();
+    sparse("existing");
+    writeFileSync(join(cwd, "source.txt"), "before");
+    const before = await snapshot(bot, cwd, "before");
+    expect(await keep(bot, cwd, "turn", before!)).toBe(true);
+    const oldStat = lstatSync(join(cwd, "existing"));
+    if (mode === "deleted" || mode === "replaced" || mode === "directory") rmSync(join(cwd, "existing"));
+    if (mode === "overwritten" || mode === "replaced") {
+      sparse("existing");
+      utimesSync(join(cwd, "existing"), oldStat.atime, oldStat.mtime);
+    }
+    if (mode === "shrunk") writeFileSync(join(cwd, "existing"), "small");
+    if (mode === "directory") { mkdirSync(join(cwd, "existing")); writeFileSync(join(cwd, "existing/child"), "child"); }
+    writeFileSync(join(cwd, "source.txt"), "after");
+    const diff = await diffWorkingTree(bot, cwd, before!);
+    expect(diff?.changed).toEqual(["source.txt"]);
+    expect(diff?.truncated).toBe(1);
+    expect(keepable(diff!, false)).toBe(false);
+    const next = await snapshot(bot, cwd, "next");
+    expect(next).not.toBe(before);
+    if (mode === "overwritten" || mode === "replaced") expect(git("rev-parse", `${next}^{tree}`)).not.toBe("");
+    expect(await diffWorkingTree(bot, cwd, before!)).toEqual(diff);
+    vi.resetModules();
+    const fresh = await import("./checkpoints.ts");
+    expect(await fresh.diffWorkingTree(bot, cwd, before!)).toEqual(diff);
+    const restore = await import("./checkpoints-keep.ts");
+    expect(await restore.putBack(bot, "turn", "undo", ["existing", "source.txt"])).toEqual({ ok: true });
+    expect(readFileSync(join(cwd, "source.txt"), "utf8")).toBe("before");
+    if (mode === "deleted") expect(() => lstatSync(join(cwd, "existing"))).toThrow();
+    else if (mode === "directory") expect(readFileSync(join(cwd, "existing/child"), "utf8")).toBe("child");
+    else expect(lstatSync(join(cwd, "existing")).size).toBe(mode === "shrunk" ? 5 : MAX_UNTRACKED_FILE_BYTES + 1);
+    expect(await restore.putBack(bot, "undo", "redo", ["existing", "source.txt"])).toEqual({ ok: true });
+    expect(readFileSync(join(cwd, "source.txt"), "utf8")).toBe("after");
+    await fresh.release(bot, cwd, "drain");
+  });
+
+  it("updates metadata for same-size overwrites without rewriting excludes, and stabilizes across restart", async () => {
+    const { cwd, bot, shadow, sparse, git } = workspace();
+    sparse("large");
+    const first = await snapshot(bot, cwd, "first");
+    const exclude = join(shadow, ".git/info/exclude");
+    const oldExclude = lstatSync(exclude, { bigint: true });
+    const oldFile = lstatSync(join(cwd, "large"));
+    sparse("large");
+    utimesSync(join(cwd, "large"), oldFile.atime, oldFile.mtime);
+    const second = await snapshot(bot, cwd, "rewritten");
+    expect(second).not.toBe(first);
+    expect(git("rev-parse", `${second}^{tree}`)).toBe(git("rev-parse", `${first}^{tree}`));
+    expect(lstatSync(exclude, { bigint: true }).mtimeNs).toBe(oldExclude.mtimeNs);
+    expect(await snapshot(bot, cwd, "stable")).toBe(second);
+    vi.resetModules();
+    const fresh = await import("./checkpoints.ts");
+    expect(await fresh.snapshot(bot, cwd, "restart")).toBe(second);
+    expect(await fresh.snapshot(bot, cwd, "stable again")).toBe(second);
+    expect(await fresh.prime(bot, cwd)).toBe(true);
+    expect(await fresh.diffWorkingTree(bot, cwd, second!)).toEqual({ changed: [], added: [], deleted: [] });
+    writeFileSync(join(cwd, "large"), "small");
+    expect((await fresh.diffWorkingTree(bot, cwd, second!))?.truncated).toBe(1);
+    sparse("large");
+    expect((await fresh.diffWorkingTree(bot, cwd, second!))?.truncated).toBe(1);
+    await fresh.release(bot, cwd, "drain");
+  });
+
+  it.skipIf(process.platform === "win32")("lets Git handle CR/LF names while other oversized files stay omitted", async () => {
+    const { cwd, bot, shadow, git, sparse } = workspace();
+    const names = ["cr\rname", "lf\nname"];
+    for (const name of names) sparse(name);
+    sparse("ordinary-large");
+    writeFileSync(join(cwd, "source.txt"), "before");
+    const before = await snapshot(bot, cwd, "unnameable");
+    expect(before).toMatch(/^[0-9a-f]{40}$/);
+    expect(git("ls-tree", "-rz", "--name-only", before!).split("\0").filter(Boolean)).toEqual([...names, "source.txt"]);
+    expect(excludedFromMessage(git("show", "-s", "--format=%b", before!)).map(({ path }) => path.toString())).toEqual(["ordinary-large"]);
+    const excludes = readFileSync(join(shadow, ".git/info/exclude"), "utf8");
+    for (const name of names) expect(excludes).not.toContain(`/${name}\n`);
+    expect(await prime(bot, cwd)).toBe(true);
+    expect(await keep(bot, cwd, "turn", before!)).toBe(true);
+    writeFileSync(join(cwd, names[0]!), "changed");
+    writeFileSync(join(cwd, "source.txt"), "after");
+    const diff = await diffWorkingTree(bot, cwd, before!);
+    expect(diff?.changed).toContain(names[0]);
+    expect(keepable(diff!, false)).toBe(false);
+    expect(await putBack(bot, "turn", "undo", ["source.txt", ...names])).toEqual({ ok: true });
+    expect(readFileSync(join(cwd, names[0]!), "utf8")).toBe("changed");
+    expect(await putBack(bot, "undo", "redo", ["source.txt", ...names])).toEqual({ ok: true });
+    expect(readFileSync(join(cwd, "source.txt"), "utf8")).toBe("after");
+    await release(bot, cwd, "drain");
+  });
+
+  it("records only real omissions when gitignore negation overrides info/exclude, across Undo and Redo", async () => {
+    const { cwd, bot, git, sparse } = workspace();
+    sparse("included");
+    sparse("omitted");
+    writeFileSync(join(cwd, ".gitignore"), "!included\n");
+    writeFileSync(join(cwd, "source.txt"), "before");
+    const before = await snapshot(bot, cwd, "negated");
+    expect(before).toMatch(/^[0-9a-f]{40}$/);
+    expect(git("cat-file", "-s", `${before}:included`)).toBe(String(MAX_UNTRACKED_FILE_BYTES + 1));
+    expect(excludedFromMessage(git("show", "-s", "--format=%b", before!)).map(({ path }) => path.toString())).toEqual(["omitted"]);
+    expect(await snapshot(bot, cwd, "same")).toBe(before);
+    expect(await keep(bot, cwd, "turn", before!)).toBe(true);
+    writeFileSync(join(cwd, "included"), "small");
+    writeFileSync(join(cwd, "source.txt"), "after");
+    expect(await diffWorkingTree(bot, cwd, before!)).toEqual({ changed: ["included", "source.txt"], added: [], deleted: [] });
+    expect(await putBack(bot, "turn", "undo", ["included", "source.txt"])).toEqual({ ok: true });
+    expect(statSync(join(cwd, "included")).size).toBe(MAX_UNTRACKED_FILE_BYTES + 1);
+    expect(await putBack(bot, "undo", "redo", ["included", "source.txt"])).toEqual({ ok: true });
+    expect(readFileSync(join(cwd, "included"), "utf8")).toBe("small");
+    expect(statSync(join(cwd, "omitted")).size).toBe(MAX_UNTRACKED_FILE_BYTES + 1);
+    vi.resetModules();
+    const fresh = await import("./checkpoints.ts");
+    const stable = await fresh.snapshot(bot, cwd, "restart");
+    expect(excludedFromMessage(git("show", "-s", "--format=%b", stable!)).map(({ path }) => path.toString())).toEqual(["omitted"]);
+    expect(await fresh.snapshot(bot, cwd, "stable")).toBe(stable);
+    await fresh.release(bot, cwd, "drain");
+  });
+});
+
+
+it("reconciles an old omission when a new gitignore negation stages it", async () => {
+  const { cwd, bot, sparse, git } = workspace();
+  sparse("large");
+  writeFileSync(join(cwd, "source.txt"), "before");
+  const before = await snapshot(bot, cwd, "omitted");
+  expect(await keep(bot, cwd, "turn", before!)).toBe(true);
+  writeFileSync(join(cwd, ".gitignore"), "!large\n");
+  writeFileSync(join(cwd, "source.txt"), "after");
+  const diff = await diffWorkingTree(bot, cwd, before!);
+  expect(diff).toEqual({ changed: ["source.txt"], added: [".gitignore"], deleted: [], truncated: 1 });
+  expect(keepable(diff!, false)).toBe(false);
+  const next = await snapshot(bot, cwd, "included");
+  expect(excludedFromMessage(git("show", "-s", "--format=%b", next!))).toEqual([]);
+  expect(git("cat-file", "-s", `${next}:large`)).toBe(String(MAX_UNTRACKED_FILE_BYTES + 1));
+  expect(await snapshot(bot, cwd, "stable")).toBe(next);
+  expect(await putBack(bot, "turn", "undo", ["large", "source.txt"])).toEqual({ ok: true });
+  expect(statSync(join(cwd, "large")).size).toBe(MAX_UNTRACKED_FILE_BYTES + 1);
+  expect(await putBack(bot, "undo", "redo", ["large", "source.txt"])).toEqual({ ok: true });
+  expect(statSync(join(cwd, "large")).size).toBe(MAX_UNTRACKED_FILE_BYTES + 1);
+  await release(bot, cwd, "drain");
 });

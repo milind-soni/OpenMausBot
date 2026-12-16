@@ -15,7 +15,7 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, parse, resolve, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { checkpointExcludes, excludedFromMessage, excludedMessage, oversizedFile } from "./checkpoints-excludes.ts";
+import { changedExclusions, checkpointExcludes, excludedFromMessage, excludedMessage, removeStagedExclusions, untrackedExcludes, type ExcludedFile } from "./checkpoints-excludes.ts";
 import { DATA_DIR } from "./config.ts";
 import type { DigestFiles } from "../shared/digest.ts";
 import { STALE_PACK_TEMP_MS, beginQuiescing, clearYielded, deferYielded, dropYielded, isQuiescing, serializeWorktree, sweepStalePackTemps, takeYielded, trackCollection, untrackCollection, yieldSiblings } from "./checkpoints-worktree.ts";
@@ -434,9 +434,9 @@ function dropIndexLock(env: NodeJS.ProcessEnv): void {
 }
 
 /** `base`: the empty marker HEAD was made on, or null for legacy multi-commit history the next snapshot compacts. */
-type Head = { hash: string; tree: string; base: string | null; excluded: Buffer[] };
+type Head = { hash: string; tree: string; base: string | null; excluded: ExcludedFile[] };
 
-export async function excludedAt(cwd: string, env: NodeJS.ProcessEnv, hash: string, signal?: AbortSignal): Promise<Buffer[]> {
+export async function excludedAt(cwd: string, env: NodeJS.ProcessEnv, hash: string, signal?: AbortSignal): Promise<ExcludedFile[]> {
   return excludedFromMessage(await runGit(["show", "-s", "--format=%b", hash], cwd, env, signal));
 }
 
@@ -460,23 +460,8 @@ async function baseHead(cwd: string, env: NodeJS.ProcessEnv, signal?: AbortSigna
 
 const CACHE_TAG = "CACHEDIR.TAG";
 const TAG_LISTING = ["ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", `**/${CACHE_TAG}`];
-const UNTRACKED_LISTING = ["ls-files", "--others", "--exclude-standard", "-z"];
 const STAGED_LISTING = ["ls-files", "--stage", "-z"];
 const IGNORED_LISTING = ["ls-files", "--cached", "--ignored", "--exclude-standard", "-z"];
-
-async function untrackedExcludes(cwd: string, env: NodeJS.ProcessEnv, includeOversized: readonly string[], signal?: AbortSignal, known: readonly Buffer[] = []): Promise<Buffer[]> {
-  const paths: Buffer[] = [];
-  const included = new Set(includeOversized.map((path) => Buffer.from(path).toString("hex")));
-  try {
-    await runGitPaths(UNTRACKED_LISTING, cwd, env, async (path) => {
-      if (!included.has(path.toString("hex")) && await oversizedFile(cwd, path)) paths.push(Buffer.from(path));
-    }, signal, known.filter((path) => path[path.length - 1] !== 47));
-  } catch (error) {
-    if (signal?.aborted) throw error;
-    throw new UntrackedScanError(error instanceof Error ? error.message : String(error));
-  }
-  return paths.sort(Buffer.compare);
-}
 
 function excludeFile(shadow: string): string {
   return join(shadow, ".git", "info", "exclude");
@@ -484,7 +469,6 @@ function excludeFile(shadow: string): string {
 
 function writeExcludes(shadow: string, paths: readonly Buffer[]): void {
   const entries = paths.map((path) => {
-    if (path.includes(10) || path.includes(13)) throw new UntrackedScanError("oversized path cannot be represented in git excludes");
     const bytes: number[] = [47];
     for (const byte of path) {
       if ([92, 42, 63, 91, 93, 35, 33, 32].includes(byte)) bytes.push(92);
@@ -497,7 +481,7 @@ function writeExcludes(shadow: string, paths: readonly Buffer[]): void {
 }
 
 const excludedPaths = new Map<string, readonly Buffer[]>();
-type Prepared = { head: Head; staged: string | null; ignored: string | null; excluded: Buffer[] };
+type Prepared = { head: Head; staged: string | null; ignored: string | null; excluded: ExcludedFile[] };
 
 async function prepare(cwd: string, env: NodeJS.ProcessEnv, shadow: string, signal?: AbortSignal, includeOversized: readonly string[] = []): Promise<Prepared> {
   signal?.throwIfAborted();
@@ -514,12 +498,13 @@ async function prepare(cwd: string, env: NodeJS.ProcessEnv, shadow: string, sign
     mkdirSync(join(shadow, ".git", "info"), { recursive: true });
     writeFileSync(excludeFile(shadow), EXCLUDES);
   }
-  const [tags, untracked, read, staged, ignored] = await Promise.all([
+  const [tags, scanned, read, staged, ignored] = await Promise.all([
     runGit(TAG_LISTING, cwd, env, signal), untrackedExcludes(cwd, env, includeOversized, signal, known),
     readHead(cwd, env, signal).catch(() => null), list(STAGED_LISTING), list(IGNORED_LISTING),
   ]);
   const head = read ?? (await baseHead(cwd, env, signal));
-  let dirs = checkpointExcludes(cwd, tags, untracked, known ?? []);
+  let untracked = scanned;
+  let dirs = checkpointExcludes(cwd, tags, untracked.map(({ path }) => path), known ?? []);
   const changed = known === undefined || dirs.length !== known.length || dirs.some((path, at) => !path.equals(known[at]!));
   if (known !== undefined && changed) {
     excludedPaths.delete(shadow);
@@ -527,14 +512,15 @@ async function prepare(cwd: string, env: NodeJS.ProcessEnv, shadow: string, sign
     const [freshTags, freshUntracked] = await Promise.all([
       runGit(TAG_LISTING, cwd, env, signal), untrackedExcludes(cwd, env, includeOversized, signal),
     ]);
-    dirs = checkpointExcludes(cwd, freshTags, freshUntracked);
+    untracked = freshUntracked;
+    dirs = checkpointExcludes(cwd, freshTags, freshUntracked.map(({ path }) => path));
   }
   if (changed) {
     excludedPaths.delete(shadow);
     writeExcludes(shadow, dirs);
     excludedPaths.set(shadow, dirs);
   }
-  const excluded = dirs.filter((path) => path[path.length - 1] !== 47);
+  const excluded = untracked;
   return { head, staged, ignored: changed ? await list(IGNORED_LISTING) : ignored, excluded };
 }
 
@@ -613,6 +599,7 @@ async function stageWorkTree(cwd: string, env: NodeJS.ProcessEnv, prepared: Prep
   if (rebuild) await runGit(["read-tree", "--empty"], cwd, env, signal);
   const unread = prepared.staged === "" && prepared.head.hash === prepared.head.base;
   await runGit(["add", "-A", "--ignore-errors", "."], cwd, unread ? { ...env, ...WHOLE_PROJECT } : env, signal);
+  prepared.excluded = await removeStagedExclusions(cwd, env, prepared.excluded, signal);
 }
 
 /** The checksum git ends its index file with: equal checksums are the same index, so the same tree. Null when there is none. */
@@ -967,21 +954,21 @@ export async function diffWorkingTree(botId: string, cwd: string, fromHash: stri
           throw e;
         }
         const before = prepared.head.hash === fromHash ? prepared.head.excluded : await excludedAt(worktree, env, fromHash, signal);
-        const omitted = new Set(before.map((path) => path.toString("hex")));
+        const omitted = new Set(before.map(({ path }) => path.toString("hex")));
         const diff: CheckpointDiff = { changed: [], added: [], deleted: [] };
-        const unseen = prepared.excluded.filter((path) => !omitted.has(path.toString("hex"))).length;
-        if (unseen) diff.truncated = unseen;
+        const truncated = changedExclusions(before, prepared.excluded);
         let status: string | undefined;
         await runGitPaths(["diff", "--cached", "--name-status", "--no-renames", "-z", fromHash], worktree, env, async (field) => {
           if (status === undefined) { status = field.toString("utf8"); return; }
           const path = field.toString("utf8");
-          if (omitted.has(field.toString("hex")) || !Buffer.from(path).equals(field)) diff.truncated = (diff.truncated ?? 0) + 1;
+          if (omitted.has(field.toString("hex")) || !Buffer.from(path).equals(field)) truncated.add(field.toString("hex"));
           else if (status.startsWith("A")) diff.added.push(path);
           else if (status.startsWith("D")) diff.deleted.push(path);
           else diff.changed.push(path);
           status = undefined;
         }, signal);
         if (status !== undefined) throw new Error("git diff ended without a path");
+        if (truncated.size) diff.truncated = truncated.size;
         return diff;
       }),
     );

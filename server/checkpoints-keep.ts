@@ -201,7 +201,7 @@ export async function putBack(botId: string, key: string, undoKey: string, paths
       const versions = await keptVersions(worktree, env);
       if (at - target.at > KEEP_MS || !versions.some((version) => version.ref === target.ref)) return { ok: false, reason: "gone" };
       const changed = recordedPaths(shadow, key);
-      const excluded = new Set((await excludedAt(worktree, env, target.hash, signal)).map((path) => path.toString("hex")));
+      const excluded = new Set((await excludedAt(worktree, env, target.hash, signal)).map(({ path }) => path.toString("hex")));
       const requested = (changed === null ? paths : paths.filter((path) => changed.includes(path))).filter((path) => !excluded.has(Buffer.from(path).toString("hex")));
       const current = await commitAll(worktree, env, shadow, await prepare(worktree, env, shadow, signal, requested), `before putting back ${key.slice(0, 8)}`, undefined, signal);
       if (!current) return { ok: false, reason: "failed" };
