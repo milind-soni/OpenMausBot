@@ -597,6 +597,7 @@ import { createTeamMapRoutes } from "./routes/team-map.ts";
 import { createAuthSessionRoutes } from "./routes/auth-sessions.ts";
 import { createSharedComputerControlRoutes } from "./routes/shared-computer-control.ts";
 import { createInternalToolResultRoutes } from "./routes/internal-tool-results.ts";
+import { createInternalMemoryRoutes } from "./routes/internal-memory.ts";
 import { createInternalMcpRoutes } from "./routes/internal-mcp.ts";
 import { createInternalAppSettingsRoutes, createWindowPrefs } from "./routes/app-settings.ts"; import { createCustomDomainRoutes } from "./routes/custom-domain.ts"; import { createThemeRoutes } from "./themes/routes.ts"; import { createThemeStore } from "./themes/store.ts"; import { createThemeTool } from "./themes/tool.ts";
 import { createAppSettings } from "./app-settings/host.ts"; import { createPictureFiles } from "./app-settings/picture-file.ts";
@@ -5334,7 +5335,7 @@ const routineReviewGate = createRoutineReviewGate({ statePath: join(DATA_DIR, "s
       source: learnSource(REVIEW_SOURCE),
     });
     if ("error" in staged) return { ok: false, error: staged.error };
-    if (direct === "propose") { const room = skillProposalPersistence(botId, threadId); if (!room.ok) { rejectStagedSkillWrite(botId, staged.id); return { ok: false, error: room.error }; } const card = appendSkillRequestCard({ botId, threadId, staged }); appendDecision(DATA_DIR, { threadId, requestId: card.requestId, botId, botName: bot.name, tool: "stage_skill", summary: card.summary, decision: "card-shown", source: "skill" }); return { ok: true }; }
+    if (direct === "propose") { const room = skillProposalPersistence(botId, threadId); if (!room.ok) { rejectStagedSkillWrite(botId, staged.id); return { ok: false, error: room.error }; } const card = appendSkillRequestCard({ botId, threadId, staged, postTurnReview: true }); appendDecision(DATA_DIR, { threadId, requestId: card.requestId, botId, botName: bot.name, tool: "stage_skill", summary: card.summary, decision: "card-shown", source: "skill" }); return { ok: true }; }
     const applied = applyOwnStagedSkill(bot, threadId, staged, direct);
     return "error" in applied ? { ok: false, error: applied.error } : { ok: true };
   },
@@ -11107,7 +11108,7 @@ function appendSkillRequestCard(args: {
     referencesSha256?: string;
     warnings: string[];
   };
-} & Pick<SkillRequestCardData, "shared">): { requestId: string; summary: string } {
+} & Pick<SkillRequestCardData, "shared" | "postTurnReview">): { requestId: string; summary: string } {
   const copy = skillCardCopy(args.staged);
   const payload = skillRequestData(args), requestId = payload.requestId;
   const from = store.bot(args.botId);
@@ -11125,7 +11126,7 @@ function appendSkillRequestCard(args: {
       } : {}),
       requestId,
       tool: copy.tool,
-      skillRequest: payload,
+      skillRequest: args.postTurnReview ? { ...payload, postTurnReview: true } : payload,
     },
   });
   return {
@@ -11574,7 +11575,7 @@ function configStatus() {
     live: liveSettingsFor(cfg),
     profile: CLOUD_TEAM ? NOBODY_PROFILE : { name: cfg.profile?.name ?? "", email: cfg.profile?.email ?? "", aboutMe: cfg.profile?.aboutMe ?? "", ...(cfg.profile?.avatarUrl ? { avatarUrl: cfg.profile.avatarUrl } : {}) },
     managedPolicy: managedPolicy.summary(),
-    ...(CLOUD_HOME ? { cloudHome: true } : {}), ...(routineLending() ? { routineLending: true } : {}), ...(CLOUD_TEAM ? { team: { id: CLOUD_TEAM.id, name: CLOUD_TEAM.name, ...(CLOUD_HOME ? { cloudPage: `${CLOUD_HOME.adminOrigin}/cloud` } : {}) } } : {}),
+    ...(CLOUD_HOME ? { cloudHome: true } : {}), ...(HOSTED_WORKSPACE ? { hostedWorkspace: true } : {}), ...(routineLending() ? { routineLending: true } : {}), ...(CLOUD_TEAM ? { team: { id: CLOUD_TEAM.id, name: CLOUD_TEAM.name, ...(CLOUD_HOME ? { cloudPage: `${CLOUD_HOME.adminOrigin}/cloud` } : {}) } } : {}),
     language: appLanguage() ?? "", computerName: cfg.computerName ?? "", everyBotRules: cfg.everyBotRules ?? "",
     rooms: { turnTimeoutMinutes: roomTurnTimeoutMinutes(cfg) },
     mcp: { callTimeoutMinutes: mcpCallTimeoutMinutes(cfg) },
@@ -12284,7 +12285,7 @@ function liveCallTitle(botId: string, threadId: string, excerpt: string): Promis
   const gate = threadTitleGate(bot, true);
   return gate.ok ? generateThreadTitle(gate.instance, excerpt, "call") : null;
 }
-const liveWiring = liveSessionWiring({ codex: () => localLiveCodex(cfg, DESKTOP_MANAGED && !CLOUD_HOME && !HOSTED_WORKSPACE), bot: liveBotFor, history: liveHistoryFor, cloudHome: Boolean(CLOUD_HOME), othersOnLoopback: adminActivityRecording, saveAgent: (agent) => { saveConfig({ live: agent }); Object.assign(cfg, loadConfig()); }, language: appLanguage, fishAgentLanguage: () => cfg.live?.fishAgentLanguage, historyLimits: () => cfg.live });
+const liveWiring = liveSessionWiring({ codex: () => localLiveCodex(cfg, !CLOUD_HOME && !HOSTED_WORKSPACE), bot: liveBotFor, history: liveHistoryFor, cloudHome: Boolean(CLOUD_HOME), othersOnLoopback: adminActivityRecording, saveAgent: (agent) => { saveConfig({ live: agent }); Object.assign(cfg, loadConfig()); }, language: appLanguage, fishAgentLanguage: () => cfg.live?.fishAgentLanguage, historyLimits: () => cfg.live });
 const liveCalls = new LiveCallController({
   store,
   send: async ({ auth, botId, threadId, text, callId }) => {
@@ -12315,7 +12316,7 @@ const liveCalls = new LiveCallController({
     return task.activity === "waiting-on-you" ? "waiting" : "working";
   },
   broadcast: (frame) => broadcast(frame, { adminOnly: true }),
-  codexProgress: (frame) => deliverLiveCodexProgress(sseClients, frame),
+  codexProgress: (frame, caller) => deliverLiveCodexProgress(sseClients, frame, caller.kind === "session" ? caller.session.id : undefined),
   settings: (botId) => liveCallSettings(cfg, botId ? store.bot(botId) ?? undefined : undefined), botVoice: (botId) => store.bot(botId)?.liveVoice,
   azureRefusal: (auth) => azureLiveCallRefusal(auth, { othersOnLoopback: adminActivityRecording() }),
   ...liveWiring.calls,
@@ -12880,36 +12881,18 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           : json(res, result.status, { error: result.error });
       }
       // Notes from a room fewer people can see than this bot would carry its words to everyone who can see the bot.
-      if ((path === "/api/internal/memory" || path === "/api/internal/memory/log") && method === "POST") {
-        // On a Cloud home only a provably-owner conversation writes memory: it loads into the owner's turns and can reach a lent Mac.
-        if (CLOUD_PERSONAL && cloudHomeOwnTurnRefusal(cloudLendingTurn(internalCapability)) !== null) {
-          return json(res, 403, { error: "Notes can only be saved from a conversation that only the owner of this Cloud has written in." });
-        }
-        if (internalSender.memoryEnabled === false) {
-          return json(res, 403, { error: "Memory is disabled for this bot." });
-        }
-        if (cloudGuestDriven(internalCapability.threadId)) {
-          const proposed = path.endsWith("/log") ? { status: 403, body: { error: OUTSIDE_STAYS_HERE } } : outsideWrites.submitMemory(internalSender, internalCapability.threadId, await readInternalBody());
-          return json(res, proposed.status, proposed.body);
-        }
-        const room = store.groupByThread(internalCapability.threadId);
-        if (room && !roomFeedsBot(room, internalSender)) {
-          return json(res, 403, { error: "This room is visible to fewer people than you are, so notes from it can't go into your memory. Keep them in the room." });
-        }
-      }
-      const ownersWrite = async <T,>(write: () => T): Promise<T> => lendingMemory ? lendingMemory.trustedWriteLater(internalSender.id, write) : write();
-      if (method === "POST" && path === "/api/internal/memory") {
-        const body = await readInternalBody();
-        const ownersAsk = CLOUD_TEAM || (!store.groupByThread(internalCapability.threadId) && ownersOwnAsk(store.activePath(internalCapability.threadId)));
-        const result = await ownersWrite(() => scopedMemoryUpdate(teamHost.layer(internalSender.id, internalCapability.threadId), body, { source: memorySource(), aboutMe: ownersAsk ? aboutMeFacts : null,
-          prefer: body?.action === "prefer" ? personPreference.target(internalCapability, internalSender) : null }, threadScoped(internalSender.id, internalCapability.threadId) ? { botId: internalSender.id, threadId: internalCapability.threadId } : null)); if (result.ok && "scope" in result) threadSaveLines.saved(internalCapability.threadId);
-        return json(res, result.ok ? 200 : result.code === "conflict" ? 409 : 400, result);
-      }
-      if (method === "POST" && path === "/api/internal/memory/log") {
-        const body = await readInternalBody();
-        const result = await ownersWrite(() => appendMemoryLog(teamHost.layer(internalSender.id, internalCapability.threadId), body.text, { source: memorySource() }));
-        return json(res, result.ok ? 200 : 400, result);
-      }
+      const memoryThread = internalCapability.threadId, memoryLayer = () => teamHost.layer(internalSender.id, memoryThread);
+      if (await dispatchRoutes([createInternalMemoryRoutes({ readBody: readInternalBody, memoryEnabled: internalSender.memoryEnabled !== false, outsideStaysHere: OUTSIDE_STAYS_HERE,
+        cloudPersonalOwnTurnRefusal: () => CLOUD_PERSONAL && cloudHomeOwnTurnRefusal(cloudLendingTurn(internalCapability)) !== null, cloudGuestDriven: () => cloudGuestDriven(memoryThread),
+        submitOutsideMemory: (body) => outsideWrites.submitMemory(internalSender, memoryThread, body as { action?: unknown; text?: unknown; oldText?: unknown; until?: unknown }),
+        roomCanFeedBot: () => { const room = store.groupByThread(memoryThread); return !room || roomFeedsBot(room, internalSender); },
+        ownersWrite: <T,>(write: () => T) => lendingMemory ? lendingMemory.trustedWriteLater(internalSender.id, write) : write(),
+        prepareMemoryWrite: (body) => { const ownersAsk = CLOUD_TEAM || (!store.groupByThread(memoryThread) && ownersOwnAsk(store.activePath(memoryThread)));
+          return () => scopedMemoryUpdate(memoryLayer(), body as Parameters<typeof scopedMemoryUpdate>[1], { source: memorySource(), aboutMe: ownersAsk ? aboutMeFacts : null,
+            prefer: body !== null && typeof body === "object" && (body as { action?: unknown }).action === "prefer" ? personPreference.target(internalCapability, internalSender) : null },
+          threadScoped(internalSender.id, memoryThread) ? { botId: internalSender.id, threadId: memoryThread } : null); },
+        appendLog: (text) => appendMemoryLog(memoryLayer(), text, { source: memorySource() }), onThreadSaved: () => threadSaveLines.saved(memoryThread),
+      })], { req, res, url, path, method, auth, json, readBody })) return;
       if (method === "POST" && path === "/api/internal/browser/mcp") {
         const body = await readInternalBody();
         const bot = store.bot(internalCapability.botId);

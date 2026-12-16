@@ -3058,6 +3058,8 @@
   "chat.speak.needsKey": "เพิ่ม ElevenLabs key ในโปรไฟล์เอเจนเพื่ออ่านข้อความออกเสียง",
   "chat.speak.needsSetup": "ตั้งค่าผู้ให้บริการเสียงในโปรไฟล์เอเจนนี้เพื่ออ่านข้อความออกเสียง",
   "chat.speak.needsVoice": "เลือกเสียงในโปรไฟล์เอเจนนี้เพื่ออ่านข้อความออกเสียง",
+  "chat.speak.pause": "หยุดอ่านชั่วคราว",
+  "chat.speak.resume": "อ่านต่อ",
   "chat.speak.stop": "หยุดอ่านออกเสียง",
   "chat.speak.read": "อ่านข้อความนี้ออกเสียง",
   "chat.voiceNote.play": "เล่นบันทึกเสียง",

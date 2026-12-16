@@ -102,6 +102,13 @@ const STARTUP_TIMED_OUT = "MCP startup timed out";
 const REQUEST_TIMED_OUT = "MCP request timed out; execution outcome may be uncertain";
 /** How much of a server's stderr is kept, and how much of its last line is ever shown. */
 const STDERR_TAIL_CHARS = 4_000, STDERR_LINE_CHARS = 300;
+
+/** How the child ended: a signal (SIGKILL) or an exit code says whether it was killed from outside or stopped on its
+ * own, which the stderr tail cannot say when a signal left it empty. */
+export function mcpExitStatus(code: number | null, signal: NodeJS.Signals | null): string {
+  const how = signal ?? (code !== null ? `code ${code}` : "");
+  return how ? ` (${how})` : "";
+}
 /** Built-ins a turn can go on without, saying so. A turn can't run without the agents server, nor without a Local VM it
  * was given (mountChatTools `mustHave`). */
 const OPTIONAL_BUILT_INS: ReadonlySet<string> = new Set(["computer", "browser", "composio", OWN_APPS_SERVER, "data", "email", "device", "icloudcalendar"]);
@@ -217,8 +224,8 @@ export class ChatMcpClient {
     this.child.stderr.on("data", (chunk: Buffer | string) => { this.stderrTail = `${this.stderrTail}${chunk}`.slice(-STDERR_TAIL_CHARS); });
     this.child.on("error", () => this.fail(new Error("MCP server could not start; check its command and installation")));
     // "close" follows the last of its output, so what it said on the way out is read first; a helper still holding stderr doesn't hold this up.
-    this.child.on("exit", () => {
-      const stop = () => this.fail(new Error(`MCP server exited before the session closed.${this.lastWords()}`));
+    this.child.on("exit", (code, signal) => {
+      const stop = () => this.fail(new Error(`MCP server exited before the session closed${mcpExitStatus(code, signal)}.${this.lastWords()}`));
       this.child.once("close", stop);
       setTimeout(stop, 200).unref();
     });
