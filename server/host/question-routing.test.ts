@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import type { ApprovalMode } from "../../shared/approval-mode.ts";
+import type { SteerOutcome } from "../contracts.ts";
 import type { HandoffView } from "../coordinator.ts";
 import type { Answerer } from "../runtime/types.ts";
 import type { BotRecord, Message } from "../store.ts";
@@ -11,7 +12,7 @@ const FUCHS = bot("fuchs", "Fuchs", { chiefOfStaff: true });
 const DACHS = bot("dachs", "Dachs");
 const OTTER = bot("otter", "Otter");
 
-function world(options: { live?: string[]; privateTo?: string; steers?: boolean; takesAnswers?: boolean; unattended?: string[]; confined?: string[]; levels?: Record<string, ApprovalMode>; answeredByBot?: string[]; wentToPerson?: Record<string, "waiting" | "settled">; farSide?: string[]; patchesFail?: boolean } = {}) {
+function world(options: { live?: string[]; privateTo?: string; steer?: SteerOutcome | Error; takesAnswers?: boolean; unattended?: string[]; confined?: string[]; levels?: Record<string, ApprovalMode>; answeredByBot?: string[]; wentToPerson?: Record<string, "waiting" | "settled">; farSide?: string[]; patchesFail?: boolean } = {}) {
   const threads = new Map<string, Message[]>();
   let ids = 0;
   const rows = (threadId: string) => threads.get(threadId) ?? [];
@@ -69,7 +70,11 @@ function world(options: { live?: string[]; privateTo?: string; steers?: boolean;
     answerLive: async (threadId, requestId, text) => { if (options.takesAnswers === false) return false; answeredLive.push({ threadId, requestId, text }); return true; },
     settleSignIns: (parked) => { settled.push(parked.id); },
     keptPrivate: (child, requester) => child.threadId === options.privateTo && requester.threadId !== options.privateTo,
-    steer: async (threadId, text) => { if (options.steers === false) return false; steered.push({ threadId, text }); return true; },
+    steer: async (threadId, text) => {
+      steered.push({ threadId, text });
+      if (options.steer instanceof Error) throw options.steer;
+      return options.steer ?? "steered";
+    },
     mayReach: (fromThreadId, toThreadId) => !(options.confined ?? []).includes(fromThreadId) || (options.confined ?? []).includes(toThreadId),
     answeredByBot: (id) => (options.answeredByBot ?? []).includes(id) || recorded.some((one) => one.id === id),
     wentToPerson: (id) => options.wentToPerson?.[id],
@@ -245,7 +250,7 @@ describe("below Full access a question asked with an ask tool", () => {
       active: () => { throw new Error("store unavailable"); },
       node: () => undefined, parkedFor: () => [], answerNode: () => false, live: () => false, hasLive: () => false,
       unattended: () => false, answerLive: async () => false, settleSignIns: () => {}, keptPrivate: () => false,
-      steer: async () => false, mayReach: () => true, handedInUnproven: () => {}, answeredByBot: () => false, wentToPerson: () => undefined,
+      steer: async () => "refused", mayReach: () => true, handedInUnproven: () => {}, answeredByBot: () => false, wentToPerson: () => undefined,
       recordBotAnswer: () => {}, farSide: () => false, levelOf: () => "full",
     });
     expect(broken.notAsked({ botId: "dachs", threadId: "work", level: "full", question: "CSV or Excel?" })).toBeUndefined();
@@ -663,10 +668,20 @@ describe("a message to the thread where work the sender handed on is running", (
     expect(w.answeredNodes).toEqual([]);
   });
 
+  it.each(["indeterminate" as const, new Error("connection lost")])("keeps an unconfirmed addition on the original work without claiming delivery (%s)", async (steer) => {
+    const w = world({ steer });
+    const node = w.node({ status: "running" });
+    const receipt = await w.routing.relay({ sender: FUCHS, senderThreadId: "inbox", target: DACHS, message: "Use column B", threadId: "work" });
+    expect(receipt).toMatchObject({ outcome: "indeterminate", requestId: node.id, threadId: "work", detail: expect.stringContaining("Do not resend") });
+    expect(w.steered).toHaveLength(1);
+    expect(w.rows("work")).toEqual([expect.objectContaining({ text: "Use column B", steered: true })]);
+    expect(w.rows("inbox")).toEqual([]);
+  });
+
   it("is left to become new work when the engine cannot take it now, or the work there is someone else's or handed out this turn", async () => {
     const send = (w: ReturnType<typeof world>, sender: BotRecord, sentThisTurn?: ReadonlySet<string>) =>
       w.routing.relay({ sender, senderThreadId: "inbox", target: DACHS, message: "Nimm auch die Steuerspalte mit", threadId: "work", ...(sentThisTurn ? { sentThisTurn } : {}) });
-    const refusing = world({ steers: false });
+    const refusing = world({ steer: "refused" });
     refusing.node({ status: "running" });
     expect(await send(refusing, FUCHS)).toBeUndefined();
     expect(refusing.rows("work")).toEqual([]);
