@@ -252,6 +252,12 @@ whole window to a new ephemeral thread, with no failed-resume notice. ACP
 agents, Pi, Muse Code and the API models keep the call described above whatever
 the setting says, and so does Claude Code without the hook channel.
 
+Codex can update the skills index in a warm room without starting a new
+thread. If Codex compacts during that turn, it can drop the update and use
+the original index for the rest of the turn. The next turn starts a new
+thread with the current index. Changes to the requester, profile, standing
+rules or Team memory start a fresh thread before the next prompt is sent.
+
 Every other turn is the call described above, unchanged:
 
 | When | The member's turn |
@@ -266,7 +272,7 @@ Every other turn is the call described above, unchanged:
 | **Its measured context here is lower than after its turn before, in the same native session** | whole transcript. A session's context only grows from one turn's end to the next, so it was compacted, trimmed or replaced, whatever the hooks said |
 | Its last turn here ended more than ten minutes ago (the driver's own idle time, counted from when that turn ended, however long it ran) | whole transcript |
 | It missed more lines than the window holds | whole transcript |
-| Its model, folder, instructions, approval level, tools, connections or `claudeUserMcp` changed, or the engine instance was reloaded | whole transcript |
+| Its model, folder, standing rules, approval level, tools, connections or `claudeUserMcp` changed, Claude Code's stable instructions changed, or the engine instance was reloaded | whole transcript |
 | A guest's turn | whole transcript, nothing remembered |
 
 A compaction is therefore noticed in two ways: the engine's hook says so
