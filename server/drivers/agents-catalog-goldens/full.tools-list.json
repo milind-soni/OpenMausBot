@@ -555,15 +555,15 @@
       }
     },
     {
-      "name": "burst",
-      "description": "Propose running many independent parts of one job in parallel threads of yours, with one merged result back here. Use it when the person says to burst something, or a request is clearly many independent items. Split the job into items yourself unless they gave a list. A card shows the plan; nothing runs until the person presses Run, so end your turn after calling this.",
+      "name": "swarm",
+      "description": "Propose a swarm: many independent parts of one job run in parallel threads of yours, with one merged result back here. Use it when the person asks for a swarm, or a request is clearly many independent items. Split the job into items yourself unless they gave a list. A card shows the plan; nothing runs until the person presses Run, so end your turn after calling this.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
           "task": {
             "type": "string",
-            "description": "What this burst is for, one short line."
+            "description": "What this swarm is for, one short line."
           },
           "instructions": {
             "type": "string",

@@ -18,7 +18,7 @@ const REMOVE = "flex size-5 shrink-0 items-center justify-center rounded-full te
 /** A browser or screen pick's words on its chip: the element's own text, or what kind of mark it is. */
 export function browserPickLabel(pick: ComposerPick): string {
   if (pick.kind === "demonstration") return recordingLabel(pick);
-  if (pick.kind === "screen") return screenPickWords(pick.element) || t(pick.what === "trail" ? "point.chip.trail" : "point.chip.spot");
+  if (pick.kind === "screen") return pick.what === "area" ? t("point.chip.area") : screenPickWords(pick.element) || t(pick.what === "trail" ? "point.chip.trail" : "point.chip.spot");
   if (pick.what === "area") return t("browser.point.area");
   if (pick.what === "drawing") return t("browser.point.drawing");
   return pointedLabel({ text: pick.element?.text ?? "" }) ?? t("chat.preview.pointedPart");
@@ -89,7 +89,7 @@ export function PointedChips({ threadId, onPictureRemoved }: {
               </span>
             );
           }
-          const Icon = pick.kind === "screen" ? (pick.what === "trail" ? Spline : MousePointer2) : pick.what === "element" ? Crosshair : pick.what === "area" ? SquareDashed : PenLine;
+          const Icon = pick.kind === "screen" ? (pick.what === "trail" ? Spline : pick.what === "area" ? SquareDashed : MousePointer2) : pick.what === "element" ? Crosshair : pick.what === "area" ? SquareDashed : PenLine;
           const detail = pick.kind === "screen" ? (pick.said ? saidQuote({ pick }) : pick.app?.name ?? "") : pick.what === "element" ? `<${pick.element?.tag ?? ""}>` : browserPickSite(pick.pageUrl);
           const where = pick.kind === "screen" ? [pick.app?.name, pick.windowTitle].filter(Boolean).join(" · ") : `${pick.title || pick.pageUrl}${pick.element ? ` · <${pick.element.tag}> ${pick.element.selector}` : ""}`;
           const remove = () => {
