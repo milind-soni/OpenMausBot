@@ -119,6 +119,15 @@ describe("buildSystemPrompt", () => {
       .toBe(userProfileSystemPrompt({ aboutMe: "Short answers." }));
     expect(userProfileSystemPrompt({ aboutMe: "Short answers." })).not.toContain("person in this conversation");
   });
+  it("lays out the stable half by section id and length, in order", () => {
+    const built = buildSystemPrompt("You are Kiwi.", "", [
+      { id: "recall", label: "Recall", text: " Search past sessions." },
+      { id: "memory", label: "Memory", text: " Your memory: likes tea." },
+      { id: "roster", label: "Team roster", text: "\nBot A [id: a]" },
+    ]);
+    expect(built.stableLayout.map(([id]) => id)).toEqual(["persona", "recall", "roster", "reply-habits"]);
+    expect(built.stableLayout.reduce((sum, [, length]) => sum + length, 0)).toBe(built.stable.length);
+  });
   it("reports the mid-conversation half apart from the stable one", () => {
     const built = buildSystemPrompt("You are Kiwi.", "", [
       { id: "recall", label: "Recall", text: " Search past sessions." },
