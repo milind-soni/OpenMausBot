@@ -603,6 +603,10 @@ describe("CodexDriver turns (fake app-server)", () => {
     expect(String(started.params?.developerInstructions)).toContain("rules");
     const turn = calls.find((call) => call.method === "turn/start")!;
     expect(JSON.stringify(turn.params?.input)).toContain("earlier");
+    expect(fx.recorder.events.filter((event) => event.type === "turn.retrying")).toMatchObject([{ reason: "instruction_unsupported" }]);
+    expect(fx.recorder.events.filter((event) => event.type === "runtime.notice")).toMatchObject([
+      { message: expect.stringContaining("cannot update instructions in an existing session") },
+    ]);
     expect(fx.recorder.events.some((event) => event.type === "runtime.error" && String(event.message).includes("Update Codex"))).toBe(false);
   });
 

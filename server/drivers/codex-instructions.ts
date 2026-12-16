@@ -78,7 +78,7 @@ export interface SyncCodexInstructionsResult {
   deliverRoster: boolean;
   hadRoster: boolean;
   commitVolatile: (() => void) | null;
-  resetSession: boolean;
+  resetSession: false | "instruction-overflow" | "instruction-unsupported";
 }
 
 // Providers merge developer content into one system prompt with a hard character cap (GLM rejects above 100,000); 85,000 leaves room for Codex's own developer blocks.
@@ -340,7 +340,7 @@ export async function syncCodexInstructions(
     logUpdate("reset");
     // Superseded blocks stay in the thread until codex compacts, so another injection would only push the
     // provider's system prompt past its cap; the driver's fresh-session recovery is the only cleanup.
-    return { deliverVolatile: false, hadVolatile, deliverRoster: false, hadRoster, commitVolatile: null, resetSession: true };
+    return { deliverVolatile: false, hadVolatile, deliverRoster: false, hadRoster, commitVolatile: null, resetSession: "instruction-overflow" };
   }
   if (instructionsChanged) {
     // Codex 0.153.4 keeps the old initial developer message until compaction, so an update is appended
@@ -374,7 +374,7 @@ export async function syncCodexInstructions(
       if (error instanceof Error && /method not found|unknown method|unknown variant `thread\/inject_items`/i.test(error.message)) {
         if (canReset) {
           logUpdate("reset");
-          return { deliverVolatile: false, hadVolatile, deliverRoster: false, hadRoster, commitVolatile: null, resetSession: true };
+          return { deliverVolatile: false, hadVolatile, deliverRoster: false, hadRoster, commitVolatile: null, resetSession: "instruction-unsupported" };
         }
         throw new Error(`This Codex version cannot update bot instructions in a resumed session. Update Codex and retry: ${error.message}`, { cause: error });
       }
