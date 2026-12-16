@@ -201,3 +201,10 @@ export function topLevelLinksOut(root: string): FollowedTopLevelLink[] {
   }
   return links;
 }
+
+/** A restore request set aside unread at start (workspace-restore-attempts.ts), named for backup `id`: the staged backup
+ * stays for it. */
+export const SET_ASIDE_REQUEST_PREFIX = "pending-restore.set-aside-";
+export function setAsideRequestFor(name: string, id: string): boolean {
+  return name.startsWith(`${SET_ASIDE_REQUEST_PREFIX}${id}-`);
+}
