@@ -218,7 +218,7 @@ posixOnly("mid-turn steering e2e", () => {
     40_000,
   );
 
-  it.each(["direct", "queued"])("records a %s steer acknowledged after the turn ended without sending it again", async (delivery) => {
+  it.each(["direct", "queued", "queued timeout"])("records a %s steer with a late acknowledgement without sending it again", async (delivery) => {
     rmSync(opencodeGate, { force: true });
     rmSync(opencodeSteerHold, { force: true });
     rmSync(opencodeRpc, { force: true });
@@ -238,7 +238,7 @@ posixOnly("mid-turn steering e2e", () => {
     // busy flips before the engine's own prompt goes out; only a sent prompt can take a steer.
     await waitFor(async () => calls().some((call) => call.method === "session/prompt"), "the turn's prompt");
 
-    const queued = delivery === "queued"
+    const queued = delivery !== "direct"
       ? await api("POST", `/api/bots/${created.id}/messages`, { text: "steer me", followUp: "queue" })
       : undefined;
     if (queued) expect(queued.body).toMatchObject({ queued: true, queueId: expect.any(String) });
@@ -247,6 +247,8 @@ posixOnly("mid-turn steering e2e", () => {
       ? api("POST", `/api/bots/${created.id}/queue/${queued.body.queueId}/steer`, { threadId: created.threadId })
       : api("POST", `/api/bots/${created.id}/messages`, { text: "steer me" });
     await waitFor(async () => calls().some((call) => call.method === "_session/steering"), "the steering request");
+    const timedOut = delivery === "queued timeout";
+    if (timedOut) await second;
     writeFileSync(opencodeGate, "finish");
     await waitFor(async () => (await getBot(created.id)).busy === false, "the turn to settle");
     rmSync(opencodeSteerHold);
@@ -259,6 +261,8 @@ posixOnly("mid-turn steering e2e", () => {
     else expect(sent.body.message).toMatchObject(message);
 
     const bot = await getBot(created.id);
+    expect(bot.messages.filter((m: any) => m.tool?.nameCode === "chat.notice.steerUnconfirmed")).toHaveLength(timedOut ? 1 : 0);
+    expect((queued ? sent.body.messages[0] : sent.body.message).steerUnconfirmed).toBe(timedOut ? true : undefined);
     expect(bot.messages.filter((m: any) => m.role === "user" && m.kind === "text").map((m: any) => m.text)).toEqual(["first", "steer me"]);
     expect(bot.messages.find((m: any) => m.text === "steer me").steered).toBe(true);
     // The finishing turn already took the words; a second prompt would deliver them again.

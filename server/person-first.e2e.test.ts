@@ -203,6 +203,8 @@ it("never queues an indeterminate steer again through person-first", async () =>
     const sent = await api("POST", `/api/bots/${bot.id}/messages`, { text: INDETERMINATE_QUESTION, threadId });
     expect(sent.status).toBe(202);
     expect(sent.body.steered).toBe(true);
+    expect(sent.body.message.steerUnconfirmed).toBe(true);
+    expect((await transcript()).filter((row) => row.tool?.nameCode === "chat.notice.steerUnconfirmed")).toHaveLength(1);
 
     await expect.poll(async () => wasStopped(await transcript()), { timeout: hostTimeout(30_000) }).toBe(true);
     // The person-first stop alone must not start a new turn for words that may already be in the interrupted one.

@@ -513,6 +513,8 @@ export interface WireMessage extends ServerTextLine, HelperIntroField, SetupCard
   webhookPost?: boolean;
   /** user messages sent INTO a running turn (capabilities.queueing). */
   steered?: boolean;
+  /** A steer with no acknowledgement may already have run. Never replay it automatically. */
+  steerUnconfirmed?: true;
   /** user messages a peer bot handed to this thread's RUNNING turn: peer
    * context folded in mid-turn, never a new request. The text is stored
    * enveloped exactly as injected. */

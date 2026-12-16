@@ -7223,11 +7223,13 @@ async function acceptDirectSend(
             sendId,
             ...(dataContext ? { dataContext } : {}), ...(app?.fromApp ? { fromApp: app.fromApp } : {}), ...(app?.pointed ? { pointed: app.pointed } : {}),
             steered: true,
+            ...(steered === "indeterminate" ? { steerUnconfirmed: true } : {}),
             sender,
             ...spokenLineFields(via, callId),
           });
           store.setTaskAskedAt(botId, threadId, message.at, { reopen: true });
           handoffs.steered(threadId, steerTarget, instance?.instanceId, message.id);
+          if (message.steerUnconfirmed) store.appendMessage(threadId, { role: "bot", kind: "activity", tool: noticeTool("chat.notice.steerUnconfirmed", undefined, { ok: false }) });
           signInSettle.answerInChat(botId, threadId);
           if (personsOwn) personFirst.wait(threadId, steered === "steered" ? { requeue: (note) => void queueSteeredMessage(current.id, threadId, text, { prompt: note ? `${queuedPrompt}\n\n${note}` : queuedPrompt, rowId: message.id, first: true, queuedAt: message.at, replyToId: replyTo?.id, dataContext, sender, trigger, via, callId, mentions, aheadOfOthers: runOwners.askerFirst(threadId) }) } : {}); // An indeterminate steer may already be in the turn: watched, never queued again.
           return { ok: true as const, steered: true as const, threadId, message };
