@@ -6,6 +6,39 @@ export const GIT_TIMEOUT_MS = 120_000;
 export class GitTimeoutError extends Error {}
 export class UntrackedScanError extends Error {}
 
+export function runGitStream(args: string[], cwd: string, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<string> {
+  return checkpointGitSlots.run(() => new Promise<string>((resolvePromise, rejectPromise) => {
+    signal?.throwIfAborted();
+    const child = spawn("git", args, { cwd, env, ...OWN_GROUP, stdio: ["ignore", "pipe", "pipe"] });
+    const chunks: Buffer[] = [];
+    let stderr = "", ended = false;
+    const finish = (error?: unknown, out?: string) => {
+      if (ended) return;
+      ended = true;
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", abort);
+      if (error !== undefined) rejectPromise(error);
+      else resolvePromise(out ?? "");
+    };
+    const fail = (error: unknown) => { if (ended) return; stopGroup(child); finish(error); };
+    const abort = () => fail(signal!.reason);
+    const timer = setTimeout(() => fail(new GitTimeoutError(`git ${args[0]} timed out after ${GIT_TIMEOUT_MS / 1000} s`)), GIT_TIMEOUT_MS);
+    timer.unref();
+    child.stdout.on("data", (chunk: Buffer) => { chunks.push(chunk); });
+    child.stderr.setEncoding("utf8").on("data", (chunk: string) => { stderr = (stderr + chunk).slice(0, 400); });
+    child.stdout.once("error", fail);
+    child.stderr.once("error", fail);
+    child.once("error", fail);
+    child.once("close", (code, exitSignal) => {
+      if (ended) return;
+      if (code !== 0 || exitSignal) return fail(new Error(`git ${args[0]}: ${(stderr || String(exitSignal || code)).trim().slice(0, 400)}`));
+      finish(undefined, Buffer.concat(chunks).toString("utf8"));
+    });
+    if (signal?.aborted) abort();
+    else signal?.addEventListener("abort", abort, { once: true });
+  }), { signal });
+}
+
 export function runGitPaths(args: string[], cwd: string, env: NodeJS.ProcessEnv, visit: (path: Buffer) => Promise<void>, signal?: AbortSignal, initial: readonly Buffer[] = []): Promise<void> {
   return checkpointGitSlots.run(() => new Promise<void>((resolvePromise, rejectPromise) => {
     signal?.throwIfAborted();

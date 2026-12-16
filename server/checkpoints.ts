@@ -15,14 +15,14 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, parse, resolve, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { changedExclusions, checkpointExcludes, excludedFromMessage, excludedMessage, removeStagedExclusions, untrackedExcludes, type ExcludedFile } from "./checkpoints-excludes.ts";
+import { changedExclusions, checkpointExcludes, excludedFromMessage, excludedMessage, insideDirs, removeStagedExclusions, untrackedExcludes, type ExcludedFile } from "./checkpoints-excludes.ts";
 import { DATA_DIR } from "./config.ts";
 import type { DigestFiles } from "../shared/digest.ts";
 import { STALE_PACK_TEMP_MS, beginQuiescing, clearYielded, deferYielded, dropYielded, isQuiescing, serializeWorktree, sweepStalePackTemps, takeYielded, trackCollection, untrackCollection, yieldSiblings } from "./checkpoints-worktree.ts";
 export { STALE_PACK_TEMP_MS, serializeWorktree, sweepStalePackTemps } from "./checkpoints-worktree.ts";
 import { execFileInGroup } from "./group-exec.ts";
 import { checkpointGitSlots } from "./job-slots.ts";
-import { GIT_TIMEOUT_MS, GitTimeoutError, UntrackedScanError, runGitPaths } from "./checkpoints-paths.ts";
+import { GIT_TIMEOUT_MS, GitTimeoutError, UntrackedScanError, runGitPaths, runGitStream } from "./checkpoints-paths.ts";
 
 export const CHECKPOINTS_DIR = join(DATA_DIR, "checkpoints");
 
@@ -437,11 +437,11 @@ function dropIndexLock(env: NodeJS.ProcessEnv): void {
 type Head = { hash: string; tree: string; base: string | null; excluded: ExcludedFile[] };
 
 export async function excludedAt(cwd: string, env: NodeJS.ProcessEnv, hash: string, signal?: AbortSignal): Promise<ExcludedFile[]> {
-  return excludedFromMessage(await runGit(["show", "-s", "--format=%b", hash], cwd, env, signal));
+  return excludedFromMessage(await runGitStream(["show", "-s", "--format=%b", hash], cwd, env, signal));
 }
 
 async function readHead(cwd: string, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<Head> {
-  const out = await runGit(["log", "-2", "--format=%H %T %P%x00%b%x00", "HEAD"], cwd, env, signal);
+  const out = await runGitStream(["log", "-2", "--format=%H %T %P%x00%b%x00", "HEAD"], cwd, env, signal);
   const records = out.split("\0");
   const [head, parent] = [records[0], records[2]].map((line) => line?.trim().split(" "));
   const [hash, tree, ...parents] = head ?? [];
@@ -500,7 +500,10 @@ async function prepare(cwd: string, env: NodeJS.ProcessEnv, shadow: string, sign
   }
   const [tags, scanned, read, staged, ignored] = await Promise.all([
     runGit(TAG_LISTING, cwd, env, signal), untrackedExcludes(cwd, env, includeOversized, signal, known),
-    readHead(cwd, env, signal).catch(() => null), list(STAGED_LISTING), list(IGNORED_LISTING),
+    readHead(cwd, env, signal).catch((e: unknown) => {
+      if (e instanceof GitTimeoutError || signal?.aborted) throw e;
+      return null;
+    }), list(STAGED_LISTING), list(IGNORED_LISTING),
   ]);
   const head = read ?? (await baseHead(cwd, env, signal));
   let untracked = scanned;
@@ -520,7 +523,8 @@ async function prepare(cwd: string, env: NodeJS.ProcessEnv, shadow: string, sign
     writeExcludes(shadow, dirs);
     excludedPaths.set(shadow, dirs);
   }
-  const excluded = untracked;
+  const tagged = dirs.filter((path) => path[path.length - 1] === 47);
+  const excluded = untracked.filter(({ path }) => !insideDirs(path, tagged));
   return { head, staged, ignored: changed ? await list(IGNORED_LISTING) : ignored, excluded };
 }
 

@@ -60,13 +60,19 @@ export async function untrackedExcludes(cwd: string, env: NodeJS.ProcessEnv, inc
   return [...paths.values()].sort((a, b) => Buffer.compare(a.path, b.path));
 }
 
+export function insideDirs(path: Buffer, dirs: readonly Buffer[]): boolean {
+  return dirs.some((dir) => path.length > dir.length && path.subarray(0, dir.length).equals(dir));
+}
+
 export function checkpointExcludes(cwd: string, tags: string, untracked: readonly Buffer[], known: readonly Buffer[] = []): Buffer[] {
-  const paths = new Map<string, Buffer>(cacheDirsIn(cwd, tags).map((path) => [Buffer.from(path).toString("hex"), Buffer.from(path)]));
-  for (const path of untracked) {
-    if (!path.includes(10) && !path.includes(13)) paths.set(path.toString("hex"), path);
-  }
+  const cacheDirs = new Map<string, Buffer>(cacheDirsIn(cwd, tags).map((path) => [Buffer.from(path).toString("hex"), Buffer.from(path)]));
   for (const path of known) {
-    if (path[path.length - 1] === 47 && cacheTagged(cwd, path.toString("utf8"))) paths.set(path.toString("hex"), path);
+    if (path[path.length - 1] === 47 && cacheTagged(cwd, path.toString("utf8"))) cacheDirs.set(path.toString("hex"), path);
+  }
+  const tagged = [...cacheDirs.values()];
+  const paths = new Map<string, Buffer>(cacheDirs);
+  for (const path of untracked) {
+    if (!path.includes(10) && !path.includes(13) && !insideDirs(path, tagged)) paths.set(path.toString("hex"), path);
   }
   return [...paths.values()].sort(Buffer.compare);
 }

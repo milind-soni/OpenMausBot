@@ -357,3 +357,60 @@ it("reconciles an old omission when a new gitignore negation stages it", async (
   expect(statSync(join(cwd, "large")).size).toBe(MAX_UNTRACKED_FILE_BYTES + 1);
   await release(bot, cwd, "drain");
 });
+
+it("excludes CACHEDIR.TAG descendants from size-omission metadata across restart until tag removal", async () => {
+  const { cwd, bot, shadow, sparse, git } = workspace();
+  mkdirSync(join(cwd, "cache"), { recursive: true });
+  writeFileSync(join(cwd, "cache/CACHEDIR.TAG"), "Signature: 8a477f597d28d172789f06886806bc55\n");
+  writeFileSync(join(cwd, "source.txt"), "before");
+  const before = await snapshot(bot, cwd, "before");
+  expect(before).toMatch(/^[0-9a-f]{40}$/);
+  expect(await keep(bot, cwd, "turn", before!)).toBe(true);
+  sparse("cache/blob");
+  writeFileSync(join(cwd, "source.txt"), "after");
+  const warmDiff = await diffWorkingTree(bot, cwd, before!);
+  expect(warmDiff).toEqual({ changed: ["source.txt"], added: [], deleted: [] });
+  expect(keepable(warmDiff!, false)).toBe(true);
+  vi.resetModules();
+  const fresh = await import("./checkpoints.ts");
+  const coldDiff = await fresh.diffWorkingTree(bot, cwd, before!);
+  expect(coldDiff).toEqual({ changed: ["source.txt"], added: [], deleted: [] });
+  expect(keepable(coldDiff!, false)).toBe(true);
+  const afterRestart = await fresh.snapshot(bot, cwd, "after-restart");
+  expect(excludedFromMessage(git("show", "-s", "--format=%b", afterRestart!))).toEqual([]);
+  const excludes = readFileSync(join(shadow, ".git/info/exclude"), "utf8");
+  expect(excludes).toContain("/cache/\n");
+  expect(excludes).not.toContain("/cache/blob\n");
+  rmSync(join(cwd, "cache/CACHEDIR.TAG"));
+  const untagged = await fresh.snapshot(bot, cwd, "untagged");
+  expect(excludedFromMessage(git("show", "-s", "--format=%b", untagged!)).map(({ path }) => path.toString())).toEqual(["cache/blob"]);
+  expect(readFileSync(join(shadow, ".git/info/exclude"), "utf8")).toContain("/cache/blob\n");
+  await fresh.release(bot, cwd, "drain");
+});
+
+it("streams Checkpoint-Excluded commit metadata larger than 16 MiB without failing readHead or putBack", async () => {
+  const { cwd, bot, shadow, git } = workspace();
+  writeFileSync(join(cwd, "source.txt"), "before");
+  const initial = await snapshot(bot, cwd, "initial");
+  expect(initial).toMatch(/^[0-9a-f]{40}$/);
+  const base = git("rev-list", "--max-parents=0", "HEAD");
+  const tree = git("rev-parse", `${initial}^{tree}`);
+  const entries = Array.from({ length: 85_000 }, (_, i) => ({
+    path: Buffer.from(`dir-${String(i % 100).padStart(2, "0")}/oversized-artifact-${String(i).padStart(6, "0")}.bin`),
+    fingerprint: "104857601:1700000000000000000:1700000000000000000:12345",
+  }));
+  const body = `large-meta${excludedMessage(entries)}`;
+  expect(Buffer.byteLength(body)).toBeGreaterThan(16 * 1024 * 1024);
+  const largeCommit = execFileSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.com", "commit-tree", tree, "-p", base, "-F", "-"], { cwd: shadow, input: body, encoding: "utf8" }).trim();
+  git("update-ref", "HEAD", largeCommit);
+  expect(await keep(bot, cwd, "large-turn", largeCommit)).toBe(true);
+  writeFileSync(join(cwd, "source.txt"), "after");
+  const diff = await diffWorkingTree(bot, cwd, largeCommit);
+  expect(diff?.changed).toEqual(["source.txt"]);
+  expect(diff?.truncated).toBe(entries.length);
+  expect(await putBack(bot, "large-turn", "large-undo", ["source.txt"])).toEqual({ ok: true });
+  expect(readFileSync(join(cwd, "source.txt"), "utf8")).toBe("before");
+  const next = await snapshot(bot, cwd, "after-large");
+  expect(next).toMatch(/^[0-9a-f]{40}$/);
+  await release(bot, cwd, "drain");
+});
