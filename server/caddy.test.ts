@@ -125,22 +125,22 @@ describe("the managed Caddy", () => {
     expect(portPermissionRefused("some other error")).toBe(false);
   });
 
-  it("cleans up caddy temp dirs with Windows retries and swallows removal failures", () => {
+  it("cleans up caddy temp dirs with Windows retries and swallows removal failures", async () => {
     const calls: Array<{ dir: string; options: unknown }> = [];
-    cleanupCaddyTempDir("/tmp/omb-caddy-1", ((dir, options) => {
+    await cleanupCaddyTempDir("/tmp/omb-caddy-1", (async (dir, options) => {
       calls.push({ dir: String(dir), options });
-    }) as typeof import("node:fs").rmSync);
+    }) as typeof import("node:fs/promises").rm);
     expect(calls).toEqual([{
       dir: "/tmp/omb-caddy-1",
       options: { recursive: true, force: true, maxRetries: 5, retryDelay: 100 },
     }]);
 
     const warnings: Array<{ message: string; error: unknown }> = [];
-    expect(() => cleanupCaddyTempDir(
+    await expect(cleanupCaddyTempDir(
       "/tmp/omb-caddy-2",
-      (() => { throw new Error("EPERM"); }) as typeof import("node:fs").rmSync,
+      (async () => { throw new Error("EPERM"); }) as typeof import("node:fs/promises").rm,
       (message, error) => warnings.push({ message, error }),
-    )).not.toThrow();
+    )).resolves.toBeUndefined();
     expect(warnings).toHaveLength(1);
     expect(warnings[0]!.message).toContain("/tmp/omb-caddy-2");
     expect((warnings[0]!.error as Error).message).toBe("EPERM");
