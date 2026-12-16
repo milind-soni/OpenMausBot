@@ -107,27 +107,77 @@ function providerError(provider: Pick<PlanProvider, "error">): string | null {
   return signIn ? t("planUsage.signInAgain", { provider: providerLabel({ name: signIn[1]! }) }) : message;
 }
 
+function allowanceLeft(window: PlanWindow): number | null {
+  const left = window.remainingPercent;
+  return window.available && left != null && Number.isFinite(left) ? Math.min(100, Math.max(0, left)) : null;
+}
+
+function allowanceTone(left: number) {
+  return left >= 50 ? "text-success" : left >= 20 ? "text-warning" : "text-danger";
+}
+
+function AccountWindows({ provider, now }: { provider: PlanProvider; now: number }) {
+  const windows = [
+    { key: "weekly", label: t("planUsage.weekly"), radius: 26 },
+    { key: "fiveHour", label: t("planUsage.fiveHour"), radius: 17 },
+  ] as const;
+  return (
+    <div className="flex items-center gap-4">
+      {windows.some(({ key }) => allowanceLeft(provider[key]) !== null) && (
+        <svg viewBox="0 0 60 60" width="60" height="60" className="shrink-0" fill="none" aria-hidden="true">
+          {windows.map(({ key, radius }) => {
+            const left = allowanceLeft(provider[key]);
+            if (left === null) return null;
+            return (
+              <g key={key} data-plan-ring={key} className={allowanceTone(left)} stroke="currentColor" strokeWidth={6}>
+                <circle cx={30} cy={30} r={radius} opacity={0.16} />
+                {left > 0 && <circle cx={30} cy={30} r={radius} pathLength={100} strokeDasharray={`${left} 100`} transform="rotate(-90 30 30)" />}
+              </g>
+            );
+          })}
+        </svg>
+      )}
+      <div className="flex min-w-0 flex-1 flex-col gap-2">
+        {windows.map(({ key, label }) => (
+          <WindowRow key={key} label={label} window={provider[key]} now={now} ring={key} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function WindowRow({
   label,
   window,
   now,
+  ring,
   usedHeadline = false,
   detail,
 }: {
   label: string;
   window: PlanWindow;
   now: number;
+  ring?: "weekly" | "fiveHour";
   usedHeadline?: boolean;
   detail?: string;
 }) {
   const when = window.available ? formatResetDistance(window.resetsAt, now) : null;
+  const left = allowanceLeft(window);
   const used = window.usedPercent ?? 0;
   const headline = usedHeadline
     ? window.usedPercent == null ? null : t("planUsage.used", { used: Math.round(window.usedPercent) })
-    : window.remainingPercent == null ? null : t("planUsage.left", { remaining: Math.round(window.remainingPercent) });
+    : left === null ? null : t("planUsage.left", { remaining: Math.round(left) });
   return (
-    <div className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-center gap-x-3 gap-y-1">
-      <div className="text-[12px] text-ink-secondary">{label}</div>
+    <div className={cn("grid items-center gap-x-3 gap-y-1",
+      ring ? "grid-cols-[min(6.5rem,42%)_minmax(0,1fr)]" : "grid-cols-[4.5rem_minmax(0,1fr)]")}>
+      <div className="flex items-center gap-1.5 text-[12px] text-ink-secondary">
+        {ring && (
+          <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full",
+            left === null ? "invisible" : allowanceTone(left),
+            ring === "weekly" ? "border-2 border-current" : "bg-current")} />
+        )}
+        <span className="min-w-0 wrap-anywhere">{label}</span>
+      </div>
       {window.available && headline ? (
         <div className="min-w-0">
           <div className="flex flex-wrap items-baseline gap-x-2 text-[13px] text-ink">
@@ -136,14 +186,15 @@ function WindowRow({
             {when && <span className="text-[12px] text-ink-secondary">{t("planUsage.resetsIn", { when })}</span>}
           </div>
           <div
-            className="mt-1 h-1.5 overflow-hidden rounded-full bg-inset"
+            className={ring ? "sr-only" : "mt-1 h-1.5 overflow-hidden rounded-full bg-inset"}
+            aria-valuetext={ring ? headline : undefined}
             role="meter"
             aria-label={label}
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={Math.round(Math.min(100, Math.max(0, used)))}
           >
-            <div className={cn("h-full rounded-full", usageTone(used))} style={{ width: `${Math.min(100, Math.max(0, used))}%` }} />
+            {!ring && <div className={cn("h-full rounded-full", usageTone(used))} style={{ width: `${Math.min(100, Math.max(0, used))}%` }} />}
           </div>
         </div>
       ) : (
@@ -318,8 +369,7 @@ export function PlanUsage() {
               </div>
               {provider.ok ? (
                 <div className="flex flex-col gap-2">
-                  <WindowRow label={t("planUsage.fiveHour")} window={provider.fiveHour} now={now} />
-                  <WindowRow label={t("planUsage.weekly")} window={provider.weekly} now={now} />
+                  <AccountWindows provider={provider} now={now} />
                   {provider.extra.map((extra, index) => (
                     <WindowRow
                       key={`${extra.label}-${index}`}

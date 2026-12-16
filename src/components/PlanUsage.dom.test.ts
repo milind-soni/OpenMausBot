@@ -8,6 +8,7 @@ import { setLocale } from "@/lib/i18n";
 const calls: Array<{ path: string; background: boolean }> = [];
 let used = 32;
 let expired = false;
+let weeklyLeft: number | null = null;
 let failing = false;
 let cutShort = false;
 let asleep = false;
@@ -31,7 +32,7 @@ vi.mock("@/state/store", async (actual) => ({
       providers: [{
         id: "claude", name: "Claude", driver: "claude", plan: "Pro", ok: !expired, error: expired ? "claude_access_expired" : null, extra: [],
         fiveHour: { available: true, remainingPercent: 100 - used, usedPercent: used, resetsAt: null },
-        weekly: { available: false, remainingPercent: null, usedPercent: null, resetsAt: null },
+        weekly: { available: weeklyLeft !== null, remainingPercent: weeklyLeft, usedPercent: weeklyLeft === null ? null : 100 - weeklyLeft, resetsAt: null },
       }],
     };
   }),
@@ -61,6 +62,7 @@ beforeEach(() => {
   setLocale("en");
   calls.length = 0;
   used = 32;
+  weeklyLeft = null;
   failing = false;
   cutShort = false;
   asleep = false;
@@ -187,4 +189,38 @@ it("explains how to retry when Claude access stays expired", async () => {
   expired = true;
   await mount();
   expect(host.textContent).toContain("Open Claude Code, then refresh usage again.");
+});
+
+it("draws weekly allowance outside five-hour allowance and updates both on refresh", async () => {
+  weeklyLeft = 20;
+  used = 50;
+  await mount();
+  const arc = (name: string) => host.querySelector(`[data-plan-ring="${name}"] [stroke-dasharray]`);
+  const weekly = arc("weekly");
+  const short = arc("fiveHour");
+  expect(weekly?.getAttribute("stroke-dasharray")).toBe("20 100");
+  expect(short?.getAttribute("stroke-dasharray")).toBe("50 100");
+  expect(Number(weekly?.getAttribute("r"))).toBeGreaterThan(Number(short?.getAttribute("r")));
+  expect(weekly?.closest(".text-warning")).toBeTruthy();
+  expect(short?.closest(".text-success")).toBeTruthy();
+  expect(host.querySelector('[role="meter"][aria-label="Weekly"]')?.getAttribute("aria-valuetext")).toBe("20% left");
+
+  weeklyLeft = 100;
+  used = 81;
+  await tick(PLAN_USAGE_REFRESH_MS);
+  expect(arc("weekly")?.getAttribute("stroke-dasharray")).toBe("100 100");
+  expect(arc("fiveHour")?.getAttribute("stroke-dasharray")).toBe("19 100");
+  expect(arc("fiveHour")?.closest(".text-danger")).toBeTruthy();
+  expect(host.textContent).toContain("19% left");
+});
+
+it("distinguishes an exhausted window from an unreported one", async () => {
+  used = 100;
+  await mount();
+  expect(host.querySelector('[data-plan-ring="weekly"]')).toBeNull();
+  const ring = host.querySelector('[data-plan-ring="fiveHour"]');
+  expect(ring?.classList.contains("text-danger")).toBe(true);
+  expect(ring?.querySelector("[stroke-dasharray]")).toBeNull();
+  expect(host.textContent).toContain("0% left");
+  expect(host.textContent).toContain("Not reported by this plan");
 });

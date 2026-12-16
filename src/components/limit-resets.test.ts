@@ -217,6 +217,23 @@ describe("the bars", () => {
     expect(limits.usageRows(antigravity).map((row) => limits.windowLabel(row.window, row.meter ?? antigravity.meter))).toEqual(["Other Models 5-hour", "Gemini Models weekly"]);
   });
 
+  it("list every bucket of each Antigravity model group, with its own meter and reset", () => {
+    const gemini = { ...claude(100), engine: "antigravity", name: "Antigravity", driver: "antigravity" as const, meter: "Claude and GPT models", window: "weekly" as const,
+      usedPercent: 100, resetsAt: MONDAY, blocked: false, windows: [
+        { window: "5-hour" as const, usedPercent: 13.7, resetsAt: RESET, meter: "Gemini Models" },
+        { window: "weekly" as const, usedPercent: 50, resetsAt: MONDAY, meter: "Gemini Models" },
+        { window: "5-hour" as const, usedPercent: 20, resetsAt: RESET + HOUR, meter: "Claude and GPT models" },
+        { window: "weekly" as const, usedPercent: 100, resetsAt: MONDAY, meter: "Claude and GPT models" },
+      ] };
+    expect(limits.usageRows(gemini).map((row) => [row.meter, row.window, row.left, row.tone])).toEqual([
+      ["Gemini Models", "5-hour", 86, "fine"], ["Gemini Models", "weekly", 50, "fine"],
+      ["Claude and GPT models", "5-hour", 80, "fine"], ["Claude and GPT models", "weekly", 0, "out"],
+    ]);
+    expect(limits.limitLine(gemini, NOW)).toBe("Antigravity (Claude and GPT models): 100% used · resets Mon 9:00 AM");
+    const rows = mount(createElement(UsageRows, { limit: gemini })).querySelectorAll("[data-usage-row]");
+    expect([...rows].map((row) => row.querySelector("span")?.textContent)).toEqual(["Gemini Models 5-hour", "Gemini Models weekly", "Claude and GPT models 5-hour", "Claude and GPT models weekly"]);
+  });
+
   it("put a blocked engine's deciding window at its limit until the engine's own reset", () => {
     const refused = windows(70, 20, { blocked: true, usedPercent: 100, resetsAt: RESET + HOUR });
     expect(limits.usageRows(refused)).toEqual([

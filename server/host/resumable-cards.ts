@@ -5,7 +5,7 @@ function decision(card: OptionCardData | undefined): { kind: string; request: { 
   if (card?.teamSetupRequest) return { kind: "team setup decision", request: card.teamSetupRequest };
   if (card?.mcpRequest) return { kind: "MCP server decision", request: card.mcpRequest };
   if (card?.skillBatch) return { kind: "skill batch decision", request: card.skillBatch };
-  if (card?.skillRequest && !card.skillRequest.allBots && !card.skillRequest.teammates && (card.skillRequest.action === "create" || card.skillRequest.action === "update")) {
+  if (card?.skillRequest && !card.skillRequest.postTurnReview && !card.skillRequest.allBots && !card.skillRequest.teammates && (card.skillRequest.action === "create" || card.skillRequest.action === "update")) {
     return { kind: "skill decision", request: card.skillRequest };
   }
   return null;
