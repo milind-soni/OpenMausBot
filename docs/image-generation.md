@@ -105,7 +105,7 @@ never dropped silently.
 
 | Provider | Key | Default model | Endpoint |
 | --- | --- | --- | --- |
-| OpenAI | your OpenAI connection (`openai.key`) | `gpt-image-2` | `api.openai.com/v1/images/generations` |
+| OpenAI | your OpenAI connection (`openai.key`) | `gpt-image-2.6-flare` | `api.openai.com/v1/images/generations` |
 | Grok (xAI) | your Grok (xAI) connection (`xai.key`) | `grok-imagine-image-2.0` | `api.x.ai/v1/images/generations` |
 | Gemini | your Gemini key (Google AI Studio): the one saved for voices (`tts.geminiKey`), else the one saved for images | `gemini-2.5-flash-image` | `generativelanguage.googleapis.com/v1beta/openai/images/generations` |
 | OpenRouter | your OpenRouter connection (`openrouter.key`) | `google/gemini-2.5-flash-image` | `openrouter.ai/api/v1/images` |
@@ -181,7 +181,7 @@ block) also stays on the base: OpenMausBot does not retry a refused prompt
 with another provider.
 
 When the backup makes the image, the bot is told why the base did not, such as
-`OpenAI image generation failed (HTTP 401, model gpt-image-2)`. When both fail,
+`OpenAI image generation failed (HTTP 401, model gpt-image-2.6-flare)`. When both fail,
 the error names both reasons.
 
 A provider chosen in Settings makes every image, whatever provider the bot's

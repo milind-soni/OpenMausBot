@@ -31,6 +31,9 @@ export interface VaultProvider {
   candidatesForPage?(pageUrl: string, bots: string | readonly string[]): FillCandidate[];
   /** True when a login can be filled on some page, including a regex-only login with no Settings site row. */
   hasAutofillLogins?(): boolean;
+  /** One more read when a fill found no candidate on the page, so a login added to the manager since its last load is
+   * found on the next fill; each provider bounds how often this may read again. */
+  refreshOnMiss?(): Promise<void>;
 }
 
 function logins(provider: VaultProvider, bots: string | readonly string[]): LoginSummary[] {

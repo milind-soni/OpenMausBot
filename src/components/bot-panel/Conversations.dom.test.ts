@@ -116,6 +116,22 @@ describe("a bot's conversations in its panel", () => {
     } finally { vi.unstubAllGlobals(); setAdvancedMode(false); }
   });
 
+  it("names this server's public address in the app link, so a phone opens it on the right saved server", async () => {
+    setAdvancedMode(true);
+    const writeText = vi.fn(() => Promise.resolve());
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    const previous = fixture.api.getMockImplementation()!;
+    fixture.api.mockImplementation((path: string) => path === "/api/settings/custom-domain"
+      ? Promise.resolve({ publicUrl: "https://chat.example:8443/" }) : previous(path));
+    try {
+      page(research());
+      click(host.querySelector('[aria-label="Actions for Translate the launch post"]'));
+      await vi.waitFor(() => expect(document.querySelector("[data-thread-overlay]")?.textContent).toContain("Copy link (HTTPS)"));
+      click([...document.querySelector("[data-thread-overlay]")!.querySelectorAll("button")].find((button) => button.textContent === "Copy link")!);
+      expect(writeText).toHaveBeenCalledWith("openmausbot://thread/launch?bot=research&server=chat.example%3A8443");
+    } finally { vi.unstubAllGlobals(); setAdvancedMode(false); }
+  });
+
   it("keeps the app link available in Advanced mode when the public-address request fails", async () => {
     setAdvancedMode(true);
     const previous = fixture.api.getMockImplementation()!;

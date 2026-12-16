@@ -177,6 +177,8 @@ export interface SendTurnInput {
   /** `system` without its volatile sections (systemVolatile). A per-thread CLI process keys on this half; request-per-turn drivers
    * carry the volatile half in the newest user message so the cached prefix stays byte-identical. */
   systemStable?: string;
+  /** Id, length and label of each section of systemStable, in order, so a driver can resend only the sections that changed. */
+  systemStableLayout?: Array<[string, number, string]>;
   systemVolatile?: string;
   /** The team roster as it appears in systemStable. It changes whenever a bot is added, renamed or removed, so a per-thread
    * process keys on systemStable without it and a warm one gets a changed roster as a note (prompt-split.ts). */
@@ -212,6 +214,8 @@ export interface SendTurnInput {
     data?: { command: string; args: string[]; env: Record<string, string> };
     /** The Email tools' MCP proxy: the harness holds the passwords and the per-bot verdict. */
     email?: { command: string; args: string[]; env: Record<string, string> };
+    /** The iCloud Calendar tools' MCP proxy: the harness holds the app-specific password and the per-bot verdict. */
+    icloudcalendar?: { command: string; args: string[]; env: Record<string, string> };
     /** The paired phone's app tools' MCP proxy: the harness holds the jobs and the per-bot verdict. */
     device?: { command: string; args: string[]; env: Record<string, string> };
     /** dweb daemon tools; `url` is the dweb HTTP base. */
@@ -446,8 +450,8 @@ export interface ProviderSnapshot {
     /** False when the app installer cannot supply this version; offer the terminal command instead. */
     serverInstall?: false;
   };
-  /** On a subscription a reported cost is notional. */
-  billing?: "metered" | "subscription";
+  /** On a subscription or local model a reported cost is notional; neither is billed through the app. */
+  billing?: "metered" | "subscription" | "local";
   /** A setup condition costing the person without their asking, with nothing to run. */
   warning?: {
     title: string;

@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
 // Every place of the person's own in the real Sidebar: two or more places are grouped under
-// a header each, with a pill that narrows the list to one; with main sending no `places`, or one place, the sidebar is
-// exactly as it was.
+// a header each, always all of them; with main sending no `places`, or one place, the sidebar is exactly as it was.
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -76,7 +75,6 @@ const all = (selector: string) => [...host.querySelectorAll<HTMLElement>(selecto
 const rows = (within = "") => all(`${within} [data-sidebar-bot-row]`).map((item) => item.dataset.sidebarBotRow);
 const group = (key: string) => `[data-place-group="${key}"]`;
 const click = async (element: HTMLElement | null) => { expect(element).not.toBeNull(); await act(async () => { element!.click(); }); await act(async () => { await Promise.resolve(); }); };
-const choose = async (key: string) => { await click(q("[data-place-filter]")); await click(q(`[data-place-choice="${key}"]`)); };
 async function search(words: string) {
   if (!q("input[aria-label]")) await click(q('[aria-label="Search bots and messages"]') ?? q('[aria-label="Search"]'));
   const field = q("input[aria-label]") as HTMLInputElement;
@@ -95,7 +93,7 @@ async function htmlOf(state: PlacesTogetherState | null): Promise<string> {
   root = createRoot(host);
   return html;
 }
-const PLACE_MARKS = "[data-place-filter], [data-place-header], [data-place-group], [data-place-add], [data-place-health]";
+const PLACE_MARKS = "[data-place-header], [data-place-group], [data-place-add], [data-place-health]";
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -146,7 +144,7 @@ describe("all places", () => {
   it.each([false, true])("groups every bot under its place, in the places' order (advanced: %s)", async (advanced) => {
     mode.advanced = advanced;
     await shows(said([computer, cloud(), mini()]));
-    expect(q("[data-place-filter]")?.dataset.placeFilter).toBe("all");
+    expect(all("[data-place-dot]")).toHaveLength(0);
     expect(all("[data-place-header]").map((header) => header.dataset.placeHeader)).toEqual(["computer", "cloud", MINI]);
     expect(all("[data-place-header]").map((header) => header.textContent)).toEqual(["This computer", "My Cloud", "Mac mini"]);
     expect(rows(group("cloud"))).toEqual(["cloud:mausbot", "cloud:atlas"]);
@@ -164,14 +162,20 @@ describe("all places", () => {
     expect(rows().indexOf("mausbot")).toBeLessThan(rows().indexOf("git"));
   });
 
-  it("draws a department card's tucked heading as the same small label with or without a place header", async () => {
+  it("draws this computer's own MausBot as a row under its header in Advanced", async () => {
+    mode.advanced = true;
     await shows(said([computer, cloud()]));
-    expect(q('[data-section="Finance"] span.truncate')?.className).toContain("text-[12px]");
+    expect(q('[data-place-group="computer"] ~ * [data-sidebar-bot-row="mausbot"], [data-place-group="computer"] ~ [data-sidebar-bot-row="mausbot"]')).not.toBeNull();
+  });
+
+  it("draws a department heading as the same small label with or without a place header", async () => {
+    await shows(said([computer, cloud()]));
+    expect(q('[data-section="Finance"] span.truncate')?.className).toContain("text-[13px]");
     await act(async () => root.unmount());
     resetPlacesTogetherForTest(); resetPlaceRowsForTest(); resetPlaceListForTest();
     root = createRoot(host);
     await shows(said([computer]));
-    expect(q('[data-section="Finance"] span.truncate')?.className).toContain("text-[12px]");
+    expect(q('[data-section="Finance"] span.truncate')?.className).toContain("text-[13px]");
   });
 
   it("folds a place, and says how many bots it holds", async () => {
@@ -274,7 +278,7 @@ describe("all places", () => {
     window.ogb = { placesTogether: page, workspaces: { state: async () => ({ local: true, name: "This computer" }), places: async () => ({ places: [], add: {} }), menu: async () => {}, onChanged: () => () => {} } } as never;
     answer = async () => said([computer, cloud()]);
     await render();
-    expect(q("[data-place-filter]")).not.toBeNull();
+    expect(q("[data-place-header]")).not.toBeNull();
     expect(q("[data-workspace-switcher]"), "a rail that still stands, or that the person hid, leaves the switcher").not.toBeNull();
     await act(async () => root.unmount());
     resetPlacesTogetherForTest(); resetPlaceRowsForTest(); resetPlaceListForTest();
@@ -285,40 +289,19 @@ describe("all places", () => {
   });
 });
 
-describe("one place chosen in the pill", () => {
-  it("lists only that place's bots, with no place header, and is remembered for the window", async () => {
+describe("a place a window chose in the pill it once had", () => {
+  it.each([MINI, "computer", "cloud"])("is dropped, never read: every place is listed under its header (%s)", async (key) => {
+    sessionStorage.setItem("omb.sidebar.place", key);
     await shows(said([computer, cloud(), mini()]));
-    await choose(MINI);
-    expect(q("[data-place-filter]")?.dataset.placeFilter).toBe(MINI);
-    expect(q("[data-place-header]")).toBeNull();
-    expect(rows().filter((id) => id !== "mausbot")).toEqual([`${MINI}:mausbot`, `${MINI}:forge`, `${MINI}:render`]);
-    expect(q('[data-section="Studio"] span.truncate')?.className, "its departments as its own page draws them").toContain("text-[15px]");
-    expect(sessionStorage.getItem("omb.sidebar.place")).toBe(MINI);
-
-    await act(async () => root.unmount());
-    resetPlacesTogetherForTest(); resetPlaceRowsForTest(); resetPlaceListForTest();
-    root = createRoot(host);
-    await shows(said([computer, cloud(), mini()]));
-    expect(q("[data-place-filter]")?.dataset.placeFilter, "a reload of the window keeps it").toBe(MINI);
-    expect(rows()).not.toContain("git");
+    expect(sessionStorage.getItem("omb.sidebar.place")).toBeNull();
+    expect(all("[data-place-header]").map((header) => header.dataset.placeHeader)).toEqual(["computer", "cloud", MINI]);
+    expect(rows()).toEqual(expect.arrayContaining(["git", "cloud:atlas", `${MINI}:forge`]));
   });
 
-  it("is this computer's list as it is with one place", async () => {
-    mode.advanced = true;
-    await shows(said([computer, cloud()]));
-    expect(q('[data-place-group="computer"] ~ * [data-sidebar-bot-row="mausbot"], [data-place-group="computer"] ~ [data-sidebar-bot-row="mausbot"]'), "all places: its MausBot is a row under its header").not.toBeNull();
-    await choose("computer");
-    expect(q("[data-place-header]")).toBeNull();
-    expect(q('[data-place-filter-row] ~ * [data-sidebar-bot-row="mausbot"]'), "its MausBot is where it always was, above the list").toBeNull();
-    expect(rows().filter((id) => id !== "mausbot")).toEqual(["git", "ledger"]);
-    expect(q('[data-section="Finance"] span.truncate')?.className).toContain("text-[15px]");
-  });
-
-  it("goes back to all places when the chosen place is no longer listed", async () => {
+  it("is dropped even while main lists one place", async () => {
     sessionStorage.setItem("omb.sidebar.place", MINI);
-    await shows(said([computer, cloud()]));
-    expect(q("[data-place-filter]")?.dataset.placeFilter).toBe("all");
-    expect(all("[data-place-header]")).toHaveLength(2);
+    await shows(said([computer]));
+    expect(sessionStorage.getItem("omb.sidebar.place")).toBeNull();
   });
 });
 
@@ -329,13 +312,13 @@ describe("a place that is not answering", () => {
     await shows(said([computer, mini({ state: "reconnecting" })]));
     expect(line(MINI)?.textContent).toBe("Reconnecting…");
     expect(q(group(MINI))?.dataset.placeDimmed).toBe("true");
-    expect(q(`[data-place-header="${MINI}"] [data-place-dot]`)?.dataset.placeDot).toBe("pulse");
+    expect(q(`[data-place-header="${MINI}"]`)?.dataset.placeState).toBe("pulse");
   });
 
   it("says Offline and when it was last seen, and never shows a kept row as working", async () => {
     await shows(said([computer, cloud(), mini({ state: "offline", lastSeenAt: NOW - 3 * 3_600_000 })]));
     expect(line(MINI)?.textContent).toBe("Offline · last seen 3 hours ago");
-    expect(q(`[data-place-header="${MINI}"] [data-place-dot]`)?.dataset.placeDot).toBe("off");
+    expect(q(`[data-place-header="${MINI}"]`)?.dataset.placeState).toBe("off");
     expect(q(group(MINI))?.dataset.placeDimmed).toBe("true");
     expect(q(group("cloud"))?.dataset.placeDimmed).toBeUndefined();
     expect(q(`[data-sidebar-bot-row="${MINI}:forge"]`)?.getAttribute("aria-label") ?? q(`[data-sidebar-bot-row="${MINI}:forge"] [aria-label]`)?.getAttribute("aria-label") ?? "").not.toContain("Working");
@@ -375,27 +358,24 @@ describe("search", () => {
     await search("forge");
     expect(rows()).toEqual([`${MINI}:forge`]);
     expect(all("[data-place-header]").map((header) => header.dataset.placeHeader)).toEqual([MINI]);
-    expect(q("[data-place-filter]"), "no pill while searching").toBeNull();
     expect(q("[data-place-add]")).toBeNull();
     expect(host.textContent).not.toContain("No bots match");
   });
 
-  it("looks in every place, whatever the pill said", async () => {
-    sessionStorage.setItem("omb.sidebar.place", "cloud");
+  it("looks in every place", async () => {
     await shows(said([computer, cloud(), mini({ state: "offline", bots: kept, sections: [] })]));
-    expect(rows()).not.toContain(`${MINI}:forge`);
     await search("render");
     expect(rows()).toEqual([`${MINI}:render`]);
   });
 });
 
 describe("the avatars-only sidebar", () => {
-  it("has no pill or headers: every place's bots, a line between places", async () => {
+  it("has no headers: every place's bots, a line between places", async () => {
     mode.advanced = true;
     answer = async () => said([computer, cloud(), mini()]);
     window.ogb = { placesTogether: page } as never;
     await render(OWN, true);
-    expect(q("[data-place-filter], [data-place-header]")).toBeNull();
+    expect(q("[data-place-header]")).toBeNull();
     expect(rows()).toEqual(expect.arrayContaining(["git", "cloud:atlas", `${MINI}:forge`]));
     expect(all("[data-place-group] [data-sidebar-rail-separator]")).toHaveLength(2);
   });

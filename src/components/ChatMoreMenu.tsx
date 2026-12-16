@@ -1,5 +1,5 @@
 import { useMemo, useState, type JSX } from "react";
-import { Bug, Copy, Cpu, Download, Gauge, GraduationCap, List, ListChecks, Monitor, MoreHorizontal, RotateCcw, Search, SquarePen, Star, UserPlus, UserRound, Users } from "lucide-react";
+import { Bug, Copy, Cpu, Download, Gauge, GraduationCap, List, ListChecks, Monitor, MoreHorizontal, Pin, PinOff, RotateCcw, Search, SquarePen, Star, UserPlus, UserRound, Users } from "lucide-react";
 import { currentTaskBot, openBotThread, visibleMessages, type Bot } from "@/state/store";
 import { skillReviewEnabled } from "@/lib/feature-flags";
 import { useAdvancedMode } from "@/lib/interface-mode";
@@ -169,6 +169,12 @@ export function useChatMoreItems(profile: Bot, phoneHeader = false): { items: Si
       title: isMain ? t("sidebar.bot.simple.isMainThread") : undefined,
       onSelect: () => threadRowActions(profile.id, dispatch).onSetMain({ threadId: bot.threadId }),
     } satisfies SidebarMenuItem] : []),
+    ...(openTask && !placed && !bot.switchingTo && profile.yourAccess !== "view" ? [{
+      key: "pin-thread",
+      label: t(openTask.pinned === true ? "chat.unpinThread" : "chat.pinThread"),
+      icon: openTask.pinned === true ? <PinOff size={16} /> : <Pin size={16} />,
+      onSelect: () => threadRowActions(profile.id, dispatch).onPin(openTask, openTask.pinned !== true),
+    } satisfies SidebarMenuItem] : []),
     ...shareItems,
     {
       key: "copy",
@@ -236,7 +242,7 @@ function RoundChatMoreMenu({ bot, phoneHeader }: { bot: Bot; phoneHeader: boolea
           className={cn(
             "flex size-9 items-center justify-center rounded-full",
             advanced ? "bg-raised/50 transition-colors hover:bg-raised" : cn(ELEVATED_CONTROL, ELEVATED_HOVER, open && ELEVATED_OPEN),
-            "max-md:size-9 max-md:border max-md:border-hairline max-md:bg-card",
+            "max-md:size-9 touch:min-h-10 touch:min-w-10 max-md:border max-md:border-hairline max-md:bg-card",
             open || on ? "text-accent" : "text-ink",
           )}
         >

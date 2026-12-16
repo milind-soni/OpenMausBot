@@ -11,6 +11,7 @@ import { botFolder as defaultBotFolder } from "../bot-folder.ts";
 import { boxCpus } from "../box-cpus.ts";
 import { boxMemory, isSmallBox } from "../box-memory.ts";
 import { DATA_DIR } from "../config.ts";
+import { instanceSlots, InstanceBudget, type BudgetHolder } from "./instance-budget.ts";
 import { tableIdentifierParts } from "./identifiers.ts";
 import { preparePageQuery } from "./page-query.ts";
 import {
@@ -57,6 +58,10 @@ export interface DataEngineOptions {
   confirmInstalledMs?: number;
   /** Tests: the look for the binding's files. */
   filesFound?: (directory: string | null) => boolean;
+  /** Tests: the box's memory in bytes. */
+  memoryBytes?: number;
+  /** Tests: how long an opening waits for a busy instance on a full small box. */
+  budgetWaitMs?: number;
 }
 
 /** Null means the server's own node_modules. */
@@ -303,13 +308,14 @@ function formatEpoch(seconds: number, dateOnly: boolean): string {
   return dateOnly ? iso.slice(0, 10) : iso.slice(0, 16).replace("T", " ");
 }
 
-class BotDb implements BotDatabase {
+class BotDb implements BotDatabase, BudgetHolder {
   private state: Promise<Open> | null = null;
   private closing: Promise<DataShut> | null = null;
   /** The instance a close could not let go of: still open on the file, so the next statement uses it, never a second one. */
   private kept: Promise<Open> | null = null;
   private idleTimer: NodeJS.Timeout | null = null;
   private inFlight = 0;
+  lastUsed = 0;
   private readonly statsCache = new Map<string, DataColumnStats>();
   private statsRevision = 0;
 
@@ -336,8 +342,16 @@ class BotDb implements BotDatabase {
     const binding = this.engine.binding();
     const folder = this.engine.folder(this.botId);
     mkdirSync(folder, { recursive: true, mode: 0o700 });
-    const settings = instanceSettings(folder, this.engine.dataDir, binding.version(), this.engine.env);
-    const instance = await binding.DuckDBInstance.create(join(folder, DATA_DB_FILE), settings);
+    const memoryBytes = this.engine.memoryBytes();
+    const settings = instanceSettings(folder, this.engine.dataDir, binding.version(), this.engine.env, { cpus: boxCpus(), memoryBytes });
+    await this.engine.budget(memoryBytes).admit(this.botId);
+    let instance: DuckDB.DuckDBInstance;
+    try {
+      instance = await binding.DuckDBInstance.create(join(folder, DATA_DB_FILE), settings);
+    } catch (error) {
+      this.engine.budget(memoryBytes).release(this.botId);
+      throw error;
+    }
     let bot: DuckDB.DuckDBConnection | undefined;
     let panel: DuckDB.DuckDBConnection | undefined;
     let page: DuckDB.DuckDBConnection | undefined;
@@ -355,11 +369,13 @@ class BotDb implements BotDatabase {
       panel?.closeSync();
       page?.closeSync();
       instance.closeSync();
+      this.engine.budget(memoryBytes).release(this.botId);
       throw error;
     }
   }
 
   private touch(): void {
+    this.lastUsed = Date.now();
     if (this.idleTimer) clearTimeout(this.idleTimer);
     this.idleTimer = setTimeout(() => {
       this.idleTimer = null;
@@ -383,6 +399,7 @@ class BotDb implements BotDatabase {
     } finally {
       this.inFlight--;
       this.touch();
+      if (this.inFlight === 0) this.engine.settled();
     }
   }
 
@@ -761,8 +778,10 @@ FROM ${from} AS omb_source, omb_range WHERE ${finite} GROUP BY 1 ORDER BY bin`;
       let open: Open;
       try { open = await pending; } catch { return CLOSED; }
       const shut = await this.closeOpen(open);
-      if (shut.closed) this.kept = null;
-      else {
+      if (shut.closed) {
+        this.kept = null;
+        this.engine.released(this.botId);
+      } else {
         this.kept = pending;
         if (!this.state) this.state = pending;
       }
@@ -794,6 +813,10 @@ FROM ${from} AS omb_source, omb_range WHERE ${finite} GROUP BY 1 ORDER BY bin`;
   get isOpen(): boolean {
     return this.state !== null;
   }
+
+  get idle(): boolean {
+    return this.state !== null && this.inFlight === 0;
+  }
 }
 
 class Engine implements DataEngine {
@@ -805,6 +828,9 @@ class Engine implements DataEngine {
   private readonly installedListeners = new Set<() => void>();
   private readonly confirmInstalledMs: number;
   private readonly filesFound: (directory: string | null) => boolean;
+  private readonly boxBytes: number | undefined;
+  private readonly budgetWaitMs: number | undefined;
+  private instanceBudget: InstanceBudget | null = null;
   readonly env: NodeJS.ProcessEnv;
   readonly dataDir: string;
   readonly idleMs: number;
@@ -817,6 +843,8 @@ class Engine implements DataEngine {
     this.confirmInstalledMs = options.confirmInstalledMs ?? CONFIRM_INSTALLED_MS;
     this.filesFound = options.filesFound ?? bindingFilesFound;
     this.folder = options.botFolder ?? defaultBotFolder;
+    this.boxBytes = options.memoryBytes;
+    this.budgetWaitMs = options.budgetWaitMs;
     if (options.binding) this.loaded = { binding: options.binding };
   }
 
@@ -835,6 +863,24 @@ class Engine implements DataEngine {
     }
     if (this.told !== null && this.told !== ("binding" in this.loaded)) queueMicrotask(() => { for (const listener of this.installedListeners) listener(); });
     return this.loaded;
+  }
+
+  memoryBytes(): number {
+    return this.boxBytes ?? boxMemory().bytes;
+  }
+
+  budget(memoryBytes: number): InstanceBudget {
+    this.instanceBudget ??= new InstanceBudget(instanceSlots(memoryBytes, SMALL_BOX_DUCKDB_MIB * 1024 ** 2, this.env),
+      (botId) => this.databases.get(botId), this.budgetWaitMs);
+    return this.instanceBudget;
+  }
+
+  settled(): void {
+    this.instanceBudget?.settled();
+  }
+
+  released(botId: string): void {
+    this.instanceBudget?.release(botId);
   }
 
   binding(): Binding {

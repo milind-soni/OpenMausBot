@@ -95,7 +95,7 @@ describe("ChatMoreMenu, the round ⋯ for the bot panel", () => {
 
   it("offers threads in Simple mode, and Usage and the Inspector unlocked", () => {
     const menu = menuOf(createElement(ChatMoreMenu, { bot }));
-    expect(keys(menu.items)).toEqual(["find", "new-thread", "threads", "start-fresh", "publish", "copy", "download", "activity", "inspector"]);
+    expect(keys(menu.items)).toEqual(["find", "new-thread", "threads", "start-fresh", "pin-thread", "publish", "copy", "download", "activity", "inspector"]);
     for (const item of menu.items) {
       expect(item.disabled, item.key).toBeFalsy();
       expect(item.heading ?? "", item.key).not.toBe("In Advanced mode");
@@ -178,7 +178,7 @@ describe("ChatMoreMenu, the round ⋯ for the bot panel", () => {
 
   it("leaves All threads out while the bot has one thread", () => {
     const single = { ...bot, threadId: "main", tasks: [task("main", "Our chat", 1), task("routine", "Morning digest", 5, { routineRunId: "run-1" })] };
-    expect(keys(menuOf(createElement(ChatMoreMenu, { bot: single })).items)).toEqual(["find", "new-thread", "start-fresh", "publish", "copy", "download", "activity", "inspector"]);
+    expect(keys(menuOf(createElement(ChatMoreMenu, { bot: single })).items)).toEqual(["find", "new-thread", "start-fresh", "pin-thread", "publish", "copy", "download", "activity", "inspector"]);
     expect(keys(menuOf(createElement(ChatMoreMenu, { bot: { ...bot, tasks: undefined } })).items)).not.toContain("threads");
   });
 
@@ -230,7 +230,7 @@ describe("ChatHeaderMenu, Advanced mode's header ⋯", () => {
   it("keeps main's items, trigger and hover menu below the header", () => {
     fixture.advanced = true;
     const menu = menuOf(createElement(ChatHeaderMenu, { bot }));
-    expect(keys(menu.items)).toEqual(["find", "start-fresh", "publish", "copy", "download", "activity", "inspector"]);
+    expect(keys(menu.items)).toEqual(["find", "start-fresh", "pin-thread", "publish", "copy", "download", "activity", "inspector"]);
     expect(menu.items.find((item) => item.key === "inspector")).toMatchObject({ separatorBefore: true });
     expect(menu.items.every((item) => !item.disabled && item.heading !== "In Advanced mode")).toBe(true);
     expect(menu).toMatchObject({ placement: "below", openOnHover: true });
@@ -287,6 +287,41 @@ describe("Set as main thread, for the conversation on screen", () => {
       fixture.ownerOrAdmin = allowed;
       expect(setMain(bot)).toBeUndefined();
     }
+  });
+});
+
+describe("Pin thread, for the conversation on screen", () => {
+  const withSide = (extra: Partial<Task>): Bot => ({ ...bot, tasks: bot.tasks!.map((each) => (each.threadId === "side" ? { ...each, ...extra } : each)) });
+  const pinItem = (item: Bot, menu: typeof ChatMoreMenu | typeof ChatHeaderMenu = ChatHeaderMenu) =>
+    menuOf(createElement(menu, { bot: item })).items.find((one) => one.key === "pin-thread");
+
+  it("pins the open conversation, in Simple and Advanced", () => {
+    for (const advanced of [false, true]) {
+      fixture.advanced = advanced;
+      fixture.dispatch.mockClear();
+      const item = pinItem(bot, ChatMoreMenu)!;
+      expect(item.label).toBe("Pin thread");
+      item.onSelect();
+      expect(fixture.dispatch).toHaveBeenCalledWith({ type: "updateTask", botId: "pepper", threadId: "side", patch: { pinned: true } });
+    }
+  });
+
+  it("unpins it when it is already pinned", () => {
+    fixture.dispatch.mockClear();
+    const item = pinItem(withSide({ pinned: true }))!;
+    expect(item.label).toBe("Unpin thread");
+    item.onSelect();
+    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "updateTask", botId: "pepper", threadId: "side", patch: { pinned: false } });
+  });
+
+  it("is left out for a blank new chat, and for a view-only person", () => {
+    expect(pinItem({ ...bot, threadId: "not-saved-yet" })).toBeUndefined();
+    expect(pinItem({ ...bot, yourAccess: "view" } as Bot)).toBeUndefined();
+  });
+
+  it("is left out while a switch to another thread is pending, so it cannot pin the thread being left", () => {
+    expect(pinItem({ ...bot, switchingTo: "main" })).toBeUndefined();
+    expect(pinItem({ ...bot, switchingTo: "main" }, ChatMoreMenu)).toBeUndefined();
   });
 });
 

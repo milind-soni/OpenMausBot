@@ -402,6 +402,8 @@ jobs:
         run: node scripts/smoke-app-permissions.mjs
       - name: Verify chat app frames stay sealed
         run: node scripts/smoke-app-frames.mjs --engagement
+      - name: Verify the place's page in a view of its own (internal switch, window never shown)
+        run: node scripts/smoke-place-page-view.mjs
       - name: Verify paired phone authorization against packaged harness
         # Forks dist-server/index.js, built by the packaged server step.
         run: pnpm build:companion && pnpm exec electron scripts/smoke-phone-relay-auth.cjs
@@ -777,7 +779,7 @@ jobs:
         env:
           OMB_KEEP_SMOKE_DIR: "1"
           OMB_SMOKE_INSTALLED_DEB: "1"
-        run: pnpm smoke:linux-package
+        run: pnpm smoke:linux-package --place-page-view-lane
       - name: Remove the installed upgrade fixture
         if: always()
         run: sudo dpkg --purge openmausbot || true

@@ -3,8 +3,8 @@
 // the rail of places beside it in the bar's colour, the sidebar and the chat in the app's card, the sidebar's edge dragged to
 // its avatars and back, the same window with the frame turned off, and the rail's tiles up close. Against a disposable fake-engine server, with the desktop bridge
 // of scripts/testing/rail-preview.tsx (the window's own rail drawn by its own page, in a frame).
-// Run: node --experimental-strip-types scripts/verify-window-frame.ts --shots <dir> [--only <view,view>] [--skins all]
-// Each view is photographed in Daylight and Midnight (every skin with --skins all) at 1280x800, at twice that size,
+// Run: node --experimental-strip-types scripts/verify-window-frame.ts --shots <dir> [--only <view,view>] [--skins all|<skin,skin>]
+// Each view is photographed in Daylight and Midnight (every skin with --skins all, or the skins named) at 1280x800, at twice that size,
 // and the views of the bar also as a strip of the bar alone. `tiles` draws each state of a rail tile with every pixel
 // as a square, at 1x and 2x; `colours` puts the frame's colour today, the colour derived from the app's and the app's
 // own side by side; `skins` shows the window's corner in every skin, and `corners` the card's three round corners in
@@ -23,8 +23,8 @@ const argument = (name: string) => { const at = process.argv.indexOf(name); retu
 const shots = argument("--shots") === null ? null : resolve(argument("--shots")!);
 const only = argument("--only") === null ? null : new Set(argument("--only")!.split(",").filter(Boolean));
 const WIDTH = 1280, HEIGHT = 800;
-const ALL_SKINS = ["daylight", "midnight", "atelier", "foundry", "lagoon", "graphite", "linen", "dusk", "meadow", "pop", "halloween", "diwali", "aurora"];
-const SKINS = argument("--skins") === "all" ? ALL_SKINS : ["daylight", "midnight"];
+const ALL_SKINS = ["daylight", "midnight", "atelier", "foundry", "lagoon", "graphite", "linen", "dusk", "meadow", "pop", "halloween", "diwali", "aurora", "classic-daylight", "classic-midnight"];
+const SKINS = argument("--skins") === "all" ? ALL_SKINS : argument("--skins")?.split(",").filter((skin) => ALL_SKINS.includes(skin)) ?? ["daylight", "midnight"];
 const LOOK: Record<string, string> = { daylight: "light", midnight: "dark" };
 const BAR = "[data-window-frame-bar]";
 const RAIL_PAGE = "document.querySelector('iframe[data-rail-page]')?.contentDocument";
@@ -57,6 +57,7 @@ const VIEWS: Array<{ name: string; query: string; ready: string; width?: number;
   { name: "frame-off-icons", query: "chrome=1&frame=off&density=icons", ready: RAIL_READY },
   { name: "frame-off-windows", query: "chrome=1&frame=off&platform=win32", ready: RAIL_READY },
   { name: "frame-setting", query: "chrome=1&settings=frame", ready: `${RAIL_READY} && document.querySelector('[data-window-frame-switch]')` },
+  { name: "frame-setting-themes", query: "chrome=1&settings=themes", ready: `${RAIL_READY} && document.querySelector("[data-settings-block='themes'] [data-skin-preview]")` },
   { name: "frame-setting-windows", query: "chrome=1&settings=frame&platform=win32&framepending=1", ready: `${RAIL_READY} && document.querySelector('[data-window-frame-restart]')` },
 ];
 

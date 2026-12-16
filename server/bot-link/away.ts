@@ -24,8 +24,11 @@ export function cloudUnreachableTooLong(node: HandoffView, place: string, unsent
 
 const armed = new Set<string>();
 /** After a restart, waiting work's give-up is looked at again when its wait is over, not at the next unrelated kick:
- * `kick` once at each node's deadline (once per node per run). */
+ * `kick` once at each node's deadline (once per node per run). `nodes` is all the waiting work, so a node no longer in
+ * it has ended and is forgotten. */
 export function armBackground(nodes: readonly Pick<HandoffView, "id" | "createdAt">[], now: number, waitMs: number, kick: () => void): void {
+  const waiting = new Set(nodes.map((node) => node.id));
+  for (const id of armed) if (!waiting.has(id)) armed.delete(id);
   for (const node of nodes) {
     if (armed.has(node.id)) continue;
     armed.add(node.id);
