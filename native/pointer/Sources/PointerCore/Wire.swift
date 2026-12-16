@@ -258,6 +258,9 @@ public enum PointerCommand: Equatable, Sendable {
     case devHold(DevHoldPhase, CGPoint)
     /// Development builds started with `--dev-simulated` only: a box dragged with the area keys, over stdin.
     case devArea(CGRect)
+    /// The app's menu asked to point at something: the crosshair shows without the keys, until a click, a box, a key
+    /// or a while with nothing.
+    case pointAt
     case voice(VoiceCommand)
     case record(RecordCommand)
 
@@ -283,6 +286,8 @@ public enum PointerCommand: Equatable, Sendable {
             return .pictures(directory: directory)
         case "ask-screen-access":
             return .askScreenAccess
+        case "point-at":
+            return .pointAt
         case "exclude":
             guard let list = object["windows"] as? [NSNumber], list.count <= 16 else { return nil }
             let windows = list.compactMap { number -> UInt32? in

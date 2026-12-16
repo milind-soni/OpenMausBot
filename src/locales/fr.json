@@ -5028,5 +5028,6 @@
   "point.recording.step.point": "Désigné {what}",
   "point.recording.step.pointHere": "Désigné ici",
   "native.point.stopRecording": "Arrêter",
-  "point.chip.area": "Une zone"
+  "point.chip.area": "Une zone",
+  "native.menu.pointAt": "Pointer quelque chose"
 }

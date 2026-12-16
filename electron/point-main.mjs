@@ -97,8 +97,8 @@ export function pointerHelperPath({ packaged, resourcesPath, build }) {
  * reply, in the person's browser.
  */
 export function createPointAndAsk({ BrowserWindow, screen, request, origin, available, helperPath, isTrusted, openAccessibility, openScreenRecording = () => false, openExternal = () => {}, openLink = () => {}, spawn = spawnProcess, ownerPid = process.pid,
-  t = nativeText.englishText.t, log = () => {}, setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now, env = process.env, packaged = true, tmpdir = os.tmpdir(), localVoice = null, speech = null, voiceInUse = () => false }) {
-  let flag = false, known = false, accessibility = false, screenRecording = false, askedScreen = false, flagTimer = null, flagTries = 0, accessWatch = null, closed = false;
+  t = nativeText.englishText.t, log = () => {}, setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now, env = process.env, packaged = true, tmpdir = os.tmpdir(), localVoice = null, speech = null, voiceInUse = () => false, changed = () => {} }) {
+  let flag = false, known = false, runs = false, accessibility = false, screenRecording = false, askedScreen = false, flagTimer = null, flagTries = 0, accessWatch = null, closed = false;
   let look = { accent: "#1084fe", dark: false, bot: "" }, pictures = null, swept = false, captures = 0, cardWindow = null;
   /** This side's own number for each capture: the helper counts again from 1 each time it starts. */
   const numbers = new Map();
@@ -251,7 +251,10 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
   }
 
   function apply() {
-    if (!closed && known && flag && available()) {
+    const on = !closed && known && flag && available();
+    // The app's menu offers "Point at something" only while Show and tell runs.
+    if (on !== runs) { runs = on; changed(); }
+    if (on) {
       helper.start();
     } else {
       recording.close();
@@ -324,6 +327,10 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
     refresh: reread,
     /** Another shortcut took the keys (the talk shortcut): a hold going on ends without opening anything. */
     cancel: () => void helper.send("cancel"),
+    /** Whether the app's menu offers "Point at something". */
+    running: () => runs,
+    /** The app's menu: the crosshair shows without the keys, to click a spot or drag a box. */
+    pointAt: () => { if (runs) helper.send("point-at"); },
     close() {
       closed = true;
       if (flagTimer) clearTimer(flagTimer);
