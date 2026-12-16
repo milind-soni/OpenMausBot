@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -125,6 +125,19 @@ describe("installed extensions", () => {
     symlinkSync(join(outside, "secret.png"), join(root, "link.png"));
     execFileSync("mkfifo", [join(root, "pipe.png")]);
     expect(installedExtensions(dir)).toEqual([{ id: A, name: "Vault", url: `chrome-extension://${A}/o.html` }]);
+  });
+
+  it.skipIf(process.platform === "win32")("does not wait on a manifest or locale file that is a pipe", () => {
+    const dir = profile({
+      [A]: { "1.0": { name: "Pipe" } },
+      [B]: { "1.0": { name: "__MSG_appName__", default_locale: "en", options_page: "o.html" } },
+    });
+    const root = (id: string) => join(dir, "Default", "Extensions", id, "1.0");
+    rmSync(join(root(A), "manifest.json"));
+    execFileSync("mkfifo", [join(root(A), "manifest.json")]);
+    mkdirSync(join(root(B), "_locales", "en"), { recursive: true });
+    execFileSync("mkfifo", [join(root(B), "_locales", "en", "messages.json")]);
+    expect(installedExtensions(dir)).toEqual([{ id: B, name: B, url: `chrome-extension://${B}/o.html` }]);
   });
 
   it("lists only what Chrome has installed and enabled, from the folder Chrome runs it from", () => {

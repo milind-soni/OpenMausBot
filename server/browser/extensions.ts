@@ -23,6 +23,7 @@ export interface InstalledExtension {
 const ID = /^[a-p]{32}$/;
 const MAX_EXTENSIONS = 50;
 const ICON_BYTES = 16 * 1024;
+const MANIFEST_BYTES = 1024 * 1024;
 const ICON_TYPES: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp" };
 /** OMB's own file in the profile folder, next to omb-profile.json; Chrome does not read it. */
 const PINNED_FILE = "omb-pinned-extensions.json";
@@ -37,10 +38,43 @@ export function extensionPage(url: string): boolean {
   }
 }
 
+function readJsonText(raw: string): Record<string, unknown> | null {
+  try {
+    const value: unknown = JSON.parse(raw.replace(/^﻿/u, ""));
+    return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
+  } catch {
+    return null;
+  }
+}
+
 function readJson(path: string): Record<string, unknown> | null {
   try {
-    const value: unknown = JSON.parse(readFileSync(path, "utf8").replace(/^﻿/u, ""));
-    return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
+    return readJsonText(readFileSync(path, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+/** The bytes of a regular file of at most `max` bytes, else null. A pipe or a device is never read, and the open does not
+ * wait on one. */
+function regularFileBytes(file: string, max: number): Buffer | null {
+  const fd = openSync(file, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+  try {
+    const info = fstatSync(fd);
+    if (!info.isFile() || info.size > max) return null;
+    const bytes = Buffer.alloc(info.size);
+    return readSync(fd, bytes, 0, info.size, 0) === info.size ? bytes : null;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** A JSON object from an extension's own folder, which can be an unpacked folder anywhere on disk: only a regular file
+ * of at most MANIFEST_BYTES is read. */
+function readExtensionJson(path: string): Record<string, unknown> | null {
+  try {
+    const bytes = regularFileBytes(path, MANIFEST_BYTES);
+    return bytes ? readJsonText(bytes.toString("utf8")) : null;
   } catch {
     return null;
   }
@@ -55,7 +89,7 @@ function localized(name: string, dir: string, manifest: Record<string, unknown>)
   if (!key) return name;
   const locale = text(manifest.default_locale);
   if (!locale || !/^[\w-]{1,20}$/u.test(locale)) return null;
-  const messages = readJson(join(dir, "_locales", locale, "messages.json"));
+  const messages = readExtensionJson(join(dir, "_locales", locale, "messages.json"));
   const entry = messages && Object.entries(messages).find(([candidate]) => candidate.toLowerCase() === key.toLowerCase())?.[1];
   return text(field(entry, "message"));
 }
@@ -77,20 +111,11 @@ function addressOf(id: string, page: string | null): string | null {
   return extensionPage(url) && new URL(url).hostname === id ? url : null;
 }
 
-/** A regular file of at most ICON_BYTES whose real path is inside `realDir`, else null. A link out of the folder, a pipe
- * or a device is never read, and the open does not wait on one. */
+/** A regular file of at most ICON_BYTES whose real path is inside `realDir`, else null. A link out of the folder is
+ * never read. */
 function iconBytes(file: string, realDir: string): Buffer | null {
   const real = realpathSync(file);
-  if (!real.startsWith(realDir + sep)) return null;
-  const fd = openSync(real, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
-  try {
-    const info = fstatSync(fd);
-    if (!info.isFile() || info.size > ICON_BYTES) return null;
-    const bytes = Buffer.alloc(info.size);
-    return readSync(fd, bytes, 0, info.size, 0) === info.size ? bytes : null;
-  } finally {
-    closeSync(fd);
-  }
+  return real.startsWith(realDir + sep) ? regularFileBytes(real, ICON_BYTES) : null;
 }
 
 /** The toolbar icon closest to 32 px, else the largest, from the extension's own folder. Big or odd files are left out. */
@@ -195,7 +220,7 @@ export function installedExtensions(userDataDir: string, { icons = true }: Exten
   const found: InstalledExtension[] = [];
   for (const [id, dir] of enabledExtensions(userDataDir)) {
     try {
-      const manifest = readJson(join(dir, "manifest.json"));
+      const manifest = readExtensionJson(join(dir, "manifest.json"));
       if (!manifest) continue;
       const url = addressOf(id, pageOf(manifest));
       if (!url) continue;
