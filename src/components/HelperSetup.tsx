@@ -1,3 +1,4 @@
+import { cloudEntry } from "@/lib/cloud-entry";
 import { useState } from "react";
 import { AppWindow, Bell, Bot as BotIcon, Cloud, Download, Mail, Smartphone, Sparkles, type LucideIcon } from "lucide-react";
 
@@ -59,7 +60,7 @@ export function HelperSetup() {
         {steps.map((step) => {
           const { label, icon: Icon } = STEPS[step];
           return (
-            <button key={step} type="button" data-helper-step={step} onClick={() => {
+            <button key={step} type="button" ref={step === "cloud" ? cloudEntry.onboarding : undefined} data-helper-step={step} onClick={() => {
               if (step === "cloud") track("onboarding_cloud", { action: "open" });
               dispatch(setupAction(step));
             }}
@@ -121,7 +122,7 @@ export function IntroChips({ chips }: { chips: readonly IntroChip[] }) {
           {shown.map((chip) => {
             const { label, icon: Icon } = CHIPS[chip];
             return (
-              <button key={chip} type="button" data-helper-step={chip} onClick={() => tap(chip)}
+              <button key={chip} type="button" ref={chip === "cloud" ? cloudEntry.onboarding : undefined} data-helper-step={chip} onClick={() => tap(chip)}
                 className="inline-flex h-8 items-center gap-2 rounded-full border-[0.5px] border-ink/[0.08] bg-card px-3 text-[14px] leading-5 text-ink transition-colors hover:bg-raised-hover">
                 <Icon size={16} aria-hidden="true" className="text-ink-secondary" />{t(label)}
               </button>

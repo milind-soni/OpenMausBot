@@ -27,10 +27,13 @@ export function wasOldestThread(tasks: readonly MainThreadCandidate[], threadId:
 
 const open = (task: MainThreadCandidate) => !task.routineRunId && task.archivedAt === undefined;
 
-/** A bot's main thread, where it opens to with threads hidden and where its routines and briefs report: the one saved as
- * its choice (while it is open), else the oldest open conversation a person started, else the oldest open one. */
+/** A saved main stays put while open. Without a saved id, callers that need a stable default
+ * prefer the oldest open conversation a person started. */
 export function mainThread(tasks: readonly MainThreadCandidate[], chosenId?: string): string | undefined {
-  if (chosenId && tasks.some((task) => task.threadId === chosenId && open(task))) return chosenId;
+  if (chosenId) {
+    if (tasks.some((task) => task.threadId === chosenId && open(task))) return chosenId;
+    return mainThreadToKeep(tasks) ?? oldestThread(tasks);
+  }
   return oldestThread(tasks.filter((task) => !task.openedBy && open(task))) ?? oldestThread(tasks);
 }
 
@@ -42,13 +45,11 @@ export function mainThreadChoicePatch(tasks: readonly MainThreadCandidate[], cho
   return chosen && open(chosen) ? { mainThreadChoice: chosen.threadId, mainThreadKept: undefined } : null;
 }
 
-/** The thread to save as a bot's choice so its main thread stays put: nothing while the saved one is open. A bot that
- * never had one keeps the thread it showed until now: the open one a person last wrote in, else the selected one, else
- * the oldest open one. One whose saved thread was archived or deleted moves to the oldest open conversation a person
- * started, else the oldest open one, and reopening the old one moves nothing. */
+/** Clearing, archiving or deleting the main thread uses the same replacement.
+ * Keeping that replacement means reopening the old main does not take it back. */
 export function mainThreadToKeep(tasks: readonly MainThreadCandidate[], chosenId?: string, selectedId?: string): string | undefined {
   const live = tasks.filter(open);
-  if (chosenId) return live.some((task) => task.threadId === chosenId) ? undefined : oldestThread(live.filter((task) => !task.openedBy)) ?? oldestThread(live);
+  if (chosenId && live.some((task) => task.threadId === chosenId)) return undefined;
   const asked = live.reduce<MainThreadCandidate | undefined>(
     (latest, task) => ((task.askedAt ?? -1) > (latest?.askedAt ?? -1) ? task : latest), undefined,
   );
