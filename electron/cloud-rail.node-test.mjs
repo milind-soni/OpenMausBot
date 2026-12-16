@@ -541,6 +541,15 @@ test("workspaces of this computer's own with names: first after My Cloud is home
   assert.equal(inWork[0].settling, "Juno", "This computer opens once Juno, in Work, finishes");
 });
 
+test("the circle whose server installs a restored backup says so, This computer's included", () => {
+  const local = { activeId: "local", environments: [] };
+  const profiles = [{ id: "work", name: "Work", color: null, swatch: null, active: true }];
+  const restoring = (id) => railPlaces({ saved: local, home: null, state: null, profiles, restoring: id }).filter(place => place.restoring).map(place => place.id);
+  assert.deepEqual(restoring("local"), ["local"]);
+  assert.deepEqual(restoring("profile:work"), ["profile:work"]);
+  assert.deepEqual(restoring(null), []);
+});
+
 test("clicking This computer again while Work is busy opens it immediately", async (t) => {
   let running = "work", busy = true;
   const wait = Promise.withResolvers();
@@ -639,4 +648,23 @@ test("a server saved by hand says why it can't be used, as a code, once this com
   assert.equal(removed.reach, "access-removed");
   assert.equal(removed.offline, undefined, "it answers; only its sign-in ended");
   assert.equal(railPlaces({ saved: saved(), home: HOME, mine: HOME, state: session() }).find(place => place.id === "vps").reach, undefined, "nothing checked yet, nothing said");
+});
+
+test("the add sheet's trials are the Admin's word on adding: a team plan's as its session says, none on a plan of one's own, nothing said of a team plan an older Admin doesn't name", () => {
+  const pro = { tier: "pro", label: "Pro", amount: 4900 }, team = { tier: "team", label: "Team", amount: 4000 }, business = { tier: "business", label: "Business", amount: 9900 };
+  const offer = (...plans) => ({ recommended: "pro", plans });
+  const plans = (addCloud, given) => addCloudView(session(addCloud ? { addCloud } : {}), given).offer.plans;
+  // Its Cloud on: the offer is the public one, every trial removed; the Admin says Team's first-team trial (and Business's used up).
+  assert.deepEqual(plans({ canAdd: true, trialDays: { team: 1, business: 0 } }, offer(pro, team, business)), [pro, { ...team, trialDays: 1 }, business]);
+  // A first Cloud's offer (an ended Cloud's session) says 7 days on every plan; adding one starts none of them: none is said,
+  // so today's charge is, on Pro too; Business, which the Admin doesn't name, says neither.
+  assert.deepEqual(plans({ canAdd: true, trialDays: { team: 0 } }, offer({ ...pro, trialDays: 7 }, { ...team, trialDays: 7 }, { ...business, trialDays: 7 })),
+    [pro, team, { ...business, trialUnknown: true }]);
+  assert.deepEqual(plans({ canAdd: true, trialDays: {} }, offer(team)), [{ ...team, trialUnknown: true }]);
+  assert.deepEqual(plans({ canAdd: false, blocked: "cap", trialDays: { team: 3 } }, offer(team)), [{ ...team, trialDays: 3 }]);
+  // An older Admin, or a word this app doesn't know: a team plan's trial and today's charge are not known, so neither is said;
+  // a plan of one's own still has no trial.
+  assert.deepEqual(plans(null, offer({ ...pro, trialDays: 7 }, { ...team, trialDays: 1 })), [pro, { ...team, trialUnknown: true }]);
+  assert.deepEqual(plans({ canAdd: true }, offer(team)), [{ ...team, trialUnknown: true }]);
+  assert.equal(addCloudView(session(), null).offer, null);
 });

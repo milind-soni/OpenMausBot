@@ -2,6 +2,7 @@ import type { ScreenPick, ScreenRect } from "../../shared/screen-pick";
 import type { PointCapture } from "./point-chat";
 
 export function pictureRegion(pick: ScreenPick): ScreenRect {
+  if (pick.area) return pick.area;
   const points = pick.path?.map(([x, y]) => ({ x, y })) ?? [pick.point];
   const box = pick.element?.rect;
   const xs = [...points.map(point => point.x), ...(box ? [box.x, box.x + box.width] : [])];
@@ -13,7 +14,8 @@ export function pictureRegion(pick: ScreenPick): ScreenRect {
 
 export async function pictureForUpload(capture: PointCapture): Promise<{ bytes: Uint8Array; region?: ScreenRect } | null> {
   if (!capture.picture) return null;
-  if (capture.wholeScreen !== false) return { bytes: capture.picture.bytes };
+  // An area's picture is already the area alone.
+  if (capture.wholeScreen !== false || capture.pick.what === "area") return { bytes: capture.picture.bytes };
   const region = pictureRegion(capture.pick);
   const bitmap = await createImageBitmap(new Blob([new Uint8Array(capture.picture.bytes)], { type: "image/jpeg" }));
   try {
