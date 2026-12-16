@@ -143,5 +143,21 @@ it("keeps every working conversation in the list, ahead of newer finished ones",
 
   scout.tasks = scout.tasks!.map((task) => ({ ...task, busy: false, activity: undefined }));
   await render([scout]);
+  expect(order()).toEqual(["done-6", "done-5", "done-4"]);
+  const more = host.querySelector<HTMLButtonElement>("[data-sidebar-recent] div button[aria-expanded]")!;
+  expect(more.textContent).toContain("Show 3 more");
+  await act(async () => more.click());
   expect(order()).toEqual(["done-6", "done-5", "done-4", "done-3", "done-2", "done-1"]);
+});
+
+it("keeps selected and waiting rows visible beyond the preview, and identifies a generic thread by its bot", async () => {
+  const scout = bot("Scout", "Research", 1);
+  const rest = [2, 3, 4, 5].map((at) => bot(`Bot ${at}`, "Research", at));
+  scout.tasks![0]!.title = "Main";
+  await render([scout, ...rest], { groups: [] });
+  expect(rows().at(-1)?.getAttribute("aria-current")).toBe("page");
+  expect(rows().at(-1)?.querySelector("bdi")?.textContent).toBe("Scout");
+  const waiting = { ...scout, tasks: [{ ...scout.tasks![0]!, activity: "waiting-on-you" as const }] };
+  await render([waiting, ...rest], { groups: [], selectedId: "Bot 5" });
+  expect(rows().at(-1)?.dataset.sidebarRecentStatus).toBe("waiting");
 });

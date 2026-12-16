@@ -71,7 +71,8 @@ export interface LiveCallDeps {
   personKey?(auth: RequestAuth): string | undefined;
   activity(botId: string, threadId: string): LiveActivity;
   broadcast(frame: { kind: "live.call"; botId: string; threadId: string; call: LiveCallState | null }): void;
-  codexProgress?(frame: LiveCodexProgressFrame): void;
+  /** `caller` is the request that started the call: only its own app window is sent the frame. */
+  codexProgress?(frame: LiveCodexProgressFrame, caller: RequestAuth): void;
   /** `endpoint` null, or a `setupProblem`, refuses the call with that message (409). */
   /** `verbatim`: a call whose client asks for it only hears, and the bot's replies are spoken by the client. */
   settings(botId?: string): { key: string; endpoint: LiveEndpoint | null; setupProblem?: string | null; provider?: LiveProvider; voice: string; geminiVoice?: string; readTypedReplies: boolean; idleMinutes: number; standby?: boolean; standbyIdleSeconds?: number; verbatim?: boolean };
@@ -884,7 +885,7 @@ export class LiveCallController {
       if (call.state.status === "live") this.deps.codexProgress?.({
         kind: "live.codex.progress", callId: call.state.callId,
         text: clampAppend(`For progress questions only. ${scrubHeldSecrets(content, call.state.botId)}`),
-      });
+      }, call.auth);
       return;
     }
     this.command(call, { type: `session.${kind}.append`, delegation_id: delegationId, content: clampAppend(content) });

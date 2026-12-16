@@ -58,6 +58,7 @@ describe("workspace backup data boundary", () => {
     "external-runtimes.json", "external-runtimes.json.123.tmp",
     "command-allowlist.json", "command-allowlist.json.123.05a7b3e0-1234.tmp",
     "chrome-profile/Default/Cookies", ".agent-browser/auth/site.json",
+    `vm-homes/${"a".repeat(64)}.folders.json`,
     "vm-home/.browser-profiles/chrome/Cookies", "vm-homes/abc123/.browser-profiles/chromium/Local State",
     "config.json.123.tmp", "config.json.123.05a7b3e0-1234.tmp", "sessions.json.456.tmp",
     "webhooks.json.123.05a7b3e0-1234.tmp", "browser-engine-key.12.05a7b3e0-1234.tmp",

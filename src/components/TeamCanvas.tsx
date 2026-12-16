@@ -246,9 +246,13 @@ export function TeamCanvas({ sections, canManage, onMove, onInstructions, onMemo
     const lane = orderBots(bot.chiefOfStaff ? section.chiefs : section.members, personalOrder(section.key));
     saveBotOrder(section, lane, bot, lane.findIndex((item) => item.id === bot.id) + delta);
   };
+  const fittedView = useRef<View | null>(null);
   const fit = useCallback(() => {
     const bounds = viewport.current?.getBoundingClientRect();
-    if (bounds) setView(fitTeams(current.current.tiles, bounds.width, Math.max(200, bounds.height - current.current.bottomInset)));
+    if (!bounds) return;
+    const next = fitTeams(current.current.tiles, bounds.width, Math.max(200, bounds.height - current.current.bottomInset));
+    fittedView.current = next;
+    setView(next);
   }, []);
   useEffect(() => {
     const timer = window.setTimeout(() => setSettleLimitReached(true), SETTLE_LIMIT_MS);
@@ -264,7 +268,7 @@ export function TeamCanvas({ sections, canManage, onMove, onInstructions, onMemo
       const bounds = element.getBoundingClientRect();
       if (bounds.width === previousSize.width && bounds.height === previousSize.height) return;
       setViewportSize({ width: bounds.width, height: bounds.height });
-      if (!previousSize.width || !previousSize.height) fit();
+      if (!previousSize.width || !previousSize.height || (!current.current.settingsOpen && current.current.view === fittedView.current)) fit();
       else {
         const card = current.current.settingsOpen ? [...element.querySelectorAll<HTMLElement>("[data-bot-id]")]
           .find((node) => node.dataset.botId === current.current.selectedId)?.getBoundingClientRect() : undefined;
