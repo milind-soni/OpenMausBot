@@ -77,17 +77,23 @@ export function displayMathBoundary(body: string): "block" | "ambiguous" | "mult
   if (/^\p{L}{2,}$/u.test(entries)) return "ambiguous";
 }
 
+export function pendingDisplayList(text: string, previous: string): string {
+  if (previous && text.startsWith(previous) && /^\$(?:\$(?:\r?\n){0,2}\p{L}?)?$/u.test(text.slice(previous.length))) return previous;
+  if (!text.endsWith("\n")) return "";
+  const start = text.lastIndexOf("$$");
+  if (start === -1 || (start > 0 && text[start - 1] !== "\n")) return "";
+  const body = text.slice(start + 2);
+  if (!TRAILING_BLANK.test(body) || /[=^_\\]/.test(body)) return "";
+  const boundary = displayMathBoundary(body);
+  return boundary === "words" || boundary === "multiple" ? text : "";
+}
+
 function startsNewDisplay(parts: string[], index: number, boundary: "ambiguous" | "multiple" | "words"): boolean {
   const next = parts[index + 1];
   const after = parts[index + 2];
+  if (after === undefined) return false;
   const padded = TRAILING_BLANK.test(parts[index]);
   const proseList = boundary === "words" && !/[=^_\\]/.test(parts[index]) && /\p{L}{3,}|\p{Lu}\p{Ll}/u.test(parts[index]);
-  if (after === undefined) {
-    if (!padded || !proseList || (next.trim() && !/^\p{L}$/u.test(next.trim()))) return false;
-    const words = parts[index].match(/\p{L}{3,}/gu) ?? [];
-    if (!/\p{L}{3,}[ \t]+\p{L}{3,}/u.test(parts[index])) return false;
-    return new Set(words).size < words.length || /\n[ \t]*[-+*][ \t]+\p{L}\s*\n/u.test(parts[index]);
-  }
   if (!next.trim() || /[.?。！？]$/.test(next.trimEnd())) return false;
   if (/\n[ \t]*(?:#{1,6}|[-*>]|\d+[.)])[ \t]+/.test(next) || LIST_LABEL.test(next)) return false;
   if (displayMathBoundary(next)) return false;
@@ -114,14 +120,15 @@ function startsNewDisplay(parts: string[], index: number, boundary: "ambiguous" 
   return /\n[ \t\r]*\n[ \t]*[*/=<>]/.test(next);
 }
 
-export function normalizeDisplayDollars(text: string): string {
+export function normalizeDisplayDollars(text: string, keepList = false): string {
   const parts = text.split("$$");
   let normalized = parts[0];
   for (let i = 1; i < parts.length; i++) {
     const body = parts[i];
     const following = parts[i + 1];
     const boundary = displayMathBoundary(body);
-    if (following === undefined || boundary === "block"
+    const pendingList = keepList && i === parts.length - 2 && (boundary === "words" || boundary === "multiple");
+    if (following === undefined || boundary === "block" || pendingList
       || (boundary && startsNewDisplay(parts, i, boundary))) {
       normalized += "\\$\\$" + body;
     } else {

@@ -267,7 +267,32 @@ describe("a reply's Markdown while it streams", () => {
     check(reply);
   });
 
-  it.each(["abc xy\n+ abc uv", "Ab xy\n+ cd uv", "abc xyz\n+ abc uvw", "abc xyz\n+ def xyz"])("keeps a sum with factors %s in one display", async (terms) => {
+  it("resolves a streamed list-shaped sum when generation stops", async () => {
+    await ensureChatKatex();
+    const prefix = "$$\na\n\n+ abc xyz\n+ abc uvw\n\n";
+    draw(prefix, true);
+    expect(host.querySelectorAll("li")).toHaveLength(2);
+    const text = prefix + "$$";
+    draw(text, true);
+    expect(host.querySelectorAll("li")).toHaveLength(2);
+    const check = () => {
+      draw(text, false);
+      expect(host.querySelector("li")).toBeNull();
+      expect(host.querySelector(".katex-display annotation")?.textContent?.trim().replace(/\s+/g, " ")).toBe("a + abc xyz + abc uvw");
+    };
+    check();
+    act(() => root.unmount());
+    clearChatMarkdownCache();
+    root = createRoot(host);
+    check();
+  });
+
+  it.each([
+    "abc xy\n+ abc uv",
+    "Ab xy\n+ cd uv",
+    "abc xyz\n+ abc uvw",
+    "abc xyz\n+ def xyz",
+  ])("keeps a sum with factors %s in one display", async (terms) => {
     await ensureChatKatex();
     const text = "$$\na\n\n+ " + terms + "\n\n$$";
     draw(text, true);
@@ -366,7 +391,7 @@ describe("a reply's Markdown while it streams", () => {
     await ensureChatKatex();
     const prefix = "$$\nx\n\n- first item\n- second item\n\n";
     const text = prefix + "$$\nz\n$$";
-    for (const source of [prefix, prefix + "$$", prefix + "$$\nz", text]) {
+    for (const source of [prefix, prefix + "$", prefix + "$$", prefix + "$$\n", prefix + "$$\nz", text]) {
       draw(source, true);
       expect(Array.from(host.querySelectorAll("li"), (node) => node.textContent)).toEqual(["first item", "second item"]);
     }
