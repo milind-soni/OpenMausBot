@@ -387,14 +387,17 @@ describe("a reply's Markdown while it streams", () => {
     whole(text);
   });
 
-  it("keeps both list items after an orphan fence when the next display closes", async () => {
+  it.each(["\n", "\r\n"])("keeps the list after an orphan fence as %j arrives one character at a time", async (eol) => {
     await ensureChatKatex();
-    const prefix = "$$\nx\n\n- first item\n- second item\n\n";
-    const text = prefix + "$$\nz\n$$";
-    for (const source of [prefix, prefix + "$", prefix + "$$", prefix + "$$\n", prefix + "$$\nz", text]) {
-      draw(source, true);
-      expect(Array.from(host.querySelectorAll("li"), (node) => node.textContent)).toEqual(["first item", "second item"]);
+    const prefix = "$$\nx\n\n- first item\n- second item\n\n".replaceAll("\n", eol);
+    const start = "$$" + eol + "z" + eol + "$$";
+    for (let i = 0; i <= start.length; i++) {
+      const suffix = start.slice(0, i);
+      draw(prefix + suffix, true);
+      const items = Array.from(host.querySelectorAll("li"), (node) => node.textContent);
+      expect.soft(items, JSON.stringify(suffix)).toEqual(["first item", "second item"]);
     }
+    const text = prefix + start;
     expect(host.querySelector(".katex-display annotation")?.textContent?.trim()).toBe("z");
     whole(text);
   });

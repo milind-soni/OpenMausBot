@@ -78,7 +78,10 @@ export function displayMathBoundary(body: string): "block" | "ambiguous" | "mult
 }
 
 export function pendingDisplayList(text: string, previous: string): string {
-  if (previous && text.startsWith(previous) && /^\$(?:\$(?:\r?\n){0,2}\p{L}?)?$/u.test(text.slice(previous.length))) return previous;
+  if (previous && text.startsWith(previous)) {
+    const suffix = text.slice(previous.length).replace(/\r\n?/g, "\n");
+    if (suffix === "$" || /^\$\$\n{0,2}(?:\p{L}(?:\n\$?)?)?$/u.test(suffix)) return previous;
+  }
   if (!text.endsWith("\n")) return "";
   const start = text.lastIndexOf("$$");
   if (start === -1 || (start > 0 && text[start - 1] !== "\n")) return "";
