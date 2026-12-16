@@ -300,7 +300,11 @@ export function createMcpConfig(deps: McpConfigDeps & { changed(): void }): McpC
           // the sign-in serves every Google service, so it stays and the Google card says what to change.
           else if (freshBearerRefused && !oauth.isGoogleService(name, target.url)) oauth.markNeedsSignIn(name, target.url);
         }
-        if (sentSignIn && isRemoteMcpServer(target) && oauth.isGoogleService(name, target.url)) oauth.noteRefused(name, target.url, freshBearerRefused);
+        // A Bearer renewed after the refusal and refused again is the app's refusal, and a probe that worked clears it. A
+        // Test inside the renewal cooldown sent the same Bearer again, so it says nothing either way and keeps what is known.
+        if (sentSignIn && isRemoteMcpServer(target) && oauth.isGoogleService(name, target.url) && (freshBearerRefused || result.ok)) {
+          oauth.noteRefused(name, target.url, freshBearerRefused);
+        }
         return { status: 200, body: result };
       } finally {
         mcpProbesInFlight -= 1;
