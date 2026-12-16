@@ -79,14 +79,17 @@ export function displayMathBoundary(body: string): "block" | "ambiguous" | "mult
 
 export function pendingDisplayList(text: string, previous: string): string {
   if (previous && text.startsWith(previous)) {
-    const suffix = text.slice(previous.length).replace(/\r\n?/g, "\n");
-    if (suffix === "$" || /^\$\$\n{0,2}(?:\p{L}(?:\n\$?)?)?$/u.test(suffix)) return previous;
+    const dollar = text.indexOf("$", previous.length);
+    if (dollar !== -1 && /^\s*$/.test(text.slice(previous.length, dollar)) && TRAILING_BLANK.test(text.slice(0, dollar))) {
+      const suffix = text.slice(dollar).replace(/\r\n?/g, "\n");
+      if (suffix === "$" || /^\$\$\n{0,2}(?:\p{L}(?:\n\$?)?)?$/u.test(suffix)) return previous;
+    }
   }
-  if (!text.endsWith("\n")) return "";
+  if (!/[\p{L}\s]$/u.test(text)) return "";
   const start = text.lastIndexOf("$$");
   if (start === -1 || (start > 0 && text[start - 1] !== "\n")) return "";
   const body = text.slice(start + 2);
-  if (!TRAILING_BLANK.test(body) || /[=^_\\]/.test(body)) return "";
+  if (/[=^_\\]/.test(body)) return "";
   const boundary = displayMathBoundary(body);
   return boundary === "words" || boundary === "multiple" ? text : "";
 }
