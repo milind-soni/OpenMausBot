@@ -4,6 +4,7 @@
 // it runs. So a model gets a second name that carries the window: /api/create from the same weights copies nothing but a
 // small manifest, and every engine can use that name as is.
 import { totalmem } from "node:os";
+import { JSON_BODY_LIMIT_BYTES, readBoundedJson } from "./openai-chat-fetch.ts";
 
 const SUFFIX = /-omb-(\d+)k$/;
 const MIN_WINDOW = 16_384;
@@ -66,7 +67,7 @@ export function servedModel(origin: string, model: string): ServedModel | undefi
 async function json(fetchImpl: typeof fetch, url: string, init: RequestInit, timeoutMs: number): Promise<unknown> {
   const response = await fetchImpl(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  return response.json();
+  return readBoundedJson(response, JSON_BODY_LIMIT_BYTES);
 }
 
 const post = (body: unknown): RequestInit => ({ method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });

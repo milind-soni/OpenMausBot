@@ -4,7 +4,7 @@ import {
   BOARD_LABEL_KEY, BOARD_LIMITS, BOARD_OPEN_STATES, type BoardItem, type BoardItemState,
 } from "../../shared/board.ts";
 
-export type BoardErrorCode = "board_bad_input" | "board_bad_move" | "board_not_found" | "board_full" | "board_exists" | "board_cycle";
+export type BoardErrorCode = "board_file_changed" | "board_bad_input" | "board_bad_move" | "board_not_found" | "board_full" | "board_exists" | "board_cycle";
 
 export class BoardError extends Error {
   readonly status: number;

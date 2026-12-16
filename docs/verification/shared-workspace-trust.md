@@ -21,7 +21,23 @@ description is in [self-hosting](../self-hosting.md#loopback-trust-owner-or-serv
   routes under `/api/internal/*`. Everything else answers 403. That is
   exactly the set the cloud Slack worker calls (checked against the cloud
   repository's worker source, every released version), so the deployed
-  worker needs no change.
+  worker needs no change while the relay token is unset.
+
+  **Thread-scoped worker routes guarded by `OMB_SLACK_RELAY_TOKEN`.**
+  Optional opt-in for a shared workspace running `service` trust. When set,
+  a session-less loopback caller reaches POST `/api/bots/:id/tasks`, POST
+  `/api/bots/:id/messages/guarded`, POST `/api/bots/:id/requests/:id/interrupt`,
+  DELETE `/api/bots/:id/queue/:id` and POST `/api/threads/:id/respond` only
+  with a matching `x-openmausbot-relay-token` header; missing or wrong header
+  gives 403. Unset keeps today's behaviour (read-only routes and
+  `/api/internal/*` are unaffected either way). The server reads the variable
+  once at start-up, strips it from its environment so engines it starts do
+  not inherit it, and logs `local requests: service trust …` plus, when set,
+  `its five mutation routes also need x-openmausbot-relay-token`. The worker
+  must be updated to send the header **before** the server enables the token,
+  or its calls start answering 403. Real sessions (pairing, email sign-in),
+  owner trust and the desktop app are unaffected; this repo provides only the
+  server contract, not the worker change.
 - **The CLI under service trust.** `openmausbot serve` hands the server it
   starts a per-launch secret over the server's stdin; that secret opens
   `/api/auth/pairing` for that CLI alone, so `serve` still prints the first
@@ -102,11 +118,13 @@ pnpm exec vitest run server/request-auth.test.ts server/decision-log.test.ts \
   from its source and exercised route by route above.
 - "Always allow" by a refused member is covered by code, not by the fake
   engine, whose cards carry no allow key.
-- Not closed: a bot's shell under `service` trust can still use the guarded
-  route to post into an existing Full-access thread, or open one while shared
-  Full access is on, so a member can get Full-access work done without a
-  card. It can also stop a request and decline a card, and read files its
-  user owns. A worker-only relay token is the planned fix.
+- Not closed without the token: with `OMB_SLACK_RELAY_TOKEN` unset, a bot's
+  shell under `service` trust can still use the guarded route to post into an
+  existing Full-access thread, or open one while shared Full access is on, so
+  a member can get Full-access work done without a card. It can also stop a
+  request and decline a card, and read files its user owns. Setting the token
+  and updating the worker to send `x-openmausbot-relay-token` before the
+  server enables it closes those five routes to session-less loopback.
 - The Settings screens and the sign-in redirect were checked by rendering and
   unit tests, not in Electron or a browser.
 
