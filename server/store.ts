@@ -125,7 +125,7 @@ export { ACTIVITY_BUSY };
 export type StoreChange =
   | { type: "sections" }
   | { type: "message"; threadId: string; message: Message }
-  | { type: "message.patch"; threadId: string; message: Message }
+  | { type: "message.patch"; threadId: string; message: Message; reopenedQueueId?: string }
   | { type: "thread"; threadId: string; activeLeafId: string }
   | { type: "thread.deleted"; threadId: string; /** The bot it was a conversation of; absent for a room's, and when the whole bot went. */ botId?: string }
   | { type: "bot"; botId: string; /** Only this thread of the bot changed, besides the bot's own fields. */ threadId?: string; closedByChanged?: true }
@@ -1205,8 +1205,9 @@ export class Store {
     const committed = command ? runCommand(command, persist) : persist();
     if (!applied) return committed;
     if (!movesThreadToTop(t.messages[idx]) && movesThreadToTop(next)) this.noteThreadActivity(threadId, next.at, true, next.turnCompletedAt ?? next.at);
+    const reopenedQueueId = patch.widget && !patch.widget.settled ? t.messages[idx].widget?.settled?.queueId : undefined;
     this.threads.grew(threadId, next, t.messages[idx]); t.messages[idx] = next;
-    this.emit({ type: "message.patch", threadId, message: next });
+    this.emit({ type: "message.patch", threadId, message: next, ...(reopenedQueueId ? { reopenedQueueId } : {}) });
     return next;
   }
 

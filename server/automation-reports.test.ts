@@ -5,7 +5,7 @@ import { ROUTINE_HANDOFF_WAIT, type RoutineRunReport } from "../shared/routines.
 import "./server-line-packs.ts";
 import { clipRunOutput } from "./routine-lines.ts";
 import { automationContextText, createAutomationReports, newestAutomationLines, readRunReply, recoveredText, routineRunNeedsReview, routineRunPushLine } from "./automation-reports.ts";
-import { prepareWidgetPress } from "./chat-widgets.ts";
+import { prepareWidgetPress, reopenCancelledPress } from "./chat-widgets.ts";
 import { DATA_DIR } from "./config.ts";
 import type { RoutineRun } from "./routines.ts";
 import { Store, type BotRecord, type Message } from "./store.ts";
@@ -737,6 +737,41 @@ describe("automation reports", () => {
       expect(copies().map((copy) => copy.automation?.runId)).toEqual([first.id, later.id]);
       return { f, later, original, copies };
     }
+
+    const confirmation = (label: string) => ({
+      v: 1 as const,
+      root: { type: "Card", id: "card", confirm: { label, action: { type: "pick", payload: { label } } } },
+    });
+
+    it("reopens only the copy answered by the cancelled source press", () => {
+      const { f, later, original, copies } = queuedWidgets();
+      const thread = later.threadId!;
+      f.store.patchMessage(thread, original.id, { widget: confirmation("Monday") });
+      const [, independent] = copies();
+      const local = prepareWidgetPress(f.store, f.main, { messageId: independent.id, ref: "confirm", rev: 1 }, "local");
+      const source = prepareWidgetPress(f.store, thread, { messageId: original.id, ref: "confirm" }, "source");
+      if (!local.ok || !source.ok) throw new Error("expected both presses to be accepted");
+      local.settle("other");
+      source.settle("queued");
+      expect(copies().map((row) => row.widget?.settled?.queueId)).toEqual(["queued", "other"]);
+      reopenCancelledPress(f.store, thread, "queued");
+      expect(copies().map((row) => row.widget?.settled?.queueId)).toEqual([undefined, "other"]);
+      const [reopened] = copies();
+      expect(prepareWidgetPress(f.store, f.main, { messageId: reopened.id, ref: "confirm", rev: reopened.widget?.rev }, "again").ok).toBe(true);
+    });
+
+    it("does not settle replacement controls when an earlier press finishes", () => {
+      const { f, later, original, copies } = queuedWidgets();
+      f.store.patchMessage(later.threadId!, original.id, { widget: confirmation("Monday") });
+      const action = { messageId: copies()[0].id, ref: "confirm", rev: 1 };
+      const pending = prepareWidgetPress(f.store, f.main, action, "monday");
+      if (!pending.ok) throw new Error(pending.error);
+      expect(pending.settles).toBe(true);
+      f.store.patchMessage(later.threadId!, original.id, { widget: confirmation("Tuesday") });
+      pending.settle();
+      expect(copies()[0].widget?.settled).toBeUndefined();
+      expect(prepareWidgetPress(f.store, f.main, { ...action, rev: 2 }, "tuesday")).toMatchObject({ ok: true, label: "Tuesday" });
+    });
 
     it("rejects a press on an older copy after independent edits reach the same revision", () => {
       const { f, later, original, copies } = queuedWidgets();

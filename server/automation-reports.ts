@@ -424,7 +424,9 @@ export function createAutomationReports(deps: AutomationReportDeps) {
       copies.sort((a, b) => Number(b.automation?.runId === run.id) - Number(a.automation?.runId === run.id));
       const failures: unknown[] = [];
       for (const copy of copies) {
-        if (copy.kind !== "widget" || copy.widget?.settled) continue;
+        if (copy.kind !== "widget") continue;
+        const settled = copy.widget?.settled;
+        if (settled && (!change.reopenedQueueId || settled.queueId !== change.reopenedQueueId)) continue;
         try {
           const rev = (copy.widget?.rev ?? 0) + 1;
           store.patchMessage(target.threadId, copy.id, { text: message.text, widget: { ...message.widget!, rev } });
