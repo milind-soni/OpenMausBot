@@ -78,6 +78,7 @@ interface SavedBot { id: string; name: string; toolScope?: { allow?: string[]; d
     await expect.poll(snapshot).toContain("No tools selected");
     await mode("all"); await click("Save tool selection");
     await expect.poll(() => scope()).toBeUndefined();
+    await expect.poll(() => evaluate("document.querySelector('select[aria-label=\"Tool selection\"]')?.disabled")).toBe(false);
     await expect.poll(snapshot).toContain("All current tools");
     await expect.poll(() => evaluate("document.querySelector('select[aria-label=\"Tool selection\"]')?.value")).toBe("all");
     await expect.poll(() => evaluate("document.querySelector('textarea[aria-label=\"Exclude (one per line)\"]') === null")).toBe(true);
