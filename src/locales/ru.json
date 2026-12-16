@@ -3435,6 +3435,7 @@
   "usage.title": "Использование",
   "planUsage.title": "Израсходовано по плану",
   "planUsage.subtitle": "Оставшийся лимит на каждом подключённом провайдере: 5-часовые и недельные окна, если они есть у этого плана.",
+  "planUsage.creditsAvailable": "Есть доступные кредиты",
   "planUsage.fiveHour": "5-часовой",
   "planUsage.weekly": "Недельный",
   "planUsage.left": "Осталось {remaining}%",

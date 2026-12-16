@@ -2782,6 +2782,7 @@
   "usage.title": "Mức sử dụng",
   "planUsage.title": "Mức sử dụng gói",
   "planUsage.subtitle": "Hạn mức còn lại trên mỗi nhà cung cấp đã đăng nhập. Khung thời gian 5 giờ và hàng tuần, nếu gói đó có áp dụng.",
+  "planUsage.creditsAvailable": "Có tín dụng khả dụng",
   "planUsage.fiveHour": "5 giờ",
   "planUsage.weekly": "Hàng tuần",
   "planUsage.left": "Còn lại {remaining}%",

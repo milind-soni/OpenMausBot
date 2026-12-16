@@ -3394,6 +3394,7 @@
   "usage.title": "Wykorzystanie",
   "planUsage.title": "Wykorzystanie planu",
   "planUsage.subtitle": "Pozostały limit u każdego zalogowanego dostawcy. Okna 5-godzinne i tygodniowe, jeśli plan je ma.",
+  "planUsage.creditsAvailable": "Dostępne kredyty",
   "planUsage.fiveHour": "5-godzinne",
   "planUsage.weekly": "Tygodniowe",
   "planUsage.left": "Pozostało: {remaining}%",

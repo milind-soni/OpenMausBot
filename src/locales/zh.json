@@ -4565,6 +4565,7 @@
   "usage.title": "用量",
   "planUsage.title": "方案用量",
   "planUsage.subtitle": "每个已登录提供方的剩余额度；若该方案有 5 小时和每周时间窗，也会显示。",
+  "planUsage.creditsAvailable": "有可用额度",
   "planUsage.fiveHour": "5 小时",
   "planUsage.weekly": "每周",
   "planUsage.left": "剩余 {remaining}%",
