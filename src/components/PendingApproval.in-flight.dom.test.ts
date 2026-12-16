@@ -37,6 +37,17 @@ async function waitingCard() {
 const click = (button: HTMLButtonElement) => act(async () => button.click());
 
 describe("a waiting approval", () => {
+  it("offers a standing app permission separately from approving once", async () => {
+    const tool = "GOOGLEDRIVE_DOWNLOAD_FILE";
+    const allowKey = "app-tool:" + tool;
+    const pending = pendingApprovals([message({ tool, allowKey, outboundRequest: { tool, app: "Google Drive", calls: [{ app: "Google Drive", label: "Download file" }] } })])[0]!;
+    await act(async () => root.render(createElement(PendingApprovalActions, { pending, bot, threadId: "t", onCancelTurn: () => {} })));
+    const buttons = [...container.querySelectorAll("button")];
+    expect(buttons.map(b => b.textContent)).toContain("Always allow for this bot");
+    await click(buttons.find(b => b.textContent === "Always allow for this bot")!);
+    expect(fixture.dispatch).toHaveBeenCalledWith(expect.objectContaining({ behavior: "allow", alwaysAllow: { botId: bot.id, key: allowKey } }));
+  });
+
   it("says what it is, who asks and what would run, and sends nothing until answered", async () => {
     const { approve, decline } = await waitingCard();
     expect(container.querySelector("[data-approval-title]")?.textContent).toBe("Approval required");

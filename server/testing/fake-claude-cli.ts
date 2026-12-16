@@ -10,6 +10,7 @@
 //   FAKE_CLAUDE_RATE_LIMIT  JSON rate_limit_info reported in a `rate_limit_event` after init
 //   FAKE_CLAUDE_LIMITED_FILE  path: while it exists, every turn plays usage-limit with the file's JSON rate_limit_info
 //   FAKE_CLAUDE_MCP_FAILED  comma list of MCP servers init reports as failed (`mcp_servers`)
+//   FAKE_CLAUDE_MODELS  JSON array of ModelInfo rows init answers in `models` (default: [])
 //   FAKE_CLAUDE_ANSWER_MODEL  the `model` of its assistant frames, as when the CLI answers with another model than asked
 //   FAKE_CLAUDE_RELEASE  with hang: the turn ends normally once this file exists; a scripted call's `hold` ends then too
 //   FAKE_CLAUDE_DUMP  path for the latest turn's {argv, env, cwd, prompt, systemPrompt, mcpConfig, askSocket}
@@ -1672,7 +1673,9 @@ function answerSdkControl(control: { request_id: unknown; request: Record<string
       sdkState.sdkServers = Array.isArray(request.sdkMcpServers) ? request.sdkMcpServers : [];
       if (process.env.FAKE_CLAUDE_INIT_DUMP) writeDumpAtomic(process.env.FAKE_CLAUDE_INIT_DUMP, JSON.stringify({ pid: process.pid, argv, request }, null, 2));
       const account = initializeAccount();
-      ok({ commands: [], agents: [], models: [], output_style: "default", available_output_styles: ["default"], pid: process.pid, ...(account ? { account } : {}) });
+      let models: unknown[] = [];
+      try { models = JSON.parse(process.env.FAKE_CLAUDE_MODELS ?? "[]"); } catch {}
+      ok({ commands: [], agents: [], models, output_style: "default", available_output_styles: ["default"], pid: process.pid, ...(account ? { account } : {}) });
       return true;
     }
     case "mcp_set_servers": {
