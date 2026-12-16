@@ -239,4 +239,13 @@ it("keeps a warm Codex room session when only the skills index changes and injec
   await send("new profile");
   const profileStart = calls().slice(beforeProfile).find((call) => call.method === "thread/start")!;
   expect(profileStart.params.developerInstructions).toContain("ROOM_NEW_PROFILE");
+
+  expect((await api("PATCH", `/api/bots/${created.id}`, { soul: "ROOM_RULE_V1" })).status).toBe(200);
+  await send("apply standing rule");
+  expect((await api("PATCH", `/api/bots/${created.id}`, { soul: "ROOM_RULE_V2" })).status).toBe(200);
+  const beforeRule = calls().length;
+  await send("replace standing rule");
+  const ruleStart = calls().slice(beforeRule).find((call) => call.method === "thread/start")!;
+  expect(ruleStart.params.developerInstructions).toContain("ROOM_RULE_V2");
+  expect(ruleStart.params.developerInstructions).not.toContain("ROOM_RULE_V1");
 }, 90_000);
