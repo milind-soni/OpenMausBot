@@ -62,10 +62,12 @@ export function readGrokUsage(cli: string, baseEnv: NodeJS.ProcessEnv, timeoutMs
         } catch {
           continue;
         }
-        if (reply?.id === 1) {
+        // A request or notification from the agent can carry an id of its own; only replies answer ours.
+        if (!reply || typeof reply !== "object" || "method" in reply) continue;
+        if (reply.id === 1) {
           if (reply.error || !reply.result) return finish(null);
           send(2, BILLING_METHODS[method]!, {});
-        } else if (reply?.id === 2) {
+        } else if (reply.id === 2) {
           if (reply.error?.code === METHOD_NOT_FOUND && method + 1 < BILLING_METHODS.length) {
             send(2, BILLING_METHODS[++method]!, {});
             continue;

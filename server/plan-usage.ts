@@ -864,7 +864,7 @@ async function fetchProvider(account: PlanAccount, deps: PlanUsageDeps): Promise
 
 /** SuperGrok's `x.ai/billing` reply (xai-org/grok-build extensions/billing.rs): `config.creditUsagePercent` of the pool and
  * `config.currentPeriod` {type: "USAGE_PERIOD_TYPE_WEEKLY", start, end}, with `subscription_tier` beside `config`. Proto3
- * JSON leaves a zero out, so a weekly period with no percent is 0% used, as Grok's own `/usage` reads it. SuperGrok has
+ * JSON leaves a zero out, so a unified-billing weekly period with no percent is 0% used, as Grok's own `/usage` reads it. SuperGrok has
  * one weekly pool and no five-hour window; a monthly (legacy) or unrecognized period leaves the account out. */
 async function fetchGrok(account: PlanAccount, deps: PlanUsageDeps): Promise<PlanProviderRow | null> {
   try {
@@ -873,7 +873,7 @@ async function fetchGrok(account: PlanAccount, deps: PlanUsageDeps): Promise<Pla
     const body = asRecord(reply?.config) ? reply : asRecord(reply?.result);
     const config = asRecord(body?.config), period = asRecord(config?.currentPeriod);
     if (!config || typeof period?.type !== "string" || !period.type.toUpperCase().endsWith("WEEKLY")) return null;
-    const used = config.creditUsagePercent ?? 0;
+    const used = config.creditUsagePercent ?? (config.isUnifiedBillingUser === true ? 0 : null);
     if (typeof used !== "number" || !Number.isFinite(used) || used < 0) return null;
     return okRow(account, { plan: planLabel(body?.subscription_tier), weekly: openWindow(used, isoOrNull(period.end)), fiveHour: closedWindow(), extra: [], models: [] });
   } catch {

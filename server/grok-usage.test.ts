@@ -60,9 +60,10 @@ describe("Grok plan usage", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("counts a weekly period with no percent as 0% used and accepts the reply wrapped in result", async () => {
-    const config = { currentPeriod: { type: "USAGE_PERIOD_TYPE_WEEKLY", start: "2026-06-01T00:00:00Z", end: "2026-06-08T00:00:00Z" } };
+  it("counts a unified-billing weekly period with no percent as 0% used and accepts the reply wrapped in result", async () => {
+    const config = { isUnifiedBillingUser: true, currentPeriod: { type: "USAGE_PERIOD_TYPE_WEEKLY", start: "2026-06-01T00:00:00Z", end: "2026-06-08T00:00:00Z" } };
     expect((await read({ config }))[0]?.weekly).toEqual({ available: true, usedPercent: 0, remainingPercent: 100, resetsAt: "2026-06-08T00:00:00.000Z" });
+    expect(await read({ config: { currentPeriod: config.currentPeriod } })).toEqual([]);
     expect((await read({ result: BILLING }))[0]?.weekly.usedPercent).toBe(42.5);
   });
 
@@ -95,7 +96,12 @@ describe("Grok plan usage", () => {
           for (let at = pending.indexOf("\\n"); at >= 0; at = pending.indexOf("\\n")) {
             const request = JSON.parse(pending.slice(0, at));
             pending = pending.slice(at + 1);
-            if (request.method === "initialize") send({ id: request.id, result: { protocolVersion: 1, agentInfo: { name: "grok" } } });
+            if (request.method === "initialize") {
+              // The agent's own traffic can reuse our ids before the reply.
+              send({ id: 2, method: "session/request_permission", params: {} });
+              send({ method: "_x.ai/models/update", params: {} });
+              send({ id: request.id, result: { protocolVersion: 1, agentInfo: { name: "grok" } } });
+            }
             else { ${answer} }
           }
         });

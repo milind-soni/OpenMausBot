@@ -122,8 +122,9 @@ process after the reply. The CLI makes the signed-in call itself. No session
 opens and no prompt is sent. The reply carries `config.creditUsagePercent` and
 `config.currentPeriod` (`type` `USAGE_PERIOD_TYPE_WEEKLY` and an `end` time),
 plus `subscription_tier` (xai-org/grok-build
-`crates/codegen/xai-grok-shell/src/extensions/billing.rs`). A weekly period
-with no percent counts as 0% used, because the reply leaves zeros out.
+`crates/codegen/xai-grok-shell/src/extensions/billing.rs`). The reply leaves
+zeros out, so a weekly period with no percent counts as 0% used. That applies
+only when `isUnifiedBillingUser` is true.
 
 **Settings → Spending → Plan usage** shows the weekly allowance left, its
 reset time and the plan name. SuperGrok has one weekly pool shared across Grok
