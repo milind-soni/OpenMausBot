@@ -401,10 +401,17 @@ export function decodeCuaConnection(
   return decodeLegacyDescriptor(raw as LegacyConnectionDescriptor, platform);
 }
 
-/** Why the driver is not ready, from a macOS/Windows record that says so and says nothing else; never a connection. */
+/** Why the driver is not ready, from a record that says so; never a connection. macOS/Windows publish exactly
+ * { mode: "unavailable", reason }; the Linux app's unavailable record carries its why in message. */
 export function cuaUnavailableReason(raw: unknown, platform: NodeJS.Platform = process.platform): string | null {
-  if (!legacyPlatform(platform) || !raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const record = raw as Record<string, unknown>;
+  if (platform === "linux") {
+    if (record.mode !== "unavailable" || record.platform !== "linux" || record.status !== "unavailable") return null;
+    const message = record.message;
+    return typeof message === "string" && message.trim() && message.length <= 2_000 ? message.trim() : null;
+  }
+  if (!legacyPlatform(platform)) return null;
   if (Object.keys(record).length !== 2 || record.mode !== "unavailable") return null;
   const reason = record.reason;
   return typeof reason === "string" && reason.trim() && reason.length <= 2_000 ? reason.trim() : null;

@@ -1,10 +1,15 @@
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { createDesktopComputer, DESKTOP_COMPUTER_GRANT, thisComputerNotReady, thisComputerSelectRefusal } from "./desktop-computer.ts";
+import { createDesktopComputer, DESKTOP_COMPUTER_GRANT, thisComputerNotReady, thisComputerNotReadyError, thisComputerSelectRefusal } from "./desktop-computer.ts";
+
+const require = createRequire(import.meta.url);
+const { PLUGIN_REQUIRED_MESSAGE } = require("../electron/cua-hyprland.cjs");
+const { createUnavailableLinuxRuntime } = require("../electron/cua-linux-runtime.cjs");
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const READY = { mode: "embedded", status: "ready", socketPath: "/fixture/cua.sock", mcpCommand: "/fixture/cua-driver", mcpArgs: ["mcp"], mcpEnv: {} };
@@ -54,6 +59,32 @@ describe("this computer, only for the desktop app's own server", () => {
     expect(desktop.connection()).toBeNull();
     expect(desktop.granted()).toBe(true);
     expect(thisComputerNotReady(desktop)).toBe("OpenMausBot can't use this computer yet — make sure OpenMausBot has the permissions it asks for, then restart it");
+  });
+
+  it("hands the Linux app's unavailable reason to the not-ready error instead of the permissions fallback", () => {
+    let record: unknown;
+    createUnavailableLinuxRuntime({
+      connectionStore: { persist: (connection: unknown) => connection },
+      onChange: (connection: unknown) => {
+        record = connection;
+      },
+      processId: 4242,
+      reasonCode: "linux-hyprland-plugin-required",
+      message: PLUGIN_REQUIRED_MESSAGE,
+      compositor: "hyprland",
+    });
+    const desktop = createDesktopComputer({ platform: "linux" });
+    expect(desktop.receive({ type: DESKTOP_COMPUTER_GRANT, connection: record })).toBe(true);
+    expect(desktop.granted()).toBe(true);
+    expect(desktop.connection()).toBeNull();
+    expect(desktop.unavailableReason()).toBe(PLUGIN_REQUIRED_MESSAGE);
+    const error = thisComputerNotReadyError(desktop, "linux");
+    expect(error.message).toBe(`OpenMausBot can't use this computer yet — ${PLUGIN_REQUIRED_MESSAGE}`);
+    expect(error.message).not.toContain("permissions it asks for");
+    expect(desktop.receive({ type: DESKTOP_COMPUTER_GRANT, connection: null })).toBe(true);
+    expect(thisComputerNotReadyError(desktop, "linux").message).toBe(
+      "OpenMausBot can't use this computer yet — make sure OpenMausBot has the permissions it asks for, then restart it",
+    );
   });
 
   it("tells select_computer why This computer is missing instead of sending the person to a choice the Screen panel does not show", () => {

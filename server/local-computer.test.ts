@@ -30,7 +30,11 @@ const require = createRequire(import.meta.url);
 const { DRIVER_FILE_IDENTITY_KEYS: ELECTRON_DRIVER_FILE_IDENTITY_KEYS } = require(
   "../electron/cua-linux.cjs",
 );
-const { REQUIRED_TOOLS: ELECTRON_REQUIRED_TOOLS } = require("../electron/cua-linux-runtime.cjs");
+const { PLUGIN_REQUIRED_MESSAGE } = require("../electron/cua-hyprland.cjs");
+const {
+  REQUIRED_TOOLS: ELECTRON_REQUIRED_TOOLS,
+  createUnavailableLinuxRuntime,
+} = require("../electron/cua-linux-runtime.cjs");
 
 function linuxDescriptor(userData: string, { session = "x11" }: { session?: "x11" | "wayland" } = {}) {
   const binary = join(userData, "cua-driver");
@@ -145,6 +149,52 @@ describe("local computer descriptor", () => {
     expect(cuaUnavailableReason(record, "linux")).toBeNull();
     expect(cuaUnavailableReason({ mode: "unavailable", reason: { message: reason } }, "darwin")).toBeNull();
     expect(cuaUnavailableReason({ mode: "unavailable", reason, mcpCommand: "/fixture/driver" }, "darwin")).toBeNull();
+  });
+
+  it("reports the reason inside the unavailable record the Linux app actually publishes", () => {
+    let record: unknown;
+    createUnavailableLinuxRuntime({
+      connectionStore: { persist: (connection: unknown) => connection },
+      onChange: (connection: unknown) => {
+        record = connection;
+      },
+      processId: 4242,
+      reasonCode: "linux-hyprland-plugin-required",
+      message: PLUGIN_REQUIRED_MESSAGE,
+      compositor: "hyprland",
+    });
+    expect(record).toMatchObject({
+      mode: "unavailable",
+      platform: "linux",
+      enabled: false,
+      status: "unavailable",
+      reasonCode: "linux-hyprland-plugin-required",
+      message: PLUGIN_REQUIRED_MESSAGE,
+      compositor: "hyprland",
+      ownerPid: 4242,
+    });
+    expect(decodeCuaConnection(record, { platform: "linux" })).toBeNull();
+    expect(cuaUnavailableReason(record, "linux")).toBe(PLUGIN_REQUIRED_MESSAGE);
+    expect(cuaUnavailableReason(record, "darwin")).toBeNull();
+  });
+
+  it("accepts no other Linux record as an unavailable reason", () => {
+    const unavailable = { mode: "unavailable", platform: "linux", status: "unavailable" };
+    expect(cuaUnavailableReason({ ...unavailable, message: " install the plugin " }, "linux")).toBe("install the plugin");
+    for (const message of [undefined, null, 42, {}, "   ", "x".repeat(2_001)]) {
+      expect(cuaUnavailableReason({ ...unavailable, message }, "linux")).toBeNull();
+    }
+    for (const status of ["ready", "disabled", "error", "starting"]) {
+      expect(cuaUnavailableReason({ ...unavailable, status, message: "why" }, "linux")).toBeNull();
+    }
+    const userData = privateUserData("linux-ready-not-unavailable");
+    expect(cuaUnavailableReason(linuxDescriptor(userData), "linux")).toBeNull();
+    expect(cuaUnavailableReason({ ...unavailable, platform: "darwin", message: "why" }, "linux")).toBeNull();
+    expect(cuaUnavailableReason({ ...unavailable, message: "why" }, "darwin")).toBeNull();
+    expect(cuaUnavailableReason({ ...unavailable, message: "why" }, "win32")).toBeNull();
+    expect(cuaUnavailableReason(null, "linux")).toBeNull();
+    expect(cuaUnavailableReason([], "linux")).toBeNull();
+    expect(cuaUnavailableReason("unavailable", "linux")).toBeNull();
   });
 
   it("reads only the record it is pointed at, never a guessed home folder", () => {
