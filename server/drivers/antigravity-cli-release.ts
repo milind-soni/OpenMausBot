@@ -15,6 +15,10 @@ export const ANTIGRAVITY_CLI_MANIFEST_BASE =
 const MANIFEST_TIMEOUT_MS = 10_000;
 const MANIFEST_MAX_BYTES = 64 * 1024;
 
+function cancelResponseBody(response: Response): void {
+  void response.body?.cancel?.().catch(() => {});
+}
+
 export interface AntigravityCliReleaseAsset {
   version: string;
   url: string;
@@ -81,15 +85,47 @@ export async function latestAntigravityCliRelease(options: {
     const response = await (options.fetchImpl ?? fetch)(`${ANTIGRAVITY_CLI_MANIFEST_BASE}/${target}.json`, {
       redirect: "error", signal: AbortSignal.timeout(MANIFEST_TIMEOUT_MS),
     });
-    if (!response.ok || !response.body) return null;
-    const chunks: Buffer[] = [];
-    let bytes = 0;
-    for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
-      bytes += chunk.length;
-      if (bytes > MANIFEST_MAX_BYTES) return null;
-      chunks.push(Buffer.from(chunk));
+    if (!response.ok) {
+      cancelResponseBody(response);
+      return null;
     }
-    return parseAntigravityCliRelease(JSON.parse(Buffer.concat(chunks).toString("utf8")), platform, arch, musl);
+    const lenHeader = response.headers?.get("content-length");
+    const contentLength = lenHeader != null ? Number(lenHeader) : NaN;
+    if (Number.isFinite(contentLength) && contentLength > MANIFEST_MAX_BYTES) {
+      cancelResponseBody(response);
+      return null;
+    }
+    if (response.body) {
+      const reader = response.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value?.byteLength) continue;
+          total += value.byteLength;
+          if (total > MANIFEST_MAX_BYTES) {
+            await reader.cancel().catch(() => {});
+            return null;
+          }
+          chunks.push(value);
+        }
+      } finally {
+        reader.releaseLock();
+      }
+      const buffer = new Uint8Array(total);
+      let offset = 0;
+      for (const chunk of chunks) {
+        buffer.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      const text = new TextDecoder().decode(buffer).replace(/^\uFEFF/, "");
+      return parseAntigravityCliRelease(JSON.parse(text), platform, arch, musl);
+    }
+    const text = await response.text();
+    if (new TextEncoder().encode(text).byteLength > MANIFEST_MAX_BYTES) return null;
+    return parseAntigravityCliRelease(JSON.parse(text.replace(/^\uFEFF/, "")), platform, arch, musl);
   } catch {
     return null;
   }
