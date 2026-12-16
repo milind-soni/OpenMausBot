@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import * as journal from "./message-db.ts";
+import { priorDirectSend, sendDirectSteer, type DirectSendInput } from "./direct-send.ts";
 import { cancelChannelMessage, drainChannelMessages, queuedChannelMessage, queueChannelMessage, restoreChannelMessages } from "./channel-queue.ts";
 import { cancelSteeredMessage, drainSteeredMessages, queuedSteerSnapshot, queueSteeredMessage, restoreSteeredMessages, type SteerStore } from "./steer-queue.ts";
 import type { BotRecord, Message } from "./store.ts";
@@ -27,6 +28,27 @@ function storeFor(botId: string, threadId: string): SteerStore & { messages: Mes
 }
 
 describe("durable accepted follow-ups", () => {
+  const direct: DirectSendInput = {
+    botId: "bot", threadId: "thread", sendId: "steer_retry_123456", text: "One addition", trigger: { kind: "user" }, personPresent: true,
+  };
+
+  it("releases an explicit refusal, but recovers an unanswered direct steer even when the first transcript write failed", async () => {
+    expect(await sendDirectSteer(direct, async () => "refused")).toBeNull();
+    expect(journal.chatFollowups()).toEqual([]);
+    const held = await sendDirectSteer(direct, async () => { throw new Error("connection lost"); });
+    expect(held?.outcome).toBe("indeterminate");
+    const store = storeFor("bot", "thread");
+    const retry = () => priorDirectSend({ ...store, messagesFor: () => store.messages }, direct, () => undefined);
+    vi.spyOn(store, "appendMessage").mockImplementationOnce(() => { throw new Error("disk full"); });
+    expect(retry).toThrow("disk full");
+    expect(journal.chatFollowups()).toMatchObject([{ status: "dispatching", id: held?.id }]);
+    const recovered = retry();
+    expect(recovered).toMatchObject({ steered: true, message: { text: direct.text, sendId: direct.sendId, steerUnconfirmed: true } });
+    expect(retry()).toEqual(recovered);
+    expect(store.messages).toHaveLength(1);
+    expect(journal.chatFollowups()).toEqual([]);
+  });
+
   it("restores bot order, receipt, attachments, reply context, unattended provenance and who to bill", async () => {
     const text = 'inspect this\n\n<attached-image path="/fixture/picture.png" name="picture.png" />';
     const first = queueSteeredMessage("bot", "thread", text, {
@@ -146,11 +168,14 @@ describe("durable accepted follow-ups", () => {
     expect(store.messages).toHaveLength(1);
   });
 
-  it("does not publish or cancel in memory when its durable write fails", () => {
+  it("does not publish, steer or cancel in memory when its durable write fails", async () => {
     const saved = queueSteeredMessage("bot", "thread", "keep");
     const save = vi.spyOn(journal, "saveChatFollowup").mockImplementation(() => { throw new Error("disk full"); });
     expect(() => queueSteeredMessage("bot", "thread", "not accepted")).toThrow("disk full");
     expect(() => queueChannelMessage("group", "channel", "not accepted")).toThrow("disk full");
+    const steer = vi.fn(async () => "steered" as const);
+    await expect(sendDirectSteer(direct, steer)).rejects.toThrow("disk full");
+    expect(steer).not.toHaveBeenCalled();
     save.mockRestore();
     const channel = queueChannelMessage("group", "channel", "keep channel", { sendId: "channel-send" });
     const settle = vi.spyOn(journal, "settleChatFollowups").mockImplementation(() => { throw new Error("disk full"); });

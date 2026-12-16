@@ -31,8 +31,8 @@ import type { ReplyTarget } from "../replies.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { RoutineManager } from "../routines.ts";
 import { acceptedSendMatch, parseSendId } from "../send-idempotency.ts";
-import type { DirectSendInput, DirectSendReceipt } from "../direct-send.ts";
-import { cancelSteeredMessage, holdSteeredQueue, queuedSteerSender, queuedSteeredMessage, restoreHeldSteeredQueue, settleHeldSteeredQueue } from "../steer-queue.ts";
+import { pendingDirectSend, type DirectSendInput, type DirectSendReceipt } from "../direct-send.ts";
+import { cancelSteeredMessage, holdSteeredQueue, queuedSteerSender, restoreHeldSteeredQueue, settleHeldSteeredQueue } from "../steer-queue.ts";
 import { routeRunOwners, type Actor, type RouteRunOwners } from "../host/run-owner.ts";
 import type { BotRecord, GroupRecord, Message, Store } from "../store.ts";
 import { extractSteerImages } from "../turn-images.ts";
@@ -322,7 +322,8 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       // acceptDirectSend checks these again; nothing awaits between.
       const refused = directSendRefusal(bot.id, threadId);
       if (refused) return json(res, refused.status, refused.body);
-      const alreadySent = Boolean(sendId && (store.messagesFor(threadId).some((message) => message.sendId === sendId) || queuedSteeredMessage(bot.id, threadId, sendId)));
+      const queuedAgain = Boolean(sendId && pendingDirectSend(bot.id, threadId, sendId));
+      const alreadySent = queuedAgain || Boolean(sendId && store.messagesFor(threadId).some((message) => message.sendId === sendId));
       if (answerNever && !alreadySent && waitsOnCard(store.activePath(threadId))) return json(res, 409, CARD_WAITING_BODY);
       const appSent = fromAnApp ? prepareAppMessage(store, threadId, body.appMessage) : null;
       if (appSent && !appSent.ok) return json(res, appSent.status, { error: appSent.error });
@@ -336,8 +337,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       const text = press ? press.text : appSent ? appSent.text : typed;
       const target = resolveReplyTarget(threadId, press ? press.messageId : appSent ? appSent.messageId : body.replyToId);
       if (relayed && target?.role !== "bot") return json(res, 400, { error: "a relayed reaction answers a bot's message" });
-      const passedBack = !guarded && !press && !appSent && !pointed && !pageAttached && target ? deps.inboxReply?.(auth, threadId, target.id, text, { sendId, sender: messageSender(auth) }) : null;
-      const queuedAgain = Boolean(sendId && queuedSteeredMessage(bot.id, threadId, sendId));
+      const passedBack = !queuedAgain && !guarded && !press && !appSent && !pointed && !pageAttached && target ? deps.inboxReply?.(auth, threadId, target.id, text, { sendId, sender: messageSender(auth) }) : null;
       const typedAnswer = answerNever || passedBack || guarded || press || appSent || pointed || pageAttached || queuedAgain ? null : await deps.typedCardAnswer?.(auth, threadId, text, target, { sendId, sender: messageSender(auth) });
       const answeredBack = passedBack ?? typedAnswer;
       if (answeredBack) return json(res, answeredBack.status, answeredBack.message ? { ok: true, threadId, message: answeredBack.message } : refusalText(answeredBack.error ?? ""));
@@ -351,7 +351,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         return json(res, 409, userError("serverError.chat.answerSent"));
       }
       const dataContext = press || appSent ? undefined : parseDataContext(body.dataContext);
-      const retried = Boolean(sendId && (store.messagesFor(threadId).some((message) => message.sendId === sendId) || queuedSteeredMessage(bot.id, threadId, sendId)));
+      const retried = alreadySent || Boolean(sendId && (store.messagesFor(threadId).some((message) => message.sendId === sendId) || pendingDirectSend(bot.id, threadId, sendId)));
       const slot = appSent ? appMessageRate.reserve(`${threadId}:${appSent.messageId}`, sendId) : null;
       if (appSent && !slot) return json(res, 429, { error: "This app has sent too many messages. Wait a while, or type your message." });
       // A relay is not the person at this screen: it never carries what their apps last showed.
@@ -386,12 +386,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         void review.then(reviewLine, () => deps.reviewSkillsLine?.(bot.id, threadId, "failed"));
         return json(res, 202, { ok: true, threadId, message });
       }
-      if (!guarded && !press && !appSent && !pointed && !pageAttached && deps.skipBotForPersonMention?.(bot, threadId, text, mentions)) {
-        if (sendId) {
-          const accepted = acceptedSendMatch(store.messagesFor(threadId), sendId, text, replyTo?.id);
-          if (accepted.kind === "conflict") return json(res, 409, { error: "sendId already belongs to another message" });
-          if (accepted.kind === "match") return json(res, 202, { ok: true, threadId, message: accepted.message });
-        }
+      if (!retried && !guarded && !press && !appSent && !pointed && !pageAttached && deps.skipBotForPersonMention?.(bot, threadId, text, mentions)) {
         const message = store.appendMessage(threadId, {
           role: "user", kind: "text", text, peopleOnly: true,
           ...(sender ? { sender } : {}),
@@ -435,7 +430,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       // The desktop app's own window: in the desktop app a loopback change needs its private capability.
       // Only a new line the send itself adds: a repeat or a collision must not lend the proof to a line already there or waiting.
       const ownWindowSend = DESKTOP_MANAGED && auth.kind === "loopback" && !auth.companionDevice && sendId && !guarded && !press && !appSent
-        && !store.messagesFor(threadId).some((line) => line.sendId === sendId) && !queuedSteeredMessage(bot.id, threadId, sendId);
+        && !retried;
       if (pressKey) pressesInFlight.set(pressKey, sendId);
       const ownWindowSettled = ownWindowSend ? ownWindowSendStarting(threadId, sendId, text) : undefined;
       try {

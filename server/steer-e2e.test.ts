@@ -2,6 +2,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { DatabaseSync } from "node:sqlite";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -238,15 +239,25 @@ posixOnly("mid-turn steering e2e", () => {
     // busy flips before the engine's own prompt goes out; only a sent prompt can take a steer.
     await waitFor(async () => calls().some((call) => call.method === "session/prompt"), "the turn's prompt");
 
+    const body = { text: "steer me", sendId: "replay_steer_123456789", threadId: created.threadId };
+    const claim = () => {
+      const db = new DatabaseSync(join(home, ".openmausbot", "messages.db"), { readOnly: true });
+      try { return db.prepare("SELECT status FROM chat_followups WHERE thread_id = ? AND send_id = ?").all(created.threadId, body.sendId); }
+      finally { db.close(); }
+    };
     const queued = delivery !== "direct"
-      ? await api("POST", `/api/bots/${created.id}/messages`, { text: "steer me", followUp: "queue" })
+      ? await api("POST", `/api/bots/${created.id}/messages`, { ...body, followUp: "queue" })
       : undefined;
     if (queued) expect(queued.body).toMatchObject({ queued: true, queueId: expect.any(String) });
     writeFileSync(opencodeSteerHold, "hold the steering answer");
     const second = queued
       ? api("POST", `/api/bots/${created.id}/queue/${queued.body.queueId}/steer`, { threadId: created.threadId })
-      : api("POST", `/api/bots/${created.id}/messages`, { text: "steer me" });
+      : api("POST", `/api/bots/${created.id}/messages`, body);
     await waitFor(async () => calls().some((call) => call.method === "_session/steering"), "the steering request");
+    const inFlight = claim();
+    const retry = api("POST", `/api/bots/${created.id}/messages`, queued ? { ...body, followUp: "queue" } : body);
+    const conflict = await api("POST", `/api/bots/${created.id}/messages`, { ...body, text: "different", followUp: "queue" });
+    if (queued) expect((await retry).body).toMatchObject({ queued: true, queueId: queued.body.queueId, at: queued.body.at });
     const timedOut = delivery === "queued timeout";
     if (timedOut) await second;
     writeFileSync(opencodeGate, "finish");
@@ -254,6 +265,11 @@ posixOnly("mid-turn steering e2e", () => {
     rmSync(opencodeSteerHold);
 
     const sent = await second;
+    expect(inFlight).toEqual([{ status: "dispatching" }]);
+    expect(conflict.status).toBe(409);
+    if (!queued) expect((await retry).body.message.id).toBe(sent.body.message.id);
+    expect(claim()).toEqual([]);
+    expect(calls().filter((call) => call.method === "_session/steering")).toHaveLength(1);
     expect(sent.status).toBe(queued ? 200 : 202);
     expect(sent.body).toMatchObject({ ok: true, steered: true, threadId: created.threadId });
     const message = { role: "user", kind: "text", text: "steer me", steered: true };
