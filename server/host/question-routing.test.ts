@@ -20,9 +20,10 @@ function world(options: { live?: string[]; privateTo?: string; steer?: SteerOutc
     { threadId: "work", title: "Fix" }, { threadId: "other-work", title: "Other" },
     // The person's own chats with Dachs, one archived, and a thread Fuchs opened on Dachs.
     { threadId: "chat", title: "Dachs", activity: "waiting-on-you" }, { threadId: "old-chat", title: "Old", activity: "waiting-on-you", archivedAt: 1 },
-    { threadId: "chief-work", title: "Chief", activity: "waiting-on-you", openedBy: { botId: "fuchs" } }] };
+    { threadId: "chief-work", title: "Chief", activity: "waiting-on-you", openedBy: { botId: "fuchs" } }], fuchs: [{ threadId: "inbox", title: "Requests" }] };
   const store = {
     bot: (id: string) => [FUCHS, DACHS, OTTER].find((one) => one.id === id),
+    groupByThread: () => undefined,
     tasks: (botId: string) => tasks[botId] ?? [],
     taskByThread: (botId: string, threadId: string) => (tasks[botId] ?? []).find((task) => task.threadId === threadId),
     messagesFor: rows,
@@ -246,7 +247,7 @@ describe("below Full access a question asked with an ask tool", () => {
 
   it("falls back to the person's card if reading active work throws", () => {
     const broken = createQuestionRouting({
-      store: { bot: () => FUCHS, tasks: () => [], messagesFor: () => [], patchMessage: () => { throw new Error("unused"); }, appendMessage: () => { throw new Error("unused"); }, taskByThread: () => undefined },
+      store: { bot: () => FUCHS, tasks: () => [], messagesFor: () => [], patchMessage: () => { throw new Error("unused"); }, appendMessage: () => { throw new Error("unused"); }, taskByThread: () => undefined, groupByThread: () => undefined },
       active: () => { throw new Error("store unavailable"); },
       node: () => undefined, parkedFor: () => [], answerNode: () => false, live: () => false, hasLive: () => false,
       unattended: () => false, answerLive: async () => false, settleSignIns: () => {}, keptPrivate: () => false,
@@ -676,6 +677,37 @@ describe("a message to the thread where work the sender handed on is running", (
     expect(w.steered).toHaveLength(1);
     expect(w.rows("work")).toEqual([expect.objectContaining({ text: "Use column B", steered: true })]);
     expect(w.rows("inbox")).toEqual([]);
+  });
+
+  it.each([DACHS, FUCHS])("does not recreate $name's task deleted before the steer reply arrives", async (owner) => {
+    const w = world();
+    const node = w.node({ status: "running" });
+    const sending = w.routing.relay({ sender: FUCHS, senderThreadId: "inbox", target: DACHS, message: "Use column B", threadId: "work" });
+    expect(w.steered).toHaveLength(1);
+    const tasks = w.store.tasks(owner.id);
+    const id = owner === DACHS ? "work" : "inbox";
+    tasks.splice(tasks.findIndex((task) => task.threadId === id), 1);
+    expect(w.store.taskByThread(owner.id, id)).toBeUndefined();
+    expect(await sending).toMatchObject({ outcome: "injected", requestId: node.id });
+    expect(w.rows("work")).toHaveLength(owner === DACHS ? 0 : 1);
+    expect(w.rows("inbox")).toHaveLength(0);
+  });
+
+  it.each([
+    { steer: "steered", thread: "work", expected: "injected" },
+    { steer: "steered", thread: "inbox", expected: "injected" },
+    { steer: "indeterminate", thread: "work", expected: "indeterminate" },
+  ] as const)("keeps a $steer receipt if the $thread transcript write fails", async ({ steer, thread, expected }) => {
+    const w = world({ steer });
+    const node = w.node({ status: "running" });
+    const append = w.store.appendMessage;
+    w.store.appendMessage = (id, row) => {
+      if (id === thread) throw new Error("database is locked");
+      return append(id, row);
+    };
+    const receipt = await w.routing.relay({ sender: FUCHS, senderThreadId: "inbox", target: DACHS, message: "Use column B", threadId: "work" });
+    expect(receipt).toMatchObject({ outcome: expected, requestId: node.id });
+    expect(w.steered).toHaveLength(1);
   });
 
   it("is left to become new work when the engine cannot take it now, or the work there is someone else's or handed out this turn", async () => {
