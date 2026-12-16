@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createComputerFrames } from "../computer-frames.ts";
-import { createComputerFramesRoutes, frameForCaller, mapComputers, mapFramePath, parseHave } from "./computer-frames.ts";
+import { createComputerFramesRoutes, frameForCaller, MAP_FRAME_SWEEP, mapComputers, mapFramePath, parseHave } from "./computer-frames.ts";
 import { PASS } from "./table.ts";
 
 const bots = [
@@ -24,6 +24,10 @@ describe("map frame capture path", () => {
     expect(first).not.toBe(second);
     expect(first).toMatch(/^\/tmp\/ogb-map-frame-[^/]+\.jpg$/);
     expect(second).toMatch(/^\/tmp\/ogb-map-frame-[^/]+\.jpg$/);
+  });
+
+  it("clears earlier captures' files, never the one being taken", () => {
+    expect(MAP_FRAME_SWEEP).toBe("find /tmp -maxdepth 1 -name 'ogb-map-frame*.jpg' -mmin +1 -delete 2>/dev/null");
   });
 });
 

@@ -18,6 +18,9 @@ const MAP_FRAME_QUALITY = 60;
 export function mapFramePath(): string {
   return `/tmp/ogb-map-frame-${randomUUID()}.jpg`;
 }
+/** Each capture has its own file, so earlier ones (and the old fixed-name file) are cleared before the next is taken: a
+ * minute is far past any capture's read-back, and the map refreshes often enough that a box never gathers many. */
+export const MAP_FRAME_SWEEP = "find /tmp -maxdepth 1 -name 'ogb-map-frame*.jpg' -mmin +1 -delete 2>/dev/null";
 
 export interface ComputerFramesRouteDeps {
   cfg: AppConfig;
@@ -77,7 +80,7 @@ export function frameForCaller(frame: NonNullable<ReturnType<ComputerFrames["fra
 
 async function captureThumbnail(cfg: AppConfig, boxId: string, signal: AbortSignal): Promise<{ data: string; mime: string }> {
   const framePath = mapFramePath();
-  const command = boat.panelShotCommand({ width: MAP_FRAME_WIDTH, quality: MAP_FRAME_QUALITY, framePath });
+  const command = `${MAP_FRAME_SWEEP}; ${boat.panelShotCommand({ width: MAP_FRAME_WIDTH, quality: MAP_FRAME_QUALITY, framePath })}`;
   const out = await boat.runCommand(cfg, boxId, command, { timeoutMs: 20_000, signal });
   if (!/captured/.test(out.stdout)) throw new Error("screen capture failed on the cloud computer");
   const data = await boat.readFileBase64(cfg, boxId, framePath, signal);
