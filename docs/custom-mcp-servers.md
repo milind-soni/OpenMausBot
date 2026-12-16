@@ -129,7 +129,7 @@ again. See [BubblaV's OpenMausBot guide](https://docs.bubblav.com/user-guide/int
 ### Hindsight
 
 In Plugins, find **Hindsight** and click **Connect**. The card uses Hindsight's
-official hosted MCP endpoint, `https://api.hindsight.vectorize.io/mcp`, and opens
+official hosted MCP endpoint, `https://api.hindsight.ai/mcp`, and opens
 Hindsight's browser sign-in with your own Hindsight account. No API key is
 needed. After sign-in and tool discovery it enables the connection, and
 **Disconnect** and **Bot access** work as they do for Whop.
@@ -137,9 +137,12 @@ needed. After sign-in and tool discovery it enables the connection, and
 Hindsight is a shared long-term memory: bots retain facts to it and recall them
 across chats, instead of each thread starting cold. A bot that can use Hindsight
 can read and write your memory banks — retain and recall, reflect over them, and
-make or delete banks — so choose which bots get it under **Bot access**. See the
+make or delete banks — so choose which bots get it under **Bot access**. A call
+that names no bank uses the bank called `default`. See the
 [Hindsight MCP documentation](https://docs.hindsight.ai/cloud/mcp). Existing
-custom entries at the official HTTP endpoint are recognized rather than replaced.
+custom entries at this exact HTTP endpoint are recognized rather than replaced;
+entries for a single bank (`/mcp/<bank>/`) or at the older
+`api.hindsight.vectorize.io` address stay your own servers.
 
 ### Servers that ask you to sign in
 

@@ -133,7 +133,7 @@ export const HOSTED_MCP_APPS = [
   {
     id: "hindsight",
     label: "Hindsight",
-    url: "https://api.hindsight.vectorize.io/mcp",
+    url: "https://api.hindsight.ai/mcp",
     // Logo supplied by Hindsight for this integration (src/assets/hindsight/README.md).
     icon: { image: hindsightLogo },
     description: "hindsight.description",
