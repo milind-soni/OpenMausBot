@@ -7,7 +7,7 @@ import { NEAR_LIMIT_PERCENT, type EngineLimit, type EngineLimitsReport, type Lim
 import { writeFileAtomic } from "./atomic.ts";
 import { LIMIT_IDLE_POLL_MS, LIMIT_POLL_MS, LIMIT_RECHECK_MS, limitReadDue } from "./limit-poll.ts";
 import { codexHasCreditRoom } from "./codex-credits.ts";
-import { claudeHasExtraUsageRoom, loadPlanUsage, type PlanAccount, type PlanProviderRow, type PlanUsageReport, type PlanWindow } from "./plan-usage.ts";
+import { claudeHasExtraUsageRoom, loadPlanUsage, type PlanAccount, type PlanExtra, type PlanProviderRow, type PlanUsageReport, type PlanWindow } from "./plan-usage.ts";
 import type { RuntimeEvent } from "../shared/runtime-events.ts";
 import { OPENCODE_GO_MODEL_PREFIX, typedOpenCodeModel } from "../shared/opencode-model-id.ts";
 
@@ -24,28 +24,72 @@ const REPORTED_DRIVERS: ReadonlySet<string> = new Set(["claude", "codex", "openc
  * other models. Its usage never holds the engine, ends a hold or sends a conversation back: only its runtime's refusal does. */
 const SHOWN_ONLY_DRIVERS: ReadonlySet<string> = new Set(["antigravity"]);
 
-function windowLine(name: LimitWindowName, window: PlanWindow): { window: LimitWindowName; used: number; resetsAt: number | null; meter?: string } | null {
+interface UsageLine { window: LimitWindowName; used: number; resetsAt: number | null; meter?: string }
+
+function windowLine(name: LimitWindowName, window: PlanWindow): UsageLine | null {
   if (!window.available || window.usedPercent === null) return null;
   const resetsAt = window.resetsAt ? Date.parse(window.resetsAt) : NaN;
   return { window: name, used: window.usedPercent, resetsAt: Number.isFinite(resetsAt) ? resetsAt : null, ...(window.meter ? { meter: window.meter } : {}) };
 }
 
+/** One bucket in an Antigravity model group, carrying the group's name as its meter. */
+function groupWindowLine(meter: string, label: string, window: PlanExtra): UsageLine | null {
+  const name: LimitWindowName | null = label === "5-hour" ? "5-hour" : label === "Weekly" ? "weekly" : null;
+  if (!name) return null;
+  const resetsAt = window.resetsAt ? Date.parse(window.resetsAt) : NaN;
+  return { window: name, used: window.usedPercent, resetsAt: Number.isFinite(resetsAt) ? resetsAt : null, meter };
+}
+
+/** Every window the row reports. Antigravity meters each model group separately and lists every group when there is more
+ * than one; each group's buckets keep their own meter instead of letting the two tightest headline windows hide the rest. */
+function usageWindows(row: PlanProviderRow): UsageLine[] {
+  if (row.driver === "antigravity" && row.models.length) {
+    const lines: UsageLine[] = [];
+    for (const group of row.models) for (const bucket of group.windows) {
+      const line = groupWindowLine(group.name, bucket.label, bucket);
+      if (line) lines.push(line);
+    }
+    if (lines.length) return lines;
+  }
+  return [windowLine("5-hour", row.fiveHour), windowLine("weekly", row.weekly)].filter((line): line is UsageLine => line !== null);
+}
+
 /** The allowance a window measures when it is not the whole engine's: Antigravity's model group it came from. */
 const meterOf = (line: { meter?: string }) => (line.meter ? { meter: line.meter } : {});
 
-/** An engine's limit from its plan-usage row. The windows at their limit decide, and all must reset, so the latest of
- * their resets counts; with none at the limit, the fullest window counts. Null when the row has no usage. */
+/** Among windows at their limit, wait for the latest reset within one meter only: two meters at their limit reset on
+ * their own schedules, so one meter's missing or later reset must not stand in for another's. */
+function fullWindowReset(windows: UsageLine[]): { latest: UsageLine; resetsAt: number | null } {
+  const byMeter = new Map<string, UsageLine[]>();
+  for (const line of windows) {
+    const key = line.meter ?? "";
+    const group = byMeter.get(key);
+    if (group) group.push(line); else byMeter.set(key, [line]);
+  }
+  let latest: UsageLine | null = null, resetsAt: number | null = null;
+  for (const group of byMeter.values()) {
+    const groupLatest = group.reduce((left, right) => (right.resetsAt ?? 0) > (left.resetsAt ?? 0) ? right : left);
+    if (!latest || (groupLatest.resetsAt ?? 0) > (latest.resetsAt ?? 0)) {
+      latest = groupLatest;
+      resetsAt = group.some((line) => line.resetsAt === null) ? null : groupLatest.resetsAt;
+    }
+  }
+  return { latest: latest!, resetsAt };
+}
+
+/** An engine's limit from its plan-usage row. The windows at their limit decide, and all of one allowance's must reset,
+ * so the latest of their resets counts; with none at the limit, the fullest window counts. Null when the row has no usage. */
 export function engineLimitFromUsage(row: PlanProviderRow): EngineLimit | null {
   if (!row.ok || !REPORTED_DRIVERS.has(row.driver)) return null;
-  const windows = [windowLine("5-hour", row.fiveHour), windowLine("weekly", row.weekly)].filter((line) => line !== null);
+  const windows = usageWindows(row);
   const base = { engine: row.id, name: row.name, driver: row.driver as Driver,
     windows: windows.map(({ window, used, resetsAt, meter }) => ({ window, usedPercent: used, resetsAt, ...meterOf({ meter }) })) };
   if (!windows.length) return { ...base, window: null, usedPercent: null, resetsAt: null, blocked: false };
   const full = windows.filter((line) => line.used >= 100);
   if (full.length) {
-    const latest = full.reduce((left, right) => (right.resetsAt ?? 0) > (left.resetsAt ?? 0) ? right : left);
+    const { latest, resetsAt } = fullWindowReset(full);
     // A full window is the meter only: the engine's own refusal still holds it.
-    return { ...base, ...meterOf(latest), window: latest.window, usedPercent: 100, resetsAt: full.some((line) => line.resetsAt === null) ? null : latest.resetsAt, blocked: !SHOWN_ONLY_DRIVERS.has(row.driver) && !claudeHasExtraUsageRoom(row) && !codexHasCreditRoom(row) };
+    return { ...base, ...meterOf(latest), window: latest.window, usedPercent: 100, resetsAt, blocked: !SHOWN_ONLY_DRIVERS.has(row.driver) && !claudeHasExtraUsageRoom(row) && !codexHasCreditRoom(row) };
   }
   const fullest = [...windows].sort((left, right) => right.used - left.used || (left.resetsAt ?? Infinity) - (right.resetsAt ?? Infinity))[0]!;
   return { ...base, ...meterOf(fullest), window: fullest.window, usedPercent: fullest.used, resetsAt: fullest.resetsAt, blocked: false };

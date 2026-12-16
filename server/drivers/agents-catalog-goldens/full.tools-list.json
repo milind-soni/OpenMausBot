@@ -800,6 +800,58 @@
       }
     },
     {
+      "name": "pin_widget",
+      "description": "Make a home-screen widget for the person's phone whenever they ask for one, \"pin it to my phone\" included (their next meeting with a Join button, a to-do list). Needs no phone connected; not phone control. `widget` is a show_widget tree of only Card, ListView, ListViewItem, Box, Row, Col, Spacer, Divider, Text, Title, Caption, Label, Badge, Progress, Icon and Button: no inputs, images, charts or tables, and every action open_url or open_thread. small is 2 to 4 short lines, medium a Row of two Cols, large a short list. To keep it fresh, set a trigger that gathers the data and calls pin_widget again with its widget_id.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 60,
+            "description": "Its name in the home-screen picker."
+          },
+          "size": {
+            "type": "string",
+            "enum": [
+              "small",
+              "medium",
+              "large"
+            ]
+          },
+          "widget": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "widget_id": {
+            "type": "string",
+            "description": "Only to replace a widget you pinned."
+          }
+        },
+        "required": [
+          "title",
+          "size",
+          "widget"
+        ]
+      }
+    },
+    {
+      "name": "unpin_widget",
+      "description": "Remove a widget you pinned from the home screen.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "widget_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "widget_id"
+        ]
+      }
+    },
+    {
       "name": "post_to_room",
       "description": "Put one message into a shared room you belong to, for example when the user asks you to tell the team something. Get group_id from list_rooms. This posts and returns: no room member's turn starts, nobody replies, and nothing comes back except confirmation — so never use it to ask a question or hand out work (use coordinate_bots for those). Post once, say it in full, and tell the user what you posted. Set attach_voice_note true to attach this turn's voice note. If a post is refused, do not retry it unless the refusal says how: say what you wanted to post in your reply instead.",
       "inputSchema": {
