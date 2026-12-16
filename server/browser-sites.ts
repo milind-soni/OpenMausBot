@@ -412,6 +412,18 @@ function keptProfile(target: BrowserSitesTarget): boolean {
   return !!dir && existsSync(dir);
 }
 
+export function cleanupBrowserStateTempDir(
+  dir: string,
+  remove: typeof rmSync = rmSync,
+  warn: (message: string, error: unknown) => void = console.warn,
+): void {
+  try {
+    remove(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  } catch (error) {
+    warn(`[browser-sites] failed to remove temp dir ${dir}:`, error);
+  }
+}
+
 async function runningState(target: BrowserSitesTarget, deps: BrowserSitesDeps): Promise<SavedState | null> {
   const scratch = mkdtempSync(join(tmpdir(), "omb-browser-state-"));
   try {
@@ -421,7 +433,7 @@ async function runningState(target: BrowserSitesTarget, deps: BrowserSitesDeps):
     const written = [`${path}.enc`, path].find(existsSync);
     if (!written) throw new Error("The browser did not save its sign-ins.");
     return readState(written, target.encryptionKey);
-  } finally { rmSync(scratch, { recursive: true, force: true }); }
+  } finally { cleanupBrowserStateTempDir(scratch); }
 }
 
 function directoryOf(target: BrowserSitesTarget): string {

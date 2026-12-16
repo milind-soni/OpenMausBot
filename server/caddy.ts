@@ -18,6 +18,18 @@ export const CADDY_ASSETS: Readonly<Record<string, { name: string; sha512: strin
 
 const DOWNLOAD_TIMEOUT_MS = 180_000;
 
+export function cleanupCaddyTempDir(
+  dir: string,
+  remove: typeof rmSync = rmSync,
+  warn: (message: string, error: unknown) => void = console.warn,
+): void {
+  try {
+    remove(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  } catch (error) {
+    warn(`[caddy] failed to remove temp dir ${dir}:`, error);
+  }
+}
+
 export function caddyTarget(platform: NodeJS.Platform = process.platform, arch: string = process.arch): string {
   return `${platform}-${arch}`;
 }
@@ -90,7 +102,7 @@ export async function ensureCaddy(options: {
     chmodSync(staging, 0o755);
     renameSync(staging, destination);
   } finally {
-    rmSync(scratch, { recursive: true, force: true });
+    cleanupCaddyTempDir(scratch);
   }
   return destination;
 }
