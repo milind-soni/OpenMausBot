@@ -6,6 +6,13 @@ isolated fixture; never verify mutations against the user's live app or data.
 
 UI changes follow [`DESIGN.md`](DESIGN.md).
 
+## Review
+
+Before pushing, answer the families the diff touches in
+[`docs/review-checklists.md`](docs/review-checklists.md). Run the pass with
+fresh context, and treat the tests written by the change as evidence of intent
+rather than of correctness.
+
 ## Comments
 
 Write a comment only for what the code cannot say:

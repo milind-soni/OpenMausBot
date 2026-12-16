@@ -22,3 +22,4 @@ big changes should have an issue agreeing on the approach before code.
 - [ ] No `dist-server/` edits (it's build output)
 - [ ] macOS-only code is platform-gated; no `shell: true` / cmd.exe string-building
 - [ ] No secrets in logs, responses, events, or argv
+- [ ] State this PR writes has a clear or expiry path, and a test for it
