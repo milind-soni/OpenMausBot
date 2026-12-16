@@ -10157,7 +10157,7 @@ async function runClaimedGroupMemberTurn(
     const roomToolScope = toolScopeForTurn(readyBot.id), roomUserMcp = claudeUserMcpEnabled(cfg) && !managedPolicy.restrictsMcp();
     // Codex compaction can discard injected updates, so standing rules must survive in the launch block.
     const roomPromptKey = instance.driverKind === "codex"
-      ? [roomActor, roomProfile, roomSystem.sections.filter(({ id }) => id === "persona" || id === "every-bot-rules" || id === "soul" || id === "section-context")]
+      ? [roomActor, roomProfile, roomSystem.sections.filter(({ id }) => id === "persona" || id === "every-bot-rules" || id === "soul" || id === "section-context" || id === "team-memory")]
       : roomSystem.stable;
     const roomSession = roomSessions.dispatch({
       threadId, botId: readyBot.id, claimId: internalGeneration, instance, guestConfined: roomGuestConfined || roomLinkLimited, reset: Boolean(roomReset), hooks: Boolean(integrations.hooks),

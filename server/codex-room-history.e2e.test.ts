@@ -183,8 +183,8 @@ it("reuses a warm ephemeral room session and rebuilds cold or compacted sessions
     .not.toContainEqual(expect.stringContaining("could not reopen"));
 }, 90_000);
 
-it("keeps a warm Codex room session when only the skills index changes and injects the new section", async () => {
-  const created = (await api("POST", "/api/bots")).body.bot;
+it("reuses a Codex room for skill updates but starts fresh for profile, rule and team memory changes", async () => {
+  const created = (await api("POST", "/api/bots", { section: "Shared" })).body.bot;
   expect((await api("PATCH", `/api/bots/${created.id}`, { modelSelection: { instanceId: "codex", model: "fake-model" } })).status).toBe(200);
   expect((await api("PATCH", "/api/config", { context: { roomSessions: true } })).status).toBe(200);
   expect((await api("POST", `/api/bots/${created.id}/skill-template`, { name: "alpha-room-skill", description: "First skill", source: "test", text: "---\nname: alpha-room-skill\ndescription: First skill\n---\n\nFollow alpha-room-skill.\n", enabled: true })).status).toBe(201);
@@ -248,4 +248,18 @@ it("keeps a warm Codex room session when only the skills index changes and injec
   const ruleStart = calls().slice(beforeRule).find((call) => call.method === "thread/start")!;
   expect(ruleStart.params.developerInstructions).toContain("ROOM_RULE_V2");
   expect(ruleStart.params.developerInstructions).not.toContain("ROOM_RULE_V1");
+
+  const added = await api("POST", "/api/team-memory?section=Shared", { kind: "decision", name: "Colour", detail: "ROOM_FORGOTTEN_COLOUR", key: "project/colour" });
+  expect(added.status).toBe(201);
+  const [note] = added.body.entries;
+  const beforeNote = calls().length;
+  await send("use team memory");
+  const withNote = calls().slice(beforeNote).find((call) => call.method === "thread/start")!;
+  expect(withNote.params.developerInstructions).toContain("ROOM_FORGOTTEN_COLOUR");
+
+  expect((await api("DELETE", `/api/team-memory/${note.id}?section=Shared&revision=${note.revision}`)).status).toBe(200);
+  const beforeForget = calls().length;
+  await send("after removal");
+  const afterForget = calls().slice(beforeForget).find((call) => call.method === "thread/start")!;
+  expect(afterForget.params.developerInstructions).not.toContain("ROOM_FORGOTTEN_COLOUR");
 }, 90_000);
