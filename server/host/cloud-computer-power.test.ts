@@ -313,6 +313,39 @@ describe("cloud computer power", () => {
     expect(fake.provisionBoat).not.toHaveBeenCalled();
   });
 
+  it("a computer that keeps not waking is handed to the replacement, and the turn goes on on the new one", async () => {
+    const asked: string[] = [], woke: string[] = [];
+    let next = false;
+    const healing = createCloudComputerPower({
+      cfg: { box: { token: "box_test" } }, busy: () => false, claim: () => () => {}, owners: () => [], routines: () => [], routineComputer: () => null,
+      broadcast: () => {}, log: line => logs.push(line), lifetime: { used: async () => {} },
+      wakeFailed: async (owner, boxId, ctx) => {
+        asked.push(`${owner} ${boxId} ${ctx.turn.threadId}`);
+        // Set aside: the bot's computer is a new one, ready.
+        if (next) fake.findBoat = vi.fn(async () => ({ id: "bx_new", state: "ready" }));
+        return { next, why: next ? "set aside for a new computer" : "it stayed archiving (1 of the 3 in a row before it is replaced)" };
+      },
+      woke: boxId => { woke.push(boxId); },
+    });
+    fake.states.set("stuck", "archiving");
+    fake.readyBoat = vi.fn(async () => null);
+    expect(await healing.start(bot("stuck"), turn("t1"))).toBeNull();
+    expect(asked).toEqual(["stuck bx_stuck t1"]);
+    expect(logs).toContain("cloud computer stuck: did not wake for a turn: it stayed archiving (1 of the 3 in a row before it is replaced)");
+
+    next = true;
+    expect(await healing.start(bot("stuck"), turn("t2"))).toEqual({ id: "bx_new", state: "ready" });
+    expect(asked).toHaveLength(2);
+
+    fake.states.set("fine", "archived");
+    fake.findBoat = vi.fn(async (_cfg, owner: string) => fake.states.has(owner) ? { id: boxIdOf(owner), state: fake.states.get(owner) } : null);
+    fake.readyBoat = vi.fn(async (_cfg, owner: string) => { fake.states.set(owner, "ready"); return { id: boxIdOf(owner), state: "ready" }; });
+    expect(await healing.start(bot("fine"), turn("t3"))).toMatchObject({ state: "ready" });
+    expect(woke).toEqual(["bx_fine"]);
+    expect(asked).toHaveLength(2);
+    healing.close();
+  });
+
   it("waking a stopped computer waits the whole start budget, not a shorter wait of its own", async () => {
     fake.states.set("asleep", "archived");
     await power.start(bot("asleep"), turn("t1"), { budgetMs: 150_000 });

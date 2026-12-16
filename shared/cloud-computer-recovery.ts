@@ -121,6 +121,11 @@ export const RUN_COMPUTER_LINES = {
   lastCallUnanswered: "This run finished, but its last cloud computer call got no answer, so check that what it did on the computer is complete. It was not run again.",
 } as const;
 
+/** A run whose computer's wake the Cloud's relay turned away by one of the plan's own limits (its hours, its computers at
+ * once): that limit, worded as the bot hears it (cloudLimitSentence), after the line's start. Not tried again by itself.
+ * Wording pending the owner's approval. */
+export const runWakeLimitedLine = (limit: string): string => `The cloud computer did not wake, so this run did not start. ${limit}`;
+
 /** The person's one line in the chat and the Inbox, by its language pack key; each takes the bot's `{name}`. */
 export const CLOUD_COMPUTER_PERSON_LINES = {
   replaced: "server.cloudComputer.replaced",

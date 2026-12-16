@@ -6,9 +6,11 @@
 //
 // Waking costs computer time, and many routines never touch the bot's cloud computer, so only a routine whose earlier
 // run used the computer is woken for. Which routines those are is remembered across restarts where `remember` is given.
-import { RUN_COMPUTER_LINES, type CloudComputerRecoveryState } from "../../shared/cloud-computer-recovery.ts";
+import { RUN_COMPUTER_LINES, runWakeLimitedLine, type CloudComputerRecoveryState } from "../../shared/cloud-computer-recovery.ts";
+import { cloudLimitFromBody, cloudLimitSentence } from "../../shared/place-view.ts";
 import type { BoatAnswer } from "../boat-ready.ts";
 import type { RecoveryVerdict } from "../boat-recovery.ts";
+import type { WakeHealOutcome } from "../boat-wake-heal.ts";
 
 /** The longest a run waits for its computer before it starts: one minute to notice the silence, up to ten for a disk
  * restore the provider reports, then one restart (stop, wake, and the wait for an answer) with room to spare. */
@@ -17,6 +19,7 @@ const WAKE_BUDGET_MS = 150_000;
 const MAX_ROUTINES = 500;
 const ENDED = new Set<CloudComputerRecoveryState>(["needs-person", "unreachable", "capped"]);
 const SLEEPING = new Set(["archived", "archiving"]);
+const READY = new Set(["idle", "ready", "running"]);
 
 /** `wakeRetries`: how often the run was queued again because its computer did not wake (routine-wake-retry.ts); it counts
  * only while the run has not started since (`startedAt`, `retried`). */
@@ -42,6 +45,11 @@ export interface RunComputerGateDeps<R extends RunLike = RunLike> {
   used(owner: string): void;
   /** The routine whose run is active in this bot's thread, if one is. */
   routineOf(botId: string, threadId: string): string | null;
+  /** A wake that did not wake this computer, `since` when it began: what the wait saw, and whether the computer was replaced
+   * (or found ready after all), so the run goes on on what the owner has now (boat-wake-heal.ts). */
+  wakeFailed?(owner: string, boxId: string, since: number): Promise<WakeHealOutcome>;
+  /** The computer woke: its count of waits that did not wake starts again. */
+  woke?(boxId: string): void;
   log(line: string): void;
   now?(): number;
 }
@@ -56,6 +64,18 @@ const refusedWake = (error: unknown): boolean => {
 /** The provider did not answer the lookup at all: a time-out, or no answer from it (findBoat marks that `transient`). */
 const unanswered = (error: unknown): boolean =>
   (error as { transient?: unknown } | null)?.transient === true || (error instanceof Error && error.name === "TimeoutError");
+
+/** A wake the Cloud's relay turned away by one of the plan's own limits that a later try this hour would meet too (its
+ * hours, its computers at once, or use it cannot check): the run says that limit, and is not tried again. Starts made too
+ * often lift in minutes, so they stay "did not wake" and are tried again. */
+const limitLine = (error: unknown): string | null => {
+  const found = error as { boatStatus?: unknown; boatCode?: unknown; boatLimit?: unknown; message?: unknown } | null;
+  const limit = cloudLimitFromBody(found?.boatLimit);
+  if (!limit || limit.reason === "too_many_starts") return null;
+  const sentence = cloudLimitSentence({ message: typeof found?.message === "string" ? found.message : "", limit,
+    ...(typeof found?.boatCode === "string" ? { code: found.boatCode } : {}), ...(typeof found?.boatStatus === "number" ? { status: found.boatStatus } : {}) });
+  return sentence ? runWakeLimitedLine(sentence) : null;
+};
 
 const VERDICT_LINE: Record<RecoveryVerdict, string> = {
   "restart-failed": RUN_COMPUTER_LINES.afterRestart, "person-busy": RUN_COMPUTER_LINES.personBusy,
@@ -72,21 +92,35 @@ export function createRunComputerGate<R extends RunLike = RunLike>(deps: RunComp
   const startedFull = new Set<string>();
   const fullThreads = new Set<string>();
 
-  async function ready(owner: string, routineId: string, retrying: boolean, signal?: AbortSignal): Promise<string | null> {
+  /** Why the run cannot start, with what the operators' log says about it; null when it may start. */
+  async function ready(owner: string, routineId: string, retrying: boolean, signal?: AbortSignal): Promise<{ line: string; detail?: string } | null> {
+    const line = (text: string | null) => text === null ? null : { line: text };
     const began = now();
     // A lookup that fails lets the run start, and its turn reports the trouble; but a run tried again because its computer
     // did not wake already found it asleep, and a lookup the provider does not answer now is the same outage. A lookup
     // it answered with a refusal (a rejected key) is the turn's to report.
     const found = await deps.find(owner).then((machine) => machine, (error: unknown) => retrying && unanswered(error) ? RUN_COMPUTER_LINES.noWake : null);
-    if (typeof found === "string") return found;
+    if (typeof found === "string") return { line: found, detail: "the provider did not answer the computer's lookup, on a try after one that did not wake" };
     let machine = found;
     if (!machine || signal?.aborted) return null;
     let woke = false;
     if (SLEEPING.has(machine.state)) {
-      const woken = await deps.wake(owner, WAKE_BUDGET_MS).then((up) => up ?? RUN_COMPUTER_LINES.noWake,
-        (error: unknown) => refusedWake(error) ? RUN_COMPUTER_LINES.wakeRefused : RUN_COMPUTER_LINES.noWake);
-      if (typeof woken === "string") return woken;
-      machine = woken;
+      const wakeFrom = Date.now();
+      let failure: unknown;
+      const woken = await deps.wake(owner, WAKE_BUDGET_MS).catch((error: unknown) => { failure = error; return null; });
+      if (woken) deps.woke?.(woken.id);
+      else {
+        const reason = failure !== undefined ? limitLine(failure) ?? (refusedWake(failure) ? RUN_COMPUTER_LINES.wakeRefused : RUN_COMPUTER_LINES.noWake) : RUN_COMPUTER_LINES.noWake;
+        // Only a computer that kept sleeping may be replaced; a limit or a refusal is said as it is.
+        const healed = deps.wakeFailed ? await deps.wakeFailed(owner, machine.id, wakeFrom).catch((error: unknown) => ({ next: false, why: `replacing it failed: ${String(error)}`, miss: null })) : null;
+        if (!healed?.next || signal?.aborted) return { line: reason, ...(healed ? { detail: healed.why } : {}) };
+        deps.log(`routine ${routineId}: its cloud computer (${owner}) did not wake: ${healed.why}`);
+        // Gone, or set aside: the run starts, and its turn makes or uses the owner's computer as it is now.
+        const current = await deps.find(owner).catch(() => null);
+        if (!current || !READY.has(current.state) || signal?.aborted) return null;
+        machine = current;
+      }
+      if (woken) machine = woken;
       woke = true;
     }
     const deadline = now() + RUN_COMPUTER_WAIT_MS;
@@ -101,12 +135,12 @@ export function createRunComputerGate<R extends RunLike = RunLike>(deps: RunComp
       if (answer.ok || signal?.aborted) return null;
       // A verdict from before this wait belongs to an earlier silence, not this one.
       const why = deps.verdict(owner, began);
-      if (why) return VERDICT_LINE[why];
+      if (why) return line(VERDICT_LINE[why]);
       const state = deps.recoveryState(owner);
       if ((state && ENDED.has(state)) || now() >= deadline - 5_000) {
         // The recovery writes its verdict before it ends; read once more in case it ended between the two reads above.
         const late = deps.verdict(owner, began);
-        return late ? VERDICT_LINE[late] : RUN_COMPUTER_LINES.noAnswer;
+        return line(late ? VERDICT_LINE[late] : RUN_COMPUTER_LINES.noAnswer);
       }
       woke = true;
     }
@@ -119,9 +153,9 @@ export function createRunComputerGate<R extends RunLike = RunLike>(deps: RunComp
       const owner = deps.computerOf(run);
       if (!owner) return null;
       startedFull.delete(run.routineId);
-      return ready(owner, run.routineId, (run.wakeRetries ?? 0) > 0 && run.startedAt == null && run.retried === undefined, signal).then((reason) => {
-        if (reason) deps.log(`routine ${run.routineId}: its cloud computer (${owner}) was not ready: ${reason}`);
-        return reason;
+      return ready(owner, run.routineId, (run.wakeRetries ?? 0) > 0 && run.startedAt == null && run.retried === undefined, signal).then((found) => {
+        if (found) deps.log(`routine ${run.routineId}: its cloud computer (${owner}) was not ready: ${found.line}${found.detail ? ` [${found.detail}]` : ""}`);
+        return found?.line ?? null;
       }, (error) => {
         // A lookup that fails is the turn's to report in its own words.
         deps.log(`routine ${run.routineId}: could not check its cloud computer: ${error instanceof Error ? error.message : String(error)}`);

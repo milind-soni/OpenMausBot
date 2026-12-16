@@ -3,8 +3,9 @@
 // renamed so it is no longer the bot's, and kept for DEAD_COMPUTER.setAsideKeepMs while the bot gets a new one
 // (boat-set-aside.ts). Nothing here deletes a computer by itself, except a set-aside one whose time is up, and one the
 // provider reports broken that cannot even be stopped. A computer woken for a turn that stays silent past the wake's
-// patience goes the same way, inside the turn (wakeTimedOut). The bot and the person are told once. Nothing here asks
-// the person anything.
+// patience goes the same way, inside the turn (wakeTimedOut), and so does one that never wakes (neverWakes, once
+// boat-wake-heal.ts decided a new computer would fix it). The bot and the person are told once. Nothing here asks the
+// person anything.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -37,6 +38,9 @@ const STALE_MS = 15 * 60_000;
 const RECHECK_MS = 30_000;
 /** How often a silent computer that may not be set aside yet is probed and looked at again. */
 const SET_ASIDE_RECHECK_MS = 2 * 60_000;
+/** A computer that never woke (neverWakes) is replaced at most once per bot in this long, and this installation replaces
+ * at most `perDay` such computers a day: on top of every automatic replacement's own limits (DEAD_COMPUTER). */
+export const WAKE_REPLACEMENTS = { perBotMs: 6 * HOUR_MS, perDay: 3 };
 /** After the plan had no room for a new computer, none is tried again for this long. */
 const NO_ROOM_BACKOFF_MS = 6 * HOUR_MS;
 /** How often set-aside computers whose time is up are looked for. */
@@ -60,6 +64,8 @@ interface Replacement {
   toldPerson?: true;
   setAside?: { name: string; until: number; newBoxId?: string };
   undone?: true;
+  /** It was replaced because it never woke (neverWakes). */
+  wake?: true;
 }
 
 const ON = new Set(["1", "true", "on", "yes"]), OFF = new Set(["0", "false", "off", "no"]);
@@ -94,6 +100,8 @@ export interface BoatRecoveryDeps {
   personActive?(owner: string): boolean;
   /** A running turn other than this bot's own (or than `asking`) holds this computer: it is never set aside then. */
   usedByOther?(owner: string, boxId: string, asking?: { threadId: string; generation: string }): boolean;
+  /** A turn of this owner is running: a computer that never woke is not set aside then, unless that turn asks. */
+  turnRunning?(owner: string): boolean;
   /** A new computer was made for this owner here: its idle window starts, so it does not stay on unused. */
   created?(owner: string): void;
   file?: string;
@@ -391,13 +399,13 @@ export function createBoatRecovery(deps: BoatRecoveryDeps) {
   /** Sets the computer aside and makes the bot a new one, within the limits, which are written first. `dead`: the
    * provider reports it broken; one that cannot even be stopped is deleted instead, as before. The caller checked the
    * other guards. Never sends a DELETE for a computer that could be stopped. */
-  async function setAside(owner: string, target: Dead, opts: { dead?: boolean; onReplacing?: () => void } = {}): Promise<SetAsideResult> {
+  async function setAside(owner: string, target: Dead, opts: { dead?: boolean; wake?: boolean; onReplacing?: () => void } = {}): Promise<SetAsideResult> {
     const cfg = deps.cfg();
     if (unreadable) { needsPerson(owner, target.boxId); return "held"; }
     const limit = limited(owner, target.boxId);
     if (limit) return limit;
     const at = now(), name = await setAsideBoatName(owner, at), until = at + DEAD_COMPUTER.setAsideKeepMs;
-    write([...entries.filter((entry) => entry.boxId !== target.boxId), { owner, boxId: target.boxId, at, setAside: { name, until } }]);
+    write([...entries.filter((entry) => entry.boxId !== target.boxId), { owner, boxId: target.boxId, at, setAside: { name, until }, ...(opts.wake ? { wake: true as const } : {}) }]);
     opts.onReplacing?.();
     set(owner, target.boxId, "replacing");
     deps.log(`cloud computer ${owner}: setting ${target.boxId} aside as ${name}${opts.dead ? " (the provider reports it broken)" : ""}`);
@@ -619,6 +627,39 @@ export function createBoatRecovery(deps: BoatRecoveryDeps) {
     return kept(KEPT_WHY[outcome]);
   }
 
+  /** Why a computer that never woke is not set aside now, within WAKE_REPLACEMENTS; null when it may be. */
+  function wakeLimited(owner: string): string | null {
+    const woke = entries.filter((entry) => entry.wake && !entry.manual);
+    if (woke.some((entry) => entry.owner === owner && now() - entry.at < WAKE_REPLACEMENTS.perBotMs)) return `this bot's computer was already replaced for not waking in the last ${WAKE_REPLACEMENTS.perBotMs / HOUR_MS} hours`;
+    if (woke.filter((entry) => now() - entry.at < DAY_MS).length >= WAKE_REPLACEMENTS.perDay) return `this installation already replaced ${WAKE_REPLACEMENTS.perDay} computers for not waking today`;
+    return null;
+  }
+
+  /** A bot's own computer that keeps not waking (boat-wake-heal.ts decided so, `why`): set aside, with its files, and the bot
+   * given a new one, within the limits and guards every automatic replacement has, WAKE_REPLACEMENTS, and only while the
+   * provider still reports it asleep. `kept` says why not, for the operators' log. */
+  async function neverWakes(owner: string, boxId: string, ctx: WakeTimeoutContext & { why: string }): Promise<WakeTimeoutOutcome> {
+    if (!eligible(owner)) return kept("a team's shared computer is never set aside by itself");
+    if (!autoReplace()) return kept("automatic replacement is off");
+    if (unreadable) return kept("the record of earlier replacements could not be read");
+    if (now() - noRoomAt < NO_ROOM_BACKOFF_MS) return kept("the plan had no room for a new computer in the last hours");
+    const capped = wakeLimited(owner);
+    if (capped) return kept(capped);
+    if (personBusy(owner, boxId) || deps.usedByOther?.(owner, boxId, ctx.turn) === true || (!ctx.turn && deps.turnRunning?.(owner) === true)) {
+      return kept("a person or a turn is using it");
+    }
+    const cfg = deps.cfg();
+    if (!(await listWorks(cfg))) return kept("the provider's list does not answer");
+    const seen = await boat.inspectBoatIdentity(cfg, boxId);
+    if (!seen.available) return kept("its state could not be read");
+    if (!seen.identity || !(await boat.boatNameMatchesBot(owner, seen.identity.name))) return { kind: "gone" };
+    if (READY.has(seen.identity.state)) return { kind: "answers" };
+    if (!boat.SLEEPING_BOAT_STATES.has(seen.identity.state)) return kept(`the provider now reports it ${seen.identity.state}`);
+    deps.log(`cloud computer ${owner}: ${boxId} did not wake (${ctx.why}); setting it aside for a new one`);
+    const outcome = await setAside(owner, seen.identity, { wake: true, onReplacing: ctx.onReplacing });
+    return outcome === "set-aside" || outcome === "deleted" || outcome === "deleting" ? { kind: "replaced" } : kept(`it was not set aside (${outcome})`);
+  }
+
   /** Deletes the set-aside computers whose time is up, one at a time. */
   async function sweep(): Promise<void> {
     if (unreadable || closed) return;
@@ -702,6 +743,7 @@ export function createBoatRecovery(deps: BoatRecoveryDeps) {
       return health.notRespondingSince(boxId) === null ? null : silent;
     },
     wakeTimedOut: (owner: string, boxId: string, ctx?: WakeTimeoutContext): Promise<WakeTimeoutOutcome> => lane(owner, () => wakeTimedOut(owner, boxId, ctx)),
+    neverWakes: (owner: string, boxId: string, ctx: WakeTimeoutContext & { why: string }): Promise<WakeTimeoutOutcome> => lane(owner, () => neverWakes(owner, boxId, ctx)),
     /** Resolves once no restart or replacement of this computer is under way, or at `until`: a call waits that out instead
      * of being refused at once, so a recovery in progress is not taken for one failure after another. */
     async settle(boxId: string, until: number, signal?: AbortSignal): Promise<void> {

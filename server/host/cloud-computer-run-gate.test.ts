@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { RUN_COMPUTER_LINES, type CloudComputerRecoveryState } from "../../shared/cloud-computer-recovery.ts";
+import { RUN_COMPUTER_LINES, runWakeLimitedLine, type CloudComputerRecoveryState } from "../../shared/cloud-computer-recovery.ts";
 import type { BoatAnswer } from "../boat-ready.ts";
 import type { RecoveryVerdict } from "../boat-recovery.ts";
 import { createRunComputerGate, RUN_COMPUTER_WAIT_MS } from "./cloud-computer-run-gate.ts";
@@ -264,5 +264,69 @@ describe("an unattended run and its cloud computer", () => {
     h.world.routine = null;
     h.gate.callSettled("bot-1", "thread-2", false);
     expect(h.gate.turnEnded("thread-2", true)).toBeNull();
+  });
+});
+
+describe("a run whose cloud computer keeps not waking", () => {
+  const refusal = (status: number, body: Record<string, unknown> = {}) => Object.assign(new Error(typeof body.message === "string" ? body.message : `refused ${status}`), { boatStatus: status, ...(body.code ? { boatCode: body.code } : {}), boatLimit: body });
+
+  function healing(over: { next?: boolean; wakeThrows?: unknown; replacement?: { id: string; state: string } | null } = {}) {
+    const lines: string[] = [], asked: string[] = [], woke: string[] = [], waited: string[] = [];
+    let finds = 0;
+    const gate = createRunComputerGate({
+      computerOf: () => "bot-1",
+      find: async () => (finds++ === 0 ? { id: "bx_23456789", state: "archiving" } : over.replacement === undefined ? { id: "bx_3456789a", state: "ready" } : over.replacement),
+      wake: async () => { if (over.wakeThrows !== undefined) throw over.wakeThrows; return null; },
+      awaitAnswer: async (boxId): Promise<BoatAnswer> => { waited.push(boxId); return { ok: true, waitedMs: 0 }; },
+      verdict: () => null, recoveryState: () => null, used: () => {}, routineOf: () => "routine-1",
+      wakeFailed: async (owner, boxId) => { asked.push(`${owner} ${boxId}`); return { next: over.next ?? false, why: "the provider read it archiving for 150 s; no resume was sent. Not replaced: it stayed archiving (1 of the 3 in a row before it is replaced)", miss: null }; },
+      woke: (boxId) => { woke.push(boxId); },
+      log: (line) => { lines.push(line); }, now: () => 0,
+    });
+    gate.callSettled("bot-1", "thread-1", true);
+    return { gate, lines, asked, woke, waited };
+  }
+
+  it("keeps the plain line for the run, and puts what the wait saw in the log line", async () => {
+    const h = healing();
+    await expect(h.gate.prepare(RUN)).resolves.toBe(RUN_COMPUTER_LINES.noWake);
+    expect(h.asked).toEqual(["bot-1 bx_23456789"]);
+    expect(h.lines).toEqual([`routine routine-1: its cloud computer (bot-1) was not ready: ${RUN_COMPUTER_LINES.noWake} [the provider read it archiving for 150 s; no resume was sent. Not replaced: it stayed archiving (1 of the 3 in a row before it is replaced)]`]);
+  });
+
+  it("goes on on the bot's new computer once the old one was set aside, and waits for that one to answer", async () => {
+    const h = healing({ next: true });
+    await expect(h.gate.prepare(RUN)).resolves.toBeNull();
+    expect(h.waited).toEqual(["bx_3456789a"]);
+    expect(h.lines.some((line) => line.includes("did not wake: the provider read it archiving"))).toBe(true);
+  });
+
+  it("lets the run start, for its turn to make the computer, when the old one turned out to be gone", async () => {
+    const h = healing({ next: true, replacement: null });
+    await expect(h.gate.prepare(RUN)).resolves.toBeNull();
+    expect(h.waited).toEqual([]);
+  });
+
+  it("says the plan's own limit, and does not try again, when the relay turned the wake away by it", async () => {
+    const hours = refusal(429, { code: "limit_reached", reason: "hours_used", plan: "Team", limit: 300, used: 300.2, resetsAt: "2027-01-01T00:00:00.000Z", message: "Your Team plan's 300 cloud computer hours for December are used up." });
+    const h = healing({ wakeThrows: hours });
+    const line = runWakeLimitedLine("This Cloud's cloud computer hours for this month are used up; they reset on 1 January.");
+    await expect(h.gate.prepare(RUN)).resolves.toBe(line);
+    expect(line).toBe("The cloud computer did not wake, so this run did not start. This Cloud's cloud computer hours for this month are used up; they reset on 1 January.");
+    // Starts made too often lift in minutes: the plain line, which is tried again.
+    const often = healing({ wakeThrows: refusal(429, { code: "limit_reached", reason: "too_many_starts", window: "minute", message: "Your cloud computer was woken too often. Try again in a minute." }) });
+    await expect(often.gate.prepare(RUN)).resolves.toBe(RUN_COMPUTER_LINES.noWake);
+  });
+
+  it("starts the count again once the computer wakes", async () => {
+    const woke: string[] = [];
+    const gate = createRunComputerGate({
+      computerOf: () => "bot-1", find: async () => ({ id: "bx_23456789", state: "archived" }), wake: async () => ({ id: "bx_23456789", state: "idle" }),
+      awaitAnswer: async (): Promise<BoatAnswer> => ({ ok: true, waitedMs: 0 }), verdict: () => null, recoveryState: () => null, used: () => {}, routineOf: () => "routine-1",
+      wakeFailed: async () => { throw new Error("never asked"); }, woke: (boxId) => { woke.push(boxId); }, log: () => {}, now: () => 0,
+    });
+    gate.callSettled("bot-1", "thread-1", true);
+    await expect(gate.prepare(RUN)).resolves.toBeNull();
+    expect(woke).toEqual(["bx_23456789"]);
   });
 });

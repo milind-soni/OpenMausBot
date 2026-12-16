@@ -1,7 +1,9 @@
 // A Boat this installation runs is on only while something uses it: a turn or a person wakes it, and it goes to sleep once
 // it has been idle for CLOUD_COMPUTER_IDLE_MS and no routine that uses it is due within ROUTINE_DUE_SOON_MS. Boat bills
-// while a computer is on, up to its own eight-hour auto-stop.
+// while a computer is on, up to its own auto-stop, renewed while it is used so it comes eight hours after its last use
+// (boat-lifetime.ts).
 import * as boat from "../boat.ts";
+import { createBoatLifetime } from "../boat-lifetime.ts";
 import { boatCreateRecoverySnapshot } from "../boat-create-idempotency.ts";
 import { BOAT_DELETING, BOAT_DELETION_FINISHED, hasPendingBoatDeletionForBot } from "../boat-delete-journal.ts";
 import { boatHealth, type BoatHealth } from "../boat-health.ts";
@@ -52,6 +54,13 @@ export interface CloudComputerPowerDeps {
   /** A computer woken or created for a turn stayed silent past the wake's patience: restart it, then set it aside
    * within every guard (server/boat-recovery.ts). Absent, such a computer is only reported. */
   wakeTimedOut?(owner: string, boxId: string, ctx: WakeTimeoutContext): Promise<WakeTimeoutOutcome>;
+  /** A wake for a turn that did not wake the computer (`since`: when it began): `next` when it was replaced, or found ready
+   * after all, so the start looks the owner's computer up again (boat-wake-heal.ts). Absent, it is only reported. */
+  wakeFailed?(owner: string, boxId: string, ctx: { turn: TurnOwner; since: number; onReplacing?(): void }): Promise<{ next: boolean; why: string }>;
+  /** The computer woke: its count of waits that did not wake starts again. */
+  woke?(boxId: string): void;
+  /** Renews a used computer's own lifetime (boat-lifetime.ts); a test may play it. */
+  lifetime?: { used(owner: string): Promise<void> };
 }
 
 /** How a turn's start went, for the line the bot hears meanwhile. */
@@ -75,6 +84,7 @@ export function createCloudComputerPower(deps: CloudComputerPowerDeps) {
   const starting = new Map<string, number>();
   const readiness = deps.readiness ?? boatReadiness;
   const health = deps.health ?? boatHealth;
+  const lifetime = deps.lifetime ?? createBoatLifetime({ cfg: () => cfg, log: deps.log });
   /** Computers this process created or woke and has not yet heard answer. */
   const unheard = new Set<string>();
   /** Computers a turn's start is waiting on (ready): the background recovery leaves them to it. */
@@ -125,6 +135,8 @@ export function createCloudComputerPower(deps: CloudComputerPowerDeps) {
   function used(owner: string, windowMs?: number): void {
     if (closed || !boat.boatConfigured(cfg)) return;
     lastUsed.set(owner, Date.now());
+    // The browser sandbox keeps its own idle timer at the provider (cloud-browser).
+    if (owner !== "browser") void lifetime.used(owner);
     let timer = timers.get(owner);
     if (!timer) {
       timer = new ComputerIdleTimer(CLOUD_COMPUTER_IDLE_MS, () => busy(owner), () => sleepIfIdle(owner), (error, retryInMs) => {
@@ -151,11 +163,11 @@ export function createCloudComputerPower(deps: CloudComputerPowerDeps) {
 
   /** `existingOnly`: wake or attach the bot's computer, but never create one (null when it has none). Every wait inside
    * fits `budgetMs`. */
-  async function start(bot: BotRecord, turn: TurnOwner, opts: { existingOnly?: boolean; budgetMs?: number } = {}) {
+  async function start(bot: BotRecord, turn: TurnOwner, opts: { existingOnly?: boolean; budgetMs?: number; onReplacing?(): void } = {}) {
     attached(turn, bot.id);
     starting.set(bot.id, (starting.get(bot.id) ?? 0) + 1);
     try {
-      return await startBotBoat(bot, opts.existingOnly === true, Date.now() + (opts.budgetMs ?? CLOUD_COMPUTER_START_BUDGET_MS));
+      return await startBotBoat(bot, opts.existingOnly === true, Date.now() + (opts.budgetMs ?? CLOUD_COMPUTER_START_BUDGET_MS), turn, opts.onReplacing);
     } finally {
       const left = (starting.get(bot.id) ?? 1) - 1;
       if (left > 0) starting.set(bot.id, left);
@@ -163,7 +175,7 @@ export function createCloudComputerPower(deps: CloudComputerPowerDeps) {
     }
   }
 
-  async function startBotBoat(bot: BotRecord, existingOnly: boolean, deadline: number) {
+  async function startBotBoat(bot: BotRecord, existingOnly: boolean, deadline: number, turn?: TurnOwner, onReplacing?: () => void) {
     let b = await boat.findBoat(cfg, bot.id);
     const lifecycleOf = () => boat.boatTurnLifecycleAction(typeof b?.state === "string" ? b.state : null);
     let lifecycle = lifecycleOf();
@@ -178,8 +190,16 @@ export function createCloudComputerPower(deps: CloudComputerPowerDeps) {
     // An archived Boat answers every action with an error until it resumes: wake it once here.
     if (lifecycle === "wake") {
       broadcast({ kind: "computer", botId: bot.id, state: "waking", place: "cloud" });
+      const asleep = typeof b?.id === "string" ? b.id : null, since = Date.now();
       b = (await boat.readyBoat(cfg, bot.id, Math.max(1_000, deadline - Date.now()))) ?? b;
       lifecycle = lifecycleOf();
+      if (lifecycle === "attach" && asleep) deps.woke?.(asleep);
+      // It kept sleeping: replaced when it keeps doing so and a new computer would fix it, and the turn goes on on that one.
+      if (lifecycle === "wake" && asleep && turn && deps.wakeFailed) {
+        const healed = await deps.wakeFailed(bot.id, asleep, { turn, since, ...(onReplacing ? { onReplacing } : {}) });
+        deps.log(`cloud computer ${bot.id}: did not wake for a turn: ${healed.why}`);
+        if (healed.next) { b = await boat.findBoat(cfg, bot.id); lifecycle = lifecycleOf(); }
+      }
       if (typeof b?.id === "string") { unheard.add(b.id); health.woke(b.id, true); }
     }
     return b && lifecycle === "attach" ? b : null;
@@ -248,7 +268,7 @@ export function createCloudComputerPower(deps: CloudComputerPowerDeps) {
   async function ready(bot: BotRecord, turn: TurnOwner, opts: { existingOnly?: boolean; budgetMs: number } & CloudComputerReadyHooks) {
     for (let replaced = false; ; replaced = true) {
       // The replacement stands in for the computer the bot already had, so it is made even where a first one would not be.
-      const machine = await withinBudget(start(bot, turn, { existingOnly: !replaced && opts.existingOnly, budgetMs: opts.budgetMs }), opts.budgetMs, CLOUD_COMPUTER_DID_NOT_START);
+      const machine = await withinBudget(start(bot, turn, { existingOnly: !replaced && opts.existingOnly, budgetMs: opts.budgetMs, ...(opts.onReplacing ? { onReplacing: opts.onReplacing } : {}) }), opts.budgetMs, CLOUD_COMPUTER_DID_NOT_START);
       if (!machine) {
         if (replaced) throw passing("the cloud computer was set aside, with its files, for a new one, but the new one could not be found yet. Trying again later is fine");
         return null;
