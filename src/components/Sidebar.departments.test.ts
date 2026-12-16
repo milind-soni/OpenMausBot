@@ -539,4 +539,14 @@ describe("deleting a Chief of Staff", () => {
     askToDelete(chief);
     expect(openDialog()!.props.alternative).toBeUndefined();
   });
+
+  it("offers a team member deleting their own bot no Archive instead, as their menu has no Archive", () => {
+    fixture.admin = false;
+    const bea = bot("bea");
+    fixture.state = { ...fixture.state, bots: [bot("atlas"), bea] };
+    askToDelete(bea);
+    const dialog = openDialog()!;
+    expect(dialog.props.confirmLabel).toBe("Delete bot");
+    expect(dialog.props.alternative).toBeUndefined();
+  });
 });

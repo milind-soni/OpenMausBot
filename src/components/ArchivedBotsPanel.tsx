@@ -31,18 +31,20 @@ export function botConfirmCopy(kind: BotConfirmKind, name: string, chief = false
       };
 }
 
-/** The dialog that asks before a bot is archived or deleted; deleting a bot that can be archived offers that instead. */
+/** The dialog that asks before a bot is archived or deleted; deleting a bot that can be archived offers that instead, unless
+ * the person may not archive (a team member deleting their own bot: their menu has no Archive either). */
 export function botConfirmProps(confirm: { kind: BotConfirmKind; bot: Bot } | null, bots: readonly Bot[], act: {
   archive: (bot: Bot) => void;
   remove: (bot: Bot) => void;
-  archiveInstead: (bot: Bot) => void;
+  archiveInstead?: (bot: Bot) => void;
 }) {
   const instead = confirm?.kind === "delete" ? archivableInstead(bots, confirm.bot.id) : undefined;
+  const archiveInstead = act.archiveInstead;
   return {
     open: confirm !== null,
     ...(confirm ? botConfirmCopy(confirm.kind, confirm.bot.name, Boolean(instead?.chiefOfStaff)) : botConfirmCopy("archive", "")),
     icon: confirm?.kind === "delete" ? <Trash2 size={18} /> : <Archive size={18} />,
-    alternative: instead ? { label: t("sidebar.confirm.archiveInstead"), onClick: () => act.archiveInstead(instead) } : undefined,
+    alternative: instead && archiveInstead ? { label: t("sidebar.confirm.archiveInstead"), onClick: () => archiveInstead(instead) } : undefined,
     onConfirm: () => {
       if (!confirm) return;
       if (confirm.kind === "archive") act.archive(confirm.bot);
