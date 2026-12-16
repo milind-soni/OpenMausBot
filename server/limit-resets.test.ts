@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { codexLimitResetsAt } from "./drivers/codex-errors.ts";
 import { engineLabel, engineLimitFromUsage, LimitResetClock, nearLimitNote, UNNAMED_LIMIT_MS } from "./limit-resets.ts";
 import type { RuntimeEvent } from "../shared/runtime-events.ts";
-import { parseClaudeUsage, parseCodexUsage, parseOpenCodeUsage, planAccountsFromInstances, type PlanProviderRow, type PlanUsageReport, type PlanWindows } from "./plan-usage.ts";
+import { parseAntigravityUsage, parseClaudeUsage, parseCodexUsage, parseOpenCodeUsage, planAccountsFromInstances, type PlanProviderRow, type PlanUsageReport, type PlanWindows } from "./plan-usage.ts";
 
 const NOW = Date.parse("2026-10-19T10:00:00Z");
 const HOUR = 3_600_000;
@@ -315,16 +315,75 @@ describe("LimitResetClock", () => {
 });
 
 describe("an Antigravity account's usage", () => {
-  it("is never read: Google's allowances stay with Google, and only the runtime's own refusal holds the engine", async () => {
+  const antigravity = (fiveHourLeft: number, weeklyLeft: number) => row("antigravity", "antigravity", parseAntigravityUsage({ command: { data: { groups: [
+    { name: "Gemini", buckets: [{ window: "5h", remaining_fraction: fiveHourLeft, reset_time: iso(NOW + 2 * HOUR) }, { window: "weekly", remaining_fraction: weeklyLeft, reset_time: iso(NOW + 90 * HOUR) }] },
+  ] } } }));
+
+  it("is read and shown like the others, but never holds the engine: only the runtime's own refusal does", async () => {
     const accounts = planAccountsFromInstances({ claude: { driver: "claudeAgent" }, antigravity: { driver: "antigravityAgent" } });
-    expect(accounts.map((account) => account.id)).toEqual(["claude"]);
-    const load = vi.fn(async (_asked: Array<{ id: string }>) => report(claude([50, NOW + HOUR], [5, NOW + 90 * HOUR])));
+    expect(accounts.map((account) => account.id)).toEqual(["claude", "antigravity"]);
+    const load = vi.fn(async (_asked: Array<{ id: string }>) => report(claude([50, NOW + HOUR], [5, NOW + 90 * HOUR]), antigravity(0, 0.5)));
     const instance = new LimitResetClock({ accounts: () => accounts, now: () => NOW, loadUsage: load });
     await instance.refresh(true);
-    expect(load.mock.calls.map(([asked]) => asked.map((account) => account.id))).toEqual([["claude"]]);
-    expect(instance.limit("antigravity")).toBeUndefined();
+    expect(load.mock.calls.map(([asked]) => asked.map((account) => account.id))).toEqual([["claude", "antigravity"]]);
+    expect(instance.limit("antigravity")).toMatchObject({ driver: "antigravity", meter: "Gemini", window: "5-hour", usedPercent: 100, resetsAt: NOW + 2 * HOUR, blocked: false,
+      windows: [{ window: "5-hour", usedPercent: 100, resetsAt: NOW + 2 * HOUR }, { window: "weekly", usedPercent: 50, resetsAt: NOW + 90 * HOUR }] });
+    expect(instance.blockedUntil("antigravity")).toBeNull();
+    expect(instance.resetAt("antigravity")).toBeNull();
+    expect(nearLimitNote(instance.limit("antigravity"), "Antigravity", "UTC")).toBe("");
     instance.noteRefusal("antigravity", NOW + 5 * HOUR);
     expect(instance.blockedUntil("antigravity")).toBe(NOW + 5 * HOUR);
+    expect(instance.limit("antigravity")).toMatchObject({ blocked: true, held: true, resetsAt: NOW + 5 * HOUR });
+    // A refusal holds the whole engine, so its row is the engine's own and carries no meter.
+    expect(instance.limit("antigravity")?.meter).toBeUndefined();
+  });
+
+  it("names the group each window came from and keeps every group's buckets when another group than Gemini is tightest", () => {
+    const limit = engineLimitFromUsage(row("antigravity", "antigravity", parseAntigravityUsage({ command: { data: { groups: [
+      { name: "Gemini Models", buckets: [{ window: "5h", remaining_fraction: 0.9, reset_time: iso(NOW + 2 * HOUR) }, { window: "weekly", remaining_fraction: 0.4, reset_time: iso(NOW + 90 * HOUR) }] },
+      { name: "Other Models", buckets: [{ window: "5h", remaining_fraction: 0.1, reset_time: iso(NOW + 3 * HOUR) }, { window: "weekly", remaining_fraction: 0.8, reset_time: iso(NOW + 80 * HOUR) }] },
+    ] } } })));
+    expect(limit).toMatchObject({ meter: "Other Models", window: "5-hour", usedPercent: 90, resetsAt: NOW + 3 * HOUR, blocked: false, windows: [
+      { window: "5-hour", usedPercent: 10, resetsAt: NOW + 2 * HOUR, meter: "Gemini Models" },
+      { window: "weekly", usedPercent: 60, resetsAt: NOW + 90 * HOUR, meter: "Gemini Models" },
+      { window: "5-hour", usedPercent: 90, resetsAt: NOW + 3 * HOUR, meter: "Other Models" },
+      { window: "weekly", usedPercent: 20, resetsAt: NOW + 80 * HOUR, meter: "Other Models" },
+    ] });
+    expect(nearLimitNote(limit!, "Antigravity", "UTC")).toBe("");
+  });
+
+  it("keeps an exhausted Claude and GPT bucket from hiding Gemini's remaining quota", () => {
+    const limit = engineLimitFromUsage(row("antigravity", "antigravity", parseAntigravityUsage({ command: { data: { groups: [
+      { name: "Gemini Models", buckets: [{ window: "5h", remaining_fraction: 0.863, reset_time: iso(NOW + 2 * HOUR) }, { window: "weekly", remaining_fraction: 0.5, reset_time: iso(NOW + 90 * HOUR) }] },
+      { name: "Claude and GPT models", buckets: [{ window: "5h", remaining_fraction: 0.8, reset_time: iso(NOW + 3 * HOUR) }, { window: "weekly", remaining_fraction: 0, reset_time: iso(NOW + 4 * HOUR) }] },
+    ] } } })));
+    expect(limit).toMatchObject({ meter: "Claude and GPT models", window: "weekly", usedPercent: 100, resetsAt: NOW + 4 * HOUR, blocked: false });
+    expect(limit!.windows).toHaveLength(4);
+    expect(limit!.windows![0]).toMatchObject({ window: "5-hour", resetsAt: NOW + 2 * HOUR, meter: "Gemini Models" });
+    expect(limit!.windows![0]!.usedPercent).toBeCloseTo(13.7, 5);
+    expect(limit!.windows![3]).toEqual({ window: "weekly", usedPercent: 100, resetsAt: NOW + 4 * HOUR, meter: "Claude and GPT models" });
+  });
+
+  it("does not mix reset times between Antigravity allowances when both are at their limit", () => {
+    const bothFull = (geminiReset: number | null, claudeReset: number | null) => engineLimitFromUsage(row("antigravity", "antigravity", parseAntigravityUsage({ command: { data: { groups: [
+      { name: "Gemini Models", buckets: [{ window: "5h", remaining_fraction: 0, reset_time: geminiReset === null ? null : iso(geminiReset) }] },
+      { name: "Claude and GPT models", buckets: [{ window: "weekly", remaining_fraction: 0, reset_time: claudeReset === null ? null : iso(claudeReset) }] },
+    ] } } })));
+    // The latest known reset of one meter decides, and the other meter's missing reset does not erase it.
+    expect(bothFull(NOW + 2 * HOUR, NOW + 4 * HOUR)).toMatchObject({ meter: "Claude and GPT models", window: "weekly", resetsAt: NOW + 4 * HOUR, blocked: false });
+    expect(bothFull(NOW + 2 * HOUR, null)).toMatchObject({ meter: "Gemini Models", window: "5-hour", resetsAt: NOW + 2 * HOUR, blocked: false });
+    expect(bothFull(null, NOW + 4 * HOUR)).toMatchObject({ meter: "Claude and GPT models", window: "weekly", resetsAt: NOW + 4 * HOUR, blocked: false });
+  });
+
+  it("never ends a refusal's hold or sends a conversation back, however much room it shows", async () => {
+    let usage = report(antigravity(0, 0.5));
+    const accounts = planAccountsFromInstances({ antigravity: { driver: "antigravityAgent" } });
+    const instance = new LimitResetClock({ accounts: () => accounts, now: () => NOW, loadUsage: async () => usage });
+    instance.noteRefusal("antigravity", NOW + 5 * HOUR);
+    usage = { ...report(antigravity(1, 1)), fetchedAt: iso(NOW + 1) };
+    await instance.refresh(true);
+    expect(instance.blockedUntil("antigravity")).toBe(NOW + 5 * HOUR);
+    expect(instance.roomSince("antigravity", undefined, NOW)).toBe(false);
   });
 
   it("is named Antigravity when the instance has no name of its own", () => {
@@ -682,6 +741,71 @@ describe("LimitResetClock and the turns that follow a refusal", () => {
     instance.noteUsage(report(codex([3, NOW + 4 * HOUR], [8, NOW + 5 * 24 * HOUR])));
     expect(released).toEqual([["codex", NOW + 23 * HOUR]]);
     expect(instance.blockedUntil("codex")).toBeNull();
+    instance.stop();
+  });
+  it("ends a hold once a window that refused is emptied early, though it keeps its reset time or names none, and not while it is still near its limit", () => {
+    const weekly = NOW + 3 * 24 * HOUR;
+    const held = (fiveHour: [number, number | null], week: [number, number | null]) => {
+      const { instance } = clock();
+      instance.noteRefusal("claude", weekly);
+      instance.noteUsage(report(claude(fiveHour, week)));
+      return instance.blockedUntil("claude");
+    };
+    expect(held([3, NOW + 4 * HOUR], [95, weekly]), "the window that refused, still near its limit").toBe(weekly);
+    expect(held([3, NOW + 4 * HOUR], [0, weekly]), "the same window emptied by a reset used early").toBeNull();
+    expect(held([0, null], [2, weekly + 60_000]), "an empty window with no reset yet").toBeNull();
+    expect(held([95, null], [2, NOW + 6 * 24 * HOUR]), "a window near its limit with no reset named").toBe(weekly);
+  });
+
+  it("tells the failovers when Try again now or a turn that works ends a hold before its reset", () => {
+    const released: Array<[string, number]> = [];
+    const instance = new LimitResetClock({ accounts: () => accounts, now: () => NOW, onHoldReleased: (engine, heldUntil) => released.push([engine, heldUntil]) });
+    instance.noteRefusal("claude", NOW + 3 * HOUR);
+    expect(instance.release("claude")).toBe(true);
+    instance.noteRefusal("claude", NOW + 4 * HOUR);
+    instance.noteRuntimeEvent("claude", started("t1"));
+    instance.noteRuntimeEvent(undefined, completed("t1", true));
+    expect(released).toEqual([["claude", NOW + 3 * HOUR], ["claude", NOW + 4 * HOUR]]);
+    expect(instance.blockedUntil("claude")).toBeNull();
+    instance.stop();
+  });
+
+  it("shows room since a conversation moved only from usage read after the move, while nothing holds the engine", () => {
+    let now = NOW;
+    const instance = new LimitResetClock({ accounts: () => accounts, now: () => now });
+    instance.noteRefusal("claude", NOW + 3 * HOUR);
+    const room = claude([4, NOW + 4.5 * HOUR], [20, NOW + 5 * 24 * HOUR]);
+    expect(instance.roomSince("claude", undefined, NOW), "never read").toBe(false);
+    now = NOW + 6 * 60_000;
+    instance.noteUsage({ fetchedAt: iso(NOW - 60_000), providers: [room] });
+    expect(instance.roomSince("claude", undefined, NOW), "a cached read from before the move keeps the hold").toBe(false);
+    instance.noteUsage({ fetchedAt: iso(now), providers: [room] });
+    expect(instance.roomSince("claude", undefined, NOW)).toBe(true);
+    expect(instance.roomSince("claude", undefined, now + 1), "a move after that read").toBe(false);
+    instance.noteUsage({ fetchedAt: iso(now), providers: [claude([100, NOW + 4.5 * HOUR], [20, NOW + 5 * 24 * HOUR])] });
+    expect(instance.roomSince("claude", undefined, NOW), "usage at its limit again").toBe(false);
+    instance.stop();
+  });
+
+  it("stops ending a hold on usage once the engine refused again for the same reset, so a backup is not given up on every message", () => {
+    let now = NOW;
+    const instance = new LimitResetClock({ accounts: () => accounts, now: () => now });
+    const room = () => ({ fetchedAt: iso(now), providers: [claude([4, NOW + 4.5 * HOUR], [20, NOW + 5 * 24 * HOUR])] });
+    instance.noteRefusal("claude", NOW + 3 * HOUR);
+    now += 60_000;
+    instance.noteUsage(room());
+    expect(instance.blockedUntil("claude"), "usage shows room: the hold ends").toBeNull();
+    now += 60_000;
+    instance.noteRefusal("claude", NOW + 3 * HOUR + 30_000);
+    now += 60_000;
+    instance.noteUsage(room());
+    expect(instance.blockedUntil("claude"), "refused again for that reset: usage does not show this limit").toBe(NOW + 3 * HOUR + 30_000);
+    expect(instance.roomSince("claude", undefined, NOW)).toBe(false);
+    expect(instance.release("claude"), "Try again now still ends it").toBe(true);
+    instance.noteRefusal("claude", NOW + 9 * HOUR);
+    now += 60_000;
+    instance.noteUsage(room());
+    expect(instance.blockedUntil("claude"), "a later stretch with another reset is read from usage again").toBeNull();
     instance.stop();
   });
 });

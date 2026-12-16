@@ -31,6 +31,18 @@ describe("restoreWorkspacePaths", () => {
     expect(room.cwd.replaceAll("\\", "/")).toBe("D:/Users/New/Projects/site");
   });
 
+  it("moves paths between Linux home folders whose names differ only by case", () => {
+    const paths = restoreWorkspacePaths("/home/Ada/.openmausbot", "/home/ada/.openmausbot");
+    const bot = { cwd: "/home/Ada/projects/site", tasks: [{ cwd: "/home/Ada/.openmausbot/workspaces/task" }] };
+    const message = { text: "A file", attachments: [{ path: "/home/Ada/Documents/notes.txt" }] };
+    paths.definitions(bot, "bot");
+    paths.message(message);
+    expect(slashes(bot)).toEqual({ cwd: "/home/ada/projects/site", tasks: [{ cwd: "/home/ada/.openmausbot/workspaces/task" }] });
+    expect(slashes(message.attachments[0]!.path)).toBe("/home/ada/Documents/notes.txt");
+    expect(paths.text("Work in /home/Ada/projects/site. Keep /home/ADAM/projects."))
+      .toBe("Work in /home/ada/projects/site. Keep /home/ADAM/projects.");
+  });
+
   it("matches a Windows home folder whatever the case of Users", () => {
     expect(movedHome("C:\\users\\Old\\.openmausbot", "D:\\Users\\New\\.openmausbot")).toEqual(["C:\\users\\Old", "D:\\Users\\New"]);
   });

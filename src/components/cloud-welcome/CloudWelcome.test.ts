@@ -24,9 +24,9 @@ vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
 vi.mock("@/lib/thread-preferences", () => ({ useShowThreads: () => true }));
 vi.mock("@/components/CloudTrialNotice", () => ({ useCloudPlanSnapshot: () => fixture.plan }));
 // The sign-in cards and the team library have their own tests.
-vi.mock("@/components/EngineSetup", async () => {
+vi.mock("@/components/EngineSetup", async (original) => {
   const { createElement: h } = await import("react");
-  return { EngineSetup: ({ instance, description }: { instance: { instanceId: string }; description?: string }) =>
+  return { ...await original<typeof import("@/components/EngineSetup")>(), EngineSetup: ({ instance, description }: { instance: { instanceId: string }; description?: string }) =>
     h("div", { "data-engine-setup": instance.instanceId, "data-description": description }) };
 });
 vi.mock("@/components/TeamLibraryPanel", async () => {
@@ -120,6 +120,7 @@ describe("CloudWelcome on a Team Cloud", () => {
 
   it("the finished list names the first bot, never a Chief of Staff, and is recorded as done the moment it shows", async () => {
     fixture.state.config.onboarding.hintsSeen = ["cloud-welcome-shown", "cloud-welcome-bring", "cloud-welcome-engine", "cloud-welcome-files"];
+    fixture.state.instances = [claude, codex, credit];
     render();
     await vi.waitFor(() => expect(text()).toContain("Say hi to Poppy"));
     expect(text()).not.toContain("Chief of Staff");
@@ -131,6 +132,7 @@ describe("CloudWelcome on a Team Cloud", () => {
 describe("CloudWelcome", () => {
   it("on My Cloud the finished list still greets the Chief of Staff and stays until the person ends it", async () => {
     fixture.state.config.onboarding.hintsSeen = ["cloud-welcome-shown", "cloud-welcome-bring", "cloud-welcome-engine", "cloud-welcome-files"];
+    fixture.state.instances = [claude, codex, credit];
     render();
     await vi.waitFor(() => expect(text()).toContain("Say hi to your Chief of Staff"));
     const saved = fixture.api.mock.calls.map(([, init]) => JSON.parse(String((init as RequestInit).body)).onboarding?.hintsSeen ?? []);
@@ -376,6 +378,7 @@ describe("CloudWelcome", () => {
 
   it("files and apps open Connected apps, then it is ready and says hi to the Chief of Staff", async () => {
     fixture.state.config.onboarding = { ...EMPTY_ONBOARDING, hintsSeen: [welcomeStepHint("bring"), welcomeStepHint("engine")] };
+    fixture.state.instances = [claude, codex, credit];
     render();
     await vi.waitFor(() => expect(text()).toContain("Welcome to Studio Cloud"));
     click("Connect apps");
@@ -545,6 +548,93 @@ describe("CloudWelcome", () => {
         expect(host.querySelector('[data-welcome-step="bring"]')).not.toBeNull();
       } finally { vi.useRealTimers(); }
     });
+  });
+});
+
+describe("the last step, by whether a bot can answer on this Cloud", () => {
+  const FINISHED = ["cloud-welcome-shown", "cloud-welcome-bring", "cloud-welcome-engine", "cloud-welcome-files"];
+  const signedIn = { ...claude, snapshot: { state: "available", authenticated: true } };
+  const on = (instanceId: string) => ({ instanceId, model: "m" });
+  const readyText = ["Studio Cloud is ready", "Your bots now run 24/7. Close your laptop whenever you like."];
+  const setUpText = ["Studio Cloud is set up", "Connect an AI so your bots can reply."];
+  beforeEach(() => { fixture.state.config.onboarding.hintsSeen = FINISHED; });
+  const expectReady = () => {
+    for (const line of readyText) expect(text()).toContain(line);
+    expect(text()).not.toContain(setUpText[0]);
+    expect(button("Say hi to your Chief of Staff")).toBeDefined();
+    expect(button("Give it a job")).toBeDefined();
+    expect(button("Connect")).toBeUndefined();
+  };
+  const expectSetUp = () => {
+    for (const line of setUpText) expect(text()).toContain(line);
+    expect(text()).not.toContain(readyText[0]);
+    expect(text()).not.toContain("24/7");
+    expect([...host.querySelectorAll('[data-welcome-step="done"] button')].map((node) => node.textContent)).toEqual(["Connect", "Done"]);
+  };
+
+  it("with an AI connected, says it is ready, word for word as before: an AI signed in here, the trial's credit, or OpenCode's free models", async () => {
+    fixture.state.instances = [signedIn, codex];
+    fixture.state.bots = [{ id: "b2", threadId: "t2", name: "Ada", chiefOfStaff: true, modelSelection: on("claude") }];
+    render();
+    await vi.waitFor(() => expect(text()).toContain("Welcome to Studio Cloud"));
+    expect(host.querySelector('[data-welcome-step="done"]')).not.toBeNull();
+    expectReady();
+    fixture.state.instances = [claude, codex, credit];
+    fixture.state.bots = [{ id: "b2", threadId: "t2", name: "Ada", chiefOfStaff: true, modelSelection: on("trial") }];
+    render();
+    expectReady();
+    fixture.state.instances = [claude, codex, { ...openCode, snapshot: { state: "available", authenticated: true, freeFallback: true } }];
+    fixture.state.bots = [{ id: "b2", threadId: "t2", name: "Ada", chiefOfStaff: true, modelSelection: on("opencodeGo") }];
+    render();
+    expectReady();
+  });
+
+  it("with no AI that can answer, says it is set up and leads to Connect your AI, with Done to end it", async () => {
+    fixture.state.instances = [claude, codex, openCode];
+    render();
+    await vi.waitFor(() => expect(text()).toContain("Welcome to Studio Cloud"));
+    expect(host.querySelector('[data-welcome-step="done"]')).not.toBeNull();
+    expectSetUp();
+    click("Connect");
+    expect(host.querySelector('[data-welcome-step="engine"]')).not.toBeNull();
+    // The trial's credit that has run out answers no one either.
+    fixture.state.instances = [claude, codex, { ...credit, trialCredit: "used_up" }];
+    flushSync(() => root.unmount());
+    root = createRoot(host);
+    render();
+    await vi.waitFor(() => expect(text()).toContain("Welcome to Studio Cloud"));
+    expect(host.querySelector('[data-welcome-step="done"]')).not.toBeNull();
+    expectSetUp();
+    fixture.dispatch.mockClear();
+    click("Done");
+    expect(hintsPut().at(-1)).toContain(CLOUD_WELCOME_DONE);
+    expect(welcome.current!.ended).toBe(true);
+  });
+
+  it("with a bot on an AI that is signed out here, says it is set up even while another AI is ready, and Connect opens Settings → AI", async () => {
+    fixture.state.instances = [claude, codex, credit];
+    fixture.state.bots = [
+      { id: "b1", threadId: "t1", name: "Maus", modelSelection: on("trial") },
+      { id: "b2", threadId: "t2", name: "Ada", chiefOfStaff: true, modelSelection: on("claude") },
+    ];
+    render();
+    await vi.waitFor(() => expect(text()).toContain("Welcome to Studio Cloud"));
+    expect(host.querySelector('[data-welcome-step="done"]')).not.toBeNull();
+    expectSetUp();
+    click("Connect");
+    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "toggleAppSettings", open: true, section: "engines" });
+    expect(host.querySelector('[data-welcome-step="done"]'), "the welcome stays where it was").not.toBeNull();
+    // Signed in from Settings → AI: the step says it is ready, as before.
+    fixture.state = { ...fixture.state, instances: [signedIn, codex, credit] };
+    render();
+    expectReady();
+    // A hidden bot on a signed-out AI is no one's to answer.
+    fixture.state = { ...fixture.state, instances: [claude, codex, credit], bots: [
+      { id: "b1", threadId: "t1", name: "Maus", hidden: true, modelSelection: on("claude") },
+      { id: "b2", threadId: "t2", name: "Ada", chiefOfStaff: true, modelSelection: on("trial") },
+    ] };
+    render();
+    expectReady();
   });
 });
 

@@ -48,6 +48,8 @@ function policyFacts(options: any): Record<string, unknown> {
     settingSources: options.local?.settingSources,
     store: Boolean(options.local?.store?.rootDir),
     mcpServers: Object.keys(options.mcpServers ?? {}),
+    tools: options.tools ?? null,
+    disallowedTools: options.disallowedTools ?? null,
     envKeys: ["CURSOR_API_KEY", "GROK_BUILD_API_KEY"].filter((name) => process.env[name] !== undefined),
   };
 }

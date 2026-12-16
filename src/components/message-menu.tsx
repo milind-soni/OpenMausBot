@@ -1,4 +1,6 @@
-import { BookmarkPlus, Code, Copy, Eye, Pencil, Pin, PinOff, RefreshCw, Reply, Square, Volume2 } from "lucide-react";
+import { openInboxWork } from "@/state/inbox";
+import { useStoreSelector } from "@/state/store-select";
+import { Share, BookmarkPlus, Code, Copy, Eye, Pencil, Pin, PinOff, RefreshCw, Reply, Square, Volume2 } from "lucide-react";
 import { copyText } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
 import { useContext } from "react";
@@ -9,10 +11,20 @@ import { openConversationDialog, TEAM_MEMORY_ITEM, TeamMemorySavesContext } from
 
 export type PinAction = { pinned: boolean; onToggle: () => void; hint?: string };
 
+export function useShareWork(text: string, groupId?: string): MessageMenuItem[] {
+  return shareWorkItems(useStoreSelector(state => Boolean(state.config?.team)), text, groupId);
+}
+
+/** A chat's rows read `team` from their shared context, so a row does not subscribe to the store for it. */
+export function shareWorkItems(team: boolean, text: string, groupId?: string): MessageMenuItem[] {
+  return team && text.trim() ? [{ key: "team-work", icon: <Share {...ACTION_ICON} />, label: t("home.share"),
+    onSelect: () => openInboxWork({ text, groupId }) }] : [];
+}
+
 export function replyAndCopy(onReply: () => void, text: string): MessageMenuItem[] {
   return [
     { key: "reply", icon: <Reply {...ACTION_ICON} />, label: t("chat.reply"), onSelect: onReply },
-    ...(text.trim() ? [{ key: "copy", icon: <Copy {...ACTION_ICON} />, label: t("chat.copyMessage"), onSelect: () => { void copyText(text); } }] : []),
+    ...(text.trim() ? [{ key: "copy", icon: <Copy {...ACTION_ICON} />, label: t("chat.copyMessage"), onSelect: () => copyText(text) }] : []),
   ];
 }
 
@@ -38,7 +50,7 @@ function pinItem(pin: PinAction | undefined): MessageMenuItem[] {
 }
 
 function idItem(messageId: string): MessageMenuItem {
-  return { key: "copy-id", icon: <Copy {...ACTION_ICON} />, label: t("chat.copyMessageId"), onSelect: () => { void copyText(messageId); } };
+  return { developer: true, key: "copy-id", icon: <Copy {...ACTION_ICON} />, label: t("chat.copyMessageId"), onSelect: () => copyText(messageId) };
 }
 
 /** "Save to team memory" on a message of a team bot's conversation; nothing in a group chat or off a team. */
@@ -96,6 +108,7 @@ export function useBotMessageMenu({
   if (text) {
     items.push({
       key: "raw",
+      developer: !viewRaw, // Simple keeps the row only to get back from raw text already showing
       icon: viewRaw ? <Eye {...ACTION_ICON} /> : <Code {...ACTION_ICON} />,
       label: t(viewRaw ? "chat.showRenderedMarkdown" : "chat.showRawMarkdown"),
       onSelect: onToggleRaw,

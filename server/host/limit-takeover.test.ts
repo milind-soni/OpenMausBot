@@ -512,9 +512,9 @@ describe("a sign-out that goes on", () => {
   it("names the bots with nothing to carry on for them, and leaves out those with a backup", () => {
     const mira = { id: "mira", name: "Mira", modelSelection: CLAUDE_ON };
     const lin = { id: "lin", name: "Lin", modelSelection: CLAUDE_ON };
-    const { instance } = takeover({ where: "on the Cloud", botsOn: () => [mira, lin] as never, signedOutChosen: (botId) => botId === "lin" ? [on("codex", "gpt-6")] : [] });
+    const { instance } = takeover({ where: "on the Cloud", cloud: true, botsOn: () => [mira, lin] as never, signedOutChosen: (botId) => botId === "lin" ? [on("codex", "gpt-6")] : [] });
     expect(instance.tell(KAI, CLAUDE_ON, { scope: "signed-out" }))
-      .toBe("Claude is signed out on the Cloud. Sign in again in Settings → AI to keep using it. Until then Mira can't run: it has no backup.");
+      .toBe("Claude isn't signed in on My Cloud yet. Sign in in Settings → AI to use it. Until then Mira can't run: it has no backup.");
   });
 });
 
@@ -529,16 +529,16 @@ describe("an AI that is signed out", () => {
   };
 
   it("sends new turns to a backup the person chose, says it once with the way to sign in, and goes back once signed in", () => {
-    const { instance, told, record } = takeover({ chosen: () => [on("codex", "gpt-6")], where: "on the Cloud" });
+    const { instance, told, record } = takeover({ chosen: () => [on("codex", "gpt-6")], where: "on the Cloud", cloud: true });
     signedOut(instance);
     expect(instance.heldAtStart(KAI, CLAUDE_ON)).toEqual({ scope: "signed-out" });
     expect(instance.backups("kai", CLAUDE_ON, "signed-out")).toEqual([on("codex", "gpt-6")]);
-    expect(instance.tell(KAI, CLAUDE_ON, { scope: "signed-out" })).toBe("Claude is signed out on the Cloud. Sign in again in Settings → AI to keep using it.");
+    expect(instance.tell(KAI, CLAUDE_ON, { scope: "signed-out" })).toBe("Claude isn't signed in on My Cloud yet. Sign in in Settings → AI to use it.");
     expect(instance.tell(KAI, CLAUDE_ON, { scope: "signed-out", backup: on("codex", "gpt-6") }), "once, not once a turn").toBeNull();
     signedOut(instance);
     expect(instance.carriedOn(KAI, "t2", CLAUDE_ON, on("codex", "gpt-6"), { scope: "signed-out" }))
       .toEqual([{ name: "recovery: Claude is signed out, so Codex took over.", nameCode: "chat.notice.failoverSignedOut", nameParams: { from: "Claude", to: "Codex" }, ok: true }]);
-    expect(told.map((entry) => entry.text)).toEqual(["Claude is signed out on the Cloud. Sign in again in Settings → AI to keep using it."]);
+    expect(told.map((entry) => entry.text)).toEqual(["Claude isn't signed in on My Cloud yet. Sign in in Settings → AI to use it."]);
     expect(record.mock.calls.at(-1)![0]).toMatchObject({ threadId: "t2", why: "signed-out", resetsAt: null });
 
     instance.signedIn("claude");
@@ -547,8 +547,14 @@ describe("an AI that is signed out", () => {
     signedOut(instance);
     expect(instance.carriedOn(KAI, "t3", CLAUDE_ON, on("codex", "gpt-6"), { scope: "signed-out" }), "a new sign-out is told again").toEqual([
       { name: "recovery: Claude is signed out, so Codex took over.", nameCode: "chat.notice.failoverSignedOut", nameParams: { from: "Claude", to: "Codex" }, ok: true },
-      { name: "notice: Claude is signed out on the Cloud, so Kai is using Codex meanwhile. Sign in again in Settings → AI to keep using Claude.", ok: true, setup: true },
+      { name: "notice: Claude isn't signed in on My Cloud yet, so Kai is using Codex meanwhile. Sign in in Settings → AI to use Claude.", ok: true, setup: true },
     ]);
+  });
+
+  it("names a Team Cloud by its own name in the sign-out notice", () => {
+    const { instance } = takeover({ where: "on the Cloud", cloud: true, team: "Northwind" });
+    signedOut(instance);
+    expect(instance.tell(KAI, CLAUDE_ON, { scope: "signed-out" })).toBe("Claude isn't signed in on Northwind yet. Sign in in Settings → AI to use it.");
   });
 
   it("picks no AI by itself for it, so with no backup chosen the AI is tried as usual", () => {

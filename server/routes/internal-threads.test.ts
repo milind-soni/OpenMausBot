@@ -24,7 +24,7 @@ const tasks: Record<string, TaskRecord[]> = {
 async function listThreads(from: BotRecord) {
   const route = createInternalThreadRoutes({
     store: { bot: (id: string) => [lead, ops].find((bot) => bot.id === id), bots: [lead, ops], tasks: (id: string) => tasks[id] ?? [] } as never,
-    coordinator: { awaitingAnswer: () => false, activeDirect: () => false, releaseParkedIn: () => {},
+    coordinator: { requestedFrom: () => [], awaitingAnswer: () => false, activeDirect: () => false, releaseParkedIn: () => {},
       threadActivity: () => ({ awaitingAnswer: new Set(), activeDirect: new Set(["t-ops-new"]), queued: new Map([["t-ops-new", new Map([[ops.id, handoff]])]]) }) },
     from, fromThreadId: "t-own", ownsThread: () => true, shown: () => true, mainThreadTasks: () => [],
     threadBusy: (_bot, threadId) => threadId === "t-ops-busy", queuedThreadPosition: () => null,
@@ -64,7 +64,7 @@ describe("a conversation made ahead of a blank chat's first message", () => {
     const route = createInternalThreadRoutes({
       store: { bot: (id: string) => (id === lead.id ? { ...lead, projects: [{ id: "p-1", name: "Work" }] } : undefined), bots: [lead], tasks: (id: string) => (id === lead.id ? [ahead, filed] : []),
         taskByThread: (_bot: string, threadId: string) => [ahead, filed].find((one) => one.threadId === threadId), patchBot: () => null } as never,
-      coordinator: { awaitingAnswer: () => false, activeDirect: () => false, releaseParkedIn: () => {},
+      coordinator: { requestedFrom: () => [], awaitingAnswer: () => false, activeDirect: () => false, releaseParkedIn: () => {},
         threadActivity: () => ({ awaitingAnswer: new Set(), activeDirect: new Set(), queued: new Map() }) },
       from: lead, fromThreadId: "t-own", ownsThread: () => true, shown: () => true, shownIn: () => () => true, prepared: (threadId) => threadId === "t-ahead",
       mainThreadTasks: () => [ahead, filed], threadBusy: () => false, queuedThreadPosition: () => null, queuedReason: () => "", readBody: async () => body,
@@ -93,7 +93,7 @@ describe("list_threads past the first 100", () => {
     const many = Array.from({ length: 130 }, (_, index) => ({ ...task(`t-${index}`, `Event ${index}`), createdAt: index }));
     const route = createInternalThreadRoutes({
       store: { bot: () => undefined, bots: [lead], tasks: (id: string) => id === lead.id ? many : [] } as never,
-      coordinator: { awaitingAnswer: () => false, activeDirect: () => false, releaseParkedIn: () => {},
+      coordinator: { requestedFrom: () => [], awaitingAnswer: () => false, activeDirect: () => false, releaseParkedIn: () => {},
         threadActivity: () => ({ awaitingAnswer: new Set(), activeDirect: new Set(), queued: new Map() }) },
       from: lead, fromThreadId: "t-own", ownsThread: () => true, shown: () => true, mainThreadTasks: () => [],
       threadBusy: (_botId, threadId) => busy(threadId), queuedThreadPosition: () => null, queuedReason: () => "", readBody: async () => ({}),
@@ -150,6 +150,78 @@ function memoryCoordinator(): { coordinator: RuntimeCoordinator; runtime: runtim
 }
 
 describe("list_threads with the real runtime store", () => {
+  it("recovers only this conversation's readable child results, even beyond its thread pages", async () => {
+    const { coordinator, runtime } = memoryCoordinator();
+    try {
+      const now = Date.now();
+      const root: Assignment = {
+        id: "root", rootId: "root", depth: 0, origin: { kind: "person", source: "chat" }, requester: { kind: "person" },
+        assignee: { botId: lead.id, destination: { kind: "standing_thread", threadId: "t-own" } },
+        mode: "work", reply: "resume", brief: "", status: "completed", level: "ask", levelSource: "own",
+        executions: 1, restarts: 0, createdAt: now - 100, lastActivityAt: now, finishedAt: now, result: "", rework: false, version: 1,
+      };
+      const child: Assignment = {
+        ...root, id: "visible", parentId: root.id, depth: 1,
+        requester: { kind: "bot_turn", botId: lead.id, threadId: "t-own" },
+        assignee: { botId: ops.id, destination: { kind: "work_thread", threadId: "t-result" } }, result: "Export verified.",
+      };
+      const rows = [root, child,
+        { ...child, id: "hidden-thread", assignee: { ...child.assignee, destination: { kind: "work_thread" as const, threadId: "t-private" } } },
+        { ...child, id: "hidden-bot", assignee: { ...child.assignee, botId: "bot-hidden" } },
+        { ...child, id: "other-conversation", requester: { ...child.requester, threadId: "t-other" } },
+        { ...child, id: "nested", parentId: child.id, requester: { ...child.requester, botId: ops.id, threadId: "t-result" } },
+      ];
+      for (const row of rows) runtime.insert(row, { kind: "enqueued", at: row.createdAt });
+      const before = runtime.all();
+      const route = createInternalThreadRoutes({
+        store: { bot: (id: string) => [lead, ops].find((bot) => bot.id === id), bots: [lead, ops], tasks: () => [task("t-own", "Own")] } as never,
+        coordinator, from: lead, fromThreadId: "t-own", ownsThread: () => true, shown: (threadId) => threadId !== "t-private", mainThreadTasks: () => [],
+        threadBusy: () => false, queuedThreadPosition: () => null, queuedReason: () => "", readBody: async () => ({}),
+      });
+      let body: { threads: unknown[]; recentlySettled: unknown[] } | undefined;
+      await route({ res: {}, url: new URL("http://x/api/internal/threads?page=3"), path: "/api/internal/threads", method: "GET",
+        json: (_res: unknown, _status: number, value: never) => { body = value; } } as never);
+      expect(body?.threads).toEqual([]);
+      expect(body?.recentlySettled).toEqual([expect.objectContaining({ id: child.id, botName: ops.name, status: "completed", resultPreview: "Export verified." })]);
+      expect(body?.recentlySettled[0]).not.toHaveProperty("result");
+      expect(runtime.all()).toEqual(before);
+    } finally {
+      coordinator.close();
+    }
+  });
+
+  it("keeps a child that settled inside the window after its parent finished outside it", async () => {
+    const { coordinator, runtime } = memoryCoordinator();
+    try {
+      const now = Date.now();
+      const day = 24 * 60 * 60 * 1000;
+      const root: Assignment = {
+        id: "root", rootId: "root", depth: 0, origin: { kind: "person", source: "chat" }, requester: { kind: "person" },
+        assignee: { botId: lead.id, destination: { kind: "standing_thread", threadId: "t-own" } },
+        mode: "work", reply: "resume", brief: "", status: "completed", level: "ask", levelSource: "own",
+        executions: 1, restarts: 0, createdAt: now - 10 * day, lastActivityAt: now - 10 * day, finishedAt: now - 10 * day, result: "", rework: false, version: 1,
+      };
+      const late: Assignment = {
+        ...root, id: "late", parentId: root.id, depth: 1, reply: "none",
+        requester: { kind: "bot_turn", botId: lead.id, threadId: "t-own" },
+        assignee: { botId: ops.id, destination: { kind: "work_thread", threadId: "t-result" } },
+        createdAt: now - 9 * day, lastActivityAt: now - 2 * day, finishedAt: now - 2 * day, result: "Export verified.",
+      };
+      for (const row of [root, late]) runtime.insert(row, { kind: "enqueued", at: row.createdAt });
+      const route = createInternalThreadRoutes({
+        store: { bot: (id: string) => [lead, ops].find((bot) => bot.id === id), bots: [lead, ops], tasks: () => [task("t-own", "Own")] } as never,
+        coordinator, from: lead, fromThreadId: "t-own", ownsThread: () => true, shown: () => true, mainThreadTasks: () => [],
+        threadBusy: () => false, queuedThreadPosition: () => null, queuedReason: () => "", readBody: async () => ({}),
+      });
+      let body: { recentlySettled: unknown[] } | undefined;
+      await route({ res: {}, url: new URL("http://x/api/internal/threads"), path: "/api/internal/threads", method: "GET",
+        json: (_res: unknown, _status: number, value: never) => { body = value; } } as never);
+      expect(body?.recentlySettled).toEqual([expect.objectContaining({ id: "late", botName: ops.name, status: "completed", resultPreview: "Export verified." })]);
+    } finally {
+      coordinator.close();
+    }
+  });
+
   it("reads the live assignments once for a full page without changing their states or queue details", async () => {
     const { coordinator, runtime } = memoryCoordinator();
     try {
@@ -458,7 +530,7 @@ describe("list_threads on a bot with many threads (server/routes/internal-thread
   async function list(deps: { shown(id: string): boolean; shownIn?(): (id: string) => boolean }) {
     const route = createInternalThreadRoutes({
       store: { bot: () => lead, bots: [lead], tasks: () => many } as never,
-      coordinator: { awaitingAnswer: () => false, activeDirect: () => false, releaseParkedIn: () => {}, threadActivity: () => ({ awaitingAnswer: new Set(), activeDirect: new Set(), queued: new Map() }) } as never,
+      coordinator: { requestedFrom: () => [], awaitingAnswer: () => false, activeDirect: () => false, releaseParkedIn: () => {}, threadActivity: () => ({ awaitingAnswer: new Set(), activeDirect: new Set(), queued: new Map() }) } as never,
       from: lead, fromThreadId: "t-own", ownsThread: () => true, mainThreadTasks: () => [], ...deps,
       threadBusy: () => false, queuedThreadPosition: () => null, queuedReason: () => "", readBody: async () => ({}),
     });
@@ -478,5 +550,76 @@ describe("list_threads on a bot with many threads (server/routes/internal-thread
     expect(asked).toBe(300);
     expect(listed).not.toContain("t-7");
     expect(listed).toEqual(await list({ shown: (id) => !hidden(id) }));
+  });
+});
+
+describe("close_thread with archive (server/routes/internal-threads.ts)", () => {
+  function setup(owned: Record<string, TaskRecord[]>, body: unknown, onPatch?: (task: TaskRecord, patch: Partial<TaskRecord>) => void) {
+    const patches: Array<{ threadId: string; patch: Partial<TaskRecord> }> = [];
+    const closed: string[] = [];
+    const route = createInternalThreadRoutes({
+      store: { bot: (id: string) => [lead, ops].find((bot) => bot.id === id), bots: [lead, ops], tasks: (id: string) => owned[id] ?? [],
+        taskByThread: (botId: string, threadId: string) => owned[botId]?.find((one) => one.threadId === threadId) ?? null,
+        appendMessage: () => {}, patchTask: (botId: string, threadId: string, patch: Partial<TaskRecord>) => {
+          patches.push({ threadId, patch });
+          const one = owned[botId]?.find((task) => task.threadId === threadId);
+          if (one && onPatch) onPatch(one, patch);
+        },
+        setTaskClosedBy: (_botId: string, threadId: string) => { closed.push(threadId); } } as never,
+      coordinator: { awaitingAnswer: () => false, activeDirect: () => false, releaseParkedIn: () => {} } as never,
+      from: lead, fromThreadId: "t-own", ownsThread: () => true, shown: () => true, mainThreadTasks: () => [],
+      threadBusy: () => false, queuedThreadPosition: () => null, queuedReason: () => "", readBody: async () => body,
+    });
+    const close = async (threadId: string) => {
+      let reply: { status: number; body: Record<string, unknown> } | undefined;
+      await route({ res: {}, url: new URL(`http://x/api/internal/threads/${threadId}/close`), path: `/api/internal/threads/${threadId}/close`, method: "POST",
+        json: (_res: unknown, status: number, value: never) => { reply = { status, body: value }; } } as never);
+      return reply!;
+    };
+    const archivedIds = () => patches.filter(({ patch }) => typeof patch.archivedAt === "number").map(({ threadId }) => threadId);
+    return { close, closed, archivedIds };
+  }
+  const opened = { botId: lead.id, name: lead.name, at: 5 };
+
+  it("archives a thread it may close when asked, and only then", async () => {
+    const owned = { [ops.id]: [task("t-done", "Export CSV", opened), task("t-keep", "Report", opened)] };
+    const asked = setup(owned, { archive: true });
+    expect(await asked.close("t-done")).toMatchObject({ status: 200, body: { closed: true, archived: true, archivedNow: true } });
+    expect(asked.archivedIds()).toEqual(["t-done"]);
+    const plain = setup(owned, {});
+    expect(await plain.close("t-keep")).toMatchObject({ status: 200, body: { closed: true, archived: false } });
+    expect(plain.archivedIds()).toEqual([]);
+  });
+
+  it("archives a thread that was already closed, but never one it may not close, a pinned one or one already archived", async () => {
+    const owned = { [ops.id]: [
+      { ...task("t-closed", "Closed earlier", opened), closedBy: { botId: ops.id, name: ops.name, at: 2 } },
+      task("t-theirs", "Ops own work"),
+      { ...task("t-pinned", "Pinned", opened), pinned: true },
+      { ...task("t-archived", "Archived", opened), archivedAt: 3 },
+    ] };
+    const { close, closed, archivedIds } = setup(owned, { archive: true });
+    expect(await close("t-closed")).toMatchObject({ status: 200, body: { alreadyClosed: true, archived: true, archivedNow: true } });
+    expect((await close("t-theirs")).status).toBe(403);
+    expect(await close("t-pinned")).toMatchObject({ status: 200, body: { closed: true, archived: false, pinned: true } });
+    expect(await close("t-archived")).toMatchObject({ status: 200, body: { closed: true, archived: true } });
+    expect(archivedIds()).toEqual(["t-closed"]);
+    expect(closed).toEqual(["t-pinned", "t-archived"]);
+  });
+
+  it("reports the archive the finished-work listener made when clearing unread closes the thread", async () => {
+    const owned = { [ops.id]: [{ ...task("t-handoff", "Export CSV", opened), unread: true }] };
+    const { close } = setup(owned, undefined, (one, patch) => {
+      Object.assign(one, patch);
+      if (patch.unread === false) one.archivedAt = 9;
+    });
+    expect(await close("t-handoff")).toMatchObject({ status: 200, body: { closed: true, archived: true } });
+  });
+
+  it("refuses an archive value that is not true or false", async () => {
+    const { close, closed, archivedIds } = setup({ [ops.id]: [task("t-done", "Export CSV", opened)] }, { archive: "yes" });
+    expect((await close("t-done")).status).toBe(400);
+    expect(closed).toEqual([]);
+    expect(archivedIds()).toEqual([]);
   });
 });

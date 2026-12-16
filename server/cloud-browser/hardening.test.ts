@@ -450,6 +450,92 @@ describe("a deleted bot's profile in a sandbox that sleeps", () => {
     expect(cloud.active("bot-writer")).not.toBeNull();
   });
 
+  it("deletes the sandbox when the last bot with a profile in it is deleted while its browser is open", async () => {
+    const cloud = browser({ signIns: memorySignIns(null).store });
+    urlOf(await cloud.open(request("scout")));
+    await cloud.erase("scout");
+    await cloud.erased();
+    expect(fake.erased, "erased in place first").toEqual([profileKey("scout")]);
+    expect(deletes()).toHaveLength(1);
+    expect(lines).toContain("browser sandbox: deleted: no bot with a browser profile is left in it");
+  });
+
+  it("deletes the sandbox when its bots are deleted one after another, though the first deletion woke it", async () => {
+    const cloud = browser({ signIns: memorySignIns(null).store });
+    await profiles(cloud, ["scout", "writer"]);
+    await cloud.erase("scout");
+    await cloud.erased();
+    expect(fake.resumes(), "woken once for the first erase").toBe(1);
+    expect(deletes()).toEqual([]);
+    // Still awake from that erase when the second deletion comes.
+    await cloud.erase("writer");
+    await cloud.erased();
+    expect(deletes()).toHaveLength(1);
+    expect(fake.resumes()).toBe(1);
+  });
+
+  it("deletes an awake sandbox an earlier run left once its last bot's profile goes, and keeps one other bots still have profiles in", async () => {
+    const cloud = browser({ signIns: memorySignIns(null).store });
+    await profiles(cloud, ["scout", "writer"]);
+    fake.state = "ready";
+    await cloud.erase("scout");
+    await cloud.erased();
+    expect(fake.erased).toEqual([profileKey("scout")]);
+    expect(deletes(), "the writer's profile is still in it").toEqual([]);
+    await cloud.erase("writer");
+    await cloud.erased();
+    expect(deletes()).toHaveLength(1);
+    expect(fake.resumes(), "never woken").toBe(0);
+  });
+
+  it("at a server start with no live bot, a sandbox left with only deleted bots' profiles is deleted without waking it", async () => {
+    await profiles(browser({ signIns: memorySignIns(null).store }), ["scout"]);
+    // The next run: scout was deleted while this server was down, so its erase never ran here.
+    const next = browser({ signIns: memorySignIns(null).store });
+    await next.checkLeftover(() => []);
+    expect(deletes()).toHaveLength(1);
+    expect(fake.resumes()).toBe(0);
+    expect(lines).toContain("browser sandbox: deleted: no bot with a browser profile is left in it");
+  });
+
+  it("at a server start, a sandbox a live bot has a profile in is kept", async () => {
+    await profiles(browser({ signIns: memorySignIns(null).store }), ["scout"]);
+    await browser({ signIns: memorySignIns(null).store }).checkLeftover(() => ["scout", "writer"]);
+    expect(deletes()).toEqual([]);
+    expect(fake.resumes()).toBe(0);
+  });
+
+  it.each([["missing", null], ["unreadable", "{\"carried\": "], ["empty", "{}"]])("at a server start with the home's records %s, nothing is checked or deleted, and the log says why", async (_name, contents) => {
+    await profiles(browser({ signIns: memorySignIns(null).store }), ["scout"]);
+    const file = join(dir, "cloud-browser", "rails.json");
+    if (contents === null) rmSync(file); else writeFileSync(file, contents);
+    const asked = fake.requests.length;
+    await browser({ signIns: memorySignIns(null).store }).checkLeftover(() => ["scout"]);
+    expect(deletes()).toEqual([]);
+    expect(fake.requests, "no call to the provider").toHaveLength(asked);
+    expect(lines).toContain("browser sandbox: not checked for a sandbox no bot uses: the home has no readable record of the profiles in it");
+  });
+
+  it("a deletion whose provider read failed leaves the sandbox for the next start, which deletes it", async () => {
+    const real = providerOps(() => ({}) as AppConfig);
+    let down = false;
+    const ops = { ...real, find: async () => { if (down) throw new Error("provider down"); return real.find(); } };
+    const first = browser({ signIns: memorySignIns(null).store, ops: () => ops });
+    await profiles(first, ["scout"]);
+    down = true;
+    await first.erase("scout");
+    await first.erased();
+    expect(deletes()).toEqual([]);
+    first.closeAll();
+    await browser({ signIns: memorySignIns(null).store, ops: () => ops }).checkLeftover(() => []);
+    expect(deletes(), "still down at the next start: kept for the one after").toEqual([]);
+    expect(lines).toContain("browser sandbox: could not check for a sandbox no bot uses (Error); checked again at the next start");
+    down = false;
+    await browser({ signIns: memorySignIns(null).store, ops: () => ops }).checkLeftover(() => []);
+    expect(deletes()).toHaveLength(1);
+    expect(fake.resumes()).toBe(0);
+  });
+
   it("a bot that never had a profile there wakes nothing and deletes nothing", async () => {
     const cloud = browser({ signIns: memorySignIns(null).store });
     await profiles(cloud, ["scout"]);
@@ -544,7 +630,8 @@ describe("files of a sandbox that takes no direct connections", () => {
     await vi.waitFor(() => expect(existsSync(join(folder, "downloads", "report.pdf"))).toBe(true));
     expect(readFileSync(join(folder, "downloads", "report.pdf"))).toEqual(bytes);
     await vi.waitFor(() => expect(fake.files.has(downloadPath("0f3e2a1b-guid"))).toBe(false));
-    expect(cloud.takeNotes("bot-scout")).toEqual([`Downloaded "report.pdf" into your working folder as ${join("downloads", "report.pdf")} (${bytes.length} bytes).`]);
+    // The note is written once the sandbox's delete has answered, a beat after the fake drops the file.
+    await vi.waitFor(() => expect(cloud.takeNotes("bot-scout")).toEqual([`Downloaded "report.pdf" into your working folder as ${join("downloads", "report.pdf")} (${bytes.length} bytes).`]));
     expect(fileCalls()).toEqual(["GET"]);
   });
 

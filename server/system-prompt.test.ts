@@ -19,6 +19,7 @@ import {
   mentionPrompt,
   COMPOSIO_PROMPT,
   composioSystemPrompt,
+  appMentionPrompt,
   customMcpPrompt,
   CREDENTIAL_PROMPT,
   LEARN_PROMPT,
@@ -118,6 +119,15 @@ describe("buildSystemPrompt", () => {
       .toBe(userProfileSystemPrompt({ aboutMe: "Short answers." }));
     expect(userProfileSystemPrompt({ aboutMe: "Short answers." })).not.toContain("person in this conversation");
   });
+  it("lays out the stable half by section id and length, in order", () => {
+    const built = buildSystemPrompt("You are Kiwi.", "", [
+      { id: "recall", label: "Recall", text: " Search past sessions." },
+      { id: "memory", label: "Memory", text: " Your memory: likes tea." },
+      { id: "roster", label: "Team roster", text: "\nBot A [id: a]" },
+    ]);
+    expect(built.stableLayout.map(([id]) => id)).toEqual(["persona", "recall", "roster", "reply-habits"]);
+    expect(built.stableLayout.reduce((sum, [, length]) => sum + length, 0)).toBe(built.stable.length);
+  });
   it("reports the mid-conversation half apart from the stable one", () => {
     const built = buildSystemPrompt("You are Kiwi.", "", [
       { id: "recall", label: "Recall", text: " Search past sessions." },
@@ -165,6 +175,14 @@ describe("buildSystemPrompt", () => {
     // a routine run that reports elsewhere reads the bot's own cached prefix
     expect(built.volatile).toContain(AUTOMATION_REPLY_PROMPT);
     expect(built.stable).toBe(`You are Kiwi. Set yourself up.${WEBHOOK_PROMPT}${REPLY_HABITS_PROMPT}`);
+  });
+
+  it("keeps the room's changing plan out of the cached stable prefix", () => {
+    const built = buildSystemPrompt("You are Kiwi.", "", [
+      { id: "room-plan", label: "Room plan", text: " Summary: ship it. Pages: Goal [goal]." },
+    ]);
+    expect(built.stable).not.toContain("ship it");
+    expect(built.volatile).toContain("Pages: Goal [goal].");
   });
 
   it("keeps the phone part and where the person is volatile, so a turn from the phone keeps the cached prefix", () => {
@@ -625,6 +643,11 @@ describe("how every bot replies", () => {
       "say in one short line in their words what you will deliver (and roughly how long, if minutes), then deliver exactly that.",
       "Quick answers skip it.",
       "Answer first (verdict, result or answer), then support.",
+      "Keep it short and easy to scan: most replies are a few lines, under about 120 words; no restating their question, no warm-up.",
+      "When they list several steps or tests, do them all, in order, before you reply, and report each; the length guide above is for that one report, never a reason to stop and wait for \"next\".",
+      "Only a step that cannot be undone, or that needs something only they have, waits for them.",
+      "bullets for several points or steps; a table only when comparing things; code always in a fenced block.",
+      "Go longer only when they ask for detail or the task needs it.",
       "Say in one line where and when looked-up facts came from",
       "say so if a promised look-up did not happen.",
       "Use and convert to their units, currency, time zone and numbers",
@@ -747,5 +770,26 @@ describe("a browser bot's stable half across its messages", () => {
     expect(first.stable).toContain(BUILT_IN_BROWSER_SYSTEM_PROMPT);
     expect(first.stable).toContain(computerPrompt("local"));
     expect(second.volatile).not.toBe(first.volatile);
+  });
+});
+
+describe("appMentionPrompt", () => {
+  it("adds nothing to a message that tags no app", () => {
+    expect(appMentionPrompt(undefined)).toBe("");
+    expect(appMentionPrompt([])).toBe("");
+  });
+
+  it("points the turn at one tagged app first, with the tools it has by name", () => {
+    const note = appMentionPrompt(["gmail"]);
+    expect(note).toBe("[The person tagged a connected app in this message. For this message, use its tools first, and other tools only for what it cannot do. Gmail: call gmail.search_emails, gmail.read_email, gmail.read_email_thread, gmail.create_draft, gmail.list_drafts, gmail.read_draft and gmail.update_draft directly, and find its other tools with COMPOSIO_SEARCH_TOOLS (toolkit gmail).]\n\n");
+  });
+
+  it("names each tagged app, the Email tools for the native mailbox", () => {
+    const note = appMentionPrompt(["github", "email", "google_drive"]);
+    expect(note).toContain("The person tagged connected apps in this message. For this message, use their tools first, and other tools only for what they cannot do.");
+    expect(note).toContain("Github: find its tools with COMPOSIO_SEARCH_TOOLS (toolkit github)");
+    expect(note).toContain("Email: use the email tools");
+    expect(note).toContain("Google Drive: find its tools with COMPOSIO_SEARCH_TOOLS (toolkit google_drive)");
+    expect(note.endsWith(".]\n\n")).toBe(true);
   });
 });

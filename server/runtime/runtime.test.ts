@@ -813,6 +813,67 @@ describe("access rechecked while work runs", () => {
     invariants(w);
   });
 
+  it("records on each settled child the verdict its requester's resume received, also when a route closes after the child finished", async () => {
+    const w = world();
+    const root = w.runtime.begin(beginReq());
+    const kept = ok(w.runtime.enqueue(toBot("builder", root.id)));
+    const closed = ok(w.runtime.enqueue(toBot("tester", root.id)));
+    w.runtime.tick();
+    await flush();
+    expect([w.store.get(kept.id)?.status, w.store.get(closed.id)?.status]).toEqual(["completed", "completed"]);
+    expect(w.store.get(closed.id)?.delivered).toBeUndefined();
+    w.runner.validate = a => a.id === closed.id ? "The recipient is not an allowed peer of the sender" : undefined;
+    w.runtime.end(root.id, { ok: true, text: "handed out" });
+    w.clock.advance(1_000);
+    const changesBefore = w.runner.changes.length;
+    w.runtime.tick();
+    const resume = w.runner.runs.find(r => r.a.id === root.id && r.input.resumed);
+    const verdicts = [[kept.id, { at: w.clock.t }], [closed.id, { at: w.clock.t, withheld: "The recipient is not an allowed peer of the sender" }]];
+    expect(resume?.input.settled?.map(s => [s.id, s.delivered])).toEqual(verdicts);
+    expect([kept.id, closed.id].map(id => [id, w.store.get(id)?.delivered])).toEqual(verdicts);
+    const changed = w.runner.changes.slice(changesBefore).flat();
+    expect([kept.id, closed.id].map(id => [id, changed.findLast(row => row.id === id)?.delivered])).toEqual(verdicts);
+    invariants(w);
+  });
+
+  it("records no verdict for settled children an answered turn carries, since only a resume reports them", async () => {
+    const w = world();
+    let helperId = "";
+    w.runner.script = a => {
+      if (a.assignee.botId !== "lead" || a.executions > 1) return undefined;
+      helperId = ok(w.runtime.enqueue({ ...toBot("helper", a.id), requester: { kind: "bot_turn", botId: "lead", threadId: "lead-work" } })).id;
+      return { kind: "needs_input", question: "Prod or staging?" };
+    };
+    const root = w.runtime.begin(beginReq());
+    const lead = ok(w.runtime.enqueue(toBot("lead", root.id)));
+    w.runtime.tick(); await flush();
+    w.runtime.tick(); await flush();
+    expect(w.store.get(helperId)?.status).toBe("completed");
+    expect(w.runtime.answer(lead.id, "Staging")).toBe(true);
+    w.runtime.tick();
+    const turn = w.runner.runs.find(r => r.a.id === lead.id && r.input.answer === "Staging")!;
+    expect(turn.input.turn).toBe("answered");
+    expect(turn.input.settled?.map(s => s.id)).toEqual([helperId]);
+    expect(w.store.get(helperId)?.delivered).toBeUndefined();
+    await flush();
+    invariants(w);
+  });
+
+  it("starts nothing and records no verdict when the access check throws while a resume is composed", async () => {
+    const w = world();
+    const root = w.runtime.begin(beginReq());
+    const child = ok(w.runtime.enqueue(toBot("builder", root.id)));
+    w.runtime.tick();
+    await flush();
+    w.runner.validate = a => { if (a.id === child.id) throw new Error("host unavailable"); return undefined; };
+    w.runtime.end(root.id, { ok: true, text: "handed out" });
+    w.runtime.tick();
+    expect(w.runner.runs.some(r => r.a.id === root.id && r.input.resumed)).toBe(false);
+    expect(w.store.get(root.id)?.status).not.toBe("running");
+    expect(w.store.get(child.id)?.delivered).toBeUndefined();
+    expect(w.logs.some(line => line.includes("could not compose the turn"))).toBe(true);
+  });
+
   it("drops a reply that lands after the route closed, before any tick could notice", async () => {
     const w = world(() => "hold");
     const root = w.runtime.begin(beginReq());
@@ -1533,7 +1594,7 @@ describe("Runtime: at Full access a question is its requester's to answer, and o
 
     w.runtime.tick(); await flush();
     expect(runsOf(w, builder.id).at(-1)?.input).toMatchObject({ turn: "answered", answer: "CSV" });
-    expect(runsOf(w, builder.id).at(-1)?.input.envelope).toContain('Nobody was asked, at this level: go on with your default, "CSV", and say in one plain line what you chose.');
+    expect(runsOf(w, builder.id).at(-1)?.input.envelope).toContain('No answer was received (at this level the person is not asked): go on with your default, "CSV", and say in one plain line what you chose.');
     expect(w.store.get(builder.id)).toMatchObject({ status: "completed" });
     expect(w.store.get(builder.id)?.answeredBy).toBeUndefined();
     w.runtime.tick(); await flush();

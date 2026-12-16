@@ -1,7 +1,8 @@
-import { redactParams, redactSecretsInText } from "./redact.ts";
+import { redactParams, redactSecrets, redactSecretsInText } from "./redact.ts";
 import { scrubbedSkillBatch, scrubbedSkillRequest } from "./skill-request-card.ts";
 import type { ProfileRequestChanges } from "../shared/profile-request.ts";
 import type { OptionCardData, WireMessage } from "../shared/wire.ts";
+import type { SubagentRecord } from "../shared/subagents.ts";
 
 /** Bot-authored text is scrubbed of secrets before it is stored (the transcript replays into every rebuild); what the
  * user typed stays as typed. `botId` names whose text it is, so a Vault value kept to other bots stays out of it. */
@@ -16,12 +17,20 @@ export function redactBotAuthored<T extends Omit<WireMessage, "id" | "at"> & { a
     ...(out.dataResult.sql === undefined ? {} : { sql: clean(out.dataResult.sql) }),
   };
   if (typeof out.text === "string") out.text = clean(out.text);
+  if (out.subagent) out.subagent = redactSecrets(out.subagent) as SubagentRecord;
   if (out.textParams) out.textParams = cleanParams(out.textParams);
   if (out.compaction) out.compaction = { ...out.compaction, summary: clean(out.compaction.summary) };
   if (out.tool?.name) {
     out.tool = { ...out.tool, name: clean(out.tool.name), ...(out.tool.nameParams ? { nameParams: cleanParams(out.tool.nameParams) } : {}) };
     if (out.tool.summary) out.tool.summary = clean(out.tool.summary);
     if (out.tool.summaryParams) out.tool.summaryParams = cleanParams(out.tool.summaryParams);
+    if (out.tool.step) {
+      out.tool.step = {
+        ...out.tool.step,
+        target: clean(out.tool.step.target),
+        ...(out.tool.step.detail !== undefined ? { detail: clean(out.tool.step.detail) } : {}),
+      };
+    }
   }
   if (out.routineRun) {
     const routineRun = { ...out.routineRun };

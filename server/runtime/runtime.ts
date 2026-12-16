@@ -5,6 +5,7 @@ import { redactSecretsInText } from "../../shared/redact.ts";
 import { hostFaultOf, retryCannotFix } from "../host-fault.ts";
 import { composeEnvelope } from "./envelope.ts";
 import { assignmentLevel } from "./level.ts";
+import { requesterDecides } from "./questions.ts";
 import type { RuntimeStore } from "./store.ts";
 import { answersSender, asking, awaited, childrenSince, settledSince, clip, continuations, CUT_TWICE, duration, isTerminal, loopStop, nextGuard, outwardDetail, ownsConversation, ownThread, path, restartNote, wakeOwner } from "./tree.ts";
 import { DEFAULT_LIMITS, STOPPED_BEFORE_RESUME, STOPPED_BEFORE_START, STOPPED_BY_USER, STOPPED_WITH_REQUEST, type Answerer, type Assignment, type Assignee, type Clock, type EndResult, type EnqueueRequest, type EnqueueResult, type EnvelopeNames,
@@ -334,6 +335,8 @@ export class Runtime {
       if (!n || isTerminal(n)) continue;
       if (n.status === "queued" && !n.continuation && !this.away(n) && now - Math.max(this.since(n.lastActivityAt), this.heldAway.get(n.id) ?? 0) > this.limits.queueMs) {
         this.cancelTree(n, n.executions > 0 ? "not resumed" : "never started", "failed", "expired");
+      } else if (n.status === "needs_input" && n.decide && !requesterDecides(n) && now - n.lastActivityAt > this.limits.decideWaitMs) {
+        this.notDecided(n);
       } else if (n.status === "needs_input" && this.inputExpires(n)) {
         this.chaseParked(n, now);
       } else if (n.status === "running") {
@@ -446,6 +449,7 @@ export class Runtime {
     let delivered: string[];
     let carrying: string[];
     let carried: Set<string>;
+    let reported: Assignment[];
     let interruption: boolean;
     try {
       const children = this.store.children(n.id);
@@ -460,6 +464,11 @@ export class Runtime {
       const names = this.names(n, parent);
       const turn: RunInput["turn"] = resumed ? "resume" : n.restart === "rerun" ? "rerun" : n.answer !== undefined ? "answered"
         : n.continuation ? "continued" : "first";
+      reported = turn === "resume" ? settled : [];
+      for (const child of reported) {
+        const withheld = this.runner.validate(child, n);
+        child.delivered = { at: now, ...(withheld ? { withheld } : {}) };
+      }
       input = {
         turn,
         resumed: turn !== "first",
@@ -488,6 +497,7 @@ export class Runtime {
         this.store.update(n, { kind: "admitted", at: now, detail: "admitted" });
         this.store.update(n, { kind: "started", at: now, detail: `running: turn ${n.executions}${resumed ? " (resume)" : ""}, level ${n.level}` });
         if (root.id !== n.id) this.store.update(root);
+        for (const child of reported) this.store.update(child);
         this.store.markDelivered(delivered, now);
       });
     } catch (error) {
@@ -495,7 +505,7 @@ export class Runtime {
       return false;
     }
     this.heldFor.delete(n.id);
-    this.touch(n, root);
+    this.touch(n, root, ...reported);
     const controller = new AbortController();
     const live: LiveTurn = { controller, rootId: root.id, activeAt: this.clock.monotonic(), interruption, carried };
     this.turns.set(n.id, live);
@@ -561,7 +571,7 @@ export class Runtime {
   }
 
   /** `live`: the handle of the dispatched turn ending; a host turn begun with begin() has none. A question this turn
-   * carried for its requester to decide, and left unanswered, goes on with its default. */
+   * carried for its requester to decide, and left unanswered, is settled by notDecided. */
   private finishTurn(n: Assignment, result: RunResult, live?: LiveTurn): void {
     const carried = n.carrying ?? [];
     this.settleTurn(n, result, live);
@@ -607,7 +617,7 @@ export class Runtime {
       this.store.update(n, { kind: "parked", at: now, detail: `needs_input${n.decide ? " (its requester decides)" : ""}: ${clip(result.question, DETAIL_MAX)}` });
       this.touch(n);
       this.safe("park", () => this.runner.park(n, n.question ?? ""));
-      if (n.decide && !this.decidable(n)) { this.decideDefault(n); return; }
+      if (n.decide && !this.decidable(n)) { this.notDecided(n); return; }
       if (n.parentId && this.wake(n, "needs_input") && root && !isTerminal(root)) {
         this.cancelTree(root, `${this.limits.wakes} wakes without progress`, "failed", "budget");
       }
@@ -934,15 +944,18 @@ export class Runtime {
     return n.reply !== "none" && parent !== undefined && !isTerminal(parent) && !(!parent.parentId && parent.reply === "poll");
   }
 
-  private decideDefault(n: Assignment): void {
-    if (n.status === "needs_input" && n.decide) this.answer(n.id, n.decide.default ?? "", { kind: "default" });
+  /** Its requester did not answer: at Full access the assignee goes on with its default, below it the person is asked. */
+  private notDecided(n: Assignment): void {
+    if (n.status !== "needs_input" || !n.decide) return;
+    if (requesterDecides(n)) { this.answer(n.id, n.decide.default ?? "", { kind: "default" }); return; }
+    const now = this.clock.now(); delete n.decide; delete n.remindedAt; n.lastActivityAt = now;
+    this.store.update(n, { kind: "to_person", at: now, detail: "needs_input: its requester did not answer" });
+    this.touch(n);
+    this.safe("park", () => this.runner.park(n, n.question ?? ""));
   }
 
   private decideCarried(ids: readonly string[]): void {
-    for (const id of ids) {
-      const child = this.store.get(id);
-      if (child) this.decideDefault(child);
-    }
+    for (const child of ids.map(id => this.store.get(id))) if (child) this.notDecided(child);
   }
 
   private outwardOf(n: Assignment): string[] {

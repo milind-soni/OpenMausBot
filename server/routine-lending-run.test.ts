@@ -145,8 +145,9 @@ describe("a routine's lent-computer opt-in on its runs", () => {
 
   it("is not changed by a chat card's update, and is never kept with one conversation per routine", () => {
     const h = harness();
-    const routine = h.manager.create(input({ useLentComputer: false, schedule: { type: "interval", everyMinutes: 60, anchorAt: h.now } }));
-    const card = { requestId: "request-2", messageId: "message-2", botId: "bot-1", threadId: "chat-thread", action: "update" as const, fingerprintVersion: 1 as const, fingerprint: "d".repeat(64) };
+    expect(h.manager.create(input({ name: "Default", useLentComputer: false, schedule:{ type: "interval", everyMinutes: 60, anchorAt: h.now } })).sameConversation).toBe(true);
+    const routine = h.manager.create(input({ useLentComputer: false, sameConversation: false, schedule: { type: "interval", everyMinutes: 60, anchorAt: h.now } }));
+    const card ={ requestId: "request-2", messageId: "message-2", botId: "bot-1", threadId: "chat-thread", action: "update" as const, fingerprintVersion: 1 as const, fingerprint: "d".repeat(64) };
     expect(h.manager.update(routine.id, { useLentComputer: true, timeoutMinutes: 15 }, card)?.useLentComputer).toBeUndefined();
     expect(h.manager.update(routine.id, { useLentComputer: true })?.useLentComputer).toBe(true);
     expect(() => h.manager.update(routine.id, { sameConversation: true })).toThrow(/one conversation/);
