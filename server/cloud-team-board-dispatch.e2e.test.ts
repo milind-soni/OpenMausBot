@@ -244,3 +244,45 @@ it("later sets the item aside and brings it back to the same bot at its time, co
   expect(woken).toHaveLength(2);
   expect(woken[1]!.text).toMatch(/^@Writer .*See whether CI passed/s);
 }, hostTimeout(120_000));
+
+it("holds dependent bot work through human review and sends feedback to the original bot", async () => {
+  parts({ "Proof round": [update({ move: "done", text: "Version one" })], "Ship round": [update({ move: "done", text: "Ready" })] });
+  const draft = await add(mira, { groupId: launch.id, title: "Proof round", forBotId: writer.id, review: true });
+  const next = await add(mira, { groupId: launch.id, title: "Ship round", forBotId: reviewer.id, needs: [draft.threadId] });
+  const decide = async (action: string, result?: string) => {
+    const current = await item(draft.threadId);
+    const response = await team.as(mira, "PATCH", "/api/board/items/" + draft.threadId, { action, result, expectedAt: current.updatedAt });
+    expect(response.status, JSON.stringify(response.body)).toBe(200);
+  };
+  await until(async () => (await item(draft.threadId)).handoff?.phase === "review", "first delivery");
+  expect((await item(next.threadId)).state).toBe("waiting");
+  parts({ "Proof round": [update({ move: "done", text: "Revised" })], "Ship round": [update({ move: "done", text: "Ready" })] });
+  await decide("return", "Use the short title");
+  await until(async () => (await item(draft.threadId)).handoff?.deliveries.length === 2, "second delivery");
+  expect((await messages(mira, draft.threadId)).some(line => line.text?.includes("Use the short title"))).toBe(true);
+  expect((await item(next.threadId)).state).toBe("waiting");
+  await decide("approve");
+  await settled(next.threadId, "done");
+  expect((await item(draft.threadId)).result).toBe("Revised");
+}, hostTimeout(180_000));
+
+it("lets a second teammate answer the shared bot without taking over the requester's review", async () => {
+  const ben = (await team.pair({ email: "ben@acme.test", role: "member" })).token!;
+  parts({
+    "Use the blue cover": [update({ move: "done", text: "Blue cover ready" })],
+    "Cover design": [update({ move: "ask", text: "Which cover?" })],
+  });
+  const job = await add(mira, { groupId: launch.id, title: "Cover design", forBotId: writer.id, review: true });
+  await settled(job.threadId, "needs_person");
+  const answered = await team.as(ben, "POST", "/api/groups/" + launch.id + "/messages", { text: "Use the blue cover", threadId: job.threadId });
+  expect(answered.status, JSON.stringify(answered.body)).toBe(202);
+  await until(async () => (await item(job.threadId)).handoff?.phase === "review", "the same bot hands the result to Mira");
+  const pending = await item(job.threadId);
+  expect(pending.forPerson?.key).toBe(job.createdBy.id);
+  const lines = await messages(mira, job.threadId);
+  expect(lines.filter(line => line.text === "@Writer Use the blue cover")).toHaveLength(1);
+  expect(lines.find(line => line.text === "@Writer Use the blue cover")?.sender?.id).toBe(personKey({ id: "", email: "ben@acme.test" }));
+  const approve = (token: string) => team.as(token, "PATCH", "/api/board/items/" + job.threadId, { action: "approve", expectedAt: pending.updatedAt });
+  expect((await approve(ben)).status).toBe(403);
+  expect((await approve(mira)).body.item).toMatchObject({ state: "done", result: "Blue cover ready" });
+}, hostTimeout(120_000));

@@ -157,9 +157,12 @@ has nothing to work on. Background checks never do this.
   turn until someone signs in from this page. A signed-in server gets
   `Authorization: Bearer …` in place of any `Authorization` header you set,
   so every engine that reaches URL servers can use it.
-- **Tokens are kept apart.** They live in `~/.openmausbot/mcp-oauth.json`
-  (owner-only), never in `config.json` or an API response, and are left out of
-  workspace backups. They belong to the server's address: changing the
+- **Tokens are kept apart.** The desktop app keeps them encrypted in
+  `~/.openmausbot/mcp-oauth.sealed`, under a key held in the operating
+  system's protected credential store. From source, on a server, in a Cloud
+  and on Linux without a keyring they live in `~/.openmausbot/mcp-oauth.json`
+  (owner-only). Either way they are never in `config.json` or an API
+  response, and are left out of workspace backups. They belong to the server's address: changing the
   address or removing the server drops them. **Sign out** revokes them when
   the server offers that, then forgets them.
 - **Refresh.** A token is refreshed shortly before it expires. If the server

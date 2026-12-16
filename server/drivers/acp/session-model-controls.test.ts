@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { pickSessionModel, SessionModelControls } from "./session-model-controls.ts";
+import { AppliedConfig } from "./applied-config.ts";
+import { pickSessionModel, receiveConfigOptionUpdate, SessionModelControls } from "./session-model-controls.ts";
 
 const thought = (value = "low") => ({ id: "thought_level", type: "select", category: "thought_level", currentValue: value,
   options: [{ value: "low", name: "Low" }, { value: "max", name: "Max" }] });
@@ -20,6 +21,24 @@ function fixture(model = "two") {
 }
 
 describe("ACP session model controls", () => {
+  it("ignores idle updates without the live session ID, including their effect on confirmed options", () => {
+    const appliedConfig = new AppliedConfig();
+    appliedConfig.accepted("thought_level", "low");
+    const session = { sessionId: "s", current: null, appliedConfig, sessionConfigResult: modern("one") };
+    for (const id of ["other", undefined]) receiveConfigOptionUpdate(session, id, modern("two"));
+    expect(session.sessionConfigResult).toEqual(modern("one"));
+    expect(appliedConfig.holds("thought_level", "low", "low")).toBe(true);
+  });
+
+  it("replaces the entire idle option list while keeping legacy session state", () => {
+    const appliedConfig = new AppliedConfig();
+    appliedConfig.accepted("thought_level", "low");
+    const session = { sessionId: "s", current: null, appliedConfig, sessionConfigResult: legacy("one") };
+    receiveConfigOptionUpdate(session, "s", { configOptions: [] });
+    expect(session.sessionConfigResult).toEqual({ models: legacy("one").models, configOptions: [] });
+    expect(appliedConfig.holds("thought_level", "low", "low")).toBe(false);
+  });
+
   it.each([
     { acknowledged: "wire-model", shared: undefined, expected: ["local::picker-model"] },
     { acknowledged: "wire-model", shared: ["wire-model", "other"], expected: ["local::picker-model", "other"] },

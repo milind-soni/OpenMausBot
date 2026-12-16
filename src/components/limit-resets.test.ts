@@ -34,6 +34,7 @@ const limits = await import("@/lib/limit-resets");
 const { automationSentence, isDone, statusLine } = await import("@/lib/automations");
 const { LimitWarnings } = await import("./automations/LimitWarnings");
 const { UsageAlert, UsageBars, UsageRows } = await import("./EngineUsage");
+const { SimpleModelTrigger } = await import("./ModelPickerTrigger");
 const { FailedTurnRow } = await import("./ChatView");
 const { CalendarGrid } = await import("./RoutineCalendarPage");
 
@@ -164,6 +165,34 @@ describe("the bars", () => {
       .toEqual(["fine", "near", "out"]);
   });
 
+  it("colour a gauge by the share left, and light a week's blocks for the days until it resets", () => {
+    expect([100, 70, 69, 31, 30, 11, 10, 0].map(limits.leftTone)).toEqual(["plenty", "plenty", "some", "some", "low", "low", "out", "out"]);
+    const DAY = 24 * HOUR;
+    const lit = (resetsAt: number | null, left = 50) => limits.weekBlocks({ left, resetsAt }, NOW);
+    expect([lit(NOW + 1), lit(NOW + DAY), lit(NOW + DAY + 1), lit(NOW + 4.5 * DAY), lit(NOW + 9 * DAY), lit(NOW - HOUR)]).toEqual([1, 1, 2, 5, 7, 0]);
+    expect([lit(null, 100), lit(null, 48), lit(null, 5), lit(null, 0)]).toEqual([7, 3, 0, 0]);
+  });
+
+  it("ring the plain header button: light green while every window has room, amber when any is low, red at the limit", () => {
+    const active = { instanceId: "claude", driverKind: "claudeAgent", displayName: "Claude", access: "subscription", snapshot: { state: "available", authenticated: true },
+      models: { default: "sonnet", options: [{ id: "sonnet", label: "Claude Sonnet 5" }] }, capabilities: { effortLevels: ["low", "high"] } } as InstanceInfo;
+    const ringed = (limit: EngineLimit | null, effort?: "high") => {
+      serve(limit ? [limit] : []);
+      const button = mount(createElement(SimpleModelTrigger, { active, selection: { instanceId: "claude", model: "sonnet", ...(effort ? { effort } : {}) },
+        attention: undefined, contained: false, size: "md", plain: true, summary: "Sonnet" })).querySelector("button")!;
+      const seen = { tone: button.querySelector("[data-usage-outline]")?.getAttribute("data-usage-outline"), text: button.textContent,
+        hoverOutline: button.className.includes("shadow-"), bars: button.querySelector("[data-usage-bars]") !== null };
+      root!.unmount();
+      return seen;
+    };
+    expect(ringed(claude(38))).toEqual({ tone: "some", text: "Sonnet 5 · AutoClaude: 38% used, resets 3:40 PM", hoverOutline: false, bars: false });
+    expect(ringed(claude(75), "high")).toMatchObject({ tone: "low", text: "Sonnet 5 · HighClaude: 75% used, resets 3:40 PM" });
+    expect(ringed(windows(10, 80)), "a low week lights the ring though the 5-hour window has room").toMatchObject({ tone: "low" });
+    expect(ringed(claude(92))).toMatchObject({ tone: "out" });
+    expect(ringed(claude(40, true))).toMatchObject({ tone: "out" });
+    expect(ringed(null)).toMatchObject({ tone: undefined, hoverOutline: true, text: "Sonnet 5 · Auto" });
+  });
+
   it("show nothing for an engine that reports no usage", () => {
     expect(limits.reportsUsage({ ...claude(0), usedPercent: null })).toBe(false);
     expect(limits.reportsUsage({ ...claude(0), usedPercent: null, blocked: true })).toBe(true);
@@ -178,6 +207,31 @@ describe("the bars", () => {
     ]);
     expect(limits.usageRows(claude(92))).toEqual([{ window: "5-hour", left: 8, resetsAt: RESET, tone: "near" }]);
     expect(limits.usageRows({ ...claude(0), usedPercent: null })).toEqual([]);
+  });
+
+  it("keep each window's own allowance when Antigravity's windows come from different model groups", () => {
+    const antigravity = windows(90, 60, { driver: "antigravity", meter: "Other Models", windows: [
+      { window: "5-hour", usedPercent: 90, resetsAt: RESET, meter: "Other Models" }, { window: "weekly", usedPercent: 60, resetsAt: MONDAY, meter: "Gemini Models" },
+    ] });
+    expect(limits.usageRows(antigravity).map((row) => row.meter)).toEqual(["Other Models", "Gemini Models"]);
+    expect(limits.usageRows(antigravity).map((row) => limits.windowLabel(row.window, row.meter ?? antigravity.meter))).toEqual(["Other Models 5-hour", "Gemini Models weekly"]);
+  });
+
+  it("list every bucket of each Antigravity model group, with its own meter and reset", () => {
+    const gemini = { ...claude(100), engine: "antigravity", name: "Antigravity", driver: "antigravity" as const, meter: "Claude and GPT models", window: "weekly" as const,
+      usedPercent: 100, resetsAt: MONDAY, blocked: false, windows: [
+        { window: "5-hour" as const, usedPercent: 13.7, resetsAt: RESET, meter: "Gemini Models" },
+        { window: "weekly" as const, usedPercent: 50, resetsAt: MONDAY, meter: "Gemini Models" },
+        { window: "5-hour" as const, usedPercent: 20, resetsAt: RESET + HOUR, meter: "Claude and GPT models" },
+        { window: "weekly" as const, usedPercent: 100, resetsAt: MONDAY, meter: "Claude and GPT models" },
+      ] };
+    expect(limits.usageRows(gemini).map((row) => [row.meter, row.window, row.left, row.tone])).toEqual([
+      ["Gemini Models", "5-hour", 86, "fine"], ["Gemini Models", "weekly", 50, "fine"],
+      ["Claude and GPT models", "5-hour", 80, "fine"], ["Claude and GPT models", "weekly", 0, "out"],
+    ]);
+    expect(limits.limitLine(gemini, NOW)).toBe("Antigravity (Claude and GPT models): 100% used · resets Mon 9:00 AM");
+    const rows = mount(createElement(UsageRows, { limit: gemini })).querySelectorAll("[data-usage-row]");
+    expect([...rows].map((row) => row.querySelector("span")?.textContent)).toEqual(["Gemini Models 5-hour", "Gemini Models weekly", "Claude and GPT models 5-hour", "Claude and GPT models weekly"]);
   });
 
   it("put a blocked engine's deciding window at its limit until the engine's own reset", () => {
@@ -305,7 +359,7 @@ describe("the chat", () => {
   it("offers Continue on a turn its limit stopped, which sets up the automation in this conversation", async () => {
     const created = routine("continue", RESET + 60_000, { schedule: { type: "limit_reset", engine: "claude", repeat: "once", at: RESET + 60_000 } });
     fixture.api.mockImplementation(async (path: unknown) => String(path) === "/api/limit-resets/continue" ? { routine: created } : { checkedAt: NOW, engines: [claude(100, true)] });
-    const tool = failedTurnTool("This Claude account has reached its 5-hour limit, which resets Oct 19, 3:40 PM (UTC).", { limitResetsAt: RESET });
+    const tool = failedTurnTool("Your Claude 5-hour limit is used up. It resets Oct 19, 3:40 PM (UTC).", { limitResetsAt: RESET });
     const container = mount(createElement(FailedTurnRow, { tool, engine: undefined, botId: "scout", threadId: "t-1", onRetry: vi.fn() }));
     expect([...container.querySelectorAll("button")].map((candidate) => candidate.textContent?.trim())).toEqual(["Continue at 3:40 PM when your limit resets"]);
     flushSync(() => button(container, "Continue at 3:40 PM when your limit resets").click());
@@ -343,6 +397,29 @@ describe("the calendar", () => {
     const shown = container.querySelector('[data-limit-marker="claude"]')!;
     expect(shown.textContent).toBe("Claude resets 3:40 PM");
     expect(shown.getAttribute("title")).toBe("Drop a bot or an automation here to run it when Claude's limit resets");
+  });
+
+  it("keeps a pending pill above the reset at the same minute and accepts drops on the reset", async () => {
+    const onOpenPending = vi.fn(), onDropOnReset = vi.fn();
+    const item = { id: "p", botId: bot.id, threadId: "t-main", kind: "checkBack" as const, text: "Check progress", at: RESET };
+    const container = mount(createElement(CalendarGrid, {
+      anchor: new Date(2026, 9, 19).getTime(), days: 1, items: [], bots: [bot], groups: [], markers: [marker],
+      pending: [item], onOpenPending, onOpen: vi.fn(), onCreate: vi.fn(), onMove: vi.fn(), onResize: vi.fn(), onDropOnReset,
+    }));
+    const pill = container.querySelector<HTMLButtonElement>("[data-calendar-pending]")!;
+    const reset = container.querySelector<HTMLElement>("[data-limit-marker]")!;
+    const layer = (node: HTMLElement) => Number(/(?:^| )z-\[?(\d+)/.exec(node.className)?.[1]);
+    expect(layer(pill)).toBeGreaterThan(layer(reset));
+    pill.click();
+    expect(onOpenPending).toHaveBeenCalledWith(item);
+    const cell = pill.closest('[role="gridcell"]')!;
+    const over = new MouseEvent("dragover", { bubbles: true, cancelable: true, clientY: 100 });
+    Object.defineProperty(over, "dataTransfer", { value: { types: ["application/x-openmaus-bot"] } });
+    pill.dispatchEvent(over);
+    await vi.waitFor(() => expect(cell.className).toContain("[&_[data-calendar-pending]]:pointer-events-none"));
+    drop(reset, "application/x-openmaus-bot", "scout");
+    expect(onDropOnReset).toHaveBeenCalledWith({ botId: "scout" }, marker);
+    expect(cell.className).not.toContain("[&_[data-calendar-pending]]:pointer-events-none");
   });
 
   it("turns a bot or an automation dropped on the marker into a limit-reset automation, not a fixed time", () => {

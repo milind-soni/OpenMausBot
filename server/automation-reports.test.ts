@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { ROUTINE_HANDOFF_WAIT, type RoutineRunReport } from "../shared/routines.ts";
 import "./server-line-packs.ts";
 import { clipRunOutput } from "./routine-lines.ts";
-import { automationContextText, createAutomationReports, newestAutomationLines, readRunReply, recoveredText, routineRunNeedsReview } from "./automation-reports.ts";
+import { automationContextText, createAutomationReports, newestAutomationLines, readRunReply, recoveredText, routineRunNeedsReview, routineRunPushLine } from "./automation-reports.ts";
 import { DATA_DIR } from "./config.ts";
 import type { RoutineRun } from "./routines.ts";
 import { Store, type BotRecord, type Message } from "./store.ts";
@@ -39,6 +39,15 @@ describe("readRunReply", () => {
     expect(readRunReply("I drafted a reply to Acme.\nNEEDS INPUT: Should I send it?")).toEqual({
       quiet: false, text: "I drafted a reply to Acme.\nShould I send it?", question: "Should I send it?",
     });
+  });
+});
+
+describe("routineRunPushLine", () => {
+  it("gives the person's line only to a run that fully succeeded and posts its own report", () => {
+    expect(routineRunPushLine({ pushLine: "Stock check done" })).toBe("Stock check done");
+    expect(routineRunPushLine({ pushLine: "Stock check done", partial: true })).toBeUndefined();
+    expect(routineRunPushLine({ pushLine: "Stock check done", deliver: "brief" })).toBeUndefined();
+    expect(routineRunPushLine({})).toBeUndefined();
   });
 });
 
@@ -96,6 +105,7 @@ function fixture(options: { threadLanguage?: (threadId: string) => string | unde
   const busy = new Set<string>();
   const notified: Array<{ kind: string; threadId: string; detail: string }> = [];
   const notifiedRuns: string[] = [];
+  const notifiedLines: (string | undefined)[] = [];
   const wrote: string[] = [];
   const routines = {
     listRuns: () => [...runs.values()].map((run) => ({ ...run })).reverse(),
@@ -115,7 +125,7 @@ function fixture(options: { threadLanguage?: (threadId: string) => string | unde
   const create = () => createAutomationReports({
     store, routines: () => manager, busy: (_botId, threadId) => busy.has(threadId),
     wrote: (_bot: BotRecord, threadId) => wrote.push(threadId),
-    notify: (kind, _bot, threadId, detail, run) => { notified.push({ kind, threadId, detail }); notifiedRuns.push(run.id); },
+    notify: (kind, _bot, threadId, detail, run) => { notified.push({ kind, threadId, detail }); notifiedRuns.push(run.id); notifiedLines.push(run.pushLine); },
     ...(options.threadLanguage ? { threadLanguage: options.threadLanguage } : {}),
     ...(options.notes ? { notes: { has: (runId: string) => options.notes!.has(runId), take: (runId: string) => { const note = options.notes!.get(runId) ?? null; options.notes!.delete(runId); return note; } } } : {}),
   });
@@ -139,7 +149,7 @@ function fixture(options: { threadLanguage?: (threadId: string) => string | unde
   /** Everything written into the chat since the bot said hello. */
   const added = () => store.messagesFor(main).filter((message) => !greeting.has(message.id));
   return {
-    store, bot, main, runs, busy, notified, notifiedRuns, wrote, reports, finished, lines, added, create,
+    store, bot, main, runs, busy, notified, notifiedRuns, notifiedLines, wrote, reports, finished, lines, added, create,
     offline: () => { manager = null; },
     online: () => { manager = routines; },
   };
@@ -786,6 +796,61 @@ describe("automation reports", () => {
     expect(f.notified).toEqual([]);
   });
 
+  it.each([
+    { kind: "signin", text: "Sign in", signIn: { url: "https://example.com", site: "example.com", place: "browser" } },
+    { kind: "connector", connector: { slug: "gmail", label: "Gmail", description: "", status: "required", resumeKey: "resume-key-1" } },
+    { kind: "secret", secret: { target: "xaiApiKey", label: "xAI API key", description: "", placeholder: "", helpUrl: "", requestKey: "secret-1" } },
+  ] as const)("stops saying a copied $kind line needs the person when that card settles after the person took over", (waiting) => {
+    const f = fixture();
+    const run = f.finished(null, "Dashboard check", { status: "waiting" });
+    const original = f.store.appendMessage(run.threadId!, { role: "bot", ...waiting } as Parameters<typeof f.store.appendMessage>[1]);
+    const [line] = f.lines();
+    expect(line?.automation).toMatchObject({ copyOf: original.id, needsYou: true });
+    f.store.patchTask(f.bot.id, run.threadId!, { routineRunId: undefined });
+
+    if (waiting.kind === "signin") f.store.patchMessage(run.threadId!, original.id, { signIn: { ...waiting.signIn, done: true } });
+    else if (waiting.kind === "connector") f.store.patchMessage(run.threadId!, original.id, { connector: { ...waiting.connector, status: "connected" } });
+    else f.store.patchMessage(run.threadId!, original.id, { secret: { ...waiting.secret, provided: true } });
+
+    expect(f.lines()).toHaveLength(1);
+    expect(f.lines()[0]!.automation).not.toHaveProperty("needsYou");
+    expect(f.notified).toEqual([]);
+  });
+
+  it("keeps saying a copied sign-in line needs the person while that sign-in still waits after the takeover", () => {
+    const f = fixture();
+    const run = f.finished(null, "Dashboard check", { status: "waiting" });
+    const signIn = { url: "https://example.com", site: "example.com", place: "browser" } as const;
+    const original = f.store.appendMessage(run.threadId!, { role: "bot", kind: "signin", text: "Sign in", signIn });
+    f.store.patchTask(f.bot.id, run.threadId!, { routineRunId: undefined });
+
+    f.store.patchMessage(run.threadId!, original.id, { signIn: { ...signIn, reason: "the dashboard is behind a login" } });
+
+    expect(f.lines()[0]!.automation).toMatchObject({ needsYou: true });
+  });
+
+  it("clears a copied sign-in line whose sign-in settled while the server was down, on startup", () => {
+    const f = fixture();
+    const run = f.finished(null, "Dashboard check", { status: "waiting" });
+    const signIn = { url: "https://example.com", site: "example.com", place: "browser" } as const;
+    const original = f.store.appendMessage(run.threadId!, { role: "bot", kind: "signin", text: "Sign in", signIn });
+    const stillWaiting = f.store.appendMessage(run.threadId!, { role: "bot", kind: "connector", connector: { slug: "gmail", label: "Gmail", description: "", status: "required", resumeKey: "resume-key-2" } });
+    f.store.patchTask(f.bot.id, run.threadId!, { routineRunId: undefined });
+    f.offline();
+    f.store.patchMessage(run.threadId!, original.id, { signIn: { ...signIn, done: true } });
+    f.online();
+    expect(f.lines().map((line) => line.automation?.needsYou)).toEqual([true, true]);
+
+    const restarted = f.create();
+    restarted.flush();
+
+    const [settledLine, waitingLine] = f.lines();
+    expect(settledLine!.automation?.copyOf).toBe(original.id);
+    expect(settledLine!.automation).not.toHaveProperty("needsYou");
+    expect(waitingLine!.automation).toMatchObject({ copyOf: stillWaiting.id, needsYou: true });
+    expect(f.notified).toEqual([]);
+  });
+
   it("reconciles only matching, already copied questions on startup", () => {
     const f = fixture();
     const run = f.finished(null, "Inbox brief", { status: "waiting" });
@@ -812,6 +877,105 @@ describe("automation reports", () => {
     const patched = f.lines()[0];
     f.create().flush();
     expect(f.lines()[0]).toBe(patched);
+    expect(f.notified).toEqual([]);
+  });
+
+  it.each([
+    { answered: "allow" },
+    { answered: "deny" },
+    { answered: "unavailable", dismissed: true },
+    { expired: true },
+  ] as const)("settles a copied approval card and clears needsYou while running and after takeover: %j", (resolution) => {
+    for (const tookOver of [false, true]) {
+      const f = fixture();
+      const run = f.finished(null, "Inbox brief", { status: "waiting" });
+      const card = {
+        title: "Send on your behalf?",
+        subtitle: "Send email via Gmail",
+        options: ["Allow", "Deny"],
+        requestId: "approval-1",
+        tool: "mcp__composio__COMPOSIO_PROXY_EXECUTE",
+      };
+      const original = f.store.appendMessage(run.threadId!, { role: "bot", kind: "options", card });
+      const [copy] = f.lines();
+      expect(copy?.automation).toMatchObject({ copyOf: original.id, needsYou: true });
+      if (tookOver) f.store.patchTask(f.bot.id, run.threadId!, { routineRunId: undefined });
+      f.store.patchTask(f.bot.id, f.main, { unread: false });
+
+      f.store.patchMessage(run.threadId!, original.id, { card: { ...card, ...resolution } });
+
+      expect(f.lines()).toEqual([expect.objectContaining({ id: copy!.id, card: { ...card, ...resolution } })]);
+      expect(f.lines()[0]!.automation).not.toHaveProperty("needsYou");
+      expect(f.store.taskByThread(f.bot.id, f.main)?.unread).toBe(false);
+      expect(f.notified).toEqual([]);
+    }
+  });
+
+  it.each(["live", "restart"])("settles only matching skill copies after run history expires (%s)", (when) => {
+    const f = fixture();
+    const run = f.finished(null);
+    const threadId = run.threadId!;
+    const originals = ["allow", "deny", "waiting", "other-stage"].map((requestId) => f.store.appendMessage(threadId, {
+      role: "bot", kind: "options",
+      card: {
+        title: "Enable skill?", subtitle: "", options: ["Enable", "Deny"], tool: "create_skill", requestId,
+        skillRequest: { version: 1, requestId, botId: f.bot.id, threadId, stagedId: requestId, action: "create", name: requestId, gist: "", warnings: [], createdAt: 1 },
+      },
+    }));
+    expect(f.lines()).toHaveLength(4);
+    const mismatched = f.lines()[3]!;
+    f.store.patchMessage(f.main, mismatched.id, { card: { ...mismatched.card!, skillRequest: { ...mismatched.card!.skillRequest!, stagedId: "another" } } });
+    const other = f.store.createBot({ name: "Other" });
+    const first = f.lines()[0]!;
+    const foreign = f.store.appendMessage(other.threadId, { role: "bot", kind: "options", card: first.card, automation: first.automation });
+    f.runs.delete(run.id);
+    if (when === "restart") f.offline();
+    for (const original of originals) {
+      if (original.card!.requestId === "waiting") continue;
+      const deny = original.card!.requestId === "deny";
+      f.store.patchMessage(threadId, original.id, { card: { ...original.card!, answered: deny ? "deny" : "allow", dismissed: deny } });
+    }
+    if (when === "restart") {
+      expect(f.lines().every((message) => message.automation?.needsYou)).toBe(true);
+      f.online();
+      f.create().flush();
+    }
+
+    expect(f.lines().map((message) => message.card?.answered)).toEqual(["allow", "deny", undefined, undefined]);
+    expect(f.lines().map((message) => message.automation?.needsYou)).toEqual([undefined, undefined, true, true]);
+    expect(f.lines()[1]?.card?.dismissed).toBe(true);
+    expect(f.store.messagesFor(other.threadId).find((row) => row.id === foreign.id)?.automation?.needsYou).toBe(true);
+    expect(f.notified).toEqual([]);
+  });
+
+  it("reconciles copied approval cards whose original settled while the server was down, on startup", () => {
+    const f = fixture();
+    const run = f.finished(null, "Inbox brief", { status: "waiting" });
+    const card = {
+      title: "Send on your behalf?",
+      subtitle: "Send email via Gmail",
+      options: ["Allow", "Deny"],
+      requestId: "approval-1",
+      tool: "mcp__composio__COMPOSIO_PROXY_EXECUTE",
+    };
+    const original = f.store.appendMessage(run.threadId!, { role: "bot", kind: "options", card });
+    const stillOpen = f.store.appendMessage(run.threadId!, { role: "bot", kind: "options", card: { ...card, requestId: "approval-2" } });
+    const [copy, openCopy] = f.lines();
+    expect(openCopy?.automation?.copyOf).toBe(stillOpen.id);
+    f.store.patchTask(f.bot.id, run.threadId!, { routineRunId: undefined });
+    f.offline();
+    const settled = { ...card, answered: "unavailable", dismissed: true };
+    f.store.patchMessage(run.threadId!, original.id, { card: settled });
+    f.online();
+    expect(f.lines()[0]?.card).toEqual(card);
+    expect(f.lines()[0]?.automation?.needsYou).toBe(true);
+
+    const restarted = f.create();
+    restarted.flush();
+
+    expect(f.lines()).toEqual([expect.objectContaining({ id: copy!.id, card: settled }), openCopy]);
+    expect(f.lines()[0]!.automation).not.toHaveProperty("needsYou");
+    expect(f.lines()[1]!.automation).toMatchObject({ copyOf: stillOpen.id, needsYou: true });
     expect(f.notified).toEqual([]);
   });
 
@@ -1016,6 +1180,28 @@ describe("automation reports", () => {
     f.reports.runSettled(run, `turn-${run.id}`);
     expect(f.store.messagesFor(other.threadId!).some((message) => message.automation)).toBe(false);
     expect(f.notified).toEqual([{ kind: "done", threadId: run.threadId, detail: "Acme replied." }]);
+  });
+
+  it.each([["Acme replied.", "Orders are in"], ["I drafted a reply.\nNEEDS INPUT: Send it?", undefined]])("keeps the person's phone line for a run with nothing to ask: %j", (reply, line) => {
+    const f = fixture();
+    const other = f.finished(null, "Other", { status: "running" });
+    const run = f.finished(reply, "Inbox brief", { resultsThreadId: other.threadId, pushLine: "Orders are in" });
+    f.reports.runSettled(run, `turn-${run.id}`);
+    expect(f.notifiedLines).toEqual([line]);
+  });
+
+  it("leaves the person's phone line out for a question a later quiet run settled while it was held behind a busy chat", () => {
+    const f = fixture();
+    const scheduledFor = Date.now();
+    f.busy.add(f.main);
+    const asked = f.finished("NEEDS INPUT: Reconnect Gmail?", "Inbox brief", { scheduledFor, pushLine: "Orders are in" });
+    f.reports.runSettled(asked, `turn-${asked.id}`);
+    const quiet = f.finished("NOTHING NEW", "Inbox brief", { scheduledFor: scheduledFor + 60_000 });
+    f.reports.runSettled(quiet, `turn-${quiet.id}`);
+    f.busy.delete(f.main);
+    f.reports.flush();
+    expect(f.notified.map(({ kind }) => kind)).toEqual(["done"]);
+    expect(f.notifiedLines).toEqual([undefined]);
   });
 
   it("sends the answer to a copied card only to a run of the same bot", () => {

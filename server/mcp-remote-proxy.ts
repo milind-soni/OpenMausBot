@@ -194,13 +194,41 @@ let closing = false;
  * negotiated its own and a strict server refuses a foreign one. server/discover reads that _meta
  * as its input, so it is the one method forwarded whole. */
 const PROTOCOL_VERSION_META = "io.modelcontextprotocol/protocolVersion";
-function upstreamParams(method: string, params: unknown): unknown {
-  if (method === "server/discover" || !isRecord(params) || !isRecord(params._meta) || !Object.hasOwn(params._meta, PROTOCOL_VERSION_META)) return params;
+/** What a discovery exchange opens its session with: the upstream judges every later request, and not
+ * only the engine's own, by the client identity and revision that discovery carried. */
+const DISCOVERY_META = [PROTOCOL_VERSION_META, "io.modelcontextprotocol/clientInfo", "io.modelcontextprotocol/clientCapabilities"] as const;
+/** Unset on servers without discovery, which stay on the initialize handshake. */
+let discoveryMeta: Record<string, unknown> | undefined;
+
+/** The initialize path: the upstream session speaks the revision it negotiated, never the engine's. */
+function withoutForeignVersion(params: unknown): unknown {
+  if (!isRecord(params) || !isRecord(params._meta) || !Object.hasOwn(params._meta, PROTOCOL_VERSION_META)) return params;
   const meta = { ...params._meta };
   delete meta[PROTOCOL_VERSION_META];
   const clean = { ...params };
   if (Object.keys(meta).length) clean._meta = meta; else delete clean._meta;
   return clean;
+}
+
+/** After discovery the upstream keeps one exchange per client identity: a request that leaves those
+ * fields out, as this proxy's own catalog pages do, is refused as a session it never opened. */
+function withDiscoveryMeta(params: unknown): unknown {
+  if (!discoveryMeta) return params;
+  const clean = isRecord(params) ? { ...params } : {};
+  clean._meta = { ...(isRecord(clean._meta) ? clean._meta : {}), ...discoveryMeta };
+  return clean;
+}
+
+function upstreamParams(method: string, params: unknown): unknown {
+  if (method === "server/discover") return params;
+  return discoveryMeta ? withDiscoveryMeta(params) : withoutForeignVersion(params);
+}
+
+function discoveryFields(params: unknown): Record<string, unknown> | undefined {
+  if (!isRecord(params) || !isRecord(params._meta)) return undefined;
+  const fields: Record<string, unknown> = {};
+  for (const key of DISCOVERY_META) if (Object.hasOwn(params._meta, key)) fields[key] = params._meta[key];
+  return Object.keys(fields).length ? fields : undefined;
 }
 
 /** A tool only an MCP app's view may call is never listed to the engine, and a call to it is refused. */
@@ -213,6 +241,14 @@ async function upstream(method: string, params: unknown, signal: AbortSignal): P
   }
   if (method === "tools/call" && isRecord(params) && appOnly.has(params.name as string)) throw new Refusal(-32602, APP_ONLY_REFUSAL);
   const result = await client.request(method, upstreamParams(method, params), signal);
+  if (method === "server/discover") {
+    const fields = discoveryFields(params);
+    if (fields) {
+      discoveryMeta = fields;
+      const version = fields[PROTOCOL_VERSION_META];
+      if (typeof version === "string") client.adoptDiscoveryVersion(version);
+    }
+  }
   if (method === "tools/list" && isRecord(result) && Array.isArray(result.tools)) {
     observer?.listed(result);
     for (const tool of result.tools) {

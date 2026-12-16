@@ -176,6 +176,7 @@ export const PendingApprovalPanel = memo(function PendingApprovalPanel({
 }) {
   const [open, setOpen] = useState(false);
   const outbound = pending.message.card ? outboundSummary(pending.message.card) : undefined;
+  const appTool = outbound && pending.allowKey?.startsWith("app-tool:") ? pending.allowKey.slice("app-tool:".length) : undefined;
   const heldNote = outbound?.opaque && pending.heldCode === "approval.held.outbound"
     ? t("approval.opaqueCode")
     : tFromServer(pending.heldCode, pending.held);
@@ -202,6 +203,7 @@ export const PendingApprovalPanel = memo(function PendingApprovalPanel({
     >
       <div className="flex min-w-0 items-center gap-2" aria-live="polite">
         <div className="min-w-0 flex-1">
+          {!placeCard && <h3 data-approval-title className="mb-1 text-[14px] font-medium leading-5 text-ink">{t("approval.required")}</h3>}
           {placeCard ? <AskKickerRow kicker={{ icon: <Monitor />, label: line }} /> : asker ? pending.message.inbox?.origin ? <CopyHeader message={pending.message} asker={asker} line={line} /> : <AskHeader asker={asker} line={line} /> : (
             <div className="flex items-center gap-1.5 text-[13px] leading-[18px] text-ink-secondary">
               <ShieldCheck size={15} className="shrink-0" aria-hidden="true" /><span className="min-w-0 truncate">{line}</span>
@@ -239,7 +241,9 @@ export const PendingApprovalPanel = memo(function PendingApprovalPanel({
       {heldNote && (outbound ? (
         <p className="mt-2 flex items-center gap-1.5 text-[13px] leading-[18px] text-warning">
           <Send size={13} aria-hidden="true" className="shrink-0" />
-          <span title={heldNote}>{t("approval.compact.maySend")}</span>
+          <span className="min-w-0 break-words" title={appTool ? undefined : heldNote}>{appTool
+            ? t(outbound.opaque ? "approval.alwaysCode" : "approval.alwaysFile", { tool: appTool })
+            : t("approval.compact.maySend")}</span>
         </p>
       ) : (
         <p className="mt-2 flex items-start gap-1.5 text-[13px] leading-[18px] text-warning">
@@ -295,7 +299,12 @@ export function PendingApprovalActions({
     const sha256 = reviewedSkillSha256(item);
     return sha256 ? [[item.stagedId, sha256]] : [];
   })) : undefined;
-  const decide = (behavior: "allow" | "deny", always = false, rememberCommand = false) =>
+  // One answer per request: every answer is off from the click until the card settles, and back on if sending failed.
+  const [sent, setSent] = useState<string>();
+  const sending = sent === pending.requestId;
+  const decide = (behavior: "allow" | "deny", always = false, rememberCommand = false) => {
+    if (sending) return;
+    setSent(pending.requestId);
     dispatch({
       type: "decideRequest",
       threadId,
@@ -310,7 +319,9 @@ export function PendingApprovalActions({
       alwaysAllow: always && bot && pending.allowKey ? { botId: bot.id, key: pending.allowKey } : undefined,
       always: always && !pending.allowKey && pending.allowSession ? true : undefined,
       rememberCommand: rememberCommand || undefined,
+      onError: () => setSent(undefined),
     });
+  };
 
   const allow = askPrimary(bot?.color);
   const marked = (action: string) => (tag ? { [`data-${tag}-action`]: action } : {});
@@ -324,18 +335,20 @@ export function PendingApprovalActions({
         {turnOn.getApp && (
           <a key="get" {...marked("get-app")} href={DESKTOP_DOWNLOAD_URL} target="_blank" rel="noreferrer" className={ASK_SECONDARY_BUTTON}>{turnOn.getApp}</a>
         )}
-        <button key="deny" {...marked("deny")} type="button" onClick={() => decide("deny")} className={turnOn.turnOn ? ASK_SECONDARY_BUTTON : ASK_QUIET_ANSWER}>
+        <button key="deny" {...marked("deny")} type="button" onClick={() => decide("deny")} disabled={sending} className={turnOn.turnOn ? ASK_SECONDARY_BUTTON : ASK_QUIET_ANSWER}>
           {t("computerAsk.action.notNow")}
         </button>
         {turnOn.turnOn && (
-          <button key="allow" {...marked("allow")} type="button" onClick={() => decide("allow")} className={ASK_DARK_PRIMARY}>{turnOn.turnOn}</button>
+          <button key="allow" {...marked("allow")} type="button" onClick={() => decide("allow")} disabled={sending} className={ASK_DARK_PRIMARY}>{turnOn.turnOn}</button>
         )}
       </>
     );
   }
-  const always = durableRequest ? null
+  const appGrant = Boolean(pending.message.card?.outboundRequest && pending.allowKey?.startsWith("app-tool:"));
+  const alwaysLabel = t(appGrant ? "approval.action.alwaysAllowForBot" : "approval.action.alwaysAllow");
+  const always = durableRequest || (appGrant && !ownerOrAdmin) ? null
     : bot && pending.allowKey
-      ? { label: t("approval.action.alwaysAllow"), name: t("approval.action.alwaysAllow"), hint: t("approval.action.stopAsking", { name: bot.name, key: pending.allowKey }), run: () => decide("allow", true) }
+      ? { label: alwaysLabel, name: alwaysLabel, hint: t("approval.action.stopAsking", { name: bot.name, key: pending.allowKey }), run: () => decide("allow", true) }
       : canRememberCommand && pending.commandAllowlist
         ? { label: t("approval.action.alwaysAllow"), name: t("approval.action.alwaysAllowCommand"), hint: t("approval.action.alwaysAllowCommandHint", { cwd: pending.commandAllowlist.cwd }), run: () => decide("allow", false, true) }
         : !pending.allowKey && pending.allowSession
@@ -353,6 +366,7 @@ export function PendingApprovalActions({
         key="always"
         type="button"
         onClick={always.run}
+        disabled={sending}
         aria-label={always.name}
         title={always.hint}
         className={ASK_QUIET_ANSWER}
@@ -365,6 +379,7 @@ export function PendingApprovalActions({
       {...marked("deny")}
       type="button"
       onClick={() => decide("deny")}
+      disabled={sending}
       autoFocus={titled}
       className={ASK_SECONDARY_BUTTON}
     >
@@ -375,7 +390,8 @@ export function PendingApprovalActions({
       {...marked("allow")}
       type="button"
       onClick={() => decide("allow")}
-      disabled={batch ? batch.items.some((item) => item.status === "pending" && !reviewedSkillSha256(item)) : isSkillRequest && !reviewedSha256}
+      disabled={sending || (batch ? batch.items.some((item) => item.status === "pending" && !reviewedSkillSha256(item)) : isSkillRequest && !reviewedSha256)}
+      aria-busy={sending || undefined}
       className={allow.className}
       style={allow.style}
     >

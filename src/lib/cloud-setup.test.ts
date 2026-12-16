@@ -157,3 +157,26 @@ describe("cloudSetupItems", () => {
     expect(steps(facts({ onboarding: record({ firstTurnAt: "2026-09-30T08:00:00.000Z" }) }))).not.toContain("plan:todo");
   });
 });
+
+describe("Connect your AI while a bot's AI is signed out on the Cloud", () => {
+  const worked = record({ hintsSeen: [CLOUD_WELCOME_DONE], firstTurnAt: "2026-10-01T08:00:00.000Z" });
+
+  it("stays to do, though another AI here is ready, and the card stays up until it is signed in", () => {
+    expect(steps(facts({ engineReady: true, onboarding: worked }))).toContain("engine:done");
+    expect(cloudSetupStage(facts({ engineReady: true, onboarding: worked }))).toBe("done");
+    expect(steps(facts({ engineReady: true, signInWanted: true, onboarding: worked }))).toContain("engine:todo");
+    expect(cloudSetupStage(facts({ engineReady: true, signInWanted: true, onboarding: worked }))).toBe("shown");
+  });
+
+  it("stays to do on the welcome's compact steps too, never skipped", () => {
+    const welcoming = record({ hintsSeen: [CLOUD_WELCOME_SHOWN, ...finished("bring", "engine")] });
+    expect(steps(facts({ engineReady: true, onboarding: welcoming }))).toContain("engine:done");
+    expect(steps(facts({ engineReady: true, signInWanted: true, onboarding: welcoming }))).toContain("engine:todo");
+    expect(steps(facts({ engineReady: false, signInWanted: true, onboarding: welcoming }))).toContain("engine:todo");
+  });
+
+  it("is still only the owner's, as the card always was", () => {
+    expect(cloudSetupStage(facts({ viewer: { ...owner, teamRole: "admin" }, signInWanted: true, onboarding: worked }))).toBe("none");
+    expect(cloudSetupStage(facts({ viewer: { ...owner, canSave: false }, signInWanted: true, onboarding: worked }))).toBe("none");
+  });
+});

@@ -6,13 +6,15 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { profileDir } from "./clean-workspace.mjs";
-import { createOneHome, KEPT_MS, QUIET_MS } from "./one-home.mjs";
+import { createOneHome, QUIET_MS } from "./one-home.mjs";
 
 const HOUR = 60 * 60_000;
 import { heldInProfile, holdsMovedBots, movedBotsProfile, stayedProfile } from "./one-home-stayed.mjs";
 
 const CLOUD = "https://omb-t-1.fly.dev";
 const DAY = 24 * 60 * 60_000;
+/** How long after the move an older app deleted this computer's copy. */
+const KEPT_MS = 30 * DAY;
 const BOTS = ["b1", "b2", "b3", "b4"];
 
 /**
@@ -111,7 +113,7 @@ async function start(w, { running = "default", remembered = null, cloud = {}, go
 
 test("before the person does anything, nothing changes, and a day past the 30 days the frozen copy is not deleted", async (t) => {
   const control = stuck(t, { profileBots: ["n1"] });
-  assert.equal((await start(control, { running: null })).forgot, 1, "with no profile holding the moved bots, the copy is deleted as before");
+  assert.equal((await start(control, { running: null })).forgot, 0, "with no profile holding the moved bots, the copy is not deleted either");
 
   const w = stuck(t);
   const before = w.fingerprint(), journal = structuredClone(w.journal);
@@ -323,11 +325,13 @@ test("a Cloud that ended before the profile came home gives its copy by the Admi
   assert.equal(stayedProfile(w.journal), "default");
 });
 
-test("past the 30 days with the copy kept for a profile, it looks again hourly, never in a loop, and says why once", async (t) => {
-  const w = stuck(t);
-  const first = await start(w);
-  const second = await start(w);
-  assert.equal(first.forgot + second.forgot, 0);
-  assert.ok(first.timers.length && first.timers.every((ms) => ms >= HOUR), `waits: ${first.timers}`);
-  assert.equal(first.logs.filter((line) => /kept past 30 days/.test(line)).length, 1);
+test("past the 30 days, with a profile holding the bots or none, nothing is deleted and nothing looks again in a loop", async (t) => {
+  for (const w of [stuck(t), stuck(t, { profileBots: ["n1"] })]) {
+    const first = await start(w, { running: null });
+    const second = await start(w, { running: null });
+    assert.equal(first.forgot + second.forgot, 0);
+    assert.ok(first.timers.every((ms) => ms >= HOUR), `waits: ${first.timers}`);
+    assert.equal(w.journal.phase, "done");
+    assert.equal(w.journal.forgot, undefined);
+  }
 });

@@ -6,6 +6,7 @@ import { act, createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { closeEdges, setEdgePin } from "@/lib/edge-pull";
 import type { Bot } from "@/state/store";
 import type { ArrangedBot, PlaceBotRow, PlacesTogetherState } from "@/lib/places-together";
 
@@ -139,6 +140,10 @@ async function htmlWith(ogb: unknown, bots = OWN): Promise<string> {
   root = createRoot(host);
   return html;
 }
+
+// Simple on a desktop pulls the sidebar in from the window's edge; these draw it kept open.
+beforeEach(() => setEdgePin("left", true));
+afterEach(() => closeEdges());
 
 describe("switch off: nothing changes", () => {
   for (const advanced of [false, true]) {

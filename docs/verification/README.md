@@ -85,6 +85,7 @@ Use only mapped, tested commands:
 - [Channels](channels.md)
 - [Automatic thread titles](thread-titles.md)
 - [In-chat team coordination](room-coordination.md)
+- [Scheduled room messages](room-message-routines.md)
 - [Question cards: a teammate's question, in its chat and the person's inbox](question-cards.md)
 - [Chief authority over additional departments](team-access.md)
 - [Engines and Doctor](engines.md)
@@ -130,6 +131,9 @@ The [switchable local environments recipe](local-environments.md) verifies
 creating, switching between and recovering named local environments by hand on
 a packaged desktop install; the control surface cannot drive it, so it is not
 in the map above.
+
+The [Show and tell fixture](point-and-tell.md) checks capture routing, safe retries,
+picture preview and cropping, reply recovery and Stop in an isolated renderer and server.
 
 The [talk shortcut recipe](talk-shortcut.md) checks hold-to-talk from any app, the
 reply box and the Quick asks chat by hand on a packaged side-by-side build; the
@@ -365,6 +369,14 @@ server, with manual steps for real Google access and playback.
 The [DeepSeek speech fixture](deepseek-speech.md) checks the shared DeepSeek
 key, the Stella/Tide choice, WAV synthesis and DeepSeek transcription against an
 offline provider in an isolated server.
+
+The [chat and startup performance checks](chat-performance.md) measure shared
+conversation traversal and indexed helper recovery, with isolated restart, fork
+and composer workflows.
+
+The [cloud idle-memory checks](cloud-idle-memory.md) compare search-worker and
+comparison-cache lifetimes, including constrained Linux measurements and mixed
+chat, search and document-comparison tasks in an isolated fixture.
 
 The [persistence responsiveness benchmark](persistence-performance.md) measures
 synthetic message/log bursts and history scans, with isolated chat, visibility

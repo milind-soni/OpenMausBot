@@ -7,6 +7,7 @@ import type { TurnDigest } from "../shared/digest.ts";
 import { isClientCancellation } from "../shared/client-cancel.ts";
 import { failedTurnCause } from "../shared/failed-turn.ts";
 import type { PlaceRow, PlaceState } from "../shared/place-view.ts";
+import { overtakenQuestions } from "../shared/person-wait.ts";
 import type { ServerTextParams } from "../shared/server-text.ts";
 import type { RoutineRunReport, RoutineRunStatus, RoutineRunTrigger } from "../shared/routines.ts";
 import { classifyToolCall, isReportRoutine, minutesSaved, OUTCOME_CATEGORIES, toolApps, type OutcomeCategory, type OutcomeCounts } from "../shared/today-outcomes.ts";
@@ -45,10 +46,12 @@ interface RunRecord {
 }
 
 export interface TodaySources {
-  bots: ReadonlyArray<{ id: string; threadId: string; tasks?: ReadonlyArray<{ threadId: string }>; modelSelection?: { instanceId: string } }>;
-  groups: ReadonlyArray<{ id: string; threadId: string; tasks?: ReadonlyArray<{ threadId: string }> }>;
+  bots: ReadonlyArray<{ id: string; threadId: string; tasks?: ReadonlyArray<{ threadId: string; closedBy?: unknown }>; modelSelection?: { instanceId: string } }>;
+  groups: ReadonlyArray<{ id: string; threadId: string; tasks?: ReadonlyArray<{ threadId: string; closedBy?: unknown }> }>;
   routines: { listRoutines(): ReadonlyArray<{ botId: string; groupId?: string }>; listRuns(from?: number): readonly RunRecord[] } | null;
   engines: ReadonlyArray<{ instanceId: string; snapshot?: { state: string; authenticated?: boolean } }>;
+  /** Active branch rows for a conversation, used to check whether a question was already replied past. */
+  activePath: (threadId: string) => ReadonlyArray<Parameters<typeof overtakenQuestions>[0][number]>;
   /** Work parked on a question for the person (a NEEDS INPUT line rather than a card); one its requester decides
    * (`decide`) waits on no person. */
   parked: ReadonlyArray<{ id: string; botId: string; threadId: string; question?: string; decide?: unknown; createdAt: number }>;
@@ -78,19 +81,27 @@ type Owner = { botId?: string; groupId?: string };
 type QuestionCard = NonNullable<Parameters<typeof isPersistentQuestionCard>[0]> & {
   requestId?: string; title?: string; subtitle?: string; questionRequest?: QuestionRequestCardData; outboundRequest?: unknown; quotaSwitch?: unknown;
   teamMemoryRequest?: unknown; autoApplied?: boolean;
+  answered?: unknown; dismissed?: boolean; expired?: boolean;
 };
 
-function threadOwners(sources: TodaySources): Map<string, Owner> {
+function threadOwners(sources: TodaySources): { owners: Map<string, Owner>; closed: Set<string> } {
   const owners = new Map<string, Owner>();
+  const closed = new Set<string>();
   for (const bot of sources.bots) {
     owners.set(bot.threadId, { botId: bot.id });
-    for (const task of bot.tasks ?? []) owners.set(task.threadId, { botId: bot.id });
+    for (const task of bot.tasks ?? []) {
+      owners.set(task.threadId, { botId: bot.id });
+      if (task.closedBy) closed.add(task.threadId);
+    }
   }
   for (const group of sources.groups) {
     if (!owners.has(group.threadId)) owners.set(group.threadId, { groupId: group.id });
-    for (const task of group.tasks ?? []) if (!owners.has(task.threadId)) owners.set(task.threadId, { groupId: group.id });
+    for (const task of group.tasks ?? []) {
+      if (!owners.has(task.threadId)) owners.set(task.threadId, { groupId: group.id });
+      if (task.closedBy) closed.add(task.threadId);
+    }
   }
-  return owners;
+  return { owners, closed };
 }
 
 const turnKey = (threadId: string, turnId: string) => `${threadId}\u0000${turnId}`;
@@ -138,7 +149,7 @@ function questionText(card: QuestionCard): string {
 
 export function todayReport(sources: TodaySources, viewer: TodayViewer, requestedSince: number, now = Date.now()): TodayReport {
   const since = Math.min(now, Math.max(requestedSince, now - TODAY_MAX_WINDOW_MS));
-  const owners = threadOwners(sources);
+  const { owners, closed } = threadOwners(sources);
   const seen = (threadId: string | undefined): threadId is string => Boolean(threadId && owners.has(threadId) && viewer.thread(threadId));
 
   const counts: OutcomeCounts = {};
@@ -244,7 +255,7 @@ export function todayReport(sources: TodaySources, viewer: TodayViewer, requeste
     tiles: OUTCOME_CATEGORIES.flatMap((category) => counts[category] ? [{ category, count: counts[category]! }] : []),
     minutesSaved: minutesSaved(counts),
     routines,
-    needsYou: needsYou(sources, viewer, owners, seen, now),
+    needsYou: needsYou(sources, viewer, owners, closed, seen, now),
     lines: finished,
     moreLines: Math.max(0, lines.length - shown.length),
     routineCount: (sources.routines?.listRoutines() ?? []).filter((routine) => viewer.routine(routine)).length,
@@ -253,11 +264,11 @@ export function todayReport(sources: TodaySources, viewer: TodayViewer, requeste
 
 /** What only the person can fix right now, across every conversation the viewer may see. */
 export function needsYouNow(sources: TodaySources, viewer: TodayViewer, now = Date.now()): NeedsYouItem[] {
-  const owners = threadOwners(sources);
-  return needsYou(sources, viewer, owners, (threadId): threadId is string => Boolean(threadId && owners.has(threadId) && viewer.thread(threadId)), now);
+  const { owners, closed } = threadOwners(sources);
+  return needsYou(sources, viewer, owners, closed, (threadId): threadId is string => Boolean(threadId && owners.has(threadId) && viewer.thread(threadId)), now);
 }
 
-function needsYou(sources: TodaySources, viewer: TodayViewer, owners: Map<string, Owner>, seen: (threadId: string | undefined) => threadId is string, now: number): NeedsYouItem[] {
+function needsYou(sources: TodaySources, viewer: TodayViewer, owners: Map<string, Owner>, closed: Set<string>, seen: (threadId: string | undefined) => threadId is string, now: number): NeedsYouItem[] {
   const rows = attentionRows(now - NEEDS_YOU_WINDOW_MS).filter((row) => seen(row.threadId));
   const botOf = (row: AttentionRow) => row.digestBotId ?? row.fromBotId ?? owners.get(row.threadId)?.botId;
   const engineOf = new Map(sources.bots.map((bot) => [bot.id, bot.modelSelection?.instanceId]));
@@ -280,14 +291,22 @@ function needsYou(sources: TodaySources, viewer: TodayViewer, owners: Map<string
     items.set(key, "botIds" in newer ? { ...newer, botIds } as NeedsYouItem : newer);
   };
   const settled = (botId: string, at: number) => (lastTurnByBot.get(botId) ?? -Infinity) > at;
+  const passed = new Map<string, Set<string>>();
+  const overtaken = (threadId: string) => {
+    let set = passed.get(threadId);
+    if (!set) passed.set(threadId, set = overtakenQuestions(sources.activePath(threadId), Boolean(owners.get(threadId)?.groupId)));
+    return set;
+  };
 
   for (const row of rows) {
     if (row.kind === "options") {
       const card = parse<QuestionCard>(row.card);
       const botId = botOf(row);
-      if (!card || !botId || card.outboundRequest || card.quotaSwitch || card.teamMemoryRequest || card.autoApplied) continue;
+      if (!card || !botId || card.answered || card.dismissed || card.expired || card.outboundRequest || card.quotaSwitch || card.teamMemoryRequest || card.autoApplied) continue;
+      if (closed.has(row.threadId)) continue;
       const approval = viewer.asks !== undefined && (card.requestType === "permission" || Boolean(card.tool));
       if (!(approval || isPersistentQuestionCard(card)) || (viewer.asks && !viewer.asks(botId, row.threadId))) continue;
+      if (!approval && overtaken(row.threadId).has(row.id)) continue;
       const earlier = card.requestId ? askedIn.get(card.requestId) : undefined;
       if (earlier && earlier !== `question:${row.threadId}`) items.delete(earlier);
       if (card.requestId) { askedIn.set(card.requestId, `question:${row.threadId}`); requestIn.set(row.threadId, card.requestId); }
@@ -340,7 +359,7 @@ function needsYou(sources: TodaySources, viewer: TodayViewer, owners: Map<string
   }
 
   for (const work of sources.parked) {
-    if (!work.question || work.decide || items.has(`question:${work.threadId}`) || !seen(work.threadId) || (viewer.asks && !viewer.asks(work.botId, work.threadId))) continue;
+    if (!work.question || work.decide || closed.has(work.threadId) || items.has(`question:${work.threadId}`) || !seen(work.threadId) || (viewer.asks && !viewer.asks(work.botId, work.threadId))) continue;
     keep(`question:${work.threadId}`, { kind: "question", id: work.id, at: work.createdAt, botId: work.botId, threadId: work.threadId, text: plainTitle(work.question) });
   }
 
