@@ -588,6 +588,17 @@ describe("CodexDriver turns (fake app-server)", () => {
     expect(calls.some((call: { method: string }) => call.method === "turn/start" || call.method === "thread/start")).toBe(false);
   });
 
+  it("explains an unsupported instruction update even when the current input is the full recovery prompt", async () => {
+    await fx.create({ mode: "instructions-unsupported" });
+    const { turnId } = await fx.instance.adapter.sendTurn({
+      threadId: "t-full-input", text: "go", system: "rules", resumeCursor: "old-session", recoveryText: "go",
+    });
+    await expect(fx.recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId)).resolves.toMatchObject({ ok: true });
+    expect(fx.recorder.events.filter((event) => event.type === "runtime.notice")).toMatchObject([
+      { message: expect.stringContaining("Update Codex") },
+    ]);
+  });
+
   it.each(["instructions-unsupported", "instructions-unknown-variant"])("moves to a fresh session with the full block when native instruction updates are unsupported and recovery text is available (%s)", async (mode) => {
     await fx.create({ mode });
     const dump = join(fx.scratch, "unsupported-recovery.json");

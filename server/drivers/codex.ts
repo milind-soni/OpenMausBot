@@ -1321,7 +1321,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         if (deliverVolatile) promptText = withContextNote(volatileContextNote(promptSplit ? turn.systemVolatile ?? "" : "", hadVolatile), promptText);
         if (deliverRoster) promptText = withContextNote(rosterContextNote(promptSplit ? turn.systemRoster ?? "" : "", hadRoster), promptText);
         emit({ ...base(threadId, turnId), type: "session.started", sessionId: codexThreadId, model: startedModel ?? turn.model ?? null, ...(rebuiltFromReplay || busySession ? { rebuilt: true } : {}) });
-        if (busySession || (rebuiltFromReplay && !coldEphemeral)) emit({ ...base(threadId, turnId), type: "runtime.notice", message: sessionRebuildNotice("Codex", busySession, droppedSession) });
+        if (busySession || droppedSession === "instruction-unsupported" || (rebuiltFromReplay && !coldEphemeral)) emit({ ...base(threadId, turnId), type: "runtime.notice", message: sessionRebuildNotice("Codex", busySession, droppedSession) });
         const turnInput = [
           ...(promptText ? [{ type: "text" as const, text: withTrailingTurnClock(promptText) }] : []),
           ...await codexImageInputs(turn.images),
