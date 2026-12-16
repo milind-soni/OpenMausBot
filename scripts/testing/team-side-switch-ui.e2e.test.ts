@@ -159,6 +159,7 @@ async function openAs(who: keyof typeof tokens, size: readonly [string, string])
     await expect.poll(recipient.side, { timeout: 60_000 }).toBe("me");
     await sender.choose("team");
     await click(sender, '[data-person="ben@acme.test"]');
+    await expect.poll(() => sender.evaluate<boolean>("!!document.querySelector('main[data-direct-messages] textarea')")).toBe(true);
     await send(sender, "Can you check the launch date?");
     await click(recipient, "[data-direct-open]:has([data-direct-unread])");
     await click(recipient, '[data-direct-peer="ada@acme.test"]');
@@ -166,6 +167,10 @@ async function openAs(who: keyof typeof tokens, size: readonly [string, string])
     await send(recipient, "Friday is confirmed.");
     await expect.poll(sender.words, { timeout: 15_000 }).toContain("Friday is confirmed.");
     await sender.shot("direct-chat");
+    await click(sender, 'button[aria-label="New or share"]');
+    await click(sender, "[data-plus-bots]");
+    await click(sender, `[data-team-bot="${scout}"] button:first-child`);
+    await expect.poll(sender.side).toBe("me");
     await sender.close();
     await recipient.close();
   }, hostTimeout(240_000));

@@ -1,5 +1,4 @@
-import { useState } from "react";
-import { DirectMessages } from "./DirectMessages";
+import { DirectList } from "./DirectMessages";
 import { UserPlus } from "lucide-react";
 import { botOwner } from "../../shared/bot-owner";
 import { openAsksOf } from "@/lib/bot-unread";
@@ -69,7 +68,6 @@ export function SidebarPeople(props: { compact: boolean; onOpened?: () => void; 
 }
 
 function People({ team, compact, onOpened, teamSide = true }: { team: TeamPeople; compact: boolean; onOpened?: () => void; teamSide?: boolean }) {
-  const [direct, setDirect] = useState<string | null>(null);
   const store = useStoreRef();
   const showThreads = useShowThreads();
   const meEmail = team.me?.email;
@@ -82,7 +80,6 @@ function People({ team, compact, onOpened, teamSide = true }: { team: TeamPeople
   const inboxThread = inbox?.tasks?.find((task) => task.inbox)?.threadId;
   const waiting = inbox ? openAsksOf(inbox) : 0;
   const open = (person: TeamPerson) => {
-    if (team.directMessages && !person.you) return setDirect(person.email);
     openPerson(person);
     onOpened?.();
   };
@@ -103,8 +100,8 @@ function People({ team, compact, onOpened, teamSide = true }: { team: TeamPeople
     focusComposer();
   };
   const face = compact ? 22 : 26;
-  const messages = team.directMessages && !alone && <DirectMessages people={people} compact={compact} teamSide={teamSide}
-    selection={direct} select={setDirect} mention={person => { openPerson(person); onOpened?.(); }} />;
+  if (team.directMessages && !alone) return <DirectList people={people} compact={compact} teamSide={teamSide}
+    invite={invite} onOpened={onOpened} mention={open} />;
   return <>
     {teamSide && (
     <section aria-label={t("sidebar.people.title")} data-sidebar-people className={cn(compact ? "px-1" : "px-2 pb-1.5 pt-0.5")}>
@@ -142,6 +139,5 @@ function People({ team, compact, onOpened, teamSide = true }: { team: TeamPeople
         )}
       </ul>
     </section>)}
-    {messages}
   </>;
 }

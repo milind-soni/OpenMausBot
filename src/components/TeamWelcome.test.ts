@@ -64,8 +64,15 @@ describe("a new member's first screen in a team", () => {
     expect(container.querySelector("[data-team-private-chats]")?.textContent).toBe("Just me chats are private, even from admins. Direct messages stay between two people. Group chats are shared.");
     expect(teamPrivateChatsLineDue(ACME.id, localStorage), "the first private chat won't say it again").toBe(false);
     // A bot they can only view is not the first chat.
-    const buttons = [...container.querySelectorAll("button")].map((button) => button.textContent);
+    const buttons = [...container.querySelectorAll("button[data-welcome-start], button[data-welcome-start] + button")].map((button) => button.textContent);
     expect(buttons).toEqual(["Start a chat with Support", "Not now"]);
+  });
+
+  it("opens a private chat directly from the welcome", () => {
+    render();
+    container.querySelector<HTMLButtonElement>('[data-team-welcome-person="ada@acme.test"] button')!.click();
+    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "showDirect", peer: "ada@acme.test" });
+    expect(fixture.api).toHaveBeenCalledWith("/api/me/welcome", expect.objectContaining({ method: "PUT" }));
   });
 
   it("takes a new teammate to the assigned thread when there is work waiting", () => {
@@ -73,7 +80,7 @@ describe("a new member's first screen in a team", () => {
       { threadId: "draft", title: "Review the draft", owner: { id: "p", name: "Sam", email: people[0]!.email } },
     ] }];
     render();
-    const action = container.querySelector("button")!;
+    const action = container.querySelector<HTMLButtonElement>("[data-welcome-start]")!;
     expect(action.textContent).toContain("Review the draft");
     action.click();
     expect(fixture.dispatch).toHaveBeenCalledWith({ type: "revealThread", threadId: "draft" });

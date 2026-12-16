@@ -1027,7 +1027,9 @@ started by hand reads *"No AI is connected yet, so nothing can run."*
 
 ## Direct messages and group chats
 
-In the Team sidebar, choose **Direct messages** to find a person by name or email. Messages are plain text.
+Choose a teammate in the Team sidebar or open **Direct messages** to search by name or email.
+Messages open in the main chat area. Drafts stay in memory for each conversation while the app is open.
+Messages are plain text.
 Only the two signed-in members can read them through the app. They have their own history and unread state.
 A message here never starts a bot or joins its context. The live update only signals a change to the participants.
 Search, bot memory, portable workspace backups and transfers omit the text.
@@ -1036,10 +1038,19 @@ The server stores the messages in `team-direct/messages.sqlite` on that Team Clo
 The messages lack end-to-end encryption. A host operator with disk access can read the database. Removing someone from the
 team clears both sides of their direct conversations. An invitation back starts a fresh history.
 
-Choose **New group chat** for work that bots can join. In the app, name the group if you like and choose at
-least one bot. Team group chats created there start with **Bots reply only when @mentioned** checked.
-Clear it to use the usual automatic routing. The group conversation can provide context to a bot when it
-responds. Existing groups keep their reply rules.
+Choose **New group chat** and enter a name to start a people-only group for the whole team.
+Expand **Add bots** while creating a group if it should include bots. In these new groups, use an
+@mention to ask a bot to reply. It can use the group conversation as context. Existing groups keep their reply rules.
+
+Choose **+ → Browse team bots** to search by name, description or department. **Private chat** opens
+your own conversation with the bot. **Shared chat** opens the conversation visible to people with access.
+Viewers can open the shared conversation to read it.
+
+Owners and admins can use **+ → Manage team** to review access by person or bot. When the team has a
+Cloud page, they can also invite people or open the team admin page there. Only owners see the seats link.
+Under **By person**, choose a teammate and change their access to a bot. **Edit and share** lets them
+change the bot and who can use it. Removing a direct grant preserves access from the team, domain or department.
+In Team mode, use Advanced for departments, coordination, templates and imports.
 
 ## One inbox per person
 

@@ -70,10 +70,13 @@ describe("New group chat panel", () => {
     open();
     const name = document.querySelector<HTMLInputElement>('input[type="text"]')!;
     expect(document.activeElement).toBe(name);
-    const create = [...document.querySelectorAll("button")].find(b => b.textContent === "Create people-only group")!;
+    const create = [...document.querySelectorAll("button")].find(b => b.textContent === "Create group chat")!;
     expect(create.disabled).toBe(true);
+    expect(document.querySelector("details")?.open).toBe(false);
     type(name, "Design");
-    flushSync(() => create.click());
+    for (const { init } of composing) press(name, "Enter", init);
+    expect(fixture.dispatch).not.toHaveBeenCalled();
+    press(name, "Enter");
     expect(fixture.dispatch).toHaveBeenCalledWith(expect.objectContaining({
       name: "Design", memberIds: [], peopleOnly: true, setup: { bulletin: "", defaultResponder: { kind: "mentions" } },
     }));
@@ -82,6 +85,7 @@ describe("New group chat panel", () => {
   it("keeps added team bots quiet until mentioned without a routing setting", () => {
     fixture.team = true;
     const { atlas } = open();
+    flushSync(() => document.querySelector("summary")!.click());
     type(document.querySelector('input[type="text"]')!, "  Launch  ");
     flushSync(() => atlas.click());
     expect(document.querySelector('input[type="checkbox"]')).toBeNull();
