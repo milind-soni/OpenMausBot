@@ -424,8 +424,6 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
           const sorting = helpers && plan.batch.length ? await deps.inbox!.triage(plan.batch, deps.dismissedFrom()) : null;
           const unsorted = sorting ? plan.batch.filter((email) => sorting.unsorted.includes(email.id)) : plan.batch;
           if (sorting) {
-            // Sorted with no AI turn: the emails the helper models answered for are judged, and the picks become brief
-            // rows. An email whose decision failed stays unjudged, and the cursor stays back, so the next check reads it.
             report.picked = sorting.picks.flatMap((pick) => {
               const email = plan.batch.find((one) => one.id === pick.id);
               return email ? [{ email, why: pick.why, ...(pick.whyText ? { whyText: pick.whyText } : {}), needsReply: pick.needsReply }] : [];
@@ -438,7 +436,6 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
             if (advanced !== undefined && !heldMail && !unsorted.length) entry.mailCursor = advanced;
           }
           if (helpers && unsorted.length && !aiAllowed) {
-            // The helper models did not answer for this mail and no fenced AI may sort it: it waits for the next check.
             if (!context.hold) unjudged = true;
           } else if (unsorted.length && aiAllowed) {
             items.mail = unsorted;
