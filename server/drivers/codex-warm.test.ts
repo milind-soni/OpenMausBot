@@ -137,6 +137,49 @@ describe("kept Codex app-servers", () => {
     expect(armedIdleCount()).toBe(armedBefore);
   });
 
+  it("holds an idle Codex process through its scheduled compaction, then resumes normal cleanup", async () => {
+    vi.spyOn(procs, "killCliTree").mockImplementation(async (child) => {
+      if (child.exitCode !== null || child.signalCode !== null) return true;
+      const exited = once(child, "exit");
+      child.kill("SIGKILL");
+      await exited;
+      return true;
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const warm = codexWarmSessions<null>("instance-held");
+    const kept = session();
+    const idleMs = sessionIdlePolicy("CODEX").idleMs;
+    warm.keep("held", kept);
+    warm.holdUntil("held", Date.now() + idleMs * 2);
+    vi.advanceTimersByTime(idleMs + 1);
+    expect(warm.has("held")).toBe(true);
+    warm.holdUntil("held", null);
+    vi.advanceTimersByTime(idleMs - 1);
+    expect(warm.has("held")).toBe(true);
+    vi.advanceTimersByTime(1);
+    expect(warm.has("held")).toBe(false);
+    await warm.retired();
+  });
+
+  it("does not retain a hold for a Codex thread with no kept or lent process", async () => {
+    vi.spyOn(procs, "killCliTree").mockImplementation(async (child) => {
+      if (child.exitCode !== null || child.signalCode !== null) return true;
+      const exited = once(child, "exit");
+      child.kill("SIGKILL");
+      await exited;
+      return true;
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const warm = codexWarmSessions<null>("instance-orphan-hold");
+    const kept = session();
+    const idleMs = sessionIdlePolicy("CODEX").idleMs;
+    warm.holdUntil("orphan", Date.now() + idleMs * 2);
+    warm.keep("orphan", kept);
+    vi.advanceTimersByTime(idleMs + 1);
+    expect(warm.has("orphan")).toBe(false);
+    await warm.retired();
+  });
+
   it("refuse an app-server's request while no turn is running, and keep the thread's token total", async () => {
     const warm = codexWarmSessions<null>("instance-c");
     const kept = session();

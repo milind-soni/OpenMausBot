@@ -135,6 +135,17 @@ describe("configuration boundaries", () => {
       expect(() => parseConfigPatch({ context: { replayToolHistory: value } })).toThrow();
     }
   });
+  it("accepts an opt-in Codex idle compaction interval without reloading providers", () => {
+    const context = { codexIdleCompaction: { idleMinutes: 30 } };
+    expect(parseStoredConfig({ context })).toEqual({ context });
+    expect(parseConfigPatch({ context })).toEqual({ context });
+    expect(reloaded({ context })).toEqual([]);
+    for (const idleMinutes of [0, 1.5, 1_441, "10", null]) {
+      expect(() => parseConfigPatch({ context: { codexIdleCompaction: { idleMinutes } } })).toThrow();
+    }
+    expect(() => parseConfigPatch({ context: { codexIdleCompaction: { enabled: true, idleMinutes: 5 } } })).toThrow();
+    expect(parseConfigPatch({ features: { codexIdleCompaction: true } })).toEqual({ features: { codexIdleCompaction: true } });
+  });
   it("keeps Fish Audio and ElevenLabs voice credentials separate", () => {
     const parsed = parseConfigPatch({
       tts: { provider: "fish", key: "eleven-key", fishKey: "fish-key", voice: "fish-voice" },
@@ -1919,6 +1930,16 @@ describe("credential env preference", () => {
     expect(loadConfig().context?.replayToolHistory).toBeUndefined();
     saveConfig({ context: { replayToolHistory: true } });
     expect(loadConfig().context).toEqual({ rebuildBytes: 32_000, replayToolHistory: true });
+  });
+
+  it("persists Codex idle compaction beside other context preferences", () => {
+    saveConfig({ context: { rebuildBytes: 32_000, autoCompact: false } });
+    saveConfig({ features: { codexIdleCompaction: true } });
+    saveConfig({ context: { codexIdleCompaction: { idleMinutes: 15 } } });
+    expect(loadConfig()).toMatchObject({
+      features: { codexIdleCompaction: true },
+      context: { rebuildBytes: 32_000, autoCompact: false, codexIdleCompaction: { idleMinutes: 15 } },
+    });
   });
 
   it("falls back to the config file when the env var is unset (dev mode)", () => {

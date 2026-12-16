@@ -38,9 +38,12 @@ export interface WarmSummaryTarget {
  * turn that begins meanwhile waits for it. `ahead`: an ordinary turn could reach that point, so the summary starts after
  * the pause of a quick reply, and a turn that begins meanwhile is not held up by it. */
 export interface WarmSummaryPlan {
-  way: "native" | "harness";
+  way: "native" | "harness" | "codex-idle";
   soon: boolean;
   ahead?: boolean;
+  idleMs?: number;
+  giveUpMs?: number;
+  keepSession?: boolean;
 }
 
 export type WarmSummaryOutcome = { ok: true } | { ok: false; reason: string; retry?: boolean; /** Nothing was wrong: there was nothing to summarize yet. Noted as skipped, not failed. */ nothingToDo?: boolean };
@@ -60,6 +63,9 @@ export interface WarmSummaryDeps {
   run(target: WarmSummaryTarget, plan: WarmSummaryPlan, control: { signal: AbortSignal; awaited(): boolean; stale(): { reason: string; retry: boolean } | null }): Promise<WarmSummaryOutcome>;
   /** A turn began waiting for the summary being written. */
   waiting?(target: WarmSummaryTarget): void;
+  /** Keep a native process available for an idle compaction, or release it when that work ends. */
+  holdSession?(target: WarmSummaryTarget, until: number | null): void;
+  failed?(target: WarmSummaryTarget, reason: string): void;
   log?(line: string): void;
 }
 
@@ -72,6 +78,7 @@ interface Run {
 interface Pending {
   target: WarmSummaryTarget;
   plan: WarmSummaryPlan;
+  contextTokens?: number;
   turnEndedAt: number;
   dueAt: number | null;
   timer: { cancel(): void } | null;
@@ -87,6 +94,7 @@ export interface WarmSummaryState {
 
 export function createWarmSummary(deps: WarmSummaryDeps) {
   const scale = deps.timeScale && deps.timeScale > 0 && deps.timeScale <= 1 ? deps.timeScale : 1;
+  const scaled = (ms: number) => Math.max(1, Math.round(ms * scale));
   const [idleMs, soonMs, nowMs, retryMs, giveUpMs] = [WARM_SUMMARY_IDLE_MS, WARM_SUMMARY_SOON_MS, WARM_SUMMARY_NOW_MS, WARM_SUMMARY_RETRY_MS, WARM_SUMMARY_GIVE_UP_MS]
     .map((ms) => Math.max(1, Math.round(ms * scale)));
   const pending = new Map<string, Pending>();
@@ -112,6 +120,7 @@ export function createWarmSummary(deps: WarmSummaryDeps) {
     p.timer = null;
     p.dueAt = null;
     if (pending.get(p.target.threadId) === p) pending.delete(p.target.threadId);
+    if (p.plan.keepSession) deps.holdSession?.(p.target, null);
     if (outcome) note(p.target.threadId, outcome);
   };
 
@@ -119,16 +128,24 @@ export function createWarmSummary(deps: WarmSummaryDeps) {
     p.timer?.cancel();
     p.dueAt = deps.now() + ms;
     p.timer = deps.after(ms, () => { void fire(p); });
+    if (p.plan.keepSession) deps.holdSession?.(p.target, p.dueAt + WARM_SUMMARY_TURN_WAIT_MS * 2);
   };
 
   const fire = async (p: Pending): Promise<void> => {
     p.timer = null;
     p.dueAt = null;
     if (disposed || pending.get(p.target.threadId) !== p || p.run) return;
-    if (deps.now() - p.turnEndedAt >= giveUpMs) return drop(p, "skipped: the prompt cache has gone cold");
+    const giveUp = p.plan.giveUpMs === undefined ? giveUpMs : scaled(p.plan.giveUpMs);
+    if (deps.now() - p.turnEndedAt >= giveUp) {
+      if (p.plan.keepSession) {
+        deps.holdSession?.(p.target, null);
+        deps.failed?.(p.target, "the conversation stayed busy past the retry window");
+      }
+      return drop(p, "skipped: retry window expired");
+    }
     const held = deps.hold(p.target);
     if (held) {
-      if (held.retry && deps.now() + retryMs - p.turnEndedAt < giveUpMs) {
+      if (held.retry && deps.now() + retryMs - p.turnEndedAt < giveUp) {
         note(p.target.threadId, `waiting: ${held.reason}`);
         return schedule(p, retryMs);
       }
@@ -140,7 +157,7 @@ export function createWarmSummary(deps: WarmSummaryDeps) {
     run.done = (async () => {
       let outcome: WarmSummaryOutcome;
       try {
-        outcome = await deps.run(p.target, p.plan, { signal: controller.signal, awaited: () => run.awaited, stale: () => deps.now() - p.turnEndedAt >= giveUpMs
+        outcome = await deps.run(p.target, p.plan, { signal: controller.signal, awaited: () => run.awaited, stale: () => deps.now() - p.turnEndedAt >= giveUp
           ? { reason: "the prompt cache has gone cold", retry: false } : deps.hold(p.target) });
       } catch (error) {
         outcome = { ok: false, reason: error instanceof Error ? error.message : String(error) };
@@ -148,9 +165,13 @@ export function createWarmSummary(deps: WarmSummaryDeps) {
       if (p.run === run) p.run = null;
       if (pending.get(p.target.threadId) !== p) return;
       if (outcome.ok) { overtaken.delete(p.target.threadId); return drop(p, "summarized"); }
-      if (outcome.retry && !controller.signal.aborted && deps.now() + retryMs - p.turnEndedAt < giveUpMs) {
+      if (controller.signal.aborted) return drop(p, `abandoned: ${outcome.reason}`);
+      if (outcome.retry && !controller.signal.aborted && deps.now() + retryMs - p.turnEndedAt < giveUp) {
         note(p.target.threadId, `waiting: ${outcome.reason}`);
         return schedule(p, retryMs);
+      }
+      if (p.plan.keepSession && !outcome.nothingToDo) {
+        deps.failed?.(p.target, outcome.reason);
       }
       drop(p, `${controller.signal.aborted ? "abandoned" : outcome.nothingToDo ? "skipped" : "failed"}: ${outcome.reason}`);
     })();
@@ -168,9 +189,10 @@ export function createWarmSummary(deps: WarmSummaryDeps) {
       const plan = deps.plan(target, turn.contextTokens);
       if (!plan?.ahead) overtaken.delete(target.threadId);
       if (!plan) return;
-      const p: Pending = { target, plan, turnEndedAt: deps.now(), dueAt: null, timer: null, run: null };
+      const p: Pending = { target, plan, contextTokens: turn.contextTokens, turnEndedAt: deps.now(), dueAt: null, timer: null, run: null };
       pending.set(target.threadId, p);
-      schedule(p, plan.soon ? nowMs : plan.ahead && !overtaken.has(target.threadId) ? soonMs : idleMs);
+      const delay = plan.idleMs === undefined ? (plan.soon ? nowMs : plan.ahead && !overtaken.has(target.threadId) ? soonMs : idleMs) : scaled(plan.idleMs);
+      schedule(p, delay);
     },
 
     /** A turn began on this conversation: what the summary would cover is no longer the whole of it. */
@@ -183,6 +205,28 @@ export function createWarmSummary(deps: WarmSummaryDeps) {
         p.run.controller.abort();
       }
       if (!p.run) drop(p);
+    },
+
+    codexIdleSettingsChanged(enabled: boolean, idleMs: number): void {
+      for (const p of pending.values()) {
+        if (p.plan.way !== "codex-idle") {
+          if (!enabled || p.run) continue;
+          const plan = deps.plan(p.target, p.contextTokens);
+          if (plan?.way !== "codex-idle") continue;
+          p.plan = plan;
+        }
+        if (!enabled) {
+          if (p.run) {
+            p.run.controller.abort();
+            continue;
+          }
+          drop(p, "cancelled: idle compaction is off");
+          continue;
+        }
+        p.plan.idleMs = idleMs;
+        p.plan.giveUpMs = idleMs + 30 * 60_000;
+        if (!p.run) schedule(p, Math.max(0, p.turnEndedAt + scaled(idleMs) - deps.now()));
+      }
     },
 
     /** Called by a turn's setup before it reads its session: waits for a summary the turn would otherwise write at its start,
@@ -199,6 +243,7 @@ export function createWarmSummary(deps: WarmSummaryDeps) {
         deps.log?.(`warm summary ${threadId}: a turn that does not need it starts now`);
         overtake(p);
         run.controller.abort();
+        if (p.plan.way === "codex-idle" && stillWanted()) await run.done;
         return "abandoned";
       }
       deps.log?.(`warm summary ${threadId}: a turn waits for it`);
@@ -247,6 +292,7 @@ export function createWarmSummary(deps: WarmSummaryDeps) {
       for (const p of pending.values()) {
         p.timer?.cancel();
         p.run?.controller.abort();
+        if (p.plan.keepSession) deps.holdSession?.(p.target, null);
       }
       pending.clear();
     },

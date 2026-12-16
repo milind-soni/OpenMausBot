@@ -321,6 +321,17 @@ describe("Settings → Features", () => {
     expect(featureSwitches()).toEqual({ skillBurger: true, threadTabs: false, suggestedReplies: false });
   });
 
+  it("keeps Codex idle compaction off by default and exposes its interval when enabled", async () => {
+    const { api } = await import("@/state/store");
+    fixture.config = { features: { codexIdleCompaction: false }, codexIdleCompaction: { enabled: false, idleMinutes: 5 } };
+    expect(render("features")).toContain("Compact Codex while idle");
+    expect(render("features")).not.toContain("codex-idle-compaction-minutes");
+    fixture.switches.find((props) => (props as { "data-feature-switch"?: string })["data-feature-switch"] === "codexIdleCompaction")!.onClick!({} as never);
+    expect(api).toHaveBeenCalledWith("/api/config", { method: "PATCH", body: JSON.stringify({ features: { codexIdleCompaction: true } }) });
+    fixture.config = { features: { codexIdleCompaction: true }, codexIdleCompaction: { enabled: true, idleMinutes: 5 } };
+    expect(render("features")).toContain("codex-idle-compaction-minutes");
+  });
+
   it("shows the Skills library switch in Advanced only, off until turned on, and saves it on", async () => {
     const { api } = await import("@/state/store");
     fixture.config = { features: { skillBurger: true, threadTabs: false, skillsLibrary: false } };

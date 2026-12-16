@@ -25,6 +25,7 @@ const quoted = (text: string) => `"${text.length > 160 ? `${text.slice(0, 160)}â
 const nonEmpty = <T extends z.ZodType<object>>(schema: T) => schema.refine((value) => Object.keys(value).length > 0, "name at least one field");
 type BrowserProfileChange = { id?: string; name: string; browser?: "chrome" };
 const imageSlot = z.object({ provider: z.enum(IMAGE_PROVIDERS), model: z.string().trim().max(200).optional() }).strict();
+const codexIdleCompaction = z.object({ enabled: z.boolean(), idleMinutes: z.number().int().min(1).max(24 * 60) }).strict();
 
 export function configEntries(deps: Pick<RegistryDeps, "cfg" | "saveConfig" | "bots" | "call" | "read" | "paused">, writable: (spec: WritableSpec) => SettingEntry): SettingEntry[] {
   const cfg = deps.cfg;
@@ -114,6 +115,14 @@ export function configEntries(deps: Pick<RegistryDeps, "cfg" | "saveConfig" | "b
       synonyms: ["keep warm", "cache", "prompt cache"], value: F.cacheKeepWarm.unwrap(), allowed: '{"enabled":true|false,"windowMinutes"?:15-1440}',
       current: () => cfg().cacheKeepWarm ?? { enabled: false }, patch: (cacheKeepWarm) => ({ cacheKeepWarm }),
       says: ({ enabled, windowMinutes }) => (enabled ? `Keep prompt caches warm for ${windowMinutes ?? DEFAULT_WINDOW_MINUTES} minutes after each turn (spends tokens)` : "Stop keeping prompt caches warm"),
+    }),
+    section({
+      id: "bots.codexIdleCompaction", label: "Codex idle compaction", help: "Compact Codex conversations after they have been idle for a chosen time, keeping the current session.", where: "codex-idle-compaction",
+      synonyms: ["codex", "compact", "compaction", "idle", "automatic compaction"], value: codexIdleCompaction,
+      allowed: '{"enabled":true|false,"idleMinutes":1-1440}',
+      current: () => ({ enabled: cfg().features?.codexIdleCompaction === true, idleMinutes: cfg().context?.codexIdleCompaction?.idleMinutes ?? 5 }),
+      patch: (setting) => ({ features: { codexIdleCompaction: setting.enabled }, context: { codexIdleCompaction: { idleMinutes: setting.idleMinutes } } }),
+      says: ({ enabled, idleMinutes }) => enabled ? `Compact Codex conversations after ${idleMinutes} idle minutes` : "Stop compacting Codex conversations while idle",
     }),
     section({
       id: "bots.teammateSkills", label: "Lead bot can change teammates' skills",

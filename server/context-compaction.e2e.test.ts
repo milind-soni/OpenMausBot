@@ -397,6 +397,21 @@ it("Compact now compacts a Codex conversation in place on its kept process: the 
   await sameThreadAfterCompaction(f);
 }), 90_000);
 
+it("automatically compacts an idle Codex conversation in place and resumes the same thread", () => codexFixture(async f => {
+  const saved = await f.api("/api/config", { features: { codexIdleCompaction: true }, context: { codexIdleCompaction: { idleMinutes: 60 } } }, "PATCH");
+  expect(saved.codexIdleCompaction).toEqual({ enabled: true, idleMinutes: 60 });
+  await f.longConversation();
+  const session = f.cursor();
+  await expect.poll(() => f.calls("thread/compact/start").length, { timeout: 35_000 }).toBe(1);
+  await expect.poll(async () => (await f.engineRows()).length, { timeout: 15_000 }).toBe(1);
+  expect(f.cursor()).toBe(session);
+  expect(await f.folds()).toHaveLength(0);
+  expect((await f.engineRows())[0]).toMatchObject({ kind: "compaction", engineCompaction: true });
+  await f.send("FOURTH after idle compaction");
+  expect(f.cursor()).toBe(session);
+  expect(f.turnTexts()).toHaveLength(4);
+}, { OMB_WARM_SUMMARY_TIME_SCALE: "0.005", OMB_CODEX_SESSION_IDLE_MS: "10000", OMB_CODEX_SESSION_IDLE_MIN_MS: "10000" }), 90_000);
+
 it("books the usage Codex reports for a compaction, and the next turn still counts its own", () => codexFixture(async f => {
   await f.longConversation();
   await f.compact();

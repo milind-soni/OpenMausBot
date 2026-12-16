@@ -86,6 +86,10 @@ function setup(overrides: Partial<WarmSummaryHostDeps> = {}, options: { tokens?:
     store: store as unknown as WarmSummaryHostDeps["store"],
     instance: (id) => (id === "claude" ? { adapter } : undefined),
     enabled: () => true,
+    codexIdleCompaction: () => ({ enabled: false, idleMinutes: 5 }),
+    compactAtSet: () => false,
+    resumesSession: () => true,
+    selectionNow: () => ({ instanceId: "claude", model: "m" }),
     nativeCompactAt: () => 200_000,
     busy: () => false,
     memoryShort: () => false,
@@ -355,6 +359,79 @@ describe("warm summaries for a Claude conversation", () => {
     f.finishTurn();
     await f.advance(WARM_SUMMARY_IDLE_MS);
     expect(f.fold).toHaveBeenCalledWith({ threadId: "t1", botId: "b1", instanceId: "claude" }, expect.any(AbortSignal));
+  });
+
+  it("uses the configured idle interval for Codex, retries a retained-session refusal, and records native compaction", async () => {
+    const holdSession = vi.fn();
+    const compactSession = vi.fn(async () => ({ ok: true, usage: null, model: "m" } as EngineCompactResult));
+    compactSession.mockResolvedValueOnce({ ok: false, reason: "no kept Codex process holds this session" });
+    const f = setup({
+      codexIdleCompaction: () => ({ enabled: true, idleMinutes: 15 }),
+      selectionNow: () => ({ instanceId: "claude", model: "m" }),
+      instance: (id) => id === "claude" ? { driverKind: "codex", adapter: { compactSession, holdSession } } : undefined,
+    });
+    f.finishTurn();
+    expect(holdSession).toHaveBeenCalledWith("t1", f.now() + 15 * 60_000 + 2 * 3 * 60_000);
+    await f.advance(15 * 60_000 - 1);
+    expect(compactSession).not.toHaveBeenCalled();
+    await f.advance(1);
+    expect(compactSession).toHaveBeenCalledOnce();
+    await f.advance(WARM_SUMMARY_RETRY_MS);
+    expect(compactSession).toHaveBeenCalledTimes(2);
+    expect(compactSession).toHaveBeenLastCalledWith("t1", expect.objectContaining({ botId: "b1", session: "live-session", model: "m" }));
+    expect(f.task.resumeCursors.claude).toBe("live-session");
+    expect(f.task.lastContextModel).toBeUndefined();
+    expect(f.appended).toEqual([{ role: "bot", kind: "compaction", engineCompaction: true }]);
+    expect(f.bookEngineCompact).toHaveBeenCalledWith({ threadId: "t1", botId: "b1", instanceId: "claude" }, { ok: true, usage: null, model: "m" });
+    expect(holdSession).toHaveBeenLastCalledWith("t1", null);
+  });
+
+  it("does not compact an old Codex session when the next turn would not resume it", async () => {
+    const compactSession = vi.fn(async () => ({ ok: true, usage: null, model: "m" } as EngineCompactResult));
+    const f = setup({
+      codexIdleCompaction: () => ({ enabled: true, idleMinutes: 5 }),
+      resumesSession: () => false,
+      selectionNow: () => ({ instanceId: "claude", model: "m" }),
+      instance: (id) => id === "claude" ? { driverKind: "codex", adapter: { compactSession } } : undefined,
+    });
+    f.finishTurn();
+    await f.advance(WARM_SUMMARY_IDLE_MS);
+    expect(compactSession).not.toHaveBeenCalled();
+    expect(f.fold).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the context reading and omits a completion note when Codex's selected model changes during compaction", async () => {
+    let model = "m";
+    const compactSession = vi.fn(async () => {
+      model = "new-model";
+      return { ok: true, usage: null, model: "m" } as EngineCompactResult;
+    });
+    const f = setup({
+      codexIdleCompaction: () => ({ enabled: true, idleMinutes: 5 }),
+      selectionNow: () => ({ instanceId: "claude", model }),
+      instance: (id) => id === "claude" ? { driverKind: "codex", adapter: { compactSession } } : undefined,
+    });
+    f.finishTurn();
+    await f.advance(5 * 60_000);
+    expect(compactSession).toHaveBeenCalledOnce();
+    expect(f.bookEngineCompact).toHaveBeenCalledOnce();
+    expect(f.task.lastContextModel).toBe("claude:m");
+    expect(f.appended).toEqual([]);
+    expect(f.host.state("t1")?.last?.outcome).toContain("skipped");
+  });
+
+  it("keeps the existing fold when a Codex compact-at threshold is set", async () => {
+    const compactSession = vi.fn(async () => ({ ok: true, usage: null, model: "m" } as EngineCompactResult));
+    const f = setup({
+      codexIdleCompaction: () => ({ enabled: true, idleMinutes: 5 }),
+      compactAtSet: () => true,
+      selectionNow: () => ({ instanceId: "claude", model: "m" }),
+      instance: (id) => id === "claude" ? { driverKind: "codex", adapter: { compactSession } } : undefined,
+    });
+    f.finishTurn();
+    await f.advance(WARM_SUMMARY_IDLE_MS);
+    expect(compactSession).not.toHaveBeenCalled();
+    expect(f.fold).toHaveBeenCalledOnce();
   });
 
   it("notes a fold that found nothing to summarize as skipped, not failed", async () => {

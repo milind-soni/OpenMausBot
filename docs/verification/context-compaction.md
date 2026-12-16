@@ -171,6 +171,66 @@ The times are kept in
 model runs: whether a real Claude Code honours `--fork-session` for
 `/compact` in print mode is checked only by the fake.
 
+## Configurable Codex idle compaction
+
+**Settings → Features → Compact Codex while idle** enables native compaction
+after a completed reply has been idle for the chosen interval. The switch is
+off by default. **Compact after** appears when it is enabled, defaults to five
+minutes, and offers intervals from one minute to 24 hours. The API accepts any
+whole number of minutes in that range.
+
+The saved settings are additive fields in config.json.
+
+```json
+{
+  "features": { "codexIdleCompaction": true },
+  "context": { "codexIdleCompaction": { "idleMinutes": 5 } }
+}
+```
+
+`PATCH /api/config` accepts the same fields. `GET /api/config` reports
+`codexIdleCompaction` with the saved `enabled` flag and `idleMinutes`.
+The app settings entry `bots.codexIdleCompaction` accepts both values together.
+Saving the interval reschedules pending compaction from the last reply's
+completion time. Switching it off cancels pending or running idle compaction.
+
+For a direct Codex conversation, the host keeps the completed turn's native
+process available through the configured interval, including intervals longer
+than its ordinary idle lifetime. At the deadline it uses the same
+`thread/compact/start` path as **Compact now**, with the same account, config,
+provider and session checks. The next turn must still be able to resume that
+session. Successful compaction retains the native thread ID and records the
+engine's compaction note and reported usage. The next message continues on
+that thread. The model call counts toward Codex usage.
+
+A new message cancels the countdown. If compaction is already running, the
+next turn cancels it and waits for that operation to release its session. A
+later completed reply arms a fresh countdown. Each idle period runs at most
+one successful compaction. Temporary busy or retained-process failures retry
+every two minutes for up to 30 minutes beyond the original interval. A final
+failure adds a brief activity line and releases the idle-process hold.
+
+The existing warm-summary admission checks also apply, including queued
+messages, teammate work, waits, due routines, memory pressure and the spend
+limit. `context.autoCompact: false` and `OMB_WARM_SUMMARY=0` disable idle
+compaction. With `context.compactAt` set, the existing fold handles automatic
+compaction. A server restart clears the in-memory countdown, and a later
+completed reply can arm it again.
+
+```sh
+pnpm exec vitest run server/config.test.ts server/warm-summary.test.ts server/host/warm-summary-host.test.ts server/host/warm-summary-config.test.ts server/drivers/codex-warm.test.ts
+pnpm exec vitest run src/components/CodexIdleCompactionSettings.test.ts src/components/settings/SettingsWindow.test.ts
+OMB_VITEST_E2E=1 pnpm exec vitest run server/context-compaction.e2e.test.ts -t "automatically compacts an idle Codex|Compact now compacts a Codex conversation in place"
+```
+
+The isolated API fixture configures a 60-minute interval at a 1/200 time
+scale and a ten-second native idle lifetime. It proves that the kept process
+survives until the configured deadline, compacts once on the original native
+thread, and takes the next message on that same thread. Unit tests cover
+interval changes, cancellation, retry, session checks and release of the hold.
+The renderer tests check the switch and interval markup. The fixture uses a
+fake Codex app-server. Live-model summary quality needs separate evaluation.
+
 ## The engine's own count of the window
 
 `POST /api/bots/:id/context` with `{ "threadId": "owned-thread-id" }` asks the

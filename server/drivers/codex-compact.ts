@@ -34,6 +34,13 @@ export interface CodexCompactDeps<Carried> {
   providerOf: (model: string | null | undefined) => string | null;
 }
 
+export function codexCompactAdapter<Carried>(deps: CodexCompactDeps<Carried>) {
+  return {
+    compactSession: codexCompactSession(deps),
+    holdSession: (threadId: string, until: number | null) => deps.warm.holdUntil(threadId, until),
+  };
+}
+
 function changedOutside<Carried>(session: KeptCodex<Carried>): string | null {
   let was: Record<string, unknown>;
   try { was = JSON.parse(session.contract); } catch { return "contract"; }

@@ -70,6 +70,85 @@ describe("warm summary scheduling", () => {
     expect(warm.state("t1")).toMatchObject({ running: false, last: { outcome: "summarized" } });
   });
 
+  it("uses the configured Codex idle interval, holds its session, and releases it after one compaction", async () => {
+    const held: Array<number | null> = [];
+    const plan: WarmSummaryPlan = { way: "codex-idle", soon: false, idleMs: 60_000, giveUpMs: 90 * 60_000, keepSession: true };
+    const { time, warm, runs } = setup({ holdSession: (_target, until) => { held.push(until); } }, plan);
+    warm.turnCompleted(target, { ok: true });
+    expect(held).toEqual([time.now() + 60_000 + 2 * 3 * 60_000]);
+    await time.advance(59_999);
+    expect(runs).toHaveLength(0);
+    await time.advance(1);
+    expect(runs).toHaveLength(1);
+    runs[0]!.finish({ ok: true });
+    await time.advance(0);
+    expect(held.at(-1)).toBeNull();
+    expect(warm.state("t1")).toMatchObject({ last: { outcome: "summarized" } });
+  });
+
+  it("scales a custom idle interval in isolated fixtures", async () => {
+    const plan: WarmSummaryPlan = { way: "codex-idle", soon: false, idleMs: 60_000, giveUpMs: 30 * 60_000, keepSession: true };
+    const { time, warm, runs } = setup({ timeScale: 0.01 }, plan);
+    warm.turnCompleted(target, { ok: true });
+    await time.advance(599);
+    expect(runs).toHaveLength(0);
+    await time.advance(1);
+    expect(runs).toHaveLength(1);
+  });
+
+  it("waits for an in-flight Codex compaction to release its session before a new turn starts", async () => {
+    const held: Array<number | null> = [];
+    const plan: WarmSummaryPlan = { way: "codex-idle", soon: false, idleMs: 60_000, giveUpMs: 30 * 60_000, keepSession: true };
+    const { time, warm, runs } = setup({ holdSession: (_target, until) => { held.push(until); } }, plan);
+    warm.turnCompleted(target, { ok: true });
+    await time.advance(60_000);
+    const beforeTurn = warm.beforeTurn("t1");
+    expect(runs[0]!.signal.aborted).toBe(true);
+    let settled = false;
+    void beforeTurn.then(() => { settled = true; });
+    await time.advance(0);
+    expect(settled).toBe(false);
+    runs[0]!.finish({ ok: false, reason: "stopped" });
+    expect(await beforeTurn).toBe("abandoned");
+    expect(held.at(-1)).toBeNull();
+  });
+
+  it("reschedules pending Codex work when the idle interval changes and releases it when disabled", async () => {
+    const held: Array<number | null> = [];
+    const plan: WarmSummaryPlan = { way: "codex-idle", soon: false, idleMs: 60_000, giveUpMs: 30 * 60_000, keepSession: true };
+    const { time, warm, runs } = setup({ holdSession: (_target, until) => { held.push(until); } }, plan);
+    warm.turnCompleted(target, { ok: true });
+    await time.advance(30_000);
+    warm.codexIdleSettingsChanged(true, 120_000);
+    expect(held.at(-1)).toBe(time.now() + 90_000 + 2 * 3 * 60_000);
+    await time.advance(89_999);
+    expect(runs).toHaveLength(0);
+    await time.advance(1);
+    expect(runs).toHaveLength(1);
+    warm.codexIdleSettingsChanged(false, 120_000);
+    expect(runs[0]!.signal.aborted).toBe(true);
+    expect(warm.state("t1")?.running).toBe(true);
+    runs[0]!.finish({ ok: false, reason: "stopped" });
+    await time.advance(0);
+    expect(held.at(-1)).toBeNull();
+    expect(warm.state("t1")?.last?.outcome).toContain("abandoned");
+  });
+
+  it("switches an already idle conversation to Codex compaction when enabled", async () => {
+    let plan: WarmSummaryPlan = { way: "harness", soon: false };
+    const codexPlan: WarmSummaryPlan = { way: "codex-idle", soon: false, idleMs: 60_000, giveUpMs: 30 * 60_000, keepSession: true };
+    const { time, warm, runs } = setup({ plan: () => plan }, plan);
+    warm.turnCompleted(target, { ok: true, contextTokens: 150_000 });
+    await time.advance(30_000);
+    plan = codexPlan;
+    warm.codexIdleSettingsChanged(true, 60_000);
+    expect(warm.state("t1")?.plan.way).toBe("codex-idle");
+    await time.advance(29_999);
+    expect(runs).toHaveLength(0);
+    await time.advance(1);
+    expect(runs).toHaveLength(1);
+  });
+
   it("notes a summary with nothing to do as skipped, not failed", async () => {
     const { time, warm, runs } = setup();
     warm.turnCompleted(target, { ok: true, contextTokens: 150_000 });

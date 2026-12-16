@@ -267,16 +267,30 @@ const keepEnabled = (): boolean => process.env.OMB_CODEX_SESSION_KEEP !== "0";
  */
 export function codexWarmSessions<Carried>(instanceId: string) {
   const policy = sessionIdlePolicy("CODEX");
-  interface Entry { session: KeptCodex<Carried>; idleTimer: ReturnType<typeof setTimeout>; reread: Promise<void> }
+  interface Entry { session: KeptCodex<Carried>; idleTimer: ReturnType<typeof setTimeout> | null; reread: Promise<void> }
   const kept = new Map<string, Entry>();
+  const heldUntil = new Map<string, number>();
   interface Loan { session: KeptCodex<Carried>; invalidated: boolean; ending?: Promise<void> }
   const lent = new Map<string, Loan>();
   const stopping = new Set<Promise<unknown>>();
   const lentEndings = new Set<Promise<void>>();
   let closing = 0;
   const idleKey = (threadId: string) => `${instanceId}\0${threadId}`;
+  const arm = (threadId: string, entry: Entry): void => {
+    stopIdleClose(idleKey(threadId), entry.idleTimer);
+    const hold = heldUntil.get(threadId) ?? 0;
+    const delay = Math.max(engineIdleMs(threadId, policy), hold - Date.now() + policy.minimumMs);
+    entry.idleTimer = armIdleClose(idleKey(threadId), delay, {
+      close: () => void close(threadId, "idle"),
+      idle: () => kept.get(threadId) === entry,
+      held: () => (heldUntil.get(threadId) ?? 0) > Date.now(),
+      threadId,
+      policy,
+    });
+  };
 
   const forget = (threadId: string, why: string, contractChanged?: string[]) => {
+    heldUntil.delete(threadId);
     const entry = kept.get(threadId);
     if (!entry) return null;
     kept.delete(threadId);
@@ -325,17 +339,9 @@ export function codexWarmSessions<Carried>(instanceId: string) {
     const { connection } = session;
     connection.detach();
     connection.nativeThreadId = session.nativeThreadId;
-    const entry: Entry = {
-      session,
-      reread,
-      idleTimer: armIdleClose(idleKey(threadId), engineIdleMs(threadId, policy), {
-        close: () => void close(threadId, "idle"),
-        idle: () => kept.get(threadId)?.session === session,
-        threadId,
-        policy,
-      }),
-    };
+    const entry: Entry = { session, reread, idleTimer: null };
     kept.set(threadId, entry);
+    arm(threadId, entry);
     connection.exitedIdle = () => {
       if (kept.get(threadId) === entry && forget(threadId, "exited while idle")) void end(session);
     };
@@ -364,6 +370,7 @@ export function codexWarmSessions<Carried>(instanceId: string) {
       const { session } = entry;
       if (session.connection.alive && session.contract === contract && session.nativeThreadId === nativeThreadId) {
         kept.delete(threadId);
+        heldUntil.delete(threadId);
         stopIdleClose(idleKey(threadId), entry.idleTimer);
         return session;
       }
@@ -404,6 +411,13 @@ export function codexWarmSessions<Carried>(instanceId: string) {
     },
 
     close,
+
+    holdUntil(threadId: string, until: number | null): void {
+      if (until === null || until <= Date.now() || (!kept.has(threadId) && !lent.has(threadId))) heldUntil.delete(threadId);
+      else heldUntil.set(threadId, until);
+      const entry = kept.get(threadId);
+      if (entry) arm(threadId, entry);
+    },
 
     /** The first termination attempt of every ending has settled, so a new process may load a native thread. A lent
      * process's retries are not waited for here: `closeAll` and the lease's `discard` wait for those. */

@@ -360,7 +360,9 @@ export interface ProviderAdapter {
     hold(threadId: ThreadId, until: number | null): boolean;
     compact?(threadId: ThreadId, options: { instructions: string; session?: string; signal?: AbortSignal }): Promise<IdleCompactResult>;
   };
-  /** The engine's own compaction of this thread's native session, in place, asked for by the person. `session` is the
+  /** Keep this thread's idle native process through a scheduled operation; null releases the hold. */
+  holdSession?(threadId: ThreadId, until: number | null): void;
+  /** The engine's own compaction of this thread's native session, in place, requested by the person or an idle setting. `session` is the
    * resume cursor the host holds, `model` the selection the next turn would run on, and `selectionNow` the instance and model read again
    * when the engine is about to be asked. Only a kept engine process that is
    * still on that session takes it: otherwise `ok` is false and nothing was sent to the engine. `usage` is null when the
