@@ -387,19 +387,23 @@ describe("a reply's Markdown while it streams", () => {
     whole(text);
   });
 
-  it.each(["\n", "\r\n"])("keeps the list after an orphan fence as %j arrives one character at a time", async (eol) => {
+  it.each(["\n", "\r\n"])("keeps the visible list when a chunk splits the blank line before a display with %j", async (eol) => {
     await ensureChatKatex();
-    const prefix = "$$\nx\n\n- first item\n- second item\n\n".replaceAll("\n", eol);
-    const start = "$$" + eol + "z" + eol + "$$";
-    for (let i = 0; i <= start.length; i++) {
-      const suffix = start.slice(0, i);
-      draw(prefix + suffix, true);
-      const items = Array.from(host.querySelectorAll("li"), (node) => node.textContent);
-      expect.soft(items, JSON.stringify(suffix)).toEqual(["first item", "second item"]);
+    const list = ["$$", "x", "", "- first item", "- second item"].join(eol);
+    const gap = eol + eol;
+    const display = ["$$", "z", "$$"].join(eol);
+    const items = () => Array.from(host.querySelectorAll("li"), (node) => node.textContent);
+    const expected = ["first item", "second item"];
+    for (let cut = 0; cut <= gap.length; cut++) {
+      draw(list + gap.slice(0, cut), true);
+      expect(items()).toEqual(expected);
+      for (let i = 1; i <= display.length; i++) {
+        draw(list + gap + display.slice(0, i), true);
+        expect.soft(items(), `cut ${cut}, display length ${i}`).toEqual(expected);
+      }
+      expect(host.querySelector(".katex-display annotation")?.textContent?.trim()).toBe("z");
+      whole(list + gap + display);
     }
-    const text = prefix + start;
-    expect(host.querySelector(".katex-display annotation")?.textContent?.trim()).toBe("z");
-    whole(text);
   });
 
   it.each([
