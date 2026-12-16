@@ -3,6 +3,7 @@
 // v0.6.4. A default install takes no key on these routes or on the OpenAI-compatible ones under /v1.
 import type { LocalModel, LocalModelThinking as OllamaThinking, OllamaState, OllamaStatus } from "../../shared/local-model.ts";
 import { isContextName } from "./ollama-context.ts";
+import { JSON_BODY_LIMIT_BYTES, readBoundedJson } from "./openai-chat-fetch.ts";
 
 export const OLLAMA_PORT = "11434";
 /** Where `ollama serve` listens unless OLLAMA_HOST says otherwise. */
@@ -124,9 +125,9 @@ export async function probeOllama(url: string, options: ProbeOptions = {}): Prom
   try {
     const [tags, about] = await Promise.all([
       ask("/api/tags"),
-      ask("/api/version").then((response) => response.ok ? response.json() : null).catch(() => null),
+      ask("/api/version").then((response) => response.ok ? readBoundedJson(response, JSON_BODY_LIMIT_BYTES) : null).catch(() => null),
     ]);
-    models = tags.ok ? ollamaTags(await tags.json().catch(() => null)) : null;
+    models = tags.ok ? ollamaTags(await readBoundedJson(tags, JSON_BODY_LIMIT_BYTES).catch(() => null)) : null;
     version = text((about as { version?: unknown } | null)?.version);
   } catch (error) {
     if (nobodyListening(error)) return { state: "not-running", url: origin, models: [] };
@@ -141,7 +142,7 @@ export async function probeOllama(url: string, options: ProbeOptions = {}): Prom
       try {
         const response = await ask("/api/show", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model: model.name }) });
         if (!response.ok) return model;
-        const show: unknown = await response.json();
+        const show: unknown = await readBoundedJson(response, JSON_BODY_LIMIT_BYTES);
         return answersChats(show) ? { ...model, ...showCapabilities(show) } : null;
       } catch {
         return model;

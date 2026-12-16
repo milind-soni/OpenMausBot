@@ -513,7 +513,10 @@ describe("the Automations list switch", () => {
       type("nothing like this");
       expect(shown()).toEqual([]);
       expect(container.querySelector("[data-automations-no-match]")!.textContent).toBe("No automations match “nothing like this”.");
-      type("");
+      flushSync(() => search()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, isComposing: true })));
+      expect(search()!.value).toBe("nothing like this");
+      flushSync(() => search()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+      expect(search()!.value).toBe("");
       expect(shown()).toHaveLength(9);
       expect(container.querySelector("[data-automations-no-match]")).toBeNull();
     });
