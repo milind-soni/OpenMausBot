@@ -15,7 +15,7 @@ import { closeSync, existsSync, readdirSync, readFileSync, realpathSync } from "
 import type { Readable, Writable } from "node:stream";
 import { basename, dirname, join, resolve } from "node:path";
 import { botBox, type WrappedSpawn } from "./bot-box/box.ts";
-import { type BoxRequest, under } from "./bot-box/plan.ts";
+import { type BoxRequest, isTurnProjectFolder } from "./bot-box/plan.ts";
 import { homeProgramsDistrusted, serverMayRunFrom, serverPath } from "./bot-box/program-trust.ts";
 import { engineMemory } from "./engine-memory.ts";
 import { engineOwners } from "./engine-owners.ts";
@@ -359,9 +359,9 @@ export function boxedSpawn(resolved: ResolvedSpawn, opts: CliSpawnOptions, owner
 function projectFolderTurn(cwd: string | undefined): { botId: string; conversationFolder: string } | null {
   const dataDir = botBox.startOptions()?.dataDir, turn = currentTurn();
   if (!cwd || !dataDir || !turn?.botId) return null;
-  const full = resolve(cwd), workspaces = join(resolve(dataDir), "workspaces"), conversations = join(resolve(dataDir), "task-workspaces");
-  if (under(full, conversations) || (dirname(full) === workspaces && basename(full) !== turn.botId) || full === workspaces) return null;
-  return { botId: turn.botId, conversationFolder: join(conversations, turn.botId, turn.threadId) };
+  const root = resolve(dataDir);
+  if (!isTurnProjectFolder(resolve(cwd), root, turn.botId)) return null;
+  return { botId: turn.botId, conversationFolder: join(root, "task-workspaces", turn.botId, turn.threadId) };
 }
 
 /** What the audience rule gives a box in `cwd` now, as a key (null off a team or with the box off): a process kept
@@ -374,17 +374,14 @@ export function boxAudienceKey(cwd: string): string | null {
 
 /** What a process several conversations share must be boxed with to serve `cwd` (null with the box off): all of the bot's
  * conversation folders for a conversation folder (task-workspaces/<bot>/<thread>, BoxRequest.botThreads), on a Team
- * Cloud only those its audience may read (BoxAudience.threads), else `cwd`. */
+ * Cloud only those its audience may read (BoxAudience.threads), or a project folder and its turn's conversation. */
 export function sharedBoxScope(cwd: string): string | null {
   if (!botBox.enabled()) return null;
-  const parent = dirname(resolve(cwd));
-  if (basename(dirname(parent)) !== "task-workspaces") {
-    // Another bot's turn in the same project folder has that bot's folder in its box, so it never shares this process;
-    // nor does another conversation's turn in the bot's own folder, whose box has only its own conversation's uploads.
-    const turn = projectFolderTurn(cwd);
-    if (!turn) return resolve(cwd);
-    return `${resolve(cwd)}#${basename(resolve(cwd)) === turn.botId ? turn.conversationFolder : turn.botId}`;
-  }
+  const full = resolve(cwd), turn = projectFolderTurn(cwd);
+  // A project box mounts only the starting conversation's uploads, even for two chats with the same bot.
+  if (turn) return `${full}#${turn.conversationFolder}`;
+  const parent = dirname(full);
+  if (basename(dirname(parent)) !== "task-workspaces") return full;
   const threadId = engineHomes.thread(), conversationBot = engineHomes.bot();
   const threads = botBox.sharedThreadsKey({ cwd, ...(threadId ? { threadId } : {}), ...(conversationBot ? { conversationBot } : {}) });
   return threads ? `${parent}#${createHash("sha256").update(threads).digest("hex").slice(0, 16)}` : parent;

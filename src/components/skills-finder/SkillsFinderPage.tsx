@@ -852,6 +852,7 @@ export function SkillsFinderPage({ initialBotId }: { initialBotId?: string | nul
               onClearStartEditing={() => setStartEditingNew(false)}
               onSelectFile={setSelectedFile}
               onToggleEnabled={(skill) => void toggleSkill(skill)}
+              onSaveError={setStatusError}
               onSaveFile={async (skill, path, content) => {
                 await writeSkillFileApi(skill.id, path, content);
                 await refresh();

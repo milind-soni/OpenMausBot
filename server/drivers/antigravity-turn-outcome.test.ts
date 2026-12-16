@@ -14,7 +14,7 @@ import type { ProviderInstance } from "../contracts.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { recordEvents } from "../testing/events.ts";
 import { antigravityTokenPath } from "./antigravity-acp.ts";
-import { antigravityHarnessFailure, antigravityLimitFacts, antigravityQuotaFamily, antigravityTurnFailure, watchAntigravityPromptOutcome } from "./antigravity-turn-outcome.ts";
+import { antigravityAllowanceLabel, antigravityHarnessFailure, antigravityLimitFacts, antigravityQuotaFamily, antigravityTurnFailure, watchAntigravityPromptOutcome } from "./antigravity-turn-outcome.ts";
 import { AntigravityDriver } from "./antigravity.ts";
 
 const USER_INPUT = 14;
@@ -242,6 +242,21 @@ describe("watchAntigravityPromptOutcome", () => {
       .toMatchObject({ acpUsageLimit: false, acpSessionFailure: true, message: expect.stringContaining("temporary server problem (HTTP 502") });
   });
 
+  it("names the allowance that ran out, not the whole Antigravity account", () => {
+    const step = (text: string) => ({ type: ERROR_MESSAGE, payload: new TextEncoder().encode(text), reachedModel: false });
+    const shared = antigravityTurnFailure(NAME, "end_turn", step(QUOTA_ERROR), 0, "UTC", "claude-sonnet-5-5")!;
+    expect(shared).toMatchObject({ acpUsageLimit: true, facts: { limitResetsAt: 3_600_000, text: { key: "chat.notice.usageLimitAllowanceResets",
+      params: expect.objectContaining({ provider: NAME, allowance: "Claude and GPT models" }) } } });
+    expect(shared.message).toMatch(/^Your Claude and GPT models usage limit is used up on Google Gemini \(Antigravity\)\. It resets .+ \(UTC\)\. This limit belongs to Claude and GPT models, not your MausBot plan\. Until then, switch this bot to another AI\.$/);
+    expect(antigravityTurnFailure(NAME, "end_turn", step(QUOTA_ERROR), 0, "UTC", "gemini-4-neon")).toMatchObject({ facts: { text: { key: "chat.notice.usageLimitAllowanceResets",
+      params: expect.objectContaining({ allowance: "Gemini Models" }) } } });
+    expect(antigravityAllowanceLabel("gemini-4-argon")).toBe("Gemini Argon models");
+    expect(antigravityAllowanceLabel("gemini-4-carbon")).toBe("Gemini Carbon models");
+    expect(antigravityAllowanceLabel(undefined)).toBeUndefined();
+    expect(antigravityHarnessFailure(NAME, "RESOURCE_EXHAUSTED (code 429): Quota exceeded. reason:QUOTA_EXHAUSTED quotaResetDelay:38m0s]", 0, "gpt-6"))
+      .toMatchObject({ facts: { text: { key: "chat.notice.usageLimitAllowanceResets", params: expect.objectContaining({ allowance: "Claude and GPT models" }) } } });
+  });
+
   it("gives no failure for a session id that is no file name, a missing profile, or a log replaced during the prompt", async () => {
     const { directory, conversations } = profile();
     expect(await (await watchAntigravityPromptOutcome(NAME, directory, "../escape"))({ stopReason: "end_turn" })).toBeUndefined();
@@ -289,10 +304,11 @@ describe("an Antigravity turn whose reply was an upstream failure", () => {
     const { turnId } = await created.adapter.sendTurn({ threadId: "quota", text: "hello", model: "gemini-3.8-flash", approvalMode: "full", cwd: directory });
     await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
     const events = recorder.events.filter((event) => event.turnId === turnId);
-    const error = events.find((event) => event.type === "runtime.error") as { message: string; limit?: string; limitModels?: string[]; limitResetsAt?: number; text?: { key: string } };
-    expect(error.message).toMatch(/ usage limit is used up\. It resets .+\. This is .+'s limit, not your MausBot plan\. Until then, switch this bot to another AI\.$/);
+    const error = events.find((event) => event.type === "runtime.error") as { message: string; limit?: string; limitModels?: string[]; limitResetsAt?: number; text?: { key: string; params?: Record<string, unknown> } };
+    expect(error.message).toMatch(/^Your Gemini Models usage limit is used up on Google Gemini \(Antigravity\)\. It resets .+\. This limit belongs to Gemini Models, not your MausBot plan\. Until then, switch this bot to another AI\.$/);
     // The quota is that model family's, not the account's: the account's other models are not held.
-    expect(error).toMatchObject({ limit: "model", limitModels: expect.arrayContaining(["gemini-3.8-flash"]), text: { key: "chat.notice.usageLimitResets" } });
+    expect(error).toMatchObject({ limit: "model", limitModels: expect.arrayContaining(["gemini-3.8-flash"]), text: { key: "chat.notice.usageLimitAllowanceResets",
+      params: expect.objectContaining({ provider: NAME, allowance: "Gemini Models" }) } });
     expect(error.limitModels!.every((model) => model.startsWith("gemini-"))).toBe(true);
     expect(error.limitResetsAt).toBeGreaterThanOrEqual(before + 3_600_000);
     expect(error.limitResetsAt).toBeLessThanOrEqual(Date.now() + 3_600_000);

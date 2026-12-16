@@ -11,7 +11,7 @@ import { useStoreDispatch } from "@/state/store-select";
 import { checkBackWhen } from "../CheckBackLine";
 import { ListHeading, panelCardSurfaceCls, RowIcon, rowCls, RowText } from "./rows";
 
-const KINDS = {
+export const PENDING_KINDS = {
   checkBack: { icon: Clock, line: "chat.checkBack.pending" },
   wait: { icon: Hourglass, line: "botPanel.pending.waitUntil" },
 } as const;
@@ -53,7 +53,7 @@ export function PendingCard({ bot }: { bot: Bot }) {
           : items.map((item) => {
             const when = checkBackWhen(item.at);
             const chat = bot.tasks?.find((task) => task.threadId === item.threadId)?.title;
-            const kind = KINDS[item.kind];
+            const kind = PENDING_KINDS[item.kind];
             const detail = [t(kind.line, { when }), chat].filter(Boolean).join(" · ");
             return (
               <button key={`${item.kind}-${item.id}`} type="button" data-panel-pending={item.kind} onClick={() => open(item.threadId)}

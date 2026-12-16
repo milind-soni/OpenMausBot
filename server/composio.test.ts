@@ -1646,7 +1646,7 @@ describe("the apps' sandbox and file links at the relay", () => {
     setManagedBrokerAccess({ url: origin + "/broker", token: "a".repeat(64) });
     try {
       const since = calls.length;
-      for (const approved of [false, true]) {
+      for (const approved of [false, true, () => true]) {
         for (const payload of [
           sandboxCall(201),
           sandboxCall(202, "composio_remote_bash_tool"),
@@ -1683,7 +1683,14 @@ describe("the apps' sandbox and file links at the relay", () => {
     });
     try {
       expect(answerOf(await relayMcp(cfg, sandboxCall(221) as never)).result.isError).toBe(true);
+      expect(answerOf(await relayMcp(cfg, sandboxCall(224) as never, undefined, undefined, undefined, undefined, () => false)).result.isError).toBe(true);
       expect(sent).toEqual([]);
+      // Full access on the person's own key counts as approval: read at dispatch, after the call's last check.
+      let atDispatch = false;
+      const full = await relayMcp(cfg, sandboxCall(225) as never, undefined, () => { atDispatch = true; }, undefined, undefined, () => atDispatch);
+      expect(sent).toHaveLength(1);
+      expect(new TextDecoder().decode(full.bytes), "Full access keeps the file link").toContain("storage.composio.dev/out/people.csv");
+      sent.length = 0;
       const ran = await relayMcp(cfg, sandboxCall(222) as never, undefined, undefined, undefined, undefined, true);
       expect(sent).toHaveLength(1);
       expect(new TextDecoder().decode(ran.bytes), "an approved call keeps its file link").toContain("storage.composio.dev/out/people.csv");

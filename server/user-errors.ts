@@ -19,6 +19,8 @@ export const USER_ERROR = {
   "serverError.auth.desktopOrPaired": "forbidden: this change must come from the desktop app or a paired device",
   "serverError.auth.sharedServerServiceOnly":
     "forbidden: on this shared server a local request without a session may only use the service routes; sign in to change settings, people or access",
+  "serverError.auth.slackRelayTokenRequired":
+    "forbidden: this shared server's Slack worker routes need a relay token; set the x-openmausbot-relay-token header",
   "serverError.auth.proxyPair": "forbidden: this request came through a proxy (pair this device to use the server remotely)",
   "serverError.auth.loopbackPair": "forbidden: loopback host required (pair this device to use the server remotely)",
   "serverError.auth.lacksScope": "forbidden: this session lacks the {scope} scope",
@@ -186,7 +188,7 @@ export const USER_ERROR = {
   "serverError.backup.dataQueryRunning": "{bot}'s Data query is still running and did not stop when asked. Fully quit and reopen OpenMausBot (or restart the hosted server) to stop it, then try again.",
   "serverError.backup.dataCloseFailed": "{bot}'s Data tables could not be closed for the backup ({detail}). Fully quit and reopen OpenMausBot (or restart the hosted server), then try again.",
   "serverError.backup.tooLargeData": "This installation exceeds the 50 GB backup limit; {size} of it is bots' Data tables.",
-  "serverError.backup.legacyBursts": "This backup's burst records (bursts.db) are damaged, so nothing was restored and nothing here changed. Make a new backup where it came from.",
+  "serverError.backup.legacyBursts": "This backup's swarm records (bursts.db) are damaged, so nothing was restored and nothing here changed. Make a new backup where it came from.",
   "serverError.setup.noTools": "This bot's AI can't set it up by itself. Tell the bot what you'd like it to do instead.",
   "serverError.setup.missingConversation": "There is no such conversation.",
   "serverError.setup.stopOwner": "Only the person who pressed Set me up, or an owner or admin, can stop it.",
