@@ -150,6 +150,8 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
 
   const holdModel = (selection: ModelSelection, scope: "model" | "credits", resetsAt?: number): void => {
     const at = now(), named = resetsAt !== undefined && resetsAt > at ? resetsAt : undefined;
+    // A refusal that names no reset never shortens one an earlier refusal named: only a guessed hold replaces a guess.
+    if (!named && modelHeld(selection)?.resetsAt !== undefined) return;
     heldModels.set(modelKey(selection), { until: Math.min(named ?? at + UNNAMED_LIMIT_MS, at + MODEL_HOLD_MS), ...(named ? { resetsAt: named } : {}), scope });
     save();
   };

@@ -298,6 +298,14 @@ describe("a model's own limit", () => {
     expect(instance.modelHeld(on("claude", "claude-sonnet-5"))).toBeNull();
   });
 
+  it("keeps a reset it named when a later refusal names none", () => {
+    const { instance } = takeover();
+    const model = on("claude", "claude-opus-5-5");
+    instance.noteRuntimeEvent("kai", model, error("model", NOW + 2 * HOUR));
+    instance.noteRuntimeEvent("kai", model, error("model"));
+    expect(instance.modelHeld(model)).toEqual({ until: NOW + 2 * HOUR, resetsAt: NOW + 2 * HOUR, scope: "model" });
+  });
+
   it("holds every model one shared allowance covers", () => {
     const { instance } = takeover();
     instance.noteRuntimeEvent("kai", on("claude", "claude-opus-5-5"),
