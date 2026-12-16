@@ -130,6 +130,12 @@ async function checks() {
   assert.equal(pageInView(win), true);
   step("the place's page is the view's and maps to its window; the window's own page has no preload");
 
+  // On a page not of the app's own origin (the data: page below) the preload asks main, synchronously, whether it is
+  // the home's page, the own home's, or offered the updater. Main answers each of those; this smoke has none of main's
+  // handlers, and a sync call nobody answers holds the page's renderer, so the page never finished loading. Any sync
+  // call without a handler here gets main's answer for a page that is none of those: no.
+  page.on("ipc-message-sync", (event, channel) => { if (ipcMain.listenerCount(channel) === 0) event.returnValue = null; });
+
   // Main's navigation guard and context menu are on the page it is given.
   const blocked = [];
   page.on("will-navigate", (event, url) => { if (!url.startsWith(origin)) { event.preventDefault(); blocked.push(url); } });

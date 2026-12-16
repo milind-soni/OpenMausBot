@@ -19,6 +19,7 @@ let allContents = () => [];
 let createPageView = null;
 let quitAsked = () => false;
 let quitAgain = () => {};
+let pagePlaced = () => {};
 /** The place window's page view, by window, while the switch is on. */
 const pageViews = new WeakMap();
 
@@ -40,9 +41,10 @@ export function pageViewWanted(commandLine) {
  * `window()`: the window that shows the places (main's mainWindow), or null. `BrowserWindow` and `webContents`: Electron's,
  * for the window a sender belongs to and the page a menu command acts on. `createView`: makes Electron's WebContentsView,
  * given only when the place's page goes in a view of its own (pageViewWanted). `quitting()`: whether the app is quitting,
- * and `quit()`, Electron's app.quit: a quit that waited on the page view's unload is asked for again.
+ * and `quit()`, Electron's app.quit: a quit that waited on the page view's unload is asked for again. `placed(win, page)`:
+ * told of a page put in a view of its own, last thing as it is placed (main's launch timing watches that page's loads).
  */
-export function installPlacePage({ window, BrowserWindow = null, webContents = null, createView = null, quitting = () => false, quit = () => {} }) {
+export function installPlacePage({ window, BrowserWindow = null, webContents = null, createView = null, quitting = () => false, quit = () => {}, placed = () => {} }) {
   placeWindowNow = window;
   windowOfContents = (contents) => BrowserWindow?.fromWebContents(contents) ?? null;
   focusedContents = () => webContents?.getFocusedWebContents() ?? null;
@@ -50,6 +52,7 @@ export function installPlacePage({ window, BrowserWindow = null, webContents = n
   createPageView = createView;
   quitAsked = quitting;
   quitAgain = quit;
+  pagePlaced = placed;
 }
 
 /** The web preferences the place window is made with: the page's own, or with the page in a view, a blank page's. */
@@ -67,7 +70,8 @@ export function pageBounds(win) {
  * With the switch on, puts the place's page in a view of its own that fills `win`, made with `pagePreferences` (the
  * preload and arguments the window's own page would have had), under every other view, and keeps it laid out, focused
  * when the window is, and unloaded before the window closes. Returns that page; null with the switch off, when nothing
- * changes.
+ * changes. Main calls this as soon as the window is made, before the rail is laid over the page. The window takes its
+ * own page's title by itself, not a view's: main's title handler gives the window the returned page's title.
  */
 export function placePageIn(win, pagePreferences) {
   if (!createPageView) return null;
@@ -114,6 +118,7 @@ export function placePageIn(win, pagePreferences) {
   win.once("closed", () => {
     if (!page.isDestroyed()) page.close();
   });
+  pagePlaced(win, page);
   return page;
 }
 
