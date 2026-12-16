@@ -163,7 +163,7 @@ const serverUnavailableWindows = new WeakSet();
 let unreadCount = 0;
 let unreadOverlayIcon;
 
-const windowStateFile = createWindowStateFile({ file: () => path.join(app.getPath("userData"), "window-state.json"), log: message => slog(message) }); const chatBubble = createChatBubble({ BrowserWindow, screen, nativeImage, iconPath: APP_ICON, store: jsonFile(path.join(app.getPath("userData"), "chat-bubble.json")), app, onOpen: () => revealForLink(), onChange: () => { refreshApplicationMenu(); desktopTray?.relabel(); linuxTray?.relabel(); }, t: (...args) => nativeT(...args), log: message => slog(message) });
+const windowStateFile = createWindowStateFile({ file: () => path.join(app.getPath("userData"), "window-state.json"), log: message => slog(message) }); const chatBubble = createChatBubble({ BrowserWindow, screen, nativeImage, iconPath: APP_ICON, store: jsonFile(path.join(app.getPath("userData"), "chat-bubble.json")), app, onOpen: () => openFromBubble(), onChange: () => { refreshApplicationMenu(); desktopTray?.relabel(); linuxTray?.relabel(); }, t: (...args) => nativeT(...args), log: message => slog(message) });
 
 function applyUnreadBadge(win = mainWindow) {
   const count = normalizeUnreadCount(unreadCount);
@@ -216,7 +216,7 @@ function deliverChatLink(win = mainWindow) {
   if (pendingChatLink && sendToPage(win, "chat:open", pendingChatLink)) pendingChatLink = null;
 }
 
-let openWindowForLink = null;
+let openWindowForLink = null; let bubbleOpenWaiting = false; /* The bubble shows before the server starts: an Open with no window to show waits until one can be made. */ function openFromBubble() { if (openWindowForLink || desktopTray || appWindows().length > 0) return revealForLink(); bubbleOpenWaiting = true; }
 
 /** macOS open-url does not fire activate, so a link that finds no window opens one. */
 function revealForLink() {
@@ -2814,7 +2814,7 @@ app.whenReady().then(async () => { launchRecord.mark("ready");
     },
     onLanguage: language => { if (nativeText.set(language)) { applyNativeLanguage(); talk.relabel(); } }, onShown: (language, sender) => { if (isPlacePage(sender) && nativeText.follow(language)) { applyNativeLanguage(); talk.relabel(); } },
     page: event => senderIsLocal(event) ? "local" : cloudPageAsking(event) ?? (workspaceSenderAllowed(event, placePage(), environmentsState, rendererOrigin()) ? "server" : null) });
-  talk.start({ globalShortcut, screen, prefs: desktopPrefs, remote: () => Boolean(desktopRemoteAccess), away: () => homeWindow.current().kind !== "computer" && !homeWindow.profile(), starting: () => !serverReady, localRequest: localServerRequest, dataDir: () => runningDataDir, origin: rendererOrigin, menuChanged: refreshApplicationMenu });
+  talk.start({ globalShortcut, screen, prefs: desktopPrefs, remote: () => Boolean(desktopRemoteAccess), away: () => homeWindow.current().kind !== "computer" && !homeWindow.profile(), starting: () => !serverReady, localRequest: localServerRequest, dataDir: () => runningDataDir, origin: rendererOrigin, menuChanged: refreshApplicationMenu }); if (!desktopShutdownStarted) chatBubble.restore(); // before the server start, which a restore install can hold
   // Before the window, so the harness has the CUA descriptor on first render.
   cuaReady =
     !desktopRemoteAccess && (process.platform === "darwin" || process.platform === "linux" || process.platform === "win32")
@@ -2918,7 +2918,7 @@ app.whenReady().then(async () => { launchRecord.mark("ready");
   openWindowForLink = () => {
     if (!mainWindow || mainWindow.isDestroyed()) createWindow({ deferNavigation: homeWindow.current().kind !== "computer" });
     void showHome();
-  }; if (!desktopShutdownStarted) chatBubble.restore();
+  }; if (bubbleOpenWaiting && !desktopShutdownStarted) { bubbleOpenWaiting = false; revealForLink(); }
   app.on("activate", () => {
     if (desktopTray?.show()) return;
     if (appWindows().length === 0) openWindowForLink();

@@ -376,12 +376,16 @@ test("a bubble hidden while the app stays shown (another window covers it), or o
 
 test("main keeps the bubble in its own file, offers it in the Window menu and the tray, opens the main window from it, and closes it on quit", () => {
   const main = readFileSync(new URL("./main.mjs", import.meta.url), "utf8");
-  assert.match(main, /const chatBubble = createChatBubble\(\{ BrowserWindow, screen, nativeImage, iconPath: APP_ICON, store: jsonFile\(path\.join\(app\.getPath\("userData"\), "chat-bubble\.json"\)\), app, onOpen: \(\) => revealForLink\(\),/);
+  assert.match(main, /const chatBubble = createChatBubble\(\{ BrowserWindow, screen, nativeImage, iconPath: APP_ICON, store: jsonFile\(path\.join\(app\.getPath\("userData"\), "chat-bubble\.json"\)\), app, onOpen: \(\) => openFromBubble\(\),/);
   assert.match(main, /onChange: \(\) => \{ refreshApplicationMenu\(\); desktopTray\?\.relabel\(\); linuxTray\?\.relabel\(\); \}/);
   assert.equal(main.match(/chatBubble: \{ checked: (?:\(\) => )?chatBubble\.shown\(\), onToggle: on => chatBubble\.set\(on\) \}/g).length, 2);
-  const handler = main.indexOf("openWindowForLink = () => {");
   const restore = main.indexOf("if (!desktopShutdownStarted) chatBubble.restore();");
-  assert.ok(handler >= 0 && restore > handler, "a hidden launch can open the window as soon as the bubble appears");
+  const serverStart = main.indexOf("const booted = await startServerPackaged();");
+  assert.ok(restore >= 0 && serverStart > restore, "the saved bubble shows before the server start, which a restore install can hold");
+  assert.match(main, /function openFromBubble\(\) \{\s*if \(openWindowForLink \|\| desktopTray \|\| appWindows\(\)\.length > 0\) return revealForLink\(\);\s*bubbleOpenWaiting = true;\s*\}/);
+  const handler = main.indexOf("openWindowForLink = () => {");
+  const flush = main.indexOf("if (bubbleOpenWaiting && !desktopShutdownStarted) { bubbleOpenWaiting = false; revealForLink(); }");
+  assert.ok(handler > serverStart && flush > handler, "an Open from the bubble during startup opens the window once the handler exists");
   assert.match(main, /talk\.skin\(skin\); chatBubble\.skin\(skin\);/);
   assert.match(main, /app\.on\("before-quit", \(e\) => \{\s*talk\.close\(\); chatBubble\.close\(\);/);
   assert.doesNotMatch(main, /desktop-prefs\.json"\)\)[^;]*chatBubble/);
