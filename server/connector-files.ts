@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import { connectorCallsIn } from "../shared/outbound.ts";
 import { FILE_MAX_BYTES, limitMegabytes } from "../shared/upload-limits.ts";
 import { guestWorkspaceToHost } from "./bot-attachment.ts";
+import { conversationAttachments } from "./conversation-attachments.ts";
 import type { BrokerAccess } from "./composio-broker-access.ts";
 import { requestFileUpload, UploadServiceOutdatedError } from "./composio-files.ts";
 import type { AppConfig } from "./config.ts";
@@ -132,6 +133,7 @@ export interface BotFileScope {
   roots: readonly string[];
   /** This conversation's attachments, each allowed by its exact path. */
   attachments: readonly string[];
+  attachmentStore?: string;
   /** The app's own data folders: a file in one goes out only from a folder of the bot's inside it (its workspace). */
   refuse: readonly string[];
   guest?: { root: string; host: string } | undefined;
@@ -154,7 +156,9 @@ export async function openBotFile(path: string, scope: BotFileScope): Promise<Op
   const target = (scope.guest ? guestWorkspaceToHost(path, scope.guest.root, scope.guest.host) : null) ?? path;
   const canonical = await real(target);
   const attachments = (await Promise.all(scope.attachments.map(real))).filter((one): one is string => one !== null);
-  const attached = canonical !== null && attachments.includes(canonical);
+  const attachmentStore = scope.attachmentStore ? await real(scope.attachmentStore) : null;
+  const attached = canonical !== null && attachments.includes(canonical)
+    && attachmentStore !== null && dirname(canonical) === attachmentStore;
   const roots = attached ? [dirname(canonical)] : scope.guest ? [scope.guest.host, ...scope.roots] : scope.roots;
   let file: OpenedMessageFile;
   try {
@@ -188,14 +192,15 @@ export async function openBotFile(path: string, scope: BotFileScope): Promise<Op
 export function connectorFileScope(input: {
   roots: readonly string[];
   attachmentStore: string;
-  messages: ReadonlyArray<{ attachments?: ReadonlyArray<{ path: string }> | undefined }>;
+  messages: Parameters<typeof conversationAttachments>[0];
   appData: ReadonlyArray<string | undefined>;
   vm?: { workspaceDir: string } | undefined;
   guestRoot: string;
 }): BotFileScope {
   return {
     roots: input.roots.filter((root) => root !== input.attachmentStore),
-    attachments: input.messages.flatMap((message) => (message.attachments ?? []).map((file) => file.path)),
+    attachments: conversationAttachments(input.messages).map((file) => file.path),
+    attachmentStore: input.attachmentStore,
     refuse: input.appData.filter((dir): dir is string => Boolean(dir)),
     ...(input.vm ? { guest: { root: input.guestRoot, host: input.vm.workspaceDir } } : {}),
   };

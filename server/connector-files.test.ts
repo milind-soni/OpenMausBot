@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { connectorCallsIn, outboundCallsIn } from "../shared/outbound.ts";
+import { conversationAttachments } from "./conversation-attachments.ts";
 import {
   connectorFileScope, localFileReferences, openBotFile, prepareConnectorFiles, stageConnectorFiles, withMissingFileHint,
   type BotFileScope, type FileStagingDeps,
@@ -198,11 +199,50 @@ describe("which files a bot may send", () => {
     const someoneElses = put(join(store, "someone-elses.pdf"));
     const turn = connectorFileScope({
       roots: [join(data, "workspaces", "bot"), store], attachmentStore: store,
-      messages: [{ attachments: [{ path: mine }] }, {}], appData: [data, undefined], guestRoot: "/workspace",
+      messages: [{ role: "user", attachments: [{ kind: "file", path: mine, mime: "application/pdf", name: "mine.pdf" }] }, { role: "user", text: "" }], appData: [data, undefined], guestRoot: "/workspace",
     });
-    expect(turn).toEqual({ roots: [join(data, "workspaces", "bot")], attachments: [mine], refuse: [data] });
+    expect(turn).toEqual({ roots: [join(data, "workspaces", "bot")], attachments: [mine], attachmentStore: store, refuse: [data] });
     await expect(openBotFile(mine, { ...turn, home: dir() })).resolves.toMatchObject({ name: "mine.pdf" });
     await expect(openBotFile(someoneElses, { ...turn, home: dir() })).resolves.toBeNull();
+  });
+
+  it("allows a chat upload tag from the user's message", async () => {
+    const data = dir(), store = join(data, "attachments");
+    const upload = put(join(store, "upload.pdf"));
+    const turn = connectorFileScope({ roots: [join(data, "workspaces", "bot"), store], attachmentStore: store,
+      messages: [{ role: "user", text: `<attached-file path="${upload}" name="chat upload.pdf" />` }],
+      appData: [], guestRoot: "/workspace" });
+    expect(turn.attachments).toEqual([upload]);
+    await expect(openBotFile(upload, { ...turn, home: dir() })).resolves.toMatchObject({ name: "upload.pdf" });
+  });
+
+  it("refuses attachment tags outside the store, traversal and symlinks out of the store", async () => {
+    const data = dir(), store = join(data, "attachments"), outside = dir();
+    const outsideFile = put(join(outside, "outside.pdf"));
+    const traversalFile = put(join(data, "traversal.pdf"));
+    const link = join(store, "linked.pdf"); mkdirSync(store, { recursive: true }); symlinkSync(outsideFile, link);
+    const messages = [outsideFile, join(store, "..", "traversal.pdf"), link]
+      .map((path) => ({ role: "user" as const, text: `<attached-file path="${path}" name="file.pdf" />` }));
+    const turn = connectorFileScope({ roots: [store], attachmentStore: store, messages, appData: [], guestRoot: "/workspace" });
+    for (const path of [outsideFile, traversalFile, link]) await expect(openBotFile(path, { ...turn, home: dir() })).resolves.toBeNull();
+  });
+
+  it("does not grant a tag from a bot, delegated sender or via message", () => {
+    const data = dir(), store = join(data, "attachments"), upload = put(join(store, "upload.pdf"));
+    const tag = `<attached-file path="${upload}" name="upload.pdf" />`;
+    const messages = [
+      { role: "assistant", text: tag },
+      { role: "user", text: tag, from: "teammate" },
+      { role: "user", text: tag, via: ["forwarded"] },
+    ] as never;
+    expect(conversationAttachments(messages as never)).toEqual([]);
+  });
+
+  it("keeps the existing message.attachments path", async () => {
+    const data = dir(), store = join(data, "attachments"), upload = put(join(store, "stored.pdf"));
+    const turn = connectorFileScope({ roots: [store], attachmentStore: store,
+      messages: [{ role: "user", attachments: [{ kind: "file", path: upload, mime: "application/pdf", name: "stored.pdf" }] }], appData: [], guestRoot: "/workspace" });
+    await expect(openBotFile(upload, { ...turn, home: dir() })).resolves.toMatchObject({ name: "stored.pdf" });
   });
 
   it("never sends the home folder's hidden folders or the app's own data, even when the bot works in the home folder", async () => {
