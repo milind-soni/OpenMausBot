@@ -23,6 +23,8 @@
   "scripts": {
     "clean": "node scripts/clean.mjs",
     "prepare": "node scripts/install-git-hooks.mjs",
+    "env:local": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/local-cache.ps1",
+    "clean:local": "node -e \"const fs=require('node:fs');fs.rmSync('target',{recursive:true,force:true});fs.mkdirSync('target/tmp',{recursive:true});fs.mkdirSync('target/cache',{recursive:true})\"",
     "lint": "oxlint --deny-warnings .",
     "check:contrast": "node scripts/check-skin-contrast.mjs",
     "check:layers": "node scripts/check-layer-imports.mjs",
