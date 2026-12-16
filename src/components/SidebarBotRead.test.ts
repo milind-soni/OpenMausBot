@@ -171,7 +171,7 @@ describe("Simple mode's bot menu", () => {
   it("leads with Pin, Move and Mark as read, then the thread items, then Rename, then Publish and More, and ends with Archive and Delete", () => {
     draw();
     expect([...sheet().querySelectorAll("button")].map((node) => node.textContent)).toEqual([
-      "Pin", "Move to department", "Mark as read", "New thread", "View threads", "Rename", "Publish", "More", "Archive", "Delete",
+      "Pin", "Move to department", "Mark as read", "New thread", "View threads", "Rename", "Publish", "More", "Archive", "Delete bot",
     ]);
     expect([...sheet().children].map((node) => node.getAttribute("role") === "separator" ? "|" : node.textContent)).toEqual([
       "Pin", "Move to department", "Mark as read", "|", "New thread", "View threads", "|", "Rename", "|", "Publish", "More", "|", "Archive", "Delete",
