@@ -89,6 +89,16 @@ it("keeps the sign-in when the answer to a refresh was lost, and asks again once
   expect(manager.authState(GOOGLE_ACCOUNT_KEY, resource)).toBe("signed-in");
 });
 
+it("keeps the renewed token when a Test writes its diagnosis while the answer is on its way", async () => {
+  const first = manager.accessToken(GOOGLE_ACCOUNT_KEY, resource);
+  const request = await nextRequest();
+  manager.noteRefused(GOOGLE_ACCOUNT_KEY, resource, true);
+  reply(request, 200, { access_token: "fresh-access", expires_in: 3600 });
+  expect(await first, "the answer belongs to the sign-in the request started on").toBe("fresh-access");
+  expect(manager.authState(GOOGLE_ACCOUNT_KEY, resource)).toBe("signed-in");
+  expect(manager.signInRecord(GOOGLE_ACCOUNT_KEY, resource)?.refused, "the diagnosis still stands").toBe("agent-app");
+});
+
 it("keeps the sign-in when a refresh times out after the request left", async () => {
   const first = manager.accessToken(GOOGLE_ACCOUNT_KEY, resource);
   const request = await nextRequest();

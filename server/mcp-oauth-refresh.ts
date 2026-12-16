@@ -36,6 +36,11 @@ export function sentTokenState(policy: RefreshTokenPolicy, sentAt: number | unde
   return sentAt !== undefined && now - sentAt < REFRESH_IN_FLIGHT_MS ? "wait" : "present";
 }
 
+/** The sign-in as the token exchange cares about: a diagnosis a probe writes while the request is out changes no token,
+ * so it does not make the answer belong to another sign-in. */
+const sameSignIn = (stored: McpOAuthRecord | undefined, started: McpOAuthRecord): boolean => stored !== undefined
+  && isDeepStrictEqual({ ...stored, refused: undefined }, { ...started, refused: undefined });
+
 export interface RefreshDeps {
   name: string;
   record: McpOAuthRecord;
@@ -92,10 +97,10 @@ export async function renewSignIn({ name, record, forced, store, google, backoff
     // ten minutes. A server that keeps its token needs no clearing: its mark only holds until the attempt that sent it
     // is over, and then the token is presented again.
     if (relay || neverSent(error)) store.clearSpentRefresh(name, sent);
-    if (!isDeepStrictEqual(store.get(name, record.url), record)) return { token: null, outcome: null };
+    if (!sameSignIn(store.get(name, record.url), record)) return { token: null, outcome: null };
     return { token: stillValid ? tokens.access : null, outcome: "unreachable" };
   }
-  if (!isDeepStrictEqual(store.get(name, record.url), record)) return { token: null, outcome: null };
+  if (!sameSignIn(store.get(name, record.url), record)) return { token: null, outcome: null };
   if (answer.status >= 200 && answer.status < 300 && (answer.tooLarge || answer.unreadable)) {
     // The server answered, but the token it sent is unreadable here. One too large to read was processed in full, so a
     // server that keeps its refresh token still has it, and is asked again at once. One lost while being read may have
@@ -124,6 +129,8 @@ export async function renewSignIn({ name, record, forced, store, google, backoff
   // The server answered and kept the same refresh token: it is still valid (RFC 6749 section 6), so it may be
   // presented again later. A rotated token leaves its mark: the one that was sent is dead for good.
   if (next.refresh === sent) store.clearSpentRefresh(name, sent);
-  store.put(name, { ...record, state: "signed-in", tokens: next });
+  // A diagnosis a probe wrote while the request was out still stands: a renewal does not change the app Google refuses.
+  const refused = store.get(name, record.url)?.refused;
+  store.put(name, { ...record, ...(refused ? { refused } : {}), state: "signed-in", tokens: next });
   return { token: next.access, outcome: "refreshed" };
 }
