@@ -7,6 +7,7 @@ import { botOwner } from "../../../shared/bot-owner";
 import { defaultBotPerson } from "../../../shared/default-bot";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
+import { imeComposing } from "@/lib/send-key";
 import { type Bot } from "@/state/store";
 import { mayChangeOwner, ownerChanged, ownerOf, useTeamPeople, type TeamPeople, type TeamPerson } from "@/state/team-people";
 import { MENU_SHEET } from "../menu-recipe";
@@ -89,6 +90,7 @@ export function ShareBotDialog({ bot, teamName, onClose, onChanged, headerMenu }
         className="ui-modal flex max-h-full w-full max-w-[480px] flex-col text-ink shadow-2xl outline-none"
         onKeyDown={(event) => {
           event.stopPropagation();
+          if (imeComposing(event.nativeEvent)) return;
           if (event.key === "Escape" && !event.defaultPrevented) {
             if (newOwner) keepOwner(); else onClose();
           }
@@ -246,6 +248,7 @@ function AddPerson({ team, access, owner, disabled, onAdd }: {
         onFocus={() => setOpen(true)}
         onBlur={() => setOpen(false)}
         onKeyDown={(event) => {
+          if (imeComposing(event.nativeEvent)) return;
           if (event.key === "ArrowDown") { event.preventDefault(); move(1); }
           if (event.key === "ArrowUp") { event.preventDefault(); move(-1); }
           if (event.key === "Enter" && showing) { event.preventDefault(); add(matches[current]!); }
