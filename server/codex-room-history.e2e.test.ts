@@ -233,4 +233,10 @@ it("keeps a warm Codex room session when only the skills index changes and injec
   expect(updated).toContain("beta-room-skill");
   expect(updated).not.toContain("alpha-room-skill");
   expect(injected).not.toContain("You are ");
+
+  expect((await api("PATCH", "/api/config", { profile: { aboutMe: "ROOM_NEW_PROFILE" } })).status).toBe(200);
+  const beforeProfile = calls().length;
+  await send("new profile");
+  const profileStart = calls().slice(beforeProfile).find((call) => call.method === "thread/start")!;
+  expect(profileStart.params.developerInstructions).toContain("ROOM_NEW_PROFILE");
 }, 90_000);
