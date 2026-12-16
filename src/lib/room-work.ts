@@ -21,10 +21,15 @@ export const WORK_INK: Record<WorkStatus["kind"], string> = {
 
 /** The one status a work item shows. `viewer` is the viewer's person key, as `question.person` names whoever was asked:
  * a question to nobody in particular is for whoever sees it. A cancelled item shows nothing. */
-export function workStatus(item: BoardItem | undefined, viewer: string | null, botName: (botId: string) => string | undefined): WorkStatus | null {
+export function workStatus(item: BoardItem | undefined, viewer: string | null, botName: (botId: string) => string | undefined, items?: ReadonlyMap<string, BoardItem>): WorkStatus | null {
   if (!item) return null;
   switch (item.state) {
-    case "waiting":
+    case "waiting": {
+      const pending = item.needs.map(id => items?.get(id)).filter((need): need is BoardItem => Boolean(need && need.state !== "done"));
+      const blocked = pending.find(need => need.state === "cancelled" || need.state === "failed");
+      if (blocked) return { kind: "stopped", label: t("room.work.blockedBy", { title: blocked.title }) };
+      return { kind: "next", label: pending[0] ? t("room.work.waitingFor", { title: pending[0].title }) : t("room.work.waiting") };
+    }
     case "ready": {
       if (item.forPerson) {
         return item.forPerson.key === viewer ? { kind: "needs", label: t("room.work.needsYou") }

@@ -9,7 +9,9 @@ import { departmentsForEmail } from "@/lib/department-people";
 import { t } from "@/lib/i18n";
 import { finishTeamWelcome, markTeamWelcomeShown, teamWelcomeView, WELCOME_USE_MS } from "@/lib/team-welcome";
 import { useShowThreads } from "@/lib/thread-preferences";
-import { api, openBot } from "@/state/store";
+import { buildMyWorkQueue } from "@/lib/team-work-queue";
+import { useEveryRoomWorkStatuses } from "./room-feed/use-room-work";
+import { api, openBot, openThread } from "@/state/store";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { useTeamPeople } from "@/state/team-people";
 
@@ -19,8 +21,8 @@ import { useTeamPeople } from "@/state/team-people";
  * (PUT /api/me/welcome), so it shows once whichever device they open first, in the app or a browser.
  */
 export function TeamWelcome({ team, invitedBy }: { team: { id: string; name: string }; invitedBy: string | null }) {
-  const { bots, departmentMeta } = useStoreSelector(
-    (state) => ({ bots: state.bots, departmentMeta: state.departmentMeta }),
+  const { bots, groups, config, departmentMeta } = useStoreSelector(
+    (state) => ({ bots: state.bots, groups: state.groups, config: state.config, departmentMeta: state.departmentMeta }),
     sameFields,
   );
   const dispatch = useStoreDispatch();
@@ -29,6 +31,9 @@ export function TeamWelcome({ team, invitedBy }: { team: { id: string; name: str
   const myEmail = people?.people.find((person) => person.you)?.email;
   const myDepartments = useMemo(() => departmentsForEmail(departmentMeta, myEmail), [departmentMeta, myEmail]);
   const view = teamWelcomeView({ invitedBy, people: people?.people ?? [], bots });
+  const work = useEveryRoomWorkStatuses(bots);
+  const assignment = useMemo(() => buildMyWorkQueue({ bots: [], groups, pendingQueued: {}, viewer: people?.me, work })
+    .find(item => item.reason === "assigned"), [groups, people?.me, work]);
   const action = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     action.current?.focus({ preventScroll: true });
@@ -44,6 +49,10 @@ export function TeamWelcome({ team, invitedBy }: { team: { id: string; name: str
   const start = () => {
     done();
     dispatch({ type: "showChat" });
+    if (assignment?.entry.kind === "group") {
+      openThread(dispatch, { botId: assignment.entry.groupId, threadId: assignment.entry.task.threadId }, { groups, bots, config }, showThreads);
+      return;
+    }
     const bot = bots.find((candidate) => candidate.id === view.first?.id);
     if (bot) openBot(dispatch, bot, showThreads);
   };
@@ -89,12 +98,14 @@ export function TeamWelcome({ team, invitedBy }: { team: { id: string; name: str
         </ul> : <p className="text-[14px] text-ink-secondary">{t("teamWelcome.noBots", { team: team.name })}</p>}
       </section>
       <p data-team-private-chats className="flex items-start gap-2 text-[13px] leading-relaxed text-ink-secondary">
-        <Lock size={14} aria-hidden="true" className="mt-0.5 shrink-0" />{t("team.privateChats", { team: team.name })}
+        <Lock size={14} aria-hidden="true" className="mt-0.5 shrink-0" />{people?.directMessages ? t("teamWelcome.audience") : t("team.privateChats", { team: team.name })}
       </p>
       <div className="flex flex-wrap items-center gap-2">
-        {view.first ? <button ref={action} type="button" className={PRIMARY} onClick={start}>{t("teamWelcome.start", { bot: view.first.name })}</button>
+        {assignment ? <button ref={action} type="button" className={`${PRIMARY} max-w-full truncate`} onClick={start}>
+          {t("teamWelcome.openWork", { title: assignment.title })}
+        </button> : view.first ? <button ref={action} type="button" className={PRIMARY} onClick={start}>{t("teamWelcome.start", { bot: view.first.name })}</button>
           : <button ref={action} type="button" className={PRIMARY} onClick={done}>{t("teamWelcome.look")}</button>}
-        {view.first && <button type="button" className={QUIET} onClick={done}>{t("teamWelcome.later")}</button>}
+        {(assignment || view.first) && <button type="button" className={QUIET} onClick={done}>{t("teamWelcome.later")}</button>}
       </div>
     </div>
   </main>;

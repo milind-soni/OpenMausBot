@@ -12,6 +12,10 @@ vi.mock("@/state/store", async (original) => ({
   useStore: () => ({ state: fixture.state, dispatch: fixture.dispatch }),
   api: fixture.api,
 }));
+vi.mock("@/state/api", async (original) => ({
+  ...await original<typeof import("@/state/api")>(),
+  api: async () => ({ items: [] }),
+}));
 vi.mock("@/lib/thread-preferences", () => ({ useShowThreads: () => true }));
 vi.mock("@/state/team-people", async (original) => ({ ...await original<typeof import("@/state/team-people")>(), useTeamPeople: () => fixture.people }));
 import { TeamWelcome } from "./TeamWelcome";
@@ -41,7 +45,7 @@ beforeEach(() => {
   resetTeamWelcome();
   fixture.dispatch.mockReset(); fixture.api.mockReset().mockResolvedValue({});
   fixture.state = { bots, groups: [], config: { team: ACME } };
-  fixture.people = { people, me: people[0], admin: false, needsYou: [] };
+  fixture.people = { people, me: people[0], admin: false, needsYou: [], directMessages: true };
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
 });
 afterEach(() => { root.unmount(); container.remove(); });
@@ -57,11 +61,22 @@ describe("a new member's first screen in a team", () => {
     // Their own MausBot isn't shared with them, and a hidden bot isn't shown; one line each.
     expect([...container.querySelectorAll("[data-team-welcome-bot]")].map((row) => row.textContent)).toEqual(["PayrollRuns payroll every month.", "SupportAnswers customers"]);
     expect(container.querySelectorAll("[data-team-private-chats]")).toHaveLength(1);
-    expect(container.querySelector("[data-team-private-chats]")?.textContent).toBe("Your chats in Acme are private. Only you can see them: not other members, not Acme's admins.");
+    expect(container.querySelector("[data-team-private-chats]")?.textContent).toBe("Just me chats are private, even from admins. Direct messages stay between two people. Group chats are shared.");
     expect(teamPrivateChatsLineDue(ACME.id, localStorage), "the first private chat won't say it again").toBe(false);
     // A bot they can only view is not the first chat.
     const buttons = [...container.querySelectorAll("button")].map((button) => button.textContent);
     expect(buttons).toEqual(["Start a chat with Support", "Not now"]);
+  });
+
+  it("takes a new teammate to the assigned thread when there is work waiting", () => {
+    fixture.state.groups = [{ id: "launch", name: "Launch", threadId: "main", memberIds: ["support"], tasks: [
+      { threadId: "draft", title: "Review the draft", owner: { id: "p", name: "Sam", email: people[0]!.email } },
+    ] }];
+    render();
+    const action = container.querySelector("button")!;
+    expect(action.textContent).toContain("Review the draft");
+    action.click();
+    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "revealThread", threadId: "draft" });
   });
 
   it("the one action opens a chat with that bot and keeps the welcome seen, for this person, on the team's Cloud", async () => {

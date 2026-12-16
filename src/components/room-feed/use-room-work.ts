@@ -58,7 +58,7 @@ export function useRoomWorkStatuses(groupId: string | null | undefined, bots: re
     const name = (botId: string) => bots.find((bot) => bot.id === botId)?.name;
     const statuses = new Map<string, WorkStatus>();
     for (const [threadId, item] of byThread) {
-      const status = workStatus(item, you, name);
+      const status = workStatus(item, you, name, byThread);
       if (status) statuses.set(threadId, status);
     }
     return statuses;

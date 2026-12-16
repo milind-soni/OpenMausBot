@@ -192,8 +192,8 @@ The rest of this page is how the machine keeps people apart. In short, for an Ow
   open in a browser and the rule is theirs to change.
 - **The first screen.** An invited person's first time in the team, a User's or an Admin's (TeamWelcome): "Welcome to Acme", who invited them (the Admin's
   `member.invitedBy`, named from the people list), who else is in it with their pictures, the bots shared with them with one
-  line each, the privacy sentence (said here, so the first private chat doesn't say it again) and one action, Start a chat
-  with the first bot they can chat with. Shown once per person, in the app or a browser: kept in
+  line each, the privacy sentence and one action. When a room thread is assigned to the new member, the action opens
+  the most recently updated open assignment. Otherwise it starts a chat with the first bot they can chat with. Shown once per person, in the app or a browser: kept in
   `people/<person>/welcome.json` (`GET /api/me` `welcome: { invitedBy, welcomedAt, hints }`, `PUT /api/me/welcome {
   welcomed: true }`). Only the Owner, who set the team up, gets the Cloud's own welcome and its setup list (the session's
   `team.role`); its record (shown, done, hidden: `TEAM_PERSONAL_HINTS`) is each person's, kept in the same file (the Owner
@@ -1025,6 +1025,22 @@ until then the User reads that the owner will be told, and the line goes when th
 (`no-ai-notices.json`). An Admin reads *"Connect an AI first, so bots can answer."* and nobody is told; a run nobody
 started by hand reads *"No AI is connected yet, so nothing can run."*
 
+## Direct messages and group chats
+
+In the Team sidebar, choose **Direct messages** to find a person by name or email. Messages are plain text.
+Only the two signed-in members can read them through the app. They have their own history and unread state.
+A message here never starts a bot or joins its context. The live update only signals a change to the participants.
+Search, bot memory, portable workspace backups and transfers omit the text.
+
+The server stores the messages in `team-direct/messages.sqlite` on that Team Cloud. The app controls access.
+The messages lack end-to-end encryption. A host operator with disk access can read the database. Removing someone from the
+team clears both sides of their direct conversations. An invitation back starts a fresh history.
+
+Choose **New group chat** for work that bots can join. In the app, name the group if you like and choose at
+least one bot. Team group chats created there start with **Bots reply only when @mentioned** checked.
+Clear it to use the usual automatic routing. The group conversation can provide context to a bot when it
+responds. Existing groups keep their reply rules.
+
 ## One inbox per person
 
 Everything addressed to a person reaches one place, their **inbox** (`server/host/person-inbox.ts`): their own private
@@ -1127,8 +1143,9 @@ listed), two of that name, the person the bot is already talking with, a person 
 inbox here, and more than 10 passes an hour from one conversation (answers from an inbox included).
 
 **People.** The composer's @ list offers the teammates after the bots, with their picture and a "Person" tag; the
-sidebar shows the team's people as a row of faces above the bots, never as rows of their own: your own face opens your
-inbox, a teammate's puts their @name in the composer on screen. Each person is tagged by their whole name, and by their first name when no other teammate shares
+sidebar shows the team's people as a row of faces above the bots. Your own face opens your inbox. A teammate's
+opens a direct conversation. Use the @ button there to mention them in the current chat. On older servers,
+pressing a face still mentions the person directly. Each person is tagged by their whole name, and by their first name when no other teammate shares
 it (`shared/person-mention.ts`). A tag a bot shares is the person's: "@Ben" reaches Ben even with a bot called Ben, and
 that bot is not told it was named; only a longer bot name ("@Ben Bot") reaches a bot. A bot made or renamed with a
 person's name says so once in its own chat, and the Chief's `create_bot` result warns (`server/host/bot-name-clash.ts`).

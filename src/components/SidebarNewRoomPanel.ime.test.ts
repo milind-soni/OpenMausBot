@@ -5,13 +5,13 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot } from "@/state/store";
 
-const fixture = vi.hoisted(() => ({ dispatch: vi.fn(), api: vi.fn() }));
+const fixture = vi.hoisted(() => ({ dispatch: vi.fn(), api: vi.fn(), team: false }));
 vi.mock("@/state/store", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/state/store")>();
   return {
     ...original,
     api: fixture.api,
-    useStore: () => ({ state: { ...original.initialState, bots: [bot], sections: ["Research"] }, dispatch: fixture.dispatch }),
+    useStore: () => ({ state: { ...original.initialState, bots: [bot], sections: ["Research"], ...(fixture.team ? { config: { team: { id: "acme", name: "Acme" } } } : {}) }, dispatch: fixture.dispatch }),
   };
 });
 vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
@@ -41,6 +41,7 @@ afterEach(() => {
   flushSync(() => root.unmount());
   host.remove();
   document.body.innerHTML = "";
+  fixture.team = false;
   vi.clearAllMocks();
 });
 
@@ -63,6 +64,20 @@ describe("New group chat panel", () => {
     const atlas = document.querySelector<HTMLButtonElement>('[role="checkbox"][aria-label="Atlas"]')!;
     return { onClose, atlas };
   }
+
+  it.each([true, false])("names a team room and offers replies by mention by default (%s)", (quiet) => {
+    fixture.team = true;
+    const { atlas } = open();
+    type(document.querySelector('input[type="text"]')!, "  Launch  ");
+    flushSync(() => atlas.click());
+    const box = document.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    expect(box.checked).toBe(true);
+    if (!quiet) flushSync(() => box.click());
+    flushSync(() => [...document.querySelectorAll("button")].find(b => b.textContent?.startsWith("Create group chat"))!.click());
+    expect(fixture.dispatch).toHaveBeenCalledWith(expect.objectContaining({
+      name: "Launch", setup: { bulletin: "", defaultResponder: quiet ? { kind: "mentions" } : { kind: "member", botId: bot.id } },
+    }));
+  });
 
   it("asks only for the bots, starting on the first one", () => {
     const { atlas } = open();

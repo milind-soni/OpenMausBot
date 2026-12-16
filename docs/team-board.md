@@ -19,7 +19,8 @@ beside the feed (`src/lib/room-work.ts`):
 
 | State | Status |
 |---|---|
-| `waiting`, `ready` | Up next |
+| `waiting` | Waiting for the first visible outstanding item, or Blocked by a failed or cancelled item. Hidden dependencies stay unnamed. |
+| `ready` | Up next, or the person or department it needs |
 | `working` | *Bot* working (on the row only while no turn runs: the row's own line says a bot is working while one does) |
 | `needs_person` | Needs you, when the viewer was asked or nobody in particular was; else Needs *name* |
 | `done` | Done |
