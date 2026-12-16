@@ -267,7 +267,7 @@ describe("a reply's Markdown while it streams", () => {
     check(reply);
   });
 
-  it.each(["abc xy\n+ abc uv", "Ab xy\n+ cd uv"])("keeps a sum with factors %s in one display", async (terms) => {
+  it.each(["abc xy\n+ abc uv", "Ab xy\n+ cd uv", "abc xyz\n+ abc uvw", "abc xyz\n+ def xyz"])("keeps a sum with factors %s in one display", async (terms) => {
     await ensureChatKatex();
     const text = "$$\na\n\n+ " + terms + "\n\n$$";
     draw(text, true);
