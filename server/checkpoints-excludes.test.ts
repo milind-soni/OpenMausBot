@@ -295,8 +295,9 @@ describe("checkpoint exclusion integrity", () => {
     expect(await fresh.diffWorkingTree(bot, cwd, second!)).toEqual({ changed: [], added: [], deleted: [] });
     writeFileSync(join(cwd, "large"), "small");
     expect((await fresh.diffWorkingTree(bot, cwd, second!))?.truncated).toBe(1);
+    // The shrunken copy is staged now, so the regrown file is listed against the omission, not omitted beside it.
     sparse("large");
-    expect((await fresh.diffWorkingTree(bot, cwd, second!))?.truncated).toBeUndefined();
+    expect((await fresh.diffWorkingTree(bot, cwd, second!))?.truncated).toBe(1);
     await fresh.release(bot, cwd, "drain");
   });
 
