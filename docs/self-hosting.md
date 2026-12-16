@@ -802,6 +802,17 @@ never came up, and processes that had to be force-stopped or outlived their
 turn. It holds numbers and fixed words only: no command line, path, bot name
 or message.
 
+**Memory pressure, reported only.** `MemAvailable` counts file cache the
+working set still needs, so a machine can be stalling on memory while that
+number looks free. The server also watches the kernel's memory pressure
+(`some` and `full`, averaged over ten seconds, the container's own where it
+has them). It counts pressure as high from `some` 50% or `full` 20%, and as
+eased once both are below half of that. Nothing waits on it: it logs one line
+when pressure turns high and one when it eases, with how many new engines
+started meanwhile beside other work. `GET /api/diagnostics/memory-pressure`
+(admin only) answers with the turns running and waiting, the idle engines
+kept, the pressure now, and counts since start. Numbers only.
+
 **Per bot.** The same report carries each bot's share, taken from the same
 process list (no extra work per bot): its processes, threads, resident memory
 (now and at its most since start) and CPU time, counting its engine, what the
@@ -851,6 +862,25 @@ yet.
 provider that hosts it, not in this container, so its desktop and browser
 use none of the container's processes or memory. Only the built-in browser
 described above runs here.
+
+## How many bots
+
+A workspace holds at most 100 bots (bots in the archive count too), the same
+as every MausBot Cloud plan. On your own server, set `OMB_MAX_WORKSPACE_BOTS`
+to a whole number from 100 to 10000 and restart to raise that; with Docker
+Compose, put it in `.env`. A larger number gives 10000. Anything else (a
+number below 100, a decimal, a word) keeps 100, and the server logs one line
+saying so.
+
+The limit is checked only when a bot is made (a new bot, a package import, a
+Chief's setup). Lowering it later, or removing the setting, never hides or
+removes a bot: the workspace keeps every bot it has and makes no new one until
+it is below the limit again.
+
+Only a self-hosted server reads this setting. A MausBot Cloud (a Cloud home or
+a Cloud team machine) and a hosted workspace (any of `OMB_ADMIN_URL`,
+`OMB_ADMIN_WORKSPACE` or `OMB_ADMIN_MEMBERSHIP` set) keep 100 and log one line
+that they ignored it.
 
 ## From source
 
@@ -1249,20 +1279,22 @@ With `service` on a self-hosted server:
 - A browser on an SSH tunnel gets the sign-in page instead of the app.
 - The MCP server script works with `OPENMAUSBOT_TOKEN` set to a paired session.
 
-**What `service` does not close yet.** Any bot's shell can still do
-everything the Slack worker does, and on a shared workspace that is a real
-gap: it can post into any bot's thread through the guarded route, including
-an existing Full-access thread (`expectedApprovalMode: "full"`), and while
-shared Full access is on it can open new Full-access threads. Either way the
-work runs with Full access and no card, so a user who can talk to a bot
-can get Full access through it. It can also stop a request and decline a
-card. It cannot approve a card, change settings, keys, people or sessions,
-or loosen a bot's permissions. The planned fix is a relay token that only
-the Slack worker holds, so these routes stop answering session-less loopback
-at all; until then, turn shared Full access on only where every user may
-have Full access. Files the server's user owns (`config.json`, the engine's
-environment) are also still readable from a bot's shell; that needs a
-second user for engines, a separate change.
+**Slack worker relay token.** The worker's five mutation routes (POST
+`/api/bots/:id/tasks`, POST `/api/bots/:id/messages/guarded`, POST
+`/api/bots/:id/requests/:id/interrupt`, DELETE `/api/bots/:id/queue/:id`,
+POST `/api/threads/:id/respond`) stay open to any session-less loopback
+caller under `service` until `OMB_SLACK_RELAY_TOKEN` is set. Set it to a
+value only the worker holds, then update the worker to send that value in
+the `x-openmausbot-relay-token` header — **the header must be sent before
+the server enables the variable**, otherwise those calls start answering
+403. The server reads the variable once at start-up and removes it from
+its own environment afterwards, so engines it starts do not inherit it.
+With no token set, nothing changes. Read-only `SERVICE_ALLOW` routes and
+`/api/internal/*` are unaffected by the token, as are real sessions
+(pairing, email sign-in), owner trust and the desktop app. Files the
+server's user owns (`config.json`, the engine's environment) are still
+readable from a bot's shell; that needs a second user for engines, a
+separate change.
 
 ## Sign in with your email
 
@@ -2060,7 +2092,7 @@ routine's run row, or in the Chief's "Problems to look at" chat.
 | `OMB_CHIEF_INCIDENT_TURNS_PER_HOUR` | `6` | The turns a Chief of Staff is started for problems in an hour, across all the chats it hears about. Past that, the Chief is not started: you are notified of each such problem, and one line in its "Problems to look at" chat counts them, names the first five chats they came from and links the newest. From `1`. |
 | `OMB_STARTUP_ROUTINE_GAP_MS` | `1800000` (30 minutes) | On a server not started by the desktop app, how soon after the start that last ran them routines set to "Also run when OpenMausBot starts" may run again. A start within that time leaves one row per routine: "Not run at 4 starts because OpenMausBot started again soon after the start that last ran it". `0` runs them at every start. |
 | `OMB_ROUTINE_RESTART_STAGGER_MS` | `30000` (30 seconds) | The time between the runs a restart cut off as each starts again, so they do not all start at once. From `0`. |
-| `OMB_BURST_PART_MAX_RESTARTS` | `2` | The times a burst's part, or its merge, starts again after a restart cut it off. Past that the part fails with "Not started again: OpenMausBot restarted while this part ran 3 times.", and the parts are posted as they came instead of merged. From `0`. |
+| `OMB_BURST_PART_MAX_RESTARTS` | `2` | The times a swarm's part, or its merge, starts again after a restart cut it off. Past that the part fails with "Not started again: OpenMausBot restarted while this part ran 3 times.", and the parts are posted as they came instead of merged. From `0`. |
 | `OMB_ROUTINE_RUN_LIMIT_HOURS` | `3` | The hours of work a routine run may do when its routine sets no limit of its own. From `1` to `24`. |
 | `OMB_ROUTINE_GOAL_RUN_LIMIT_HOURS` | `12` | The same for a room goal's run, which stays running across every member's turn. From `1` to `24`. |
 
@@ -2093,6 +2125,7 @@ its thread (and a routine's run row) gets one line saying which:
 | `OMB_UNATTENDED_TURN_MAX_DENIALS` | `5` | The permission requests of one such turn that may be denied or go unanswered (each unanswered one waits 15 minutes first). One a person denies is not counted. |
 | `loopGuard.unattendedStopAt`, or `OMB_LOOP_GUARD_UNATTENDED_STOP_AT` | `20` | The times in a row one shell command may fail the same way. For such a turn the loop guard (see "A bot stuck on a failing command") is on whatever `loopGuard.enabled` says, with its note at `loopGuard.steerAt` and its stop here, or at `loopGuard.stopAt` if that is lower. `2`-`1000`. |
 | `OMB_HANDOFF_MAX_FAILURES` | `5` | For work nobody is waiting on: work one request handed to other bots that may fail in a row, with none completing between. At that many the request is stopped with a line naming the last failure. |
+| `OMB_HANDOFF_DECIDE_WAIT_MS` | `1800000` (30 minutes) | Below Full access: how long a question a bot handed work on is to decide waits for its answer before it goes to the person. Whole milliseconds from `1`. |
 | `OMB_HANDOFF_MAX_TURNS` | `300` | For work nobody is waiting on: the turns one request may hand out in all, across every bot it hands work to. Nothing renews it. Past it no more work is handed out, and the bot that asked still gets one turn to wrap up what came back. |
 
 The three `OMB_UNATTENDED_TURN_*` settings and

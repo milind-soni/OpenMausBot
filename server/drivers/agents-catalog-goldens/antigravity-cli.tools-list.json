@@ -375,7 +375,7 @@
       }
     },
     {
-      "name": "burst",
+      "name": "swarm",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -577,6 +577,53 @@
             "type": "string"
           }
         }
+      }
+    },
+    {
+      "name": "pin_widget",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "size": {
+            "type": "string",
+            "enum": [
+              "small",
+              "medium",
+              "large"
+            ]
+          },
+          "widget": {
+            "type": "object"
+          },
+          "widget_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "size",
+          "widget"
+        ]
+      }
+    },
+    {
+      "name": "unpin_widget",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "widget_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "widget_id"
+        ]
       }
     },
     {
@@ -1543,7 +1590,8 @@
               "file_changed",
               "process_running",
               "process_gone",
-              "bot_idle"
+              "bot_idle",
+              "thread_idle"
             ]
           },
           "url": {
@@ -1559,6 +1607,9 @@
             "type": "string"
           },
           "bot": {
+            "type": "string"
+          },
+          "thread": {
             "type": "string"
           },
           "follow_up": {

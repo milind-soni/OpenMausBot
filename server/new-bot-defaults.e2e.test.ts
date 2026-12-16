@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { launchVerificationServer } from "../scripts/control-omb.ts";
+import { startFakeConnectedApps } from "./testing/fake-connected-apps.ts";
 
 it("applies independent creation templates through the real isolated HTTP routes", async () => {
   const fixture = await launchVerificationServer();
@@ -85,4 +86,40 @@ it("applies independent creation templates through the real isolated HTTP routes
     expect((await api("GET", "/api/bots")).bots).toHaveLength(count);
     expect((await api("POST", "/api/bots", { settings: { approvalMode: "ask" } }, 201)).bot.approvalMode).toBe("ask");
   } finally { await fixture.close(); }
+}, 90_000);
+
+it("gives new bots the saved app and phone limits, and keeps them editable after an app is disconnected", async () => {
+  const apps = await startFakeConnectedApps();
+  apps.connected = { gmail: true };
+  const fixture = await launchVerificationServer({ ...process.env, OMB_COMPOSIO_BROKER_URL: apps.url, OMB_COMPOSIO_BROKER_TOKEN: apps.token });
+  const api = async (method: string, path: string, body?: unknown, status = 200) => {
+    const response = await fetch(`${fixture.info.url}${path}`, {
+      method, headers: { "content-type": "application/json", origin: fixture.info.url },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const data = await response.json() as any;
+    expect(response.status, JSON.stringify(data)).toBe(status);
+    return data;
+  };
+  try {
+    const gmail = { tools: ["GMAIL_FETCH_EMAILS"] };
+    const slack = { tools: "*" };
+    const limits = { connectorTools: { gmail, slack }, phoneApps: { calendar: "read" } };
+    await api("PATCH", "/api/config", { newBotDefaults: { profile: limits } });
+    const bot = (await api("POST", "/api/bots", {}, 201)).bot;
+    expect(bot).toMatchObject(limits);
+    expect((await api("POST", "/api/bots", { useDefaults: false, name: "Draft", settings: limits }, 201)).bot).toMatchObject(limits);
+
+    await api("PATCH", `/api/bots/${bot.id}`, { connectorTools: { gmail: { tools: "*" }, slack } });
+    await api("PATCH", `/api/bots/${bot.id}`, { connectorTools: { gmail, slack, notion: { tools: "*" } } }, 400);
+    await api("PATCH", `/api/bots/${bot.id}`, { connectorTools: { gmail, slack: { tools: ["SLACK_SEND_MESSAGE"] } } }, 400);
+
+    await api("PATCH", "/api/config", { newBotDefaults: { profile: { connectorTools: null, phoneApps: null } } });
+    const saved = (await api("GET", "/api/bot-defaults")).defaults.profile;
+    expect(saved).not.toHaveProperty("connectorTools");
+    expect(saved).not.toHaveProperty("phoneApps");
+    const free = (await api("POST", "/api/bots", { name: "Free" }, 201)).bot;
+    expect(free).not.toHaveProperty("connectorTools");
+    expect(free).not.toHaveProperty("phoneApps");
+  } finally { await fixture.close(); await apps.close(); }
 }, 90_000);

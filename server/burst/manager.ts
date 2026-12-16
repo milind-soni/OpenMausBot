@@ -75,7 +75,7 @@ const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 const reasonOf = (text: string, fallback: string) => clip(oneLine(text) || fallback, REASON_MAX);
 
 export function childOpening(burst: Pick<BurstRecord, "instructions" | "task">, child: Pick<BurstChild, "seq" | "item">, total: number): string {
-  return `[Part ${child.seq + 1} of ${total} of a burst you run for this request: ${oneLine(burst.task)}. It is your own words, not the person's. Work on this part only and end with a clear result, since it will be merged with the others. Do not ask questions: if something is unclear, make a sensible choice and say so. Do not open other threads.]\n\n${burst.instructions}\n\nThis part: ${child.item}`;
+  return `[Part ${child.seq + 1} of ${total} of a swarm you run for this request: ${oneLine(burst.task)}. It is your own words, not the person's. Work on this part only and end with a clear result, since it will be merged with the others. Do not ask questions: if something is unclear, make a sensible choice and say so. Do not open other threads.]\n\n${burst.instructions}\n\nThis part: ${child.item}`;
 }
 
 export function mergePrompt(burst: Pick<BurstRecord, "task">, done: readonly BurstChild[], failed: readonly BurstChild[], cancelled: number): string {
@@ -83,7 +83,7 @@ export function mergePrompt(burst: Pick<BurstRecord, "task">, done: readonly Bur
   const parts = done.map((child) => `## ${child.title}\n${clip(child.result ?? "", each)}`);
   const failures = failed.map((child) => `- ${child.title}: ${child.error ?? "it did not finish"}`);
   const left = cancelled > 0 ? ` ${cancelled} more were cancelled.` : "";
-  return `[The burst you ran for this request has finished: ${oneLine(burst.task)}. ${done.length} parts are done and ${failed.length} failed.${left} Write one merged result for the person here, in your own words, from the parts below: do not repeat the work or open threads. Then name every part that failed, and say why. Keep it as short as the result allows.]\n\n${parts.join("\n\n")}${failures.length ? `\n\nParts that failed:\n${failures.join("\n")}` : ""}`;
+  return `[The swarm you ran for this request has finished: ${oneLine(burst.task)}. ${done.length} parts are done and ${failed.length} failed.${left} Write one merged result for the person here, in your own words, from the parts below: do not repeat the work or open threads. Then name every part that failed, and say why. Keep it as short as the result allows.]\n\n${parts.join("\n\n")}${failures.length ? `\n\nParts that failed:\n${failures.join("\n")}` : ""}`;
 }
 
 type Slot = { burst: BurstRecord; child: BurstChild };
@@ -264,8 +264,8 @@ export function createBurstManager(deps: BurstManagerDeps) {
     propose(input: BurstProposal): BurstCardData | BurstRefusal {
       const task = clip(oneLine(input.task), 500);
       const items = input.items.map((item) => clip(item.trim(), ITEM_MAX)).filter(Boolean);
-      if (!task) return { refused: "A burst needs a task." };
-      if (items.length < 2) return { refused: "A burst needs at least two items. One item runs fine in this chat." };
+      if (!task) return { refused: "A swarm needs a task." };
+      if (items.length < 2) return { refused: "A swarm needs at least two items. One item runs fine in this chat." };
       const kept = allowed(items);
       const burst = store.create({ id: randomUUID(), botId: input.botId, threadId: input.threadId, task, instructions: input.instructions.trim().slice(0, INSTRUCTIONS_MAX),
         model: input.model, modelName: input.modelName, requested: items.length, createdAt: now(), items: kept });
@@ -274,10 +274,10 @@ export function createBurstManager(deps: BurstManagerDeps) {
     /** Saves a change to a preview. Only a preview changes. */
     edit(id: string, plan: { instructions?: string; items?: readonly string[] }): BurstCardData | BurstRefusal {
       const burst = store.get(id);
-      if (!burst) return { refused: "That burst is gone." };
-      if (burst.phase !== "preview") return { refused: "This burst already ran." };
+      if (!burst) return { refused: "That swarm is gone." };
+      if (burst.phase !== "preview") return { refused: "This swarm already ran." };
       const items = plan.items?.map((item) => clip(item.trim(), ITEM_MAX)).filter(Boolean);
-      if (items && items.length < 2) return { refused: "A burst needs at least two items." };
+      if (items && items.length < 2) return { refused: "A swarm needs at least two items." };
       const instructions = plan.instructions?.trim().slice(0, INSTRUCTIONS_MAX);
       const next = store.replacePlan(id, { ...(instructions !== undefined ? { instructions } : {}), ...(items ? { items: allowed(items), requested: items.length } : {}) }) ?? burst;
       return card(draw(next));
@@ -285,8 +285,8 @@ export function createBurstManager(deps: BurstManagerDeps) {
     /** Only a person's press reaches this. The plan is read again here, not taken from the preview. */
     run(id: string): BurstCardData | BurstRefusal {
       let burst = store.get(id);
-      if (!burst) return { refused: "That burst is gone." };
-      if (burst.phase !== "preview") return { refused: "This burst has already started." };
+      if (!burst) return { refused: "That swarm is gone." };
+      if (burst.phase !== "preview") return { refused: "This swarm has already started." };
       const limit = deps.limits().maxTasks;
       if (burst.counts.queued > limit) burst = store.replacePlan(id, { items: store.childrenIn(id, "queued").slice(0, limit).map((child) => child.item) }) ?? burst;
       const running = store.update(id, { phase: "running" }) ?? burst;
@@ -299,7 +299,7 @@ export function createBurstManager(deps: BurstManagerDeps) {
     /** Cancel on the preview, or Cancel all once running. */
     cancel(id: string): BurstCardData | BurstRefusal {
       const burst = store.get(id);
-      if (!burst) return { refused: "That burst is gone." };
+      if (!burst) return { refused: "That swarm is gone." };
       if (burst.phase === "done" || burst.phase === "cancelled") return card(burst);
       store.cancelQueued(id);
       const stopping = store.childrenIn(id, "running");
@@ -311,7 +311,7 @@ export function createBurstManager(deps: BurstManagerDeps) {
     /** Failed parts run again, and the result is merged again. */
     retryFailed(id: string): BurstCardData | BurstRefusal {
       const burst = store.get(id);
-      if (!burst) return { refused: "That burst is gone." };
+      if (!burst) return { refused: "That swarm is gone." };
       if (burst.phase !== "running" && burst.phase !== "done") return { refused: "Nothing to retry right now." };
       if (store.requeueFailed(id).length === 0) return { refused: "Nothing failed." };
       const running = store.update(id, { phase: "running" }) ?? burst;

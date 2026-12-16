@@ -3,14 +3,14 @@ import test from "node:test";
 
 import { createAllWindowsClosedQuit } from "./window-all-closed.mjs";
 
-function harness({ platform = "linux", windows = [] } = {}) {
+function harness({ platform = "linux", windows = [], stayOpen, reopen } = {}) {
   const listeners = new Map();
   const app = {
     on: (event, fn) => listeners.set(event, fn),
     quit: () => app.quitCalls.push(1),
     quitCalls: [],
   };
-  const quit = createAllWindowsClosedQuit({ app, platform, allWindows: () => windows });
+  const quit = createAllWindowsClosedQuit({ app, platform, allWindows: () => windows, ...(stayOpen ? { stayOpen } : {}), ...(reopen ? { reopen } : {}) });
   return { app, quit, windows, emit: (event) => listeners.get(event)?.() };
 }
 
@@ -58,4 +58,34 @@ test("a boot drained mid-startup recovers into the main window instead of exitin
   windows.length = 0;
   emit("window-all-closed");
   assert.equal(app.quitCalls.length, 1);
+});
+
+test("kept open with no window while something needed it: once that ends, the app quits as it would have", () => {
+  let restoring = true;
+  const { app, quit, emit } = harness({ stayOpen: () => restoring });
+  quit.settleStartup();
+  emit("window-all-closed");
+  assert.equal(app.quitCalls.length, 0, "kept open while it is needed");
+  restoring = false;
+  quit.check();
+  assert.equal(app.quitCalls.length, 1, "never left running out of sight");
+});
+
+test("during startup, with no window, a reopen brings one back; with none, startup still waits as before", () => {
+  const reopened = [];
+  const windows = [];
+  const { app, emit } = harness({ windows, reopen: () => { reopened.push(1); windows.push({}); return true; } });
+  emit("window-all-closed");
+  assert.deepEqual(reopened, [1]);
+  assert.equal(app.quitCalls.length, 0);
+  const plain = harness();
+  plain.emit("window-all-closed");
+  assert.equal(plain.app.quitCalls.length, 0);
+});
+
+test("macOS keeps its dock behaviour: a check never quits it", () => {
+  const { app, quit } = harness({ platform: "darwin" });
+  quit.settleStartup();
+  quit.check();
+  assert.equal(app.quitCalls.length, 0);
 });

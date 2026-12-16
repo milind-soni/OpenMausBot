@@ -166,6 +166,11 @@ describe("Simple mode's floating chat header", () => {
     expect(fade).toContain("\n  mask-image: var(--scroller-top-mask)");
   });
 
+  it("frees the header's band while the header has faded, so the transcript runs up to the top edge", () => {
+    const freed = rule("[data-glass-frame]:has([data-chathead-faded]) .glass-scroller[data-top-fade]");
+    expect(freed).toContain("--scroller-top-mask: linear-gradient(to bottom, transparent, #000 var(--top-fade))");
+  });
+
   it("lets clicks between its controls through to the transcript", () => {
     expect(rule("[data-chathead-float]")).toContain("pointer-events: none");
     expect(css).toContain('[data-chathead-float] > :not([data-look="chat-header"]),\n[data-chathead-float] :is([data-chathead-identity], [data-chathead-controls]) > * {\n  pointer-events: auto;');

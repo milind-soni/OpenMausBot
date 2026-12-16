@@ -1,6 +1,8 @@
 // Part 14 of the server's HTTP API suite; the fixture (one server per file) is server/testing/index-fixture.ts.
 import { EMAIL_TOOLS } from "./email/tools.ts";
+import { ICLOUD_CALENDAR_TOOLS } from "./icloud-calendar/tools.ts";
 import { readFileSync, rmSync, statSync } from "node:fs";
+import { request, type ClientRequest } from "node:http";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { openSse } from "./testing/sse.ts";
@@ -120,6 +122,48 @@ describe("harness HTTP API", () => {
       expect(allowRows.some((row) => row.botId === bot.id && row.tool === "GMAIL_SEND_EMAIL" && row.rule === "connectorTools.gmail")).toBe(true);
       expect(allowRows.some((row) => row.botId === legacy.id && row.tool === "SLACK_POST_MESSAGE" && row.rule === "composio")).toBe(true);
     } finally {
+      await api("DELETE", `/api/bots/${bot.id}`);
+    }
+  });
+
+  it("never relays a connector call whose caller went away while the service slugs were read", async () => {
+    expect((await api("PUT", "/api/config", { composio: { apiKey: "" } })).status).toBe(200);
+    const bot = (await api("POST", "/api/bots")).body.bot;
+    const gate = deferredGate();
+    let client: ClientRequest | undefined;
+    try {
+      expect((await api("PATCH", `/api/bots/${bot.id}`, {
+        composio: true,
+        connectorTools: { gmail: { tools: ["GMAIL_SEND_EMAIL"] } },
+        outbound: { policy: "allow" },
+      })).status).toBe(200);
+      const token = await mintTestCapability(BASE, bot.id, bot.threadId, { kind: "connectors" });
+      const held = connectorRelayCalls.length;
+      fx.connectorBrokerConnectedGate = gate;
+      client = request(`${BASE}/api/internal/connectors/mcp`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+      });
+      client.on("error", () => {});
+      client.end(JSON.stringify({
+        jsonrpc: "2.0",
+        id: 7,
+        method: "tools/call",
+        params: { name: "GMAIL_SEND_EMAIL", arguments: {} },
+      }));
+      await gate.entered;
+      client.destroy();
+      // The caller's FIN must reach the server's loop before the parked slugs read may resume.
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      gate.release();
+      const resumed = (row: any) => row.botId === bot.id && row.tool === "GMAIL_SEND_EMAIL" && row.decision === "auto-approved";
+      expect((await waitForConnectorRows(resumed)).some(resumed)).toBe(true);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect(connectorRelayCalls.length).toBe(held);
+    } finally {
+      gate.release();
+      fx.connectorBrokerConnectedGate = null;
+      client?.destroy();
       await api("DELETE", `/api/bots/${bot.id}`);
     }
   });
@@ -285,8 +329,9 @@ describe("harness HTTP API", () => {
           { name: "GMAIL_SEND_EMAIL", description: "Send an email" },
         ],
         slack: [{ name: "SLACK_POST_MESSAGE", description: "a".repeat(240) }],
-        // Email's tools are listed wherever a mailbox can be connected here, so grants can be set before connecting.
+        // Email's and iCloud Calendar's tools are listed wherever they can be connected here, so grants can be set before connecting.
         email: EMAIL_TOOLS.map(({ name, description }) => ({ name, description })),
+        icloudcalendar: ICLOUD_CALENDAR_TOOLS.map(({ name, description }) => ({ name, description })),
       },
     });
   });

@@ -39,7 +39,7 @@ function harness(caps?: Record<string, { driverKind: string; agentsMcp: boolean 
   };
   let sourceExists = true;
   const deletionRefusal = vi.fn((_id: string): string | null => null);
-  const deleteBot = vi.fn(async (id: string, revalidate: () => void, request?: TeamSetupRequest) => {
+  const deleteBot = vi.fn(async (id: string, revalidate: () => void, request?: TeamSetupRequest): Promise<string | void> => {
     revalidate();
     const refusal = deletionRefusal(id);
     if (refusal) throw new TeamSetupError(refusal, 409);
@@ -330,6 +330,37 @@ describe("reviewed Chief team setup", () => {
     expect((await h.resolve(request.requestId))?.result.bots).toEqual([{ id: h.peer.id, name: "Ada", action: "deleted" }]);
     await h.resolve(request.requestId); expect(h.deleteBot).toHaveBeenCalledTimes(1);
   });
+  it("keeps a cleanup warning on the approved deletion and its saved card", async () => {
+    const h = harness();
+    const remove = h.deleteBot.getMockImplementation()!;
+    const warning = "The working folder could not be removed";
+    h.deleteBot.mockImplementation(async (...args) => { await remove(...args); return warning; });
+    const request = h.service.proposeDeletion({ botId: h.chief.id, threadId: h.chief.threadId, targetBotId: h.peer.id, reason: "remove" });
+    const expected = { state: "applied", error: warning };
+    expect((await h.resolve(request.requestId))?.result).toMatchObject(expected);
+    expect(h.messages[0].card).toMatchObject({ answered: "allow", held: warning });
+    expect(await h.resolve(request.requestId)).toMatchObject({ duplicate: true, result: expected });
+    expect(h.deleteBot).toHaveBeenCalledTimes(1);
+  });
+
+  it("recovers the cleanup warning if the approval card was never saved", async () => {
+    const h = harness();
+    const proposal = h.service.proposeDeletion({ botId: h.chief.id, threadId: h.chief.threadId, targetBotId: h.peer.id, reason: "remove" });
+    const request = h.messages[0].card!.teamSetupRequest!;
+    const warning = "The working folder could not be removed";
+    await h.deleteBot(h.peer.id, () => {}, request);
+    h.service.recordDeletionNotice(request, warning);
+    expect(h.messages[0].card!.answered).toBeUndefined();
+    expect((await h.resolve(proposal.requestId))?.result).toMatchObject({ state: "applied", error: warning });
+    expect(h.messages[0].card).toMatchObject({ answered: "allow", held: warning });
+    expect(h.deleteBot).toHaveBeenCalledTimes(1);
+
+    const latest = { requestId: "another", result: { state: "applied" as const, newTeams: [], bots: [] } };
+    h.chief.lastTeamSetupReceipt = latest;
+    h.service.recordDeletionNotice(request, warning);
+    expect(h.chief.lastTeamSetupReceipt).toBe(latest);
+  });
+
   it("reports storage failure without claiming application", async () => {
     const h = harness(); h.apply.mockImplementation(() => { throw new Error("fixture disk full"); });
     const request = h.propose([specialist("Mira", "Work")]);

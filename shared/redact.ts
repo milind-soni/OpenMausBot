@@ -30,6 +30,7 @@ const KEY_PREFIXES: RegExp[] = [
   /\bxapp-\d-[A-Za-z0-9-]{20,}/g, // slack app-level (socket mode) tokens
   /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, // aws access key id, long-term (AKIA) or temporary STS (ASIA)
   /\bAIza[0-9A-Za-z_-]{30,}/g, // google api key
+  /\bya29\.[\w.+=/-]{20,}/g, // google oauth access token
   /\bnpm_[A-Za-z0-9]{20,}/g, // npm
   /\bntn_[A-Za-z0-9]{46}(?![A-Za-z0-9_-])/g, // notion integration tokens
   /\bpplx-[A-Za-z0-9]{48}(?![A-Za-z0-9_-])/g, // perplexity api keys

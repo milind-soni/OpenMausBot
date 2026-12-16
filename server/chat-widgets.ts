@@ -54,7 +54,7 @@ function redactValue(value: unknown, botKeys: boolean): unknown {
 }
 
 /** `type` and `id` stay as written, so a held secret spelling part of one can never rename a node or break a press's ref. */
-function redactNode(node: WidgetNode): WidgetNode {
+export function redactNode(node: WidgetNode): WidgetNode {
   const out: WidgetNode = { type: node.type, id: node.id };
   for (const [key, value] of Object.entries(node)) {
     if (key === "type" || key === "id") continue;

@@ -180,11 +180,11 @@ function skillStateDir(botId: string): string {
   return join(DATA_DIR, "skill-state", botId);
 }
 
-function manifestPath(botId: string): string {
+export function manifestPath(botId: string): string {
   return join(skillStateDir(botId), "skills.json");
 }
 
-function manifestFromFile(path: string): SkillManifest | null {
+export function manifestFromFile(path: string): SkillManifest | null {
   try {
     const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
     const result = skillManifestSchema.safeParse(parsed);

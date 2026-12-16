@@ -44,6 +44,18 @@ function press(input: HTMLInputElement, key: string, init: KeyboardEventInit = {
 }
 
 describe("Find in chat with an input method", () => {
+  it("returns focus when Escape closes search from a navigation button", () => {
+    const composer = document.createElement("textarea");
+    document.body.append(composer);
+    composer.focus();
+    render();
+    const close = host.querySelector<HTMLButtonElement>('button[aria-label="Close find"]')!;
+    close.focus();
+    flushSync(() => close.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(document.activeElement).toBe(composer);
+    composer.remove();
+  });
   it.each([
     { name: "composition", init: { isComposing: true } },
     { name: "IME key code", init: { keyCode: 229 } },
