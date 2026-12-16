@@ -40,30 +40,29 @@ describe("an app's icon", () => {
     expect(host.querySelector("[data-app-mark]")).not.toBeNull();
   });
 
-  it("fetches an unknown app's logo, then its favicon, only while usage data is on", () => {
-    usage.serverPrivacyArrived({ usageData: true, dailyCheckin: true });
+  it("fetches an unknown app's logo, then its favicon, then shows a letter tile in the app's colour", () => {
     show(UNKNOWN);
     expect(host.querySelector("img")?.getAttribute("src")).toBe(UNKNOWN.logo);
     act(() => host.querySelector("img")!.dispatchEvent(new Event("error")));
     expect(host.querySelector("img")?.getAttribute("src")).toBe("https://www.google.com/s2/favicons?domain=acme.example&sz=64");
-  });
-
-  it("shows a letter tile in the app's colour, and requests nothing, with usage data off", () => {
-    usage.serverPrivacyArrived({ usageData: true, dailyCheckin: true });
-    act(() => { void usage.setLocalUsageChoice(false); });
-    show(UNKNOWN);
+    act(() => host.querySelector("img")!.dispatchEvent(new Event("error")));
     expect(host.querySelector("img")).toBeNull();
     const tile = host.querySelector<HTMLElement>("[data-letter-tile]")!;
     expect(tile.textContent).toBe("A");
     expect(tile.style.backgroundColor).not.toBe("");
   });
 
-  it("shows the tile while the server's settings have not arrived, and when the server forces it off", () => {
+  it("fetches it whatever the privacy switches say", () => {
+    const logo = () => host.querySelector("img")?.getAttribute("src");
     show(UNKNOWN);
-    expect(host.querySelector("img")).toBeNull();
+    expect(logo(), "before the server's settings arrive").toBe(UNKNOWN.logo);
+    act(() => usage.serverPrivacyArrived({ usageData: true, dailyCheckin: true }));
+    act(() => { void usage.setLocalUsageChoice(false); });
+    expect(logo(), "usage data off").toBe(UNKNOWN.logo);
     act(() => usage.serverPrivacyArrived({ usageData: false, usageDataForcedBy: "OMB_TELEMETRY", dailyCheckin: true }));
-    expect(host.querySelector("img")).toBeNull();
-    expect(host.querySelector("[data-letter-tile]")).not.toBeNull();
+    expect(logo(), "forced off by the server").toBe(UNKNOWN.logo);
+    act(() => usage.serverPrivacyArrived({ offTheGrid: true, usageDataChoice: true, dailyCheckinChoice: true, usageData: false, dailyCheckin: false }));
+    expect(logo(), "Off the grid").toBe(UNKNOWN.logo);
   });
 
   it("gives a known app with no vendored mark its brand colour", () => {

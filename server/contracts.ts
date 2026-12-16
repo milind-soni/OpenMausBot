@@ -177,6 +177,8 @@ export interface SendTurnInput {
   /** `system` without its volatile sections (systemVolatile). A per-thread CLI process keys on this half; request-per-turn drivers
    * carry the volatile half in the newest user message so the cached prefix stays byte-identical. */
   systemStable?: string;
+  /** Id, length and label of each section of systemStable, in order, so a driver can resend only the sections that changed. */
+  systemStableLayout?: Array<[string, number, string]>;
   systemVolatile?: string;
   /** The team roster as it appears in systemStable. It changes whenever a bot is added, renamed or removed, so a per-thread
    * process keys on systemStable without it and a warm one gets a changed roster as a note (prompt-split.ts). */

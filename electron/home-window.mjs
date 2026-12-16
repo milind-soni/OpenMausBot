@@ -810,21 +810,33 @@ export function createHomeWindow(deps) {
       if (pressed) { waits.pressed(); const reading = account()?.freshen?.(); if (reading) void Promise.resolve(reading).then(() => show(), () => {}).catch(() => {}); }
       return show();
     },
-    /** The screen's one button: this device's MausBot Cloud sign-in, again. A sign-in already open in the browser opens
-     * again; one with an account My Cloud isn't (`other`) ends first, so the browser can sign in another; one that is still
-     * good only looks again. */
+    /** The screen's one button: this device's MausBot Cloud sign-in, again, and always something the person sees. A sign-in
+     * open in the browser and still good opens again; one that expired or never got that far starts afresh. One with an
+     * account My Cloud isn't (`other`) ends first, so the browser can sign in another; one that is still good reads the
+     * session and looks again, and if that still says sign in, it ends and the browser signs in afresh. A sign-in that
+     * can't start rejects, so the screen says so. */
     async signIn() {
       const client = account();
-      if (!client) return;
-      const status = client.state().status;
-      if (status === "reauth-required") return void await client.signInAgain();
-      if (status === "connecting") return void await client.reopen?.();
-      if (status !== "signed-out") {
-        const current = await refresh();
-        if (!current.other) return void await show();
+      if (!client) throw new Error("MausBot Cloud sign-in isn't available in this app.");
+      const started = () => {
+        if (["connecting", "connected"].includes(client.state().status)) return;
+        log(`home: Sign in did not start a sign-in (${client.state().status}${client.state().message ? `, ${client.state().message}` : ""})`);
+        throw new Error("MausBot Cloud sign-in could not start.");
+      };
+      const before = client.state();
+      if (before.status === "reauth-required") { await client.signInAgain(); return started(); }
+      if (before.status === "connecting" && client.reopen && before.enrollment?.expiresAt > now()) return void await client.reopen();
+      if (before.status !== "signed-out" && before.status !== "connecting") {
+        await Promise.resolve(client.refresh?.()).catch(() => {});
+        if (!(await refresh()).other) {
+          await show();
+          if (view().screen !== "signin") return;
+          log(`home: still the sign-in screen after a fresh look (${client.state().status}); signing in afresh`);
+        }
         await client.signOut?.();
       }
       await client.begin();
+      started();
     },
     repair,
     /** The MausBot Cloud sign-in changed: a window that waits on it, a home that changed, or a team shown that the

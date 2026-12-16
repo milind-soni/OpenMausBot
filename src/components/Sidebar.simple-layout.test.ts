@@ -56,6 +56,7 @@ import { SidebarFooter } from "./SidebarFooter";
 import { SidebarResizeHandle } from "./SidebarResizeHandle";
 import { SidebarTileGrid } from "./SidebarTiles";
 import { GlassBar, GlassScrollFrame, GlassScroller } from "./GlassScrollFrame";
+import { SidebarFold } from "./SidebarFold";
 import { SidebarSectionHeader } from "./SidebarSectionHeader";
 import { SidebarSearchPill } from "./SidebarSimpleTop";
 import { SidebarInboxButton } from "./SidebarInboxRow";
@@ -76,6 +77,7 @@ type Props = { children?: ReactNode; className?: string; style?: Record<string, 
 function nodes(value: ReactNode): ReactElement<Props>[] {
   return Children.toArray(value).flatMap((child) => {
     if (!isValidElement<Props>(child)) return [];
+    if (child.type === SidebarFold && !child.props.open) return [child];
     return [child, ...nodes(child.props.children)];
   });
 }
@@ -126,12 +128,12 @@ describe("Simple-mode sidebar layout", () => {
     const lines = headers(tree);
     expect(lines.map((header) => [header.props.name, header.props.line, "count" in header.props])).toEqual([["Group chats", true, false], ["Work", true, false]]);
     expect(lines[0]!.props.onMenu).toBeUndefined();
-    expect(lines[1]!.props.onDelete).toBeUndefined();
+    expect(lines[1]!.props.onAddBots).toBeTypeOf("function");
     expect(lines[1]!.props.onMenu).toBeTypeOf("function");
     expect(labelled(tree, "Add or remove bots in Work")).toBe(false);
     const card = tree.find((node) => node.props["data-sidebar-section-id"] === userSectionId("Work"))!;
-    expect([card.props.role, card.props["aria-label"], card.props.className?.includes("bg-ink/[0.04]")]).toEqual(["group", "Work", true]);
-    expect(lines.map((header) => header.props.tucked), "a department's heading is tucked into its card; other headings stay").toEqual([false, true]);
+    expect([card.props.role, card.props["aria-label"], card.props.className?.includes("bg-ink/[0.04]")]).toEqual(["group", "Work", false]);
+    expect(lines.map((header) => header.props.department)).toEqual([false, true]);
     expect(tree.some((node) => node.type === SidebarTileGrid)).toBe(false);
   });
 
@@ -210,29 +212,28 @@ describe("Simple-mode sidebar layout", () => {
     expect(footer(advanced.tree)).toBe(false);
   });
 
-  it("still offers Add bots under an empty team", () => {
+  it("keeps Add bots available in empty and populated folder headers", () => {
     fixture.state = { ...fixture.state, sections: ["Work", "Empty"] };
     const { tree } = render();
     expect(headers(tree).map((header) => header.props.name)).toEqual(["Group chats", "Work", "Empty"]);
-    expect(labelled(tree, "Add bots to Empty")).toBe(true);
+    expect(headers(tree).slice(1).every(header => !!header.props.onAddBots)).toBe(true);
     expect(labelled(tree, "Add or remove bots in Work")).toBe(false);
   });
 
-  it("keeps Advanced's headings, trash button and order", () => {
+  it("keeps Advanced’s order and shares folder actions between modes", () => {
     fixture.advanced = true;
     const { tree } = render();
     expect(sectionOrder(tree)).toEqual([CHANNELS_SECTION_ID, BOTS_SECTION_ID, userSectionId("Work")]);
     const all = headers(tree);
     expect(all.map((header) => header.props.name)).toEqual(["Group chats", "Bots", "Work"]);
-    for (const header of all) {
-      expect(header.props.line).toBe(false);
-      expect(header.props.onMenu).toBeUndefined();
-    }
-    expect(all[2]!.props.onDelete).toBeTypeOf("function");
-    expect(labelled(tree, "Add or remove bots in Work")).toBe(true);
+    expect(all.map(header => header.props.line)).toEqual([false, false, true]);
+    expect(all[2]!.props.onMenu).toBeTypeOf("function");
+    expect(all[2]!.props.onAddBots).toBeTypeOf("function");
+    expect(labelled(tree, "Add or remove bots in Work")).toBe(false);
   });
 
-  it("opens the team menu from the line's ⋯ button, under it, with every team action", () => {
+  it.each([false, true])("opens all folder actions from More (advanced=%s)", (advanced) => {
+    fixture.advanced = advanced;
     const work = () => headers(render().tree).find((header) => header.props.name === "Work")!;
     const button = { getBoundingClientRect: () => ({ right: 280, bottom: 300 }), focus: vi.fn(), isConnected: true } as unknown as HTMLButtonElement;
     expect(work().props.menuOpen).toBe(false);

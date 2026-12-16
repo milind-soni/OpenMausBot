@@ -139,3 +139,15 @@ describe("the sidebar's edge from the keyboard", () => {
     expect(width()).toBe("240px");
   });
 });
+
+it("collapses with Home, expands to the limit with End and resets on double-click", async () => {
+  await mount();
+  await key("Home");
+  expect(seen).toEqual([true]);
+  await key("End");
+  expect(seen).toEqual([true, false]);
+  expect(width()).toBe(`${edge().getAttribute("aria-valuemax")}px`);
+  await act(async () => { edge().dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); });
+  expect(width()).toBe("280px");
+  expect(localStorage.getItem(SIDEBAR_WIDTH_KEY)).toBe("280");
+});

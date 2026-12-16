@@ -32,7 +32,7 @@ from the operator's dedicated policy.
 
 **A thread a bot opens from a conversation takes that conversation's level**
 when the conversation has one of its own that differs from the bot's: its own
-`start_thread` (with `report_back` too), a burst's parts, and a teammate's new
+`start_thread` (with `report_back` too), a swarm's parts, and a teammate's new
 thread or work thread opened by a hand-off (`coordinate_bots`, `start_thread`
 on a teammate). It works both ways: a chat set to Full access in its composer
 opens Full access threads even on a bot saved at Ask, and a chat at Ask opens

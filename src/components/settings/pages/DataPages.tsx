@@ -1,4 +1,7 @@
 import { t } from "@/lib/i18n";
+import { useStoreSelector } from "@/state/store-select";
+import { useTeamPeople } from "@/state/team-people";
+import { TeamPeopleCard } from "../../CloudAccountSettings";
 import { ActivitySection } from "../../ActivitySection";
 import { AttachmentStorageSettings } from "../../AttachmentStorageSettings";
 import { AccessOverview } from "../../bot-access/AccessOverview";
@@ -27,8 +30,11 @@ export function DataPage() {
 
 export function PeoplePage() {
   const { ctx } = useSettingsShell();
+  const team = useStoreSelector(s => s.config?.team);
+  const people = useTeamPeople();
   return <>
-    {!ctx.desktop && !ctx.cloud && <SettingsGroup label={t("settings.people.members")} block="members"><PeopleSection /></SettingsGroup>}
+    {ctx.team && ctx.admin && people?.admin && team?.cloudPage && <TeamPeopleCard team={team} admin owner={people.me?.role === "owner"} />}
+    {!ctx.desktop && !ctx.cloud && <SettingsGroup block="members"><PeopleSection /></SettingsGroup>}
     {ctx.team && <SettingsGroup label={t("settings.section.botAccess")} block="bot-access"
       footnote={!ctx.desktop ? t("settings.people.activityIn") : undefined}><AccessOverview /></SettingsGroup>}
   </>;
