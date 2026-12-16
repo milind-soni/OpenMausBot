@@ -9,3 +9,10 @@ it("includes the selected element and context without crossing the screen", () =
 it("includes both ends of a trail", () => {
   expect(pictureRegion({ ...pick, element: undefined, what: "trail", path: [[10, 20, 0], [500, 600, 100]] })).toEqual({ x: 0, y: 0, width: 600, height: 700 });
 });
+it("is an area's own box, whose picture is already the area alone", async () => {
+  const area: ScreenPick = { ...pick, what: "area", area: { x: 300, y: 200, width: 120, height: 80 } };
+  expect(pictureRegion(area)).toEqual({ x: 300, y: 200, width: 120, height: 80 });
+  const { pictureForUpload } = await import("./point-picture");
+  const bytes = new Uint8Array([1, 2, 3]);
+  expect(await pictureForUpload({ id: 1, pick: area, app: null, wholeScreen: false, picture: { bytes, url: "blob:x", width: 240, height: 160 } })).toEqual({ bytes });
+});
