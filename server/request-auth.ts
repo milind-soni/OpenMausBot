@@ -555,6 +555,7 @@ export const CLIENT_ALLOW: ReadonlyArray<{
   { methods: ["POST"], path: /^\/api\/inbox\/read-all$/ },
   { methods: ["POST"], path: /^\/api\/inbox\/[\w-]+\/(?:read|unread|done)$/ },
   // who a Team Cloud bot can report to, and handing over a bot the member owns: the handler checks who may
+  { methods: ["GET", "POST"], path: /^\/api\/team\/direct$/ },
   { methods: ["GET"], path: /^\/api\/team\/people$/ },
   { methods: ["GET"], path: /^\/api\/sidebar-sections\/meta$/ },
   // a department's people, its bots (those the Lead can edit) and its brief: the handlers take the owner, an admin, or a Lead of that very department
@@ -590,7 +591,7 @@ export const CLIENT_ALLOW: ReadonlyArray<{
   { methods: ["POST"], path: /^\/api\/team-files\/(?:folder|rename|delete)$/ },
   // a Team Cloud's board: the handler shows and changes an item only for someone who sees its room thread and may write in
   // the room (routes/board.ts); off a Team Cloud, or with the board off, they answer 404
-  { methods: ["GET"], path: /^\/api\/board$/ },
+  { methods: ["GET"], path: /^\/api\/board(?:\/people)?$/ },
   { methods: ["POST"], path: /^\/api\/board\/items$/ },
   { methods: ["PATCH", "DELETE"], path: /^\/api\/board\/items\/[\w-]+$/ },
   // Slack for Clouds: the Admin calls these with the member's own session, and the handler answers each as that member
