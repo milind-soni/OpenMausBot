@@ -9,12 +9,13 @@
 // snapshot-before-every-turn cadence follows Cline.
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, copyFileSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, parse, resolve, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
+import { checkpointExcludes } from "./checkpoints-excludes.ts";
 import { DATA_DIR } from "./config.ts";
 import { STALE_PACK_TEMP_MS, beginQuiescing, clearYielded, deferYielded, dropYielded, isQuiescing, serializeWorktree, sweepStalePackTemps, takeYielded, trackCollection, untrackCollection, yieldSiblings } from "./checkpoints-worktree.ts";
 export { STALE_PACK_TEMP_MS, serializeWorktree, sweepStalePackTemps } from "./checkpoints-worktree.ts";
@@ -456,51 +457,32 @@ async function baseHead(cwd: string, env: NodeJS.ProcessEnv, signal?: AbortSigna
 
 const CACHE_TAG = "CACHEDIR.TAG";
 const TAG_LISTING = ["ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", `**/${CACHE_TAG}`];
+const UNTRACKED_LISTING = ["ls-files", "--others", "--exclude-standard", "-z"];
 const STAGED_LISTING = ["ls-files", "--stage", "-z"];
 const IGNORED_LISTING = ["ls-files", "--cached", "--ignored", "--exclude-standard", "-z"];
-
-/** Cargo and other tools put caches outside target/ or build/; honour the standard CACHEDIR.TAG. */
-function cacheTagged(cwd: string, directory: string): boolean {
-  try {
-    const path = join(cwd, directory, CACHE_TAG);
-    const stat = lstatSync(path);
-    return stat.isFile() && stat.size <= 4096 && readFileSync(path, "utf8").startsWith("Signature: 8a477f597d28d172789f06886806bc55");
-  } catch {
-    return false;
-  }
-}
-
-function cacheDirsIn(cwd: string, listing: string): string[] {
-  const dirs = new Set<string>();
-  for (const tag of listing.split("\0")) {
-    if (!tag.includes("/") || /[\r\n]/.test(tag)) continue;
-    const directory = tag.slice(0, -CACHE_TAG.length);
-    if (cacheTagged(cwd, directory)) dirs.add(directory);
-  }
-  return [...dirs].sort();
-}
 
 function excludeFile(shadow: string): string {
   return join(shadow, ".git", "info", "exclude");
 }
 
 /** The exclude file with only the fixed list, the scan under it, then the file with what the scan found. */
-async function scanCacheDirs(cwd: string, env: NodeJS.ProcessEnv, shadow: string, signal?: AbortSignal): Promise<string[]> {
+async function scanExcludes(cwd: string, env: NodeJS.ProcessEnv, shadow: string, signal?: AbortSignal): Promise<string[]> {
   writeFileSync(excludeFile(shadow), EXCLUDES);
-  const dirs = cacheDirsIn(cwd, await runGit(TAG_LISTING, cwd, env, signal));
+  const [tags, untracked] = await Promise.all([runGit(TAG_LISTING, cwd, env, signal), runGit(UNTRACKED_LISTING, cwd, env, signal)]);
+  const dirs = checkpointExcludes(cwd, tags, untracked);
   writeFileSync(excludeFile(shadow), EXCLUDES + dirs.map((directory) => "/" + directory.replace(/[\\*?[\]#! ]/g, "\\$&")).join("\n") + "\n");
   return dirs;
 }
 
-/** The cache directories the shadow's exclude file names, once this process has written it. */
-const excludedCacheDirs = new Map<string, readonly string[]>();
+/** The dynamic paths the shadow's exclude file names, once this process has written it. */
+const excludedPaths = new Map<string, readonly string[]>();
 
 /** What a capture reads before it stages: HEAD, and the index's paths (`staged`) and its ignored ones (`ignored`), each null
  * when it could not be listed. */
 type Prepared = { head: Head; staged: string | null; ignored: string | null };
 
 /** The first use in a process writes the shadow's exclude file, so a new exclude list reaches existing shadows.
- * Later uses find the exclude file naming the cache directories of the pass before, so the listings that read it run
+ * Later uses find the exclude file naming the dynamic paths of the pass before, so the listings that read it run
  * beside the scan that checks it, and run again only when the scan disagrees. */
 async function prepare(cwd: string, env: NodeJS.ProcessEnv, shadow: string, signal?: AbortSignal): Promise<Prepared> {
   signal?.throwIfAborted();
@@ -512,23 +494,23 @@ async function prepare(cwd: string, env: NodeJS.ProcessEnv, shadow: string, sign
     if (e instanceof GitTimeoutError || signal?.aborted) throw e;
     return null;
   });
-  const known = excludedCacheDirs.get(shadow);
+  const known = excludedPaths.get(shadow);
   if (known !== undefined) {
-    const [tags, read, staged, ignored] = await Promise.all([runGit(TAG_LISTING, cwd, env, signal), readHead(cwd, env, signal).catch(() => null), list(STAGED_LISTING), list(IGNORED_LISTING)]);
+    const [tags, untracked, read, staged, ignored] = await Promise.all([runGit(TAG_LISTING, cwd, env, signal), runGit(UNTRACKED_LISTING, cwd, env, signal), readHead(cwd, env, signal).catch(() => null), list(STAGED_LISTING), list(IGNORED_LISTING)]);
     const head = read ?? (await baseHead(cwd, env, signal));
     // The scan skips what the file already excludes, so those are checked where they stand.
-    const dirs = [...new Set([...cacheDirsIn(cwd, tags), ...known.filter((directory) => cacheTagged(cwd, directory))])].sort();
+    const dirs = checkpointExcludes(cwd, tags, untracked, known);
     if (dirs.length === known.length && dirs.every((directory, at) => directory === known[at])) return { head, staged, ignored };
-    excludedCacheDirs.delete(shadow);
-    excludedCacheDirs.set(shadow, await scanCacheDirs(cwd, env, shadow, signal));
+    excludedPaths.delete(shadow);
+    excludedPaths.set(shadow, await scanExcludes(cwd, env, shadow, signal));
     return { head, staged, ignored: await list(IGNORED_LISTING) };
   }
   mkdirSync(join(shadow, ".git", "info"), { recursive: true });
   const headRead = readHead(cwd, env, signal).catch(() => null);
-  const dirs = await scanCacheDirs(cwd, env, shadow, signal);
+  const dirs = await scanExcludes(cwd, env, shadow, signal);
   const head = (await headRead) ?? (await baseHead(cwd, env, signal));
   const [staged, ignored] = await Promise.all([list(STAGED_LISTING), list(IGNORED_LISTING)]);
-  excludedCacheDirs.set(shadow, dirs);
+  excludedPaths.set(shadow, dirs);
   return { head, staged, ignored };
 }
 
