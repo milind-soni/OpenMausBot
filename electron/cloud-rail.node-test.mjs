@@ -541,6 +541,15 @@ test("workspaces of this computer's own with names: first after My Cloud is home
   assert.equal(inWork[0].settling, "Juno", "This computer opens once Juno, in Work, finishes");
 });
 
+test("the circle whose server installs a restored backup says so, This computer's included", () => {
+  const local = { activeId: "local", environments: [] };
+  const profiles = [{ id: "work", name: "Work", color: null, swatch: null, active: true }];
+  const restoring = (id) => railPlaces({ saved: local, home: null, state: null, profiles, restoring: id }).filter(place => place.restoring).map(place => place.id);
+  assert.deepEqual(restoring("local"), ["local"]);
+  assert.deepEqual(restoring("profile:work"), ["profile:work"]);
+  assert.deepEqual(restoring(null), []);
+});
+
 test("clicking This computer again while Work is busy opens it immediately", async (t) => {
   let running = "work", busy = true;
   const wait = Promise.withResolvers();

@@ -406,6 +406,19 @@ describe("a usage limit in plain words", () => {
     }
   });
 
+  it("names the allowance that ran out when a driver meters its models separately", () => {
+    const plain = engineFailure("Google Gemini (Antigravity)", "", { kind: "usage_limit", allowance: "Claude and GPT models" })!;
+    const timed = engineFailure("Google Gemini (Antigravity)", "", { kind: "usage_limit", resetsAt, timeZone: "UTC", allowance: "Claude and GPT models" })!;
+    expect(plain.message).toBe("Your Claude and GPT models usage limit is used up on Google Gemini (Antigravity). This limit belongs to Claude and GPT models, not your MausBot plan. Wait for it to reset, or switch this bot to another AI.");
+    expect(timed.message).toBe("Your Claude and GPT models usage limit is used up on Google Gemini (Antigravity). It resets Oct 27, 7:22 AM (UTC). This limit belongs to Claude and GPT models, not your MausBot plan. Until then, switch this bot to another AI.");
+    expect([plain.text?.key, timed.text?.key]).toEqual(["chat.notice.usageLimitAllowance", "chat.notice.usageLimitAllowanceResets"]);
+    for (const failure of [plain, timed]) {
+      expect(failure.text?.params).toMatchObject({ provider: "Google Gemini (Antigravity)", allowance: "Claude and GPT models" });
+      expect(classifyError({ text: failure.message }).reason).toBe("quota");
+      expect(settingFix(failedTurnTool(failure.message, { text: failure.text }))).toBe("model");
+    }
+  });
+
   it("never tells the trial credit's limit apart from the person's plan: that credit is the plan's", () => {
     const plain = engineFailure(TRIAL_CREDIT_NAME, "usage limit", { kind: "usage_limit" })!;
     const timed = engineFailure(TRIAL_CREDIT_NAME, "usage limit", { kind: "usage_limit", resetsAt, timeZone: "UTC" })!;
@@ -428,6 +441,10 @@ describe("a limit on a server its operator runs, with no plan of ours", () => {
       const plain = engineFailure("Codex", "usage limit", { kind: "usage_limit" })!;
       const timed = engineFailure("Codex", "usage limit", { kind: "usage_limit", resetsAt: Date.UTC(2026, 9, 27, 7, 22), timeZone: "UTC" })!;
       expect([plain.text?.key, timed.text?.key]).toEqual(["chat.notice.usageLimitNoPlan", "chat.notice.usageLimitNoPlanResets"]);
+      const allowance = engineFailure("Google Gemini (Antigravity)", "", { kind: "usage_limit", allowance: "Gemini Models" })!;
+      const allowanceTimed = engineFailure("Google Gemini (Antigravity)", "", { kind: "usage_limit", resetsAt: Date.UTC(2026, 9, 27, 7, 22), timeZone: "UTC", allowance: "Gemini Models" })!;
+      expect([allowance.text?.key, allowanceTimed.text?.key]).toEqual(["chat.notice.usageLimitNoPlanAllowance", "chat.notice.usageLimitNoPlanAllowanceResets"]);
+      expect([allowance.message, allowanceTimed.message].every((words) => !words.includes("plan"))).toBe(true);
       const claude = claudeLimitError({ window: "seven_day", resetsAt: null } as never);
       const said = claudeLimitError({ window: null, resetsAt: null } as never, "You've hit your limit");
       const resets = claudeLimitError({ window: "five_hour", resetsAt: 1791795600 }, undefined, 0, "UTC");

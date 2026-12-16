@@ -911,6 +911,43 @@ describe("automation reports", () => {
     }
   });
 
+  it.each(["live", "restart"])("settles only matching skill copies after run history expires (%s)", (when) => {
+    const f = fixture();
+    const run = f.finished(null);
+    const threadId = run.threadId!;
+    const originals = ["allow", "deny", "waiting", "other-stage"].map((requestId) => f.store.appendMessage(threadId, {
+      role: "bot", kind: "options",
+      card: {
+        title: "Enable skill?", subtitle: "", options: ["Enable", "Deny"], tool: "create_skill", requestId,
+        skillRequest: { version: 1, requestId, botId: f.bot.id, threadId, stagedId: requestId, action: "create", name: requestId, gist: "", warnings: [], createdAt: 1 },
+      },
+    }));
+    expect(f.lines()).toHaveLength(4);
+    const mismatched = f.lines()[3]!;
+    f.store.patchMessage(f.main, mismatched.id, { card: { ...mismatched.card!, skillRequest: { ...mismatched.card!.skillRequest!, stagedId: "another" } } });
+    const other = f.store.createBot({ name: "Other" });
+    const first = f.lines()[0]!;
+    const foreign = f.store.appendMessage(other.threadId, { role: "bot", kind: "options", card: first.card, automation: first.automation });
+    f.runs.delete(run.id);
+    if (when === "restart") f.offline();
+    for (const original of originals) {
+      if (original.card!.requestId === "waiting") continue;
+      const deny = original.card!.requestId === "deny";
+      f.store.patchMessage(threadId, original.id, { card: { ...original.card!, answered: deny ? "deny" : "allow", dismissed: deny } });
+    }
+    if (when === "restart") {
+      expect(f.lines().every((message) => message.automation?.needsYou)).toBe(true);
+      f.online();
+      f.create().flush();
+    }
+
+    expect(f.lines().map((message) => message.card?.answered)).toEqual(["allow", "deny", undefined, undefined]);
+    expect(f.lines().map((message) => message.automation?.needsYou)).toEqual([undefined, undefined, true, true]);
+    expect(f.lines()[1]?.card?.dismissed).toBe(true);
+    expect(f.store.messagesFor(other.threadId).find((row) => row.id === foreign.id)?.automation?.needsYou).toBe(true);
+    expect(f.notified).toEqual([]);
+  });
+
   it("reconciles copied approval cards whose original settled while the server was down, on startup", () => {
     const f = fixture();
     const run = f.finished(null, "Inbox brief", { status: "waiting" });

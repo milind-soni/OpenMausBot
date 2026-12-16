@@ -47,7 +47,7 @@ export function PlaceTabs({ places, pending, label, width, acts, divides, tabLab
     <div ref={list} className="flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
       {places.map((place, at) => {
         const on = pending ? pending === place.id : place.active === true, able = acts(place);
-        const busy = pending === place.id || place.progress !== undefined || place.settling !== undefined;
+        const busy = pending === place.id || place.progress !== undefined || place.settling !== undefined || place.restoring === true;
         // PlaceMark fades an offline or ended place itself.
         const named = !folded || on, quiet = quietPlace(place), fadesMark = quiet && !place.offline && !place.ended;
         return [

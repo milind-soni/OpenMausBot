@@ -12,9 +12,12 @@ export function SettingPopup(props: PopupProps) {
   return <Layer modal><SettingPopupCard {...props} /></Layer>;
 }
 
-function SettingPopupCard({ title, onClose, children, ...rest }: PopupProps) {
+function SettingPopupCard({ title, onClose: dismiss, children, ...rest }: PopupProps) {
   const ref = useRef<HTMLDivElement>(null);
   const titleId = useId();
+  const onClose = () => {
+    if (!ref.current?.querySelector("[data-setting-saving]")) dismiss();
+  };
   useModalDialog(ref, onClose);
   return (
     <div className="ui-scrim fixed inset-0 z-50 flex items-center justify-center p-6" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
