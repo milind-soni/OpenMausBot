@@ -1,5 +1,5 @@
 import { AlertTriangle, Copy, FilePlus2, FolderOpen, Pencil, Save, Trash2, X } from "lucide-react";
-import { useEffect, useState, type PointerEvent } from "react";
+import { useEffect, useRef, useState, type PointerEvent } from "react";
 
 import { t } from "@/lib/i18n";
 import type { WorkspaceSkillItem } from "../../../shared/workspace-skills";
@@ -32,6 +32,7 @@ export function FinderInspector({
   onSelectFile,
   onToggleEnabled,
   onSaveFile,
+  onSaveError,
   onCreateFile,
   onDeleteFile,
   onDuplicate,
@@ -53,6 +54,8 @@ export function FinderInspector({
   onSelectFile: (file: string) => void;
   onToggleEnabled: (skill: WorkspaceSkillItem) => void;
   onSaveFile: (skill: WorkspaceSkillItem, path: string, content: string) => Promise<void>;
+  /** A save that fails after the person moved to another file: the inspector no longer shows that file. */
+  onSaveError?: (message: string) => void;
   onCreateFile: (skill: WorkspaceSkillItem, path: string) => Promise<void>;
   onDeleteFile: (skill: WorkspaceSkillItem, path: string) => Promise<void>;
   onDuplicate: (skill: WorkspaceSkillItem) => void;
@@ -72,12 +75,18 @@ export function FinderInspector({
   const [addingFile, setAddingFile] = useState(false);
   const [newFileName, setNewFileName] = useState("");
   const [error, setError] = useState("");
+  // The file on screen now: a save that finishes after a switch must not land on the file shown next.
+  const shownFile = useRef("");
+  shownFile.current = `${skill.id}:${selectedFile}`;
 
   useEffect(() => {
     let alive = true;
     setLoading(true);
     setError("");
     setEditing(false);
+    // A file that fails to load must not leave the previous file's text on screen.
+    setContent("");
+    setDraft("");
     void readSkillFileApi(skill.id, selectedFile)
       .then((text) => {
         if (!alive) return;
@@ -102,14 +111,19 @@ export function FinderInspector({
   const pluginOnHere = botContextId !== undefined && pluginSkillsOn.some((item) => !item.botOff.includes(botContextId));
 
   const save = async () => {
+    const saved = shownFile.current;
     setSaving(true);
     setError("");
     try {
       await onSaveFile(skill, selectedFile, draft);
-      setContent(draft);
-      setEditing(false);
+      if (shownFile.current === saved) {
+        setContent(draft);
+        setEditing(false);
+      }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t("skills.error.update"));
+      const message = cause instanceof Error ? cause.message : t("skills.error.update");
+      if (shownFile.current === saved) setError(message);
+      else onSaveError?.(`${selectedFile}: ${message}`);
     } finally {
       setSaving(false);
     }
