@@ -286,6 +286,7 @@ export function createMcpConfig(deps: McpConfigDeps & { changed(): void }): McpC
           ? probeAsBots(viaBots, name, server, signal, options)
           : probeMcpServer(server, undefined, signal, options);
         let result = await probe(target);
+        let freshBearerRefused = false;
         if (!result.ok && result.auth === "required" && isRemoteMcpServer(target)) {
           // Only a Bearer we sent and the server refused drops the sign-in; a probe that sent none must not sign anyone out.
           // A refused Bearer is renewed first, as on a real call: a server can end an access token before the expiry it gave.
@@ -293,12 +294,13 @@ export function createMcpConfig(deps: McpConfigDeps & { changed(): void }): McpC
           const renewed = refusal === "refreshed" ? (await withMcpSignIn({ [name]: target }, oauth))[name] : undefined;
           if (renewed) result = await probe({ ...renewed, enabled: target.enabled } as typeof target);
           const refusedAgain = !result.ok && result.auth === "required";
+          freshBearerRefused = refusedAgain && renewed !== undefined;
           if (!sentSignIn) oauth.requireSignIn(name, target.url);
           // Google refuses a fresh token when its app was not made for an AI agent: signing in again would not help, and
           // the sign-in serves every Google service, so it stays and the Google card says what to change.
-          else if (refusedAgain && renewed && !oauth.isGoogleService(name, target.url)) oauth.markNeedsSignIn(name, target.url);
+          else if (freshBearerRefused && !oauth.isGoogleService(name, target.url)) oauth.markNeedsSignIn(name, target.url);
         }
-        if (sentSignIn && isRemoteMcpServer(target) && oauth.isGoogleService(name, target.url)) oauth.noteRefused(name, target.url, !result.ok && result.auth === "required");
+        if (sentSignIn && isRemoteMcpServer(target) && oauth.isGoogleService(name, target.url)) oauth.noteRefused(name, target.url, freshBearerRefused);
         return { status: 200, body: result };
       } finally {
         mcpProbesInFlight -= 1;
