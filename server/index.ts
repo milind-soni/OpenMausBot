@@ -12881,39 +12881,17 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           : json(res, result.status, { error: result.error });
       }
       // Notes from a room fewer people can see than this bot would carry its words to everyone who can see the bot.
-      if (await dispatchRoutes([createInternalMemoryRoutes({
-        readBody: readInternalBody,
-        cloudPersonalOwnTurnRefusal: () => CLOUD_PERSONAL && cloudHomeOwnTurnRefusal(cloudLendingTurn(internalCapability)) !== null,
-        memoryEnabled: internalSender.memoryEnabled !== false,
-        cloudGuestDriven: cloudGuestDriven(internalCapability.threadId),
-        outsideStaysHere: OUTSIDE_STAYS_HERE,
-        submitOutsideMemory: (body) => outsideWrites.submitMemory(
-          internalSender,
-          internalCapability.threadId,
-          body as { action?: unknown; text?: unknown; oldText?: unknown; until?: unknown },
-        ),
-        roomCanFeedBot: () => {
-          const room = store.groupByThread(internalCapability.threadId);
-          return !room || roomFeedsBot(room, internalSender);
-        },
+      const memoryThread = internalCapability.threadId, memoryLayer = () => teamHost.layer(internalSender.id, memoryThread);
+      if (await dispatchRoutes([createInternalMemoryRoutes({ readBody: readInternalBody, memoryEnabled: internalSender.memoryEnabled !== false, outsideStaysHere: OUTSIDE_STAYS_HERE,
+        cloudPersonalOwnTurnRefusal: () => CLOUD_PERSONAL && cloudHomeOwnTurnRefusal(cloudLendingTurn(internalCapability)) !== null, cloudGuestDriven: () => cloudGuestDriven(memoryThread),
+        submitOutsideMemory: (body) => outsideWrites.submitMemory(internalSender, memoryThread, body as { action?: unknown; text?: unknown; oldText?: unknown; until?: unknown }),
+        roomCanFeedBot: () => { const room = store.groupByThread(memoryThread); return !room || roomFeedsBot(room, internalSender); },
         ownersWrite: <T,>(write: () => T) => lendingMemory ? lendingMemory.trustedWriteLater(internalSender.id, write) : write(),
-        prepareMemoryWrite: (body) => {
-          const ownersAsk = CLOUD_TEAM || (!store.groupByThread(internalCapability.threadId) && ownersOwnAsk(store.activePath(internalCapability.threadId)));
-          return () => scopedMemoryUpdate(
-            teamHost.layer(internalSender.id, internalCapability.threadId),
-            body as Parameters<typeof scopedMemoryUpdate>[1],
-            {
-              source: memorySource(),
-              aboutMe: ownersAsk ? aboutMeFacts : null,
-              prefer: body !== null && typeof body === "object" && (body as { action?: unknown }).action === "prefer"
-                ? personPreference.target(internalCapability, internalSender)
-                : null,
-            },
-            threadScoped(internalSender.id, internalCapability.threadId) ? { botId: internalSender.id, threadId: internalCapability.threadId } : null,
-          );
-        },
-        appendLog: (text) => appendMemoryLog(teamHost.layer(internalSender.id, internalCapability.threadId), text, { source: memorySource() }),
-        onThreadSaved: () => threadSaveLines.saved(internalCapability.threadId),
+        prepareMemoryWrite: (body) => { const ownersAsk = CLOUD_TEAM || (!store.groupByThread(memoryThread) && ownersOwnAsk(store.activePath(memoryThread)));
+          return () => scopedMemoryUpdate(memoryLayer(), body as Parameters<typeof scopedMemoryUpdate>[1], { source: memorySource(), aboutMe: ownersAsk ? aboutMeFacts : null,
+            prefer: body !== null && typeof body === "object" && (body as { action?: unknown }).action === "prefer" ? personPreference.target(internalCapability, internalSender) : null },
+          threadScoped(internalSender.id, memoryThread) ? { botId: internalSender.id, threadId: memoryThread } : null); },
+        appendLog: (text) => appendMemoryLog(memoryLayer(), text, { source: memorySource() }), onThreadSaved: () => threadSaveLines.saved(memoryThread),
       })], { req, res, url, path, method, auth, json, readBody })) return;
       if (method === "POST" && path === "/api/internal/browser/mcp") {
         const body = await readInternalBody();

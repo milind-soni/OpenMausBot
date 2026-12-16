@@ -11,7 +11,7 @@ function makeDeps(overrides: Partial<InternalMemoryRouteDeps> = {}): InternalMem
     readBody: async () => ({ action: "append", text: "fact" }),
     cloudPersonalOwnTurnRefusal: () => false,
     memoryEnabled: true,
-    cloudGuestDriven: false,
+    cloudGuestDriven: () => false,
     outsideStaysHere: "Outside turns cannot write directly to memory.",
     submitOutsideMemory: vi.fn(() => ({ status: 201, body: { pending: true } })),
     roomCanFeedBot: () => true,
@@ -47,7 +47,7 @@ describe("/api/internal/memory and /api/internal/memory/log", () => {
 
     const readBody = vi.fn(async () => ({ action: "append", text: "guest note" }));
     const submitOutsideMemory = vi.fn(() => ({ status: 201, body: { queued: true } }));
-    const guest = createInternalMemoryRoutes(makeDeps({ cloudGuestDriven: true, readBody, submitOutsideMemory }));
+    const guest = createInternalMemoryRoutes(makeDeps({ cloudGuestDriven: () => true, readBody, submitOutsideMemory }));
     expect(await callRoute(guest, { method: "POST", path: "/api/internal/memory/log", auth })).toEqual({
       status: 403,
       body: { error: "Outside turns cannot write directly to memory." },

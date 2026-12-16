@@ -8,7 +8,7 @@ export interface InternalMemoryRouteDeps {
   readBody(): Promise<unknown>;
   cloudPersonalOwnTurnRefusal(): boolean;
   memoryEnabled: boolean;
-  cloudGuestDriven: boolean;
+  cloudGuestDriven(): boolean;
   outsideStaysHere: string;
   submitOutsideMemory(body: unknown): { status: number; body: unknown };
   roomCanFeedBot(): boolean;
@@ -32,7 +32,7 @@ export function createInternalMemoryRoutes(deps: InternalMemoryRouteDeps): Route
     if (!deps.memoryEnabled) {
       return json(res, 403, { error: "Memory is disabled for this bot." });
     }
-    if (deps.cloudGuestDriven) {
+    if (deps.cloudGuestDriven()) {
       const proposed = path.endsWith("/log")
         ? { status: 403, body: { error: deps.outsideStaysHere } }
         : deps.submitOutsideMemory(await deps.readBody());
