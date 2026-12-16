@@ -36,8 +36,56 @@ describe("Codex stable releases", () => {
     expect(await read()).toBe("0.156.1");
   });
 
-  it.each([{}, { version: "nightly" }, { version: "0.157.0-alpha.1" }])("ignores malformed or prerelease stable metadata: %j", async (body) => {
-    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify(body)));
+  it.each([{}, null, [], "text", { version: "nightly" }, { version: "0.157.0-alpha.1" }])(
+    "ignores malformed, non-object, or prerelease stable metadata: %j",
+    async (body) => {
+      const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify(body)));
+      expect(await createCodexReleaseReader(fetcher)()).toBeNull();
+    },
+  );
+
+  it("cancels unread response bodies when the status is not OK", async () => {
+    const cancel = vi.fn(async () => {});
+    const response = new Response("error", { status: 500 });
+    Object.defineProperty(response, "body", { value: { cancel } });
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(response);
     expect(await createCodexReleaseReader(fetcher)()).toBeNull();
+    expect(cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it("cancels and rejects when Content-Length exceeds 256 KiB", async () => {
+    const cancel = vi.fn(async () => {});
+    const response = new Response(JSON.stringify({ version: "0.156.1" }), {
+      status: 200,
+      headers: { "content-length": String(256 * 1024 + 1) },
+    });
+    Object.defineProperty(response, "body", { value: { cancel } });
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(response);
+    expect(await createCodexReleaseReader(fetcher)()).toBeNull();
+    expect(cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it("cancels and rejects when streamed chunks exceed 256 KiB without Content-Length", async () => {
+    let cancelled = false;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.enqueue(new Uint8Array(128 * 1024).fill(120));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(stream, { status: 200 }));
+    expect(await createCodexReleaseReader(fetcher)()).toBeNull();
+    expect(cancelled).toBe(true);
+  });
+
+  it("parses UTF-8 BOM-prefixed JSON responses", async () => {
+    const payload = Buffer.concat([
+      Buffer.from([0xef, 0xbb, 0xbf]),
+      Buffer.from(JSON.stringify({ version: "0.156.1" }), "utf8"),
+    ]);
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(payload, { status: 200 }));
+    expect(await createCodexReleaseReader(fetcher)()).toBe("0.156.1");
   });
 });

@@ -43,8 +43,10 @@ export function createLinkFiles(deps: {
   files(): { store(files: ReadonlyArray<{ path: string; name: string }>): Promise<PassedFile[]> } | undefined;
   /** As much as one place's waiting bytes may come to (SPOOL_MAX_BYTES). */
   maxBytes?: number;
+  /** The first wait before a file that could not cross is tried again (FILE_RETRY_MS; tests). */
+  retryMs?: number;
 }) {
-  const { now } = deps, maxBytes = deps.maxBytes ?? SPOOL_MAX_BYTES;
+  const { now } = deps, maxBytes = deps.maxBytes ?? SPOOL_MAX_BYTES, firstRetryMs = deps.retryMs ?? FILE_RETRY_MS;
   /** A place's key as its folders start; anything else shares one name, so no key ever reaches a path as it came. */
   const tag = (peer: string) => (/^[0-9a-f]{8}$/u.test(peer) ? peer : "other");
   /** What waits to be tried again because a file could not cross yet, by what it is for. */
@@ -60,7 +62,7 @@ export function createLinkFiles(deps: {
 
   /** Tries `again` later, after a wait that doubles; `settled` forgets it. */
   function retryLater(key: string, again: () => void): void {
-    const delay = Math.min((retries.get(key)?.delay ?? FILE_RETRY_MS / 2) * 2, FILE_RETRY_MAX_MS);
+    const delay = Math.min((retries.get(key)?.delay ?? firstRetryMs / 2) * 2, FILE_RETRY_MAX_MS);
     clearTimeout(retries.get(key)?.timer);
     const timer = setTimeout(() => { if (retries.get(key)?.timer === timer && deps.on()) again(); }, delay);
     timer.unref?.();

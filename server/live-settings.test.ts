@@ -113,8 +113,8 @@ describe("Live calls through Azure OpenAI", () => {
     expect(liveCallEndpoint({ live: { ...azure, azureDeployment: "" } } as AppConfig)?.model).toBe("gpt-live-1");
   });
 
-  it("leave OpenAI the default provider", () => {
-    expect(liveCallEndpoint({ openai: { key: "sk" } } as AppConfig, {})).toEqual({ provider: "openai", apiBase: "https://api.openai.com/v1", model: "gpt-live-1" });
+  it("leave OpenAI the default provider, on gpt-live-1.1", () => {
+    expect(liveCallEndpoint({ openai: { key: "sk" } } as AppConfig, {})).toEqual({ provider: "openai", apiBase: "https://api.openai.com/v1", model: "gpt-live-1.1" });
     expect(liveSetupProblem({} as AppConfig)).toBe(LIVE_NEEDS_KEY);
   });
 });

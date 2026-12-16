@@ -79,6 +79,29 @@ describe("Announcements", () => {
     expect(f.dispatch).toHaveBeenCalledWith({ type: "toggleAppSettings", open: true, section: "cloudAccount" });
   });
 
+  it("the Cloud intro's button says Start free trial only while a plan for one person has a trial; otherwise, or unknown, Compare plans", async () => {
+    const button = () => rows().find(row => row.dataset.announcementItem === "cloud-trial-intro-v1")!.querySelector("button")!.textContent;
+    const team = { tier: "team", label: "Team", amount: 4000, trialDays: 3 };
+    const plans = [{ tier: "pro", label: "Pro", amount: 4900 }];
+    const withOffer = async (offer: unknown) => {
+      if (root) { await act(async () => root?.unmount()); root = null; }
+      (window as { ogb?: unknown }).ogb = { cloudAccount: { offer: vi.fn(async () => offer) } };
+      f.found = found(desktop, { cloudBridge: true });
+      await open();
+    };
+    f.found = found(desktop);
+    await open();
+    expect(button(), "no offer read").toBe("Compare plans");
+    await withOffer({ plans: [...plans, team], recommended: "pro" });
+    expect(button(), "only Team has a trial").toBe("Compare plans");
+    await withOffer(null);
+    expect(button(), "the Admin out of reach").toBe("Compare plans");
+    await withOffer({ plans: [{ ...plans[0], trialDays: 7 }, team], recommended: "pro" });
+    expect(button()).toBe("Start free trial");
+    await click(rows().find(row => row.dataset.announcementItem === "cloud-trial-intro-v1")!.querySelector("button"));
+    expect(f.dispatch).toHaveBeenCalledWith({ type: "openCloudAdd", source: "app_card" });
+  });
+
   it("opening it clears the red dot; with no dot there is nothing to write", async () => {
     f.found = found(browser);
     await open();

@@ -7,6 +7,7 @@ import { expect, it } from "vitest";
 
 import { launchVerificationServer, runControlOmb, verificationServerArgs, verificationServerEnvironment } from "../scripts/control-omb.ts";
 import { waitForExit } from "./testing/cleanup.ts";
+import { hostTimeout } from "./testing/host-timeout.ts";
 
 it("keeps an ACP partial reply in the transcript across graceful shutdown and restart", async () => {
   const fixture = await launchVerificationServer({}, undefined, undefined, undefined, undefined, undefined, ["cline"]);
@@ -30,7 +31,8 @@ it("keeps an ACP partial reply in the transcript across graceful shutdown and re
   const stop = async () => {
     if (server.connected) {
       server.send("stop");
-      await waitForExit(server, { graceMs: 10_000 });
+      // A loaded Windows runner can take longer than ten seconds to finish a graceful shutdown.
+      await waitForExit(server, { graceMs: hostTimeout(10_000) });
     } else {
       await waitForExit(server, { signal: "SIGTERM" });
     }
@@ -69,4 +71,4 @@ it("keeps an ACP partial reply in the transcript across graceful shutdown and re
     await stop();
     await fixture.close();
   }
-}, 90_000);
+}, hostTimeout(90_000));

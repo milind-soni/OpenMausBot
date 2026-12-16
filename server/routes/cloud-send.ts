@@ -12,6 +12,8 @@ import { botAvatarUrlSchema } from "../../shared/bot-avatar.ts";
 import { readAttachment } from "../attachments.ts";
 import { arrivedRoute, automationsOffRoute, homeRoute } from "../cloud-send-arrived.ts";
 import { moveFilesRoute } from "../cloud-send-files.ts";
+import { copiedBots } from "../cloud-send-lineage.ts";
+import { madeOf } from "../cloud-copy-made.ts";
 import { createMoveLeases, moveLeaseRoute } from "../cloud-send-lease.ts";
 import { createMoveScopes, moveScopeRoute } from "../cloud-send-scope.ts";
 import { automatedBot, moveBotParts, moveItems, moveKindsRoute, type MoveKindsDeps } from "../cloud-send-kinds.ts";
@@ -69,6 +71,7 @@ export function createCloudSendRoutes(deps: CloudSendRouteDeps): RouteHandler {
     },
     inRoom: (botId) => (deps.chats?.store.groups ?? []).some((group) => !group.dm && group.memberIds.includes(botId)),
     automated: (botId) => Boolean(deps.move && automatedBot(deps.move, botId)),
+    brought: () => new Set(deps.move ? Object.keys(copiedBots(deps.move.dataDir)) : []),
     skills: deps.skills,
     picture: (avatarUrl) => botAvatarUrlSchema.safeParse(avatarUrl).success ? readAttachment(avatarUrl.slice("/api/attachments/".length))?.bytes ?? null : null,
     logins: () => deps.logins.changes(),
@@ -135,9 +138,14 @@ export function createCloudSendRoutes(deps: CloudSendRouteDeps): RouteHandler {
     if (path !== "/api/cloud-send") return PASS;
     if (method !== "GET") return json(res, 405, { error: "method not allowed" });
     res.setHeader("cache-control", "no-store");
-    const summary = cloudSendSummary(sources, { move: url.searchParams.get("move") === "1", leaving: !home, ...(bot ? { bot } : {}), ...(scope ? { bots: scope } : {}) });
     const item = url.searchParams.get("item");
-    const items = item === null ? summary.items : summary.items.filter((entry) => entry.key === item || (entry.kind === "skill" && item === `bot:${entry.bot}`));
+    // A bot asked for by its id is answered also when nobody used it yet: a send reads back the bot it just made.
+    const keep = /^bot:([\w-]{1,128})$/u.exec(item ?? "")?.[1];
+    const summary = cloudSendSummary(sources, { move: url.searchParams.get("move") === "1", leaving: !home, ...(bot ? { bot } : {}), ...(scope ? { bots: scope } : {}), ...(keep ? { keep } : {}) });
+    // A bot a copy asked this place to make is answered with what it was made with (cloud-copy-made.ts).
+    const made = keep && move ? madeOf(move.dataDir, keep) : null;
+    const items = (item === null ? summary.items : summary.items.filter((entry) => entry.key === item || (entry.kind === "skill" && item === `bot:${entry.bot}`)))
+      .map((entry) => (made && entry.key === item ? { ...entry, made } : entry));
     // `chats: 1`: this server takes chats by row. `vault: 1`: it keeps saved Vault secrets under the id they are sent with.
     return json(res, 200, { ...summary, items, vault: 1, ...(deps.chats ? { chats: 1 } : {}) });
   };

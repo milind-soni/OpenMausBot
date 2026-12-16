@@ -192,8 +192,8 @@ The rest of this page is how the machine keeps people apart. In short, for an Ow
   open in a browser and the rule is theirs to change.
 - **The first screen.** An invited person's first time in the team, a User's or an Admin's (TeamWelcome): "Welcome to Acme", who invited them (the Admin's
   `member.invitedBy`, named from the people list), who else is in it with their pictures, the bots shared with them with one
-  line each, the privacy sentence (said here, so the first private chat doesn't say it again) and one action, Start a chat
-  with the first bot they can chat with. Shown once per person, in the app or a browser: kept in
+  line each, the privacy sentence and one action. When a room thread is assigned to the new member, the action opens
+  the most recently updated open assignment. Otherwise it starts a chat with the first bot they can chat with. Shown once per person, in the app or a browser: kept in
   `people/<person>/welcome.json` (`GET /api/me` `welcome: { invitedBy, welcomedAt, hints }`, `PUT /api/me/welcome {
   welcomed: true }`). Only the Owner, who set the team up, gets the Cloud's own welcome and its setup list (the session's
   `team.role`); its record (shown, done, hidden: `TEAM_PERSONAL_HINTS`) is each person's, kept in the same file (the Owner
@@ -291,22 +291,24 @@ the usual Cloud home contract (`OMB_CLOUD_MACHINE_ID`, `OMB_CLOUD_ADMIN_URL`, `O
 
 What the role turns off: the personal settlement (`cloud-owner.ts`: no session is revoked at boot, no owner key, no
 earlier-owner adoption), lending a Mac (nobody's Mac serves a team), the guest confinement of a My Cloud (a member's turn
-runs at the bot's own level inside the box; only what came in from outside, a webhook, runs confined), and the "only the
+runs at the bot's own level inside the box; only the work an outside event, a webhook, starts runs confined), and the "only the
 owner" card rule (whoever started a conversation, or an Admin, answers its cards, as on a hosted workspace).
 
 `OMB_CLOUD_TEAM_LANGUAGE` (optional, one of the app's locales: `de`, `pt-br`…) is the team's default language, set on
 the Admin's Team admin → Settings. It is this server's language while its own settings set none (the app's words and the
 language new bots start in); a value that isn't a locale is ignored, never refused.
 
-## Work from outside stays with that work
+## Work an outside event starts stays confined
 
-What came in from outside (a webhook, an app's event) is confined, and the conversation it reached stays that way for good: a run or a hand-off ends, its words stay in the thread. The record is on the conversation (`outside`, `server/host/outside-lineage.ts`), and every turn is judged from it, at any level and after a restart.
+The turn an outside event starts (a webhook, an app's event, an outside agent's hand-off, a meeting's follow-up) is confined, and so is the work that turn starts. The record is on the work, never on the conversation: the run, and the origin every hand-off it makes carries (`event` on the work's origin, `server/host/outside-lineage.ts`), so it holds at any level and after a restart.
 
-- **What it starts stays outside.** A thread it hands work to, a one-way notice still queued when the run ends, a retry, a wake and a routine it makes or changes all run confined. A routine it made runs without full access until someone opens it and saves it once. An event's own results chat counts too.
-- **It reaches nothing else.** A confined turn can't open a thread, hand work to, post to or retry into a conversation or room that isn't already outside, can't answer a question in a person's work or be folded into a turn running there, and can't change, start, pause, resume or delete a person's routine. A skill its words name stays plain text, and a page it shows keeps its frame. It hears why in plain words and finishes where it is. Of the server's own routes it reaches only those `server/host/outside-fence.ts` lists; anything else is refused, whether or not its engine pre-allows the tool.
+- **What it starts stays confined.** A thread it hands work to, a one-way notice still queued when the run ends, a wait it sets and a routine it makes or changes all run confined. A routine it made runs without full access until someone opens it and saves it once, or asks for a change in their own line.
+- **It reaches nothing else.** A confined turn can't open a thread, hand work to, post to or retry into a conversation or room that isn't confined already or holding work an outside event handed there, can't answer a question in a person's work or be folded into a turn running there, and can't change, start, pause, resume or delete a person's routine. A skill its words name stays plain text, and a page it shows keeps its frame. It hears why in plain words and finishes where it is. Of the server's own routes it reaches only those `server/host/outside-fence.ts` lists; anything else is refused, whether or not its engine pre-allows the tool.
 - **What it writes for later turns waits on a card.** A room's bulletin and a bot's memory load into later turns as instructions, so an admin sees a card and nothing is saved until they say yes (`server/host/outside-writes.ts`). A memory log line and a preference are refused, and nothing such a conversation says reaches memory or the daily log on its own.
 - **Its problems reach a person.** A confined run that fails or needs someone notifies a person; it starts no turn on a Chief at the Chief's own level. None of what it says lands in a person's inbox thread, by naming them or as a copy of its question or report: the person gets the notification and opens the conversation.
-- **A person's own line there runs confined too.** The engine reads the outside words as context, whoever typed last, so the bot works without its shell and says so once. A new conversation with the same bot runs at the bot's own level; it doesn't read that conversation on its own (recall and the recent-work brief leave it out), and a person can paste what they want into it.
+- **A person's own line there runs at their own level.** The conversation keeps no mark: once the event's turn ends, a person's line in that chat, the routines they make or change there and the work they hand on run as their own, though the event's words stay in the history. A `outside` flag an earlier version saved on a conversation is ignored.
+
+On a Cloud only its owner has used, and on a desktop, nothing an outside event starts is confined: it runs at the owner's level, as their own scheduled routine would, and so does a routine an earlier version recorded as outside work's. A routine made in a Bot API key's conversation stays confined there.
 
 ## Team admin: the Admin's signed read
 
@@ -1036,6 +1038,33 @@ until then the User reads that the owner will be told, and the line goes when th
 (`no-ai-notices.json`). An Admin reads *"Connect an AI first, so bots can answer."* and nobody is told; a run nobody
 started by hand reads *"No AI is connected yet, so nothing can run."*
 
+## Direct messages and group chats
+
+Choose a teammate in the Team sidebar or open **Direct messages** to search by name or email.
+Messages open in the main chat area. Drafts stay in memory for each conversation while the app is open.
+Messages are plain text.
+Only the two signed-in members can read them through the app. They have their own history and unread state.
+A message here never starts a bot or joins its context. The live update only signals a change to the participants.
+Search, bot memory, portable workspace backups and transfers omit the text.
+
+The server stores the messages in `team-direct/messages.sqlite` on that Team Cloud. The app controls access.
+The messages lack end-to-end encryption. A host operator with disk access can read the database. Removing someone from the
+team clears both sides of their direct conversations. An invitation back starts a fresh history.
+
+Choose **New group chat** and enter a name to start a people-only group for the whole team.
+Expand **Add bots** while creating a group if it should include bots. In these new groups, use an
+@mention to ask a bot to reply. It can use the group conversation as context. Existing groups keep their reply rules.
+
+Choose **+ → Browse team bots** to search by name, description or department. **Private chat** opens
+your own conversation with the bot. **Shared chat** opens the conversation visible to people with access.
+Viewers can open the shared conversation to read it.
+
+Owners and admins can use **+ → Manage team** to review access by person or bot. When the team has a
+Cloud page, they can also invite people or open the team admin page there. Only owners see the seats link.
+Under **By person**, choose a teammate and change their access to a bot. **Edit and share** lets them
+change the bot and who can use it. Removing a direct grant preserves access from the team, domain or department.
+In Team mode, use Advanced for departments, coordination, templates and imports.
+
 ## One inbox per person
 
 Everything addressed to a person reaches one place, their **inbox** (`server/host/person-inbox.ts`): their own private
@@ -1138,8 +1167,9 @@ listed), two of that name, the person the bot is already talking with, a person 
 inbox here, and more than 10 passes an hour from one conversation (answers from an inbox included).
 
 **People.** The composer's @ list offers the teammates after the bots, with their picture and a "Person" tag; the
-sidebar shows the team's people as a row of faces above the bots, never as rows of their own: your own face opens your
-inbox, a teammate's puts their @name in the composer on screen. Each person is tagged by their whole name, and by their first name when no other teammate shares
+sidebar shows the team's people as a row of faces above the bots. Your own face opens your inbox. A teammate's
+opens a direct conversation. Use the @ button there to mention them in the current chat. On older servers,
+pressing a face still mentions the person directly. Each person is tagged by their whole name, and by their first name when no other teammate shares
 it (`shared/person-mention.ts`). A tag a bot shares is the person's: "@Ben" reaches Ben even with a bot called Ben, and
 that bot is not told it was named; only a longer bot name ("@Ben Bot") reaches a bot. A bot made or renamed with a
 person's name says so once in its own chat, and the Chief's `create_bot` result warns (`server/host/bot-name-clash.ts`).

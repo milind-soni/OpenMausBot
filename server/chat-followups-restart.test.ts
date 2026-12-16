@@ -52,7 +52,7 @@ it("survives a real server crash: queued sends keep receipts, cancellation and u
     finally { db.close(); }
   };
   const restart = async () => {
-    const env: NodeJS.ProcessEnv = {};
+    const env: NodeJS.ProcessEnv = process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {};
     for (const [key, value] of Object.entries(process.env)) {
       if (["SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "LANG", "LC_ALL", "TZ"].includes(key.toUpperCase()) && value) env[key.toUpperCase()] = value;
     }

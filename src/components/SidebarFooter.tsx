@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronRight, Sparkles } from "lucide-react";
 import { useRef } from "react";
 
 import { cn } from "@/lib/cn";
@@ -15,6 +15,7 @@ import { SidebarBottomButtons, SidebarFooterNav, useAutomationsNeedYou } from ".
 import { phoneSettingsAction, SidebarPhoneButton } from "./SidebarPhoneButton";
 import { StorageNotice } from "./StorageNotice";
 import { SidebarProfileMenu, useSimpleAccount, type ArchivedBots } from "./SidebarProfileMenu";
+import { SIMPLE_TOP_BUTTON } from "./SidebarSimpleTop";
 import { UpdateIndicator } from "./UpdateIndicator";
 
 export function useSimplePlace(): WorkspacePlace {
@@ -27,6 +28,25 @@ export function SidebarPlaceStatus({ place, className }: { place: WorkspacePlace
   if (place.error) return <p role="alert" className={cn("text-[12px] text-danger", className)}>{place.error}</p>;
   if (place.waking) return <p role="status" data-cloud-waking className={cn("text-[12px] text-ink-secondary", className)}>{place.waking}</p>;
   return null;
+}
+
+function SimpleSkillsButton() {
+  const active = useStoreSelector((state) => state.activeView === "skills");
+  const dispatch = useStoreDispatch();
+  const label = t("sidebar.nav.skills");
+  return (
+    <button
+      type="button"
+      data-sidebar-nav="skills"
+      aria-pressed={active}
+      aria-label={label}
+      title={label}
+      onClick={() => dispatch({ type: "showSkills" })}
+      className={cn(SIMPLE_TOP_BUTTON, active && "bg-raised text-accent-text")}
+    >
+      <Sparkles size={16} aria-hidden="true" />
+    </button>
+  );
 }
 
 function SimpleSidebarFooter({ owner, archived }: { owner: string | null; archived?: ArchivedBots }) {
@@ -47,6 +67,7 @@ function SimpleSidebarFooter({ owner, archived }: { owner: string | null; archiv
       <div className="flex items-center gap-2 not-first:mt-2">
         <SidebarProfileMenu simple={account} />
         <SidebarConnectApps />
+        <SimpleSkillsButton />
         <UpdateIndicator />
       </div>
     </div>
@@ -88,7 +109,7 @@ export function SidebarFooter({ density, simple = false, owner = null, archived,
   const icons = density === "icons";
   const toolsOpen = !icons || !toolsCollapsed;
   return (
-    <div className={cn("pb-3 pt-2", icons ? "flex flex-col items-center gap-1 px-2" : "px-3")}>
+    <div className={cn("pb-3 pt-2", icons ? "flex flex-col items-center gap-1 px-2" : "mx-2 border-t border-edge")}>
       {icons && <ToolsFoldButton collapsed={toolsCollapsed} alert={toolsCollapsed && automationsNeedYou} onToggle={onToggleTools} />}
       {toolsOpen && <SidebarFooterNav density={density} collapsed={toolsCollapsed} onToggleCollapsed={onToggleTools} />}
       {icons ? (
@@ -104,7 +125,7 @@ export function SidebarFooter({ density, simple = false, owner = null, archived,
           <CloudRoomCard />
           <CloudUsageCard />
           <StorageNotice className="px-2" />
-          <div className="flex items-center gap-1 not-first:mt-3">
+          <div className="flex items-center gap-1 px-1 not-first:mt-2">
             <div className="min-w-0 flex-1">
               <SidebarProfileMenu />
             </div>

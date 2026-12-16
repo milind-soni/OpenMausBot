@@ -191,9 +191,46 @@ function target(owner: string, repo: string, ref: string | undefined, path: stri
   return { owner, repo, ...(ref ? { ref } : {}), path: decoded, ...extra };
 }
 
+function unwrapSkillCliCommand(text: string): { source: string; skill?: string } | null {
+  const cli = text.match(/^(?:(?:npx|pnpx|bunx|pnpm\s+dlx)\s+(?:-y\s+)?skills|skills)\s+(?:add|install|use)\s+(.+)$/i);
+  if (!cli) return null;
+  const tokens = cli[1]!.match(/(?:"[^"]*"|'[^']*'|\S+)/g)?.map((part) => part.replace(/^["']|["']$/g, "")) ?? [];
+  let source = "";
+  let skill: string | undefined;
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i]!;
+    if ((token === "--skill" || token === "-s") && tokens[i + 1]) {
+      skill = tokens[++i];
+      continue;
+    }
+    const eq = token.match(/^--skill=(.+)$/i);
+    if (eq) {
+      skill = eq[1];
+      continue;
+    }
+    if (token === "--agent" || token === "-a") {
+      i++;
+      continue;
+    }
+    if (token.startsWith("-")) continue;
+    if (!source) source = token;
+  }
+  return source ? { source, ...(skill ? { skill } : {}) } : null;
+}
+
 export function parseSkillSource(input: string): Target | { error: string } {
-  const text = input.trim();
-  if (!text) return { error: "paste a GitHub repository, folder, or SKILL.md URL" };
+  const trimmed = input.trim();
+  if (!trimmed) return { error: "paste a GitHub repository, folder, or SKILL.md URL" };
+  const fromCli = unwrapSkillCliCommand(trimmed);
+  const text = fromCli ? fromCli.source : trimmed;
+  const cliSkill = fromCli?.skill;
+  const withCliSkill = (parsed: Target | { error: string }): Target | { error: string } => {
+    if ("error" in parsed || !cliSkill) return parsed;
+    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/i.test(cliSkill)) {
+      return { error: "that does not look like a valid skill name" };
+    }
+    return { ...parsed, skill: cliSkill };
+  };
   const raw = text.match(/^(https?):\/\/raw\.githubusercontent\.com\/([^/]+)\/([^/]+)\/(.+\/)?SKILL\.md$/i);
   if (raw) {
     // Plain http sends the skill URL in the clear; refuse it rather than upgrade it.
@@ -211,7 +248,7 @@ export function parseSkillSource(input: string): Target | { error: string } {
     });
   }
   const tree = github.match(/^https?:\/\/github\.com\/([^/]+)\/([^/]+?)(?:\.git)?(?:\/tree\/([^/]+)(?:\/(.*))?)?\/?$/i);
-  if (tree) return target(tree[1]!, tree[2]!, tree[3], tree[4] ?? "");
+  if (tree) return withCliSkill(target(tree[1]!, tree[2]!, tree[3], tree[4] ?? ""));
   const registry = text.match(/^https?:\/\/skills\.sh\/([\w.-]+)\/([\w.-]+)(?:\/([\w.-]+))?\/?$/i);
   if (registry) {
     if ([registry[1], registry[2]].some((part) => part === "." || part === "..") ||
@@ -219,10 +256,12 @@ export function parseSkillSource(input: string): Target | { error: string } {
       return { error: "that does not look like a skills.sh repository or skill URL" };
     }
     // skills.sh pages install from github.com/<owner>/<repo>, filtered to the named skill.
-    return { owner: registry[1]!, repo: registry[2]!, path: "", skill: registry[3] };
+    return withCliSkill({ owner: registry[1]!, repo: registry[2]!, path: "", skill: registry[3] });
   }
+  const atSkill = text.match(/^([\w.-]+)\/([\w.-]+)@([a-z0-9]+(?:-[a-z0-9]+)*)$/i);
+  if (atSkill) return target(atSkill[1]!, atSkill[2]!, undefined, "", { skill: atSkill[3]! });
   const shorthand = text.match(/^([\w.-]+)\/([\w.-]+)$/);
-  if (shorthand) return target(shorthand[1]!, shorthand[2]!, undefined, "");
+  if (shorthand) return withCliSkill(target(shorthand[1]!, shorthand[2]!, undefined, ""));
   return { error: "that does not look like a GitHub or skills.sh repository, folder, or SKILL.md URL" };
 }
 

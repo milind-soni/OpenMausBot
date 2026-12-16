@@ -70,6 +70,95 @@ it("stops a turn that keeps the person's message unread in a long tool call, and
   }
 }, hostTimeout(90_000));
 
+// A page from the person's browser rides with their words but does not make them less the person's own: queued while the
+// bot works, the line goes first; steered into a long tool call, it still stops that step; and a typed stop with only
+// the tab stops the work.
+const TAB = { url: "https://shop.example/item?id=4", title: "Blue kettle" };
+const PAGE = { ...TAB, text: "Blue kettle, 1.7 litres, in stock" };
+const PAGE_QUESTION = "Is this kettle a good price?";
+const PAGE_ANSWER = "It is a fair price for a 1.7 litre kettle.";
+
+async function heldScout(markers: Record<string, string>) {
+  const folder = mkdtempSync(join(tmpdir(), "omb-person-first-page-"));
+  const calls = join(folder, "calls.json"), markerFile = join(folder, "markers.json");
+  writeFileSync(markerFile, JSON.stringify(markers));
+  const owner = randomBytes(32).toString("base64url");
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (input, init = {}) => realFetch(input, { ...init,
+    headers: { ...Object.fromEntries(new Headers(init.headers)), "x-openmausbot-desktop-owner": owner } });
+  let fixture: VerificationServer | undefined;
+  const close = async () => {
+    globalThis.fetch = realFetch;
+    await fixture?.close();
+    await removeTempDir(folder);
+  };
+  try {
+    fixture = await launchVerificationServer({ ...process.env, OMB_TEST_DESKTOP_OWNER_TOKEN: owner, OMB_PERSON_FIRST_MS: "1500",
+      FAKE_CLAUDE_TOOL_CALLS_FILE: calls, FAKE_CLAUDE_MARKER_REPLIES: markerFile });
+    const url = fixture.info.url, dataDir = fixture.info.dataDir;
+    const api = async (method: string, path: string, body?: unknown) => {
+      const response = await fetch(url + path, { method, headers: { "content-type": "application/json", origin: url },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+      return { status: response.status, body: await response.json() as any };
+    };
+    const bot = ((await runControlOmb(["new-bot", "--name", "Scout", "--url", url])) as { bot: { id: string; activeTaskId: string } }).bot;
+    const threadId = bot.activeTaskId;
+    const transcript = async (): Promise<any[]> => (await api("GET", `/api/threads/${threadId}/messages?limit=100`)).body.messages;
+    const busy = async () => (await api("GET", "/api/bots?messages=0")).body.bots.find((entry: { id: string }) => entry.id === bot.id)?.busy === true;
+    const send = (body: Record<string, unknown>) => api("POST", `/api/bots/${bot.id}/messages`, { threadId, ...body });
+    writeFileSync(calls, JSON.stringify([POLL]));
+    expect((await send({ text: "Open the PR and watch CI" })).status).toBe(202);
+    await expect.poll(async () => (await transcript()).some((message) => message.kind === "activity" && JSON.stringify(message.tool ?? {}).includes("gh run view 42")),
+      { timeout: hostTimeout(20_000) }).toBe(true);
+    rmSync(calls, { force: true });
+    const queued = (text: string) => {
+      const db = new DatabaseSync(join(dataDir, "messages.db"), { readOnly: true });
+      try {
+        return (db.prepare("SELECT payload FROM chat_followups WHERE kind = 'bot'").all() as Array<{ payload: string }>)
+          .map((row) => JSON.parse(row.payload) as { text: string; first?: boolean }).find((payload) => payload.text === text);
+      } finally { db.close(); }
+    };
+    return { send, transcript, busy, queued, close };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}
+
+it("keeps a line with a page from the browser the person's own: it queues first and stops a long tool call", async () => {
+  const scout = await heldScout({ [PAGE_QUESTION]: PAGE_ANSWER });
+  try {
+    const later = await scout.send({ text: "Then check the reviews", followUp: "queue", page: TAB });
+    expect(later.status, JSON.stringify(later.body)).toBe(202);
+    expect(later.body).toMatchObject({ queued: true, page: true });
+    expect(scout.queued("Then check the reviews"), "a person's queued line goes ahead of the bot's own work").toMatchObject({ first: true });
+
+    const sent = await scout.send({ text: PAGE_QUESTION, page: PAGE });
+    expect(sent.status, JSON.stringify(sent.body)).toBe(202);
+    expect(sent.body).toMatchObject({ steered: true, page: true });
+    await expect.poll(async () => (await scout.transcript()).some((message) => message.kind === "activity" && /^Stopped a step that had run for \d+ s, to answer you first$/.test(message.tool?.name ?? "")),
+      { timeout: hostTimeout(30_000) }).toBe(true);
+    await expect.poll(async () => (await scout.transcript()).some((message) => message.role === "bot" && message.text === PAGE_ANSWER),
+      { timeout: hostTimeout(30_000) }).toBe(true);
+    await expect.poll(scout.busy, { timeout: hostTimeout(15_000) }).toBe(false);
+  } finally {
+    await scout.close();
+  }
+}, hostTimeout(90_000));
+
+it("stops the work for a typed stop that carries only the tab the person is on", async () => {
+  const scout = await heldScout({});
+  try {
+    const stopped = await scout.send({ text: "stop", page: TAB });
+    expect(stopped.status, JSON.stringify(stopped.body)).toBe(202);
+    expect(stopped.body.message).toMatchObject({ role: "user", text: "stop" });
+    expect(stopped.body.message.steered, "a stop is recorded, never steered into the turn it ends").toBeUndefined();
+    await expect.poll(scout.busy, { timeout: hostTimeout(15_000) }).toBe(false);
+  } finally {
+    await scout.close();
+  }
+}, hostTimeout(90_000));
+
 // The codex fake never answers turn/steer (FAKE_CODEX_STEER_HANG), so the driver times out and reports the steer as
 // "indeterminate": the words may already be in the running turn. Person-first still stops the held tool call that kept
 // the person waiting, but must not queue the words again, or the same message runs a second time.

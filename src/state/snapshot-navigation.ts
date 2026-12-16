@@ -1,5 +1,41 @@
-import { branchLeafFrom } from "../../shared/conversation-branch";
-import type { AppState, Bot, Group, Message } from "./store";
+import { branchLeafFrom, branchPath } from "../../shared/conversation-branch";
+import { botShowsUnread } from "@/lib/bot-unread";
+import type { Action, AppState, Bot, Group, Message, Task } from "./store";
+
+export function switchedBot(previous: Bot, snapshot: Bot): Bot {
+  return {
+    ...previous, ...snapshot,
+    computer: snapshot.computer, toolScope: snapshot.toolScope, managedSections: snapshot.managedSections,
+    vpsAlias: snapshot.vpsAlias, liveVoice: snapshot.liveVoice, liveOverride: snapshot.liveOverride, newThreadModel: snapshot.newThreadModel,
+    messages: snapshot.messages ?? [], hasMore: snapshot.hasMore,
+    awaitingThreadSnapshot: false, switchingTo: undefined,
+  };
+}
+
+export function replaySwitchEvents(state: AppState, snapshot: Bot, frames: AppState["backgroundThreadEvents"][string], reduce: (state: AppState, action: Action) => AppState): AppState {
+  const snapshotPath = new Set(branchPath(snapshot.messages ?? [], snapshot.activeLeafId).map((message) => message.id));
+  let replayedBranch = false;
+  for (const frame of frames) {
+    if (frame.type === "threadActive") replayedBranch = true;
+    if (frame.type === "messageAdded" && snapshotPath.delete(frame.message.id) && replayedBranch
+      && frame.message.parentId && frame.message.parentId === state.bots.find((bot) => bot.id === snapshot.id)?.activeLeafId) {
+      state = reduce(state, { type: "threadActive", threadId: frame.threadId, activeLeafId: frame.message.id });
+    } else state = reduce(state, frame);
+  }
+  return state;
+}
+
+export function reconcileSwitchRead(bot: Bot, atStart: Task | undefined, current: Task | undefined, shown: boolean): Bot {
+  const changed = atStart && current && (current.unread !== atStart.unread || current.heldUnread !== atStart.heldUnread ||
+    current.lastReadMessageId !== atStart.lastReadMessageId);
+  if (!changed && !shown) return bot;
+  const tasks = bot.tasks?.map((task) => {
+    if (task.threadId !== bot.threadId) return task;
+    if (!changed) return { ...task, unread: false };
+    return { ...task, unread: current.unread, heldUnread: current.heldUnread, lastReadMessageId: current.lastReadMessageId };
+  });
+  return { ...bot, tasks, unread: botShowsUnread({ tasks }) };
+}
 
 export function switchBotBranch(state: AppState, botId: string, threadId: string, messageId: string): AppState {
   const panel = state.forkPanel;
@@ -19,15 +55,8 @@ export function visibleMessages(bot: Pick<Bot, "messages" | "activeLeafId">): Me
   if (!leafId) return bot.messages;
   const cached = branches.get(bot.messages);
   if (cached?.leafId === leafId) return cached.path;
-  const byId = new Map(bot.messages.map((m) => [m.id, m]));
-  if (!byId.has(leafId)) return bot.messages;
-  const path: Message[] = [];
-  let cur = byId.get(leafId);
-  while (cur) {
-    path.push(cur);
-    cur = cur.parentId ? byId.get(cur.parentId) : undefined;
-  }
-  path.reverse();
+  const path = branchPath(bot.messages, leafId);
+  if (!path.length) return bot.messages;
   branches.set(bot.messages, { leafId, path });
   return path;
 }

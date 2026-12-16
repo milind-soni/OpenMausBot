@@ -36,6 +36,11 @@ export const DEFAULT_PROFILE = "default";
 /** A profile id: its folder's name, and nothing that could reach outside the profiles' folder. */
 export const PROFILE_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 export const profileDir = (dataDir, id) => path.join(profilesDir(dataDir), id);
+/** How long a click on a profile waits for what holds this computer's own copy (lifting its freeze, forgetting it). */
+export const HOLD_WAIT_MS = 15_000;
+/** The waits before asking again for a swap refused because another switch was under way: under 8 s in all. */
+export const BUSY_WAITS_MS = Object.freeze([500, 1_000, 2_000, 4_000]);
+const pause = (ms) => new Promise((resolve) => { const timer = setTimeout(resolve, ms); timer.unref?.(); });
 
 /** A clean workspace's first config: never the new-user setup, which would read as the person's bots being gone. Connecting
  * an AI isn't part of this: the page's line offers it while none works (HomeLine). */
@@ -52,11 +57,16 @@ export function cleanWorkspaceConfig(language = null, now = new Date()) {
  *   changed?(): void,
  *   log?(line: string): void,
  *   fs?: typeof nodeFs,
+ *   sleep?(ms: number): Promise<void>,
+ *   turn?(): unknown,
  * }} deps `dataDir`: this computer's own data folder, the frozen copy's. `running`: the folder its server runs on now.
  * `swap`: starts the server on that folder instead, and moves the window to its page. `changed`: the clean workspace started or
- * ended, so whatever depends on it (lending) looks again.
+ * ended, so whatever depends on it (lending) looks again. `swap` answers `{ ok: false, error: "busy" }` while another
+ * switch is under way: that one is asked again, a few times, unless the person chose another place meanwhile (`turn()`,
+ * the rail's count of places asked for, changed): `swap` reads that count afresh each time it is asked, so asking again
+ * would open this folder's page over the place they chose. `log`: every answer of false leaves one line saying why.
  */
-export function createCleanWorkspace({ dataDir, running, swap, allowed = () => true, changed = () => {}, log = () => {}, fs = nodeFs, t = nativeText.englishText.t }) {
+export function createCleanWorkspace({ dataDir, running, swap, allowed = () => true, changed = () => {}, log = () => {}, fs = nodeFs, t = nativeText.englishText.t, sleep = pause, turn = () => 0 }) {
   const folder = () => cleanWorkspaceDir(dataDir());
   const stranded = () => running() === folder();
   const profile = () => {
@@ -65,6 +75,8 @@ export function createCleanWorkspace({ dataDir, running, swap, allowed = () => t
   };
   const active = () => stranded() || profile() !== null;
   let held = 0, swapping = false;
+  /** Those waiting for nothing to hold this computer's own copy any more (`unheld`). */
+  let waiting = [];
   /** `dir` is this computer's own data folder, however it is spelled; no folder at all (no server) is not. */
   const own = (dir) => typeof dir === "string" && dir !== "" && path.resolve(dir) === path.resolve(dataDir());
   /** This computer's own copy is the server that answers now: its server runs on the data folder, and isn't on its way to
@@ -88,7 +100,18 @@ export function createCleanWorkspace({ dataDir, running, swap, allowed = () => t
   }
   async function swapTo(dir, how) {
     swapping = true;
-    const done = await (how ? swap(dir, how) : swap(dir)).catch((error) => ({ ok: false, error })).finally(() => { swapping = false; });
+    let done;
+    const asked = turn();
+    try {
+      for (let attempt = 0; ; attempt++) {
+        done = await (how ? swap(dir, how) : swap(dir)).catch((error) => ({ ok: false, error }));
+        // Another switch (a named environment's, or the server coming back after one that failed) ends within seconds.
+        if (done?.error !== "busy" || attempt >= BUSY_WAITS_MS.length) break;
+        await sleep(BUSY_WAITS_MS[attempt]);
+        // A swap for the window is the click's own: once another place is asked for, it is not asked again.
+        if (!how?.background && turn() !== asked) { done = { ok: false, error: "busy, and another place was asked for meanwhile" }; break; }
+      }
+    } finally { swapping = false; }
     if (done?.ok !== true) { log(`clean workspace: could not start on ${dir} (${done?.error?.message ?? done?.error ?? "no answer"})`); return false; }
     changed();
     return true;
@@ -117,7 +140,8 @@ export function createCleanWorkspace({ dataDir, running, swap, allowed = () => t
      * environment the person chose is no frozen copy, so it stays, and so does a profile. */
     enter: () => inTurn(async () => {
       if (active()) return true;
-      if (!allowed() || held > 0) return false;
+      if (!allowed()) { log("clean workspace: not opened (this app can't sign in here)"); return false; }
+      if (held > 0) { log("clean workspace: not opened (this computer's own copy is held: its freeze is being lifted, or it is being forgotten)"); return false; }
       if (!own(running())) return true;
       try { seed(folder()); } catch (error) { log(`clean workspace: could not set it up (${error?.message ?? error})`); return false; }
       return swapTo(folder());
@@ -125,11 +149,12 @@ export function createCleanWorkspace({ dataDir, running, swap, allowed = () => t
     /** Opens profile `id`, set up fresh the first time; true once it runs. `background`: its server only, the window stays
      * where it is (this computer and My Cloud together, together-background.mjs), and only one that exists already. */
     open: (id = DEFAULT_PROFILE, { background = false } = {}) => inTurn(async () => {
-      if (!PROFILE_ID.test(id)) return false;
+      if (!PROFILE_ID.test(id)) { log(`profile ${JSON.stringify(String(id).slice(0, 80))}: not opened (not a profile's name)`); return false; }
       if (profile() === id) return true;
-      if (!allowed() || held > 0) return false;
+      if (!allowed()) { log(`profile ${id}: not opened (this app can't sign in here)`); return false; }
+      if (held > 0) { log(`profile ${id}: not opened (this computer's own copy is held: its freeze is being lifted, or it is being forgotten)`); return false; }
       const dir = profileDir(dataDir(), id);
-      if (background && !fs.existsSync(dir)) return false;
+      if (background && !fs.existsSync(dir)) { log(`profile ${id}: not started in the background (it has no folder yet)`); return false; }
       try { seed(dir); } catch (error) { log(`profile ${id}: could not set it up (${error?.message ?? error})`); return false; }
       return swapTo(dir, background ? { background: true } : undefined);
     }),
@@ -142,7 +167,21 @@ export function createCleanWorkspace({ dataDir, running, swap, allowed = () => t
       try {
         if (!(await leave())) throw new Error(t("native.home.ownCopyNotReady"));
         return await work();
-      } finally { held--; }
+      } finally {
+        held--;
+        if (held === 0) for (const free of waiting.splice(0)) free(true);
+      }
+    },
+    /** Settles once nothing holds this computer's own copy (`holding`): true then, false when `limitMs` passed first. A
+     * click waits here, outside the swaps' turns, since what holds the copy takes a turn itself to bring it back. */
+    unheld(limitMs = HOLD_WAIT_MS) {
+      if (held === 0) return Promise.resolve(true);
+      return new Promise((resolve) => {
+        let over = false;
+        const end = (freed) => { if (over) return; over = true; waiting = waiting.filter((entry) => entry !== end); resolve(freed); };
+        waiting.push(end);
+        void Promise.resolve(sleep(limitMs)).then(() => end(false), () => end(false));
+      });
     },
     /** `request` (this computer's server) as the move may use it: while any other folder runs, what the frozen copy's own
      * files say, and everything else refused. */

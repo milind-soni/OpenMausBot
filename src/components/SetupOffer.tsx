@@ -1,7 +1,7 @@
 // The setup card under a new bot's greeting (server/setup-request.ts): "What should I help you with first?" with a few
 // answers, then Something else. A pick sends its words, which the server runs as setup at once; Something else is
 // answered by the bot's own line, and the next thing the person types is what the bot sets itself up for. While it
-// waits, a chip above the message box says so and its x stops it. Once answered, the card stays, quiet, with the answer.
+// waits, a chip above the message box says so and its x stops it. Once answered, the card stays with only the answer.
 // While its answers are written, at first or after the bot is renamed, it takes no pick. A team's bot, shared or filed in
 // a department, is its people's rather than one person's: it gets one line and a few questions about its department.
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
@@ -11,13 +11,22 @@ import { currentReactor, useReactor } from "@/lib/cloud-guest";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
-import { api, type Bot, type Message } from "@/state/store";
+import { api, type Bot, type InstanceInfo, type Message } from "@/state/store";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { teamsBot } from "@/state/team-side";
 import { moveChoiceFocus, returnFocusToComposer } from "./AskCard";
 import { TeamBotStarter } from "./TeamBotStarter";
 
 const blank = (bot: Pick<Bot, "soul" | "description">): boolean => !bot.soul?.trim() && !bot.description?.trim();
+/** The conversation's AI has the tools a bot sets itself up with. */
+function canSetUp(bot: Bot, threadId: string, instances: readonly InstanceInfo[]): boolean {
+  const selection = bot.tasks?.find((task) => task.threadId === threadId)?.modelSelection ?? bot.modelSelection;
+  return instances.find((instance) => instance.instanceId === selection?.instanceId)?.capabilities?.agentsMcp === true;
+}
+/** Before anything is typed, an open offer draws its card for a team's bot and for a blank bot whose AI can set it up. */
+export function setupCardOpen(bot: Bot, threadId: string, instances: readonly InstanceInfo[], team: string | undefined): boolean {
+  return Boolean(team && teamsBot(bot)) || (blank(bot) && canSetUp(bot, threadId, instances));
+}
 const LETTERS = "ABCDEFGH";
 const FALLBACK_CHOICES: LocaleKey[] = [
   "chat.setupCard.research", "chat.setupCard.watch", "chat.setupCard.inbox", "chat.setupCard.errands", "chat.setupCard.data",
@@ -65,11 +74,11 @@ export function SetupOffer({ botId, threadId, message, transcript }: { botId: st
   const bot = state.bot;
   if (closed || message.setupOffer !== true || !bot) return null;
   if (state.team && teamsBot(bot)) return <TeamBotStarter bot={bot} team={state.team} threadId={threadId} transcript={transcript} />;
-  const selection = bot.tasks?.find((task) => task.threadId === threadId)?.modelSelection ?? bot.modelSelection;
-  const capable = state.instances.find((instance) => instance.instanceId === selection?.instanceId)?.capabilities?.agentsMcp === true;
+  const capable = canSetUp(bot, threadId, state.instances);
   // The first line written here settles the card; it is the card's answer when it set the bot up.
   const first = transcript.find((line) => line.role === "user");
-  if (first ? !first.setupRequest && !capable : !(blank(bot) && capable)) return null;
+  // Written past, it is gone: a list of answers nobody can pick any more is only clutter above the conversation.
+  if (first ? !first.setupRequest : !(blank(bot) && capable)) return null;
   const settled = first !== undefined;
   const answer = first?.setupRequest ? first : undefined;
   const pending = waiting && !settled;
@@ -120,8 +129,8 @@ export function SetupOffer({ botId, threadId, message, transcript }: { botId: st
       className="w-full max-w-[min(var(--chat-bubble-max),var(--chat-bubble-pct))] rounded-[18px] bg-composer px-2 pb-2 pt-3 ring-[0.5px] ring-ink/10">
       <div className="flex items-start justify-between gap-2 ps-3 pe-1">
         <div className="min-w-0">
-          <h3 dir="auto" className="py-px text-[16px] font-semibold leading-[22px] text-ink">{title}</h3>
-          {!settled && <p dir="auto" className="text-[13px] leading-[18px] text-ink-tertiary">{t("chat.setupCard.hint", { name: bot.name })}</p>}
+          <h3 dir="auto" className="break-words py-px text-[16px] font-semibold leading-[22px] text-ink">{title}</h3>
+          {!settled && <p dir="auto" className="break-words text-[13px] leading-[18px] text-ink-secondary">{t("chat.setupCard.hint", { name: bot.name })}</p>}
         </div>
         {!settled && <button type="button" onClick={close} aria-label={t("common.close")} title={t("common.close")}
           className="-mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full text-ink-tertiary hover:bg-ink/[0.07] hover:text-ink-secondary">
@@ -134,15 +143,15 @@ export function SetupOffer({ botId, threadId, message, transcript }: { botId: st
             <span className="h-4 rounded-md bg-ink/[0.06] motion-safe:animate-pulse" style={{ width }} />
           </div>
         ))}
-      </div> : <div key={choices.join("\n")} data-setup-updating={updating ? "" : undefined}
+      </div> : settled ? null : <div key={choices.join("\n")} data-setup-updating={updating ? "" : undefined}
         className={cn("mt-2 flex flex-col", updating ? "motion-safe:animate-pulse" : waitedOnce.current && "motion-safe:animate-msg-in")}>
         {options.map((option, index) => (
-          <button key={option.label} type="button" data-ask-choice="" disabled={quiet || busy} onClick={option.pick}
-            className={cn("group flex min-h-10 items-center gap-3 rounded-lg px-3 py-2 text-start",
-              quiet ? "cursor-default" : "hover:bg-ink/[0.05] disabled:cursor-default")}>
+          <button key={option.label} type="button" data-ask-choice="" aria-keyshortcuts={LETTERS[index]} disabled={quiet || busy} onClick={option.pick}
+            className={cn("group flex min-h-10 touch:min-h-11 items-center gap-3 rounded-lg px-3 py-2 text-start",
+              quiet ? "cursor-default" : "enabled:hover:bg-ink/[0.05] enabled:active:bg-ink/[0.08] focus-visible:bg-ink/[0.05] disabled:cursor-default")}>
             <span dir="auto" className={cn("min-w-0 flex-1 break-words text-[14px] leading-5", quiet ? "text-ink-tertiary" : "text-ink")}>{option.label}</span>
             {/* The letter picks the row from the keyboard; it trails the words so they line up with the heading. */}
-            <kbd className="shrink-0 font-mono text-[12px] text-ink-tertiary">{LETTERS[index]}</kbd>
+            <kbd aria-hidden="true" className="shrink-0 touch:hidden font-mono text-[12px] text-ink-tertiary">{LETTERS[index]}</kbd>
           </button>
         ))}
       </div>}
@@ -193,7 +202,7 @@ function WaitingChip({ bot, threadId }: { bot: Bot; threadId: string }) {
         <bdi dir="auto" className="min-w-0 truncate">{t("composer.setupRequest.waiting", { name: bot.name })}</bdi>
         <button type="button" data-setup-request-cancel="" onClick={stop} disabled={stopping}
           aria-label={t("composer.setupRequest.cancel", { name: bot.name })} title={t("composer.setupRequest.cancel", { name: bot.name })}
-          className="flex size-5 shrink-0 items-center justify-center rounded-full text-ink-secondary hover:bg-ink/[0.08] hover:text-ink">
+          className="flex size-6 shrink-0 items-center justify-center rounded-full text-ink-secondary hover:bg-ink/[0.08] hover:text-ink">
           <X size={12} />
         </button>
       </span>
