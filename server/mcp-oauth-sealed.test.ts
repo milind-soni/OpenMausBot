@@ -64,6 +64,20 @@ describe("sealed MCP sign-ins", () => {
     expect(store.spentRefreshFor("docs")).toBe("rt-spent");
   });
 
+  it("keeps when a spent refresh token went out, beside the mark that guards it", () => {
+    const plainFile = (at: number) => writeFileSync(file,
+      JSON.stringify({ servers: { docs: signedIn() }, spentRefresh: { docs: "rt-spent" }, spentAt: { docs: at } }), { mode: 0o600 });
+    plainFile(1_700_000_000_000);
+    const moved = new McpOAuthStore(file, seal);
+    expect(moved.spentRefreshFor("docs")).toBe("rt-spent");
+    expect(moved.spentRefreshSentAt("docs"), "a sent token's time survives the move into the sealed file").toBe(1_700_000_000_000);
+    // A stale plain copy naming the same mark does not bring its own time along with it.
+    plainFile(1_600_000_000_000);
+    const merged = new McpOAuthStore(file, seal);
+    expect(merged.spentRefreshFor("docs")).toBe("rt-spent");
+    expect(merged.spentRefreshSentAt("docs")).toBe(1_700_000_000_000);
+  });
+
   it("loses no sign-in when the app stops between sealing and removing the plain file, and never merges it twice", () => {
     writeOldFile();
     const kept = join(dir, "before.json");

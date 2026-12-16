@@ -65,8 +65,9 @@ export async function renewSignIn({ name, record, forced, store, google, backoff
   // MausBot's sign-in relay, when it asked to wait (Retry-After), is not asked again yet.
   if (relay && backoff.waiting(name)) return { token: stillValid ? tokens.access : null, outcome: "unreachable" };
   const sentBefore = store.spentRefreshFor(name);
+  const policy = refreshTokenPolicy(name, relay);
   if (sentBefore === tokens.refresh) {
-    const state = sentTokenState(refreshTokenPolicy(name, relay), store.spentRefreshSentAt(name));
+    const state = sentTokenState(policy, store.spentRefreshSentAt(name));
     if (state === "end") {
       markNeedsSignIn(record.url);
       return { token: null, outcome: "expired" };
@@ -96,9 +97,11 @@ export async function renewSignIn({ name, record, forced, store, google, backoff
   }
   if (!isDeepStrictEqual(store.get(name, record.url), record)) return { token: null, outcome: null };
   if (answer.tooLarge && answer.status >= 200 && answer.status < 300) {
-    // The server answered, but the token it sent is unreadable here: nothing usable was issued to this client, so the
-    // token it was sent stays presentable rather than ending a sign-in over a reply we could not read.
-    store.clearSpentRefresh(name, sent);
+    // The server answered, but the token it sent is unreadable here: nothing usable reached this client, so a server
+    // that keeps its refresh token still has it, and presenting it again is no replay. One that replaces it may have
+    // rotated it already, and sending the old one again could revoke the grant: there its mark stands, as for any lost
+    // answer.
+    if (policy === "keeps") store.clearSpentRefresh(name, sent);
     const stillValidNow = !forced && tokens.expiresAt !== undefined && tokens.expiresAt > Date.now();
     return { token: stillValidNow ? tokens.access : null, outcome: "unreachable" };
   }
