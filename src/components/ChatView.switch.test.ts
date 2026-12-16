@@ -177,6 +177,7 @@ describe("switching between two long chats", () => {
   it("mounts no part that only a hover, focus or right-click shows", async () => {
     const { byName } = await switchTo("a");
     for (const name of HOVER_ONLY) expect(byName.get(name) ?? 0, name).toBe(0);
+    expect(byName.get("ChatContextMenu") ?? 0).toBe(0);
     expect(byName.get("MessageActions")).toBe(48);
     expect(byName.get("ForkLinks"), "only the message a conversation was forked from").toBe(1);
     expect(document.querySelector('[data-mid="a-answer-22"] [data-testid="fork-links"]')?.textContent).toContain("Fork");

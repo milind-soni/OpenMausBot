@@ -124,7 +124,7 @@ export function useChatContextPick({ text, caret, threadId, draftId, enabled, at
     return false;
   };
 
-  const menu = <ChatContextMenu id={listId} open={open} choices={choices} highlight={highlight} onPick={pick} onHighlight={setHighlight} />;
+  const menu = open && <ChatContextMenu id={listId} choices={choices} highlight={highlight} onPick={pick} onHighlight={setHighlight} />;
   // The textarea keeps focus, so it names the list and its highlighted option for assistive tech.
   const inputAria = open
     ? { "aria-controls": listId, "aria-activedescendant": choices[highlight] ? chatContextOptionId(listId, highlight) : undefined }
@@ -134,20 +134,18 @@ export function useChatContextPick({ text, caret, threadId, draftId, enabled, at
 
 const chatContextOptionId = (listId: string, index: number) => `${listId}-option-${index}`;
 
-function ChatContextMenu({ id, open, choices, highlight, onPick, onHighlight }: {
+function ChatContextMenu({ id, choices, highlight, onPick, onHighlight }: {
   id: string;
-  open: boolean;
   choices: ChatContextSource[];
   highlight: number;
   onPick: (source: ChatContextSource) => void;
   onHighlight: (index: number) => void;
 }) {
-  const motion = useMenuMotion(open);
+  const motion = useMenuMotion(true);
   const listRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!open) return;
     listRef.current?.querySelector<HTMLElement>(`[data-chat-context-index="${highlight}"]`)?.scrollIntoView({ block: "nearest" });
-  }, [highlight, open]);
+  }, [highlight]);
   if (!motion.shown) return null;
   return (
     <div

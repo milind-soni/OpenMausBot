@@ -4,7 +4,7 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot } from "@/state/store";
-import { getDraftAttachments, restoreComposerDraft } from "@/lib/drafts";
+import { isDraftAttachmentPending, getDraftAttachments, restoreComposerDraft } from "@/lib/drafts";
 
 const dispatch = vi.hoisted(() => vi.fn());
 const state = vi.hoisted(() => ({ bots: [] as Bot[] }));
@@ -110,6 +110,30 @@ describe("/chat in the composer", () => {
     expect(container.querySelector('[aria-label="Remove chat Pricing plan"]')).not.toBeNull();
     const [attachment] = getDraftAttachments(localStorage, draftId);
     expect(attachment).toMatchObject({ kind: "paste", chat: { threadId: "pricing", title: "Pricing plan", ownerName: "Atlas", messages: 2 } });
+  });
+
+  it("releases the draft and allows a retry when the chat read times out", async () => {
+    const deadline = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
+    const input = fill("Keep this /chat pricing");
+    fetch.mockImplementationOnce((_url, { signal }) => new Promise((_resolve, reject) => {
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    }));
+    press(input, "Enter");
+    expect(timeout).toHaveBeenCalledWith(15_000);
+    expect(isDraftAttachmentPending(draftId)).toBe(true);
+    press(input, "Enter");
+    expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: "send" }));
+
+    deadline.abort(new DOMException("Timed out", "TimeoutError"));
+    await vi.waitFor(() => expect(isDraftAttachmentPending(draftId)).toBe(false));
+    expect(input.value).toBe("Keep this ");
+    expect(getDraftAttachments(localStorage, draftId)).toHaveLength(0);
+    timeout.mockRestore();
+    press(fill("Keep this /chat pricing"), "Enter");
+    await settle();
+    press(input, "Enter");
+    expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "send", text: expect.stringContaining("Keep this") }));
   });
 
   it("sends the snapshot with the next message", async () => {
