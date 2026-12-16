@@ -14,6 +14,9 @@ export interface ChatToolCall {
 /** Calls one model reply may carry (its index bound). */
 const MAX_REPLY_TOOL_CALLS = 32;
 const MAX_ARGUMENT_CHARS = 256_000;
+/** Longest accepted tool-call ID. Gemini's OpenAI-compatible gateways embed the thought signature in the ID after
+ * `__thought__` (observed 5,286 chars); the ID must round-trip verbatim or the next model round is rejected. */
+const MAX_TOOL_CALL_ID_CHARS = 64_000;
 /** One completion's reasoning blocks, as JSON. Streamed blocks repeat their type/format/index on every delta, so this
  * counts many times the reasoning text itself; a long tool chain on a reasoning model can pass 256 KB. */
 export const MAX_REASONING_DETAIL_CHARS = 4_000_000;
@@ -161,7 +164,7 @@ export class ChatToolCalls {
       const call = this.calls.get(Number(index)) ?? { id: "", type: "function", function: { name: "", arguments: "" } };
       if (!omitted(delta.type) && delta.type !== "function") throw new ChatProtocolError("unsupported tool-call type");
       if (!omitted(delta.id)) {
-        if (typeof delta.id !== "string" || !delta.id || delta.id.length > 256 || (call.id && call.id !== delta.id)) {
+        if (typeof delta.id !== "string" || !delta.id || delta.id.length > MAX_TOOL_CALL_ID_CHARS || (call.id && call.id !== delta.id)) {
           throw new ChatProtocolError("provider changed or omitted a tool-call ID");
         }
         call.id = delta.id;

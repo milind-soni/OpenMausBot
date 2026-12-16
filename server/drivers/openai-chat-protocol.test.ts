@@ -155,6 +155,21 @@ describe("streamed tool calls without an index (Gemini's OpenAI-compatible endpo
     calls.add(Array.from({ length: 32 }, (_, n) => whole(`call_${n}`, "f")), true);
     expect(() => calls.add([whole("call_32", "f")], true)).toThrow(/invalid tool-call index/);
   });
+
+  it("accepts a call id that carries Gemini's thought signature, and returns it verbatim", () => {
+    const calls = new ChatToolCalls();
+    // Gemini's OpenAI-compatible gateways embed the signature in the id after `__thought__`; reporter's 642-char fixture.
+    const id = `call_${"a".repeat(18)}__thought__${"YWJj".repeat(152)}`;
+    calls.add([whole(id, "echo")], true);
+    expect(calls.finish("stop", false)).toEqual([whole(id, "echo")]);
+  });
+
+  it("still bounds the call id: 64,000 chars pass and 64,001 throw", () => {
+    const calls = new ChatToolCalls();
+    calls.add([whole("x".repeat(64_000), "f")], true);
+    expect(calls.finish("stop", false)[0].id).toHaveLength(64_000);
+    expect(() => new ChatToolCalls().add([whole("x".repeat(64_001), "f")], true)).toThrow(/changed or omitted/);
+  });
 });
 
 describe("legacy function_call from OpenAI-compatible relays", () => {
