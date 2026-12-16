@@ -840,7 +840,7 @@ function okRow(account: PlanAccount, windows: PlanWindows): PlanProviderRow {
   };
 }
 
-const pendingClaudeRenewals = new WeakMap<object, { since: number }>();
+const latestClaudeRenewals = new WeakMap<object, { since: number; pending: boolean }>();
 
 async function fetchProvider(account: PlanAccount, deps: PlanUsageDeps): Promise<PlanProviderRow | null> { // null: OpenCode, in every fleet, with no key of its own
   if (account.driver === "antigravity") return fetchAntigravity(account, deps);
@@ -848,7 +848,7 @@ async function fetchProvider(account: PlanAccount, deps: PlanUsageDeps): Promise
   const instance = refresh?.get(account.id);
   const sameInstance = () => instance && refresh?.get(account.id) === instance;
   let credential: PlanCredential;
-  let renewal = instance ? pendingClaudeRenewals.get(instance) : undefined;
+  let renewal = instance ? latestClaudeRenewals.get(instance) : undefined;
   try {
     credential = await deps.credentials.read(account);
     if (credential.expired && refresh) {
@@ -858,9 +858,10 @@ async function fetchProvider(account: PlanAccount, deps: PlanUsageDeps): Promise
       if (!sameInstance()) return errorRow(account, "claude_access_expired");
       credential = await deps.credentials.read(account);
       if (credential.expired || !sameInstance()) return errorRow(account, "claude_access_expired");
-      if (credential.token && pendingClaudeRenewals.get(instance) === renewal) {
-        renewal = { since };
-        pendingClaudeRenewals.set(instance, renewal);
+      const latest = latestClaudeRenewals.get(instance);
+      if (credential.token && (latest === renewal || !latest || since > latest.since)) {
+        renewal = { since, pending: true };
+        latestClaudeRenewals.set(instance, renewal);
       }
     }
   } catch {
@@ -870,8 +871,8 @@ async function fetchProvider(account: PlanAccount, deps: PlanUsageDeps): Promise
   try {
     if (account.driver === "claude") {
       const row = await fetchClaude(account, credential.token, deps);
-      if (instance && renewal && sameInstance() && pendingClaudeRenewals.get(instance) === renewal && (!row || row.ok)) {
-        pendingClaudeRenewals.delete(instance);
+      if (instance && renewal?.pending && sameInstance() && latestClaudeRenewals.get(instance) === renewal && (!row || row.ok)) {
+        renewal.pending = false;
         if (row) await refresh?.renewed(account.id, renewal.since);
       }
       return row ?? errorRow(account, signInAgain("claude"));

@@ -846,3 +846,47 @@ it.each(["ok", "rate limited", "offline", "rejected"])("times renewal at the CLI
     clock.mockRestore();
   }
 });
+
+it.each(["older first", "newer first", "older delayed"])(
+  "keeps the later CLI check across overlapping manual refreshes (%s)", async order => {
+    const instance = { readTerminalSignIn: async () => true };
+    const renewed = vi.fn();
+    const start = (now: number) => {
+      const reading = Promise.withResolvers<void>();
+      const fresh = Promise.withResolvers<void>();
+      const fetching = Promise.withResolvers<void>();
+      const usage = Promise.withResolvers<PlanResponse>();
+      let expired = true;
+      const result = loadPlanUsage({
+        accounts: [account("claude")], refresh: true, now,
+        claudeRefresh: { get: () => instance, renewed },
+        credentials: { read: async () => {
+          if (expired) {
+            expired = false;
+            return { expired: true, token: null, accountId: null };
+          }
+          reading.resolve();
+          await fresh.promise;
+          return { expired: false, token: SECRET, accountId: null };
+        } },
+        fetch: () => { fetching.resolve(); return usage.promise; },
+      });
+      return {
+        reading: reading.promise,
+        accept: () => { fresh.resolve(); return fetching.promise; },
+        finish: () => { usage.resolve(jsonResponse({ five_hour: { utilization: 12 } })); return result; },
+      };
+    };
+    const older = start(NOW);
+    await older.reading;
+    const newer = start(NOW + 100);
+    await newer.reading;
+    if (order === "older first") await older.accept();
+    await newer.accept();
+    if (order === "older delayed") await newer.finish();
+    if (order !== "older first") await older.accept();
+    await older.finish();
+    if (order !== "older delayed") await newer.finish();
+    expect(renewed.mock.calls).toEqual([["claude", NOW + 100]]);
+  },
+);
