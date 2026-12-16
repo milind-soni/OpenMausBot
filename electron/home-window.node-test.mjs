@@ -470,7 +470,7 @@ test("the window's IPC: the screen reads and retries, My Cloud's page renews its
   w.url = "https://other.example.test/";
   assert.throws(() => handlers.get("home:sign-in")(page), /only available/);
   await handlers.get("home:sign-in")({ ...page, cloudPage: "cloud" });
-  assert.deepEqual(w.signIns, ["begin", "begin"]);
+  assert.deepEqual(w.signIns, ["begin", "reopen"], "the sign-in the first click opened in the browser opens again");
 });
 
 const PRELOAD = readFileSync(new URL("./preload.cjs", import.meta.url), "utf8");

@@ -125,6 +125,10 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   // Display order only; the harness accepts just the departments the device can see.
   { method: "PUT", path: /^\/api\/sidebar-sections\/order$/ },
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/messages$/ },
+  // Next-message suggestions for a conversation the caller reads and may write in, and whether they are on
+  // (routes/suggested-reply.ts).
+  { method: "POST", path: /^\/api\/suggested-reply$/ },
+  { method: "GET", path: /^\/api\/suggested-reply$/ },
   { method: "PATCH", path: /^\/api\/bots\/[\w-]+\/cards\/[\w-]+$/ },
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/respond$/ },
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/interrupt$/ },

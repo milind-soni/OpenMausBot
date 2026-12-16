@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type PointerEvent as ReactPointerEvent } from "react";
 
+import type { PendingOnCalendar } from "../../../shared/bot-pending";
 import { useStableCallback } from "@/hooks/use-stable-callback";
 import { useMinuteTick } from "@/lib/minute-tick";
 import { cn } from "@/lib/cn";
@@ -11,6 +12,7 @@ import type { BotApartFromTurns, GroupApartFromTurns } from "@/state/apart-from-
 import type { CalendarEventItem, EventKind, EventSeed } from "../RoutineCalendarPage";
 import { CalendarEventCard, HOUR_HEIGHT } from "./CalendarEventCard";
 import { BOT_DRAG_TYPE, EVENT_DRAG_TYPE, LimitResetMarker, type ResetDrop } from "./LimitResetMarkers";
+import { PendingMarker, pendingSpans, pendingTops } from "./PendingMarker";
 
 const ONE_COLUMN = { column: 0, columns: 1 };
 
@@ -27,12 +29,16 @@ export function CalendarGrid({
   onResize,
   markers = [],
   onDropOnReset,
+  pending = [],
+  onOpenPending,
 }: {
   anchor: number;
   days: number;
   items: CalendarEventItem[];
   markers?: ResetMarker[];
   onDropOnReset?: (drop: ResetDrop, marker: ResetMarker) => void;
+  pending?: PendingOnCalendar[];
+  onOpenPending?: (item: PendingOnCalendar) => void;
   bots: readonly BotApartFromTurns[];
   groups: readonly GroupApartFromTurns[];
   selectedId?: string;
@@ -43,10 +49,13 @@ export function CalendarGrid({
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const openItem = useStableCallback(onOpen), resizeItem = useStableCallback(onResize);
+  const showsPending = Boolean(onOpenPending);
   const byDay = useMemo(() => new Map(Array.from({ length: days }, (_, index) => {
     const start = addDays(anchor, index), dayItems = items.filter((item) => startOfDay(item.at) === start);
-    return [start, { dayItems, layouts: packCalendarCollisions(dayItems) }];
-  })), [anchor, days, items]);
+    const dayPending = showsPending ? pending.filter((item) => startOfDay(item.at) === start) : [];
+    const tops = pendingTops(dayPending);
+    return [start, { dayItems, layouts: packCalendarCollisions(dayItems, pendingSpans(tops.values())), dayPending, tops }];
+  })), [anchor, days, items, pending, showsPending]);
   const [selection, setSelection] = useState<{ day: number; start: number; end: number } | null>(null);
   const [dragPreview, setDragPreview] = useState<{ day: number; at: number } | null>(null);
   useMinuteTick();
@@ -127,17 +136,21 @@ export function CalendarGrid({
         {starts.map((start) => {
           const now = new Date();
           const nowTop = ((now.getHours() * 60 + now.getMinutes()) / 60) * HOUR_HEIGHT;
-          const { dayItems, layouts: collisionLayouts } = byDay.get(start)!;
+          const { dayItems, layouts: collisionLayouts, dayPending, tops } = byDay.get(start)!;
           const selected = selection?.day === start ? selection : null;
           const preview = dragPreview?.day === start ? dragPreview : null;
           return (
-            <div key={start} role="gridcell" aria-label={t("routines.calendar.day", { date: niceDate(start) })} onPointerDown={(event) => beginSelection(event, start)} onDragOver={(event) => previewDrop(event, start)} onDragLeave={(event) => { if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDragPreview(null); }} onDrop={(event) => drop(event, start)} className={cn("relative border-r border-hairline/40 last:border-r-0", start === today && "bg-accent/[0.025]")}>
+            <div key={start} role="gridcell" aria-label={t("routines.calendar.day", { date: niceDate(start) })} onPointerDown={(event) => beginSelection(event, start)} onDragOver={(event) => previewDrop(event, start)} onDragLeave={(event) => { if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDragPreview(null); }} onDrop={(event) => drop(event, start)} className={cn("relative border-r border-hairline/40 last:border-r-0", preview && "[&_[data-calendar-pending]]:pointer-events-none", start === today && "bg-accent/[0.025]")}>
               {Array.from({ length: 48 }, (_, half) => <div key={half} className={cn("pointer-events-none absolute inset-x-0 border-t", half % 2 === 0 ? "border-hairline/30" : "border-hairline/10")} style={{ top: (half / 2) * HOUR_HEIGHT }} />)}
               {start === today && <div className="pointer-events-none absolute inset-x-0 z-20 flex items-center" style={{ top: nowTop }}><span className="-ml-1 size-2 rounded-full bg-danger" /><span className="h-px flex-1 bg-danger/80" /></div>}
               {selected && <div className="pointer-events-none absolute inset-x-1 z-10 rounded-md border border-accent/70 bg-accent/20" style={{ top: ((new Date(selected.start).getHours() * 60 + new Date(selected.start).getMinutes()) / 60) * HOUR_HEIGHT, height: Math.max(16, ((selected.end - selected.start) / 3_600_000) * HOUR_HEIGHT) }} />}
               {preview && <div className="pointer-events-none absolute inset-x-1 z-20 rounded-md border border-accent/80 bg-accent/25 shadow-sm" style={{ top: ((new Date(preview.at).getHours() * 60 + new Date(preview.at).getMinutes()) / 60) * HOUR_HEIGHT, height: HOUR_HEIGHT / 2 }}><div className="px-2 py-1 text-[10px] font-medium text-accent">{niceTime(preview.at)}</div></div>}
-              {markers.filter((marker) => startOfDay(marker.at) === start).map((marker) => <LimitResetMarker key={marker.engine} marker={marker} hourHeight={HOUR_HEIGHT} onDrop={onDropOnReset && ((drop) => onDropOnReset(drop, marker))} />)}
+              {markers.filter((marker) => startOfDay(marker.at) === start).map((marker) => <LimitResetMarker key={marker.engine} marker={marker} hourHeight={HOUR_HEIGHT} onDrop={onDropOnReset && ((drop) => { setDragPreview(null); onDropOnReset(drop, marker); })} />)}
               {dayItems.map((item) => <CalendarEventCard key={item.id} item={item} bots={bots} groups={groups} compact={days === 7} layout={collisionLayouts.get(item.id) ?? ONE_COLUMN} selected={item.id === selectedId} onOpen={openItem} onResize={resizeItem} locale={activeLocale()} />)}
+              {onOpenPending && dayPending.map((item) => {
+                const bot = bots.find((candidate) => candidate.id === item.botId);
+                return bot && <PendingMarker key={`${item.botId}-${item.kind}-${item.id}`} item={item} bot={bot} top={tops.get(item) ?? 0} onOpen={onOpenPending} />;
+              })}
             </div>
           );
         })}

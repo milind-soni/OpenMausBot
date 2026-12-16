@@ -179,6 +179,8 @@ describe("what the app may do", () => {
     ["POST", "/api/logins"],
     ["PATCH", "/api/logins/9e8d7c6b-5a49-4382-a716-f5e4d3c2b1a0"],
     ["DELETE", "/api/logins/9e8d7c6b-5a49-4382-a716-f5e4d3c2b1a0"],
+    ["POST", "/api/suggested-reply"],
+    ["GET", "/api/suggested-reply"],
   ];
 
   for (const [method, path] of calls) {
@@ -187,6 +189,11 @@ describe("what the app may do", () => {
 });
 
 describe("what it may not", () => {
+  it("opens next-message suggestions only to their GET and POST", () => {
+    expect(ask("PUT", "/api/suggested-reply")).not.toBeNull();
+    expect(ask("POST", "/api/suggested-reply/x")).not.toBeNull();
+  });
+
   it("never opens a password manager's items or a login's fill to a phone", () => {
     expect(ask("PATCH", "/api/logins/1password/items/v/i")).not.toBeNull();
     expect(ask("GET", "/api/vault/secrets/3f2b8c1e-5d4a-4e6f-9a7b-1c2d3e4f5a6b")).not.toBeNull();

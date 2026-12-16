@@ -1,4 +1,8 @@
+import { useMemo } from "react";
 import { t } from "@/lib/i18n";
+import { groupDisplayName } from "@/lib/group-name";
+import type { BusyRoster } from "@/lib/workspace-busy-line";
+import { useStoreSelector } from "@/state/store-select";
 import { AdminOnly } from "../../AdminOnly";
 import { CloudKeepHere } from "../../CloudKeepHere";
 import { CloudCopySettings } from "../../CopyToMyCloud";
@@ -18,9 +22,22 @@ function MoveSection() {
   </>;
 }
 
+/** The bots and groups the sidebar shows, by id: the only ones the page names when they keep a backup waiting. */
+function useBusyRoster(): BusyRoster {
+  const bots = useStoreSelector((state) => state.bots);
+  const groups = useStoreSelector((state) => state.groups);
+  return useMemo(() => ({
+    // A page drawn before the first snapshot has neither list yet.
+    bots: new Map((bots ?? []).filter((bot) => !bot.hidden).map((bot) => [bot.id, bot.name])),
+    groups: new Map((groups ?? []).map((group) => [group.id, groupDisplayName(group)])),
+  }), [bots, groups]);
+}
+
 export function ImportExportPage() {
+  const { place } = useSettingsShell();
+  const roster = useBusyRoster();
   return <AdminOnly>
-    <WorkspaceBackupSettings layout={({ importRow, exportRow }) => <>
+    <WorkspaceBackupSettings place={place} roster={roster} layout={({ importRow, exportRow }) => <>
       <GrokConnectorPart />
       <SettingsGroup label={t("settings.data.bringIn")} block="bring-in">
         <ImportSettings>{importRow}</ImportSettings>
