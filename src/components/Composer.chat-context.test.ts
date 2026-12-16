@@ -124,6 +124,18 @@ describe("/chat in the composer", () => {
     expect(send.text).toContain("User: What should we charge?\n\nAtlas: Start at $10 a month.");
   });
 
+  it("refuses a /btw question while a chat is attached, and keeps the chat for the next message", async () => {
+    const input = fill("/chat ");
+    press(input, "Enter");
+    await settle();
+    fill("/btw Summarize");
+    press(input, "Enter");
+    expect(dispatch).toHaveBeenCalledWith({ type: "error", message: "A side question can't take a chat. Remove the chat, or send a normal message." });
+    expect(fetch).not.toHaveBeenCalledWith(expect.stringContaining("/api/side-question"), expect.anything());
+    expect(input.value).toBe("/btw Summarize");
+    expect(container.querySelector("[data-chat-context='pricing']")).not.toBeNull();
+  });
+
   it("does not attach the same chat twice", async () => {
     let input = fill("/chat pricing");
     press(input, "Enter");

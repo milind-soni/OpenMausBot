@@ -3617,6 +3617,7 @@
   "composer.chatContext.empty": "That chat has no messages to add yet.",
   "composer.chatContext.noRecentText": "No text in that chat's latest messages.",
   "composer.chatContext.failed": "Couldn't read that chat. Try again.",
+  "composer.chatContext.sideQuestion": "A side question can't take a chat. Remove the chat, or send a normal message.",
   "composer.mention.aria": "Tag a bot",
   "composer.mention.people": "People",
   "composer.mention.bots": "Bots",

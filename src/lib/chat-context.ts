@@ -53,8 +53,6 @@ export function chatContextChoices(sources: readonly ChatContextSource[], query:
 
 export function chatContextTrigger(text: string, caretInput: number): ChatContextTrigger | null {
   const caret = Math.max(0, Math.min(text.length, Math.floor(caretInput)));
-  // Read only the caret's line, and find its first `/chat` once: a `$`-anchored pattern rescans the line from each
-  // `/chat` and gets slow on long drafts.
   const lineStart = text.lastIndexOf("\n", caret - 1) + 1;
   const line = text.slice(lineStart, caret);
   const match = /(?:^|\s)\/chat[ \t]+/iu.exec(line);

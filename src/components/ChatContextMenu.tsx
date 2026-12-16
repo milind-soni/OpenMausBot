@@ -30,7 +30,6 @@ export async function loadChatContext(source: ChatContextSource) {
   // api() gives {} for a body that is not JSON: that is a failed read, not an empty chat.
   if (!Array.isArray(page.messages)) throw new Error("chat page has no messages list");
   const leafId = page.activeLeafId ?? undefined;
-  // Without its leaf, visibleMessages falls back to every row, which can be another branch: fail instead.
   if (leafId && !page.messages.some((message) => message.id === leafId)) throw new Error("chat page leaves out the active branch");
   const messages: ChatContextMessage[] = visibleMessages({ messages: page.messages, activeLeafId: leafId });
   return chatContextAttachment(source, messages, page.hasMore === true);
