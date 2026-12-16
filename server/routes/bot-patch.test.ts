@@ -88,6 +88,30 @@ function fixture(extra: Partial<BotPatchRouteDeps> = {}) {
   return { store, bot, activeVpsThreads, privateThreads, patch };
 }
 
+describe("PATCH app permissions", () => {
+  const key = "app-tool:GOOGLEDRIVE_DOWNLOAD_FILE";
+
+  it.each([{}, { soul: "New instructions" }])("does not restore a grant revoked during interruption (%j)", async (profile) => {
+    const { store, bot, patch } = fixture({
+      interruptAllDirectThreads: async () => { store.patchBot(bot.id, { alwaysAllow: [] }); },
+      routines: () => ({ activeBotRunForBot: () => null }),
+    } as unknown as Partial<BotPatchRouteDeps>);
+    store.patchBot(bot.id, { computer: "local", alwaysAllow: [key] });
+    const result = await patch(bot.id, { ...profile, computer: "off", alwaysAllow: [key] });
+    expect(result.status).toBe(409);
+    expect(store.bot(bot.id)?.alwaysAllow).toEqual([]);
+  });
+
+  it("allows retention and removal but not adding the grant back", async () => {
+    const { store, bot, patch } = fixture();
+    store.patchBot(bot.id, { alwaysAllow: [key] });
+    expect((await patch(bot.id, { alwaysAllow: [key] })).status).toBe(200);
+    expect((await patch(bot.id, { alwaysAllow: [] })).status).toBe(200);
+    expect((await patch(bot.id, { alwaysAllow: [key] })).status).toBe(409);
+    expect(store.bot(bot.id)?.alwaysAllow).toEqual([]);
+  });
+});
+
 describe("PATCH /api/bots/:id memory model", () => {
   it("saves a model from the bot's OpenRouter connection and restores Automatic on null", async () => {
     const memoryModel = { instanceId: "router", model: "vendor/memory" };

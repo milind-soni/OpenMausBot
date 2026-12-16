@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { cleanSuggestion, lastExchange, type SuggestionRow } from "./suggested-reply.ts";
+import { cleanSuggestion, cleanSuggestions, lastExchange, type SuggestionRow } from "./suggested-reply.ts";
 
 const ask = (id: string, text: string, extra: Partial<SuggestionRow> & Record<string, unknown> = {}): SuggestionRow => ({ id, role: "user", kind: "text", text, ...extra });
 const reply = (id: string, text: string, extra: Record<string, unknown> = {}): SuggestionRow => ({ id, role: "bot", kind: "text", text, ...extra });
@@ -33,6 +33,11 @@ describe("lastExchange", () => {
     expect(lastExchange([ask("u", "go"), reply("b", LONG, { stoppedBy: "person" })])).toBeNull();
   });
 
+  it("keeps a short reply that asks something, since a quick answer is what helps there", () => {
+    expect(lastExchange([ask("u", "ask me apples or oranges"), reply("b", "Apples or oranges?")])).toEqual({ ask: "ask me apples or oranges", askId: "u", reply: "Apples or oranges?", replyId: "b" });
+    expect(lastExchange([ask("u", "send it"), reply("b", "Sent. Anything else?")])?.replyId).toBe("b");
+  });
+
   it("keeps the end of a very long reply", () => {
     const long = `${"start ".repeat(1_000)}the end`;
     const found = lastExchange([ask("u", "write a lot"), reply("b", long)]);
@@ -60,5 +65,33 @@ describe("cleanSuggestion", () => {
     expect(cleanSuggestion("我这边的任务已经做完了，归档是用户自己的，不需要我再动。用户最可能的下一句：")).toBeNull();
     expect(cleanSuggestion("The person would most likely say:")).toBeNull();
     expect(cleanSuggestion("Here is the next message:\nSend it to Priya too")).toBeNull();
+  });
+});
+
+describe("cleanSuggestions", () => {
+  it("reads one suggestion per line, without the model's numbering", () => {
+    expect(cleanSuggestions("1. Book it\n2. Not now\n3) Ask Priya", 3)).toEqual(["Book it", "Not now", "Ask Priya"]);
+  });
+
+  it("drops repeats, whatever their case, and keeps at most count", () => {
+    expect(cleanSuggestions("- Yes\n- yes\n- No", 3)).toEqual(["Yes", "No"]);
+    expect(cleanSuggestions("A\nB\nC\nD", 2)).toEqual(["A", "B"]);
+  });
+
+  it("drops NONE, a lead-in ending in a colon, and a line too long to be a message", () => {
+    expect(cleanSuggestions("NONE", 3)).toEqual([]);
+    expect(cleanSuggestions("Here are some options:\nBook it", 3)).toEqual(["Book it"]);
+    expect(cleanSuggestions(`${"word ".repeat(20).trim()}\nBook it`, 3)).toEqual(["Book it"]);
+    expect(cleanSuggestions(null, 3)).toEqual([]);
+  });
+
+  it("reads one line exactly as cleanSuggestion does, so the computer's single suggestion is unchanged", () => {
+    expect(cleanSuggestions("NONE\nNo natural follow-up here.", 1)).toEqual([]);
+    expect(cleanSuggestions("Here is the next message:\nSend it to Priya too", 1)).toEqual([]);
+    expect(cleanSuggestions("Send it to Priya too", 1)).toEqual(["Send it to Priya too"]);
+  });
+
+  it("stops at NONE, so nothing the model wrote after giving up is offered", () => {
+    expect(cleanSuggestions("Book it\nNONE\nNo natural follow-up here.", 3)).toEqual(["Book it"]);
   });
 });

@@ -12,8 +12,8 @@ import { PRIMARY_BUTTON } from "../NoticeCard";
 export const MARK_TILE = "flex size-9 shrink-0 items-center justify-center rounded-xl bg-ink/[0.05] text-ink-secondary";
 export const QUIET_BUTTON = "ui-button min-h-9 gap-1.5 px-3 py-1.5";
 export const DATE_TEXT = "block text-[12px] leading-4 text-ink-tertiary";
-export const TITLE_TEXT = "mt-0.5 block text-[14px] font-medium leading-5 text-ink";
-export const BODY_TEXT = "mt-0.5 line-clamp-2 block text-[13px] leading-[18px] text-ink-secondary";
+export const TITLE_TEXT = "mt-0.5 block text-[14px] font-medium leading-5 text-ink [overflow-wrap:anywhere]";
+export const BODY_TEXT = "mt-0.5 line-clamp-2 [overflow-wrap:anywhere] text-[13px] leading-[18px] text-ink-secondary";
 export const CHIP = "rounded-full bg-ink/[0.06] px-2.5 py-1 text-[12px] text-ink-secondary";
 
 const bare = (version: string) => version.trim().replace(/^v/i, "");
