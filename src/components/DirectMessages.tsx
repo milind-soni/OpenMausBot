@@ -140,7 +140,7 @@ function DirectThread({ person, draft, update, share }: {
           </div>}
           <div className={cn("group flex w-full items-center gap-1", message.mine && "flex-row-reverse")}>
           <p dir="auto" title={time(message.at)} className={cn("max-w-[85%] whitespace-pre-wrap rounded-2xl px-3.5 py-2 text-[15px] leading-[22px] [overflow-wrap:anywhere]", message.mine ? "bg-accent/15" : "bg-raised")}>{message.text}</p>
-          <button type="button" title={t("home.share")} aria-label={t("home.share")} className={cn(icon, "opacity-0 group-hover:opacity-100 focus:opacity-100 touch:opacity-100 max-md:opacity-100")} onClick={() => share(message.text)}><Share size={15} /></button>
+          <button type="button" title={t("home.share")} aria-label={t("home.share")} className={cn(icon, "opacity-0 group-hover:opacity-100 focus-visible:opacity-100 touch:opacity-100 max-md:opacity-100")} onClick={() => share(message.text)}><Share size={15} /></button>
           </div>
         </div>;
       })}
@@ -231,7 +231,7 @@ export function DirectList({ people, compact, teamSide, invite, onOpened, mentio
           <span className={cn("truncate", fresh && "font-semibold")}>{name}</span>
           {fresh && <span className="ms-auto size-2 shrink-0 rounded-full bg-accent" role="img" aria-label={t("direct.new")} />}
         </button>
-        {inChat && <button type="button" className={icon + " text-ink-secondary opacity-0 group-hover:opacity-100 focus:opacity-100 touch:opacity-100"}
+        {inChat && <button type="button" className={icon + " text-ink-secondary opacity-0 group-hover:opacity-100 focus-visible:opacity-100 touch:opacity-100"}
           aria-label={t("direct.mentionName", { name })} title={t("direct.mention")} onClick={() => mention(person)}><AtSign size={15} /></button>}
       </div>;
     })}
