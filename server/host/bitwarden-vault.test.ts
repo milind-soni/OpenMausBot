@@ -334,7 +334,7 @@ describe("Bitwarden through its command line tool", () => {
     expect(vault.items()).toEqual([]);
   });
 
-  it("reads host:port URIs, ignores trashed items, and keeps website logins ahead of MAX_ITEMS filler", async () => {
+  it("reads host:port URIs, ignores trashed items, and keeps website logins and listed secrets ahead of MAX_ITEMS filler", async () => {
     const filler: FakeBwItem[] = Array.from({ length: 1005 }, (_, i) => ({
       id: `i-filler-${i}`, name: `Filler ${i}`, type: 1 as const, login: { password: "fake-filler-password" },
     }));
@@ -342,11 +342,13 @@ describe("Bitwarden through its command line tool", () => {
       ...filler,
       { id: "i-deleted", name: "Deleted", type: 1, deletedDate: "2026-11-20T00:00:00Z", login: { uris: [{ uri: "https://deleted.example.test" }], password: "fake-deleted-password" } },
       { id: "i-port", name: "App", type: 1, login: { uris: [null as unknown as { uri: string }, { uri: "app.example.com:8443/login" }], username: "port-user", password: "fake-port-password" } },
+      { id: "i-secret-note", name: "Deploy key", type: 2, notes: "fake-deploy-secret" },
     ];
     const fake = fakeBw({ ...CREDENTIALS, email: "bot@acme.test", items });
     const vault = new BitwardenLogins({ credentials: () => CREDENTIALS, run: fake.run });
     expect(await vault.refresh(CREDENTIALS)).toEqual({ connected: true, server: "vault.bitwarden.com", account: "bot@acme.test", items: 1000 });
     expect(linkedSites(vault, "pepper")).toEqual([{ site: "example.com", hosts: ["app.example.com"], exactHost: false, username: "port-user" }]);
+    expect(linkedSecrets(vault).some((secret) => secret.name === "Deploy key")).toBe(true);
   });
 
   it("explains why a connected vault lists 0 items, and never silently turns malformed CLI output into 0 items", async () => {
@@ -568,8 +570,7 @@ describe("Bitwarden through its command line tool", () => {
     expect(await isolated.refresh()).toEqual({ connected: true, server: "vault.bitwarden.com", account: "bot@acme.test", items: 5 });
   });
 
-  it("keeps first connect alive across concurrent !credentials refresh, rejects connects during disconnect, rejects malformed entries, preserves newer session on stale catch, and respects duplicate names past MAX_ITEMS", async () => {
-    // (a) Refresh with !credentials while first candidate connect is pending must not clear/invalidate it.
+  it("keeps an in-flight first connect alive across a concurrent !credentials refresh", async () => {
     let savedFirst: typeof CREDENTIALS | null = null;
     let releaseFirstList!: () => void;
     let onFirstList!: () => void;
@@ -591,8 +592,9 @@ describe("Bitwarden through its command line tool", () => {
     savedFirst = CREDENTIALS;
     releaseFirstList();
     expect(await firstConnect).toEqual({ connected: true, server: "vault.bitwarden.com", account: "bot@acme.test", items: 5 });
+  });
 
-    // (b) Candidate connect during pending disconnect rejects before running CLI work.
+  it("rejects a candidate connect started during a pending disconnect before running CLI work", async () => {
     let releaseLogout!: () => void;
     let onLogout!: () => void;
     const logoutStarted = new Promise<void>((resolve) => { onLogout = resolve; });
@@ -623,8 +625,9 @@ describe("Bitwarden through its command line tool", () => {
     expect(callsAfterLogout).toEqual([]);
     releaseLogout();
     await pendingDisc;
+  });
 
-    // (c) Stale failed reconnect does not clear newer valid session with identical credentials key.
+  it("preserves a newer valid session when a stale failed reconnect finishes later", async () => {
     let listNum = 0;
     let unlocks = 0;
     let releaseStaleFail!: () => void;
@@ -653,8 +656,9 @@ describe("Bitwarden through its command line tool", () => {
     await expect(staleAttempt).rejects.toThrow("Bitwarden could not be read");
     expect(await staleCatchVault.refresh()).toEqual({ connected: true, server: "vault.bitwarden.com", account: "bot@acme.test", items: 5 });
     expect(unlocks).toBe(2);
+  });
 
-    // (d) Malformed array records like [null, {}] reject as unreadable instead of healthy-empty.
+  it("rejects malformed list array records as unreadable instead of empty", async () => {
     const malformed = new BitwardenLogins({
       credentials: () => CREDENTIALS,
       run: async (args) => {
@@ -667,8 +671,9 @@ describe("Bitwarden through its command line tool", () => {
     });
     await expect(malformed.refresh(CREDENTIALS)).rejects.toThrow("Bitwarden could not be read");
     expect((await malformed.refresh()).error).toContain("Bitwarden could not be read");
+  });
 
-    // (e) Display cap ordering never retargets bw://<name> to the remaining item when an evicted duplicate exists.
+  it("keeps duplicate names ambiguous even when MAX_ITEMS evicts one of them", async () => {
     const capFiller: FakeBwItem[] = Array.from({ length: 1005 }, (_, i) => ({
       id: `i-cap-${i}`, name: `Cap ${i}`, type: 1 as const, login: { password: "fake-cap-password" },
     }));
@@ -682,8 +687,9 @@ describe("Bitwarden through its command line tool", () => {
     await dupVault.refresh(CREDENTIALS);
     expect(findLinkedSecret([dupVault], "bw://Deploy/password", "pepper")).toBeNull();
     expect(await readLinkedSecret(findLinkedSecret([dupVault], "bw://i-deploy-web/password", "pepper")!)).toBe("web-deploy-password");
+  });
 
-    // (f) Disconnect during initial in-flight login waits for login to settle before logout and forgetAppData().
+  it("waits for an in-flight initial login to settle before logout and forgetAppData on disconnect", async () => {
     let releaseLogin!: () => void;
     let onLogin!: () => void;
     const loginStarted = new Promise<void>((resolve) => { onLogin = resolve; });
@@ -719,8 +725,9 @@ describe("Bitwarden through its command line tool", () => {
     expect(loginCalls).toContain("logout");
     expect(loginForgotten).toBe(1);
     expect(loginVault.status()).toEqual({ connected: false });
+  });
 
-    // (g) Candidate connect whose post-unlock status cannot confirm userEmail clears any prior account email.
+  it("clears the previous account email when a candidate connect cannot confirm userEmail", async () => {
     let failNextSessionStatus = false;
     const nextCreds = { ...CREDENTIALS, clientId: "user.next-account" };
     let currentSavedCreds = CREDENTIALS;

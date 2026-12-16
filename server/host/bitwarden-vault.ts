@@ -129,6 +129,14 @@ function entryOf(item: BwItem): ItemEntry {
 /** Whether the item's name alone reads something: a Secure Note's text, or a custom field. */
 const listedAsSecret = (entry: ItemEntry) => (entry.type === SECURE_NOTE && entry.has.notes) || entry.main !== undefined;
 
+type ListPriority = "primary" | "unplacedLogin" | "other";
+
+function listPriority(disposition: BitwardenLoginDisposition, entry: ItemEntry): ListPriority {
+  if (disposition === "login" || listedAsSecret(entry)) return "primary";
+  if (disposition === "unplaced") return "unplacedLogin";
+  return "other";
+}
+
 function valueOf(item: BwItem, entry: ItemEntry, field: string | undefined, now: number): string | undefined {
   if (!field) {
     const own = item.type === SECURE_NOTE && item.notes?.trim() ? item.notes : customValue(item, entry.main);
@@ -285,9 +293,11 @@ export class BitwardenLogins implements VaultProvider {
       }
       const active = (listed as BwItem[]).filter((item) => !item.deletedDate);
       let hiddenPasswords = 0;
-      const usable: Array<{ item: BwItem; entry: ItemEntry; rules: BitwardenUriRule[]; disposition: BitwardenLoginDisposition }> = [];
-      const unplacedLogins: Array<{ item: BwItem; entry: ItemEntry; rules: BitwardenUriRule[]; disposition: BitwardenLoginDisposition }> = [];
-      const other: Array<{ item: BwItem; entry: ItemEntry; rules: BitwardenUriRule[]; disposition: BitwardenLoginDisposition }> = [];
+      const buckets: Record<ListPriority, Array<{ item: BwItem; entry: ItemEntry; rules: BitwardenUriRule[]; disposition: BitwardenLoginDisposition }>> = {
+        primary: [],
+        unplacedLogin: [],
+        other: [],
+      };
       for (const item of active) {
         if (item.type !== LOGIN && item.type !== SECURE_NOTE) continue;
         const entry = entryOf(item);
@@ -300,22 +310,17 @@ export class BitwardenLogins implements VaultProvider {
             disposition = bitwardenLoginDisposition(rules);
           }
         }
-        // Keep website logins and listed secrets first, then unplaced passworded logins, so filler never evicts website logins from MAX_ITEMS.
-        const bucket = disposition === "login" || listedAsSecret(entry) ? usable
-          : disposition === "unplaced" ? unplacedLogins
-          : other;
-        bucket.push({ item, entry, rules, disposition });
+        buckets[listPriority(disposition, entry)].push({ item, entry, rules, disposition });
       }
+      const ordered = [...buckets.primary, ...buckets.unplacedLogin, ...buckets.other];
       const nameCounts = new Map<string, number>();
-      for (const { entry } of usable) nameCounts.set(nameKey(entry.name), (nameCounts.get(nameKey(entry.name)) ?? 0) + 1);
-      for (const { entry } of unplacedLogins) nameCounts.set(nameKey(entry.name), (nameCounts.get(nameKey(entry.name)) ?? 0) + 1);
-      for (const { entry } of other) nameCounts.set(nameKey(entry.name), (nameCounts.get(nameKey(entry.name)) ?? 0) + 1);
+      for (const { entry } of ordered) nameCounts.set(nameKey(entry.name), (nameCounts.get(nameKey(entry.name)) ?? 0) + 1);
       const ambiguousNames = new Set<string>();
       for (const [key, count] of nameCounts) if (count >= 2) ambiguousNames.add(key);
       const logins: LoginEntry[] = [];
       const entries = new Map<string, ItemEntry>();
       const unplaced = new Set<string>();
-      for (const { item, entry, rules, disposition } of [...usable, ...unplacedLogins, ...other].slice(0, MAX_ITEMS)) {
+      for (const { item, entry, rules, disposition } of ordered.slice(0, MAX_ITEMS)) {
         entries.set(item.id, entry);
         if (item.type !== LOGIN || !item.login?.password) continue;
         if (disposition === "unplaced") { unplaced.add(item.id); continue; }
@@ -431,8 +436,9 @@ export class BitwardenLogins implements VaultProvider {
       if (generation !== this.generation) throw new BitwardenProblem(UNREADABLE, "unavailable");
       const result = await this.run(args, { BW_SESSION: key });
       if (generation !== this.generation) throw new BitwardenProblem(UNREADABLE, "unavailable");
+      if (result.code === 0 && !result.timedOut && result.stdout.trim()) return result.stdout;
       const problem = bitwardenProblem(result, host);
-      if (result.code === 0 && !result.timedOut && (result.stdout.trim() || !problem.relock)) return result.stdout;
+      if (result.code === 0 && !result.timedOut && !problem.relock) return result.stdout;
       if (!problem.relock || attempt > 0) throw problem;
       this.session = null;
     }
