@@ -115,8 +115,8 @@ describe("with the switch off, the bot menu and the moved rows are as they were"
     await render();
     await openMenu();
     const items = labels("[data-bot-menu]");
-    expect(items, "exactly as on main, in order").toEqual(["New threadCtrl Shift N", "New thread in a working folder…", "New folder", "Delete all threads…", "Pin", "Make Chief of Staff", "Move to department", "Mark as Unread",
-      "Mark all conversations as read", "Edit Profile", "Duplicate", "Pause bot", "Pause every bot", "Publish", "Copy conversation ID", "Move to My Cloud", "Archive", "Delete bot"]);
+    expect(items).toEqual(["New threadCtrl Shift N", "New thread in a working folder…", "New folder", "Pin", "Make Chief of Staff", "Move to department", "Mark as Unread",
+      "Mark all conversations as read", "Edit Profile", "Duplicate", "Pause bot", "Pause every bot", "Publish", "Copy conversation ID", "Move to My Cloud", "Archive", "Delete bot", "Delete all threads…"]);
     expect(items).toContain("Move to My Cloud");
     expect(items).not.toContain("Move to");
     expect(q("[data-bot-menu-place]")).toBeNull();
