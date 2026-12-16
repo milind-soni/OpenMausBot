@@ -13383,7 +13383,7 @@
   "call.live.verbatimHint": "Gemini 只負責聆聽。你說的一切都會交給機器人自己的模型，它的回覆則用機器人的朗讀聲音唸出來。關閉後，就會由 Gemini 自行回答。",
   "call.live.verbatimNeedsVoice": "這次通話由 Gemini 自行回答。請為這個機器人設定朗讀聲音，才能逐字聽到它自己的回覆。",
   "call.live.provider.codex": "Codex（ChatGPT 登入）",
-  "call.live.disclosureCodex": "這次桌面通話會使用你的 Codex CLI 登入，並把你的麥克風音訊、機器人的語音回覆和簡短的工作進度傳送給 OpenAI。請在聊天中核准各項動作。",
+  "call.live.disclosureCodex": "這次通話會使用你自己伺服器上的 Codex CLI 登入，並把你的麥克風音訊、機器人的語音回覆和簡短的工作進度傳送給 OpenAI。請在聊天中核准各項動作。",
   "apps.onlyYou": "僅限你",
   "apps.whom.me": "僅限本人",
   "apps.whom.team": "{team} 的所有人",

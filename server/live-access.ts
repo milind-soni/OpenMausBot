@@ -39,10 +39,10 @@ export function elevenLabsLiveCallRefusal(auth: RequestAuth, place: LiveCallPlac
   return azureLiveCallRefusal(auth, place, LIVE_ELEVENLABS_REFUSAL);
 }
 
-/** Null when Codex Live is available and the caller is an admin or the single owner — same rule as Azure/Fish/Gemini. */
+/** Null when the caller is an admin or the single owner (Azure's rule) and Codex Live is available. A refused caller is not
+ * told whether it is available. */
 export function codexLiveCallRefusal(auth: RequestAuth, place: LiveCallPlace, available: boolean): string | null {
-  if (!available) return LIVE_CODEX_UNAVAILABLE;
-  return azureLiveCallRefusal(auth, place, LIVE_CODEX_REFUSAL);
+  return azureLiveCallRefusal(auth, place, LIVE_CODEX_REFUSAL) ?? (available ? null : LIVE_CODEX_UNAVAILABLE);
 }
 
 /** The words for a session without the admin scope, which never reaches a Live route. Only the words: the request is refused either way. */

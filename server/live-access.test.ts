@@ -261,6 +261,14 @@ describe("a Codex Live call", () => {
   it("is refused when the Codex CLI is unavailable, and to a chat-only session or a shared local shell", () => {
     expect(codexLiveCallRefusal(authFor(LOCAL), { othersOnLoopback: false }, false)).toBe(LIVE_CODEX_UNAVAILABLE);
     expect(codexLiveCallRefusal(authFor(LOCAL), { othersOnLoopback: true }, true)).toBe(LIVE_CODEX_REFUSAL);
+    expect(codexLiveCallRefusal(authFor(LOCAL), { othersOnLoopback: true }, false), "a refused caller is not told whether Codex is set up").toBe(LIVE_CODEX_REFUSAL);
     expect(liveScopeRefusal({ live: { useCodex: true } }, "POST", LIVE)).toBe(LIVE_CODEX_REFUSAL);
+  });
+
+  it("is held to Azure's rule: a session marked a team User, a service shell and an unknown caller are refused", () => {
+    const session = { id: "s", teamRole: "member", scopes: ["admin", "client"] } as unknown as SessionRecord;
+    expect(codexLiveCallRefusal({ kind: "session", session, via: "bearer", scopes: session.scopes }, { othersOnLoopback: false }, true)).toBe(LIVE_CODEX_REFUSAL);
+    expect(codexLiveCallRefusal({ kind: "loopback", scopes: ["admin", "client"], trust: "service" }, { othersOnLoopback: false }, true)).toBe(LIVE_CODEX_REFUSAL);
+    expect(codexLiveCallRefusal({ kind: "something-new", scopes: ["admin", "client"] } as unknown as RequestAuth, { othersOnLoopback: false }, true)).toBe(LIVE_CODEX_REFUSAL);
   });
 });
