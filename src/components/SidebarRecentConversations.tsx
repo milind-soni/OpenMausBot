@@ -11,6 +11,8 @@ import type { AppState, Bot, Group } from "@/state/store";
 import type { ThreadTarget } from "@/state/thread-navigation";
 import { readAheadIntent } from "@/state/use-thread-prefetch";
 import { attentionRowStatus, roomThreadActivity } from "./SidebarBotActivity";
+import { SidebarFold } from "./SidebarFold";
+import { SectionChevron } from "./SidebarSectionHeader";
 import { rowSelectedSurface } from "./SidebarRowMarkers";
 import { threadStatus } from "./inbox/thread-filter";
 import { isArchived, threadRecency } from "./SidebarThreadRow";
@@ -62,32 +64,34 @@ export function SidebarRecentConversations({ bots, groups, routineRuns, viewerEm
   const visible = fold && !showAll ? entries.slice(0, PREVIEW_ROWS) : entries;
   return <section aria-label={label} data-sidebar-recent="" className="mb-1">
     <button type="button" aria-expanded={expanded} aria-controls={LIST_ID} onClick={() => setExpanded((open) => !open)}
-      className="flex min-h-8 w-full items-center gap-1.5 rounded-md px-3 text-start text-[13px] leading-[18px] text-ink-secondary hover:bg-ink/[0.06] hover:text-ink touch:min-h-10">
+      className="flex min-h-[30px] w-full items-center gap-1.5 rounded-md px-2 text-start text-[13px] leading-[18px] text-ink-secondary hover:bg-ink/[0.06] hover:text-ink touch:min-h-10">
       <span className="truncate">{label}</span>
-      <ChevronDown size={12} aria-hidden="true" className={cn("shrink-0 transition-transform motion-reduce:transition-none", !expanded && "-rotate-90 rtl:rotate-90")} />
+      <SectionChevron open={expanded} className="ms-auto text-ink-secondary" />
     </button>
-    <div id={LIST_ID} hidden={!expanded}>
-      {expanded && visible.map(({ owner, task, status }) => {
-        const current = selectedId === owner.id && task.threadId === (openRoomThread ?? owner.threadId);
-        const title = task.title ? localizedTaskTitle(task.title) : t("task.untitledChat");
-        const generic = !task.title || title === t("task.mainThread") || title === t("task.untitledChat");
-        const { Icon, colorClass, label } = status === "finished"
-          ? { Icon: CheckCircle2, colorClass: "text-ink-tertiary", label: t("inbox.filter.finished") }
-          : attentionRowStatus(task);
-        return <button key={`${owner.id}:${task.threadId}`} type="button" data-sidebar-recent-thread={task.threadId} data-sidebar-recent-status={status}
-          aria-current={current ? "page" : undefined} title={`${title} · ${owner.name} · ${label}`}
-          onClick={() => onOpen({ botId: owner.id, threadId: task.threadId })} {...readAheadIntent(owner.id, task.threadId)}
-          className={cn(ROW_CLASS, current && rowSelectedSurface)}>
-          <span className="grid w-8 shrink-0 place-items-center"><Icon size={14} aria-hidden="true" className={colorClass} /></span>
-          <span className="min-w-0 flex-1 truncate"><bdi>{generic ? owner.name : title}</bdi></span>
-          <span className="sr-only">{label}</span>
-          <span dir="auto" className="max-w-[40%] truncate text-[12px] text-ink-secondary">{generic ? title : owner.name}</span>
-        </button>;
-      })}
-      {expanded && fold && <button type="button" className={cn(ROW_CLASS, "text-ink-secondary hover:text-ink")} aria-expanded={showAll} aria-controls={LIST_ID} onClick={() => setShowAll(!showAll)}>
-        <span className="grid w-8 shrink-0 place-items-center"><ChevronDown size={14} aria-hidden="true" className={showAll ? "rotate-180" : undefined} /></span>
-        {showAll ? t("attach.showLess") : t("attach.showMore", { count: entries.length - PREVIEW_ROWS })}
-      </button>}
+    <div id={LIST_ID}>
+      <SidebarFold open={expanded} className="">
+        {visible.map(({ owner, task, status }) => {
+          const current = selectedId === owner.id && task.threadId === (openRoomThread ?? owner.threadId);
+          const title = task.title ? localizedTaskTitle(task.title) : t("task.untitledChat");
+          const generic = !task.title || title === t("task.mainThread") || title === t("task.untitledChat");
+          const { Icon, colorClass, label } = status === "finished"
+            ? { Icon: CheckCircle2, colorClass: "text-ink-tertiary", label: t("inbox.filter.finished") }
+            : attentionRowStatus(task);
+          return <button key={`${owner.id}:${task.threadId}`} type="button" data-sidebar-recent-thread={task.threadId} data-sidebar-recent-status={status}
+            aria-current={current ? "page" : undefined} title={`${title} · ${owner.name} · ${label}`}
+            onClick={() => onOpen({ botId: owner.id, threadId: task.threadId })} {...readAheadIntent(owner.id, task.threadId)}
+            className={cn(ROW_CLASS, current && rowSelectedSurface)}>
+            <span className="grid w-8 shrink-0 place-items-center"><Icon size={14} aria-hidden="true" className={colorClass} /></span>
+            <span className="min-w-0 flex-1 truncate"><bdi>{generic ? owner.name : title}</bdi></span>
+            <span className="sr-only">{label}</span>
+            <span dir="auto" className="max-w-[40%] truncate text-[12px] text-ink-secondary">{generic ? title : owner.name}</span>
+          </button>;
+        })}
+        {fold && <button type="button" className={cn(ROW_CLASS, "text-ink-secondary hover:text-ink")} aria-expanded={showAll} aria-controls={LIST_ID} onClick={() => setShowAll(!showAll)}>
+          <span className="grid w-8 shrink-0 place-items-center"><ChevronDown size={14} aria-hidden="true" className={showAll ? "rotate-180" : undefined} /></span>
+          {showAll ? t("attach.showLess") : t("attach.showMore", { count: entries.length - PREVIEW_ROWS })}
+        </button>}
+      </SidebarFold>
     </div>
   </section>;
 }

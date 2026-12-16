@@ -2947,6 +2947,18 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
   to { opacity: 1; transform: none; }
 }
 .animate-icon-morph { animation: icon-morph-in 140ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+:root:is([data-skin="daylight"], [data-skin="classic-daylight"]) [data-sidebar] {
+  --color-panel: #f2f2f2;
+  --color-raised: #dedede;
+  --color-ink: #191919;
+  --color-ink-secondary: #555;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  [data-section-chevron="open"] { opacity: 0; }
+  :is([data-section], [data-place-header], [data-sidebar-recent]):is(:hover, :has(:focus-visible)) [data-section-chevron] { opacity: 1; }
+}
+
 .chevron-turn { transition: rotate 150ms cubic-bezier(0.22, 1, 0.36, 1), transform 150ms cubic-bezier(0.22, 1, 0.36, 1); }
 .turn-now-toggle {
   display: flex;
