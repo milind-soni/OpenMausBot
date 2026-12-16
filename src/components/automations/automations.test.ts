@@ -513,7 +513,10 @@ describe("the Automations list switch", () => {
       type("nothing like this");
       expect(shown()).toEqual([]);
       expect(container.querySelector("[data-automations-no-match]")!.textContent).toBe("No automations match “nothing like this”.");
-      type("");
+      flushSync(() => search()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, isComposing: true })));
+      expect(search()!.value).toBe("nothing like this");
+      flushSync(() => search()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+      expect(search()!.value).toBe("");
       expect(shown()).toHaveLength(9);
       expect(container.querySelector("[data-automations-no-match]")).toBeNull();
     });
@@ -697,6 +700,128 @@ describe("the calendar", () => {
     await vi.waitFor(() => expect(shown("Dev sync")).toBeGreaterThan(0));
     expect(shown("All hands")).toBeGreaterThan(0);
     expect(shown("Social sync")).toBe(0);
+  });
+});
+
+describe("bots' check-backs and waits on the calendar", () => {
+  afterEach(() => { vi.useRealTimers(); });
+  const at = (hour: number, minute = 0) => new Date(2026, 9, 14, hour, minute).getTime();
+  const pending = [
+    { botId: "bot-a", kind: "checkBack", id: "c1", threadId: "thread-a2", text: "Look at the build", at: at(17) },
+    { botId: "bot-b", kind: "wait", id: "w1", threadId: "thread-b", text: "Wait for the deploy", at: at(17, 5) },
+    { botId: "deleted-bot", kind: "checkBack", id: "c2", threadId: "gone", text: "Orphan note", at: at(18) },
+    { botId: "bot-a", kind: "checkBack", id: "c3", threadId: "thread-a", text: "Next month", at: new Date(2026, 10, 20, 9).getTime() },
+  ];
+  const show = (props: { botFilter?: string; department?: string; timers?: boolean; now?: number; calls?: unknown[] } = {}) => {
+    vi.useFakeTimers({ toFake: props.timers ? ["Date", "setTimeout", "clearTimeout"] : ["Date"] });
+    vi.setSystemTime(props.now ?? new Date(2026, 9, 14, 8, 0).getTime());
+    fixture.state.bots = [{ ...botA, color: "blue", section: "Social" }, { ...botB, color: "green", section: "Dev" }] as unknown as Bot[];
+    fixture.state.routines = [];
+    fixture.state.groups = [];
+    fixture.api.mockImplementation(async (path: unknown) => path === "/api/pending" ? { items: [...pending] } : path === "/api/calendar-calls" ? { calls: props.calls ?? [] } : {});
+    return mount(createElement(AutomationsCalendar, { botFilter: props.botFilter ?? "all", department: props.department, onOpenAutomation: vi.fn(), onOpenRoom: vi.fn() }));
+  };
+  const pills = (container: HTMLElement) => [...container.querySelectorAll<HTMLElement>("[data-calendar-pending]")];
+
+  it("shows each bot's check-backs and waits of the week at their time, and none of a deleted bot", async () => {
+    const container = show();
+    await vi.waitFor(() => expect(pills(container)).toHaveLength(2));
+    expect(fixture.api).toHaveBeenCalledWith("/api/pending", { background: true });
+    const [check, wait] = pills(container);
+    expect(check!.dataset.calendarPending).toBe("checkBack");
+    expect(check!.textContent).toBe("Look at the build");
+    expect(check!.getAttribute("aria-label")).toMatch(/^Look at the build · Scout · Will check back 5:00\sPM$/);
+    expect(wait!.dataset.calendarPending).toBe("wait");
+    expect(wait!.getAttribute("aria-label")).toMatch(/^Wait for the deploy · Ledger · Waiting, until 5:05\sPM at the latest$/);
+    expect(parseFloat(wait!.style.top)).toBeGreaterThan(parseFloat(check!.style.top) + 15);
+    expect(container.textContent).not.toContain("Orphan note");
+  });
+
+  it("follows the bot and department filters", async () => {
+    let container = show({ botFilter: "bot-b" });
+    await vi.waitFor(() => expect(pills(container).map((pill) => pill.textContent)).toEqual(["Wait for the deploy"]));
+    root!.unmount();
+    container = show({ department: "Social" });
+    await vi.waitFor(() => expect(pills(container).map((pill) => pill.textContent)).toEqual(["Look at the build"]));
+  });
+
+  it("says when the read fails, keeps the last good pills, and reads again on Try again", async () => {
+    const container = show();
+    await vi.waitFor(() => expect(pills(container)).toHaveLength(2));
+    fixture.api.mockImplementation(async (path: unknown) => { if (path === "/api/pending") throw new Error("offline"); return {}; });
+    window.dispatchEvent(new Event("focus"));
+    await vi.waitFor(() => expect(container.querySelector("[data-calendar-pending-error]")).not.toBeNull());
+    expect(pills(container)).toHaveLength(2);
+    fixture.api.mockImplementation(async (path: unknown) => path === "/api/pending" ? { items: pending.slice(1) } : {});
+    container.querySelector<HTMLButtonElement>("[data-calendar-pending-error] button")!.click();
+    await vi.waitFor(() => expect(pills(container)).toHaveLength(1));
+    expect(container.querySelector("[data-calendar-pending-error]")).toBeNull();
+  });
+
+  it("treats an answer without the list as a failed read and keeps the pills", async () => {
+    const container = show();
+    await vi.waitFor(() => expect(pills(container)).toHaveLength(2));
+    fixture.api.mockImplementation(async () => ({}));
+    window.dispatchEvent(new Event("focus"));
+    await vi.waitFor(() => expect(container.querySelector("[data-calendar-pending-error]")).not.toBeNull());
+    expect(pills(container)).toHaveLength(2);
+  });
+
+  it("reads again once the soonest one's time has passed, with no turn in between", async () => {
+    const container = show({ timers: true, now: at(16, 59) });
+    await vi.waitFor(() => expect(pills(container)).toHaveLength(2));
+    fixture.api.mockImplementation(async (path: unknown) => path === "/api/pending" ? { items: pending.slice(1) } : {});
+    await vi.advanceTimersByTimeAsync(65_000);
+    await vi.waitFor(() => expect(pills(container)).toHaveLength(1));
+  });
+
+  it("keeps events at a pill's time in the left half, clear of the pill", async () => {
+    const call = (id: string, name: string, when: number) => ({ id, name, description: "", botIds: ["bot-a"], schedule: { type: "once", at: when }, durationMinutes: 15, attachments: [], nextRunAt: when, createdAt: 0, updatedAt: 0 });
+    const container = show({ calls: [call("five", "Five sync", at(17)), call("noon", "Noon sync", at(12))] });
+    await vi.waitFor(() => expect(pills(container)).toHaveLength(2));
+    const card = (name: string) => container.querySelector<HTMLElement>(`[data-event-card][aria-label^="${name}"]`)!;
+    await vi.waitFor(() => expect(card("Five sync")).not.toBeNull());
+    expect(card("Five sync").style.width).toBe("calc(50% - 4px)");
+    expect(card("Noon sync").style.width).toBe("calc(100% - 4px)");
+  });
+
+  const reads = () => fixture.api.mock.calls.filter(([path]) => path === "/api/pending").length;
+
+  it("still reads again when the view changes between the due time and the read", async () => {
+    const container = show({ timers: true, now: at(16, 59) });
+    await vi.waitFor(() => expect(pills(container)).toHaveLength(2));
+    const before = reads();
+    await vi.advanceTimersByTimeAsync(62_000);
+    const other = container.querySelector<HTMLButtonElement>("button[aria-pressed=false]")!;
+    flushSync(() => other.click());
+    await vi.advanceTimersByTimeAsync(5_000);
+    await vi.waitFor(() => expect(reads()).toBe(before + 1));
+  });
+
+  it("sets the next wake-up again after a capped wait for a check-back more than 24 days away", async () => {
+    const container = show({ timers: true, now: at(19) });
+    const armed = vi.spyOn(window, "setTimeout");
+    const wakeUps = () => armed.mock.calls.filter(([, delay]) => (delay ?? 0) > 120_000);
+    await vi.waitFor(() => expect(pills(container)).toHaveLength(2));
+    await vi.waitFor(() => expect(wakeUps()).toHaveLength(1));
+    expect(wakeUps()[0]![1]).toBe(2 ** 31 - 1);
+    vi.setSystemTime(at(19) + 2 ** 31 - 1);
+    (wakeUps()[0]![0] as () => void)();
+    await vi.waitFor(() => expect(reads()).toBe(2));
+    await vi.waitFor(() => expect(wakeUps()).toHaveLength(2));
+    expect(Math.abs(wakeUps()[1]![1]! - (pending[3]!.at - (at(19) + 2 ** 31 - 1) + 5_000))).toBeLessThan(1_000);
+    armed.mockRestore();
+  });
+
+  it("opens the conversation the item is in, without starting a new automation", async () => {
+    const container = show();
+    await vi.waitFor(() => expect(pills(container)).toHaveLength(2));
+    fixture.dispatch.mockReset();
+    const [check] = pills(container);
+    flushSync(() => check!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 })));
+    flushSync(() => check!.click());
+    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "switchTask", botId: "bot-a", threadId: "thread-a2" });
+    expect(container.querySelector("[data-quick-composer], [role=dialog]")).toBeNull();
   });
 });
 
