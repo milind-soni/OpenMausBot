@@ -426,7 +426,8 @@ export function createAutomationReports(deps: AutomationReportDeps) {
       for (const copy of copies) {
         if (copy.kind !== "widget" || copy.widget?.settled) continue;
         try {
-          store.patchMessage(target.threadId, copy.id, { text: message.text, widget: { ...message.widget! } });
+          const rev = (copy.widget?.rev ?? 0) + 1;
+          store.patchMessage(target.threadId, copy.id, { text: message.text, widget: { ...message.widget!, rev } });
         } catch (error) {
           failures.push(error);
         }

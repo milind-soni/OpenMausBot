@@ -5,6 +5,7 @@ import { ROUTINE_HANDOFF_WAIT, type RoutineRunReport } from "../shared/routines.
 import "./server-line-packs.ts";
 import { clipRunOutput } from "./routine-lines.ts";
 import { automationContextText, createAutomationReports, newestAutomationLines, readRunReply, recoveredText, routineRunNeedsReview, routineRunPushLine } from "./automation-reports.ts";
+import { prepareWidgetPress } from "./chat-widgets.ts";
 import { DATA_DIR } from "./config.ts";
 import type { RoutineRun } from "./routines.ts";
 import { Store, type BotRecord, type Message } from "./store.ts";
@@ -736,6 +737,22 @@ describe("automation reports", () => {
       expect(copies().map((copy) => copy.automation?.runId)).toEqual([first.id, later.id]);
       return { f, later, original, copies };
     }
+
+    it("rejects a press on an older copy after independent edits reach the same revision", () => {
+      const { f, later, original, copies } = queuedWidgets();
+      const [older] = copies();
+      const press = { messageId: older.id, ref: "pick", rev: 1 };
+      const choice = (label: string) => ({
+        v: 1 as const, rev: 1,
+        root: { type: "Card", id: "card", children: [{ type: "Button", id: "pick", label, onClickAction: { type: label, payload: {} } }] },
+      });
+      f.store.patchMessage(f.main, older.id, { widget: choice("Monday") });
+      expect(prepareWidgetPress(f.store, f.main, press, undefined).ok).toBe(true);
+      f.store.patchMessage(later.threadId!, original.id, { widget: choice("Tuesday") });
+      expect(prepareWidgetPress(f.store, f.main, press, undefined)).toMatchObject({ ok: false, status: 409 });
+      expect(prepareWidgetPress(f.store, f.main, { ...press, rev: 2 }, undefined).ok).toBe(true);
+      expect(copies()[1].widget?.rev).toBe(1);
+    });
 
     it.each([0, 1])("refreshes the other widget copy when writing copy %i fails", (index) => {
       const { f, later, original, copies } = queuedWidgets();
