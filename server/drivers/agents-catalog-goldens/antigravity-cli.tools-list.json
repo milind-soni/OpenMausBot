@@ -375,7 +375,7 @@
       }
     },
     {
-      "name": "burst",
+      "name": "swarm",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
