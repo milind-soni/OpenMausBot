@@ -184,3 +184,16 @@ it("links to a running automation's own chat without listing finished or hidden 
   await act(async () => links[0]!.click());
   expect(dispatch).toHaveBeenCalledWith({ type: "switchTask", botId: "Scout", threadId: "run" });
 });
+
+it("keeps a run waiting for a computer visible until archived", async () => {
+  const scout = bot("Scout", "Research", 10);
+  const run = { threadId: "parked", title: "Morning check", createdAt: 2, routineRunId: "r", busy: false, activity: "parked.computer" as const };
+  await render([{ ...scout, tasks: [...scout.tasks!, run] }], { groups: [] });
+  const link = () => host.querySelector<HTMLButtonElement>("[data-sidebar-recent-run]");
+  expect(link()?.textContent).toContain("Morning check");
+  expect(host.querySelector('[data-sidebar-activity-row="parked"]')?.textContent).toContain("Working");
+  await act(async () => link()!.click());
+  expect(dispatch).toHaveBeenCalledWith({ type: "switchTask", botId: "Scout", threadId: "parked" });
+  await render([{ ...scout, tasks: [...scout.tasks!, { ...run, archivedAt: 3 }] }], { groups: [] });
+  expect(link()).toBeNull();
+});
