@@ -127,6 +127,7 @@ const TEAM_ACTION_KEYS: Record<string, string> = {
   propose_profile: "activity.tool.team.proposeProfile",
   propose_team_memory: "activity.tool.team.proposeTeamMemory",
   propose_team_setup: "activity.tool.team.proposeTeamSetup",
+  react: "activity.tool.team.react",
   check_app_hosting: "activity.tool.team.checkAppHosting",
   publish_app: "activity.tool.team.publishApp",
   publish_page: "activity.tool.team.publishPage",
@@ -150,7 +151,8 @@ const TEAM_ACTION_KEYS: Record<string, string> = {
   run_workflow: "activity.tool.team.runWorkflow",
   workflow_edit: "activity.tool.team.workflowEdit",
   start_thread: "activity.tool.team.startThread",
-  burst: "activity.tool.team.burst",
+  swarm: "activity.tool.team.burst",
+  burst: "activity.tool.team.burst", // the swarm tool's earlier name, in activity saved before it changed
   tool_result_read: "activity.tool.team.toolResultRead",
   unpublish_page: "activity.tool.team.unpublishPage",
   update_html: "activity.tool.team.updateHtml",
@@ -237,6 +239,7 @@ export function describedTool(name: string, input?: unknown): Described {
     }
     if (server === "email") return { app: "Email", appKey: "activity.app.email", label: humanize(action.replace(/^EMAIL_/, "")) };
     if (server === "device") return { app: "Phone", label: humanize(action.replace(/^PHONE_/, "")) };
+    if (server === "icloudcalendar") return { app: "iCloud Calendar", label: humanize(action.replace(/^ICLOUDCALENDAR_/, "")) };
     if (server.startsWith("claude_ai_")) {
       return { app: server.slice("claude_ai_".length).replace(/_/g, " "), label: humanize(action) };
     }
@@ -301,7 +304,8 @@ function foldDecisions(rows: DecisionRow[]): ActivityRow[] {
 }
 
 function readToolRuns(eventsDir: string, threadId: string): ActivityRow[] {
-  const { lines } = readRecentLines(join(eventsDir, `${threadId}.ndjson`), EVENTS_PER_THREAD, isRuntimeEvent);
+  // Rows come from the tail; the whole-file count scan would read every old event before it.
+  const { lines } = readRecentLines(join(eventsDir, `${threadId}.ndjson`), EVENTS_PER_THREAD, isRuntimeEvent, { total: false });
   const runs = new Map<string, ActivityRow>();
   for (const event of lines) {
     if (event.type === "item.started" && event.itemType === "tool") {
@@ -318,6 +322,30 @@ function readToolRuns(eventsDir: string, threadId: string): ActivityRow[] {
           outcome: "running",
         }, event.input),
       );
+    } else if (event.type === "item.updated" && event.itemType === "tool" && event.itemId) {
+      const key = JSON.stringify([event.turnId ?? "", event.itemId]);
+      const run = runs.get(key);
+      if (run && (event.title !== undefined || event.summary !== undefined || event.input !== undefined || event.step !== undefined)) {
+        const nextSummary = event.step ? (event.step.detail ?? event.step.target) : (event.summary ?? run.summary);
+        const resolvedTool = event.title !== undefined ? bridgedCallName(event.title, event.input, { serverNamed: true }) : run.tool;
+        const genericTool = run.tool === "tool" || run.tool === "unknown" || (resolvedTool !== run.tool && (run.tool.endsWith("__use_tool") || run.tool === "use_tool"));
+        if (genericTool || event.input !== undefined) {
+          runs.set(
+            key,
+            describeRow({
+              at: run.at,
+              threadId: run.threadId,
+              ...(run.turnId ? { turnId: run.turnId } : {}),
+              ...(run.requestId ? { requestId: run.requestId } : {}),
+              tool: genericTool ? resolvedTool : run.tool,
+              ...(nextSummary ? { summary: nextSummary } : {}),
+              outcome: run.outcome,
+            }, event.input),
+          );
+        } else if (nextSummary) {
+          run.summary = nextSummary;
+        }
+      }
     } else if (event.type === "item.completed" && event.itemType === "tool" && event.itemId) {
       const run = runs.get(JSON.stringify([event.turnId ?? "", event.itemId]));
       if (run) run.outcome = event.ok ? "ran" : "failed";

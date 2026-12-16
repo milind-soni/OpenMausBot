@@ -105,7 +105,10 @@ export interface CloudPlanAllowances {
 }
 /** One plan OpenMausBot Cloud sells: its monthly price before tax in US cents,
  * and its free trial's days when it comes with one. */
-export interface CloudOfferPlan { tier: string; label?: string; amount: number; allowances?: CloudPlanAllowances; trialDays?: number }
+export interface CloudOfferPlan { tier: string; label?: string; amount: number; allowances?: CloudPlanAllowances; trialDays?: number;
+  /** Adding another Cloud, from an Admin that doesn't say what adding this team plan starts (cloud-rail.mjs `addPlans`): its
+   * trial and today's charge are not known here, so neither is said. */
+  trialUnknown?: true }
 /** What someone may buy now: the session's `offer` (signed in), or the public
  * config (signed out). The trial's extras come only with a trial; money-back
  * only when the Admin offers it to this person. */

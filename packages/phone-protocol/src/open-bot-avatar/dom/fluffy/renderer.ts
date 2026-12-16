@@ -12,7 +12,7 @@
 import type { EyeMark, SurfaceEye, ViewBasis } from '../../render.ts';
 import { DYE_RAMP_SIZE, dyeRamp } from './dye.ts';
 import { ROOT_PASSES, buildMesh, halfDepth, rootsIn, type IndexRange, type FluffyShape } from './mesh.ts';
-import { FINISH, PASS, fragmentShader, vertexShader } from './shaders.ts';
+import { FINISH, PASS, STRAND_SECTIONS, fragmentShader, vertexShader } from './shaders.ts';
 import { SOCKET_TILE, exposedHeight, socketKey, socketRegion, socketTile } from './socket.ts';
 
 /** MausBot: how the surface is finished. Matte and metallic light the bare body and draw no pile. */
@@ -45,7 +45,7 @@ export interface FluffyImage {
 }
 
 /** Shells of pile between the body and the strands, at full detail. */
-const SHELLS = 5;
+const SHELLS = 8;
 /**
  * Pixels per viewBox unit from which a coat is drawn in full: an avatar 128 CSS pixels wide on a
  * 2× display. Below it the pile is finer than the pixels that show it (see fluffyDetail).
@@ -57,7 +57,7 @@ const MIN_PIXELS = 32;
 /** Pixels around an image that are cleared with it, for the painter's smoothing to read. */
 const EDGE_PIXELS = 2;
 /** Room around the body for the pile, viewBox units. */
-const PILE_REACH = 4;
+const PILE_REACH = 8;
 /** The eyes sit this far above their host's surface at most, viewBox units. */
 const SOCKET_RISE = 0.8;
 /** A view this close to the last one drawn, in pixels of surface movement, reuses its image. */
@@ -425,7 +425,7 @@ function createRenderer(onContextRestored: () => void): Renderer | null {
     gl.bindVertexArray(geometry.strands);
     gl.uniform1i(u.pass, PASS.strand);
     gl.uniform1f(u.strandWidth, ROOT_PASSES / strandPasses);
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 8, rootsIn(geometry.strandCount, strandPasses));
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 2 * STRAND_SECTIONS, rootsIn(geometry.strandCount, strandPasses));
     return image;
   };
 }

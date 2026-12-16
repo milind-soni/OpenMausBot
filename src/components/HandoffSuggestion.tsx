@@ -83,13 +83,14 @@ export function useSignInImport(botId: string, threadId: string, site: string): 
  * Under a sign-in the bot asked for, when the site is an app it could use directly: Connect starts that app's own
  * connection, gives it to the bot, and answers the request as done so the bot goes on through the app.
  */
-export function HandoffSuggestion({ app, status, request, botName, initialPhase = "ready", onDismiss }: {
+export function HandoffSuggestion({ app, status, request, botName, initialPhase = "ready", onDismiss, onSettled }: {
   app: ToolkitCard;
   status: ConnectorStatus | undefined;
   request: Pick<ComputerHelpRef, "botId" | "threadId" | "messageId" | "place">;
   botName: string;
   initialPhase?: SuggestionPhase;
   onDismiss?: () => void;
+  onSettled?: () => void;
 }) {
   const dispatch = useStoreDispatch();
   const bot = useStoreSelector((state) => state.bots.find((one) => one.id === request.botId));
@@ -106,7 +107,7 @@ export function HandoffSuggestion({ app, status, request, botName, initialPhase 
       if (Object.keys(patch).length) dispatch({ type: "updateBot", botId: bot.id, patch });
     }
     setPhase("connected");
-    await answerSignIn(request, "done", `connected ${app.label} instead`).catch(() => undefined);
+    await answerSignIn(request, "done", `connected ${app.label} instead`).then(() => onSettled?.(), () => undefined);
   };
 
   const connect = async () => {

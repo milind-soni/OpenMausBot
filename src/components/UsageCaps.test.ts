@@ -97,4 +97,9 @@ describe("what the period's dollars leave out", () => {
     expect(markup).toContain("Turns counted at $0 because their model has no price: 3. The total leaves them out.");
     expect(render({ total: { turns: 9, unpriced: 3 } })).not.toContain("not billed");
   });
+  it("keeps local model estimates apart from subscription value", () => {
+    const markup = render({ total: { turns: 2, unpriced: 0 }, notBilled: { usd: 1.5, turns: 2, localUsd: 0.5, localTurns: 1 } });
+    expect(markup).toContain("$1.00 of this is estimated, not billed: it ran on an AI signed in with a subscription.");
+    expect(markup).toContain("$0.50 of this is estimated, not billed: it ran on a local model.");
+  });
 });

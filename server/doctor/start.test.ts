@@ -29,7 +29,7 @@ describe("the doctor at start", () => {
     expect(doctorSummary()).toEqual(summary);
     expect(lines).toHaveLength(2);
     expect(lines[0]).toMatch(/^\[doctor\] temp-files: 1 temp file .* Fixed: Moved 1 into the backup\.$/);
-    expect(lines.at(-1)).toMatch(/^\[doctor\] first start of 1\.2\.3: 10 checks, 1 fixed, 0 need a person; what was changed was copied to .*doctor-backups/);
+    expect(lines.at(-1)).toMatch(/^\[doctor\] first start of 1\.2\.3: 11 checks, 1 fixed, 0 need a person; what was changed was copied to .*doctor-backups/);
     expect(JSON.parse(readFileSync(join(data, DOCTOR_STATE_FILE), "utf8"))).toMatchObject({ version: "1.2.3" });
     // The summary names checks and counts, never a path.
     expect(JSON.stringify(summary)).not.toContain(data);
@@ -79,16 +79,16 @@ describe("SQLite's check of messages.db once the server listens", () => {
     writeFileSync(join(data, "messages.db"), Buffer.alloc(8192, 7));
     const look = vi.fn(async (file: string, timeout: number) => quickCheck(file, timeout));
     const { lines, summary, listen } = start(data, { quickCheck: look });
-    expect(summary).toMatchObject({ problems: [], thisStart: true, checked: 10 });
+    expect(summary).toMatchObject({ problems: [], thisStart: true, checked: 11 });
     expect(look).not.toHaveBeenCalled();
     expect(lines.some((line) => line.includes("first start of"))).toBe(false);
     expect(recorded(data)).toBe(false);
     listen();
     await vi.waitFor(() => expect(recorded(data)).toBe(true));
     expect(look).toHaveBeenCalledTimes(1);
-    expect(doctorSummary()).toMatchObject({ problems: ["messages-db"], thisStart: true, checked: 10 });
+    expect(doctorSummary()).toMatchObject({ problems: ["messages-db"], thisStart: true, checked: 11 });
     expect(lines.at(-2)).toMatch(/^\[doctor\] messages-db: SQLite finds the database damaged: .* The doctor does not rewrite it\.$/);
-    expect(lines.at(-1)).toMatch(/first start of 2\.0\.0: 10 checks, \d+ fixed, 1 need a person[;.]/);
+    expect(lines.at(-1)).toMatch(/first start of 2\.0\.0: 11 checks, \d+ fixed, 1 need a person[;.]/);
     expect(JSON.parse(readFileSync(join(data, DOCTOR_STATE_FILE), "utf8")).summary).toMatchObject({ problems: ["messages-db"] });
   });
 

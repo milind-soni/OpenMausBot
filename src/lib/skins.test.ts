@@ -40,11 +40,11 @@ describe("skins", () => {
     }
   });
 
-  it("tints a hovered menu row with ink at 6% in Midnight and Daylight, and with raised at 70% in every other skin", () => {
+  it("tints a hovered menu row with ink at 6% in Midnight and Daylight (and their Classic colours), and with raised at 70% in every other skin", () => {
     for (const id of SKIN_IDS) {
       const body = css.match(new RegExp(`\\[data-skin="${id}"\\]\\s*\\{([^}]*)\\}`))?.[1] ?? "";
       const token = (name: string) => body.match(new RegExp(`(?:^|\\s)${name}:\\s*([^;]+);`))?.[1]?.trim();
-      const expected = id === "midnight" || id === "daylight"
+      const expected = ["midnight", "daylight", "classic-midnight", "classic-daylight"].includes(id)
         ? `${token("--color-ink")}0f`
         : "color-mix(in srgb, var(--color-raised) 70%, transparent)";
       expect(token("--color-menu-hover"), id).toBe(expected);
@@ -54,7 +54,7 @@ describe("skins", () => {
   it("selects a code-only light or dark palette in every nearest skin", () => {
     for (const id of SKIN_IDS) {
       const body = css.match(new RegExp(`\\[data-skin="${id}"\\]\\s*\\{([^}]*)\\}`))?.[1] ?? "";
-      const scheme = ["atelier", "lagoon", "linen", "daylight", "meadow", "pop"].includes(id) ? "light" : "dark";
+      const scheme = ["atelier", "lagoon", "linen", "daylight", "meadow", "pop", "classic-daylight"].includes(id) ? "light" : "dark";
       expect(body).toContain(`--code-color-scheme: ${scheme};`);
     }
     expect(css).toMatch(/\.chat-md \.shiki\s*\{\s*color-scheme:\s*var\(--code-color-scheme\);\s*\}/);
@@ -101,11 +101,57 @@ describe("skins", () => {
     },
   );
 
-  it("adds Aurora last, dark, with its light field kept off the picker miniature", () => {
-    expect(SKIN_IDS.at(-1)).toBe("aurora");
+  it("adds Aurora after the festival skins, dark, with its light field kept off the picker miniature", () => {
+    expect(SKIN_IDS[12]).toBe("aurora");
     expect(SKINS.find((s) => s.id === "aurora")?.name).toBe("Aurora");
     expect(css).toMatch(/\[data-skin="aurora"\] \{[^}]*--code-color-scheme: dark;/);
     expect(css).toMatch(/@scope \(\[data-skin="aurora"\]:not\(\[data-skin-preview\]\)\) to \(\[data-skin\]\)\s*\{\s*main\.bg-app\s*\{/);
+  });
+
+  it("adds Classic Daylight and Classic Midnight last: today's Daylight and Midnight in their colours from before the Simple mode pass", () => {
+    expect(SKIN_IDS.slice(-2)).toEqual(["classic-daylight", "classic-midnight"]);
+    expect(SKINS.find((s) => s.id === "classic-daylight")?.name).toBe("Classic Daylight");
+    expect(SKINS.find((s) => s.id === "classic-midnight")?.name).toBe("Classic Midnight");
+    expect((en as Record<string, string>)["skins.name.classic-daylight"]).toBe("Classic Daylight");
+    expect((en as Record<string, string>)["skins.name.classic-midnight"]).toBe("Classic Midnight");
+    // The default stays as it is: the system choice follows Daylight and Midnight.
+    expect(THEME_SKINS).toEqual({ light: "daylight", dark: "midnight" });
+    const tokens = (id: string) => {
+      const body = css.match(new RegExp(`\\[data-skin="${id}"\\]\\s*\\{([^}]*)\\}`))?.[1] ?? "";
+      return Object.fromEntries([...body.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)].map(([, name, value]) => [name, value!.replace(/\s+/g, " ").trim()]));
+    };
+    const old = {
+      "classic-daylight": {
+        "--color-app": "#fcfcfc", "--color-panel": "#f5f5f5", "--color-raised": "#e4e4e4", "--color-raised-hover": "#d8d8d8",
+        "--color-card": "#efefef", "--color-inset": "#e9e9e9", "--color-control": "#e3e3e3", "--color-hairline": "#1c1c1c3d",
+        "--color-edge": "#1c1c1c1f", "--color-ink": "#1c1c1c", "--color-ink-secondary": "#1c1c1cad", "--color-ink-tertiary": "#1c1c1ca6",
+        "--color-composer-ring": "#1c1c1c1f", "--color-menu-hover": "#1c1c1c0f", "--color-menu-active": "#1c1c1c14",
+        "--color-bubble-user": "#1c1c1c", "--color-bubble-user-ink": "#fcfcfc", "--color-scrollbar": "#c4c4c4",
+        "--identity-green": "#00864c", "--identity-blue": "#2271e3", "--identity-red": "#d63a42", "--identity-orange": "#b35e15",
+        "--identity-cyan": "#0b7f99", "--identity-pink": "#d2357a", "--identity-yellow": "#91701b", "--identity-teal": "#018375",
+        "--identity-coral": "#d83920", "--identity-silver": "#6e7580", "--identity-chrome": "#697688",
+      },
+      "classic-midnight": { "--color-app": "#121212", "--identity-red": "#D94B52", "--identity-purple": "#8d69ce" },
+    };
+    for (const [id, base] of [["classic-daylight", "daylight"], ["classic-midnight", "midnight"]] as const) {
+      const classic = tokens(id), today = tokens(base);
+      expect(Object.keys(classic).sort(), id).toEqual(Object.keys(today).sort());
+      // Only the colours listed differ from today's skin: radii, type and every other token are today's.
+      for (const name of Object.keys(today)) expect(classic[name], `${id} ${name}`).toBe(old[id][name as keyof (typeof old)[typeof id]] ?? today[name]);
+    }
+  });
+
+  it("gives the Classic skins every rule keyed on Daylight or Midnight, but for Daylight's flat bubble", () => {
+    const rules = [...css.matchAll(/^[^\n{}]*\[data-skin="(?:daylight|midnight)"\][^\n{}]*\{/gm)].map(([rule]) => rule.trim());
+    const own = /^\[data-skin="(?:daylight|midnight)"\] \{$/;
+    for (const rule of rules) {
+      if (own.test(rule) || rule.startsWith(':root[data-skin="daylight"] .bubble-finish')) continue;
+      // Midnight's phone block: Classic Midnight has a block of its own beside it, so the contrast check measures both.
+      if (rule === ':is([data-skin="midnight"]) {') { expect(css).toContain(':is([data-skin="classic-midnight"]) {'); continue; }
+      if (rule.includes('[data-skin="daylight"]')) expect(rule).toContain('[data-skin="classic-daylight"]');
+      if (rule.includes('[data-skin="midnight"]')) expect(rule).toContain('[data-skin="classic-midnight"]');
+    }
+    expect(rules.length).toBeGreaterThan(30);
   });
 
   it("describes each skin exactly once", () => {

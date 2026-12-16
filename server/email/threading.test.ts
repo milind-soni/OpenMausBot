@@ -41,7 +41,7 @@ it.each([
   const dataDir = mkdtempSync(join(tmpdir(), "omb-email-threading-")); dirs.push(dataDir);
   const service = createEmailService({ dataDir, publicOnly: false, guard: openGuard, discover: { fetchText: async () => null, mx: async () => [], srv: async () => [], cname: async () => [], reverse: async () => [] }, test: { mailbox: (async () => ({ messages: 1 })) as never, sending: (async () => {}) as never } });
   await service.connect({ address: "me@shop.example", password: "fake-password" });
-  const host = createEmailHost({ service, dataDir, bot: () => ({ id: "b1", name: "Test" }), inRoom: () => false, appendMessage() {}, markOutside() {} });
+  const host = createEmailHost({ service, dataDir, bot: () => ({ id: "b1", name: "Test" }), inRoom: () => false, appendMessage() {} });
   const result = await host.handle({ method: "tools/call", params: { name: "EMAIL_SEND_MESSAGE", arguments: { to: ["sender@example.test"], subject: "Re: Thread", text: "Reply", reply_to_uid: 9 } } }, { botId: "b1", threadId: "t1" }, () => {}) as EmailToolResult;
   expect(result.isError, JSON.stringify(result)).toBeUndefined();
   const parsed = await simpleParser(fake.raw);

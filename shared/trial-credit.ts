@@ -6,6 +6,9 @@
  * comes), paused for now, or too little left for this one request. */
 export type TrialCreditRefusal = "used_up" | "ended" | "paused" | "too_low";
 
+/** The trial credit's engine as a person reads its name. */
+export const TRIAL_CREDIT_NAME = "Trial credit · Claude";
+
 export const TRIAL_CREDIT_REFUSED: Record<TrialCreditRefusal, string> = {
   used_up: "Your trial Claude credit is used up. To keep your bots working, sign in with your own Claude or ChatGPT account, or add an API key.",
   ended: "Trial Claude credit isn't available on My Cloud anymore. Sign in with your own Claude or ChatGPT account, or add an API key.",

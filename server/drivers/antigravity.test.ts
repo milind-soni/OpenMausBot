@@ -862,6 +862,13 @@ describe("Antigravity driver over shared ACP", () => {
     const tokenDirectory = join(antigravityProfileDirectory(instanceId), "antigravity-acp");
     mkdirSync(tokenDirectory, { recursive: true });
     writeFileSync(join(tokenDirectory, "acp_token.json"), "{}", { mode: 0o600 });
+    const spill = (session: string) => join(realpathSync.native(tokenDirectory), "brain", session, ".system_generated", "steps", "1", "output.txt");
+    for (const session of ["fake-acp-session", "other-session"]) {
+      mkdirSync(dirname(spill(session)), { recursive: true });
+      writeFileSync(spill(session), `full output of ${session}`);
+    }
+    const notes = join(realpathSync.native(tokenDirectory), "brain", "fake-acp-session", "notes.md");
+    writeFileSync(notes, "not tool output");
     const replies = new Map<string, any>();
     let received!: () => void;
     const fileRequestsFinished = new Promise<void>((resolve) => { received = resolve; });
@@ -878,13 +885,17 @@ describe("Antigravity driver over shared ACP", () => {
             { id: "reference-read", method: "fs/read_text_file", path: join(dirname(path), "references", "guide.md") },
             { id: "skill-write", method: "fs/write_text_file", path, content: "unreviewed" },
             { id: "token-read", method: "fs/read_text_file", path: join(tokenDirectory, "acp_token.json") },
+            { id: "spill-read", method: "fs/read_text_file", path: spill("fake-acp-session") },
+            { id: "other-spill-read", method: "fs/read_text_file", path: spill("other-session") },
+            { id: "brain-read", method: "fs/read_text_file", path: notes },
+            { id: "spill-write", method: "fs/write_text_file", path: spill("fake-acp-session"), content: "rewritten" },
           ];
           for (const call of calls) child.stdout.emit("data", Buffer.from(JSON.stringify({
             jsonrpc: "2.0", id: call.id, method: call.method, params: { sessionId: message.params.sessionId, path: call.path, content: call.content },
           }) + "\n"));
-        } else if (["skill-read", "reference-read", "skill-write", "token-read"].includes(message.id)) {
+        } else if (["skill-read", "reference-read", "skill-write", "token-read", "spill-read", "other-spill-read", "brain-read", "spill-write"].includes(message.id)) {
           replies.set(message.id, message);
-          if (replies.size === 4) received();
+          if (replies.size === 8) received();
         }
         return write(...writeArgs);
       });
@@ -954,6 +965,11 @@ describe("Antigravity driver over shared ACP", () => {
     expect(replies.get("reference-read").result).toEqual({ content: "Reviewed instructions" });
     expect(replies.get("skill-write").error.message).toContain("outside");
     expect(replies.get("token-read").error.message).toContain("outside");
+    expect(replies.get("spill-read").result).toEqual({ content: "full output of fake-acp-session" });
+    expect(replies.get("other-spill-read").error.message).toContain("outside");
+    expect(replies.get("brain-read").error.message).toContain("outside");
+    expect(replies.get("spill-write").error.message).toContain("outside");
+    expect(readFileSync(spill("fake-acp-session"), "utf8")).toBe("full output of fake-acp-session");
     const dumpState = JSON.parse(readFileSync(dump, "utf8"));
     const turnSpawn = vi.mocked(procs.spawnCli).mock.calls.find((call) => call[2].cwd === fake.directory);
     expect(turnSpawn?.[2].box).toMatchObject({ rw: [tokenDirectory], ro: [join(tokenDirectory, "omb-skills")] });
@@ -1500,6 +1516,55 @@ describe("Antigravity driver over shared ACP", () => {
     expect(Number(readFileSync(launches, "utf8"))).toBe(afterFirst + 1);
     await turn("same bearer", "token-two", true);
     expect(Number(readFileSync(launches, "utf8"))).toBe(afterFirst + 1);
+  });
+
+  it.each([
+    { change: "the app bearer", agentsToken: (turn: number) => `bearer-${turn}`, computerToken: () => "pc-stable", fresh: true },
+    { change: "only a lent PC's per-turn key", agentsToken: () => "bearer-stable", computerToken: (turn: number) => `pc-${turn}`, fresh: false },
+  ])("after $change changes, rebuilds the Antigravity session from history: $fresh", async ({ agentsToken, computerToken, fresh }) => {
+    ensureDirs();
+    const fake = fakeRuntime();
+    const rpcDump = join(fake.directory, "rpc.json");
+    const instanceId = `antigravity-bearer-rebuild-${fresh}`;
+    const tokenDirectory = join(antigravityProfileDirectory(instanceId), "antigravity-acp");
+    mkdirSync(tokenDirectory, { recursive: true });
+    writeFileSync(join(tokenDirectory, "acp_token.json"), "{}", { mode: 0o600 });
+    instance = await AntigravityDriver.create({
+      instanceId,
+      displayName: "Antigravity",
+      environment: {
+        FAKE_ACP_AUTH_METHOD: "oauth-personal",
+        FAKE_ACP_MODELS: "gemini-3.8-flash-high",
+        FAKE_ACP_MODES: "default,yolo",
+        FAKE_ACP_RPC_DUMP: rpcDump,
+      },
+      enabled: true,
+      config: { cli: fake.executable, fullAuto: false },
+    });
+    await instance.startupModelRefresh;
+    recorder = recordEvents(instance.adapter);
+    const turn = async (index: number) => {
+      const { turnId } = await instance!.adapter.sendTurn({
+        threadId: "thread-bearer-rebuild",
+        text: `turn ${index}`,
+        approvalMode: "ask",
+        model: "gemini-3.8-flash-high",
+        cwd: fake.directory,
+        ...(index ? { resumeCursor: "fake-acp-session", recoveryText: "user: turn 0\nassistant: done" } : {}),
+        integrations: {
+          agents: { command: "agents-mcp", args: [], env: { OMB_COMMS_TOKEN: agentsToken(index) } },
+          localComputer: { command: "computer-mcp", args: [], env: { CUA_KEY: computerToken(index) } },
+        },
+      });
+      const started = await recorder!.until((event) => event.type === "session.started" && event.turnId === turnId);
+      expect(await recorder!.until((event) => event.type === "turn.completed" && event.turnId === turnId)).toMatchObject({ ok: true });
+      return started;
+    };
+    await turn(0);
+    const second = await turn(1);
+    const methods = JSON.parse(readFileSync(rpcDump, "utf8")) as string[];
+    expect(methods.includes("session/resume")).toBe(!fresh);
+    expect((second as { rebuilt?: boolean }).rebuilt === true).toBe(fresh);
   });
 
   it.each(["empty", "error"] as const)(

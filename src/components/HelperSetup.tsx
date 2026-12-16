@@ -2,6 +2,7 @@ import { useState } from "react";
 import { AppWindow, Bell, Bot as BotIcon, Cloud, Download, Mail, Smartphone, Sparkles, type LucideIcon } from "lucide-react";
 
 import { track } from "@/lib/analytics";
+import { promotionsEnabled } from "@/lib/feature-flags";
 import { INTRO_CHIPS, setupSteps, type IntroChip, type SetupStep } from "@/lib/default-bot";
 import { t } from "@/lib/i18n";
 import { phonePairingSettingsAction } from "@/lib/phone-pairing";
@@ -34,11 +35,12 @@ export function setupAction(step: SetupStep): Action {
 
 /** What is left to set up, under MausBot's intro on a new install (Advanced mode). */
 export function HelperSetup() {
-  const { aiReady, ownBots, onCloud, team } = useStoreSelector((s) => ({
+  const { aiReady, ownBots, onCloud, team, promotions } = useStoreSelector((s) => ({
     aiReady: s.instances.some(engineReady),
     ownBots: s.bots.filter((bot) => !bot.hidden && !bot.defaultBot).length,
     onCloud: s.config?.cloudHome === true,
     team: Boolean(s.config?.team),
+    promotions: promotionsEnabled(s.config),
   }), sameFields);
   const dispatch = useStoreDispatch();
   const steps = setupSteps({
@@ -46,6 +48,7 @@ export function HelperSetup() {
     ownBots,
     onCloud,
     team,
+    promotions,
     remote: typeof window !== "undefined" && window.ogb?.remoteClient?.active === true,
   });
   if (!steps.length) return null;
@@ -57,7 +60,7 @@ export function HelperSetup() {
           const { label, icon: Icon } = STEPS[step];
           return (
             <button key={step} type="button" data-helper-step={step} onClick={() => {
-              if (step === "cloud") track("onboarding_cloud", { action: "start_trial" });
+              if (step === "cloud") track("onboarding_cloud", { action: "open" });
               dispatch(setupAction(step));
             }}
               className="inline-flex items-center gap-1.5 rounded-full bg-accent/10 px-3 py-1.5 text-[13px] font-medium text-ink hover:bg-accent/20">
@@ -108,7 +111,7 @@ export function IntroChips({ chips }: { chips: readonly IntroChip[] }) {
   const tap = (chip: IntroChip) => {
     setTapped((now) => new Set([...now, chip]));
     if (chip === "ai") return setConnecting(true);
-    if (chip === "cloud") track("onboarding_cloud", { action: "start_trial" });
+    if (chip === "cloud") track("onboarding_cloud", { action: "open" });
     dispatch(chipAction(chip));
   };
   return (

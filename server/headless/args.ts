@@ -98,7 +98,7 @@ const VERBS: Record<string, { options: ParseArgsOptionsConfig; positionals: numb
   "computers list": { options: {}, positionals: 0 },
   "computers start": { options: { "dry-run": { type: "boolean" } }, positionals: 1 },
   "computers sleep": { options: { "dry-run": { type: "boolean" } }, positionals: 1 },
-  doctor: { options: { wait: { type: "string" }, host: { type: "boolean" }, data: { type: "boolean" }, fix: { type: "boolean" }, "data-dir": { type: "string" }, domain: { type: "string" } }, positionals: 0 },
+  doctor: { options: { wait: { type: "string" }, host: { type: "boolean" }, data: { type: "boolean" }, fix: { type: "boolean" }, recover: { type: "string" }, "data-dir": { type: "string" }, domain: { type: "string" } }, positionals: 0 },
   bots: { options: {}, positionals: 0 },
   channels: { options: {}, positionals: 0 },
   models: { options: {}, positionals: 0 },
@@ -273,4 +273,9 @@ export function serveReadyTimeoutMs(env: NodeJS.ProcessEnv): number {
   if (!raw) return 60_000;
   try { return parseDuration(/^\d+$/.test(raw) ? `${raw}ms` : raw, "OMB_SERVE_READY_TIMEOUT_MS", { min: 5_000, max: 3_600_000 }); }
   catch { return 60_000; }
+}
+
+/** The UI folder `serve` hands the server: a pre-set OMB_STATIC_DIR, else the bundled one. */
+export function uiDirectory(bundled: string | null, env: NodeJS.ProcessEnv = process.env): string | null {
+  return env.OMB_STATIC_DIR || bundled;
 }

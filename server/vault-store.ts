@@ -687,6 +687,14 @@ export class HeldSecrets {
     return this.forms.get(key)!.forms;
   }
 
+  /** The values a viewer holds, before encoding: a caller keeping only a prefix of a text asks with these, so a value
+   * that looks one way in the store and another in the text is still recognised at its start. */
+  values(botId?: string): string[] {
+    const values = this.stored.secretValuesFor(botId);
+    const filled = [...this.filled].filter(([, bots]) => visibleTo(bots, botId)).map(([value]) => value);
+    return [...new Set([...values, ...filled])].filter((value) => value.length >= MIN_SECRET);
+  }
+
   scrub(text: string, botId?: string): string {
     if (!text) return text;
     let out = text;
