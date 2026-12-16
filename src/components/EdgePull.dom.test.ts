@@ -51,6 +51,21 @@ it("the cursor resting on the left edge shows a faint line, then pulls the sideb
   expect(readEdgePull().open.left).toBe(false);
 });
 
+it("a cursor coming onto an edge with a button held, dragging a scrollbar or a selection, pulls nothing in", async () => {
+  await show();
+  await act(async () => {
+    zone("left").dispatchEvent(new PointerEvent("pointerover", { bubbles: true, buttons: 1 }));
+    zone("left").dispatchEvent(new PointerEvent("pointerenter", { buttons: 1 }));
+    zone("left").dispatchEvent(new PointerEvent("pointermove", { bubbles: true, buttons: 1 }));
+  });
+  await wait(ARM_MS * 2);
+  expect(readEdgePull().open.left).toBe(false);
+  expect(line("left").className).toContain("opacity-0");
+  await act(async () => { zone("left").dispatchEvent(new PointerEvent("pointermove", { bubbles: true, buttons: 0 })); });
+  await wait(ARM_MS);
+  expect(readEdgePull().open.left, "let go and resting, it comes in").toBe(true);
+});
+
 it("the right edge opens the bot panel and lets it go; closing a kept panel some other way stops keeping it", async () => {
   await show();
   await rest("right");
