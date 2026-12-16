@@ -164,6 +164,20 @@ export function openRoomThread(dispatch: (action: Action) => void, comm: { group
   if (comm.threadId && room?.tasks?.some((task) => task.threadId === comm.threadId)) dispatch({ type: "switchGroupTask", groupId: comm.groupId, threadId: comm.threadId });
 }
 
+export function prepareThreadSwitch(state: AppState, action: Extract<Action, { type: "switchTask" }>): AppState {
+  const { botId, threadId, preserveSidebar } = action;
+  const next = dropPendingSwitch(closeTrayUnlessShown(state, botId, threadId), botId);
+  const { [threadId]: _old, ...backgroundThreadEvents } = next.backgroundThreadEvents;
+  return {
+    ...next,
+    backgroundThreadEvents,
+    selectedId: botId,
+    forkPanel: null,
+    activeView: "chat",
+    ...threadReveal(next, threadId, preserveSidebar),
+  };
+}
+
 export function threadReveal(state: AppState, threadId: string | null, preserveSidebar = false) {
   if (threadId === null) return { revealThread: null };
   if (preserveSidebar) return { revealThread: null, preserveFolderFor: threadId };
