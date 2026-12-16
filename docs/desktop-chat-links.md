@@ -31,8 +31,10 @@ openmausbot://bot/<bot-id>
   here as before.
 - **`openmausbot://bot/<bot-id>`** — the bot's current conversation, exactly
   as clicking the bot in the sidebar opens it: with threads hidden, its main
-  thread, the one the person chose or else its oldest open conversation. Handy for a team map
-  whose Chat button only knows the bot's id. A room's id works here too.
+  thread. If that chat was archived or deleted, the bot picks the open chat the
+  person last wrote in. If nobody has written in an open chat, it uses the selected
+  open chat or, failing that, the oldest open chat. A team map can link to a bot
+  using just its id. A room's id works here too.
 
 ## What opening one does
 
