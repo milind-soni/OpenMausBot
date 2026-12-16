@@ -382,6 +382,29 @@ describe("the calendar", () => {
     expect(shown.getAttribute("title")).toBe("Drop a bot or an automation here to run it when Claude's limit resets");
   });
 
+  it("keeps a pending pill above the reset at the same minute and accepts drops on the reset", async () => {
+    const onOpenPending = vi.fn(), onDropOnReset = vi.fn();
+    const item = { id: "p", botId: bot.id, threadId: "t-main", kind: "checkBack" as const, text: "Check progress", at: RESET };
+    const container = mount(createElement(CalendarGrid, {
+      anchor: new Date(2026, 9, 19).getTime(), days: 1, items: [], bots: [bot], groups: [], markers: [marker],
+      pending: [item], onOpenPending, onOpen: vi.fn(), onCreate: vi.fn(), onMove: vi.fn(), onResize: vi.fn(), onDropOnReset,
+    }));
+    const pill = container.querySelector<HTMLButtonElement>("[data-calendar-pending]")!;
+    const reset = container.querySelector<HTMLElement>("[data-limit-marker]")!;
+    const layer = (node: HTMLElement) => Number(/(?:^| )z-\[?(\d+)/.exec(node.className)?.[1]);
+    expect(layer(pill)).toBeGreaterThan(layer(reset));
+    pill.click();
+    expect(onOpenPending).toHaveBeenCalledWith(item);
+    const cell = pill.closest('[role="gridcell"]')!;
+    const over = new MouseEvent("dragover", { bubbles: true, cancelable: true, clientY: 100 });
+    Object.defineProperty(over, "dataTransfer", { value: { types: ["application/x-openmaus-bot"] } });
+    pill.dispatchEvent(over);
+    await vi.waitFor(() => expect(cell.className).toContain("[&_[data-calendar-pending]]:pointer-events-none"));
+    drop(reset, "application/x-openmaus-bot", "scout");
+    expect(onDropOnReset).toHaveBeenCalledWith({ botId: "scout" }, marker);
+    expect(cell.className).not.toContain("[&_[data-calendar-pending]]:pointer-events-none");
+  });
+
   it("turns a bot or an automation dropped on the marker into a limit-reset automation, not a fixed time", () => {
     const onDropOnReset = vi.fn();
     const onCreate = vi.fn();

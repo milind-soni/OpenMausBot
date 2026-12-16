@@ -520,7 +520,7 @@ test("main wires it to the one rule for this app's own pages, and the preload of
   const preload = readFileSync(join(HERE, "preload.cjs"), "utf8");
   assert.match(preload.match(/const REMOTE_SAFE = new Set\(\[([^\]]*)\]\)/)[1], /"placesTogether"/);
   const bridge = preload.slice(preload.indexOf("  placesTogether: "), preload.indexOf("  twoPlaces: {"));
-  assert.deepEqual(bridge.match(/"places-together:[a-z-]+"/g), ['"places-together:state"', '"places-together:set"', '"places-together:open"', '"places-together:place-on-rail"', '"places-together:place"', '"places-together:cloud-awake"', '"places-together:open-in-place"', '"places-together:arrange"', '"places-together:changed"', '"places-together:changed"',
+  assert.deepEqual(bridge.match(/"places-together:[a-z-]+"/g), ['"places-together:state"', '"places-together:set"', '"places-together:open"', '"places-together:place-on-rail"', '"places-together:place"', '"places-together:cloud-awake"', '"places-together:open-in-place"', '"places-together:arrange"', '"places-together:changed"',
     '"places-together:notice-shown"', '"places-together:notice-done"', '"places-together:commands"', '"places-together:commands-between"', '"places-together:set-commands-between"', '"places-together:new-bot-choice"', '"places-together:new-bot"']);
 });
 
