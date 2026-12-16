@@ -1980,8 +1980,7 @@ export class Store {
     if (patch.projectId !== undefined && !this.project(botId, patch.projectId)) return null;
     const revocation = keptRevocation(threadApproval(task, bot), threadApproval({ ...task, ...patch }, bot), patch);
     this.commitBotChange(bot, "the thread change", threadChanged(task), () => {
-      if (options.botAlwaysAllow && patch.alwaysAllow) bot.alwaysAllow = structuredClone(options.botAlwaysAllow);
-      for (const key of TASK_PATCH_FIELDS) if (Object.hasOwn(patch, key)) Object.assign(task, { [key]: structuredClone(patch[key]) });
+      if (options.botAlwaysAllow && patch.alwaysAllow) bot.alwaysAllow = structuredClone(options.botAlwaysAllow); for (const key of TASK_PATCH_FIELDS) if (Object.hasOwn(patch, key)) Object.assign(task, { [key]: structuredClone(patch[key]) });
       if (patch.title !== undefined) { task.titleMode = patch.titleMode ?? "manual"; this.taskTitleChanges.set(task, Symbol()); }
       if (patch.unread !== undefined && !Object.prototype.hasOwnProperty.call(patch, "heldUnread")) delete task.heldUnread;
       if (task.snoozedUntil === 0 && patch.unread === true) task.snoozedUntil = undefined;

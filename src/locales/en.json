@@ -9048,6 +9048,8 @@
   "chat.draftBlock.copyFailed": "Couldn't copy",
   "chat.draftBlock.useInMessage": "Use in message",
   "activity.tool.team.showDraft": "Show draft",
+  "activity.tool.team.pinWidget": "Pin widget",
+  "activity.tool.team.unpinWidget": "Unpin widget",
   "serverError.draftBlock.notHere": "That draft is not in this conversation.",
   "chat.emailDraft.title": "Gmail draft",
   "chat.emailDraft.sent": "Sent from Gmail",
