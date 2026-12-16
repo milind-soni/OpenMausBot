@@ -51,13 +51,18 @@ const LIST_LABEL = /^[ \t]*[\p{L}\p{N}*_~][\p{L}\p{N}*_~ \t]*[:：](?:\*{1,3}|_{
 const WORDS = /(?:^|\s)\p{L}{2,}[ \t]+\p{L}/u;
 const TRAILING_BLANK = /\n[ \t\r]*\n[ \t]*$/;
 
+function containsProtectedContent(text: string): boolean {
+  return text.includes("\u0000OMB_CODE_") || /!\[[^\]\n]*\]\(/.test(text);
+}
+
 export function displayMathBoundary(body: string): "block" | "ambiguous" | "multiple" | "words" | undefined {
+  if (containsProtectedContent(body)) return "block";
   if (/\n[ \t]*#{1,6}[ \t]|\\\[[\s\S]*?\\\]/.test(body)) return "block";
   const list = /\n[ \t\r]*\n[ \t]*([-*+>]|\d+[.)])[ \t]+/.exec(body);
   if (!list) return;
   const entries = body.slice(list.index + list[0].length).trim();
   if (list[1].length > 1 || /(?:^|\n[ \t]*[-+*>][ \t]+)(?:\*\*|__|~~)|[。！？：:]$/.test(entries)) return "block";
-  if (entries.includes("\u0000OMB_CODE_") || /\[[^\]\n]*\]\(/.test(entries)) return "block";
+  if (/\[[^\]\n]*\]\(/.test(entries)) return "block";
   const before = body.slice(0, list.index).trimEnd();
   if (LIST_LABEL.test(before)) return "block";
   const items = entries.split(/\n[ \t]*[-+*>][ \t]+/).map((item) => item.trim());
@@ -79,8 +84,9 @@ function startsNewDisplay(parts: string[], index: number, boundary: "ambiguous" 
   const proseList = boundary === "words" && !/[=^_\\]/.test(parts[index]) && /\p{L}{3,}|\p{Lu}\p{Ll}/u.test(parts[index]);
   if (after === undefined) {
     if (!padded || !proseList || (next.trim() && !/^\p{L}$/u.test(next.trim()))) return false;
-    const words = parts[index].match(/\p{L}{3,}|\p{Lu}\p{Ll}*/gu) ?? [];
-    return words.some((word) => /^\p{Lu}/u.test(word)) || new Set(words).size < words.length;
+    const words = parts[index].match(/\p{L}{3,}/gu) ?? [];
+    if (!/\p{L}{3,}[ \t]+\p{L}{3,}/u.test(parts[index])) return false;
+    return new Set(words).size < words.length || /\n[ \t]*[-+*][ \t]+\p{L}\s*\n/u.test(parts[index]);
   }
   if (!next.trim() || /[.?。！？]$/.test(next.trimEnd())) return false;
   if (/\n[ \t]*(?:#{1,6}|[-*>]|\d+[.)])[ \t]+/.test(next) || LIST_LABEL.test(next)) return false;
@@ -88,9 +94,12 @@ function startsNewDisplay(parts: string[], index: number, boundary: "ambiguous" 
   if (/^#{1,6}[ \t]/.test(after.trimStart()) || LIST_LABEL.test(after)) return true;
   if (!padded) return false;
   const following = parts[index + 3];
-  if (following !== undefined && after.trim() && !/^\s*\p{Lu}\p{Ll}+[ \t]+\p{Ll}/u.test(after)) {
-    if (!/^\r?\n[ \t]*\r?\n/.test(after) || parts[index + 4] === undefined) return false;
-    if (!following.trim() || following.includes("\u0000OMB_CODE_") || LIST_LABEL.test(following)) return false;
+  if (following !== undefined && after.trim()) {
+    if (containsProtectedContent(following)) return false;
+    const trailingOpener = !following.trim() && /^\s*\p{Lu}\p{Ll}+[ \t]+\p{Ll}{2,}/u.test(after);
+    const trailingPair = parts[index + 4] !== undefined && parts[index + 5] === undefined
+      && /^\r?\n[ \t]*\r?\n/.test(after) && following.trim() && !LIST_LABEL.test(following);
+    if (!trailingOpener && !trailingPair) return false;
   }
   if (boundary === "words") return proseList || !/^\p{L}{3,}$/u.test(next.trim());
   if (WORDS.test(next)) return false;
