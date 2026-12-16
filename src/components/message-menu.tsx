@@ -12,7 +12,11 @@ import { openConversationDialog, TEAM_MEMORY_ITEM, TeamMemorySavesContext } from
 export type PinAction = { pinned: boolean; onToggle: () => void; hint?: string };
 
 export function useShareWork(text: string, groupId?: string): MessageMenuItem[] {
-  const team = useStoreSelector(state => Boolean(state.config?.team));
+  return shareWorkItems(useStoreSelector(state => Boolean(state.config?.team)), text, groupId);
+}
+
+/** For a chat row, which takes `team` from its chat rather than reading the store itself. */
+export function shareWorkItems(team: boolean, text: string, groupId?: string): MessageMenuItem[] {
   return team && text.trim() ? [{ key: "team-work", icon: <Share {...ACTION_ICON} />, label: t("home.share"),
     onSelect: () => openInboxWork({ text, groupId }) }] : [];
 }
