@@ -9,6 +9,7 @@
 @import "@fontsource-variable/inter";
 @import "@fontsource-variable/geist";
 @import "@fontsource-variable/geist-mono";
+@import "./hierarchy.css";
 
 /* Phones and tablets have no hover, and Tailwind only applies `hover:` and
    `group-hover:` under `@media (hover: hover)`. A control revealed on hover
@@ -57,6 +58,9 @@
   white-space: pre-wrap;
   overflow-wrap: break-word;
   color: var(--color-ink);
+}
+.mention-editor-mirror, .mention-editor-ghost {
+  border-color: transparent;
 }
 .mention-editor textarea {
   position: relative;
@@ -130,8 +134,8 @@
 @media (pointer: fine) { .table-plate .table-action { width: 24px; height: 24px; min-width: 24px; min-height: 24px; } }
 
 @theme {
-  --animate-panel-in: panel-in 0.24s cubic-bezier(0.22, 1, 0.36, 1);
-  --animate-panel-beside-in: panel-beside-in 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  --animate-panel-in: panel-in 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  --animate-panel-beside-in: panel-beside-in 0.2s cubic-bezier(0.22, 1, 0.36, 1);
   --animate-sheet-in: sheet-in 0.26s cubic-bezier(0.22, 1, 0.36, 1);
   --animate-workspace-in: workspace-in 0.18s cubic-bezier(0.22, 1, 0.36, 1);
   /* A dialog cuts in on one frame: no entrance (the --motion-* tokens on :root). */
@@ -235,8 +239,9 @@
   --chat-bubble-inset: 82px;
   --chat-card-pct: 88%;
   --chat-prose-max: 44rem;
-  /* .chat-column: fills a narrow pane, then stops at this width and centers, so wider windows only grow the gutters. */
-  --chat-column-max: 60rem;
+  /* .chat-column: fills a narrow pane, then stops at this width and centers, so wider windows only grow the gutters.
+     The composer's dock adds 2rem, which makes it the welcome screen's 47rem. */
+  --chat-column-max: 45rem;
   /* Menus; a phone rounds them like its sheets. */
   --radius-menu: 12px;
   /* One set of timings for menus, popovers, dialogs and hover (MenuMotion.tsx). A menu or popover enters over
@@ -309,7 +314,7 @@
 }
 /* Daylight's composer rests on that lift alone; its 0.5px ring comes back on hover and while it holds focus.
    Unlayered, so it wins over the ring utility the shell carries. */
-:root[data-skin="daylight"] .composer-shell:not(:hover, :focus-within) {
+:root:is([data-skin="daylight"], [data-skin="classic-daylight"]) .composer-shell:not(:hover, :focus-within) {
   --tw-ring-color: transparent;
 }
 
@@ -325,7 +330,7 @@
    ───────────────────────────────────────────────────────────────────────── */
 [data-skin="midnight"] {
   --code-color-scheme: dark;
-  --color-app: #121212;
+  --color-app: #171717;    /* the chat: one card lifted off the #0e0e0e ground */
   --color-panel: #0e0e0e;
   --color-raised: #202020;
   --color-raised-hover: #2c2c2c;
@@ -374,9 +379,9 @@
   --radius-4xl: 18px;
   --identity-green: #009957;
   --identity-blue: #377FE6;
-  --identity-red: #D94B52;
+  --identity-red: #da5157;
   --identity-orange: #E78531;
-  --identity-purple: #8d69ce;
+  --identity-purple: #906dcf;
   --identity-cyan: #0EA5C6;
   --identity-pink: #D84F8B;
   --identity-yellow: #D8A729;
@@ -823,13 +828,85 @@
    ───────────────────────────────────────────────────────────────────────── */
 [data-skin="daylight"] {
   --code-color-scheme: light;
-  --color-app: #fcfcfc;           /* the thread */
-  --color-panel: #f5f5f5;         /* sidebar */
-  --color-raised: #e4e4e4;        /* the sidebar's selected row: 8% ink on the panel */
+  --color-app: #ffffff;           /* the thread: a white card on the ground */
+  --color-panel: #f2f1ee;         /* the ground: sidebar, frame, side panes */
+  --color-raised: #e1e0db;        /* the sidebar's selected row */
+  --color-raised-hover: #d6d5cf;
+  --color-card: #eeede9;          /* what a bot says, and a group of rows on the ground */
+  --color-inset: #e6e5e1;         /* the search field */
+  --color-control: #e0dfda;       /* a chip on a card */
+  /* 24% ink: whole, the firm line; at /50, the 12% line between surfaces. */
+  --color-hairline: #0b0b0c3d;
+  --color-edge: #0b0b0c1f;
+
+  --color-ink: #0b0b0c;
+  --color-ink-secondary: #0b0b0ca3;
+  --color-ink-tertiary: #0b0b0c99;
+
+  --color-accent: #126fd4;
+  --color-accent-border: #1680f3;
+  --color-accent-text: #0b69cc;
+  --color-focus: #0b6dd3;
+  --color-accent-ink: #ffffff;
+  --color-composer: #ffffff;
+  --color-composer-ring: #0b0b0c1f;
+  --color-menu: #ffffff;
+  --color-menu-hover: #0b0b0c0f;
+  --color-menu-active: #0b0b0c14;
+  --color-bubble-user: #0b0b0c;   /* your own messages, inverted */
+  --color-bubble-user-ink: #ffffff;
+
+  --color-success: #007a44;
+  --color-danger: #cd2834;
+  --color-danger-ink: #ffffff;
+  --color-success-ink: #ffffff;
+  --color-warning: #9c5b00;
+  --color-scrollbar: #c6c5c0;
+  --color-maus-line: #5f5f5f;
+
+  --font-sans: "Geist Variable", -apple-system, BlinkMacSystemFont,
+    "Segoe UI", system-ui, sans-serif;
+  --tracking-ui: 0.012em;
+  --radius-xs: 2px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+  --radius-2xl: 16px;
+  --radius-3xl: 16px;
+  --radius-4xl: 18px;
+  --identity-green: #00884e;
+  --identity-blue: #2573e4;
+  --identity-red: #d63f47;
+  --identity-orange: #b65f15;
+  --identity-purple: #8057C8;
+  --identity-cyan: #0b819b;
+  --identity-pink: #d3397d;
+  --identity-yellow: #93721b;
+  --identity-teal: #018577;
+  --identity-coral: #db3a20;
+  --identity-silver: #707782;
+  --identity-chrome: #6b778a;
+  --shadow-float: 0 4px 12px -1px rgb(28 28 28 / 0.08), 0 2px 4px -2px rgb(28 28 28 / 0.06);
+}
+
+/* ── Classic Daylight and Classic Midnight ─────────────────────────────────
+   Daylight and Midnight in the colours they had before the Simple mode pass:
+   Daylight's neutral greys (page #fcfcfc, sidebar #f5f5f5) and
+   #1c1c1c ink in place of the warm ground and near-black ink, and Midnight's
+   #121212 page in place of #171717. Only the colours are older: radii, type
+   and layout are today's, and every rule keyed on Daylight or Midnight names
+   its Classic twin too. Optional; the default stays Daylight and Midnight.
+   ───────────────────────────────────────────────────────────────────────── */
+[data-skin="classic-daylight"] {
+  --code-color-scheme: light;
+  --color-app: #fcfcfc;
+  --color-panel: #f5f5f5;
+  --color-raised: #e4e4e4;
   --color-raised-hover: #d8d8d8;
-  --color-card: #efefef;          /* what a bot says: 6% ink on the page */
-  --color-inset: #e9e9e9;         /* the search field */
-  --color-control: #e3e3e3;       /* a chip on a card */
+  --color-card: #efefef;
+  --color-inset: #e9e9e9;
+  --color-control: #e3e3e3;
   /* 24% ink: whole, the firm line; at /50, the 12% line between surfaces. */
   --color-hairline: #1c1c1c3d;
   --color-edge: #1c1c1c1f;
@@ -848,7 +925,7 @@
   --color-menu: #ffffff;
   --color-menu-hover: #1c1c1c0f;
   --color-menu-active: #1c1c1c14;
-  --color-bubble-user: #1c1c1c;   /* your own messages, inverted */
+  --color-bubble-user: #1c1c1c;
   --color-bubble-user-ink: #fcfcfc;
 
   --color-success: #007a44;
@@ -883,6 +960,65 @@
   --identity-silver: #6e7580;
   --identity-chrome: #697688;
   --shadow-float: 0 4px 12px -1px rgb(28 28 28 / 0.08), 0 2px 4px -2px rgb(28 28 28 / 0.06);
+}
+
+[data-skin="classic-midnight"] {
+  --code-color-scheme: dark;
+  --color-app: #121212;
+  --color-panel: #0e0e0e;
+  --color-raised: #202020;
+  --color-raised-hover: #2c2c2c;
+  --color-composer: #1f1f1f;
+  --color-composer-ring: #2a2a2a;
+  --color-card: #1f1f1f;
+  --color-menu: #1f1f1f;    /* = card: unchanged */
+  --color-menu-hover: #f5f5f50f;
+  --color-menu-active: #f5f5f514;
+  --color-inset: #1b1b1b;
+  --color-control: #282828;
+  --color-hairline: #383838;
+  --color-ink: #f5f5f5;
+  --color-ink-secondary: #f5f5f5a8;
+  --color-ink-tertiary: #f5f5f591;
+  --color-accent: #1084fe;
+  --color-accent-border: #459ffe;
+  --color-accent-text: #7fc0ff;
+  --color-accent-ink: #ffffff;
+  --color-bubble-user: #5a5a5a;
+  --color-bubble-user-ink: #f5f5f5;   /* = ink: unchanged */
+  --color-success: #38d591;
+  --color-danger: #ff5667;
+  --color-danger-ink: #ffffff;
+  --color-success-ink: #072114;
+  --color-warning: #ff9800;
+  --color-scrollbar: #3d3d3d;
+  --color-maus-line: #f5f5f5;
+
+  --color-edge: #f5f5f50f;
+
+  --font-sans: "Geist Variable", -apple-system, BlinkMacSystemFont,
+    "Segoe UI", system-ui, sans-serif;
+  --tracking-ui: 0.012em;
+  --radius-xs: 2px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+  --radius-2xl: 16px;
+  --radius-3xl: 16px;
+  --radius-4xl: 18px;
+  --identity-green: #009957;
+  --identity-blue: #377FE6;
+  --identity-red: #D94B52;
+  --identity-orange: #E78531;
+  --identity-purple: #8d69ce;
+  --identity-cyan: #0EA5C6;
+  --identity-pink: #D84F8B;
+  --identity-yellow: #D8A729;
+  --identity-teal: #01A492;
+  --identity-coral: #E5634E;
+  --identity-silver: #A8ADB4;
+  --identity-chrome: #B3BAC4;
 }
 
 /* ── Meadow ───────────────────────────────────────────────────────────────
@@ -1203,31 +1339,31 @@
 :where(svg.lucide[stroke-width="2"]) {
   stroke-width: 1.9;
 }
-:root[data-skin="midnight"] .popover-surface {
+:root:is([data-skin="midnight"], [data-skin="classic-midnight"]) .popover-surface {
   box-shadow: 0 14px 32px -10px rgb(0 0 0 / 0.7), 0 2px 8px rgb(0 0 0 / 0.35);
 }
-:root[data-skin="daylight"] .popover-surface {
+:root:is([data-skin="daylight"], [data-skin="classic-daylight"]) .popover-surface {
   box-shadow: 0 10px 20px -3px rgb(28 28 28 / 0.1), 0 4px 6px -4px rgb(28 28 28 / 0.1);
 }
 
 /* In Midnight and Daylight a primary action is a neutral pill: white on dark, black on light. Unlayered, so it wins
    over the accent fill a call site may still carry. */
-:root:is([data-skin="midnight"], [data-skin="daylight"]) .ui-button-primary {
+:root:is([data-skin="midnight"], [data-skin="daylight"], [data-skin="classic-midnight"], [data-skin="classic-daylight"]) .ui-button-primary {
   border-color: transparent;
   background: var(--color-ink);
   color: var(--color-app);
 }
-:root:is([data-skin="midnight"], [data-skin="daylight"]) .ui-button-primary:not(:disabled):is(:hover, :active) {
+:root:is([data-skin="midnight"], [data-skin="daylight"], [data-skin="classic-midnight"], [data-skin="classic-daylight"]) .ui-button-primary:not(:disabled):is(:hover, :active) {
   background: color-mix(in srgb, var(--color-ink) 88.5%, var(--color-app));
   color: var(--color-app);
   filter: none;
 }
-:root:is([data-skin="midnight"], [data-skin="daylight"]) .ui-button-primary:disabled {
+:root:is([data-skin="midnight"], [data-skin="daylight"], [data-skin="classic-midnight"], [data-skin="classic-daylight"]) .ui-button-primary:disabled {
   opacity: 1;
   background: color-mix(in srgb, var(--color-ink) 13%, transparent);
   color: color-mix(in srgb, var(--color-ink) 30%, transparent);
 }
-:root[data-skin="daylight"] .ui-button-primary:disabled {
+:root:is([data-skin="daylight"], [data-skin="classic-daylight"]) .ui-button-primary:disabled {
   background: color-mix(in srgb, var(--color-ink) 15%, transparent);
 }
 
@@ -1327,35 +1463,83 @@
 .chat-md :is(strong, b) {
   font-weight: 600;
 }
-/* Not `* + *`: a rule ending in "any element after a sibling" restyles all of a parent's children when one is put in front
-   of them (see the settings rows' hairlines below). */
-[data-chat-bubble="simple"] .chat-md > :where(:not(:first-child)) {
-  margin-top: 10px;
-}
 /* No lone last word in a bubble or a reply's paragraphs. */
 [data-chat-bubble="simple"],
 .chat-md :is(p, li, blockquote) {
   text-wrap: pretty;
 }
 .chat-md > * + .md-heading {
-  margin-top: 18px;
+  margin-top: 16px;
 }
 .chat-md > .md-heading:first-child {
   margin-top: 0;
 }
 /* A short line keeps the tight chat bubble; a structured reply gets room to breathe. */
-[data-chat-bubble="simple"]:has(> .chat-md > :is(.md-heading, ul, ol, blockquote), > .chat-md pre),
-[data-reply-bubble] {
+[data-chat-bubble="simple"]:has(> .chat-md > :is(.md-heading, ul, ol, blockquote), > .chat-md pre) {
   padding: 12px 16px;
 }
-/* A table inside a reply is drawn in lines on the bubble, not as another grey box: a hairline edge, a faint header. */
-[data-reply-bubble] [data-table-card] {
-  width: 100%;
-  border-radius: 12px;
-  background: transparent;
+/* A reply's table, task list and files stand on the thread as cards in the thread's own tone, with a 0.5px edge. One
+   still inside a bubble (a reply that is arriving, Advanced mode) is a smaller card nested in it. */
+[data-chat-bubble="simple"] [data-table-card],
+[data-reply-card] [data-table-card] {
+  border-radius: var(--radius-xl);
+  background: var(--color-app);
   /* An outline, not a border or inset shadow, so the header's fill can't paint over the top edge. */
-  outline: 1px solid color-mix(in srgb, var(--color-ink) 10%, transparent);
-  outline-offset: -1px;
+  outline: 0.5px solid var(--color-edge);
+  outline-offset: -0.5px;
+}
+[data-chat-bubble="simple"] [data-table-card],
+[data-reply-card] [data-table-card],
+[data-reply-blocks] [data-files-card] {
+  width: 100%;
+}
+.chat-md .task-list-item {
+  list-style: none;
+  padding-block: 4px;
+}
+/* Beside plain items, a task's circle stands where their bullets do. */
+.chat-md ul:has(> li:not(.task-list-item)) > .task-list-item {
+  margin-inline-start: -1.25rem;
+}
+.chat-md > ul:has(> .task-list-item):not(:has(> li:not(.task-list-item))) {
+  padding: 6px 14px;
+  border-radius: var(--radius-xl);
+  background: var(--color-app);
+  box-shadow: 0 0 0 0.5px var(--color-edge);
+}
+[data-reply-card] [data-table-card],
+[data-reply-card="tasks"] .chat-md > ul:has(> li.task-list-item),
+[data-reply-blocks] [data-files-card] {
+  border-radius: var(--radius-2xl);
+}
+[data-reply-card="tasks"] .chat-md > ul:has(> li.task-list-item),
+[data-reply-blocks] [data-files-card] {
+  padding: 14px 16px;
+}
+[data-reply-card="tasks"] .chat-md > ul:has(> li.task-list-item) {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+[data-reply-card="tasks"] .chat-md > ul:has(> li.task-list-item) > li {
+  margin: 0;
+  padding-block: 0;
+}
+.chat-md .task-list-item input[type="checkbox"] {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  margin-inline-end: 10px;
+  vertical-align: -3px;
+  border-radius: 9999px;
+  box-shadow: inset 0 0 0 1.5px var(--color-ink-tertiary);
+}
+/* A mask, so the ring and tick take the skin's success colour. */
+.chat-md .task-list-item input[type="checkbox"]:checked {
+  box-shadow: none;
+  background: var(--color-success);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='8' cy='8' r='7.25'/%3E%3Cpath d='M5 8.3l2 2 4-4.4'/%3E%3C/svg%3E") center / contain no-repeat;
 }
 /* A code block in a reply is drawn the same way, so the reply's inset blocks speak one language. */
 /* The resting grey logos blend into the pill, so a favicon's own white disc or box drops out and only its mark is
@@ -1372,19 +1556,17 @@
   outline: 1px solid color-mix(in srgb, var(--color-ink) 10%, transparent);
   outline-offset: -1px;
 }
-[data-reply-bubble] [data-table-card] thead {
-  background: color-mix(in srgb, var(--color-card), var(--color-ink) 4%);
+[data-chat-bubble="simple"] [data-table-card] thead,
+[data-reply-card] [data-table-card] thead {
+  background: color-mix(in srgb, var(--color-app), var(--color-ink) 4%);
 }
-:root[data-skin="daylight"] [data-reply-bubble] [data-table-card] thead {
-  background: color-mix(in srgb, var(--color-card), var(--color-ink) 3%);
+:root:is([data-skin="daylight"], [data-skin="classic-daylight"]) [data-chat-bubble="simple"] [data-table-card] thead,
+[data-reply-card] [data-table-card] thead {
+  background: color-mix(in srgb, var(--color-app), var(--color-ink) 3%);
 }
-/* A section that opens right after a table keeps the space a heading gets elsewhere in the reply. */
-[data-reply-bubble] > [data-reply-table] + * .chat-md > .md-heading:first-child {
-  margin-top: 6px;
-}
-/* A card under its own bot's bubble (and a bubble under its card) sits 12px below it, not the 16px between senders. */
+/* A card under its own bot's bubble (and a bubble under its card) sits 12px below it, not the 20px between senders. */
 [data-simple-rows] > [data-tuck] > :first-child {
-  margin-top: -4px;
+  margin-top: -8px;
 }
 /* Arabic and Hebrew script needs a taller line than Latin. */
 .chat-md [dir="rtl"] {
@@ -1660,21 +1842,21 @@ body {
   }
   /* A secondary action in Midnight and Daylight: a faint ink wash with a hairline of ink. Layered, so a
      call site's own fill (an ink pill, a danger outline) still wins. */
-  :root[data-skin="midnight"] .ui-button {
+  :root:is([data-skin="midnight"], [data-skin="classic-midnight"]) .ui-button {
     border-color: color-mix(in srgb, var(--color-ink) 10%, transparent);
     background: color-mix(in srgb, var(--color-ink) 4%, transparent);
   }
-  :root[data-skin="midnight"] .ui-button:enabled:is(:hover, :active) {
+  :root:is([data-skin="midnight"], [data-skin="classic-midnight"]) .ui-button:enabled:is(:hover, :active) {
     background: color-mix(in srgb, var(--color-ink) 8%, transparent);
   }
-  :root:is([data-skin="midnight"], [data-skin="daylight"]) :is(.ui-button, .ui-icon-button) {
+  :root:is([data-skin="midnight"], [data-skin="daylight"], [data-skin="classic-midnight"], [data-skin="classic-daylight"]) :is(.ui-button, .ui-icon-button) {
     border-radius: 9999px;
   }
-  :root[data-skin="daylight"] .ui-button {
+  :root:is([data-skin="daylight"], [data-skin="classic-daylight"]) .ui-button {
     border-color: color-mix(in srgb, var(--color-ink) 12%, transparent);
     background: color-mix(in srgb, var(--color-ink) 6%, transparent);
   }
-  :root[data-skin="daylight"] .ui-button:enabled:is(:hover, :active) {
+  :root:is([data-skin="daylight"], [data-skin="classic-daylight"]) .ui-button:enabled:is(:hover, :active) {
     background: color-mix(in srgb, var(--color-ink) 10%, transparent);
   }
   /* A quiet action beside a label, on `.ui-button` or `.ui-icon-button`: no border and no fill at rest, ink at 6% under
@@ -1706,11 +1888,11 @@ body {
     height: 0.5px;
     background: color-mix(in srgb, var(--color-ink) 10%, transparent);
   }
-  :root[data-skin="daylight"] .ui-modal {
+  :root:is([data-skin="daylight"], [data-skin="classic-daylight"]) .ui-modal {
     border-color: color-mix(in srgb, var(--color-ink) 12%, transparent);
     box-shadow: 0 20px 32px -5px rgb(28 28 28 / 0.1), 0 8px 12px -6px rgb(28 28 28 / 0.1);
   }
-  :root[data-skin="daylight"] .ui-modal-divider {
+  :root:is([data-skin="daylight"], [data-skin="classic-daylight"]) .ui-modal-divider {
     background: color-mix(in srgb, var(--color-ink) 12%, transparent);
   }
   /* Dims the app under a first-run dialog as a sheet does: half in a light skin, deeper in a dark one. */
@@ -1738,18 +1920,15 @@ body {
       transform: scale(0.98);
     }
   }
-  /* A bot's bubble on a light ground: its tint, a top-lit sheen and a 0.5px inset line of ink at 6% (DESIGN §8).
-     A dark ground keeps the flat tint: there the sheen would lift the bubble's top edge out of its tone. Layered, so
-     Pop's sticker outline on .bg-card still wins. */
+  /* A bot's bubble is a flat tint. A light skin whose card matches its ground keeps a 0.5px inset line of ink at 6%;
+     Daylight's card tone stands on its own, and a dark ground needs none. Layered, so Pop's sticker outline on
+     .bg-card still wins. */
   .bubble-finish {
-    background-image: linear-gradient(rgb(255 255 255 / 0.16), transparent);
-    box-shadow:
-      inset 0 0.5px 0 rgb(255 255 255 / 0.16),
-      inset 0 -0.5px 0 rgb(255 255 255 / 0.16),
-      inset 0 0 0 0.5px color-mix(in srgb, var(--color-ink) 6%, transparent);
+    box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--color-ink) 6%, transparent);
   }
+  :root[data-skin="daylight"] .bubble-finish { box-shadow: none; }
   @container style(--code-color-scheme: dark) {
-    .bubble-finish { background-image: none; box-shadow: none; }
+    .bubble-finish { box-shadow: none; }
   }
 }
 
@@ -1762,10 +1941,6 @@ body {
   transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1), cubic-bezier(0.4, 0, 0.2, 1), cubic-bezier(0.4, 0, 0.2, 1),
     cubic-bezier(0.4, 0, 0.2, 1), cubic-bezier(0.4, 0, 0.2, 1), cubic-bezier(0.4, 0, 0.2, 1), cubic-bezier(0.165, 0.84, 0.44, 1);
 }
-/* A sidebar row is a control, not text: a drag across it never selects its labels. A rename field inside keeps its
-   own selection. */
-:is([data-sidebar-bot-row], [data-sidebar-thread-row]) { user-select: none; }
-:is([data-sidebar-bot-row], [data-sidebar-thread-row]) :is(input, textarea) { user-select: text; }
 @media (prefers-reduced-motion: no-preference) {
   :root:not([data-reduced-motion="true"]) [data-sidebar-bot-row]:active:not(:has(button:active)) {
     scale: 0.98;
@@ -1921,46 +2096,59 @@ body {
   }
 }
 
-/* Settings: cards and fields edge in one faint ink line. In Midnight and Daylight the sheet is opaque, in the page
-   colour, with no shadow; every other skin keeps its glass. */
-[data-settings-look] {
-  --settings-edge: color-mix(in srgb, var(--color-ink) 10%, transparent);
+/* One switch everywhere: on is the skin's accent (ink in Midnight and Daylight), off is a light fill with an outline
+   that keeps 3:1 against its ground. Settings only sets its size. */
+:root {
   --switch-on: var(--color-accent);
   --switch-knob-on: #fff;
   --switch-outline: color-mix(in srgb, var(--color-ink) 50%, transparent);
 }
-:root[data-skin="midnight"] [data-settings-look] {
-  --settings-edge: color-mix(in srgb, var(--color-ink) 9%, transparent);
+/* Written with :is() so this is not read as Midnight's own skin block (glass-surface.test.ts counts those). */
+:root:is([data-skin="midnight"], [data-skin="classic-midnight"]) {
   --switch-outline: color-mix(in srgb, var(--color-ink) 40%, transparent);
 }
-:root:is([data-skin="midnight"], [data-skin="daylight"]) [data-settings-look] {
+:root:is([data-skin="midnight"], [data-skin="daylight"], [data-skin="classic-midnight"], [data-skin="classic-daylight"]) {
   --switch-on: var(--color-ink);
   --switch-knob-on: var(--color-app);
 }
-/* One switch in Settings: 32 by 20. Off is a light fill with an outline that keeps 3:1 against the card. */
-[data-settings-look] [data-switch] {
-  width: 32px;
-  height: 20px;
+[data-switch] {
   background: color-mix(in srgb, var(--color-ink) 22%, transparent);
   box-shadow: inset 0 0 0 1px var(--switch-outline);
   filter: none;
 }
-[data-settings-look] [data-switch][aria-checked="true"] {
+[data-switch][aria-checked="true"] {
   background: var(--switch-on);
   box-shadow: none;
 }
-[data-settings-look] [data-switch] > span {
-  top: 2px;
-  left: 2px;
-  width: 16px;
-  height: 16px;
+[data-switch] > span {
   background: #fff;
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.2);
+}
+[data-switch][aria-checked="true"] > span {
+  background: var(--switch-knob-on);
+}
+/* Settings: cards and fields edge in one faint ink line. In Midnight and Daylight the sheet is opaque, in the page
+   colour, with no shadow; every other skin keeps its glass. */
+[data-settings-look] {
+  --settings-edge: color-mix(in srgb, var(--color-ink) 10%, transparent);
+}
+:root:is([data-skin="midnight"], [data-skin="classic-midnight"]) [data-settings-look] {
+  --settings-edge: color-mix(in srgb, var(--color-ink) 9%, transparent);
+}
+/* The switch in Settings: 32 by 20. */
+[data-settings-look] [data-switch] {
+  width: 32px;
+  height: 20px;
+}
+[data-settings-look] [data-switch] > span {
+  top: 2px;
+  inset-inline-start: 2px;
+  width: 16px;
+  height: 16px;
   transition-duration: 150ms;
 }
 [data-settings-look] [data-switch][aria-checked="true"] > span {
-  left: 14px;
-  background: var(--switch-knob-on);
+  inset-inline-start: 14px;
 }
 /* One button family in Settings: 28 tall pills, 13/20 500; secondary on a 5% ink fill. */
 [data-settings-look] .ui-button {
@@ -2017,6 +2205,13 @@ body {
   background-size: calc(100% - 76px) 0.5px;
   background-position: 60px 0;
 }
+/* Forced colours drop fills and shadows, so a chosen access level (Off / Read / Read & write) is filled in system colours. */
+@media (forced-colors: active) {
+  [data-scope-level] [aria-pressed="true"] {
+    background-color: Highlight;
+    color: HighlightText;
+  }
+}
 /* Narrow cards (§6.12): below 480 a select, a segmented control or a wide button (one marked data-settings-drop, such as
    Pair a phone) drops under its text, 8 below the description and at the text's left edge; a select takes the full
    width. Switches and small buttons stay on the right. */
@@ -2035,9 +2230,26 @@ body {
     max-width: none;
   }
 }
+@media (hover: none), (pointer: coarse) {
+  [data-settings-look] :is(.ui-button, .ui-icon-button, .settings-quiet, [data-look="select"], [data-settings-segmented] > button) {
+    min-height: 40px;
+  }
+  [data-settings-look] .ui-icon-button { min-width: 40px; }
+  [data-settings-look] [data-settings-segmented] { min-height: 44px; }
+  [data-settings-look] [data-switch]::before {
+    content: "";
+    position: absolute;
+    inset: -12px -6px;
+  }
+}
+[data-settings-rows][data-settings-icons]:dir(rtl) > :nth-child(n + 2 of :where(:not([hidden]))):not(.contents),
+[data-settings-rows][data-settings-icons]:dir(rtl) > .contents:nth-child(n + 2 of :where(:not([hidden]))) > :first-child,
+[data-settings-rows][data-settings-icons]:dir(rtl) > .contents > :nth-child(n + 2 of :where(:not([hidden]))):not(.contents) {
+  background-position: right 60px top 0;
+}
 /* Narrow Midnight remaps the app's surfaces for the phone layout; Settings keeps the desktop sheet and card colours. */
 @media (max-width: 767.98px) {
-  :root[data-skin="midnight"] [data-settings-look] {
+  :root:is([data-skin="midnight"], [data-skin="classic-midnight"]) [data-settings-look] {
     --color-app: #121212;
     --color-menu: #1f1f1f;
   }
@@ -2055,28 +2267,28 @@ body {
 @media (prefers-reduced-motion: reduce) {
   [data-settings-highlight] { animation: none; }
 }
-:root:is([data-skin="midnight"], [data-skin="daylight"]) [data-settings-look] .glass-surface {
+:root:is([data-skin="midnight"], [data-skin="daylight"], [data-skin="classic-midnight"], [data-skin="classic-daylight"]) [data-settings-look] .glass-surface {
   background: var(--color-app);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
   border: 1px solid color-mix(in srgb, var(--color-ink) 12%, transparent);
   box-shadow: none;
 }
-:root:is([data-skin="midnight"], [data-skin="daylight"]) [data-settings-look] .glass-rail {
+:root:is([data-skin="midnight"], [data-skin="daylight"], [data-skin="classic-midnight"], [data-skin="classic-daylight"]) [data-settings-look] .glass-rail {
   background: transparent;
   border-right: 0.5px solid var(--settings-edge);
 }
-:root:is([data-skin="midnight"], [data-skin="daylight"]) [data-settings-look] .glass-surface .bg-card {
+:root:is([data-skin="midnight"], [data-skin="daylight"], [data-skin="classic-midnight"], [data-skin="classic-daylight"]) [data-settings-look] .glass-surface .bg-card {
   background-color: var(--color-menu);
 }
-:root:is([data-skin="midnight"], [data-skin="daylight"]) [data-settings-look] .bg-inset {
+:root:is([data-skin="midnight"], [data-skin="daylight"], [data-skin="classic-midnight"], [data-skin="classic-daylight"]) [data-settings-look] .bg-inset {
   background-color: transparent;
   border-color: var(--settings-edge);
 }
-:root[data-skin="midnight"] [data-settings-look] > .glass-scrim {
+:root:is([data-skin="midnight"], [data-skin="classic-midnight"]) [data-settings-look] > .glass-scrim {
   background: rgb(0 0 0 / 0.55);
 }
-:root[data-skin="daylight"] [data-settings-look] > .glass-scrim {
+:root:is([data-skin="daylight"], [data-skin="classic-daylight"]) [data-settings-look] > .glass-scrim {
   background: rgb(0 0 0 / 0.18);
 }
 /* Settings fades its bottom edge only while more lies below: the fade rides the pane's own scroll, so it is absent
@@ -2117,7 +2329,7 @@ body {
   }
 }
 /* Over a light scrim the sheet needs its own lift. */
-:root[data-skin="daylight"] [data-settings-look] .glass-surface {
+:root:is([data-skin="daylight"], [data-skin="classic-daylight"]) [data-settings-look] .glass-surface {
   box-shadow: 0 24px 64px -16px rgb(28 28 28 / 0.28), 0 2px 8px rgb(28 28 28 / 0.06);
 }
 @media (min-width: 768px) {
@@ -2189,10 +2401,22 @@ body {
   content: none;
 }
 .glass-scroller[data-top-fade] {
-  --top-fade: 60px;
-  --scroller-top-mask: linear-gradient(to bottom, transparent calc(var(--glass-top, 0px) - var(--top-fade)), #000 var(--glass-top, 0px));
+  /* The fade runs from the bar's bottom edge to --top-rest below it, where the first row rests: a row is gone before
+     it reaches the pill's row, so nothing reads under or beside the pill. */
+  --top-fade: 24px;
+  --top-rest: 24px;
+  --scroller-top-mask: linear-gradient(to bottom, transparent calc(var(--glass-top, 0px) + var(--top-rest) - var(--top-fade)), #000 calc(var(--glass-top, 0px) + var(--top-rest)));
   -webkit-mask-image: var(--scroller-top-mask);
   mask-image: var(--scroller-top-mask);
+  scroll-padding-top: calc(var(--glass-top, 0px) + var(--top-rest));
+}
+.glass-scroller[data-top-fade] .glass-scroller-content {
+  padding-top: calc(var(--glass-top, 0px) + var(--top-rest));
+}
+/* While the header has faded (the person is reading back up), its band is free: the transcript runs up to the top
+   edge and fades over the last --top-fade only, instead of vanishing into an empty strip where the header sat. */
+[data-glass-frame]:has([data-chathead-faded]) .glass-scroller[data-top-fade] {
+  --scroller-top-mask: linear-gradient(to bottom, transparent, #000 var(--top-fade));
 }
 @media (max-width: 767.98px) {
   .glass-bar[data-glass-fade] {
@@ -2206,6 +2430,7 @@ body {
   }
   .glass-scroller[data-top-fade] {
     --top-fade: 12px;
+    --top-rest: 0px;
   }
 }
 /* A room's feed of threads: its header is plain words, so nothing that scrolls under it shows through. Rows fade in over
@@ -2223,23 +2448,7 @@ body {
 [data-chathead-float] :is([data-chathead-identity], [data-chathead-controls]) > * {
   pointer-events: auto;
 }
-/* The colour of the place on screen (PlaceTint), faint, from the very top of the sidebar to just below its head, under
-   everything there: the head's words and controls stay on what is still almost the plain panel. Dark skins take a
-   little more of it to show at all. Reduced transparency: a thin solid line at the top instead; forced colours: none. */
-.place-tint {
-  height: calc(var(--glass-top, 48px) + 16px);
-  background: linear-gradient(to bottom, color-mix(in srgb, var(--place-tint) var(--place-tint-strength, 16%), transparent), transparent);
-}
-@container style(--code-color-scheme: dark) {
-  .place-tint { --place-tint-strength: 26%; }
-}
-@media (prefers-reduced-transparency: reduce) {
-  .place-tint { height: 3px; background: var(--place-tint); }
-}
-@media (forced-colors: active) {
-  .place-tint { display: none; }
-}
-/* The workspace's banner picture (PlaceTint), in place of its colour's tint: faded into the panel from the top of the
+/* The workspace's banner picture (PlaceTint): faded into the panel from the top of the
    sidebar, dimmed and lightly blurred, so the head's words and controls stay readable over any picture. Without a
    picture (or before it loads) the colour's tint shows; with reduced transparency or forced colours the picture never
    does, and the tint's own rules apply. */
@@ -2261,10 +2470,8 @@ body {
 @container style(--code-color-scheme: dark) {
   .place-banner img { --place-banner-strength: 0.26; filter: blur(1.5px) saturate(0.85) brightness(0.8); }
 }
-.place-tint[data-under-banner] { display: none; }
 @media (prefers-reduced-transparency: reduce) {
   .place-banner { display: none; }
-  .place-tint[data-under-banner] { display: block; }
 }
 @media (forced-colors: active) {
   .place-banner { display: none; }
@@ -2452,6 +2659,30 @@ body {
 [class*="scrollbar-width:none"],
 [class*="scrollbar]:hidden"] {
   scrollbar-width: none;
+}
+
+.ui-progress-value, .ui-browser-load { transform-origin: left; }
+:is(.ui-progress-value, .ui-browser-load):dir(rtl) { transform-origin: right; }
+
+.ui-browser-load { opacity: 0; }
+.ui-browser-load[data-loading="true"] { opacity: 1; transform: scaleX(0.67); }
+
+@keyframes browser-load-start {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(0.67); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduced-motion="true"]) {
+    .ui-progress-value { transition: transform 200ms ease-out; }
+    .ui-browser-load { transition: transform 160ms ease-out, opacity 120ms ease-out 60ms; }
+    .ui-browser-load[data-loading="true"] {
+      transition: none;
+      animation: browser-load-start 240ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .cloud-checklist-row { transition: background-color 120ms ease-out; }
+    .cloud-plan-details:not([hidden]) { animation: fade-in 120ms ease-out; }
+  }
 }
 
 @keyframes panel-in {
@@ -2736,6 +2967,18 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
   to { opacity: 1; transform: none; }
 }
 .animate-icon-morph { animation: icon-morph-in 140ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+:root:is([data-skin="daylight"], [data-skin="classic-daylight"]) [data-sidebar] {
+  --color-panel: #f2f2f2;
+  --color-raised: #dedede;
+  --color-ink: #191919;
+  --color-ink-secondary: #555;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  [data-section-chevron="open"] { opacity: 0; }
+  :is([data-section], [data-place-header], [data-sidebar-recent]):is(:hover, :has(:focus-visible)) [data-section-chevron] { opacity: 1; }
+}
+
 .chevron-turn { transition: rotate 150ms cubic-bezier(0.22, 1, 0.36, 1), transform 150ms cubic-bezier(0.22, 1, 0.36, 1); }
 .turn-now-toggle {
   display: flex;
@@ -3335,7 +3578,7 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
    quoted replies and attachment controls. Keep their normal semantic tokens
    together; overriding only the parent's color leaves explicit child ink dark.
    Stop at a nested skin so the picker previews retain their own palettes. */
-@scope ([data-skin="daylight"]) to ([data-skin]) {
+@scope (:is([data-skin="daylight"], [data-skin="classic-daylight"])) to ([data-skin]) {
   .bg-bubble-user {
     --color-ink: #fcfcfc;
     --color-ink-secondary: #c4c4c4;
@@ -3687,7 +3930,7 @@ button:disabled.bg-danger {
    On Display P3 the same hue is a little more chromatic, with lightness
    held, so the skin reads less dull without moving the neutrals. */
 @media (color-gamut: p3) {
-  :is([data-skin="midnight"]) {
+  :is([data-skin="midnight"], [data-skin="classic-midnight"]) {
     --color-accent: color(display-p3 0.2062 0.5041 0.9917);
     --color-accent-border: color(display-p3 0.3457 0.6136 0.9909);
     --color-accent-text: color(display-p3 0.5417 0.7465 0.9948);
@@ -3749,7 +3992,7 @@ button:disabled.bg-danger {
     --color-danger: color(display-p3 0.8279 0.4499 0.4734);
     --color-warning: color(display-p3 0.8014 0.6416 0.3675);
   }
-  :is([data-skin="daylight"]) {
+  :is([data-skin="daylight"], [data-skin="classic-daylight"]) {
     --color-accent: color(display-p3 0.1269 0.3689 0.7837);
     --color-accent-border: color(display-p3 0.2062 0.5041 0.9917);
     --color-accent-text: color(display-p3 0.1193 0.3464 0.7357);
@@ -3797,14 +4040,14 @@ button:disabled.bg-danger {
   outline-offset: -1.5px;
 }
 :root,
-:is([data-skin="midnight"], [data-skin="foundry"], [data-skin="graphite"], [data-skin="dusk"], [data-skin="halloween"], [data-skin="diwali"], [data-skin="aurora"]) {
+:is([data-skin="midnight"], [data-skin="classic-midnight"], [data-skin="foundry"], [data-skin="graphite"], [data-skin="dusk"], [data-skin="halloween"], [data-skin="diwali"], [data-skin="aurora"]) {
   --radius-menu: 12px;
   --menu-shadow: 0 14px 32px -10px rgb(0 0 0 / 0.7), 0 2px 8px rgb(0 0 0 / 0.35);
 }
 :is([data-skin="atelier"], [data-skin="lagoon"], [data-skin="linen"], [data-skin="meadow"], [data-skin="pop"]) {
   --menu-shadow: 0 8px 24px -6px rgb(0 0 0 / 0.12), 0 1px 2px rgb(0 0 0 / 0.04);
 }
-:is([data-skin="daylight"]) {
+:is([data-skin="daylight"], [data-skin="classic-daylight"]) {
   --menu-shadow: 0 10px 20px -3px rgb(28 28 28 / 0.1), 0 4px 6px -4px rgb(28 28 28 / 0.1);
 }
 
@@ -3825,6 +4068,26 @@ button:disabled.bg-danger {
   /* The window's frame keeps the desktop sidebar's colour at any width: the rail of places is a page 36px wide beside
      a full page, and both draw the frame's top bar or rail in one colour. */
   :is([data-skin="midnight"]) {
+    --color-frame: #0e0e0e;
+    --color-app: #141414;
+    --color-panel: #1c1c1e;
+    --color-raised: #2c2c2e;
+    --color-raised-hover: #3a3a3c;
+    --color-composer: #2c2c2e;
+    --color-composer-ring: #3a3a3c;
+    --color-card: #242426;
+    --color-menu: #2c2c2e;
+    --color-inset: #1c1c1e;
+    --color-control: #2c2c2e;
+    --color-hairline: #3a3a3c;
+    --radius-lg: 12px;
+    --radius-xl: 18px;
+    --radius-2xl: 22px;
+    --radius-3xl: 28px;
+    --radius-menu: 22px;
+  }
+  /* Classic Midnight takes the same phone ramp: Midnight's phone colours stayed as they were. */
+  :is([data-skin="classic-midnight"]) {
     --color-frame: #0e0e0e;
     --color-app: #141414;
     --color-panel: #1c1c1e;
@@ -3868,13 +4131,17 @@ button:disabled.bg-danger {
    chevron or icon overlay would otherwise drag over the field. A modal's
    full-window backdrop is cut out with its dialog, so a press on it over a
    header still closes the dialog instead of moving the window. The
-   full-screen live desktop covers the headers beneath it the same way. */
+   full-screen live desktop covers the headers beneath it the same way. The
+   places' tabs live in another view laid over the top bar's tabs room
+   (electron/chrome-rail.mjs); a drag region of this page under that view
+   takes its clicks, so the room is cut out and the tabs' page draws its own. */
 [data-window-drag] :has(> :is(select, input)),
 [data-window-drag] :is(button, a[href], input, select, textarea, label, summary, [role="button"], [role="link"], [role="tab"], [role="switch"], [role="checkbox"], [role="radio"], [role="combobox"], [role="slider"], [role="separator"], [contenteditable]:not([contenteditable="false"]), [tabindex]:not([tabindex="-1"])),
 :is([role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"], [role="tooltip"]),
 .fixed:has(> :is([role="dialog"], [role="alertdialog"], [aria-modal="true"])),
 [data-browser-transport],
-[data-live-desktop][data-expanded] {
+[data-live-desktop][data-expanded],
+[data-window-drag] [data-frame-tabs-room] {
   -webkit-app-region: no-drag;
 }
 
@@ -3900,26 +4167,41 @@ button:disabled.bg-danger {
 .bot-identity[data-bot-color="silver"] { color: var(--identity-silver); }
 .bot-identity[data-bot-color="chrome"] { color: var(--identity-chrome); }
 
-.user-bubble-colored {
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.16);
+/* Your own bubble in the bot's colour: a soft tint of it on the thread's surface, under the skin's ordinary ink.
+   Doubled so it outweighs the scoped rules that give Daylight's and Pop's inverted bubble their light-on-dark tokens;
+   `inherit` hands each of those back to the skin. */
+.user-bubble-colored.user-bubble-colored {
+  --bubble-tint: 20%;
+  --color-ink: inherit;
+  /* The skins' quiet inks and link ink are measured on a bare surface and fall under AA on a tint, so these lean on the ink. */
+  --color-ink-secondary: color-mix(in srgb, var(--color-ink) 76%, var(--bubble-fill));
+  --color-ink-tertiary: color-mix(in srgb, var(--color-ink) 70%, var(--bubble-fill));
+  --color-panel: inherit;
+  --color-inset: inherit;
+  --color-raised: inherit;
+  --color-raised-hover: inherit;
+  --color-control: inherit;
+  --color-hairline: inherit;
+  --color-accent: inherit;
+  --color-accent-text: color-mix(in srgb, var(--color-accent) 50%, var(--color-ink));
+  --color-accent-ink: inherit;
+  --color-focus: inherit;
+  --color-danger: inherit;
+  --color-danger-ink: inherit;
+  --color-success: inherit;
+  --color-success-ink: inherit;
+  --color-bubble-user-ink: var(--color-ink);
+  --bubble-fill: color-mix(in srgb, var(--bubble-hue) var(--bubble-tint), var(--color-app));
+  background-color: var(--bubble-fill);
+  color: var(--color-ink);
 }
-[data-chat-bubble="simple"].user-bubble-colored {
-  box-shadow: inset 0 0.5px 0 rgb(255 255 255 / 0.16);
+@container style(--code-color-scheme: dark) {
+  .user-bubble-colored.user-bubble-colored { --bubble-tint: 26%; }
 }
 .user-bubble-colored .mention-highlight {
   color: var(--color-ink);
   background: color-mix(in srgb, var(--mention-color) 22%, var(--color-inset));
   text-decoration-color: var(--color-ink);
-}
-/* The tone's quiet ink only just clears AA on the bare fill, so the reply quote
-   sits on the tone's darker quote surface instead of the light ink veil. */
-.user-bubble-colored [data-reply-quote] {
-  background-color: var(--bubble-quote);
-}
-.user-bubble-colored::selection,
-.user-bubble-colored *::selection {
-  background-color: var(--bubble-selection, color-mix(in srgb, #000000 35%, var(--color-bubble-user)));
-  color: var(--bubble-selection-ink, #ffffff);
 }
 
 /* MausBot Cloud's night: a deep night sky in the dark skins and an indigo dusk in the light ones. light-dark() picks by
@@ -4023,17 +4305,6 @@ button:disabled.bg-danger {
   animation: none !important;
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  .chat-run-log-actions {
-    animation: chat-run-log-reveal 160ms ease-out both;
-  }
-}
-
-@keyframes chat-run-log-reveal {
-  from { opacity: 0; transform: translateX(-0.375rem); }
-  to { opacity: 1; transform: translateX(0); }
-}
-
 /* The chat backdrop (GlassScrollFrame's ChatBackdrop) is a theme's to paint and animate; with reduced motion asked for,
    whatever a theme animates there stands still, whether or not its CSS says so. */
 @media (prefers-reduced-motion: reduce) {
@@ -4131,8 +4402,8 @@ button:disabled.bg-danger {
      tabs frame keeps the line: it draws its own card's edge with it. */
   :root:not([data-chat-tabs-frame]) [data-sidebar]:has(~ [data-window-card]) { border-right-width: 0; }
   :root[data-chat-tabs-frame] [data-window-card] { border-bottom-left-radius: 0; }
-  :root[data-skin="midnight"][data-chat-tabs-frame] { --color-frame: #0a0a0a; }
-  :root[data-skin="midnight"][data-chat-tabs-frame] :is([data-sidebar], [data-places-rail], [data-chathead-tabs]) { --color-panel: #0a0a0a; }
+  :root:is([data-skin="midnight"], [data-skin="classic-midnight"])[data-chat-tabs-frame] { --color-frame: #0a0a0a; }
+  :root:is([data-skin="midnight"], [data-skin="classic-midnight"])[data-chat-tabs-frame] :is([data-sidebar], [data-places-rail], [data-chathead-tabs]) { --color-panel: var(--color-frame); }
   :root[data-chat-tabs-frame="simple"] [data-sidebar-top-row="simple"] { padding-top: 14px; }
   :root[data-chat-tabs-frame="simple"] [data-sidebar-top-row="simple"] :is([data-rail-toggle], [data-sidebar-top-buttons] button.size-9) { width: 32px; height: 32px; }
   [data-chathead-tabs] [data-chathead-row] { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; height: 100%; }
@@ -4173,6 +4444,25 @@ button:disabled.bg-danger {
 :root[data-reduced-motion="true"] .thread-tab,
 :root[data-reduced-motion="true"] .thread-tab::before,
 :root[data-reduced-motion="true"] .thread-tab-indicator { animation: none !important; transition: none !important; }
+
+/* Daylight and Midnight set titles at a medium weight: `font-semibold` reads this token. Not in the skins' token blocks,
+   which every skin must match one for one. */
+:root { --font-weight-semibold: 550; }
+/* Daylight and Midnight in Simple, from tablet width up: the page (chat header, thread and composer) is one rounded
+   card on the ground, 10px clear of the window's right and bottom edges, while the sidebar and the panes beside the
+   card (Inbox, a bot's computer) sit flat on the ground. With thread tabs on, the tab band's frame above keeps its card. */
+@media (min-width: 768px) {
+  :root:not([data-chat-tabs-frame]) [data-chat-card] { border-radius: 0; background: var(--color-frame); }
+  :root:not([data-chat-tabs-frame]) [data-chat-card] > div:last-child > :first-child {
+    height: auto; margin: 0 10px 10px 0; overflow: hidden; border-radius: 20px; background: var(--color-app); box-shadow: 0 0 0 0.5px var(--color-edge);
+  }
+  :root:not([data-chat-tabs-frame]) [data-chat-card] > div:last-child > aside { border-left-width: 0; background: var(--color-frame); }
+  /* Its sticky tab strip covers what scrolls under it with the panel's own ground, not the chat card's. */
+  :root:not([data-chat-tabs-frame]) [data-chat-card] > div:last-child > aside [role="tablist"] { background: var(--color-frame); }
+  /* The pinned profile above the tabs sits on the same frame colour, not on a block of its own. */
+  :root:not([data-chat-tabs-frame]) [data-chat-card] > div:last-child > aside [data-panel-sticky] { background: var(--color-frame); }
+  :root:not([data-chat-tabs-frame]) [data-chat-card] > div:last-child > aside [role="tablist"]::after { background: linear-gradient(to bottom, var(--color-frame), transparent); }
+}
 
 /* The composer's end buttons in the order a bot set for the person (Advanced mode; src/lib/composer-layout.ts). With no
    order set the variables are unset, every button is 0, and the buttons keep their order in the markup. */

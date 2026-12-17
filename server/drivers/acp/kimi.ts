@@ -1,9 +1,10 @@
 // Kimi Code 2.5.3 ignores the global -m option when opening an ACP session;
 // its model config option selects both subscription and configured API providers.
-import { mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
+import { writeFileAtomic } from "../../atomic.ts";
 import type { ModelCatalog } from "../../contracts.ts";
 import type { DeviceSignIn, DeviceSignInState } from "../device-auth.ts";
 import { decodeInjectId, hostApiKey, LOCAL_HOSTS, localHost, mergeLocalInject } from "../local-inject.ts";
@@ -476,9 +477,9 @@ export function ensureKimiInjectAlias(
   }
   if (blocks.length) {
     const prefix = text && !text.endsWith("\n") ? `${text}\n\n` : text ? `${text}\n` : "";
-    writeFileSync(path, `${prefix}${blocks.join("\n")}`);
+    writeFileAtomic(path, `${prefix}${blocks.join("\n")}`, { mode: 0o600 });
   } else if (text !== original) {
-    writeFileSync(path, text);
+    writeFileAtomic(path, text, { mode: 0o600 });
   }
   return alias;
 }

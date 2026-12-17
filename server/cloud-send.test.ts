@@ -58,6 +58,8 @@ describe("what a server reports for Send to My Cloud", () => {
     expect(unused(starter, 1, () => true)).toBe(false);
     expect(unused(bot({ soul: "", title: "Research" }), 0, () => true)).toBe(false);
     expect(cloudSendSummary(sources({ bots: () => [starter], greetingOnly: () => true, skills: () => [] })).items.some((item) => item.kind === "bot")).toBe(false);
+    // One a copy brought from another computer is listed whatever has arrived of it: left out, its computer would take it for removed here.
+    expect(cloudSendSummary(sources({ bots: () => [starter], greetingOnly: () => true, skills: () => [], brought: () => new Set([starter.id]) })).items.filter((item) => item.kind === "bot").map((item) => item.id)).toEqual([starter.id]);
   });
 
   it("keys a login kept to one exact host apart from another account on the same site", () => {
@@ -134,5 +136,15 @@ describe("a bot coming back to the place it left", () => {
     expect(plan.rows.map((row) => [row.key, row.state, row.parts])).toEqual([[itemKey.bot("ember-0001"), "to-update", ["title", "archived"]], ["routine:r1", "to-update", ["def"]]]);
     const plain = planSend({ local: there as never, cloud: parseSendSummary({ ...here, items: here!.items.map(({ returning: _returning, ...item }) => item) }), sent });
     expect(plain.rows[0]!.state, "without the mark, the line's own values are kept").toBe("differs");
+  });
+});
+
+describe("a bot nobody used, asked for by its id", () => {
+  it("is left out of the summary, and answered when a send reads back the bot it just made", () => {
+    const made = bot({ soul: "", tasks: [{ threadId: "thread-0001" }] as never });
+    const fresh = sources({ bots: () => [made], greetingOnly: () => true, skills: () => [] });
+    expect(cloudSendSummary(fresh).items.map((item) => item.key)).not.toContain(itemKey.bot(made.id));
+    expect(cloudSendSummary(fresh, { keep: made.id }).items.find((item) => item.key === itemKey.bot(made.id))?.parts.soul).toBe(EMPTY);
+    expect(cloudSendSummary(fresh, { keep: "another-bot" }).items.map((item) => item.key)).not.toContain(itemKey.bot(made.id));
   });
 });

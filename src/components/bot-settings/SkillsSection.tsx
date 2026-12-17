@@ -3,6 +3,7 @@ import { t } from "@/lib/i18n";
 import { joinSkillScanWarnings } from "@/lib/skill-scan-warning";
 import { relayLink } from "@/lib/relay-server";
 import { skillImportLines } from "@/lib/skill-import";
+import { isPlaceId } from "@/lib/place-chat";
 import type { SkillFolderProblem, SkillImportSummary } from "../../../shared/skill-import";
 import type { LocaleKey } from "@/locales";
 import { useEffect, useRef, useState } from "react";
@@ -391,6 +392,8 @@ export function SkillsSection({ bot }: { bot: Bot }) {
   const state = useStoreSelector((s) => ({ config: s.config }), sameFields);
   const featureEnabled = skillAuthoringEnabled(state.config);
   const libraryOn = skillsLibraryEnabled(state.config);
+  // A bot of another place: the person's other bots there are not the one open here.
+  const placed = isPlaceId(bot.id);
   const {
     skills, staged, loading, working, setWorking, error, setError, note, reviewing, setReviewing, refresh, toggle, enableReviewed, putOnAllBots,
     libraryPool, addFromLibrary, setAddFromLibrary, assignmentBusy, addToBot,
@@ -582,7 +585,7 @@ export function SkillsSection({ bot }: { bot: Bot }) {
                     <div className="truncate font-mono text-[13px] text-ink">{skill.name}</div>
                     {(libraryOn || onAllBots(skill) || skill.origin === "imported" || inFolder(skill)) && (
                       <span
-                        className="ml-1.5 rounded bg-control px-1 py-px font-mono text-[10px] uppercase tracking-wide text-ink-secondary"
+                        className="ml-1.5 rounded bg-control px-1 py-px font-mono text-[10px] text-ink-secondary"
                         title={onAllBots(skill) ? t("skills.allBots.tagHint") : fromDepartment(skill) ? t("skills.origin.departmentHint", { department: bot.section ?? "" }) : skill.origin === "imported" ? t("skills.origin.importedHint") : skill.origin === "native" ? t("skills.origin.nativeHint") : skill.origin === "project" ? t("skills.origin.projectHint") : undefined}
                       >
                         {onAllBots(skill) ? t("skills.allBots.tag") : fromDepartment(skill) ? t("skills.origin.department") : skill.origin === "imported" ? t("skills.origin.imported") : skill.origin === "native" ? t("skills.origin.native") : skill.origin === "project" ? t("skills.origin.project") : skill.origin === "library" ? t("skills.origin.library") : t("skills.origin.private")}
@@ -599,7 +602,7 @@ export function SkillsSection({ bot }: { bot: Bot }) {
                       onClick={() => void toggle(skill)}
                     />
                   )}
-                  {canUseOnAllBots(skill) && (
+                  {!placed && canUseOnAllBots(skill) && (
                     <button
                       type="button"
                       aria-label={t("skills.allBots.useName", { name: skill.name })}
@@ -611,7 +614,7 @@ export function SkillsSection({ bot }: { bot: Bot }) {
                       <Users size={15} />
                     </button>
                   )}
-                  {!inFolder(skill) && (
+                  {!inFolder(skill) && !(placed && onAllBots(skill)) && (
                     <button
                       aria-label={t("skills.removeName", { name: skill.name })}
                       title={t("skills.remove")}

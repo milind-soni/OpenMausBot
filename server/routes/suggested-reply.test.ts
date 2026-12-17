@@ -62,7 +62,8 @@ describe("POST /api/suggested-reply", () => {
     const { jobs } = sideJobs([claude.instance]);
     const { context, sent } = request({ botId: "claude", threadId: "t", after: "b1" });
     await createSuggestedReplyRoutes(deps(jobs))(context);
-    expect(sent).toEqual({ status: 200, body: { text: "Send it to Priya too" } });
+    expect(sent).toEqual({ status: 200, body: { text: "Send it to Priya too", texts: ["Send it to Priya too"] } });
+    expect(claude.calls[0]!.prompt).not.toContain("up to");
     expect(claude.calls).toHaveLength(1);
     const [call] = claude.calls;
     expect(call!.via).toBe("text");
@@ -77,8 +78,21 @@ describe("POST /api/suggested-reply", () => {
     const { jobs } = sideJobs([codex.instance]);
     const { context, sent } = request({ botId: "codex", threadId: "t", after: "b1" });
     await createSuggestedReplyRoutes(deps(jobs))(context);
-    expect(sent.body).toEqual({ text: "Send it to Priya too" });
+    expect(sent.body).toEqual({ text: "Send it to Priya too", texts: ["Send it to Priya too"] });
     expect(codex.calls[0]).toMatchObject({ via: "background", options: { model: "gpt-6-luna", fallback: { model: "gpt-6-luna" } } });
+  });
+
+  it("generates Antigravity suggestions on Hydrogen from a Gemini 4 catalog", async () => {
+    const ids = ["gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen"];
+    const antigravity = engine("antigravity", "antigravityAgent", { default: ids[0]!, options: ids.map((id) => ({ id, label: id })) });
+    const helper = engine("helper", "claudeAgent", { default: "claude-haiku-5-5", options: [{ id: "claude-haiku-5-5", label: "Haiku" }] });
+    const { jobs } = sideJobs([antigravity.instance, helper.instance]);
+    const { context, sent } = request({ botId: "antigravity", threadId: "t", after: "b1" });
+    await createSuggestedReplyRoutes(deps(jobs))(context);
+    expect(sent.body).toEqual({ text: "Send it to Priya too", texts: ["Send it to Priya too"] });
+    expect(antigravity.calls).toHaveLength(1);
+    expect(antigravity.calls[0]).toMatchObject({ via: "background", options: { model: "gemini-4-hydrogen", fallback: { model: "gemini-4-hydrogen" } } });
+    expect(helper.calls).toHaveLength(0);
   });
 
   it("is off, with no call and no helper, for an engine without a small model", async () => {
@@ -87,7 +101,7 @@ describe("POST /api/suggested-reply", () => {
     const { jobs } = sideJobs([big.instance, helper.instance]);
     const { context, sent } = request({ botId: "claude", threadId: "t", after: "b1" });
     await createSuggestedReplyRoutes(deps(jobs))(context);
-    expect(sent.body).toEqual({ text: null });
+    expect(sent.body).toEqual({ text: null, texts: [] });
     expect(big.calls).toHaveLength(0);
     expect(helper.calls).toHaveLength(0);
   });
@@ -98,7 +112,7 @@ describe("POST /api/suggested-reply", () => {
     for (const [over, after] of [[{ enabled: () => false }, "b1"], [{ busy: () => true }, "b1"], [{}, "b0"]] as const) {
       const { context, sent } = request({ botId: "claude", threadId: "t", after });
       await createSuggestedReplyRoutes(deps(jobs, over))(context);
-      expect(sent.body).toEqual({ text: null });
+      expect(sent.body).toEqual("enabled" in over ? { text: null, texts: [], off: true } : { text: null, texts: [] });
     }
     expect(claude.calls).toHaveLength(0);
   });
@@ -119,13 +133,13 @@ describe("POST /api/suggested-reply", () => {
     const { jobs } = sideJobs([claude.instance]);
     const first = request({ botId: "claude", threadId: "t", after: "b1" });
     await createSuggestedReplyRoutes(deps(jobs, { messages: () => messages }))(first.context);
-    expect(first.sent.body).toEqual({ text: null });
+    expect(first.sent.body).toEqual({ text: null, texts: [] });
 
     claude.instance.generateText = async () => { throw new Error("rate limited"); };
     messages = rows;
     const second = request({ botId: "claude", threadId: "t", after: "b1" });
     await createSuggestedReplyRoutes(deps(jobs, { messages: () => messages }))(second.context);
-    expect(second.sent.body).toEqual({ text: null });
+    expect(second.sent.body).toEqual({ text: null, texts: [] });
   });
 
   it("cancels the call when the composer goes away, and keeps one in flight per thread", async () => {
@@ -145,12 +159,69 @@ describe("POST /api/suggested-reply", () => {
     await waitUntil(() => signals.length === 2);
     expect(signals[0]!.aborted).toBe(true);
     await firstDone;
-    expect(first.sent.body).toEqual({ text: null });
+    expect(first.sent.body).toEqual({ text: null, texts: [] });
     second.res.destroyed = true;
     second.res.emit("close");
     await secondDone;
     expect(signals[1]!.aborted).toBe(true);
     expect(second.sent.status).toBeUndefined();
+  });
+
+  it("returns up to count different lines, the first as text", async () => {
+    const claude = engine("claude", "claudeAgent", { default: "claude-haiku-5-5", options: [{ id: "claude-haiku-5-5", label: "Haiku" }] }, "1. Send it\n2. Add Priya\n3. Not yet\n4. Extra");
+    const { jobs } = sideJobs([claude.instance]);
+    const { context, sent } = request({ botId: "claude", threadId: "t", after: "b1", count: 3 });
+    await createSuggestedReplyRoutes(deps(jobs))(context);
+    expect(sent.body).toEqual({ text: "Send it", texts: ["Send it", "Add Priya", "Not yet"] });
+    expect(claude.calls[0]!.prompt).toContain("up to 3");
+  });
+
+  it("offers nothing to the computer when the model's first line gives up, whatever follows", async () => {
+    const claude = engine("claude", "claudeAgent", { default: "claude-haiku-5-5", options: [{ id: "claude-haiku-5-5", label: "Haiku" }] }, "NONE\nNo natural follow-up here.");
+    const { jobs } = sideJobs([claude.instance]);
+    const { context, sent } = request({ botId: "claude", threadId: "t", after: "b1" });
+    await createSuggestedReplyRoutes(deps(jobs))(context);
+    expect(sent.body).toEqual({ text: null, texts: [] });
+  });
+
+  it("rejects a count outside 1 to 3", async () => {
+    const { jobs } = sideJobs([]);
+    for (const count of [0, 4, 1.5]) {
+      const { context, sent } = request({ botId: "claude", threadId: "t", after: "b1", count });
+      await createSuggestedReplyRoutes(deps(jobs))(context);
+      expect(sent.status).toBe(400);
+    }
+  });
+
+  it("answers GET with whether suggestions are on", async () => {
+    const { jobs } = sideJobs([]);
+    for (const on of [true, false]) {
+      const { context, sent } = request(undefined, "/api/suggested-reply", "GET");
+      await createSuggestedReplyRoutes(deps(jobs, { enabled: () => on }))(context);
+      expect(sent).toEqual({ status: 200, body: { on } });
+    }
+  });
+
+  it("lets a phone's request for three run beside the computer's for one", async () => {
+    const signals: AbortSignal[] = [];
+    const claude = engine("claude", "claudeAgent", { default: "claude-haiku-5-5", options: [{ id: "claude-haiku-5-5", label: "Haiku" }] });
+    claude.instance.generateText = (_prompt, options) => new Promise((resolve) => {
+      signals.push(options!.signal!);
+      options!.signal!.addEventListener("abort", () => resolve(""));
+      setTimeout(() => resolve("Send it"), 30);
+    });
+    const { jobs } = sideJobs([claude.instance]);
+    const routes = createSuggestedReplyRoutes(deps(jobs));
+    const desktop = request({ botId: "claude", threadId: "t", after: "b1" });
+    const desktopDone = routes(desktop.context);
+    await waitUntil(() => signals.length === 1);
+    const phone = request({ botId: "claude", threadId: "t", after: "b1", count: 3 });
+    const phoneDone = routes(phone.context);
+    await waitUntil(() => signals.length === 2);
+    expect(signals[0]!.aborted).toBe(false);
+    await Promise.all([desktopDone, phoneDone]);
+    expect(desktop.sent.body).toEqual({ text: "Send it", texts: ["Send it"] });
+    expect(phone.sent.body).toEqual({ text: "Send it", texts: ["Send it"] });
   });
 
   it("passes other paths", async () => {

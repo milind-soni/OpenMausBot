@@ -5,7 +5,7 @@ import { createServer, request, type IncomingMessage, type Server } from "node:h
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { WorkspaceBackupSummary } from "../shared/workspace-backup.ts";
+import type { WorkspaceBackupSummary, WorkspaceBusyReason } from "../shared/workspace-backup.ts";
 import { resolveRequestAuth } from "./request-auth.ts";
 import { SessionRegistry } from "./sessions.ts";
 import { WorkspaceBackupMaintenance } from "./workspace-backup-maintenance.ts";
@@ -16,6 +16,10 @@ vi.mock("./workspace-backup.ts", async (original) => ({
   ...await original<typeof import("./workspace-backup.ts")>(),
   createWorkspaceBackup: archive.create, stageWorkspaceBackup: archive.stage,
   commitPendingWorkspaceRestore: archive.commit, removeWorkspaceBackupJob: archive.remove,
+}));
+// Opening a backup runs in a worker; here it is the same mock a request-thread stage was.
+vi.mock("./workspace-backup-transfer.ts", async (original) => ({
+  ...await original<typeof import("./workspace-backup-transfer.ts")>(), stageWorkspaceBackupInWorker: archive.stage,
 }));
 import { createWorkspaceBackupRoutes, isWorkspaceBackupSessionControl } from "./workspace-backup-http.ts";
 import { MAX_WORKSPACE_BACKUP_UPLOAD_BYTES } from "./workspace-backup.ts";
@@ -247,7 +251,7 @@ it("reports a failed job when polled and accepts a new explicit export", async (
   expect(archive.create).toHaveBeenCalledTimes(2);
 });
 
-it("retains each successful async archive for one hour from completion", async () => {
+it("retains each successful async archive for one hour from completion, and for an hour after it was last downloaded", async () => {
   const first = `/api/workspace-backup/export-jobs/${randomUUID()}`;
   const artifact = fakeArchive();
   archive.create.mockResolvedValueOnce(artifact);
@@ -257,9 +261,15 @@ it("retains each successful async archive for one hour from completion", async (
   expect(expiresInMs).toBeGreaterThan(59 * 60_000);
   expect((await post("/api/workspace-backup/export", { password: PASSWORD })).status).toBe(200);
   const download = `/api/workspace-backup/download/${artifact.id}`;
-  expect((await get(download)).status).toBe(200);
-  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + expiresInMs);
+  const made = Date.now(), minutes = (count: number) => made + count * 60_000;
+  const clock = vi.spyOn(Date, "now").mockReturnValue(minutes(30));
   try {
+    // A large backup is still coming down, or being taken again, when its first hour ends.
+    expect((await get(download)).status).toBe(200);
+    clock.mockReturnValue(minutes(75));
+    expect(await (await get(first)).json()).toMatchObject({ state: "ready", id: artifact.id });
+    expect(existsSync(artifact.path)).toBe(true);
+    clock.mockReturnValue(minutes(95));
     expect((await get(first)).status).toBe(404);
     expect((await get(download)).status).toBe(404);
     expect(existsSync(artifact.path)).toBe(false);
@@ -339,6 +349,105 @@ it("keeps a validated stage after rejecting a malformed or oversized upload", as
   expect(archive.commit).toHaveBeenCalledWith(dataDir, preview.id);
 });
 
+it("keeps an upload in parts, and the check of it, to the admin session that sent it", async () => {
+  const id = randomUUID(), bytes = Buffer.from("fixture encrypted bytes");
+  const part = (token: string, offset: number, body: Buffer) => fetch(`${url}/api/workspace-backup/uploads/${id}?offset=${offset}&total=${bytes.length}`, {
+    method: "PUT", headers: { authorization: `Bearer ${token}`, "content-type": "application/octet-stream" }, body,
+  });
+  const member = sessions.issue({ label: "Fixture member", scopes: ["client"] });
+  const other = sessions.issue({ label: "Other admin", scopes: ["admin", "client"] });
+  expect((await part(member.token, 0, bytes.subarray(0, 10))).status).toBe(403);
+  expect((await part(admin.token, 0, bytes.subarray(0, 10))).status).toBe(200);
+  // Another admin's session neither sees it, adds to it, nor starts one of its own over it.
+  expect((await get(`/api/workspace-backup/uploads/${id}`, other.token)).status).toBe(404);
+  expect((await part(other.token, 10, bytes.subarray(10))).status).toBe(404);
+  expect((await part(other.token, 0, bytes.subarray(0, 10))).status).toBe(404);
+  // Nor cancels it: only its own session's cancel removes it, and a member may not ask at all.
+  const cancel = (token: string) => fetch(`${url}/api/workspace-backup/uploads/${id}`, { method: "DELETE", headers: { authorization: `Bearer ${token}` } });
+  expect([(await cancel(member.token)).status, (await cancel(other.token)).status]).toEqual([403, 200]);
+  expect(readdirSync(join(dataDir, ".backups", "uploads"))).toEqual([`${id}.ombbackup`]);
+  expect((await cancel(admin.token)).status).toBe(200);
+  expect([(await get(`/api/workspace-backup/uploads/${id}`)).status, readdirSync(join(dataDir, ".backups", "uploads"))]).toEqual([404, []]);
+  expect((await part(admin.token, 0, bytes.subarray(0, 10))).status).toBe(200);
+  expect(await (await part(admin.token, 10, bytes.subarray(10))).json()).toMatchObject({ received: bytes.length, complete: true });
+  const job = `/api/workspace-backup/preview-jobs/${randomUUID()}`;
+  expect((await post(job, { id, password: PASSWORD }, other.token)).status).toBe(404);
+  expect((await post(job, { id, password: PASSWORD }, member.token)).status).toBe(403);
+  expect((await post(job, { id, password: PASSWORD })).status).toBe(202);
+  await expect.poll(async () => (await get(job)).json()).toMatchObject({ state: "ready" });
+  expect((await get(job, other.token)).status).toBe(404);
+  expect(archive.stage).toHaveBeenCalledOnce();
+});
+
+it("keeps an upload's file while it is being opened, and nothing of it once it was cancelled or the disk had no room to open it", async () => {
+  const upload = async () => {
+    const id = randomUUID();
+    expect((await fetch(`${url}/api/workspace-backup/uploads/${id}?offset=0&total=7`, { method: "PUT", headers: { authorization: `Bearer ${admin.token}` }, body: "fixture" })).status).toBe(200);
+    return { id, file: join(dataDir, ".backups", "uploads", `${id}.ombbackup`) };
+  };
+  const cancel = (id: string) => fetch(`${url}/api/workspace-backup/uploads/${id}`, { method: "DELETE", headers: { authorization: `Bearer ${admin.token}` } });
+  // Cancelled while the worker reads it (a dialog closed during the check): the file stays until the worker is done.
+  const first = await upload();
+  let opened!: (staged: ReturnType<typeof fakeArchive>) => void, there = false;
+  archive.stage.mockImplementationOnce(() => new Promise((resolve) => { opened = resolve; }));
+  const job = `/api/workspace-backup/preview-jobs/${randomUUID()}`;
+  expect((await post(job, { id: first.id, password: PASSWORD })).status).toBe(202);
+  await expect.poll(() => archive.stage.mock.calls.length).toBe(1);
+  // Another upload from this session waits for the check, however long that takes, and does not remove the file under it.
+  const later = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 10 * 60_000);
+  const other = await fetch(`${url}/api/workspace-backup/uploads/${randomUUID()}?offset=0&total=7`, { method: "PUT", headers: { authorization: `Bearer ${admin.token}` }, body: "another" }).finally(() => later.mockRestore());
+  expect([other.status, (await other.json() as { error: string }).error]).toEqual([409, "Another backup is being uploaded here. Wait for it to finish, then try again."]);
+  expect((await cancel(first.id)).status).toBe(200);
+  there = existsSync(first.file);
+  const staged = fakeArchive();
+  opened(staged);
+  await expect.poll(async () => (await get(job)).json()).toMatchObject({ state: "failed" });
+  expect([there, existsSync(first.file), existsSync(join(dataDir, ".backups", staged.id))]).toEqual([true, false, false]);
+  expect((await post("/api/workspace-backup/restore", { id: staged.id, confirmation: "REPLACE" })).status).toBe(404);
+
+  // No room to open it: the upload is not left holding what room there was. Any other failure leaves it for another try.
+  const second = await upload();
+  archive.stage.mockRejectedValueOnce(new Error("The backup password is incorrect, or the backup file is damaged. Nothing was restored."));
+  expect((await post("/api/workspace-backup/preview", { id: second.id, password: PASSWORD })).status).toBe(400);
+  expect(existsSync(second.file)).toBe(true);
+  archive.stage.mockRejectedValueOnce(new Error(`ENOSPC: no space left on device, write '${dataDir}/.backups/job/archive.tar'`));
+  const full = await post("/api/workspace-backup/preview", { id: second.id, password: PASSWORD });
+  const said = await full.text();
+  expect([full.status, said.includes(dataDir), JSON.parse(said).error]).toEqual([400, false, expect.stringMatching(/ran out of room/u)]);
+  expect([existsSync(second.file), (await get(`/api/workspace-backup/uploads/${second.id}`)).status]).toEqual([false, 404]);
+});
+
+it("keeps an export a download holds when its first hour ends, and removes it by itself when the hold ends", async () => {
+  const job = `/api/workspace-backup/export-jobs/${randomUUID()}`;
+  const artifact = fakeArchive();
+  archive.create.mockResolvedValueOnce(artifact);
+  const made = Date.now(), minutes = (count: number) => made + count * 60_000;
+  const clock = vi.spyOn(Date, "now").mockReturnValue(made);
+  // The cleanup's own timer, run by hand: nothing here waits an hour, and no request prompts the removal.
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    expect((await post(job, { password: PASSWORD })).status).toBe(202);
+    for (;;) {
+      const state = (await (await get(job)).json() as { state: string }).state;
+      if (state === "ready") break;
+      await vi.advanceTimersByTimeAsync(1);
+    }
+    clock.mockReturnValue(minutes(30));
+    const download = await get(`/api/workspace-backup/download/${artifact.id}`);
+    expect([download.status, await download.text()]).toEqual([200, "fixture encrypted bytes"]);
+    // The hour since it was made is up, but it was downloaded half an hour ago: kept, and its job with it.
+    clock.mockReturnValue(minutes(61));
+    await vi.advanceTimersByTimeAsync(61 * 60_000);
+    expect(existsSync(artifact.path)).toBe(true);
+    expect(await (await get(job)).json()).toMatchObject({ state: "ready", id: artifact.id });
+    // An hour after the download: removed by the timer that was set again, before anything asks.
+    clock.mockReturnValue(minutes(91));
+    await vi.advanceTimersByTimeAsync(30 * 60_000);
+    expect(existsSync(artifact.path)).toBe(false);
+    expect((await get(job)).status).toBe(404);
+  } finally { vi.useRealTimers(); clock.mockRestore(); }
+});
+
 it("accepts drafts between 1 and 2 MiB and enforces the preference cap in UTF-8 bytes", async () => {
   const clientState = { "omb-drafts": "a".repeat(1536 * 1024) };
   expect((await post("/api/workspace-backup/export", { password: PASSWORD, clientState })).status).toBe(200);
@@ -385,4 +494,63 @@ it("leaves the restart to the person where no launcher restarts the server", asy
   expect(await status()).toMatchObject({ pendingRestore: true });
   expect((await post(`/api/workspace-backup/export-jobs/${randomUUID()}`, { password: PASSWORD })).status).toBe(409);
   expect(archive.create).not.toHaveBeenCalled();
+});
+
+/** Serves the routes over a workspace that is busy with `reasons`, told to a person who sees `seen` bots and groups. */
+async function listenBusy(reasons: WorkspaceBusyReason[], seen: string[] = ["vic", "eric", "room"]) {
+  server.closeAllConnections();
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  const sees = { bot: (id: string) => seen.includes(id), group: (id: string) => seen.includes(id) };
+  await listen({
+    busy: { reasons: () => reasons, sees: () => sees },
+    exclusive: (work, keepLocked) => maintenance.run(work, { idle: () => reasons.length === 0, reasons: () => reasons, pause: () => {}, resume: () => {}, flush: async () => {} }, keepLocked),
+  });
+}
+const OLD_BUSY_LINE = "Wait for bot turns, approvals, sign-ins, and computer actions to finish before backing up or restoring.";
+
+it("says on status what keeps the workspace busy, naming only what the person may see", async () => {
+  // Without the hook (an embedder that says nothing of it) the answer is as it was.
+  expect(await (await get("/api/workspace-backup/status")).json()).not.toHaveProperty("reasons");
+  await listenBusy([
+    { kind: "turn", botId: "vic", waitingOnPerson: false }, { kind: "turn", botId: "eric", waitingOnPerson: true },
+    { kind: "turn", botId: "someone-elses", waitingOnPerson: false }, { kind: "group", groupId: "room" }, { kind: "background" },
+  ]);
+  const status = await (await get("/api/workspace-backup/status")).json();
+  // `busy` stays "a backup is running": older clients disable everything on it.
+  expect(status).toMatchObject({ busy: false, pendingRestore: false, reasons: [
+    { kind: "turn", botId: "vic", waitingOnPerson: false }, { kind: "turn", botId: "eric", waitingOnPerson: true },
+    { kind: "group", groupId: "room" }, { kind: "background" }, { kind: "unseen", count: 1 },
+  ] });
+  expect(JSON.stringify(status)).not.toContain("someone-elses");
+});
+
+it("refuses a direct export and a restore with a 409 that keeps the English and adds the code and reasons", async () => {
+  await listenBusy([{ kind: "turn", botId: "vic", waitingOnPerson: true }, { kind: "automation", botId: "hidden" }]);
+  const direct = await post("/api/workspace-backup/export", { password: PASSWORD });
+  expect(direct.status).toBe(409);
+  expect(await direct.json()).toEqual({ error: OLD_BUSY_LINE, code: "workspace-busy", reasons: [{ kind: "turn", botId: "vic", waitingOnPerson: true }, { kind: "unseen", count: 1 }] });
+  expect(archive.create).not.toHaveBeenCalled();
+  // A restore is refused the same way, before anything is replaced.
+  const uploaded = await fetch(`${url}/api/workspace-backup/upload`, { method: "POST", headers: { authorization: `Bearer ${admin.token}` }, body: "fixture bytes" }).then((response) => response.json()) as { id: string };
+  const preview = await post("/api/workspace-backup/preview", { id: uploaded.id, password: PASSWORD }).then((response) => response.json()) as { id: string };
+  const restore = await post("/api/workspace-backup/restore", { id: preview.id, confirmation: "REPLACE" });
+  expect(restore.status).toBe(409);
+  expect(await restore.json()).toMatchObject({ error: OLD_BUSY_LINE, code: "workspace-busy", reasons: [{ kind: "turn", botId: "vic" }, { kind: "unseen", count: 1 }] });
+  expect(archive.commit).not.toHaveBeenCalled();
+});
+
+it("names in a refused export job only what the person may see", async () => {
+  await listenBusy([{ kind: "turn", botId: "someone-elses", waitingOnPerson: false }, { kind: "turn", botId: "vic", waitingOnPerson: false }, { kind: "group", groupId: "private-room" }]);
+  const path = `/api/workspace-backup/export-jobs/${randomUUID()}`;
+  expect((await post(path, { password: PASSWORD })).status).toBe(202);
+  await expect.poll(async () => (await get(path)).json(), { timeout: 10_000 }).toEqual({ state: "failed", error: OLD_BUSY_LINE, code: "workspace-busy",
+    reasons: [{ kind: "turn", botId: "vic", waitingOnPerson: false }, { kind: "unseen", count: 2 }] });
+});
+
+it("ends a refused export job failed with the English, the code and the reasons", async () => {
+  await listenBusy([{ kind: "background" }]);
+  const path = `/api/workspace-backup/export-jobs/${randomUUID()}`;
+  expect((await post(path, { password: PASSWORD })).status).toBe(202);
+  await expect.poll(async () => (await get(path)).json(), { timeout: 10_000 }).toEqual({ state: "failed", error: OLD_BUSY_LINE, code: "workspace-busy", reasons: [{ kind: "background" }] });
+  expect(maintenance.active).toBe(false);
 });

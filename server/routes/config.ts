@@ -1,4 +1,6 @@
 import { liveSavePatch } from "../live-config.ts";
+import { DISPLAY_NAME_MAX } from "../host/person-names.ts";
+import { ABOUT_ME_MAX, normalizeAboutMe } from "../people-about.ts";
 import { signInEnvRefusal } from "../sign-in-env.ts";
 import { seatInviteRefusal } from "../license-seats.ts";
 import * as boat from "../boat.ts";
@@ -69,6 +71,8 @@ export type ModelSelectionCheck = { ok: true; selection: ModelSelection } | ({ o
 export type ConfigStatus = Record<string, unknown>;
 
 export interface ConfigRouteDeps {
+  /** My Chrome (MausBot) can work here: this place lends Chrome and trusts an extension. Absent: it can't. */
+  mausbotAvailable?(): boolean;
   store: Pick<Store, "bots" | "patchBot" | "clearVoiceSelections">;
   cfg: AppConfig;
   registry: Pick<ProviderRegistry, "get" | "forgetSnapshots">;
@@ -116,9 +120,12 @@ export interface ConfigRouteDeps {
   opened?(): void;
   /** What this caller is shown: a client sees configured-or-not only; on a Team Cloud the profile is the caller's own. */
   configForAccess(status: ConfigStatus, auth: RequestAuth): unknown;
-  /** A Team Cloud only: Settings → Profile saves the signed-in person's own profile, never the server's. False: nobody
-   * signed in to save it for. */
-  ownProfile?(auth: RequestAuth, profile: { name?: string; avatarUrl?: string; aboutMe?: string }): boolean;
+  /** Settings → Profile saves the signed-in person's own profile, never the server's: every person on a Team Cloud, and
+   * a member of a self-hosted server. A function: the profile is this caller's own, and calling it saves it, which the
+   * route does only once the rest of the patch has passed. `"server"`: this caller is the server's owner, so the patch
+   * goes on to the one profile. `"bad-name"`: the name given is not one a person may go by. False: nobody signed in to
+   * save it for. */
+  ownProfile?(auth: RequestAuth, profile: { name?: string; avatarUrl?: string; aboutMe?: string }): (() => void) | false | "server" | "bad-name";
   /** On a Team Cloud: the welcome's own hints (TEAM_PERSONAL_HINTS) go to this person's record, never the team's; false
    * for a caller with no team session. */
   ownHints?(auth: RequestAuth, hints: string[]): boolean;
@@ -184,14 +191,29 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
         if (model?.orgBlocked || model?.needsCliUpdate) return json(res, 400, { error: "This model is unavailable for thread titles." });
         patch.threadTitles.model = checked.selection;
       }
+      // Set when the profile in this patch is the caller's own: held until the rest of the patch has passed, so a
+      // refused patch saves no part of the profile it asked for. Telling whose profile it is does write one field of
+      // its own, the address of the caller's verified claim (host/cloud-team-host.ts selfHostedPerson), which the
+      // Settings read writes anyway and which the patch does not name.
+      let saveOwnProfile: (() => void) | null = null;
       if (patch.profile && ownProfile) {
         // The address is the verified claim's; a profile names no other.
         const { email: _email, ...own } = patch.profile;
-        if (!ownProfile(auth, own)) return json(res, 403, { error: "Sign in to this team to have a profile." });
-        delete patch.profile;
-        if (!Object.keys(patch).length) {
-          broadcast({ kind: "config", ...configStatus() });
-          return json(res, 200, configForAccess(configStatus(), auth));
+        const taken = ownProfile(auth, own);
+        if (taken === "bad-name") return json(res, 400, { error: `Your name is at most ${DISPLAY_NAME_MAX} characters, without control characters` });
+        if (!taken) return json(res, 403, { error: "Sign in to this server to have a profile." });
+        if (taken !== "server") {
+          // As the writer will keep it (people-about.ts), so the length refused here is the length that reaches disk.
+          if (own.aboutMe !== undefined && normalizeAboutMe(own.aboutMe).length > ABOUT_ME_MAX) {
+            return json(res, 400, { error: `About you is at most ${ABOUT_ME_MAX} characters` });
+          }
+          saveOwnProfile = taken;
+          delete patch.profile;
+          if (!Object.keys(patch).length) {
+            saveOwnProfile();
+            broadcast({ kind: "config", ...configStatus() });
+            return json(res, 200, configForAccess(configStatus(), auth));
+          }
         }
       }
       if (patch.onboarding?.hintsSeen && ownHints) {
@@ -261,6 +283,11 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
       }
       const disablingBuiltInBrowser = patch.features?.browser === false && builtInBrowserEnabled(cfg);
       const switchingBrowserEngine = patch.browserEngine?.engine !== undefined && patch.browserEngine.engine !== browserEngineKind(cfg);
+      // A profile newly set to My Chrome (MausBot) where it can't work would only fail on each turn: refused here instead.
+      const mausbotNow = (patch.browserProfiles ?? []).find((profile) => profile.browser === "mausbot" && cfg.browserProfiles?.find((current) => current.id === profile.id)?.browser !== "mausbot");
+      if (mausbotNow && deps.mausbotAvailable?.() !== true) {
+        return json(res, 400, { error: `My Chrome (MausBot) isn't available here, so "${mausbotNow.name}" can't use it. Bots on a Team Cloud or in a hosted workspace never use the person's Chrome, and elsewhere MausBot must be allowed on this place.`, code: "mausbot_unavailable" });
+      }
       const removedBrowserProfileIds = patch.browserProfiles === undefined
         ? []
         : (cfg.browserProfiles ?? [])
@@ -641,6 +668,9 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
       // Only the desktop's own save has put the key in the encrypted store; a phone's must land in config.json.
       const externalSecretStorage = !pairedDevice && url.searchParams.get("secretStorage") === "external";
       try {
+        // Every check on the rest of the patch has passed, so the profile goes first. A failure after it leaves the
+        // profile saved and the settings beside it unsaved: a member's own two fields, never a setting of this server's.
+        saveOwnProfile?.();
         if (patch.live) patch.live = liveSavePatch(cfg.live, patch.live);
         // Before the provider commit, so a failed write never leaves a foreign voice id to speak.
         if (changingVoiceProvider) store.clearVoiceSelections();

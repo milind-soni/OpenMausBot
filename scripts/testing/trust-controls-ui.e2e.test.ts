@@ -45,9 +45,10 @@ describe("trust controls in the real renderer", () => {
       // The mapped browser "type" appends and refocuses the field. Clear
       // through the native input setter first, including React's input event.
       await evaluate(`(() => {
-        const input = [...document.querySelectorAll('input')].find(el => el.getAttribute('aria-label') === ${JSON.stringify(name)});
+        const input = [...document.querySelectorAll('input, textarea')].find(el => el.getAttribute('aria-label') === ${JSON.stringify(name)});
         if (!input) throw new Error('No input to clear');
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '');
+        const prototype = input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+        Object.getOwnPropertyDescriptor(prototype, 'value').set.call(input, '');
         input.dispatchEvent(new Event('input', { bubbles: true }));
         return true;
       })()`);
@@ -134,7 +135,8 @@ describe("trust controls in the real renderer", () => {
     await type("Detail", "Mission Control HQ");
     await click("Add");
     await expect.poll(memory, { timeout: 10_000 }).toMatchObject([{ name: "MCHQ", detail: "Mission Control HQ" }]);
-    await expect.poll(snapshot, { timeout: 10_000 }).toContain("MCHQ detail");
+    await expect.poll(snapshot, { timeout: 10_000 }).toContain("Edit MCHQ");
+    await click("Edit MCHQ");
     await evaluate(`(() => {
       const original = window.fetch.bind(window);
       window.memoryEditRequests = 0;
@@ -147,22 +149,25 @@ describe("trust controls in the real renderer", () => {
       };
       return true;
     })()`);
-    await type("MCHQ detail", "Reviewed HQ");
-    await ui("press", "--keys", "Tab");
+    await type("Detail", "Reviewed HQ");
+    await click("Save");
     await expect.poll(() => evaluate("window.memoryEditRequests"), { timeout: 10_000 }).toBe(1);
-    expect(await evaluate("document.querySelector('[aria-label=\"Remove MCHQ\"]')?.disabled")).toBe(true);
-    await evaluate("document.querySelector('[aria-label=\"Remove MCHQ\"]').click(); true");
+    expect(await evaluate("document.querySelector('[aria-label=\"Remove MCHQ\"]') === null")).toBe(true);
+    expect(await evaluate("[...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Save')?.disabled")).toBe(true);
     expect(await memory()).toHaveLength(1);
+    await evaluate("window.confirm = () => true; true");
     await click("Close department memory");
     await openMemory();
-    await expect.poll(snapshot, { timeout: 10_000 }).toContain("MCHQ detail");
+    await expect.poll(snapshot, { timeout: 10_000 }).toContain("Edit MCHQ");
     await evaluate("window.releaseMemoryEdit(); true");
     await expect.poll(memory, { timeout: 10_000 }).toMatchObject([{ name: "MCHQ", detail: "Reviewed HQ" }]);
     // An old dialog's completion must not write its response into the new
     // dialog; reopen reads the current persisted value.
+    expect(await snapshot()).toContain("Mission Control HQ");
+    expect(await snapshot()).not.toContain("Reviewed HQ");
     await click("Close department memory");
     await openMemory();
-    await expect.poll(() => evaluate("document.querySelector('[aria-label=\"MCHQ detail\"]')?.value"), { timeout: 10_000 }).toBe("Reviewed HQ");
+    await expect.poll(snapshot, { timeout: 10_000 }).toContain("Reviewed HQ");
     await ui("screenshot", "--out", `${info.logPath}.team-memory.png`);
     await click("Remove MCHQ");
     await expect.poll(memory, { timeout: 10_000 }).toEqual([]);

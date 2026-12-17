@@ -12,6 +12,8 @@ import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { freePortBlock } from "./testing/ports.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 import { ownTurnText } from "./testing/room-handoff-agent.ts";
+import { openSse } from "./testing/sse.ts";
+import { HELD_SECRET_MASK } from "./redact.ts";
 import { withAnswer } from "./testing/your-computer.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -127,7 +129,7 @@ async function scenario(test: (f: any) => Promise<void>, options: { fake?: Recor
     const ready = (name: string) => join(dataDir, `${name}.ready`);
     const settle = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
     try {
-      await test({ api, cli, bot, clive, dataDir, script, room, post, roomView, bots, db, roots, roomRoots, eventsOf, turns, turn, own, messages, chips, said, final,
+      await test({ api, cli, bot, clive, dataDir, url, script, room, post, roomView, bots, db, roots, roomRoots, eventsOf, turns, turn, own, messages, chips, said, final,
         gate, open, ready, settle, restart });
     } catch (error) {
       const summary = {
@@ -569,24 +571,27 @@ it("R8 runs a chained @mention as a root of its own, with the hop recorded", () 
   expect((await f.roomView(room.id))).toMatchObject({ working: false, busyBotId: null });
 }), hostTimeout(60_000));
 
-it("R8 answers a direct bot @mention again for a bot that already spoke, up to three hops", () => scenario(async (f) => {
+it("R8 answers a direct bot @mention again for a bot that already spoke, up to six hops", () => scenario(async (f) => {
   const mira = await f.bot("Mira", "Engineering");
   const room = await f.room("Engineering", [f.clive.id, mira.id], { kind: "member", botId: f.clive.id });
   f.script(f.clive.id,
     { key: "C0", match: ["R8B-JOB"], reply: "R8B-C0: @Mira please check the total." },
     { key: "C2", match: ["R8B-M1"], reply: "R8B-C2: @Mira and the tax line?" },
+    { key: "C4", match: ["R8B-M3"], reply: "R8B-C4: @Mira and shipping?" },
+    { key: "C6", match: ["R8B-M5"], reply: "R8B-C6: @Mira one more?" },
     { key: "C-EXTRA", repeat: true, match: ["R8B"], reply: "R8B-EXTRA" });
   f.script(mira.id,
     { key: "M1", match: ["R8B-C0"], reply: "R8B-M1: 42. @Clive anything else?" },
-    { key: "M3", match: ["R8B-C2"], reply: "R8B-M3: tax is 4. @Clive done." },
+    { key: "M3", match: ["R8B-C2"], reply: "R8B-M3: tax is 4. @Clive next?" },
+    { key: "M5", match: ["R8B-C4"], reply: "R8B-M5: shipping is 2. @Clive next?" },
     { key: "M-EXTRA", repeat: true, match: ["R8B"], reply: "R8B-EXTRA" });
   await f.post(room, "R8B-JOB: what is the week's total?");
-  await f.final(room.threadId, "R8B-M3");
-  await expect.poll(() => f.roomRoots(room.threadId).map((row: any) => row.status), { timeout: 15_000 }).toEqual(["completed", "completed", "completed", "completed"]);
-  expect(f.roomRoots(room.threadId).map((row: any) => row.brief.split(":")[0])).toEqual(["R8B-JOB", "Mentioned by Clive (hop 1)", "Mentioned by Mira (hop 2)", "Mentioned by Clive (hop 3)"]);
-  expect(f.turns().map((record: any) => record.planKey)).toEqual(["C0", "M1", "C2", "M3"]);
+  await f.final(room.threadId, "R8B-C6");
+  await expect.poll(() => f.roomRoots(room.threadId).map((row: any) => row.status), { timeout: 15_000 }).toEqual(Array(7).fill("completed"));
+  expect(f.roomRoots(room.threadId).map((row: any) => row.brief.split(":")[0])).toEqual(["R8B-JOB", "Mentioned by Clive (hop 1)", "Mentioned by Mira (hop 2)", "Mentioned by Clive (hop 3)", "Mentioned by Mira (hop 4)", "Mentioned by Clive (hop 5)", "Mentioned by Mira (hop 6)"]);
+  expect(f.turns().map((record: any) => record.planKey)).toEqual(["C0", "M1", "C2", "M3", "C4", "M5", "C6"]);
   expect(nothingLive(f)).toEqual([]);
-}), hostTimeout(90_000));
+}), hostTimeout(120_000));
 
 it("R8 does not run a bot twice for one reply when a nested mention already woke it", () => scenario(async (f) => {
   const mira = await f.bot("Mira", "Engineering");
@@ -648,6 +653,83 @@ it("R9 a one-on-one goal step hands work to a teammate from its own root, and th
   await expect.poll(() => nothingLive(f), { timeout: 15_000 }).toEqual([]);
   expect(f.turns().map((record: any) => record.planKey)).toEqual(["C-STEP", "M0", "C1"]);
 }), hostTimeout(120_000));
+
+const goalNext = (next: string, instruction: string) => `<openmaus-goal>${JSON.stringify({ status: "continue", next, instruction })}</openmaus-goal>`;
+
+it.each(["direct", "routine", "stop", "held credential"])("a %s one-on-one goal never dispatches the stale instruction after delegation", (mode) => scenario(async (f) => {
+  const mira = await f.bot("Mira", "Leadership");
+  const lead = (await f.bots()).find((bot: Row) => bot.id === f.clive.id);
+  const prompt = "Check the export with Mira.";
+  const password = "synthetic-room-roots-password";
+  const report = mode === "held credential" ? `Formal report: ${password}.` : "Formal report: 42.";
+  const visibleReport = report.replace(password, HELD_SECRET_MASK);
+  if (mode === "held credential") {
+    expect((await f.api("POST", "/api/logins", {
+      site: "https://fixture.example", username: "fixture", password, bots: [lead.id],
+    })).status).toBe(201);
+  }
+  f.script(lead.id,
+    { key: "delegate", match: [prompt], steps: [{ arguments: { bot_ids: [mira.id], message: "Verify the numbers." } }],
+      reply: `Delegated.\n${goalNext(lead.id, "Compile the old report")}` },
+    { key: "resume", match: ["Verified 42"], reply: `${report}\n${goalDone("Verified and delivered.")}` },
+    { key: "stale", match: ["Compile the old report"], reply: `NOTHING NEW\n${goalDone("Stale decision.")}` });
+  f.script(mira.id, { key: "verify", match: ["Verify the numbers."], readyFile: f.ready("worker"), gateFile: f.gate("worker"), reply: "Verified 42." });
+  let threadId = lead.threadId;
+  let runId: string | undefined;
+  const run = async () => (await f.api("GET", "/api/routines")).body.runs.find((r: Row) => r.id === runId);
+  const card = async () => (await f.messages(threadId)).find((m: Row) => m.goalRun)?.goalRun;
+  const stream = await openSse(`${f.url}/api/events`, { origin: f.url });
+  try {
+    if (mode === "routine") {
+      const created = await f.api("POST", "/api/routines", { name: "Review", prompt, target: "room-goal", botId: lead.id,
+        runOn: "maus", schedule: { type: "once", at: Date.now() + 60_000 }, durationMinutes: 30 });
+      const started = await f.api("POST", `/api/routines/${created.body.routine.id}/run`);
+      runId = started.body.run.id;
+      await expect.poll(async () => (await run()).threadId).toBeTruthy();
+      threadId = (await run()).threadId;
+    } else expect((await sendGoal(f, lead, prompt)).status).toBe(202);
+    await expect.poll(async () => existsSync(f.ready("worker")) && await card(), { timeout: 30_000 })
+      .toMatchObject({ status: "working", turnCount: 1, detailCode: "chat.notice.goalWaiting" });
+    if (mode === "stop") expect((await f.api("POST", `/api/bots/${lead.id}/interrupt`, { threadId })).status).toBe(200);
+    f.open("worker");
+    await expect.poll(async () => (await card()).status !== "working" && nothingLive(f).length === 0, { timeout: 30_000 }).toBe(true);
+    if (mode === "stop") {
+      expect(await card()).toMatchObject({ status: "stopped", turnCount: 1 });
+      expect(f.turns(lead.id).map((turn: Row) => turn.planKey)).toEqual(["delegate"]);
+      return;
+    }
+    await stream.until(frame => frame.kind === "runtime" && frame.event.threadId === threadId && frame.event.text === visibleReport);
+    const events = stream.frames.filter(frame => frame.kind === "runtime" && frame.event.threadId === threadId);
+    expect.soft(JSON.stringify(events)).not.toContain("openmaus-goal");
+    expect.soft(JSON.stringify(await f.messages(threadId))).not.toContain("openmaus-goal");
+    expect.soft(f.turns().map((turn: Row) => turn.planKey)).toEqual(["delegate", "verify", "resume"]);
+    expect.soft(await card()).toMatchObject({ status: "completed", turnCount: 1, detail: "Verified and delivered." });
+    if (runId) expect.soft(await run()).toMatchObject({ status: "completed", output: "Verified and delivered." });
+    expect(f.roots()).toMatchObject([{ status: "completed", executions: 2, result: visibleReport }]);
+  } finally {
+    stream.close();
+  }
+}), hostTimeout(90_000));
+
+it("a resumed continue replaces the pending instruction and the next delegation owns its own resume", () => scenario(async (f) => {
+  const mira = await f.bot("Mira", "Leadership");
+  const lead = (await f.bots()).find((bot: Row) => bot.id === f.clive.id);
+  const delegate = (message: string) => [{ arguments: { bot_ids: [mira.id], message } }];
+  f.script(lead.id,
+    { key: "first", match: ["Review the export"], steps: delegate("Check totals"), reply: goalNext(lead.id, "Old task") },
+    { key: "review", match: ["Totals verified"], reply: goalNext(lead.id, "Check the date instead") },
+    { key: "second", match: ["Your next step: Check the date instead"], steps: delegate("Confirm date"), reply: goalNext(lead.id, "Old task") },
+    { key: "finish", match: ["Date verified"], reply: `Both checks passed.\n${goalDone("Both verified.")}` },
+    { key: "stale", match: ["Your next step: Old task"], reply: goalDone("Stale.") });
+  f.script(mira.id, { key: "totals", match: ["Check totals"], reply: "Totals verified." },
+    { key: "date", match: ["Confirm date"], reply: "Date verified." });
+  expect((await sendGoal(f, lead, "Review the export")).status).toBe(202);
+  const card = async () => (await f.messages(lead.threadId)).find((m: Row) => m.goalRun).goalRun;
+  await expect.poll(async () => (await card()).status, { timeout: 30_000 }).toBe("completed");
+  expect(f.turns().map((turn: Row) => turn.planKey)).toEqual(["first", "totals", "review", "second", "date", "finish"]);
+  expect(await card()).toMatchObject({ turnCount: 2, detail: "Both verified." });
+  expect(f.roots().map((root: Row) => root.executions)).toEqual([2, 2]);
+}), hostTimeout(90_000));
 
 it("R9 does not rerun a one-on-one goal step after a restart: its goal run ended with the restart", () => scenario(async (f) => {
   const clive = (await f.bots()).find((bot: any) => bot.id === f.clive.id);

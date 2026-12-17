@@ -273,6 +273,14 @@ describe("search", () => {
   });
 });
 
+it("shows Voice in Simple and Advanced on a Mac that can hear with a local model, on this computer's own page only", () => {
+  expect(ids(fullContext({ voice: true }))).toEqual([...PLACE_PAGES, "features", "account", "plan", "app", "general", "voice", "appearance", "privacy"]);
+  expect(ids(fullContext({ voice: true, advanced: false }))).toContain("voice");
+  expect(ids(fullContext())).not.toContain("voice");
+  expect(ids(fullContext({ voice: true, here: false }))).not.toContain("voice");
+  expect(ids(fullContext({ voice: true, client: true }))).not.toContain("voice");
+});
+
 it("the boot-light page list names every Settings page and no other", () => {
   expect([...SETTINGS_PAGE_IDS].sort()).toEqual(SETTINGS_PAGES.map((page) => page.id).sort());
 });

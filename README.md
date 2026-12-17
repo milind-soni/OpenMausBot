@@ -72,6 +72,20 @@ Talk to them like contacts. Watch them work. Approve what matters.
 <br>
 <br>
 
+<sub>Ads MCP sponsor</sub>
+<br>
+<a href="https://adplug.app/?utm_source=MausBot&utm_medium=github&utm_campaign=partnership&utm_content=readme">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/sponsors/adplug-logo-white.svg">
+    <img src="docs/assets/sponsors/adplug-logo.svg" alt="AdPlug (adplug.app)" height="26">
+  </picture>
+</a>
+<br>
+<sub>Lets your bots audit your ad accounts and stage safe changes.</sub>
+
+<br>
+<br>
+
 <img src="docs/screenshots/hero.png" alt="OpenMausBot — a Telegram-style chat app where every chat is a real AI agent" width="900">
 
 </div>
@@ -94,8 +108,8 @@ already have:
   events live in `~/.openmausbot`, not a cloud.
 - **Agents with hands.** Each bot can use a cloud Linux desktop, an isolated Local VM, or—where the platform
   safety boundary is currently certified—your own computer, plus 500+ apps through Composio. Host control is
-  available on macOS and Ubuntu Xorg after explicit opt-in. Ubuntu Wayland host control remains disabled while
-  issue #345 is resolved.
+  available on macOS and Windows x64; Ubuntu Xorg needs explicit opt-in. Ubuntu Wayland host control remains
+  disabled while issue #345 is resolved.
 
 ## The open-source alternative to Grok Bot, Muse, dots and Cue
 
@@ -270,6 +284,7 @@ expressions · screenshots of the bot's work folded into the transcript.
 | **React + Vite + Tailwind CSS** | The chat app UI and its build |
 | **Boat** ([boat.dev](https://boat.dev)) | Each bot's cloud computer · our sponsor |
 | **ModelGo** ([modelgo.ai](https://modelgo.ai/?utm_source=openmausbot&utm_medium=sponsorship&utm_content=readme&campaign_id=openmausbot&ad_group_id=readme)) | One API key for every model · our inference provider sponsor |
+| **AdPlug** ([adplug.app](https://adplug.app/?utm_source=MausBot&utm_medium=github&utm_campaign=partnership&utm_content=readme)) | One connection for Google Ads, Meta Ads, LinkedIn Ads, Microsoft Ads and Reddit Ads · our ads MCP sponsor |
 | **Composio** | Connected apps — Gmail, Slack, GitHub, and more |
 | **Cua Driver** | Native computer use on your own machine |
 | **ElevenLabs · Fish Audio** | Hosted voices for bots that talk back |
@@ -480,8 +495,8 @@ see [Other model providers](apps/docs/content/docs/providers/model-providers.mdx
 ## Privacy
 
 Settings → Privacy starts with **Off the grid** (off by default, or `OMB_OFF_THE_GRID=1` on a server): on, MausBot sends
-nothing about you or how you use it. Under it are two switches, both on by default. **Share usage data and fetch website icons** sends anonymous
-product events, @devs bug reports and requests for icons the app does not ship; turning it off also asks Gemini CLI,
+nothing about you or how you use it. Under it are two switches, both on by default. **Share usage data** sends anonymous
+product events and @devs bug reports; turning it off also asks Gemini CLI,
 Qwen Code and Kimi CLI to turn off their own telemetry. **Daily check-in** sends one anonymous event a day so active installs can be counted. Never
 keys, names, addresses or conversations. On a server, `OMB_TELEMETRY=0` or `DO_NOT_TRACK=1` turns the first off for every
 page, and `OMB_DAILY_CHECKIN=0` the second. [`docs/analytics.md`](docs/analytics.md) lists everything each one sends and

@@ -2565,6 +2565,15 @@ describe("Store task usage", () => {
     const bot = store.createBot();
     expect(store.addTaskUsage(bot.id, "nope", { input: 1, output: 1, costUsd: null })).toBeNull();
   });
+
+  it("tracks cost-bearing turn billing and marks mixed when priced turns differ", () => {
+    const store = new Store(selection);
+    const bot = store.createBot();
+    expect(store.addTaskUsage(bot.id, bot.threadId, { input: 10, output: 1, costUsd: null, billing: "local" })?.billing).toBeUndefined();
+    expect(store.addTaskUsage(bot.id, bot.threadId, { input: 10, output: 1, costUsd: 0.05, billing: "metered" })?.billing).toBe("metered");
+    expect(store.addTaskUsage(bot.id, bot.threadId, { input: 10, output: 1, costUsd: null, billing: "local" })?.billing).toBe("metered");
+    expect(store.addTaskUsage(bot.id, bot.threadId, { input: 10, output: 1, costUsd: 0.02, billing: "local" })?.billing).toBe("mixed");
+  });
 });
 
 describe("Store askedAt from before builds kept it", () => {

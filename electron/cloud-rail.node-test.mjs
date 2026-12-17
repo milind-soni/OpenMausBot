@@ -190,6 +190,37 @@ test("a circle's click goes through main's list of what is being opened, the rai
   assert.deepEqual(sent, ["workspaces:changed"], "and only when it changed");
 });
 
+test("the menu bar's Server list opens a place the way its tab does: through main's list of what is being opened, and only a place main listed", async () => {
+  const asked = [], changes = [];
+  let listed = [{ id: "a", name: "Client A", color: null, kind: "cloud", opens: true }, { id: "pending:c-new", name: "New", color: null, kind: "cloud", opens: true, cloudId: "c-new" },
+    { id: "signed-in:s-mini", name: "Mac mini", color: null, kind: "server", opens: false }];
+  const installed = installCloudRail({ ipcMain: { handle: () => {} }, guard: handler => handler, trusted: () => true, places: () => listed,
+    open: async (id, stale) => { asked.push(["open", id, stale()]); return "opened"; }, openCloud: async id => { asked.push(["cloud", id]); return "screen"; },
+    add: { choices: () => ({ cloud: false, link: false, address: false }), run: () => {} }, account: () => null, clipboard: {}, targets: () => [],
+    ask: async (id, run) => { asked.push(["ask", id]); return run(() => false); }, listChanged: () => changes.push(listed.length) });
+  assert.equal(await installed.open("a"), "opened");
+  assert.deepEqual(asked, [["ask", "a"], ["open", "a", false]], "listed before main switches, as a tab's click is");
+  asked.length = 0;
+  assert.equal(await installed.open("pending:c-new"), "screen", "a Cloud still being made opens its own screen, as its tab does");
+  assert.deepEqual(asked, [["ask", "pending:c-new"], ["cloud", "c-new"]]);
+  assert.throws(() => installed.open("signed-in:s-mini"), /isn't here/, "nothing to open there");
+  assert.throws(() => installed.open("elsewhere"), /isn't here/);
+  installed.changed();
+  installed.changed();
+  assert.deepEqual(changes, [3], "the menu is built again when the list changed, and only then");
+  listed = listed.slice(0, 1);
+  installed.changed();
+  assert.deepEqual(changes, [3, 1]);
+});
+
+test("a Cloud the Admin lists as offline is marked before any click; one that is only asleep, or running, is not", () => {
+  const power = { state: "asleep", since: 1_761_000_000_000, sleeps: true };
+  const clouds = parseCloudList([PRIMARY, entry({ status: "offline" }), entry({ id: "c-team", name: "Acme", color: "amber", teamId: "team-acme", role: "member", origin: TEAM, power })]);
+  const places = railPlaces({ saved: saved(), home: HOME, mine: HOME, state: session({ clouds }) });
+  assert.deepEqual(places.map(place => [place.id, place.offline ?? false]), [["home", false], ["a", true], ["acme", false], ["vps", false]]);
+  assert.equal(places.find(place => place.id === "a").server, undefined, "a Cloud, not a server of the person's own");
+});
+
 test("Settings → Servers on this computer's own page looks a server up and connects to it; a page main doesn't vouch for can't", () => {
   const r = rail();
   r.w.lists = false;
@@ -510,6 +541,15 @@ test("workspaces of this computer's own with names: first after My Cloud is home
   assert.equal(inWork[0].settling, "Juno", "This computer opens once Juno, in Work, finishes");
 });
 
+test("the circle whose server installs a restored backup says so, This computer's included", () => {
+  const local = { activeId: "local", environments: [] };
+  const profiles = [{ id: "work", name: "Work", color: null, swatch: null, active: true }];
+  const restoring = (id) => railPlaces({ saved: local, home: null, state: null, profiles, restoring: id }).filter(place => place.restoring).map(place => place.id);
+  assert.deepEqual(restoring("local"), ["local"]);
+  assert.deepEqual(restoring("profile:work"), ["profile:work"]);
+  assert.deepEqual(restoring(null), []);
+});
+
 test("clicking This computer again while Work is busy opens it immediately", async (t) => {
   let running = "work", busy = true;
   const wait = Promise.withResolvers();
@@ -608,4 +648,23 @@ test("a server saved by hand says why it can't be used, as a code, once this com
   assert.equal(removed.reach, "access-removed");
   assert.equal(removed.offline, undefined, "it answers; only its sign-in ended");
   assert.equal(railPlaces({ saved: saved(), home: HOME, mine: HOME, state: session() }).find(place => place.id === "vps").reach, undefined, "nothing checked yet, nothing said");
+});
+
+test("the add sheet's trials are the Admin's word on adding: a team plan's as its session says, none on a plan of one's own, nothing said of a team plan an older Admin doesn't name", () => {
+  const pro = { tier: "pro", label: "Pro", amount: 4900 }, team = { tier: "team", label: "Team", amount: 4000 }, business = { tier: "business", label: "Business", amount: 9900 };
+  const offer = (...plans) => ({ recommended: "pro", plans });
+  const plans = (addCloud, given) => addCloudView(session(addCloud ? { addCloud } : {}), given).offer.plans;
+  // Its Cloud on: the offer is the public one, every trial removed; the Admin says Team's first-team trial (and Business's used up).
+  assert.deepEqual(plans({ canAdd: true, trialDays: { team: 1, business: 0 } }, offer(pro, team, business)), [pro, { ...team, trialDays: 1 }, business]);
+  // A first Cloud's offer (an ended Cloud's session) says 7 days on every plan; adding one starts none of them: none is said,
+  // so today's charge is, on Pro too; Business, which the Admin doesn't name, says neither.
+  assert.deepEqual(plans({ canAdd: true, trialDays: { team: 0 } }, offer({ ...pro, trialDays: 7 }, { ...team, trialDays: 7 }, { ...business, trialDays: 7 })),
+    [pro, team, { ...business, trialUnknown: true }]);
+  assert.deepEqual(plans({ canAdd: true, trialDays: {} }, offer(team)), [{ ...team, trialUnknown: true }]);
+  assert.deepEqual(plans({ canAdd: false, blocked: "cap", trialDays: { team: 3 } }, offer(team)), [{ ...team, trialDays: 3 }]);
+  // An older Admin, or a word this app doesn't know: a team plan's trial and today's charge are not known, so neither is said;
+  // a plan of one's own still has no trial.
+  assert.deepEqual(plans(null, offer({ ...pro, trialDays: 7 }, { ...team, trialDays: 1 })), [pro, { ...team, trialUnknown: true }]);
+  assert.deepEqual(plans({ canAdd: true }, offer(team)), [{ ...team, trialUnknown: true }]);
+  assert.equal(addCloudView(session(), null).offer, null);
 });

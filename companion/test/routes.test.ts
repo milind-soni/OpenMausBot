@@ -132,6 +132,7 @@ describe("what the app may do", () => {
     ["POST", "/api/threads/th_1/respond"],
     ["GET", "/api/search"],
     ["GET", "/api/bots/bot_123/skills"],
+    ["GET", "/api/bots/bot_123/quick-actions"],
     ["POST", "/api/attachments"],
     ["GET", "/api/attachments/avatar-123.webp"],
     ["GET", "/api/attachments/voice-note-1.mp3"],
@@ -178,6 +179,8 @@ describe("what the app may do", () => {
     ["POST", "/api/logins"],
     ["PATCH", "/api/logins/9e8d7c6b-5a49-4382-a716-f5e4d3c2b1a0"],
     ["DELETE", "/api/logins/9e8d7c6b-5a49-4382-a716-f5e4d3c2b1a0"],
+    ["POST", "/api/suggested-reply"],
+    ["GET", "/api/suggested-reply"],
   ];
 
   for (const [method, path] of calls) {
@@ -186,6 +189,11 @@ describe("what the app may do", () => {
 });
 
 describe("what it may not", () => {
+  it("opens next-message suggestions only to their GET and POST", () => {
+    expect(ask("PUT", "/api/suggested-reply")).not.toBeNull();
+    expect(ask("POST", "/api/suggested-reply/x")).not.toBeNull();
+  });
+
   it("never opens a password manager's items or a login's fill to a phone", () => {
     expect(ask("PATCH", "/api/logins/1password/items/v/i")).not.toBeNull();
     expect(ask("GET", "/api/vault/secrets/3f2b8c1e-5d4a-4e6f-9a7b-1c2d3e4f5a6b")).not.toBeNull();
@@ -297,6 +305,20 @@ describe("what it may not", () => {
       ["GET", "/api/bots/bot_123/../skills"],
       ["GET", "/api/skills"],
       ["POST", "/api/skills/library"],
+    ] as Array<[string, string]>) {
+      expect(allowed(method, path), `${method} ${path}`).toBe(false);
+    }
+  });
+
+  it("reads a bot's quick actions and nothing else under them", () => {
+    expect(ask("GET", "/api/bots/bot_123/quick-actions", false)?.status).toBe(401);
+    for (const [method, path] of [
+      ["POST", "/api/bots/bot_123/quick-actions"],
+      ["PUT", "/api/bots/bot_123/quick-actions"],
+      ["DELETE", "/api/bots/bot_123/quick-actions"],
+      ["GET", "/api/bots/bot_123/quick-actions/0"],
+      ["GET", "/api/bots/bot_123/../quick-actions"],
+      ["GET", "/api/quick-actions"],
     ] as Array<[string, string]>) {
       expect(allowed(method, path), `${method} ${path}`).toBe(false);
     }
@@ -567,6 +589,21 @@ describe("what it may not", () => {
       ["GET", "/api/local-apps/la_ABCDEFGHijklmn_-/app/../../config"],
       ["GET", "/api/published-apps/framing"],
       ["POST", "/api/published-apps/delete"],
+    ] as const) expect(allowed(method, path), `${method} ${path}`).toBe(false);
+  });
+
+  it("lists pinned home-screen widgets and removes one, and pins none", () => {
+    expect(allowed("GET", "/api/home-widgets")).toBe(true);
+    expect(allowed("DELETE", "/api/home-widgets/hwAbC123xyz0987654")).toBe(true);
+    for (const [method, path] of [
+      ["POST", "/api/home-widgets"],
+      ["GET", "/api/home-widgets/hwAbC123xyz0987654"],
+      ["PATCH", "/api/home-widgets/hwAbC123xyz0987654"],
+      ["DELETE", "/api/home-widgets"],
+      ["DELETE", "/api/home-widgets/hw-short"],
+      ["DELETE", "/api/home-widgets/hwAbC123/../../config"],
+      ["POST", "/api/internal/home-widgets/pin"],
+      ["POST", "/api/internal/home-widgets/unpin"],
     ] as const) expect(allowed(method, path), `${method} ${path}`).toBe(false);
   });
 

@@ -35,7 +35,7 @@ afterAll(() => waitForExit(child, { signal: "SIGINT", graceMs: 30_000 }));
   // The shared harness lacks select/fill verbs. Drive native controls through
   // DOM input/change events; all saves and reads still use the real renderer.
   const fill = (selector: string, value: string) => evaluate(`(() => { const field = document.querySelector(${JSON.stringify(selector)}); const prototype = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype; Object.getOwnPropertyDescriptor(prototype, 'value').set.call(field, ${JSON.stringify(value)}); field.dispatchEvent(new Event('input', { bubbles: true })); return field.value; })()`);
-  const select = (label: string, value: string) => evaluate(`(() => { const field = document.querySelector('select[aria-label=${JSON.stringify(label)}]') ?? [...document.querySelectorAll('label')].find(label => label.firstElementChild?.textContent === ${JSON.stringify(label)})?.control; field.value = ${JSON.stringify(value)}; field.dispatchEvent(new Event('change', { bubbles: true })); return field.value; })()`);
+  const select = (label: string, value: string) => evaluate(`(() => { const field = document.querySelector('select[aria-label=${JSON.stringify(label)}]') ?? [...document.querySelectorAll('label')].find(label => label.firstElementChild?.textContent === ${JSON.stringify(label)})?.querySelector('select'); field.value = ${JSON.stringify(value)}; field.dispatchEvent(new Event('change', { bubbles: true })); return field.value; })()`);
   const routines = async (): Promise<Routine[]> => (await fetch(`${fixture.url}/api/routines`).then(response => response.json())).routines;
   const repeatOptions = () => evaluate("[...document.querySelector('select[aria-label=Repeat]').options].map(option => option.value)");
   const openOverlap = () => evaluate(`(() => {
@@ -49,7 +49,7 @@ afterAll(() => waitForExit(child, { signal: "SIGINT", graceMs: 30_000 }));
   const startupBox = `document.querySelector('input[aria-label="Also run when MausBot starts"]')`;
 
   const title = 'input[placeholder="What should happen?"]';
-  const newButton = "[...document.querySelectorAll('main header button')].find(button => button.textContent === 'New')";
+  const newButton = "[...document.querySelectorAll('main button')].find(button => button.textContent === 'New')";
   await click("Automations");
   await expect.poll(() => evaluate(`Boolean(${newButton})`)).toBe(true);
   await evaluate(`${newButton}.click()`);
@@ -92,7 +92,9 @@ afterAll(() => waitForExit(child, { signal: "SIGINT", graceMs: 30_000 }));
   await expect.poll(routines).toHaveLength(1);
   const monthly = (await routines())[0];
   expect(monthly).toMatchObject({ name: "Monthly close", overlap: "queue", runOnStartup: true, prompt: "Summarize this fixture only.", schedule: { type: "cron", expression: "0 9 L * *", timeZone: "UTC" } });
-  await click("Monthly close");
+  await expect.poll(() => evaluate(`Boolean(document.querySelector('li[data-automation="${monthly.id}"] button'))`), { timeout: 10_000 }).toBe(true);
+  await evaluate(`document.querySelector('li[data-automation="${monthly.id}"] button').focus()`);
+  await ui("press", "--keys", "Enter");
   await click("Edit");
   expect(await evaluate("document.querySelector('select[aria-label=Repeat]').value")).toBe("monthly");
   expect(await evaluate('document.querySelector(\'select[aria-label="If the previous run is still working"]\').value')).toBe("queue");
@@ -113,7 +115,8 @@ afterAll(() => waitForExit(child, { signal: "SIGINT", graceMs: 30_000 }));
   expect(response.status).toBe(201);
   const custom = (await response.json()).routine;
   await expect.poll(() => evaluate(`document.querySelector('li[data-automation="${custom.id}"]')?.dataset.automationStatus`)).toBe("paused");
-  await click("Business-hours report");
+  await evaluate(`document.querySelector('li[data-automation="${custom.id}"] button').focus()`);
+  await ui("press", "--keys", "Enter");
   await click("Edit");
   expect(await evaluate("document.querySelector('select[aria-label=Repeat]').value")).toBe("cron");
   expect(await evaluate('document.querySelector(\'input[list="routine-time-zones"]\').value')).toBe("America/New_York");
