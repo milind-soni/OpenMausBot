@@ -49,8 +49,8 @@ export interface RunComputerGateDeps<R extends RunLike = RunLike> {
 }
 
 /** The line for a run whose computer did not wake, by why (boat-wake-reason.ts); null when the run starts all the same (the
- * computer is gone: its turn makes a new one). A plan's own limit a later try this hour would meet too (its hours, its
- * computers at once, use it cannot check) is said as that limit and not tried again; a refusal a later try would meet too
+ * computer is gone: its turn makes a new one). A plan's own limit is said as that limit: its hours are not tried again,
+ * its computers all in use or its use not checkable are, minutes later (RUN_WAKE_PASSING_LIMITS); a refusal a later try would meet too
  * (a rejected key, a subscription that ended, a computer the provider cannot resume as it is) is the provider's refusal;
  * anything that may pass (a computer still stopping or asleep, a relay or provider that did not answer, starts made too
  * often) is "did not wake", which is tried again a few minutes later (routine-wake-retry.ts). */
@@ -59,8 +59,7 @@ function wakeLine(result: Extract<WakeResult, { ok: false }>): string | null {
   const { reason, retry } = result.verdict;
   if (reason === "gone") return null;
   if (reason === "plan_hours" || reason === "plan_computers" || reason === "usage_unknown") {
-    // The limit's own numbers when the refusal carried them; else the limit alone (a take-back refused by it, say). Either
-    // way not tried again: the limit holds for the next try too.
+    // The limit's own numbers when the refusal carried them; else the limit alone (a take-back refused by it, say).
     const found = result.error as { boatLimit?: unknown; message?: unknown } | undefined;
     const limit = cloudLimitFromBody(found?.boatLimit) ?? { reason: PLAN_LIMIT[reason] };
     return runWakeLimitedLine(cloudLimitSentence({ message: typeof found?.message === "string" ? found.message : "", limit }) ?? "");

@@ -75,6 +75,24 @@ describe("waiting for a cloud computer to wake, and what a wait that did not wak
     expect(wakeMissOf(BOX, Date.now() + 1)).toBeNull();
   });
 
+  it("takes back in a wait shorter than a minute by its last read but one, and at once when the relay says it has been stopping for long", async () => {
+    const short = provider(["archiving"]);
+    await waited(waitForReady(short.deps, BOX, 30_000));
+    expect(short.seen.resumes).toBe(1);
+
+    const since = new Date(Date.now() - 60 * 60_000).toISOString();
+    const relay = provider(["archiving"]);
+    const read = relay.deps.read;
+    relay.deps.read = async (path, init) => {
+      const answer = await read(path, init);
+      return path.endsWith("/resume") ? answer : { ...answer, body: { ...answer.body, sandbox: { ...answer.body.sandbox, stateSince: since } } };
+    };
+    await waited(waitForReady(relay.deps, BOX, 10_000));
+    expect(relay.seen.resumes).toBe(1);
+    expect(wakeMissOf(BOX)).toMatchObject({ takeBack: true, stateSince: Date.parse(since) });
+    expect(wakeMissOf(BOX)!.stateMs).toBeGreaterThanOrEqual(60 * 60_000);
+  });
+
   it("sends no resume once the wait is no longer wanted, and counts a resume that got no answer", async () => {
     const stop = new AbortController();
     const { deps, seen } = provider(["archiving"]);

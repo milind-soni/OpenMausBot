@@ -6,7 +6,8 @@
 //
 // A computer the provider reads `archiving` used to be read until the budget ran out, with no resume ever sent: one that
 // stays `archiving` (its archive never finishes) never woke, and no wake request reached the Cloud's relay at all. Once it
-// has read `archiving` for ARCHIVING_TAKE_BACK_MS in one wait, one resume is sent, as the browser sandbox's own wait does
+// has read `archiving` for ARCHIVING_TAKE_BACK_MS (or, in a wait shorter than that, by its last read but one; or since the
+// relay first saw it so, its `stateSince`, across waits), one resume is sent, as the browser sandbox's own wait does
 // for a sandbox still stopping (cloud-browser/remote.ts); never more than one per wait, since the provider counts every
 // resume as a start. Its answer never ends the wait: a refusal of it is recorded and the wait goes on as before.
 
@@ -26,8 +27,10 @@ export interface WakeMiss {
   at: number;
   /** The provider's state at the wait's last read that gave one; null when none did. */
   state: string | null;
-  /** How long, in this wait, the reads gave that state without a change. */
+  /** How long the reads gave that state without a change: in this wait, or since the relay first saw it so (`stateSince`). */
   stateMs: number;
+  /** Since when the relay has seen that state, when it said (Cloud relays since 16 Dec 2026). */
+  stateSince?: number;
   /** Resumes sent in this wait (`takeBack`: one for a computer still `archiving`), and the last one's answer. */
   resumes: number;
   takeBack?: true;
@@ -128,6 +131,8 @@ export function describeWakeMiss(miss: WakeMiss | null): string {
 export async function waitForReady(deps: WaitForReadyDeps, boxId: string, budgetMs: number) {
   deps.fence();
   const began = Date.now(), deadline = began + budgetMs;
+  // A wait shorter than the take-back's minute (a team computer's, a command's) takes back by its last read but one.
+  const takeBackAfter = Math.min(ARCHIVING_TAKE_BACK_MS, Math.max(0, budgetMs - 2 * POLL_MS));
   const untilDeadline = () => AbortSignal.timeout(Math.max(1, deadline - Date.now()));
   const outOfTime = (error: unknown) => error instanceof Error && error.name === "TimeoutError";
   const miss: WakeMiss = { boxId, began, at: began, state: null, stateMs: 0, resumes: 0 };
@@ -154,12 +159,15 @@ export async function waitForReady(deps: WaitForReadyDeps, boxId: string, budget
       const state = body?.sandbox?.state;
       if (READY.has(state)) { misses.delete(boxId); return noteDeadline(body.sandbox); }
       if (typeof state === "string" && state !== miss.state) { miss.state = state; stateSince = Date.now(); }
+      // The relay's own sighting carries across waits and restarts: a computer stopping for an hour is not a minute old here.
+      const seenSince = typeof body?.sandbox?.stateSince === "string" ? Date.parse(body.sandbox.stateSince) : NaN;
+      if (Number.isFinite(seenSince) && seenSince <= Date.now()) { miss.stateSince = seenSince; stateSince = Math.min(stateSince, seenSince); }
       miss.stateMs = Date.now() - stateSince;
       if (TERMINAL.has(state)) { miss.at = Date.now(); keep(miss); return null; }
       // Boat: an archived sandbox is resumed; one still archiving only once it stayed so (above); 409 races a wake under way.
       if (deps.signal?.aborted) break;
       if (state === "archived") await resume(false);
-      else if (state === "archiving" && !miss.takeBack && miss.stateMs >= ARCHIVING_TAKE_BACK_MS) await resume(true);
+      else if (state === "archiving" && !miss.takeBack && miss.stateMs >= takeBackAfter) await resume(true);
       await new Promise((r) => setTimeout(r, Math.min(POLL_MS, Math.max(0, deadline - Date.now()))));
     }
   } catch (error) {

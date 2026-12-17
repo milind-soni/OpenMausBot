@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { RUN_COMPUTER_LINES, runWakeLimitedLine, type CloudComputerRecoveryState } from "../../shared/cloud-computer-recovery.ts";
+import { RUN_COMPUTER_LINES, RUN_WAKE_PASSING_LIMITS, runWakeLimitedLine, type CloudComputerRecoveryState } from "../../shared/cloud-computer-recovery.ts";
 import type { BoatAnswer } from "../boat-ready.ts";
 import type { RecoveryVerdict } from "../boat-recovery.ts";
 import type { WakeMiss } from "../boat-wake.ts";
@@ -305,6 +305,9 @@ describe("a run whose cloud computer did not wake, by why", () => {
     expect(line).toBe("The cloud computer did not wake, so this run did not start. This Cloud's cloud computer hours for this month are used up; they reset on 1 January.");
     await expect(gateWith(wakeWith(async () => { throw refusal(429, body); })).prepare(RUN)).resolves.toBe(line);
     await expect(gateWith(wakeWith(async () => { throw refusal(429, { ...body, wake: { reason: "plan_hours", retry: "later", newComputerHelps: false } }); })).prepare(RUN)).resolves.toBe(line);
+    // The plan's computers all in use, or its use not checkable: said as that limit, and tried again (RUN_WAKE_PASSING_LIMITS).
+    await expect(gateWith(wakeWith(async () => { throw refusal(429, { code: "limit_reached", reason: "at_once", plan: "Personal", limit: 1, used: 1 }); })).prepare(RUN)).resolves.toBe(RUN_WAKE_PASSING_LIMITS[0]);
+    await expect(gateWith(wakeWith(async () => { throw refusal(503, { code: "usage_unavailable", reason: "usage_unavailable" }); })).prepare(RUN)).resolves.toBe(RUN_WAKE_PASSING_LIMITS[1]);
     // Starts made too often lift in minutes: the plain line, which is tried again.
     await expect(gateWith(wakeWith(async () => { throw refusal(429, { code: "limit_reached", reason: "too_many_starts", window: "minute" }); })).prepare(RUN)).resolves.toBe(RUN_COMPUTER_LINES.noWake);
   });

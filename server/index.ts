@@ -5744,7 +5744,8 @@ async function attachTeamBoat(computer: TeamComputerRecord, owner: TurnOwner, on
   await bindTurnComputer(owner, `computer:box:${machine.id}`, true);
   cloudComputerPower.attached(owner, ownerId);
   const action = boat.boatTurnLifecycleAction(typeof machine.state === "string" ? machine.state : null);
-  if (action === "wake") machine = await withinBudget(boat.readyBoat(cfg, ownerId), CLOUD_COMPUTER_START_BUDGET_MS, CLOUD_COMPUTER_DID_NOT_START);
+  // Through the lifecycle owner, as a bot's own computer: its typed reason, its record and the take-back of a stuck stop.
+  if (action === "wake") { const woken = await withinBudget(cloudComputerLifecycle.wake(ownerId, { id: String(machine.id), state: String(machine.state) }, CLOUD_COMPUTER_START_BUDGET_MS - 5_000), CLOUD_COMPUTER_START_BUDGET_MS, CLOUD_COMPUTER_DID_NOT_START); if (!woken.ok) { console.warn(`team cloud computer ${computer.id}: did not wake for a turn: ${woken.detail}`); if (woken.error !== undefined) throw woken.error; } machine = woken.ok ? woken.machine : null; }
   if (!machine || boat.boatTurnLifecycleAction(typeof machine.state === "string" ? machine.state : null) !== "attach") {
     throw new Error("The team computer is not ready; check it in the Team map");
   }

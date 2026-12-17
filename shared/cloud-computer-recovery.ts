@@ -125,6 +125,12 @@ export const RUN_COMPUTER_LINES = {
  * cannot check): that limit, worded as the bot hears it (cloudLimitSentence), after the line's start. Not tried again by
  * itself. Wording pending the owner's approval. */
 export const runWakeLimitedLine = (limit: string): string => `The cloud computer did not wake, so this run did not start. ${limit}`;
+/** The two plan limits that lift in minutes (the plan's computers all in use, its use not checkable for now), as the run
+ * says them (cloudLimitSentence has no numbers for either): such a run is tried again, as one that did not wake is. */
+export const RUN_WAKE_PASSING_LIMITS = [
+  runWakeLimitedLine("This Cloud already has as many cloud computers running as its plan allows."),
+  runWakeLimitedLine("Cloud computer use can't be checked right now."),
+] as const;
 
 /** The person's one line in the chat and the Inbox, by its language pack key; each takes the bot's `{name}`. */
 export const CLOUD_COMPUTER_PERSON_LINES = {
