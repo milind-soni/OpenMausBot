@@ -35,7 +35,7 @@ export function Switch({
     >
       <span
         className={cn(
-          "absolute rounded-full bg-white transition-[left] motion-reduce:transition-none",
+          "absolute rounded-full bg-white transition-[inset-inline-start] motion-reduce:transition-none",
           compact ? "top-0.5 size-3" : "top-[3px] size-[18px]",
           checked ? (compact ? "start-3.5" : "start-[21px]") : (compact ? "start-0.5" : "start-[3px]"),
         )}
@@ -138,7 +138,7 @@ export function SettingRow({
             {quiet && <div data-settings-reason="" className="mt-1 text-[12px] leading-4 text-ink-secondary">{inert}</div>}
           </div>
           {children != null && children !== false && (
-            <div data-settings-control="" className={cn("ms-auto flex shrink-0 items-center gap-2 self-center", CONTROL_FIT, quiet && "pointer-events-none opacity-40")} {...(quiet ? { inert: true } : {})}>{children}</div>
+            <div data-settings-control="" className={cn("ms-auto flex min-w-0 max-w-full shrink-0 flex-wrap items-center gap-2 self-center", CONTROL_FIT, quiet && "pointer-events-none opacity-40")} {...(quiet ? { inert: true } : {})}>{children}</div>
           )}
         </div>
       </div>
@@ -183,7 +183,7 @@ export function SettingsGroup({ label, block, actions, footnote, description, ch
               card follows 8 below (§6.4's section description: the one place a section says more than its title). */}
           <div className="flex min-h-7 items-center justify-between gap-3">
             {label && <h3 id={labelId} className="min-w-0 text-[13px] font-medium leading-[18px] text-ink">{label}</h3>}
-            {actions && <div data-settings-actions="" className="ms-auto flex shrink-0 items-center gap-2">{actions}</div>}
+            {actions && <div data-settings-actions="" className="ms-auto flex min-w-0 max-w-full shrink-0 flex-wrap items-center gap-2">{actions}</div>}
           </div>
           {description && <p className="text-[13px] leading-[18px] text-ink-secondary">{description}</p>}
         </div>
@@ -204,7 +204,7 @@ export function SettingsRows({ children, icons = false, selectWidth }: { childre
 /** The last line of a card holding a small form (a backup model, a key): its status on the left, Save on the right. */
 export function SettingsFormFoot({ status, children }: { status?: ReactNode; children: ReactNode }) {
   return (
-    <div data-settings-form-foot="" className="flex min-h-11 items-center justify-end gap-3 px-4 py-2">
+    <div data-settings-form-foot="" className="flex min-h-11 flex-wrap items-center justify-end gap-3 px-4 py-2">
       {status && <div className="me-auto min-w-0 text-[12px] leading-4 text-ink-secondary">{status}</div>}
       {children}
     </div>
@@ -225,17 +225,17 @@ export function SettingsLinkRow({ title, subtitle, value, badge, leading, extern
 }) {
   return (
     <button type="button" onClick={onClick} {...data}
-      className="group flex min-h-11 w-full cursor-pointer items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-menu-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus motion-reduce:transition-none">
+      className="group flex min-h-11 w-full cursor-pointer items-center gap-3 px-4 py-3 text-start transition-colors hover:bg-menu-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus motion-reduce:transition-none">
       {leading !== undefined && <span data-settings-slot="" className={SLOT}>{leading}</span>}
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="text-[14px] leading-5 text-ink">{title}</span>
         {subtitle && <span className="text-[13px] leading-[18px] text-pretty text-ink-secondary">{subtitle}</span>}
       </span>
-      <span className="ms-3 flex shrink-0 items-center gap-1.5 text-[13px] leading-5 text-ink-secondary">
+      <span className="ms-3 flex min-w-0 max-w-[50%] shrink-0 items-center gap-1.5 text-[13px] leading-5 text-ink-secondary">
         {badge}
-        {value}
-        {external ? <ArrowUpRight size={12} aria-hidden="true" className="text-ink-tertiary" />
-          : <ChevronRight size={14} aria-hidden="true" className="-mr-1 text-ink-tertiary rtl:-scale-x-100" />}
+        {typeof value === "string" ? <span className="truncate" title={value}>{value}</span> : value}
+        {external ? <ArrowUpRight size={12} aria-hidden="true" className="shrink-0 text-ink-tertiary" />
+          : <ChevronRight size={14} aria-hidden="true" className="-me-1 shrink-0 text-ink-tertiary rtl:-scale-x-100" />}
       </span>
     </button>
   );
@@ -256,15 +256,15 @@ export function SettingsFoldRow({ id, title, subtitle, value, leading, open, onT
   return <>
     <div data-settings-disclosure={id} data-settings-fold="">
       <button type="button" aria-expanded={open} onClick={onToggle}
-        className="group flex min-h-11 w-full cursor-pointer items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-menu-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus motion-reduce:transition-none">
+        className="group flex min-h-11 w-full cursor-pointer items-center gap-3 px-4 py-3 text-start transition-colors hover:bg-menu-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus motion-reduce:transition-none">
         {leading !== undefined && <span data-settings-slot="" className={SLOT}>{leading}</span>}
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="text-[14px] leading-5 text-ink">{title}</span>
           {subtitle && <span className="text-[13px] leading-[18px] text-pretty text-ink-secondary">{subtitle}</span>}
         </span>
-        <span className="ms-3 flex shrink-0 items-center gap-1.5 text-[13px] leading-5 text-ink-secondary">
-          {value}
-          <ChevronRight size={14} aria-hidden="true" className={cn("-mr-1 text-ink-tertiary transition-transform duration-150 motion-reduce:transition-none rtl:-scale-x-100", open && "rotate-90")} />
+        <span className="ms-3 flex min-w-0 max-w-[50%] shrink-0 items-center gap-1.5 text-[13px] leading-5 text-ink-secondary">
+          {typeof value === "string" ? <span className="truncate" title={value}>{value}</span> : value}
+          <ChevronRight size={14} aria-hidden="true" className={cn("-me-1 shrink-0 text-ink-tertiary transition-transform duration-150 motion-reduce:transition-none rtl:-scale-x-100", open && "rotate-90")} />
         </span>
       </button>
     </div>
@@ -325,17 +325,36 @@ export function SettingsField({ label, children, hint }: { label: ReactNode; chi
  * screens, which drew fields heavier than the cards and dividers around them. Keyboard focus is the 2 px ring. */
 export const FIELD_EDGE = "border-0 shadow-[inset_0_0_0_0.5px_var(--settings-edge,var(--color-hairline))]";
 export const SETTINGS_INPUT = `h-8 w-full rounded-lg ${FIELD_EDGE} bg-app px-2 text-[13px] leading-5 text-ink outline-none placeholder:text-ink-tertiary focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-focus disabled:opacity-40`;
-export const SETTINGS_INLINE_INPUT = `h-7 w-20 rounded-lg ${FIELD_EDGE} bg-app px-2 text-right text-[13px] leading-5 tabular-nums text-ink outline-none focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-focus disabled:opacity-40`;
+export const SETTINGS_INLINE_INPUT = `h-7 w-20 rounded-lg ${FIELD_EDGE} bg-app px-2 text-end text-[13px] leading-5 tabular-nums text-ink outline-none focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-focus disabled:opacity-40`;
 
 /** The one segmented control: a 28 px pill track; the chosen part is a card-coloured pill with an edge. */
 export function Segmented<T extends string>({ value, options, onChange, label, disabled = false }: {
   value: T; options: Array<{ value: T; label: string }>; onChange: (value: T) => void; label: string; disabled?: boolean;
 }) {
+  const [focused, setFocused] = useState<T | null>(null);
+  const activeIndex = Math.max(0, options.findIndex((option) => option.value === value));
   return (
-    <div role="radiogroup" aria-label={label} aria-disabled={disabled || undefined} data-settings-segmented="" className={cn("inline-flex h-7 items-center rounded-full bg-ink/[0.05] p-0.5", disabled && "opacity-40")}>
-      {options.map((option) => (
-        <button key={option.value} type="button" role="radio" aria-checked={value === option.value} disabled={disabled} onClick={() => onChange(option.value)}
-          className={cn("h-6 cursor-pointer rounded-full disabled:cursor-default px-3 text-[13px] leading-5 transition-colors focus-visible:outline-2 focus-visible:outline-focus",
+    <div role="radiogroup" aria-label={label} aria-disabled={disabled || undefined} data-settings-segmented="" className={cn("inline-flex min-h-7 max-w-full items-stretch rounded-full bg-ink/[0.05] p-0.5", disabled && "opacity-40")}>
+      {options.map((option, index) => (
+        <button key={option.value} type="button" role="radio" aria-checked={value === option.value}
+          disabled={disabled && focused !== option.value} aria-disabled={disabled || undefined}
+          onFocus={() => setFocused(option.value)} onBlur={() => setFocused(null)}
+          onClick={() => { if (!disabled) onChange(option.value); }}
+          tabIndex={!disabled && index === activeIndex ? 0 : -1}
+          onKeyDown={(event) => {
+            if (disabled) return;
+            const rtl = getComputedStyle(event.currentTarget).direction === "rtl";
+            const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1
+              : event.key === "ArrowRight" ? (rtl ? -1 : 1) : event.key === "ArrowLeft" ? (rtl ? 1 : -1) : 0;
+            const next = event.key === "Home" ? 0 : event.key === "End" ? options.length - 1
+              : step ? (index + step + options.length) % options.length : -1;
+            if (next < 0) return;
+            event.preventDefault();
+            onChange(options[next]!.value);
+            event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="radio"]')[next]?.focus();
+          }}
+          title={option.label}
+          className={cn("min-h-6 min-w-0 cursor-pointer rounded-full [overflow-wrap:anywhere] aria-disabled:cursor-default px-3 @max-[320px]/rows:px-2 text-[13px] leading-5 transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-focus",
             value === option.value ? "bg-menu font-medium text-ink shadow-[inset_0_0_0_0.5px_var(--settings-edge)]" : "text-ink-secondary hover:text-ink")}>
           {option.label}
         </button>

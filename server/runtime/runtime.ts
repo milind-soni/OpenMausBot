@@ -3,14 +3,15 @@ import { randomUUID } from "node:crypto";
 import { redactSecretsInText } from "../../shared/redact.ts";
 
 import { hostFaultOf, retryCannotFix } from "../host-fault.ts";
-import { composeEnvelope } from "./envelope.ts";
+import { prepareDispatch } from "./dispatch-input.ts";
+import { awaitingReview, readyReviews, resultReady, reviewsIndependently } from "./independent-review.ts";
 import { assignmentLevel } from "./level.ts";
 import { requesterDecides } from "./questions.ts";
 import type { RuntimeStore } from "./store.ts";
-import { answersSender, asking, awaited, childrenSince, settledSince, clip, continuations, CUT_TWICE, duration, isTerminal, loopStop, nextGuard, outwardDetail, ownsConversation, ownThread, path, restartNote, wakeOwner } from "./tree.ts";
+import { answersSender, asking, awaited, childrenSince, settledSince, clip, continuations, CUT_TWICE, duration, isTerminal, loopStop, nextGuard, outwardDetail, ownsConversation, ownThread, path, wakeOwner } from "./tree.ts";
 import { DEFAULT_LIMITS, STOPPED_BEFORE_RESUME, STOPPED_BEFORE_START, STOPPED_BY_USER, STOPPED_WITH_REQUEST, type Answerer, type Assignment, type Assignee, type Clock, type EndResult, type EnqueueRequest, type EnqueueResult, type EnvelopeNames,
   type EventKind, type InboxItem, type InboxKind, type Level, type Limits, type LiveEdge, type Origin, type Outcome, type Owner,
-  type Reply, type Requester, type RunInput, type RunResult, type StatusView, type TurnRunner } from "./types.ts";
+  type Reply, type Requester, type RunResult, type StatusView, type TurnRunner } from "./types.ts";
 
 export interface RuntimeOptions {
   /** Default: Date.now and performance.now. */
@@ -67,25 +68,6 @@ const defaultClock: Clock = { now: () => Date.now(), monotonic: () => performanc
 interface LiveTurn { controller: AbortController; rootId: string; activeAt: number; interruption: boolean; carried: ReadonlySet<string> }
 
 type TerminalStatus = "completed" | "failed" | "cancelled";
-
-function independentWork(a: Assignment): boolean {
-  return a.independent === true && a.mode === "work" && a.reply === "resume" && a.fanOut === undefined
-    && a.assignee.destination.groupId === undefined;
-}
-
-function reviewsIndependently(a: Assignment, work: readonly Assignment[]): boolean {
-  return a.parentId === undefined && a.assignee.destination.groupId === undefined && a.origin.kind === "person"
-    && a.requester.kind === "person" && a.requester.chief === true && a.reply === "resume" && a.goalRunId === undefined
-    && work.some(independentWork);
-}
-
-const resultReady = (a: Assignment): boolean => isTerminal(a) && a.reportedAt !== undefined;
-const awaitingReview = (a: Assignment): boolean => a.delivered === undefined && !(a.status === "completed" && a.statusOnly);
-function readyReviews(work: readonly Assignment[]): Assignment[] {
-  const ready = work.filter(a => resultReady(a) && awaitingReview(a));
-  const first = ready.find(independentWork);
-  return first ? [first] : work.every(resultReady) ? ready : [];
-}
 
 /** Work nobody is waiting on (a routine's, a webhook's): the caps that only failures in a row or a total can end apply to
  * it alone. A person's request always gets its requester's turn to react. */
@@ -471,64 +453,15 @@ export class Runtime {
     const now = this.clock.now();
     const root = n.parentId ? this.store.get(n.rootId) : n;
     if (!root) { this.log(`dispatch(${n.id}): root ${n.rootId} is missing`); return false; }
-    let input: RunInput;
-    let delivered: string[];
-    let carrying: string[];
-    let carried: Set<string>;
-    let reported: Assignment[];
-    let interruption: boolean;
-    let reviewingReports: string[] | undefined;
+    let prepared: ReturnType<typeof prepareDispatch>;
     try {
-      if (n.pendingAmendments?.length) {
-        n.amendments = [...n.amendments ?? [], ...n.pendingAmendments];
-        delete n.pendingAmendments;
-      }
-      const children = this.store.children(n.id);
-      const work = awaited(children);
-      const independent = reviewsIndependently(n, work);
-      const activeReports = n.reviewingReports;
-      // The regular joined review re-reads its results; independent reviews get only their own reports.
-      const settled = independent
-        ? activeReports ? work.filter(c => activeReports.includes(c.id) && isTerminal(c)) : resumed ? readyReviews(work) : []
-        : work.filter(isTerminal);
-      if (independent && settled.length) reviewingReports = settled.map(child => child.id);
-      const selected = new Set(reviewingReports);
-      const ids = new Set(children.map(c => c.id));
-      const inbox = this.store.inbox({ threadId: n.assignee.destination.threadId }, true).filter(i => ids.has(i.assignmentId));
-      const fresh = new Set(inbox.filter(i => i.kind === "needs_input").map(i => i.assignmentId));
-      const again = new Set(n.restart === "rerun" ? n.carrying : undefined);
-      const asked = awaited(children).filter(c => asking(c) && (fresh.has(c.id) || again.has(c.id)));
-      interruption = resumed && n.restart !== "rerun" && asked.length > 0;
-      const names = this.names(n, parent);
-      const turn: RunInput["turn"] = resumed ? "resume" : n.restart === "rerun" ? "rerun" : n.answer !== undefined ? "answered"
-        : n.continuation ? "continued" : "first";
-      reported = turn === "resume" || reviewingReports ? settled : [];
-      for (const child of reported) {
-        const withheld = this.runner.validate(child, n);
-        child.delivered = { at: now, ...(withheld ? { withheld } : {}) };
-      }
-      input = {
-        turn,
-        resumed: turn !== "first",
-        restartNote: interruption ? "" : restartNote(n, children, child => this.names(child, n).assignee),
-        envelope: composeEnvelope(n, names, parent),
-        ...(n.answer !== undefined ? { answer: n.answer } : {}),
-        ...(n.continuation ? { continuation: { note: n.continuation.note, ...(n.continuation.handoffPath ? { handoffPath: n.continuation.handoffPath } : {}) } } : {}),
-        ...(settled.length ? { settled } : {}),
-        ...(independent && (resumed || activeReports) ? {
-          independentReview: { morePending: work.some(c => !resultReady(c) || awaitingReview(c) && !selected.has(c.id)) },
-        } : {}),
-        ...(asked.length ? { asked } : {}),
-        level: n.level, mode: n.mode,
-      };
-      delivered = inbox.filter(i => !independent || i.kind === "needs_input" || selected.has(i.assignmentId)
-        || work.some(c => c.id === i.assignmentId && !awaitingReview(c))).map(i => i.id);
-      carrying = asked.map(c => c.id);
-      carried = new Set(settled.map(c => c.id));
+      prepared = prepareDispatch(n, parent, resumed, now, this.store,
+        (node, owner) => this.names(node, owner), (child, owner) => this.runner.validate(child, owner));
     } catch (error) {
       this.log(`dispatch(${n.id}) could not compose the turn: ${String(error)}`);
       return false;
     }
+    const { input, delivered, carrying, carried, reported, interruption, reviewingReports } = prepared;
     n.status = "running"; n.startedAt = now; n.executions += 1; n.lastActivityAt = now;
     delete n.continuation; delete n.cards;
     if (reviewingReports) n.reviewingReports = reviewingReports;
