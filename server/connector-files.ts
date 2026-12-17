@@ -5,21 +5,22 @@
 // storage error the bot could not act on. Files are read before the call's checks and approval card (which lists them),
 // and uploaded only after its last check, right before it goes out.
 import { createHash } from "node:crypto";
-import { realpath } from "node:fs/promises";
+import { realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { connectorCallsIn } from "../shared/outbound.ts";
 import { FILE_MAX_BYTES, limitMegabytes } from "../shared/upload-limits.ts";
 import { guestWorkspaceToHost } from "./bot-attachment.ts";
-import { conversationAttachments } from "./conversation-attachments.ts";
 import type { BrokerAccess } from "./composio-broker-access.ts";
 import { requestFileUpload, UploadServiceOutdatedError } from "./composio-files.ts";
 import type { AppConfig } from "./config.ts";
 import { withFailedCallHint } from "./connector-scope-hint.ts";
 import { serviceSlugFor, serviceSlugForCandidates } from "./connector-verdict.ts";
+import { conversationAttachments, type ConversationAttachment } from "./conversation-attachments.ts";
 import { openMessageFile, type OpenedMessageFile } from "./message-file.ts";
+import type { Message } from "./store.ts";
 
 type Json = Record<string, unknown>;
 
@@ -133,7 +134,13 @@ export interface BotFileScope {
   roots: readonly string[];
   /** This conversation's attachments, each allowed by its exact path. */
   attachments: readonly string[];
-  attachmentStore?: string;
+  /** Uploads the person's own messages here name by an `<attached-file>` tag, the composer's way of attaching a file, each
+   * by its exact path and sent under the name it was attached with (the store names its files by an id). Security: a tag
+   * is text anyone typing in the chat controls, so one counts only in a message from the person who uploaded the file, for
+   * a file directly in the attachment store that no other conversation's messages name (`ours`), and only while it is no newer than the first message that cited it (`at`):
+   * a cleared upload's name can be taken by another file. `boxed` is this conversation's read-only copy of its uploads for
+   * a boxed bot (server/box-attachments.ts): a file there stands for the stored upload it copies. */
+  cited?: { files: readonly (ConversationAttachment & { at: number })[]; store: string; boxed?: string | undefined; ours(name: string): boolean } | undefined;
   /** The app's own data folders: a file in one goes out only from a folder of the bot's inside it (its workspace). */
   refuse: readonly string[];
   guest?: { root: string; host: string } | undefined;
@@ -150,15 +157,27 @@ const within = (root: string, path: string) => {
 const hiddenBelow = (root: string, path: string) => relative(root, path).split(/[\\/]/).some((part) => part.startsWith("."));
 const real = (path: string) => realpath(path).catch(() => null);
 
+/** A boxed bot's path to its conversation's copy of an upload, as the stored upload of that name. */
+function storedUpload(path: string, cited: BotFileScope["cited"]): string {
+  return cited?.boxed && dirname(resolve(path)) === resolve(cited.boxed) ? join(cited.store, basename(path)) : path;
+}
+
+/** The name `canonical` was attached with, when it is an upload the person cited in this conversation (BotFileScope.cited). */
+async function citedName(canonical: string, cited: BotFileScope["cited"]): Promise<string | null> {
+  if (!cited || dirname(canonical) !== await real(cited.store) || !cited.ours(basename(canonical))) return null;
+  const files = await Promise.all(cited.files.map(async (file) => ({ ...file, path: await real(file.path) })));
+  const cite = files.find((file) => file.path === canonical), stored = await stat(canonical).catch(() => null);
+  return cite && stored && Math.floor(stored.mtimeMs) <= cite.at ? cite.name : null;
+}
+
 /** The bot's file at `path`, read through the chat file-link resolver (realpath containment, no-follow, secret folders,
  * 100 MB), or null when nothing the bot may send is there. A Local VM path is read from the VM's host folder. */
 export async function openBotFile(path: string, scope: BotFileScope): Promise<OpenedLocalFile | null> {
-  const target = (scope.guest ? guestWorkspaceToHost(path, scope.guest.root, scope.guest.host) : null) ?? path;
+  const target = storedUpload((scope.guest ? guestWorkspaceToHost(path, scope.guest.root, scope.guest.host) : null) ?? path, scope.cited);
   const canonical = await real(target);
   const attachments = (await Promise.all(scope.attachments.map(real))).filter((one): one is string => one !== null);
-  const attachmentStore = scope.attachmentStore ? await real(scope.attachmentStore) : null;
-  const attached = canonical !== null && attachments.includes(canonical)
-    && attachmentStore !== null && dirname(canonical) === attachmentStore;
+  const named = canonical !== null && !attachments.includes(canonical) ? await citedName(canonical, scope.cited) : null;
+  const attached = canonical !== null && (attachments.includes(canonical) || named !== null);
   const roots = attached ? [dirname(canonical)] : scope.guest ? [scope.guest.host, ...scope.roots] : scope.roots;
   let file: OpenedMessageFile;
   try {
@@ -181,26 +200,48 @@ export async function openBotFile(path: string, scope: BotFileScope): Promise<Op
       || (!ownAppFolder && home !== null && within(home, file.path) && hiddenBelow(home, file.path))) {
       throw new Error(SENSITIVE);
     }
-    return { name: file.name, mime: file.mime, bytes: await file.handle.readFile() };
+    return { name: named ?? file.name, mime: file.mime, bytes: await file.handle.readFile() };
   } finally {
     await file.handle.close().catch(() => undefined);
   }
 }
 
 /** The scope of one turn: the bot's folders without the attachment store (which holds every conversation's and every
- * team member's files), this conversation's own attachments by path, and the app's own data folders. */
+ * team member's files), this conversation's own attachments by path, the uploads the person cited here, and the app's
+ * own data folders. */
 export function connectorFileScope(input: {
   roots: readonly string[];
   attachmentStore: string;
-  messages: Parameters<typeof conversationAttachments>[0];
+  messages: ReadonlyArray<Parameters<typeof conversationAttachments>[0][number] & Pick<Message, "at" | "sender" | "automated">>;
   appData: ReadonlyArray<string | undefined>;
   vm?: { workspaceDir: string } | undefined;
   guestRoot: string;
+  threadId: string;
+  /** The conversations whose messages name a stored upload (message-db.ts threadsReferencing). */
+  threadsReferencing(name: string): readonly string[];
+  /** Whether the person who sent `message` is the one who uploaded this stored file (host/member-uploads.ts). */
+  ownUpload(name: string, message: Pick<Message, "sender">): boolean;
+  /** This conversation's copy of its uploads for a boxed bot (bot-box/plan.ts boxUploadsDir). */
+  boxUploads?: string | undefined;
 }): BotFileScope {
+  const attachments = input.messages.flatMap((message) => (message.attachments ?? []).map((file) => file.path));
+  const cited = new Map<string, ConversationAttachment & { at: number }>();
+  for (const message of input.messages) {
+    if (message.automated) continue;
+    for (const file of conversationAttachments([{ ...message, attachments: [] }])) {
+      if (!input.ownUpload(basename(file.path), message)) continue;
+      const first = cited.get(file.path);
+      if (!attachments.includes(file.path) && (!first || message.at < first.at)) cited.set(file.path, { ...file, at: message.at });
+    }
+  }
+  const ours = (name: string) => {
+    const threads = input.threadsReferencing(name);
+    return threads.length > 0 && threads.every((threadId) => threadId === input.threadId);
+  };
   return {
     roots: input.roots.filter((root) => root !== input.attachmentStore),
-    attachments: conversationAttachments(input.messages).map((file) => file.path),
-    attachmentStore: input.attachmentStore,
+    attachments,
+    ...(cited.size ? { cited: { files: [...cited.values()], store: input.attachmentStore, boxed: input.boxUploads, ours } } : {}),
     refuse: input.appData.filter((dir): dir is string => Boolean(dir)),
     ...(input.vm ? { guest: { root: input.guestRoot, host: input.vm.workspaceDir } } : {}),
   };

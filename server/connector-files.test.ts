@@ -1,11 +1,10 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { connectorCallsIn, outboundCallsIn } from "../shared/outbound.ts";
-import { conversationAttachments } from "./conversation-attachments.ts";
 import {
   connectorFileScope, localFileReferences, openBotFile, prepareConnectorFiles, stageConnectorFiles, withMissingFileHint,
   type BotFileScope, type FileStagingDeps,
@@ -199,50 +198,104 @@ describe("which files a bot may send", () => {
     const someoneElses = put(join(store, "someone-elses.pdf"));
     const turn = connectorFileScope({
       roots: [join(data, "workspaces", "bot"), store], attachmentStore: store,
-      messages: [{ role: "user", attachments: [{ kind: "file", path: mine, mime: "application/pdf", name: "mine.pdf" }] }, { role: "user", text: "" }], appData: [data, undefined], guestRoot: "/workspace",
+      messages: [{ role: "user", at: Date.now(), attachments: [{ kind: "file", path: mine, mime: "application/pdf", name: "mine.pdf" }] }, { role: "user", at: Date.now(), text: "" }],
+      appData: [data, undefined], guestRoot: "/workspace", threadId: "here", threadsReferencing: () => ["here"], ownUpload: () => true,
     });
-    expect(turn).toEqual({ roots: [join(data, "workspaces", "bot")], attachments: [mine], attachmentStore: store, refuse: [data] });
+    expect(turn).toEqual({ roots: [join(data, "workspaces", "bot")], attachments: [mine], refuse: [data] });
     await expect(openBotFile(mine, { ...turn, home: dir() })).resolves.toMatchObject({ name: "mine.pdf" });
     await expect(openBotFile(someoneElses, { ...turn, home: dir() })).resolves.toBeNull();
   });
 
-  it("allows a chat upload tag from the user's message", async () => {
-    const data = dir(), store = join(data, "attachments");
-    const upload = put(join(store, "upload.pdf"));
-    const turn = connectorFileScope({ roots: [join(data, "workspaces", "bot"), store], attachmentStore: store,
-      messages: [{ role: "user", text: `<attached-file path="${upload}" name="chat upload.pdf" />` }],
-      appData: [], guestRoot: "/workspace" });
-    expect(turn.attachments).toEqual([upload]);
-    await expect(openBotFile(upload, { ...turn, home: dir() })).resolves.toMatchObject({ name: "upload.pdf" });
-  });
+  describe("files the person attached in chat", () => {
+    /** One conversation, "here", as the relay scopes it; `referencing` is message-db's answer to who names a stored file. */
+    type Said = Omit<Parameters<typeof connectorFileScope>[0]["messages"][number], "at"> & { at?: number };
+    const chat = (store: string, messages: readonly Said[], over: Partial<Parameters<typeof connectorFileScope>[0]> = {}) =>
+      connectorFileScope({ roots: [], attachmentStore: store, messages: messages.map((message) => ({ at: Date.now(), ...message })), appData: [], guestRoot: "/workspace", threadId: "here", threadsReferencing: () => ["here"], ownUpload: () => true, ...over });
+    const tag = (path: string) => `look at this\n\n<attached-file path="${path}" name="Q3 report.pdf" />`;
+    const open = (path: string, turn: BotFileScope) => openBotFile(path, { ...turn, home: dir() });
 
-  it("refuses attachment tags outside the store, traversal and symlinks out of the store", async () => {
-    const data = dir(), store = join(data, "attachments"), outside = dir();
-    const outsideFile = put(join(outside, "outside.pdf"));
-    const traversalFile = put(join(data, "traversal.pdf"));
-    const link = join(store, "linked.pdf"); mkdirSync(store, { recursive: true }); symlinkSync(outsideFile, link);
-    const messages = [outsideFile, join(store, "..", "traversal.pdf"), link]
-      .map((path) => ({ role: "user" as const, text: `<attached-file path="${path}" name="file.pdf" />` }));
-    const turn = connectorFileScope({ roots: [store], attachmentStore: store, messages, appData: [], guestRoot: "/workspace" });
-    for (const path of [outsideFile, traversalFile, link]) await expect(openBotFile(path, { ...turn, home: dir() })).resolves.toBeNull();
-  });
+    it("stages an upload the composer sent as a tag in the message text", async () => {
+      const store = join(dir(), "attachments"), upload = put(join(store, "upload.pdf"));
+      const turn = chat(store, [{ role: "user", text: tag(upload) }]);
+      const { value } = deps({ open: (path) => open(path, turn) });
+      const staged = await stageConnectorFiles(multi({ tool_slug: "OUTLOOK_SEND_EMAIL", arguments: { attachment: upload } }), value) as { frame: ReturnType<typeof multi> };
+      expect(staged.frame.params.arguments.tools[0]!.arguments.attachment).toEqual({ name: "Q3 report.pdf", mimetype: "application/pdf", s3key: "staged/1.pdf" });
+    });
 
-  it("does not grant a tag from a bot, delegated sender or via message", () => {
-    const data = dir(), store = join(data, "attachments"), upload = put(join(store, "upload.pdf"));
-    const tag = `<attached-file path="${upload}" name="upload.pdf" />`;
-    const messages = [
-      { role: "assistant", text: tag },
-      { role: "user", text: tag, from: "teammate" },
-      { role: "user", text: tag, via: ["forwarded"] },
-    ] as never;
-    expect(conversationAttachments(messages as never)).toEqual([]);
-  });
+    it("keeps a stored voice note, which only the message's own attachment list carries", async () => {
+      const store = join(dir(), "attachments"), note = put(join(store, "note.mp3"));
+      const turn = chat(store, [{ role: "bot", text: "", attachments: [{ kind: "audio", path: note, mime: "audio/mpeg" }] }]);
+      await expect(open(note, turn)).resolves.toMatchObject({ name: "note.mp3" });
+    });
 
-  it("keeps the existing message.attachments path", async () => {
-    const data = dir(), store = join(data, "attachments"), upload = put(join(store, "stored.pdf"));
-    const turn = connectorFileScope({ roots: [store], attachmentStore: store,
-      messages: [{ role: "user", attachments: [{ kind: "file", path: upload, mime: "application/pdf", name: "stored.pdf" }] }], appData: [], guestRoot: "/workspace" });
-    await expect(openBotFile(upload, { ...turn, home: dir() })).resolves.toMatchObject({ name: "stored.pdf" });
+    it("takes a cited upload only while no other conversation names it", async () => {
+      const store = join(dir(), "attachments"), upload = put(join(store, "upload.pdf"));
+      const asked: string[] = [];
+      const messages = [{ role: "user" as const, text: tag(upload) }];
+      const shared = chat(store, messages, { threadsReferencing: (name) => { asked.push(name); return ["other", "here"]; } });
+      await expect(open(upload, shared)).resolves.toBeNull();
+      expect(asked).toEqual(["upload.pdf"]);
+      await expect(open(upload, chat(store, messages, { threadsReferencing: () => [] }))).resolves.toBeNull();
+      await expect(open(upload, chat(store, messages))).resolves.toMatchObject({ name: "Q3 report.pdf" });
+    });
+
+    it("takes a cited upload only from the person who uploaded it, even before any message has named it", async () => {
+      const store = join(dir(), "attachments"), upload = put(join(store, "upload.pdf"));
+      const asha = { id: "p_asha", name: "Asha" }, ben = { id: "p_ben", name: "Ben" };
+      const ownUpload = (name: string, message: { sender?: { id?: string } }) => name === "upload.pdf" && message.sender?.id === asha.id;
+      await expect(open(upload, chat(store, [{ role: "user", sender: ben, text: tag(upload) }], { ownUpload }))).resolves.toBeNull();
+      await expect(open(upload, chat(store, [{ role: "user", text: tag(upload) }], { ownUpload }))).resolves.toBeNull();
+      await expect(open(upload, chat(store, [{ role: "user", sender: asha, text: tag(upload) }], { ownUpload }))).resolves.toMatchObject({ name: "Q3 report.pdf" });
+    });
+
+    it("grants nothing for a tag in a line an automation wrote", async () => {
+      const store = join(dir(), "attachments"), upload = put(join(store, "upload.pdf"));
+      await expect(open(upload, chat(store, [{ role: "user", automated: true, text: tag(upload) }]))).resolves.toBeNull();
+    });
+
+    it("refuses a file that took a cited upload's name after the upload was cleared", async () => {
+      const store = join(dir(), "attachments"), upload = put(join(store, "upload.pdf"));
+      const said = Date.now() - 60 * 60_000;
+      const messages = [{ role: "user" as const, at: said, text: tag(upload) }];
+      utimesSync(upload, new Date(said - 5_000), new Date(said - 5_000));
+      await expect(open(upload, chat(store, messages))).resolves.toMatchObject({ name: "Q3 report.pdf" });
+      rmSync(upload);
+      put(upload);
+      await expect(open(upload, chat(store, messages))).resolves.toBeNull();
+      // Citing the name again later, in an edit or a follow-up, does not bring the old message's grant back.
+      await expect(open(upload, chat(store, [...messages, { role: "user", at: Date.now() + 1_000, text: tag(upload) }]))).resolves.toBeNull();
+    });
+
+    it("takes a cited path only for a file directly in the attachment store, never through a link out of it", async () => {
+      const data = dir(), store = join(data, "attachments"), outside = put(join(dir(), "outside.pdf"));
+      put(join(data, "beside.pdf"));
+      put(join(store, "nested", "deeper.pdf"));
+      const link = join(store, "linked.pdf");
+      symlinkSync(outside, link);
+      const cited = [outside, join(store, "..", "beside.pdf"), join(store, "nested", "deeper.pdf"), link];
+      const turn = chat(store, cited.map((path) => ({ role: "user" as const, text: tag(path) })));
+      for (const path of cited) await expect(open(path, turn)).resolves.toBeNull();
+    });
+
+    it("grants nothing for a tag the person did not type here: a bot's, another bot's post, one sent through the API", async () => {
+      const store = join(dir(), "attachments"), upload = put(join(store, "upload.pdf"));
+      const others: Said[] = [
+        { role: "bot", text: tag(upload) },
+        { role: "user", text: tag(upload), from: { botId: "peer", name: "Peer", color: "#888888" } },
+        { role: "user", text: tag(upload), via: "api" },
+      ];
+      for (const message of others) await expect(open(upload, chat(store, [message]))).resolves.toBeNull();
+    });
+
+    it("reads a boxed bot's copy of a cited upload as the stored upload, from this conversation's copies only", async () => {
+      const data = dir(), store = join(data, "attachments"), upload = put(join(store, "upload.pdf"));
+      const boxed = join(data, "box-uploads", "bot", "here"), copy = put(join(boxed, "upload.pdf"));
+      const elsewhere = put(join(data, "box-uploads", "bot", "other", "upload.pdf"));
+      const turn = chat(store, [{ role: "user", text: tag(upload) }], { boxUploads: boxed });
+      await expect(open(copy, turn)).resolves.toMatchObject({ name: "Q3 report.pdf" });
+      await expect(open(elsewhere, turn)).resolves.toBeNull();
+      await expect(open(copy, chat(store, [{ role: "user", text: "no file here" }], { boxUploads: boxed }))).resolves.toBeNull();
+    });
   });
 
   it("never sends the home folder's hidden folders or the app's own data, even when the bot works in the home folder", async () => {
