@@ -1,6 +1,6 @@
 // A bot's cloud computer that keeps not waking is replaced by itself, and its routine runs on the new one. One stub plays
-// the Cloud's relay: the bot's computer gets stuck stopping (it reads `archiving`, its resumes are answered "already
-// waking"), as on 16 Dec. The server is restarted in the middle, with the waits that did not wake it recorded, so the
+// the Cloud's relay: the bot's computer gets stuck stopping (it reads `archiving`, and the provider accepts its resumes and
+// changes nothing), as on 16 Dec. The server is restarted in the middle, with the waits that did not wake it recorded, so the
 // decision is read back from its file. Nothing is deleted: the old computer is stopped, renamed and set aside at the relay.
 import { randomUUID } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -104,9 +104,9 @@ describe("a cloud computer that keeps not waking", () => {
           if (row.state === "provisioning" || row.state === "resuming") row.state = "ready";
           return send(200, { ok: true, box: { ...row } });
         }
-        // Stuck stopping: every resume is answered "already waking", and the computer stays archiving.
+        // Stuck stopping: every resume is accepted, and the computer stays archiving.
         if (verb === "resume" && req.method === "POST") {
-          if (row.stuck) return send(409, { ok: false, code: "resume_in_progress", message: "This cloud computer is already waking. Try again in a moment." });
+          if (row.stuck) return send(202, { ok: true, box: row });
           row.state = "resuming";
           return send(200, { ok: true, box: row });
         }
@@ -153,7 +153,8 @@ describe("a cloud computer that keeps not waking", () => {
     child = null;
     old.state = "archiving";
     old.stuck = true;
-    const now = Date.now(), miss = (ago: number) => ({ at: now - ago, reason: "still_stopping", retry: "later", newComputerHelps: false, state: "archiving", stateSince: now - 2 * 60 * MINUTE });
+    const now = Date.now(), miss = (ago: number) => ({ at: now - ago, reason: "still_stopping", retry: "later", newComputerHelps: false, state: "archiving",
+      stateSince: now - 2 * 60 * MINUTE, resumed: true });
     writeFileSync(join(data, "cloud-computer-lifecycle.json"), JSON.stringify([{ owner: bot.id, boxId: old.id, firstSeen: now - 2 * 60 * MINUTE, touched: now,
       startedAt: now - 2 * 60 * MINUTE, misses: [miss(70 * MINUTE), miss(40 * MINUTE), miss(10 * MINUTE)] }]));
     writeFileSync(join(data, "routine-computers.json"), JSON.stringify([routine.id]));

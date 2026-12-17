@@ -11,9 +11,11 @@
 // - after WAKE_HEAL.misses waits in a row that found it stuck stopping (`archiving` the whole wait, its take-back resume
 //   refused or ignored), spread over at least WAKE_HEAL.spanMs, and, where the relay says since when it has been so
 //   (`stateSince`), with that unchanged across them: a computer that never left its stop.
-// Never counted: a wait that ended while the provider was working on it ("resume in progress", "not ready yet", asleep with
-// its resumes taken), or in which the provider accepted a resume (the computer left its stop, whatever an older relay's
-// `stateSince` still says): a slow provider is not a stuck computer. Never replaced: a last wait that failed for the plan, the
+// A wait in which the provider accepted the take-back resume and the computer still read `archiving` to its end counts: a
+// provider that accepts resumes and changes nothing is a stuck computer too. Never counted: a wait that ended while the
+// provider was working on it ("resume in progress", "not ready yet", asleep with its resumes taken): a slow provider is not
+// a stuck computer. A run is broken where the computer may have left its stop: its `stateSince` moved, or the relay says a
+// resume was accepted between two waits (`resumedAt`: something else woke it meanwhile). Never replaced: a last wait that failed for the plan, the
 // account or the service (a limit, a refused key or subscription, a relay or provider that did not answer), a computer gone
 // (the next start makes one) or broken (the broken-computer recovery's), while the relay holds replacements (`replace:
 // "hold"`: an operator's switch, or many Clouds stuck at once), and while another of this Cloud's computers also did not
@@ -47,10 +49,10 @@ export function shouldReplace(misses: readonly MissRecord[], othersMissedAt: rea
     return { replace: false, why: `another of this Cloud's computers also did not wake in the last ${WAKE_HEAL.outageMs / MINUTE_MS} minutes` };
   }
   if (NEVER_AS_IT_IS.has(last.reason) && last.newComputerHelps) return { replace: true, why: `${last.reason}: it does not wake as it is, and a new computer would` };
-  if (!STUCK.has(last.reason) || last.resumed) return { replace: false, why: `its last wait did not find it stuck stopping (${last.resumed ? "a resume was accepted" : last.reason})` };
+  if (!STUCK.has(last.reason)) return { replace: false, why: `its last wait did not find it stuck stopping (${last.reason})` };
   // The waits in a row that found it stuck in the same stop: one whose relay-seen start of that state moved is a new stop.
   let first = misses.length - 1;
-  while (first > 0 && STUCK.has(misses[first - 1]!.reason) && !misses[first - 1]!.hold && !misses[first - 1]!.resumed
+  while (first > 0 && !misses[first]!.resumedBetween && STUCK.has(misses[first - 1]!.reason) && !misses[first - 1]!.hold
     && (misses[first - 1]!.stateSince === undefined || last.stateSince === undefined || misses[first - 1]!.stateSince === last.stateSince)) first -= 1;
   const run = misses.slice(first), span = last.at - run[0]!.at, minutes = Math.round(span / MINUTE_MS);
   if (run.length >= WAKE_HEAL.misses && span >= WAKE_HEAL.spanMs) return { replace: true, why: `it stayed stuck stopping ${run.length} times in a row over ${minutes} minutes` };

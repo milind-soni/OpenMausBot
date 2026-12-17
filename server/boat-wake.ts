@@ -34,8 +34,11 @@ export interface WakeMiss {
   /** Resumes sent in this wait (`takeBack`: one for a computer still `archiving`), and the last one's answer. */
   resumes: number;
   takeBack?: true;
-  /** The provider accepted one of this wait's resumes (2xx): the computer was not left as it was. */
+  /** The provider accepted one of this wait's resumes (2xx). */
   accepted?: true;
+  /** When the relay says the provider last accepted a resume of it, as its first read in this wait gave it (Cloud relays
+   * since 17 Dec 2026): one after the wait before means something else woke it in between. */
+  resumedBefore?: number;
   resume?: WakeAnswer;
   /** The wait ended on an error, not its budget: the relay's or the provider's refusal, or no answer at all. */
   error?: WakeAnswer & { message: string };
@@ -161,6 +164,8 @@ export async function waitForReady(deps: WaitForReadyDeps, boxId: string, budget
       const state = body?.sandbox?.state;
       if (READY.has(state)) { misses.delete(boxId); return noteDeadline(body.sandbox); }
       if (typeof state === "string" && state !== miss.state) { miss.state = state; stateSince = Date.now(); }
+      const resumedAt = typeof body?.sandbox?.resumedAt === "string" ? Date.parse(body.sandbox.resumedAt) : NaN;
+      if (miss.resumedBefore === undefined && miss.resumes === 0 && Number.isFinite(resumedAt)) miss.resumedBefore = resumedAt;
       // The relay's own sighting carries across waits and restarts: a computer stopping for an hour is not a minute old here.
       const seenSince = typeof body?.sandbox?.stateSince === "string" ? Date.parse(body.sandbox.stateSince) : NaN;
       if (Number.isFinite(seenSince) && seenSince <= Date.now()) { miss.stateSince = seenSince; stateSince = Math.min(stateSince, seenSince); }

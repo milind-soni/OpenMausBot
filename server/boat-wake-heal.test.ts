@@ -25,12 +25,15 @@ describe("when a computer that keeps not waking is replaced", () => {
     }
   });
 
-  it("never counts a wait in which the provider accepted a resume, whatever stateSince an older relay still says", () => {
+  it("counts a wait in which the provider accepted the take-back and the computer still stayed archiving: accepting and ignoring is stuck too", () => {
     const since = { stateSince: -5 * MINUTE };
-    expect(shouldReplace([stuck(0, since), stuck(30 * MINUTE, { ...since, resumed: true }), stuck(70 * MINUTE, since)], [], 71 * MINUTE))
-      .toMatchObject({ replace: false, why: expect.stringContaining("1 of the 3") });
-    expect(shouldReplace([stuck(0, since), stuck(30 * MINUTE, since), stuck(70 * MINUTE, { ...since, resumed: true })], [], 71 * MINUTE))
-      .toMatchObject({ replace: false, why: expect.stringContaining("a resume was accepted") });
+    expect(shouldReplace([stuck(0, { ...since, resumed: true }), stuck(30 * MINUTE, { ...since, resumed: true }), stuck(70 * MINUTE, { ...since, resumed: true })], [], 71 * MINUTE))
+      .toMatchObject({ replace: true });
+  });
+
+  it("breaks a run where the relay says a resume was accepted between two waits: something else woke it meanwhile", () => {
+    expect(shouldReplace([stuck(0), stuck(30 * MINUTE, { resumedBetween: true }), stuck(70 * MINUTE)], [], 71 * MINUTE))
+      .toMatchObject({ replace: false, why: expect.stringContaining("2 of the 3") });
   });
 
   it("counts a run only while the relay says the computer never left the same stop", () => {

@@ -103,6 +103,46 @@ describe("the one owner of a cloud computer's wakes and lifetime", () => {
     expect(renewed).toEqual([BOX]);
   });
 
+  it("replaces, end to end, a computer whose provider accepts every resume and leaves it archiving; never one another wake reached between waits", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    try {
+      const { waitForReady } = await import("../boat-wake.ts");
+      const { shouldReplace } = await import("../boat-wake-heal.ts");
+      const since = new Date(Date.now() - 10 * 60_000).toISOString();
+      let resumedAt: string | undefined;
+      const relay = { fence: () => {}, refusal: (status: number) => new Error(`refused ${status}`),
+        read: async (path: string) => {
+          if (path.endsWith("/resume")) { resumedAt = new Date().toISOString(); return { ok: true, status: 202, body: { ok: true } }; }
+          return { ok: true, status: 200, body: { ok: true, sandbox: { id: BOX, state: "archiving", stateSince: since, ...(resumedAt ? { resumedAt } : {}) } } };
+        } };
+      at = Date.now();
+      const lifecycle = make({ now: () => Date.now(), ready: async () => {
+        const waiting = waitForReady(relay, BOX, 10_000);
+        for (let step = 0; step < 6; step++) await vi.advanceTimersByTimeAsync(2_500);
+        return waiting;
+      } });
+      for (const gap of [0, 30, 40]) {
+        vi.setSystemTime(Date.now() + gap * 60_000);
+        expect(await lifecycle.wake("bot-a", { id: BOX, state: "archiving" }, 10_000)).toMatchObject({ ok: false, verdict: { reason: "still_stopping" } });
+      }
+      const misses = lifecycle.misses(BOX);
+      expect(misses.map((miss) => [miss.reason, miss.resumed, miss.resumedBetween])).toEqual([["still_stopping", true, undefined], ["still_stopping", true, undefined], ["still_stopping", true, undefined]]);
+      expect(shouldReplace(misses, [], Date.now())).toMatchObject({ replace: true });
+
+      // Another wake (a person's panel, say) accepted between two waits: the run starts again there.
+      const other = make({ file: `${file}.other`, now: () => Date.now(), ready: async () => {
+        const waiting = waitForReady(relay, BOX, 10_000);
+        for (let step = 0; step < 6; step++) await vi.advanceTimersByTimeAsync(2_500);
+        return waiting;
+      } });
+      await other.wake("bot-a", { id: BOX, state: "archiving" }, 10_000);
+      vi.setSystemTime(Date.now() + 30 * 60_000);
+      resumedAt = new Date(Date.now() - 60_000).toISOString();
+      await other.wake("bot-a", { id: BOX, state: "archiving" }, 10_000);
+      expect(other.misses(BOX).at(-1)).toMatchObject({ resumedBetween: true });
+    } finally { vi.useRealTimers(); }
+  });
+
   it("works with the relay as deployed before renewals: one refusal, said once, and the computer is left as it was", async () => {
     answer = () => new Response(JSON.stringify({ ok: false, code: "invalid_name", message: "A computer name is 1 to 100 characters on one line." }), { status: 400 });
     const lifecycle = make();
