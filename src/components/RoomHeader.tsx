@@ -182,7 +182,7 @@ export function RoomHeader({
       pins={pinnedPreview(group.messages, group.pinnedMessageId, t("room.aBot"), false)}
       triggerClassName="transition-colors hover:bg-ink/[0.06]"
       onJump={(messageId) => dispatch({ type: "focusMessage", threadId: group.threadId, messageId })}
-      onUnpin={remoteClient ? undefined : () => dispatch({ type: "patchGroup", groupId: group.id, patch: { pinnedMessageId: "" } })}
+      onUnpin={remoteClient ? undefined : () => dispatch({ type: "pinGroupMessage", groupId: group.id, threadId: group.threadId, messageId: "" })}
     />
   );
   const membersLabel = members.length === 1

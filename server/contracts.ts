@@ -586,6 +586,8 @@ export interface ModelCatalog {
     orgBlocked?: true;
     /** The installed CLI is too old for this model: the version it needs. */
     needsCliUpdate?: string;
+    /** A newer model of the same line exists: the picker leaves it out of its suggested models. */
+    older?: true;
     local?: LocalModelFacts;
   }>;
 }
@@ -695,6 +697,10 @@ export interface ProviderInstance {
   readonly signOut?: () => Promise<void>;
   /** Drops what was last learned about this instance's sign-in, so the next read asks the engine again. */
   readonly forgetAuthentication?: () => void;
+  /** The plan's usage windows as the engine's own CLI reports them for its own sign-in, raw (plan-usage.ts reads them); null
+   * when this sign-in has none to report. Rejects when the read could not finish. Security: through the CLI only, never
+   * by reading its stored login. */
+  readonly readPlanUsage?: () => Promise<unknown>;
   readonly adapter: ProviderAdapter;
   snapshot(): Promise<ProviderSnapshot>;
   /** Cheap one-shot text call (titles, summaries); the signal is a best-effort cap. */

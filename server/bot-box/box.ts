@@ -5,7 +5,7 @@
 // Security: with OMB_BOT_BOX=required a box that could not start refuses each spawn it would have wrapped (wrap throws
 // BoxRequiredError), so a bot never runs unconfined on a server that asked for the box.
 import { randomBytes } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 
 import { writeFileAtomic } from "../atomic.ts";
@@ -27,7 +27,7 @@ import { procHidepid } from "./hidepid.ts";
 import { DENIED_SYSCALLS, seccompBytes, seccompSupported } from "./seccomp.ts";
 import { RELAY_SOCKET_NAME, TEAM_FOLDER_KEPT, boxUploadsConversation, boxUploadsDir, teamFolderOf, under, bwrapArgs, inBoxSocket, planBox, taskWorkspaceIds, type BoxAudience, type BoxBridge, type BoxPlan, type BoxRequest, type BoxSetup } from "./plan.ts";
 import { openBoxRelay, type BoxRelay } from "./relay.ts";
-import { signInMasks } from "./sign-in-masks.ts";
+import { serverOnlyHomePaths, signInMasks } from "./sign-in-masks.ts";
 import { CACHE_ROOT_SWITCH, ensureToolCacheRoot, toolCacheEnvironment, toolCacheRoot, toolCachesOn } from "./tool-caches.ts";
 
 /** The loopback port inside a box that reaches the egress gate. The harness gate sits at the server's own port. */
@@ -445,6 +445,22 @@ export class BotBox {
   }
 
   enabled(): boolean { return this.runner !== null; }
+
+  overlapsServerData(realPath: string): boolean {
+    const configured = this.runner?.setup.dataDir;
+    if (configured === undefined) return false;
+    try {
+      const dataDir = realpathSync(configured);
+      return under(realPath, dataDir) || under(dataDir, realPath);
+    } catch {
+      return true;
+    }
+  }
+
+  hidesServerHomePath(realPath: string): boolean {
+    const setup = this.runner?.setup;
+    return setup !== undefined && serverOnlyHomePaths(setup.home, setup.dataDir).some((path) => under(realPath, path));
+  }
 
   /** A self-hosted server (OMB_BOT_BOX=required or the server image) whose box is on or refusing: there a boxed bot shares
    * the server's HOME, so the server's own engine reads leave what a bot may have planted there out. A Cloud home is not
