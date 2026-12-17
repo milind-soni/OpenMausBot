@@ -129,4 +129,26 @@ describe("skills library routes through an isolated HTTP fixture", () => {
     const cleared = (await api("GET", "/api/skills-library")).body.skills.find((skill: { name: string }) => skill.name === "order-audit");
     expect(cleared).toMatchObject({ departments: [], assignedBots: [] });
   });
+
+  it("exposes folded block-scalar descriptions and metadata.version on GET /api/skills-library", async () => {
+    const versionedMd = [
+      "---",
+      "name: release-check",
+      "description: >-",
+      "  Validates changelog entries",
+      "  before cutting a release.",
+      "metadata:",
+      '  version: "1.4.2"',
+      "---",
+      "",
+      "Run the release checklist.",
+    ].join("\n");
+    expect((await api("POST", "/api/skills-library", { text: versionedMd })).status).toBe(201);
+    const listed = (await api("GET", "/api/skills-library")).body.skills.find((skill: { name: string }) => skill.name === "release-check");
+    expect(listed).toMatchObject({
+      name: "release-check",
+      description: "Validates changelog entries before cutting a release.",
+      version: "1.4.2",
+    });
+  });
 });

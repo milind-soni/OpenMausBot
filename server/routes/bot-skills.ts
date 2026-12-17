@@ -206,7 +206,7 @@ export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
           everyBot: index[listing.name]?.everyBot === true,
           departments: departments.withSkill(listing.name),
           tags: listing.tags ?? [],
-          version: index[listing.name]?.package?.release ?? null,
+          version: index[listing.name]?.package?.release ?? index[listing.name]?.version ?? null,
           importedAt: listing.importedAt,
           ...(listing.license ? { license: listing.license } : {}),
           ...(listing.compatibility ? { compatibility: listing.compatibility } : {}),

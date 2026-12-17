@@ -150,6 +150,7 @@ export interface SkillLibraryEntry {
   reviewState: LibraryReviewState;
   /** Available to every existing and future bot, unless a private skill shadows it. */
   everyBot?: boolean;
+  version?: string;
   license?: string;
   compatibility?: string;
   tags?: string[];
@@ -182,6 +183,7 @@ export interface LibrarySkillListing {
   source: string;
   sha256: string;
   importedAt: string;
+  version?: string;
   license?: string;
   compatibility?: string;
   tags: string[];
@@ -200,6 +202,7 @@ const skillLibraryEntrySchema = z.object({
   importedAt: z.string(),
   reviewState: z.enum(["approved", "disabled"]),
   everyBot: z.boolean().optional(),
+  version: z.string().min(1).max(64).optional(),
   license: z.string().optional(),
   compatibility: z.string().optional(),
   tags: z.array(z.string().regex(/^[a-z0-9][a-z0-9-]{0,23}$/)).max(8).optional(),
@@ -311,6 +314,7 @@ function librarySkillListing(root: string, entry: SkillLibraryEntry): LibrarySki
     source: entry.source,
     sha256: entry.sha256,
     importedAt: entry.importedAt,
+    ...(entry.package?.release || entry.version ? { version: entry.package?.release ?? entry.version } : {}),
     ...(entry.license ? { license: entry.license } : {}),
     ...(entry.compatibility ? { compatibility: entry.compatibility } : {}),
     tags: entry.tags ?? [],
@@ -543,6 +547,7 @@ export function installLibrarySkill(input: {
     sha256,
     importedAt: new Date().toISOString(),
     reviewState: input.reviewState ?? "disabled",
+    ...(parsed.version ? { version: parsed.version } : {}),
     ...(input.license ? { license: input.license } : {}),
     ...(input.compatibility ? { compatibility: input.compatibility } : {}),
     ...(tags?.length ? { tags } : {}),
@@ -924,8 +929,10 @@ export function updateLibrarySkill(input: {
     importedAt: new Date(now).toISOString(),
     ...(keptHistory?.length ? { descriptionHistory: keptHistory } : {}),
     ...(input.source ? { source: input.source } : {}),
+    ...(parsed.version ? { version: parsed.version } : {}),
     ...(parsed.tags?.length ? { tags: parsed.tags } : {}),
   };
+  if (!parsed.version) delete next.version;
   if (!parsed.tags?.length) delete next.tags;
   if (!keptHistory?.length) delete next.descriptionHistory;
   // Bytes, then index: a crash between leaves the entry reading "changed after review", never silently enabled.

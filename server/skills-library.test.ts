@@ -86,6 +86,49 @@ describe("skills library store", () => {
     expect(explicit.tags).toEqual(["custom"]);
   });
 
+  it("persists block-scalar descriptions and metadata.version, preferring package.release when present", () => {
+    const root = mkdtempSync(join(tmpdir(), "omb-skills-library-"));
+    const blockMd = [
+      "---",
+      "name: block-versioned",
+      "description: >-",
+      "  Reviews database migrations",
+      "  for safe index creation.",
+      "metadata:",
+      '  version: "1.7.0"',
+      "---",
+      "",
+      "# Block Versioned",
+    ].join("\n");
+    const installed = library.installLibrarySkill({ name: "block-versioned", instructions: blockMd, source: "local-import", root });
+    expect("error" in installed).toBe(false);
+    if ("error" in installed) return;
+    expect(installed.description).toBe("Reviews database migrations for safe index creation.");
+    expect(installed.version).toBe("1.7.0");
+    expect(library.readSkillLibraryIndex(root)["block-versioned"]?.version).toBe("1.7.0");
+
+    const updatedMd = blockMd.replace('"1.7.0"', '"1.8.0"');
+    const updated = library.updateLibrarySkill({
+      name: "block-versioned",
+      instructions: updatedMd,
+      expectSha256: installed.sha256,
+      root,
+    });
+    expect("error" in updated || "stale" in updated).toBe(false);
+    if ("error" in updated || "stale" in updated) return;
+    expect(updated.version).toBe("1.8.0");
+
+    const packaged = library.installLibrarySkill({
+      name: "org-versioned",
+      instructions: blockMd.replace("block-versioned", "org-versioned"),
+      source: "org:acme/skills",
+      package: { installId: "a".repeat(32), key: "org-versioned", release: "2.4.0", r: "b".repeat(64), w: "c".repeat(64) },
+      root,
+    });
+    expect("error" in packaged).toBe(false);
+    if (!("error" in packaged)) expect(packaged.version).toBe("2.4.0");
+  });
+
   it("fails closed on tampered bytes: listing disabled with a warning, reads return null", () => {
     library.installLibrarySkill({ name: "audit", instructions: SKILL("audit"), source: "a", reviewState: "approved" });
     writeFileSync(join(library.skillsLibraryRoot(), "skills", "audit", "SKILL.md"), SKILL("audit", "Tampered."), { mode: 0o600 });
