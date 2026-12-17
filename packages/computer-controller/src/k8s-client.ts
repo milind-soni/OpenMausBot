@@ -98,12 +98,7 @@ export class LiveK8sClient implements K8sClient {
         { name: 'OMB_WORKSPACE_S3_SYNC_INTERVAL_SECONDS', value: String(spec.s3Env.syncIntervalSeconds) },
         { name: 'OMB_WORKSPACE_S3_SNAPSHOT_RETENTION', value: String(spec.s3Env.snapshotRetention) },
         { name: 'OMB_WORKSPACE_S3_MAX_ARCHIVE_BYTES', value: String(spec.s3Env.maxArchiveBytes) },
-        {
-          name: 'OMB_WORKSPACE_S3_COMPUTER_UID',
-          valueFrom: {
-            fieldRef: { fieldPath: 'metadata.uid' },
-          },
-        },
+        { name: 'OMB_WORKSPACE_S3_COMPUTER_UID', value: spec.s3Env.computerUid },
       );
     }
 

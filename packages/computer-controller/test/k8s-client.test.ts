@@ -451,5 +451,24 @@ describe('LiveK8sClient', () => {
       expect(body.spec.volumes).toHaveLength(1);
       expect(body.spec.volumes[0].persistentVolumeClaim.claimName).toBe('data-pvc');
     });
+
+    it('writes the Computer UID literally for S3 drift comparison', async () => {
+      const core = mockCoreV1Api();
+      const custom = mockCustomObjectsApi();
+      const client = new LiveK8sClient(createKubeConfig(core, custom), 'test-ns');
+
+      await client.createPod({
+        ...POD_SPEC,
+        persistenceMode: 'S3',
+        s3Env: {
+          bucket: 'bucket', prefix: 'prefix', region: 'us-east-1', syncIntervalSeconds: 300,
+          snapshotRetention: 3, maxArchiveBytes: 1024, computerUid: 'computer-uid-1',
+        },
+      });
+
+      const body = (core._calls[0].args as any).body;
+      const uid = body.spec.containers[0].env.find((e: { name: string }) => e.name === 'OMB_WORKSPACE_S3_COMPUTER_UID');
+      expect(uid).toEqual({ name: 'OMB_WORKSPACE_S3_COMPUTER_UID', value: 'computer-uid-1' });
+    });
   });
 });

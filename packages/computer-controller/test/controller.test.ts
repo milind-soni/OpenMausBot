@@ -8,7 +8,7 @@ it('reads the S3 computer UID written by the pod client', async () => {
       status: {},
       spec: {
         containers: [{
-          env: [{ name: 'OMB_WORKSPACE_S3_COMPUTER_UID', valueFrom: { fieldRef: { fieldPath: 'metadata.uid' } } }],
+          env: [{ name: 'OMB_WORKSPACE_S3_COMPUTER_UID', value: 'computer-uid-1' }],
         }],
         volumes: [{ name: 'workspace', emptyDir: {} }],
       },
