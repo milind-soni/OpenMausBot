@@ -32,7 +32,8 @@ export function relayVerdict(value: unknown): WakeVerdict | null {
   const found = value && typeof value === "object" ? value as Record<string, unknown> : null;
   if (!found || typeof found.reason !== "string" || !RELAY.has(found.reason)) return null;
   const retry = found.retry === "soon" || found.retry === "later" || found.retry === "never" ? found.retry : "later";
-  const read = verdict(found.reason as WakeReason, retry, found.newComputerHelps === true && found.replace !== "hold", found.retryAt);
+  // The hold rides beside the reason, which stays true: a computer that is gone still gets a new one at its next use.
+  const read = verdict(found.reason as WakeReason, retry, found.newComputerHelps === true, found.retryAt);
   return found.replace === "hold" ? { ...read, replace: "hold" } : read;
 }
 
