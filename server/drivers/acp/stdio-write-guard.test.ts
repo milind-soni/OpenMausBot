@@ -9,6 +9,12 @@ import { QwenAgentDriver } from "./qwen.ts";
 import { guardQwenStdio, stdioWriteGuardFile } from "./stdio-write-guard.ts";
 import { recordEvents } from "../../testing/events.ts";
 
+// The guard quotes the preload path when it contains a space.
+function requireFlag(file: string): string {
+  const quoted = /[\s"]/u.test(file);
+  return quoted ? '--require "' + file.replaceAll('\\', '\\\\').replaceAll('"', '\\"') + '"' : '--require ' + file;
+}
+
 const QWEN_FATAL = `
 process.on("uncaughtException", (error) => {
   process.stderr.write("\\nFatal: uncaught exception (logged to debug file)\\n" + (error.stack || error.message) + "\\n");
@@ -68,9 +74,16 @@ describe("Qwen stdio write guard", () => {
     const env: Record<string, string | undefined> = { NODE_OPTIONS: "--max-old-space-size=256" };
     guardQwenStdio(env);
     const file = stdioWriteGuardFile();
-    expect(env.NODE_OPTIONS).toBe(`--max-old-space-size=256 --require ${file}`);
+    expect(env.NODE_OPTIONS).toBe(`--max-old-space-size=256 ${requireFlag(file)}`);
     guardQwenStdio(env);
-    expect(env.NODE_OPTIONS).toBe(`--max-old-space-size=256 --require ${file}`);
+    expect(env.NODE_OPTIONS).toBe(`--max-old-space-size=256 ${requireFlag(file)}`);
+  });
+
+  it("appends to an existing NODE_OPTIONS spelling on Windows", () => {
+    const env: Record<string, string | undefined> = { Node_Options: "--max-old-space-size=256" };
+    guardQwenStdio(env);
+    expect(env.Node_Options).toBe(`--max-old-space-size=256 ${requireFlag(stdioWriteGuardFile())}`);
+    expect(env.NODE_OPTIONS).toBeUndefined();
   });
 
   it("lets a Qwen-like process continue after write EAGAIN, and still exits on a real exception", async () => {
@@ -116,7 +129,7 @@ process.exit(0);
       await recorder.until((event) => event.type === "turn.completed");
       const options = readFileSync(marker, "utf8");
       expect(options).toContain("--max-old-space-size=256");
-      expect(options).toContain(`--require ${stdioWriteGuardFile()}`);
+      expect(options).toContain(requireFlag(stdioWriteGuardFile()));
     } finally {
       await instance.dispose();
     }

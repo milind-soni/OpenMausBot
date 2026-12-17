@@ -18,8 +18,10 @@ function nodeOptionToken(file: string): string {
 export function guardQwenStdio(env: Record<string, string | undefined>): void {
   const file = stdioWriteGuardFile();
   if (!existsSync(file)) return;
-  const current = env.NODE_OPTIONS ?? "";
+  // Windows treats environment names case-insensitively, so keep an existing spelling such as Node_Options.
+  const key = Object.keys(env).find((name) => name.toUpperCase() === "NODE_OPTIONS") ?? "NODE_OPTIONS";
+  const current = env[key] ?? "";
   if (current.includes(file)) return;
   const flag = `--require ${nodeOptionToken(file)}`;
-  env.NODE_OPTIONS = current.trim() ? `${current.trim()} ${flag}` : flag;
+  env[key] = current.trim() ? `${current.trim()} ${flag}` : flag;
 }
