@@ -400,6 +400,7 @@ import { checkSoulDrift } from "./bot-folder.ts";
 import {
   botPersona,
   buildSystemPrompt,
+  codexRoomLaunchSections,
   userProfileSystemPrompt,
   cloudHomePrompt, cloudComputersNowPart, syncedFolders,
   computerPrompt,
@@ -10155,9 +10156,8 @@ async function runClaimedGroupMemberTurn(
     const roomShareNote = skillsHost.shareNote(bot, threadId, Boolean(workspace));
     const clock = turnClockLine(Date.now(), hostTimeZone()), roomPick = cardContinuation ? "" : takeRoomPick(operation, readyBot.id) + roomReactionNotes.take(group.id, readyBot.id, userName); oneTimeInputTaken = Boolean(roomPick) || heldReplay.messageIds.length > 0;
     const roomToolScope = toolScopeForTurn(readyBot.id), roomUserMcp = claudeUserMcpEnabled(cfg) && !managedPolicy.restrictsMcp();
-    // Codex compaction can discard injected updates, so standing rules must survive in the launch block.
     const roomPromptKey = instance.driverKind === "codex"
-      ? [roomActor, roomProfile, roomSystem.sections.filter(({ id }) => id === "persona" || id === "every-bot-rules" || id === "soul" || id === "section-context" || id === "team-memory" || id === "browser")]
+      ? [roomActor, roomProfile, codexRoomLaunchSections(roomSystem.sections)]
       : roomSystem.stable;
     const roomSession = roomSessions.dispatch({
       threadId, botId: readyBot.id, claimId: internalGeneration, instance, guestConfined: roomGuestConfined || roomLinkLimited, reset: Boolean(roomReset), hooks: Boolean(integrations.hooks),

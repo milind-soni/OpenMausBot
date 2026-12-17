@@ -256,8 +256,9 @@ On Codex 0.177.4 and newer, a warm room sends its current Skills index as
 application context on each turn. Compaction restores that context without
 restoring an older index from the launch instructions. Older or unrecognized
 versions start a fresh thread when the index changes. Changes to the
-requester, profile, standing rules, Team memory or Browser section (including
-saved login removal) start a fresh thread before the next prompt is sent.
+requester, profile, standing rules, Team memory, connected app permissions
+(including allowed accounts), or saved browser logins start a fresh thread
+before the next prompt is sent.
 
 Every other turn is the call described above, unchanged:
 
