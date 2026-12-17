@@ -72,6 +72,7 @@ describe("explicit steer of a picture queued with a video", () => {
       store,
       routines: () => null,
       requestedTaskBot: (botId: string, threadId: unknown) => store.projectBotForTask(botId, String(threadId))!,
+      pendingComputerSelection: () => false,
       runningTurnInstance: () => ({ adapter: { capabilities: { queueing: true, steerImages: true, nativeImageInput: true }, steer } }),
       engineSteersImages: () => true,
     } as unknown as BotMessageRouteDeps)]);

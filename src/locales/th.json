@@ -12337,6 +12337,7 @@
   "handoff.previewLabel": "ควบคุม {place} ของ {name}",
   "handoff.connecting": "กำลังเชื่อมต่อ…",
   "handoff.noPicture": "ยังไม่มีภาพ",
+  "handoff.captchaWarning": "หากเว็บไซต์บล็อกการเข้าถึง ให้หยุดลอง อุปกรณ์อื่นในเครือข่ายนี้อาจได้รับผลกระทบด้วย",
   "handoff.addNote": "เพิ่มโน้ต",
   "handoff.noteLabel": "โน้ตถึง {name}",
   "handoff.notePlaceholder": "ข้อมูลที่ {name} ควรรู้ (ไม่บังคับ)",

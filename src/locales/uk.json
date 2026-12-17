@@ -5343,5 +5343,6 @@
   "point.recording.step.pointHere": "Вказано сюди",
   "native.point.stopRecording": "Зупинити",
   "point.chip.area": "Область",
+  "handoff.captchaWarning": "Якщо сайт заблокував доступ, не повторюйте спробу. Блокування може також торкнутися інших пристроїв у цій мережі.",
   "native.menu.pointAt": "Вказати на щось"
 }
