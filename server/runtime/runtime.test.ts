@@ -1857,7 +1857,7 @@ describe("Runtime: a settlement the store refused is retried, not lost", () => {
     expect(checkInvariants(w.store, w.runner.live())).toEqual([]);
   });
 
-  it("retries a refused end() the same way", async () => {
+  it.each([false, true])("retries a refused end() with interruption fallback %s", async (fallback) => {
     const w = world(() => "hold", { turnStallMs: 1_000, stallMs: 10_000 });
     const root = w.runtime.begin(beginReq());
     w.runtime.tick();
@@ -1869,6 +1869,7 @@ describe("Runtime: a settlement the store refused is retried, not lost", () => {
     };
     w.runtime.end(root.id, { ok: true, text: "Handed off" });
     expect(w.store.get(root.id)?.status).toBe("running");
+    if (fallback) w.runtime.end(root.id, { ok: false, text: "The coordinated turn was interrupted" });
     w.runtime.tick();
     expect(w.store.get(root.id)).toMatchObject({ status: "completed", outcome: "done", result: "Handed off" });
   });
