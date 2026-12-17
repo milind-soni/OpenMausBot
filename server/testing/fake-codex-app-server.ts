@@ -36,6 +36,9 @@
 //   FAKE_CODEX_APPROVAL_REQUEST  JSON {method, params} override in approval mode
 //   FAKE_CODEX_ACCOUNT_EMAIL  synthetic ChatGPT identity (default ada@example.test)
 //   FAKE_CODEX_ACCOUNT_MODE  chatgpt (default) | api-key | none | unsupported | error | hang
+//   FAKE_CODEX_RATE_LIMITS  JSON result of account/rateLimits/read; "unsupported": method not found; "api-key": the invalid
+//     request codex-cli answers an API-key login; "failed": the internal error of a failed fetch; "hang": never answered;
+//     unset: answered {} as other methods are
 //   FAKE_CODEX_LOGIN_FILE  "1": the login lives in $CODEX_HOME/auth.json, as codex-cli keeps it: `login --device-auth` prints a
 //     device code and writes it (FAKE_CODEX_DEVICE_EMAIL names the account), `login status` and account/read report it,
 //     `logout` removes it; each call appends {args, codexHome} to FAKE_CODEX_LOGIN_LOG
@@ -666,6 +669,16 @@ process.stdin.on("data", (chunk) => {
         unarchived = true;
         out({ jsonrpc: "2.0", id: msg.id, result: { thread: { id: msg.params?.threadId } } });
         break;
+      case "account/rateLimits/read": {
+        dump();
+        const limits = process.env.FAKE_CODEX_RATE_LIMITS;
+        if (limits === "hang") break;
+        const refusal = limits === "unsupported" ? { code: -32601, message: "method not found" }
+          : limits === "api-key" ? { code: -32600, message: "chatgpt authentication required to read rate limits" }
+          : limits === "failed" ? { code: -32603, message: "failed to fetch codex rate limits: offline fixture" } : null;
+        out({ jsonrpc: "2.0", id: msg.id, ...(refusal ? { error: refusal } : { result: limits ? JSON.parse(limits) : {} }) });
+        break;
+      }
       case "account/read": {
         dump();
         const accountMode = process.env.FAKE_CODEX_ACCOUNT_MODE;

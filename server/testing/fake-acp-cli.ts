@@ -1114,6 +1114,9 @@ function handle(msg: any) {
   recordMethod(msg.method, msg.params?.sessionId, msg.params?._meta);
 
   switch (msg.method) {
+    case "_auth/status":
+      if (!failRpc(msg)) result(msg.id, JSON.parse(process.env.FAKE_ACP_VIBE_STATUS ?? "{}"));
+      break;
     case "initialize": {
       if (process.env.FAKE_ACP_DUMP) writeFileSync(`${process.env.FAKE_ACP_DUMP}.initialize.json`, JSON.stringify(msg.params));
       if (failRpc(msg)) break;
