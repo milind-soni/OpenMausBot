@@ -57,12 +57,14 @@ beforeAll(async () => {
   mkdirSync(dataDir);
   callLog = join(home, "codex-calls.jsonl");
   compactOnFile = join(home, "compact-on-next-turn");
+  const browser = join(home, "agent-browser");
+  writeFileSync(browser, `#!/bin/sh\nprintf '%s\\n' '{"success":true,"data":{"sessions":[]}}'\n`, { mode: 0o755 });
   writeFileSync(join(dataDir, "config.json"), JSON.stringify({ instances: {
     codex: { driver: "codex", environment: { FAKE_CODEX_MODE: "resume", FAKE_CODEX_CALL_LOG: callLog, FAKE_CODEX_THREAD_IDS: "distinct", FAKE_CODEX_COMPACT_ON_FILE: compactOnFile }, config: { cli: fake, fullAuto: false } },
   } }));
   child = spawn(process.execPath, [join(root, "server", "index.ts")], {
     cwd: root,
-    env: { ...process.env, HOME: home, USERPROFILE: home, OMB_DATA_DIR: dataDir, CODEX_HOME: join(home, ".codex"), OMB_PORT: String(port), OMB_ROOM_SESSIONS: "" },
+    env: { ...process.env, HOME: home, USERPROFILE: home, OMB_DATA_DIR: dataDir, CODEX_HOME: join(home, ".codex"), OMB_PORT: String(port), OMB_ROOM_SESSIONS: "", OMB_AGENT_BROWSER_PATH: browser },
     stdio: ["ignore", "pipe", "pipe"],
   });
   child.stderr!.on("data", (data) => { stderr += data; });
@@ -262,4 +264,37 @@ it("reuses a Codex room for skill updates but starts fresh for profile, rule and
   await send("after removal");
   const afterForget = calls().slice(beforeForget).find((call) => call.method === "thread/start")!;
   expect(afterForget.params.developerInstructions).not.toContain("ROOM_FORGOTTEN_COLOUR");
+}, 90_000);
+
+it("drops saved login metadata when a warm room loses access to a login", async () => {
+  expect((await api("PATCH", "/api/config", { features: { browser: true }, context: { roomSessions: true } })).status).toBe(200);
+  const created = (await api("POST", "/api/bots")).body.bot;
+  expect((await api("PATCH", `/api/bots/${created.id}`, { modelSelection: { instanceId: "codex", model: "fake-model" } })).status).toBe(200);
+  const { group } = (await api("POST", "/api/groups", {
+    name: "Browser room", memberIds: [created.id],
+    setup: { bulletin: "", defaultResponder: { kind: "member", botId: created.id } },
+  })).body;
+  let count = 0;
+  const send = async (text: string) => {
+    expect((await api("POST", `/api/groups/${group.id}/messages`, { text, threadId: group.threadId })).status).toBe(202);
+    count++;
+    await until(async () => {
+      const messages = (await api("GET", `/api/threads/${group.threadId}/messages`)).body.messages as Array<{ text?: string }>;
+      const bots = (await api("GET", "/api/bots")).body.bots as Array<{ id: string; busy?: boolean }>;
+      return !bots.find((bot) => bot.id === created.id)?.busy && messages.filter((message) => message.text === "done from fake codex").length === count;
+    }, text);
+  };
+  expect((await api("PATCH", `/api/bots/${created.id}`, { computer: "browser", browser: true })).status).toBe(200);
+  const login = await api("POST", "/api/logins", { site: "example.com", username: "room-test-user", password: "fixture-only", bots: [created.id] });
+  expect(login.status).toBe(201);
+  const beforeLogin = calls().length;
+  await send("with saved login");
+  expect(calls().slice(beforeLogin).find((call) => call.method === "thread/start")!.params.developerInstructions).toContain("room-test-user");
+  await send("same login");
+  expect(calls().slice(beforeLogin).filter((call) => call.method === "thread/start")).toHaveLength(1);
+  expect((await api("DELETE", `/api/logins/${login.body.login.id}`)).status).toBe(200);
+  const beforeWithdrawal = calls().length;
+  await send("after login removal");
+  const fresh = calls().slice(beforeWithdrawal).find((call) => call.method === "thread/start")!;
+  expect(fresh.params.developerInstructions).not.toContain("room-test-user");
 }, 90_000);
