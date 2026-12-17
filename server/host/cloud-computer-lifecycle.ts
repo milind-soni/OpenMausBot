@@ -176,6 +176,8 @@ export function createCloudComputerLifecycle(deps: CloudComputerLifecycleDeps) {
     used,
     /** The waits that did not wake this computer since it last woke, oldest first. */
     misses: (boxId: string): readonly MissRecord[] => records.get(boxId)?.misses ?? [],
+    /** When each of this Cloud's other computers last did not wake. */
+    othersMissedAt: (boxId: string): number[] => [...records.values()].filter((entry) => entry.boxId !== boxId && entry.misses.length).map((entry) => entry.misses.at(-1)!.at),
     /** Its record, for the operators and the tests. */
     record: (boxId: string): Readonly<ComputerRecord> | null => records.get(boxId) ?? null,
     /** It is no longer this owner's (replaced, deleted): its record goes. */

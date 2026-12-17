@@ -4,8 +4,10 @@
 // (deleteExpiredSetAside). If the new computer cannot be made (the plan has no room for one more, say), the old one gets
 // its name back and stays the bot's: nothing is lost either way.
 //
-// The Admin counts a stopped computer against the plan's computers at once until it is deleted, so on a plan that
-// includes one computer the new one is refused (`at_once`) and the old one is put back.
+// The Cloud's relay counted a stopped computer against the plan's computers at once until it was deleted, so on a plan at
+// its limit the new one was refused (`at_once`) and the old one put back. Once renamed, the old one is now also set aside at
+// the relay (`POST /boxes/{id}/set-aside`), which frees its place for eight days; given its name back, it is taken back
+// (`DELETE`). A relay before that answers otherwise, and the computer is counted as before.
 import * as boat from "./boat.ts";
 import { forgetSetAsideBoatCreate } from "./boat-create-idempotency.ts";
 import { cloudFailureOf } from "./boat-limit.ts";
@@ -30,6 +32,21 @@ export interface SetAsideDeps {
   log(line: string): void;
   /** Makes the bot's new computer; boat.provisionBoat unless a test plays it. */
   provision?(cfg: AppConfig, owner: string): Promise<{ boxId: string }>;
+  /** Tells the Cloud's relay the computer is set aside (`true`) or taken back; relayAside unless a test plays it. */
+  aside?(cfg: AppConfig, boxId: string, on: boolean): Promise<void>;
+}
+
+/** The Cloud's relay frees a set-aside computer's place at once; only for the plan's own computers, and never fatal: a relay
+ * that does not know it counts the computer as before. */
+export async function relayAside(cfg: AppConfig, boxId: string, on: boolean, log: (line: string) => void = () => {}): Promise<void> {
+  if (boat.boatAccount(cfg)?.included !== true) return;
+  try {
+    const answer = await boat.boatFetch(cfg, `/sandboxes/${boxId}/set-aside`, { method: on ? "POST" : "DELETE", signal: AbortSignal.timeout(20_000) });
+    await answer.body?.cancel().catch(() => undefined);
+    if (!answer.ok) log(`cloud computer ${boxId}: the relay did not ${on ? "set it aside" : "take it back"} (${answer.status}); it holds its place as before`);
+  } catch (error) {
+    log(`cloud computer ${boxId}: the relay did not ${on ? "set it aside" : "take it back"}: ${error instanceof Error ? error.message : String(error)}`);
+  }
 }
 
 /** How long a stop is waited for before the rename: the provider may refuse a change to a computer still archiving. */
@@ -68,6 +85,8 @@ export async function setAsideBoat(cfg: AppConfig, owner: string, target: { boxI
   forgetSetAsideBoatCreate(target.boxId);
   if (!(await rename(cfg, target.boxId, setAsideName))) return { kind: "rename-failed" };
   boat.forgetBoatId(target.boxId);
+  const aside = deps.aside ?? ((config: AppConfig, boxId: string, on: boolean) => relayAside(config, boxId, on, deps.log));
+  await aside(cfg, target.boxId, true);
   try {
     const made = await provision(cfg, owner);
     return { kind: "set-aside", newBoxId: made.boxId, name: setAsideName };
@@ -79,6 +98,7 @@ export async function setAsideBoat(cfg: AppConfig, owner: string, target: { boxI
       if (attempt) await pause(POLL_MS);
       restored = await rename(cfg, target.boxId, target.name);
     }
+    if (restored) await aside(cfg, target.boxId, false);
     if (!restored) deps.log(`cloud computer ${owner}: ${target.boxId} was set aside as ${setAsideName}, but no new computer could be made and its name could not be given back: ${reason}`);
     return { kind: cloudFailureOf(error).limit?.reason === "at_once" ? "no-room" : "create-failed", restored, reason };
   }
