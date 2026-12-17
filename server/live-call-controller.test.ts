@@ -1234,6 +1234,18 @@ describe("LiveCallController relay", () => {
     ]);
   });
 
+  it("announces an unconfirmed spoken follow-up once, only in the call that sent it", async () => {
+    const t = await live();
+    const line = { id: "u1", role: "user", via: "call", callId: t.controller.current()!.callId, steered: true, steerUnconfirmed: true } as const;
+    t.message({ ...line, id: "other", callId: "earlier" });
+    t.message({ ...line, id: "typed", via: undefined });
+    t.message({ ...line, id: "confirmed", steerUnconfirmed: undefined });
+    t.message(line);
+    t.patch(line);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.socket().appends("commentary")).toEqual([expect.objectContaining({ content: expect.stringContaining("Delivery unconfirmed") })]);
+  });
+
   it("gives the next call an id of its own", async () => {
     const t = await live();
     const first = t.controller.current()!.callId;

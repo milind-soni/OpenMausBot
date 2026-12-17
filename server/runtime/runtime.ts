@@ -185,6 +185,7 @@ export class Runtime {
   end(rootId: string, result: EndResult): void {
     const n = this.store.get(rootId);
     if (!n || n.parentId !== undefined || n.status !== "running") { this.log(`end(${rootId}): not a running root`); return; }
+    if (this.pendingSettlements.get(rootId)?.executions === n.executions) return this.retrySettlements(rootId);
     if (!result.ok && !result.needsInput && !result.continue && this.closing) return;
     const live = this.turns.get(rootId);
     // Dropping the handle without an abort makes turnEnded ignore the run() result that follows.
@@ -546,14 +547,12 @@ export class Runtime {
 
   /** Settles a node from the result it ended with: the pending record is dropped only once the transition commits,
    * or the node is gone. While one is pending the node is exempt from the tree's inactivity expiry (tickBody). */
-  private retrySettlements(): void {
-    if (this.pendingSettlements.size === 0) return;
+  private retrySettlements(onlyId?: string): void {
     for (const [id, pending] of this.pendingSettlements) {
+      if (onlyId !== undefined && id !== onlyId) continue;
       const n = this.store.get(id);
-      // Only a still-running node may take the stored result: a node that left
-      // running some other way (needs_input, cancelled tree) must not have a
-      // stale settlement replayed onto it.
-      // A node dispatched again since is running another turn: the stored result is not that turn's.
+      // Only the original execution can accept this result. A cancelled tree, a turn waiting
+      // for input or a later dispatch must never receive it.
       if (!n || isTerminal(n) || n.status !== "running" || n.executions !== pending.executions) {
         this.pendingSettlements.delete(id);
         continue;
@@ -562,7 +561,7 @@ export class Runtime {
         this.withBatch(() => this.finishTurn(n, pending.result, pending.live));
         this.pendingSettlements.delete(id);
       } catch (error) {
-        pending.attempts += 1;
+        if (onlyId === undefined) pending.attempts += 1;
         const giveUp = pending.attempts >= SETTLE_RETRIES;
         if (giveUp) this.pendingSettlements.delete(id);
         this.log(`settling ${id} failed again, ${giveUp ? `giving up after ${SETTLE_RETRIES} retries` : "still pending"}: ${String(error)}`);

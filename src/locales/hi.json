@@ -950,6 +950,7 @@
   "chat.openProfile": "एजेंट की प्रोफ़ाइल खोलें",
   "chat.openProfileAria": "{name} की प्रोफ़ाइल खोलें",
   "chat.showConversations": "{name} के साथ सभी बातचीत देखें",
+  "chat.markDone": "पूरा हुआ चिह्नित करें",
   "chat.find": "बातचीत में खोजें",
   "chat.findShortcut": "बातचीत में खोजें (⌘F)",
   "chat.stop": "रोकें",
@@ -4930,5 +4931,6 @@
   "point.recording.step.pointHere": "यहाँ इशारा किया",
   "native.point.stopRecording": "रोकें",
   "point.chip.area": "एक हिस्सा",
+  "handoff.captchaWarning": "अगर साइट ऐक्सेस रोक देती है, तो दोबारा कोशिश न करें। इस नेटवर्क के दूसरे डिवाइस भी प्रभावित हो सकते हैं।",
   "native.menu.pointAt": "किसी चीज़ की ओर इशारा करें"
 }

@@ -1,4 +1,3 @@
-// Steering a running OpenCode turn through OpenCode 2.3.0's `_session/steering`, against the scripted ACP peer.
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -9,6 +8,7 @@ import { ensureDirs } from "../../config.ts";
 import type { AnyProviderDriver, ProviderInstance } from "../../contracts.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
 import { recordEvents, type EventRecorder } from "../../testing/events.ts";
+import { DeepSeekAgentDriver } from "./deepseek.ts";
 import { OpenCodeDriver } from "./opencode-go.ts";
 
 const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "../../testing/fake-acp-cli.ts");
@@ -19,7 +19,7 @@ let recorder: EventRecorder | undefined;
 
 beforeEach(() => {
   ensureDirs();
-  scratch = mkdtempSync(join(tmpdir(), "omb-opencode-steer-"));
+  scratch = mkdtempSync(join(tmpdir(), "omb-session-steering-"));
 });
 
 afterEach(async () => {
@@ -32,7 +32,7 @@ afterEach(async () => {
 
 const gate = () => join(scratch, "finish.gate");
 
-const start = async (driver: AnyProviderDriver, mode: string, extra: Record<string, string> = {}) => {
+const start = async (driver: AnyProviderDriver, models: string, extra: Record<string, string> = {}) => {
   instance = await driver.create({
     instanceId: `steer-${driver.driverKind}`,
     displayName: "Steer fixture",
@@ -42,14 +42,15 @@ const start = async (driver: AnyProviderDriver, mode: string, extra: Record<stri
       USERPROFILE: scratch,
       XDG_DATA_HOME: join(scratch, "data"),
       OPENMAUSBOT_PROBE_LOCAL_INJECT: "0",
-      FAKE_ACP_MODELS: "opencode/big-pickle",
-      FAKE_ACP_MODE: mode,
+      DSH_HOME: join(scratch, "dsh"),
+      FAKE_ACP_MODELS: models,
+      FAKE_ACP_MODE: "opencode-steer",
       FAKE_ACP_GATE_FILE: gate(),
       FAKE_ACP_RPC_APPEND_FILE: join(scratch, "rpc.jsonl"),
       ...extra,
     },
     config: { cli: FAKE_CLI, fullAuto: true },
-  } as never) as ProviderInstance;
+  });
   recorder = recordEvents(instance.adapter);
   return instance;
 };
@@ -74,17 +75,20 @@ const methods = () => existsSync(join(scratch, "rpc.jsonl"))
   ? readFileSync(join(scratch, "rpc.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line).method as string)
   : [];
 
-describe("OpenCode steering", () => {
+describe.each([
+  { name: "OpenCode", driver: OpenCodeDriver, models: "opencode/big-pickle", imagePaths: true },
+  { name: "DeepSeek Harness", driver: DeepSeekAgentDriver, models: "deepseek-official::deepseek-flash", imagePaths: undefined },
+])("$name steering", ({ driver, models, imagePaths }) => {
   it("says it can steer", async () => {
-    await start(OpenCodeDriver, "opencode-steer");
+    await start(driver, models);
     expect(instance!.adapter.capabilities.queueing).toBe(true);
     expect(instance!.adapter.capabilities.steerImages).toBeUndefined();
-    expect(instance!.adapter.capabilities.steerImagePaths).toBe(true);
+    expect(instance!.adapter.capabilities.steerImagePaths).toBe(imagePaths);
     expect(instance!.adapter.steer).toBeTypeOf("function");
   });
 
   it("steers a message into the running turn with _session/steering", async () => {
-    await start(OpenCodeDriver, "opencode-steer");
+    await start(driver, models);
     const turnId = await runningTurn();
 
     expect(await instance!.adapter.steer!(threadId, "  Use pytest.  ")).toBe("steered");
@@ -96,7 +100,7 @@ describe("OpenCode steering", () => {
   });
 
   it("refuses a steer once the turn has ended, without sending it", async () => {
-    await start(OpenCodeDriver, "opencode-steer");
+    await start(driver, models);
     const turnId = await runningTurn();
     await finished(turnId);
 
@@ -105,7 +109,7 @@ describe("OpenCode steering", () => {
   });
 
   it("refuses without sending when the process does not report the request", async () => {
-    await start(OpenCodeDriver, "opencode-steer", { FAKE_ACP_STEERING: "off" });
+    await start(driver, models, { FAKE_ACP_STEERING: "off" });
     const turnId = await runningTurn();
 
     expect(await instance!.adapter.steer!(threadId, "use pytest")).toBe("refused");
@@ -114,8 +118,8 @@ describe("OpenCode steering", () => {
     expect(replyOf(turnId)).toEqual(["working. done"]);
   });
 
-  it("refuses what OpenCode answers with a JSON-RPC error", async () => {
-    await start(OpenCodeDriver, "opencode-steer", { FAKE_ACP_STEER_FAIL: "rpc" });
+  it("refuses a steer the agent answers with a JSON-RPC error", async () => {
+    await start(driver, models, { FAKE_ACP_STEER_FAIL: "rpc" });
     const turnId = await runningTurn();
 
     expect(await instance!.adapter.steer!(threadId, "use pytest")).toBe("refused");
@@ -123,7 +127,7 @@ describe("OpenCode steering", () => {
   });
 
   it("refuses a steer with a picture, since the request carries text only", async () => {
-    await start(OpenCodeDriver, "opencode-steer");
+    await start(driver, models);
     const turnId = await runningTurn();
     const picture = { path: join(scratch, "shot.png"), mime: "image/png" as const, bytes: 10 };
 
