@@ -1279,20 +1279,22 @@ With `service` on a self-hosted server:
 - A browser on an SSH tunnel gets the sign-in page instead of the app.
 - The MCP server script works with `OPENMAUSBOT_TOKEN` set to a paired session.
 
-**What `service` does not close yet.** Any bot's shell can still do
-everything the Slack worker does, and on a shared workspace that is a real
-gap: it can post into any bot's thread through the guarded route, including
-an existing Full-access thread (`expectedApprovalMode: "full"`), and while
-shared Full access is on it can open new Full-access threads. Either way the
-work runs with Full access and no card, so a user who can talk to a bot
-can get Full access through it. It can also stop a request and decline a
-card. It cannot approve a card, change settings, keys, people or sessions,
-or loosen a bot's permissions. The planned fix is a relay token that only
-the Slack worker holds, so these routes stop answering session-less loopback
-at all; until then, turn shared Full access on only where every user may
-have Full access. Files the server's user owns (`config.json`, the engine's
-environment) are also still readable from a bot's shell; that needs a
-second user for engines, a separate change.
+**Slack worker relay token.** The worker's five mutation routes (POST
+`/api/bots/:id/tasks`, POST `/api/bots/:id/messages/guarded`, POST
+`/api/bots/:id/requests/:id/interrupt`, DELETE `/api/bots/:id/queue/:id`,
+POST `/api/threads/:id/respond`) stay open to any session-less loopback
+caller under `service` until `OMB_SLACK_RELAY_TOKEN` is set. Set it to a
+value only the worker holds, then update the worker to send that value in
+the `x-openmausbot-relay-token` header — **the header must be sent before
+the server enables the variable**, otherwise those calls start answering
+403. The server reads the variable once at start-up and removes it from
+its own environment afterwards, so engines it starts do not inherit it.
+With no token set, nothing changes. Read-only `SERVICE_ALLOW` routes and
+`/api/internal/*` are unaffected by the token, as are real sessions
+(pairing, email sign-in), owner trust and the desktop app. Files the
+server's user owns (`config.json`, the engine's environment) are still
+readable from a bot's shell; that needs a second user for engines, a
+separate change.
 
 ## Sign in with your email
 

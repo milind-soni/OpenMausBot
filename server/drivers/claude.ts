@@ -6,12 +6,12 @@ import { homedir, tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 
 import { DATA_DIR, stripCredentialEnv, stripWorkspaceCredentialEnv } from "../config.ts";
-import { openStartupModelCatalog, startupRefreshNow, unconfirmedModelCatalog, writeStartupModelCache } from "../startup-model-catalog.ts";
+import { openStartupModelCatalog, startupRefreshNow, carryUnconfirmedModelCatalog, unconfirmedModelCatalog, writeStartupModelCache } from "../startup-model-catalog.ts";
 import { writeFileAtomicIfChanged } from "../atomic.ts";
 import { augmentedPath, findCliCandidates } from "../env-path.ts"; import { BASH_MAX_TIMEOUT_MS } from "../system-prompt.ts";
 import { boxAudienceKey, describeSpawnFailure, killCliTree } from "../procs.ts"; import { stopEngineTree, stopEngineTrees } from "../engine-stop.ts";
 import { execCliProbe } from "../cli-probe-cache.ts"; import { cliToLaunch, cliVersionProbe } from "../cli-version-probe.ts";
-import { claudeSignIn, readClaudeAccount, type ClaudeAccountRead } from "./claude-sign-in.ts";
+import { claudeSignIn, readClaudeAccount, withClaudeAccountModels, type ClaudeAccountRead } from "./claude-sign-in.ts";
 import { CLAUDE_SESSION_TITLE, ClaudeInput, claudeSpawner, loadClaudeSdk, runClaudeOnce, withoutCanUseToolShadowedWarning, type ClaudeChild, type ClaudeQuery, type ClaudeQueryOptions, type SDKUserMessage } from "./claude-sdk.ts";
 import { ASK_SERVER, ASK_TOOL, claudeAskServer, claudeAsks, claudeCanUseTool, type Ask, type ClaudeAsks } from "./claude-asks.ts";
 import { projectMcpServers } from "./claude-project-mcp.ts";
@@ -428,16 +428,16 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
     if (inheritsUserConfig(catalogEnv)) {
       console.error(`claude (${instanceId}): OMB_CLAUDE_INHERIT_USER_CONFIG=1 — bots inherit this machine's Claude Code MCP servers, skills, hooks and CLAUDE.md on every turn; remove it unless a bot needs a user-scope server`);
     }
-    let cliVersion: ClaudeCliVersion | null = null;
-    let cliVersionChecked = false;
+    let cliVersion: ClaudeCliVersion | null = null, cliVersionChecked = false;
     let models = config.managedModels ? { default: config.managedModels[0], options: config.managedModels.map(id => ({ id, label: id })) }
       : endpointModelCatalog(config.endpointModels, config.endpointContextWindows) ?? currentEngineCatalog("claude");
     const orgBlocks = createOrgModelBlocks(() => engineHomes.everyHome(catalogEnv), (blocked) => { models = withOrgBlocks(models, blocked); });
     const refreshModels = async () => {
       if (config.managed || config.endpointModels) return;
       try {
-        const resolved = await mergeLocalInject(readClaudeModelCatalog(catalogEnv), catalogEnv);
-        if (resolved.options.length) models = withCliVersionGate(resolved, "claude", cliVersion); else unconfirmedModelCatalog(models);
+        const resolved = await withClaudeAccountModels(mergeLocalInject(readClaudeModelCatalog(catalogEnv), catalogEnv), { cli: config.cli, env: catalogEnv, hardened: botBox.hardensServerReads(), fallback: () => models });
+        if (resolved.catalog.options.length) models = withCliVersionGate(resolved.catalog, "claude", cliVersion);
+        if (resolved.rows === null || !resolved.catalog.options.length) unconfirmedModelCatalog(models);
         await orgBlocks.refresh(true);
       } catch { unconfirmedModelCatalog(models); }
       try { writeStartupModelCache(instanceId, models); } catch {}
@@ -1614,7 +1614,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       if (!("version" in probe)) return { state: "unavailable", ...probe }; // `busy` when the check could not finish
       const { version } = probe;
       [cliVersion, cliVersionChecked, cliProbedAt] = [parseClaudeCliVersion(version), true, findCliCandidates(config.cli, env.PATH ?? "")[0]];
-      if (!config.managed && !config.endpointModels) models = withCliVersionGate(models, "claude", cliVersion);
+      if (!config.managed && !config.endpointModels) models = carryUnconfirmedModelCatalog(models, withCliVersionGate(models, "claude", cliVersion));
       if (version !== cliHelpVersion || helpRead) await readCliHelp(version, env);
       const update = claudeCliUpdate(version, config.cli, claudeToolSearchOn(claudeToolSearchSetting(homedir(), env)));
       const warning = claudeInheritWarning(env);

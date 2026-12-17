@@ -518,13 +518,35 @@ describe("deleting a Chief of Staff", () => {
     expect(openDialog()).toBeUndefined();
   });
 
-  it("offers nothing else for any other bot, or for the last bot there is", () => {
-    askToDelete(bot("bea"));
-    expect(openDialog()!.props.alternative).toBeUndefined();
+  it("offers Archive instead for any other bot too, with the plain delete copy, but not for the last bot there is", async () => {
+    const bea = bot("bea");
+    fixture.state = { ...fixture.state, bots: [bot("atlas"), bea] };
+    askToDelete(bea);
+    const dialog = openDialog()!;
+    expect(dialog.props.title).toBe("Delete bea and all its chats?");
+    expect(dialog.props.body).toContain("its conversations, files, memory");
+    expect(dialog.props.body).not.toContain("Chief of Staff");
+    expect(dialog.props.confirmLabel).toBe("Delete bot");
+    expect(dialog.props.tone).toBe("danger");
+    const alternative = dialog.props.alternative as { label: string; onClick: () => void };
+    expect(alternative.label).toBe("Archive instead");
+    alternative.onClick();
+    await vi.waitFor(() => expect(fixture.requests).toContainEqual({ path: "/api/bots/bea", method: "PATCH", body: { hidden: true } }));
+    expect(actions().some((action) => action.type === "deleteBot"), "archiving never deletes").toBe(false);
     const chief = bot("atlas", { chiefOfStaff: true });
     fixture.values = [];
     fixture.state = { ...fixture.state, bots: [chief] };
     askToDelete(chief);
     expect(openDialog()!.props.alternative).toBeUndefined();
+  });
+
+  it("offers a team member deleting their own bot no Archive instead, as their menu has no Archive", () => {
+    fixture.admin = false;
+    const bea = bot("bea");
+    fixture.state = { ...fixture.state, bots: [bot("atlas"), bea] };
+    askToDelete(bea);
+    const dialog = openDialog()!;
+    expect(dialog.props.confirmLabel).toBe("Delete bot");
+    expect(dialog.props.alternative).toBeUndefined();
   });
 });

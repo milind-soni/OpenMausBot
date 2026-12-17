@@ -28,3 +28,10 @@ it("carries a member's own-profile mark, so a live frame does not send their sav
     .toMatchObject({ ownProfile: true, profile: { name: "Jo", email: "jo@example.invalid", aboutMe: "Jo keeps bees." } });
   expect(configStatusFromFrame(baseFrame), "the owner's own server, and every older server").not.toHaveProperty("ownProfile");
 });
+
+it("keeps Cloud Home and hosted-workspace flags from a config broadcast", () => {
+  expect(configStatusFromFrame({ ...baseFrame, cloudHome: true, hostedWorkspace: true }))
+    .toMatchObject({ cloudHome: true, hostedWorkspace: true });
+  expect(configStatusFromFrame(baseFrame)).not.toHaveProperty("hostedWorkspace");
+  expect(configStatusFromFrame(baseFrame)).not.toHaveProperty("cloudHome");
+});
