@@ -32,6 +32,7 @@ interface PlanProvider {
   id: string;
   name: string;
   driver: string;
+  codexCredits?: true;
   plan: string | null;
   ok: boolean;
   error: string | null;
@@ -370,6 +371,9 @@ export function PlanUsage() {
               {provider.ok ? (
                 <div className="flex flex-col gap-2">
                   <AccountWindows provider={provider} now={now} />
+                  {provider.driver === "codex" && provider.codexCredits === true && (
+                    <div className="text-[13px] font-medium text-ink">{t("planUsage.creditsAvailable")}</div>
+                  )}
                   {provider.extra.map((extra, index) => (
                     <WindowRow
                       key={`${extra.label}-${index}`}

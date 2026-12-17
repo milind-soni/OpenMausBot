@@ -2,6 +2,7 @@ import { appendFileSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { ledgerCost } from "./model-prices.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 import {
   appendUsage,
@@ -126,12 +127,35 @@ describe("usage ledger files", () => {
 
   it("bills an OpenCode turn by the engine and model that actually ran it", () => {
     const chosen = { driverKind: "opencodeGo", instanceId: "opencode", model: "opencode-go/kimi-k2.5" };
-    expect(openCodeTurnBilling(chosen, { instanceId: "opencode", turnId: "t2" })).toBe("subscription");
-    expect(openCodeTurnBilling(chosen, { instanceId: "opencode", turnId: "t2" }, { instanceId: "opencode", turnId: "t1", model: "opencode/grok-code" })).toBe("subscription");
-    expect(openCodeTurnBilling(chosen, { instanceId: "opencode", turnId: "t2" }, { instanceId: "opencode", turnId: "t2", model: "opencode/grok-code" })).toBe("metered");
-    expect(openCodeTurnBilling(chosen, { instanceId: "codex", turnId: "t2" })).toBe("metered");
-    expect(openCodeTurnBilling(chosen, { instanceId: "codex", turnId: "t2", billing: "subscription" })).toBe("subscription");
-    expect(openCodeTurnBilling({ ...chosen, driverKind: "codex", instanceId: "codex" }, { instanceId: "codex", turnId: "t2" })).toBeUndefined();
+    expect(openCodeTurnBilling(chosen, { instanceId: "opencode", turnId: "t2" }).billing).toBe("subscription");
+    expect(openCodeTurnBilling(chosen, { instanceId: "opencode", turnId: "t2" }, { instanceId: "opencode", turnId: "t1", model: "opencode/grok-code" }).billing).toBe("subscription");
+    expect(openCodeTurnBilling(chosen, { instanceId: "opencode", turnId: "t2" }, { instanceId: "opencode", turnId: "t2", model: "opencode/grok-code" }).billing).toBe("metered");
+    expect(openCodeTurnBilling(chosen, { instanceId: "codex", turnId: "t2" }).billing).toBe("metered");
+    expect(openCodeTurnBilling(chosen, { instanceId: "codex", turnId: "t2", billing: "subscription" }).billing).toBe("subscription");
+    expect(openCodeTurnBilling({ ...chosen, driverKind: "codex", instanceId: "codex" }, { instanceId: "codex", turnId: "t2" }).billing).toBeUndefined();
+  });
+
+  it("prices the single OpenCode row from the matching session without replacing model shares", () => {
+    const booked = { botId: "b1", botName: "Scout", threadId: "th1", instanceId: "opencode", driverKind: "opencodeGo", trigger: { kind: "owner" as const } };
+    const saved = "opencode-go/kimi-k2.5", actual = "opencode/grok-code";
+    const prices = {
+      [saved]: { inputPerMillion: 1, outputPerMillion: 0 },
+      [actual]: { inputPerMillion: 4, outputPerMillion: 0 },
+    };
+    const ran = { instanceId: booked.instanceId, turnId: "t2" };
+    const models = createSessionTurnModels();
+    const tokens = { input: 1_000_000, output: 0 };
+    const price = (report: typeof ran, shares = false) => {
+      models.note(booked.threadId, { ...report, model: actual });
+      const billed = models.billed(booked, ran, () => undefined);
+      const turn = shares ? { modelUsage: { [saved]: { ...tokens, costUsd: null } } } : {};
+      const [row] = completedTurnRows(booked, saved, tokens, turn, billed);
+      return ledgerCost(row, prices).costUsd;
+    };
+    expect(price(ran)).toBe(4);
+    expect(price({ ...ran, turnId: "t1" })).toBe(1);
+    expect(price({ ...ran, instanceId: "other" })).toBe(1);
+    expect(price(ran, true)).toBe(1);
   });
 
   it("bills a completed turn's rows from what its session said, once, and asks the engine's billing for every row", () => {
@@ -142,7 +166,7 @@ describe("usage ledger files", () => {
     models.note("other", { instanceId: "opencode", turnId: "t2", model: "opencode/grok-code" });
     const billed = models.billed(chosen, { instanceId: "opencode", turnId: "t2" }, snapshot);
     expect(asked).toEqual([]);
-    expect(billed("opencode-go/kimi-k2.5", true)).toEqual({ billing: "metered" });
+    expect(billed("opencode-go/kimi-k2.5", true)).toEqual({ model: "opencode/grok-code", billing: "metered" });
     expect(billed("opencode-go/kimi-k2.5")).toEqual({ billing: "subscription" });
     expect(billed("unknown")).toEqual({});
     expect(asked).toEqual(["opencode", "opencode", "opencode"]);
