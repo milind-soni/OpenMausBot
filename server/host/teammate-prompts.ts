@@ -34,6 +34,7 @@ export function coordinateResultMessage(reply: "none" | "poll" | "resume", answe
   outcomes: readonly PeerDeliveryOutcome[]): string {
   if (reply === "none") {
     const queued = outcomes.includes("queued");
+    if (outcomes.includes("indeterminate")) return `Check the receipts for unconfirmed additions. Do not resend them.${queued ? " Some work is queued." : ""} Nothing comes back and nothing resumes you. Continue your turn.`;
     if (!queued) return "Sent one way. Nothing comes back and nothing resumes you; continue your turn.";
     return outcomes.includes("injected")
       ? "Sent one way, and some work is queued. Nothing comes back and nothing resumes you; continue your turn."
