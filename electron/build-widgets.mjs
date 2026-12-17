@@ -31,7 +31,7 @@ function build(targets) {
   execFileSync("xcodebuild", [
     "-project", path.join(projectDir, "MausWidgets.xcodeproj"), ...targets.flatMap((target) => ["-target", target]), "-configuration", "Release",
     "ARCHS=arm64 x86_64", "ONLY_ACTIVE_ARCH=NO", `SYMROOT=${path.join(projectDir, "build")}`, "-quiet", "build",
-  ], { stdio: "inherit", timeout: 900_000 });
+  ], { stdio: "inherit", timeout: 900_000, windowsHide: true });
 }
 
 /** Builds the extension and the helper unless both are newer than every source. */
@@ -40,7 +40,7 @@ export function buildWidgets({ force = true } = {}) {
   if (!force && binaries.every((file) => existsSync(file) && statSync(file).mtimeMs >= newestSource())) return;
   build(["PinnedWidget", "widget-sync"]);
   for (const binary of binaries) {
-    const archs = execFileSync("lipo", ["-archs", binary], { timeout: 60_000 }).toString();
+    const archs = execFileSync("lipo", ["-archs", binary], { timeout: 60_000, windowsHide: true }).toString();
     if (!archs.includes("arm64") || !archs.includes("x86_64")) throw new Error(`${binary} is not universal: ${archs.trim()}`);
   }
   if (!existsSync(path.join(widgetExtension, "Contents", "Resources", "Metadata.appintents"))) throw new Error("the widget extension has no Metadata.appintents");
@@ -52,6 +52,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     build(["widget-preview"]);
     const list = path.join(mkdtempSync(path.join(tmpdir(), "widget-preview-")), "widgets.json");
     writeFileSync(list, JSON.stringify(macWidgetList(JSON.parse(readFileSync(store, "utf8")).widgets, { empty: "Ask a bot to make you a widget", newest: "Newest" })));
-    execFileSync(path.join(products, "widget-preview"), [list, out], { stdio: "inherit", timeout: 60_000 });
+    execFileSync(path.join(products, "widget-preview"), [list, out], { stdio: "inherit", timeout: 60_000, windowsHide: true });
   } else buildWidgets();
 }

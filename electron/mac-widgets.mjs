@@ -180,7 +180,7 @@ export function createMacWidgets({ helper, t, log = () => {} }) {
     if (!widgets) return;
     const list = JSON.stringify(macWidgetList(widgets, { empty: t("native.widgets.empty"), newest: t("native.widgets.newest") }));
     if (list === sent) return;
-    const child = spawn(helper, [], { stdio: ["pipe", "ignore", "pipe"] });
+    const child = spawn(helper, [], { stdio: ["pipe", "ignore", "pipe"], windowsHide: true });
     let said = "";
     child.stderr.on("data", (chunk) => { said = (said + chunk).slice(-500); });
     child.on("error", (error) => log(`widgets: ${error.message}`));
