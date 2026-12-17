@@ -181,6 +181,30 @@ describe("what the app may do", () => {
     ["DELETE", "/api/logins/9e8d7c6b-5a49-4382-a716-f5e4d3c2b1a0"],
     ["POST", "/api/suggested-reply"],
     ["GET", "/api/suggested-reply"],
+    ["GET", "/api/bot-presets"],
+    ["POST", "/api/bots/bot_123/context"],
+    ["POST", "/api/bots/bot_123/start-fresh"],
+    ["POST", "/api/bots/bot_123/projects"],
+    ["PATCH", "/api/bots/bot_123/projects/proj_1"],
+    ["DELETE", "/api/bots/bot_123/projects/proj_1"],
+    ["PATCH", "/api/sidebar-sections"],
+    ["PATCH", "/api/groups/room-1"],
+    ["PATCH", "/api/groups/room-1/setup"],
+    ["POST", "/api/groups/room-1/holds"],
+    ["GET", "/api/mcp/servers"],
+    ["POST", "/api/mcp/servers"],
+    ["PATCH", "/api/mcp/servers/warehouse"],
+    ["POST", "/api/mcp/servers/warehouse/test"],
+    ["POST", "/api/mcp/servers/warehouse/sign-in"],
+    ["GET", "/api/mcp/servers/warehouse/sign-in/0f8e7d6c-5b4a-4392-8170-6f5e4d3c2b1a"],
+    ["POST", "/api/mcp/servers/warehouse/sign-in/0f8e7d6c-5b4a-4392-8170-6f5e4d3c2b1a"],
+    ["GET", "/api/app-triggers"],
+    ["PATCH", "/api/app-triggers/trg_1"],
+    ["DELETE", "/api/app-triggers/trg_1"],
+    ["POST", "/api/app-triggers/trg_1/test"],
+    ["GET", "/api/usage"],
+    ["GET", "/api/usage/insights"],
+    ["PUT", "/api/usage/caps"],
   ];
 
   for (const [method, path] of calls) {
@@ -248,8 +272,9 @@ describe("what it may not", () => {
     });
   });
 
-  it("reads a bot's MCP servers and nothing of MCP settings", () => {
+  it("reaches MCP servers only to list, add, switch, test and sign in", () => {
     expect(ask("GET", "/api/bots/bot_123/mcp-servers", false)?.status).toBe(401);
+    expect(ask("GET", "/api/mcp/servers", false)?.status).toBe(401);
     for (const [method, path] of [
       ["POST", "/api/bots/bot_123/mcp-servers"],
       ["PATCH", "/api/bots/bot_123/mcp-servers"],
@@ -257,12 +282,57 @@ describe("what it may not", () => {
       ["DELETE", "/api/bots/bot_123/mcp-servers"],
       ["GET", "/api/bots/bot_123/mcp-servers/warehouse"],
       ["GET", "/api/bots/bot_123/../mcp-servers"],
-      ["GET", "/api/mcp/servers"],
-      ["POST", "/api/mcp/servers"],
       ["POST", "/api/mcp/servers/import"],
-      ["PATCH", "/api/mcp/servers/warehouse"],
-      ["POST", "/api/mcp/servers/warehouse/test"],
-      ["POST", "/api/mcp/servers/warehouse/sign-in"],
+      ["PUT", "/api/mcp/servers/warehouse"],
+      ["DELETE", "/api/mcp/servers/warehouse"],
+      ["POST", "/api/mcp/servers/warehouse/sign-out"],
+      ["DELETE", "/api/mcp/servers/warehouse/sign-in"],
+      ["POST", "/api/mcp/servers/Warehouse/test"],
+      ["POST", "/api/mcp/servers/warehouse/sign-in/not-a-flow"],
+      ["GET", "/api/mcp/servers/../config"],
+      ["GET", "/api/mcp/google"],
+    ] as Array<[string, string]>) {
+      expect(allowed(method, path), `${method} ${path}`).toBe(false);
+    }
+  });
+
+  it("keeps the rest of presets, folders, rooms, app triggers and usage on the computer", () => {
+    for (const [method, path] of [
+      ["DELETE", "/api/bot-presets/preset_1"],
+      ["PATCH", "/api/bots/bot_123/projects"],
+      ["POST", "/api/bots/bot_123/projects/proj_1"],
+      ["DELETE", "/api/bots/bot_123/projects/../tasks"],
+      ["DELETE", "/api/groups/room-1"],
+      ["POST", "/api/groups/default"],
+      ["POST", "/api/groups/cross-department"],
+      ["GET", "/api/groups/room-1/holds"],
+      ["POST", "/api/app-triggers"],
+      ["POST", "/api/app-triggers/sync"],
+      ["GET", "/api/app-triggers/events"],
+      ["GET", "/api/usage.csv"],
+      ["GET", "/api/usage/traces"],
+      ["GET", "/api/usage/traces/trace_1"],
+      ["GET", "/api/usage/caps"],
+      ["POST", "/api/usage/caps"],
+      ["PUT", "/api/sidebar-sections"],
+      ["PUT", "/api/sidebar-sections/members"],
+    ] as Array<[string, string]>) {
+      expect(allowed(method, path), `${method} ${path}`).toBe(false);
+    }
+  });
+
+  it("still keeps webhooks, devices, SQL, dashboards, skill text, memory deletes and host settings on the computer", () => {
+    for (const [method, path] of [
+      ["GET", "/api/webhooks"],
+      ["POST", "/api/webhooks"],
+      ["DELETE", "/api/companion/devices/dev_1"],
+      ["POST", "/api/bots/bot_123/data/run"],
+      ["PATCH", "/api/local-apps/la_abcdefghijklmnop"],
+      ["DELETE", "/api/local-apps/la_abcdefghijklmnop"],
+      ["POST", "/api/published-apps/delete"],
+      ["GET", "/api/bots/bot_123/skills/notes"],
+      ["DELETE", "/api/bots/bot_123/memory/file"],
+      ["PATCH", "/api/config"],
     ] as Array<[string, string]>) {
       expect(allowed(method, path), `${method} ${path}`).toBe(false);
     }
@@ -446,7 +516,7 @@ describe("what it may not", () => {
     expect(allowed("GET", "/api/bots/bot_123/overview/extra")).toBe(false);
     expect(allowed("PATCH", "/api/bots/bot_123/profile/execution-policy")).toBe(false);
     expect(allowed("GET", "/api/sidebar-sections")).toBe(false);
-    expect(allowed("PATCH", "/api/sidebar-sections")).toBe(false);
+    expect(allowed("DELETE", "/api/sidebar-sections")).toBe(false);
     expect(allowed("POST", "/api/sidebar-sections/extra")).toBe(false);
     expect(allowed("PATCH", "/api/config")).toBe(false);
     expect(allowed("GET", "/api/attachments/../config.json")).toBe(false);
@@ -461,7 +531,7 @@ describe("what it may not", () => {
     expect(allowed("POST", "/api/bots/bot_123/secret-cards/msg_2/provided")).toBe(false);
     expect(allowed("POST", "/api/bots/bot_123/sign-in-cards/msg_3/resume")).toBe(false);
     expect(allowed("GET", "/api/bots/bot_123/sign-in-cards/msg_3/done")).toBe(false);
-    expect(allowed("PATCH", "/api/groups/room-1")).toBe(false);
+    expect(allowed("PUT", "/api/groups/room-1")).toBe(false);
     expect(allowed("POST", "/api/groups/room-1/threads/summary")).toBe(false);
     expect(allowed("GET", "/api/groups/room-1/threads")).toBe(false);
     expect(allowed("GET", "/api/limit-resets/continue")).toBe(false);

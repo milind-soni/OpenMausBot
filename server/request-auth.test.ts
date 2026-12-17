@@ -16,6 +16,7 @@ import {
   clientBotPatchViolation,
   clientGroupPatchViolation,
   ipcPeer,
+  pairedDeviceGroupPatchViolation,
   isAllowedOrigin,
   isLoopbackHost,
   isProxied,
@@ -312,6 +313,14 @@ describe("scopes", () => {
     expect(clientGroupPatchViolation({ name: "Ops", unread: false, turnTimeoutMinutes: 30 })).toBeNull();
     expect(clientGroupPatchViolation({ cwd: "/tmp" })).toBe("cwd");
     expect(clientGroupPatchViolation({ memberIds: [] })).toBe("memberIds");
+  });
+
+  it("lets the owner's paired phone rename, mark and re-member a room, never its folder, responder or audience", () => {
+    expect(pairedDeviceGroupPatchViolation({ name: "Ops", unread: false, memberIds: ["ada"] })).toBeNull();
+    expect(pairedDeviceGroupPatchViolation({ name: "Ops", cwd: "/" })).toBe("cwd");
+    expect(pairedDeviceGroupPatchViolation({ defaultResponder: { kind: "everyone" } })).toBe("defaultResponder");
+    expect(pairedDeviceGroupPatchViolation({ resetAudience: true })).toBe("resetAudience");
+    expect(pairedDeviceGroupPatchViolation([])).toBe("body");
   });
 
   it("refuses a session without the admin scope a bot's move into or out of a department", () => {

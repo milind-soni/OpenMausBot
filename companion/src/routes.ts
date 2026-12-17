@@ -114,6 +114,8 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
 
   { method: "GET", path: /^\/api\/bots$/ },
   { method: "POST", path: /^\/api\/bots$/ },
+  // Read-only starting points for a new bot: names, descriptions and skill names, never a file.
+  { method: "GET", path: /^\/api\/bot-presets$/ },
   { method: "PATCH", path: /^\/api\/bots\/[\w-]+$/ },
   // The desktop's own delete. A paired phone can remove one bot it can see,
   // including through a public tunnel. The harness still refuses the default bot.
@@ -122,6 +124,8 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "PUT", path: /^\/api\/bots\/order$/ },
   // Can only file visible bots; cannot alter execution policy.
   { method: "POST", path: /^\/api\/sidebar-sections$/ },
+  // Renames a department: the handler takes only a name.
+  { method: "PATCH", path: /^\/api\/sidebar-sections$/ },
   // Display order only; the harness accepts just the departments the device can see.
   { method: "PUT", path: /^\/api\/sidebar-sections\/order$/ },
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/messages$/ },
@@ -145,6 +149,13 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/secret-cards\/[\w-]+\/save$/ },
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/active-branch$/ },
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/compact$/ },
+  // The engine's count of one conversation's context, and a new session that keeps every message.
+  { method: "POST", path: /^\/api\/bots\/[\w-]+\/context$/ },
+  { method: "POST", path: /^\/api\/bots\/[\w-]+\/start-fresh$/ },
+  // Conversation folders and their order: a name and an emoji, never settings, transcripts or a working folder.
+  { method: "POST", path: /^\/api\/bots\/[\w-]+\/projects$/ },
+  { method: "PATCH", path: /^\/api\/bots\/[\w-]+\/projects\/[\w-]+$/ },
+  { method: "DELETE", path: /^\/api\/bots\/[\w-]+\/projects\/[\w-]+$/ },
   // Set me up under a new bot's greeting and the x on its chip: no more than a typed /setup.
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/setup-request$/ },
   { method: "DELETE", path: /^\/api\/bots\/[\w-]+\/setup-request$/ },
@@ -168,9 +179,18 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "DELETE", path: /^\/api\/bots\/[\w-]+\/command-allowlist\/[\w-]+$/ },
   // Read-only: no settings reachable through it.
   { method: "GET", path: /^\/api\/bots\/[\w-]+\/activity$/ },
-  // Names and on/off only. The MCP settings list, which carries commands and
-  // addresses, stays closed.
+  // Names and on/off only.
   { method: "GET", path: /^\/api\/bots\/[\w-]+\/mcp-servers$/ },
+  // MCP servers: list, test, switch and sign in to them, and add one reached by URL. The harness answers a paired
+  // device with each server's name, switch, sign-in state and address origin, never a command, arguments, headers
+  // or an address's path, and refuses it a server that runs a program on the host and any Vault key.
+  // Import, edit and removal stay on the host.
+  { method: "GET", path: /^\/api\/mcp\/servers$/ },
+  { method: "POST", path: /^\/api\/mcp\/servers$/ },
+  { method: "PATCH", path: /^\/api\/mcp\/servers\/[a-z][a-z0-9_-]{0,31}$/ },
+  { method: "POST", path: /^\/api\/mcp\/servers\/[a-z][a-z0-9_-]{0,31}\/(?:test|sign-in)$/ },
+  { method: "GET", path: /^\/api\/mcp\/servers\/[a-z][a-z0-9_-]{0,31}\/sign-in\/[0-9a-f-]{36}$/ },
+  { method: "POST", path: /^\/api\/mcp\/servers\/[a-z][a-z0-9_-]{0,31}\/sign-in\/[0-9a-f-]{36}$/ },
   // A bot's skills: switch one, remove one, import from a GitHub or skills.sh link (they land off), or write a command.
   // The harness refuses a folder upload from a paired device; reading a skill's text stays on the host.
   { method: "GET", path: /^\/api\/bots\/[\w-]+\/skills$/ },
@@ -220,6 +240,13 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   // Behind the same capability, while a person holds the computer.
   LOCAL_VM_JOIN_ROUTE,
   { method: "POST", path: /^\/api\/groups$/ },
+  // Rename, mark read and change members. The harness refuses a paired device a room's working folder, its
+  // responder and its audience floor.
+  { method: "PATCH", path: /^\/api\/groups\/[\w-]+$/ },
+  // Skip room setup; the harness refuses a paired device the working folder that finishing it can name.
+  { method: "PATCH", path: /^\/api\/groups\/[\w-]+\/setup$/ },
+  // Hold or release one member: ends that member's turn only.
+  { method: "POST", path: /^\/api\/groups\/[\w-]+\/holds$/ },
   { method: "POST", path: /^\/api\/groups\/[\w-]+\/messages$/ },
   { method: "POST", path: /^\/api\/groups\/[\w-]+\/interrupt$/ },
   { method: "DELETE", path: /^\/api\/groups\/[\w-]+\/queue\/[\w-]+$/ },
@@ -317,6 +344,17 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   // Each engine's usage limit (how full, when it resets), for the phone's model chip and AI providers page.
   // Read-only; releasing a hold or moving an automation past a reset stays with the host.
   { method: "GET", path: /^\/api\/limit-resets$/ },
+  // App-event automations made on the computer: list, pause or resume, edit, test and delete, as routines above.
+  // Making one stays on the computer.
+  { method: "GET", path: /^\/api\/app-triggers$/ },
+  { method: "PATCH", path: /^\/api\/app-triggers\/[\w-]+$/ },
+  { method: "DELETE", path: /^\/api\/app-triggers\/[\w-]+$/ },
+  { method: "POST", path: /^\/api\/app-triggers\/[\w-]+\/test$/ },
+  // Tokens and estimated cost by bot, and the owner's spending caps. Traces, which hold conversation text, and the
+  // CSV export stay on the computer.
+  { method: "GET", path: /^\/api\/usage$/ },
+  { method: "GET", path: /^\/api\/usage\/insights$/ },
+  { method: "PUT", path: /^\/api\/usage\/caps$/ },
 
   // Opaque ids and aliases only. Account removal is allowed (the handler proves
   // ownership first); the whole-service DELETE stays with the host.
