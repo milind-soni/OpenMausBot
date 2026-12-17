@@ -62,7 +62,10 @@ beforeAll(async () => {
   vi.stubGlobal("EventSource", FixtureEventSource);
   vi.stubGlobal("fetch", (path: string, init?: RequestInit) => {
     if (path === "/api/groups/room/read") reads.push(String(init?.body));
-    if (path.startsWith("/api/bots?")) return json({ bots: [], groups: [room("one", [line("o1", "one")])] });
+    if (path.startsWith("/api/bots?")) return json({ bots: [{
+      id: "bot", name: "Scout", threadId: "main", messages: [], unread: false,
+      tasks: [{ threadId: "main", title: "Main", createdAt: 1 }],
+    }], groups: [room("one", [line("o1", "one")])] });
     if (path.startsWith("/api/groups/")) {
       return new Promise<Response>((resolve) => { held.set(path, (body) => resolve(new Response(JSON.stringify(body)))); });
     }
@@ -160,9 +163,9 @@ describe("switching a room's thread", () => {
 });
 
 describe("jumping from Activity to a room without a feed", () => {
-  const jump = async () => {
+  const jump = async (fromChat = false) => {
     const { attentionJump } = await import("../components/SidebarBotActivity");
-    flushSync(() => dispatch({ type: "showFiles" }));
+    flushSync(() => dispatch(fromChat ? { type: "select", id: "bot" } : { type: "showFiles" }));
     await send({ kind: "group", group: { ...room("one", []), unread: true,
       tasks: tasks.map(task => ({ ...task, unread: task.threadId === "one" })) } });
     flushSync(() => attentionJump(dispatch, {
@@ -220,6 +223,30 @@ describe("jumping from Activity to a room without a feed", () => {
     await answer(switchPath("two"), { group: room("two", []) });
     expect(seen.activeView).toBe("skills");
     expect(reads).toEqual([]);
+  });
+
+  it.each([
+    { type: "openDataResult", botId: "bot", cardId: "report" },
+    { type: "openSignIn", botId: "bot", messageId: "login", url: "https://example.test", site: "example.test", place: "browser" },
+    { type: "toggleComputer", botId: "bot", open: true },
+    { type: "openForkPanel", kind: "bot", ownerId: "bot", threadId: "fork" },
+  ] satisfies Action[])("respects a later $type even in the same chat", async action => {
+    await jump(true);
+    expect(seen.selectedId).toBe("bot");
+    flushSync(() => dispatch(action));
+    await answer(switchPath("two"), { group: room("two", []) });
+    expect(seen).toMatchObject({ activeView: "chat", selectedId: "bot" });
+    expect(shown().threadId).toBe("two");
+    if (action.type === "openForkPanel") expect(seen.forkPanel?.threadId).toBe("fork");
+    else expect(seen.computerOpen).toBe(true);
+    expect(reads).toEqual([]);
+  });
+
+  it("still opens the room when a result has no owner left to select", async () => {
+    await jump(true);
+    flushSync(() => dispatch({ type: "openDataResult", botId: "gone", cardId: "missing" }));
+    await answer(switchPath("two"), { group: room("two", []) });
+    expect(seen).toMatchObject({ activeView: "chat", selectedId: "room" });
   });
 
   it.each(["files", "skills"])("keeps a deleted room absent while viewing %s", async view => {
