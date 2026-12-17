@@ -3680,6 +3680,7 @@
   "usage.title": "사용량",
   "planUsage.title": "요금제 사용량",
   "planUsage.subtitle": "로그인한 각 제공자의 남은 허용량이에요. 요금제에 있으면 5시간 단위와 주간 단위로 보여 줘요.",
+  "planUsage.creditsAvailable": "사용 가능한 크레딧 있음",
   "planUsage.fiveHour": "5시간",
   "planUsage.weekly": "주간",
   "planUsage.left": "{remaining}% 남음",

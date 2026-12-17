@@ -4665,6 +4665,7 @@
   "usage.title": "Uso",
   "planUsage.title": "Uso do plano",
   "planUsage.subtitle": "Saldo restante em cada provedor em que você fez login. Períodos de 5 horas e semanais, quando disponíveis no plano.",
+  "planUsage.creditsAvailable": "Créditos disponíveis",
   "planUsage.fiveHour": "5 horas",
   "planUsage.weekly": "Semanal",
   "planUsage.left": "Restante: {remaining}%",

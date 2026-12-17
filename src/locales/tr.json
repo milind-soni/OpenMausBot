@@ -2808,6 +2808,7 @@
   "usage.title": "Kullanım",
   "planUsage.title": "Plan kullanımı",
   "planUsage.subtitle": "Oturum açılmış her sağlayıcıdaki kalan hak. Planda mevcut olduğunda 5 saatlik ve haftalık pencereler.",
+  "planUsage.creditsAvailable": "Kullanılabilir kredi var",
   "planUsage.fiveHour": "5 saatlik",
   "planUsage.weekly": "Haftalık",
   "planUsage.left": "%{remaining} kaldı",

@@ -4579,6 +4579,7 @@
   "usage.title": "การใช้งาน",
   "planUsage.title": "การใช้งานแพ็กเกจ",
   "planUsage.subtitle": "สิทธิ์คงเหลือของผู้ให้บริการที่ลงชื่อเข้าใช้แต่ละราย รวมช่วง 5 ชั่วโมงและรายสัปดาห์เมื่อแพ็กเกจนั้นมี",
+  "planUsage.creditsAvailable": "มีเครดิตพร้อมใช้",
   "planUsage.fiveHour": "5 ชั่วโมง",
   "planUsage.weekly": "รายสัปดาห์",
   "planUsage.left": "เหลือ {remaining}%",

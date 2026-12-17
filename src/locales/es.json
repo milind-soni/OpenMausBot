@@ -3160,6 +3160,7 @@
   "usage.title": "Uso",
   "planUsage.title": "Uso del plan",
   "planUsage.subtitle": "Margen restante en cada proveedor con sesión iniciada. Ventanas de 5 horas y semanales, cuando el plan las tiene.",
+  "planUsage.creditsAvailable": "Créditos disponibles",
   "planUsage.fiveHour": "5 horas",
   "planUsage.weekly": "Semanal",
   "planUsage.left": "{remaining}% restante",

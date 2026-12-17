@@ -4917,6 +4917,7 @@
   "usage.title": "Penggunaan",
   "planUsage.title": "Penggunaan paket",
   "planUsage.subtitle": "Sisa kuota di setiap penyedia tempat Anda masuk. Jendela 5 jam dan mingguan, jika paket tersebut memilikinya.",
+  "planUsage.creditsAvailable": "Kredit tersedia",
   "planUsage.fiveHour": "5 jam",
   "planUsage.weekly": "Mingguan",
   "planUsage.left": "Sisa {remaining}%",
