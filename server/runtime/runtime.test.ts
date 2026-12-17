@@ -1869,9 +1869,32 @@ describe("Runtime: a settlement the store refused is retried, not lost", () => {
     };
     w.runtime.end(root.id, { ok: true, text: "Handed off" });
     expect(w.store.get(root.id)?.status).toBe("running");
-    if (fallback) w.runtime.end(root.id, { ok: false, text: "The coordinated turn was interrupted" });
-    w.runtime.tick();
+    if (fallback) {
+      w.runtime.end(root.id, { ok: false, text: "The coordinated turn was interrupted" });
+      w.runtime.close();
+      const reopened = world(undefined, {}, w.store);
+      reopened.runtime.tick();
+      expect(reopened.runner.runs).toHaveLength(0);
+    } else w.runtime.tick();
     expect(w.store.get(root.id)).toMatchObject({ status: "completed", outcome: "done", result: "Handed off" });
+  });
+
+  it("keeps the original results when duplicate ends arrive during a store outage", () => {
+    const w = world(() => "hold");
+    const root = w.runtime.begin(beginReq());
+    const other = w.runtime.begin(beginReq({ assignee: { botId: "other", destination: { kind: "standing_thread", threadId: "other-chat" } } }));
+    const store = w.store as { transaction: (fn: () => unknown) => unknown };
+    const real = store.transaction.bind(store);
+    store.transaction = () => { throw new Error("disk full"); };
+    w.runtime.end(root.id, { ok: true, text: "First" });
+    w.runtime.end(other.id, { ok: true, text: "Other" });
+    for (let i = 0; i < 6; i++) w.runtime.end(root.id, { ok: false, text: "Interrupted" });
+    store.transaction = real;
+    w.runtime.end(root.id, { ok: false, text: "Interrupted" });
+    expect(w.store.get(root.id)).toMatchObject({ status: "completed", result: "First" });
+    expect(w.store.get(other.id)?.status).toBe("running");
+    w.runtime.tick();
+    expect(w.store.get(other.id)).toMatchObject({ status: "completed", result: "Other" });
   });
 
   it("gives up a settlement the store keeps refusing after a few ticks, so the tree's own expiry ends it", async () => {
