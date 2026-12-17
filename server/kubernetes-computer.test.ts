@@ -204,11 +204,21 @@ describe("kubernetesComputerExists", () => {
     });
   });
 
-  it("returns false when CR is 404", async () => {
+  it("returns false when CR is 404 (legacy statusCode)", async () => {
     const api = mockK8s();
     const target = makeTarget("bot-2", "b".repeat(64));
     const err = new Error("Not Found") as any;
     err.statusCode = 404;
+    api.getNamespacedCustomObject.mockRejectedValue(err);
+
+    expect(await kubernetesComputerExists(target)).toBe(false);
+  });
+
+  it("returns false when CR is 404 (current-client code)", async () => {
+    const api = mockK8s();
+    const target = makeTarget("bot-2", "b".repeat(64));
+    const err = new Error("Not Found") as any;
+    err.code = 404;
     api.getNamespacedCustomObject.mockRejectedValue(err);
 
     expect(await kubernetesComputerExists(target)).toBe(false);
@@ -367,9 +377,9 @@ describe("kubernetesComputerAction", () => {
     const target = makeTarget("bot-1", "f".repeat(64));
     const name = kubernetesResourceName(target);
 
-    // First call: no existing CR
+    // First call: no existing CR (current-client shape: code=404)
     const err = new Error("Not Found") as any;
-    err.statusCode = 404;
+    err.code = 404;
     api.getNamespacedCustomObject.mockRejectedValueOnce(err);
     api.createNamespacedCustomObject.mockResolvedValueOnce({});
     // Second call: read after create
@@ -445,11 +455,22 @@ describe("kubernetesComputerAction", () => {
     expect(status.container).toBe("missing");
   });
 
-  it("handles remove on non-existent CR idempotently", async () => {
+  it("handles remove on non-existent CR idempotently (legacy statusCode)", async () => {
     const api = mockK8s();
     const target = makeTarget("bot-1", "e".repeat(64));
     const err = new Error("Not Found") as any;
     err.statusCode = 404;
+    api.getNamespacedCustomObject.mockRejectedValue(err);
+
+    const status = await kubernetesComputerAction("remove", target);
+    expect(status.container).toBe("missing");
+  });
+
+  it("handles remove on non-existent CR idempotently (current-client code)", async () => {
+    const api = mockK8s();
+    const target = makeTarget("bot-1", "e".repeat(64));
+    const err = new Error("Not Found") as any;
+    err.code = 404;
     api.getNamespacedCustomObject.mockRejectedValue(err);
 
     const status = await kubernetesComputerAction("remove", target);

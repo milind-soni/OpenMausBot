@@ -158,6 +158,16 @@ const GROUP = "mausbot.io";
 const VERSION = "v1alpha1";
 const PLURAL = "computers";
 
+/**
+ * Read the HTTP status from a @kubernetes/client-node error.
+ * @kubernetes/client-node@2.0.2 ApiException stores it in `code`;
+ * earlier versions used `statusCode`. Accept both.
+ */
+function k8sStatus(err: unknown): number | undefined {
+  const e = err as { code?: number; statusCode?: number };
+  return e.code ?? e.statusCode;
+}
+
 async function getCR(name: string): Promise<K8sComputerCR | null> {
   const api = getCustomObjectsApi();
   try {
@@ -170,10 +180,11 @@ async function getCR(name: string): Promise<K8sComputerCR | null> {
     });
     return res as unknown as K8sComputerCR;
   } catch (err: unknown) {
-    const k8sErr = err as { statusCode?: number; response?: { body?: { message?: string } } };
-    if (k8sErr.statusCode === 404) return null;
+    const status = k8sStatus(err);
+    if (status === 404) return null;
+    const k8sErr = err as { response?: { body?: { message?: string } } };
     throw Object.assign(
-      new Error(`Kubernetes API error reading CR ${name}: ${k8sErr.response?.body?.message ?? k8sErr.statusCode ?? String(err)}`),
+      new Error(`Kubernetes API error reading CR ${name}: ${k8sErr.response?.body?.message ?? status ?? String(err)}`),
       { status: 502 },
     );
   }
@@ -196,9 +207,10 @@ async function createCR(spec: K8sComputerSpec, name: string): Promise<void> {
       body,
     });
   } catch (err: unknown) {
-    const k8sErr = err as { statusCode?: number; response?: { body?: { message?: string } } };
+    const status = k8sStatus(err);
+    const k8sErr = err as { response?: { body?: { message?: string } } };
     throw Object.assign(
-      new Error(`Kubernetes API error creating CR ${name}: ${k8sErr.response?.body?.message ?? k8sErr.statusCode ?? String(err)}`),
+      new Error(`Kubernetes API error creating CR ${name}: ${k8sErr.response?.body?.message ?? status ?? String(err)}`),
       { status: 502 },
     );
   }
@@ -216,9 +228,10 @@ async function patchCR(name: string, patch: Partial<K8sComputerSpec>): Promise<v
       body: { spec: { ...patch } },
     });
   } catch (err: unknown) {
-    const k8sErr = err as { statusCode?: number; response?: { body?: { message?: string } } };
+    const status = k8sStatus(err);
+    const k8sErr = err as { response?: { body?: { message?: string } } };
     throw Object.assign(
-      new Error(`Kubernetes API error patching CR ${name}: ${k8sErr.response?.body?.message ?? k8sErr.statusCode ?? String(err)}`),
+      new Error(`Kubernetes API error patching CR ${name}: ${k8sErr.response?.body?.message ?? status ?? String(err)}`),
       { status: 502 },
     );
   }
@@ -235,10 +248,11 @@ async function deleteCR(name: string): Promise<void> {
       name,
     });
   } catch (err: unknown) {
-    const k8sErr = err as { statusCode?: number; response?: { body?: { message?: string } } };
-    if (k8sErr.statusCode === 404) return;
+    const status = k8sStatus(err);
+    if (status === 404) return;
+    const k8sErr = err as { response?: { body?: { message?: string } } };
     throw Object.assign(
-      new Error(`Kubernetes API error deleting CR ${name}: ${k8sErr.response?.body?.message ?? k8sErr.statusCode ?? String(err)}`),
+      new Error(`Kubernetes API error deleting CR ${name}: ${k8sErr.response?.body?.message ?? status ?? String(err)}`),
       { status: 502 },
     );
   }
