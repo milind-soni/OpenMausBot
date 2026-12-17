@@ -2,7 +2,7 @@
 // it. Only the person opens these pages, from the panel's toolbar; a bot's navigation stays limited to http(s),
 // about:blank and data: (cdp/page.ts).
 import { randomBytes } from "node:crypto";
-import { constants } from "node:fs";
+import { constants, renameSync } from "node:fs";
 import fs from "node:fs/promises";
 import { extname, isAbsolute, join, resolve, sep } from "node:path";
 
@@ -210,7 +210,7 @@ export async function pinnedExtensions(userDataDir: string): Promise<string[]> {
 const pinWrites = new Map<string, Promise<void>>();
 
 /** Pins or unpins an extension's icon. The file is replaced whole, so a crash never leaves half of it. `allowed` is
- * checked again just before the file is replaced: a write that outlasts a hand-back drain is then dropped. */
+ * checked again in the same turn as the replace: a write that outlasts a hand-back drain is then dropped. */
 export async function pinExtension(userDataDir: string, id: string, pinned: boolean, allowed: () => boolean = () => true): Promise<void> {
   if (!ID.test(id)) return;
   const file = join(userDataDir, PINNED_FILE);
@@ -233,7 +233,8 @@ async function savePin(file: string, id: string, pinned: boolean, allowed: () =>
   const temporary = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
   await fs.writeFile(temporary, `${JSON.stringify({ pinned: next })}\n`, { mode: 0o600 });
   if (!allowed()) return void await fs.rm(temporary, { force: true });
-  await fs.rename(temporary, file);
+  // Replaced in the same turn as the check: an awaited rename could still land after a drain that gave up on it.
+  renameSync(temporary, file);
 }
 
 /** Each extension Chrome has installed and enabled here, with a page to open, by name, with its icon and pin. Its folder

@@ -327,6 +327,40 @@ describe("extension inputs", () => {
     expect((await fs.readdir(dir)).filter((name) => name.endsWith(".tmp"))).toEqual([]);
   });
 
+  it("does not replace the pin file after a hand-back that gave up on the write", async () => {
+    const dir = profile({ [A]: { "1.0": { name: "Vault", options_page: "o.html" } } });
+    const destination = { page: { navigate: async (url: string) => ({ url, status: null }) }, control: new SessionControl(null) };
+    const control = new ProfileControl(() => [destination], { takeoverMs: 20 });
+    await control.take("p");
+    let resume!: () => void;
+    const gate = new Promise<void>((resolve) => { resume = resolve; });
+    const rename = fs.rename;
+    const held = vi.spyOn(fs, "rename").mockImplementation(async (...args: Parameters<typeof fs.rename>) => { await gate; return rename(...args); });
+    let afterHandBack: string[];
+    try {
+      const host = {
+        control,
+        extensions: async () => [{ id: A, name: "Vault", url: page }],
+        pinExtension: (id: string, pinned: boolean, allowed?: () => boolean) => pinExtension(dir, id, pinned, allowed),
+        openTab: async () => destination,
+      };
+      const viewer = { options: { person: "p" }, push: () => {} };
+      let settled = false;
+      const pin = extensionInput({ type: "pinExtension", id: A, pinned: true }, host, viewer, destination, () => control.canControl("p")).finally(() => { settled = true; });
+      // Hand back once the write has passed its last check: it is then either done or held in the rename.
+      await vi.waitFor(() => expect(settled || held.mock.calls.length > 0).toBe(true));
+      await control.release("p", async () => true);
+      afterHandBack = await pinnedExtensions(dir);
+      resume();
+      await pin;
+    } finally {
+      held.mockRestore();
+    }
+    // An awaited rename held past the drain timeout would change the pins after hand-back.
+    expect(await pinnedExtensions(dir)).toEqual(afterHandBack);
+    expect((await fs.readdir(dir)).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+  });
+
   it("queues the popup behind work on the destination tab", async () => {
     const { host, viewer, tab, opened, destination } = await fake();
     const queued = vi.spyOn(destination.control, "human");
