@@ -127,7 +127,7 @@ export function createBotMemoryRoutes(deps: BotMemoryRouteDeps): RouteHandler {
         await deps.lendingReview?.ready?.(m[1]);
         const review = deps.lendingReview?.needed(m[1]);
         return json(res, 200, { ...overview, text: readMemoryDoc(m[1], MEMORY_INDEX).text, truncated: overview.index.truncated,
-          ...(review ? { lendingReview: review } : {}) });
+          canOpenHere: auth.kind === "loopback", ...(review ? { lendingReview: review } : {}) });
       } catch (error) {
         return replyMemoryError(res, error);
       }

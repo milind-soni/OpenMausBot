@@ -6,7 +6,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { json, onJsonBody, readBody } from "../harness/http.ts";
 import { recordMemoryChange } from "../memory-journal.ts";
 import { commitLearned, planLearned } from "../profile-learned.ts";
-import { requiredScope } from "../request-auth.ts";
+import { requiredScope, type RequestAuth } from "../request-auth.ts";
 import { launchVerificationServer, type VerificationServer } from "../../scripts/control-omb.ts";
 import { createBotMemoryRoutes, type BotMemoryRouteDeps } from "./bot-memory.ts";
 import { dispatchRoutes } from "./table.ts";
@@ -18,7 +18,11 @@ afterEach(async () => {
 });
 
 /** As index.ts runs the table: hooks may be installed before dispatchRoutes, and anything passed on falls to a stand-in. */
-async function serve(deps: Partial<BotMemoryRouteDeps> = {}, beforeDispatch?: (res: import("node:http").ServerResponse) => void): Promise<string> {
+async function serve(
+  deps: Partial<BotMemoryRouteDeps> = {},
+  beforeDispatch?: (res: import("node:http").ServerResponse) => void,
+  auth: RequestAuth = { kind: "loopback", scopes: ["admin"] },
+): Promise<string> {
   const routes = [createBotMemoryRoutes({
     bot: (id) => BOTS[id], taskByThread: () => undefined,
     upkeep: { status: () => ({ modelSteps: false }), tidy: async () => { throw new Error("unexpected tidy"); } },
@@ -31,7 +35,7 @@ async function serve(deps: Partial<BotMemoryRouteDeps> = {}, beforeDispatch?: (r
     try {
       const handled = await dispatchRoutes(routes, {
         req, res, url, path: url.pathname, method: req.method ?? "GET",
-        auth: { kind: "loopback", scopes: ["admin"] }, json, readBody,
+        auth, json, readBody,
       });
       if (!handled) json(res, 404, { from: "inline routes" });
     } catch (error) {
@@ -54,6 +58,15 @@ describe("the bot-memory module through the route table", () => {
     const file = await fetch(`${base}/api/bots/bot-123/memory/file`);
     expect(file.status).toBe(200);
     expect(await file.json()).toMatchObject({ path: "MEMORY.md", exists: false, text: "" });
+  });
+
+  it("says in the overview whether this request may open the memory folder on the server's computer", async () => {
+    const canOpen = async (auth?: RequestAuth) => {
+      const base = await serve({}, undefined, auth);
+      return ((await (await fetch(`${base}/api/bots/bot-123/memory`)).json()) as { canOpenHere: boolean }).canOpenHere;
+    };
+    expect(await canOpen()).toBe(true);
+    expect(await canOpen({ kind: "session", session: {} as never, via: "cookie", scopes: ["admin"] })).toBe(false);
   });
 
   it("names the chat in a journal row through the taskByThread seam, and keeps the prior text server-side", async () => {
