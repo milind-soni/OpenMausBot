@@ -491,4 +491,40 @@ describe("the Chrome launcher", () => {
     await chrome.ready(headless(machine.batch));
     expect(readFileSync(machine.batch, "utf8")).toContain(`"--user-agent=${identity("155").userAgent}"`);
   });
+
+  it("falls back to Microsoft Edge on Windows when installed Google Chrome fails headless calibration", async () => {
+    const root = mkdtempSync(join(tmpdir(), "omb-launcher-win-edge-"));
+    folders.push(root);
+    const chromeExe = join(root, "chrome.exe");
+    const edgeExe = join(root, "msedge.exe");
+    writeFileSync(chromeExe, "MZ");
+    writeFileSync(edgeExe, "MZ");
+    const dataDir = join(root, "data");
+    const env = { USERPROFILE: root };
+    const real = chromeHost({ dataDir, env, platform: "win32", arch: "x64" });
+    const host = {
+      ...real,
+      exists: (path: string) => path === chromeExe || path === edgeExe,
+      list: () => [],
+      registryValue: (key: string) => key.endsWith("chrome.exe") ? chromeExe : key.endsWith("msedge.exe") ? edgeExe : null,
+      registryKeyExists: () => false,
+    };
+    const built = vi.fn(async (path: string) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, "MZ"); });
+    const calibrate = vi.fn(async (executable: string) => {
+      if (executable === chromeExe) throw new Error("chrome exited early");
+      return identity("159", "Microsoft Edge");
+    });
+    const lines: string[] = [];
+    const chrome = new ChromeLauncher({
+      dataDir, env, platform: "win32", arch: "x64", host, engine: () => ({ managed: true }),
+      buildLauncher: built, calibrate, screen: async () => ({ width: 1536, height: 864 }),
+      sidecars: sidecars(), log: (line) => lines.push(line),
+    });
+    await chrome.ready(headless(chrome.path));
+    expect(calibrate).toHaveBeenNthCalledWith(1, chromeExe, env);
+    expect(calibrate).toHaveBeenNthCalledWith(2, edgeExe, env);
+    expect(readFileSync(join(dirname(chrome.path), "chrome-launcher.args"), "utf8")).toContain(edgeExe);
+    expect(chrome.describe()).toBe("Microsoft Edge 159 (installed)");
+    expect(lines).toContainEqual(expect.stringContaining("trying Microsoft Edge"));
+  });
 });
