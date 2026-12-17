@@ -46,7 +46,7 @@ import { codexBackgroundProviderArgs, codexBackgroundRoute, runCodexBackgroundRo
 import { augmentedPath } from "../env-path.ts";
 import { classifyError, computeBackoff, interruptibleDelay, RETRY_MAX_ATTEMPTS } from "./retry.ts";
 import { appendNative } from "./native.ts";
-import { answersAlone, permissionLaunchCwd, shellRequest } from "./permission-command.ts";
+import { mayAnswerAlone } from "./auto-approve-gate.ts"; import { permissionLaunchCwd, shellRequest } from "./permission-command.ts";
 import { commandSummary, toolDetailPreview } from "../tool-summary.ts";
 import { codexDeveloperInstructions, codexInstructionLimit, codexSandboxNote, codexStableLayout, noteCodexCompaction, syncCodexInstructions } from "./codex-instructions.ts";
 import { rosterContextNote, volatileContextNote, withContextNote } from "./prompt-split.ts";
@@ -795,7 +795,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
               ? { permissions: allow ? grantedPermissions(params.permissions) : {}, scope: "turn" }
               : { decision: allow ? (legacy ? "approved" : "accept") : legacy ? "denied" : "decline" };
         const shell = method === "execCommandApproval" || method === "item/commandExecution/requestApproval" ? params.command : undefined;
-        if (autoAcceptPermissions && isPermission && answersAlone(shell)) {
+        if (isPermission && mayAnswerAlone({ approvalMode: autoAcceptPermissions ? "full" : undefined, command: shell })) {
           return send({
             jsonrpc: "2.0",
             id: msg.id,
