@@ -2676,6 +2676,7 @@
   "chat.backToMainThread": "Sohbetinize dönün",
   "chat.openProfileAria": "{name} profilini aç",
   "chat.showConversations": "{name} ile sohbetleri göster",
+  "chat.markDone": "Tamamlandı olarak işaretle",
   "chat.find": "Sohbette bul",
   "chat.findShortcut": "Sohbette bul (⌘F)",
   "chat.stop": "Durdur",

@@ -1680,6 +1680,7 @@
   "chat.backToMainThread": "Quay lại cuộc trò chuyện của bạn",
   "chat.openProfileAria": "Mở hồ sơ của {name}",
   "chat.showConversations": "Xem các cuộc trò chuyện với {name}",
+  "chat.markDone": "Đánh dấu đã xong",
   "chat.find": "Tìm trong cuộc trò chuyện",
   "chat.findShortcut": "Tìm trong cuộc trò chuyện (⌘F)",
   "chat.stop": "Dừng",

@@ -2983,6 +2983,7 @@
   "chat.backToMainThread": "返回你的聊天",
   "chat.openProfileAria": "打开 {name} 的资料",
   "chat.showConversations": "查看与 {name} 的对话",
+  "chat.markDone": "标记为已完成",
   "chat.find": "在对话中查找",
   "chat.findShortcut": "在对话中查找（⌘F）",
   "chat.stop": "停止",

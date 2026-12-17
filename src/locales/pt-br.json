@@ -2993,6 +2993,7 @@
   "chat.openProfileAria": "Abrir o perfil de {name}",
   "chat.showConversations": "Ver as conversas com {name}",
   "chat.aboutBot": "Sobre {name}",
+  "chat.markDone": "Marcar como concluído",
   "chat.find": "Buscar na conversa",
   "chat.findShortcut": "Buscar na conversa (⌘F)",
   "chat.stop": "Parar",

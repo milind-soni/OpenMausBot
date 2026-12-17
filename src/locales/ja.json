@@ -3006,6 +3006,7 @@
   "chat.backToMainThread": "チャットに戻る",
   "chat.openProfileAria": "{name} のプロフィールを開く",
   "chat.showConversations": "{name} との会話を表示",
+  "chat.markDone": "完了にする",
   "chat.find": "会話内を検索",
   "chat.findShortcut": "会話内を検索（⌘F）",
   "chat.stop": "停止",

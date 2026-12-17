@@ -2635,6 +2635,7 @@
   "chat.backToMainThread": "返回你的聊天",
   "chat.openProfileAria": "開啟 {name} 的角色資料",
   "chat.showConversations": "查看與 {name} 的對話",
+  "chat.markDone": "標示為已完成",
   "chat.find": "在對話中尋找",
   "chat.findShortcut": "在對話中尋找（⌘F）",
   "chat.stop": "停止",

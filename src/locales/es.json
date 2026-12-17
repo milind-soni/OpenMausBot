@@ -1989,6 +1989,7 @@
   "chat.backToMainThread": "Volver a tu chat",
   "chat.openProfileAria": "Abrir el perfil de {name}",
   "chat.showConversations": "Ver las conversaciones con {name}",
+  "chat.markDone": "Marcar como terminado",
   "chat.find": "Buscar en la conversación",
   "chat.findShortcut": "Buscar en la conversación (⌘F)",
   "chat.stop": "Detener",

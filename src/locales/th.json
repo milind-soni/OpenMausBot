@@ -2968,6 +2968,7 @@
   "chat.backToMainThread": "กลับไปที่แชตของคุณ",
   "chat.openProfileAria": "เปิดโปรไฟล์ของ {name}",
   "chat.showConversations": "แสดงการสนทนาของ {name}",
+  "chat.markDone": "ทำเครื่องหมายว่าเสร็จแล้ว",
   "chat.find": "ค้นหาในการสนทนา",
   "chat.findShortcut": "ค้นหาในการสนทนา (⌘F)",
   "chat.stop": "หยุด",

@@ -2316,6 +2316,7 @@
   "chat.backToMainThread": "내 채팅으로 돌아가기",
   "chat.openProfileAria": "{name}의 프로필 열기",
   "chat.showConversations": "{name}의 대화 보기",
+  "chat.markDone": "완료로 표시",
   "chat.find": "대화에서 찾기",
   "chat.findShortcut": "대화에서 찾기(⌘F)",
   "chat.stop": "중지",

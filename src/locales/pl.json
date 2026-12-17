@@ -2165,6 +2165,7 @@
   "chat.openProfile": "Otwórz profil agenta",
   "chat.backToMainThread": "Wróć do swojego czatu",
   "chat.openProfileAria": "Otwórz profil: {name}",
+  "chat.markDone": "Oznacz jako ukończone",
   "chat.find": "Szukaj w rozmowie",
   "chat.findShortcut": "Szukaj w rozmowie (⌘F)",
   "chat.stop": "Zatrzymaj",
