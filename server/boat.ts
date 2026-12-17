@@ -106,6 +106,8 @@ export interface ManagedBoatInventoryInstance {
   ownerName: string | null;
   orphaned: boolean;
   inUse: boolean;
+  /** A computer set aside from this bot (boat-set-aside.ts), the bot still here: no bot's, but the person can take it back. */
+  asideFor?: { botId: string; name: string };
 }
 
 export interface ManagedBoatInventory {
@@ -629,6 +631,7 @@ export async function listManagedBoats(
       }
     }
     seenBoatIds.add(boxId);
+    const asideFor = SET_ASIDE_BOAT_NAME.test(name) ? ownerByCurrentName.get(name.replace(/-set-aside-[\d-]+$/, "")) : undefined;
     instances.push({
       boxId,
       name,
@@ -637,6 +640,7 @@ export async function listManagedBoats(
       ownerName: owner?.name ?? null,
       orphaned: owner === null,
       inUse: owner?.inUse ?? false,
+      ...(asideFor ? { asideFor: { botId: asideFor.botId, name: asideFor.name } } : {}),
     });
   }
   instances.sort((a, b) => {
@@ -715,7 +719,7 @@ const QUIESCE_BROWSER = [
   'for i in 1 2 3 4 5 6 7 8; do if ! pgrep -x chrome >/dev/null 2>&1 && ! pgrep -x google-chrome >/dev/null 2>&1 && ! pgrep -x chromium >/dev/null 2>&1 && ! pgrep -x chromium-browser >/dev/null 2>&1; then break; fi; sleep 0.25; done',
 ].join("; ");
 
-async function stopBoat(cfg: AppConfig, boxId: string, browserSandbox = false): Promise<void> { // The Cloud's browser sandbox closes its Chromes itself before a stop (its pre-stop hook): no shell command goes to it.
+export async function stopBoat(cfg: AppConfig, boxId: string, browserSandbox = false): Promise<void> { // The Cloud's browser sandbox closes its Chromes itself before a stop (its pre-stop hook): no shell command goes to it.
   assertBoatNotDeleting(boxId);
   if (!browserSandbox) await runCommand(cfg, boxId, QUIESCE_BROWSER, { timeoutMs: 5_000 }).catch(() => null);
   const stopped = await boatJson(cfg, `/sandboxes/${boxId}/stop`, { method: "POST" });
@@ -1103,6 +1107,13 @@ export async function joinBoat(cfg: AppConfig, botId: string) {
   if (!ready) throw new Error("the cloud computer did not wake in time — try again");
   // Archive/resume keeps disk but not processes; the sandbox restarts its own driver daemon.
   boatHealth.personUsed(boat.id); return { joinUrl: await mintDesktopUrl(cfg, boat.id), state: ready.state ?? null };
+}
+
+/** A computer no bot owns (one set aside), woken and opened for the person: null when it did not wake within `budgetMs`. */
+export async function openBoatDesktop(cfg: AppConfig, boxId: string, budgetMs = 90_000) {
+  cfg = snapshotBoatConfig(cfg);
+  const ready = await waitReady(cfg, boxId, budgetMs);
+  return ready ? { joinUrl: await mintDesktopUrl(cfg, boxId), state: ready.state ?? null } : null;
 }
 
 /** The only join path allowed while a bot turn is active: no lifecycle or guest-process change. */
