@@ -1179,4 +1179,206 @@ describe("encrypted full workspace backups", () => {
     applyPendingWorkspaceRestore(root);
     expect(() => removeWorkspaceBackupJob(root, staged.id)).toThrow(/needed/);
   });
+
+  it("excludes local VM app profiles, installed apps, caches, dangling links, excluded-target symlinks and live sockets while preserving destination VM dirs on restore", async () => {
+    const source = directory();
+    const outside = directory();
+    writeFileSync(join(outside, "outside.txt"), "must not leak");
+    const vmHome = join(source, "vm-homes", "bot-vm");
+    mkdirSync(join(vmHome, ".app-profiles", "messenger"), { recursive: true });
+    writeFileSync(join(vmHome, ".app-profiles", "messenger", "session.dat"), "source-app-secret");
+    mkdirSync(join(vmHome, ".browser-profiles", "chrome"), { recursive: true });
+    writeFileSync(join(vmHome, ".browser-profiles", "chrome", "Cookies"), "source-browser-cookie");
+    mkdirSync(join(vmHome, "apps", "demo"), { recursive: true });
+    writeFileSync(join(vmHome, "apps", "demo", "launcher"), "binary");
+    symlinkSync(join(outside, "missing"), join(vmHome, "apps", "demo", "lib.so"));
+    mkdirSync(join(vmHome, ".cache", "fontconfig"), { recursive: true });
+    writeFileSync(join(vmHome, ".cache", "fontconfig", "index"), "cached");
+    mkdirSync(join(vmHome, ".dbus", "session-bus"), { recursive: true });
+    writeFileSync(join(vmHome, ".dbus", "session-bus", "id"), "dbus");
+    mkdirSync(join(vmHome, ".local", "share", "Trash", "files"), { recursive: true });
+    writeFileSync(join(vmHome, ".local", "share", "Trash", "files", "old.txt"), "trash");
+    mkdirSync(join(vmHome, "notes"), { recursive: true });
+    writeFileSync(join(vmHome, "notes", "keep.txt"), "durable vm note");
+    symlinkSync(join(outside, "missing"), join(vmHome, "notes", "dangling-link"));
+    // Security: internal symlinks under vm-homes/<id>/ pointing at excluded auth or runtime paths must never be dereferenced into the archive.
+    const dirLinkType = process.platform === "win32" ? "junction" : "dir";
+    symlinkSync(join(vmHome, ".app-profiles"), join(vmHome, "notes", "steal-app-profiles"), dirLinkType);
+    symlinkSync(join(vmHome, ".browser-profiles"), join(vmHome, "notes", "steal-browser-profiles"), dirLinkType);
+    symlinkSync(join(vmHome, "apps"), join(vmHome, "notes", "link-apps"), dirLinkType);
+    if (process.platform !== "win32") {
+      symlinkSync(join(vmHome, ".browser-profiles", "chrome", "Cookies"), join(vmHome, "notes", "steal-cookie"));
+      writeFileSync(join(vmHome, ".app-profiles", "messenger", "psk.key."), "trailing-dot-linux-file");
+    }
+    const socketServer = process.platform === "win32" ? null : createNetServer();
+    if (socketServer) await new Promise<void>((resolve) => socketServer.listen(join(vmHome, "SingletonSocket"), resolve));
+
+    let exported: Awaited<ReturnType<typeof createWorkspaceBackup>>;
+    try {
+      exported = await createWorkspaceBackup(source, { password: PASSWORD });
+    } finally {
+      if (socketServer) await new Promise<void>((resolve) => socketServer.close(() => resolve()));
+    }
+
+    expect(omittedFromWorkspaceBackup("vm-homes/bot-vm/.app-profiles/messenger/psk.key.")).toBe(true);
+    expect(omittedFromWorkspaceBackup("vm-homes/bot-vm/apps/demo/lib.so")).toBe(true);
+    expect(omittedFromWorkspaceBackup("vm-homes/bot-vm/.cache/fontconfig/index")).toBe(true);
+    expect(exported.summary.warnings.some((w) => w.includes("vm-homes/bot-vm/notes/dangling-link"))).toBe(true);
+    if (process.platform !== "win32") {
+      expect(exported.summary.warnings.some((w) => w.includes("vm-homes/bot-vm/SingletonSocket"))).toBe(true);
+    }
+
+    const target = directory();
+    mkdirSync(join(target, "vm-homes", "bot-vm", ".app-profiles", "messenger"), { recursive: true });
+    writeFileSync(join(target, "vm-homes", "bot-vm", ".app-profiles", "messenger", "session.dat"), "dest-app-session");
+    mkdirSync(join(target, "vm-homes", "bot-vm", "apps", "installed"), { recursive: true });
+    writeFileSync(join(target, "vm-homes", "bot-vm", "apps", "installed", "bin"), "dest-app-bin");
+    mkdirSync(join(target, "vm-homes", "bot-vm", ".desktop-apps"), { recursive: true });
+    writeFileSync(join(target, "vm-homes", "bot-vm", ".desktop-apps", "app.desktop"), "dest-desktop-app");
+    const staged = await stageWorkspaceBackup(target, exported.path, { password: PASSWORD });
+    const stagedData = join(target, ".backups", staged.id, "staged", "data", "vm-homes", "bot-vm");
+    expect(readFileSync(join(stagedData, "notes", "keep.txt"), "utf8")).toBe("durable vm note");
+    expect(existsSync(join(stagedData, ".app-profiles"))).toBe(false);
+    expect(existsSync(join(stagedData, ".browser-profiles"))).toBe(false);
+    expect(existsSync(join(stagedData, "apps"))).toBe(false);
+    expect(existsSync(join(stagedData, ".cache"))).toBe(false);
+    expect(existsSync(join(stagedData, ".dbus"))).toBe(false);
+    expect(existsSync(join(stagedData, ".local", "share", "Trash"))).toBe(false);
+    expect(existsSync(join(stagedData, "notes", "dangling-link"))).toBe(false);
+    expect(existsSync(join(stagedData, "notes", "steal-app-profiles"))).toBe(false);
+    expect(existsSync(join(stagedData, "notes", "steal-browser-profiles"))).toBe(false);
+    expect(existsSync(join(stagedData, "notes", "steal-cookie"))).toBe(false);
+    expect(existsSync(join(stagedData, "notes", "link-apps"))).toBe(false);
+
+    commitPendingWorkspaceRestore(target, staged.id);
+    expect(applyPendingWorkspaceRestore(target)).toMatchObject({ restored: true });
+    expect(readFileSync(join(target, "vm-homes", "bot-vm", "notes", "keep.txt"), "utf8")).toBe("durable vm note");
+    expect(readFileSync(join(target, "vm-homes", "bot-vm", ".app-profiles", "messenger", "session.dat"), "utf8")).toBe("dest-app-session");
+    expect(readFileSync(join(target, "vm-homes", "bot-vm", "apps", "installed", "bin"), "utf8")).toBe("dest-app-bin");
+    expect(readFileSync(join(target, "vm-homes", "bot-vm", ".desktop-apps", "app.desktop"), "utf8")).toBe("dest-desktop-app");
+  });
+
+  it("still restores an archive from a release that exported vm-homes/.app-profiles without installing it, while rejecting noncanonical spellings", async () => {
+    const source = directory();
+    const exported = await createWorkspaceBackup(source, { password: PASSWORD });
+    const probe = await stageWorkspaceBackup(source, exported.path, { password: PASSWORD });
+    const base = readJson(join(source, ".backups", probe.id, "staged", "manifest.json"));
+    const legacySession = "SOURCE_LEGACY_APP_SESSION";
+    const note = "kept-from-legacy";
+    const file = (path: string, content: string) => ({ path, type: "file", size: Buffer.byteLength(content), mode: 0o600, sha256: createHash("sha256").update(content).digest("hex") });
+    const dir = (path: string) => ({ path, type: "directory", size: 0, mode: 0o700 });
+    const legacyManifest = {
+      ...base,
+      entries: [
+        dir("vm-homes"),
+        dir("vm-homes/bot-vm"),
+        dir("vm-homes/bot-vm/.app-profiles"),
+        dir("vm-homes/bot-vm/.app-profiles/messenger"),
+        file("vm-homes/bot-vm/.app-profiles/messenger/session.dat", legacySession),
+        file("note.txt", note),
+      ],
+      summary: { ...base.summary, directories: 4, files: 2, bytes: Buffer.byteLength(legacySession) + Buffer.byteLength(note) },
+    };
+    const legacyArchive = encryptedPayload(source, Buffer.concat([
+      tarEntry("manifest.json", "File", JSON.stringify(legacyManifest)),
+      tarEntry("data", "Directory"),
+      tarEntry("data/vm-homes", "Directory"),
+      tarEntry("data/vm-homes/bot-vm", "Directory"),
+      tarEntry("data/vm-homes/bot-vm/.app-profiles", "Directory"),
+      tarEntry("data/vm-homes/bot-vm/.app-profiles/messenger", "Directory"),
+      tarEntry("data/vm-homes/bot-vm/.app-profiles/messenger/session.dat", "File", legacySession),
+      tarEntry("data/note.txt", "File", note),
+      Buffer.alloc(1024),
+    ]));
+
+    const target = directory();
+    mkdirSync(join(target, "vm-homes", "bot-vm", ".app-profiles", "messenger"), { recursive: true });
+    writeFileSync(join(target, "vm-homes", "bot-vm", ".app-profiles", "messenger", "session.dat"), "DEST_APP_SESSION");
+    const staged = await stageWorkspaceBackup(target, legacyArchive, { password: PASSWORD });
+    commitPendingWorkspaceRestore(target, staged.id);
+    expect(applyPendingWorkspaceRestore(target)).toMatchObject({ restored: true });
+    expect(readFileSync(join(target, "note.txt"), "utf8")).toBe(note);
+    expect(readFileSync(join(target, "vm-homes", "bot-vm", ".app-profiles", "messenger", "session.dat"), "utf8")).toBe("DEST_APP_SESSION");
+
+    // Noncanonical casing remains rejected on stage/validate.
+    const nonCanonicalManifest = {
+      ...base,
+      entries: [
+        dir("vm-homes"),
+        dir("vm-homes/bot-vm"),
+        dir("vm-homes/bot-vm/.App-Profiles"),
+        file("vm-homes/bot-vm/.App-Profiles/session.dat", legacySession),
+      ],
+      summary: { ...base.summary, directories: 3, files: 1, bytes: Buffer.byteLength(legacySession) },
+    };
+    const badArchive = encryptedPayload(source, Buffer.concat([
+      tarEntry("manifest.json", "File", JSON.stringify(nonCanonicalManifest)),
+      tarEntry("data", "Directory"),
+      tarEntry("data/vm-homes", "Directory"),
+      tarEntry("data/vm-homes/bot-vm", "Directory"),
+      tarEntry("data/vm-homes/bot-vm/.App-Profiles", "Directory"),
+      tarEntry("data/vm-homes/bot-vm/.App-Profiles/session.dat", "File", legacySession),
+      Buffer.alloc(1024),
+    ]));
+    await expect(stageWorkspaceBackup(directory(), badArchive, { password: PASSWORD })).rejects.toThrow(/Unsafe/);
+  });
+
+  it("supports core-only backup scope that excludes task-workspaces and vm-homes and keeps live destination folders in place on restore", async () => {
+    const source = directory();
+    json(join(source, "bots.json"), [{ id: "bot", name: "Bot" }]);
+    mkdirSync(join(source, "workspaces", "bot"), { recursive: true });
+    writeFileSync(join(source, "workspaces", "bot", "MEMORY.md"), "# Durable memory\n");
+    mkdirSync(join(source, "task-workspaces", "bot", "thread-1"), { recursive: true });
+    writeFileSync(join(source, "task-workspaces", "bot", "thread-1", "scratch.txt"), "huge scratch");
+    mkdirSync(join(source, "vm-homes", "bot-vm", "notes"), { recursive: true });
+    writeFileSync(join(source, "vm-homes", "bot-vm", "notes", "vm.txt"), "vm file");
+
+    const exported = await createWorkspaceBackup(source, { password: PASSWORD, coreOnly: true });
+    expect(exported.summary.scope).toBe("core-only");
+    expect(exported.summary.warnings.some((w) => w.includes("Core-only backup"))).toBe(true);
+
+    const target = directory();
+    mkdirSync(join(target, "task-workspaces", "bot", "live-thread"), { recursive: true });
+    writeFileSync(join(target, "task-workspaces", "bot", "live-thread", "work.txt"), "live destination work");
+    mkdirSync(join(target, "vm-homes", "bot-vm", "notes"), { recursive: true });
+    writeFileSync(join(target, "vm-homes", "bot-vm", "notes", "live-vm.txt"), "live destination vm");
+    mkdirSync(join(target, "vm-homes", "bot-vm", ".app-profiles", "messenger"), { recursive: true });
+    writeFileSync(join(target, "vm-homes", "bot-vm", ".app-profiles", "messenger", "session.dat"), "live destination session");
+
+    const staged = await stageWorkspaceBackup(target, exported.path, { password: PASSWORD });
+    expect(staged.summary.scope).toBe("core-only");
+    const stagedData = join(target, ".backups", staged.id, "staged", "data");
+    expect(readFileSync(join(stagedData, "workspaces", "bot", "MEMORY.md"), "utf8")).toBe("# Durable memory\n");
+    expect(existsSync(join(stagedData, "task-workspaces"))).toBe(false);
+    expect(existsSync(join(stagedData, "vm-homes"))).toBe(false);
+
+    commitPendingWorkspaceRestore(target, staged.id);
+    expect(applyPendingWorkspaceRestore(target)).toMatchObject({ restored: true });
+    expect(readFileSync(join(target, "workspaces", "bot", "MEMORY.md"), "utf8")).toBe("# Durable memory\n");
+    expect(readFileSync(join(target, "task-workspaces", "bot", "live-thread", "work.txt"), "utf8")).toBe("live destination work");
+    expect(readFileSync(join(target, "vm-homes", "bot-vm", "notes", "live-vm.txt"), "utf8")).toBe("live destination vm");
+    expect(readFileSync(join(target, "vm-homes", "bot-vm", ".app-profiles", "messenger", "session.dat"), "utf8")).toBe("live destination session");
+    expect(existsSync(join(target, ".backups", `safety-${staged.id}`, "data", "task-workspaces"))).toBe(false);
+    expect(existsSync(join(target, ".backups", `safety-${staged.id}`, "data", "vm-homes"))).toBe(false);
+
+    // A forged core-only archive claiming scope: "core-only" while still smuggling task-workspaces entries is rejected.
+    const base = readJson(join(target, ".backups", staged.id, "staged", "manifest.json"));
+    const smuggled = "smuggled";
+    const forgedManifest = {
+      ...base,
+      entries: [
+        { path: "task-workspaces", type: "directory", size: 0, mode: 0o700 },
+        { path: "task-workspaces/evil.txt", type: "file", size: Buffer.byteLength(smuggled), mode: 0o600, sha256: createHash("sha256").update(smuggled).digest("hex") },
+      ],
+      summary: { ...base.summary, scope: "core-only", directories: 1, files: 1, bytes: Buffer.byteLength(smuggled) },
+    };
+    const forgedArchive = encryptedPayload(source, Buffer.concat([
+      tarEntry("manifest.json", "File", JSON.stringify(forgedManifest)),
+      tarEntry("data", "Directory"),
+      tarEntry("data/task-workspaces", "Directory"),
+      tarEntry("data/task-workspaces/evil.txt", "File", smuggled),
+      Buffer.alloc(1024),
+    ]));
+    await expect(stageWorkspaceBackup(directory(), forgedArchive, { password: PASSWORD })).rejects.toThrow(/Unsafe/);
+  });
 });
