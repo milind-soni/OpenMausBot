@@ -33,13 +33,6 @@ type Call = { pid: number; method: string; params: any };
 const calls = (): Call[] => existsSync(callLog)
   ? readFileSync(callLog, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
 const turnText = (call: Call | undefined): string => (call?.params?.input ?? []).map((item: { text?: string }) => item.text ?? "").join("\n");
-const instructionText = (params: unknown): string => {
-  if (!params || typeof params !== "object" || !("items" in params) || !Array.isArray(params.items)) return "";
-  const first: unknown = params.items[0];
-  if (!first || typeof first !== "object" || !("content" in first) || !Array.isArray(first.content)) return "";
-  const part: unknown = first.content[0];
-  return part && typeof part === "object" && "text" in part && typeof part.text === "string" ? part.text : "";
-};
 
 async function until(done: () => Promise<boolean>, what: string) {
   const deadline = Date.now() + 20_000;
@@ -60,7 +53,7 @@ beforeAll(async () => {
   const browser = join(home, "agent-browser");
   writeFileSync(browser, `#!/bin/sh\nprintf '%s\\n' '{"success":true,"data":{"sessions":[]}}'\n`, { mode: 0o755 });
   writeFileSync(join(dataDir, "config.json"), JSON.stringify({ instances: {
-    codex: { driver: "codex", environment: { FAKE_CODEX_MODE: "resume", FAKE_CODEX_CALL_LOG: callLog, FAKE_CODEX_THREAD_IDS: "distinct", FAKE_CODEX_COMPACT_ON_FILE: compactOnFile }, config: { cli: fake, fullAuto: false } },
+    codex: { driver: "codex", environment: { FAKE_CODEX_MODE: "resume", FAKE_CODEX_USER_AGENT: "codex_cli_rs/0.177.4", FAKE_CODEX_CALL_LOG: callLog, FAKE_CODEX_THREAD_IDS: "distinct", FAKE_CODEX_COMPACT_ON_FILE: compactOnFile }, config: { cli: fake, fullAuto: false } },
   } }));
   child = spawn(process.execPath, [join(root, "server", "index.ts")], {
     cwd: root,
@@ -211,14 +204,20 @@ it("reuses a Codex room for skill updates but starts fresh for profile, rule and
   const first = calls().slice(before);
   const firstStart = first.find((call) => call.method === "thread/start")!;
   const firstTurn = first.find((call) => call.method === "turn/start")!;
-  expect(firstStart.params?.developerInstructions).toContain("alpha-room-skill");
+  expect(firstStart.params.developerInstructions).not.toContain("alpha-room-skill");
+  expect(firstTurn.params.additionalContext.skills.value).toContain("alpha-room-skill");
   expect(turnText(firstTurn)).toContain("ROOM_SKILL_ALPHA");
 
   expect((await api("DELETE", `/api/bots/${created.id}/skills/alpha-room-skill`)).status).toBe(200);
   expect((await api("POST", `/api/bots/${created.id}/skill-template`, { name: "beta-room-skill", description: "Second skill", source: "test", text: "---\nname: beta-room-skill\ndescription: Second skill\n---\n\nFollow beta-room-skill.\n", enabled: true })).status).toBe(201);
 
   const after = calls().length;
-  await send("second skills message ROOM_SKILL_BETA");
+  writeFileSync(compactOnFile, "compact");
+  try {
+    await send("second skills message ROOM_SKILL_BETA");
+  } finally {
+    rmSync(compactOnFile);
+  }
   const second = calls().slice(after);
   expect(second.filter((call) => call.method === "thread/start")).toEqual([]);
   expect(second.filter((call) => call.method === "thread/resume")).toEqual([]);
@@ -227,14 +226,16 @@ it("reuses a Codex room for skill updates but starts fresh for profile, rule and
   expect(secondTurn.params.threadId).toBe(firstTurn.params.threadId);
   expect(turnText(secondTurn)).toContain("ROOM_SKILL_BETA");
   expect(turnText(secondTurn)).not.toContain("ROOM_SKILL_ALPHA");
-  const injects = second.filter((call) => call.method === "thread/inject_items");
-  expect(injects).toHaveLength(1);
-  const injected = instructionText(injects[0]!.params);
-  expect(injected).toContain('## "Skills index" section: the earlier text that began');
-  const updated = injected.split("is replaced and now reads:\n")[1] ?? "";
-  expect(updated).toContain("beta-room-skill");
-  expect(updated).not.toContain("alpha-room-skill");
-  expect(injected).not.toContain("You are ");
+  expect(secondTurn.params.additionalContext.skills).toMatchObject({ kind: "application", value: expect.stringContaining("beta-room-skill") });
+  expect(secondTurn.params.additionalContext.skills.value).not.toContain("alpha-room-skill");
+  expect(second.some((call) => call.method === "thread/inject_items")).toBe(false);
+  await send("rebuild after compaction");
+  expect((await api("DELETE", `/api/bots/${created.id}/skills/beta-room-skill`)).status).toBe(200);
+  const beforeRemoval = calls().length;
+  await send("without skills");
+  const removal = calls().slice(beforeRemoval);
+  expect(removal.some((call) => call.method === "thread/start")).toBe(false);
+  expect(removal.find((call) => call.method === "turn/start")!.params.additionalContext.skills.value).not.toContain("beta-room-skill");
 
   expect((await api("PATCH", "/api/config", { profile: { aboutMe: "ROOM_NEW_PROFILE" } })).status).toBe(200);
   const beforeProfile = calls().length;

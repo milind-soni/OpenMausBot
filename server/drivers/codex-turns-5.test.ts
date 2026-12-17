@@ -289,6 +289,16 @@ describe("CodexDriver turns (fake app-server)", () => {
       expect(processIsAlive(pid)).toBe(false);
     });
 
+    it("rebuilds an older Codex room with the new skills and full history before submission", async () => {
+      await fx.create({ mode: "resume" });
+      const room = { threadId: "legacy-skills", ephemeral: true, systemVolatile: "" };
+      await runTurn({ ...room, text: "first", systemStable: "alpha", systemStableLayout: [["skills", 5, "Skills index"]] });
+      await runTurn({ ...room, text: "second", resumeCursor: "codex-thread-1", recoveryText: "full room", systemStable: "beta", systemStableLayout: [["skills", 4, "Skills index"]] });
+      expect(methods("thread/start").at(-1)!.params.developerInstructions).toContain("beta");
+      expect(methods("turn/start").at(-1)!.params.input).toEqual([{ type: "text", text: "full room" }]);
+      expect(methods("thread/resume")).toHaveLength(0);
+    });
+
     it("reuses a warm ephemeral thread instead of resuming it from disk", async () => {
       await fx.create({ mode: "resume" });
       await runTurn({ threadId: "t-warm-room", text: "first", ephemeral: true });

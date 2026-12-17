@@ -252,11 +252,12 @@ whole window to a new ephemeral thread, with no failed-resume notice. ACP
 agents, Pi, Muse Code and the API models keep the call described above whatever
 the setting says, and so does Claude Code without the hook channel.
 
-Codex can update the skills index in a warm room without starting a new
-thread. If Codex compacts during that turn, it can drop the update and use
-the original index for the rest of the turn. The next turn starts a new
-thread with the current index. Changes to the requester, profile, standing
-rules or Team memory start a fresh thread before the next prompt is sent.
+On Codex 0.177.4 and newer, a warm room sends its current Skills index as
+application context on each turn. Compaction restores that context without
+restoring an older index from the launch instructions. Older or unrecognized
+versions start a fresh thread when the index changes. Changes to the
+requester, profile, standing rules, Team memory or Browser section (including
+saved login removal) start a fresh thread before the next prompt is sent.
 
 Every other turn is the call described above, unchanged:
 

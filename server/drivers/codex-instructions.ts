@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { DATA_DIR } from "../config.ts";
+import type { SendTurnInput } from "../contracts.ts";
 import { writeFileAtomic } from "../atomic.ts";
 import type { CodexApprovalParams } from "./codex-approval-config.ts";
 import { OFFICIAL_CODEX_PROVIDER } from "./codex-catalog.ts";
@@ -134,6 +135,30 @@ function sectionOpenings(
 
 export function codexStableLayout(stable: string, layout: SyncCodexInstructionsOptions["layout"]): SyncCodexInstructionsOptions["layout"] {
   return layout && layout.reduce((total, [, length]) => total + length, 0) === stable.length ? layout : undefined;
+}
+
+/** Native compaction restores application context, not injected messages. Keep the launch block free
+ * of stale skills. Older servers can silently ignore additionalContext, so key reuse on the index there. */
+export function codexTurnInstructions(turn: SendTurnInput, userAgent: unknown) {
+  const stable = typeof turn.systemStable === "string" && typeof turn.systemVolatile === "string" ? turn.systemStable : null;
+  const layout = stable === null ? undefined : codexStableLayout(stable, turn.systemStableLayout);
+  if (!turn.ephemeral || stable === null || !layout) return { stable, layout };
+  const version = typeof userAgent === "string" && userAgent.match(/\/(\d+)\.(\d+)\.(\d+)/);
+  const supported = version && (+version[1]! > 0 || +version[2]! > 177 || (+version[2]! === 177 && +version[3]! >= 4));
+  let offset = 0;
+  for (const [id, length] of layout) {
+    if (id === "skills") {
+      const index = stable.slice(offset, offset + length);
+      if (!supported) return { stable, layout, legacySkills: digest(index) };
+      return {
+        stable: stable.slice(0, offset) + stable.slice(offset + length),
+        layout: layout.filter(([key]) => key !== "skills"),
+        additionalContext: { skills: { kind: "application", value: `Current Skills index (replaces all previous entries):\n${index}` } },
+      };
+    }
+    offset += length;
+  }
+  return supported ? { stable, layout, additionalContext: { skills: { kind: "application", value: "The Skills index is empty. Disregard all previous entries." } } } : { stable, layout };
 }
 
 function sectionDigestsWithoutRoster(instructions: string, layout: SyncCodexInstructionsOptions["layout"], roster: string): Record<string, string> | undefined {
