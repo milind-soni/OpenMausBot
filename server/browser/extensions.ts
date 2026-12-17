@@ -209,11 +209,12 @@ export async function pinnedExtensions(userDataDir: string): Promise<string[]> {
 
 const pinWrites = new Map<string, Promise<void>>();
 
-/** Pins or unpins an extension's icon. The file is replaced whole, so a crash never leaves half of it. */
-export async function pinExtension(userDataDir: string, id: string, pinned: boolean): Promise<void> {
+/** Pins or unpins an extension's icon. The file is replaced whole, so a crash never leaves half of it. `allowed` is
+ * checked again just before the file is replaced: a write that outlasts a hand-back drain is then dropped. */
+export async function pinExtension(userDataDir: string, id: string, pinned: boolean, allowed: () => boolean = () => true): Promise<void> {
   if (!ID.test(id)) return;
   const file = join(userDataDir, PINNED_FILE);
-  const write = (pinWrites.get(file) ?? Promise.resolve()).catch(() => {}).then(() => savePin(file, id, pinned));
+  const write = (pinWrites.get(file) ?? Promise.resolve()).catch(() => {}).then(() => savePin(file, id, pinned, allowed));
   pinWrites.set(file, write);
   try {
     await write;
@@ -222,7 +223,8 @@ export async function pinExtension(userDataDir: string, id: string, pinned: bool
   }
 }
 
-async function savePin(file: string, id: string, pinned: boolean): Promise<void> {
+async function savePin(file: string, id: string, pinned: boolean, allowed: () => boolean): Promise<void> {
+  if (!allowed()) return;
   const saved = await readJson(file);
   // A file that is there but cannot be read keeps its pins: writing from an empty list would drop them.
   if (!saved && await fs.stat(file).then(() => true, (error: NodeJS.ErrnoException) => error.code !== "ENOENT")) return;
@@ -230,6 +232,7 @@ async function savePin(file: string, id: string, pinned: boolean): Promise<void>
   const next = pinned ? [...rest, id].slice(-MAX_EXTENSIONS) : rest;
   const temporary = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
   await fs.writeFile(temporary, `${JSON.stringify({ pinned: next })}\n`, { mode: 0o600 });
+  if (!allowed()) return void await fs.rm(temporary, { force: true });
   await fs.rename(temporary, file);
 }
 
@@ -266,7 +269,7 @@ export interface ExtensionsOptions {
 export interface ExtensionHost {
   readonly control: Pick<ProfileControl, "human" | "canControl">;
   extensions(options?: ExtensionsOptions): Promise<InstalledExtension[]>;
-  pinExtension(id: string, pinned: boolean): Promise<void>;
+  pinExtension(id: string, pinned: boolean, allowed?: () => boolean): Promise<void>;
   openTab(url: null, owner: string): Promise<ControlledTab & { page: Pick<CdpPage, "navigate"> }>;
 }
 
@@ -291,7 +294,7 @@ export async function extensionInput(
   if (!extension || !controls()) return;
   if (message.type === "pinExtension") {
     await host.control.human(viewer.options.person, active, async () => {
-      if (controls()) await host.pinExtension(extension.id, message.pinned === true);
+      if (controls()) await host.pinExtension(extension.id, message.pinned === true, controls);
     });
     if (controls()) await sendList();
     return;

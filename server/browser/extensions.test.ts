@@ -296,6 +296,37 @@ describe("extension inputs", () => {
     expect(pushed).toEqual([]);
   });
 
+  it("drops a pin write that outlasts the hand-back drain", async () => {
+    const dir = profile({ [A]: { "1.0": { name: "Vault", options_page: "o.html" } } });
+    const destination = { page: { navigate: async (url: string) => ({ url, status: null }) }, control: new SessionControl(null) };
+    const control = new ProfileControl(() => [destination], { takeoverMs: 20 });
+    await control.take("p");
+    let resume!: () => void;
+    const gate = new Promise<void>((resolve) => { resume = resolve; });
+    const write = fs.writeFile;
+    const held = vi.spyOn(fs, "writeFile").mockImplementation(async (...args: Parameters<typeof fs.writeFile>) => { await gate; return write(...args); });
+    try {
+      const host = {
+        control,
+        extensions: async () => [{ id: A, name: "Vault", url: page }],
+        pinExtension: (id: string, pinned: boolean, allowed?: () => boolean) => pinExtension(dir, id, pinned, allowed),
+        openTab: async () => destination,
+      };
+      const viewer = { options: { person: "p" }, push: () => {} };
+      const pin = extensionInput({ type: "pinExtension", id: A, pinned: true }, host, viewer, destination, () => control.canControl("p"));
+      await vi.waitFor(() => expect(held).toHaveBeenCalled());
+      // The drain gives up while the write is held, and the browser is let go uncertain.
+      await control.release("p", async () => true);
+      expect(control.canControl("p")).toBe(false);
+      resume();
+      await pin;
+    } finally {
+      held.mockRestore();
+    }
+    expect(await pinnedExtensions(dir)).toEqual([]);
+    expect((await fs.readdir(dir)).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+  });
+
   it("queues the popup behind work on the destination tab", async () => {
     const { host, viewer, tab, opened, destination } = await fake();
     const queued = vi.spyOn(destination.control, "human");

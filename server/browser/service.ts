@@ -921,7 +921,7 @@ export class BrowserService {
       },
       download: (id: string): Download | undefined => profile.run?.browser.downloads?.list().find((download) => download.id === id),
       extensions: async (options?: ExtensionsOptions) => (ownExtensions(profile.key) ? installedExtensions(profileDir(this.#options.dataDir, profile.key), options) : []),
-      pinExtension: async (id: string, pinned: boolean) => { if (ownExtensions(profile.key)) await pinExtension(profileDir(this.#options.dataDir, profile.key), id, pinned); },
+      pinExtension: async (id: string, pinned: boolean, allowed?: () => boolean) => { if (ownExtensions(profile.key)) await pinExtension(profileDir(this.#options.dataDir, profile.key), id, pinned, allowed); },
     };
   }
 }
