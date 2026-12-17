@@ -12284,6 +12284,7 @@
   "handoff.previewLabel": "Prendi il controllo del {place} di {name}",
   "handoff.connecting": "Connessione in corso…",
   "handoff.noPicture": "Nessuna schermata ancora",
+  "handoff.captchaWarning": "Se il sito blocca l’accesso, non riprovare. Anche altri dispositivi su questa rete potrebbero risentirne.",
   "handoff.addNote": "Aggiungi una nota",
   "handoff.noteLabel": "Nota per {name}",
   "handoff.notePlaceholder": "Qualsiasi cosa debba sapere {name} (facoltativo)",

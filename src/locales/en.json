@@ -13403,6 +13403,7 @@
   "handoff.previewLabel": "Take over {name}'s {place}",
   "handoff.connecting": "Connecting…",
   "handoff.noPicture": "No picture yet",
+  "handoff.captchaWarning": "If the site blocks access, stop trying. Other devices on this network may also be affected.",
   "handoff.addNote": "Add a note",
   "handoff.noteLabel": "Note for {name}",
   "handoff.notePlaceholder": "Anything {name} should know (optional)",
