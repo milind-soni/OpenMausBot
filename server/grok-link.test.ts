@@ -444,6 +444,7 @@ describe("the Grok Bot link", () => {
     expect(dials[0]!.closed, "drops the active link before awaiting inbox cleanup").toBe(true);
     expect(move.look(0).link).toBeUndefined();
     expect(existsSync(keyFile!)).toBe(false);
+    expect(JSON.parse(readFileSync(join(keyFile!, "..", GROK_CONNECTOR_ENDED_FILE), "utf8")).dirtyInbox, "persists dirtyInbox before awaiting cleanup").toBe(true);
 
     releaseCleanup();
     await expect(ending).rejects.toThrow("EPERM");

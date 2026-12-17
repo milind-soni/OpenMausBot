@@ -426,14 +426,19 @@ export function createGrokMove(options: {
     async end() {
       await inTurn(async () => {
         const link = on;
-        if (link && endedFile) {
-          const key = await linkKey(link.secret);
+        if (endedFile && (link || inboxDir)) {
+          const key = link ? await linkKey(link.secret) : null;
           const saved = readEndedState(endedFile);
-          writeEndedState(
-            endedFile,
-            { keys: [...saved.keys.filter((existing) => existing !== key), key], dirtyInbox: saved.dirtyInbox },
-            "could not note that the link is off",
-          );
+          if (key || (inboxDir && !saved.dirtyInbox)) {
+            writeEndedState(
+              endedFile,
+              {
+                keys: key ? [...saved.keys.filter((existing) => existing !== key), key] : saved.keys,
+                dirtyInbox: Boolean(inboxDir) || saved.dirtyInbox,
+              },
+              "could not note that the link is off",
+            );
+          }
         }
         if (options.keyFile) rmSync(options.keyFile, { force: true });
         if (link) drop(link);
