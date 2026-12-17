@@ -7,6 +7,22 @@ import type { Action, AppState, Group, Message } from "./store";
 
 type GroupPatch = Partial<Group> & { id: string };
 
+export type GroupSnapshotAction = {
+  type: "groupSnapshot";
+  selectThreadId?: string;
+  group: GroupPatch;
+  since: AppState["transcriptGeneration"];
+  heldAtStart: readonly Message[];
+};
+
+export function applyRoomSnapshot(state: AppState, action: GroupSnapshotAction, reducer: (state: AppState, action: Action) => AppState): AppState {
+  if (!state.groups.some(room => room.id === action.group.id)) return state;
+  const group = snapshotPatch(state, action);
+  const next = group ? reducer(state, { type: "groupPatched", group }) : state;
+  if (!action.selectThreadId || !next.groups.some(room => room.id === action.group.id && room.threadId === action.selectThreadId)) return next;
+  return reducer(next, { type: "select", id: action.group.id });
+}
+
 /** A room frame's fields that describe the room as a whole, not the thread the server has open. */
 function roomFieldsOnly({
   threadId: _threadId, pinnedCwd: _pinnedCwd, pinnedMessageId: _pinnedMessageId, usage: _usage,
@@ -52,7 +68,7 @@ export function patchedGroups(groups: Group[], group: GroupPatch): Group[] {
 }
 
 /** What a room answer patches, or null when a newer transcript of its thread arrived while it was on its way. */
-export function snapshotPatch(state: AppState, { group, since, heldAtStart }: Extract<Action, { type: "groupSnapshot" }>): GroupPatch | null {
+function snapshotPatch(state: AppState, { group, since, heldAtStart }: GroupSnapshotAction): GroupPatch | null {
   if (!group.messages || !group.threadId) return group;
   if ((state.transcriptGeneration[group.threadId] ?? 0) !== (since[group.threadId] ?? 0)) return null;
   const shown = state.groups.find((g) => g.id === group.id);
