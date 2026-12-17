@@ -232,7 +232,7 @@ it("a failed call reports to no Chief, whose turn has tools, while a person's ow
 
   const failed = await call(on.url, on.key, { message: "caller-words-marker", wait: 20 });
   expect(failed.status).toBe(502);
-  expect(readHandoffs(fixture.info.dataDir).find(node => node.botId === bot.id)?.status).toBe("failed");
+  expect(readHandoffs(fixture.info.dataDir).find(node => node.botId === bot.id)).toMatchObject({ status: "failed", result: expect.stringContaining("This request is not valid") });
   await new Promise((resolve) => setTimeout(resolve, 1_500));
   expect(await reports()).toEqual([]);
 
