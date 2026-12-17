@@ -17,6 +17,7 @@ import {
   createOpenCodeDriver,
   describeOpenCodeAccountError,
   discoverOpenCodeModels,
+  isolateOpenCodeDataDir,
   openCodeFreeFallback,
   openCodeLimitFacts,
   openCodeOwnedDirectories,
@@ -1989,5 +1990,40 @@ describe.skipIf(process.platform === "win32")("which OpenCode runs", () => {
     const env = await runTurn(scratch, log, false);
     expect(readFileSync(log, "utf8").trim().split("\n")).toEqual(["standalone"]);
     expect(env.OPENCODE_DISABLE_AUTOUPDATE).toBe("1");
+  });
+});
+
+describe("OpenCode data dir isolation", () => {
+  const scratch = mkdtempSync(join(tmpdir(), "omb-opencode-datadir-"));
+  afterEach(async () => {
+    await removeTempDir(scratch);
+  });
+
+  it("gives a bot env an owned XDG_DATA_HOME and seeds the user's stored logins", () => {
+    const dataDir = join(scratch, "data");
+    const home = join(scratch, "user");
+    const sourceAuth = join(home, ".local", "share", "opencode", "auth.json");
+    mkdirSync(dirname(sourceAuth), { recursive: true });
+    writeFileSync(sourceAuth, '{"opencode":{"key":"fixture"}}\n');
+    const env: Record<string, string | undefined> = { HOME: home };
+    isolateOpenCodeDataDir(env, dataDir);
+    expect(env.XDG_DATA_HOME).toBe(dataDir);
+    expect(readFileSync(join(dataDir, "auth.json"), "utf8")).toContain("fixture");
+  });
+
+  it("keeps an operator-set XDG_DATA_HOME", () => {
+    const kept = join(scratch, "operator");
+    const env: Record<string, string | undefined> = { HOME: scratch, XDG_DATA_HOME: kept };
+    isolateOpenCodeDataDir(env, join(scratch, "data"));
+    expect(env.XDG_DATA_HOME).toBe(kept);
+  });
+
+  it("never overwrites an auth.json already in the bot directory", () => {
+    const dataDir = join(scratch, "seeded");
+    const target = join(dataDir, "auth.json");
+    mkdirSync(dataDir, { recursive: true });
+    writeFileSync(target, '{"kept":true}\n');
+    isolateOpenCodeDataDir({ HOME: scratch }, dataDir);
+    expect(readFileSync(target, "utf8")).toBe('{"kept":true}\n');
   });
 });

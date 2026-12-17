@@ -1,6 +1,6 @@
 // OpenCode over ACP; Zen, Go, OpenRouter and local providers are models it discovers, not separate drivers.
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from "node:path";
 
@@ -442,6 +442,39 @@ function withholdProviderKeysWhenManaged(
   }
 }
 
+/** The data directory a bot's OpenCode processes use, apart from the
+ * `~/.local/share/opencode` where OpenCode desktop keeps its opencode.db.
+ * Each bot's private `serve --stdio` server then holds its own database, so
+ * a bot turn and a desktop session stop racing for the sqlite write lock.
+ * Only the data directory moves: config, skills, and AGENTS.md under
+ * `~/.config/opencode` stay shared. */
+const OPENCODE_DATA_DIR = join(DATA_DIR, "providers", "opencode", "data");
+
+/** Point the child env at that directory and seed it with the user's stored
+ * logins once, so a model that runs off `opencode auth login` keeps working
+ * in the fresh directory. An XDG_DATA_HOME the operator already set wins. */
+export function isolateOpenCodeDataDir(
+  env: Record<string, string | undefined>,
+  dataDir: string = OPENCODE_DATA_DIR,
+): void {
+  const home = env.HOME || env.USERPROFILE || homedir();
+  const conventionalAuth = join(env.XDG_DATA_HOME || join(home, ".local", "share"), "opencode", "auth.json");
+  const effective = env.XDG_DATA_HOME || dataDir;
+  env.XDG_DATA_HOME = effective;
+  // shortcut: a login added on the desktop later does not reach a bot whose
+  // copy already exists; delete the copy (or re-seed) to refresh it.
+  try {
+    const target = join(effective, "auth.json");
+    if (target !== conventionalAuth && !existsSync(target) && existsSync(conventionalAuth)) {
+      mkdirSync(effective, { recursive: true });
+      copyFileSync(conventionalAuth, target);
+    }
+  } catch {
+    // A failed seed is a fresh install: no ambient login, key-based models
+    // still work.
+  }
+}
+
 function opencodeConfigDir(env: Record<string, string | undefined>): string {
   const home = env.HOME || env.USERPROFILE || homedir();
   return join(env.XDG_CONFIG_HOME || join(home, ".config"), "opencode");
@@ -807,6 +840,7 @@ const support = (
     engineTools: 24,
     resolveTurnModel: (model, env, catalog) => model ? declareTypedOpenCodeModel(env, model, catalog.options) ?? ensureOpenCodeInjectModel(model, env) : model,
     transformEnv: (env, config, instanceId, instanceEnvironment) => {
+      isolateOpenCodeDataDir(env);
       withholdProviderKeysWhenManaged(env, config, instanceId, instanceEnvironment);
       applyStandaloneSpawnEnv(OPENCODE_STANDALONE, env, config.cli);
       const context = activeContext?.superseded ? activeContext
