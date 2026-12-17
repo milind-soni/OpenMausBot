@@ -2798,6 +2798,7 @@
   "decider.test.slow": "Tốc độ phản hồi chậm hơn mức 1.5 giây cần thiết cho phòng, do đó phòng sẽ chuyển về dùng bot trưởng. Hãy thử một mô hình nhanh hơn.",
   "keys.vps.descLink": "hướng dẫn thiết lập",
   "usage.title": "Mức sử dụng",
+  "planUsage.claudeExpired": "Quyền truy cập Claude đã hết hạn. Mở Claude Code rồi làm mới thông tin sử dụng lần nữa.",
   "planUsage.title": "Mức sử dụng gói",
   "planUsage.subtitle": "Hạn mức còn lại trên mỗi nhà cung cấp đã đăng nhập. Khung thời gian 5 giờ và hàng tuần, nếu gói đó có áp dụng.",
   "planUsage.creditsAvailable": "Có tín dụng khả dụng",

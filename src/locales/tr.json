@@ -2806,6 +2806,7 @@
   "decider.test.slow": "Bu, bir oda kararı için izin verilen 1,5 sn'den daha yavaş; bu durumda odalar lidere geri döner. Daha hızlı bir model deneyin.",
   "keys.vps.descLink": "kurulum kılavuzuna",
   "usage.title": "Kullanım",
+  "planUsage.claudeExpired": "Claude erişiminizin süresi doldu. Claude Code’u açın ve kullanımı yeniden yenileyin.",
   "planUsage.title": "Plan kullanımı",
   "planUsage.subtitle": "Oturum açılmış her sağlayıcıdaki kalan hak. Planda mevcut olduğunda 5 saatlik ve haftalık pencereler.",
   "planUsage.creditsAvailable": "Kullanılabilir kredi var",
