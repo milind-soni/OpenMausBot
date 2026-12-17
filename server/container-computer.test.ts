@@ -28,6 +28,7 @@ import {
   containerComputerStatus,
   containerRuntimeStatus,
   containerRunArgs,
+  containerExec,
   localVmRecreatableOnDemand,
   localVmResumable,
   localVmWorkspaceExists,
@@ -1571,5 +1572,35 @@ describe("no Kubernetes delegation in container-computer", () => {
     const exists = await containerComputerExists("docker", SHARED_LOCAL_VM_TARGET, fake.run);
     expect(exists).toBe(true);
     expect(fake.calls).toContain(`docker inspect ${CONTAINER}`);
+  });
+});
+
+describe("containerExec power command guard", () => {
+  it("refuses a power command with status 409 and does not call the runner", async () => {
+    const runner = vi.fn().mockResolvedValue({ stdout: "", stderr: "", code: 0 });
+    await expect(containerExec({ containerName: "test" }, "shutdown -h now", { runtime: "docker", exec: runner }))
+      .rejects.toMatchObject({ status: 409, message: expect.stringContaining("desktop controls") });
+    expect(runner).not.toHaveBeenCalled();
+  });
+
+  it("refuses systemctl reboot with status 409 and does not call the runner", async () => {
+    const runner = vi.fn().mockResolvedValue({ stdout: "", stderr: "", code: 0 });
+    await expect(containerExec({ containerName: "test" }, "systemctl reboot", { runtime: "docker", exec: runner }))
+      .rejects.toMatchObject({ status: 409, message: expect.stringContaining("desktop controls") });
+    expect(runner).not.toHaveBeenCalled();
+  });
+
+  it("lets a harmless command through", async () => {
+    const runner = vi.fn().mockResolvedValue({ stdout: "total 0\n", stderr: "", code: 0 });
+    await expect(containerExec({ containerName: "test" }, "ls -la", { runtime: "docker", exec: runner }))
+      .resolves.toMatchObject({ exitCode: 0, stdout: "total 0\n" });
+    expect(runner).toHaveBeenCalled();
+  });
+
+  it("lets echo shutdown through", async () => {
+    const runner = vi.fn().mockResolvedValue({ stdout: "shutdown\n", stderr: "", code: 0 });
+    await expect(containerExec({ containerName: "test" }, "echo shutdown", { runtime: "docker", exec: runner }))
+      .resolves.toMatchObject({ exitCode: 0, stdout: "shutdown\n" });
+    expect(runner).toHaveBeenCalled();
   });
 });

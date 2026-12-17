@@ -9,6 +9,7 @@ import { join, resolve } from "node:path";
 import { augmentedPath, resolveCliSpawn } from "./env-path.ts";
 import { workspacePreparationDockerfile } from "./container-workspace.ts";
 import { DATA_DIR } from "./config.ts";
+import { validateDesktopExecCommand } from "./safety-floor.ts";
 import {
   applyResourcesBeforeStart,
   DEFAULT_DESKTOP_RESOURCES,
@@ -1058,8 +1059,7 @@ export async function containerExec(
   command: string,
   options: { timeoutSeconds?: number; runtime?: Runtime; exec?: ContainerExecRunner } = {},
 ): Promise<ContainerExecResult> {
-  if (!command.trim()) throw Object.assign(new Error("command is required"), { status: 400 });
-  if (command.length > 20_000) throw Object.assign(new Error("command is too long"), { status: 400 });
+  validateDesktopExecCommand(command);
   if (options.timeoutSeconds !== undefined && !Number.isFinite(options.timeoutSeconds)) {
     throw Object.assign(new Error("timeout_seconds must be finite"), { status: 400 });
   }

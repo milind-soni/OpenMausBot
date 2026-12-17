@@ -745,3 +745,50 @@ export function floorVerdict(command: string, platform: NodeJS.Platform = proces
   const reading = floorReading(command, platform, home);
   return reading.read ? reading.verdict : null;
 }
+
+const POWER_COMMANDS = new Set(["shutdown", "poweroff", "halt", "reboot"]);
+const POWER_SYSTEMCTL = new Set(["poweroff", "halt", "reboot"]);
+
+/** Validates a command for execution inside a managed desktop without cutting off its own control plane. */
+export function validateDesktopExecCommand(command: string): void {
+  if (!command.trim()) throw Object.assign(new Error("command is required"), { status: 400 });
+  if (command.length > 20_000) throw Object.assign(new Error("command is too long"), { status: 400 });
+  if (isDesktopPowerCommand(command)) {
+    throw Object.assign(new Error("Use OpenMausBot's desktop controls to stop or restart this computer"), { status: 409 });
+  }
+}
+
+/** Whether a POSIX command line stops or restarts its desktop, including through sudo, env, a shell or eval. */
+export function isDesktopPowerCommand(command: string): boolean {
+  return desktopPowerCommand(command, 0);
+}
+
+function desktopPowerCommand(command: string, depth: number): boolean {
+  if (typeof command !== "string" || !command.trim() || command.length > MAX_COMMAND_LENGTH) return false;
+  try {
+    const reading = lex(command.replace(MARKERS, "\uFFFD"), false);
+    if (!reading.synced) return false;
+    return reading.commands.some((cmd) => isPowerCommandInWords(cmd.words, depth));
+  } catch {
+    return false;
+  }
+}
+
+function isPowerCommandInWords(words: string[], depth: number): boolean {
+  const index = commandIndex(words, () => {});
+  if (index < 0) return false;
+  const program = programName(words[index]);
+  const args = words.slice(index + 1);
+  if (depth < MAX_DEPTH && SHELLS.has(program)) {
+    const script = inlineScript(args);
+    return script !== null && desktopPowerCommand(script, depth + 1);
+  }
+  if (depth < MAX_DEPTH && program === "eval") {
+    return desktopPowerCommand((args[0] === "--" ? args.slice(1) : args).join(" "), depth + 1);
+  }
+  if (program === "systemctl") {
+    const rest = args.filter((arg) => !arg.startsWith("-"));
+    return rest.length > 0 && POWER_SYSTEMCTL.has(rest[0]!);
+  }
+  return POWER_COMMANDS.has(program);
+}

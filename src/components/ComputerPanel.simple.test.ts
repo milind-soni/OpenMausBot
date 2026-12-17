@@ -629,7 +629,7 @@ describe("Technical controls", () => {
     expect(advanced.button("Full screen")).toBeUndefined();
   });
 
-  it("hides two desktops and Delete VM in Simple, keeps them in Advanced", () => {
+  it("hides two desktops, Restart and Delete VM in Simple, keeps them in Advanced", () => {
     fixture.ogb.desktopWorkspace = {};
     fixture.seed = {
       phase: "vm",
@@ -640,6 +640,7 @@ describe("Technical controls", () => {
     const onOpenVmWorkspace = () => {};
     const simple = render(vm(), { onOpenVmWorkspace });
     expect(simple.html).not.toContain("Open two desktops");
+    expect(simple.html).not.toContain("Restart private desktop");
     expect(simple.html).not.toContain("Delete this bot");
     const row = simple.nodes.find((node) => node.props["data-testid"] === "computer-actions")!;
     expect(actionLabels(row))
@@ -650,7 +651,8 @@ describe("Technical controls", () => {
     phaseIndex = -1;
     const advanced = render(vm(), { onOpenVmWorkspace });
     expect(advanced.html).toContain("two desktops");
-    expect(advanced.buttons.some((node) => node.props.title === "Delete Scout's VM" || /Delete/.test(text(node.props.children)))).toBe(true);
+    expect(advanced.html).toContain("Restart private desktop");
+    expect(advanced.html).toMatch(/Delete this bot.*private desktop/);
   });
 
   it("turns VPS setup into one friendly line, its start button and the cloud computer choice", () => {

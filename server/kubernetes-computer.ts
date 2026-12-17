@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { DATA_DIR } from "./config.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { mcpStdioServer } from "./mcp-gate-config.ts";
+import { validateDesktopExecCommand } from "./safety-floor.ts";
 import { wholeScreenshot } from "./container-computer.ts";
 import type {
   ContainerComputerStatus,
@@ -485,8 +486,7 @@ export async function kubernetesExec(
 ): Promise<ContainerExecResult> {
   assertValidTarget(target);
 
-  if (!command.trim()) throw Object.assign(new Error("command is required"), { status: 400 });
-  if (command.length > 20_000) throw Object.assign(new Error("command is too long"), { status: 400 });
+  validateDesktopExecCommand(command);
 
   const status = await readKubernetesComputerStatus(target);
   if (!status.ready || !status.desktopReady) {

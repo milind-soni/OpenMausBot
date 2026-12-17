@@ -28,7 +28,7 @@
 // gets a second reading.
 import { describe, expect, it } from "vitest";
 
-import { floorReading, floorVerdict, MAX_COMMAND_LENGTH } from "./safety-floor.ts";
+import { floorReading, floorVerdict, isDesktopPowerCommand, MAX_COMMAND_LENGTH } from "./safety-floor.ts";
 
 type Platform = "darwin" | "linux" | "win32";
 const PLATFORMS: Platform[] = ["darwin", "linux", "win32"];
@@ -791,4 +791,42 @@ describe("floorVerdict", () => {
     expect(floorVerdict(undefined as unknown as string)).toBeNull();
     expect(floorVerdict(42 as unknown as string)).toBeNull();
   });
+});
+
+describe("isDesktopPowerCommand", () => {
+  it("rejects shutdown", () => expect(isDesktopPowerCommand("shutdown -h now")).toBe(true));
+  it("rejects poweroff", () => expect(isDesktopPowerCommand("poweroff")).toBe(true));
+  it("rejects halt", () => expect(isDesktopPowerCommand("/sbin/halt")).toBe(true));
+  it("rejects reboot", () => expect(isDesktopPowerCommand("reboot")).toBe(true));
+  it("rejects systemctl poweroff", () => expect(isDesktopPowerCommand("systemctl poweroff")).toBe(true));
+  it("rejects systemctl halt", () => expect(isDesktopPowerCommand("systemctl halt")).toBe(true));
+  it("rejects systemctl reboot", () => expect(isDesktopPowerCommand("systemctl reboot")).toBe(true));
+  it("rejects sudo reboot", () => expect(isDesktopPowerCommand("sudo reboot")).toBe(true));
+  it("rejects sudo -u root shutdown", () => expect(isDesktopPowerCommand("sudo -u root shutdown -h now")).toBe(true));
+  it("rejects env -i poweroff", () => expect(isDesktopPowerCommand("env -i poweroff")).toBe(true));
+  it("rejects env shutdown", () => expect(isDesktopPowerCommand("env PATH=/x shutdown -h")).toBe(true));
+  it("rejects sh -c 'systemctl reboot'", () => expect(isDesktopPowerCommand("sh -c 'systemctl reboot'")).toBe(true));
+  it("rejects bash -c 'sudo reboot'", () => expect(isDesktopPowerCommand("bash -c 'sudo reboot'")).toBe(true));
+  it("rejects shutdown in a chain", () => expect(isDesktopPowerCommand("echo done && shutdown")).toBe(true));
+  it("rejects shutdown after pipe", () => expect(isDesktopPowerCommand("make && make install || shutdown -r now")).toBe(true));
+  it("rejects shutdown after newline", () => expect(isDesktopPowerCommand("echo hello\nshutdown -h now")).toBe(true));
+  it("rejects full-path halt", () => expect(isDesktopPowerCommand("/usr/sbin/halt")).toBe(true));
+  it("rejects systemctl --user reboot", () => expect(isDesktopPowerCommand("systemctl --user reboot")).toBe(true));
+  it("allows echo shutdown", () => expect(isDesktopPowerCommand("echo shutdown")).toBe(false));
+  it("allows echo 'foo; shutdown'", () => expect(isDesktopPowerCommand("echo 'foo; shutdown'")).toBe(false));
+  it("allows printf 'reboot\\n'", () => expect(isDesktopPowerCommand("printf 'reboot\\n'")).toBe(false));
+  it("allows cat notes", () => expect(isDesktopPowerCommand("cat notes")).toBe(false));
+  it("allows shutdown_hook", () => expect(isDesktopPowerCommand("shutdown_hook")).toBe(false));
+  it("allows grep shutdown", () => expect(isDesktopPowerCommand("grep shutdown /var/log/syslog")).toBe(false));
+  it("allows systemctl status", () => expect(isDesktopPowerCommand("systemctl status docker")).toBe(false));
+  it("allows systemctl is-active", () => expect(isDesktopPowerCommand("systemctl is-active docker")).toBe(false));
+  it("allows a harmless command", () => expect(isDesktopPowerCommand("ls -la")).toBe(false));
+  it("allows an empty command", () => expect(isDesktopPowerCommand("")).toBe(false));
+  it("allows whitespace-only", () => expect(isDesktopPowerCommand("   ")).toBe(false));
+  it("allows a quoted command name that is not a power command", () => expect(isDesktopPowerCommand("'shutdown_hook'")).toBe(false));
+  it("allows a double-quoted command name", () => expect(isDesktopPowerCommand('"shutdown_hook"')).toBe(false));
+  it("rejects sudo with flags before shutdown", () => expect(isDesktopPowerCommand("sudo --user root shutdown -h now")).toBe(true));
+  it("rejects env with split-string before poweroff", () => expect(isDesktopPowerCommand("env -S 'PATH=/x' poweroff")).toBe(true));
+  it("rejects nested sh -c wrappers", () => expect(isDesktopPowerCommand("sh -c 'bash -c \"shutdown -h now\"'")).toBe(true));
+  it("allows a command that mentions shutdown in a variable", () => expect(isDesktopPowerCommand("x=shutdown echo done")).toBe(false));
 });

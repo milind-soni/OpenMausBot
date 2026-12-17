@@ -500,6 +500,13 @@ describe("kubernetesExec", () => {
 
     await expect(kubernetesExec(target, "echo hi")).rejects.toMatchObject({ status: 409 });
   });
+
+  it("refuses a power command with status 409 and does not call mockGet", async () => {
+    const api = mockK8s();
+    const target = makeTarget("bot-1", "c".repeat(64));
+    await expect(kubernetesExec(target, "shutdown -h now")).rejects.toMatchObject({ status: 409, message: expect.stringContaining("desktop controls") });
+    expect(api.getNamespacedCustomObject).not.toHaveBeenCalled();
+  });
 });
 
 describe("kubernetesScreenshot", () => {

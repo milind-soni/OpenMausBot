@@ -13,6 +13,10 @@ const fixture = vi.hoisted(() => ({
   owned: true,
   /** True plays a take the server turns down. */
   refuse: false,
+  advanced: false,
+  lifecycleCalls: [] as string[],
+  localComputerStatus: null as Record<string, unknown> | null,
+  localComputerGetCount: 0,
   controls: [] as Array<{ action?: string; controlLeaseId?: string }>,
   controlPaths: [] as string[],
   posts: [] as string[],
@@ -33,7 +37,7 @@ vi.mock("./DesktopCapabilities", async (importOriginal) => ({
     },
   }),
 }));
-vi.mock("@/lib/interface-mode", () => ({ useAdvancedMode: () => false, setAdvancedMode: () => {} }));
+vi.mock("@/lib/interface-mode", () => ({ useAdvancedMode: () => fixture.advanced, setAdvancedMode: () => {} }));
 vi.mock("./CloudScreenPreview", () => ({
   CloudScreenPreview: ({ onOpen }: { onOpen: () => void }) => createElement("button", { "data-preview": "", onClick: onOpen }, "preview"),
 }));
@@ -67,11 +71,20 @@ vi.mock("@/state/store", async (importOriginal) => ({
       return { held: false, helpReason: null };
     }
     if (route === "/api/bots/scout/local-computer") {
-      return {
+      fixture.localComputerGetCount++;
+      return fixture.localComputerStatus ?? {
         mode: "per-bot", max_instances: 2, image: true, create_supported: true, container: "running", imageMatches: true,
         managed: true, network: "loopback", security: "hardened", persistence: "durable", desktopReady: true, ready: true,
         problem: null, viewer_url: "http://127.0.0.1:49152/vnc.html#password=fixture", target_key: `bot:${"a".repeat(64)}`,
       };
+    }
+    if ((route === "/api/bots/scout/local-computer/stop" || route === "/api/local-computer/stop") && init?.method === "POST") {
+      fixture.lifecycleCalls.push(route);
+      return {};
+    }
+    if ((route === "/api/bots/scout/local-computer/start" || route === "/api/local-computer/start") && init?.method === "POST") {
+      fixture.lifecycleCalls.push(route);
+      return { ...fixture.localComputerStatus, ready: false, desktopReady: false };
     }
     if (route === "/api/bots/scout/local-computer/screenshot") return { image: "data:image/png;base64,FRAME" };
     if (route === "/api/bots/scout/computer") {
@@ -155,6 +168,10 @@ beforeEach(() => {
   fixture.held = false;
   fixture.owned = true;
   fixture.refuse = false;
+  fixture.advanced = false;
+  fixture.lifecycleCalls = [];
+  fixture.localComputerStatus = null;
+  fixture.localComputerGetCount = 0;
   fixture.controls = [];
   fixture.controlPaths = [];
   fixture.posts = [];
@@ -394,6 +411,56 @@ describe("taking control of a Local VM", () => {
     expect(releases()).toHaveLength(1);
     expect(liveDesktop()).toBeNull();
     expect(document.body.textContent).toContain("MausBot couldn't open the live desktop. Try again.");
+  });
+
+  it.each([
+    { mode: "per-bot", targetKey: `bot:${"b".repeat(64)}`, prefix: "/api/bots/scout/local-computer" },
+    { mode: "shared", targetKey: "shared", prefix: "/api/local-computer" },
+  ])("Advanced Restart stops and starts a $mode desktop, then polls to ready", async ({ mode, targetKey, prefix }) => {
+    fixture.advanced = true;
+    fixture.localComputerStatus = {
+      mode, max_instances: 2, image: true, create_supported: true, container: "running", imageMatches: true,
+      managed: true, network: "loopback", security: "hardened", persistence: "durable", desktopReady: true, ready: true,
+      problem: null, viewer_url: "http://127.0.0.1:49152/vnc.html#password=fixture", target_key: targetKey,
+    };
+    await open(makeBot({ computer: "vm", busy: false }));
+    const getCountBefore = fixture.localComputerGetCount;
+    const restartButton = button("Restart private desktop");
+    expect(restartButton).toBeDefined();
+    expect(restartButton!.hasAttribute("disabled")).toBe(false);
+    const originalConfirm = window.confirm;
+    window.confirm = vi.fn(() => true);
+    try {
+      flushSync(() => restartButton!.click());
+      await vi.waitFor(() => expect(button("Restart private desktop")).toBeDefined(), { timeout: 5000, interval: 100 });
+      expect(fixture.lifecycleCalls).toEqual([`${prefix}/stop`, `${prefix}/start`]);
+      expect(fixture.localComputerGetCount).toBeGreaterThan(getCountBefore);
+      expect(fixture.posts).not.toContain("/api/bots/scout/local-computer/remove");
+      expect(fixture.posts).not.toContain("/api/bots/scout/local-computer/run");
+    } finally {
+      window.confirm = originalConfirm;
+    }
+  });
+
+  it("Advanced Restart cancel means no lifecycle request", async () => {
+    fixture.advanced = true;
+    fixture.localComputerStatus = {
+      mode: "per-bot", max_instances: 2, image: true, create_supported: true, container: "running", imageMatches: true,
+      managed: true, network: "loopback", security: "hardened", persistence: "durable", desktopReady: true, ready: true,
+      problem: null, viewer_url: "http://127.0.0.1:49152/vnc.html#password=fixture", target_key: `bot:${"b".repeat(64)}`,
+    };
+    await open(makeBot({ computer: "vm", busy: false }));
+    const restartButton = button("Restart private desktop");
+    expect(restartButton).toBeDefined();
+    const originalConfirm = window.confirm;
+    window.confirm = vi.fn(() => false);
+    try {
+      flushSync(() => restartButton!.click());
+      await settle();
+      expect(fixture.lifecycleCalls).toEqual([]);
+    } finally {
+      window.confirm = originalConfirm;
+    }
   });
 });
 

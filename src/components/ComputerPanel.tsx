@@ -6,6 +6,8 @@ import { Switch } from "./SettingsPrimitives";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { waitForLocalVmReady } from "@/lib/local-vm-readiness";
+import { restartLocalVm } from "@/lib/local-vm-restart";
+import { ComputerVmActions } from "./ComputerVmActions";
 import { CalendarClock, ChevronRight, Columns2, Globe, Hand, Loader2, Maximize2, Monitor, Moon, Power, Settings, X } from "lucide-react";
 import { api, ApiError, currentTaskBot, useStore, type Bot, type ConfigStatus } from "@/state/store";
 import { setAdvancedMode, useAdvancedMode } from "@/lib/interface-mode";
@@ -243,7 +245,7 @@ export function ComputerPanel({
   const [vpsStatus, setVpsStatus] = useState<VpsComputerStatus | null>(null);
   const [localFrame, setLocalFrame] = useState<string | null>(null);
   const [pending, setPending] = useState<
-    "join" | "sleep" | "provision" | "vps-replace" | "vm-start" | "vm-create" | "vm-recreate" | "vm-delete" | null
+    "join" | "sleep" | "provision" | "vps-replace" | "vm-start" | "vm-create" | "vm-recreate" | "vm-delete" | "vm-restart" | null
   >(null);
   const [controlPending, setControlPending] = useState(false);
   const [viewerOpen, setViewerOpen] = useState(false);
@@ -957,13 +959,15 @@ export function ComputerPanel({
       .finally(() => setPending(null));
   };
 
-  const runVmAction = async (action: "vm-start" | "vm-create" | "vm-recreate" | "vm-delete") => {
+  const runVmAction = async (action: "vm-start" | "vm-create" | "vm-recreate" | "vm-delete" | "vm-restart") => {
     if (
-      (action === "vm-recreate" || action === "vm-delete") &&
+      (action === "vm-recreate" || action === "vm-delete" || action === "vm-restart") &&
       !window.confirm(
         action === "vm-delete"
           ? t("computer.confirm.deleteVm", { name: bot.name })
-          : t("computer.confirm.replaceVm", { name: bot.name }),
+          : action === "vm-restart"
+            ? t("computer.confirm.restartVm", { name: bot.name })
+            : t("computer.confirm.replaceVm", { name: bot.name }),
       )
     ) return;
     if (vmActionController.current) return;
@@ -980,7 +984,11 @@ export function ComputerPanel({
           signal: controller.signal,
         });
       }
-      if (action !== "vm-delete") {
+      if (action === "vm-restart") {
+        const status = await restartLocalVm<LocalVmStatus>({ mode: vmStatus?.mode, botId: bot.id, threadPath, signal: controller.signal });
+        if (!status.ready) throw new Error(status.problem ?? t("computer.err.vmNotReady"));
+        setVmStatus(status); setPhase("vm");
+      } else if (action !== "vm-delete") {
         const lifecyclePath = action === "vm-start" && vmStatus?.mode !== "per-bot"
           ? "/api/local-computer/start"
           : `/api/bots/${bot.id}/local-computer/${action === "vm-start" ? "start" : "run"}`;
@@ -993,7 +1001,7 @@ export function ComputerPanel({
         if (!status.ready) throw new Error(status.problem ?? t("computer.err.vmNotReady"));
         setVmStatus(status);
         setPhase("vm");
-      } else {
+      } else if (action === "vm-delete") {
         setVmStatus((current) => current ? { ...current, container: "missing", ready: false } : current);
         setPhase("vm-unavailable");
       }
@@ -1580,16 +1588,8 @@ export function ComputerPanel({
             {t(control.held ? "computer.fullScreen" : "computer.takeControl")}
           </button>
         )}
-        {advanced && canManageVm && phase === "vm" && vmStatus?.mode === "per-bot" && (
-          <button
-            onClick={() => void runVmAction("vm-delete")}
-            disabled={pending !== null || profileBot.busy}
-            className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg border border-danger/30 py-2 text-[13px] text-danger hover:bg-danger/10 disabled:opacity-50"
-            title={profileBot.busy ? t("computer.deleteVmBlocked") : t("computer.deleteVmTitle", { name: bot.name })}
-          >
-            {pending === "vm-delete" ? <Loader2 size={14} className="animate-spin" /> : <Power size={14} />}
-            {t("computer.deleteVm")}
-          </button>
+        {advanced && canManageVm && phase === "vm" && vmStatus && vmStatus.mode !== "pool" && (
+          <ComputerVmActions mode={vmStatus.mode} botName={bot.name} busy={profileBot.busy === true} pending={pending} onAction={(action) => void runVmAction(action)} />
         )}
         {!advanced && (cloudPreviewReady || phase === "vm") && (
           <div className="mt-3 flex flex-wrap gap-2" data-testid="computer-actions">
