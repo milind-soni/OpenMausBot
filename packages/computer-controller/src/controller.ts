@@ -378,6 +378,7 @@ export async function readPodOrAbsent(
 
     const volumes = pod.spec?.volumes ?? [];
     const wsVol = volumes.find((v: { name: string }) => v.name === 'workspace');
+    console.warn(`[computer-controller] pod ${name} workspace volume: ${JSON.stringify(wsVol)}`);
     if (wsVol?.persistentVolumeClaim?.claimName) {
       claimName = wsVol.persistentVolumeClaim.claimName;
     }
