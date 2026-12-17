@@ -161,6 +161,7 @@ public static class ChromeLauncher {
       }
       ProcessStartInfo start = new ProcessStartInfo(lines[0], arguments.ToString());
       start.UseShellExecute = false;
+      start.CreateNoWindow = true;
       using (Process chrome = Process.Start(start)) {
         chrome.WaitForExit();
         return chrome.ExitCode;
