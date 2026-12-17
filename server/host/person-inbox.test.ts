@@ -420,3 +420,44 @@ describe("why a line is here", () => {
     expect(row!.reason).toBeUndefined();
   });
 });
+
+describe("routine blocker questions on Team Cloud", () => {
+  const setup = (outcome: "queued" | "settled" | "refused" | "untracked" = "queued") => {
+    const settled: string[] = [];
+    const f = fixture({ settleBlocker: (messageId) => { settled.push(messageId); return outcome; } });
+    f.bots.find((bot) => bot.id === "reporter")!.tasks.push({ threadId: "rep-shared", title: "Weekly numbers" });
+    const question = (text: string, blockerId: string) => f.store.appendMessage("rep-shared", {
+      role: "bot", kind: "text", text, automation: { needsYou: true, question: text } as never, unattendedQuestion: { blockerId, notify: true },
+    });
+    const tell = (body: string) => f.team.route({ kind: "question", botId: "reporter", botName: "Reporter", threadId: "rep-shared", title: "Reporter asks", body });
+    return { f, settled, question, tell, inbox: f.inboxOf(BEN).threadId };
+  };
+
+  it("keeps one inbox line when a reminder repeats the same text-only blocker", () => {
+    const { f, question, tell, inbox } = setup();
+    question("Which account should I use?", "b1");
+    tell("Weekly numbers: Which account should I use?");
+    expect(f.lines(inbox)).toHaveLength(1);
+    tell("Weekly numbers: Which account should I use? (reminder)");
+    expect(f.lines(inbox), "a reminder updates the open line").toHaveLength(1);
+    expect(f.lines(inbox)[0]!.text).toBe("Weekly numbers: Which account should I use? (reminder)");
+  });
+
+  it("settles the original blocker when the person marks its Team inbox line done", () => {
+    const { f, settled, question, tell, inbox } = setup("queued");
+    const asked = question("Which account should I use?", "b1");
+    tell("Weekly numbers: Which account should I use?");
+    const row = f.team.inbox.view(key(BEN.email))!.rows.find((one) => one.text.startsWith("Weekly numbers"))!;
+    expect(f.team.inbox.markDone(key(BEN.email), row.id)).toBe("done");
+    expect(settled).toEqual([asked.id]);
+    expect(f.lines(inbox)[0]).toBeDefined();
+  });
+
+  it("keeps the line open when the blocker refuses to settle", () => {
+    const { f, question, tell } = setup("refused");
+    question("May I delete the backup?", "b2");
+    tell("Weekly numbers: May I delete the backup?");
+    const row = f.team.inbox.view(key(BEN.email))!.rows.find((one) => one.text.startsWith("Weekly numbers"))!;
+    expect(f.team.inbox.markDone(key(BEN.email), row.id)).toBe("an ask");
+  });
+});
