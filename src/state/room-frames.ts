@@ -63,13 +63,16 @@ export function snapshotPatch(state: AppState, { group, since, heldAtStart }: Ex
 /** `roomAnswer(groupId, navigates)` before a room request; its result handles the answer. A switch counts as navigation. */
 export function roomAnswers(current: () => AppState, dispatch: (action: Action) => void) {
   const navigation = new Map<string, number>();
-  return (groupId: string, navigates: boolean) => {
+  return (groupId: string, navigates: boolean, selectThread?: () => string | undefined) => {
     const revision = (navigation.get(groupId) ?? 0) + (navigates ? 1 : 0);
     navigation.set(groupId, revision);
     const { transcriptGeneration: since, groups } = current();
     const heldAtStart = groups.find((group) => group.id === groupId)?.messages ?? [];
     return (r: { group?: GroupPatch } | undefined) => {
-      if (r?.group && navigation.get(groupId) === revision) dispatch({ type: "groupSnapshot", group: r.group, since, heldAtStart });
+      if (!r?.group || r.group.id !== groupId || navigation.get(groupId) !== revision) return;
+      const target = selectThread?.();
+      dispatch({ type: "groupSnapshot", group: r.group, since, heldAtStart,
+        selectThreadId: r.group.threadId === target ? target : undefined });
     };
   };
 }

@@ -156,3 +156,52 @@ describe("switching a room's thread", () => {
     expect(shown().messages.map((message) => message.id)).toEqual(["r1", "optimistic-s2"]);
   });
 });
+
+describe("jumping from Activity to a room without a feed", () => {
+  const jump = async () => {
+    const { attentionJump } = await import("../components/SidebarBotActivity");
+    flushSync(() => dispatch({ type: "showFiles" }));
+    await send({ kind: "group", group: { ...room("one", []), unread: true,
+      tasks: tasks.map(task => ({ ...task, unread: task.threadId === "one" })) } });
+    flushSync(() => attentionJump(dispatch, {
+      kind: "group", groupId: "room", groupName: "Room", groupThreadId: "one",
+      task: { threadId: "two", title: "two", createdAt: 1, queued: true },
+    }, seen));
+    await settle();
+  };
+
+  it("only opens the requested thread and never acknowledges the previous thread", async () => {
+    await jump();
+    expect(held.has("/api/groups/room/read")).toBe(false);
+    expect(shown().tasks?.find(task => task.threadId === "one")?.unread).toBe(true);
+    expect(seen.activeView).toBe("files");
+    await answer(switchPath("two"), { group: { ...room("two", [line("w1", "two")]), unread: true, tasks: shown().tasks } });
+    expect(seen).toMatchObject({ activeView: "chat", selectedId: "room" });
+    expect(shown().threadId).toBe("two");
+    expect(shown().tasks?.find(task => task.threadId === "one")?.unread).toBe(true);
+    expect(held.has("/api/groups/room/read")).toBe(false);
+  });
+
+  it("selects the requested thread when its live transcript beat the response", async () => {
+    await jump();
+    await send({ kind: "group", group: room("two", [line("live", "two")]) });
+    await answer(switchPath("two"), { group: room("two", [line("old", "two")]) });
+    expect(seen).toMatchObject({ activeView: "chat", selectedId: "room" });
+    expect(shown().messages.map(message => message.id)).toEqual(["live"]);
+  });
+
+  it("keeps a later navigation when the requested thread arrives", async () => {
+    await jump();
+    flushSync(() => dispatch({ type: "showSkills" }));
+    await answer(switchPath("two"), { group: room("two", []) });
+    expect(seen.activeView).toBe("skills");
+  });
+
+  it("does not restore a room deleted while the switch was pending", async () => {
+    await jump();
+    flushSync(() => dispatch({ type: "groupDeleted", groupId: "room" }));
+    await answer(switchPath("two"), { group: room("two", []) });
+    expect(shown()).toBeUndefined();
+    expect(seen.activeView).toBe("files");
+  });
+});

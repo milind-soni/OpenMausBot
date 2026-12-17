@@ -219,7 +219,7 @@ describe("group attention", () => {
     expect(sent).toEqual([{ type: "select", id: "g" }]);
     sent.length = 0;
     attentionJump((action) => sent.push(action), entries[1], off);
-    expect(sent).toEqual([{ type: "select", id: "g" }, { type: "switchGroupTask", groupId: "g", threadId: "g1" }]);
+    expect(sent).toEqual([{ type: "switchGroupTask", groupId: "g", threadId: "g1", selectOnSuccess: true }]);
     vi.unstubAllGlobals();
   });
 

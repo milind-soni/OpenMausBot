@@ -124,8 +124,7 @@ export function attentionJump(dispatch: Dispatch<Action>, entry: AttentionThread
     return;
   }
   const action = attentionJumpAction(entry);
-  if (action.type === "switchGroupTask") dispatch({ type: "select", id: action.groupId });
-  dispatch(action);
+  dispatch(action.type === "switchGroupTask" ? { ...action, selectOnSuccess: true } : action);
 }
 
 export function attentionUnpinAction(entry: AttentionThread):
