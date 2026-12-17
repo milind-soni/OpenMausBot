@@ -154,6 +154,10 @@ describe("calling a teammate's Bot API", () => {
     expect(await sendToRemote(far, { message: "x" })).toEqual({ ok: false, problem: "bad_answer", status: 200 });
     next = { status: 502, body: JSON.stringify({ error: "could not answer" }) };
     expect(await readRemote(far, "t1")).toMatchObject({ ok: false, problem: "failed", status: 502 });
+    next = { status: 502, body: JSON.stringify({ error: "could not answer", thread: "t1" }) };
+    expect(await sendToRemote(far, { message: "work" })).toMatchObject({ ok: false, recoveryThread: "t1" });
+    expect(await sendToRemote(far, { message: "work", thread: "t2" })).not.toHaveProperty("recoveryThread");
+    expect(await readRemote(far, "t1")).not.toHaveProperty("recoveryThread");
     expect(await readRemote(far, "../etc")).toEqual({ ok: false, problem: "no_thread" });
 
     next = { status: 404, body: JSON.stringify({ error: "no such thread" }) };

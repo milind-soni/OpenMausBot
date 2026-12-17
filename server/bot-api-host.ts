@@ -55,6 +55,7 @@ export interface BotApiTurnOptions {
   automationSource: "api";
   unattended: true;
   userMessage: Message;
+  onGoalRoot?: (id: string) => void;
   onSettled: (outcome: TurnOutcome) => void;
   onDispatchError: (message: string) => void;
 }
@@ -64,6 +65,7 @@ export interface BotApiHostDeps {
   startTurn(botId: string, text: string, opts: BotApiTurnOptions): Promise<unknown>;
   threadBusy(botId: string, threadId: string): boolean;
   awaitingTeammates?(threadId: string): boolean;
+  rootFailed?(id: string): boolean;
   /** Whether a new turn would start now, before anything is written. */
   canStart(botId: string, threadId: string): boolean;
   /** This bot's AI can run a turn with no shell and no tools; one that can't doesn't take a call. */
@@ -202,10 +204,15 @@ export function createBotApiHost(deps: BotApiHostDeps) {
   const working = (botId: string, threadId: string) => deps.threadBusy(botId, threadId)
     || (deps.store.taskByThread(botId, threadId)?.botApiAsOwner === true && deps.awaitingTeammates?.(threadId) === true);
 
-  function threadState(botId: string, threadId: string): BotApiReply {
+  function threadState(botId: string, threadId: string): BotApiReply | null {
     const after = latestApiReply(threadId);
     if (pendingCard(after)) return { thread: threadId, status: "needs_approval" };
     if (working(botId, threadId)) return { thread: threadId, status: "working" };
+    const task = deps.store.taskByThread(botId, threadId);
+    if (task?.botApiAsOwner && task.botApiRoot && deps.rootFailed?.(task.botApiRoot.id)) {
+      const latest = deps.store.messagesFor(threadId).findLast(line => line.role === "user" && line.via === "api");
+      if (latest?.id === task.botApiRoot.messageId) return null;
+    }
     return finishedReply(after, threadId);
   }
 
@@ -265,6 +272,9 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     try {
       await deps.startTurn(botId, (owned ? botApiOwnerPrompt(message) : botApiPrompt(message, receivedAt)) + imageLine, {
         threadId, automationSource: "api", unattended: true, userMessage,
+        ...(owned ? { onGoalRoot: (id: string) => {
+          store.patchTask(botId, threadId!, { botApiRoot: { id, messageId: userMessage.id } });
+        } } : {}),
         onSettled: (outcome) => { settled = outcome; markRunning(botId, threadId!, false); },
         onDispatchError: (message) => { dispatchError = message; markRunning(botId, threadId!, false); },
       });
@@ -395,6 +405,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
           return true;
         }
         const state = threadState(botId, threadId);
+        if (!state) { json(res, 502, { error: COULD_NOT_ANSWER }); return true; }
         json(res, "reply" in state ? 200 : 202, state);
         return true;
       }
@@ -433,7 +444,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
         manager.record(botId, { outcome: "rejected", statusCode: statusOf(error), reason: detailOf(error), preview: call.message });
         const retryAt = z.object({ retryAt: z.number() }).safeParse(error).data?.retryAt;
         if (retryAt !== undefined) res.setHeader("retry-after", String(Math.max(1, Math.ceil((retryAt - Date.now()) / 1000))));
-        json(res, statusOf(error), { error: callerWords(error), ...(error instanceof StalledOwnerTurn ? { thread: error.thread } : {}) });
+        json(res, statusOf(error), { error: callerWords(error), ...(error instanceof StalledOwnerTurn && manager.authorize(botId, bearerSecret(req)) && asOwner(botId) ? { thread: error.thread } : {}) });
       }
       return true;
     } finally {

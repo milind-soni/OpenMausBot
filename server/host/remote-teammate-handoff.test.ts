@@ -242,6 +242,18 @@ describe("remote teammate hand-off: the teammate's turn", () => {
     expect(read).toHaveBeenCalledTimes(6);
   });
 
+  it("saves a stalled POST thread before reading and resumes without another send", async () => {
+    const send = vi.fn(async (): Promise<RemoteResult> => ({ ok: false, problem: "failed", status: 502, recoveryThread: "t-1" }));
+    const s = setup({ send, read: async () => { throw new Error("restart"); } });
+    const node = handed(s);
+    await expect(run(s, node)).rejects.toThrow("restart");
+    expect(JSON.parse(readFileSync(s.deps.file, "utf8")).work[node.id].thread).toBe("t-1");
+    const again = createRemoteHandoff({ ...s.deps, read: async () => reply("Recovered") }).host(innerHost());
+    const result = await again.run(node, true, new AbortController().signal, { text: "", note: "", restartNote: "", turn: "rerun" });
+    expect(result.text).toContain("Recovered");
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
   it("after a restart reads the thread it already sent instead of sending the work again, and forgets it once reported", async () => {
     const s = setup({ send: vi.fn(async () => working()), read: vi.fn(async () => { throw new Error("stop here"); }) });
     const node = handed(s);

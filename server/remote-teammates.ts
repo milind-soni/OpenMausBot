@@ -212,7 +212,7 @@ export type RemoteProblem =
 
 export type RemoteResult =
   | { ok: true; answer: BotApiReply }
-  | { ok: false; problem: RemoteProblem; status?: number; detail?: string; retryAfterSeconds?: number };
+  | { ok: false; problem: RemoteProblem; recoveryThread?: string; status?: number; detail?: string; retryAfterSeconds?: number };
 
 export interface RemoteCallOptions {
   fetch?: typeof fetch;
@@ -281,11 +281,15 @@ async function callRemote(teammate: RemoteTeammate, query: string, init: Request
     return answer ? { ok: true, answer } : { ok: false, problem: "bad_answer", status: response.status };
   }
   // A server that echoes the key back must not hand it to whoever reads the result; it goes before the clip, so no part is left.
+  const handle = (body as { thread?: unknown } | undefined)?.thread;
   const said = (body as { error?: unknown } | undefined)?.error;
   const detail = typeof said === "string" ? clip(said.split(teammate.key).join("[key]"), DETAIL_CHARS) : undefined;
   const retryAfter = Number(response.headers.get("retry-after"));
   return {
     ok: false, problem: PROBLEM_BY_STATUS[response.status] ?? (response.status >= 500 ? "failed" : "bad_answer"), status: response.status,
+    ...(response.status === 502 && init.method === "POST" && typeof said === "string" &&
+      typeof handle === "string" && THREAD_ID.test(handle) && !handle.includes(teammate.key) &&
+      (thread === undefined || thread === handle) ? { recoveryThread: handle } : {}),
     ...(detail ? { detail } : {}),
     ...(Number.isFinite(retryAfter) && retryAfter > 0 ? { retryAfterSeconds: Math.ceil(retryAfter) } : {}),
   };

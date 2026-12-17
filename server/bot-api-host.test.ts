@@ -96,7 +96,7 @@ const replies = (text: string): Script => (fake, _botId, _prompt, opts) => {
   }, 30);
 };
 
-async function harness(script: Script, options: { awaitingTeammates?: (thread: string) => boolean; waitMs?: number; full?: boolean; included?: () => boolean; noConfine?: boolean; owner?: { available(): boolean } } = {}) {
+async function harness(script: Script, options: { rootFailed?: (id: string) => boolean; awaitingTeammates?: (thread: string) => boolean; waitMs?: number; full?: boolean; included?: () => boolean; noConfine?: boolean; owner?: { available(): boolean } } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "omb-bot-api-host-"));
   dirs.push(dir);
   const fake = fakeStore();
@@ -106,6 +106,7 @@ async function harness(script: Script, options: { awaitingTeammates?: (thread: s
   const host = createBotApiHost({
     store: fake.store,
     manager,
+    rootFailed: options.rootFailed,
     awaitingTeammates: options.awaitingTeammates,
     waitMs: options.waitMs ?? 5_000,
     startTurn: async (botId, prompt, opts) => {
@@ -631,6 +632,35 @@ describe("the Bot API door on the webhook receiver", () => {
 });
 
 describe("a key that acts as the owner", () => {
+  it("withholds the stalled thread if the original key was replaced by another owner key", async () => {
+    const h = await harness((_fake, bot, _prompt, opts) => {
+      h.manager.enable(bot);
+      h.manager.setActsAsOwner(bot, true);
+      opts.onSettled({ ok: false, text: "private", stalled: true });
+    }, { owner: { available: () => true } });
+    const key = h.manager.enable("b1").key;
+    h.manager.setActsAsOwner("b1", true);
+    expect(await h.call("b1", key, { message: "Delegate" })).toEqual({
+      status: 502, body: { error: expect.stringMatching(/could not answer/) },
+    });
+  });
+
+  it("reports a failed owner root on GET without carrying it into the next request", async () => {
+    let first = true;
+    const h = await harness((_fake, _bot, _prompt, opts) => {
+      opts.onGoalRoot?.(first ? "failed-root" : "next-root");
+      opts.onSettled({ ok: !first, stalled: first, text: "" });
+    }, { owner: { available: () => true }, rootFailed: id => id === "failed-root" });
+    const key = h.manager.enable("b1").key;
+    h.manager.setActsAsOwner("b1", true);
+    const { thread } = (await h.call("b1", key, { message: "Delegate" })).body;
+    const read = () => h.call("b1", key, undefined, { method: "GET", query: "?thread=" + thread });
+    expect(await read()).toMatchObject({ status: 502, body: { error: expect.stringMatching(/could not answer/) } });
+    first = false;
+    expect((await h.call("b1", key, { message: "Next", thread })).status).toBe(200);
+    expect((await read()).status).toBe(200);
+  });
+
   it("returns the stalled owner thread and keeps delegated work pending until its reply", async () => {
     let waiting = "";
     let allowed = true;

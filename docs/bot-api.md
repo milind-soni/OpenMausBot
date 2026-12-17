@@ -58,10 +58,13 @@ Answers:
   `413` body over 256 KB, `415` not JSON, `429` more than ten calls in a minute for
   this key, `502` the bot could not answer (the reason is on the card, not in the
   response). If a turn stalls on a thread opened with a key acting as the owner,
-  the `502` also includes `thread`. A teammate may still be working. Check
+  the `502` includes `thread` while the original key still acts as the owner.
+  A teammate may still be working. Check
   `GET …/messages?thread=<id>` with the same key before sending another request.
   While the thread waits for a teammate, a status check returns `202` and another
-  message to that thread returns `409`.
+  message to that thread returns `409`. If the resumed work fails, the status
+  check returns `502`. A remote teammate saves the thread from a stalled request
+  and checks it without sending the work again.
 
 ## What a call may do
 
