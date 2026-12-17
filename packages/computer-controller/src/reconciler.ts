@@ -512,7 +512,7 @@ function reconcileRunning(
         state.pod.gatewayTokenHash !== desired.gatewayTokenHash && 'gatewayTokenHash',
         state.pod.claimName !== (desired.persistenceMode === 'S3' ? undefined : desired.claimName) && 'claimName',
         JSON.stringify(state.pod.resources) !== JSON.stringify(desired.resources) && 'resources',
-        observedMode !== desired.persistenceMode && 'persistenceMode',
+        observedMode !== desired.persistenceMode && `persistenceMode(${observedMode}!=${desired.persistenceMode})`,
         (state.pod.serviceAccountName ?? 'default') !== (desired.serviceAccountName ?? 'default') && 'serviceAccountName',
         (state.pod.automountServiceAccountToken ?? false) !== (desired.automountServiceAccountToken ?? false) && 'automountServiceAccountToken',
         state.pod.s3EnvBucket !== desired.s3Env?.bucket && 's3EnvBucket',
