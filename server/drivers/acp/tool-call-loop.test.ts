@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ensureDirs } from "../../config.ts";
 import type { ProviderInstance } from "../../contracts.ts";
@@ -11,6 +11,7 @@ import { removeTempDir } from "../../testing/cleanup.ts";
 import { recordEvents } from "../../testing/events.ts";
 import { acpRpcError } from "./rpc-error.ts";
 import { createAcpDriver, type AcpSupport } from "./core.ts";
+import { DEVIN_STEER } from "./devin.ts";
 import { TOOL_CALL_LOOP_CONTINUE, toolCallLoopContinued, toolCallLoopFollowUp, toolCallLoopStopped } from "./tool-call-loop.ts";
 
 const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "../../testing/fake-acp-cli.ts");
@@ -149,5 +150,65 @@ describe("a tool-call loop stop", () => {
     const done = await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
     expect(done).toMatchObject({ ok: false });
     expect(calls().filter((call) => call.method === "session/prompt")).toHaveLength(1);
+  }, 30_000);
+});
+
+describe("a tool-call loop stop on a turn with a steered follow-up", () => {
+  async function steeredLoopStop(steerFails: boolean) {
+    ensureDirs();
+    const folder = mkdtempSync(join(tmpdir(), "acp-tool-call-loop-steer-"));
+    folders.push(folder);
+    const rpcFile = join(folder, "rpc.jsonl");
+    const failureFile = join(folder, "failure.json");
+    const gate = join(folder, "gate");
+    const dump = join(folder, "prompts.json");
+    const driver = createAcpDriver({ ...SUPPORT, steer: DEVIN_STEER });
+    const instance = await driver.create({
+      instanceId: randomUUID(),
+      displayName: "Qwen",
+      enabled: true,
+      config: driver.defaultConfig(),
+      environment: {
+        FAKE_ACP_MODE: "devin-steer",
+        FAKE_ACP_GATE_FILE: gate,
+        FAKE_ACP_RPC_APPEND_FILE: rpcFile,
+        FAKE_ACP_RPC_FAILURE_FILE: failureFile,
+        FAKE_ACP_RPC_FAILURE_ONCE: "1",
+        FAKE_ACP_PROMPT_LOG: dump,
+        ...(steerFails ? { FAKE_ACP_STEER_FAIL: "rpc" } : {}),
+      },
+    });
+    instances.push(instance);
+    const calls = () => existsSync(rpcFile)
+      ? readFileSync(rpcFile, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as { pid: number; method: string; sessionId?: string })
+      : [];
+    const recorder = recordEvents(instance.adapter);
+    const threadId = "room-steer";
+    const { turnId } = await instance.adapter.sendTurn({ threadId, text: "the whole room window", model: "fixture", cwd: folder });
+    await vi.waitFor(() => {
+      expect(calls().filter((call) => call.method === "session/prompt")).toHaveLength(1);
+    }, { interval: 10, timeout: 10_000 });
+    expect(await instance.adapter.steer!(threadId, "also check the totals")).toBe("steered");
+    await vi.waitFor(() => {
+      expect(calls().some((call) => call.method === "session/prompt.steer")).toBe(true);
+    }, { interval: 10, timeout: 10_000 });
+    writeFileSync(failureFile, JSON.stringify(LOOP_ERROR));
+    writeFileSync(gate, "finish");
+    const done = await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
+    return { done, recorder, turnId, calls, dump };
+  }
+
+  it("does not end as a success when the steered follow-up was rejected", async () => {
+    const { done, recorder, turnId, calls } = await steeredLoopStop(true);
+    expect(done).toMatchObject({ ok: false });
+    expect(recorder.events.filter((event) => event.turnId === turnId && event.type === "runtime.error")).toHaveLength(1);
+    expect(calls().filter((call) => call.method === "session/prompt")).toHaveLength(2);
+  }, 30_000);
+
+  it("still continues once when the steered follow-up was taken", async () => {
+    const { done, recorder, turnId, dump } = await steeredLoopStop(false);
+    expect(done).toMatchObject({ ok: true, stopReason: null });
+    expect(recorder.events.filter((event) => event.turnId === turnId && event.type === "runtime.error")).toEqual([]);
+    expect(promptsOf(dump).map((prompt) => prompt.text).at(-1)).toBe(TOOL_CALL_LOOP_CONTINUE);
   }, 30_000);
 });

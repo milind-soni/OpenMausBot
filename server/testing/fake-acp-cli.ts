@@ -986,6 +986,10 @@ function gatedPrompt(msg: any) {
   }
   if (gatedTurn && mode === "devin-steer") {
     recordMethod("session/prompt.steer");
+    if (process.env.FAKE_ACP_STEER_FAIL === "rpc") {
+      out({ jsonrpc: "2.0", id: msg.id, error: { code: -32603, message: "steer prompt failed" } });
+      return;
+    }
     gatedTurn.steers.push(text);
     gatedTurn.pending.push(msg.id);
     return;
@@ -1003,8 +1007,11 @@ function gatedPrompt(msg: any) {
     if (process.env.FAKE_ACP_STEER_QUIET !== "1") frames.push({ jsonrpc: "2.0", method: "session/update",
       params: { sessionId: msg.params.sessionId, update: { sessionUpdate: "agent_message_chunk",
         content: { type: "text", text: `done${turn.steers.length ? `; steered: ${turn.steers.join(" | ")}` : ""}` } } } });
+    const held = mode === "devin-steer" ? process.env.FAKE_ACP_RPC_FAILURE_FILE : undefined;
+    const failure = held && existsSync(held) ? JSON.parse(readFileSync(held, "utf8")) : null;
+    if (failure && process.env.FAKE_ACP_RPC_FAILURE_ONCE === "1") unlinkSync(held!);
     for (const id of turn.pending) {
-      frames.push({ jsonrpc: "2.0", id, result: { stopReason: "end_turn", usage: { inputTokens: 10, outputTokens: 5 }, _meta: { "cognition.ai/userMessageId": turn.run } } });
+      frames.push(failure ? { jsonrpc: "2.0", id, error: failure } : { jsonrpc: "2.0", id, result: { stopReason: "end_turn", usage: { inputTokens: 10, outputTokens: 5 }, _meta: { "cognition.ai/userMessageId": turn.run } } });
     }
     process.stdout.write(frames.map((frame) => JSON.stringify(frame)).join("\n") + "\n");
   };
