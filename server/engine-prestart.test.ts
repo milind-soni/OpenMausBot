@@ -2,11 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { SendTurnInput } from "./contracts.ts";
 import { OPENED_PRESTART_IDLE_MS, PRESTART_IDLE_MS, PRESTART_MOST } from "./drivers/session-idle.ts";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { redactLaunch } from "./engine-prestart-saved.ts";
+import { redactLaunch, savedLaunches } from "./engine-prestart-saved.ts";
 import { createEnginePrestart, OPENED_AGAIN_AFTER_MS, OPENED_SETTLE_MS, prestartClosed, type EnginePrestartDeps, type SessionCredentials } from "./engine-prestart.ts";
 
 const FIRST = "11111111-aaaa-4aaa-8aaa-111111111111";
@@ -520,6 +520,30 @@ describe("a bot's last launch, kept across a restart", () => {
     expect(kept!.input).toMatch(/Bearer omb-bearer-[a-f0-9]{16}-0/);
     const custom = { ...launch, input: JSON.stringify({ integrations: { ...input.integrations, custom: { mine: { command: "x", args: [], env: { MINE_API_KEY: "live-123456789" } } } } }) };
     expect(redactLaunch(custom)).toBeNull();
+  });
+
+  it("drops a kept launch of the bot's own MCP servers that an earlier build wrote, and writes the file again without it", () => {
+    const dir = mkdtempSync(join(tmpdir(), "omb-launches-"));
+    try {
+      const file = join(dir, "engine-launches.json");
+      const placeholder = "omb-bearer-0123456789abcdef-0";
+      const plain = { instanceId: "claude", threadId: FIRST, shape: "s", input: JSON.stringify({ integrations: { agents: { env: { OMB_COMMS_TOKEN: placeholder } } } }), bearers: [{ slot: "bot agents", grants: "{}", token: placeholder }] };
+      const keyed = { ...plain, threadId: NEXT, input: JSON.stringify({ integrations: { custom: { mine: { command: "npx", args: [], env: { NOTION_KEY: "ntn_secret_value_123" } } } } }) };
+      writeFileSync(file, JSON.stringify({ plain, keyed }));
+      const loaded = savedLaunches(file).load();
+      expect([...loaded.keys()]).toEqual(["plain"]);
+      expect(readFileSync(file, "utf8")).not.toContain("ntn_secret_value_123");
+      expect(Object.keys(JSON.parse(readFileSync(file, "utf8")))).toEqual(["plain"]);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it.each([
+    ["a key under a name no pattern knows", { NOTION_KEY: "ntn_abcdef0123456789" }],
+    ["a database URL with its password", { DATABASE_URL: "postgresql://admin:pass-word-1.example.com:5432/app" }],
+    ["nothing secret at all", { LOG_LEVEL: "info" }],
+  ])("keeps no launch that mounts the bot's own MCP server holding %s", (_what, env) => {
+    const launch = { instanceId: "claude", threadId: FIRST, shape: "s", input: JSON.stringify({ integrations: { agents: { env: { OMB_COMMS_TOKEN: "a".repeat(48) } }, custom: { mine: { command: "npx", args: ["-y", "mine"], env } } } }), bearers: [{ slot: "bot agents", grants: "{}", token: "a".repeat(48) }] };
+    expect(redactLaunch(launch)).toBeNull();
   });
 
   it.each([

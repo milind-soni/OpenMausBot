@@ -49,6 +49,32 @@ describe("fitting a call's arguments to the tool's schema", () => {
     });
   });
 
+  it.each([
+    ["send an email"],
+    ["send an email", "read my calendar"],
+    ["send an email", { use_case: "read my calendar", known_fields: "tomorrow" }],
+    ["查找日历", 'find "release" notes'],
+  ])("fits JSON-encoded query lists the same way as ordinary lists: %j", (...queries) => {
+    const ordinary = fitArguments({ queries }, SEARCH);
+    const encoded = fitArguments({ queries: JSON.stringify(queries) }, SEARCH);
+    expect(encoded.args).toEqual(ordinary.args);
+    expect(encoded.changed).toEqual(["queries from text to a list"]);
+    expect((encoded.args as { queries: unknown[] }).queries).toEqual(queries.map((query) =>
+      typeof query === "string" ? { use_case: query } : query));
+  });
+
+  it("fits JSON-encoded one-field lists inside other JSON-encoded arrays", () => {
+    const schema = {
+      type: "object",
+      properties: { groups: { type: "array", items: { type: "array", items: SEARCH.$defs.Query } } },
+    };
+    const args = { groups: JSON.stringify([JSON.stringify(["send an email"]), ["read my calendar"]]) };
+    expect(fitArguments(args, schema)).toEqual({
+      args: { groups: [[{ use_case: "send an email" }], [{ use_case: "read my calendar" }]] },
+      changed: ["groups from text to a list"],
+    });
+  });
+
   it.each(["number", "integer"])("preserves unsafe numeric text for a %s argument", (type) => {
     const schema = { type: "object", properties: { value: { type } } };
     for (const value of ["9007199254740993", "-9007199254740993", "9".repeat(400)]) {

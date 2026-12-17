@@ -17,6 +17,7 @@ import { hostTimeout } from "./testing/host-timeout.ts";
 import { openSse } from "./testing/sse.ts";
 import { withoutTurnClock } from "./testing/turn-clock-text.ts";
 import { readRegistry, writeRegistry } from "./testing/registry.ts";
+import { spareServers } from "./testing/spare-server.ts";
 
 const count = (text: string, needle: string) => text.split(needle).length - 1;
 
@@ -28,17 +29,8 @@ const OUTSIDE_LINEAGE = "This work started with a chat line nothing proves the u
 const jsonl = (path: string) => existsSync(path)
   ? readFileSync(path, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
 
-async function fixture(test: (f: any) => Promise<void>, options: { env?: NodeJS.ProcessEnv; codex?: Record<string, string>; acp?: boolean } = {}) {
-  // The fixture's Claude is new enough to refresh a resumed session's recorded system prompt; a test may override it.
-  const parentEnv = { ...process.env, FAKE_CLAUDE_VERSION: "2.1.270", ...options.env };
-  const session = await launchVerificationServer(parentEnv, undefined, undefined, undefined, undefined,
-    { scripted: true }, [...(options.codex ? ["codex" as const] : []), ...(options.acp ? ["customAcp" as const] : [])]);
-  const cli = (...args: string[]) => runControlOmb(args, { env: { OPENMAUSBOT_URL: session.info.url } }) as Promise<any>;
-  const api = (path: string, body?: unknown, method = "POST") =>
-    request(path, body === undefined ? {} : { method, body: JSON.stringify(body) }, session.info.url) as Promise<any>;
-  let restarted: ChildProcess | undefined;
-  try {
-    const dataDir = session.info.dataDir;
+/** The fixture's files in a server's data folder, and the fake engines' launchers there. */
+function fixturePaths(dataDir: string) {
     const planPath = join(dataDir, "room-plan.json");
     const launchesPath = join(dataDir, "launches.jsonl");
     const codexLaunchesPath = join(dataDir, "codex-launches.jsonl");
@@ -101,14 +93,36 @@ async function fixture(test: (f: any) => Promise<void>, options: { env?: NodeJS.
       ].join("\n"), { mode: 0o700 });
       return path;
     };
-    await api("/api/instances/claude", { cli: wrap("claude", "fake-claude-cli.ts", {}) }, "PATCH");
     const codexDumpPath = join(dataDir, "codex-dump.json");
-    if (options.codex) {
-      await api("/api/instances/codex", { cli: wrap("codex", "fake-codex-app-server.ts",
-        { FAKE_CODEX_MODE: "resume", FAKE_CODEX_ROOM_PLAN: planPath, FAKE_CODEX_DUMP: codexDumpPath, ...options.codex }) }, "PATCH");
-    }
     const acpRpcPath = join(dataDir, "acp-rpc.jsonl");
-    if (options.acp) await api("/api/instances/myAgent", { cli: wrap("acp", "fake-acp-cli.ts", { FAKE_ACP_RPC_APPEND_FILE: acpRpcPath }) }, "PATCH");
+  return { planPath, launchesPath, codexLaunchesPath, modePath, wrap, codexDumpPath, acpRpcPath };
+}
+
+// Each test still gets its own server; the next one boots while this one runs.
+const takeServer = spareServers();
+
+async function fixture(test: (f: any) => Promise<void>, options: { env?: NodeJS.ProcessEnv; codex?: Record<string, string>; acp?: boolean } = {}) {
+  // The fixture's Claude is new enough to refresh a resumed session's recorded system prompt; a test may override it.
+  const parentEnv = { ...process.env, FAKE_CLAUDE_VERSION: "2.1.270", ...options.env };
+  // The fake engines go into the configuration before the first start: set through the API afterwards, each made the
+  // server set that engine up again, about half a second a test.
+  const configure = (config: Record<string, any>, dir: string) => {
+    const { wrap, planPath, codexDumpPath, acpRpcPath } = fixturePaths(dir);
+    config.instances.claude.config.cli = wrap("claude", "fake-claude-cli.ts", {});
+    if (options.codex) config.instances.codex.config.cli = wrap("codex", "fake-codex-app-server.ts",
+      { FAKE_CODEX_MODE: "resume", FAKE_CODEX_ROOM_PLAN: planPath, FAKE_CODEX_DUMP: codexDumpPath, ...options.codex });
+    if (options.acp) config.instances.myAgent.config.cli = wrap("acp", "fake-acp-cli.ts", { FAKE_ACP_RPC_APPEND_FILE: acpRpcPath });
+  };
+  const session = await takeServer(JSON.stringify(options), () => launchVerificationServer(parentEnv, undefined, undefined, undefined, undefined,
+    { scripted: true }, [...(options.codex ? ["codex" as const] : []), ...(options.acp ? ["customAcp" as const] : [])],
+    undefined, undefined, configure));
+  const cli = (...args: string[]) => runControlOmb(args, { env: { OPENMAUSBOT_URL: session.info.url } }) as Promise<any>;
+  const api = (path: string, body?: unknown, method = "POST") =>
+    request(path, body === undefined ? {} : { method, body: JSON.stringify(body) }, session.info.url) as Promise<any>;
+  let restarted: ChildProcess | undefined;
+  try {
+    const dataDir = session.info.dataDir;
+    const { planPath, launchesPath, codexLaunchesPath, modePath, codexDumpPath, acpRpcPath } = fixturePaths(dataDir);
     const acpCalls = () => jsonl(acpRpcPath);
     const bot = async (name: string, section: string) => (await cli("new-bot", "--name", name, "--section", section)).bot;
     const chief = await bot("Clive", "Leadership");

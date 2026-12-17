@@ -63,6 +63,11 @@ export interface HeldSteerQueue {
 /** Placement hints stored beside a follow-up payload; rows from older builds do not carry them. */
 type PlacedPayload = FollowupPayload & { first?: boolean; aheadOfOthers?: string };
 
+/** What a queued direct message pointed at or commented on, for its line when a restart cut its dispatch short. */
+export function queuedPointed(payload: FollowupPayload): { pointed?: Message["pointed"] } {
+  return payload.pointedRefs?.length ? { pointed: payload.pointedRefs } : {};
+}
+
 /** `first`: ahead of everything queued but the person's own messages sent before it; with `aheadOfOthers` (the person
  * whose request runs, where several people write), ahead of everyone else's too. Live enqueue and restore share this, so
  * the two orders cannot drift. */
@@ -245,7 +250,7 @@ export function drainSteeredMessages(
           sender: item.sender,
           ...spokenLineFields(item.via, item.callId),
           ...(item.fromApp ? { fromApp: item.fromApp } : {}),
-          ...(item.pointedRefs ? { pointed: item.pointedRefs } : {}),
+          ...(item.pointedRefs?.length ? { pointed: item.pointedRefs } : {}),
           ...(item.relay ? { relay: item.relay } : {}),
           ...(item.reaction ? { reaction: item.reaction } : {}),
         }),
@@ -321,6 +326,7 @@ export function cancelSteeredMessage(botId: string, messageId: string, expectedT
 export function holdSteeredQueue(botId: string, threadId: string, queueId: string): HeldSteerQueue | null {
   const entry = queues.get(threadId);
   if (!entry || entry.botId !== botId || !entry.items.some((item) => item.messageId === queueId)) return null;
+  settleChatFollowups(entry.items.map((item) => item.messageId), "dispatching");
   queues.delete(threadId);
   changed();
   return { botId, threadId, items: entry.items };
@@ -329,6 +335,7 @@ export function holdSteeredQueue(botId: string, threadId: string, queueId: strin
 export function restoreHeldSteeredQueue(held: HeldSteerQueue): void {
   const existing = queues.get(held.threadId);
   if (existing && existing.botId !== held.botId) throw new Error("queued task belongs to another bot");
+  settleChatFollowups(held.items.map((item) => item.messageId), "pending");
   queues.set(held.threadId, {
     botId: held.botId,
     items: existing ? [...held.items, ...existing.items] : held.items,

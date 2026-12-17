@@ -37,7 +37,22 @@ export interface BoardItemCreator {
   name: string;
 }
 
+export type BoardTarget = { kind: "person"; key: string; name: string } | { kind: "bot"; id: string };
+
+/** A link to an existing team file at the version submitted for review. */
+export interface BoardFileRef { path: string; size: number; modifiedAt: number }
+
+export interface BoardHandoff {
+  target: BoardTarget;
+  dueAt?: number;
+  review: boolean;
+  phase: "assigned" | "accepted" | "review" | "returned" | "approved";
+  deliveries: Array<{ by: string; at: number; text: string; file?: BoardFileRef; feedback?: string; reviewer?: string }>;
+}
+
 export interface BoardItem {
+  handoff?: BoardHandoff;
+  decision?: true;
   /** The room thread the work happens in; the item's id. */
   threadId: string;
   groupId: string;
@@ -99,6 +114,10 @@ export type BoardPersonMove = "cancel" | "reopen" | "release" | "done";
 /** POST /api/board/items. Without `threadId` a new room thread is opened whose first line is `text`, the caller's;
  * with it, that existing thread of the room becomes the item. */
 export interface BoardItemCreateBody {
+  forEmail?: string;
+  dueAt?: number;
+  review?: boolean;
+  decision?: boolean;
   groupId: string;
   title: string;
   text?: string;
@@ -110,6 +129,11 @@ export interface BoardItemCreateBody {
 
 /** PATCH /api/board/items/:threadId. `labels` replaces the whole map; `forBotId: null` lets any member bot take it. */
 export interface BoardItemPatchBody {
+  action?: "accept" | "submit" | "approve" | "return" | "assign" | "cancel" | "reopen";
+  expectedAt?: number;
+  file?: BoardFileRef;
+  forEmail?: string;
+  dueAt?: number;
   move?: BoardPersonMove;
   title?: string;
   labels?: Record<string, string>;

@@ -5,7 +5,7 @@ import { en, type LocaleKey } from "@/locales";
 import { toolStepLabel } from "@/lib/tool-step-label";
 import { formatUsd, hasFiniteCost, usdText } from "@/lib/usage";
 import type {
-  TraceDetail, TraceGroup, TraceList, TraceNode, TraceRootSummary, TraceStep, TraceTokens, TraceTool, TraceTurn,
+  TraceDetail, TraceGroup, TraceList, TraceNode, TraceRootSummary, TraceTokens, TraceTool, TraceTurn,
 } from "../../shared/usage-trace.ts";
 
 export type UsagePeriod = "today" | "week" | "month" | "lastMonth" | "days30" | "days90";
@@ -182,7 +182,8 @@ export function toolLabel(tool: Pick<TraceTool, "name" | "icon">): string {
   const step = toolStepLabel({ name: tool.name, summary: undefined });
   const agents = /^mcp__agents__([a-z0-9_]+)$/.exec(tool.name)?.[1];
   if (!agents || step !== sentence(agents.replace(/_+/g, " "))) return step;
-  const key = `activity.tool.team.${agents.replace(/_([a-z0-9])/g, (_, letter: string) => letter.toUpperCase())}`;
+  // The swarm tool's label kept the key of its earlier name, burst.
+  const key = `activity.tool.team.${(agents === "swarm" ? "burst" : agents).replace(/_([a-z0-9])/g, (_, letter: string) => letter.toUpperCase())}`;
   return Object.hasOwn(en, key) ? t(key as LocaleKey) : step;
 }
 
@@ -255,10 +256,6 @@ export function threadsOf(turns: readonly TraceTurn[]): Set<string> {
   };
   turns.forEach(visit);
   return threads;
-}
-
-export function isStep(node: TraceNode): node is TraceStep {
-  return node.kind === "step";
 }
 
 type NamedBot = { id: string; name: string };

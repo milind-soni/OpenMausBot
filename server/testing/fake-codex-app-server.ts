@@ -30,11 +30,15 @@
 //     item/fileChange/patchUpdated notifications (codex-cli 0.160.1's schema) of half and all this many bytes
 //   FAKE_CODEX_PLANS  JSON list of plans each turn sends as turn/plan/updated before it finishes ({step, status} entries, codex-cli 0.172.0)
 //   FAKE_CODEX_COMPACTION  "1": each turn first compacts its context, as codex-cli 0.160.1 reports it (a contextCompaction item)
+//   FAKE_CODEX_COMPACT_ON_FILE  a turn compacts while this file exists
 //   FAKE_CODEX_IGNORE_FEATURES  "1": config/read reports no `-c features.*` override
 //   FAKE_CODEX_SHELL_ENVIRONMENT_POLICY  JSON config/read reports, every field present and null unless set (codex-cli 0.160)
 //   FAKE_CODEX_APPROVAL_REQUEST  JSON {method, params} override in approval mode
 //   FAKE_CODEX_ACCOUNT_EMAIL  synthetic ChatGPT identity (default ada@example.test)
 //   FAKE_CODEX_ACCOUNT_MODE  chatgpt (default) | api-key | none | unsupported | error | hang
+//   FAKE_CODEX_RATE_LIMITS  JSON result of account/rateLimits/read; "unsupported": method not found; "api-key": the invalid
+//     request codex-cli answers an API-key login; "failed": the internal error of a failed fetch; "hang": never answered;
+//     unset: answered {} as other methods are
 //   FAKE_CODEX_LOGIN_FILE  "1": the login lives in $CODEX_HOME/auth.json, as codex-cli keeps it: `login --device-auth` prints a
 //     device code and writes it (FAKE_CODEX_DEVICE_EMAIL names the account), `login status` and account/read report it,
 //     `logout` removes it; each call appends {args, codexHome} to FAKE_CODEX_LOGIN_LOG
@@ -75,6 +79,7 @@
 //     later, and the dump records mcpReadyAtTurnStart
 //   FAKE_CODEX_CALL_LOG  append {pid, method, params} per request, across every process launched
 //   FAKE_CODEX_THREAD_IDS  "distinct": thread/start names its thread codex-thread-<pid>-<n>, not always codex-thread-1
+//   FAKE_CODEX_TURN_USAGE  JSON tokenUsage override for the turn
 //   FAKE_CODEX_CONTEXT_TOKENS  the context reading (last.inputTokens) turns report, 7 by default: one number, or one per finished turn
 //     separated by commas (the last repeats);
 //     FAKE_CODEX_CONTEXT_TOKENS_AFTER_COMPACT  the reading once a thread/compact/start has completed
@@ -139,6 +144,18 @@ const waitForGate = (path: string | undefined, timeoutMs = 15_000): Promise<void
   });
 
 const updated = Boolean(process.env.FAKE_CODEX_UPDATED_FILE && existsSync(process.env.FAKE_CODEX_UPDATED_FILE));
+
+// Codex takes `-c key=value` (or `--config`) before any subcommand, as a CLI setting with overrides launches its probes;
+// without this the probe would run as an app-server waiting on its input, and the driver would wait out its timeout.
+for (let index = 2; ;) {
+  const token = process.argv[index];
+  const width = (token === "-c" || token === "--config") && process.argv[index + 1]?.includes("=") ? 2 : token?.startsWith("--config=") ? 1 : 0;
+  if (!width) {
+    if (index > 2 && ["--version", "login", "logout", "exec"].includes(token ?? "")) process.argv.splice(2, index - 2);
+    break;
+  }
+  index += width;
+}
 
 if (process.argv[2] === "--version") {
   process.stdout.write(`${updated ? "codex-cli 0.162.1" : process.env.FAKE_CODEX_VERSION ?? "codex-cli 0.147.0"}\n`);
@@ -474,7 +491,7 @@ const contextReading = (): number => {
 
 const finishTurn = () => {
   for (const plan of JSON.parse(process.env.FAKE_CODEX_PLANS ?? "[]") as unknown[]) notify("turn/plan/updated", { turnId: nativeTurnId, explanation: null, plan });
-  if (process.env.FAKE_CODEX_COMPACTION === "1") {
+  if (process.env.FAKE_CODEX_COMPACTION === "1" || (process.env.FAKE_CODEX_COMPACT_ON_FILE && existsSync(process.env.FAKE_CODEX_COMPACT_ON_FILE))) {
     notify("item/started", { item: { id: "c1", type: "contextCompaction" } });
     notify("item/completed", { item: { id: "c1", type: "contextCompaction" } });
   }
@@ -510,6 +527,7 @@ const finishTurn = () => {
     total: { inputTokens: carried.inputTokens + 7 * ++turnsFinished + compactedUsage.inputTokens, cachedInputTokens: carried.cachedInputTokens + 4 * turnsFinished + compactedUsage.cachedInputTokens, outputTokens: carried.outputTokens + 3 * turnsFinished + compactedUsage.outputTokens },
     last: { inputTokens: contextReading(), cachedInputTokens: 4, outputTokens: 3 },
     modelContextWindow: 272000,
+    ...(process.env.FAKE_CODEX_TURN_USAGE ? JSON.parse(process.env.FAKE_CODEX_TURN_USAGE) : {}),
   } });
   if (process.env.FAKE_CODEX_ROLLOUT) {
     const line = (payload: unknown) => `${JSON.stringify({ timestamp: new Date().toISOString(), type: "response_item", payload })}\n`;
@@ -651,6 +669,16 @@ process.stdin.on("data", (chunk) => {
         unarchived = true;
         out({ jsonrpc: "2.0", id: msg.id, result: { thread: { id: msg.params?.threadId } } });
         break;
+      case "account/rateLimits/read": {
+        dump();
+        const limits = process.env.FAKE_CODEX_RATE_LIMITS;
+        if (limits === "hang") break;
+        const refusal = limits === "unsupported" ? { code: -32601, message: "method not found" }
+          : limits === "api-key" ? { code: -32600, message: "chatgpt authentication required to read rate limits" }
+          : limits === "failed" ? { code: -32603, message: "failed to fetch codex rate limits: offline fixture" } : null;
+        out({ jsonrpc: "2.0", id: msg.id, ...(refusal ? { error: refusal } : { result: limits ? JSON.parse(limits) : {} }) });
+        break;
+      }
       case "account/read": {
         dump();
         const accountMode = process.env.FAKE_CODEX_ACCOUNT_MODE;

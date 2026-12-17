@@ -169,6 +169,14 @@ describe("buildTurnDigest", () => {
     expect(d.files?.truncated).toBe(10);
   });
 
+  it("says a turn's files are kept only when every path is listed whole", () => {
+    const kept = (files: { changed: string[]; truncated?: number }) => buildTurnDigest({ ...base, activities: [], memory: [], files: { added: [], deleted: [], ...files, kept: true } }).files?.kept;
+    expect(kept({ changed: ["src/a.ts"] })).toBe(true);
+    expect(kept({ changed: Array.from({ length: 21 }, (_, i) => `src/file${i}.ts`) })).toBeUndefined();
+    expect(kept({ changed: ["src/a.ts"], truncated: 2 })).toBeUndefined();
+    expect(kept({ changed: ["a".repeat(600)] })).toBeUndefined();
+  });
+
   it("bounds stored metadata as well as the rendered paragraph without splitting emoji", () => {
     const path = "🧵".repeat(1000);
     const d = buildTurnDigest({ ...base, activities: [activity(path, true, path)], memory: Array.from({ length: 100 }, () => journal(path, "edited")), files: { changed: [path], added: [], deleted: [] } });

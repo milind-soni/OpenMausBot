@@ -138,7 +138,7 @@ are never tracked. Titles of 17px and up keep `tracking-[-0.01em]`.
 | Body, rows, menu rows (`MENU_ROW`) | 13 / 18px | 415 | `ink` or `ink-secondary` |
 | Names in lists (bots in the sidebar 14 / 20px) | 13 / 18px | 500 | `ink` |
 | Sidebar group labels ("Bots", "Tools") | 13 / 18px | 415 | `ink-secondary` |
-| Department headings in the sidebar | 15 / 20px | 600 | `ink` |
+| Department headings in the sidebar | 13 / 18px | 415 | `ink-secondary` |
 | Sidebar places (the rows under "Tools") | 14 / 20px | 415 | `ink` |
 | Pinned bot captions | 12 / 16px | 415 | `ink` |
 | Speaker names in transcripts (people and bots) | 13px | 600 | bot colour, else `ink-secondary` |
@@ -203,10 +203,9 @@ element's job and never a pixel value:
   36px avatar; every row hovers at `bg-ink/[0.06]`. The sidebar is 280px wide
   in both modes; pinned bots are 95 × 92px tiles with a 60px avatar. Pinned
   pages never join them: a bot's pages are in its bot panel's Library tab.
-- **A department's heading is the landmark of a long list.** It leads with an
-  18px folder that is open while its rows show and closed once collapsed. In
-  Simple it is a 36px line with 12px of space above it, and the folder sits in
-  the avatar column, so the name lines up with the bot names under it.
+- **Folder headings** keep the same 13px label, 16px folder and 30px row
+  in both modes, open or closed. Touch rows grow to 40px. Show actions on
+  hover, keyboard focus and touch. Keep 4px between 54px bot rows.
 - **A room is a feed of its threads** (no switch; a home older than 0.1.181,
   which lacks the feed's routes, keeps the single transcript). Each row is a
   thread's first line, its reply count, who replied and when; a row, a room
@@ -231,8 +230,8 @@ element's job and never a pixel value:
   1280px with a wider one. Narrower, it folds to its avatars.
 - **Simple's bot panel never moves the sidebar.** Opening or closing it leaves
   the sidebar's width and its pinned bots exactly as they were. The chat makes
-  the room; under 920px, where the chat would get less than 320px, the panel
-  floats over the chat's edge instead.
+  the room; under 970px, where the chat would get less than 320px beside the
+  panel's 370px, the panel floats over the chat's edge instead.
 - **Simple's chat header floats over the transcript** (see [section 8](#8-surfaces-and-depth)):
   the first message rests just below it at the top of the history, and only its
   controls take clicks.
@@ -267,8 +266,8 @@ element's job and never a pixel value:
   hand-drawn SVGs for things Lucide has. Product marks (the Maus, third-party
   logos) are the exception.
 - **Sizes:** 16px in menus, rows and toolbars, and in every 36px or 28px
-  button; 14px next to 12–13px text; 12px for disclosure chevrons; 18px for
-  the folder beside a department's 15px heading.
+  button; 14px next to 12–13px text; 14px for sidebar disclosure chevrons and
+  16px for department folders. Other disclosure chevrons are 12px.
 - **Don't set `strokeWidth`.** The stylesheet draws every Lucide icon at 1.9,
   menus included. The only exceptions are a glyph on a filled control (the
   send arrow) and deliberately heavy marks (a check, a filled badge).

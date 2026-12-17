@@ -56,6 +56,17 @@ beforeAll(async () => {
   vi.stubEnv("OMB_CLOUD_BOAT_TOKEN", undefined);
   tools = await import("./cloud-computer-tools.ts");
 });
+/** An exec whose command may run longer than COMMAND_WALL.syncSafeMs (25 s) starts it detached and follows it until the
+ * call's time is nearly up (all but RESEND.reserveMs, 5 s). These calls lower that line for their own length, so a long
+ * call takes 8 s here instead of 32. */
+const LONG_CALL_MS = 8_000;
+async function detachedOver<T>(budgetMs: number, run: () => Promise<T>): Promise<T> {
+  const wall = (await import("./boat-command.ts")).COMMAND_WALL as { syncSafeMs: number };
+  const was = wall.syncSafeMs;
+  wall.syncSafeMs = budgetMs - 7_000;
+  try { return await run(); } finally { wall.syncSafeMs = was; }
+}
+
 beforeEach(() => { calls.length = 0; holdCommand = false; commandStarted = undefined; commandStatus = 200; commandExit = 0; unansweredFirst = 0; neverEnds = false; forever.clear(); });
 afterAll(async () => { vi.unstubAllEnvs(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); });
 
@@ -302,9 +313,9 @@ describe("cloud computer tools", () => {
 
   it("hands a command that outlasts its call back still running, with a process id exec_status follows, instead of an error", async () => {
     neverEnds = true;
-    const result = await tools.cloudComputerRpc({ method: "tools/call", params: { name: "exec", arguments: { command: "make forever" } } }, {
-      cfg, boxId: () => "bx_23456789", signal: new AbortController().signal, budgetMs: 32_000, assertActive: () => {}, gate: async () => ({ held: false }),
-    }) as { isError?: boolean; content: Array<{ type: string; text?: string }> };
+    const result = await detachedOver(LONG_CALL_MS, () => tools.cloudComputerRpc({ method: "tools/call", params: { name: "exec", arguments: { command: "make forever" } } }, {
+      cfg, boxId: () => "bx_23456789", signal: new AbortController().signal, budgetMs: LONG_CALL_MS, assertActive: () => {}, gate: async () => ({ held: false }),
+    })) as { isError?: boolean; content: Array<{ type: string; text?: string }> };
     expect(result.isError).toBeFalsy();
     const handed = JSON.parse(result.content[0]!.text!);
     expect(handed).toMatchObject({ status: "running", stdout: "compiling", next: tools.EXEC_STILL_RUNNING });
@@ -354,7 +365,7 @@ describe("cloud computer tools", () => {
 
     it("stops a sixth one when its call's time runs out, instead of leaving it, and says how to see and stop the others", async () => {
       await fiveDevServers();
-      const sixth = await exec("devserver forever", 32_000);
+      const sixth = await detachedOver(LONG_CALL_MS, () => exec("devserver forever", LONG_CALL_MS));
       expect(sixth).toEqual({ isError: true, content: [{ type: "text", text: tools.TOO_MANY_LEFT_RUNNING }] });
       expect(tools.TOO_MANY_LEFT_RUNNING).toMatch(/background: true.*ps -eo.*kill <pid>/s);
       const sent = calls.filter(entry => entry.path.endsWith("/commands")).map(entry => String(entry.body.command));
@@ -362,7 +373,7 @@ describe("cloud computer tools", () => {
       expect(sent.some(command => command.startsWith(`k=${key}; p=;`) && command.includes("kill -TERM"))).toBe(true);
       // With one of the five gone, the next long command is handed back as usual.
       forever.delete(5);
-      const next = await exec("watcher forever", 32_000);
+      const next = await detachedOver(LONG_CALL_MS, () => exec("watcher forever", LONG_CALL_MS));
       expect(next.isError).toBeFalsy();
       expect(JSON.parse(next.content[0]!.text!)).toMatchObject({ status: "running" });
     }, 120_000);

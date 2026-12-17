@@ -169,6 +169,20 @@ it("a free account may add a Cloud, and is told what to do if it bought with ano
   button("Sign out and use that email")!.props.onClick!();
   expect(render().html).toContain("Sign out of MausBot?"); expect(bridge.signOut).not.toHaveBeenCalled();
 });
+it("with only Team's free trial on offer, a free account's button is Add a Cloud; a trial of its own plan says Start free trial", async () => {
+  const team = { tier: "team", label: "Team", amount: 4000, trialDays: 3 };
+  const pro = { tier: "pro", label: "Pro", amount: 4900 };
+  for (const [offer, shown, hidden] of [[{ plans: [pro, team], recommended: "pro" }, ">Add a Cloud<", "Start free trial"],
+    [{ plans: [{ ...pro, trialDays: 7 }, team], recommended: "pro" }, ">Start free trial<", ">Add a Cloud<"]] as const) {
+    f.values = [];
+    (bridge as CloudAccountBridge & { offer: unknown }).offer = vi.fn().mockResolvedValue(offer);
+    await ready(free);
+    render({ onAddCloud: vi.fn() }); f.effects.forEach(effect => effect()); await flush();
+    const html = render({ onAddCloud: vi.fn() }).html;
+    expect(html, JSON.stringify(offer)).toContain(shown); expect(html, JSON.stringify(offer)).not.toContain(hidden);
+  }
+});
+
 it("shows the sign-in code plainly, with how long it works", async () => {
   await ready({ status: "connecting", enrollment: { userCode: "ABCDE-FGHJK", expiresAt: Date.UTC(2026, 9, 2, 12, 15) } });
   const html = render().html;

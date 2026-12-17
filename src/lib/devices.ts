@@ -2,7 +2,7 @@ import { serverTransport, tailnetMismatch, tailnetSuffix } from "../../electron/
 import { vpsServerId, type BotComputerState } from "../../shared/bot-computers";
 import type { ServerInstall, ServerStatus } from "../../electron/server-status.mjs";
 import type { InstallInput, TunnelState } from "../../shared/server-setup.ts";
-import type { CompanionState, PhoneDevice } from "./companion-types";
+import type { CompanionState, PhoneDevice, TailscaleProbe } from "./companion-types";
 import type { PublicPhone } from "./phones";
 import { kindFromLabel, resolveSessionDeviceKind, type SessionDeviceKind } from "../../shared/session-device.ts";
 
@@ -100,6 +100,8 @@ export interface SignedInDevice {
   person?: string;
   token?: true;
   deviceKind?: SessionDeviceKind;
+  /** A copy of MausBot: its sessions here are one device, and removing it removes them all. */
+  installation?: string;
 }
 
 /** A computer lent to this place (`GET /api/shared-computers`, its `known` list). */
@@ -269,8 +271,20 @@ function fromSession(session: SignedInDevice, route: DeviceRoute, now: number): 
 function fromLent(computer: LentDevice, route: DeviceRoute): Device {
   return {
     id: `lent:${computer.id}`, kind: "laptop", name: computer.name, status: computer.online ? "online" : "offline", ...(computer.online ? { live: true as const } : {}), route, routes: [route],
-    lastSeen: computer.lastSeenAt, sources: [{ type: "lent", id: computer.id }], canRunBots: false, canHostComputer: true, actions: [],
+    lastSeen: computer.lastSeenAt, sources: [{ type: "lent", id: computer.id }], canRunBots: false, canHostComputer: true,
+    // One that is away can be removed here: online, it still lends, and turning lending off on it is how that stops.
+    actions: computer.online ? [] : [{ type: "remove", source: { type: "lent", id: computer.id } }],
   };
+}
+
+/** What a Remove takes away: a phone's pairing and its app together; a lent computer's record together with the sign-in
+ * it lent with, when this row shows both (removing the record alone would leave that sign-in here), the record first so
+ * the server still refuses one that came back online; anything else alone. */
+export function removeSources(device: Device, action: Extract<DeviceAction, { type: "remove" }>): DeviceSource[] {
+  const all = device.actions.flatMap((one) => (one.type === "remove" ? [one.source] : []));
+  if (device.kind === "phone") return all;
+  if (action.source.type === "lent") return [action.source, ...all.filter((source) => source.type === "session")];
+  return [action.source];
 }
 
 function fromVps({ alias, name }: { alias: string; name?: string }): Device {
@@ -361,7 +375,14 @@ export function buildDevices(sources: DeviceSources): Device[] {
   // A Cloud lists only the devices that can manage it: its chat-only sessions are teammates' (ServerPairingCard's rule).
   const signedIn = (sources.sessions?.sessions ?? [])
     .filter((session) => session.id !== sources.sessions?.current && !session.token && (here.kind === "computer" || here.kind === "server" || session.scopes.includes("admin")))
-    .map((session) => fromSession(session, remote, now));
+    .reduce<Device[]>((devices, session) => {
+      const device = fromSession(session, remote, now);
+      const at = session.installation ? devices.findIndex((other) => other.id === `mausbot:${session.installation}`) : -1;
+      // Removing any one of a copy's sessions removes the copy: one Remove is enough.
+      if (at >= 0) devices[at] = { ...join(devices[at], device), actions: devices[at].actions };
+      else devices.push(session.installation ? { ...device, id: `mausbot:${session.installation}` } : device);
+      return devices;
+    }, []);
   const lent = (sources.lent ?? []).filter((computer) => computer.lent).map((computer) => {
     const device = fromLent(computer, here.kind === "computer" || here.kind === "server" ? "paired" : "cloud");
     if (computer.environments?.length) strongIds.set(device.id, [...computer.environments]);
@@ -382,13 +403,21 @@ export interface PrivateNetwork {
   shared: boolean;
 }
 
-/** `problem`: the reason the last Turn on or Check again gave, which only that answer carries. */
-export function privateNetwork(companion: Pick<CompanionState, "routes" | "tailnetShare"> | null | undefined, problem: CompanionState["tailscaleProblem"] | null): PrivateNetwork | null {
+/** `problem`: the reason the last Turn on or Check again gave; `probe`: an optional passive read-only status check. */
+export function privateNetwork(
+  companion: Pick<CompanionState, "routes" | "tailnetShare"> | null | undefined,
+  problem: CompanionState["tailscaleProblem"] | null,
+  probe?: TailscaleProbe | null,
+): PrivateNetwork | null {
   if (!companion) return null;
   const route = companion.routes?.tailscale;
   const shared = route?.on === true && route.computers === true;
   if (problem) return { state: problem, name: null, shared };
-  if (!route?.on) return { state: "unknown", name: null, shared: false };
+  if (!route?.on) {
+    if (probe?.state === "ready" && probe.name) return { state: "ready", name: probe.name, shared: false };
+    if (probe && probe.state !== "ready") return { state: probe.state, name: null, shared: false };
+    return { state: "unknown", name: null, shared: false };
+  }
   if (!route.name) return { state: "magicdns", name: null, shared };
   return { state: "ready", name: route.name, shared };
 }
