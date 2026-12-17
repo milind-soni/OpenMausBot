@@ -3158,6 +3158,7 @@
   "decider.test.slow": "Es más lento que los 1,5 s que puede tardar una decisión de grupo, así que los grupos recurrirían al líder. Prueba un modelo más rápido.",
   "keys.vps.descLink": "guía de configuración",
   "usage.title": "Uso",
+  "planUsage.claudeExpired": "El acceso a Claude ha caducado. Abre Claude Code y vuelve a actualizar el uso.",
   "planUsage.title": "Uso del plan",
   "planUsage.subtitle": "Margen restante en cada proveedor con sesión iniciada. Ventanas de 5 horas y semanales, cuando el plan las tiene.",
   "planUsage.creditsAvailable": "Créditos disponibles",

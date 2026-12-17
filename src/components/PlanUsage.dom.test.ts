@@ -7,6 +7,7 @@ import { setLocale } from "@/lib/i18n";
 
 const calls: Array<{ path: string; background: boolean }> = [];
 let used = 32;
+let expired = false;
 let driver = "claude";
 let codexCredits: true | undefined;
 let weeklyLeft: number | null = null;
@@ -31,7 +32,7 @@ vi.mock("@/state/store", async (actual) => ({
     return {
       fetchedAt: new Date().toISOString(),
       providers: [{
-        id: driver, name: driver === "codex" ? "ChatGPT plan" : "Claude", driver, plan: "Pro", ok: true, error: null, extra: [],
+        id: driver, name: driver === "codex" ? "ChatGPT plan" : "Claude", driver, plan: "Pro", ok: !expired, error: expired ? "claude_access_expired" : null, extra: [],
         codexCredits,
         fiveHour: { available: true, remainingPercent: 100 - used, usedPercent: used, resetsAt: null },
         weekly: { available: weeklyLeft !== null, remainingPercent: weeklyLeft, usedPercent: weeklyLeft === null ? null : 100 - weeklyLeft, resetsAt: null },
@@ -59,6 +60,7 @@ const meter = () => host.querySelector('[role="meter"]')?.getAttribute("aria-val
 const refreshButton = () => host.querySelector<HTMLButtonElement>('button[aria-label="Refresh"]');
 
 beforeEach(() => {
+  expired = false;
   vi.useFakeTimers();
   setLocale("en");
   calls.length = 0;
@@ -173,7 +175,7 @@ it("never lets a background read replace a Refresh the person pressed, and keeps
   await mount();
   await tick(60_000);
   await act(async () => { refreshButton()!.click(); });
-  expect(calls.at(-1)).toEqual({ path: "/api/plan-usage?refresh=1", background: false });
+  expect(calls.at(-1)).toEqual({ path: "/api/plan-usage?refresh=1&manual=1", background: false });
   expect(refreshButton()?.disabled).toBe(true);
 
   await show("hidden");
@@ -186,6 +188,12 @@ it("never lets a background read replace a Refresh the person pressed, and keeps
   await act(async () => { answer!(undefined); });
   expect(meter()).toBe("70");
   expect(refreshButton()?.disabled).toBe(false);
+});
+
+it("explains how to retry when Claude access stays expired", async () => {
+  expired = true;
+  await mount();
+  expect(host.textContent).toContain("Open Claude Code, then refresh usage again.");
 });
 
 it("draws weekly allowance outside five-hour allowance and updates both on refresh", async () => {
