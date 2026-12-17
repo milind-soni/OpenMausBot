@@ -5,14 +5,14 @@ import { t } from "@/lib/i18n";
 import type { Routine, RoutineRun } from "@/lib/routines";
 import { scheduleLabel } from "@/lib/schedule-label";
 import { latestRoutineRun, routineDateTime, routineFinished, routineHeldNote, routineNextLabel, routineRunLabel, routineRunText, routineRunTone, routineScheduleState } from "@/lib/routine-display";
-import { formatUsd } from "@/lib/usage";
+import { formatCost } from "@/lib/usage-trace";
 import type { Bot } from "@/state/store";
 import type { RoutineCostSummary } from "../../../shared/routine-cost";
 import { Switch } from "../SettingsPrimitives";
 
 export function routineCostLine(cost: RoutineCostSummary, routine: Pick<Routine, "schedule">): string {
-  const run = t("routines.cost.perRun", { cost: formatUsd(cost.perRunUsd) });
-  return cost.monthlyUsd === undefined ? run : `${run} · ${t("routines.cost.monthly", { cost: formatUsd(cost.monthlyUsd), schedule: scheduleLabel(routine.schedule) })}`;
+  const run = t("routines.cost.perRun", { cost: formatCost(cost.perRunUsd) });
+  return cost.monthlyUsd === undefined ? run : `${run} · ${t("routines.cost.monthly", { cost: formatCost(cost.monthlyUsd), schedule: scheduleLabel(routine.schedule) })}`;
 }
 
 export function RoutineList({ routines, runs, bots, pausedBots, heldBots, costs, loading, error, unreadable, onOpen, onLogs, onToggle }: {

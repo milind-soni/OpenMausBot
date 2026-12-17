@@ -164,6 +164,7 @@ describe("routine list", () => {
     expect(list({ costs: { [routine.id]: { runs: 3, perRunUsd: 0.2, monthlyUsd: 144, overCap: true } } })).toContain("goes over your monthly usage cap");
     expect(list({ costs: { [routine.id]: { runs: 1, perRunUsd: 0.005 } } })).toContain("≈ $0.005 a run");
     expect(list({ costs: { [routine.id]: { runs: 1, perRunUsd: 0.005 } } })).not.toContain("/mo");
+    expect(list({ costs: { [routine.id]: { runs: 1, perRunUsd: 0.0002, monthlyUsd: 0.0004 } } })).toContain("≈ &lt;$0.001 a run");
     expect(list({ costs: { other: { runs: 1, perRunUsd: 1 } } })).not.toContain("data-routine-cost");
     expect(list()).not.toContain("data-routine-cost");
   });

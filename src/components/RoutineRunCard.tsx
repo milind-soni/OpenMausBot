@@ -4,7 +4,8 @@ import { cn } from "@/lib/cn";
 import { routineDateTime } from "@/lib/routine-display";
 import { t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
-import { formatTokens, formatUsd } from "@/lib/usage";
+import { formatTokens } from "@/lib/usage";
+import { formatCost } from "@/lib/usage-trace";
 import type { LocaleKey } from "@/locales";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { liveCardKind } from "../../shared/live-approval";
@@ -62,7 +63,7 @@ export function hasRoutineExecutionTask(
 
 export function runUsageText(usage: RoutineRunUsage): string {
   const tokens = t("routines.run.tokens", { tokens: formatTokens(usage.tokens) });
-  return usage.costUsd === null ? tokens : `${tokens} · ${formatUsd(usage.costUsd)}`;
+  return usage.costUsd === null ? tokens : `${tokens} · ${formatCost(usage.costUsd)}`;
 }
 
 export function RoutineRunCard({

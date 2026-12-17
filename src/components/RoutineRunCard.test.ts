@@ -36,6 +36,11 @@ describe("RoutineRunCard", () => {
     expect(unpriced).not.toContain("$");
     expect(renderToStaticMarkup(createElement(RoutineRunCard, { message: message("completed") }))).not.toContain("data-routine-run-usage");
   });
+  it("shows a small positive run cost as below a tenth of a cent, not as free", () => {
+    const tiny = renderToStaticMarkup(createElement(RoutineRunCard, { message: message("completed"), usage: { tokens: 40, costUsd: 0.0003 } }));
+    expect(tiny).toContain("&lt;$0.001");
+    expect(tiny).not.toContain("$0.000");
+  });
   it("dates the receipt by its scheduled occurrence, with a legacy message-time fallback", () => {
     const at = Date.UTC(2026, 8, 9, 9);
     const dated = renderToStaticMarkup(createElement(RoutineRunCard, { message: message("completed", { scheduledFor: at }) }));
