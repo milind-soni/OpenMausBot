@@ -299,7 +299,7 @@ function isNoOpStatusPatch(desired: { phase?: string; observedGeneration?: numbe
   return true;
 }
 
-async function readPodOrAbsent(
+export async function readPodOrAbsent(
   core: k8s.CoreV1Api,
   name: string,
   namespace: string,
@@ -369,7 +369,7 @@ async function readPodOrAbsent(
       s3EnvSnapshotRetention = retentionEnv?.value ? Number(retentionEnv.value) : undefined;
       const archiveEnv = env.find((e: { name: string }) => e.name === 'OMB_WORKSPACE_MAX_ARCHIVE_BYTES');
       s3EnvMaxArchiveBytes = archiveEnv?.value ? Number(archiveEnv.value) : undefined;
-      const uidEnv = env.find((e: { name: string }) => e.name === 'OMB_COMPUTER_UID');
+      const uidEnv = env.find((e: { name: string }) => e.name === 'OMB_WORKSPACE_S3_COMPUTER_UID');
       s3EnvComputerUid = uidEnv?.value;
     }
     runtimeClassName = pod.spec?.runtimeClassName;

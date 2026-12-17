@@ -407,15 +407,9 @@ describe("kubernetesComputerAction", () => {
     expect(api.patchNamespacedCustomObject).toHaveBeenCalledTimes(1);
     const patchCall = api.patchNamespacedCustomObject.mock.calls[0][0];
     expect(patchCall.body).toEqual([
-      {
-        op: "replace",
-        path: "/spec",
-        value: {
-          classRef: "standard",
-          gatewayTokenHash: expect.stringMatching(/^[0-9a-f]{64}$/),
-          desiredState: "Running",
-        },
-      },
+      { op: "replace", path: "/spec/classRef", value: "standard" },
+      { op: "replace", path: "/spec/gatewayTokenHash", value: expect.stringMatching(/^[0-9a-f]{64}$/) },
+      { op: "replace", path: "/spec/desiredState", value: "Running" },
     ]);
   });
 
@@ -436,7 +430,7 @@ describe("kubernetesComputerAction", () => {
       namespace: "test-ns",
       plural: K8S_PLURAL,
       name,
-      body: [{ op: "replace", path: "/spec", value: { desiredState: "Stopped" } }],
+      body: [{ op: "replace", path: "/spec/desiredState", value: "Stopped" }],
     });
   });
 
