@@ -56,7 +56,7 @@ export interface CloudComputerPowerDeps {
   /** The lifecycle owner (cloud-computer-lifecycle.ts): wakes a sleeping computer or says why not, is told of a computer
    * made here, and renews a used computer's lifetime. Absent (tests), the provider is woken directly. */
   lifecycle?: {
-    wake(owner: string, machine: { id: string; state: string }, budgetMs: number): Promise<WakeResult>;
+    wake(owner: string, machine: { id: string; state: string }, budgetMs: number, signal?: AbortSignal): Promise<WakeResult>;
     started(owner: string, boxId: string): void;
     used(owner: string): Promise<void>;
   };
@@ -177,6 +177,8 @@ export function createCloudComputerPower(deps: CloudComputerPowerDeps) {
     let b = await boat.findBoat(cfg, bot.id);
     const lifecycleOf = () => boat.boatTurnLifecycleAction(typeof b?.state === "string" ? b.state : null);
     let lifecycle = lifecycleOf();
+    // Its id is known now (after a restart, not before this lookup): one near its deadline is renewed before the turn uses it.
+    if (lifecycle === "attach") void deps.lifecycle?.used(bot.id);
     if (lifecycle === "provision" && existingOnly) return null;
     if (lifecycle === "provision") {
       broadcast({ kind: "computer", botId: bot.id, state: "provisioning", place: "cloud" });

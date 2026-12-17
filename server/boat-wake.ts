@@ -52,6 +52,8 @@ export interface WaitForReadyDeps {
   refusal(status: number, body: unknown): Error;
   /** Throws once a deletion of this computer is under way. */
   fence(): void;
+  /** The wait is no longer wanted (a run cancelled meanwhile): no resume is sent after it aborts, and the wait ends. */
+  signal?: AbortSignal;
 }
 
 const misses = new Map<string, WakeMiss>();
@@ -132,8 +134,10 @@ export async function waitForReady(deps: WaitForReadyDeps, boxId: string, budget
   let resumeFailure: Error | null = null, stateSince = began;
   const resume = async (takeBack: boolean) => {
     if (takeBack) miss.takeBack = true;
-    const resumed = await deps.read(`/sandboxes/${boxId}/resume`, { method: "POST", signal: untilDeadline() });
+    // Counted before its answer: one that gets none is still a resume the provider may have taken.
     miss.resumes += 1;
+    miss.resume = {};
+    const resumed = await deps.read(`/sandboxes/${boxId}/resume`, { method: "POST", signal: untilDeadline() });
     miss.resume = wakeAnswerOf(resumed.status, resumed.body);
     if (resumed.ok) resumeFailure = null;
     else if (resumed.status !== 409 && !takeBack) {
@@ -144,7 +148,7 @@ export async function waitForReady(deps: WaitForReadyDeps, boxId: string, budget
     }
   };
   try {
-    while (Date.now() < deadline) {
+    while (Date.now() < deadline && !deps.signal?.aborted) {
       deps.fence();
       const { body } = await deps.read(`/sandboxes/${boxId}`, { signal: untilDeadline() });
       const state = body?.sandbox?.state;
@@ -153,6 +157,7 @@ export async function waitForReady(deps: WaitForReadyDeps, boxId: string, budget
       miss.stateMs = Date.now() - stateSince;
       if (TERMINAL.has(state)) { miss.at = Date.now(); keep(miss); return null; }
       // Boat: an archived sandbox is resumed; one still archiving only once it stayed so (above); 409 races a wake under way.
+      if (deps.signal?.aborted) break;
       if (state === "archived") await resume(false);
       else if (state === "archiving" && !miss.takeBack && miss.stateMs >= ARCHIVING_TAKE_BACK_MS) await resume(true);
       await new Promise((r) => setTimeout(r, Math.min(POLL_MS, Math.max(0, deadline - Date.now()))));

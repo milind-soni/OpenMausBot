@@ -30,7 +30,7 @@ export interface RunComputerGateDeps<R extends RunLike = RunLike> {
   computerOf(run: R): string | null;
   find(owner: string): Promise<Machine | null>;
   /** Wakes the owner's sleeping computer, never creates one, or says why it did not wake (cloud-computer-lifecycle.ts). */
-  wake(owner: string, machine: Machine, budgetMs: number): Promise<WakeResult>;
+  wake(owner: string, machine: Machine, budgetMs: number, signal?: AbortSignal): Promise<WakeResult>;
   awaitAnswer(boxId: string, opts: { woke: boolean; deadline: number; signal?: AbortSignal }): Promise<BoatAnswer>;
   /** Why the recovery left the owner's silent computer as it is, when it decided that at or after `since`. */
   verdict(owner: string, since: number): RecoveryVerdict | null;
@@ -54,14 +54,16 @@ export interface RunComputerGateDeps<R extends RunLike = RunLike> {
  * (a rejected key, a subscription that ended, a computer the provider cannot resume as it is) is the provider's refusal;
  * anything that may pass (a computer still stopping or asleep, a relay or provider that did not answer, starts made too
  * often) is "did not wake", which is tried again a few minutes later (routine-wake-retry.ts). */
+const PLAN_LIMIT = { plan_hours: "hours_used", plan_computers: "at_once", usage_unknown: "usage_unavailable" } as const;
 function wakeLine(result: Extract<WakeResult, { ok: false }>): string | null {
   const { reason, retry } = result.verdict;
   if (reason === "gone") return null;
   if (reason === "plan_hours" || reason === "plan_computers" || reason === "usage_unknown") {
-    const found = result.error as { boatStatus?: unknown; boatCode?: unknown; boatLimit?: unknown; message?: unknown } | undefined;
-    const limit = cloudLimitFromBody(found?.boatLimit);
-    const sentence = limit ? cloudLimitSentence({ message: typeof found?.message === "string" ? found.message : "", limit }) : null;
-    if (sentence) return runWakeLimitedLine(sentence);
+    // The limit's own numbers when the refusal carried them; else the limit alone (a take-back refused by it, say). Either
+    // way not tried again: the limit holds for the next try too.
+    const found = result.error as { boatLimit?: unknown; message?: unknown } | undefined;
+    const limit = cloudLimitFromBody(found?.boatLimit) ?? { reason: PLAN_LIMIT[reason] };
+    return runWakeLimitedLine(cloudLimitSentence({ message: typeof found?.message === "string" ? found.message : "", limit }) ?? "");
   }
   return retry === "never" ? RUN_COMPUTER_LINES.wakeRefused : RUN_COMPUTER_LINES.noWake;
 }
@@ -98,7 +100,7 @@ export function createRunComputerGate<R extends RunLike = RunLike>(deps: RunComp
     if (!machine || signal?.aborted) return null;
     let woke = false;
     if (SLEEPING.has(machine.state)) {
-      const woken = await deps.wake(owner, machine, WAKE_BUDGET_MS);
+      const woken = await deps.wake(owner, machine, WAKE_BUDGET_MS, signal);
       if (!woken.ok) {
         const said = wakeLine(woken);
         return said === null ? null : { line: said, detail: woken.detail };

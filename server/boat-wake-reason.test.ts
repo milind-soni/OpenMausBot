@@ -30,6 +30,7 @@ describe("why a cloud computer did not wake", () => {
     [{}, "provider_unavailable", "later", false],
     [{ status: 402, code: "subscription_inactive" }, "subscription_inactive", "never", false],
     [{ status: 401 }, "unauthorized", "never", false],
+    [{ status: 408 }, "provider_unavailable", "later", false],
     [{ status: 403 }, "not_allowed", "never", false],
     [{ status: 404, code: "not_found" }, "gone", "never", true],
     [{ status: 400, code: "type_not_allowed" }, "invalid_request", "never", false],

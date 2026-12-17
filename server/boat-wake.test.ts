@@ -75,6 +75,21 @@ describe("waiting for a cloud computer to wake, and what a wait that did not wak
     expect(wakeMissOf(BOX, Date.now() + 1)).toBeNull();
   });
 
+  it("sends no resume once the wait is no longer wanted, and counts a resume that got no answer", async () => {
+    const stop = new AbortController();
+    const { deps, seen } = provider(["archiving"]);
+    const cancelled = waited(waitForReady({ ...deps, signal: stop.signal }, BOX, 150_000));
+    await vi.advanceTimersByTimeAsync(30_000);
+    stop.abort();
+    expect((await cancelled).value).toBeNull();
+    expect(seen.resumes).toBe(0);
+
+    const lost: WaitForReadyDeps = { ...provider(["archived"]).deps, read: async (path) => { if (path.endsWith("/resume")) throw new TypeError("fetch failed"); return box("archived"); } };
+    const { error } = await waited(waitForReady(lost, BOX, 10_000));
+    expect(error).toBeInstanceOf(TypeError);
+    expect(wakeMissOf(BOX)).toMatchObject({ resumes: 1, resume: {}, error: { message: "fetch failed" } });
+  });
+
   it("reads the relay's code, its limit's reason and its retryable mark from either shape of answer", () => {
     expect(wakeAnswerOf(429, { ok: false, code: "limit_reached", reason: "hours_used" })).toEqual({ status: 429, code: "limit_reached", reason: "hours_used" });
     expect(wakeAnswerOf(409, { error: { code: "resume_failed", retryable: false } })).toEqual({ status: 409, code: "resume_failed", cannotWake: true });

@@ -50,7 +50,9 @@ export interface CloudComputerLifecycleDeps {
   cfg(): AppConfig;
   log(line: string): void;
   /** Wakes the owner's computer within the budget: its sandbox object, or null; throws on a refusal. boat.readyBoat. */
-  ready?(owner: string, budgetMs: number): Promise<Machine | null>;
+  ready?(owner: string, budgetMs: number, signal?: AbortSignal): Promise<Machine | null>;
+  /** Throws while a deletion of this computer is under way: nothing is sent to it then. boat.assertBoatNotDeleting. */
+  fence?(boxId: string): void;
   /** The record of the last wait for this computer that did not wake it, if it ended at or after `since`. */
   missOf?(boxId: string, since: number): WakeMiss | null;
   /** The provider's own auto-stop deadline for this computer, when a read gave it. */
@@ -64,7 +66,8 @@ export interface CloudComputerLifecycleDeps {
 export function createCloudComputerLifecycle(deps: CloudComputerLifecycleDeps) {
   const now = deps.now ?? Date.now;
   const file = deps.file ?? join(DATA_DIR, "cloud-computer-lifecycle.json");
-  const ready = deps.ready ?? ((owner: string, budgetMs: number) => boat.readyBoat(deps.cfg(), owner, budgetMs));
+  const ready = deps.ready ?? ((owner: string, budgetMs: number, signal?: AbortSignal) => boat.readyBoat(deps.cfg(), owner, budgetMs, signal));
+  const fence = deps.fence ?? boat.assertBoatNotDeleting;
   const missOf = deps.missOf ?? wakeMissOf;
   const deadlineFor = deps.deadline ?? deadlineOf;
   const renew = deps.renew ?? ((boxId: string) => boat.boatFetch(deps.cfg(), `/sandboxes/${boxId}`, {
@@ -100,6 +103,7 @@ export function createCloudComputerLifecycle(deps: CloudComputerLifecycleDeps) {
     return found;
   };
 
+  /** It started (made here, or woken): its lifetime counts from now, and its waits that did not wake are over. */
   function started(owner: string, boxId: string): void {
     const entry = recordOf(owner, boxId);
     entry.startedAt = now();
@@ -108,12 +112,17 @@ export function createCloudComputerLifecycle(deps: CloudComputerLifecycleDeps) {
   }
 
   /** Wakes `machine` (the owner's computer as last read) within `budgetMs`, or says why it did not wake. */
-  async function wake(owner: string, machine: Machine, budgetMs: number): Promise<WakeResult> {
+  async function wake(owner: string, machine: Machine, budgetMs: number, signal?: AbortSignal): Promise<WakeResult> {
     const since = Date.now(), asleep = SLEEPING.has(machine.state);
     let error: unknown, woken: Machine | null = null;
-    try { woken = await ready(owner, budgetMs); } catch (thrown) { error = thrown; }
+    try { woken = await ready(owner, budgetMs, signal); } catch (thrown) { error = thrown; }
     if (woken) {
       if (asleep || woken.id !== machine.id) started(owner, woken.id);
+      else {
+        // Up already: its lifetime did not start again, but it did not stay down either.
+        const entry = records.get(woken.id);
+        if (entry?.misses.length) { entry.misses = []; save(); }
+      }
       return { ok: true, machine: woken, woke: asleep };
     }
     const miss = missOf(machine.id, since);
@@ -129,6 +138,7 @@ export function createCloudComputerLifecycle(deps: CloudComputerLifecycleDeps) {
   async function used(owner: string): Promise<void> {
     const boxId = boat.boatIdOf(owner);
     if (!boxId || renewUnsupported) return;
+    try { fence(boxId); } catch { return; }
     const entry = records.get(boxId);
     // First seen running with no start recorded here: counted from now (it may stop once earlier than that, and wakes).
     if (!entry || entry.owner !== owner) { recordOf(owner, boxId); save(); }
@@ -141,7 +151,10 @@ export function createCloudComputerLifecycle(deps: CloudComputerLifecycleDeps) {
       const body = await answer.json().catch(() => null) as { code?: unknown; error?: { code?: unknown } | string; sandbox?: unknown; box?: unknown } | null;
       if (answer.ok) {
         noteDeadline(body?.sandbox ?? body?.box ?? null);
-        started(owner, boxId);
+        // Its lifetime counts from now; a renewal says nothing of whether it wakes, so its waits that did not are kept.
+        const entry = recordOf(owner, boxId);
+        entry.startedAt = now();
+        save();
         deps.log(`cloud computer ${owner}: its lifetime was renewed for ${LIFETIME_SECONDS / 3600} hours`);
         return;
       }

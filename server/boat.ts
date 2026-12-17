@@ -375,8 +375,8 @@ async function mintDesktopUrl(cfg: AppConfig, boxId: string, { vncBudgetMs = 60_
 }
 
 /** Reads the computer until it is ready, waking it as needed; what a wait that ended otherwise saw is kept (boat-wake.ts). */
-const waitReady = (cfg: AppConfig, boxId: string, budgetMs = 90_000) => waitForReady({ read: (path, init) => boatJson(cfg, path, init), fence: () => assertBoatNotDeleting(boxId),
-  refusal: (status, body) => boatRefusal(status, "waking the cloud computer", body, usesIncludedBoat(cfg)) }, boxId, budgetMs);
+const waitReady = (cfg: AppConfig, boxId: string, budgetMs = 90_000, signal?: AbortSignal) => waitForReady({ read: (path, init) => boatJson(cfg, path, init), fence: () => assertBoatNotDeleting(boxId),
+  refusal: (status, body) => boatRefusal(status, "waking the cloud computer", body, usesIncludedBoat(cfg)), ...(signal ? { signal } : {}) }, boxId, budgetMs);
 
 const boatIdCache = new Map<string, string>();
 /** The bot's computer the provider reports in `error`: its machine is gone and it never runs again, but until it is
@@ -841,12 +841,12 @@ export async function findBoat(cfg: AppConfig, botId: string) {
   return noteDeadline(found);
 }
 
-export async function readyBoat(cfg: AppConfig, botId: string, budgetMs = 60_000) {
+export async function readyBoat(cfg: AppConfig, botId: string, budgetMs = 60_000, signal?: AbortSignal) {
   cfg = snapshotBoatConfig(cfg);
   const boat = await findBoat(cfg, botId);
   if (!boat) return null;
   if (READY.has(boat.state)) return boat;
-  return waitReady(cfg, boat.id, budgetMs);
+  return waitReady(cfg, boat.id, budgetMs, signal);
 }
 
 export const boatAccount = (cfg: AppConfig): ServiceCredential | null => boatCredential(cfg.box?.signIn ? BOAT_SIGN_IN_MARK : cfg.box?.token);

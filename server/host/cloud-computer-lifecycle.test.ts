@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const ids = vi.hoisted(() => new Map<string, string>());
-vi.mock("../boat.ts", () => ({ boatIdOf: (owner: string) => ids.get(owner) ?? null, readyBoat: async () => null, boatFetch: async () => new Response("{}") }));
+vi.mock("../boat.ts", () => ({ boatIdOf: (owner: string) => ids.get(owner) ?? null, readyBoat: async () => null, boatFetch: async () => new Response("{}"), assertBoatNotDeleting: () => {} }));
 
 const { createCloudComputerLifecycle, LIFETIME_SECONDS, RENEW_WITHIN_MS } = await import("./cloud-computer-lifecycle.ts");
 type Deps = Parameters<typeof createCloudComputerLifecycle>[0];
@@ -73,6 +73,27 @@ describe("the one owner of a cloud computer's wakes and lifetime", () => {
     expect(lifecycle.record(BOX)?.firstSeen).toBe(at);
     deadline = at + HOUR;
     await lifecycle.used("bot-a");
+    expect(renewed).toEqual([BOX]);
+  });
+
+  it("keeps a computer's waits that did not wake across a renewal, clears them once it is found up, and sends nothing to one being deleted", async () => {
+    const stuck = make({ ready: async () => null, missOf: () => STUCK });
+    stuck.started("bot-a", BOX);
+    await stuck.wake("bot-a", ASLEEP, 1);
+    at += 7 * HOUR;
+    await stuck.used("bot-a");
+    expect(renewed).toEqual([BOX]);
+    expect(stuck.misses(BOX)).toHaveLength(1);
+    const startedAt = stuck.record(BOX)?.startedAt;
+    const up = make({ ready: async () => ({ id: BOX, state: "idle" }) });
+    expect(await up.wake("bot-a", { id: BOX, state: "idle" }, 1)).toMatchObject({ ok: true, woke: false });
+    expect(up.misses(BOX)).toEqual([]);
+    expect(up.record(BOX)?.startedAt).toBe(startedAt);
+
+    const fenced = make({ fence: () => { throw new Error("this cloud computer is being deleted"); } });
+    fenced.started("bot-a", BOX);
+    at += 7 * HOUR;
+    await fenced.used("bot-a");
     expect(renewed).toEqual([BOX]);
   });
 

@@ -309,6 +309,11 @@ describe("a run whose cloud computer did not wake, by why", () => {
     await expect(gateWith(wakeWith(async () => { throw refusal(429, { code: "limit_reached", reason: "too_many_starts", window: "minute" }); })).prepare(RUN)).resolves.toBe(RUN_COMPUTER_LINES.noWake);
   });
 
+  it("says the plan's limit, and does not try again, when only the take-back's answer said it (no refusal ended the wait)", async () => {
+    const limited: WakeMiss = { ...ASLEEP, state: "archiving", resumes: 1, takeBack: true, resume: { status: 429, code: "limit_reached", reason: "hours_used" } };
+    await expect(gateWith(wakeWith(async () => null, limited)).prepare(RUN)).resolves.toBe(runWakeLimitedLine("This Cloud's cloud computer hours for this month are used up."));
+  });
+
   it("says the provider refused a computer that cannot wake as it is, and lets the run's turn make a new one when it is gone", async () => {
     const cannot: WakeMiss = { ...ASLEEP, resumes: 4, resume: { status: 409, code: "resume_failed", cannotWake: true } };
     await expect(gateWith(wakeWith(async () => null, cannot)).prepare(RUN)).resolves.toBe(RUN_COMPUTER_LINES.wakeRefused);

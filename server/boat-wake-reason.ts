@@ -57,6 +57,8 @@ export function verdictOfAnswer(answer: WakeAnswer): WakeVerdict {
   if (status === 402) return verdict("subscription_inactive", "never");
   if (status === 401) return verdict("unauthorized", "never");
   if (status === 403) return verdict("not_allowed", "never");
+  // A request that timed out at the relay or the provider passes, like any failure on their side.
+  if (status === 408) return verdict("provider_unavailable", "later");
   if (status === 404 || status === 410) return verdict("gone", "never", true);
   if (status >= 500) return verdict("provider_unavailable", "later");
   if (status >= 400) return verdict("invalid_request", "never");
