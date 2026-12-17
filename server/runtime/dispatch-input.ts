@@ -27,7 +27,7 @@ export function prepareDispatch(
   const inbox = store.inbox({ threadId: n.assignee.destination.threadId }, true).filter(i => ids.has(i.assignmentId));
   const fresh = new Set(inbox.filter(i => i.kind === "needs_input").map(i => i.assignmentId));
   const again = new Set(n.restart === "rerun" ? n.carrying : undefined);
-  const asked = awaited(children).filter(c => asking(c) && (fresh.has(c.id) || again.has(c.id)));
+  const asked = work.filter(c => asking(c) && (fresh.has(c.id) || again.has(c.id)));
   const interruption = resumed && n.restart !== "rerun" && asked.length > 0;
   const names = namesOf(n, parent);
   const turn: RunInput["turn"] = resumed ? "resume" : n.restart === "rerun" ? "rerun" : n.answer !== undefined ? "answered"

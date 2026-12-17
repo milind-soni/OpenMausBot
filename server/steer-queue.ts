@@ -188,10 +188,14 @@ export function hasQueuedSteeredMessages(botId: string, threadId: string): boole
   return entry?.botId === botId && entry.items.length > 0;
 }
 
+function isQueuedPersonMessage(item: QueueEntry["items"][number]): boolean {
+  return !item.peerAsk && !item.unattended && !item.relay && !item.fromApp;
+}
+
 /** A message the person typed waits to run next, not a teammate's ask, an incident report, a relay or unattended work. */
 export function hasQueuedPersonMessage(botId: string, threadId: string): boolean {
   const entry = queues.get(threadId);
-  return entry?.botId === botId && entry.items.some((item) => !item.peerAsk && !item.unattended && !item.relay && !item.fromApp);
+  return entry?.botId === botId && entry.items.some(isQueuedPersonMessage);
 }
 
 export function isSteeredMessageQueued(botId: string, threadId: string, queueId: string): boolean {
@@ -229,7 +233,7 @@ export function drainSteeredMessages(
     // isBlocked can re-enter this drain; if a nested drain took this entry, it is stale.
     if (queues.get(threadId) !== entry) continue;
     const chiefInbox = chiefChat?.(bot, threadId);
-    const isPlain = (item: QueueEntry["items"][number]) => !item.peerAsk && !item.unattended && !item.relay && !item.fromApp && !item.via &&
+    const isPlain = (item: QueueEntry["items"][number]) => isQueuedPersonMessage(item) && !item.via &&
       (item.trigger?.kind === "user" || item.trigger?.kind === "owner");
     const classify = chiefInbox && isPlain(entry.items[0]!);
     const identity = (item: QueueEntry["items"][number]) => chiefInbox
