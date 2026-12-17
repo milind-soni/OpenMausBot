@@ -10,13 +10,18 @@ export function canProbeLocalVmDesktop(status: ContainerComputerStatus): boolean
     networkOk && status.security === "hardened" && status.persistence === "durable";
 }
 
+function canWaitForLocalVm(status: ContainerComputerStatus): boolean {
+  return canProbeLocalVmDesktop(status) ||
+    (status.runtime === "kubernetes" && status.problem === "Kubernetes Computer is provisioning");
+}
+
 export async function waitForLocalVmDesktop(
   status: ContainerComputerStatus,
   probe: () => Promise<ContainerComputerStatus>,
   isCurrent: () => boolean,
 ): Promise<ContainerComputerStatus> {
   const deadline = Date.now() + DESKTOP_WAIT_MS;
-  while (isCurrent() && !status.ready && status.image && canProbeLocalVmDesktop(status)) {
+  while (isCurrent() && !status.ready && status.image && canWaitForLocalVm(status)) {
     const remaining = deadline - Date.now();
     if (remaining <= 0) return { ...status, problem: `Timed out waiting for the Local VM desktop. ${status.problem ?? ""}`.trim() };
     await new Promise<void>(resolve => setTimeout(resolve, Math.min(remaining, DESKTOP_POLL_MS)));

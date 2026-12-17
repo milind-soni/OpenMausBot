@@ -29,6 +29,50 @@ it("bounds the Local VM readiness wait and preserves the probe's failure reason"
   }
 });
 
+it("polls Kubernetes Pending until the status transitions to Ready", async () => {
+  const pending = {
+    image: true, imageMatches: true, managed: true, container: "missing",
+    network: "cluster", security: "hardened", persistence: "durable",
+    runtime: "kubernetes", ready: false, problem: "Kubernetes Computer is provisioning",
+  } as ContainerComputerStatus;
+  vi.useFakeTimers();
+  try {
+    let step = 0;
+    const probe = vi.fn(async () => {
+      step += 1;
+      if (step >= 3) return { ...pending, container: "running" as const, ready: true, problem: null };
+      return pending;
+    });
+    const result = waitForLocalVmDesktop(pending, probe, () => true);
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(await result).toMatchObject({ ready: true, problem: null });
+    expect(probe).toHaveBeenCalledTimes(3);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("times out when Kubernetes Pending never transitions to Ready", async () => {
+  const pending = {
+    image: true, imageMatches: true, managed: true, container: "missing",
+    network: "cluster", security: "hardened", persistence: "durable",
+    runtime: "kubernetes", ready: false, problem: "Kubernetes Computer is provisioning",
+  } as ContainerComputerStatus;
+  vi.useFakeTimers();
+  try {
+    const probe = vi.fn(async () => pending);
+    const result = waitForLocalVmDesktop(pending, probe, () => true);
+    await vi.advanceTimersByTimeAsync(90_000);
+    expect(await result).toMatchObject({
+      ready: false,
+      problem: "Timed out waiting for the Local VM desktop. Kubernetes Computer is provisioning",
+    });
+    expect(probe).toHaveBeenCalledTimes(44);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
 describe("whether this server can give a bot a Local VM", () => {
