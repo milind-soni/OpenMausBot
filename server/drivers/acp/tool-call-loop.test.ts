@@ -12,7 +12,7 @@ import { recordEvents } from "../../testing/events.ts";
 import { acpRpcError } from "./rpc-error.ts";
 import { createAcpDriver, type AcpSupport } from "./core.ts";
 import { DEVIN_STEER } from "./devin.ts";
-import { TOOL_CALL_LOOP_CONTINUE, toolCallLoopContinued, toolCallLoopFollowUp, toolCallLoopStopped } from "./tool-call-loop.ts";
+import { TOOL_CALL_LOOP_CONTINUE, toolCallLoopContinued, toolCallLoopFollowUp, toolCallLoopSteerFailure, toolCallLoopStopped } from "./tool-call-loop.ts";
 
 const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "../../testing/fake-acp-cli.ts");
 const LOOP_ERROR = {
@@ -211,4 +211,20 @@ describe("a tool-call loop stop on a turn with a steered follow-up", () => {
     expect(recorder.events.filter((event) => event.turnId === turnId && event.type === "runtime.error")).toEqual([]);
     expect(promptsOf(dump).map((prompt) => prompt.text).at(-1)).toBe(TOOL_CALL_LOOP_CONTINUE);
   }, 30_000);
+});
+
+describe("toolCallLoopSteerFailure", () => {
+  const loop = () => acpRpcError(LOOP_ERROR, "session/prompt");
+  const other = () => acpRpcError({ code: -32603, message: "steer prompt failed" }, "session/prompt");
+
+  it("hands back an unrelated steer failure even when a loop stop was recorded first", async () => {
+    const unrelated = other();
+    expect(await toolCallLoopSteerFailure({ promptAnswered: () => null, failure: loop(), failures: [loop(), unrelated] })).toBe(unrelated);
+    expect(await toolCallLoopSteerFailure({ promptAnswered: () => null, failure: unrelated, failures: [unrelated, loop()] })).toBe(unrelated);
+  });
+
+  it("continues when every recorded steer failure is the loop stop", async () => {
+    expect(await toolCallLoopSteerFailure({ promptAnswered: () => null, failure: loop(), failures: [loop(), loop()] })).toBeUndefined();
+    expect(await toolCallLoopSteerFailure({ promptAnswered: () => null })).toBeUndefined();
+  });
 });

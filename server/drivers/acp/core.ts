@@ -1327,8 +1327,8 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           } catch (raw) { let e = signIn.asked(raw) ?? support.reportedFailure?.(raw) ?? raw;
             if (pendingSplitReceipt && state.promptSent && state.usageCompacted) deletePromptSplitReceipt(DRIVER_KIND, pendingSplitReceipt.key);
             if (!state.settled && !state.cancelling) {
-              const loopStop = toolCallLoopStopped(e);
-              if (loopStop && !toolCallLoopContinued(turn) && !state.stopped && session.sessionId && session.child.exitCode === null && !session.closing) { const steerFailure = await toolCallLoopSteerFailure(current.steering); if (steerFailure !== undefined && !state.stopped) e = steerFailure; else if (!state.stopped) { flushAssistantText(); return void retryTurn(toolCallLoopFollowUp(turn, session.sessionId)); } }
+              let loopStop = toolCallLoopStopped(e);
+              if (loopStop && !toolCallLoopContinued(turn) && !state.stopped && session.sessionId && session.child.exitCode === null && !session.closing) { const steerFailure = await toolCallLoopSteerFailure(current.steering); if (state.settled || session.current !== current) return; if (steerFailure !== undefined && !state.stopped) { e = steerFailure; loopStop = toolCallLoopStopped(e); } else if (!state.stopped) { flushAssistantText(); return void retryTurn(toolCallLoopFollowUp(turn, session.sessionId)); } }
               const untouched = retryOf === undefined && !state.producedItem && !state.text && !current.runningTools.size && !asks.size && !state.stopped && !session.closing;
               if (untouched && (standIn || modelsMissing) && !state.promptSent && modelRefused(e)) { // a stale saved list: read it, then once more; a cold process that listed no models: respawn once
                 return void retryTurn({ ...turn, startupRecovery: undefined }, standIn ? startup.done() : undefined, standIn ? "stale-models" : "models-missing");

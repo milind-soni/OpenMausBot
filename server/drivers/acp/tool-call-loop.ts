@@ -24,10 +24,12 @@ export function toolCallLoopContinued(turn: object): boolean {
 
 /** A steer prompt that failed on the stopped attempt is kept on that attempt's steering, which the continuation
  * replaces: wait for the steers still out, then hand a failure back so the turn does not end as a success. */
-export async function toolCallLoopSteerFailure(steering?: { promptAnswered(): Promise<void> | null; failure?: unknown }): Promise<unknown> {
+export async function toolCallLoopSteerFailure(steering?: { promptAnswered(): Promise<void> | null; failure?: unknown; failures?: unknown[] }): Promise<unknown> {
   await steering?.promptAnswered();
   // A steer prompt that ended with the same loop stop is the stopped run itself, not a lost follow-up.
-  return toolCallLoopStopped(steering?.failure) ? undefined : steering?.failure;
+  // Any other failure is handed back, whichever steer failed first.
+  const failures = steering?.failures ?? (steering?.failure !== undefined ? [steering.failure] : []);
+  return failures.find((failure) => !toolCallLoopStopped(failure));
 }
 
 export function toolCallLoopFollowUp(turn: SendTurnInput, sessionId: string): SendTurnInput {
