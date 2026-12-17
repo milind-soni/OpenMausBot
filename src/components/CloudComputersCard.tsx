@@ -2,7 +2,7 @@ import { AlertTriangle, ArrowUpRight, Cloud, ExternalLink, Loader2, Moon, Trash2
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/cn";
 import { SettingsSkeletonRows } from "./settings/SettingsStates";
-import { Card } from "./SettingsPrimitives";
+import { Card, FIELD_EDGE } from "./SettingsPrimitives";
 import { KeysLink } from "./keys/KeysLink";
 import {
   cloudComputerInventoryStateKind,
@@ -14,6 +14,8 @@ import {
 function cloudComputerCanSleep(instance: CloudComputerInventoryInstance): boolean {
   return ["idle", "ready", "running"].includes(instance.state);
 }
+
+const ASIDE_ACTION = `flex items-center gap-1.5 rounded-lg ${FIELD_EDGE} px-3 py-1.5 text-[12px] text-ink-secondary hover:bg-control hover:text-ink disabled:cursor-not-allowed disabled:opacity-40`;
 
 /** Settings' list of OpenMaus-managed cloud desktops. One set aside from a bot that still exists can be opened or taken back. */
 export function CloudComputersCard({
@@ -154,7 +156,7 @@ export function CloudComputersCard({
                     onClick={() => onOpen(instance)}
                     disabled={busyNow || isRemoving}
                     aria-busy={isPending && pending?.action === "open" ? true : undefined}
-                    className="flex items-center gap-1.5 rounded-lg border border-hairline/40 px-2.5 py-1.5 text-[12px] text-ink-secondary hover:bg-control hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
+                    className={ASIDE_ACTION}
                   >
                     {isPending && pending?.action === "open" ? <Loader2 size={12} className="animate-spin" /> : <ExternalLink size={12} />}
                     {t("canvasComputers.openDesktop")}
@@ -166,7 +168,7 @@ export function CloudComputersCard({
                     onClick={() => onTakeBack(instance)}
                     disabled={busyNow || isRemoving}
                     aria-busy={isPending && pending?.action === "take-back" ? true : undefined}
-                    className="flex items-center gap-1.5 rounded-lg border border-hairline/40 px-2.5 py-1.5 text-[12px] text-ink-secondary hover:bg-control hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
+                    className={ASIDE_ACTION}
                   >
                     {isPending && pending?.action === "take-back" ? <Loader2 size={12} className="animate-spin" /> : <Undo2 size={12} />}
                     {t("vm.cloud.takeBack")}
