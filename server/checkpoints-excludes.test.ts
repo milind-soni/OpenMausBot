@@ -150,7 +150,8 @@ describe("checkpoint file size excludes", () => {
     await release(bot, cwd, "drain");
   });
 
-  it.skipIf(process.platform === "win32")("preserves non-UTF-8 path bytes in size checks and excludes across captures", async () => {
+  // macOS (APFS) and Windows refuse file names that aren't valid UTF-8, so such a file can only exist on Linux.
+  it.skipIf(process.platform !== "linux")("preserves non-UTF-8 path bytes in size checks and excludes across captures", async () => {
     const { cwd, bot, shadow, git } = workspace();
     const name = Buffer.from([98, 108, 111, 98, 45, 255, 91, 42, 93, 32]);
     const path = Buffer.concat([Buffer.from(cwd + "/"), name]);
