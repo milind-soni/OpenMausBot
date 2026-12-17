@@ -593,7 +593,6 @@ describe("files on this computer while the bot works elsewhere", () => {
     const text = thisComputerSwitch({ place: "vm", bot: "Ada", canSelect: true });
     expect(text).toBe("This bot works on its Private desktop, not on this computer. "
       + "For ordinary code and file tasks, use your own shell and file tools when they can already access the requested files within their existing sandbox and permissions; a local path alone does not require switching computers. "
-      + "Keep work on an explicitly requested computer there, reach lent computers only through shared_computer, and never bypass a permission refusal. "
       + "To use this computer's OpenMausBot desktop or file tools, switch it to This computer: "
       + "say so in one line, call select_computer with surface \"local\", then end your turn; the request continues on this computer by itself, "
       + "and the person allows it with one tap unless they gave you Full access. "
@@ -653,7 +652,6 @@ describe("files on this computer while the bot works elsewhere", () => {
             });
             expect(text).toContain("when they can already access the requested files within their existing sandbox and permissions");
             expect(text).toContain("a local path alone does not require switching computers");
-            expect(text).toContain("Keep work on an explicitly requested computer there, reach lent computers only through shared_computer, and never bypass a permission refusal");
             expect(text).toContain("To use this computer's OpenMausBot desktop or file tools, switch it to This computer:");
             expect(text).not.toContain("To use files on this computer, switch");
             if (canSelect) expect(text).toContain('call select_computer with surface "local", then end your turn');

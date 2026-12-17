@@ -225,7 +225,6 @@ export function thisComputerSwitch(input: { place: Surface | null; bot: string; 
     ? ` When the person asks you to keep using this computer, also keep it there: app_settings set, id "bots.settings", value {"botId":"${input.botId}","computer":"local"}; it applies at once with Undo.`
     : "";
   return `${where} For ordinary code and file tasks, use your own shell and file tools when they can already access the requested files within their existing sandbox and permissions; a local path alone does not require switching computers. `
-    + `Keep work on an explicitly requested computer there, reach lent computers only through shared_computer, and never bypass a permission refusal. `
     + `To use this computer's OpenMausBot desktop or file tools, switch it to This computer: ${how}.${keep} No other setting or menu does this, so never name one.`;
 }
 

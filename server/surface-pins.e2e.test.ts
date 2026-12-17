@@ -248,7 +248,6 @@ describe("surface pin provenance against the real server", () => {
       if (result.exitCode === 1) {
         expect(body.note).toContain("vm_exec runs only inside this bot's Private desktop");
         expect(body.note).toContain("when they can already access the requested files within their existing sandbox and permissions");
-        expect(body.note).toContain("Keep work on an explicitly requested computer there");
         expect(body.note).toContain('call select_computer with surface "local", then end your turn');
       } else expect(body).not.toHaveProperty("note");
     }
