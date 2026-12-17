@@ -334,6 +334,7 @@ export function cancelSteeredMessage(botId: string, messageId: string, expectedT
 export function holdSteeredQueue(botId: string, threadId: string, queueId: string): HeldSteerQueue | null {
   const entry = queues.get(threadId);
   if (!entry || entry.botId !== botId || !entry.items.some((item) => item.messageId === queueId)) return null;
+  settleChatFollowups(entry.items.map((item) => item.messageId), "dispatching");
   queues.delete(threadId);
   changed();
   return { botId, threadId, items: entry.items };
@@ -342,6 +343,7 @@ export function holdSteeredQueue(botId: string, threadId: string, queueId: strin
 export function restoreHeldSteeredQueue(held: HeldSteerQueue): void {
   const existing = queues.get(held.threadId);
   if (existing && existing.botId !== held.botId) throw new Error("queued task belongs to another bot");
+  settleChatFollowups(held.items.map((item) => item.messageId), "pending");
   queues.set(held.threadId, {
     botId: held.botId,
     items: existing ? [...held.items, ...existing.items] : held.items,
