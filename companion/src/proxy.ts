@@ -563,13 +563,18 @@ export function createProxyHandler(options: ProxyOptions) {
     if (device && options.mutationToken && !mutationToken) {
       return sendJson(res, 503, { error: "The desktop connection is starting. Please try again shortly." });
     }
+    const memo = method === "POST" && path === "/api/tts/voice-memo";
+    const headers = forwardHeaders(req, device?.id, mutationToken ?? undefined);
+    if (settings !== undefined) headers["content-length"] = String(Buffer.byteLength(settings));
+    // Without a fixed length the server cannot finish reading until pairing is rechecked.
+    if (memo) delete headers["content-length"];
     const upstream = httpRequest(
       {
         hostname: "127.0.0.1",
         port: options.harnessPort,
         path: req.url,
         method,
-        headers: { ...forwardHeaders(req, device?.id, mutationToken ?? undefined), ...(settings === undefined ? {} : { "content-length": String(Buffer.byteLength(settings)) }) },
+        headers,
       },
       (harness) => {
         clearTimeout(headersDeadline);
@@ -851,8 +856,21 @@ export function createProxyHandler(options: ProxyOptions) {
           : { error: "OpenMausBot is not running on this computer" },
       );
     });
-    if (settings === undefined) req.pipe(upstream);
-    else upstream.end(settings);
+    if (settings !== undefined) {
+      upstream.end(settings);
+    } else if (memo) {
+      req.once("end", () => {
+        if (!device || options.authenticate(token)?.id !== device.id) {
+          upstream.destroy();
+          if (!res.headersSent) sendJson(res, 401, { error: "pairing_ended" });
+          return;
+        }
+        upstream.end();
+      });
+      req.pipe(upstream, { end: false });
+    } else {
+      req.pipe(upstream);
+    }
   };
 
   handle.upgrade = (req: IncomingMessage, socket: Duplex, head: Buffer, listener: ProxyListener = "lan"): void => {

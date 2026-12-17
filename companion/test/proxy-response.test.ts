@@ -345,3 +345,32 @@ describe("preparing a harness response for a device", () => {
     expect(response.status).toBe(200);
   });
 });
+
+it.each([true, false])("finishes a declared-length voice memo only with pairing still active (%s)", async (active) => {
+  let checks = 0;
+  let completed = false;
+  const target = createServer((req, res) => {
+    req.on("error", () => {});
+    req.on("end", () => { completed = true; res.end("{}"); });
+    req.resume();
+  });
+  const proxy = createServer(createProxyHandler({
+    harnessPort: await listen(target),
+    authenticate: () => ++checks === 1 || active ? { id: "phone-1", cloudDesktopAccess: false, browserControlAccess: false } : null,
+    redeem: () => ({ error: "unused", code: "pairing_code_wrong" }),
+    serverName: () => "Test",
+    endpoints: () => [],
+  }));
+  try {
+    const port = await listen(proxy);
+    const response = await fetch(`http://127.0.0.1:${port}/api/tts/voice-memo?provider=fish`, {
+      method: "POST", headers: { authorization: `Bearer ${TOKEN}`, "content-type": "audio/wav" }, body: "audio",
+    });
+    expect(response.status).toBe(active ? 200 : 401);
+    expect(completed).toBe(active);
+    expect(checks).toBe(2);
+  } finally {
+    await close(proxy);
+    await close(target);
+  }
+});
