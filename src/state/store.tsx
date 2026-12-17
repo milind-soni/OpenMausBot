@@ -998,7 +998,7 @@ function reduceApp(state: AppState, action: Action): AppState {
       return { ...fenced, groups, ...(held ? { unreadDivider: placeUnreadDivider(state.unreadDivider, held.threadId, visibleMessages(held), Boolean(held.hasMore)) } : {}) };
     }
     case "groupSnapshot": {
-      if (action.selectThreadId && !state.groups.some(room => room.id === action.group.id)) return state;
+      if (!state.groups.some(room => room.id === action.group.id)) return state;
       const group = snapshotPatch(state, action);
       const next = group ? reducer(state, { type: "groupPatched", group }) : state;
       if (!action.selectThreadId || !next.groups.some(room => room.id === action.group.id && room.threadId === action.selectThreadId)) return next;

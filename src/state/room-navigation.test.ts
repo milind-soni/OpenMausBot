@@ -222,11 +222,13 @@ describe("jumping from Activity to a room without a feed", () => {
     expect(reads).toEqual([]);
   });
 
-  it("does not restore a room deleted while the switch was pending", async () => {
+  it.each(["files", "skills"])("keeps a deleted room absent while viewing %s", async view => {
     await jump();
     flushSync(() => dispatch({ type: "groupDeleted", groupId: "room" }));
+    if (view === "skills") flushSync(() => dispatch({ type: "showSkills" }));
     await answer(switchPath("two"), { group: room("two", []) });
     expect(shown()).toBeUndefined();
-    expect(seen.activeView).toBe("files");
+    expect(seen.activeView).toBe(view);
+    expect(reads).toEqual([]);
   });
 });
