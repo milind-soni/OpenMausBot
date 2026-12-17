@@ -1119,6 +1119,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
 
             await backgroundEnds.get(threadId); const cursor = turn.sessionReset ? null : support.backgroundWork ? support.backgroundWork.resumeCursor(turn.resumeCursor, session.sessionId, session) : typeof turn.resumeCursor === "string" ? turn.resumeCursor : null;
             let promptTurn = turn;
+            if (toolCallLoopContinued(turn)) promptTurn = { ...turn, system: undefined, systemStable: undefined, systemVolatile: undefined };
             let rebuiltFromReplay = false; const staleBearer = bearers.changed(threadId, cursor, mcpServers);
             for (;;) {
               const liveSessionId = session.sessionId;
@@ -1328,7 +1329,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
             if (pendingSplitReceipt && state.promptSent && state.usageCompacted) deletePromptSplitReceipt(DRIVER_KIND, pendingSplitReceipt.key);
             if (!state.settled && !state.cancelling) {
               const loopStop = toolCallLoopStopped(e);
-              if (loopStop && !toolCallLoopContinued(turn) && !state.stopped && session.sessionId && session.child.exitCode === null && !session.closing) return void retryTurn(toolCallLoopFollowUp(turn, session.sessionId));
+              if (loopStop && !toolCallLoopContinued(turn) && !state.stopped && session.sessionId && session.child.exitCode === null && !session.closing) { flushAssistantText(); return void retryTurn(toolCallLoopFollowUp(turn, session.sessionId)); }
               const untouched = retryOf === undefined && !state.producedItem && !state.text && !current.runningTools.size && !asks.size && !state.stopped && !session.closing;
               if (untouched && standIn && !state.promptSent && modelRefused(e)) { // the saved list was stale: read it, then once more
                 return void retryTurn({ ...turn, startupRecovery: undefined }, startup.done(), "stale-models");

@@ -41,7 +41,7 @@ function promptsOf(dump: string): Array<{ text: string }> {
   return readFileSync(dump, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as { text: string });
 }
 
-async function createFixture(once: boolean) {
+async function createFixture(once: boolean, extraEnv: Record<string, string> = {}) {
   ensureDirs();
   const folder = mkdtempSync(join(tmpdir(), "acp-tool-call-loop-"));
   folders.push(folder);
@@ -61,6 +61,7 @@ async function createFixture(once: boolean) {
       FAKE_ACP_RPC_FAILURE_FILE: failureFile,
       FAKE_ACP_PROMPT_LOG: dump,
       ...(once ? { FAKE_ACP_RPC_FAILURE_ONCE: "1" } : {}),
+      ...extraEnv,
     },
   });
   instances.push(instance);
@@ -85,7 +86,7 @@ describe("toolCallLoopStopped", () => {
     const next = toolCallLoopFollowUp(turn, "session-1");
     expect(toolCallLoopContinued(turn)).toBe(false);
     expect(toolCallLoopContinued(next)).toBe(true);
-    expect(next).toMatchObject({ text: TOOL_CALL_LOOP_CONTINUE, resumeCursor: "session-1", system: undefined, sessionReset: undefined });
+    expect(next).toMatchObject({ text: TOOL_CALL_LOOP_CONTINUE, resumeCursor: "session-1", system: "You are Ada in the room.", sessionReset: undefined });
     expect(next.text).not.toContain("room window");
   });
 });
@@ -109,6 +110,18 @@ describe("a tool-call loop stop", () => {
       expect.stringContaining("the whole room window"),
       TOOL_CALL_LOOP_CONTINUE,
     ]);
+  }, 30_000);
+
+  it("keeps assistant text streamed before the loop stop", async () => {
+    const { folder, instance, recorder } = await createFixture(true, { FAKE_ACP_RPC_FAILURE_AFTER_OUTPUT: "1" });
+    {
+      const { turnId } = await instance.adapter.sendTurn({ threadId: "room-4", text: "stream then stop", model: "fixture", cwd: folder });
+      const done = await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
+      expect(done).toMatchObject({ ok: true });
+      const texts = recorder.events.filter((event) => event.type === "item.completed" && event.itemType === "assistant_text").map((event) => (event as { text: string }).text);
+      expect(texts[0]).toBe("hello from fake acp");
+      expect(texts).toContain("the room reply");
+    }
   }, 30_000);
 
   it("does not ask a third time, and the session is still there for the next message", async () => {

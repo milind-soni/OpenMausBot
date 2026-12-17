@@ -22,14 +22,10 @@ export function toolCallLoopContinued(turn: object): boolean {
   return (turn as { [CONTINUED]?: boolean })[CONTINUED] === true;
 }
 
-/** One follow-up on the session that just stopped. The room or chat prompt already went out; this one only says how to finish. */
 export function toolCallLoopFollowUp(turn: SendTurnInput, sessionId: string): SendTurnInput {
   return Object.assign({
     ...turn,
     text: TOOL_CALL_LOOP_CONTINUE,
-    system: undefined,
-    systemStable: undefined,
-    systemVolatile: undefined,
     images: undefined,
     videos: undefined,
     startupRecovery: undefined,
