@@ -921,9 +921,11 @@ it("lets the caller find the final reply after a stalled owner API turn delegate
   writeFileSync(marker, "now");
   const response = await pending.finally(() => rmSync(marker, { force: true }));
   expect(response.status).toBe(502);
-  const { thread } = await response.json();
-  expect(thread).toBe(f.roots()[0].assignee.destination.threadId);
-  await expect.poll(async () => (await (await fetch(url + "?thread=" + thread, { headers })).json()).reply,
-    { timeout: 20_000 }).toContain("Export ready");
+  const thread = f.roots()[0].assignee.destination.threadId;
+  expect(await response.json()).toMatchObject({ thread, error: expect.stringMatching(/could not answer/) });
+  await expect.poll(async () => {
+    const read = await fetch(url + "?thread=" + thread, { headers, signal: AbortSignal.timeout(5_000) });
+    return { status: read.status, body: await read.json() };
+  }, { timeout: 20_000 }).toMatchObject({ status: 200, body: { thread, reply: expect.stringContaining("Export ready") } });
   expect(f.db().assignments.filter((row: Row) => row.parentId)).toHaveLength(1);
 }, { fake: STALL_CLOCK }), hostTimeout(120_000));
