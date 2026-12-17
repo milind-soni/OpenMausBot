@@ -103,6 +103,7 @@ function providerLabel(provider: Pick<PlanProvider, "name">): string {
 function providerError(provider: Pick<PlanProvider, "error">): string | null {
   const message = provider.error?.trim();
   if (!message) return null;
+  if (message === "claude_access_expired") return t("planUsage.claudeExpired");
   const signIn = /^Sign in again in (.+)$/i.exec(message);
   return signIn ? t("planUsage.signInAgain", { provider: providerLabel({ name: signIn[1]! }) }) : message;
 }
@@ -218,7 +219,8 @@ function usePlanUsage() {
   const latestRead = useRef(0);
   const askedReads = useRef(0);
 
-  const load = useCallback(async (refresh = false, quiet = false) => {
+  const load = useCallback(async (reason: "read" | "background" | "reset" | "manual" = "read") => {
+    const quiet = reason === "background";
     if (quiet && askedReads.current > 0) return;
     const read = ++latestRead.current;
     readAt.current = Date.now();
@@ -228,7 +230,8 @@ function usePlanUsage() {
       setError("");
     }
     try {
-      const data = await api<PlanUsageReport>(refresh ? "/api/plan-usage?refresh=1" : "/api/plan-usage",
+      const query = reason === "manual" ? "?refresh=1&manual=1" : reason === "reset" ? "?refresh=1" : "";
+      const data = await api<PlanUsageReport>(`/api/plan-usage${query}`,
         quiet ? { background: true, timeoutMs: QUIET_READ_TIMEOUT_MS } : undefined);
       if (read !== latestRead.current) return;
       if (!Array.isArray(data?.providers)) throw new Error(t("planUsage.fetchError"));
@@ -248,7 +251,7 @@ function usePlanUsage() {
   }, []);
 
   useEffect(() => {
-    void load(false);
+    void load();
   }, [load]);
 
   useEffect(() => {
@@ -256,7 +259,7 @@ function usePlanUsage() {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
       const at = Date.now();
       setNow(at);
-      if (at - readAt.current >= (back ? SERVER_ANSWER_KEPT_MS : PLAN_USAGE_REFRESH_MS)) void load(false, true);
+      if (at - readAt.current >= (back ? SERVER_ANSWER_KEPT_MS : PLAN_USAGE_REFRESH_MS)) void load("background");
     };
     const timer = window.setInterval(() => tick(), 30_000);
     const onBack = () => tick(true);
@@ -274,7 +277,7 @@ function usePlanUsage() {
     const due = dueResetDeadlines(report, now, refreshedDeadlines.current);
     if (due.length === 0) return;
     for (const deadline of due) refreshedDeadlines.current.add(deadline);
-    void load(true);
+    void load("reset");
   }, [report, now, load]);
 
   return { report, loading, error, now, load };
@@ -329,7 +332,7 @@ export function PlanUsage() {
   if (settings && (!report || report.providers.length === 0)) {
     return (
       <SettingsGroup label={t("settings.spending.aiLimits")} block="plan-usage"
-        actions={<button type="button" onClick={() => void load(true)} disabled={loading} className="settings-quiet flex cursor-pointer items-center gap-1.5">
+        actions={<button type="button" onClick={() => void load("manual")} disabled={loading} className="settings-quiet flex cursor-pointer items-center gap-1.5">
           {loading ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <RefreshCw size={14} aria-hidden="true" />}{t("planUsage.refresh")}
         </button>}
         footnote={error ? <span role="alert" className="text-danger">{error}</span> : undefined}>
@@ -343,7 +346,7 @@ export function PlanUsage() {
       <div className="mb-3 flex justify-end">
         <button
           type="button"
-          onClick={() => void load(true)}
+          onClick={() => void load("manual")}
           disabled={loading}
           aria-label={t("planUsage.refresh")}
           title={t("planUsage.refresh")}

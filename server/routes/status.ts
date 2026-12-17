@@ -6,12 +6,14 @@ import { DATA_DIR, EVENTS_DIR, NATIVE_DIR, instanceConfigs, type AppConfig } fro
 import { boundRetentionDays, decisionsCsv, readDecisionRange, readDecisions, type DecisionRow } from "../decision-log.ts";
 import { doctorSummary } from "../doctor/start.ts";
 import { flushNativeLog } from "../drivers/native.ts";
+import type { ProviderRegistry } from "../harness/registry.ts";
+import type { LimitTakeover } from "../host/limit-takeover.ts";
 import type { EventLogDrops } from "../harness/bus.ts";
 import { editionForMembers, editionStatus, entitled } from "../enterprise.ts";
 import { reportableServerVersion } from "../environment.ts";
 import { fleetAvailable, fleetRequest, fleetSocketPath } from "../fleet-client.ts";
 import { noteKeyAccepted, noteKeyRejected } from "../key-rejections.ts";
-import { loadPlanUsage, planAccountsFromInstances, type PlanUsageReport } from "../plan-usage.ts";
+import { loadPlanUsage, planAccountsFromInstances, type PlanUsageDeps, type PlanUsageReport } from "../plan-usage.ts";
 import { tregProviderApi } from "../included-services.ts";
 import { checkProviderKey, isPhoneProviderUrl, PROVIDER_KEY_KINDS, providerBaseUrl, type ProviderKeyKind } from "../provider-key-check.ts";
 import { checkTregKey } from "../research.ts";
@@ -22,6 +24,18 @@ import type { ConfigStatus } from "./config.ts";
 import type { PrivateRecords } from "../host/private-records.ts";
 import { fromPairedDevice, type RequestAuth } from "../request-auth.ts";
 import { PASS, type RouteHandler } from "./table.ts";
+
+export function claudeRefreshHooks(
+  registry: Pick<ProviderRegistry, "get" | "refreshAfterRenewal">,
+  limitTakeover: Pick<LimitTakeover, "signedIn">,
+): NonNullable<PlanUsageDeps["claudeRefresh"]> {
+  return {
+    get: (id) => registry.get(id),
+    renewed(id, since) {
+      if (limitTakeover.signedIn(id, since)) return registry.refreshAfterRenewal(id);
+    },
+  };
+}
 
 export interface StatusRouteDeps {
   store: Pick<Store, "bot" | "bots" | "tasks" | "groupByThread">;
@@ -43,6 +57,7 @@ export interface StatusRouteDeps {
   eventLogDrops?(): EventLogDrops;
   /** The plan usage this page just read: the limit clock takes it too, so a limit it shows has reset no longer holds turns. */
   planUsageRead?(report: PlanUsageReport): void;
+  claudeRefresh?: PlanUsageDeps["claudeRefresh"];
 }
 
 
@@ -144,6 +159,7 @@ export function createStatusRoutes(deps: StatusRouteDeps): RouteHandler {
       const report = await loadPlanUsage({
         accounts: planAccountsFromInstances(instanceConfigs(cfg)),
         refresh: url.searchParams.get("refresh") === "1",
+        claudeRefresh: url.searchParams.get("manual") === "1" ? deps.claudeRefresh : undefined,
       });
       deps.planUsageRead?.(report);
       return json(res, 200, report);
