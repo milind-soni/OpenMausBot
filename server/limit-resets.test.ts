@@ -634,8 +634,13 @@ describe("LimitResetClock and the turns that follow a refusal", () => {
     expect(loadUsage.mock.calls.length).toBeGreaterThan(0);
     expect(loadUsage.mock.calls.every(([, , background]) => background), "the clock's own reads").toBe(true);
     loadUsage.mockClear();
-    await instance.ensureFresh(0);
-    expect(loadUsage.mock.calls.map(([, , background]) => background), "the limits page asking").toEqual([false]);
+    await instance.ensureFresh();
+    expect(loadUsage.mock.calls.map(([, refresh, background]) => [refresh, background]), "the limits page asking, just after a background read").toEqual([[false, false]]);
+    await instance.ensureFresh();
+    expect(loadUsage, "a read someone waited on keeps five minutes").toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(31_000);
+    await instance.ensureFresh(30_000, { refresh: true });
+    expect(loadUsage.mock.calls.at(-1)?.slice(1), "Check again").toEqual([true, false]);
     instance.stop();
     vi.useRealTimers();
   });

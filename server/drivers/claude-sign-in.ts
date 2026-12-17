@@ -132,18 +132,26 @@ export async function readClaudeAccountModels(input: { cli: string; executable: 
 
 /** The plan's usage windows as the CLI reads them from claude.ai for its own sign-in: the SDK's `get_usage` (experimental in
  * @anthropic-ai/claude-agent-sdk 0.3.321), with no transcript scan. A key in the environment is dropped, so the reading is
- * the login's. Null where it is not read: a CLI that refuses the request (one older than it), and a hardened server, where
- * a bot may have written the server's ~/.claude (as readClaudeAccount). Throws when the read could not finish. */
-export async function readClaudePlanUsage(input: { cli: string; env: NodeJS.ProcessEnv; hardened?: boolean; timeoutMs?: number }): Promise<unknown> {
-  if (input.hardened) return null;
+ * the login's. Null where it is not read: a CLI that refuses the request (one older than it); a small box, where starting
+ * a second engine can run it out of memory; a hardened server, where a bot may have written the server's ~/.claude (as
+ * readClaudeAccount). Rejects when the read could not finish. */
+export async function readClaudePlanUsage(input: { cli: string; env: NodeJS.ProcessEnv; hardened?: boolean; small?: boolean; timeoutMs?: number }): Promise<unknown> {
+  if (input.hardened || (input.small ?? isSmallBox(boxMemory().bytes))) return null;
   const env = { ...input.env };
   for (const key of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"]) delete env[key];
   const at = findCliCandidates(input.cli, env.PATH ?? "")[0];
-  let refused = false;
+  let unsupported = false;
   const usage = await askIdleClaude({ cli: cliToLaunch(input.cli, at), executable: at ?? input.cli, env, timeoutMs: input.timeoutMs },
-    (q) => q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }).catch(() => { refused = true; return null; }));
-  return refused ? null : usage;
+    (q) => q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }).catch((error: unknown) => {
+      if (!UNSUPPORTED_CONTROL.test(error instanceof Error ? error.message : String(error))) throw error;
+      unsupported = true;
+      return null;
+    }));
+  return unsupported ? null : usage;
 }
+
+/** How Claude Code answers a control request it does not know. */
+const UNSUPPORTED_CONTROL = /unsupported control request/i;
 
 export type ClaudeAccountRows = readonly Partial<ModelInfo>[];
 

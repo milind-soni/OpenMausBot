@@ -6,6 +6,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 import { removeTempDir } from "../testing/cleanup.ts";
 import { ClaudeDriver } from "./claude.ts";
+import { readClaudePlanUsage } from "./claude-sign-in.ts";
 
 const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "testing", "fake-claude-cli.ts");
 const dir = mkdtempSync(join(tmpdir(), "omb-claude-plan-usage-"));
@@ -47,8 +48,10 @@ describe.skipIf(process.platform === "win32")("Claude's plan usage, read through
     expect(requests(log)).toEqual([{ request: { subtype: "get_usage", skip_behaviors: true }, apiKey: null }]);
   });
 
-  it("reads nothing from a CLI that refuses get_usage", async () => {
+  it("reads nothing from a CLI that refuses get_usage, and fails on one that dies answering it", async () => {
     expect(await withClaude("old-cli", {}, {}, (read) => read())).toBeNull();
+    vi.stubEnv("FAKE_CLAUDE_PLAN_USAGE", "exit");
+    await expect(withClaude("dying-cli", {}, {}, (read) => read())).rejects.toThrow();
   });
 
   it("starts no CLI for an account that runs on its API key", async () => {
@@ -57,5 +60,15 @@ describe.skipIf(process.platform === "win32")("Claude's plan usage, read through
     vi.stubEnv("FAKE_CLAUDE_PLAN_USAGE_LOG", log);
     expect(await withClaude("api-key", { requireApiKey: true }, { ANTHROPIC_API_KEY: "sk-ant-fixture" }, (read) => read())).toBeNull();
     expect(requests(log)).toEqual([]);
+  });
+
+  it("starts no second engine on a small box or a hardened server", async () => {
+    const log = join(dir, "gated.jsonl");
+    vi.stubEnv("FAKE_CLAUDE_PLAN_USAGE", JSON.stringify(REPLY));
+    vi.stubEnv("FAKE_CLAUDE_PLAN_USAGE_LOG", log);
+    expect(await readClaudePlanUsage({ cli: FAKE_CLI, env: { ...process.env }, small: true })).toBeNull();
+    expect(await readClaudePlanUsage({ cli: FAKE_CLI, env: { ...process.env }, small: false, hardened: true })).toBeNull();
+    expect(await readClaudePlanUsage({ cli: FAKE_CLI, env: { ...process.env }, small: false })).toEqual(REPLY);
+    expect(requests(log)).toHaveLength(1);
   });
 });

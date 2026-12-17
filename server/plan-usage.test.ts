@@ -394,6 +394,19 @@ describe("plan usage fetcher", () => {
     expect(cli).toHaveBeenCalledTimes(1);
   });
 
+  it("on a manual Refresh, signs a signed-out Claude account in again once its CLI reads the plan, and names one that reads none", async () => {
+    const renewed = vi.fn();
+    const signIn = { signedOut: (id: string) => id !== "fine", renewed };
+    const replies: Record<string, unknown> = { back: claudeReply(5), still: { ...claudeReply(5), rate_limits_available: false, rate_limits: null }, fine: claudeReply(7) };
+    const accounts = ["back", "still", "fine"].map((id) => account("claude", { id }));
+    const report = await loadPlanUsage({ accounts, refresh: true, now: NOW, cli: async (entry) => replies[entry.id], signIn });
+    expect(report.providers.map((row) => [row.id, row.ok, row.error])).toEqual([["back", true, null], ["still", false, "claude_access_expired"], ["fine", true, null]]);
+    expect(renewed.mock.calls).toEqual([["back", NOW]]);
+    clearPlanUsageCache();
+    await loadPlanUsage({ accounts, refresh: true, now: NOW, cli: async (entry) => replies[entry.id] });
+    expect(renewed, "only a manual Refresh checks").toHaveBeenCalledTimes(1);
+  });
+
   it("caches a report for 45 seconds unless refresh is set", async () => {
     const antigravity = vi.fn(async () => null);
     const accounts = [account("antigravity", { id: "agy", name: "Antigravity" })];

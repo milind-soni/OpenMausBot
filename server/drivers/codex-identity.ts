@@ -43,13 +43,16 @@ export async function codexAccountEmail(
 }
 
 /** `account/rateLimits/read` (openai/codex app-server-protocol v2): Codex reads its own sign-in's limits from OpenAI. Null
- * when it refuses (a CLI without the method, an API-key login, a provider with no usage) or has no home to read; throws
- * when it does not answer. */
+ * when there are none to read: no Codex home, a CLI without the method (-32601), or an invalid request (-32600: no login,
+ * an API-key login, a provider with no usage). Rejects when it does not answer or fails to fetch them. */
 export async function readCodexRateLimits(cli: string, env: Record<string, string | undefined>, timeoutMs = 15_000): Promise<unknown> {
   const answer = await askCodexAppServer(cli, env, "account/rateLimits/read", undefined, timeoutMs, RATE_LIMITS_MAX_OUTPUT);
   if (answer === undefined) return null;
   if (answer === null) throw new Error("Codex did not answer the usage read");
-  return "result" in answer ? answer.result : null;
+  if ("result" in answer) return answer.result;
+  const code = (answer.error as { code?: unknown } | null)?.code;
+  if (code === -32601 || code === -32600) return null;
+  throw new Error("Codex could not read its usage");
 }
 
 /** One request to a `codex app-server` started for it, which is stopped before this answers: its result or error, null when

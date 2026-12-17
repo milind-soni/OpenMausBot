@@ -182,6 +182,8 @@ export class LimitResetClock {
   private readonly usageMisses = new Set<string>();
   private readonly turnEngines = new Map<string, string>();
   private checkedAt = 0;
+  /** When a read someone waited on last finished: the clock's own reads give Claude and Codex only kept readings. */
+  private askedAt = 0;
   /** The last runtime event of any turn: while turns run, usage is kept five minutes fresh (limit-poll.ts). */
   private lastTurnAt = -Infinity;
   /** Reads in a row that failed: a quiet home retries them sooner than its hourly read (limit-poll.ts). */
@@ -226,7 +228,7 @@ export class LimitResetClock {
 
   /** Something would go to a backup for a limit remembered here: usage is read again soon, at most every LIMIT_RECHECK_MS. */
   recheck(): void {
-    void this.ensureFresh(LIMIT_RECHECK_MS, true);
+    void this.ensureFresh(LIMIT_RECHECK_MS, { background: true });
   }
 
   /** Whether only the usage meter holds this engine now, with no refusal of its own. */
@@ -332,7 +334,8 @@ export class LimitResetClock {
     this.soon.unref?.();
   }
 
-  noteUsage(report: PlanUsageReport): void {
+  /** `background`: the clock's own read, made of kept readings for Claude and Codex. */
+  noteUsage(report: PlanUsageReport, background = false): void {
     const next = new Map<string, EngineLimit>();
     const fetchedAt = Date.parse(report.fetchedAt);
     let released = false;
@@ -359,6 +362,7 @@ export class LimitResetClock {
     if (released) this.saveHolds();
     this.usage = next;
     this.checkedAt = this.now();
+    if (!background) this.askedAt = this.checkedAt;
     this.options.onChange?.();
   }
 
@@ -387,10 +391,12 @@ export class LimitResetClock {
     return true;
   }
 
-  /** Reads usage again when what is known is older than `maxAgeMs`; one read at a time. */
-  async ensureFresh(maxAgeMs = LIMIT_POLL_MS, background = false): Promise<void> {
-    if (this.now() - this.checkedAt < maxAgeMs) return;
-    await this.refresh(false, background);
+  /** Reads usage again when what is known is older than `maxAgeMs`; one read at a time. `refresh` (Check again) takes a
+   * CLI's reading again too, unless it is moments old. */
+  async ensureFresh(maxAgeMs = LIMIT_POLL_MS, how: { background?: boolean; refresh?: boolean } = {}): Promise<void> {
+    const background = how.background === true;
+    if (this.now() - (background ? this.checkedAt : this.askedAt) < maxAgeMs) return;
+    await this.refresh(how.refresh === true, background);
   }
 
   /** A read someone waits on does not settle for a background one running, whose engines may only give kept readings. */
@@ -408,9 +414,10 @@ export class LimitResetClock {
         const report = await this.load(accounts, force, background);
         // No account answered (offline, a laptop just woke): a quiet home tries again in minutes, not in an hour.
         this.failures = report.providers.length && report.providers.every((row) => !row.ok) ? this.failures + 1 : 0;
-        this.noteUsage(report);
+        this.noteUsage(report, background);
       } catch {
         this.checkedAt = this.now();
+        if (!background) this.askedAt = this.checkedAt;
         this.failures += 1;
       }
     })().finally(() => {

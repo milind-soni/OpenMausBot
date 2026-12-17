@@ -112,8 +112,11 @@ describe("Codex account identity", () => {
     expectStopped();
   });
 
-  it("reads no rate limits from a CLI without the method or with no home, and fails on one that does not answer", async () => {
+  it("reads no rate limits from a CLI without the method, an API-key login or no home, and fails on a failed fetch or no answer", async () => {
     expect(await readCodexRateLimits(FAKE_CLI, env({ FAKE_CODEX_RATE_LIMITS: "unsupported" }))).toBeNull();
+    expectStopped();
+    expect(await readCodexRateLimits(FAKE_CLI, env({ FAKE_CODEX_RATE_LIMITS: "api-key" }))).toBeNull();
+    await expect(readCodexRateLimits(FAKE_CLI, env({ FAKE_CODEX_RATE_LIMITS: "failed" }))).rejects.toThrow();
     expectStopped();
     expect(await readCodexRateLimits(FAKE_CLI, { HOME: home, CODEX_HOME: "relative" })).toBeNull();
     await expect(readCodexRateLimits(FAKE_CLI, env({ FAKE_CODEX_RATE_LIMITS: "hang" }), 1_000)).rejects.toThrow();

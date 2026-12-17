@@ -112,6 +112,12 @@ export interface PlanUsageDeps {
   antigravity?: (account: PlanAccount) => Promise<unknown>;
   /** Where OpenCode's saved key is looked up besides the account's own environment. */
   env?: NodeJS.ProcessEnv;
+  /** A manual Refresh: a Claude account known signed out whose CLI reads its plan is signed in again (`renewed`, with
+   * when that reading was taken); one whose CLI still reads none shows CLAUDE_ACCESS_EXPIRED. */
+  signIn?: {
+    signedOut(id: string): boolean;
+    renewed(id: string, checkedSince: number): void | Promise<void>;
+  };
 }
 
 const PROVIDER_TIMEOUT_MS = 8_000;
@@ -125,6 +131,7 @@ const CLI_READING_KEPT_MS = 60 * 60_000;
 const MONTHLY_SPEND = "Monthly spend";
 const EXTRA_USAGE = "Extra Usage";
 const NOT_READ_YET = "Usage has not been read yet";
+const CLAUDE_ACCESS_EXPIRED = "claude_access_expired";
 
 // OpenCode Go's own allowance: the rolling window, the weekly one and the month's, as the CLI reads them.
 const OPENCODE_GO_USAGE_URL = "https://opencode.ai/zen/go/v1/usage";
@@ -288,6 +295,7 @@ export async function loadPlanUsage(input: {
   refresh?: boolean;
   background?: boolean;
   cli?: PlanUsageCli;
+  signIn?: PlanUsageDeps["signIn"];
   now?: number;
   fetch?: PlanFetch;
   env?: NodeJS.ProcessEnv;
@@ -310,6 +318,7 @@ export async function loadPlanUsage(input: {
     refresh: input.refresh,
     background: input.background,
     env: input.env,
+    signIn: input.signIn,
     antigravity: input.antigravity ?? ((account) => readAntigravityUsage(account.id, account.cli, { ...(input.env ?? process.env), ...account.environment })),
   });
   cachedReport = { at: now, key, accounts: new Set(input.accounts.map((account) => planUsageCacheKey([account]))), background: input.background === true, report };
@@ -606,6 +615,7 @@ async function fetchProvider(account: PlanAccount, deps: PlanUsageDeps, now: num
     return key ? fetchOpenCode(account, key, deps).catch(() => errorRow(account, couldNotReach("opencode"))) : null;
   }
   if (!deps.cli) return null;
+  const signedOut = account.driver === "claude" && deps.signIn?.signedOut(account.id) === true;
   let reading: CliReading | null;
   try {
     reading = await cliReading(account, deps.cli, deps, now);
@@ -614,6 +624,10 @@ async function fetchProvider(account: PlanAccount, deps: PlanUsageDeps, now: num
   }
   if (!reading) return errorRow(account, NOT_READ_YET);
   const row = account.driver === "claude" ? claudeRow(account, reading.body) : codexRow(account, reading.body);
+  if (signedOut) {
+    if (!row?.ok) return errorRow(account, CLAUDE_ACCESS_EXPIRED);
+    await deps.signIn!.renewed(account.id, reading.at);
+  }
   return row && reading.at < now ? { ...row, fetchedAt: new Date(reading.at).toISOString() } : row;
 }
 
