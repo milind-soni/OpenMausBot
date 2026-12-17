@@ -950,6 +950,7 @@
   "chat.openProfile": "एजेंट की प्रोफ़ाइल खोलें",
   "chat.openProfileAria": "{name} की प्रोफ़ाइल खोलें",
   "chat.showConversations": "{name} के साथ सभी बातचीत देखें",
+  "chat.markDone": "पूरा हुआ चिह्नित करें",
   "chat.find": "बातचीत में खोजें",
   "chat.findShortcut": "बातचीत में खोजें (⌘F)",
   "chat.stop": "रोकें",

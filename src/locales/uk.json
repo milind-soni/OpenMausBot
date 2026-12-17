@@ -1089,6 +1089,7 @@
   "chat.openProfile": "Відкрити профіль агента",
   "chat.openProfileAria": "Відкрити профіль {name}",
   "chat.showConversations": "Показати розмови з {name}",
+  "chat.markDone": "Позначити як виконане",
   "chat.find": "Знайти в розмові",
   "chat.findShortcut": "Знайти в розмові (⌘F)",
   "chat.stop": "Стоп",

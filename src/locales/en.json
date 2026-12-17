@@ -3404,6 +3404,7 @@
   "chat.openProfileAria": "Open {name}'s profile",
   "chat.showConversations": "Show {name}'s conversations",
   "chat.aboutBot": "About {name}",
+  "chat.markDone": "Mark done",
   "chat.find": "Find in conversation",
   "chat.findShortcut": "Find in conversation (⌘F)",
   "chat.stop": "Stop",

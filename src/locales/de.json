@@ -1194,6 +1194,7 @@
   "chat.openProfile": "Agentenprofil öffnen",
   "chat.openProfileAria": "Profil von {name} öffnen",
   "chat.showConversations": "Unterhaltungen mit {name} anzeigen",
+  "chat.markDone": "Als erledigt markieren",
   "chat.find": "In der Unterhaltung suchen",
   "chat.findShortcut": "In der Unterhaltung suchen (⌘F)",
   "chat.stop": "Stopp",
