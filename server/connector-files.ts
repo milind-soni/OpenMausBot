@@ -5,7 +5,7 @@
 // storage error the bot could not act on. Files are read before the call's checks and approval card (which lists them),
 // and uploaded only after its last check, right before it goes out.
 import { createHash } from "node:crypto";
-import { realpath, stat } from "node:fs/promises";
+import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -162,12 +162,11 @@ function storedUpload(path: string, cited: BotFileScope["cited"]): string {
   return cited?.boxed && dirname(resolve(path)) === resolve(cited.boxed) ? join(cited.store, basename(path)) : path;
 }
 
-/** The name `canonical` was attached with, when it is an upload the person cited in this conversation (BotFileScope.cited). */
-async function citedName(canonical: string, cited: BotFileScope["cited"]): Promise<string | null> {
+/** How the person cited `canonical` in this conversation (BotFileScope.cited), or null when they did not. */
+async function citation(canonical: string, cited: BotFileScope["cited"]) {
   if (!cited || dirname(canonical) !== await real(cited.store) || !cited.ours(basename(canonical))) return null;
   const files = await Promise.all(cited.files.map(async (file) => ({ ...file, path: await real(file.path) })));
-  const cite = files.find((file) => file.path === canonical), stored = await stat(canonical).catch(() => null);
-  return cite && stored && Math.floor(stored.mtimeMs) <= cite.at ? cite.name : null;
+  return files.find((file) => file.path === canonical) ?? null;
 }
 
 /** The bot's file at `path`, read through the chat file-link resolver (realpath containment, no-follow, secret folders,
@@ -176,8 +175,8 @@ export async function openBotFile(path: string, scope: BotFileScope): Promise<Op
   const target = storedUpload((scope.guest ? guestWorkspaceToHost(path, scope.guest.root, scope.guest.host) : null) ?? path, scope.cited);
   const canonical = await real(target);
   const attachments = (await Promise.all(scope.attachments.map(real))).filter((one): one is string => one !== null);
-  const named = canonical !== null && !attachments.includes(canonical) ? await citedName(canonical, scope.cited) : null;
-  const attached = canonical !== null && (attachments.includes(canonical) || named !== null);
+  const cite = canonical !== null && !attachments.includes(canonical) ? await citation(canonical, scope.cited) : null;
+  const attached = canonical !== null && (attachments.includes(canonical) || cite !== null);
   const roots = attached ? [dirname(canonical)] : scope.guest ? [scope.guest.host, ...scope.roots] : scope.roots;
   let file: OpenedMessageFile;
   try {
@@ -200,7 +199,9 @@ export async function openBotFile(path: string, scope: BotFileScope): Promise<Op
       || (!ownAppFolder && home !== null && within(home, file.path) && hiddenBelow(home, file.path))) {
       throw new Error(SENSITIVE);
     }
-    return { name: named ?? file.name, mime: file.mime, bytes: await file.handle.readFile() };
+    // Asked of the open file, not its path: another file can take a cleared upload's name at any moment before this.
+    if (cite && Math.floor((await file.handle.stat()).mtimeMs) > cite.at) return null;
+    return { name: cite?.name ?? file.name, mime: file.mime, bytes: await file.handle.readFile() };
   } finally {
     await file.handle.close().catch(() => undefined);
   }

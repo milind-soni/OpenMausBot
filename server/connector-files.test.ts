@@ -12,6 +12,21 @@ import {
 import { UploadServiceOutdatedError } from "./composio-files.ts";
 import { outboundCard } from "./outbound-requests.ts";
 
+/** Runs once, right before the next file is opened: the moment between a check and the read. */
+const beforeOpen = vi.hoisted(() => ({ run: null as null | (() => void) }));
+vi.mock("./message-file.ts", async (original) => {
+  const real = await original<typeof import("./message-file.ts")>();
+  return {
+    ...real,
+    openMessageFile: (...args: Parameters<typeof real.openMessageFile>) => {
+      const run = beforeOpen.run;
+      beforeOpen.run = null;
+      run?.();
+      return real.openMessageFile(...args);
+    },
+  };
+});
+
 const call = <A,>(name: string, args: A, id = 1) => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } });
 const multi = (...tools: Array<{ tool_slug: string; arguments: any }>) => call("COMPOSIO_MULTI_EXECUTE_TOOL", { tools });
 const report = new TextEncoder().encode("%PDF-1.4 quarterly report");
@@ -266,15 +281,31 @@ describe("which files a bot may send", () => {
       await expect(open(upload, chat(store, [...messages, { role: "user", at: Date.now() + 1_000, text: tag(upload) }]))).resolves.toBeNull();
     });
 
-    it("takes a cited path only for a file directly in the attachment store, never through a link out of it", async () => {
+    it("refuses a file that takes a cited upload's name between the check and the read", async () => {
+      const store = join(dir(), "attachments"), upload = put(join(store, "upload.pdf"));
+      const said = Date.now() - 60 * 60_000;
+      utimesSync(upload, new Date(said - 5_000), new Date(said - 5_000));
+      const turn = chat(store, [{ role: "user", at: said, text: tag(upload) }]);
+      beforeOpen.run = () => { rmSync(upload); put(upload); };
+      await expect(open(upload, turn)).resolves.toBeNull();
+    });
+
+    it("takes a cited path only for a file directly in the attachment store", async () => {
       const data = dir(), store = join(data, "attachments"), outside = put(join(dir(), "outside.pdf"));
       put(join(data, "beside.pdf"));
       put(join(store, "nested", "deeper.pdf"));
-      const link = join(store, "linked.pdf");
-      symlinkSync(outside, link);
-      const cited = [outside, join(store, "..", "beside.pdf"), join(store, "nested", "deeper.pdf"), link];
+      const cited = [outside, join(store, "..", "beside.pdf"), join(store, "nested", "deeper.pdf")];
       const turn = chat(store, cited.map((path) => ({ role: "user" as const, text: tag(path) })));
       for (const path of cited) await expect(open(path, turn)).resolves.toBeNull();
+    });
+
+    // Creating a file symlink needs a privilege Windows runners may not have.
+    it.skipIf(process.platform === "win32")("never takes a cited upload through a link out of the attachment store", async () => {
+      const store = join(dir(), "attachments"), outside = put(join(dir(), "outside.pdf"));
+      mkdirSync(store, { recursive: true });
+      const link = join(store, "linked.pdf");
+      symlinkSync(outside, link);
+      await expect(open(link, chat(store, [{ role: "user", text: tag(link) }]))).resolves.toBeNull();
     });
 
     it("grants nothing for a tag the person did not type here: a bot's, another bot's post, one sent through the API", async () => {

@@ -1,6 +1,6 @@
 // Who uploaded a file to attachments/: the file's uploader alone may discard it before it is sent, and on a Team Cloud a
 // member's uploads are kept in people/<person>/uploads.json, so the ones nothing uses go when they leave.
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 import { writeFileAtomic } from "../atomic.ts";
@@ -46,33 +46,50 @@ export function createUploadOwners(dataDir: string) {
   };
 }
 
-/** Who uploaded each stored file, as the `sender.id` their messages carry. An `<attached-file>` tag is text anyone can
- * type, so it hands a file to a connected app only from the person who uploaded it (server/connector-files.ts). Kept on
- * disk, so that holds after a restart. A file with no record is nobody's. */
-export function createUploadSenders(dataDir: string) {
+/** Who uploaded each file in `storeDir`, as the `sender.id` their messages carry. An `<attached-file>` tag is text anyone
+ * can type, so it hands a file to a connected app only from the person who uploaded it (server/connector-files.ts). Kept
+ * on disk, so that holds after a restart. A record is about one file: it keeps that file's time, so another file that
+ * later takes the name is nobody's until its own uploader is noted. A file with no record is nobody's. */
+export function createUploadSenders(dataDir: string, storeDir: string) {
   const file = join(dataDir, SENDERS);
-  let known: Map<string, string> | undefined;
+  const savedAt = (name: string) => {
+    try { return statSync(join(storeDir, name)).mtimeMs; } catch { return undefined; }
+  };
+  let known: Map<string, [who: string, at: number]> | undefined;
   const load = () => {
     if (known) return known;
     known = new Map();
     try {
       const saved: unknown = JSON.parse(readFileSync(file, "utf8"));
-      if (saved && typeof saved === "object") for (const [name, who] of Object.entries(saved)) if (typeof who === "string") known.set(name, who);
+      if (saved && typeof saved === "object") {
+        for (const [name, entry] of Object.entries(saved)) {
+          if (Array.isArray(entry) && typeof entry[0] === "string" && typeof entry[1] === "number") known.set(name, [entry[0], entry[1]]);
+        }
+      }
     } catch { /* none yet */ }
     return known;
   };
   return {
-    /** The first uploader of a name keeps it. `sender` is absent when this uploader's messages name nobody. */
+    /** The first uploader of a file keeps it. `sender` is absent when this uploader's messages name nobody. Never throws:
+     * the upload itself has succeeded, and only sending it on by its tag depends on this. */
     note(name: string, sender: string | undefined): void {
-      const all = load();
-      if (all.has(name)) return;
-      all.set(name, sender ?? UNNAMED);
-      if (all.size > MAX_SENDERS) all.delete(all.keys().next().value!);
-      writeFileAtomic(file, JSON.stringify(Object.fromEntries(all)), { mode: 0o600 });
+      const all = load(), at = savedAt(name);
+      if (at === undefined || all.get(name)?.[1] === at) return;
+      const next = new Map(all);
+      next.delete(name);
+      next.set(name, [sender ?? UNNAMED, at]);
+      if (next.size > MAX_SENDERS) next.delete(next.keys().next().value!);
+      try {
+        writeFileAtomic(file, JSON.stringify(Object.fromEntries(next)), { mode: 0o600 });
+        known = next;
+      } catch (error) {
+        console.warn(`could not record who uploaded ${name}: ${error instanceof Error ? error.message : String(error)}`);
+      }
     },
     sent(name: string, message: Pick<Message, "sender">): boolean {
-      const who = load().get(name);
-      return who !== undefined && (message.sender ? message.sender.id === who : who === UNNAMED);
+      const entry = load().get(name);
+      if (!entry || entry[1] !== savedAt(name)) return false;
+      return message.sender ? message.sender.id === entry[0] : entry[0] === UNNAMED;
     },
   };
 }
