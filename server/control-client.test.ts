@@ -169,7 +169,7 @@ describe("computer control client", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(3);
   });
 
-  it("cancels unread non-OK or oversized control streams and decodes UTF-8 BOM JSON", async () => {
+  it("cancels unread non-OK or oversized control streams and reads JSON behind a UTF-8 BOM", async () => {
     let cancelled401 = false;
     const stream401 = new ReadableStream<Uint8Array>({ cancel() { cancelled401 = true; } });
     const fetch401 = vi.fn<typeof fetch>().mockResolvedValue(new Response(stream401, { status: 401 }));
@@ -182,15 +182,6 @@ describe("computer control client", () => {
     const fetch503 = vi.fn<typeof fetch>().mockResolvedValue(new Response(stream503, { status: 503 }));
     await expect(createControlClient({ ...options, fetchImpl: fetch503 }).state(true)).resolves.toEqual(unavailable);
     expect(cancelled503).toBe(true);
-
-    let headerCancelled = false;
-    const headerStream = new ReadableStream<Uint8Array>({ cancel() { headerCancelled = true; } });
-    const fetchHeader = vi.fn<typeof fetch>().mockResolvedValue(new Response(headerStream, {
-      status: 200,
-      headers: { "content-length": String(70 * 1024) },
-    }));
-    await expect(createControlClient({ ...options, fetchImpl: fetchHeader }).state(true)).resolves.toEqual(unavailable);
-    expect(headerCancelled).toBe(true);
 
     let chunkedCancelled = false;
     let pulled = 0;

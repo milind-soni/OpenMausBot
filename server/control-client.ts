@@ -1,5 +1,6 @@
 // Fails closed once configured: an unanswered check must never read as "the person released control", nor as "a person
 // took control", whose text is reserved for the harness saying a person holds the computer.
+import { readBoundedJson } from "./drivers/openai-chat-fetch.ts";
 
 /** Under the 60 seconds an engine may give one tool call (Codex's default), with room for the action itself. */
 export const CONTROL_WAIT_MS = 45_000;
@@ -7,58 +8,9 @@ export const CONTROL_WAIT_MS = 45_000;
 export const CONTROL_ACT_WITHIN_MS = 5_000;
 /** Past the harness's longest answer, so a check it still legitimately holds is never cut off and misread. */
 const READ_TIMEOUT_MS = CONTROL_WAIT_MS + 10_000;
+/** The harness answers a few small fields; a reply past this is not one, and is never buffered whole. */
 const MAX_CONTROL_RESPONSE_BYTES = 64 * 1024;
 const WAIT_WORDS = `${CONTROL_WAIT_MS / 1000} seconds`;
-
-function cancelResponseBody(response: Response): void {
-  void response.body?.cancel?.().catch(() => {});
-}
-
-async function readBoundedJson(response: Response, maxBytes: number): Promise<unknown> {
-  const lenHeader = response.headers?.get("content-length");
-  const contentLength = lenHeader != null ? Number(lenHeader) : NaN;
-  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
-    cancelResponseBody(response);
-    return null;
-  }
-
-  try {
-    if (response.body) {
-      const reader = response.body.getReader();
-      const chunks: Uint8Array[] = [];
-      let total = 0;
-      try {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (!value?.byteLength) continue;
-          total += value.byteLength;
-          if (total > maxBytes) {
-            await reader.cancel().catch(() => {});
-            return null;
-          }
-          chunks.push(value);
-        }
-      } finally {
-        reader.releaseLock();
-      }
-      const buffer = new Uint8Array(total);
-      let offset = 0;
-      for (const chunk of chunks) {
-        buffer.set(chunk, offset);
-        offset += chunk.byteLength;
-      }
-      const text = new TextDecoder().decode(buffer).replace(/^\uFEFF/, "");
-      return JSON.parse(text) as unknown;
-    }
-
-    const text = await response.text();
-    if (new TextEncoder().encode(text).byteLength > maxBytes) return null;
-    return JSON.parse(text.replace(/^\uFEFF/, "")) as unknown;
-  } catch {
-    return null;
-  }
-}
 
 /** Only while a person holds the computer (the harness marks it `reason: "person"`). */
 export const CONTROL_REFUSAL_PLAIN =
@@ -148,15 +100,13 @@ export function createControlClient(options?: {
         target = withCall.href;
       }
       const res = await fetchImpl(target, { headers, signal: AbortSignal.timeout(timeoutMs) });
-      if (res.status === 401) {
-        cancelResponseBody(res);
-        return TURN_ENDED;
+      if (res.status === 401 || !res.ok) {
+        // Nothing in the body is read, so it is not left holding the connection.
+        void res.body?.cancel().catch(() => {});
+        return res.status === 401 ? TURN_ENDED : UNCONFIRMED;
       }
-      if (!res.ok) {
-        cancelResponseBody(res);
-        return UNCONFIRMED;
-      }
-      const body = await readBoundedJson(res, MAX_CONTROL_RESPONSE_BYTES) as {
+      // Too large, cut off or not JSON reads as no answer: the check fails closed.
+      const body = await readBoundedJson(res, MAX_CONTROL_RESPONSE_BYTES).catch(() => null) as {
         held?: unknown;
         helpOpen?: unknown;
         reason?: unknown;
