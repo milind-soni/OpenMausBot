@@ -66,10 +66,84 @@ function* jwtSpans(text: string): Generator<[number, number]> {
     from = third;
   }
 }
-function maskJwts(text: string): string {
-  let out = "", last = 0;
-  for (const [start, end] of jwtSpans(text)) { out += text.slice(last, start) + mask(text.slice(start, end)); last = end; }
-  return last === 0 ? text : out + text.slice(last);
+// One replacement over one snapshot of the text: a span to mask, or (for a
+// private key block) a prebuilt replacement that keeps the BEGIN and END lines.
+interface Edit { start: number; end: number; replacement?: string; }
+
+/** Value spans of `group` for every match of `re` against one snapshot of the
+ * text. Collecting on a snapshot is what keeps overlapping credentials from
+ * breaking each other: no pass mutates the text a later pattern reads, so a
+ * mask inserted around an inner token can never break the outer pattern. The
+ * value is the match's last stretch of value characters (at most a quote or
+ * an `@` follows it), so finding it from the end cannot land on the lead. */
+function maskEdits(text: string, re: RegExp, group: number): Edit[] {
+  const edits: Edit[] = [];
+  re.lastIndex = 0;
+  for (let m: RegExpExecArray | null; (m = re.exec(text)); ) {
+    const value = m[group] ?? "";
+    if (value) {
+      const start = m.index + m[0].lastIndexOf(value);
+      edits.push({ start, end: start + value.length });
+    }
+    if (m.index === re.lastIndex) re.lastIndex += 1;
+  }
+  return edits;
+}
+
+function pemEdits(text: string, openEnd: boolean): Edit[] {
+  const edits: Edit[] = [];
+  for (PEM_BEGIN.lastIndex = 0; ;) {
+    const begin = PEM_BEGIN.exec(text);
+    if (!begin) break;
+    PEM_END.lastIndex = PEM_BEGIN.lastIndex;
+    const end = PEM_END.exec(text);
+    if (!end) {
+      if (openEnd) edits.push({ start: begin.index, end: text.length, replacement: `${begin[0]}\n${mask(text.slice(PEM_BEGIN.lastIndex).trim())}` });
+      break;
+    }
+    edits.push({ start: begin.index, end: PEM_END.lastIndex, replacement: `${begin[0]}\n${mask(text.slice(PEM_BEGIN.lastIndex, end.index).trim())}\n${end[0]}` });
+    PEM_BEGIN.lastIndex = PEM_END.lastIndex;
+  }
+  return edits;
+}
+
+/** Merge the edits and apply them in a single pass. Overlapping value spans
+ * become one, so the whole union is masked and no opening around an inner
+ * token stands; a private key block takes precedence (a span that crosses it
+ * is dropped, since the block's own mask covers its body); spans that merely
+ * touch merge too, and touching secrets are still all masked. */
+function applyEdits(text: string, edits: Edit[]): string {
+  const pem = edits.filter((e) => e.replacement !== undefined);
+  const sorted = edits
+    .filter((e) => e.replacement === undefined)
+    .map((e) => [e.start, e.end] as [number, number])
+    .sort((a, b) => a[0] - b[0]);
+  const merged: Array<[number, number]> = [];
+  for (const [start, end] of sorted) {
+    const last = merged[merged.length - 1];
+    if (last && start <= last[1]) last[1] = Math.max(last[1], end);
+    else merged.push([start, end]);
+  }
+  const kept = merged.filter(([start, end]) => !pem.some((p) => start < p.end && end > p.start));
+  let out = "", at = 0;
+  for (const e of [...pem, ...kept.map(([start, end]): Edit => ({ start, end }))].sort((a, b) => a.start - b.start)) {
+    out += text.slice(at, e.start) + (e.replacement ?? mask(text.slice(e.start, e.end)));
+    at = e.end;
+  }
+  return at === 0 ? text : out + text.slice(at);
+}
+
+function redact(text: string, openEnd: boolean): string {
+  const edits: Edit[] = pemEdits(text, openEnd);
+  for (const re of KEY_PREFIXES) edits.push(...maskEdits(text, re, 0));
+  for (const [start, end] of jwtSpans(text)) edits.push({ start, end });
+  edits.push(...maskEdits(text, BEARER, 2));
+  edits.push(...maskEdits(text, BASIC_AUTH, 2));
+  edits.push(...maskEdits(text, KEY_VALUE, 4));
+  edits.push(...maskEdits(text, KEY_SUFFIX_ASSIGNMENT, 4));
+  edits.push(...maskEdits(text, SECRET_FLAG, 3));
+  edits.push(...maskEdits(text, URL_USERINFO, 2));
+  return applyEdits(text, edits);
 }
 
 // A private key block: its BEGIN line, the body up to the first END line after it, and that END line. Found by a scan for
@@ -88,25 +162,6 @@ const QUOTED_VALUE = /(["'])([A-Za-z0-9._~+/=-]{8,})$/;
 const KEY_VALUE_TAIL = /(?<![A-Za-z0-9])(?:api[_-]?key|apikey|secret|token|password|passwd|authorization|auth[_-]?token|access[_-]?key|private[_-]?key)s?(\s*[=:]\s*)$/i;
 const KEY_SUFFIX_TAIL = /(?:[_-]key)s?\s*=$/i;
 const SECRET_FLAG_TAIL = /--(?:token|password|passwd|api-key|apikey|secret|access-key|auth-token)(?:=|\s+)$/i;
-/** `openEnd` masks a block whose END line is past the end of a text the caller cut short, up to that end, in place
- * of leaving the BEGIN line and a body of key material standing. */
-function maskPemBlocks(text: string, openEnd = false): string {
-  let out = "", last = 0;
-  for (PEM_BEGIN.lastIndex = 0; ;) {
-    const begin = PEM_BEGIN.exec(text);
-    if (!begin) break;
-    PEM_END.lastIndex = PEM_BEGIN.lastIndex;
-    const end = PEM_END.exec(text);
-    if (!end) {
-      if (openEnd) { out += `${text.slice(last, begin.index)}${begin[0]}\n${mask(text.slice(PEM_BEGIN.lastIndex).trim())}`; last = text.length; }
-      break;
-    }
-    out += `${text.slice(last, begin.index)}${begin[0]}\n${mask(text.slice(PEM_BEGIN.lastIndex, end.index).trim())}\n${end[0]}`;
-    last = PEM_END.lastIndex;
-    PEM_BEGIN.lastIndex = last;
-  }
-  return last === 0 ? text : out + text.slice(last);
-}
 
 /** Only shapes that are unmistakably a credential (a provider's key prefix, a private key block), never a name or a
  * placeholder: text holding one is a credential store, not instructions. */
@@ -170,20 +225,6 @@ export function scrubHeldSecrets(text: string, botId?: string): string {
   const viewers: Array<string | undefined> = botId ? [...new Set([botId, ...heldSecretMates(botId)])] : [undefined];
   let out = text;
   for (const scrub of heldSecretScrubbers) for (const viewer of viewers) out = scrub(out, viewer);
-  return out;
-}
-
-function redact(text: string, openEnd: boolean): string {
-  let out = text;
-  out = maskPemBlocks(out, openEnd);
-  for (const re of KEY_PREFIXES) out = out.replace(re, (m) => mask(m));
-  out = maskJwts(out);
-  out = out.replace(BEARER, (_m, lead: string, tok: string) => `${lead}${mask(tok)}`);
-  out = out.replace(BASIC_AUTH, (_m, lead: string, creds: string) => `${lead}${mask(creds)}`);
-  out = out.replace(KEY_VALUE, (_m, key: string, sep: string, quote: string, value: string) => `${key}${sep}${quote}${mask(value)}${quote}`);
-  out = out.replace(KEY_SUFFIX_ASSIGNMENT, (_m, key: string, sep: string, quote: string, value: string) => `${key}${sep}${quote}${mask(value)}${quote}`);
-  out = out.replace(SECRET_FLAG, (_m, flag: string, quote: string, value: string) => `${flag}${quote}${mask(value)}${quote}`);
-  out = out.replace(URL_USERINFO, (_m, lead: string, secret: string, at: string) => `${lead}${mask(secret)}${at}`);
   return out;
 }
 
