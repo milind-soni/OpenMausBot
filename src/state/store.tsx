@@ -655,7 +655,7 @@ export type Action =
   | { type: "cancelQueued"; botId: string; queueId: string; threadId?: string; onCancelled?: () => void }
   | { type: "steerQueued"; botId: string; queueId: string; threadId?: string; onError?: () => void; onSettled?: () => void }
   | { type: "cancelGroupQueued"; groupId: string; threadId: string; queueId: string; onCancelled?: () => void }
-  | { type: "steerGroupQueued"; groupId: string; queueId: string; threadId?: string; quiet?: boolean; onError?: () => void; onSettled?: () => void }
+  | { type: "steerGroupQueued"; groupId: string; queueId: string; threadId?: string; force?: boolean; onError?: () => void; onSettled?: () => void }
   | { type: "editMessage"; botId: string; messageId: string; text: string; threadId?: string; sendId?: string; /** Redo this step: its files go back first (server/routes/put-back-files.ts). */ redoTurnId?: string }
   | { type: "switchBranch"; botId: string; messageId: string; threadId?: string }
   | { type: "threadActive"; threadId: string; activeLeafId: string }
@@ -2563,10 +2563,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                   text: action.text,
                 });
                 // "Sending while a bot works" applies in rooms too: a fresh queue head is handed to the running
-                // turn, quietly. One that cannot steer (a message ahead of it, the turn just ended) stays queued.
+                // turn when the speaker can take it. A steer that cannot be delivered (another addressee, a
+                // message ahead of it, the turn just ended) stays queued and says why.
                 const ahead = (stateRef.current.pendingQueued[body.threadId] ?? []).some((entry) => entry.queueId !== body.queueId);
                 if (action.followUp === "steer" && !ahead) {
-                  wrapped({ type: "steerGroupQueued", groupId: action.groupId, threadId: body.threadId, queueId: body.queueId, quiet: true });
+                  wrapped({ type: "steerGroupQueued", groupId: action.groupId, threadId: body.threadId, queueId: body.queueId });
                 }
               }
             })

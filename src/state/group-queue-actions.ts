@@ -1,6 +1,7 @@
 // Room queue actions that talk to the server, kept out of the store file: cancelling a queued room message
-// and steering the queue head into the running room turn. A quiet steer (Enter in a busy room) says nothing
-// when it cannot steer: the message just stays queued.
+// and steering the queue head into the running room turn. The explicit Steer action forces an unnamed line
+// into the running speaker even when it would otherwise wait for the room's lead. A steer that cannot be
+// delivered stays queued and says why.
 import { t } from "../lib/i18n";
 
 import { api } from "./api";
@@ -32,7 +33,7 @@ export function steerGroupQueued(
 ): void {
   void api(`/api/groups/${action.groupId}/queue/${action.queueId}/steer`, {
     method: "POST",
-    body: JSON.stringify({ threadId: action.threadId }),
+    body: JSON.stringify({ threadId: action.threadId, ...(action.force ? { force: true } : {}) }),
   })
     .then((body) => {
       if (body?.steered === true && Array.isArray(body.messages) && typeof body.threadId === "string") {
@@ -42,7 +43,7 @@ export function steerGroupQueued(
         for (const queueId of body.queueIds ?? []) {
           send.dispatch({ type: "consumePendingQueued", threadId: body.threadId, queueId });
         }
-      } else if (body?.queued === true && !action.quiet) {
+      } else if (body?.queued === true) {
         const key = body.blockedBy === "addressee" ? "composer.queued.roomSteerAddressee"
           : body.blockedBy === "speaker" ? "composer.queued.roomSteerSpeaker"
             : body.blockedBy === "engine" ? "composer.queued.roomSteerEngine"
@@ -52,7 +53,7 @@ export function steerGroupQueued(
       action.onSettled?.();
     })
     .catch((error) => {
-      if (!action.quiet) send.showError(error);
+      send.showError(error);
       action.onError?.();
     });
 }

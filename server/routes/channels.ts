@@ -606,6 +606,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
     // Steers the queued head into the running room turn without interrupting it; a driver that cannot steer keeps the queue.
     m = path.match(/^\/api\/groups\/([\w-]+)\/queue\/([\w-]+)\/steer$/);
     if (m && method === "POST") {
+      const queueId = m[2];
       const body = await readBody(req);
       if (body !== null && (typeof body !== "object" || Array.isArray(body))) {
         return json(res, 400, { error: "body must be a JSON object" });
@@ -614,6 +615,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       if (threadId !== undefined && !/^[\w-]+$/.test(threadId)) {
         return json(res, 400, { error: "threadId must be a task id" });
       }
+      const force = body?.force === true;
       const group = store.group(m[1]);
       if (!group) return json(res, 404, { error: "no such room" });
       const targetThreadId = threadId ?? group.threadId;
@@ -631,8 +633,19 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       const speaker = speakerBotId ? store.bot(speakerBotId) : undefined;
       const instance = speaker ? runningTurnInstance(speaker, targetThreadId) : undefined;
       // Hold the queue atomically: the room's settle drains it or this request steers its head, never both.
-      const held = holdChannelQueue(current.id, targetThreadId, m[2]);
-      if (!held) return json(res, 404, { error: "no such queued message" });
+      const held = holdChannelQueue(current.id, targetThreadId, queueId);
+      if (!held) {
+        const waiting = channelQueueItem(current.id, queueId);
+        if (waiting && waiting.threadId === targetThreadId) {
+          const waitsItsTurn = owners.joinRefusal(auth, targetThreadId, [waiting.item.sender]);
+          if (waitsItsTurn) return json(res, 403, { error: waitsItsTurn, code: "waits_its_turn" });
+          return json(res, 200, { ok: true, queued: true, threadId: targetThreadId });
+        }
+        if (store.messagesFor(targetThreadId).some((message) => message.role === "user" && message.queueId === queueId)) {
+          return json(res, 200, { ok: true, threadId: targetThreadId });
+        }
+        return json(res, 404, { error: "no such queued message" });
+      }
       const headGroup = headChannelGroup(held.items);
       const [head] = headGroup;
       const waitsItsTurn = owners.joinRefusal(auth, targetThreadId, headGroup.map((item) => item.sender));
@@ -650,6 +663,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
           mentioned,
           leadId: roomLeadId(current.defaultResponder),
           speakerOnHandedWork: speakerOnHandedWork(targetThreadId, speaker.id),
+          force,
         }),
         engineCanSteer: Boolean(instance?.adapter.capabilities.queueing && instance.adapter.steer),
         carriesImages: !steerInput || steerInput.images.length > 0,
@@ -733,7 +747,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       }
       restoreHeldChannelQueue(held);
       if (after && !groupThreadIsWorking(after.id, targetThreadId)) drainQueuedChannelSends();
-      if (!channelQueueItem(current.id, m[2])) return json(res, 200, { ok: true, threadId: targetThreadId });
+      if (!channelQueueItem(current.id, queueId)) return json(res, 200, { ok: true, threadId: targetThreadId });
       const turnMoved = steered === "refused" && !(after && afterSpeakerBotId === speakerBotId && groupThreadIsWorking(after.id, targetThreadId));
       return json(res, 200, { ok: true, queued: true, threadId: targetThreadId, ...(turnMoved ? { blockedBy: "turn" } : {}) });
     }

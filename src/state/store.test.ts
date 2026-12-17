@@ -3102,7 +3102,12 @@ describe("restoring the open conversation", () => {
         "/api/groups/room-1/queue/q-room-engine/steer": { ok: true, queued: true, threadId: "room-thread", blockedBy: "engine" },
         "/api/bots/bot-1/queue/q-plain/steer": { ok: true, queued: true, threadId: "bot-1-thread" },
       };
-      vi.stubGlobal("fetch", (path: string) => Promise.resolve(new Response(JSON.stringify(answers[path.replace(/\?since=[^&]*$/, "")] ?? {}))));
+      const bodies: Array<{ path: string; body: unknown }> = [];
+      vi.stubGlobal("fetch", (path: string, init?: RequestInit) => {
+        const clean = path.replace(/\?since=[^&]*$/, "");
+        if (typeof init?.body === "string" && clean.endsWith("/steer")) bodies.push({ path: clean, body: JSON.parse(init.body) });
+        return Promise.resolve(new Response(JSON.stringify(answers[clean] ?? {})));
+      });
 
       const settled = vi.fn();
       flushSync(() => dispatch({ type: "steerQueued", botId: "bot-1", queueId: "q-plain", onSettled: settled }));
@@ -3128,8 +3133,9 @@ describe("restoring the open conversation", () => {
       expect(settled).toHaveBeenCalledTimes(4);
       expect(seen.notice).toMatchObject({ kind: "note", text: expect.stringContaining("Nothing was stopped"), threadId: "room-thread" });
 
-      flushSync(() => dispatch({ type: "steerGroupQueued", groupId: "room-1", queueId: "q-room-addressee", onSettled: settled }));
+      flushSync(() => dispatch({ type: "steerGroupQueued", groupId: "room-1", queueId: "q-room-addressee", force: true, onSettled: settled }));
       await settle();
+      expect(bodies.at(-1)).toEqual({ path: "/api/groups/room-1/queue/q-room-addressee/steer", body: { force: true } });
       expect(seen.notice).toMatchObject({ kind: "note", text: expect.stringContaining("for another bot"), threadId: "room-thread" });
 
       flushSync(() => dispatch({ type: "steerGroupQueued", groupId: "room-1", queueId: "q-room-engine", onSettled: settled }));
@@ -3142,13 +3148,15 @@ describe("restoring the open conversation", () => {
       stream.send(hello());
       await settle();
       const steered: string[] = [];
-      vi.stubGlobal("fetch", (path: string) => {
+      const steerBodies: unknown[] = [];
+      vi.stubGlobal("fetch", (path: string, init?: RequestInit) => {
         const clean = path.replace(/\?since=[^&]*$/, "");
         if (clean === "/api/groups/room-1/messages") {
           return Promise.resolve(new Response(JSON.stringify({ ok: true, queued: true, threadId: "room-thread", queueId: "q-fresh" })));
         }
         if (clean === "/api/groups/room-1/queue/q-fresh/steer") {
           steered.push(clean);
+          steerBodies.push(JSON.parse(String(init?.body)));
           return Promise.resolve(new Response(JSON.stringify({ ok: true, steered: true, threadId: "room-thread", messages: [], queueIds: ["q-fresh"] })));
         }
         return Promise.resolve(new Response(JSON.stringify({})));
@@ -3157,6 +3165,7 @@ describe("restoring the open conversation", () => {
       flushSync(() => dispatch({ type: "sendGroup", groupId: "room-1", text: "join in", sendId: "s-steer", followUp: "steer" }));
       await settle();
       expect(steered).toEqual(["/api/groups/room-1/queue/q-fresh/steer"]);
+      expect(steerBodies).toEqual([{ threadId: "room-thread" }]);
 
       steered.length = 0;
       flushSync(() => dispatch({ type: "sendGroup", groupId: "room-1", text: "just queue it", sendId: "s-queue", followUp: "queue" }));
@@ -3164,7 +3173,32 @@ describe("restoring the open conversation", () => {
       expect(steered).toEqual([]);
     });
 
-    it("a room's Enter steer says nothing when it cannot steer, and never reaches past a message queued ahead", async () => {
+    it("a room Enter steer that waits for another addressee says why instead of vanishing", async () => {
+      const { stream } = await boot();
+      stream.send(hello());
+      await settle();
+      flushSync(() => dispatch({ type: "select", id: "room-1" }));
+      const steerBodies: unknown[] = [];
+      vi.stubGlobal("fetch", (path: string, init?: RequestInit) => {
+        const clean = path.replace(/\?since=[^&]*$/, "");
+        if (clean === "/api/groups/room-1/messages") {
+          return Promise.resolve(new Response(JSON.stringify({ ok: true, queued: true, threadId: "room-thread", queueId: "q-addressee" })));
+        }
+        if (clean === "/api/groups/room-1/queue/q-addressee/steer") {
+          steerBodies.push(JSON.parse(String(init?.body)));
+          return Promise.resolve(new Response(JSON.stringify({ ok: true, queued: true, threadId: "room-thread", blockedBy: "addressee" })));
+        }
+        return Promise.resolve(new Response(JSON.stringify({})));
+      });
+
+      flushSync(() => dispatch({ type: "sendGroup", groupId: "room-1", text: "leave the job running", sendId: "s-addressee", followUp: "steer" }));
+      await settle();
+      expect(steerBodies).toEqual([{ threadId: "room-thread" }]);
+      expect(seen.notice).toMatchObject({ kind: "note", text: expect.stringContaining("for another bot"), threadId: "room-thread" });
+      expect(seen.pendingQueued["room-thread"]?.map((entry) => entry.queueId)).toEqual(["q-addressee"]);
+    });
+
+    it("a room's Enter steer says why it could not steer, and never reaches past a message queued ahead", async () => {
       const { stream } = await boot();
       stream.send(hello());
       await settle();
@@ -3185,9 +3219,9 @@ describe("restoring the open conversation", () => {
       flushSync(() => dispatch({ type: "sendGroup", groupId: "room-1", text: "first", sendId: "s-1", followUp: "steer" }));
       await settle();
       expect(steered).toEqual(["/api/groups/room-1/queue/q-refused/steer"]);
-      expect(seen.error).toBeFalsy();
-      expect(seen.notice).toBeNull();
+      expect(seen.error).toContain("only the first queued message can steer");
 
+      flushSync(() => dispatch({ type: "error", message: null }));
       steered.length = 0;
       queueId = "q-behind";
       flushSync(() => dispatch({ type: "sendGroup", groupId: "room-1", text: "second", sendId: "s-2", followUp: "steer" }));
