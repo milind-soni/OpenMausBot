@@ -216,8 +216,10 @@ function playStreamScript(script: StreamScript, play: { chunk(step: StreamStep, 
   orphanWatch.unref();
 }
 // `opencode auth list` as OpenCode 1.18.27 prints it: one line per stored login (OPENCODE_AUTH_CONTENT in place of the xdg
-// file), provider and kind, never a key. Answered before anything below counts a launch or spends a one-time marker.
+// file), provider and kind, never a key. Answered before anything below counts a launch or spends a one-time marker;
+// FAKE_ACP_AUTH_LIST_LOG gets a line per call.
 if (process.argv[2] === "auth" && process.argv[3] === "list") {
+  if (process.env.FAKE_ACP_AUTH_LIST_LOG) appendFileSync(process.env.FAKE_ACP_AUTH_LIST_LOG, "auth list\n");
   const home = process.env.HOME || process.env.USERPROFILE || "";
   const file = join(process.env.XDG_DATA_HOME || join(home, ".local", "share"), "opencode", "auth.json");
   let logins: Record<string, { type?: string }> = {};

@@ -690,8 +690,10 @@ process.stdin.on("data", (chunk) => {
           } });
           break;
         }
-        // As codex-cli 0.174.0 names the fixture login in $CODEX_HOME/auth.json: an API key, or a ChatGPT account (its routing id).
-        const fixture = (() => { try { return JSON.parse(readFileSync(join(process.env.CODEX_HOME ?? "", "auth.json"), "utf8")) as { auth_mode?: string; tokens?: { account_id?: string } }; } catch { return null; } })();
+        // As codex-cli 0.174.0 names the fixture login in its home's auth.json ($CODEX_HOME, else ~/.codex): an API key, or a
+        // ChatGPT account (its routing id).
+        const home = process.env.CODEX_HOME || join(process.env.HOME || process.env.USERPROFILE || "", ".codex");
+        const fixture = (() => { try { return JSON.parse(readFileSync(join(home, "auth.json"), "utf8")) as { auth_mode?: string; tokens?: { account_id?: string } }; } catch { return null; } })();
         const account = accountMode === "none" || mode === "logged-out" || (loginFile && !storedLogin()) ? null
           : loginFile ? { type: "chatgpt", email: storedLogin()!.email, planType: "pro" }
           : accountMode === "api-key" || (!accountMode && fixture?.auth_mode === "apikey") ? { type: "apiKey" }

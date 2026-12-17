@@ -31,11 +31,13 @@ describe("OpenCode's own word on its logins", () => {
   describe("asked through the CLI", () => {
     let scratch: string;
     let calls: string;
-    let cli: string;
-    const env = (extra: Record<string, string> = {}) => ({ PATH: process.env.PATH, HOME: scratch, USERPROFILE: scratch, XDG_DATA_HOME: join(scratch, "data"), OPENCODE_AUTH_CONTENT: "", ...extra });
+    const cli = FAKE_CLI;
+    const env = (extra: Record<string, string> = {}) => ({
+      PATH: process.env.PATH, HOME: scratch, USERPROFILE: scratch, XDG_DATA_HOME: join(scratch, "data"), OPENCODE_AUTH_CONTENT: "", FAKE_ACP_AUTH_LIST_LOG: calls, ...extra,
+    });
     // Synthetic fixtures: the fake CLI names them as OpenCode does; this code never reads the file.
     const signIn = (logins: object) => writeFileSync(join(scratch, "data", "opencode", "auth.json"), JSON.stringify(logins));
-    const asked = () => readFileSync(calls, "utf8").trim().split("\n").filter((line) => line === "auth list").length;
+    const asked = () => readFileSync(calls, "utf8").trim().split("\n").filter(Boolean).length;
 
     beforeEach(() => {
       scratch = mkdtempSync(join(tmpdir(), "omb-opencode-sign-ins-"));
@@ -43,8 +45,6 @@ describe("OpenCode's own word on its logins", () => {
       calls = join(scratch, "calls");
       writeFileSync(calls, "");
       chmodSync(FAKE_CLI, 0o755);
-      cli = join(scratch, "opencode");
-      writeFileSync(cli, `#!/bin/sh\necho "$*" >> '${calls}'\nexec '${FAKE_CLI}' "$@"\n`, { mode: 0o755 });
       resetOpenCodeSignIns();
     });
     afterEach(async () => { resetOpenCodeSignIns(); await removeTempDir(scratch); });
@@ -59,14 +59,15 @@ describe("OpenCode's own word on its logins", () => {
       expect(await openCodeSignIns(cli, env())).toEqual({ any: true, go: false });
       expect(await openCodeSignIns(cli, env({ OPENCODE_AUTH_CONTENT: JSON.stringify({ "opencode-go": { type: "api", key: "fixture-c" } }) }))).toEqual({ any: true, go: true });
       expect(asked()).toBe(4);
-      expect(new Set(readFileSync(calls, "utf8").trim().split("\n"))).toEqual(new Set(["--version", "auth list"]));
     });
 
-    it("tells a key rotated in place from the file it replaced, by stat alone", () => {
+    it("tells a key rotated in place from the file it replaced, by stat alone", async () => {
       const file = join(scratch, "data", "opencode", "auth.json");
       signIn({ "opencode-go": { type: "api", key: "fixture-a" } });
       utimesSync(file, 1000, 1000);
       const before = openCodeLoginsFingerprint(env());
+      // Windows stamps a file's change time from a clock that ticks about every 15.6 ms: two writes inside one tick look alike.
+      await new Promise((resolve) => setTimeout(resolve, 50));
       signIn({ "opencode-go": { type: "api", key: "fixture-b" } });
       utimesSync(file, 1000, 1000);
       expect(openCodeLoginsFingerprint(env())).not.toBe(before);
@@ -79,10 +80,10 @@ describe("OpenCode's own word on its logins", () => {
     });
 
     it("falls back to the file being there when the CLI cannot say", async () => {
-      writeFileSync(cli, "#!/bin/sh\necho 'Unknown command: auth' >&2\nexit 1\n", { mode: 0o755 });
-      expect(await openCodeSignIns(cli, env())).toEqual({ any: false, go: false });
+      const missing = join(scratch, "no-opencode-here");
+      expect(await openCodeSignIns(missing, env())).toEqual({ any: false, go: false });
       signIn({ opencode: { type: "api", key: "fixture" } });
-      expect(await openCodeSignIns(cli, env())).toEqual({ any: true, go: true });
+      expect(await openCodeSignIns(missing, env())).toEqual({ any: true, go: true });
     });
   });
 });
