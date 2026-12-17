@@ -72,7 +72,7 @@ export function rowSecondLine(doing: boolean): string {
 }
 
 export function RowRole({ role }: { role: string }) {
-  return <div data-bot-role="" title={role} className={cn("truncate text-[13px] leading-[18px] text-ink-secondary max-md:hidden", ROW_END_ROOM)}>{role}</div>;
+  return <div data-bot-role="" title={role} className="truncate text-[13px] leading-[18px] text-ink-secondary max-md:hidden">{role}</div>;
 }
 
 /** What the row's markers show, said once for a screen reader; a waiting row's preview already says it. */

@@ -15,6 +15,8 @@ const RECHECK_MS = 10_000;
 
 /** A message from the person that waits on the running turn. */
 export interface PersonWait {
+  /** Still the same run and still allowed to interrupt it. */
+  current?(): boolean;
   /** Steered into the turn, so stopping the turn would drop it: this queues it again, ahead of the queue, with `note`
    * (what was stopped, for the model; on the newest one only) after the person's words. Absent when it already waits in
    * the queue. */
@@ -95,13 +97,27 @@ export function createPersonFirst(deps: PersonFirstDeps) {
     watches.delete(threadId);
   };
 
+  const current = (wait: PersonWait) => wait.current?.() ?? true;
+
   const act = (threadId: string, watch: Watch, tool: RunningTool) => {
     watch.acted = true;
     const ran = now() - tool.at;
-    const waits = watch.waits.splice(0);
-    const noted = waits.findLast((wait) => wait.requeue);
-    for (const wait of waits) wait.requeue?.(wait === noted ? stoppedNote(tool.label, ran) : undefined);
-    void Promise.resolve().then(() => deps.stop(threadId, stoppedLine(ran, conversationLanguage(threadId)))).catch(() => {});
+    void Promise.resolve().then(() => {
+      if (watches.get(threadId) !== watch) return;
+      if (![...watch.tools.values()].includes(tool) || deps.waiting(threadId)) {
+        watch.acted = false;
+        check(threadId);
+        return;
+      }
+      const waits = watch.waits.splice(0).filter(current);
+      if (!waits.length) { watch.acted = false; return; }
+      const noted = waits.findLast((wait) => wait.requeue);
+      for (const wait of waits) {
+        if (watches.get(threadId) !== watch || !current(wait)) continue;
+        wait.requeue?.(wait === noted ? stoppedNote(tool.label, ran) : undefined);
+      }
+      if (watches.get(threadId) === watch && waits.some(current)) return deps.stop(threadId, stoppedLine(ran, conversationLanguage(threadId)));
+    }).catch(() => {});
   };
 
   /** Acts once the oldest running tool call has held a waiting message for `firstMs`, else looks again then. */
@@ -135,6 +151,7 @@ export function createPersonFirst(deps: PersonFirstDeps) {
   return {
     /** The person's own message is waiting on this thread's running turn. */
     wait(threadId: string, wait: PersonWait): void {
+      if (!current(wait)) return;
       const watch = watchOf(threadId);
       watch.waits.push(wait);
       watch.read = false;
@@ -164,7 +181,7 @@ export function createPersonFirst(deps: PersonFirstDeps) {
           watch.read = true;
           // The engine's next step reads a steered message with this result, so queueing it again would run it twice:
           // a long call after this one may still be stopped for the person, but nothing is put back in the queue.
-          watch.waits = watch.waits.map((wait): PersonWait => (wait.requeue ? {} : wait));
+          watch.waits = watch.waits.map(({ current }) => ({ current }));
           check(threadId);
           return;
         }

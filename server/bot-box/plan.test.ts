@@ -5,7 +5,7 @@ import { engineInstallRoots } from "../engine-roots.ts";
 import { githubFolders } from "../github/sign-in.ts";
 import { chatgptAccountHome } from "../drivers/codex-account-home.ts";
 import { boxEnvironment } from "./env.ts";
-import { BOX_MUTATIONS, BROWSER_ROOTS, CPU_LIST_FILES, argvPaths, bwrapArgs, planBox, taskWorkspaceIds, under, visibleInBox, type BoxAudience, type BoxMutation, type BoxRequest, type BoxSetup } from "./plan.ts";
+import { BOX_MUTATIONS, BROWSER_ROOTS, CPU_LIST_FILES, argvPaths, bwrapArgs, planBox, privateBoxPath, taskWorkspaceIds, under, visibleInBox, type BoxAudience, type BoxMutation, type BoxRequest, type BoxSetup } from "./plan.ts";
 
 const home = "/data";
 const dataDir = "/data/.openmausbot";
@@ -46,6 +46,17 @@ describe("explicit read-only grants", () => {
 });
 
 linuxBox("the box plan", () => {
+  it("does not restore a configured engine home from a private box path", () => {
+    const profile = "/tmp/hermes-existing";
+    const plan = planBox(setup(), { command: "/usr/local/bin/hermes", args: ["acp"], cwd,
+      configured: true, env: { HOME: home, HERMES_HOME: profile } });
+    expect(privateBoxPath(profile)).toBe(true);
+    expect(plan.mounts).toContainEqual({ kind: "tmpfs", target: "/tmp" });
+    expect(plan.mounts.some((mount) => mount.kind === "bind" && mount.target === profile)).toBe(false);
+    expect(privateBoxPath("/home/service/.hermes")).toBe(false);
+    expect(privateBoxPath("/tmp-storage/hermes")).toBe(false);
+  });
+
   it("shows the turn its own folders and the code, and nothing else of the data folder", () => {
     const plan = turn();
     expect(plan.botId).toBe("bot-a");

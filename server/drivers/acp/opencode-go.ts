@@ -15,7 +15,7 @@ import { OPENCODE_STANDALONE } from "./opencode-release.ts";
 import { openCodeBackgroundWork } from "./opencode-background.ts";
 import { createAcpDriver, type AccountErrorCode, type AcpConfig, type AcpSupport } from "./core.ts";
 import { offeredModels } from "./config-options.ts";
-import type { AcpRequestSteer } from "./steer.ts";
+import { SESSION_STEERING, type AcpRequestSteer } from "./steer.ts";
 import { declareTypedOpenCodeModel } from "./opencode-typed-model.ts";
 import { OPENCODE_GO_MODEL_PREFIX, typedOpenCodeModel } from "../../../shared/opencode-model-id.ts";
 import {
@@ -46,11 +46,8 @@ import {
 export { catalogFromOpenCodeSession, surveyOpenCodeEfforts } from "./opencode-probe.ts";
 export { openCodePromptUnreachedModel } from "./opencode-unreached.ts";
 
-/** OpenCode 2.3.0 has the ACP request `_session/steering` and reports it at `initialize` in `_meta.steering.supported`. */
 export const OPENCODE_STEER: AcpRequestSteer = {
-  kind: "request",
-  method: "_session/steering",
-  supported: (init) => (init as { _meta?: { steering?: { supported?: unknown } } } | null)?._meta?.steering?.supported === true,
+  ...SESSION_STEERING,
   steerImagePaths: true,
 };
 

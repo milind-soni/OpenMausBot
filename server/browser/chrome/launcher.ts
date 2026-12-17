@@ -12,7 +12,7 @@ import { augmentedPath } from "../../env-path.ts";
 import { calibrateIdentity, chromeFingerprint, loadOrCalibrateIdentity, type CalibratedIdentity } from "./calibrate.ts";
 import { needsNoSandbox, type ChromeIdentity } from "./identity.ts";
 import { installChromeForTesting, type ChromeForTestingPin, type DownloadProgress } from "./install.ts";
-import { chromeHost, installedGoogleChrome, resolveChromePlan, type ChromeEngine, type ChromeHost, type ChromePlan, type FoundChrome } from "./resolve.ts";
+import { chromeHost, installedGoogleChrome, installedMicrosoftEdge, resolveChromePlan, type ChromeEngine, type ChromeHost, type ChromePlan, type FoundChrome } from "./resolve.ts";
 import { IdentitySidecars } from "./sidecar.ts";
 import { browserLanguage, browserTimeZone, buildWindowsLauncher, languageList, launcherFiles, launcherPath, primaryScreen, windowsLauncherPath, writeLauncher, type LauncherBox, type LauncherSettings, type Screen } from "./wrapper.ts";
 import { BROWSER_CGROUP_ENV, browserCgroupDir } from "../memory-cgroup.ts";
@@ -280,10 +280,20 @@ export class ChromeLauncher implements BrowserLaunch {
     try {
       identity = await this.identityOf(chrome);
     } catch (error) {
-      if (plan.kind !== "chrome" || plan.chrome.source !== "installed" || !plan.fallback) throw error;
-      this.log(`browser: Google Chrome at ${chrome.path} could not start headless (${message(error)}); using Chrome for Testing`);
-      chrome = await this.download(plan.fallback);
-      identity = await this.identityOf(chrome);
+      if (plan.kind !== "chrome" || plan.chrome.source !== "installed") throw error;
+      if (plan.fallback) {
+        this.log(`browser: Google Chrome at ${chrome.path} could not start headless (${message(error)}); using Chrome for Testing`);
+        chrome = await this.download(plan.fallback);
+        identity = await this.identityOf(chrome);
+      } else if (this.options.platform === "win32") {
+        const edge = installedMicrosoftEdge(this.host);
+        if (!edge || edge.toLowerCase() === chrome.path.toLowerCase()) throw error;
+        this.log(`browser: Google Chrome at ${chrome.path} could not start headless (${message(error)}); trying Microsoft Edge`);
+        chrome = { path: edge, source: "installed" };
+        identity = await this.identityOf(chrome);
+      } else {
+        throw error;
+      }
     }
     const { env, platform } = this.options;
     let launcher: LauncherSettings | undefined;
@@ -374,7 +384,8 @@ export class ChromeLauncher implements BrowserLaunch {
 
 function product(chrome: FoundChrome, identity?: ChromeIdentity): string {
   if (identity?.userAgentMetadata.brands.some(({ brand }) => brand === "Google Chrome")) return "Google Chrome";
-  if (chrome.source === "installed") return "Google Chrome";
+  if (identity?.userAgentMetadata.brands.some(({ brand }) => brand === "Microsoft Edge")) return "Microsoft Edge";
+  if (chrome.source === "installed") return /msedge\.exe$/iu.test(chrome.path) ? "Microsoft Edge" : "Google Chrome";
   return chrome.source === "downloaded" || /for Testing|chrome-(?:linux|mac|win)/iu.test(chrome.path) ? "Chrome for Testing" : "Chromium";
 }
 
