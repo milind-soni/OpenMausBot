@@ -96,7 +96,7 @@ const replies = (text: string): Script => (fake, _botId, _prompt, opts) => {
   }, 30);
 };
 
-async function harness(script: Script, options: { waitMs?: number; full?: boolean; included?: () => boolean; noConfine?: boolean; owner?: { available(): boolean } } = {}) {
+async function harness(script: Script, options: { awaitingTeammates?: (thread: string) => boolean; waitMs?: number; full?: boolean; included?: () => boolean; noConfine?: boolean; owner?: { available(): boolean } } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "omb-bot-api-host-"));
   dirs.push(dir);
   const fake = fakeStore();
@@ -106,6 +106,7 @@ async function harness(script: Script, options: { waitMs?: number; full?: boolea
   const host = createBotApiHost({
     store: fake.store,
     manager,
+    awaitingTeammates: options.awaitingTeammates,
     waitMs: options.waitMs ?? 5_000,
     startTurn: async (botId, prompt, opts) => {
       turns.push({ botId, prompt, opts });
@@ -630,6 +631,35 @@ describe("the Bot API door on the webhook receiver", () => {
 });
 
 describe("a key that acts as the owner", () => {
+  it("returns the stalled owner thread and keeps delegated work pending until its reply", async () => {
+    let waiting = "";
+    let allowed = true;
+    const h = await harness((_fake, _bot, prompt, opts) => {
+      if (prompt.includes("revoke during turn")) allowed = false;
+      waiting = opts.threadId;
+      opts.onSettled({ ok: false, text: "private diagnostic", stalled: !prompt.includes("ordinary failure") });
+    }, { owner: { available: () => allowed }, awaitingTeammates: thread => thread === waiting });
+    const key = (await h.app("POST", "/api/bots/b1/bot-api", { enabled: true })).body.key as string;
+    const failed = { status: 502, body: { error: expect.stringMatching(/could not answer/) } };
+    expect(await h.call("b1", key, { message: "Fenced" })).toEqual(failed);
+    await h.app("POST", "/api/bots/b1/bot-api/acts-as-owner", { enabled: true });
+    expect(await h.call("b1", key, { message: "ordinary failure" })).toEqual(failed);
+    const stalled = await h.call("b1", key, { message: "Delegate" });
+    const thread = waiting;
+    expect(stalled).toEqual({ status: 502, body: { ...failed.body, thread } });
+    expect(JSON.stringify(stalled)).not.toContain("private diagnostic");
+    const read = () => h.call("b1", key, undefined, { method: "GET", query: "?thread=" + thread });
+    const body = { thread, status: "working" };
+    expect(await read()).toEqual({ status: 202, body });
+    expect(await h.call("b1", key, { message: "Again", thread })).toEqual({ status: 409, body });
+    expect(h.turns).toHaveLength(3);
+    h.fake.store.appendMessage(thread, { role: "bot", kind: "text", text: "Finished" });
+    waiting = "";
+    expect(await read()).toEqual({ status: 200, body: { thread, reply: "Finished" } });
+    expect(await h.call("b1", key, { message: "revoke during turn" })).toEqual(failed);
+    expect((await read()).status).toBe(403);
+  });
+
   it("is off by default; the owner turns it on where the server allows it, and the threads it opens run at the bot's level as the owner's work", async () => {
     let allowed = true;
     const h = await harness(replies("Done"), { owner: { available: () => allowed } });

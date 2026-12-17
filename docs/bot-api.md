@@ -57,7 +57,11 @@ Answers:
   is at its limit of conversations at once, or 50 API calls are being answered,
   `413` body over 256 KB, `415` not JSON, `429` more than ten calls in a minute for
   this key, `502` the bot could not answer (the reason is on the card, not in the
-  response).
+  response). If a turn stalls on a thread opened with a key acting as the owner,
+  the `502` also includes `thread`. A teammate may still be working. Check
+  `GET …/messages?thread=<id>` with the same key before sending another request.
+  While the thread waits for a teammate, a status check returns `202` and another
+  message to that thread returns `409`.
 
 ## What a call may do
 

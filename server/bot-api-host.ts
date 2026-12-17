@@ -48,7 +48,7 @@ const callSchema = z.object({
 });
 const switchSchema = z.object({ enabled: z.boolean() });
 
-type TurnOutcome = { ok: boolean; text: string; cards?: unknown };
+type TurnOutcome = { stalled?: boolean; ok: boolean; text: string; cards?: unknown };
 
 export interface BotApiTurnOptions {
   threadId: string;
@@ -63,6 +63,7 @@ export interface BotApiHostDeps {
   store: Pick<Store, "bot" | "taskByThread" | "createTask" | "patchTask" | "appendMessage" | "messagesFor" | "onChange" | "branchMessage" | "activeLeaf" | "setActiveLeaf" | "activePath">;
   startTurn(botId: string, text: string, opts: BotApiTurnOptions): Promise<unknown>;
   threadBusy(botId: string, threadId: string): boolean;
+  awaitingTeammates?(threadId: string): boolean;
   /** Whether a new turn would start now, before anything is written. */
   canStart(botId: string, threadId: string): boolean;
   /** This bot's AI can run a turn with no shell and no tools; one that can't doesn't take a call. */
@@ -104,6 +105,14 @@ function callerWords(error: unknown): string {
 }
 
 const COULD_NOT_ANSWER = "The bot could not answer. Open this thread in the app to see why.";
+class StalledOwnerTurn extends Error {
+  readonly status = 502;
+  readonly thread: string;
+  constructor(thread: string, detail: string) {
+    super(detail);
+    this.thread = thread;
+  }
+}
 const BUSY = "The bot is busy. Try again soon.";
 const CAPPED = "This bot has reached a usage cap its owner set, so it takes no new calls for now.";
 const CANNOT_CONFINE = "This bot's AI can't take Bot API calls. Choose another AI for this bot.";
@@ -190,10 +199,13 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     return last < 0 ? [] : replySegment(lines, lines[last]!.id);
   }
 
+  const working = (botId: string, threadId: string) => deps.threadBusy(botId, threadId)
+    || (deps.store.taskByThread(botId, threadId)?.botApiAsOwner === true && deps.awaitingTeammates?.(threadId) === true);
+
   function threadState(botId: string, threadId: string): BotApiReply {
     const after = latestApiReply(threadId);
     if (pendingCard(after)) return { thread: threadId, status: "needs_approval" };
-    if (deps.threadBusy(botId, threadId)) return { thread: threadId, status: "working" };
+    if (working(botId, threadId)) return { thread: threadId, status: "working" };
     return finishedReply(after, threadId);
   }
 
@@ -208,7 +220,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
       if (!task || task.botApi !== true) fail(404, "no such thread");
       owned = task.botApiAsOwner === true;
       if (owned && !keyAsOwner) fail(403, NO_LONGER_OWNER);
-      if (deps.threadBusy(botId, threadId)) return { status: 409, body: { thread: threadId, status: "working" } };
+      if (working(botId, threadId)) return { status: 409, body: { thread: threadId, status: "working" } };
     }
     if (!deps.canStart(botId, threadId ?? "")) fail(409, BUSY, "The bot already had as many conversations going as it may");
     const message = withoutAttachmentTags(call.message);
@@ -226,7 +238,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
         const stored = await saveImageUpload(bytes, call.image.mime);
         imagePath = stored.path;
         imageLine = imageTag(stored.path);
-        if (threadId !== undefined && deps.threadBusy(botId, threadId)) return { status: 409, body: { thread: threadId, status: "working" } };
+        if (threadId !== undefined && working(botId, threadId)) return { status: 409, body: { thread: threadId, status: "working" } };
         if (!deps.canStart(botId, threadId ?? "")) fail(409, BUSY, "The bot already had as many conversations going as it may");
         if (pendingFor(botId) >= BOT_API_MAX_PENDING) fail(409, BUSY, `The bot is busy: ${BOT_API_MAX_PENDING} calls are still being answered`);
       }
@@ -274,6 +286,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
       await new Promise((resolve) => setTimeout(resolve, POLL_MS));
     }
     if (pendingCard(after())) return { status: 202, body: { thread: threadId, status: "needs_approval" } };
+    if (!settled.ok && settled.stalled && owned && asOwner(botId)) throw new StalledOwnerTurn(threadId, settled.text);
     if (!settled.ok) fail(502, COULD_NOT_ANSWER, settled.text);
     return { status: 200, body: finishedReply(after(), threadId) };
   }
@@ -364,7 +377,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
           const lines = latestApiReply(threadId);
           const grant = replyAttachments(lines).find(a => a.message === message && a.index === index);
           const attachment = lines.find(line => line.id === message)?.attachments?.[index];
-          if (!grant || !attachment || deps.threadBusy(botId, threadId) || pendingCard(lines)) {
+          if (!grant || !attachment || working(botId, threadId) || pendingCard(lines)) {
             json(res, 404, { error: "no such reply attachment" }); return true;
           }
           try {
@@ -420,7 +433,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
         manager.record(botId, { outcome: "rejected", statusCode: statusOf(error), reason: detailOf(error), preview: call.message });
         const retryAt = z.object({ retryAt: z.number() }).safeParse(error).data?.retryAt;
         if (retryAt !== undefined) res.setHeader("retry-after", String(Math.max(1, Math.ceil((retryAt - Date.now()) / 1000))));
-        json(res, statusOf(error), { error: callerWords(error) });
+        json(res, statusOf(error), { error: callerWords(error), ...(error instanceof StalledOwnerTurn ? { thread: error.thread } : {}) });
       }
       return true;
     } finally {

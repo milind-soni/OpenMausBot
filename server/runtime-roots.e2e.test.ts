@@ -902,3 +902,28 @@ it("T12 a turn the watchdog stops after it posted a sign-in card fails as stalle
   expect(done.body).toEqual({ done: true, resumed: false });
   await answerStartsNothing(f, job);
 }, { fake: STALL_CLOCK }), hostTimeout(60_000));
+
+it("lets the caller find the final reply after a stalled owner API turn delegated work", () => scenario(async f => {
+  const mira = (await f.cli("new-bot", "--name", "Mira", "--section", "Engineering")).bot;
+  const path = `/api/bots/${f.clive.id}`;
+  expect((await f.api("PATCH", path, { chiefOfStaff: true, managedSections: ["Engineering"], acknowledgePeerScope: true })).status).toBe(200);
+  f.script(f.clive.id,
+    { key: "C1", match: [SETTLED, "EXPORT-RESULT"], reply: "Export ready" },
+    { key: "C0", match: ["API-EXPORT"], steps: [{ arguments: { bot_ids: [mira.id], message: "Prepare the export" } }],
+      gateFile: f.gate("c0"), reply: "Never delivered" });
+  f.script(mira.id, { key: "M1", match: ["Prepare the export"], reply: "EXPORT-RESULT" });
+  const { url, key } = (await f.api("POST", path + "/bot-api", { enabled: true })).body;
+  expect((await f.api("POST", path + "/bot-api/acts-as-owner", { enabled: true })).status).toBe(200);
+  const headers = { authorization: `Bearer ${key}`, "content-type": "application/json" };
+  const pending = fetch(url, { method: "POST", headers, signal: AbortSignal.timeout(60_000), body: JSON.stringify({ message: "API-EXPORT: have Mira prepare the export", wait: 100 }) });
+  await expect.poll(() => f.db().assignments.find((row: Row) => row.parentId)?.status, { timeout: 30_000 }).toBe("completed");
+  const marker = join(f.dataDir, "stall-turns");
+  writeFileSync(marker, "now");
+  const response = await pending.finally(() => rmSync(marker, { force: true }));
+  expect(response.status).toBe(502);
+  const { thread } = await response.json();
+  expect(thread).toBe(f.roots()[0].assignee.destination.threadId);
+  await expect.poll(async () => (await (await fetch(url + "?thread=" + thread, { headers })).json()).reply,
+    { timeout: 20_000 }).toContain("Export ready");
+  expect(f.db().assignments.filter((row: Row) => row.parentId)).toHaveLength(1);
+}, { fake: STALL_CLOCK }), hostTimeout(120_000));
