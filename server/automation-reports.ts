@@ -206,6 +206,8 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     return newest?.automation?.failed === true;
   };
 
+  const matchesSource = (executionThreadId: string, originalId: string) => (message: Message) =>
+    message.automation?.executionThreadId === executionThreadId && message.automation.copyOf === originalId;
   const copyOf = (run: RoutineRun, threadId: string, originalId: string) =>
     store.messagesFor(threadId).find((message) => message.automation?.runId === run.id && message.automation.copyOf === originalId);
 
@@ -417,8 +419,23 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     if (change.type === "message.patch" && message.kind === "widget" && !message.automation) {
       const run = deps.routines()?.runForThread(change.threadId);
       const target = run?.target === "bot" ? destination(run) : null;
-      const copy = run && target && copyOf(run, target.threadId, message.id);
-      if (copy && !copy.widget?.settled) store.patchMessage(target.threadId, copy.id, { text: message.text, widget: { ...message.widget! } });
+      if (!target || !run) return;
+      const copies = store.messagesFor(target.threadId).filter(matchesSource(change.threadId, message.id));
+      copies.sort((a, b) => Number(b.automation?.runId === run.id) - Number(a.automation?.runId === run.id));
+      const failures: unknown[] = [];
+      for (const copy of copies) {
+        if (copy.kind !== "widget") continue;
+        const settled = copy.widget?.settled;
+        if (settled && (!change.reopenedQueueId || settled.queueId !== change.reopenedQueueId)) continue;
+        try {
+          const rev = (copy.widget?.rev ?? 0) + 1;
+          store.patchMessage(target.threadId, copy.id, { text: message.text, widget: { ...message.widget!, rev } });
+        } catch (error) {
+          failures.push(error);
+        }
+      }
+      if (failures.length === 1) throw failures[0];
+      if (failures.length) throw new AggregateError(failures, "Widget copy updates failed");
       return;
     }
     const option = message.kind === "options" && Boolean(message.card?.requestId);
@@ -445,7 +462,7 @@ export function createAutomationReports(deps: AutomationReportDeps) {
       }
       return;
     }
-    const copy = copyOf(run, target.threadId, message.id);
+    const copy = store.messagesFor(target.threadId).find(matchesSource(change.threadId, message.id));
     if (!copy) return;
     if (settled) {
       settleOptionCopy(target.threadId, change.threadId, copy, settled);
