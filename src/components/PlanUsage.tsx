@@ -2,7 +2,7 @@ import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { Loader2, RefreshCw } from "lucide-react";
 import { api } from "@/state/store";
 import { cloudAsleep } from "@/lib/cloud-power";
-import { t } from "@/lib/i18n";
+import { intlLocale, t } from "@/lib/i18n";
 import { cn } from "@/lib/cn";
 import { Card, SIMPLE_CARD, SettingsEmptyRow, SettingsGroup, SettingsLook, SettingsRows } from "./SettingsPrimitives";
 import { UsageSummaryCard } from "./CloudUsageMeter";
@@ -32,6 +32,7 @@ interface PlanProvider {
   id: string;
   name: string;
   driver: string;
+  codexCredits?: true;
   plan: string | null;
   ok: boolean;
   error: string | null;
@@ -102,13 +103,16 @@ function providerLabel(provider: Pick<PlanProvider, "name">): string {
 function providerError(provider: Pick<PlanProvider, "error">): string | null {
   const message = provider.error?.trim();
   if (!message) return null;
+  if (message === "claude_access_expired") return t("planUsage.claudeExpired");
   const signIn = /^Sign in again in (.+)$/i.exec(message);
   return signIn ? t("planUsage.signInAgain", { provider: providerLabel({ name: signIn[1]! }) }) : message;
 }
 
 function allowanceLeft(window: PlanWindow): number | null {
-  const left = window.remainingPercent;
-  return window.available && left != null && Number.isFinite(left) ? Math.min(100, Math.max(0, left)) : null;
+  if (!window.available) return null;
+  const { remainingPercent, usedPercent } = window;
+  if (remainingPercent != null && Number.isFinite(remainingPercent)) return Math.min(100, Math.max(0, remainingPercent));
+  return usedPercent != null && Number.isFinite(usedPercent) ? 100 - Math.min(100, Math.max(0, usedPercent)) : null;
 }
 
 function allowanceTone(left: number) {
@@ -150,22 +154,20 @@ function WindowRow({
   window,
   now,
   ring,
-  usedHeadline = false,
   detail,
 }: {
   label: string;
   window: PlanWindow;
   now: number;
   ring?: "weekly" | "fiveHour";
-  usedHeadline?: boolean;
   detail?: string;
 }) {
   const when = window.available ? formatResetDistance(window.resetsAt, now) : null;
   const left = allowanceLeft(window);
-  const used = window.usedPercent ?? 0;
-  const headline = usedHeadline
-    ? window.usedPercent == null ? null : t("planUsage.used", { used: Math.round(window.usedPercent) })
-    : left === null ? null : t("planUsage.left", { remaining: Math.round(left) });
+  const used = left === null ? null : 100 - left;
+  const rounded = used === null ? undefined : Math.round(used);
+  const headline = rounded === undefined ? null
+    : `${t("planUsage.used", { used: rounded })} · ${t("planUsage.left", { remaining: 100 - rounded })}`;
   return (
     <div className={cn("grid items-center gap-x-3 gap-y-1",
       ring ? "grid-cols-[min(6.5rem,42%)_minmax(0,1fr)]" : "grid-cols-[4.5rem_minmax(0,1fr)]")}>
@@ -177,23 +179,29 @@ function WindowRow({
         )}
         <span className="min-w-0 wrap-anywhere">{label}</span>
       </div>
-      {window.available && headline ? (
+      {used !== null && headline ? (
         <div className="min-w-0">
           <div className="flex flex-wrap items-baseline gap-x-2 text-[13px] text-ink">
             <span className="tabular-nums">{headline}</span>
             {detail && <span data-plan-spend className="text-[12px] tabular-nums text-ink-secondary">{detail}</span>}
-            {when && <span className="text-[12px] text-ink-secondary">{t("planUsage.resetsIn", { when })}</span>}
+            {when && window.resetsAt && (
+              <span className="text-pretty text-[12px] text-ink-secondary">
+                {t("planUsage.resetsIn", { when })}&nbsp;· <time dateTime={window.resetsAt}>
+                  {new Date(window.resetsAt).toLocaleString(intlLocale(), { dateStyle: "medium", timeStyle: "short" })}
+                </time>
+              </span>
+            )}
           </div>
           <div
             className={ring ? "sr-only" : "mt-1 h-1.5 overflow-hidden rounded-full bg-inset"}
-            aria-valuetext={ring ? headline : undefined}
+            aria-valuetext={headline}
             role="meter"
             aria-label={label}
             aria-valuemin={0}
             aria-valuemax={100}
-            aria-valuenow={Math.round(Math.min(100, Math.max(0, used)))}
+            aria-valuenow={rounded}
           >
-            {!ring && <div className={cn("h-full rounded-full", usageTone(used))} style={{ width: `${Math.min(100, Math.max(0, used))}%` }} />}
+            {!ring && <div className={cn("h-full rounded-full", usageTone(used))} style={{ width: `${used}%` }} />}
           </div>
         </div>
       ) : (
@@ -217,7 +225,8 @@ function usePlanUsage() {
   const latestRead = useRef(0);
   const askedReads = useRef(0);
 
-  const load = useCallback(async (refresh = false, quiet = false) => {
+  const load = useCallback(async (reason: "read" | "background" | "reset" | "manual" = "read") => {
+    const quiet = reason === "background";
     if (quiet && askedReads.current > 0) return;
     const read = ++latestRead.current;
     readAt.current = Date.now();
@@ -227,7 +236,8 @@ function usePlanUsage() {
       setError("");
     }
     try {
-      const data = await api<PlanUsageReport>(refresh ? "/api/plan-usage?refresh=1" : "/api/plan-usage",
+      const query = reason === "manual" ? "?refresh=1&manual=1" : reason === "reset" ? "?refresh=1" : "";
+      const data = await api<PlanUsageReport>(`/api/plan-usage${query}`,
         quiet ? { background: true, timeoutMs: QUIET_READ_TIMEOUT_MS } : undefined);
       if (read !== latestRead.current) return;
       if (!Array.isArray(data?.providers)) throw new Error(t("planUsage.fetchError"));
@@ -247,7 +257,7 @@ function usePlanUsage() {
   }, []);
 
   useEffect(() => {
-    void load(false);
+    void load();
   }, [load]);
 
   useEffect(() => {
@@ -255,7 +265,7 @@ function usePlanUsage() {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
       const at = Date.now();
       setNow(at);
-      if (at - readAt.current >= (back ? SERVER_ANSWER_KEPT_MS : PLAN_USAGE_REFRESH_MS)) void load(false, true);
+      if (at - readAt.current >= (back ? SERVER_ANSWER_KEPT_MS : PLAN_USAGE_REFRESH_MS)) void load("background");
     };
     const timer = window.setInterval(() => tick(), 30_000);
     const onBack = () => tick(true);
@@ -273,7 +283,7 @@ function usePlanUsage() {
     const due = dueResetDeadlines(report, now, refreshedDeadlines.current);
     if (due.length === 0) return;
     for (const deadline of due) refreshedDeadlines.current.add(deadline);
-    void load(true);
+    void load("reset");
   }, [report, now, load]);
 
   return { report, loading, error, now, load };
@@ -328,7 +338,7 @@ export function PlanUsage() {
   if (settings && (!report || report.providers.length === 0)) {
     return (
       <SettingsGroup label={t("settings.spending.aiLimits")} block="plan-usage"
-        actions={<button type="button" onClick={() => void load(true)} disabled={loading} className="settings-quiet flex cursor-pointer items-center gap-1.5">
+        actions={<button type="button" onClick={() => void load("manual")} disabled={loading} className="settings-quiet flex cursor-pointer items-center gap-1.5">
           {loading ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <RefreshCw size={14} aria-hidden="true" />}{t("planUsage.refresh")}
         </button>}
         footnote={error ? <span role="alert" className="text-danger">{error}</span> : undefined}>
@@ -342,7 +352,7 @@ export function PlanUsage() {
       <div className="mb-3 flex justify-end">
         <button
           type="button"
-          onClick={() => void load(true)}
+          onClick={() => void load("manual")}
           disabled={loading}
           aria-label={t("planUsage.refresh")}
           title={t("planUsage.refresh")}
@@ -367,12 +377,14 @@ export function PlanUsage() {
               {provider.ok ? (
                 <div className="flex flex-col gap-2">
                   <AccountWindows provider={provider} now={now} />
+                  {provider.driver === "codex" && provider.codexCredits === true && (
+                    <div className="text-[13px] font-medium text-ink">{t("planUsage.creditsAvailable")}</div>
+                  )}
                   {provider.extra.map((extra, index) => (
                     <WindowRow
                       key={`${extra.label}-${index}`}
                       label={windowLabel(extra.label)}
                       now={now}
-                      usedHeadline={Boolean(extra.spend)}
                       detail={extra.spend ? formatPlanSpend(extra.spend) : undefined}
                       window={{
                         available: true,
@@ -393,7 +405,6 @@ export function PlanUsage() {
                               key={`${model.name}-${entry.label}-${index}`}
                               label={windowLabel(entry.label)}
                               now={now}
-                              usedHeadline
                               window={{
                                 available: true,
                                 remainingPercent: entry.remainingPercent,

@@ -11,7 +11,7 @@ const MODELS_MAX = 2_000;
 const VARIANTS_MAX = 50;
 const ACCESS = new Set(["subscription", "custom", "api"]);
 
-export interface PlaceModelOption { id: string; label: string; custom?: true; loaded?: true; provider?: string; variants?: Array<{ id: string; label: string }>; effortLevels?: EffortLevel[] }
+export interface PlaceModelOption { id: string; label: string; custom?: true; loaded?: true; older?: true; provider?: string; variants?: Array<{ id: string; label: string }>; effortLevels?: EffortLevel[] }
 export interface PlaceEngine {
   instanceId: string;
   driverKind: string;
@@ -53,6 +53,7 @@ function option(value: unknown): PlaceModelOption | null {
   }) : [];
   return {
     id, label, ...(value.custom === true ? { custom: true as const } : {}), ...(value.loaded === true ? { loaded: true as const } : {}),
+    ...(value.older === true ? { older: true as const } : {}),
     ...(provider ? { provider } : {}), ...(variants.length ? { variants } : {}), ...(efforts ? { effortLevels: efforts } : {}),
   };
 }
