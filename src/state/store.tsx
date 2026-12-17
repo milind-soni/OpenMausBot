@@ -20,7 +20,7 @@ import type { NotificationLogEntry } from "../../shared/notification";
 import { isNotificationFeedAction, reduceNotificationFeed, type NotificationFeedAction } from "./notification-feed";
 import { bumpThreadUpdatedAt, mergeTaskStamps, rewindThreadUpdatedAt } from "./thread-stamps";
 import { botOpensTo, closeTrayUnlessShown, closeUnpinnedTray, dropPendingSwitch, focusSwitchedWait, openBot, openThread, visibleNotificationThread, withRememberedTrayPin } from "./thread-navigation";
-import { patchGroupTask } from "./thread-edits"; import { unreadBeyondFrame, wholeBotFrame } from "./bot-thread-frame";
+import { patchGroupTask, pinGroupMessage, pinGroupMessagePath } from "./thread-edits"; import { unreadBeyondFrame, wholeBotFrame } from "./bot-thread-frame";
 import type { EngineInstall } from "./engine-install"; import { holdRestoredUnread, launchNavigation } from "./read-visible";
 import { leafAfterOptimisticRollback, optimisticMessageId, optimisticUserMessage, sendArrived, sendReconciled } from "./optimistic-send";
 import { patchedGroups, roomAnswers, snapshotPatch } from "./room-frames";
@@ -117,7 +117,7 @@ export type SecretRequestCardData = Omit<import("../../shared/wire").SecretReque
 
 export type ComputerControlState = { held: boolean; helpReason: string | null; help?: import("../../shared/wire").ComputerHelpRef | null };
 
-export interface Message extends Pick<import("../../shared/wire").WireMessage, "peopleOnly" | "steered" | "steerUnconfirmed" | "widget" | "app" | "automated" | "waitId" | "fromApp" | "pointed" | "routedBy" | "quickModel" | "automation" | "publishedPage" | "template" | "media" | "sender" | "setupSuggestion" | "settingsCard" | "emailDraft" | "draftBlock" | "helperIntro" | "helperFollowup" | "setupOffer" | "savedSteps" | "setupChoices" | "setupChoicesPending" | "setupChoicesUpdating" | "setupRequest" | "relay" | "inbox" | "reach" | "handoffRefused" | "sentDirectly" | "doneWhen" | "checkBack" | "checkRound" | "handoff" | "bugReport" | "engineCompaction" | "itemId" | "stoppedBy" | "askedBy" | "spawn" | "subagent"> {
+export interface Message extends Pick<import("../../shared/wire").WireMessage, "peopleOnly" | "steered" | "steerUnconfirmed" | "widget" | "app" | "automated" | "waitId" | "fromApp" | "pointed" | "routedBy" | "quickModel" | "automation" | "publishedPage" | "template" | "media" | "sender" | "setupSuggestion" | "settingsCard" | "emailDraft" | "draftBlock" | "helperIntro" | "helperFollowup" | "setupOffer" | "savedSteps" | "setupChoices" | "setupChoicesPending" | "setupChoicesUpdating" | "setupRequest" | "relay" | "inbox" | "reach" | "handoffRefused" | "sentDirectly" | "doneWhen" | "checkBack" | "checkRound" | "checkChanges" | "handoff" | "bugReport" | "engineCompaction" | "itemId" | "stoppedBy" | "askedBy" | "spawn" | "subagent"> {
   id: string;
   role: "bot" | "user";
   kind: "text" | "options" | "activity" | "screen" | "connector" | "secret" | "signin" | "routine.run" | "goal.run" | "burst" | "digest" | "compaction" | "call" | "widget" | "app" | "subagent";
@@ -417,7 +417,7 @@ export interface InstanceInfo extends InstanceEndpointInfo {
   aiTest?: import("../../shared/ai-ranking").AiTestState;
   /** Why it didn't answer: in plain words when it said (signed out, a used-up limit…), and as a word from a fixed list. */
   aiTestError?: string; aiTestReason?: import("../../shared/ai-ranking").AiTestReason;
-  models: { default: string; options: Array<{ id: string; label: string; custom?: boolean; loaded?: boolean; provider?: string; variants?: ModelVariantOption[]; effortLevels?: readonly EffortLevel[]; orgBlocked?: true; needsCliUpdate?: string; local?: import("../../shared/local-model").LocalModelFacts }> };
+  models: { default: string; options: Array<{ id: string; label: string; custom?: boolean; loaded?: boolean; provider?: string; variants?: ModelVariantOption[]; effortLevels?: readonly EffortLevel[]; orgBlocked?: true; needsCliUpdate?: string; older?: true; local?: import("../../shared/local-model").LocalModelFacts }> };
   capabilities?: {
     computerMcp?: boolean;
     agentsMcp?: boolean;
@@ -626,7 +626,7 @@ export type Action =
   | ForkPanelAction | NewChatAction
   | { type: "switchGroupTask"; groupId: string; threadId: string }
   | { type: "renameGroupTask"; groupId: string; threadId: string; title: string }
-  | { type: "pinGroupTask"; groupId: string; threadId: string; pinned: boolean }
+  | { type: "pinGroupTask"; groupId: string; threadId: string; pinned: boolean } | { type: "pinGroupMessage"; groupId: string; threadId: string; messageId: string }
   | { type: "archiveGroupTask"; groupId: string; threadId: string; archivedAt: number | null }
   | { type: "setConversationTurnLimit"; groupId: string; threadId: string; minutes: number | null; dm: boolean }
   | { type: "deleteGroupTask"; groupId: string; threadId: string }
@@ -1686,6 +1686,7 @@ function reduceApp(state: AppState, action: Action): AppState {
       return patchGroupTask(state, action.groupId, action.threadId, { title: action.title, titleMode: "manual" });
     case "pinGroupTask":
       return patchGroupTask(state, action.groupId, action.threadId, { pinned: action.pinned ? true : undefined });
+    case "pinGroupMessage": return pinGroupMessage(state, action);
     case "archiveGroupTask":
       return patchGroupTask(state, action.groupId, action.threadId, { archivedAt: action.archivedAt ?? undefined });
     case "setConversationTurnLimit":
@@ -2738,6 +2739,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           api(path, { method: "PATCH", body: JSON.stringify(body) }).catch(showSavedState({ groupId: action.groupId }));
           break;
         }
+        case "pinGroupMessage": api(pinGroupMessagePath(stateRef.current.groups, action), { method: "PATCH", body: JSON.stringify({ pinnedMessageId: action.messageId }) }).catch(showSavedState({ groupId: action.groupId })); break;
         case "deleteGroupTask":
           api<{ group?: Partial<Group> & { id: string } }>(`/api/groups/${action.groupId}/tasks/${action.threadId}`, { method: "DELETE" })
             .then(roomAnswer(action.groupId, false))

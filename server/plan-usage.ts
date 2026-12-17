@@ -106,6 +106,10 @@ export interface PlanUsageDeps {
   credentials: CredentialReader;
   now?: () => number;
   timeoutMs?: number;
+  claudeRefresh?: {
+    get(id: string): { readTerminalSignIn?: () => Promise<boolean> } | null;
+    renewed(id: string, checkedSince: number): void | Promise<void>;
+  };
   /** Antigravity's report from its CLI; null when the account's runtime has none to give. */
   antigravity?: (account: PlanAccount) => Promise<unknown>;
 }
@@ -309,6 +313,7 @@ export function clearPlanUsageCache(): void {
 export async function loadPlanUsage(input: {
   accounts: PlanAccount[];
   refresh?: boolean;
+  claudeRefresh?: PlanUsageDeps["claudeRefresh"];
   now?: number;
   fetch?: PlanFetch;
   credentials?: CredentialReader;
@@ -325,8 +330,9 @@ export async function loadPlanUsage(input: {
   const report = await fetchPlanUsage(input.accounts, {
     fetch: input.fetch ?? ((url, init) => globalThis.fetch(url, init)),
     credentials: input.credentials ?? defaultCredentialReader(input.env),
-    now: () => now,
+    now: input.now === undefined ? Date.now : () => now,
     timeoutMs: input.timeoutMs,
+    claudeRefresh: input.refresh ? input.claudeRefresh : undefined,
     antigravity: input.antigravity ?? ((account) => readAntigravityUsage(account.id, account.cli, { ...(input.env ?? process.env), ...account.environment })),
   });
   cachedReport = { at: now, key, accounts: new Set(input.accounts.map((account) => planUsageCacheKey([account]))), report };
@@ -834,17 +840,43 @@ function okRow(account: PlanAccount, windows: PlanWindows): PlanProviderRow {
   };
 }
 
+const latestClaudeRenewals = new WeakMap<object, { since: number; pending: boolean }>();
+
 async function fetchProvider(account: PlanAccount, deps: PlanUsageDeps): Promise<PlanProviderRow | null> { // null: OpenCode, in every fleet, with no key of its own
   if (account.driver === "antigravity") return fetchAntigravity(account, deps);
+  const refresh = account.driver === "claude" ? deps.claudeRefresh : undefined;
+  const instance = refresh?.get(account.id);
+  const sameInstance = () => instance && refresh?.get(account.id) === instance;
   let credential: PlanCredential;
+  let renewal = instance ? latestClaudeRenewals.get(instance) : undefined;
   try {
     credential = await deps.credentials.read(account);
+    if (credential.expired && refresh) {
+      if (!instance?.readTerminalSignIn || !sameInstance()) return errorRow(account, "claude_access_expired");
+      const since = deps.now?.() ?? Date.now();
+      await instance.readTerminalSignIn().catch(() => undefined);
+      if (!sameInstance()) return errorRow(account, "claude_access_expired");
+      credential = await deps.credentials.read(account);
+      if (credential.expired || !sameInstance()) return errorRow(account, "claude_access_expired");
+      const latest = latestClaudeRenewals.get(instance);
+      if (credential.token && (latest === renewal || !latest || since > latest.since)) {
+        renewal = { since, pending: true };
+        latestClaudeRenewals.set(instance, renewal);
+      }
+    }
   } catch {
     return account.driver === "opencode" ? null : errorRow(account, signInAgain(account.driver));
   }
   if (credential.expired || !credential.token) return account.driver === "opencode" && !credential.expired ? null : errorRow(account, signInAgain(account.driver));
   try {
-    if (account.driver === "claude") return await fetchClaude(account, credential.token, deps);
+    if (account.driver === "claude") {
+      const row = await fetchClaude(account, credential.token, deps);
+      if (instance && renewal?.pending && sameInstance() && latestClaudeRenewals.get(instance) === renewal && (!row || row.ok)) {
+        renewal.pending = false;
+        if (row) await refresh?.renewed(account.id, renewal.since);
+      }
+      return row ?? errorRow(account, signInAgain("claude"));
+    }
     if (account.driver === "codex") return await fetchCodex(account, credential.token, credential.accountId, deps);
     return await fetchOpenCode(account, credential.token, deps);
   } catch {
@@ -904,13 +936,13 @@ function authRejected(status: number): boolean {
   return status === 401 || status === 403;
 }
 
-async function fetchClaude(account: PlanAccount, token: string, deps: PlanUsageDeps): Promise<PlanProviderRow> {
+async function fetchClaude(account: PlanAccount, token: string, deps: PlanUsageDeps): Promise<PlanProviderRow | null> {
   const result = await fetchJson(deps.fetch, CLAUDE_USAGE_URL, {
     Authorization: `Bearer ${token}`,
     Accept: "application/json",
     "anthropic-beta": "oauth-2025-04-20",
   }, deps.timeoutMs ?? PROVIDER_TIMEOUT_MS);
-  if (authRejected(result.status)) return errorRow(account, signInAgain("claude"));
+  if (authRejected(result.status)) return null;
   if (!result.ok || result.body === null || typeof result.body !== "object") return errorRow(account, failedRead("claude", result.status));
   return okRow(account, parseClaudeUsage(result.body));
 }

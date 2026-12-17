@@ -7,6 +7,9 @@ import { setLocale } from "@/lib/i18n";
 
 const calls: Array<{ path: string; background: boolean }> = [];
 let used = 32;
+let expired = false;
+let driver = "claude";
+let codexCredits: true | undefined;
 let weeklyLeft: number | null = null;
 let failing = false;
 let cutShort = false;
@@ -29,7 +32,8 @@ vi.mock("@/state/store", async (actual) => ({
     return {
       fetchedAt: new Date().toISOString(),
       providers: [{
-        id: "claude", name: "Claude", driver: "claude", plan: "Pro", ok: true, error: null, extra: [],
+        id: driver, name: driver === "codex" ? "ChatGPT plan" : "Claude", driver, plan: "Pro", ok: !expired, error: expired ? "claude_access_expired" : null, extra: [],
+        codexCredits,
         fiveHour: { available: true, remainingPercent: 100 - used, usedPercent: used, resetsAt: null },
         weekly: { available: weeklyLeft !== null, remainingPercent: weeklyLeft, usedPercent: weeklyLeft === null ? null : 100 - weeklyLeft, resetsAt: null },
       }],
@@ -56,11 +60,14 @@ const meter = () => host.querySelector('[role="meter"]')?.getAttribute("aria-val
 const refreshButton = () => host.querySelector<HTMLButtonElement>('button[aria-label="Refresh"]');
 
 beforeEach(() => {
+  expired = false;
   vi.useFakeTimers();
   setLocale("en");
   calls.length = 0;
   used = 32;
   weeklyLeft = null;
+  driver = "claude";
+  codexCredits = undefined;
   failing = false;
   cutShort = false;
   asleep = false;
@@ -168,7 +175,7 @@ it("never lets a background read replace a Refresh the person pressed, and keeps
   await mount();
   await tick(60_000);
   await act(async () => { refreshButton()!.click(); });
-  expect(calls.at(-1)).toEqual({ path: "/api/plan-usage?refresh=1", background: false });
+  expect(calls.at(-1)).toEqual({ path: "/api/plan-usage?refresh=1&manual=1", background: false });
   expect(refreshButton()?.disabled).toBe(true);
 
   await show("hidden");
@@ -181,6 +188,12 @@ it("never lets a background read replace a Refresh the person pressed, and keeps
   await act(async () => { answer!(undefined); });
   expect(meter()).toBe("70");
   expect(refreshButton()?.disabled).toBe(false);
+});
+
+it("explains how to retry when Claude access stays expired", async () => {
+  expired = true;
+  await mount();
+  expect(host.textContent).toContain("Open Claude Code, then refresh usage again.");
 });
 
 it("draws weekly allowance outside five-hour allowance and updates both on refresh", async () => {
@@ -215,4 +228,24 @@ it("distinguishes an exhausted window from an unreported one", async () => {
   expect(ring?.querySelector("[stroke-dasharray]")).toBeNull();
   expect(host.textContent).toContain("0% left");
   expect(host.textContent).toContain("Not reported by this plan");
+});
+
+it("shows available credits alongside exhausted Codex windows and drops the label on refresh", async () => {
+  used = 100;
+  weeklyLeft = 0;
+  driver = "codex";
+  codexCredits = true;
+  await mount();
+  expect(host.textContent).toContain("Credits available");
+  expect(host.textContent?.match(/0% left/g)).toHaveLength(2);
+
+  codexCredits = undefined;
+  await tick(PLAN_USAGE_REFRESH_MS);
+  expect(host.textContent).not.toContain("Credits available");
+});
+
+it("ignores the Codex credit flag on other providers", async () => {
+  codexCredits = true;
+  await mount();
+  expect(host.textContent).not.toContain("Credits available");
 });
