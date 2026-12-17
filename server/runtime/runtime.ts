@@ -551,10 +551,8 @@ export class Runtime {
     if (this.pendingSettlements.size === 0) return;
     for (const [id, pending] of this.pendingSettlements) {
       const n = this.store.get(id);
-      // Only a still-running node may take the stored result: a node that left
-      // running some other way (needs_input, cancelled tree) must not have a
-      // stale settlement replayed onto it.
-      // A node dispatched again since is running another turn: the stored result is not that turn's.
+      // Only the original execution can accept this result. A cancelled tree, a turn waiting
+      // for input or a later dispatch must never receive it.
       if (!n || isTerminal(n) || n.status !== "running" || n.executions !== pending.executions) {
         this.pendingSettlements.delete(id);
         continue;
