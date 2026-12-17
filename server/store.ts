@@ -11,7 +11,7 @@ import { ensureSections, readSections, changeEmptySection, reorderSectionNames }
 import type { TeamComputers } from "./team-computers.ts";
 import { removeBotFolder, soulFile, soulHash, writeSoulMirror } from "./bot-folder.ts"; import { ACTIVITY_BUSY, RoomActivities } from "./room-activities.ts";
 import type { BotProfilePatch } from "./bot-profile.ts";
-import { recoverDesktopDeletions, saveDesktopDeletion, takeDesktopReceipts, withDesktopReceipts } from "./local-vm-cleanup.ts";
+import { desktopRemoved, recoverDesktopDeletions, saveDesktopDeletion, takeDesktopReceipts, withDesktopReceipts } from "./local-vm-cleanup.ts";
 import { DATA_DIR, EVENTS_DIR, NATIVE_DIR, loadBrowserProfileIdAliases } from "./config.ts";
 import * as mdb from "./message-db.ts";
 import { forgetBotMemoryJournal, journalFile } from "./memory-journal.ts";
@@ -1376,7 +1376,7 @@ export class Store {
     this.emit({ type: "bot", botId: id });
     return next;
   }
-
+  desktopRemoved(label: string) { desktopRemoved(label, this.desktopReceipts); }
   deleteBot(id: string, setupRequest?: TeamSetupRequest, privateDesktop = false): boolean {
     const bot = this.own(id);
     if (!bot) return false;

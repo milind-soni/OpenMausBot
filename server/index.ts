@@ -8,7 +8,6 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypt
 import { existsSync, realpathSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { forgetDesktopFolders, hasDesktopFolderRecord, savedFolders } from "./local-vm-folders.ts";
-import { desktopRemoved } from "./local-vm-cleanup.ts";
 import { rm as removeDirectory } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { ToolResults } from "./tool-results.ts"; import { startToolResultsSweep } from "./host/tool-results-sweep.ts"; import { openAiCompatSummaryFields, summarizeCustomHeaders } from "./openai-compat-endpoints.ts";
@@ -9030,7 +9029,7 @@ async function deleteBotWithLifecycle(botId: string, revalidate: () => void = ()
             botExists: () => store.bots.some(candidate => candidate.id === bot.id),
           });
           sharedVm.botDeleted(bot.id); computerControlRevision.delete(bot.id);
-          if (localVmCleanup) await removeDirectory(target.workspaceDir, { recursive: true, force: true }).then(() => desktopRemoved(target.label)).catch(() => {
+          if (localVmCleanup) await removeDirectory(target.workspaceDir, { recursive: true, force: true }).then(() => store.desktopRemoved(target.label)).catch(() => {
             notice = [notice, serverLine(appLanguage(), "server.privateDesktop.workspaceLeft")].filter(Boolean).join(" ");
             if (setupRequest) teamSetupRequests.recordDeletionNotice(setupRequest, notice);
           });

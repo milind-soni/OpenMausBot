@@ -124,3 +124,25 @@ it.each([false, true])("retains pending proof across roster saves (restart befor
   expect(open().bots.some(b => b.id === bot.id)).toBe(false);
   expect(existsSync(file)).toBe(false);
 });
+
+it("resumes narrowed saves only after the last pending desktop is removed", () => {
+  const { store, bot } = fixture();
+  const other = store.createBot({ name: "Other" });
+  const targets = [bot, other].map(({ id }) => ({ id, ...perBotLocalVmTarget(id) }));
+  for (const target of targets) {
+    mkdirSync(target.workspaceDir, { recursive: true });
+    mkdirSync(join(DATA_DIR, "vm-homes", target.label + ".cleanup-committed"));
+    store.deleteBot(target.id, undefined, true);
+  }
+  const writes = vi.spyOn(store["registry"], "writeBots");
+  for (const [i, target] of targets.entries()) {
+    rmSync(target.workspaceDir, { recursive: true });
+    rmSync(join(DATA_DIR, "vm-homes", target.label + ".cleanup-committed"), { recursive: true });
+    store.desktopRemoved(target.label);
+    store["saveBots"]();
+    const [bots, current] = writes.mock.calls.at(-1)!;
+    expect(current).toBe(i === 1);
+    if (!i) expect(bots[0]).toHaveProperty("desktopCleanupToken", [expect.any(String)]);
+    else expect(bots).toBe(store.bots);
+  }
+});

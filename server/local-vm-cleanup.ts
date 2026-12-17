@@ -74,7 +74,21 @@ export function saveDesktopDeletion(id: string | undefined, receipts: Set<string
   }
 }
 
-export function desktopRemoved(label: string) {
+function readIntent(path: string) {
+  const stat = lstatSync(path);
+  if (!stat.isFile() || stat.size > 4096) return;
+  return intent.parse(JSON.parse(readFileSync(path, "utf8")));
+}
+
+export function desktopRemoved(label: string, receipts: Set<string>) {
+  if (receipts.size) {
+    try {
+      const record = readIntent(file(label, "pending"));
+      if (record && perBotLocalVmTarget(record.id).label === label) receipts.delete(record.token);
+    } catch (error) {
+      if (!missing(error)) console.warn("Could not read private desktop cleanup record");
+    }
+  }
   forget(file(label, "committed"));
   forget(file(label, "pending"));
 }
@@ -94,9 +108,8 @@ export function recoverDesktopDeletions(bots: Owner[], receipts = takeDesktopRec
     if (!/^[a-f0-9]{64}\.cleanup-(pending|committed)$/.test(name)) continue;
     let path = join(root, name);
     try {
-      const stat = lstatSync(path);
-      if (!stat.isFile() || stat.size > 4096) continue;
-      const record = intent.parse(JSON.parse(readFileSync(path, "utf8")));
+      const record = readIntent(path);
+      if (!record) continue;
       const { workspaceDir, label } = perBotLocalVmTarget(record.id);
       if (!name.startsWith(label + ".")) continue;
       if (bots.some(bot => perBotLocalVmTarget(bot.id).workspaceDir === workspaceDir)) {
