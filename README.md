@@ -74,12 +74,14 @@ Talk to them like contacts. Watch them work. Approve what matters.
 
 <sub>Ads MCP sponsor</sub>
 <br>
-<a href="https://adplug.app/?utm_source=MausBot&utm_medium=github&utm_campaign=partnership">
+<a href="https://adplug.app/?utm_source=MausBot&utm_medium=github&utm_campaign=partnership&utm_content=readme">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/sponsors/adplug-logo-white.svg">
     <img src="docs/assets/sponsors/adplug-logo.svg" alt="AdPlug (adplug.app)" height="26">
   </picture>
 </a>
+<br>
+<sub>Lets your bots audit your ad accounts and stage safe changes.</sub>
 
 <br>
 <br>
@@ -282,6 +284,7 @@ expressions · screenshots of the bot's work folded into the transcript.
 | **React + Vite + Tailwind CSS** | The chat app UI and its build |
 | **Boat** ([boat.dev](https://boat.dev)) | Each bot's cloud computer · our sponsor |
 | **ModelGo** ([modelgo.ai](https://modelgo.ai/?utm_source=openmausbot&utm_medium=sponsorship&utm_content=readme&campaign_id=openmausbot&ad_group_id=readme)) | One API key for every model · our inference provider sponsor |
+| **AdPlug** ([adplug.app](https://adplug.app/?utm_source=MausBot&utm_medium=github&utm_campaign=partnership&utm_content=readme)) | One connection for Google Ads, Meta Ads, LinkedIn Ads, Microsoft Ads and Reddit Ads · our ads MCP sponsor |
 | **Composio** | Connected apps — Gmail, Slack, GitHub, and more |
 | **Cua Driver** | Native computer use on your own machine |
 | **ElevenLabs · Fish Audio** | Hosted voices for bots that talk back |
