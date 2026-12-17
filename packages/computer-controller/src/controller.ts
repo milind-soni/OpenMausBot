@@ -369,8 +369,8 @@ export async function readPodOrAbsent(
       s3EnvSnapshotRetention = retentionEnv?.value ? Number(retentionEnv.value) : undefined;
       const archiveEnv = env.find((e: { name: string }) => e.name === 'OMB_WORKSPACE_MAX_ARCHIVE_BYTES');
       s3EnvMaxArchiveBytes = archiveEnv?.value ? Number(archiveEnv.value) : undefined;
-      const uidEnv = env.find((e: { name: string }) => e.name === 'OMB_WORKSPACE_S3_COMPUTER_UID');
-      s3EnvComputerUid = uidEnv?.value;
+      const uidEnv = env.find((e: { name: string; value?: string; valueFrom?: { fieldRef?: { fieldPath?: string } } }) => e.name === 'OMB_WORKSPACE_S3_COMPUTER_UID');
+      s3EnvComputerUid = uidEnv?.value ?? (uidEnv?.valueFrom?.fieldRef?.fieldPath === 'metadata.uid' ? meta?.uid : undefined);
     }
     runtimeClassName = pod.spec?.runtimeClassName;
     serviceAccountName = pod.spec?.serviceAccountName;

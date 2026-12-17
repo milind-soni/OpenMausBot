@@ -510,7 +510,7 @@ function reconcileRunning(
         state.pod.image !== desired.image ||
         state.pod.runtimeClassName !== desired.runtimeClassName ||
         state.pod.gatewayTokenHash !== desired.gatewayTokenHash ||
-        state.pod.claimName !== desired.claimName ||
+        state.pod.claimName !== (desired.persistenceMode === 'S3' ? undefined : desired.claimName) ||
         JSON.stringify(state.pod.resources) !== JSON.stringify(desired.resources) ||
         observedMode !== desired.persistenceMode ||
         (state.pod.serviceAccountName ?? 'default') !== (desired.serviceAccountName ?? 'default') ||

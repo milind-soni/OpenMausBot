@@ -1863,6 +1863,7 @@ describe('S3 persistence mode', () => {
       pvc: { exists: false },
       service: ownedSvc(),
       pod: ownedPod({
+        claimName: undefined,
         persistenceMode: 'S3',
         serviceAccountName: 'test-sa',
         automountServiceAccountToken: true,
