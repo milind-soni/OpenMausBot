@@ -16,12 +16,14 @@ process.on("uncaughtException", (error) => {
 });
 `;
 
+// Windows stdout assigns its own blocking _write (Node net.js, fd 1) and never
+// calls Socket.prototype._write, so the fault has to replace the stream's writer.
 const EAGAIN_SCRIPT = `
-const { Socket } = require("node:net");
-const orig = Socket.prototype._write;
+const stdout = process.stdout;
+const orig = stdout._write;
 let injected = false;
-Socket.prototype._write = function (chunk, enc, cb) {
-  if (!injected && this === process.stdout) {
+stdout._write = function (chunk, enc, cb) {
+  if (!injected) {
     injected = true;
     const error = Object.assign(new Error("write EAGAIN"), { code: "EAGAIN", errno: -11, syscall: "write" });
     process.nextTick(() => cb(error));
