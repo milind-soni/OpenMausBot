@@ -52,9 +52,9 @@ ${QWEN_FATAL}
 setImmediate(() => { throw new TypeError("nope"); });
 `;
 
-function runNode(script: string, nodeOptions: string | undefined): Promise<{ code: number | null; stdout: string; stderr: string }> {
+function runNode(script: string, nodeOptions: string | undefined, name = "qwen-cli.cjs"): Promise<{ code: number | null; stdout: string; stderr: string }> {
   const dir = mkdtempSync(join(tmpdir(), "omb-stdio-guard-"));
-  const file = join(dir, "child.cjs");
+  const file = join(dir, name);
   writeFileSync(file, script);
   const child = spawn(process.execPath, [file], {
     env: { ...process.env, NODE_OPTIONS: nodeOptions ?? "" },
@@ -104,6 +104,14 @@ describe("Qwen stdio write guard", () => {
     expect(real.code).toBe(1);
     expect(real.stderr).toContain("Fatal:");
     expect(real.stderr).toContain("TypeError: nope");
+  });
+
+  it("leaves other Node processes that inherit NODE_OPTIONS from Qwen unchanged", async () => {
+    const env: Record<string, string | undefined> = {};
+    guardQwenStdio(env);
+    const child = await runNode(EAGAIN_SCRIPT, env.NODE_OPTIONS, "build-script.cjs");
+    expect(child.code).toBe(1);
+    expect(child.stderr).toContain("write EAGAIN");
   });
 
   it("starts Qwen with the guard required", async () => {
