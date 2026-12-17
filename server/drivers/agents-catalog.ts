@@ -187,7 +187,7 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: "coordinate_bots",
-    description: "Ask or assign 1-4 existing teammates from list_bots. They see only what you send: include constraints, done_when and needed files. Default: this room, or your standing thread with each teammate. End your turn after sending; verify returned results and request fixes with rework true. Never assign back to your requester or ancestors: end your turn to report to them. Don't send thanks as work or repeat a refused call unchanged.",
+    description: "Use for work a teammate owns. Ask or assign 1-4 existing teammates from list_bots. They see only what you send: include constraints, done_when and needed files. Default: this room, or your standing thread with each teammate. Results return here; end your turn after sending. Check the result against done_when and request fixes with rework true. Never assign back to your requester or ancestors: end your turn to report to them. Don't send thanks as work or repeat a refused call unchanged.",
     inputSchema: { type: "object", additionalProperties: false, properties: {
       group_id: { type: "string", description: "Another room, from list_room_targets." },
       bot_ids: { type: "array", items: { type: "string", description: "A teammate's name, preferred, or its id from list_bots; an id's first 8 characters or more work too." }, minItems: 1, maxItems: 4, uniqueItems: true },
@@ -200,7 +200,7 @@ const TOOL_DEFINITIONS = [
       consult: { type: "boolean", description: "True for a question answered from what they know, acting on nothing." },
       done_when: { type: "string", maxLength: HANDOFF_DONE_WHEN_MAX, description: `Required outcome, up to ${HANDOFF_DONE_WHEN_MAX} characters.` },
       answers: { type: "string", description: "Only to answer a teammate's question: the assignment id its note names; message is the answer." },
-      amend: { type: "boolean", description: "Amend this exact assignment thread instead of starting work. Chief chats only." },
+      amend: { type: "boolean", description: "Amend the named assignment; Chief only." },
       files: { type: "array", items: { type: "string" }, maxItems: 5, description: "Paths as for attach_file, 100 MB together: copied into each teammate's inbox. Files a teammate attaches with attach_file come back with its result." },
     }, required: ["bot_ids", "message"] },
   },

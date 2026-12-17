@@ -203,12 +203,15 @@ it("F2 sends Clive's follow-up to the one thread he names, among those he opened
     { key: "C0", match: ["F2-JOB"], steps: [
       { arguments: { bot_ids: [f.mira.id], message: "F2-A-BRIEF: draft report A.", thread: "new", title: "Report A" } },
       { arguments: { bot_ids: [f.mira.id], message: "F2-B-BRIEF: draft report B.", thread: "new", title: "Report B" } }], reply: "C0: two reports under way." },
-    { key: "C1", match: [SETTLED, "F2-JOB"], reply: "F2-DRAFTS: both reports are drafted." });
+    { key: "C1-A", match: ["F2-A-RESULT"], reply: "F2-A-REVIEWED: report A is drafted." },
+    { key: "C1-B", match: ["F2-B-RESULT"], reply: "F2-B-REVIEWED: report B is drafted." });
   f.script(f.mira.id,
     { key: "MA", match: ["F2-A-BRIEF"], reply: "F2-A-RESULT: report A drafted." },
     { key: "MB", match: ["F2-B-BRIEF"], reply: "F2-B-RESULT: report B drafted." });
   await f.say(f.clive.id, f.job, "F2-JOB: have Mira draft reports A and B.");
-  await expect.poll(async () => await f.said(f.job, "F2-DRAFTS"), { timeout: 30_000 }).toBe(1);
+  await expect.poll(async () => Promise.all(["F2-A-REVIEWED", "F2-B-REVIEWED"].map(mark => f.said(f.job, mark))), { timeout: 30_000 }).toEqual([1, 1]);
+  expect(f.told("C1-A")).not.toContain("F2-B-RESULT");
+  expect(f.told("C1-B")).not.toContain("F2-A-RESULT");
   const threadA = (await f.tasks(f.mira.id)).find((task: any) => task.title === "Report A")!.threadId as string;
   const before = (await f.tasks(f.mira.id)).length;
 

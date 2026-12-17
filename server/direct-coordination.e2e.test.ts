@@ -400,7 +400,9 @@ it("opens a fresh thread on a teammate with coordinate_bots thread \"new\" and g
   expect(child.threadId).not.toBe(f.lead.activeTaskId);
   expect(await f.messages(f.lead.activeTaskId)).toEqual(withHandedLine(originalLead, f.lead.id, child.threadId));
   expect(f.evidence().map((turn: any) => turn.botId)).toEqual([f.chief.id, f.lead.id, f.chief.id]);
-  expect((await f.messages(f.chief.activeTaskId)).some((message: any) => message.tool?.name === "Engineering lead replied" && message.tool.output === "NEW_THREAD_RESULT verified")).toBe(true);
+  const chiefChat = await f.messages(f.chief.activeTaskId);
+  expect(chiefChat.filter((message: any) => message.role === "bot" && message.text === "The fresh thread reported back")).toHaveLength(1);
+  expect(JSON.stringify(chiefChat)).not.toContain("NEW_THREAD_RESULT verified");
 }), 45_000);
 
 it("closes a thread \"new\" opened once its result is back, and opens it again for a follow-up sent to it", () => fixture(async f => {
@@ -548,7 +550,8 @@ it("keeps a thread \"new\" opened open when a person wrote in it before its resu
   await expect.poll(async () => (await f.messages(child.threadId)).some((message: any) => message.role === "user" && !message.peerAsk && message.text === "Also check the header row while you are there."), { timeout: 15_000 }).toBe(true);
   writeFileSync(gate, "go");
   expect((await f.wait()).status).toBe("settled");
-  await expect.poll(async () => (await f.messages(f.chief.activeTaskId)).some((message: any) => message.tool?.output === "JOINED_RESULT verified"), { timeout: 15_000 }).toBe(true);
+  await expect.poll(async () => (await f.messages(f.chief.activeTaskId)).filter((message: any) => message.text === "The fresh thread reported back").length, { timeout: 15_000 }).toBe(1);
+  expect(JSON.stringify(await f.messages(f.chief.activeTaskId))).not.toContain("JOINED_RESULT verified");
   await expect.poll(async () => (await leadTask(child.threadId)).busy, { timeout: 15_000 }).toBeFalsy();
   stream.close();
   expect(stream.frames.some(frame => frame.kind === "bot" && frame.bot?.id === f.lead.id

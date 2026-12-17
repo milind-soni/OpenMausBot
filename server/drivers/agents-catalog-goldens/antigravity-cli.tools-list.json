@@ -76,6 +76,9 @@
           "answers": {
             "type": "string"
           },
+          "amend": {
+            "type": "boolean"
+          },
           "files": {
             "type": "array",
             "items": {
