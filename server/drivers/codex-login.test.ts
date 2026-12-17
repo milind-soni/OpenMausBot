@@ -61,8 +61,8 @@ describe("Codex's account for its login file", () => {
     signIn({ auth_mode: "chatgpt", tokens: { account_id: "account-1", access_token: "first" } });
     expect(knownCodexAccount(env())).toBeUndefined();
     const first = await codexOwnLoginNow(FAKE_CLI, true, env());
-    expect(knownCodexAccount(env())).toMatchObject({ type: "chatgpt", email: "ada@example.test", workspace: "account-1" });
-    expect(await refreshCodexAccount(FAKE_CLI, env())).toMatchObject({ workspace: "account-1" });
+    expect(knownCodexAccount(env())).toMatchObject({ type: "chatgpt", email: "ada@example.test", account: "account-1" });
+    expect(await refreshCodexAccount(FAKE_CLI, env())).toMatchObject({ account: "account-1" });
     expect(await codexOwnLoginNow(FAKE_CLI, true, env())).toBe(first);
     expect(launches()).toBe(1);
 
@@ -75,6 +75,23 @@ describe("Codex's account for its login file", () => {
     signIn({ auth_mode: "chatgpt", tokens: { account_id: "account-2", access_token: "first" } });
     expect(await codexOwnLoginNow(FAKE_CLI, true, env())).not.toBe(first);
     expect(await codexOwnLoginNow(FAKE_CLI, false, env())).toBeNull();
+  });
+
+  it("asks a CLI that cannot name the account once per change to the file, and lets its login status decide", async () => {
+    signIn({ auth_mode: "chatgpt", tokens: { account_id: "account-1" } });
+    const unsupported = (mode = "logged-in") => ({ ...env(), FAKE_CODEX_ACCOUNT_MODE: "unsupported", FAKE_CODEX_MODE: mode });
+    expect(await refreshCodexAccount(FAKE_CLI, unsupported())).toBeUndefined();
+    expect(await refreshCodexAccount(FAKE_CLI, unsupported())).toBeUndefined();
+    const id = await codexOwnLoginNow(FAKE_CLI, true, unsupported());
+    expect(await codexOwnLoginNow(FAKE_CLI, true, unsupported())).toBe(id);
+    expect(launches()).toBe(1);
+    // A file Codex could not name an account for still counts as ChatGPT for the refused-sign-in mark.
+    expect(codexChatgptLoginMark(unsupported())).not.toBeNull();
+    await expect(codexLoginCheck(FAKE_CLI).check(unsupported("logged-out"))).resolves.toBe("missing");
+    const login = codexLoginCheck(FAKE_CLI);
+    await expect(login.check(unsupported())).resolves.toBe("present");
+    await expect(login.check(unsupported("logged-out"))).resolves.toBe("present");
+    expect(launches()).toBe(1);
   });
 
   it("marks only a ChatGPT login, by its file, and asks nothing without one", async () => {

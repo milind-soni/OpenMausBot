@@ -145,7 +145,7 @@ export class CodexConnection {
 export function codexLoginIdentity(stamp: string | null, account: CodexAccount | null | undefined): string | null {
   if (stamp === null) return null;
   return account?.type === "chatgpt"
-    ? digest({ type: account.type, email: account.email, user: account.user, workspace: account.workspace })
+    ? digest({ type: account.type, email: account.email, user: account.user, account: account.account, workspace: account.workspace, plan: account.plan })
     : digest({ type: account === undefined ? null : account?.type ?? "none", stamp });
 }
 

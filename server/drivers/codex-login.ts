@@ -22,8 +22,10 @@ export function codexLoginStamp(env: Env): string | null {
   }
 }
 
-/** Codex's answer per login file (a bot's or a plan's home links the person's in), for the file as it was when Codex was asked. */
-const accounts = new Map<string, { stamp: string; account: CodexAccount | null }>();
+/** Codex's answer per login file (a bot's or a plan's home links the person's in), for the file as it was when Codex was asked:
+ * its account, null for none, undefined when it could not tell (asked again after RETRY_MS). `type` is the last kind it named. */
+const accounts = new Map<string, { stamp: string; account: CodexAccount | null | undefined; at: number; type?: string }>();
+const RETRY_MS = 10 * 60_000;
 const loginFile = (home: string): string => {
   const file = join(home, "auth.json");
   try { return realpathSync(file); } catch { return file; }
@@ -32,16 +34,19 @@ const asking = new Map<string, Promise<CodexAccount | null | undefined>>();
 const kicked = new Map<string, string>();
 
 /** Codex's account for the file login there now: asked once per change to the file, so a turn on an unchanged login starts no
- * process. Null without a file login; undefined when Codex could not tell. */
+ * process. Null without a file login or with none Codex can name; undefined when Codex could not tell. */
 export function refreshCodexAccount(cli: string, env: Env): Promise<CodexAccount | null | undefined> {
   const home = codexHome(env), stamp = codexLoginStamp(env);
   if (!home || stamp === null) return Promise.resolve(null);
   const file = loginFile(home), known = accounts.get(file);
-  if (known?.stamp === stamp) return Promise.resolve(known.account);
+  if (known?.stamp === stamp && (known.account !== undefined || Date.now() - known.at < RETRY_MS)) return Promise.resolve(known.account);
   const key = `${file}\0${stamp}`;
   const pending = asking.get(key) ?? readCodexAccount(cli, env).then((account) => {
     // Another Codex may have rewritten the file meanwhile: that answer is about a login no longer there.
-    if (account !== undefined && codexLoginStamp(env) === stamp) accounts.set(file, { stamp, account });
+    if (codexLoginStamp(env) === stamp) {
+      const type = account === undefined ? accounts.get(file)?.type : account?.type;
+      accounts.set(file, { stamp, account, at: Date.now(), ...(type ? { type } : {}) });
+    }
     return account;
   }).finally(() => asking.delete(key));
   asking.set(key, pending);
@@ -57,8 +62,9 @@ export function knownCodexAccount(env: Env): CodexAccount | null | undefined {
 }
 
 /** The stored ChatGPT login as a key-rejection mark: its stamp, which a new sign-in changes. A login Codex last named as an API
- * key is not one (a ChatGPT sign-in cannot fix it); one never asked about counts as ChatGPT, the kind Codex signs in. With `cli`,
- * a file that changed since Codex last answered is asked about in the background, once, for the next call. */
+ * key is not one (a ChatGPT sign-in cannot fix it), nor a file it names no account for; one never asked about counts as
+ * ChatGPT, the kind Codex signs in. With `cli`, a file that changed since Codex last answered is asked about in the background,
+ * once, for the next call. */
 export function codexChatgptLoginMark(env: Env, cli?: string): [string, string] | null {
   const home = codexHome(env), stamp = codexLoginStamp(env);
   if (!home || stamp === null) return null;
@@ -67,8 +73,8 @@ export function codexChatgptLoginMark(env: Env, cli?: string): [string, string] 
     kicked.set(file, stamp);
     void refreshCodexAccount(cli, env);
   }
-  const type = known?.account?.type;
-  return type === undefined || type === "chatgpt" ? [`codex-login:${home}`, stamp] : null;
+  if (known?.stamp === stamp && known.account === null) return null;
+  return known?.type === undefined || known.type === "chatgpt" ? [`codex-login:${home}`, stamp] : null;
 }
 
 /** Forget every answer (tests). */
@@ -115,8 +121,9 @@ export async function codexLoginStatus(cli: string, env: Env): Promise<CodexLogi
 export function codexLoginCheck(cli: string): { check: (env: Env) => Promise<"missing" | "present">; forget: () => void } {
   let confirmedWithout: string | null | undefined;
   let forgets = 0;
-  // A file login Codex names an account for is there; one it says holds none (unreadable, half written) is asked about below.
-  const held = async (env: Env) => codexLoginStamp(env) !== null && await refreshCodexAccount(cli, env) !== null;
+  // A file login Codex names an account for is there; one it names none for (unreadable, half written), or could not say, is
+  // asked about below.
+  const held = async (env: Env) => codexLoginStamp(env) !== null && await refreshCodexAccount(cli, env) != null;
   return {
     check: async (env) => {
       const stamp = codexLoginStamp(env), forgetsBefore = forgets;

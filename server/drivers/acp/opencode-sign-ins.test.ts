@@ -35,7 +35,7 @@ describe("OpenCode's own word on its logins", () => {
     const env = (extra: Record<string, string> = {}) => ({ PATH: process.env.PATH, HOME: scratch, USERPROFILE: scratch, XDG_DATA_HOME: join(scratch, "data"), OPENCODE_AUTH_CONTENT: "", ...extra });
     // Synthetic fixtures: the fake CLI names them as OpenCode does; this code never reads the file.
     const signIn = (logins: object) => writeFileSync(join(scratch, "data", "opencode", "auth.json"), JSON.stringify(logins));
-    const asked = () => readFileSync(calls, "utf8").trim().split("\n").filter(Boolean).length;
+    const asked = () => readFileSync(calls, "utf8").trim().split("\n").filter((line) => line === "auth list").length;
 
     beforeEach(() => {
       scratch = mkdtempSync(join(tmpdir(), "omb-opencode-sign-ins-"));
@@ -59,7 +59,7 @@ describe("OpenCode's own word on its logins", () => {
       expect(await openCodeSignIns(cli, env())).toEqual({ any: true, go: false });
       expect(await openCodeSignIns(cli, env({ OPENCODE_AUTH_CONTENT: JSON.stringify({ "opencode-go": { type: "api", key: "fixture-c" } }) }))).toEqual({ any: true, go: true });
       expect(asked()).toBe(4);
-      expect(readFileSync(calls, "utf8").trim().split("\n").every((line) => line === "auth list")).toBe(true);
+      expect(new Set(readFileSync(calls, "utf8").trim().split("\n"))).toEqual(new Set(["--version", "auth list"]));
     });
 
     it("tells a key rotated in place from the file it replaced, by stat alone", () => {
@@ -70,6 +70,12 @@ describe("OpenCode's own word on its logins", () => {
       signIn({ "opencode-go": { type: "api", key: "fixture-b" } });
       utimesSync(file, 1000, 1000);
       expect(openCodeLoginsFingerprint(env())).not.toBe(before);
+    });
+
+    it("leaves OpenCode 2 unasked: the file being there stands for a login", async () => {
+      signIn({ openrouter: { type: "api", key: "fixture" } });
+      expect(await openCodeSignIns(cli, env({ FAKE_ACP_VERSION: "2.6.1" }))).toEqual({ any: true, go: true });
+      expect(asked()).toBe(0);
     });
 
     it("falls back to the file being there when the CLI cannot say", async () => {

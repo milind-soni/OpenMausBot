@@ -1,6 +1,8 @@
 // OpenCode keeps its logins in <xdg data>/opencode/auth.json. OpenMausBot never reads that file: which logins it holds comes
 // from OpenCode's own `opencode auth list` (1.18.27 names each stored login's provider and kind, never a key), asked again only
-// when the file's stat changes, and whether one changed comes from that stat alone.
+// when the file's stat changes, and whether one changed comes from that stat alone. OpenCode 2 runs some commands through a
+// shared background service that keeps the environment it started with; `auth list` there is unverified, so on any CLI but
+// OpenCode 1 the file being there stands for a login.
 import { createHash } from "node:crypto";
 import { statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -59,11 +61,9 @@ function presentByFile(env: Env): OpenCodeSignIns {
   return { any: held, go: held };
 }
 
-function askOpenCode(cli: string, env: Env, allowEnv: readonly string[]): Promise<string | null> {
+function askOpenCode(cli: string, args: string[], env: Env, allowEnv: readonly string[]): Promise<string | null> {
   return new Promise((resolve) => {
-    execCliBoxed(cli, ["auth", "list"], {
-      timeout: 15_000, env: { ...env, OPENCODE_DISABLE_MODELS_FETCH: "1" }, box: { allowEnv, engine: "opencodeGo" },
-    }, (error, stdout) => resolve(error ? null : stdout));
+    execCliBoxed(cli, args, { timeout: 15_000, env, box: { allowEnv, engine: "opencodeGo" } }, (error, stdout) => resolve(error ? null : stdout));
   });
 }
 
@@ -77,8 +77,12 @@ export function openCodeSignIns(cli: string, env: Env, allowEnv: readonly string
   const known = answers.get(place);
   if (known?.stamp === stamp) return known.answer;
   const answer = (async () => {
+    // The version is asked as the engine's version probe asks it. The listing starts no catalog refetch (whose lock a process
+    // that ends early leaves held).
+    if (/^\D*(\d+)\./.exec(await askOpenCode(cli, ["--version"], env, allowEnv) ?? "")?.[1] !== "1") return presentByFile(env);
     // Two OpenCode processes starting together in a fresh home race to create its database and one fails: asked once more.
-    const said = await askOpenCode(cli, env, allowEnv) ?? await askOpenCode(cli, env, allowEnv);
+    const ask = () => askOpenCode(cli, ["auth", "list"], { ...env, OPENCODE_DISABLE_MODELS_FETCH: "1" }, allowEnv);
+    const said = await ask() ?? await ask();
     return (said !== null ? parseOpenCodeAuthList(said) : null) ?? presentByFile(env);
   })();
   answers.set(place, { stamp, answer });

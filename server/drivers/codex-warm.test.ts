@@ -70,14 +70,15 @@ describe("a Codex app-server's launch contract", () => {
   });
 
   it("holds one login across a renewed token, and tells accounts and sign-in kinds apart", () => {
-    const chatgpt = (workspace: string, email = "ada@example.test") => ({ type: "chatgpt", email, plan: "pro", workspace, user: "user-1" });
+    const chatgpt = (account: string, email = "ada@example.test") => ({ type: "chatgpt", email, plan: "pro", workspace: null, user: "user-1", account });
     const first = codexLoginIdentity("stamp-1", chatgpt("account-1"));
-    // A renewal rewrites the file (a new stamp); Codex still names the same account, on whatever plan.
-    expect(codexLoginIdentity("stamp-2", { ...chatgpt("account-1"), plan: "plus" })).toBe(first);
+    // A renewal rewrites the file (a new stamp); Codex still names the same account.
+    expect(codexLoginIdentity("stamp-2", chatgpt("account-1"))).toBe(first);
+    expect(codexLoginIdentity("stamp-1", { ...chatgpt("account-1"), plan: "plus" })).not.toBe(first);
     expect(codexLoginIdentity("stamp-1", chatgpt("account-2"))).not.toBe(first);
     expect(codexLoginIdentity("stamp-1", chatgpt("account-1", "grace@example.test"))).not.toBe(first);
     // Codex does not tell two API keys apart, nor is a login it was not asked about yet known: the file stands for them.
-    const apiKey = { type: "apiKey", email: null, plan: null, workspace: null, user: null };
+    const apiKey = { type: "apiKey", email: null, plan: null, workspace: null, user: null, account: null };
     expect(codexLoginIdentity("stamp-1", apiKey)).not.toBe(codexLoginIdentity("stamp-2", apiKey));
     expect(codexLoginIdentity("stamp-1", undefined)).not.toBe(codexLoginIdentity("stamp-2", undefined));
     expect(codexLoginIdentity("stamp-1", undefined)).not.toBe(first);
