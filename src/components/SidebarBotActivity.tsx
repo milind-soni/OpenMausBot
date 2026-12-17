@@ -123,7 +123,9 @@ export function attentionJump(dispatch: Dispatch<Action>, entry: AttentionThread
     dispatch(openFeedThread(entry.groupId, entry.task.threadId));
     return;
   }
-  dispatch(attentionJumpAction(entry));
+  const action = attentionJumpAction(entry);
+  if (action.type === "switchGroupTask") dispatch({ type: "select", id: action.groupId });
+  dispatch(action);
 }
 
 export function attentionUnpinAction(entry: AttentionThread):
