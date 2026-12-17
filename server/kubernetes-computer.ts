@@ -225,7 +225,7 @@ async function patchCR(name: string, patch: Partial<K8sComputerSpec>): Promise<v
       namespace: computerNamespace(),
       plural: PLURAL,
       name,
-      body: { spec: { ...patch } },
+      body: [{ op: "replace", path: "/spec", value: { ...patch } }],
     });
   } catch (err: unknown) {
     const status = k8sStatus(err);
