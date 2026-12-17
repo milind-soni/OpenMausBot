@@ -1525,6 +1525,9 @@ it("drains twenty Chief chat messages together without stopping, losing, or dupl
     expect(job(f.lead.id)?.status).toBe("running");
     writeFileSync(aGate, "ready");
     await expect.poll(visible, { timeout: 20_000 }).toContain("Catalog complete.");
+    await expect.poll(async () => (await f.messages(chat))
+      .filter((line: any) => line.turnTerminal && Number.isFinite(line.turnCompletedAt))
+      .map((line: any) => line.text), { timeout: 10_000 }).toEqual(expect.arrayContaining(["Inventory complete.", "Catalog complete."]));
     const results = await visible();
     const transcript = await f.messages(chat);
     expect(transcript.filter((line: any) => /INVENTORY_(UNREVIEWED|CHIEF)_DRAFT/.test(line.text ?? line.tool?.output ?? "")).map((line: any) => [line.kind, line.text, line.tool?.output, line.roomRequest])).toEqual([]);

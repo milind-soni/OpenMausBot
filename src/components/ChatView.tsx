@@ -799,7 +799,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
           {/* One pill everywhere: Advanced keeps its rename pencil, its memory mark that opens Memory and the Chief badge
               beside it, where a button may sit that could not sit inside the pill's own button. */}
           <ChatHeadPill
-            bot={bot} switcher={!inForkPanel} memoryAlert={advanced ? null : memoryAlert} activityDot={simpleHead}
+            bot={bot} switcher={!inForkPanel} memoryAlert={advanced ? null : memoryAlert} activityDot={simpleHead} stacked={simpleHead && phone && Boolean(bot.chiefOfStaff) && !headTabs && !inForkPanel && !sharedChat && !awayFromMainThread(bot, false)}
             avatar={{ state: stateForBot({ ...bot, messages }), motion: headerMotion, motionKey: mascotMotion?.nonce ?? 0, animated: headerAnimated }}
             privacy={!simpleHead ? null : privateChat ? { kind: "private" } : ownHelper ? { kind: "ownHelper" } : sharedChat && team ? { kind: "shared", team: team.name, onlyPeopleAdded: bot.onlyPeopleAdded, department: sharedDepartmentName(bot), plusPeople: bot.departmentPlusPeople, sharedWith: currentTask?.sharedWith?.name } : null}
             onToggle={() => { const open = !state.settingsOpen; dispatch({ type: "toggleSettings", open, section: open && memoryAlert ? "memory" : undefined }); }}

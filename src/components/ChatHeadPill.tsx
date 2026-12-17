@@ -96,7 +96,7 @@ function landOnOpenThread(pill: HTMLElement | null) {
  * Without `switcher` (a forked conversation's panel) there is nothing to switch to: the same pill, with no chevron, is
  * one button that opens the bot panel. With `onRename` (Advanced) a pencil beside the pill renames the bot in place.
  */
-export function ChatHeadPill({ bot, avatar, privacy, onToggle, switcher = false, memoryAlert = null, activityDot = true, onRename }: {
+export function ChatHeadPill({ bot, avatar, privacy, onToggle, switcher = false, memoryAlert = null, activityDot = true, stacked = false, onRename }: {
   bot: Bot;
   switcher?: boolean;
   avatar: Pick<ComponentProps<typeof BotAvatar>, "state" | "motion" | "motionKey" | "animated">;
@@ -105,6 +105,8 @@ export function ChatHeadPill({ bot, avatar, privacy, onToggle, switcher = false,
   memoryAlert?: string | null;
   /** False where the header shows the bot's other conversations at work below it (Advanced and a remote client). */
   activityDot?: boolean;
+  /** Simple phone Chief chat: face above the name, keeping both buttons available. */
+  stacked?: boolean;
   onRename?: (name: string) => void;
 }) {
   const open = useStoreSelector((state) => state.settingsOpen), pendingQueued = useStoreSelector((state) => state.pendingQueued);
@@ -143,7 +145,7 @@ export function ChatHeadPill({ bot, avatar, privacy, onToggle, switcher = false,
     } });
   };
 
-  const face = <BotAvatar bot={bot} size={28} {...avatar} glance={glance} />;
+  const face = <BotAvatar bot={bot} size={stacked ? 36 : 28} {...avatar} glance={glance} />;
   // At its narrowest the pill keeps the face, three letters of the name and the chevron: the disc (39px with its margin),
   // the menu button's padding (4px and 12px), the gap and the chevron (8px and 14px) make the 77px.
   // What the pill says after the face, in the order it gives way on a narrow header: "working" first, then the
@@ -263,19 +265,19 @@ export function ChatHeadPill({ bot, avatar, privacy, onToggle, switcher = false,
 
   return (
     <>
-      <div ref={pill} data-chathead-pill data-tour="bot-pill" data-pointer-used={pointer ? "" : undefined} onPointerDown={onPointerDown} onKeyDown={intoMenu}
-        className={cn("flex h-[39px] touch:h-10 min-w-[calc(77px+3ch)] max-w-full items-center rounded-full text-[14px] [&>div]:flex [&>div]:min-w-0", ELEVATED_FLOAT, menuOpen ? ELEVATED_OPEN : ELEVATED_TINT)}>
+      <div ref={pill} data-chathead-pill data-chathead-stacked={stacked || undefined} data-tour="bot-pill" data-pointer-used={pointer ? "" : undefined} onPointerDown={onPointerDown} onKeyDown={intoMenu}
+        className={cn("flex max-w-full items-center text-[14px] [&>div]:flex [&>div]:min-w-0", stacked ? "min-w-0 flex-col gap-0.5" : cn("h-[39px] touch:h-10 min-w-[calc(77px+3ch)] rounded-full", ELEVATED_FLOAT, menuOpen ? ELEVATED_OPEN : ELEVATED_TINT))}>
         {/* Two buttons in one pill: the face opens the bot panel, the rest of the pill opens its conversations. The guided
             tour's "open its panel" step lights the whole pill, face included, rather than the menu button alone. */}
         <button type="button" data-chathead-avatar onClick={onToggle} title={memoryAlert ?? t("chat.openBotPanel")} aria-label={[profileLabel, memoryAlert].filter(Boolean).join(", ")}
           aria-expanded={open} aria-controls={open ? BOT_PANEL_ID : undefined}
-          className={cn("m-[3.5px] touch:m-0 touch:size-10 touch:items-center touch:justify-center", DISC, "hover:bg-ink/[0.13] focus-visible:outline-2 focus-visible:outline-focus aria-expanded:bg-ink/[0.13]")}>
+          className={cn(stacked ? "size-11 items-center justify-center" : "m-[3.5px] touch:m-0 touch:size-10 touch:items-center touch:justify-center", DISC, "hover:bg-ink/[0.13] focus-visible:outline-2 focus-visible:outline-focus aria-expanded:bg-ink/[0.13]")}>
           {face}
         </button>
         {nameField || (
           <SidebarPopoverMenu items={items} ariaLabel={t("botPanel.conversations.title")} triggerTitle={memoryAlert ?? undefined} onOpenChange={onOpenChange}
             triggerLabel={[t("chat.showConversations", { name: bot.name }), conversation, privacyLabel, memoryAlert, elsewhereLabel].filter(Boolean).join(", ")}
-            triggerClassName="flex h-[39px] touch:h-10 min-w-0 max-w-full items-center gap-2 rounded-e-full ps-1 pe-3 max-md:gap-1 max-md:pe-2 text-ink/85 hover:text-ink focus-visible:-outline-offset-2"
+            triggerClassName={cn("flex min-w-0 max-w-full items-center text-ink/85 hover:text-ink focus-visible:-outline-offset-2", stacked ? cn("min-h-8 gap-1 rounded-full px-2.5", ELEVATED_FLOAT, menuOpen ? ELEVATED_OPEN : ELEVATED_TINT) : "h-[39px] touch:h-10 gap-2 rounded-e-full ps-1 pe-3 max-md:gap-1 max-md:pe-2")}
             renderTrigger={({ open: shown }) => (
               <>
                 {details}
