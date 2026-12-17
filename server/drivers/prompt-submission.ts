@@ -17,7 +17,7 @@ export function promptDispatchTracker(opts?: { onDispatched?: () => void; prompt
 }
 
 /** Claude writes its prompt later; a refused first write settles the turn as unsent. */
-export function refuseClaudePrompt(turn: { sent: boolean; input: Pick<SendTurnInput, "promptRefusal"> }, refuse: (message: string) => void): boolean {
+export function refuseClaudePrompt(turn: { sent?: boolean; input: Pick<SendTurnInput, "promptRefusal"> }, refuse: (message: string) => void): boolean {
   const refusal = turn.sent ? undefined : turn.input.promptRefusal?.();
   if (!refusal) return false;
   refuse(refusal);

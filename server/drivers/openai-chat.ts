@@ -221,6 +221,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
     tools: ChatToolDefinition[] = [],
     variant?: string, threadId?: string, extras: Pick<TextGenerationOptions, "onUsage" | "maxOutputTokens"> & PromptSubmission & { headerContext?: RuntimeHeaderContext } = {},
   ): Promise<Completion> => {
+    const { onUsage, maxOutputTokens, headerContext } = extras;
     const release = options.localModel ? await localServerTurn(options.apiUrl, signal, options.localConcurrency) : undefined;
     const timeoutController = new AbortController();
     let idleTimer: NodeJS.Timeout | null = null;
