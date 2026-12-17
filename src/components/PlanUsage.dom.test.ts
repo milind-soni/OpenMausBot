@@ -3,10 +3,11 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { setLocale } from "@/lib/i18n";
+import { intlLocale, loadLocale, setLocale } from "@/lib/i18n";
 
 const calls: Array<{ path: string; background: boolean }> = [];
 let used = 32;
+let reset: string | null = null;
 let expired = false;
 let driver = "claude";
 let codexCredits: true | undefined;
@@ -34,7 +35,7 @@ vi.mock("@/state/store", async (actual) => ({
       providers: [{
         id: driver, name: driver === "codex" ? "ChatGPT plan" : "Claude", driver, plan: "Pro", ok: !expired, error: expired ? "claude_access_expired" : null, extra: [],
         codexCredits,
-        fiveHour: { available: true, remainingPercent: 100 - used, usedPercent: used, resetsAt: null },
+        fiveHour: { available: true, remainingPercent: 100 - used, usedPercent: used, resetsAt: reset },
         weekly: { available: weeklyLeft !== null, remainingPercent: weeklyLeft, usedPercent: weeklyLeft === null ? null : 100 - weeklyLeft, resetsAt: null },
       }],
     };
@@ -65,6 +66,7 @@ beforeEach(() => {
   setLocale("en");
   calls.length = 0;
   used = 32;
+  reset = null;
   weeklyLeft = null;
   driver = "claude";
   codexCredits = undefined;
@@ -196,6 +198,39 @@ it("explains how to retry when Claude access stays expired", async () => {
   expect(host.textContent).toContain("Open Claude Code, then refresh usage again.");
 });
 
+it("pairs both percentages with the local reset date and time", async () => {
+  vi.setSystemTime(new Date("2026-12-17T22:30:00Z"));
+  reset = "2026-12-18T00:15:00Z";
+  used = 0;
+  await mount();
+  expect(host.textContent).toContain("0% used · 100% left");
+  expect(host.textContent).toContain("1h 45m");
+  const stamp = host.querySelector("time");
+  expect(stamp?.dateTime).toBe(reset);
+  expect(stamp?.textContent).toBe(new Date(reset).toLocaleString(intlLocale(), { dateStyle: "medium", timeStyle: "short" }));
+  expect(meter()).toBe("0");
+});
+
+it("formats the reset in the selected app language", async () => {
+  await loadLocale("de");
+  try {
+    reset = new Date(Date.now() + 3_600_000).toISOString();
+    await mount();
+    expect(host.querySelector("time")?.textContent).toBe(new Date(reset).toLocaleString("de", { dateStyle: "medium", timeStyle: "short" }));
+  } finally {
+    setLocale("en");
+  }
+});
+
+it("keeps rounded percentages complementary and ignores malformed reset dates", async () => {
+  used = 32.5;
+  reset = "not a date";
+  await mount();
+  expect(host.textContent).toContain("33% used · 67% left");
+  expect(host.querySelector("time")).toBeNull();
+  expect(meter()).toBe("33");
+});
+
 it("draws weekly allowance outside five-hour allowance and updates both on refresh", async () => {
   weeklyLeft = 20;
   used = 50;
@@ -208,7 +243,7 @@ it("draws weekly allowance outside five-hour allowance and updates both on refre
   expect(Number(weekly?.getAttribute("r"))).toBeGreaterThan(Number(short?.getAttribute("r")));
   expect(weekly?.closest(".text-warning")).toBeTruthy();
   expect(short?.closest(".text-success")).toBeTruthy();
-  expect(host.querySelector('[role="meter"][aria-label="Weekly"]')?.getAttribute("aria-valuetext")).toBe("20% left");
+  expect(host.querySelector('[role="meter"][aria-label="Weekly"]')?.getAttribute("aria-valuetext")).toBe("80% used · 20% left");
 
   weeklyLeft = 100;
   used = 81;
