@@ -38,7 +38,7 @@
     },
     {
       "name": "coordinate_bots",
-      "description": "Ask or assign 1-4 existing teammates from list_bots. They see only what you send: include constraints, done_when and needed files. Default: this room, or your standing thread with each teammate. End your turn after sending; verify returned results and request fixes with rework true. Never assign back to your requester or ancestors: end your turn to report to them. Don't send thanks as work or repeat a refused call unchanged.",
+      "description": "Use for work a teammate owns. Ask or assign 1-4 existing teammates from list_bots. They see only what you send: include constraints, done_when and needed files. Default: this room, or your standing thread with each teammate. Results return here; end your turn after sending. Check the result against done_when and request fixes with rework true. Never assign back to your requester or ancestors: end your turn to report to them. Don't send thanks as work or repeat a refused call unchanged.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -101,7 +101,7 @@
           },
           "amend": {
             "type": "boolean",
-            "description": "Amend this exact assignment thread instead of starting work. Chief chats only."
+            "description": "Amend the named assignment; Chief only."
           },
           "files": {
             "type": "array",
