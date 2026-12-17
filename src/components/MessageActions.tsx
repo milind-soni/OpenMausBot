@@ -263,7 +263,7 @@ export function MessageActions({
         shown ? "z-20 opacity-100" : "pointer-events-none opacity-0",
         className,
       )}
-      data-testid="message-actions"
+      data-testid="message-actions" data-message-actions=""
       inert={streaming || undefined}
       data-shown={shown ? "true" : undefined}
       data-force-open={!streaming && forceOpen ? "true" : undefined}
