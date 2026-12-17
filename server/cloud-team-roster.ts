@@ -11,6 +11,7 @@ import type { CloudHomeConfig } from "./cloud-home.ts";
 import { isTeamRole } from "./cloud-team.ts";
 import type { SessionRegistry } from "./sessions.ts";
 import { cloudSignedTimestamp } from "./cloud-clock.ts";
+import { readBoundedJson } from "./drivers/openai-chat-fetch.ts";
 
 /** On the Admin; must match openmaus-cloud's TEAM_ROSTER_MACHINE_PATH. */
 export const TEAM_ROSTER_ADMIN_PATH = "/api/cloud/machines/team-member";
@@ -18,56 +19,6 @@ export const TEAM_ROSTER_EVERY_MS = 5 * 60_000;
 /** The Admin's own limit on one ask. */
 export const TEAM_ROSTER_MAX = 50;
 const FETCH_TIMEOUT_MS = 15_000, ANSWER_MAX_BYTES = 64 * 1024;
-
-function cancelResponseBody(response: Response): void {
-  void response.body?.cancel?.().catch(() => {});
-}
-
-async function readBoundedJson(response: Response, maxBytes: number): Promise<unknown> {
-  const lenHeader = response.headers?.get("content-length");
-  const contentLength = lenHeader != null ? Number(lenHeader) : NaN;
-  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
-    cancelResponseBody(response);
-    return null;
-  }
-
-  try {
-    if (response.body) {
-      const reader = response.body.getReader();
-      const chunks: Uint8Array[] = [];
-      let total = 0;
-      try {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (!value?.byteLength) continue;
-          total += value.byteLength;
-          if (total > maxBytes) {
-            await reader.cancel().catch(() => {});
-            return null;
-          }
-          chunks.push(value);
-        }
-      } finally {
-        reader.releaseLock();
-      }
-      const buffer = new Uint8Array(total);
-      let offset = 0;
-      for (const chunk of chunks) {
-        buffer.set(chunk, offset);
-        offset += chunk.byteLength;
-      }
-      const text = new TextDecoder().decode(buffer).replace(/^\uFEFF/, "");
-      return JSON.parse(text) as unknown;
-    }
-
-    const text = await response.text();
-    if (new TextEncoder().encode(text).byteLength > maxBytes) return null;
-    return JSON.parse(text.replace(/^\uFEFF/, "")) as unknown;
-  } catch {
-    return null;
-  }
-}
 
 /** Must match openmaus-cloud's teamRosterSignature: a context of its own, so no other signed request reads as one. */
 export function teamRosterSignature(secret: string, machineId: string, timestamp: string, nonce: string, body: string): string {
@@ -127,7 +78,8 @@ export function startTeamRoster(options: TeamRosterOptions): TeamRoster {
       if (response.status !== 404) log(`team roster: the Admin answered HTTP ${response.status}; sessions end at their hour`);
       return;
     }
-    const parsed = answerSchema.safeParse(await readBoundedJson(response, ANSWER_MAX_BYTES));
+    // Past the limit, cut off or not JSON: no answer, so nothing changes. The reader stops at the limit and cancels the rest.
+    const parsed = answerSchema.safeParse(await readBoundedJson(response, ANSWER_MAX_BYTES).catch(() => null));
     if (!parsed.success) { log("team roster: the Admin's answer can't be read"); return; }
     let left = 0;
     for (const email of emails) {

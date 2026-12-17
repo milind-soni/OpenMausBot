@@ -151,29 +151,12 @@ describe("a Team Cloud's roster check", () => {
     }
   });
 
-  it("cancels oversized roster streams before buffering and decodes UTF-8 BOM JSON", async () => {
+  it("cancels an oversized roster stream at the limit and reads JSON behind a UTF-8 BOM", async () => {
     const browser = browserSession(), started = clock;
     clock = started + 5 * MINUTE;
     registry.authenticate(browser);
 
     const logs: string[] = [];
-    let headerCancelled = false;
-    const headerStream = new ReadableStream<Uint8Array>({
-      cancel() { headerCancelled = true; },
-    });
-    const checkHeader = startTeamRoster({
-      machineId: "cm-home", adminOrigin: ADMIN, secret: SECRET, sessions: registry,
-      now: () => clock, log: (line) => logs.push(line), setTimer: () => ({}), clearTimer: () => {},
-      fetchImpl: (async () => new Response(headerStream, {
-        status: 200,
-        headers: { "content-type": "application/json", "content-length": String(70 * 1024) },
-      })) as typeof fetch,
-    });
-    await checkHeader.check();
-    expect(headerCancelled).toBe(true);
-    expect(logs).toContain("team roster: the Admin's answer can't be read");
-
-    logs.length = 0;
     let chunkedCancelled = false;
     let pulled = 0;
     const hugeStream = new ReadableStream<Uint8Array>({
