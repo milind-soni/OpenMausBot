@@ -1197,7 +1197,6 @@ it("retains returned direct reports for follow-up turns but rechecks reach befor
 
 it("runs the owed direct follow-up while the same bot works in another thread", () => fixture(async f => {
   const gate = join(f.session.info.dataDir, "hold-gate");
-  // The hold and resume prompts also quote the assignment, which may still be running.
   f.plan[f.chief.id] = { script: [
     { key: "hold", match: ["Run the long independent check."], gateFile: gate, reply: "The hold finished" },
     { key: "resume", match: ["Your downstream room requests have settled."], reply: "The follow-up ran while the hold worked" },
