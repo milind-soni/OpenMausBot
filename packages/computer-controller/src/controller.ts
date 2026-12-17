@@ -175,6 +175,7 @@ export class Controller {
         s3EnvSnapshotRetention: pod.s3EnvSnapshotRetention,
         s3EnvMaxArchiveBytes: pod.s3EnvMaxArchiveBytes,
         s3EnvComputerUid: pod.s3EnvComputerUid,
+        persistenceMode: pod.persistenceMode,
       },
       service: {
         exists: service.exists,
@@ -378,7 +379,6 @@ export async function readPodOrAbsent(
 
     const volumes = pod.spec?.volumes ?? [];
     const wsVol = volumes.find((v: { name: string }) => v.name === 'workspace');
-    console.warn(`[computer-controller] pod ${name} workspace volume: ${JSON.stringify(wsVol)}`);
     if (wsVol?.persistentVolumeClaim?.claimName) {
       claimName = wsVol.persistentVolumeClaim.claimName;
     }
