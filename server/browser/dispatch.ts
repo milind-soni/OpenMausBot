@@ -259,7 +259,9 @@ async function readText(tab: Tab, input: ToolInput<"agent_browser_read">): Promi
 /** What the agent reads after answering: the page the dialog came from, so an embedded frame's alert is never taken for the page's. */
 export function dialogAnswerText(accepted: boolean, dialog: Pick<PendingDialog, "type" | "url">): string {
   const line = `${accepted ? "Accepted" : "Dismissed"} the ${dialog.type} dialog.`;
-  return dialog.url ? `${line} It was raised by ${sanitizeUrl(dialog.url) || dialog.url}.` : line;
+  // An address the sanitizer cannot read is left out rather than shown unredacted.
+  const page = dialog.url ? sanitizeUrl(dialog.url) : "";
+  return page ? `${line} It was raised by ${page}.` : line;
 }
 
 function element(input: { ref?: string; selector?: string; x?: number; y?: number }, point = true) {

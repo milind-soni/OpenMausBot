@@ -14,6 +14,10 @@ describe("a dialog's answer, as the agent reads it", () => {
     );
   });
 
+  it("leaves out an address it cannot read rather than show it unredacted", () => {
+    expect(dialogAnswerText(true, { type: "alert", url: "not a url?token=secret" })).toBe("Accepted the alert dialog.");
+  });
+
   it("names an embedded frame's own address, since a page can hold several", () => {
     expect(dialogAnswerText(false, { type: "prompt", url: "https://pay.example.test/embed" })).toBe(
       "Dismissed the prompt dialog. It was raised by https://pay.example.test/embed.",
