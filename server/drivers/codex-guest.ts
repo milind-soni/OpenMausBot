@@ -47,10 +47,21 @@ export function codexDisabledNativeSkillArgs(botId: string | undefined, env: Rec
 /** Codex's own `image_gen` tool (feature `image_generation`, stable and on by default in codex-cli 0.146.0 and 0.167.0). */
 export const CODEX_IMAGE_TOOL_OFF = ["-c", "features.image_generation=false"] as const;
 
-/** Guest or link confinement, the engine's own picture tool and per-bot native skill disables for one Codex turn. */
+/** codex-cli's unified exec helper cannot start on Windows ("Failed to create unified exec process:
+ * helper_unknown_error: setup refresh had errors"), so Windows turns run with the feature off and the classic
+ * exec tool instead. */
+export const CODEX_UNIFIED_EXEC_OFF = ["-c", "features.unified_exec=false"] as const;
+
+export const onWindows = (env: Record<string, string | undefined>): boolean => env.OS === "Windows_NT";
+
+/** Guest or link confinement, the engine's own picture tool, Windows's broken unified exec and per-bot native
+ * skill disables for one Codex turn. */
 export function codexTurnConfigArgs(turn: Pick<SendTurnInput, "guestConfined" | "linkLimited" | "botId" | "noEngineImages">, env: Record<string, string | undefined>): string[] {
+  const confined = shellOff(turn);
   return [
-    ...(shellOff(turn) ? GUEST_CONFINED_CODEX_ARGS : []),
+    ...(confined ? GUEST_CONFINED_CODEX_ARGS : []),
+    // Confined turns already switch unified exec off; other Windows turns need the same, or the shell fails.
+    ...(!confined && onWindows(env) ? CODEX_UNIFIED_EXEC_OFF : []),
     ...(turn.noEngineImages ? CODEX_IMAGE_TOOL_OFF : []),
     ...codexDisabledNativeSkillArgs(turn.botId, env),
   ];

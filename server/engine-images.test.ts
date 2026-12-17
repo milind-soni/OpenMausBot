@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { engineImageTool, signInWithoutPictures, type EngineImageFacts } from "../shared/engine-images.ts";
 import { botEngineImageTool, createEngineImages, ENGINE_IMAGE_DROPPED, engineImagesPrompt } from "./engine-images.ts";
 import { applyOneShotEnv } from "./drivers/acp/background-text.ts";
-import { CODEX_IMAGE_TOOL_OFF, codexTurnConfigArgs } from "./drivers/codex-guest.ts";
+import { CODEX_IMAGE_TOOL_OFF, CODEX_UNIFIED_EXEC_OFF, GUEST_CONFINED_CODEX_ARGS, codexTurnConfigArgs } from "./drivers/codex-guest.ts";
 import { chatgptPlanCodexArgs } from "./drivers/codex-plan-token.ts";
 
 const signedIn = { state: "available" as const, authenticated: true };
@@ -134,6 +134,12 @@ describe("how the engines turn their own tool off", () => {
     expect(codexTurnConfigArgs({}, {})).toEqual([]);
     expect(chatgptPlanCodexArgs()).toContain("features.image_generation=false");
     expect(chatgptPlanCodexArgs(true)).toContain("features.image_generation=false");
+  });
+
+  it("Windows turns run with unified exec off: its helper cannot start there", () => {
+    expect(codexTurnConfigArgs({}, { OS: "Windows_NT" })).toEqual([...CODEX_UNIFIED_EXEC_OFF]);
+    expect(codexTurnConfigArgs({}, {})).toEqual([]);
+    expect(codexTurnConfigArgs({ guestConfined: true }, { OS: "Windows_NT" })).toEqual(expect.arrayContaining(GUEST_CONFINED_CODEX_ARGS));
   });
 
   it("an engine's background one-shot (titles, memory, suggested replies) always starts with them off", () => {
