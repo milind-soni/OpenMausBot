@@ -2016,7 +2016,8 @@ function settleDirectCoordination(generation: string | undefined, settled: Direc
   const result = hostTurnResult(node, generation, outcome);
   if (settler) {
     settler.settle(result);
-    if (settler.nodeId !== generation || (!node?.goalRunId && !settler.botApi)) return;
+    const completedApiCall = settler.botApi && result.ok;
+    if (settler.nodeId !== generation || (!node?.goalRunId && !completedApiCall)) return;
   }
   if (node && !node.parentId && (node.status === "source" || node.status === "running")) coordinator.endTurn(generation, result);
 }
