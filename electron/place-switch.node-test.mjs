@@ -125,10 +125,8 @@ test("going back to the place on screen before the other one opened: it stops th
 });
 
 test("clicking this computer switches while a remote place is on screen", () => {
-  // The saved active id can name this computer while a remote place is shown: the early return must not fire then.
   assert.equal(samePlaceAlreadyShown({ sameId: true, asking: false, local: true, onThisComputer: false }), false);
   assert.equal(samePlaceAlreadyShown({ sameId: true, asking: false, local: true, onThisComputer: true }), true);
-  // A remote place that is already recorded as active keeps the old no-op, and a wait keeps every click.
   assert.equal(samePlaceAlreadyShown({ sameId: true, asking: false, local: false, onThisComputer: false }), true);
   assert.equal(samePlaceAlreadyShown({ sameId: true, asking: true, local: false, onThisComputer: false }), false);
   assert.equal(samePlaceAlreadyShown({ sameId: false, asking: false, local: true, onThisComputer: true }), false);
