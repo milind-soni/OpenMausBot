@@ -224,8 +224,9 @@ describe("bot-first sidebar", () => {
     expect(working).toContain("data-sidebar-working-phrase");
     expect(working, "the work replaces the role").not.toContain("data-bot-role");
     const role = renderToStaticMarkup(createElement(BotListItem, rowProps("comfortable", { ...quiet, title: "Engineering" })));
-    expect(role).toContain(`<div data-bot-role="" title="Engineering" class="truncate text-[13px] leading-[18px] text-ink-secondary max-md:hidden ${room}">Engineering</div>`);
-    expect(role, "a phone keeps its last-message line").toContain('<div class="flex items-center justify-between gap-2 md:sr-only">');
+    expect(role).toContain(`<div data-bot-role="" title="Engineering" class="truncate text-[13px] leading-[18px] text-ink-secondary max-md:hidden">Engineering</div>`);
+    expect(role).toContain(`<div class="flex items-center justify-between gap-2 ${room}">`);
+    expect(role, "a phone keeps its last-message line").toMatch(/<span class="[^"]*md:sr-only[^"]*">/);
     const bare = renderToStaticMarkup(createElement(BotListItem, rowProps("comfortable", quiet)));
     expect(bare).not.toContain("data-bot-role");
     expect(bare).toContain(`<div class="flex items-center justify-between gap-2 ${room}">`);
@@ -336,7 +337,8 @@ describe("bot-first sidebar", () => {
     expect(markup.match(/data-provider-mark=/g)).toHaveLength(1);
     expect(markup).toMatch(/<span class="absolute -left-1 -top-1 flex rounded-full bg-raised p-\[3px\]"><svg[^>]*role="img"[^>]*aria-label="Chief of Staff"[^>]*data-testid="chief-crown"/);
     expect(markup).toMatch(/<span class="flex shrink-0 max-md:hidden"><svg[^>]*class="lucide lucide-pin rotate-45 text-ink-tertiary"[^>]*aria-hidden="true"[^>]*>.*?<\/svg><span class="sr-only">Pinned<\/span><\/span>/);
-    expect(markup).toContain('<div class="flex items-center justify-between gap-2 md:sr-only">');
+    expect(markup).toContain('>Research</div><span data-testid="model-badge"');
+    expect(markup).not.toContain('<div class="flex items-center justify-between gap-2 md:sr-only">');
     expect(markup).not.toMatch(/tabular-nums text-ink-secondary transition-opacity group-hover:opacity-0/);
     const row = findElement(tree, "data-sidebar-bot-row", bot.id)!;
     expect(row.props.title).toBe("Atlas · Research · Chief of Staff · Model: Sonnet (Claude)");
