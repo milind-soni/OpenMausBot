@@ -11,7 +11,7 @@ export function SidebarFold({ open, children, className = "flex flex-col gap-1" 
     if (previous.current === open) return;
     previous.current = open;
     const element = box.current;
-    if (!element?.animate || !element.offsetHeight || reducedMotion()) {
+    if (!element?.animate || (!motion.current && !element.offsetHeight) || reducedMotion()) {
       motion.current?.cancel();
       motion.current = null;
       setPresent(open);
@@ -22,9 +22,12 @@ export function SidebarFold({ open, children, className = "flex flex-col gap-1" 
       motion.current.reverse();
     } else {
       const frames = [{ gridTemplateRows: "0fr", opacity: 0, overflow: "clip" }, { gridTemplateRows: "1fr", opacity: 1, overflow: "clip" }];
-      motion.current = element.animate(open ? frames : frames.reverse(), { duration: 190, easing: "cubic-bezier(0.2, 0.8, 0.3, 1)" });
+      motion.current = element.animate(open ? frames : frames.reverse(), { duration: 190, fill: "both", easing: "cubic-bezier(0.2, 0.8, 0.3, 1)" });
     }
-    motion.current.onfinish = () => {
+    const animation = motion.current;
+    animation.onfinish = () => {
+      if (motion.current !== animation) return;
+      if (open) animation.cancel();
       motion.current = null;
       setPresent(open);
     };
