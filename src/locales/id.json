@@ -13182,6 +13182,7 @@
   "handoff.previewLabel": "Ambil alih {place} {name}",
   "handoff.connecting": "Menghubungkan…",
   "handoff.noPicture": "Belum ada gambar",
+  "handoff.captchaWarning": "Jika situs memblokir akses, jangan coba lagi. Perangkat lain di jaringan ini juga bisa terkena dampaknya.",
   "handoff.addNote": "Tambahkan catatan",
   "handoff.noteLabel": "Catatan untuk {name}",
   "handoff.notePlaceholder": "Hal yang perlu diketahui {name} (opsional)",

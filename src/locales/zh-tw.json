@@ -11233,6 +11233,7 @@
   "handoff.previewLabel": "接手 {name} 的{place}",
   "handoff.connecting": "連線中…",
   "handoff.noPicture": "尚無畫面",
+  "handoff.captchaWarning": "如果網站封鎖存取權，請停止嘗試。同一網路上的其他裝置也可能受到影響。",
   "handoff.addNote": "新增備註",
   "handoff.noteLabel": "給 {name} 的備註",
   "handoff.notePlaceholder": "{name} 應該知道的事項（選填）",

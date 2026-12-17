@@ -14028,5 +14028,6 @@
   "point.recording.step.pointHere": "Burası gösterildi",
   "native.point.stopRecording": "Durdur",
   "point.chip.area": "Bir alan",
+  "handoff.captchaWarning": "Site erişimi engellerse tekrar denemeyin. Bu ağdaki diğer cihazlar da etkilenebilir.",
   "native.menu.pointAt": "Bir şeyi göster"
 }
