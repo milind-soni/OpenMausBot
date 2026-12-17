@@ -125,7 +125,13 @@ function fixture(options: { threadLanguage?: (threadId: string) => string | unde
     },
   };
   let manager: typeof routines | null = routines;
-  const unattended = options.unattended ? createUnattendedWork({ dir: DATA_DIR, policy: () => ({ enabled: true, remindMinutes: options.remindMinutes }), store, run: () => true }) : undefined;
+  const unattended = options.unattended ? createUnattendedWork({
+    dir: DATA_DIR, policy: () => ({ enabled: true, remindMinutes: options.remindMinutes }), store, run: () => true,
+    closed: (threadId, messageId) => {
+      const line = store.messagesFor(threadId).find((row) => row.id === messageId)?.automation;
+      if (line) store.patchMessage(threadId, messageId, { automation: { ...line, needsYou: undefined } });
+    },
+  }) : undefined;
   const create = (work = unattended) => createAutomationReports({
     store, unattended: work, routines: () => manager, busy: (_botId, threadId) => busy.has(threadId),
     wrote: (_bot: BotRecord, threadId) => wrote.push(threadId),
@@ -238,6 +244,56 @@ describe("automation reports", () => {
     f.store.appendMessage(f.main, { role: "user", kind: "text", text: "Access granted", replyToId: question!.id });
     expect(answers).toEqual([{ question: "Grant host-panel access to the mirror", text: "Access granted" }]);
     expect(f.notified.map(({ kind }) => kind)).toEqual(["question"]);
+  });
+
+  it("cleans up posted receipts after a ledger failure without replaying their questions", () => {
+    const f = fixture({ unattended: true });
+    const run = f.finished("Checked the feeds.\nNEEDS INPUT: Grant access to the mirror");
+    const cleanup = vi.spyOn(f.unattended!, "clearReported").mockImplementationOnce(() => { throw new Error("cleanup write failed"); });
+    f.reports.runSettled(run);
+    cleanup.mockRestore();
+    expect(run.report?.state).toBe("posted");
+    expect(f.notified.map(({ kind }) => kind)).toEqual(["question", "done"]);
+    expect(f.unattended!.resumeOccurrence(run.id)).toBeDefined();
+    const pending = f.finished("NEEDS INPUT: Grant access to the other mirror");
+    pending.report = { state: "pending" };
+    f.unattended!.consider({
+      routineId: pending.routineId, runId: pending.id, botId: f.bot.id, threadId: f.main,
+      schedule: { type: "interval", everyMinutes: 60, anchorAt: 0 }, approvalMode: "ask",
+      question: "Grant access to the other mirror", report: "", at: Date.now(),
+    });
+    const before = f.lines();
+    const restarted = createUnattendedWork({ dir: DATA_DIR, policy: () => ({ enabled: true }) });
+    f.busy.add(f.main);
+    f.create(restarted).flush();
+    expect(restarted.resumeOccurrence(run.id)).toBeUndefined();
+    expect(restarted.resumeOccurrence(pending.id)).toMatchObject({ action: "post" });
+    expect(f.lines()).toEqual(before);
+    expect(f.notified.map(({ kind }) => kind)).toEqual(["question", "done"]);
+  });
+
+  it("finishes a pending recurrence report after its blocker was answered", () => {
+    const f = fixture({ unattended: true });
+    const question = "NEEDS INPUT: Grant access to the mirror";
+    f.reports.runSettled(f.finished(question));
+    const [first] = f.lines();
+    const run = f.finished(`Checked the other feeds.\n${question}`);
+    const append = f.store.appendMessage.bind(f.store);
+    const spy = vi.spyOn(f.store, "appendMessage").mockImplementation((threadId, message, command) => {
+      if (threadId === f.main) throw new Error("report write failed");
+      return append(threadId, message, command);
+    });
+    try { expect(() => f.reports.runSettled(run)).toThrow("report write failed"); }
+    finally { spy.mockRestore(); }
+    expect(f.unattended!.settledByPerson(first!.id).woke).toBe(true);
+
+    const restarted = createUnattendedWork({ dir: DATA_DIR, policy: () => ({ enabled: true }) });
+    f.create(restarted).flush();
+    expect(f.lines().filter((row) => row.automation?.needsYou)).toEqual([]);
+    expect(f.lines()[1]?.text).toBe("Checked the other feeds.");
+    expect(run.report).toMatchObject({ state: "posted", messageId: f.lines()[1]?.id });
+    expect(restarted.work().blocked).toEqual([]);
+    expect(f.notified.map(({ kind }) => kind)).toEqual(["question", "done"]);
   });
 
   it("writes a run's reply into the chat it reports to as one bot line named after the automation", () => {
@@ -459,6 +515,14 @@ describe("automation reports", () => {
     expect(f.store.taskByThread(f.bot.id, f.main)?.unread, "a question puts the chat under To review").toBe(true);
     expect(f.lines()).toEqual([expect.objectContaining({ kind: "text", text: "I drafted a reply to Acme.\nShould I send it?", automation: expect.objectContaining({ needsYou: true, question: "Should I send it?" }) })]);
     expect(f.notified).toEqual([{ kind: "question", threadId: f.main, detail: "Inbox brief: Should I send it?" }]);
+  });
+
+  it.each(["Should I send it?", "Should I publish it?\nDefault: yes"])("keeps a request for consent actionable with unattended work: %s", (question) => {
+    const f = fixture({ unattended: true });
+    f.reports.runSettled(f.finished(`I drafted a reply to Acme.\nNEEDS INPUT: ${question}`));
+    expect(f.lines()).toEqual([expect.objectContaining({ automation: expect.objectContaining({ needsYou: true, question }) })]);
+    expect(f.notified.map(({ kind }) => kind)).toEqual(["question"]);
+    expect(f.unattended!.work().blocked).toEqual([]);
   });
 
   it("reports the last reply of the turn that finished the run, not an earlier progress note", () => {
@@ -719,6 +783,31 @@ describe("automation reports", () => {
     const widget = (name = "Pick a time") => ({ v: 1 as const, root: { type: "Card", title: name, children: [{ type: "Button", label: "8 PM", onClickAction: { type: "time", payload: {} } }] } as never });
     const show = (f: ReturnType<typeof fixture>, run: RoutineRun, title = "Pick a time", at?: number) =>
       f.store.appendMessage(run.threadId!, { role: "bot", kind: "widget", text: title, widget: widget(title), ...(at === undefined ? {} : { at }) });
+
+    it("resumes a due blocker reminder after its widget was copied", () => {
+      const f = fixture({ unattended: true, remindMinutes: 1 });
+      const question = "NEEDS INPUT: Grant access to the mirror";
+      f.reports.runSettled(f.finished(question));
+      const [first] = f.lines();
+      const run = f.finished(question);
+      show(f, run);
+      const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 120_000);
+      const patchTask = f.store.patchTask.bind(f.store);
+      const fault = vi.spyOn(f.store, "patchTask").mockImplementation((bot, thread, patch, options) => {
+        if (thread === f.main) throw new Error("unread write failed");
+        return patchTask(bot, thread, patch, options);
+      });
+      try { expect(() => f.reports.runSettled(run)).toThrow("unread write failed"); }
+      finally { fault.mockRestore(); clock.mockRestore(); }
+      const copy = f.lines().find((row) => row.kind === "widget");
+      expect(copy).toBeDefined();
+      const restarted = createUnattendedWork({ dir: DATA_DIR, policy: () => ({ enabled: true, remindMinutes: 1 }) });
+      f.create(restarted).flush();
+      expect(f.lines().filter((row) => row.kind === "widget").map((row) => row.id)).toEqual([copy!.id]);
+      expect(run.report).toEqual({ state: "posted", threadId: f.main, messageId: first!.id });
+      expect(restarted.work().blocked).toMatchObject([{ count: 2 }]);
+      expect(f.notified.map(({ kind }) => kind)).toEqual(["question", "question"]);
+    });
 
     it("copies the card under the reply line, linked back to the original", () => {
       const f = fixture();

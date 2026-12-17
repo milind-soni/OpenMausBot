@@ -1,8 +1,24 @@
+import { createHash } from "node:crypto";
+import { canonicalJson } from "../shared/package-format.ts";
 import { cloneAttachments } from "./routine-attachments.ts";
 import { routineComputer } from "./routine-computer.ts";
+import { routineBots } from "./routine-lanes.ts";
 import type { Routine, RoutineInput, RoutineManagerOptions, RoutineRun } from "./routines.ts";
 
 export type ResultsThreadAllocation = { botId: string; threadId: string };
+
+export function routineTaskKey(routine: Readonly<Routine>): string {
+  const { prompt, attachments, target, groupId, runOn, access, sameConversation, computer, useLentComputer } = routineRunDefinition(routine);
+  return createHash("sha256").update(canonicalJson({
+    prompt, attachments, target, groupId, runOn, access, sameConversation, computer, useLentComputer,
+    continuity: routine.continuity, checks: routine.checks, accounts: routine.accounts, script: routine.script,
+    modelSelection: routine.modelSelection,
+  })).digest("hex");
+}
+
+export function matchesRoutineTask(routine: Readonly<Routine>, botId: string, taskKey: string | undefined): boolean {
+  return routine.target === "bot" && routineBots(routine).includes(botId) && taskKey === routineTaskKey(routine);
+}
 
 export function resolveRoutineResultsThread(
   routine: Routine,

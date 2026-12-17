@@ -39,7 +39,7 @@ import type {
 import { appMountFor, customServerGate, gateQueryTools, gateServer, limitUngatedOutput } from "../mcp-gate-config.ts"; import { withListCaches } from "../mcp-list-cache.ts";
 import { allowsTool, canUseMcpServer } from "../../shared/tool-scope.ts";
 import { assertToolScopeSupported } from "../../shared/tool-scope-support.ts";
-import { newEventId, newId } from "../contracts.ts";
+import { newEventId, newId } from "../contracts.ts"; import { noteClaudePromptSubmitted, refuseClaudePrompt } from "./prompt-submission.ts";
 import { askInputSummary, commandSummary, toolDetailPreview } from "../tool-summary.ts"; import { todoChecklist } from "./plan-checklist.ts";
 import { classifyError, computeBackoff, interruptibleDelay, mayResendTurn, USAGE_LIMIT } from "./retry.ts";
 import { claudeApiError, claudeApiErrorMessage, claudeLimitError, claudeLimitFacts, claudeLimitRefusal, claudeUsageLimit, claudeVersionTooOld, type ClaudeLimit } from "./claude-limits.ts";
@@ -626,9 +626,10 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
     const writeNow = async (s: Session, threadId: string, promptMsg: ClaudeUserMessage, turn: Session["turn"]): Promise<boolean> => {
       if (!(await s.started)) return false;
       if (!turn || turn.stopRequested || s.turn !== turn || s.input.ended || s.child.exitCode !== null || s.child.signalCode !== null || !s.child.stdin.writable) return false;
+      const first = !turn.sent; if (refuseClaudePrompt(turn, (message) => { emit({ ...base(threadId, turn.turnId), type: "runtime.error", message, unsent: true }); s.settleTurn?.(false, "prompt_refused"); })) return false;
       const sent: SDKUserMessage = { ...promptMsg, parent_tool_use_id: null } as SDKUserMessage;
       if (!s.input.push(sent)) return false;
-      turn.sent = true;
+      turn.sent = true; if (first) noteClaudePromptSubmitted(s, turn.input);
       appendNative(threadId, { dir: "out", source: "claude.sdk.message", msg: diagnosticClaudeUserMessage(promptMsg) });
       return true;
     };
@@ -901,10 +902,9 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         const message = same && roster === live.roster.now
           ? promptMsg // a changed roster (a bot added, renamed or removed) rides this message, with no relaunch
           : claudeUserMessage(withRosterNote(same ? turn.text : withVolatileNote(turn.text, volatile, live.volatile === null), roster, live.roster.now), turn.images);
-        live.volatile = volatile; live.roster.now = roster;
         const running = live.turn;
         // A warm process can exit just as the next turn is written; its close resumes this turn.
-        if (!(await writeUser(live, threadId, message)) && !running?.stopRequested) closeSession(threadId, "stdin write failed");
+        if (!(await writeUser(live, threadId, message)) && live.turn === running && !running?.stopRequested) closeSession(threadId, "stdin write failed");
         return { turnId };
       }
       // The old process and its tree end before the new one starts, so two never share the session.
@@ -1068,7 +1068,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         systemPromptPath: null,
         settingsPath,
         argsKey, cliVersion: cliHelpVersion, passedAutocompact,
-        volatile: spare ? null : turn.systemVolatile ?? "", roster: { launched: turn.systemRoster ?? "", now: turn.systemRoster ?? "" },
+        volatile: null, roster: { launched: turn.systemRoster ?? "", now: turn.systemRoster ?? "" },
         sessionId: sessionId ?? newSessionId,
         sawInit: false,
         nativePermissionMode: null,
@@ -1685,7 +1685,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       adapter: {
         provider: DRIVER_KIND,
         capabilities: {
-          sessionModelSwitch: "in-session",
+          sessionModelSwitch: "in-session", deferredPromptSubmission: true,
           guestTurns: "confined",
           agentsMcp: true,
         customMcp: true,

@@ -1,13 +1,22 @@
+import { runsOnce } from "../shared/limit-reset.ts";
 import { redactSecretsInText } from "./redact.ts";
+import { matchesRoutineTask } from "./routine-run-definition.ts";
 import { composeExecutionPrompt, continuityCarry } from "./routine-execution.ts";
 import { startPrompt } from "./routine-recovery.ts";
 import type { Routine, RoutineManagerOptions, RoutineRun, RoutineRunTrigger } from "./routines.ts";
 import type { UnattendedRetry } from "./unattended-work.ts";
 
 export const RETRY_UNDELIVERED = "The blocker retry was not delivered because the routine’s checks did not start a turn. The blocker is still open.";
+export const RETRY_UNAVAILABLE = "The unattended retry is no longer available. The routine's blocker was not resolved by this retry.";
 
 export function isUnattendedRetry(run: RoutineRun, options: RoutineManagerOptions): boolean {
   return Boolean(run.unattendedRetry || run.unattendedAnswer || options.hasUnattendedReservation?.(run.id));
+}
+
+/** Why a queued unattended retry can no longer run: its routine changed, or the blocker refuses it. */
+export function unattendedRetryRefusal(run: RoutineRun, routine: Routine | undefined, options: RoutineManagerOptions): string | undefined {
+  if (!isUnattendedRetry(run, options)) return;
+  return !routine?.enabled || runsOnce(routine.schedule) || !matchesRoutineTask(routine, run.botId, run.taskKey) ? RETRY_UNAVAILABLE : options.unattendedRetryRefusal?.(run);
 }
 
 export function manualRoutineRuns(

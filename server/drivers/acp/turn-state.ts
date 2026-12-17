@@ -5,6 +5,8 @@ import type { spawnCli } from "../../procs.ts";
 import { noticeFailure } from "../../chat-notices.ts";
 import type { ServerText } from "../../../shared/server-text.ts";
 import { errorReplyFailure, type ErrorReplyFailure } from "../engine-errors.ts";
+import { assertPromptAllowed } from "../prompt-submission.ts";
+import type { TurnStartClock } from "../../perf/turn-starts.ts";
 import type { AcpConfig } from "./core.ts";
 import type { AcpDriverHooks } from "./driver-hooks.ts";
 import type { AcpHost, AcpLink } from "./host.ts"; import type { AppliedConfig } from "./applied-config.ts";
@@ -93,6 +95,12 @@ export interface AcpSession {
   launchModel?: string;
   /** The effort the session runs: its process's launch argv's, or the last one configureSession applied. */
   effort?: SendTurnInput["effort"];
+}
+
+export function markAcpPromptSent(turn: SendTurnInput, state: AcpTurn["state"], clock: TurnStartClock): void {
+  assertPromptAllowed(turn);
+  state.promptSent = true;
+  clock.promptSent(Date.now());
 }
 
 /** A `tool_call` without a status is pending (ACP's default); a `tool_call_update` without one leaves the call as it was. */

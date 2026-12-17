@@ -40,7 +40,7 @@ import type {
   SteerOutcome,
   TextGenerationOptions,
 } from "../contracts.ts";
-import { newEventId, newId } from "../contracts.ts";
+import { newEventId, newId } from "../contracts.ts"; import { assertPromptAllowed } from "./prompt-submission.ts";
 import { codexSelectedProviderArgs, codexThreadSelection, decodeCodexSelection, OFFICIAL_CODEX_PROVIDER, readCodexModelCatalog, STATIC_CODEX_MODELS } from "./codex-catalog.ts";
 import { codexBackgroundProviderArgs, codexBackgroundRoute, runCodexBackgroundRoute, runCodexOneShot } from "./codex-background-text.ts";
 import { augmentedPath } from "../env-path.ts";
@@ -581,8 +581,8 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         reject: (e: Error) => void;
       }>();
 
-      const send = (obj: unknown) => {
-        connection.write(obj);
+      const send = (obj: unknown, submitted?: () => void) => {
+        connection.write(obj, submitted);
         appendNative(threadId, {
           dir: "out",
           source: "codex.app-server",
@@ -630,7 +630,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
               reject(e);
             },
           });
-          send({ jsonrpc: "2.0", id, method, params });
+          send({ jsonrpc: "2.0", id, method, params }, method === "turn/start" ? turn.onPromptSubmitted : undefined);
         });
 
       let stopping: Promise<boolean> | undefined;
@@ -1326,7 +1326,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           ...(promptText ? [{ type: "text" as const, text: withTrailingTurnClock(promptText) }] : []),
           ...await codexImageInputs(turn.images),
         ];
-        const startTurn = () => {
+        const startTurn = () => { assertPromptAllowed(turn);
           promptSubmitted = true;
           startingNativeTurn = true; keepable = { configDigest, cwd: turn.cwd ?? homedir(), identity: codexIdentityInputs(config.cli, env, ownLogin), provider: selection.modelProvider, model: turn.model && selection.serviceTier ? codexTierOf(turn.model)?.model ?? turn.model : turn.model ?? null, carried: { initialized, approvalParams, rolloutPath: rolloutAt?.path } };
           return request("turn/start", {
@@ -1514,7 +1514,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
     adapter: {
       provider: DRIVER_KIND,
       capabilities: {
-        sessionModelSwitch: "unsupported",
+        sessionModelSwitch: "unsupported", deferredPromptSubmission: true,
         guestTurns: "confined",
         queueing: true,
         computerMcp: true,

@@ -160,6 +160,7 @@ export function createAutomationReports(deps: AutomationReportDeps) {
   const markable = (run: RoutineRun | null): run is RoutineRun => run?.target === "bot" && (run.status === "running" || run.status === "waiting");
   let resumed = false;
   let flushing = false;
+  const postedReceipts = new Set<string>();
   /** Runs still waiting for their chat whose question a later quiet run of the same automation already answered. */
   const settled = new Set<string>();
 
@@ -339,9 +340,19 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     return approvalModeFor(task && (task.approvalMode !== undefined || task.autoApprove !== undefined) ? task : bot);
   };
 
-  const postUnattended = (run: RoutineRun, target: { bot: BotRecord; threadId: string }, asked: Exclude<Considered, { action: "leave" }>, files: ReturnType<typeof sentWith>, widgets: Message[], writtenReport?: Message, writtenQuestion?: Message) => {
+  const clearPostedReceipts = () => {
+    if (!postedReceipts.size) return;
+    try {
+      deps.unattended?.clearReported(postedReceipts);
+      postedReceipts.clear();
+    } catch (error) {
+      console.error("unattended work: could not clear posted receipts", error);
+    }
+  };
+
+  const postUnattended = (run: RoutineRun, target: { bot: BotRecord; threadId: string }, asked: Exclude<Considered, { action: "leave" }>, files: ReturnType<typeof sentWith>, widgets: Message[], writtenReport?: Message, writtenQuestion?: Message, writtenWidget?: Message) => {
     const copyWidgets = () => {
-      for (const widget of widgets) store.appendMessage(target.threadId, { role: "bot", kind: "widget", text: widget.text, widget: { ...widget.widget! }, automation: lineOf(run, { copyOf: widget.id }) });
+      return widgets.map((widget) => store.appendMessage(target.threadId, { role: "bot", kind: "widget", text: widget.text, widget: { ...widget.widget! }, automation: lineOf(run, { copyOf: widget.id }) }));
     };
     if (asked.action === "decide") {
       const posted = store.appendMessage(target.threadId, {
@@ -353,11 +364,30 @@ export function createAutomationReports(deps: AutomationReportDeps) {
       deps.notify("done", target.bot, target.threadId, `${run.routineName}: ${asked.text}`, run);
       return;
     }
-    const unattendedQuestion = { blockerId: asked.blockerId, notify: asked.action === "post" || asked.notify };
-    const report = writtenReport ?? (asked.report ? store.appendMessage(target.threadId, {
-      role: "bot", kind: "text", text: asked.report, ...(files.length ? { attachments: files } : {}), automation: lineOf(run, {}),
+    const unattendedQuestion = { blockerId: asked.blockerId, notify: asked.action === "post" || (asked.action === "update" && asked.notify) };
+    const settledQuestion = asked.action === "settled" && !asked.report
+      ? writtenQuestion ?? store.messagesFor(target.threadId).find((row) => row.id === asked.messageId)
+      : undefined;
+    const reportFiles = files.filter((file) => !settledQuestion?.attachments?.some((old) => old.path === file.path));
+    const report = writtenReport ?? (asked.report || (asked.action === "settled" && reportFiles.length) ? store.appendMessage(target.threadId, {
+      role: "bot", kind: "text", text: asked.report ?? "", ...(reportFiles.length ? { attachments: reportFiles } : {}), automation: lineOf(run, {}),
       unattendedQuestion,
     }) : undefined);
+    const recordReport = (messageId: string | undefined) => {
+      const receipt = deps.routines()?.noteReport(run.id, messageId ? { state: "posted", threadId: target.threadId, messageId } : { state: "quiet" }, true);
+      if (receipt) {
+        postedReceipts.add(run.id);
+        clearPostedReceipts();
+      }
+      if (report?.text) deps.notify("done", target.bot, target.threadId, `${run.routineName}: ${report.text}`, run);
+    };
+    if (asked.action === "settled") {
+      const copies = copyWidgets();
+      const output = report ?? writtenWidget ?? copies[0];
+      if (output) deps.wrote(target.bot, target.threadId);
+      recordReport(output?.id ?? writtenQuestion?.id ?? asked.messageId);
+      return;
+    }
     let questionId = asked.action === "update" ? asked.messageId : "";
     const postQuestion = () => {
       const posted = store.appendMessage(target.threadId, {
@@ -390,9 +420,7 @@ export function createAutomationReports(deps: AutomationReportDeps) {
       deps.notify("question", target.bot, target.threadId, `${run.routineName}: ${asked.text}`, { ...run, pushLine: undefined });
       deps.unattended?.notified(asked.blockerId, run.id);
     }
-    deps.routines()?.noteReport(run.id, { state: "posted", threadId: target.threadId, messageId: questionId }, true);
-    deps.unattended?.reported(asked.blockerId, run.id);
-    if (report?.text) deps.notify("done", target.bot, target.threadId, `${run.routineName}: ${report.text}`, run);
+    recordReport(questionId);
   };
 
   /** False while the chat it goes to is busy. */
@@ -409,18 +437,11 @@ export function createAutomationReports(deps: AutomationReportDeps) {
       return true;
     }
     const messages = store.messagesFor(target.threadId);
+    const resume = deps.unattended?.resumeOccurrence(run.id);
     const written = messages.find((message) =>
       (message.automation?.runId === run.id && (message.kind === "text" ? !message.automation.copyOf : message.kind === "widget" && message.automation.copyOf))
       || message.routineRun?.runId === run.id);
-    if (written) {
-      const pending = written.unattendedQuestion;
-      const question = pending && deps.unattended?.resumeQuestion(pending.blockerId, run.id, pending.notify);
-      if (question) {
-        const writtenQuestion = messages.find((row) => row.automation?.runId === run.id && row.kind === "text" && row.automation.needsYou && !row.automation.copyOf);
-        const widgets = widgetsOf(run).filter((widget) => !copyOf(run, target.threadId, widget.id));
-        postUnattended(run, target, question, [], widgets, written === writtenQuestion ? undefined : written, writtenQuestion);
-        return true;
-      }
+    if (written && !resume) {
       deps.routines()?.noteReport(run.id, { state: "posted", threadId: target.threadId, messageId: written.id });
       return true;
     }
@@ -429,19 +450,26 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     const said: RunReply = line.kind === "reply" ? withNote(read(run, source), deps.notes?.take(run.id, language) ?? null)
       : withNote({ quiet: false, text: line.detail ? serverLine(language, run.partial ? "server.runs.partlyDoneWhy" : "server.runs.didNotFinishWhy", { detail: line.detail }) : serverLine(language, "server.runs.didNotFinish") }, deps.notes?.take(run.id, language) ?? null);
     const recovered = said.quiet && lastSaidFailed(run, target.threadId);
-    if (said.quiet && !recovered) {
+    if (said.quiet && !recovered && !resume) {
       deps.routines()?.noteReport(run.id, { state: "quiet" });
       deps.unattended?.touch(run.routineId, run.id, "idle");
       settleAsks(run, target.threadId);
       return true;
     }
-    const reply: Extract<RunReply, { quiet: false }> = said.quiet ? { quiet: false, text: recoveredText(run.routineName, run.finishedAt ?? Date.now(), language) } : said;
+    const reply: Extract<RunReply, { quiet: false }> = said.quiet ? { quiet: false, text: recovered ? recoveredText(run.routineName, run.finishedAt ?? Date.now(), language) : "" } : said;
     const asks = reply.question !== undefined && !settled.has(run.id);
     const files = recovered ? [] : sentWith(run, source);
     const widgets = line.kind === "reply" && !recovered ? widgetsOf(run).filter((widget) => !copyOf(run, target.threadId, widget.id)) : [];
+    if (resume) {
+      const committed = messages.filter((row) => row.automation?.runId === run.id && row.unattendedQuestion?.blockerId === resume.blockerId);
+      const writtenQuestion = committed.find((row) => row.automation?.question);
+      const writtenReport = committed.find((row) => !row.automation?.question);
+      postUnattended(run, target, { ...resume, report: reply.report }, files, widgets, writtenReport, writtenQuestion, written?.kind === "widget" ? written : undefined);
+      return true;
+    }
     if (asks && reply.question && deps.unattended) {
       const asked = deps.unattended.consider({
-        routineId: run.routineId, runId: run.id, schedule: deps.routines()?.routineHeld?.(run.routineId)?.schedule, botId: target.bot.id, threadId: target.threadId,
+        routineId: run.routineId, runId: run.id, taskKey: run.taskKey, schedule: deps.routines()?.routineHeld?.(run.routineId)?.schedule, botId: target.bot.id, threadId: target.threadId,
         approvalMode: levelOf(target.bot, target.threadId), question: reply.question, report: reply.report ?? "", at: Date.now(), kind: "question",
       }, () => { deps.routines()?.noteReport(run.id, { state: "pending" }, true); });
       if (asked.action !== "leave") {
@@ -473,6 +501,7 @@ export function createAutomationReports(deps: AutomationReportDeps) {
       if (!resumed) {
         resumed = true;
         const runs = manager.listRuns().reverse();
+        if (deps.unattended) for (const run of runs) if (run.report?.state === "posted" || run.report?.state === "quiet") postedReceipts.add(run.id);
         reconcileOptionCopies(runs);
         const retained = new Set(runs.map((run) => run.id));
         settleSkillCopiesWithoutRun({ retained });
@@ -486,6 +515,7 @@ export function createAutomationReports(deps: AutomationReportDeps) {
           if (target) settleOlderHeld(run, target.threadId);
         }
       }
+      clearPostedReceipts();
       for (const [key, line] of waiting) {
         if (!write(line)) continue;
         waiting.delete(key);

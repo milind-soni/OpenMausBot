@@ -24,6 +24,7 @@ const CONSENT = new RegExp([
   "authori[sz]e", "is it (?:ok|okay)\\b", "darf ich", "genehmig", "einwilligung", "zustimmung", "erlaubnis",
   "(?:should|shall) i\\b[\\s\\S]{0,80}\\b(?:delet|remov|eras|destroy|wipe)",
 ].map((stem) => `\\b${stem}`).join("|"), "iu");
+const SEND_CONSENT = /(?:^|[.!?]\s+)(?:should|shall)\s+i\s+(?:go ahead and\s+)?(?:send|publish)\b/iu;
 
 export type HumanAskKind = "question" | "approval" | "sign-in" | "secret" | "payment";
 export type WorkState = "blocked" | "active" | "idle";
@@ -31,6 +32,7 @@ export type WorkState = "blocked" | "active" | "idle";
 export interface RoutineAsk {
   routineId: string;
   runId: string;
+  taskKey?: string;
   schedule: Routine["schedule"] | undefined;
   botId: string;
   threadId: string;
@@ -64,6 +66,7 @@ export interface WorkView {
 export type Considered =
   | { action: "leave" }
   | { action: "decide"; text: string }
+  | { action: "settled"; blockerId: string; messageId?: string; report?: string }
   | { action: "post"; blockerId: string; text: string; report?: string }
   | { action: "update"; blockerId: string; messageId: string; text: string; notify: boolean; report?: string };
 
@@ -71,6 +74,7 @@ interface Occurrence {
   runId: string;
   notify: boolean;
   delivered?: true;
+  settled?: true;
 }
 
 interface Blocker {
@@ -80,6 +84,7 @@ interface Blocker {
   threadId: string;
   approvalMode: string;
   summary: string;
+  taskKey?: string;
   firstSeen: number;
   lastSeen: number;
   count: number;
@@ -95,6 +100,7 @@ interface Blocker {
 export interface UnattendedRetry {
   runId: string;
   botId: string;
+  taskKey?: string;
   answer?: { question: string; text: string };
 }
 
@@ -120,11 +126,12 @@ export function humanOnlyQuestion(question: string): boolean {
 
 /** Permission or consent, however the report labels it. Deciding it would tell the person the choice was already made. */
 export function asksConsent(question: string): boolean {
-  return CONSENT.test(question);
+  return CONSENT.test(question) || SEND_CONSENT.test(question.trim());
 }
 
 function normalised(question: string): string {
-  const words = question.toLowerCase().match(/[\p{L}\p{N}]+(?:[^\s\p{L}\p{N}]+[\p{L}\p{N}]+)*/gu) ?? [];
+  const words = question.toLowerCase().replace(/\b(grant access|(?:host[-\s]?panel|panel) access)\s*:/gu, "$1 ")
+    .match(/[\p{L}\p{N}]+(?:[^\s\p{L}\p{N}]+[\p{L}\p{N}]+)*/gu) ?? [];
   for (const [index, word] of words.entries()) {
     if (word === "host-panel" || word === "hostpanel") words[index] = "host panel";
   }
@@ -159,6 +166,7 @@ function isBlocker(value: unknown): value is Blocker {
   return typeof row.id === "string" && typeof row.routineId === "string"
     && typeof row.botId === "string" && typeof row.threadId === "string" && typeof row.approvalMode === "string"
     && typeof row.summary === "string"
+    && (row.taskKey === undefined || typeof row.taskKey === "string")
     && Number.isSafeInteger(row.firstSeen) && Number.isSafeInteger(row.lastSeen) && Number.isSafeInteger(row.count) && row.count! >= 1
     && Number.isSafeInteger(row.lastNotifiedAt) && (row.status === "open" || row.status === "resolved")
     && Number.isSafeInteger(row.retries) && row.retries! >= 0 && row.retries! <= UNATTENDED_RETRY_LIMIT
@@ -221,10 +229,19 @@ export function createUnattendedWork(deps: UnattendedWorkDeps) {
       : { action: "post", blockerId: blocker.id, text };
   };
 
+  function resumeOccurrence(runId: string): Extract<Considered, { action: "post" | "update" | "settled" }> | undefined {
+    for (const blocker of blockers) {
+      const occurrence = blocker.occurrences?.find((one) => one.runId === runId);
+      if (!occurrence) continue;
+      return blocker.status === "resolved" || occurrence.settled
+        ? { action: "settled", blockerId: blocker.id, messageId: blocker.messageId }
+        : questionFor(blocker, occurrence.notify && !occurrence.delivered);
+    }
+  }
+
   function consider(input: RoutineAsk, persistReport?: () => void): Considered {
-    const prior = blockers.find((blocker) => blocker.occurrences?.some((one) => one.runId === input.runId));
-    const occurrence = prior?.occurrences?.find((one) => one.runId === input.runId);
-    if (prior && occurrence) return { ...questionFor(prior, occurrence.notify && !occurrence.delivered), ...reportOf(input.report) };
+    const prior = resumeOccurrence(input.runId);
+    if (prior) return { ...prior, ...reportOf(input.report) };
 
     const policy = deps.policy();
     if (!available || !policy.enabled || !input.schedule || runsOnce(input.schedule)) return { action: "leave" };
@@ -235,7 +252,8 @@ export function createUnattendedWork(deps: UnattendedWorkDeps) {
     }
     const key = normalised(input.question);
     const at = input.at;
-    const existing = blockers.find((blocker) => blocker.routineId === input.routineId && blocker.threadId === input.threadId && normalised(blocker.summary) === key);
+    const existing = blockers.find((blocker) => blocker.routineId === input.routineId && blocker.botId === input.botId && blocker.threadId === input.threadId
+      && blocker.taskKey === input.taskKey && normalised(blocker.summary) === key);
     const notify = !existing || existing.status === "resolved" || !existing.lastNotifiedAt || at - existing.lastNotifiedAt >= remindMs(policy.remindMinutes);
     const receipt = { runId: input.runId, notify };
     persistReport?.();
@@ -254,6 +272,7 @@ export function createUnattendedWork(deps: UnattendedWorkDeps) {
         }
         next.push({
           id: randomUUID(), routineId: input.routineId, botId: input.botId, threadId: input.threadId, approvalMode: input.approvalMode,
+          taskKey: input.taskKey,
           summary: input.question.trim(), firstSeen: at, lastSeen: at, count: 1, lastNotifiedAt: 0,
           status: "open", retries: 0, occurrences: [receipt],
         });
@@ -271,7 +290,9 @@ export function createUnattendedWork(deps: UnattendedWorkDeps) {
   const wakeKeyOf = (blocker: Blocker) => `${blocker.id}:${blocker.retries + 1}`;
 
   function close(blocker: Blocker, patch: Partial<Blocker> = {}) {
-    update(blocker, { ...patch, pendingRunId: undefined, status: "resolved" });
+    update(blocker, { ...patch, pendingRunId: undefined, status: "resolved",
+      occurrences: blocker.occurrences?.map((one) => ({ ...one, settled: true })),
+    });
     if (blocker.messageId) deps.closed?.(blocker.threadId, blocker.messageId);
   }
 
@@ -314,7 +335,7 @@ export function createUnattendedWork(deps: UnattendedWorkDeps) {
       let result: ReturnType<NonNullable<UnattendedWorkDeps["run"]>> = null;
       try {
         result = deps.run(blocker.routineId, wakeKey, {
-          runId, botId: blocker.botId,
+          runId, botId: blocker.botId, taskKey: blocker.taskKey,
           ...(answer?.trim() ? { answer: { question: blocker.summary, text: answer.trim() } } : {}),
         });
       } catch { result = false; }
@@ -367,11 +388,7 @@ export function createUnattendedWork(deps: UnattendedWorkDeps) {
     restoreWakes(runById: (id: string) => RetryRun | undefined): void {
       for (const blocker of blockers) if (blocker.pendingRunId) reconcileWake(blocker, runById(blocker.pendingRunId));
     },
-    resumeQuestion(blockerId: string, runId: string, notify: boolean) {
-      const blocker = blockers.find((one) => one.id === blockerId && one.status === "open");
-      const occurrence = blocker?.occurrences?.find((one) => one.runId === runId);
-      return blocker && questionFor(blocker, occurrence ? occurrence.notify && !occurrence.delivered : notify);
-    },
+    resumeOccurrence,
     notified(blockerId: string, runId: string, at = Date.now()): void {
       const blocker = blockers.find((one) => one.id === blockerId);
       if (!blocker) return;
@@ -380,11 +397,17 @@ export function createUnattendedWork(deps: UnattendedWorkDeps) {
         occurrences: blocker.occurrences?.map((one) => one.runId === runId ? { ...one, delivered: true } : one),
       });
     },
-    reported(blockerId: string, runId: string): void {
-      const blocker = blockers.find((one) => one.id === blockerId);
-      if (blocker?.occurrences?.some((one) => one.runId === runId)) {
-        update(blocker, { occurrences: blocker.occurrences.filter((one) => one.runId !== runId) });
-      }
+    clearReported(posted: ReadonlySet<string>): void {
+      const cleared = new Map<Blocker, Occurrence[]>();
+      const next = blockers.map((blocker) => {
+        const occurrences = blocker.occurrences?.filter((one) => !posted.has(one.runId));
+        if (!occurrences || occurrences.length === blocker.occurrences?.length) return blocker;
+        cleared.set(blocker, occurrences);
+        return { ...blocker, occurrences };
+      });
+      if (!cleared.size) return;
+      save(next);
+      for (const [blocker, occurrences] of cleared) blocker.occurrences = occurrences;
     },
     attached(blockerId: string, messageId: string): void {
       const blocker = blockers.find((one) => one.id === blockerId);

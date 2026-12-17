@@ -546,10 +546,13 @@ export const PiDriver: ProviderDriver<PiConfig> = {
         }
 
         const { message, pending: pendingReceipt } = piTurnMessage(turn, next.sessionFile, next.roster);
-        next.roster = turn.systemRoster ?? "";
         try {
+          const refusal = turn.promptRefusal?.();
+          if (refusal) throw new Error(refusal);
           // pi answers the prompt only after preflight accepts it, and rejects it while a compaction runs.
           const accepted = next.request("prompt", { type: "prompt", message, ...(images.length ? { images } : {}) }, 120_000).then(() => { promptAccepted = true; });
+          next.roster = turn.systemRoster ?? "";
+          turn.onPromptSubmitted?.();
           void accepted.then(
             () => {
               if (!pendingReceipt || compactionObserved) return;
@@ -678,6 +681,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
         provider: DRIVER_KIND,
         capabilities: {
           sessionModelSwitch: "in-session",
+          deferredPromptSubmission: true,
           // pi core has no MCP client of its own.
           agentsMcp: true,
           computerMcp: true,

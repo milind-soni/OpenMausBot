@@ -5,8 +5,10 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { CHECK_BOOT_HOLD_MS, CHECK_RUNS_PER_DAY } from "./routine-check-pacing.ts";
+import { routineTaskKey } from "./routine-run-definition.ts";
 import { CHECK_WAKE_MS, UNSEEN_CHECK_WAKE_MS, type SleepReads } from "./routine-due.ts";
 import { RoutineManager, type Routine, type RoutineCheckResult, type RoutineChecks, type RoutineInput, type RoutineManagerOptions, type RoutineRun } from "./routines.ts";
+import { Store } from "./store.ts";
 
 const MINUTE = 60_000;
 const dirs: string[] = [];
@@ -179,6 +181,41 @@ describe("routines with checks", () => {
     expect(h.manager.listRuns()[0]!.access).toBeUndefined();
     expect(h.manager.listRuns()[0]!.deliver).toBeUndefined();
     expect(h.started[0]!.botId).toBe("bot-b");
+  });
+
+  it("fails a queued blocker retry when its bot is removed during checks", async () => {
+    const h = harness();
+    const store = new Store(() => ({ instanceId: "claude", model: "claude-sonnet-5" }));
+    const botA = store.createBot({ name: "A" }), botB = store.createBot({ name: "B" });
+    const routine = h.watch({ botId: botB.id, checks: ["mail"] });
+    const work = createUnattendedWork({
+      store,
+      policy: () => ({ enabled: true }),
+      run: (id, _wakeKey, retry) => h.manager.runNow(id, undefined, retry),
+      retryRun: (id) => h.manager.runById(id),
+    });
+    const opened = work.consider({
+      routineId: routine.id, runId: "blocked", taskKey: routineTaskKey(routine), schedule: routine.schedule, threadId: botB.threadId, botId: botB.id,
+      approvalMode: "ask", question: "Grant access to the database", report: "", at: Date.now(),
+    });
+    if (opened.action !== "post") throw new Error("expected a blocker");
+    work.attached(opened.blockerId, "question");
+    let release!: () => void;
+    h.gate.wait = new Promise((resolve) => { release = resolve; });
+    h.answers.push({ run: { prompt: "Private mail for bot B", key: "old-batch" } });
+    store.appendMessage(botB.threadId, { role: "user", kind: "text", text: "Access granted for B", replyToId: "question" });
+    expect(work.settledByPerson("question").outcome).toBe("queued");
+    await h.tick();
+    const [queued] = h.manager.listRuns();
+    expect(h.asked).toHaveLength(1);
+    h.manager.update(routine.id, { botId: botA.id });
+    release();
+    await h.settle();
+    expect(h.manager.runById(queued!.id)).toMatchObject({ botId: botB.id, status: "failed", unattendedRetry: "pending" });
+    expect(h.released).toEqual(["old-batch"]);
+    expect(h.started).toEqual([]);
+    expect(work.settledByPerson("question").outcome).toBe("refused");
+    expect(work.isOpen("question")).toBe(true);
   });
 
   it.each([
@@ -474,7 +511,7 @@ describe("routines with checks", () => {
       run: (id, key, retry) => { wakes.push(key); return h.manager.runNow(id, undefined, retry); },
     });
     const opened = work.consider({
-      routineId: routine.id, runId: "blocked", schedule: routine.schedule, threadId: "results", botId: routine.botId,
+      routineId: routine.id, runId: "blocked", taskKey: routineTaskKey(routine), schedule: routine.schedule, threadId: "results", botId: routine.botId,
       approvalMode: "ask", question: "Grant access to the database", report: "", at: Date.now(),
     });
     if (opened.action !== "post") throw new Error("expected a blocker");

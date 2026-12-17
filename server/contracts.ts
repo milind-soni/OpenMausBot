@@ -164,6 +164,8 @@ export interface SendTurnInput {
   ephemeral?: boolean;
   /** Hold the startup ACK until prompt dispatch (Claude: first model activity); a retired transient setup failure or sign-in refusal may reject with TurnNotStartedError. */
   startupRecovery?: boolean;
+  /** A live refusal checked immediately before sending the prompt. A refusal fails the unsent turn. */
+  promptRefusal?: () => string | undefined;
   /** A driver with deferred prompt submission calls this when it writes the prompt to the provider. */
   onPromptSubmitted?: () => void;
   /** Given to a driver with `capabilities.engineAdmission`: awaited right before it starts an engine process ("process") or

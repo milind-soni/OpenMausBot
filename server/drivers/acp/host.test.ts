@@ -34,7 +34,7 @@ function hostWith(key: string | null) {
   return { host, written, say, refused, heard, link };
 }
 
-it("confirms prompt submission without startup recovery only after ACP setup succeeds", async () => {
+it("confirms prompt submission only after ACP setup and a live policy check succeed", async () => {
   const driver = createAcpDriver({
     driverKind: "submission-test", displayName: "Submission test", defaultCli: process.execPath,
     nativeSource: "test.acp", models: { default: "fake", options: [{ id: "fake", label: "Fake" }] },
@@ -64,7 +64,19 @@ it("confirms prompt submission without startup recovery only after ACP setup suc
     expect(submitted).not.toHaveBeenCalled();
     expect(peers[0]?.written.map((call) => call.method)).toEqual(["initialize", "session/new"]);
 
-    const sent = await adapter.sendTurn({ threadId: "sent", text: "go", onPromptSubmitted: submitted });
+    let enabled = true;
+    const off = adapter.onEvent((event) => {
+      if (event.type === "session.started" && event.threadId === "disabled") enabled = false;
+    });
+    const start = (threadId: string) => adapter.sendTurn({ threadId, text: "go", onPromptSubmitted: submitted,
+      promptRefusal: () => enabled ? undefined : "Retry disabled" });
+    const refused = await start("disabled");
+    expect(await events.until((event) => event.type === "runtime.error" && event.turnId === refused.turnId)).toMatchObject({ message: expect.stringContaining("Retry disabled"), unsent: true });
+    expect(peers.at(-1)?.written.some((call) => call.method === "session/prompt")).toBe(false);
+    expect(submitted).not.toHaveBeenCalled();
+    off();
+    enabled = true;
+    const sent = await start("sent");
     await vi.waitFor(() => expect(submitted).toHaveBeenCalledTimes(1));
     const session = peers.at(-1)!;
     const prompt = session.written.find((call) => call.method === "session/prompt");

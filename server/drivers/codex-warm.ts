@@ -95,9 +95,9 @@ export class CodexConnection {
     });
   }
 
-  write(message: unknown): void {
+  write(message: unknown, submitted?: () => void): void {
     try {
-      this.child.stdin.write(JSON.stringify(message) + "\n");
+      this.child.stdin.write(JSON.stringify(message) + "\n", submitted && ((error) => { if (!error) submitted(); }));
     } catch {}
   }
 

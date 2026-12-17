@@ -11,6 +11,7 @@ import { createPersonWaits, restingRoutineAsk } from "./host/person-waits.ts";
 import { createPlaceInbox } from "./host/place-inbox.ts";
 import { createUnattendedRoutines } from "./host/unattended-routines.ts";
 import { personOnly } from "./runtime/questions.ts";
+import { routineTaskKey } from "./routine-run-definition.ts";
 import { RoutineManager, type RoutineRun } from "./routines.ts";
 import { Store } from "./store.ts";
 import { blockerNotice, createUnattendedWork, humanOnlyQuestion, UNATTENDED_RETRY_LIMIT, type RoutineAsk } from "./unattended-work.ts";
@@ -89,6 +90,20 @@ describe("unattended work", () => {
     expect(work.consider(ask({ question: "Should I pay the invoice?" })).action).toBe("post");
     expect(ledger({ enabled: false }).work.consider(ask()).action).toBe("leave");
     expect(work.work().blocked.map((blocker) => blocker.summary)).toEqual(["Should I pay the invoice?"]);
+  });
+
+  it("matches a plain answer to one blocker across colon spacing without merging different hostnames", () => {
+    const store = new Store(selection);
+    const bot = store.createBot({ name: "Koda" });
+    const { ask, work, wakes } = ledger({ store });
+    const input = { botId: bot.id, threadId: bot.threadId, question: "Grant access: db.prod" };
+    const first = work.consider(ask(input));
+    if (first.action !== "post") throw new Error("expected a blocker");
+    work.attached(first.blockerId, "question");
+    expect(work.consider(ask({ ...input, runId: "no-space", question: "Grant access:db.prod" }))).toMatchObject({ action: "update", messageId: "question" });
+    store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "Access granted" });
+    expect(wakes).toHaveLength(1);
+    expect(work.consider(ask({ ...input, runId: "hyphen", question: "Grant access:db-prod" }))).toMatchObject({ action: "post" });
   });
 
   it("retries once when the person resolves it, not when a bot says so, and stops after the limit", () => {
@@ -202,7 +217,7 @@ describe("unattended work", () => {
         const opened = work.consider(ask({ runId: `db-run-${index}`, question: `Grant access to DB ${index}` }));
         if (opened.action !== "post") throw new Error("expected a blocker");
         work.attached(opened.blockerId, `db-${index}`);
-        work.reported(opened.blockerId, `db-run-${index}`);
+        work.clearReported(new Set([`db-run-${index}`]));
       }
       const overflow = ask({ question: "Grant access to DB overflow" });
       expect(work.consider(overflow)).toEqual({ action: "leave" });
@@ -403,7 +418,7 @@ describe("routine reports under the policy", () => {
     });
     try {
       const routine = manager.create({ name: "Check", prompt: "Check.", botId: bot.id, schedule: recurring });
-      const blocker = work.consider(ledger().ask({ routineId: routine.id, botId: bot.id, threadId: bot.threadId }));
+      const blocker = work.consider(ledger().ask({ routineId: routine.id, taskKey: routineTaskKey(routine), botId: bot.id, threadId: bot.threadId }));
       if (blocker.action !== "post") throw new Error("expected a blocker");
       work.attached(blocker.blockerId, "question");
       expect(work.settledByPerson("question").outcome).toBe("queued");
@@ -420,6 +435,44 @@ describe("routine reports under the policy", () => {
       enabled = true;
       expect(work.settledByPerson("question").outcome).toBe("queued");
       expect(manager.listRuns()).toHaveLength(3);
+    } finally {
+      manager.close();
+    }
+  });
+
+  it("releases a retry when unattended work is disabled during turn setup", async () => {
+    const store = new Store(selection);
+    const bot = store.createBot({ name: "Koda" });
+    let enabled = true;
+    let submit: (() => void) | undefined;
+    let manager: RoutineManager;
+    const { work, routineHooks } = createUnattendedRoutines({
+      dir: DATA_DIR, store, policy: () => ({ enabled }), routines: () => manager, shuttingDown: () => false,
+      starterWake: () => undefined, syncRun: () => {},
+      startTurn: async (_bot, _prompt, args) => {
+        submit = () => {
+          const refusal = args.promptRefusal?.();
+          if (refusal) args.onDispatchError(refusal);
+          else args.onDispatched();
+        };
+      },
+    });
+    manager = new RoutineManager({ ...routineHooks, botState: () => "ready", createTask: () => ({ threadId: "execution" }) });
+    try {
+      const routine = manager.create({ name: "Check", prompt: "Check.", botId: bot.id, schedule: recurring });
+      const blocker = work.consider(ledger().ask({ routineId: routine.id, taskKey: routineTaskKey(routine), botId: bot.id, threadId: bot.threadId }));
+      if (blocker.action !== "post") throw new Error("expected a blocker");
+      work.attached(blocker.blockerId, "question");
+      expect(work.settledByPerson("question").outcome).toBe("queued");
+      await manager.tick();
+      const [retry] = manager.listRuns();
+      expect(retry?.status).toBe("running");
+      expect(submit).toBeDefined();
+      enabled = false;
+      submit!();
+      expect(manager.runById(retry!.id)).toMatchObject({ status: "failed", unattendedRetry: "pending" });
+      expect(work.isOpen("question")).toBe(true);
+      expect(work.retryPending(retry!.id)).toBe(false);
     } finally {
       manager.close();
     }
@@ -448,7 +501,7 @@ describe("routine reports under the policy", () => {
     let manager = new RoutineManager(options);
     try {
       const routine = manager.create({ name: "Check", prompt: "Check.", botId: "koda", schedule: recurring });
-      const opened = work.consider(ledger().ask({ routineId: routine.id }));
+      const opened = work.consider(ledger().ask({ routineId: routine.id, taskKey: routineTaskKey(routine) }));
       if (opened.action !== "post") throw new Error("expected a blocker");
       work.attached(opened.blockerId, "question");
       work.settledByPerson("question");
@@ -490,7 +543,7 @@ describe("routine reports under the policy", () => {
       schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() }, continuity: false, sameConversation: false,
     });
     try {
-      const opened = work.consider(ledger().ask({ routineId: routine.id, botId: bot.id, threadId: bot.threadId, question: "Which of your accounts should I use?" }));
+      const opened = work.consider(ledger().ask({ routineId: routine.id, taskKey: routineTaskKey(routine), botId: bot.id, threadId: bot.threadId, question: "Which of your accounts should I use?" }));
       if (opened.action !== "post") throw new Error("expected a blocker");
       work.attached(opened.blockerId, "account");
       store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "Acme", replyToId: "account" });
@@ -501,6 +554,36 @@ describe("routine reports under the policy", () => {
       expect(starts[0]?.prompt).toContain("Check the account feed.");
       expect(manager.routineById(routine.id)?.prompt).toBe("Check the account feed.");
       expect(JSON.stringify(manager.listRuns())).not.toContain("Acme");
+    } finally {
+      manager.close();
+    }
+  });
+
+  it("refuses a targeted answer for edited instructions while Run now uses the new task", async () => {
+    const store = new Store(selection);
+    const bot = store.createBot({ name: "Koda" });
+    const started: string[] = [];
+    const manager = new RoutineManager({
+      botState: () => "ready", createTask: () => ({ threadId: "execution" }),
+      startTurn: async (_botId, _threadId, prompt) => { started.push(prompt); },
+    });
+    const work = createUnattendedWork({ store, policy: () => ({ enabled: true }), run: (id, _wakeKey, retry) => manager.runNow(id, undefined, retry) });
+    try {
+      const routine = manager.create({ name: "Check", prompt: "Check the account feed.", botId: bot.id, schedule: recurring, sameConversation: false });
+      const oldRun = manager.runNow(routine.id)!;
+      manager.update(routine.id, { prompt: "Check the delivery feed." });
+      const blocker = work.consider(ledger().ask({ routineId: routine.id, taskKey: oldRun.taskKey, botId: bot.id,
+        threadId: bot.threadId, question: "Which of your accounts should I use?" }));
+      if (blocker.action !== "post") throw new Error("expected a blocker");
+      work.attached(blocker.blockerId, "account");
+      store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "Acme", replyToId: "account" });
+      expect(work.settledByPerson("account").outcome).toBe("refused");
+      expect(manager.listRuns().map((run) => run.id)).toEqual([oldRun.id]);
+      expect(work.isOpen("account")).toBe(true);
+      manager.runNow(routine.id);
+      await manager.tick();
+      expect(started.filter((prompt) => prompt.includes("Check the delivery feed."))).toHaveLength(1);
+      expect(started.some((prompt) => prompt.includes("Acme"))).toBe(false);
     } finally {
       manager.close();
     }
@@ -526,7 +609,7 @@ describe("routine reports under the policy", () => {
       name: "Check feed", prompt: "Check the feed.", botId: "koda", schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() },
     });
     try {
-      const opened = work.consider(ledger().ask({ routineId: routine.id }));
+      const opened = work.consider(ledger().ask({ routineId: routine.id, taskKey: routineTaskKey(routine) }));
       if (opened.action !== "post") throw new Error("expected a blocker");
       work.attached(opened.blockerId, "question");
       expect(work.settledByPerson("question").outcome).toBe("queued");
@@ -571,7 +654,7 @@ describe("routine reports under the policy", () => {
     });
     try {
       const routine = manager.create({ name: "Check feed", prompt: "Check the feed.", botId: "koda", schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() } });
-      const opened = work.consider(ledger().ask({ routineId: routine.id }));
+      const opened = work.consider(ledger().ask({ routineId: routine.id, taskKey: routineTaskKey(routine) }));
       if (opened.action !== "post") throw new Error("expected a blocker");
       work.attached(opened.blockerId, "question");
       expect(work.settledByPerson("question").outcome).toBe("queued");
@@ -623,7 +706,7 @@ describe("routine reports under the policy", () => {
     });
     try {
       const routine = manager.create({ name: "Check feed", prompt: "Check the feed.", botId: bot.id, schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() } });
-      const opened = work.consider(ledger().ask({ routineId: routine.id, botId: bot.id, threadId: bot.threadId }));
+      const opened = work.consider(ledger().ask({ routineId: routine.id, taskKey: routineTaskKey(routine), botId: bot.id, threadId: bot.threadId }));
       if (opened.action !== "post") throw new Error("expected a blocker");
       const question = store.appendMessage(bot.threadId, {
         role: "bot", kind: "text", text: opened.text,

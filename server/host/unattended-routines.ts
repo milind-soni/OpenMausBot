@@ -1,4 +1,6 @@
 import { runsOnce } from "../../shared/limit-reset.ts";
+import { matchesRoutineTask } from "../routine-run-definition.ts";
+import { RETRY_UNAVAILABLE } from "../routine-run-start.ts";
 import type { RoutineManager, RoutineManagerOptions, RoutineRun, RoutineRunOn, RoutineRunTrigger } from "../routines.ts";
 import type { Store } from "../store.ts";
 import { createUnattendedWork, type UnattendedWorkDeps } from "../unattended-work.ts";
@@ -19,6 +21,7 @@ interface UnattendedRoutinesDeps {
     automationRunId: string;
     onDispatchError: (message: string) => void;
     onDispatched: () => void;
+    promptRefusal?: () => string | undefined;
   }) => Promise<unknown>;
 }
 
@@ -51,9 +54,8 @@ export function createUnattendedRoutines(deps: UnattendedRoutinesDeps) {
     const pending = work.retryPending(run.id);
     if (!pending && !run.unattendedRetry) return;
     const routine = routines()?.routineHeld(run.routineId);
-    if (!policy().enabled || !pending || !routine?.enabled || runsOnce(routine.schedule)) {
-      return "The unattended retry is no longer available. The routine's blocker was not resolved by this retry.";
-    }
+    if (!policy().enabled || !pending || !routine?.enabled || runsOnce(routine.schedule)
+        || !matchesRoutineTask(routine, run.botId, run.taskKey)) return RETRY_UNAVAILABLE;
   }
 
   const routineHooks: Pick<RoutineManagerOptions, "startTurn" | "onRunDispatched" | "onRunChanged" | "unattendedRetryRefusal" | "hasUnattendedReservation"> = {
@@ -71,7 +73,8 @@ export function createUnattendedRoutines(deps: UnattendedRoutinesDeps) {
         return;
       }
       deps.starterWake()?.running(botId, run?.routineName ?? "");
-      await deps.startTurn(botId, prompt, { threadId, runOn, automationSource: triggerSource, automationRunId: runId, onDispatchError, onDispatched });
+      const promptRefusal = run && (run.unattendedRetry || work.retryPending(runId)) ? () => retryRefusal(run) : undefined;
+      await deps.startTurn(botId, prompt, { threadId, runOn, automationSource: triggerSource, automationRunId: runId, onDispatchError, onDispatched, promptRefusal });
     },
     onRunDispatched: (runId) => work.runDispatched(runId),
     onRunChanged: (run) => {

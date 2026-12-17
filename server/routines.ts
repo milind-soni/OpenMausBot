@@ -40,9 +40,9 @@ import type { RoutineScriptInput } from "./routine-script.ts";
 import type { RoutineCheckResult, RoutineChecks } from "./routine-check-types.ts";
 import { lastTick, scriptLostRun, scriptRanFor, scriptResultKept } from "./routine-script-runs.ts";
 import { routineRequestOwnerKey, type RoutineRequestCommit, type RoutineRequestCommitFor, type RoutineRequestOwner, type RoutineRequestReceipt } from "./routine-request-receipt.ts";
-import { applyResultsInput, clearQueuedLent, resolveRoutineResultsThread, routineRunDefinition, type ResultsThreadAllocation } from "./routine-run-definition.ts";
+import { applyResultsInput, clearQueuedLent, matchesRoutineTask, resolveRoutineResultsThread, routineRunDefinition, routineTaskKey, type ResultsThreadAllocation } from "./routine-run-definition.ts";
 import type { UnattendedRetry } from "./unattended-work.ts";
-import { isUnattendedRetry, manualRoutineRuns, notifyRunDispatched, RETRY_UNDELIVERED, startRoutineBotTurn } from "./routine-run-start.ts";
+import { isUnattendedRetry, manualRoutineRuns, notifyRunDispatched, RETRY_UNDELIVERED, startRoutineBotTurn, unattendedRetryRefusal } from "./routine-run-start.ts";
 
 export type { RoutineContextAttachment, RoutineIntervalWindow, RoutineRunStatus, RoutineRunTrigger };
 export { intervalHasRestrictions } from "./routine-intervals.ts";
@@ -105,7 +105,7 @@ export interface RoutineRun extends RoutineLineCodes, RoutineOwnerMark, WakeRetr
   id: string;
   routineId: string;
   routineName: string;
-  prompt?: string;
+  prompt?: string; taskKey?: string;
   unattendedAnswer?: string; unattendedRetry?: "pending" | "dispatched";
   durationMinutes?: number;
   timeoutMinutes?: number;
@@ -711,7 +711,7 @@ export class RoutineManager {
     const routine = this.routines.find((r) => r.id === id);
     if (!routine) return null;
     const bots = routineBots(routine);
-    if (retry && (!routine.enabled || runsOnce(routine.schedule) || routine.target !== "bot" || !bots.includes(retry.botId))) return null;
+    if (retry && (!routine.enabled || runsOnce(routine.schedule) || !matchesRoutineTask(routine, retry.botId, retry.taskKey))) return null;
     let runs!: [RoutineRun, ...RoutineRun[]];
     const allocations: ResultsThreadAllocation[] = [];
     const previousDestination = routine.resultsThreadId;
@@ -1058,11 +1058,9 @@ export class RoutineManager {
         if (this.closing) return; openSaves();
         if (indexed !== this.runs) [indexed, byId] = [this.runs, new Map(this.runs.map((run) => [run.id, run]))];
         const run = byId.get(id);
-        if (!run || run.status !== "queued" || (run.retryAt ?? 0) > now) continue; const refusal = this.options.unattendedRetryRefusal?.(run); if (refusal) { this.failRun(run, refusal); continue; }
+        if (!run || run.status !== "queued" || (run.retryAt ?? 0) > now) continue; const owner = this.routines.find((routine) => routine.id === run.routineId), refusal = unattendedRetryRefusal(run, owner, this.options); if (refusal) { this.failRun(run, refusal); continue; }
         const triggerSource = run.triggerSource ?? (run.manual ? "manual" : "schedule");
-        const definition = triggerSource === "schedule"
-          ? this.routines.find((routine) => routine.id === run.routineId)
-          : undefined;
+        const definition = triggerSource === "schedule" ? owner : undefined;
         if (definition?.schedule.type === "interval") {
           const latest = latestIntervalOccurrence(definition.schedule, now);
           if (latest !== null && latest > run.scheduledFor) {
@@ -1081,12 +1079,12 @@ export class RoutineManager {
             continue;
           }
         }
-        const checked = triggerSource === "webhook" || run.checkKey ? undefined : this.routines.find((routine) => routine.id === run.routineId && codeFirst(routine));
+        const checked = triggerSource !== "webhook" && !run.checkKey && owner && codeFirst(owner) ? owner : undefined;
         if (checked) {
           this.runChecks(checked.id, checkHold(this.runs, checked.id, now, run.id), run.id).catch((error) => console.error(`routines: the checks of ${checked.id} failed`, error));
           continue;
         }
-        const owner = this.routines.find((routine) => routine.id === run.routineId), mine = (other: RoutineRun) => owner ? onLane(other, owner, run.botId) : other.routineId === run.routineId, held = (triggerSource === "schedule" || run.sameConversation) && this.runs.some(other =>
+        const mine = (other: RoutineRun) => owner ? onLane(other, owner, run.botId) : other.routineId === run.routineId, held = (triggerSource === "schedule" || run.sameConversation) && this.runs.some(other =>
           other.id !== run.id && mine(other) && (["running", "waiting"].includes(other.status) || this.options.turnLive?.(other) === true)) ||
           this.runs.some((other) => mine(other) && this.slowStops.holds(other.threadId));
         const state = held ? "busy" : this.targetState(run);
@@ -1180,6 +1178,7 @@ export class RoutineManager {
     }
     const current = this.routines.find((candidate) => candidate.id === routineId);
     const queued = manual === undefined ? undefined : this.runs.find((run) => run.id === manual && run.status === "queued");
+    const refusal = !this.closing && queued && unattendedRetryRefusal(queued, current, this.options); if (queued && refusal) { if (result.run) hook.release(result.run.key); return this.failRun(queued, refusal); }
     if (ran && (this.closing || !current || (manual !== undefined && !queued) || !scriptResultKept(ran, current, manual !== undefined))) {
       // The script has run, with its side effects: its result is dropped, and it never runs again for this tick.
       if (result.run) hook.release(result.run.key);
@@ -1202,7 +1201,8 @@ export class RoutineManager {
         if (lost) lostRun = this.newRun(current, this.now(), false, allocations);
         if (result.run) {
           run = queued ?? this.newRun(current, this.now(), false, allocations);
-          if (queued) Object.assign(run, routineRunDefinition(current), {
+          if (queued && !isUnattendedRetry(queued, this.options)) Object.assign(run, routineRunDefinition(current), {
+            taskKey: routineTaskKey(current),
             timeoutMinutes: current.timeoutMinutes,
             resultsThreadId: resolveRoutineResultsThread(current, this.options.resolveResultsThread, allocations, this.now(), run.sourceThreadId),
           });
@@ -1428,6 +1428,7 @@ export class RoutineManager {
       id: randomUUID(),
       routineId: routine.id,
       ...routineRunDefinition(routine),
+      taskKey: routineTaskKey(routine),
       botId, ...runLane(routine, botId), scheduledFor,
       status: "queued",
       manual,
