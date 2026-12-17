@@ -450,29 +450,25 @@ function withholdProviderKeysWhenManaged(
  * `~/.config/opencode` stay shared. */
 const OPENCODE_DATA_DIR = join(DATA_DIR, "providers", "opencode", "data");
 
-/** Point the child env at that directory and seed it with the user's stored
- * logins once, so a model that runs off `opencode auth login` keeps working
- * in the fresh directory. An XDG_DATA_HOME the operator already set wins. */
 export function isolateOpenCodeDataDir(
   env: Record<string, string | undefined>,
   dataDir: string = OPENCODE_DATA_DIR,
 ): void {
   const home = env.HOME || env.USERPROFILE || homedir();
-  const conventionalAuth = join(env.XDG_DATA_HOME || join(home, ".local", "share"), "opencode", "auth.json");
-  const effective = env.XDG_DATA_HOME || dataDir;
+  const expand = (p?: string) => (p?.startsWith("~/") ? join(home, p.slice(2)) : p);
+  const source = join(expand(process.env.XDG_DATA_HOME) || join(home, ".local", "share"), "opencode", "auth.json");
+  const effective = resolvePath(expand(process.env.XDG_DATA_HOME) || expand(env.XDG_DATA_HOME) || dataDir);
   env.XDG_DATA_HOME = effective;
+  mkdirSync(effective, { recursive: true });
   // shortcut: a login added on the desktop later does not reach a bot whose
   // copy already exists; delete the copy (or re-seed) to refresh it.
   try {
-    const target = join(effective, "auth.json");
-    if (target !== conventionalAuth && !existsSync(target) && existsSync(conventionalAuth)) {
-      mkdirSync(effective, { recursive: true });
-      copyFileSync(conventionalAuth, target);
+    const target = join(effective, "opencode", "auth.json");
+    if (target !== source && !existsSync(target) && existsSync(source)) {
+      mkdirSync(dirname(target), { recursive: true });
+      copyFileSync(source, target);
     }
-  } catch {
-    // A failed seed is a fresh install: no ambient login, key-based models
-    // still work.
-  }
+  } catch { /* a failed seed leaves a fresh install: key-based models still work */ }
 }
 
 function opencodeConfigDir(env: Record<string, string | undefined>): string {

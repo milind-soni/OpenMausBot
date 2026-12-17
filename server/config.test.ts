@@ -1521,6 +1521,28 @@ describe("OpenCode Go configuration", () => {
     expect(instances.grokBuild.environment).toEqual({});
   });
 
+  it("injects a saved data dir as XDG_DATA_HOME into OpenCode instances only", () => {
+    const cfg: AppConfig = {
+      opencodeGo: { dataDir: "~/openmaus-opencode" },
+      instances: {
+        opencode: { driver: "opencodeGo" },
+        grokBuild: { driver: "grokBuild" },
+      },
+    };
+
+    const instances = instanceConfigs(cfg);
+    expect(instances.opencode.environment).toEqual({ XDG_DATA_HOME: "~/openmaus-opencode" });
+    expect(instances.grokBuild.environment).toEqual({});
+  });
+
+  it("keeps a blank data dir out of the child env", () => {
+    const cfg: AppConfig = {
+      opencodeGo: { dataDir: "   " },
+      instances: { opencode: { driver: "opencodeGo" } },
+    };
+    expect(instanceConfigs(cfg).opencode.environment).toEqual({});
+  });
+
   it("hands the saved provider keys to OpenCode instances only, under their own names", () => {
     const cfg: AppConfig = {
       opencodeGo: { apiKey: "ocg", providerKeys: { VENICE_API_KEY: "venice-secret", ANTHROPIC_API_KEY: "own-anthropic" } },

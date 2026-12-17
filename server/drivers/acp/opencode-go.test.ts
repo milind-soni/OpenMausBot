@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -1995,7 +1995,9 @@ describe.skipIf(process.platform === "win32")("which OpenCode runs", () => {
 
 describe("OpenCode data dir isolation", () => {
   const scratch = mkdtempSync(join(tmpdir(), "omb-opencode-datadir-"));
+  beforeEach(() => vi.stubEnv("XDG_DATA_HOME", ""));
   afterEach(async () => {
+    vi.unstubAllEnvs();
     await removeTempDir(scratch);
   });
 
@@ -2008,20 +2010,69 @@ describe("OpenCode data dir isolation", () => {
     const env: Record<string, string | undefined> = { HOME: home };
     isolateOpenCodeDataDir(env, dataDir);
     expect(env.XDG_DATA_HOME).toBe(dataDir);
-    expect(readFileSync(join(dataDir, "auth.json"), "utf8")).toContain("fixture");
+    expect(readFileSync(join(dataDir, "opencode", "auth.json"), "utf8")).toContain("fixture");
   });
 
   it("keeps an operator-set XDG_DATA_HOME", () => {
     const kept = join(scratch, "operator");
-    const env: Record<string, string | undefined> = { HOME: scratch, XDG_DATA_HOME: kept };
+    vi.stubEnv("XDG_DATA_HOME", kept);
+    const env: Record<string, string | undefined> = { HOME: scratch };
     isolateOpenCodeDataDir(env, join(scratch, "data"));
     expect(env.XDG_DATA_HOME).toBe(kept);
   });
 
+  it("lets an operator-set XDG_DATA_HOME win over a saved data dir", () => {
+    const kept = join(scratch, "operator");
+    vi.stubEnv("XDG_DATA_HOME", kept);
+    const env: Record<string, string | undefined> = { HOME: scratch, XDG_DATA_HOME: join(scratch, "configured") };
+    isolateOpenCodeDataDir(env, join(scratch, "data"));
+    expect(env.XDG_DATA_HOME).toBe(kept);
+  });
+
+  it("anchors a relative saved data dir to the server cwd, since a turn's cwd differs", async () => {
+    const rel = "rel-opencode-data";
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "omb-opencode-datadir-rel-")));
+    const prev = process.cwd();
+    process.chdir(dir);
+    try {
+      const env: Record<string, string | undefined> = { HOME: scratch, XDG_DATA_HOME: rel };
+      isolateOpenCodeDataDir(env, join(scratch, "data"));
+      expect(env.XDG_DATA_HOME).toBe(join(dir, rel));
+    } finally {
+      process.chdir(prev);
+      await removeTempDir(dir);
+    }
+  });
+
+  it("seeds the conventional login into a configured directory that lacks one", () => {
+    const dataDir = join(scratch, "configured");
+    const home = join(scratch, "user2");
+    const sourceAuth = join(home, ".local", "share", "opencode", "auth.json");
+    mkdirSync(dirname(sourceAuth), { recursive: true });
+    writeFileSync(sourceAuth, '{"desktop":true}\n');
+    const env: Record<string, string | undefined> = { HOME: home, XDG_DATA_HOME: dataDir };
+    isolateOpenCodeDataDir(env, join(scratch, "data"));
+    expect(env.XDG_DATA_HOME).toBe(dataDir);
+    expect(readFileSync(join(dataDir, "opencode", "auth.json"), "utf8")).toContain("desktop");
+  });
+
+  it("expands a leading ~/ in a saved data dir, since OpenCode does not", () => {
+    const home = join(scratch, "user");
+    const env: Record<string, string | undefined> = { HOME: home, XDG_DATA_HOME: "~/omb-data" };
+    isolateOpenCodeDataDir(env, join(scratch, "data"));
+    expect(env.XDG_DATA_HOME).toBe(join(home, "omb-data"));
+  });
+
+  it("creates the data directory even when there is nothing to seed", () => {
+    const dataDir = join(scratch, "empty");
+    isolateOpenCodeDataDir({ HOME: scratch, XDG_DATA_HOME: dataDir }, join(scratch, "data"));
+    expect(existsSync(dataDir)).toBe(true);
+  });
+
   it("never overwrites an auth.json already in the bot directory", () => {
     const dataDir = join(scratch, "seeded");
-    const target = join(dataDir, "auth.json");
-    mkdirSync(dataDir, { recursive: true });
+    const target = join(dataDir, "opencode", "auth.json");
+    mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, '{"kept":true}\n');
     isolateOpenCodeDataDir({ HOME: scratch }, dataDir);
     expect(readFileSync(target, "utf8")).toBe('{"kept":true}\n');

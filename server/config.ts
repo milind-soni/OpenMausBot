@@ -330,8 +330,8 @@ const appConfigSchema = z.object({
   box: z.object({ token: secretText }).optional(),
   vps: vpsConfigSchema.optional(),
   vpsServers: vpsServersSchema.optional(),
-  /** OpenCode key, plus `providerKeys` for its other providers by the env name OpenCode reads; both write-only and only for its child. */
-  opencodeGo: z.object({ apiKey: secretText, providerKeys: z.record(z.string(), z.string()).optional() }).optional(),
+  /** OpenCode key and `providerKeys` for its other providers by the env name OpenCode reads (write-only, only for its child), plus the data dir those processes use. */
+  opencodeGo: z.object({ apiKey: secretText, dataDir: optionalText, providerKeys: z.record(z.string(), z.string()).optional() }).optional(),
   tts: ttsConfigSchema.optional(),
   decider: deciderConfigSchema.optional(),
   live: liveConfigSchema.optional(),
@@ -377,9 +377,8 @@ const appConfigSchema = z.object({
 const storedAppConfigSchema = appConfigSchema.extend(helperStoredShape).extend({
   vpsServers: storedVpsServersSchema,
   browserProfiles: storedBrowserProfilesSchema.optional(),
-  /** Loose like mcpServers: a bad provider key is dropped later, never the whole file. */
-  opencodeGo: z.object({
-    apiKey: secretText,
+  opencodeGo: z.object({ // Loose like mcpServers: a bad provider key is dropped later, never the whole file.
+    apiKey: secretText, dataDir: optionalText,
     providerKeys: z.record(z.string(), z.unknown()).catch({})
       .transform((keys) => Object.fromEntries(Object.entries(keys).filter((entry): entry is [string, string] => typeof entry[1] === "string")))
       .optional(),
@@ -430,7 +429,7 @@ export interface AppConfig extends HelperConfig, Pick<z.output<typeof appConfigS
   box?: { token?: string; /** Set by loadConfig, never saved: "Sign in with Boat" is the credential in use. */ signIn?: boolean };
   vps?: VpsConfig;
   vpsServers?: VpsServer[];
-  opencodeGo?: { apiKey?: string; providerKeys?: Record<string, string> };
+  opencodeGo?: { apiKey?: string; dataDir?: string; providerKeys?: Record<string, string> };
   tts?: TtsConfig;
   decider?: DeciderConfig;
   imageGen?: ImageGenerationConfig;
@@ -1093,6 +1092,7 @@ function injectedEnvironment(cfg: AppConfig, instanceId: string, driver: string)
   if (driver === "opencodeGo") {
     for (const [name, key] of Object.entries(openCodeProviderKeys(cfg))) environment.set(name, key);
     if (cfg.opencodeGo?.apiKey) environment.set("OPENCODE_API_KEY", cfg.opencodeGo.apiKey);
+    if (cfg.opencodeGo?.dataDir?.trim()) environment.set("XDG_DATA_HOME", cfg.opencodeGo.dataDir.trim());
   }
   return environment;
 }

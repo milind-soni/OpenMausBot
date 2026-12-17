@@ -104,7 +104,7 @@ afterAll(async () => {
 
 it("saves keys for any OpenCode provider on a Cloud, shows only their names, and hands them to OpenCode alone", async () => {
   expect(owner).toMatch(/^omb_sess_/);
-  expect((await api("GET", "/api/config")).body.opencodeGo).toEqual({ configured: false, providerKeys: [] });
+  expect((await api("GET", "/api/config")).body.opencodeGo).toEqual({ configured: false, dataDir: "", providerKeys: [] });
   await expect.poll(() => written(dump), { timeout: 15_000 }).toBe(true);
   expect(started().env.ANTHROPIC_API_KEY).toBeUndefined();
   expect(started().env.OPENAI_API_KEY).toBeUndefined();
@@ -112,7 +112,7 @@ it("saves keys for any OpenCode provider on a Cloud, shows only their names, and
   rmSync(dump, { force: true });
   const saved = await api("PUT", "/api/config", { opencodeGo: { providerKeys: { VENICE_API_KEY: VENICE, ANTHROPIC_API_KEY: OWNER_ANTHROPIC } } });
   expect(saved.status, saved.text).toBe(200);
-  expect(saved.body.opencodeGo).toEqual({ configured: false, providerKeys: ["ANTHROPIC_API_KEY", "VENICE_API_KEY"] });
+  expect(saved.body.opencodeGo).toEqual({ configured: false, dataDir: "", providerKeys: ["ANTHROPIC_API_KEY", "VENICE_API_KEY"] });
   const reread = await api("GET", "/api/config");
   for (const response of [saved.text, reread.text]) {
     expect(response).not.toContain(VENICE);
