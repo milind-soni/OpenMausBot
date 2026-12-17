@@ -6,7 +6,8 @@
 //
 // The Cloud's relay counted a stopped computer against the plan's computers at once until it was deleted, so on a plan at
 // its limit the new one was refused (`at_once`) and the old one put back. Once renamed, the old one is now also set aside at
-// the relay (`POST /boxes/{id}/set-aside`), which frees its place for eight days; given its name back, it is taken back
+// the relay (`POST /boxes/{id}/set-aside`), which frees its place until it is deleted (here, after DEAD_COMPUTER.setAsideKeepMs)
+// or woken; given its name back, it is taken back
 // (`DELETE`). A relay before that answers otherwise, and the computer is counted as before.
 import * as boat from "./boat.ts";
 import { forgetSetAsideBoatCreate } from "./boat-create-idempotency.ts";
