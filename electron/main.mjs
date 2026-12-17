@@ -1168,10 +1168,7 @@ async function startServerOn(port, dataDir = runningDataDir ?? startupEnvironmen
     return { proc };
   }
   slog(bootFailureMessage(port, identity));
-  const stopped = await stopUtilityServer(proc);
-  if (identity.outcome === "foreign-owner" && identity.foreignPid && (await stopStaleServer({ port, stalePid: identity.foreignPid }))) {
-    slog(`cleared stale server pid=${identity.foreignPid} holding port ${port}; the next start pass retries it`);
-  }
+  const stopped = await stopUtilityServer(proc); if (identity.outcome === "foreign-owner" && identity.foreignPid && (await stopStaleServer({ port, stalePid: identity.foreignPid }))) slog(`cleared stale server pid=${identity.foreignPid} holding port ${port}; the next start pass retries it`);
   if (!stopped) {
     slog(`child on port ${port} did not exit after termination; refusing to start a sibling server`);
   }
