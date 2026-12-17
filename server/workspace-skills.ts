@@ -19,7 +19,6 @@ import {
 } from "../shared/workspace-skills.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { DATA_DIR } from "./config.ts";
-import { readDepartmentSkills } from "./department-skills.ts";
 import { readFileNoFollow, skillIndexBlock, type ImportedSkillView } from "./imported-skills.ts";
 import {
   prepareSkillFolder,
@@ -28,19 +27,13 @@ import {
   writeSkillFolder,
   type SkillFolderFile,
 } from "./skill-folder.ts";
-import {
-  libraryChiefChoices,
-  libraryGrantFor,
-  librarySkillDirectory,
-  listLibrarySkills,
-  readSkillLibraryIndex,
-  skillsLibraryRoot,
-} from "./skill-library.ts";
+import { librarySkillDirectory, readSkillLibraryIndex, skillsLibraryRoot } from "./skill-library.ts";
 import { entryExistsWithoutFollowing } from "./skill-storage.ts";
 import { skillUsageFor } from "./skill-usage.ts";
 import { listSkills, readSkillFile, scanSkillText, type SkillListing } from "./skills.ts";
 import { ownSkillFiles } from "./skill-side-files.ts";
 import { buildScriptSkillMd, ensureSkillFrontmatter, slugifySkillName } from "./workspace-skills-archive.ts";
+import { librarySnapshotItems } from "./workspace-skills-library.ts";
 import {
   computerLocationSpecs,
   listRelativeFiles,
@@ -242,58 +235,6 @@ function workspaceItemFromEntry(entry: WorkspaceEntry, dataDir: string, usage?: 
     ...(entry.plugin ? { plugin: entry.plugin } : {}),
     ...(usage ? { usageCount: usage.uses, lastUsedAt: usage.lastUsedAt } : {}),
   };
-}
-
-function librarySnapshotItems(
-  bots: readonly WorkspaceBotSummary[],
-  dataDir: string,
-  usage: Record<string, { uses: number; lastUsedAt?: number }>,
-): WorkspaceSkillItem[] {
-  const root = skillsLibraryRoot(dataDir);
-  const listings = listLibrarySkills(root);
-  if (!listings.length) return [];
-
-  const departments = readDepartmentSkills(root);
-  const visibleBots = bots.filter((bot) => !bot.hidden);
-  const grants = visibleBots.map((bot) => ({
-    bot,
-    grant: libraryGrantFor(bot, bot.assignedSkills ?? [], { dataDir, departments }),
-    chief: libraryChiefChoices(bot.id, dataDir),
-  }));
-
-  return listings.map((entry) => {
-    const assignedBots = grants
-      .filter(({ bot, chief }) => bot.assignedSkills?.includes(entry.name) || chief.get(entry.name) === true)
-      .map(({ bot }) => bot.id);
-    const scope = normalizeSkillScope({
-      allBots: entry.everyBot,
-      departments: departments.withSkill(entry.name),
-      bots: assignedBots,
-    });
-    const botOff = grants
-      .filter(({ bot, grant }) => skillInScopeForBot(scope, bot) && grant(entry) === null)
-      .map(({ bot }) => bot.id)
-      .sort();
-    const stat = usage[entry.name];
-    return {
-      id: `library:${entry.name}`,
-      name: entry.name,
-      description: entry.description,
-      origin: "library",
-      source: entry.source,
-      sourceKind: entry.github ? "github" : "local",
-      enabled: entry.enabled,
-      scope,
-      botOff,
-      editable: false,
-      readOnly: true,
-      warnings: entry.warnings,
-      files: entry.files?.length ? ["SKILL.md", ...entry.files] : ["SKILL.md"],
-      diskPath: librarySkillDirectory(root, entry.name),
-      importedAt: entry.importedAt,
-      ...(stat ? { usageCount: stat.uses, lastUsedAt: stat.lastUsedAt } : {}),
-    };
-  });
 }
 
 export function listWorkspaceSkillsSnapshot(
