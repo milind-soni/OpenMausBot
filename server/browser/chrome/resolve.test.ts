@@ -4,7 +4,7 @@ const spawnSync = vi.hoisted(() => vi.fn((file: string) => ({ status: 0, stdout:
 vi.mock("node:child_process", async (original) => ({ ...await original<typeof import("node:child_process")>(), spawnSync }));
 
 import { CHROME_FOR_TESTING_VERSION, chromeForTestingExecutable, chromeForTestingPin } from "./install.ts";
-import { chromeHost, chromePolicyManaged, installedGoogleChrome, isHeadlessShell, registryData, resolveChromePlan, type ChromeHost } from "./resolve.ts";
+import { chromeHost, chromePolicyManaged, installedGoogleChrome, installedMicrosoftEdge, isHeadlessShell, registryData, resolveChromePlan, type ChromeHost } from "./resolve.ts";
 
 const MAC_CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 
@@ -48,14 +48,28 @@ describe("which Chrome the bots' browser runs", () => {
       .toEqual({ kind: "chrome", chrome: { path: downloaded, source: "downloaded" }, fallback: null });
   });
 
-  it("reads Windows' App Paths and machine policies from the registry", () => {
+  it("reads Windows' App Paths and machine/user policies from the registry, falling back to Microsoft Edge when Chrome is absent or managed", () => {
     const exe = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
+    const edge = "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe";
     const appPaths = "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\chrome.exe";
-    const windows = host("win32", [exe], { registry: { [appPaths]: `"${exe}"` } });
+    const edgeAppPaths = "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\msedge.exe";
+    const windows = host("win32", [exe, edge], { registry: { [appPaths]: `"${exe}"`, [edgeAppPaths]: `"${edge}"` } });
     expect(resolveChromePlan(windows, managed)).toMatchObject({ kind: "chrome", chrome: { path: exe, source: "installed" } });
-    const policed = host("win32", [exe], { registry: { [appPaths]: exe }, keys: ["HKLM\\SOFTWARE\\Policies\\Google\\Chrome"] });
-    expect(chromePolicyManaged(policed)).toBe(true);
-    expect(resolveChromePlan(policed, managed)).toEqual({ kind: "legacy", reason: "Google Chrome here is managed by an organization" });
+    for (const policyKey of ["HKLM\\SOFTWARE\\Policies\\Google\\Chrome", "HKCU\\SOFTWARE\\Policies\\Google\\Chrome"]) {
+      const policed = host("win32", [exe], { registry: { [appPaths]: exe }, keys: [policyKey] });
+      expect(chromePolicyManaged(policed)).toBe(true);
+      expect(resolveChromePlan(policed, managed)).toEqual({ kind: "legacy", reason: "Google Chrome here is managed by an organization" });
+      const policedWithEdge = host("win32", [exe, edge], { registry: { [appPaths]: exe, [edgeAppPaths]: edge }, keys: [policyKey] });
+      expect(resolveChromePlan(policedWithEdge, managed)).toEqual({ kind: "chrome", chrome: { path: edge, source: "installed" }, fallback: null });
+    }
+    const edgeOnly = host("win32", [edge], { env: { "ProgramFiles(x86)": "C:\\Program Files (x86)" } });
+    expect(installedMicrosoftEdge(edgeOnly)).toBe(edge);
+    expect(resolveChromePlan(edgeOnly, managed)).toEqual({ kind: "chrome", chrome: { path: edge, source: "installed" }, fallback: null });
+    for (const edgePolicy of ["HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge", "HKCU\\SOFTWARE\\Policies\\Microsoft\\Edge"]) {
+      const managedEdge = host("win32", [edge], { env: { "ProgramFiles(x86)": "C:\\Program Files (x86)" }, keys: [edgePolicy] });
+      expect(installedMicrosoftEdge(managedEdge)).toBeNull();
+      expect(resolveChromePlan(managedEdge, managed)).toEqual({ kind: "legacy", reason: "no Chrome is installed and none is pinned for this platform", noChrome: true });
+    }
     const perUser = host("win32", ["C:\\Users\\ada\\AppData\\Local\\Google\\Chrome\\Application\\chrome.exe"], { env: { LOCALAPPDATA: "C:\\Users\\ada\\AppData\\Local" } });
     expect(installedGoogleChrome(perUser)).toMatch(/AppData.Local.Google.Chrome.Application.chrome\.exe$/u);
   });
