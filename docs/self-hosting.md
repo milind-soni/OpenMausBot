@@ -1102,8 +1102,11 @@ computer stops for good, the rest goes, both sides are checked, and the server
 switches on what was on here, so no routine ever runs twice. The account area
 says how it goes, and after a day of failing it says the move needs you, with
 Try again. Afterwards the server is what the window opens, and this computer
-works for it by itself as it does for My Cloud: no access dialog, only the
-menu bar's item with Pause.
+works for it by itself as it does for My Cloud: no access dialog, only Pause.
+**Pause** is in the menu bar's or tray's MausBot item, and under the server's row
+in **Settings → This app → Your computers**; it stops every server and Cloud
+until you resume. **Resume** pressed on the server's own page asks first in a
+native window.
 
 Until then, a bot that asks for a teammate living in your other place says where
 that teammate lives and how to bring them together, instead of only that it

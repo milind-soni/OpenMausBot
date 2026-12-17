@@ -254,12 +254,16 @@ test("the menu-bar item keeps its Clouds' terminal switch only while a Cloud is 
 });
 
 /** main's channels and popup, with this desktop's lending and native dialogs stood in for. */
-function mainLending({ response = 1, own = true, flag = false, offer, refusal = "shared", openSettings = () => {}, screen = async () => ({ ready: true, lent: true, reason: null, fix: null }), now = () => 1_000 } = {}) {
+function mainLending({ response = 1, own = true, flag = false, offer, refusal = "shared", openSettings = () => {}, screen = async () => ({ ready: true, lent: true, reason: null, fix: null }), now = () => 1_000, ruledIds = [], places = [], onBox = async () => {}, unsavable = false } = {}) {
   const handlers = new Map(), calls = { lent: [], declined: [], saved: [], revoked: [], boxes: [] };
   const win = { isDestroyed: () => false, webContents: { getURL: () => `${GARAGE}/` } };
   const info = { sessionId: randomUUID(), environmentId: randomUUID() };
   const records = {};
+  const rules = { paused: false, resumed: 0 };
   const controller = {
+    ruled: env => (ruledIds.includes(env.id) ? { paused: rules.paused, unsaved: rules.unsaved === true } : null),
+    pause: () => { rules.paused = true; rules.unsaved = unsavable; },
+    resume: async () => { if (unsavable) { rules.unsaved = true; return; } rules.resumed++; rules.paused = false; },
     state: id => records[id] ?? { enabled: false, folders: [], terminal: false, computer: false },
     ownServer: async () => (own ? info : null),
     ownRefusal: async () => (own ? null : refusal),
@@ -269,15 +273,100 @@ function mainLending({ response = 1, own = true, flag = false, offer, refusal = 
     revoke: env => { calls.revoked.push(env.id); records[env.id] = { ...records[env.id], enabled: false }; return records[env.id]; },
     identity: async () => info, save: async (env, grant) => { calls.saved.push([env.id, grant]); return {}; }, observe: async () => info, decline: () => {}, activity: () => [],
   };
-  const dialog = { showMessageBox: async (...args) => { calls.boxes.push(args.at(-1)); return { response }; } };
+  const dialog = { showMessageBox: async (...args) => { calls.boxes.push(args.at(-1)); await onBox(); return { response }; } };
   const lending = installServerLending({ ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) }, guard: (_channel, handler) => handler, sharing: () => controller,
     dialogs: { chooseFolder: async () => null, confirmServerAccess: async () => true }, validate: async folders => folders ?? [], dialog, window: () => win,
-    saved: id => { if (id !== garage.id) throw new Error("unknown"); return garage; }, candidate: env => !env.cloud && !env.team && !env.home, flag: async () => flag,
+    saved: id => { const place = [garage, ...places].find(env => env.id === id); if (!place) throw new Error("unknown"); return place; },
+    candidate: env => !env.cloud && !env.team && !env.home && !env.ownHome, isOwnHome: env => env.ownHome === true, flag: async () => flag,
     environments: () => [garage, { id: "acme", name: "Acme", origin: "https://omb-t-acme.fly.dev", team: { id: "t" } }], active: () => garage, openSettings,
     // This app's own page sends an empty event here; the server's own page sends { page: env }.
     local: event => !event?.page && !event?.other, page: event => event?.page ?? null, screen, allowScreen: async () => { calls.allowScreen = (calls.allowScreen ?? 0) + 1; }, now });
-  return { handlers, calls, lending, win, info };
+  return { handlers, calls, lending, win, info, rules };
 }
+
+/** The server the person's bots moved to: lent this computer by the Cloud rules, so no switch is its own. */
+const box = { id: "box", name: "Box", origin: "https://box.example.ts.net", kind: "remote", ownHome: true };
+
+test("a place lent by the Cloud rules can be paused from its page, and resumed there only through main's own popup", async () => {
+  const refused = mainLending({ response: 1, ruledIds: ["box"] });
+  const page = { page: box };
+  assert.deepEqual(await refused.handlers.get("lend:state")(page), { name: "Box", lendable: false, why: "cloud", paused: false, home: true });
+  assert.equal((await refused.handlers.get("lend:pause")(page, "garage")).paused, true, "a page's id is ignored");
+  assert.deepEqual(refused.calls.boxes, [], "pausing only takes access away, so it asks nothing");
+  assert.equal((await refused.handlers.get("lend:resume")(page)).paused, true, "Not now keeps it paused");
+  assert.equal(refused.calls.boxes.length, 1);
+  assert.equal(refused.calls.boxes[0].defaultId, 1);
+  assert.equal(refused.calls.boxes[0].cancelId, 1);
+  assert.match(refused.calls.boxes[0].message, /Box/);
+  assert.match(refused.calls.boxes[0].detail, /including servers you switched on yourself/, "Resume restarts those too");
+  assert.equal(refused.rules.resumed, 0);
+
+  const allowed = mainLending({ response: 0, ruledIds: ["box"] });
+  await allowed.handlers.get("lend:pause")(page);
+  assert.equal((await allowed.handlers.get("lend:resume")(page)).paused, false);
+  assert.equal(allowed.rules.resumed, 1);
+});
+
+test("this app's own page resumes without a popup, and only for a place that is lent", async () => {
+  const own = mainLending({ ruledIds: ["box"], places: [box] });
+  await own.handlers.get("lend:pause")({}, "box");
+  assert.equal((await own.handlers.get("lend:resume")({}, "box")).paused, false);
+  assert.deepEqual(own.calls.boxes, []);
+});
+
+test("a team's page, a place not lent and a stranger change nothing", async () => {
+  const quiet = mainLending({ response: 0, ruledIds: ["acme"] });
+  const team = { page: { id: "acme", name: "Acme", origin: "https://omb-t-acme.fly.dev", team: { id: "t" } } };
+  const other = { page: { id: "other", name: "Other", origin: "https://other.example", ownHome: true } };
+  for (const page of [team, other]) {
+    await quiet.handlers.get("lend:pause")(page);
+    assert.equal(quiet.rules.paused, false);
+    quiet.rules.paused = true;
+    await quiet.handlers.get("lend:resume")(page);
+    assert.equal(quiet.rules.resumed, 0);
+    quiet.rules.paused = false;
+  }
+  assert.deepEqual(quiet.calls.boxes, []);
+  await assert.rejects(quiet.handlers.get("lend:pause")({ other: true }, "box"), /main desktop window/);
+  await assert.rejects(quiet.handlers.get("lend:resume")({ other: true }, "box"), /main desktop window/);
+});
+
+test("one popup at a time, and a page that was left while it was open resumes nothing", async () => {
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  const page = { page: box };
+  const twice = mainLending({ response: 0, ruledIds: ["box"], onBox: () => held });
+  await twice.handlers.get("lend:pause")(page);
+  const first = twice.handlers.get("lend:resume")(page), second = twice.handlers.get("lend:resume")(page);
+  await second;
+  release();
+  await first;
+  assert.equal(twice.calls.boxes.length, 1);
+  assert.equal(twice.rules.resumed, 1);
+
+  const leaving = { page: box };
+  const gone = mainLending({ response: 0, ruledIds: ["box"], onBox: async () => { leaving.page = null; leaving.other = true; } });
+  gone.rules.paused = true;
+  await gone.handlers.get("lend:resume")(leaving);
+  assert.equal(gone.rules.resumed, 0);
+});
+
+test("a pause or a resume that could not be saved is said, never taken as done", async () => {
+  const page = { page: box };
+  const stuck = mainLending({ response: 0, ruledIds: ["box"], unsavable: true });
+  await assert.rejects(stuck.handlers.get("lend:pause")(page), /menu bar or tray icon/);
+  await assert.rejects(stuck.handlers.get("lend:resume")(page), /still paused/);
+});
+
+test("ruled() is the pause of a place the Cloud rules lend to, and survives a restart", async t => {
+  const cloud = { ...garage, id: "mine", name: "Mine" };
+  const it = await desktop(t, selfHosted(), { ownClouds: () => [cloud] });
+  assert.deepEqual(it.sharing.ruled(cloud), { paused: false, unsaved: false });
+  assert.equal(it.sharing.ruled(garage), null, "a server with its own switch");
+  it.sharing.pause();
+  assert.deepEqual(it.sharing.ruled(cloud), { paused: true, unsaved: false });
+  assert.deepEqual(it.restart().ruled(cloud), { paused: true, unsaved: false });
+});
 
 test("after pairing a server of the person's own, no popup: the add form's switch, when on, lends the apps on the screen", async () => {
   const quiet = mainLending({ response: 0 });

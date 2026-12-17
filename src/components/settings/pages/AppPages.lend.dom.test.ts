@@ -61,3 +61,10 @@ it("on a server's own page, once lent, Choose what it can use opens This compute
   await act(async () => { (choose as HTMLButtonElement).click(); });
   expect(lendComputer.choose).toHaveBeenCalledWith(null);
 });
+
+it("a server's own row names its address, never that MausBot manages it", async () => {
+  Object.assign(window, { ogb: { workspaces: { add: vi.fn() } } });
+  await mount();
+  expect(host.textContent).toContain(location.host);
+  expect(host.textContent).not.toContain("Managed by");
+});

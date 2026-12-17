@@ -2,6 +2,7 @@
 // mounts the real switch, the real Settings window and the real add form over a fake desktop bridge (no main process,
 // no server), so each state can be looked at and photographed.
 // ?view=panel&state=off|on|connecting|permissions|shared|team|old|browser  (the Screen panel's part, on a server's page)
+// ?view=settings&section=app&state=home|paused  (the server the bots moved to, lent by the Cloud rules)
 // ?view=settings&section=app|devices&state=off|on&add=1&select=<device id>  (This computer's own Settings)
 // &skin=midnight|daylight&advanced=1
 import { StrictMode, useState } from "react";
@@ -34,12 +35,16 @@ const views: Record<string, DesktopLendView> = {
   shared: { name: "Office server", lendable: false, why: "shared" },
   team: { name: "Acme team", lendable: false, why: "team" },
   old: { name, lendable: false, why: "old" },
+  home: { name, lendable: false, why: "cloud", paused: false, home: true },
+  paused: { name, lendable: false, why: "cloud", paused: true, home: true },
 };
 let lent = views[stateName] ?? views.off!;
 const lendComputer = {
   state: async () => lent,
   set: async (_id: string | null, on: boolean) => { lent = { ...(lent as Extract<DesktopLendView, { lendable: true }>), on, connected: on }; return lent; },
   allowScreen: async () => { lent = { ...(lent as Extract<DesktopLendView, { lendable: true }>), screen: undefined }; return lent; },
+  pause: async () => (lent = views.paused!),
+  resume: async () => (lent = views.home!),
   ...(view === "settings" ? { wish: async () => true } : {}),
 };
 const browser = stateName === "browser";
@@ -124,4 +129,4 @@ if (params.get("add") === "1") after(900, () => {
 const select = params.get("select");
 if (select) after(900, () => document.querySelector<HTMLElement>(`[data-device-node="${select}"]`)?.click());
 // The switch sits low on This app's page: bring it into view for a picture.
-if (view === "settings") after(params.get("add") === "1" ? 1600 : 1000, () => document.querySelector("[data-lend-add], [data-lend-switch], [data-device-node]")?.scrollIntoView({ block: "center" }));
+if (view === "settings") after(params.get("add") === "1" ? 1600 : 1000, () => document.querySelector("[data-lend-add], [data-lend-switch], [data-lend-pause], [data-device-node]")?.scrollIntoView({ block: "center" }));
