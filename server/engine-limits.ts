@@ -93,6 +93,7 @@ export function engineLimitsFor(input: {
   report: PlanUsageReport | null;
   turn: Audience;
   dataDir: string;
+  changed?: ReadonlySet<string>;
 }): EngineLimitAccount[] {
   const { report } = input;
   const seen = new Map<string, number>();
@@ -109,14 +110,15 @@ export function engineLimitsFor(input: {
     if (!REPORTING_DRIVERS.has(instance.driverKind) || snapshot.billing === "metered" || snapshot.billing === "local") {
       return snapshot.authenticated === false ? [] : [{ ...base, status: "unsupported", checkedAt: null, windows: [], why: instance.driverKind === "grokBuild" ? GROK_BUILD_UNSUPPORTED_WHY : UNSUPPORTED_WHY }];
     }
-    if (!report) return [{ ...base, status: "unknown", checkedAt: null, windows: [], why: NOT_CHECKED_WHY }];
+    if (!report || input.changed?.has(instance.instanceId)) return [{ ...base, status: "unknown", checkedAt: null, windows: [], why: NOT_CHECKED_WHY }];
     const row = report.providers.find((candidate) => candidate.id === instance.instanceId);
     if (!row) return [{ ...base, status: "unsupported", checkedAt: null, windows: [], why: snapshot.chatgptPlan ? CHATGPT_PLAN_UNSUPPORTED_WHY : UNSUPPORTED_WHY }];
-    if (!row.ok) return [{ ...base, status: "unknown", checkedAt: row.checkedAt ?? report.fetchedAt, windows: [], why: row.error ?? NOT_CHECKED_WHY }];
+    const checkedAt = row.checkedAt ?? (row.driver === "grok" && report.grokPending ? null : report.fetchedAt);
+    if (!row.ok) return [{ ...base, status: "unknown", checkedAt, windows: [], why: row.error ?? NOT_CHECKED_WHY }];
     const windows = rowWindows(row);
     const plan = row.plan ? { plan: row.plan } : {};
     return [windows.length
-      ? { ...base, ...plan, status: "ok", checkedAt: row.checkedAt ?? report.fetchedAt, windows }
-      : { ...base, ...plan, status: "unknown", checkedAt: row.checkedAt ?? report.fetchedAt, windows: [], why: NO_WINDOWS_WHY }];
+      ? { ...base, ...plan, status: "ok", checkedAt, windows }
+      : { ...base, ...plan, status: "unknown", checkedAt, windows: [], why: NO_WINDOWS_WHY }];
   });
 }

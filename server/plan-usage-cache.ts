@@ -1,7 +1,16 @@
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import type { PlanAccount, PlanProviderRow, PlanUsageDeps, PlanUsageReport } from "./plan-usage.ts";
 
 const PLAN_USAGE_CACHE_MS = 45_000;
+
+/** A queued read belongs to the account that requested it, even if a replacement reuses the same ID. */
+export function livePlanAccounts(list: () => PlanAccount[]): PlanAccount[] {
+  return list().map(account => account.driver !== "grok" ? account : {
+    ...account,
+    stillCurrent: () => isDeepStrictEqual(account, list().find(candidate => candidate.id === account.id)),
+  });
+}
 
 export function createPlanUsageCache(
   fetchPlanUsage: (accounts: PlanAccount[], deps: PlanUsageDeps) => Promise<PlanUsageReport>,
@@ -33,26 +42,38 @@ export function createPlanUsageCache(
     if (existing && (!refresh || existing.pending)) return existing;
     const read: GrokRead = { at: now };
     grokReads.set(key, read);
+    const discard = () => {
+      if (grokReads.get(key) === read) grokReads.delete(key);
+      read.row = grokUnavailable(account);
+    };
     read.pending = grokQueue.then(async () => {
-      const row = await fetchGrok(account, deps);
-      read.at = deps.now?.() ?? Date.now();
-      read.row = row && { ...row, checkedAt: new Date(read.at).toISOString() };
-      delete read.pending;
+      try {
+        if (account.stillCurrent && !account.stillCurrent()) return discard();
+        const row = await fetchGrok(account, deps);
+        if (account.stillCurrent && !account.stillCurrent()) return discard();
+        read.at = deps.now?.() ?? Date.now();
+        read.row = row && { ...row, checkedAt: new Date(read.at).toISOString() };
+      } catch {
+        discard();
+      } finally {
+        delete read.pending;
+      }
     });
     grokQueue = read.pending;
     return read;
   }
 
-  async function load(input: { accounts: PlanAccount[]; env?: NodeJS.ProcessEnv; refresh?: boolean }, deps: PlanUsageDeps, now: number): Promise<PlanUsageReport> {
+  async function load(input: { waitForGrok?: boolean; accounts: PlanAccount[]; env?: NodeJS.ProcessEnv; refresh?: boolean }, deps: PlanUsageDeps, now: number): Promise<PlanUsageReport> {
     const accounts = input.accounts.filter(account => account.driver !== "grok");
     const reads = input.accounts.filter(account => account.driver === "grok" && !account.noUsage)
       .map(account => ({ account, read: grokRead(account, deps, !!input.refresh, now, input.env ?? process.env) }));
     if (!reads.length) return loadOtherPlans(accounts, deps, !!input.refresh, now);
     const report = accounts.length ? await loadOtherPlans(accounts, deps, !!input.refresh, now)
       : { fetchedAt: new Date(now).toISOString(), providers: [] };
-    if (!accounts.length) await Promise.all(reads.map(({ read }) => read.pending));
+    if (input.waitForGrok && !accounts.length) await Promise.all(reads.map(({ read }) => read.pending));
     const result: PlanUsageReport = { ...report, providers: [...report.providers] };
     for (const { account, read } of reads) {
+      if (account.stillCurrent && !account.stillCurrent()) continue;
       if (read.pending) {
         result.grokPending = true;
         result.providers.push(grokUnavailable(account));

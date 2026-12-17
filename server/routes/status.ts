@@ -13,6 +13,7 @@ import { editionForMembers, editionStatus, entitled } from "../enterprise.ts";
 import { reportableServerVersion } from "../environment.ts";
 import { fleetAvailable, fleetRequest, fleetSocketPath } from "../fleet-client.ts";
 import { noteKeyAccepted, noteKeyRejected } from "../key-rejections.ts";
+import { livePlanAccounts } from "../plan-usage-cache.ts";
 import { loadPlanUsage, planAccountsFromInstances, type PlanUsageDeps, type PlanUsageReport } from "../plan-usage.ts";
 import { tregProviderApi } from "../included-services.ts";
 import { checkProviderKey, isPhoneProviderUrl, PROVIDER_KEY_KINDS, providerBaseUrl, type ProviderKeyKind } from "../provider-key-check.ts";
@@ -157,8 +158,9 @@ export function createStatusRoutes(deps: StatusRouteDeps): RouteHandler {
     if (method === "GET" && path === "/api/plan-usage") {
       res.setHeader("cache-control", "no-store");
       const grokOnly = url.searchParams.get("grok") === "1";
-      const accounts = planAccountsFromInstances(instanceConfigs(cfg));
+      const accounts = livePlanAccounts(() => planAccountsFromInstances(instanceConfigs(cfg)));
       const report = await loadPlanUsage({
+        waitForGrok: grokOnly,
         accounts: grokOnly ? accounts.filter(account => account.driver === "grok") : accounts,
         refresh: url.searchParams.get("refresh") === "1",
         claudeRefresh: url.searchParams.get("manual") === "1" ? deps.claudeRefresh : undefined,

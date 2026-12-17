@@ -129,8 +129,11 @@ only when `isUnifiedBillingUser` is true.
 When the bot box makes the server home untrusted, MausBot skips this probe.
 The CLI could otherwise load bot-writable settings outside the box. Concurrent
 reads share a probe per account, and only one billing agent runs at a time.
-Other providers can report first. While Grok is still loading or temporarily
-unavailable, the usage limits tool reports its status as unknown.
+If cleanup times out, later probes stay off until the agent exits. A queued
+probe checks that its account and CLI are still current before launch and
+again before saving the result. The panel loads pending readings separately,
+even when Grok is the only provider. The usage limits tool reports pending
+readings as unknown without a check time.
 
 **Settings → Spending → Plan usage** shows the weekly allowance left, its
 reset time and the plan name. SuperGrok has one weekly pool shared across Grok

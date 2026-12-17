@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { clearPlanUsageCache, fetchPlanUsage, loadPlanUsage, planAccountsFromInstances, type PlanAccount } from "./plan-usage.ts";
+import * as procs from "./procs.ts";
 import { distrustHomePrograms } from "./bot-box/program-trust.ts";
 import { engineLimitFromUsage, LimitResetClock } from "./limit-resets.ts";
 
@@ -88,11 +89,48 @@ describe("Grok plan usage", () => {
     expect(await read(null)).toMatchObject([{ ok: false }]);
   });
 
+  it("returns a Grok-only primary report before queued agents finish", async () => {
+    let finish!: (value: unknown) => void;
+    const pending = new Promise(resolve => { finish = resolve; });
+    const accounts = [account, { ...account, id: "two" }];
+    const grok = vi.fn(async () => pending);
+    const input = { accounts, grok, credentials, fetch };
+    try {
+      const first = await loadPlanUsage(input);
+      expect(first.grokPending).toBe(true);
+      expect(grok).toHaveBeenCalledTimes(1);
+    } finally {
+      finish(BILLING);
+    }
+    const complete = await loadPlanUsage({ ...input, waitForGrok: true });
+    expect(complete.providers.map(row => row.weekly.usedPercent)).toEqual([42.5, 42.5]);
+    expect(grok).toHaveBeenCalledTimes(2);
+  }, 3000);
+
+  it("skips a replaced CLI at dequeue and drops results from a replaced account", async () => {
+    let finish!: (value: unknown) => void;
+    let started!: () => void;
+    const ready = new Promise<void>(resolve => { started = resolve; });
+    const pending = new Promise(resolve => { finish = resolve; });
+    const grok = vi.fn(async () => { started(); return pending; });
+    let current = true;
+    const accounts = [account, { ...account, id: "second" }].map(item => ({ ...item, stillCurrent: () => current }));
+    const result = loadPlanUsage({ accounts, grok, credentials, fetch, waitForGrok: true });
+    await ready;
+    current = false;
+    finish(BILLING);
+    expect((await result).providers).toEqual([]);
+    expect(grok).toHaveBeenCalledTimes(1);
+    current = true;
+    await loadPlanUsage({ accounts, grok, credentials, fetch, waitForGrok: true });
+    expect(grok).toHaveBeenCalledTimes(3);
+  });
+
   it("shares simultaneous reads without delaying other providers or mixing homes", async () => {
     let finish!: (value: unknown) => void;
     const pending = new Promise((resolve) => { finish = resolve; });
     const grok = vi.fn(async () => pending);
-    const input = { accounts: [account], credentials, fetch, grok };
+    const input = { accounts: [account], waitForGrok: true, credentials, fetch, grok };
     const first = loadPlanUsage(input);
     const second = loadPlanUsage({ ...input, refresh: true });
     const mixed = await loadPlanUsage({ ...input, accounts: [account, { ...account, id: "other", driver: "claude" }] });
@@ -132,7 +170,7 @@ describe("Grok plan usage", () => {
       `);
       const billing = JSON.stringify(BILLING);
       const accounts = [{ ...account, cli: `"${process.execPath}" "${file}"`, environment: { GROK_HOME: home, XAI_API_KEY: secret } }];
-      const load = async () => (await loadPlanUsage({ accounts, refresh: true, credentials, fetch, timeoutMs: 3_000 })).providers;
+      const load = async () => (await loadPlanUsage({ accounts, waitForGrok: true, refresh: true, credentials, fetch, timeoutMs: 3_000 })).providers;
 
       agent(`send({ id: request.id, result: ${billing} });`);
       expect(await load()).toMatchObject([{ ok: false }]);
@@ -144,6 +182,20 @@ describe("Grok plan usage", () => {
         distrustHomePrograms(null);
       }
       expect((await load())[0]?.weekly.usedPercent).toBe(42.5);
+
+      const stop = procs.killCliTree;
+      const unconfirmed = vi.spyOn(procs, "killCliTree").mockResolvedValue(false);
+      try {
+        const first = await load();
+        const next = await load();
+        expect(unconfirmed).toHaveBeenCalledTimes(1);
+        expect(first).toMatchObject([{ ok: false }]);
+        expect(next).toMatchObject([{ ok: false }]);
+      } finally {
+        const children = unconfirmed.mock.calls.map(([child]) => child);
+        unconfirmed.mockRestore();
+        await Promise.all(children.map(child => stop(child, 1000)));
+      }
 
       agent(`if (request.method === "_x.ai/billing") send({ id: request.id, error: { code: -32601, message: "Method not found" } });
         else if (request.method === "x.ai/billing") send({ id: request.id, result: ${billing} });`);

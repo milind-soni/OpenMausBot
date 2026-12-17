@@ -16,13 +16,15 @@ const METHOD_NOT_FOUND = -32601;
 /** ACP sends an extension method with a leading underscore; some grok builds answer only the bare name. */
 const BILLING_METHODS = ["_x.ai/billing", "x.ai/billing"] as const;
 
+let billingAgent: ReturnType<typeof spawnCli> | undefined;
+
 interface RpcReply { id?: unknown; result?: unknown; error?: { code?: unknown } }
 
 /** The billing reply (`{config, subscription_tier, …}`), or null when the account is signed out, the CLI has no billing
  * method, or it fails, stalls or answers something else. No session is opened and no prompt is sent. */
 export function readGrokUsage(cli: string, baseEnv: NodeJS.ProcessEnv, timeoutMs = GROK_USAGE_TIMEOUT_MS): Promise<unknown> {
   // The agent reads configuration from its home before the ACP handshake, outside the bot box.
-  if (homeProgramsDistrusted()) return Promise.resolve(null);
+  if (billingAgent || homeProgramsDistrusted()) return Promise.resolve(null);
   const env: NodeJS.ProcessEnv = { ...baseEnv, PATH: augmentedPath() };
   stripProviderCredentialEnv(env);
   stripWorkspaceCredentialEnv(env);
@@ -36,12 +38,21 @@ export function readGrokUsage(cli: string, baseEnv: NodeJS.ProcessEnv, timeoutMs
       resolve(null);
       return;
     }
+    billingAgent = child;
+    const release = () => {
+      if (billingAgent === child) billingAgent = undefined;
+    };
+    child.once("close", release);
+    if (process.platform === "win32") child.once("exit", release);
     let settled = false, buffer = "", received = 0, method = 0;
     const finish = (value: unknown) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      void killCliTree(child, 2_000).then(() => resolve(value), () => resolve(null));
+      void killCliTree(child, 2_000).then(stopped => {
+        if (stopped) release();
+        resolve(stopped ? value : null);
+      }, () => resolve(null));
     };
     const send = (id: number, name: string, params: Record<string, unknown>) => {
       child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method: name, params })}\n`);

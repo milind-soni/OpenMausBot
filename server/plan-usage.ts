@@ -72,6 +72,7 @@ export interface PlanUsageReport {
 }
 
 export interface PlanAccount {
+  stillCurrent?: () => boolean;
   id: string;
   name: string;
   driver: PlanDriver;
@@ -315,6 +316,7 @@ const planCache = createPlanUsageCache(fetchPlanUsage, fetchGrok, grokUnavailabl
 export const clearPlanUsageCache = planCache.clear;
 
 export async function loadPlanUsage(input: {
+  waitForGrok?: boolean;
   accounts: PlanAccount[];
   refresh?: boolean;
   claudeRefresh?: PlanUsageDeps["claudeRefresh"];
@@ -334,6 +336,7 @@ export async function loadPlanUsage(input: {
     timeoutMs: input.timeoutMs,
     grok: input.grok ?? (async (account) => {
       const { readGrokUsage } = await import("./grok-usage.ts");
+      if (account.stillCurrent && !account.stillCurrent()) return null;
       return readGrokUsage(account.cli ?? "grok", { ...(input.env ?? process.env), ...account.environment }, input.timeoutMs);
     }),
     claudeRefresh: input.refresh ? input.claudeRefresh : undefined,
