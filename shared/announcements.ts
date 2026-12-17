@@ -10,6 +10,8 @@
 // audience key does.
 import { z } from "zod";
 
+import { isPrivateHost } from "./private-host.ts";
+
 export const ANNOUNCEMENTS_FILE = "announcements/announcements.json";
 export const ANNOUNCEMENTS_SCHEMA_FILE = "announcements/announcements.schema.json";
 export const ANNOUNCEMENTS_URL = `https://raw.githubusercontent.com/milind-soni/OpenMausBot/main/${ANNOUNCEMENTS_FILE}`;
@@ -66,12 +68,21 @@ const IMAGE_PATH = /^[a-z0-9][a-z0-9._/-]*\.(?:png|jpe?g|webp)$/;
 /** Allows for a slow local clock, as the model manifest does. */
 const FUTURE_TOLERANCE_MS = 24 * 60 * 60 * 1000;
 
-/** True for an https address with a host and nothing hidden in it: no user name or password, no spaces. */
+/** Names that only resolve inside a network (or not at all): a reason to refuse even when the address is not an IP. */
+const LOCAL_NAME = /(?:^|\.)(?:localhost|local|localdomain|internal|intranet|lan|home\.arpa|corp)\.?$/i;
+/** The unspecified IPv4 address, which the WHATWG parser also yields for `https://0/`: it can reach the
+ * local machine on some systems, so it is never a public site. */
+const UNSPECIFIED = "0.0.0.0";
+
+/** True for an https address with a host and nothing hidden in it: no user name or password, no spaces, and a
+ * public host — a card's button must not open this machine or a private network. */
 export function isHttpsUrl(value: string): boolean {
   if (value.length > LIMITS.url || /\s/.test(value) || LINE_FORBIDDEN.test(value)) return false;
   try {
     const url = new URL(value);
-    return url.protocol === "https:" && !url.username && !url.password && url.hostname.includes(".") && !url.hostname.endsWith(".");
+    const host = url.hostname;
+    return url.protocol === "https:" && !url.username && !url.password && host.includes(".") && !host.endsWith(".")
+      && host !== UNSPECIFIED && !isPrivateHost(host) && !LOCAL_NAME.test(host);
   } catch {
     return false;
   }
