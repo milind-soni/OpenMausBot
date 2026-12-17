@@ -3420,6 +3420,7 @@
   "decider.test.slow": "To jest wolniejsze niż 1,5 s potrzebne na decyzję w pokoju, więc pokoje wrócą do lidera. Wypróbuj szybszy model.",
   "keys.vps.descLink": "przewodnik konfiguracji",
   "usage.title": "Wykorzystanie",
+  "planUsage.claudeExpired": "Dostęp do Claude wygasł. Otwórz Claude Code i ponownie odśwież dane użycia.",
   "planUsage.title": "Wykorzystanie planu",
   "planUsage.subtitle": "Pozostały limit u każdego zalogowanego dostawcy. Okna 5-godzinne i tygodniowe, jeśli plan je ma.",
   "planUsage.creditsAvailable": "Dostępne kredyty",

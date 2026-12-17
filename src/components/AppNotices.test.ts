@@ -2125,7 +2125,7 @@ describe("ModelGo's sponsor card, once more on its own", () => {
 describe("AdPlug's partner card, once for everyone after the update", () => {
   const TITLE = "AdPlug is now in MausBot", CARD = 'data-notice="adplug-offer"';
   const LINE = "Google Ads, Meta Ads (Facebook and Instagram), LinkedIn Ads, Microsoft Ads (Bing) and Reddit Ads in one connection: reports, campaigns, budgets, keywords and audiences.";
-  const URL_EXACT = "https://www.adplug.app/?utm_source=MausBot&utm_medium=app&utm_campaign=partnership";
+  const URL_EXACT = "https://www.adplug.app/?utm_source=MausBot&utm_medium=app&utm_campaign=partnership&utm_content=popup";
   const due = () => { storage.delete(ADPLUG_CARD_NOTICE); };
   const events = () => vi.mocked(track).mock.calls.filter(([name]) => name === "adplug_offer").map(([, props]) => props);
   const escape = () => tree().find(node => node.type === "aside")!.props.onKeyDown({ key: "Escape", preventDefault() {}, stopPropagation() {} });

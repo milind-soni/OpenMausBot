@@ -3024,6 +3024,7 @@
   "model.fallback.add": "Ajouter une IA de secours",
   "model.fallback.uses": "Utilisés dans l'ordre, sans autre réglage, quand l'IA de ce bot atteint sa limite d'utilisation ou que le fournisseur prouve qu'une requête n'a jamais commencé. Le travail qui a pu s'exécuter n'est pas rejoué. Seul ce fil change ; les réglages par défaut du bot et les autres fils restent inchangés. Le fournisseur de secours peut facturer.",
   "settings.recovery.ownBackups": "Les bots qui ont leurs propres secours (Modèle → Modèles de secours de ce bot) utilisent ceux-là, que ceci soit activé ou non.",
+  "planUsage.claudeExpired": "L’accès à Claude a expiré. Ouvrez Claude Code, puis actualisez à nouveau les données d’utilisation.",
   "planUsage.creditsAvailable": "Crédits disponibles",
   "planUsage.fiveHour": "5 heures",
   "planUsage.weekly": "Hebdomadaire",
