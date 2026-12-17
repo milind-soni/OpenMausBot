@@ -1487,6 +1487,9 @@ and keeps the files that older messages reference.
 To change the limit, set `OMB_ATTACHMENTS_MAX_BYTES` in the server's
 environment to a positive whole number of bytes and restart the server.
 For example, `OMB_ATTACHMENTS_MAX_BYTES=8589934592` sets an 8 GiB limit.
+Leave disk space for the message database and other files on the same volume.
+Settings includes retained originals in storage usage, but they do not count
+toward the upload limit. Lowering the limit does not free disk space.
 
 One file can be up to 100 MB, whether a person sends it or a bot attaches it;
 that setting does not change it. It matches Cloudflare's upload ceiling, so a

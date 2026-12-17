@@ -73,7 +73,9 @@ account. A user may separately sign in on the desktop to enable the optional
   computer and 8 GiB on personal and team Cloud services. A server operator can
   override either default by setting `OMB_ATTACHMENTS_MAX_BYTES` to a positive
   whole number of bytes. The service refuses uploads that would exceed the
-  limit and keeps files referenced by older conversations.
+  limit and keeps files referenced by older conversations. The storage total
+  shown in Settings includes retained originals. The upload check excludes
+  those originals, so uploads can still succeed when the total exceeds the limit.
   Voice notes an agent sends are mp3 files in that same attachments directory
   with generated names and the same owner-only permissions, and they count
   against the same storage limit.
