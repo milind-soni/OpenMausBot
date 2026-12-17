@@ -1,0 +1,123 @@
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+
+import { backupFolder, context, dataFolder, manifest, NOW } from "../../testing/doctor-folders.ts";
+import { runDoctor } from "../run.ts";
+import { orphanSkillsCheck } from "./orphan-skills.ts";
+
+const SKILL = (name: string) =>
+  `---\nname: ${name}\ndescription: Doctor test skill.\n---\n\n# ${name}\n`;
+
+describe("orphan-skills check", () => {
+  it("is ok when every skill directory matches the manifest", () => {
+    const data = dataFolder();
+    const skillDir = join(data, "workspaces", "bot-1", "skills", "clean-skill");
+    mkdirSync(skillDir, { recursive: true });
+    writeFileSync(join(skillDir, "SKILL.md"), SKILL("clean-skill"));
+    mkdirSync(join(data, "skill-state", "bot-1"), { recursive: true });
+    writeFileSync(
+      join(data, "skill-state", "bot-1", "skills.json"),
+      JSON.stringify({
+        "clean-skill": {
+          description: "Doctor test skill.",
+          enabled: true,
+          source: "test",
+          sha256: "a".repeat(64),
+          importedAt: "2026-01-01T00:00:00.000Z",
+          warnings: [],
+          skippedFiles: [],
+        },
+      }),
+    );
+
+    expect(orphanSkillsCheck().check(context(data)).status).toBe("ok");
+  });
+
+  it("reports orphans without moving them during startup doctor, and quarantines them only on explicit command --fix", () => {
+    const data = dataFolder();
+    const skillsRoot = join(data, "workspaces", "bot-1", "skills");
+    const trackedDir = join(skillsRoot, "tracked-skill");
+    const orphanDir = join(skillsRoot, "stray-skill");
+    const external = join(data, "outside-user-folder");
+    mkdirSync(trackedDir, { recursive: true });
+    mkdirSync(orphanDir, { recursive: true });
+    mkdirSync(external, { recursive: true });
+    writeFileSync(join(trackedDir, "SKILL.md"), SKILL("tracked-skill"));
+    writeFileSync(join(orphanDir, "SKILL.md"), SKILL("stray-skill"));
+    writeFileSync(join(external, "important.txt"), "keep me");
+
+    const badLink = join(skillsRoot, "bad-link");
+    symlinkSync(external, badLink, process.platform === "win32" ? "junction" : "dir");
+
+    mkdirSync(join(data, "skill-state", "bot-1"), { recursive: true });
+    writeFileSync(
+      join(data, "skill-state", "bot-1", "skills.json"),
+      JSON.stringify({
+        "tracked-skill": {
+          description: "Doctor test skill.",
+          enabled: true,
+          source: "test",
+          sha256: "b".repeat(64),
+          importedAt: "2026-01-01T00:00:00.000Z",
+          warnings: [],
+          skippedFiles: [],
+        },
+      }),
+    );
+
+    // Startup doctor (`mode: "start", fix: true`) must NOT silently quarantine or trigger prune on user orphan folders.
+    const startFinding = orphanSkillsCheck().check(context(data, { mode: "start" }));
+    expect(startFinding).toMatchObject({
+      status: "problem",
+      fixable: false,
+      instruction: expect.stringContaining("doctor --data --fix"),
+      summary: expect.stringContaining("2 orphaned skill folders"),
+    });
+
+    const startReport = runDoctor({
+      dataDir: data,
+      version: "9.9.9",
+      mode: "start",
+      fix: true,
+      now: () => NOW,
+      checks: [orphanSkillsCheck()],
+    });
+    expect(startReport.checks[0]).toMatchObject({
+      status: "problem",
+      fixable: false,
+    });
+    expect(existsSync(join(orphanDir, "SKILL.md"))).toBe(true);
+    expect(existsSync(badLink)).toBe(true);
+
+    // Explicit CLI doctor (`mode: "command", fix: true`) moves real orphans into backup and unlinks unsafe symlinks.
+    const commandFinding = orphanSkillsCheck().check(context(data, { mode: "command" }));
+    expect(commandFinding).toMatchObject({
+      status: "problem",
+      fixable: true,
+    });
+
+    const report = runDoctor({
+      dataDir: data,
+      version: "9.9.9",
+      mode: "command",
+      fix: true,
+      now: () => NOW,
+      checks: [orphanSkillsCheck()],
+    });
+    expect(report.checks[0]).toMatchObject({
+      status: "fixed",
+      repaired: true,
+      fixed: "Moved 1 into the backup and removed 1 unsafe symlink.",
+    });
+
+    expect(existsSync(orphanDir)).toBe(false);
+    expect(existsSync(badLink)).toBe(false);
+    expect(existsSync(join(trackedDir, "SKILL.md"))).toBe(true);
+    expect(readFileSync(join(external, "important.txt"), "utf8")).toBe("keep me");
+
+    const saved = backupFolder(data)!;
+    expect(readFileSync(join(saved, "workspaces", "bot-1", "skills", "stray-skill", "SKILL.md"), "utf8")).toContain("name: stray-skill");
+    expect(manifest(saved).entries).toHaveLength(2);
+  });
+});
