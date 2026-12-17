@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import type { HandoffView } from "../coordinator.ts";
@@ -24,6 +25,15 @@ describe("a person's own work", () => {
     expect(first({ turn: () => ({ kind: "continuation", personLine: true }) })).toBe(true);
     expect(first({ turn: () => ({ kind: "continuation", personLine: true }), unattended: () => true })).toBe(false);
     expect(first({ turn: () => ({ kind: "continuation" }) })).toBe(false);
+  });
+
+  it("throws if running returns a Promise, catching async regressions", () => {
+    expect(() => createTurnOrder({ turn: () => undefined, unattended: () => false, running: async () => [], roomLine: () => false })("t")).toThrow("createTurnOrder: running must be sync");
+  });
+
+  it("reads running handoffs synchronously in the server wiring", () => {
+    const source = readFileSync(new URL("../index.ts", import.meta.url), "utf8");
+    expect(source).toContain('running: (threadId) => coordinator.activeSync.filter((node) => node.threadId === threadId && node.status === "running")');
   });
 
   it("is not a hand-off, a teammate's results coming back, a routine or a webhook", () => {

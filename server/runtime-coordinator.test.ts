@@ -288,14 +288,15 @@ describe("RuntimeCoordinator: the requesting turn and its tree", () => {
   it("runningIn() is active()'s running nodes in that thread", async () => {
     const w = world(hold);
     const same = async () => { for (const threadId of ["chief-chat", node.threadId, "nobody"]) expect(await w.coordinator.runningIn(threadId)).toEqual((await w.coordinator.active()).filter(n => n.threadId === threadId && n.status === "running")); };
+    const activeSyncSame = async () => { for (const threadId of ["chief-chat", node.threadId, "nobody"]) expect(w.coordinator.activeSync.filter(n => n.threadId === threadId && n.status === "running")).toEqual(await w.coordinator.runningIn(threadId)); };
     const { node } = await send(w, chief, "gen-1", undefined, builder, "Build it");
-    await same();
+    await same(); await activeSyncSame();
     await w.coordinator.tick(); await flush();
-    await same(); expect((await w.coordinator.runningIn(node.threadId)).map(n => n.id)).toContain(node.id);
+    await same(); await activeSyncSame(); expect((await w.coordinator.runningIn(node.threadId)).map(n => n.id)).toContain(node.id);
     await ended(w, "gen-1"); await w.coordinator.tick(); await flush();
-    await same();
+    await same(); await activeSyncSame();
     await w.coordinator.tick(); await flush();
-    await same();
+    await same(); await activeSyncSame();
   });
 
   it("runningIn() and outstandingFor() read only the thread's own rows, however many other assignments are open", async () => {
