@@ -52,7 +52,7 @@ import { codexDeveloperInstructions, codexInstructionLimit, codexSandboxNote, co
 import { rosterContextNote, volatileContextNote, withContextNote } from "./prompt-split.ts";
 import type { ApprovalMode } from "../../shared/approval-mode.ts";
 import { CodexDeviceAuthController } from "./codex-device-auth.ts"; import { messageItem } from "../harness/text-items.ts";
-import { codexAccountEmail, codexHome } from "./codex-identity.ts";
+import { codexAccountEmail, codexHome, readCodexRateLimits } from "./codex-identity.ts";
 import { keepChatsOutOfCodexHistory, linkSharedCodexHome } from "./codex-shared-home.ts";
 import { mcpAppApprovalForm, mcpAppApprovalText, mcpElicitationDeclined, plainRecord } from "./codex-app-approval.ts"; import { openCodexElicitationForm } from "./mcp-elicitation-form.ts";
 import { archivedNativeCodexThread, CODEX_MISSING_CREDENTIALS, CODEX_SIGN_IN_EXPIRED, CodexRpcError, codexLimitFacts, codexNotSignedIn, codexPlanModelRefused, codexPlanUnsupportedInput, codexResumeRebuild, codexSignInExpired, codexSignInRefused, codexUserError, codexUserFailure, type CodexRoute } from "./codex-errors.ts";
@@ -1510,7 +1510,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         } finally { planSigningOut = false; }
       },
     } : {}),
-    snapshot,
+    snapshot, readPlanUsage: () => plan || routed ? Promise.resolve(null) : readCodexRateLimits(config.cli, childEnv()),
     adapter: {
       provider: DRIVER_KIND,
       capabilities: {

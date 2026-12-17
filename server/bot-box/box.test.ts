@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -203,6 +203,11 @@ describe("BotBox", () => {
       detect: () => ({ box: "bwrap", reason: null, tools: { bwrap: "/usr/bin/bwrap", socat: null } }),
     });
     expect(detection.box).toBe("bwrap");
+    const realDataDir = realpathSync(dataDir);
+    expect(box.overlapsServerData(realDataDir)).toBe(true);
+    expect(box.overlapsServerData(dirname(realDataDir))).toBe(true);
+    expect(box.overlapsServerData(join(realDataDir, "subdirectory"))).toBe(true);
+    expect(box.overlapsServerData(realpathSync(temp()))).toBe(false);
     expect(existsSync(join(dataDir, "box", "egress.sock"))).toBe(true);
     expect(existsSync(join(dataDir, "box", "harness.sock"))).toBe(true);
     expect(existsSync(join(dataDir, "box", "broker.sock"))).toBe(true);

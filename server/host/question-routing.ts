@@ -9,6 +9,7 @@
 // A Chief may also answer, for the person, a question a teammate it manages puts to them in a thread the Chief did not open.
 import { levelWithin, type ApprovalMode } from "../../shared/approval-mode.ts";
 import type { AskQuestion } from "../../shared/ask-question.ts";
+import type { SteerOutcome } from "../contracts.ts";
 import type { HandoffView } from "../coordinator.ts";
 import { peerDeliveryReceipt, type PeerDeliveryReceipt } from "../peer-delivery.ts";
 import { escapeNotes } from "../peer-provenance.ts";
@@ -24,7 +25,7 @@ import { answerableInWords } from "./ask-cards.ts";
 import { sentRow } from "./handoff-sent.ts";
 
 export interface QuestionRoutingDeps {
-  store: Pick<Store, "bot" | "tasks" | "messagesFor" | "patchMessage" | "appendMessage" | "taskByThread">;
+  store: Pick<Store, "bot" | "tasks" | "messagesFor" | "patchMessage" | "appendMessage" | "taskByThread" | "groupByThread">;
   active(): HandoffView[];
   node(id: string): HandoffView | undefined;
   parkedFor(botId: string): HandoffView[];
@@ -41,9 +42,7 @@ export interface QuestionRoutingDeps {
   settleSignIns(node: HandoffView): void;
   /** The work runs in one person's private chat and its requester's chat is not that one: its questions stay theirs. */
   keptPrivate(node: HandoffView, requester: HandoffView): boolean;
-  /** Hands `text` to the turn running in `threadId`, read at its next step as a person's line sent mid-turn is; false when
-   * its engine cannot take it now. */
-  steer(threadId: string, text: string): Promise<boolean>;
+  steer(threadId: string, text: string): Promise<SteerOutcome>;
   /** Work the sender's conversation carries may reach this thread: confined work reaches only what is confined already. */
   mayReach(fromThreadId: string, toThreadId: string): boolean;
   /** Words from a turn that could not use the lent computer are about to reach work in this thread: it stops keeping it. */
@@ -244,18 +243,30 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
       detail: `answered its question "${pick.question}"; it carries on with your answer, and its result returns to whoever handed it that work` });
   }
 
-  /** The sender's message, to the turn running the work it handed on: the turn reads it at its next step, and that work's one
-   * result still returns once. Undefined when no such turn runs or its engine cannot take it now. */
   async function handOn(input: { sender: BotRecord; senderThreadId: string; target: BotRecord; message: string; lends?: boolean }, running: HandoffView | undefined): Promise<PeerDeliveryReceipt | undefined> {
     const { sender, target, message } = input;
-    if (running && !input.lends) deps.handedInUnproven(running.threadId);
-    if (!running || !(await deps.steer(running.threadId, composeAddition(running.id, sender.name, message, running.origin?.kind === "outside" ? AUTHORITY.info : AUTHORITY.behalf)))) return undefined;
-    store.appendMessage(running.threadId, { role: "user", kind: "text", text: escapeNotes(message), peerAsk: { botId: sender.id, name: sender.name }, aside: true, steered: true });
-    const title = store.taskByThread(target.id, running.threadId)?.title;
-    store.appendMessage(input.senderThreadId, sentRow({ sender, recipient: target, threadId: running.threadId, via: "direct", language: conversationLanguage(input.senderThreadId),
-      ...(title ? { title } : {}) }));
-    return peerDeliveryReceipt({ botId: target.id, botName: target.name, outcome: "injected", threadId: running.threadId, requestId: running.id,
-      detail: "handed to the turn it is running on the work you gave it, which reads it at its next step; that work's one result still returns to you" });
+    if (!running) return undefined;
+    if (!input.lends) deps.handedInUnproven(running.threadId);
+    const addition = composeAddition(running.id, sender.name, message, running.origin?.kind === "outside" ? AUTHORITY.info : AUTHORITY.behalf);
+    const outcome = await deps.steer(running.threadId, addition).catch((): SteerOutcome => "indeterminate");
+    if (outcome === "refused") return undefined;
+    const work = { botId: target.id, botName: target.name, threadId: running.threadId, requestId: running.id };
+    const receipt = outcome === "indeterminate"
+      ? peerDeliveryReceipt({ ...work, outcome, detail: "Delivery to the running turn is unconfirmed. Do not resend this addition. Check the original assignment's result before assuming it was included." })
+      : peerDeliveryReceipt({ ...work, outcome: "injected", detail: "The running turn accepted this addition to the original assignment." });
+    try {
+      const task = store.taskByThread(target.id, running.threadId);
+      if (!task) return receipt;
+      store.appendMessage(running.threadId, { role: "user", kind: "text", text: escapeNotes(message), peerAsk: { botId: sender.id, name: sender.name },
+        aside: true, steered: true, ...(outcome === "indeterminate" ? { steerUnconfirmed: true } : {}) });
+      if (outcome === "steered" && (store.taskByThread(sender.id, input.senderThreadId) || store.groupByThread(input.senderThreadId)?.memberIds.includes(sender.id))) {
+        store.appendMessage(input.senderThreadId, sentRow({ sender, recipient: target, threadId: running.threadId, via: "direct",
+          language: conversationLanguage(input.senderThreadId), title: task.title }));
+      }
+    } catch {
+      console.warn("Could not record a running assignment's follow-up in the conversation");
+    }
+    return receipt;
   }
 
   /** The question card `botId`'s turn in `threadId` waits on that a Chief may answer for the person: answerable in words, not
