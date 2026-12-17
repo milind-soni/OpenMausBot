@@ -118,7 +118,12 @@ export async function pollServerIdentity({
       body?.app === "openmausbot" &&
       body.pid === expectedPid &&
       body.static;
-    if (!identified) return { outcome: "foreign-owner" };
+    if (!identified) {
+      // Another OpenMausBot server answering here is a stale one the launcher may clear (stale-server-owner.mjs);
+      // a foreign pid is only reported when the body itself names our app, never for unrelated services.
+      const stalePid = body?.app === "openmausbot" && Number.isInteger(body?.pid) && body.pid > 0 ? body.pid : undefined;
+      return { outcome: "foreign-owner", foreignPid: stalePid };
+    }
     if (now() >= deadline()) return { outcome: "timeout", waitedMs: now() - startedAt };
     return { outcome: "ready", latencyMs: now() - startedAt };
   }
