@@ -11,6 +11,7 @@ import { ensureSections, readSections, changeEmptySection, reorderSectionNames }
 import type { TeamComputers } from "./team-computers.ts";
 import { removeBotFolder, soulFile, soulHash, writeSoulMirror } from "./bot-folder.ts"; import { ACTIVITY_BUSY, RoomActivities } from "./room-activities.ts";
 import type { BotProfilePatch } from "./bot-profile.ts";
+import { recoverDesktopDeletions, saveDesktopDeletion } from "./local-vm-cleanup.ts";
 import { DATA_DIR, EVENTS_DIR, NATIVE_DIR, loadBrowserProfileIdAliases } from "./config.ts";
 import * as mdb from "./message-db.ts";
 import { forgetBotMemoryJournal, journalFile } from "./memory-journal.ts";
@@ -528,6 +529,7 @@ export class Store {
     // After the roster loads, so identity resolution sees which opener ids are live.
     this.repairDuplicatePairConversations();
     this.registeringInitialSections = false;
+    if (botsLoaded) recoverDesktopDeletions(this.bots);
   }
 
   /** In memory only: message writes must not rewrite bots.json. */
@@ -617,22 +619,18 @@ export class Store {
   private commitBotChange(bot: BotRecord, action: string, threads: ThreadChange, change: () => void, onRollback?: () => void, bookkeeping: boolean | "later" = false) {
     commitRegistryChange(bot, "bots.json", action, () => saveThreadChange(this.registry, { kind: "bot", id: bot.id }, threads, bookkeeping === "later" ? "later" : bookkeeping ? "pass" : "now", () => this.saveBots()), change, onRollback, threads.touched);
   }
-
   private commitGroupChange(group: GroupRecord, action: string, threads: ThreadChange, change: () => void) {
     commitRegistryChange(group, "groups.json", action, () => saveThreadChange(this.registry, { kind: "group", id: group.id }, threads, "now", () => this.saveGroups()), change, undefined, threads.touched);
   }
-
   private saveBotThread(botId: string, threadId: string | undefined, durability: RegistryDurability) { this.registry.upsertThread({ kind: "bot", id: botId }, threadId, durability, () => this.saveBots()); } /** A thread of `botId` changed in place outside the Store, with no save of its own: it goes with the bot's next save. */ threadChangedInPlace(botId: string, threadId: string): void { this.registry.changedInPlace({ kind: "bot", id: botId }, threadId); }
   private saveBots(bots: BotRecord[] = this.bots, registerSections = true) {
     if (registerSections) this.rememberSections([...this.bots, ...bots].map((bot) => bot.section));
     this.registry.writeBots(bots, bots === this.bots);
   }
-
   private saveGroups(groups: GroupRecord[] = this.groups, registerSections = true) {
     if (registerSections) this.rememberSections(groups.map((group) => group.section));
     this.registry.writeGroups(groups);
   }
-
   get sections(): string[] { return readSections(); } /** A stable partial reorder of the departments (reorderSectionNames); null, and nothing changes, for a refused list. */
   reorderSections(names: readonly string[], first = false): string[] | null { const changed = reorderSectionNames(names, first); if (changed === null) return null; if (changed) this.emit({ type: "sections" }); return this.sections; }
   private rememberSections(names: (string | undefined)[]) {
@@ -1377,7 +1375,7 @@ export class Store {
     return next;
   }
 
-  deleteBot(id: string, setupRequest?: TeamSetupRequest): boolean {
+  deleteBot(id: string, setupRequest?: TeamSetupRequest, privateDesktop = false): boolean {
     const bot = this.own(id);
     if (!bot) return false;
     if (bot.defaultBot) throw Object.assign(new Error(defaultBotRefusal(bot.name)), { status: 409 });
@@ -1391,7 +1389,9 @@ export class Store {
       nextBots = nextBots.map((candidate) => candidate.id === chief.id ? { ...candidate, lastTeamSetupReceipt } : candidate);
     }
     // Persist removal before deleting data: a failed save must leave the bot recoverable.
-    this.registry.deleteOwner({ kind: "bot", id }, () => this.saveBots(nextBots));
+    const commit = (snapshot: BotRecord[]) => this.registry.deleteOwner({ kind: "bot", id }, () => this.saveBots(snapshot));
+    if (privateDesktop) saveDesktopDeletion(id, nextBots, commit);
+    else commit(nextBots);
     this.bots = nextBots;
     this.roomActivities.forget(id);
     const rooms = this.groups.filter((g) => !g.dm && g.memberIds.includes(id));
