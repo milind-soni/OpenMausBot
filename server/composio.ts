@@ -226,7 +226,7 @@ function withoutExcluded(apiKey: string, userId: string | undefined, accounts: C
   };
 }
 
-/** Composio's wording when a toolkit needs one of the project's own auth configs. */
+/** Composio's wording when a toolkit needs one of the project's own auth configs; a bare 404 from the link call means the same. */
 const NEEDS_AUTH_CONFIG = /does not manage auth|auth[_ ]?config/i;
 
 export async function mcpIntegration(
@@ -916,7 +916,8 @@ export async function authorizeService(cfg: AppConfig, slug: string, requestedAl
   let res = await link(session.session_id);
   if (!res.ok) {
     const message = await responseError(res, `Composio authorization: HTTP ${res.status}`);
-    if (!NEEDS_AUTH_CONFIG.test(message)) throw new Error(message);
+    // Composio answers a plain 404 "not found" for a toolkit it keeps no sign-in for, so a 404 here means the same thing.
+    if (res.status !== 404 && !NEEDS_AUTH_CONFIG.test(message)) throw new Error(message);
     const fresh = await sessionForToolkit(cfg, toolkit, { fresh: true });
     if (!fresh.choice) {
       if (fresh.readError) throw new Error(`Composio auth configs: ${fresh.readError}`);
@@ -925,7 +926,7 @@ export async function authorizeService(cfg: AppConfig, slug: string, requestedAl
     res = await link(fresh.session.session_id);
     if (!res.ok) {
       const again = await responseError(res, `Composio authorization: HTTP ${res.status}`);
-      if (!NEEDS_AUTH_CONFIG.test(again)) throw new Error(again);
+      if (res.status !== 404 && !NEEDS_AUTH_CONFIG.test(again)) throw new Error(again);
       throw inputError(refusedAuthConfigReason(toolkit, authConfigRefusal(fresh.choice.id) ?? again));
     }
   }
