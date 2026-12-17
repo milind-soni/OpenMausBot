@@ -137,6 +137,26 @@ export function codexStableLayout(stable: string, layout: SyncCodexInstructionsO
   return layout && layout.reduce((total, [, length]) => total + length, 0) === stable.length ? layout : undefined;
 }
 
+function skillsContext(index: string) {
+  const value = `Current Skills index (replaces all previous entries):\n${index}`;
+  // Codex truncates each value independently. Prefer complete lines, even for multibyte text.
+  const limit = 40_000;
+  if (Buffer.byteLength(value) <= limit) return { skills: { kind: "application", value } };
+  const bytes = Buffer.from(value);
+  const entries: Record<string, { kind: "application"; value: string }> = {};
+  for (let start = 0, n = 0; start < bytes.length; n++) {
+    let end = Math.min(start + limit, bytes.length);
+    if (end < bytes.length) {
+      const newline = bytes.subarray(start, end).lastIndexOf(10);
+      if (newline >= 0) end = start + newline + 1;
+      else while ((bytes[end]! & 0xc0) === 0x80) end--;
+    }
+    entries[`skills_${String(n).padStart(4, "0")}`] = { kind: "application", value: bytes.toString("utf8", start, end) };
+    start = end;
+  }
+  return entries;
+}
+
 /** Native compaction restores application context, not injected messages. Keep the launch block free
  * of stale skills. Older servers can silently ignore additionalContext, so key reuse on the index there. */
 export function codexTurnInstructions(turn: SendTurnInput, userAgent: unknown) {
@@ -153,7 +173,7 @@ export function codexTurnInstructions(turn: SendTurnInput, userAgent: unknown) {
       return {
         stable: stable.slice(0, offset) + stable.slice(offset + length),
         layout: layout.filter(([key]) => key !== "skills"),
-        additionalContext: { skills: { kind: "application", value: `Current Skills index (replaces all previous entries):\n${index}` } },
+        additionalContext: skillsContext(index),
       };
     }
     offset += length;
