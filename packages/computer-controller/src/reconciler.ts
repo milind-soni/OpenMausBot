@@ -256,7 +256,7 @@ function validateS3Config(s3: S3PersistenceSpec | undefined): string | null {
   return null;
 }
 
-function desiredPodSpec(
+export function desiredPodSpec(
   computer: Computer,
   computerClass: ComputerClass,
 ): {
@@ -506,26 +506,27 @@ function reconcileRunning(
       const desired = desiredPodSpec(state.computer, computerClass);
       // Treat undefined persistenceMode (old pod without the field) as PVC for drift comparison
       const observedMode = state.pod.persistenceMode ?? 'PVC';
-      const drifted =
-        state.pod.image !== desired.image ||
-        state.pod.runtimeClassName !== desired.runtimeClassName ||
-        state.pod.gatewayTokenHash !== desired.gatewayTokenHash ||
-        state.pod.claimName !== (desired.persistenceMode === 'S3' ? undefined : desired.claimName) ||
-        JSON.stringify(state.pod.resources) !== JSON.stringify(desired.resources) ||
-        observedMode !== desired.persistenceMode ||
-        (state.pod.serviceAccountName ?? 'default') !== (desired.serviceAccountName ?? 'default') ||
-        (state.pod.automountServiceAccountToken ?? false) !== (desired.automountServiceAccountToken ?? false) ||
-        state.pod.s3EnvBucket !== desired.s3Env?.bucket ||
-        state.pod.s3EnvPrefix !== desired.s3Env?.prefix ||
-        state.pod.s3EnvRegion !== desired.s3Env?.region ||
-        state.pod.s3EnvSyncIntervalSeconds !== desired.s3Env?.syncIntervalSeconds ||
-        state.pod.s3EnvSnapshotRetention !== desired.s3Env?.snapshotRetention ||
-        state.pod.s3EnvMaxArchiveBytes !== desired.s3Env?.maxArchiveBytes ||
-        state.pod.s3EnvComputerUid !== desired.s3Env?.computerUid;
+      const driftReasons = [
+        state.pod.image !== desired.image && 'image',
+        state.pod.runtimeClassName !== desired.runtimeClassName && 'runtimeClassName',
+        state.pod.gatewayTokenHash !== desired.gatewayTokenHash && 'gatewayTokenHash',
+        state.pod.claimName !== (desired.persistenceMode === 'S3' ? undefined : desired.claimName) && 'claimName',
+        JSON.stringify(state.pod.resources) !== JSON.stringify(desired.resources) && 'resources',
+        observedMode !== desired.persistenceMode && 'persistenceMode',
+        (state.pod.serviceAccountName ?? 'default') !== (desired.serviceAccountName ?? 'default') && 'serviceAccountName',
+        (state.pod.automountServiceAccountToken ?? false) !== (desired.automountServiceAccountToken ?? false) && 'automountServiceAccountToken',
+        state.pod.s3EnvBucket !== desired.s3Env?.bucket && 's3EnvBucket',
+        state.pod.s3EnvPrefix !== desired.s3Env?.prefix && 's3EnvPrefix',
+        state.pod.s3EnvRegion !== desired.s3Env?.region && 's3EnvRegion',
+        state.pod.s3EnvSyncIntervalSeconds !== desired.s3Env?.syncIntervalSeconds && 's3EnvSyncIntervalSeconds',
+        state.pod.s3EnvSnapshotRetention !== desired.s3Env?.snapshotRetention && 's3EnvSnapshotRetention',
+        state.pod.s3EnvMaxArchiveBytes !== desired.s3Env?.maxArchiveBytes && 's3EnvMaxArchiveBytes',
+        state.pod.s3EnvComputerUid !== desired.s3Env?.computerUid && 's3EnvComputerUid',
+      ].filter((reason): reason is string => typeof reason === 'string');
 
-      if (drifted) {
+      if (driftReasons.length > 0) {
         actions.push({ kind: 'delete-pod' });
-        const cond = condition('False', 'Pending', 'Recreating pod due to spec drift', gen);
+        const cond = condition('False', 'Pending', `Recreating pod due to spec drift: ${driftReasons.join(', ')}`, gen);
         actions.push({
           kind: 'patch-status',
           status: status('Pending', cond, gen),
