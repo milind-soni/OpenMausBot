@@ -208,7 +208,7 @@ describe("other ACP engines", () => {
   // Each runs against an agent that offers /steer: an engine whose own support is unproven still never steers.
   it.each([
     GeminiAgentDriver, KimiAgentDriver, DroidAgentDriver, QwenAgentDriver, ClineAgentDriver,
-    CopilotAgentDriver, CommandCodeAgentDriver, KiroAgentDriver, CustomAcpDriver, DeepSeekAgentDriver,
+    CopilotAgentDriver, CommandCodeAgentDriver, KiroAgentDriver, CustomAcpDriver,
   ] as AnyProviderDriver[])("$driverKind does not steer", async (driver) => {
     await start(driver);
     expect(instance!.adapter.capabilities.queueing).toBeUndefined();
@@ -219,6 +219,15 @@ describe("other ACP engines", () => {
   it("Antigravity offers its own second-prompt steer, not the /steer command", async () => {
     await start(AntigravityDriver);
     expect(instance!.adapter.steer).toBeTypeOf("function");
+  });
+
+  it("DeepSeek Harness refuses a steer when the agent offers only Hermes's /steer command", async () => {
+    await start(DeepSeekAgentDriver, { DSH_HOME: join(scratch, "dsh"), FAKE_ACP_GATE_FILE: gate() });
+    const turnId = await runningTurn();
+    expect(await instance!.adapter.steer!(threadId, "Use pytest.")).toBe("refused");
+    await finished(turnId);
+    expect(sentPrompts()).toEqual(["session/prompt"]);
+    expect(replyOf(turnId)).toEqual(["working. done"]);
   });
 
   it("a turn of another engine never receives /steer while the agent offers it", async () => {

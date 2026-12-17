@@ -3,10 +3,11 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { setLocale } from "@/lib/i18n";
+import { intlLocale, loadLocale, setLocale } from "@/lib/i18n";
 
 const calls: Array<{ path: string; background: boolean }> = [];
 let used = 32;
+let reset: string | null = null;
 let expired = false;
 let driver = "claude";
 let codexCredits: true | undefined;
@@ -36,7 +37,7 @@ vi.mock("@/state/store", async (actual) => ({
       providers: [{
         id: driver, name: driver === "codex" ? "ChatGPT plan" : driver === "antigravity" ? "Antigravity" : "Claude", driver, plan: driver === "antigravity" ? null : "Pro", ok: !expired, error: expired ? "claude_access_expired" : null, extra: [],
         codexCredits,
-        fiveHour: { available: true, remainingPercent: 100 - used, usedPercent: used, resetsAt: fiveHourReset },
+        fiveHour: { available: true, remainingPercent: 100 - used, usedPercent: used, resetsAt: fiveHourReset ?? reset },
         weekly: { available: weeklyLeft !== null, remainingPercent: weeklyLeft, usedPercent: weeklyLeft === null ? null : 100 - weeklyLeft, resetsAt: null },
         ...(models ? { models } : {}),
       }],
@@ -68,6 +69,7 @@ beforeEach(() => {
   setLocale("en");
   calls.length = 0;
   used = 32;
+  reset = null;
   weeklyLeft = null;
   fiveHourReset = null;
   models = undefined;
@@ -201,6 +203,39 @@ it("explains how to retry when Claude access stays expired", async () => {
   expect(host.textContent).toContain("Open Claude Code, then refresh usage again.");
 });
 
+it("pairs both percentages with the local reset date and time", async () => {
+  vi.setSystemTime(new Date("2026-12-17T22:30:00Z"));
+  reset = "2026-12-18T00:15:00Z";
+  used = 0;
+  await mount();
+  expect(host.textContent).toContain("0% used · 100% left");
+  expect(host.textContent).toContain("1h 45m");
+  const stamp = host.querySelector("time");
+  expect(stamp?.dateTime).toBe(reset);
+  expect(stamp?.textContent).toBe(new Date(reset).toLocaleString(intlLocale(), { dateStyle: "medium", timeStyle: "short" }));
+  expect(meter()).toBe("0");
+});
+
+it("formats the reset in the selected app language", async () => {
+  await loadLocale("de");
+  try {
+    reset = new Date(Date.now() + 3_600_000).toISOString();
+    await mount();
+    expect(host.querySelector("time")?.textContent).toBe(new Date(reset).toLocaleString("de", { dateStyle: "medium", timeStyle: "short" }));
+  } finally {
+    setLocale("en");
+  }
+});
+
+it("keeps rounded percentages complementary and ignores malformed reset dates", async () => {
+  used = 32.5;
+  reset = "not a date";
+  await mount();
+  expect(host.textContent).toContain("33% used · 67% left");
+  expect(host.querySelector("time")).toBeNull();
+  expect(meter()).toBe("33");
+});
+
 it("draws weekly allowance outside five-hour allowance and updates both on refresh", async () => {
   weeklyLeft = 20;
   used = 50;
@@ -213,7 +248,7 @@ it("draws weekly allowance outside five-hour allowance and updates both on refre
   expect(Number(weekly?.getAttribute("r"))).toBeGreaterThan(Number(short?.getAttribute("r")));
   expect(weekly?.closest(".text-warning")).toBeTruthy();
   expect(short?.closest(".text-success")).toBeTruthy();
-  expect(host.querySelector('[role="meter"][aria-label="Weekly"]')?.getAttribute("aria-valuetext")).toBe("20% left");
+  expect(host.querySelector('[role="meter"][aria-label="Weekly"]')?.getAttribute("aria-valuetext")).toBe("80% used · 20% left");
 
   weeklyLeft = 100;
   used = 81;
@@ -294,13 +329,13 @@ it("draws separate rings per Antigravity model group and zeroes 5-hour when week
 
   expect(ring("Gemini Models", "weekly")).toEqual({ tone: "danger", arc: null });
   expect(ring("Gemini Models", "fiveHour")).toEqual({ tone: "danger", arc: null });
-  expect(meterText("Gemini Models Weekly")).toBe("0% left");
-  expect(meterText("Gemini Models 5-hour")).toBe("0% left");
+  expect(meterText("Gemini Models Weekly")).toBe("100% used · 0% left");
+  expect(meterText("Gemini Models 5-hour")).toBe("100% used · 0% left");
 
   expect(ring("Claude and GPT models", "weekly")).toEqual({ tone: "warning", arc: "35.8 100" });
   expect(ring("Claude and GPT models", "fiveHour")).toEqual({ tone: "success", arc: "100 100" });
-  expect(meterText("Claude and GPT models Weekly")).toBe("36% left");
-  expect(meterText("Claude and GPT models 5-hour")).toBe("100% left");
+  expect(meterText("Claude and GPT models Weekly")).toBe("64% used · 36% left");
+  expect(meterText("Claude and GPT models 5-hour")).toBe("0% used · 100% left");
 });
 
 it("keeps each Antigravity group's 5-hour ring separate when only one group is busy", async () => {
@@ -343,7 +378,7 @@ it("drops a green 5-hour ring and earlier reset when the weekly allowance is out
   const short = host.querySelector('[data-plan-ring="fiveHour"]');
   expect(short?.classList.contains("text-danger")).toBe(true);
   expect(short?.querySelector("[stroke-dasharray]")).toBeNull();
-  expect(host.querySelector('[role="meter"][aria-label="5-hour"]')?.getAttribute("aria-valuetext")).toBe("0% left");
+  expect(host.querySelector('[role="meter"][aria-label="5-hour"]')?.getAttribute("aria-valuetext")).toBe("100% used · 0% left");
   expect(host.textContent).not.toContain("resets in 3h");
 
   weeklyLeft = 50;

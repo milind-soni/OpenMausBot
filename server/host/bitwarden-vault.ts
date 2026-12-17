@@ -10,7 +10,7 @@ import type { FillCandidate } from "../login-fill.ts";
 import type { VaultProviderFailure } from "../onepassword.ts";
 import { parseTotpKey, totpCode } from "../totp.ts";
 import type { LinkedItem, LinkedValue, VaultProvider } from "../vault/providers.ts";
-import { bitwardenRunner, forgetBitwardenAppData, installBitwardenCli, type BwResult, type BwRun } from "./bitwarden-cli.ts";
+import { BitwardenCliUnavailable, bitwardenRunner, forgetBitwardenAppData, installBitwardenCli, type BwResult, type BwRun } from "./bitwarden-cli.ts";
 import { bitwardenItemMatches, bitwardenLoginDisposition, bitwardenLoginPlaces, bitwardenPlaceForPage, bitwardenUriRules, type BitwardenUriRule } from "./bitwarden-uri-match.ts";
 
 const ID_PREFIX = "bitwarden:";
@@ -52,6 +52,8 @@ const TIMEOUT = "Bitwarden did not answer in time. Try again in a moment.";
 const LIMITED = "Bitwarden is limiting requests right now. Try again in a few minutes.";
 const LOCKED = "Bitwarden stayed locked. Connect it again with the master password.";
 const UNREADABLE = "Bitwarden could not be read. Try again, or connect it again.";
+/** The tool could not be put in place on this computer. Its own reason names the download, never the account. */
+const MISSING_TOOL = "Bitwarden's command line tool is missing on this computer. Connect again to set it up.";
 const unreachable = (host: string) => `Could not reach the Bitwarden server at ${host}. Check the address and the internet connection, then try again.`;
 
 /** Words for the person and a fixed class for the Admin's report; never what the tool printed. */
@@ -71,15 +73,17 @@ export class BitwardenProblem extends Error {
 }
 
 export function bitwardenProblem(result: Pick<BwResult, "code" | "stdout" | "stderr" | "timedOut">, host: string): BitwardenProblem {
-  const text = `${result.stderr}\n${result.stdout}`;
+  // The tool's output is only ever read to decide which known problem this is. It is
+  // matched against, never carried into a message, so no branch can hand it to the person.
+  const printed = `${result.stderr}\n${result.stdout}`;
   if (result.timedOut) return new BitwardenProblem(TIMEOUT, "cant-connect");
-  if (result.code === 127) return new BitwardenProblem("Bitwarden's command line tool is missing on this computer. Connect again to set it up.", "unavailable");
-  if (/invalid master password/iu.test(text)) return new BitwardenProblem(BITWARDEN_WRONG_PASSWORD, "refused");
-  if (/client_id or client_secret|invalid_client|invalid client/iu.test(text)) return new BitwardenProblem(BITWARDEN_BAD_KEY, "refused");
-  if (/vault is locked|not logged in|unauthenticated/iu.test(text)) return new BitwardenProblem(LOCKED, "unreadable", { relock: true });
-  if (/^\s*not found\.?\s*$/imu.test(text)) return new BitwardenProblem("That item is no longer in Bitwarden.", "unreadable", { gone: true });
-  if (/too many requests|rate limit|\b429\b/iu.test(text)) return new BitwardenProblem(LIMITED, "rate-limited");
-  if (/ECONNREFUSED|ENOTFOUND|EAI_AGAIN|getaddrinfo|fetch failed|ETIMEDOUT|ECONNRESET|socket hang up|network|certificate|UNABLE_TO_VERIFY/iu.test(text)) {
+  if (result.code === 127) return new BitwardenProblem(MISSING_TOOL, "unavailable");
+  if (/invalid master password/iu.test(printed)) return new BitwardenProblem(BITWARDEN_WRONG_PASSWORD, "refused");
+  if (/client_id or client_secret|invalid_client|invalid client/iu.test(printed)) return new BitwardenProblem(BITWARDEN_BAD_KEY, "refused");
+  if (/vault is locked|not logged in|unauthenticated/iu.test(printed)) return new BitwardenProblem(LOCKED, "unreadable", { relock: true });
+  if (/^\s*not found\.?\s*$/imu.test(printed)) return new BitwardenProblem("That item is no longer in Bitwarden.", "unreadable", { gone: true });
+  if (/too many requests|rate limit|\b429\b/iu.test(printed)) return new BitwardenProblem(LIMITED, "rate-limited");
+  if (/ECONNREFUSED|ENOTFOUND|EAI_AGAIN|getaddrinfo|fetch failed|ETIMEDOUT|ECONNRESET|socket hang up|network|certificate|UNABLE_TO_VERIFY/iu.test(printed)) {
     return new BitwardenProblem(unreachable(host), "cant-connect");
   }
   return new BitwardenProblem(UNREADABLE, "unreadable");
@@ -265,7 +269,13 @@ export class BitwardenLogins implements VaultProvider {
       this.error = undefined;
       return this.status();
     } catch (error) {
-      const problem = error instanceof BitwardenProblem ? error : new BitwardenProblem(error instanceof Error ? error.message : UNREADABLE, "unavailable");
+      // A failure this code does not recognise says only that the vault could not be read.
+      // Its own message may carry the tool's output, and that output can name the client's
+      // secret, so it never becomes the message the person reads. The one exception is the
+      // tool failing to install, whose own message names the download and never the account.
+      const problem = error instanceof BitwardenProblem ? error
+        : error instanceof BitwardenCliUnavailable ? new BitwardenProblem(MISSING_TOOL, "unavailable")
+        : new BitwardenProblem(UNREADABLE, "unavailable");
       if (candidate) throw problem;
       this.error = problem;
       return this.status();
