@@ -28,24 +28,48 @@ function forget(path: string) {
   }
 }
 
-export function saveDesktopDeletion<T extends Owner>(id: string, bots: T[], save: (snapshot: T[]) => void) {
+export function takeDesktopReceipts(bots: Owner[]) {
+  const receipts = new Set<string>();
+  for (const bot of bots) {
+    if (bot?.desktopCleanupToken === undefined) continue;
+    const value = bot.desktopCleanupToken;
+    for (const token of Array.isArray(value) ? value : [value]) {
+      const parsed = intent.shape.token.safeParse(token);
+      if (parsed.success) receipts.add(parsed.data);
+    }
+    delete bot.desktopCleanupToken;
+  }
+  return receipts;
+}
+
+export function withDesktopReceipts<T extends Owner>(bots: T[], receipts: Set<string>) {
+  if (!receipts.size || !bots.length) return bots;
+  return [{ ...bots[0], desktopCleanupToken: [...receipts] }, ...bots.slice(1)];
+}
+
+export function saveDesktopDeletion(id: string | undefined, receipts: Set<string>, save: () => void) {
+  if (id === undefined) return save();
   const { workspaceDir, label } = perBotLocalVmTarget(id);
   let directory: string;
   try { directory = identity(workspaceDir); } catch (error) {
-    if (missing(error)) return save(bots);
+    if (missing(error)) return save();
     throw error;
   }
   const pending = file(label, "pending");
   const token = randomUUID();
   writeFileAtomic(pending, JSON.stringify({ id, token, identity: directory }), { mode: 0o600 });
+  receipts.add(token);
   try {
-    // Only the persisted copy carries this receipt. It proves the deletion committed if interrupted before promotion.
-    save(bots.map((bot, index) => index === 0 ? { ...bot, desktopCleanupToken: token } : bot));
+    save();
   } catch (error) {
+    receipts.delete(token);
     forget(pending);
     throw error;
   }
-  try { renameSync(pending, file(label, "committed")); } catch {
+  try {
+    renameSync(pending, file(label, "committed"));
+    receipts.delete(token);
+  } catch {
     console.warn("Could not promote private desktop cleanup record");
   }
 }
@@ -55,14 +79,7 @@ export function desktopRemoved(label: string) {
   forget(file(label, "pending"));
 }
 
-export function recoverDesktopDeletions(bots: Owner[]) {
-  const receipts = new Set<unknown>();
-  for (const bot of bots) {
-    if (bot?.desktopCleanupToken !== undefined) {
-      receipts.add(bot.desktopCleanupToken);
-      delete bot.desktopCleanupToken;
-    }
-  }
+export function recoverDesktopDeletions(bots: Owner[], receipts = takeDesktopReceipts(bots)) {
   if (!bots.length || bots.some(bot => typeof bot?.id !== "string" || !bot.id)) return;
   let names: string[];
   try {
@@ -72,6 +89,7 @@ export function recoverDesktopDeletions(bots: Owner[]) {
     if (!missing(error)) console.warn("Could not read private desktop cleanup records");
     return;
   }
+  if (!names.some(name => name.endsWith(".cleanup-pending"))) receipts.clear();
   for (const name of names) {
     if (!/^[a-f0-9]{64}\.cleanup-(pending|committed)$/.test(name)) continue;
     let path = join(root, name);
@@ -89,6 +107,7 @@ export function recoverDesktopDeletions(bots: Owner[]) {
         if (!receipts.has(record.token)) continue;
         const committed = file(label, "committed");
         renameSync(path, committed);
+        receipts.delete(record.token);
         path = committed;
       }
       if (identity(workspaceDir) === record.identity) rmSync(workspaceDir, { recursive: true, force: true });

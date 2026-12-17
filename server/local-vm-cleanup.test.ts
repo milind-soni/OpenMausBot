@@ -110,3 +110,17 @@ it("leaves a committed desktop alone when the registry cannot be read", () => {
   open();
   expect(existsSync(file)).toBe(false);
 });
+
+it.each([false, true])("retains pending proof across roster saves (restart before save: %s)", (restart) => {
+  const { store, bot, file, remove } = fixture();
+  const blocked = join(DATA_DIR, "vm-homes", perBotLocalVmTarget(bot.id).label + ".cleanup-committed");
+  mkdirSync(blocked);
+  remove();
+  const current = restart ? open() : store;
+  current.createBot({ name: "Another" });
+  expect(current.bots.every(b => !("desktopCleanupToken" in b))).toBe(true);
+  rmSync(blocked, { recursive: true });
+  expect(existsSync(file)).toBe(true);
+  expect(open().bots.some(b => b.id === bot.id)).toBe(false);
+  expect(existsSync(file)).toBe(false);
+});
