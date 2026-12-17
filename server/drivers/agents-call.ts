@@ -19,6 +19,7 @@ import { callSkillTool, SKILL_TOOL_NAMES } from "./agents-skill-tools.ts";
 import { outOfBounds } from "./agents-schema.ts";
 import { dropBlankArguments } from "./agents-blank-arguments.ts";
 import { callResearchTool, RESEARCH_TOOL_NAMES } from "./agents-research-tools.ts";
+import { callDailyBriefingTool, DAILY_BRIEFING_TOOL } from "./agents-daily-briefing-tool.ts";
 import { callHelperTool, HELPER_TOOL_NAMES } from "./agents-helper-tools.ts";
 import { callWhatChangedTool, WHAT_CHANGED_TOOL } from "./agents-what-changed-tool.ts";
 import { callUsageLimitsTool, USAGE_LIMITS_TOOL } from "./agents-usage-tool.ts";
@@ -214,6 +215,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
   }
   if (CARD_TOOL_NAMES.has(name)) return callCardTool(name, args, context);
   if (RESEARCH_TOOL_NAMES.has(name)) return callResearchTool(name, args, context);
+  if (name === DAILY_BRIEFING_TOOL) return callDailyBriefingTool(args, context);
   if (HELPER_TOOL_NAMES.has(name)) return callHelperTool(name, args, context);
   if (name === WHAT_CHANGED_TOOL) return callWhatChangedTool(args, context);
   if (MEDIA_TOOL_NAMES.has(name)) return callMediaTool(name, args, context);

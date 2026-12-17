@@ -34,6 +34,9 @@ function routineHeader(name: string, trigger: RoutineRunTrigger): string {
 
 export const routinePrompt = (text: string): boolean => /^\[(?:Scheduled routine|Routine) "/u.test(text);
 
+export const DATA_FETCH_TOOL_GUIDANCE =
+  "[OpenMausBot: For web or API data tasks, fetch and verify through direct HTTP/API tools, structured tools or the built-in browser tools (browser_agent_browser_*). Never use desktop GUI inspection tools such as computer_get_window_state, computer_list_windows, computer_get_desktop_state, computer_click or computer_launch_app for data-only work. For weather or job-search briefings when the daily_briefing tool is available, call daily_briefing and deliver its validated SUCCESS, PARTIAL or FAILED result; never treat prose as proof a step succeeded.]";
+
 const CONTINUITY_CHARS = 2_000;
 const finishedOrder = (run: RoutineRun) => run.finishedAt ?? run.createdAt;
 
@@ -70,6 +73,7 @@ export function composeExecutionPrompt(
   carry?: RoutineContinuityCarry | null,
 ): string {
   const parts = [`${routineHeader(routine.name, routine.trigger)}${routine.trigger === "webhook" ? "" : `Trigger id: ${routine.id}\n`}${prompt}`];
+  if (routine.trigger !== "webhook") parts.push(DATA_FETCH_TOOL_GUIDANCE);
   const foreign = foreignPaths([prompt, ...(attachments ?? []).map((attachment) => attachment.path)], runHostPlatform(routine.runOn));
   if (foreign.length) {
     parts.push(`[OpenMausBot: this run is on a ${hostName(runHostPlatform(routine.runOn))} computer, where ${foreign.join(", ")} cannot exist. If the work needs ${foreign.length > 1 ? "them" : "it"}, say plainly what is missing instead of reporting success.]`);

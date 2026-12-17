@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { composeExecutionPrompt, foreignPaths, routineHostWarning } from "./routine-execution.ts";
+import { composeExecutionPrompt, DATA_FETCH_TOOL_GUIDANCE, foreignPaths, routineHostWarning } from "./routine-execution.ts";
 
 describe("foreignPaths", () => {
   it("finds Windows paths on Linux and macOS, but not URLs, times or data URIs", () => {
@@ -27,9 +27,15 @@ describe("foreignPaths", () => {
 describe("composeExecutionPrompt", () => {
   it("heads scheduled and manual runs with what to do now, and leaves webhook runs to their own boundary", () => {
     expect(composeExecutionPrompt({ id: "routine-id", name: "Daily [brief]\n", trigger: "schedule", runOn: "maus" }, "Write it", undefined))
-      .toBe('[Scheduled routine "Daily brief" — do this now:]\nTrigger id: routine-id\nWrite it');
+      .toBe(`[Scheduled routine "Daily brief" — do this now:]\nTrigger id: routine-id\nWrite it\n\n${DATA_FETCH_TOOL_GUIDANCE}`);
     expect(composeExecutionPrompt({ id: "routine-id", name: "Daily", trigger: "startup", runOn: "maus" }, "Write it", undefined))
-      .toBe('[Routine "Daily" — do this now:]\nTrigger id: routine-id\nWrite it');
+      .toBe(`[Routine "Daily" — do this now:]\nTrigger id: routine-id\nWrite it\n\n${DATA_FETCH_TOOL_GUIDANCE}`);
     expect(composeExecutionPrompt({ id: "hook-id", name: "Hook", trigger: "webhook", runOn: "maus" }, "Payload block", undefined)).toBe("Payload block");
+  });
+
+  it("forbids desktop GUI inspection tools for data-only routine work", () => {
+    expect(DATA_FETCH_TOOL_GUIDANCE).toContain("Never use desktop GUI inspection tools such as computer_get_window_state");
+    expect(DATA_FETCH_TOOL_GUIDANCE).toContain("daily_briefing");
+    expect(DATA_FETCH_TOOL_GUIDANCE).toContain("never treat prose as proof a step succeeded");
   });
 });

@@ -1550,6 +1550,15 @@
       }
     },
     {
+      "name": "daily_briefing",
+      "description": "Deterministic headless daily briefing: weather (NWS API) and local jobs (direct-HTTP feeds/APIs), with timeouts, 2 retries with backoff, strict payload validation and SUCCESS/PARTIAL/FAILED status banners. Never call computer_get_window_state, computer_list_windows, computer_get_desktop_state, computer_click or computer_launch_app for web/API data tasks. Deliver the returned status and text: keep [PARTIAL: ...] banners; on FAILED report diagnostics; do not claim success.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    },
+    {
       "name": "edit_image",
       "description": "Change an image from an instruction, optionally guided by a markup PNG. The person sees the result in the chat once made. Needs GPT-Image-2.6 on OpenAI.",
       "inputSchema": {

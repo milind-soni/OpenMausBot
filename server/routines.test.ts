@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { GroupGoalRunStatus } from "../shared/group-goal-run.ts";
 import { isRoutineProblemRun } from "../shared/routines.ts";
-import { ROUTINE_SUPERSEDED } from "./routine-execution.ts";
+import { DATA_FETCH_TOOL_GUIDANCE, ROUTINE_SUPERSEDED } from "./routine-execution.ts";
 import { noStartSpacing } from "./routine-no-start.ts";
 import { RUN_PROGRESS_WINDOW_MS } from "./routine-progress-save.ts";
 import {
@@ -26,7 +26,7 @@ const dirs: string[] = [];
 const realRuns = (runs: RoutineRun[]) => runs.filter((run) => !run.skipped);
 
 const routineTurn = (id: string, name: string, text: string, trigger: "schedule" | "manual" = "schedule") =>
-  `[${trigger === "schedule" ? "Scheduled routine" : "Routine"} ${JSON.stringify(name)} — do this now:]\nTrigger id: ${id}\n${text}`;
+  `[${trigger === "schedule" ? "Scheduled routine" : "Routine"} ${JSON.stringify(name)} — do this now:]\nTrigger id: ${id}\n${text}\n\n${DATA_FETCH_TOOL_GUIDANCE}`;
 
 function tempFile() {
   const dir = mkdtempSync(join(tmpdir(), "omb-routines-"));

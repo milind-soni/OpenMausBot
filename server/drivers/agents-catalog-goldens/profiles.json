@@ -1,7 +1,7 @@
 {
   "default": {
-    "bytes": 67333,
-    "sha256": "32468604a86dd57752d5b3a0bb0d51f488c753f8dbde6eece1e6087e2aec5b60",
+    "bytes": 67928,
+    "sha256": "7b4fedebfb045ba83e4e141620dfadcecededc05e4322b791ec11b4522ffafe7",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -45,6 +45,7 @@
       "decide",
       "extract",
       "what_changed",
+      "daily_briefing",
       "message_person",
       "report_bug",
       "share",
@@ -67,8 +68,8 @@
     ]
   },
   "voice": {
-    "bytes": 68561,
-    "sha256": "636ff4f18e0c4445a722650d9f371f14d2a95876fd5d43420d27a832b81d94cf",
+    "bytes": 69156,
+    "sha256": "21220657d2a63ef87a4366b0117672f71a7550a8603c561cf81064e595a03366",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -113,6 +114,7 @@
       "decide",
       "extract",
       "what_changed",
+      "daily_briefing",
       "generate_speech",
       "message_person",
       "report_bug",
@@ -136,8 +138,8 @@
     ]
   },
   "shared": {
-    "bytes": 69598,
-    "sha256": "6a115e33412363cb66761a192c865ebb362d6ffcadc2cc68908af7aa53b0c072",
+    "bytes": 70193,
+    "sha256": "6d1c668bbe3efc5a82ca23f04d7de4940ecc21f7c52ef0ba41db3965fd310e0f",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -183,6 +185,7 @@
       "decide",
       "extract",
       "what_changed",
+      "daily_briefing",
       "message_person",
       "report_bug",
       "share",
@@ -205,8 +208,8 @@
     ]
   },
   "shared+voice": {
-    "bytes": 70826,
-    "sha256": "e3b0819559264d17f12a8a31e3453b6ab8e1dde1738f56904e8294c2f724eaa2",
+    "bytes": 71421,
+    "sha256": "fe7f5883f3f1b2f8cd866f30dc09200322bb8e32db5f6da44843d02ff921031e",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -253,6 +256,7 @@
       "decide",
       "extract",
       "what_changed",
+      "daily_briefing",
       "generate_speech",
       "message_person",
       "report_bug",
@@ -276,8 +280,8 @@
     ]
   },
   "skills": {
-    "bytes": 71992,
-    "sha256": "5dc465a36bd52ce066bfaf38261d132a2ed1c89d6933d843a115f7536eae8602",
+    "bytes": 72587,
+    "sha256": "b4669019b9d341dc5cb29259e77edefb127b6f22429ce10119091acdd991717f",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -321,6 +325,7 @@
       "decide",
       "extract",
       "what_changed",
+      "daily_briefing",
       "message_person",
       "report_bug",
       "share",
@@ -345,8 +350,8 @@
     ]
   },
   "skills+voice": {
-    "bytes": 73220,
-    "sha256": "54660f0bc9be6309e34d8996d0873e7d1176615b38c35b8a0273754095fee86d",
+    "bytes": 73815,
+    "sha256": "c75890e9170ec25d093eedc2721678c2ae864fe184d4fbc903bbc36f2574b95c",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -391,6 +396,7 @@
       "decide",
       "extract",
       "what_changed",
+      "daily_briefing",
       "generate_speech",
       "message_person",
       "report_bug",
@@ -416,8 +422,8 @@
     ]
   },
   "skills+shared": {
-    "bytes": 74257,
-    "sha256": "6d92e058993c3cba69632cc107d049b189aa2891a4178b75f577549986e4b4c3",
+    "bytes": 74852,
+    "sha256": "b6419c35e0de5c7494befb34c266c756cf7cf1dec9daf0738a115cf27349b6fc",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -463,6 +469,7 @@
       "decide",
       "extract",
       "what_changed",
+      "daily_briefing",
       "message_person",
       "report_bug",
       "share",
@@ -487,8 +494,8 @@
     ]
   },
   "skills+shared+voice": {
-    "bytes": 75485,
-    "sha256": "503a1f99e6f71e8d15c516694e03994b10eb06c9e201c3ad25890d1532d3e502",
+    "bytes": 76080,
+    "sha256": "050fa6f1c2967388994d51598c6ceb1c90924607c0bbe1c8b769600fec8af6b2",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -535,6 +542,7 @@
       "decide",
       "extract",
       "what_changed",
+      "daily_briefing",
       "generate_speech",
       "message_person",
       "report_bug",
@@ -560,8 +568,8 @@
     ]
   },
   "non-chief": {
-    "bytes": 58799,
-    "sha256": "7d9747474df720a1c9d1328c80ca67840c34753484270b172382f57266bfd6a3",
+    "bytes": 59394,
+    "sha256": "4e5a1bf31fabb0fc9a7894b54568b89d4479eb28d914a4fb6ef4e4e668d899ba",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -599,6 +607,7 @@
       "decide",
       "extract",
       "what_changed",
+      "daily_briefing",
       "message_person",
       "report_bug",
       "share",
@@ -620,8 +629,8 @@
     ]
   },
   "voice+non-chief": {
-    "bytes": 60027,
-    "sha256": "752b37d53030a216111d5107db187573df8b798a3105d172593056341091cdea",
+    "bytes": 60622,
+    "sha256": "59af666077d47cde465d20936fef0251b936bf1b482dfc0f80cbe1345f02dfc7",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -660,6 +669,7 @@
       "decide",
       "extract",
       "what_changed",
+      "daily_briefing",
       "generate_speech",
       "message_person",
       "report_bug",
@@ -682,8 +692,8 @@
     ]
   },
   "shared+non-chief": {
-    "bytes": 61064,
-    "sha256": "62d70fcb192ca5017b238dbd3cbc0a2b69045f69129460784fc05b70e92bde1e",
+    "bytes": 61659,
+    "sha256": "64103d9e3b31a4ae6e7d2f410da35346d0ec1481f1552f3f7047ff2bb4def859",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -723,6 +733,7 @@
       "decide",
       "extract",
       "what_changed",
+      "daily_briefing",
       "message_person",
       "report_bug",
       "share",
@@ -744,8 +755,8 @@
     ]
   },
   "shared+voice+non-chief": {
-    "bytes": 62292,
-    "sha256": "e418883088ff97dbba4a86bc83abace2f677c14ccd9ad2d6d5d1f1ece00cfdac",
+    "bytes": 62887,
+    "sha256": "10a3dd162dd719058c7fb372af3aa1ad73cb4e57165567a9bc8c88537c14dbee",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -786,6 +797,7 @@
       "decide",
       "extract",
       "what_changed",
+      "daily_briefing",
       "generate_speech",
       "message_person",
       "report_bug",
@@ -808,8 +820,8 @@
     ]
   },
   "skills+non-chief": {
-    "bytes": 63038,
-    "sha256": "7a2155bb2bd6912f8cfadc8819826400a3268c1fa41fff594e807e7948587831",
+    "bytes": 63633,
+    "sha256": "3975e344e9cadc1a62e3ba7a681dbe809782dde46db10326fd10c684b0ac70b9",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -847,6 +859,7 @@
       "decide",
       "extract",
       "what_changed",
+      "daily_briefing",
       "message_person",
       "report_bug",
       "share",
@@ -870,8 +883,8 @@
     ]
   },
   "skills+voice+non-chief": {
-    "bytes": 64266,
-    "sha256": "787eee05ab7fcffeae1e6d7af22cf59421e6efd8f79613d374103b1fc8579489",
+    "bytes": 64861,
+    "sha256": "cd0e021ccde0a7d634abac5761250f4cb3c6ff703cf4b9767d3948ed919d6c35",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -910,6 +923,7 @@
       "decide",
       "extract",
       "what_changed",
+      "daily_briefing",
       "generate_speech",
       "message_person",
       "report_bug",
@@ -934,8 +948,8 @@
     ]
   },
   "skills+shared+non-chief": {
-    "bytes": 65303,
-    "sha256": "2deb2cdc99f18bf1e7423badb2ec0e04c834269f12cf185c8f5b7b834301aa48",
+    "bytes": 65898,
+    "sha256": "06b6705e520575c4a834988b5bdd0728c0ebed422700bf459f84417ac3e96184",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -975,6 +989,7 @@
       "decide",
       "extract",
       "what_changed",
+      "daily_briefing",
       "message_person",
       "report_bug",
       "share",
@@ -998,8 +1013,8 @@
     ]
   },
   "skills+shared+voice+non-chief": {
-    "bytes": 66531,
-    "sha256": "b67ad19e7ca0e38c95c8f794899a483f35f3bc2fa8c9a9f397c8a086a9ef0dfe",
+    "bytes": 67126,
+    "sha256": "99a89d59daa73edbebe614dbd9a6bb7a04e2a2dd36ff5f27a04b3f6e0530737b",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -1040,6 +1055,7 @@
       "decide",
       "extract",
       "what_changed",
+      "daily_briefing",
       "generate_speech",
       "message_person",
       "report_bug",
@@ -1064,8 +1080,8 @@
     ]
   },
   "skills+shared+voice+cloud-home": {
-    "bytes": 75241,
-    "sha256": "d07f02538b84af20f982c1ae2467dd994039a43add8e17a7385afcce1ea58bf3",
+    "bytes": 75836,
+    "sha256": "aa31ffc3c4b6dfb57e1b822e8c69b26db6c2f12534746139f86919a73decb76f",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -1111,6 +1127,7 @@
       "decide",
       "extract",
       "what_changed",
+      "daily_briefing",
       "generate_speech",
       "message_person",
       "report_bug",
@@ -1137,8 +1154,8 @@
     ]
   },
   "skills+shared+voice+non-chief+cloud-home": {
-    "bytes": 66287,
-    "sha256": "339f6e737d53d6088a30323d35b0a1e85c20637aa743761b8b6506b14ea0731a",
+    "bytes": 66882,
+    "sha256": "3d2c368c4484f4571a2f2da004cc44596f1045f49e88b0308fa8a263719a07e1",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -1178,6 +1195,7 @@
       "decide",
       "extract",
       "what_changed",
+      "daily_briefing",
       "generate_speech",
       "message_person",
       "report_bug",
@@ -1203,8 +1221,8 @@
     ]
   },
   "skills+shared+voice+x": {
-    "bytes": 79324,
-    "sha256": "ec3415d4172ac9e0fad22fd11ead936cb9836fefc61d82408e191e79bb1513cd",
+    "bytes": 79919,
+    "sha256": "1ee6db8db3cd023aeb4dd52cb1844b53d64f1c7c5e12cacfe34aa50d55342217",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -1255,6 +1273,7 @@
       "decide",
       "extract",
       "what_changed",
+      "daily_briefing",
       "generate_speech",
       "message_person",
       "report_bug",
@@ -1280,8 +1299,8 @@
     ]
   },
   "skills+shared+voice+x+team": {
-    "bytes": 79324,
-    "sha256": "ec3415d4172ac9e0fad22fd11ead936cb9836fefc61d82408e191e79bb1513cd",
+    "bytes": 79919,
+    "sha256": "1ee6db8db3cd023aeb4dd52cb1844b53d64f1c7c5e12cacfe34aa50d55342217",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -1332,6 +1351,7 @@
       "decide",
       "extract",
       "what_changed",
+      "daily_briefing",
       "generate_speech",
       "message_person",
       "report_bug",
@@ -1357,8 +1377,8 @@
     ]
   },
   "skills+shared+voice+x+team+images": {
-    "bytes": 81642,
-    "sha256": "53ded41fd9e0808eb6bc0630f60a79d61b05532c44a4d133d695927ce503f6b8",
+    "bytes": 82237,
+    "sha256": "6ecd60b52065a34c570c09ec87f0176837bfa53a1ab13fdcbc84591ab3bcd148",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -1409,6 +1429,7 @@
       "decide",
       "extract",
       "what_changed",
+      "daily_briefing",
       "edit_image",
       "generate_image",
       "generate_speech",
@@ -1436,8 +1457,8 @@
     ]
   },
   "default+legacy-switches": {
-    "bytes": 67333,
-    "sha256": "32468604a86dd57752d5b3a0bb0d51f488c753f8dbde6eece1e6087e2aec5b60",
+    "bytes": 67928,
+    "sha256": "7b4fedebfb045ba83e4e141620dfadcecededc05e4322b791ec11b4522ffafe7",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -1481,6 +1502,7 @@
       "decide",
       "extract",
       "what_changed",
+      "daily_briefing",
       "message_person",
       "report_bug",
       "share",
@@ -1503,8 +1525,8 @@
     ]
   },
   "default+mausbot": {
-    "bytes": 67984,
-    "sha256": "6dc43aa585cf834426cccacb7099719f595ddac6220f765b4e5fa17582d288a7",
+    "bytes": 68579,
+    "sha256": "18d15217e9240b66df79009e902ea1eb37bb63340736858fd0f3360f1ed3364b",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -1548,6 +1570,7 @@
       "decide",
       "extract",
       "what_changed",
+      "daily_briefing",
       "message_person",
       "report_bug",
       "share",
@@ -1572,8 +1595,8 @@
     ]
   },
   "skills+shared+voice+mausbot": {
-    "bytes": 76136,
-    "sha256": "cabcafa63b81e6a716b0d2fe567c1ff43066f52dd265c97a62c179b365231100",
+    "bytes": 76731,
+    "sha256": "94829a03265feb0153be46d8b40746e0a54c217a891d7b21fb4b2fe7a13f6c7b",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -1620,6 +1643,7 @@
       "decide",
       "extract",
       "what_changed",
+      "daily_briefing",
       "generate_speech",
       "message_person",
       "report_bug",
@@ -1647,8 +1671,8 @@
     ]
   },
   "default+no-computer-pick": {
-    "bytes": 66121,
-    "sha256": "8ee523382fc4021bffe84002778833cfca0db25e53fca690310050ac405992ab",
+    "bytes": 66716,
+    "sha256": "7c4a27a9a4a2f573bc8bb0371c60b19f89dc400b66f4995b38c2d1a0359f1179",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -1691,6 +1715,7 @@
       "decide",
       "extract",
       "what_changed",
+      "daily_briefing",
       "message_person",
       "report_bug",
       "share",
@@ -1713,8 +1738,8 @@
     ]
   },
   "default+room": {
-    "bytes": 62998,
-    "sha256": "69b1b7bdced62bdb7d265a2eccb87db93ade1452dbf08524aa593c866ba88642",
+    "bytes": 63593,
+    "sha256": "fed2fa4db9a8e85a29036362aae297ef321f7851aa27fac53825b036c9572828",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -1755,6 +1780,7 @@
       "decide",
       "extract",
       "what_changed",
+      "daily_briefing",
       "message_person",
       "report_bug",
       "share",
@@ -1773,8 +1799,8 @@
     ]
   },
   "non-chief+room": {
-    "bytes": 54464,
-    "sha256": "b80f575111d37ebfe5c4bbb9b6b36c7d5308f3b3b95896e450a3437ddf6245c6",
+    "bytes": 55059,
+    "sha256": "df78f3ba6b47de004d34790a05709fa9b14c591120070ee817ff63907773a6c9",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -1809,6 +1835,7 @@
       "decide",
       "extract",
       "what_changed",
+      "daily_briefing",
       "message_person",
       "report_bug",
       "share",
@@ -1826,8 +1853,8 @@
     ]
   },
   "default+images": {
-    "bytes": 69651,
-    "sha256": "0d6453eea7bbf385df7028cab3560da24f1c5e8b8bfd4a77e299aceacf12c86b",
+    "bytes": 70246,
+    "sha256": "ea57beab4c431aa26975e05f2111398c4ed66f6d73da05e155a8113c0fd1c0f0",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -1871,6 +1898,7 @@
       "decide",
       "extract",
       "what_changed",
+      "daily_briefing",
       "edit_image",
       "generate_image",
       "message_person",
@@ -1895,8 +1923,8 @@
     ]
   },
   "skills+shared+voice+x+team+images+hosting": {
-    "bytes": 83566,
-    "sha256": "0954ca6c1ecd5e673bb3a7ee59b48661450160fdf5bbfec28e4e1898d1a0b1d7",
+    "bytes": 84161,
+    "sha256": "5395fc0781b30d9dffe9dcac63f8d7ce164e59ced486130001765ec65d49f61d",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -1947,6 +1975,7 @@
       "decide",
       "extract",
       "what_changed",
+      "daily_briefing",
       "edit_image",
       "generate_image",
       "generate_speech",
@@ -1976,8 +2005,8 @@
     ]
   },
   "default+hosting": {
-    "bytes": 69257,
-    "sha256": "65c2595b8dd3a1572683406a213fff119e3b6d2872554ba6203135d0a8007e0b",
+    "bytes": 69852,
+    "sha256": "400ad38e424fd7c5859ead728f8c9852acf700788d50d2546ff45afc979b9b74",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -2021,6 +2050,7 @@
       "decide",
       "extract",
       "what_changed",
+      "daily_briefing",
       "message_person",
       "report_bug",
       "publish_app",
@@ -2045,8 +2075,8 @@
     ]
   },
   "skills+shared+voice+x+team+images+hosting+video": {
-    "bytes": 85491,
-    "sha256": "b5bc359216d8cae6e06f0101629fcfeb4ac2722bcc5175a42d54b9e96bf6218a",
+    "bytes": 86086,
+    "sha256": "e4c858091b25eaac75d5bd92e7c2c0cc25eb8aec9d7550c9fc67c9eba3a8e2bd",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -2097,6 +2127,7 @@
       "decide",
       "extract",
       "what_changed",
+      "daily_briefing",
       "edit_image",
       "generate_image",
       "generate_video",
@@ -2127,8 +2158,8 @@
     ]
   },
   "default+video": {
-    "bytes": 69258,
-    "sha256": "89bcc3c037143f01aa98cb6af20af6c922add2ee892bf830460c03dae3897168",
+    "bytes": 69853,
+    "sha256": "34a6fd5c4d03940ac39a0499dc13b8918341d91ade1128da55f3ae2331790ade",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -2172,6 +2203,7 @@
       "decide",
       "extract",
       "what_changed",
+      "daily_briefing",
       "generate_video",
       "message_person",
       "report_bug",
@@ -2195,8 +2227,8 @@
     ]
   },
   "skills+shared+voice+x+team+board": {
-    "bytes": 81413,
-    "sha256": "27de01329c641444dde69669a4615ca5b1b1a39bd9b5a0b33247d823e7baed80",
+    "bytes": 82008,
+    "sha256": "3c85dd0c9c7f10c762792f8162b29f0bd95977e965a3f5825bcd667832751554",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -2247,6 +2279,7 @@
       "decide",
       "extract",
       "what_changed",
+      "daily_briefing",
       "generate_speech",
       "message_person",
       "report_bug",
@@ -2275,8 +2308,8 @@
     ]
   },
   "default+room+board": {
-    "bytes": 65087,
-    "sha256": "45f1baf149fa2afcab529a15bf2c53edce02eca6460d6caba03dc6d088ac3f82",
+    "bytes": 65682,
+    "sha256": "6c37c17df10fd16768e2f5a7c4087ba62952987905fec281727e83411db7f2ee",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -2317,6 +2350,7 @@
       "decide",
       "extract",
       "what_changed",
+      "daily_briefing",
       "message_person",
       "report_bug",
       "share",
@@ -2338,8 +2372,8 @@
     ]
   },
   "default+tools-off": {
-    "bytes": 62429,
-    "sha256": "bb9cbd95670cec489884d363aa61c3218135bef6a4b52aeb652f789c3ecda770",
+    "bytes": 63024,
+    "sha256": "168d90283a641691ca7f36a66bc645bdefc3c994e7675ec75f755a5963e754ae",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -2380,6 +2414,7 @@
       "decide",
       "extract",
       "what_changed",
+      "daily_briefing",
       "message_person",
       "report_bug",
       "memory_update",
@@ -2401,8 +2436,8 @@
     ]
   },
   "skills+teammates-off": {
-    "bytes": 71572,
-    "sha256": "ff807256454ba873e70da78cc94f80fb03b6af666a961fd480b20f5c9e4ce8ad",
+    "bytes": 72167,
+    "sha256": "4ed1b390f2d48cc2e970d434c0b32fdf31d5117cddc5667ffa6f358de5aae95b",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -2446,6 +2481,7 @@
       "decide",
       "extract",
       "what_changed",
+      "daily_briefing",
       "message_person",
       "report_bug",
       "share",
