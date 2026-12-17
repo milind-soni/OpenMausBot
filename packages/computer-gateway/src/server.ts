@@ -741,7 +741,19 @@ export function createGateway(config: GatewayConfig): GatewayHandle {
     }
 
     const screenshotId = "screenshot-" + mcpState.screenshotSeq++;
-    const frame = { jsonrpc: "2.0", id: screenshotId, method: "tools/call", params: { name: "get_desktop_state", arguments: {} } };
+    const frame = {
+      jsonrpc: "2.0",
+      id: screenshotId,
+      method: "tools/call",
+      params: {
+        name: "get_desktop_state",
+        arguments: {},
+        _meta: {
+          "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+          "io.modelcontextprotocol/clientCapabilities": {},
+        },
+      },
+    };
     const frameStr = JSON.stringify(frame);
     const child = mcpState.child;
 

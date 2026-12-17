@@ -220,6 +220,10 @@ process.stdin.on('data', (chunk) => {
   try {
     const msg = JSON.parse(line);
     if (msg.method === 'tools/call' && msg.params?.name === 'get_desktop_state') {
+      if (msg.params?._meta?.['io.modelcontextprotocol/protocolVersion'] !== '2026-07-28' || !msg.params?._meta?.['io.modelcontextprotocol/clientCapabilities']) {
+        process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:msg.id,error:{code:-32602,message:'Missing required per-request MCP metadata'}}) + '\\n');
+        return;
+      }
       const png = Buffer.from([
         0x89,0x50,0x4E,0x47,0x0D,0x0A,0x1A,0x0A,
         0x00,0x00,0x00,0x0D,0x49,0x48,0x44,0x52,
