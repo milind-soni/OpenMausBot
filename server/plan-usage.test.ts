@@ -297,6 +297,70 @@ describe("an OpenCode Go allowance", () => {
 });
 
 describe("plan usage fetcher", () => {
+  it.each(["renewed", "rejected", "expired", "replaced before", "replaced during", "replaced after"])(
+    "clears only the confirmed Claude instance's signed-out hold (%s)", async scenario => {
+      const replacement = { readTerminalSignIn: vi.fn(async () => true) };
+      const original = { readTerminalSignIn: vi.fn(async () => {
+        if (scenario === "replaced during") current = replacement;
+        return true;
+      }) };
+      let current = original;
+      const renewed = vi.fn();
+      const credentials = { read: vi.fn(async () => {
+        const expired = !original.readTerminalSignIn.mock.calls.length || scenario === "expired";
+        if (scenario === "replaced before") current = replacement;
+        return { expired, token: expired ? null : SECRET, accountId: null };
+      }) };
+      const fetch = vi.fn<PlanFetch>(async () => {
+        if (scenario === "replaced after") current = replacement;
+        return jsonResponse({ five_hour: { utilization: 12 } }, scenario === "rejected" ? 401 : 200);
+      });
+      await loadPlanUsage({
+        accounts: [account("claude")], refresh: true, credentials, fetch, now: NOW,
+        claudeRefresh: { get: () => current, renewed },
+      });
+      expect(replacement.readTerminalSignIn).not.toHaveBeenCalled();
+      expect(original.readTerminalSignIn).toHaveBeenCalledTimes(scenario === "replaced before" ? 0 : 1);
+      expect(renewed.mock.calls).toEqual(scenario === "renewed" ? [["claude", NOW]] : []);
+      expect(fetch).toHaveBeenCalledTimes(["renewed", "rejected", "replaced after"].includes(scenario) ? 1 : 0);
+    },
+  );
+
+  it("checks only expired Claude instances on manual Refresh and rereads their usage", async () => {
+    const accounts = [account("claude", { id: "work" }), account("claude"), account("codex")];
+    const checkClaude = vi.fn(async (_id: string) => true);
+    const instances = new Map(accounts.map(({ id }) => [id, { readTerminalSignIn: () => checkClaude(id) }]));
+    const claudeRefresh = { get: (id: string) => instances.get(id) ?? null, renewed: vi.fn() };
+    const credentials = { read: ({ id }: PlanAccount) => {
+      const expired = id === "codex" || (id === "work" && !checkClaude.mock.calls.length);
+      return { expired, token: expired ? null : SECRET, accountId: null };
+    } };
+    const fetch = vi.fn<PlanFetch>(async () => jsonResponse({ five_hour: { utilization: 12 } }));
+    const input = { accounts, credentials, fetch, now: NOW };
+    await loadPlanUsage({ ...input, claudeRefresh });
+    await loadPlanUsage({ ...input, refresh: true });
+    expect(checkClaude).not.toHaveBeenCalled();
+    const report = await loadPlanUsage({ ...input, refresh: true, claudeRefresh });
+    expect(checkClaude.mock.calls).toEqual([["work"]]);
+    expect(claudeRefresh.renewed.mock.calls).toEqual([["work", NOW]]);
+    expect(report.providers.find(row => row.id === "work")?.fiveHour.usedPercent).toBe(12);
+  });
+
+  it.each([false, true])("reports persistent expiry without sending a stale token (CLI unavailable: %s)", async unavailable => {
+    const fetch = vi.fn<PlanFetch>();
+    const instance = { readTerminalSignIn: async () => {
+      if (unavailable) throw new Error("unavailable");
+      return true;
+    } };
+    const report = await loadPlanUsage({
+      accounts: [account("claude")], refresh: true, fetch,
+      credentials: { read: () => ({ expired: true, token: null, accountId: null }) },
+      claudeRefresh: { get: () => instance, renewed: vi.fn() },
+    });
+    expect(report.providers[0]?.error).toContain("expired");
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("does not call fetch when the Claude token is expired", async () => {
     const fetchImpl = vi.fn<PlanFetch>();
     const configDir = join(tmpdir(), "omb-plan-usage-claude");
@@ -749,3 +813,86 @@ describe("plan usage fetcher", () => {
     expect((await load({})).providers.map((row) => row.id)).toEqual(["claude"]);
   });
 });
+
+it.each(["ok", "rate limited", "offline", "rejected"])("times renewal at the CLI check and completes it once usage succeeds (%s)", async scenario => {
+  let at = NOW;
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => at);
+  try {
+    let expired = true;
+    const instance = { readTerminalSignIn: vi.fn(async () => { expired = false; return true; }) };
+    const renewed = vi.fn();
+    const credentials = { read: async () => {
+      at += 100;
+      return { expired, token: expired ? null : SECRET, accountId: null };
+    } };
+    let first = true;
+    const fetch: PlanFetch = async () => {
+      if (first) {
+        first = false;
+        if (scenario === "offline") throw new Error("offline");
+        if (scenario === "rejected") return jsonResponse({}, 401);
+        if (scenario === "rate limited") return jsonResponse({}, 429);
+      }
+      return jsonResponse({ five_hour: { utilization: 12 } });
+    };
+    const input = { accounts: [account("claude")], refresh: true, credentials, fetch, claudeRefresh: { get: () => instance, renewed } };
+    await loadPlanUsage(input);
+    expect(renewed).toHaveBeenCalledTimes(scenario === "ok" ? 1 : 0);
+    await loadPlanUsage(input);
+    await loadPlanUsage(input);
+    expect(instance.readTerminalSignIn).toHaveBeenCalledTimes(1);
+    expect(renewed.mock.calls).toEqual(scenario === "rejected" ? [] : [["claude", NOW + 100]]);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+it.each(["older first", "newer first", "older delayed"])(
+  "keeps the later CLI check across overlapping manual refreshes (%s)", async order => {
+    const instance = { readTerminalSignIn: async () => true };
+    const renewed = vi.fn();
+    const start = (now: number) => {
+      const reading = deferred<void>();
+      const fresh = deferred<void>();
+      const fetching = deferred<void>();
+      const usage = deferred<PlanResponse>();
+      let expired = true;
+      const result = loadPlanUsage({
+        accounts: [account("claude")], refresh: true, now,
+        claudeRefresh: { get: () => instance, renewed },
+        credentials: { read: async () => {
+          if (expired) {
+            expired = false;
+            return { expired: true, token: null, accountId: null };
+          }
+          reading.resolve();
+          await fresh.promise;
+          return { expired: false, token: SECRET, accountId: null };
+        } },
+        fetch: () => { fetching.resolve(); return usage.promise; },
+      });
+      return {
+        reading: reading.promise,
+        accept: () => { fresh.resolve(); return fetching.promise; },
+        finish: () => { usage.resolve(jsonResponse({ five_hour: { utilization: 12 } })); return result; },
+      };
+    };
+    const older = start(NOW);
+    await older.reading;
+    const newer = start(NOW + 100);
+    await newer.reading;
+    if (order === "older first") await older.accept();
+    await newer.accept();
+    if (order === "older delayed") await newer.finish();
+    if (order !== "older first") await older.accept();
+    await older.finish();
+    if (order !== "older delayed") await newer.finish();
+    expect(renewed.mock.calls).toEqual([["claude", NOW + 100]]);
+  },
+);

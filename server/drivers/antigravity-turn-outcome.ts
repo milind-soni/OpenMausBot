@@ -31,7 +31,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import { AcpReportedFailure } from "./acp/failure-words.ts";
-import { engineFailure } from "./engine-errors.ts";
+import { engineFailure, limitQuietMs } from "./engine-errors.ts";
 
 // CORTEX_STEP_TYPE_ERROR_MESSAGE in the native trajectory.
 const ERROR_STEP_TYPE = 17;
@@ -169,11 +169,14 @@ export function antigravityLimitFacts(model: string | undefined, known: Iterable
   return { limit: "model", limitModels: [...new Set([model, ...[...known].filter((id) => antigravityQuotaFamily(id) === family)])] };
 }
 
-function usageLimit(provider: string, text: string, now: number, timeZone?: string, model?: string): AcpReportedFailure {
+function usageLimit(provider: string, text: string, now: number, timeZone?: string, model?: string, exhausted = false): AcpReportedFailure {
   const resetsAt = resetAtFrom(text, now);
   const allowance = antigravityAllowanceLabel(model);
-  const failure = engineFailure(provider, "", { kind: "usage_limit", status: null, resetsAt, timeZone, ...(allowance ? { allowance } : {}) })!;
-  return new AcpReportedFailure({ ...failure, ...(resetsAt === undefined ? {} : { limitResetsAt: resetsAt }) }, true);
+  // A 429 whose wait is shorter than an engine retries on its own is a per-minute rate limit, not an exhausted
+  // quota: an account with tokens left must not be told its usage limit is used up.
+  const limit = exhausted || QUOTA_EXHAUSTED.test(text) || resetsAt === undefined || resetsAt - now > limitQuietMs();
+  const failure = engineFailure(provider, "", { kind: limit ? "usage_limit" : "rate_limit", status: null, resetsAt, timeZone, ...(allowance ? { allowance } : {}) })!;
+  return new AcpReportedFailure({ ...failure, ...(resetsAt === undefined ? {} : { limitResetsAt: resetsAt }) }, limit);
 }
 
 /** Reorders STATUS_ERROR's groups to API_ERROR's: HTTP status, message, status name. */
@@ -206,7 +209,7 @@ export function antigravityTurnFailure(
   if (errorText === undefined && stopReason !== "refusal") return undefined;
   const text = errorText ?? "";
   const apiError = API_ERROR.exec(text) ?? statusError(text);
-  if (stopReason === "refusal" || QUOTA_EXHAUSTED.test(text)) return restarting(usageLimit(provider, text, now, timeZone, model));
+  if (stopReason === "refusal" || QUOTA_EXHAUSTED.test(text)) return restarting(usageLimit(provider, text, now, timeZone, model, true));
   if (INVALID_THINKING_SIGNATURE.test(text) || UNDECODABLE_MEDIA.test(text)) return brokenSession(provider);
   if (apiError === null) return restarting(new AcpReportedFailure(engineFailure(provider, "", { kind: "refused", status: null })!, false));
   const [, httpStatus, message, status] = apiError;
