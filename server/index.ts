@@ -9008,11 +9008,11 @@ async function deleteBotWithLifecycle(botId: string, revalidate: () => void = ()
           localVmIdles.delete(target.key);
           revalidate();
           await forgetDesktopFolders(target, sh, { revalidate,
-            remove: () => store.deleteBot(bot.id, setupRequest),
+            remove: () => store.deleteBot(bot.id, setupRequest, localVmCleanup !== null),
             botExists: () => store.bots.some(candidate => candidate.id === bot.id),
           });
           sharedVm.botDeleted(bot.id); computerControlRevision.delete(bot.id);
-          if (localVmCleanup) await removeDirectory(target.workspaceDir, { recursive: true, force: true }).catch(() => {
+          if (localVmCleanup) await removeDirectory(target.workspaceDir, { recursive: true, force: true }).then(() => store.desktopRemoved(target.label)).catch(() => {
             notice = [notice, serverLine(appLanguage(), "server.privateDesktop.workspaceLeft")].filter(Boolean).join(" ");
             if (setupRequest) teamSetupRequests.recordDeletionNotice(setupRequest, notice);
           });
