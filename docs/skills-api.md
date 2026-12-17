@@ -22,9 +22,9 @@ and the per-bot skills route (`GET /api/bots/<id>/skills`) keeps answering as it
 always has.
 
 A client that reaches a `404` with that `error` body has found a server without
-the library, not a wrong path. There is no separate `/api/skills` path: `GET
-/api/skills-library` is the list route, and a request for `/api/skills` answers
-`{"error": "no route: GET /api/skills"}` from the router's own fallback.
+the library, not a wrong path. `GET /api/skills-library` lists the shared library. A request for
+`GET /api/skills` returns `404` with a hint to use
+`GET /api/bots/<bot-id>/skills` for a bot's skills.
 
 ## Routes
 
