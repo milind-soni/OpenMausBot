@@ -597,7 +597,7 @@ describe("computer-gateway", () => {
       await jpegHandle.close();
     });
 
-    it("rejects multiple content items", async () => {
+    it("selects the image from multiple content items", async () => {
       const multiHandle = createGateway({
         tokenSha256: TOKEN_SHA256,
         port: 0,
@@ -612,8 +612,11 @@ describe("computer-gateway", () => {
       const multiPort = addr && typeof addr === "object" ? addr.port : 0;
       const multiUrl = `http://127.0.0.1:${multiPort}`;
 
-      const res = await httpPost(`${multiUrl}/v1/screenshot`, "", "application/json", TOKEN);
-      assert.equal(res.status, 502);
+      const res = await httpPostBinary(`${multiUrl}/v1/screenshot`, "", TOKEN);
+      assert.equal(res.status, 200);
+      assert.match(res.headers["content-type"] ?? "", /image\/png/);
+      assert.equal(res.body[0], 0x89);
+      assert.equal(res.body[1], 0x50);
       await multiHandle.close();
     });
 

@@ -800,20 +800,17 @@ export function createGateway(config: GatewayConfig): GatewayHandle {
     }
 
     const content = parsed.result?.content;
-    if (!Array.isArray(content) || content.length !== 1) {
-      res.writeHead(502, { "content-type": "application/json" });
-      res.end(jsonError("upstream_error", "expected exactly one content item"));
-      return;
-    }
-
-    const imageItem = content[0];
-    const mt = imageItem.mimeType ?? imageItem.type ?? "";
-    if (mt !== "image/png" && mt !== "image/jpeg") {
+    const imageItem = Array.isArray(content) ? content.find((item) => {
+      const type = item.mimeType ?? item.type ?? "";
+      return type === "image/png" || type === "image/jpeg";
+    }) : undefined;
+    if (!imageItem) {
       res.writeHead(502, { "content-type": "application/json" });
       res.end(jsonError("upstream_error", "content must be image/png or image/jpeg"));
       return;
     }
 
+    const mt = imageItem.mimeType ?? imageItem.type ?? "";
     if (typeof imageItem.data !== "string") {
       res.writeHead(502, { "content-type": "application/json" });
       res.end(jsonError("upstream_error", "no image data from Cua"));
