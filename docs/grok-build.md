@@ -126,6 +126,12 @@ plus `subscription_tier` (xai-org/grok-build
 zeros out, so a weekly period with no percent counts as 0% used. That applies
 only when `isUnifiedBillingUser` is true.
 
+When the bot box makes the server home untrusted, MausBot skips this probe.
+The CLI could otherwise load bot-writable settings outside the box. Concurrent
+reads share a probe per account, and only one billing agent runs at a time.
+Other providers can report first. While Grok is still loading or temporarily
+unavailable, the usage limits tool reports its status as unknown.
+
 **Settings → Spending → Plan usage** shows the weekly allowance left, its
 reset time and the plan name. SuperGrok has one weekly pool shared across Grok
 products and no five-hour window. The panel omits the account when the CLI is

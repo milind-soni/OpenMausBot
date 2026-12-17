@@ -156,13 +156,15 @@ export function createStatusRoutes(deps: StatusRouteDeps): RouteHandler {
     // Subscription windows (5-hour and weekly). Unlisted, so it stays admin.
     if (method === "GET" && path === "/api/plan-usage") {
       res.setHeader("cache-control", "no-store");
+      const grokOnly = url.searchParams.get("grok") === "1";
+      const accounts = planAccountsFromInstances(instanceConfigs(cfg));
       const report = await loadPlanUsage({
-        accounts: planAccountsFromInstances(instanceConfigs(cfg)),
+        accounts: grokOnly ? accounts.filter(account => account.driver === "grok") : accounts,
         refresh: url.searchParams.get("refresh") === "1",
         claudeRefresh: url.searchParams.get("manual") === "1" ? deps.claudeRefresh : undefined,
       });
-      deps.planUsageRead?.(report);
-      return json(res, 200, report);
+      if (!grokOnly) deps.planUsageRead?.(report);
+      return json(res, 200, { ...report, providers: report.providers.filter(row => row.driver !== "grok" || row.ok) });
     }
 
     // One read-only request from this server; the verdict never carries the key.

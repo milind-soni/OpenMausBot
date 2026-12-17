@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { clearPlanUsageCache, fetchPlanUsage, loadPlanUsage, planAccountsFromInstances, type PlanAccount } from "./plan-usage.ts";
+import { distrustHomePrograms } from "./bot-box/program-trust.ts";
 import { engineLimitFromUsage, LimitResetClock } from "./limit-resets.ts";
 
 const at = "2026-12-17T06:00:00.000Z";
@@ -69,10 +70,12 @@ describe("Grok plan usage", () => {
 
   it("leaves out legacy monthly, unrecognized and failed replies", async () => {
     const weekly = BILLING.config.currentPeriod;
-    for (const body of [null, [], {}, { config: null }, { weekly: { usedPercent: 42 } },
+    for (const body of [{}, { config: null }, { weekly: { usedPercent: 42 } },
       // grok-build's legacy GetGrokBuildBillingConfig sample: a monthly credit budget, not SuperGrok's weekly pool.
       { config: { monthlyLimit: { val: 2000 }, used: { val: 1234 }, billingPeriodStart: "2025-04-01T00:00:00Z", billingPeriodEnd: "2025-05-01T00:00:00Z" } },
       { config: { creditUsagePercent: 40, currentPeriod: { ...weekly, type: "USAGE_PERIOD_TYPE_MONTHLY" } } },
+      { config: { creditUsagePercent: 40, currentPeriod: { ...weekly, type: "USAGE_PERIOD_TYPE_BIWEEKLY" } } },
+      { config: { creditUsagePercent: 40, currentPeriod: { ...weekly, type: "NOT_WEEKLY" } } },
       { config: { creditUsagePercent: 40 } },
       { config: { creditUsagePercent: "40", currentPeriod: weekly } },
       { config: { creditUsagePercent: -1, currentPeriod: weekly } },
@@ -80,7 +83,28 @@ describe("Grok plan usage", () => {
       expect(await read(body)).toEqual([]);
     }
     const report = await fetchPlanUsage([account], { grok: async () => { throw new Error(secret); }, credentials, fetch });
-    expect(report.providers).toEqual([]);
+    expect(report.providers).toMatchObject([{ ok: false, error: expect.stringContaining("Try again") }]);
+    expect(JSON.stringify(report)).not.toContain(secret);
+    expect(await read(null)).toMatchObject([{ ok: false }]);
+  });
+
+  it("shares simultaneous reads without delaying other providers or mixing homes", async () => {
+    let finish!: (value: unknown) => void;
+    const pending = new Promise((resolve) => { finish = resolve; });
+    const grok = vi.fn(async () => pending);
+    const input = { accounts: [account], credentials, fetch, grok };
+    const first = loadPlanUsage(input);
+    const second = loadPlanUsage({ ...input, refresh: true });
+    const mixed = await loadPlanUsage({ ...input, accounts: [account, { ...account, id: "other", driver: "claude" }] });
+    expect(mixed.providers.find(row => row.id === "other")).toBeDefined();
+    expect(mixed.providers.find(row => row.id === account.id)?.ok).toBe(false);
+    finish(BILLING);
+    for (const report of await Promise.all([first, second])) expect(report.providers[0]?.weekly.usedPercent).toBe(42.5);
+    expect(grok).toHaveBeenCalledTimes(1);
+    await loadPlanUsage({ ...input, accounts: [{ ...account, environment: { GROK_HOME: "/different" } }] });
+    expect(grok).toHaveBeenCalledTimes(2);
+    await loadPlanUsage({ ...input, env: { HOME: "/separate" } });
+    expect(grok).toHaveBeenCalledTimes(3);
   });
 
   it("asks the configured CLI over ACP with the account's sign-in and no API key, and hides what it cannot read", async () => {
@@ -111,8 +135,14 @@ describe("Grok plan usage", () => {
       const load = async () => (await loadPlanUsage({ accounts, refresh: true, credentials, fetch, timeoutMs: 3_000 })).providers;
 
       agent(`send({ id: request.id, result: ${billing} });`);
-      expect(await load()).toEqual([]);
+      expect(await load()).toMatchObject([{ ok: false }]);
       writeFileSync(join(home, "auth.json"), "{}");
+      distrustHomePrograms(home);
+      try {
+        expect((await load()).some(row => row.ok)).toBe(false);
+      } finally {
+        distrustHomePrograms(null);
+      }
       expect((await load())[0]?.weekly.usedPercent).toBe(42.5);
 
       agent(`if (request.method === "_x.ai/billing") send({ id: request.id, error: { code: -32601, message: "Method not found" } });
@@ -126,7 +156,9 @@ describe("Grok plan usage", () => {
         "",
       ]) {
         agent(answer);
-        expect(await load()).toEqual([]);
+        const rows = await load();
+        if (answer.includes("-32601")) expect(rows).toEqual([]);
+        else expect(rows).toMatchObject([{ ok: false }]);
       }
       expect(credentials.read).not.toHaveBeenCalled();
       expect(fetch).not.toHaveBeenCalled();

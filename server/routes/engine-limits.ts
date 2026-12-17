@@ -4,7 +4,7 @@ import type { ServerResponse } from "node:http";
 
 import type { Audience } from "../audience.ts";
 import type { InstanceConfigMap, ProviderSnapshot } from "../contracts.ts";
-import { engineLimitsFor, type EngineLimitInstance } from "../engine-limits.ts";
+import { accountReadableFrom, engineLimitsFor, type EngineLimitInstance } from "../engine-limits.ts";
 import type { json as sendJson } from "../harness/http.ts";
 import type { PlanAccount, PlanUsageReport } from "../plan-usage.ts";
 import { planAccountsFromInstances } from "../plan-usage.ts";
@@ -38,7 +38,16 @@ export function createEngineLimitsRoutes(deps: EngineLimitsDeps) {
     if (ctx.method !== "GET" || ctx.path !== LIMITS) return PASS;
     if (deps.guestDriven(ctx.threadId)) return void ctx.json(ctx.res, 403, { error: ENGINE_LIMITS_GUEST });
     const configs = deps.configs();
-    const report = await deps.load(planAccountsFromInstances(configs)).catch(() => null);
+    const turn = deps.audienceOf(ctx.threadId);
+    const instances = deps.instances();
+    const eligible = planAccountsFromInstances(configs).filter(({ id, driver }) => {
+      if (!accountReadableFrom(configs[id], turn, deps.dataDir)) return false;
+      if (driver !== "grok") return true;
+      const snapshot = deps.status(id);
+      return instances.some(instance => instance.instanceId === id && instance.enabled && instance.driverKind === "grokAgent")
+        && snapshot?.state === "available" && snapshot.authenticated !== false && snapshot.billing !== "local" && snapshot.billing !== "metered";
+    });
+    const report = await deps.load(eligible).catch(() => null);
     const accounts = engineLimitsFor({ instances: deps.instances(), configs, status: deps.status, report, turn: deps.audienceOf(ctx.threadId), dataDir: deps.dataDir });
     return void ctx.json(ctx.res, 200, { text: JSON.stringify({ accounts }) });
   };

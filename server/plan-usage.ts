@@ -56,6 +56,7 @@ export interface PlanWindows {
 }
 
 export interface PlanProviderRow extends PlanWindows {
+  checkedAt?: string;
   id: string;
   name: string;
   driver: string;
@@ -64,6 +65,7 @@ export interface PlanProviderRow extends PlanWindows {
 }
 
 export interface PlanUsageReport {
+  grokPending?: boolean;
   fetchedAt: string;
   providers: PlanProviderRow[];
 }
@@ -312,6 +314,35 @@ let cachedReport: { at: number; key: string; accounts: Set<string>; report: Plan
 
 export function clearPlanUsageCache(): void {
   cachedReport = null;
+  grokReads.clear();
+}
+
+interface GrokRead {
+  pending?: Promise<void>;
+  row?: PlanProviderRow | null;
+  at: number;
+}
+const grokReads = new Map<string, GrokRead>();
+let grokQueue = Promise.resolve();
+
+function grokRead(account: PlanAccount, deps: PlanUsageDeps, refresh: boolean, now: number, env: NodeJS.ProcessEnv): GrokRead {
+  const identity = [account.id, account.name, account.cli, env.GROK_HOME, env.HOME, env.USERPROFILE, Object.entries(account.environment).sort(([a], [b]) => a.localeCompare(b))];
+  const key = createHash("sha256").update(JSON.stringify(identity)).digest("hex");
+  for (const [id, read] of grokReads) {
+    if (!read.pending && now - read.at >= PLAN_USAGE_CACHE_MS) grokReads.delete(id);
+  }
+  const existing = grokReads.get(key);
+  if (existing && (!refresh || existing.pending)) return existing;
+  const read: GrokRead = { at: now };
+  grokReads.set(key, read);
+  read.pending = grokQueue.then(async () => {
+    const row = await fetchGrok(account, deps);
+    read.at = deps.now?.() ?? Date.now();
+    read.row = row && { ...row, checkedAt: new Date(read.at).toISOString() };
+    delete read.pending;
+  });
+  grokQueue = read.pending;
+  return read;
 }
 
 export async function loadPlanUsage(input: {
@@ -327,12 +358,7 @@ export async function loadPlanUsage(input: {
   grok?: PlanUsageDeps["grok"];
 }): Promise<PlanUsageReport> {
   const now = input.now ?? Date.now();
-  const key = planUsageCacheKey(input.accounts);
-  if (!input.refresh && cachedReport && now - cachedReport.at < PLAN_USAGE_CACHE_MS) { // a read of more accounts serves a caller that asks for some of them (the limit clock)
-    if (cachedReport.key === key) return cachedReport.report;
-    if (input.accounts.every((account) => cachedReport!.accounts.has(planUsageCacheKey([account])))) return { ...cachedReport.report, providers: cachedReport.report.providers.filter((row) => input.accounts.some((account) => account.id === row.id)) };
-  }
-  const report = await fetchPlanUsage(input.accounts, {
+  const deps: PlanUsageDeps = {
     fetch: input.fetch ?? ((url, init) => globalThis.fetch(url, init)),
     credentials: input.credentials ?? defaultCredentialReader(input.env),
     now: input.now === undefined ? Date.now : () => now,
@@ -343,8 +369,32 @@ export async function loadPlanUsage(input: {
     }),
     claudeRefresh: input.refresh ? input.claudeRefresh : undefined,
     antigravity: input.antigravity ?? ((account) => readAntigravityUsage(account.id, account.cli, { ...(input.env ?? process.env), ...account.environment })),
-  });
-  cachedReport = { at: now, key, accounts: new Set(input.accounts.map((account) => planUsageCacheKey([account]))), report };
+  };
+  const accounts = input.accounts.filter(account => account.driver !== "grok");
+  const reads = input.accounts.filter(account => account.driver === "grok" && !account.noUsage)
+    .map(account => ({ account, read: grokRead(account, deps, !!input.refresh, now, input.env ?? process.env) }));
+  if (!reads.length) return loadOtherPlans(accounts, deps, !!input.refresh, now);
+  const report = accounts.length ? await loadOtherPlans(accounts, deps, !!input.refresh, now)
+    : { fetchedAt: new Date(now).toISOString(), providers: [] };
+  if (!accounts.length) await Promise.all(reads.map(({ read }) => read.pending));
+  const result: PlanUsageReport = { ...report, providers: [...report.providers] };
+  for (const { account, read } of reads) {
+    if (read.pending) {
+      result.grokPending = true;
+      result.providers.push(grokUnavailable(account));
+    } else if (read.row) result.providers.push(read.row);
+  }
+  return result;
+}
+
+async function loadOtherPlans(accounts: PlanAccount[], deps: PlanUsageDeps, refresh: boolean, now: number): Promise<PlanUsageReport> {
+  const key = planUsageCacheKey(accounts);
+  if (!refresh && cachedReport && now - cachedReport.at < PLAN_USAGE_CACHE_MS) {
+    if (cachedReport.key === key) return cachedReport.report;
+    if (accounts.every((account) => cachedReport!.accounts.has(planUsageCacheKey([account])))) return { ...cachedReport.report, providers: cachedReport.report.providers.filter((row) => accounts.some((account) => account.id === row.id)) };
+  }
+  const report = await fetchPlanUsage(accounts, deps);
+  cachedReport = { at: now, key, accounts: new Set(accounts.map((account) => planUsageCacheKey([account]))), report };
   return report;
 }
 
@@ -894,6 +944,10 @@ async function fetchProvider(account: PlanAccount, deps: PlanUsageDeps): Promise
   }
 }
 
+function grokUnavailable(account: PlanAccount): PlanProviderRow {
+  return errorRow(account, "Grok usage could not be checked just now. Try again later.");
+}
+
 /** SuperGrok's `x.ai/billing` reply (xai-org/grok-build extensions/billing.rs): `config.creditUsagePercent` of the pool and
  * `config.currentPeriod` {type: "USAGE_PERIOD_TYPE_WEEKLY", start, end}, with `subscription_tier` beside `config`. Proto3
  * JSON leaves a zero out, so a unified-billing weekly period with no percent is 0% used, as Grok's own `/usage` reads it. SuperGrok has
@@ -901,15 +955,16 @@ async function fetchProvider(account: PlanAccount, deps: PlanUsageDeps): Promise
 async function fetchGrok(account: PlanAccount, deps: PlanUsageDeps): Promise<PlanProviderRow | null> {
   try {
     const reply = asRecord(await deps.grok?.(account));
+    if (!reply) return grokUnavailable(account);
     // Grok's own client also accepts the reply wrapped once more in `result`.
     const body = asRecord(reply?.config) ? reply : asRecord(reply?.result);
     const config = asRecord(body?.config), period = asRecord(config?.currentPeriod);
-    if (!config || typeof period?.type !== "string" || !period.type.toUpperCase().endsWith("WEEKLY")) return null;
+    if (!config || period?.type !== "USAGE_PERIOD_TYPE_WEEKLY") return null;
     const used = config.creditUsagePercent ?? (config.isUnifiedBillingUser === true ? 0 : null);
     if (typeof used !== "number" || !Number.isFinite(used) || used < 0) return null;
     return okRow(account, { plan: planLabel(body?.subscription_tier), weekly: openWindow(used, isoOrNull(period.end)), fiveHour: closedWindow(), extra: [], models: [] });
   } catch {
-    return null;
+    return grokUnavailable(account);
   }
 }
 

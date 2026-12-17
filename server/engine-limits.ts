@@ -112,11 +112,11 @@ export function engineLimitsFor(input: {
     if (!report) return [{ ...base, status: "unknown", checkedAt: null, windows: [], why: NOT_CHECKED_WHY }];
     const row = report.providers.find((candidate) => candidate.id === instance.instanceId);
     if (!row) return [{ ...base, status: "unsupported", checkedAt: null, windows: [], why: snapshot.chatgptPlan ? CHATGPT_PLAN_UNSUPPORTED_WHY : UNSUPPORTED_WHY }];
-    if (!row.ok) return [{ ...base, status: "unknown", checkedAt: report.fetchedAt, windows: [], why: row.error ?? NOT_CHECKED_WHY }];
+    if (!row.ok) return [{ ...base, status: "unknown", checkedAt: row.checkedAt ?? report.fetchedAt, windows: [], why: row.error ?? NOT_CHECKED_WHY }];
     const windows = rowWindows(row);
     const plan = row.plan ? { plan: row.plan } : {};
     return [windows.length
-      ? { ...base, ...plan, status: "ok", checkedAt: report.fetchedAt, windows }
-      : { ...base, ...plan, status: "unknown", checkedAt: report.fetchedAt, windows: [], why: NO_WINDOWS_WHY }];
+      ? { ...base, ...plan, status: "ok", checkedAt: row.checkedAt ?? report.fetchedAt, windows }
+      : { ...base, ...plan, status: "unknown", checkedAt: row.checkedAt ?? report.fetchedAt, windows: [], why: NO_WINDOWS_WHY }];
   });
 }

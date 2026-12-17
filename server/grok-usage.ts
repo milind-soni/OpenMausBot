@@ -2,6 +2,7 @@
 // `grok agent stdio` (xai-org/grok-build crates/codegen/xai-grok-shell/src/extensions/billing.rs). The CLI makes the
 // signed-in call itself; MausBot only checks that auth.json is there. `grok usage <session-id>` is not this: it prints
 // one session's token counts.
+import { homeProgramsDistrusted } from "./bot-box/program-trust.ts";
 import { stripProviderCredentialEnv, stripWorkspaceCredentialEnv } from "./credential-env.ts";
 import { GROK_INITIALIZE_META } from "./drivers/acp/grok-signals.ts";
 import { grokHome, grokSignedIn } from "./drivers/acp/grok.ts";
@@ -20,6 +21,8 @@ interface RpcReply { id?: unknown; result?: unknown; error?: { code?: unknown } 
 /** The billing reply (`{config, subscription_tier, …}`), or null when the account is signed out, the CLI has no billing
  * method, or it fails, stalls or answers something else. No session is opened and no prompt is sent. */
 export function readGrokUsage(cli: string, baseEnv: NodeJS.ProcessEnv, timeoutMs = GROK_USAGE_TIMEOUT_MS): Promise<unknown> {
+  // The agent reads configuration from its home before the ACP handshake, outside the bot box.
+  if (homeProgramsDistrusted()) return Promise.resolve(null);
   const env: NodeJS.ProcessEnv = { ...baseEnv, PATH: augmentedPath() };
   stripProviderCredentialEnv(env);
   stripWorkspaceCredentialEnv(env);
@@ -38,7 +41,7 @@ export function readGrokUsage(cli: string, baseEnv: NodeJS.ProcessEnv, timeoutMs
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      void killCliTree(child, 2_000).finally(() => resolve(value));
+      void killCliTree(child, 2_000).then(() => resolve(value), () => resolve(null));
     };
     const send = (id: number, name: string, params: Record<string, unknown>) => {
       child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method: name, params })}\n`);
@@ -72,6 +75,7 @@ export function readGrokUsage(cli: string, baseEnv: NodeJS.ProcessEnv, timeoutMs
             send(2, BILLING_METHODS[++method]!, {});
             continue;
           }
+          if (reply.error?.code === METHOD_NOT_FOUND) return finish({ unsupported: true });
           return finish(reply.error ? null : reply.result ?? null);
         }
       }

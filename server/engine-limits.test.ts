@@ -98,6 +98,12 @@ describe("usage limits a bot reads", () => {
     expect(read({ instances })[0]).toMatchObject({ status: "unsupported", windows: [] });
   });
 
+  it("reports failed billing as unknown with retry guidance", () => {
+    const instances = [instance("personal", "grokAgent", "Grok")];
+    const failed = row("personal", { driver: "grok", ok: false, error: "Try again later.", checkedAt: AT });
+    expect(read({ instances, report: report(failed) })).toMatchObject([{ status: "unknown", why: "Try again later.", windows: [] }]);
+  });
+
   it("omits a signed-out Grok subscription even with a cached report", () => {
     const instances = [instance("personal", "grokAgent", "Grok")];
     expect(read({ instances, status: () => ({ ...ready, authenticated: false }),
@@ -203,6 +209,18 @@ describe("the internal route", () => {
     });
     await call(run);
     expect(load).toHaveBeenCalledWith([expect.objectContaining({ id: "claude", driver: "claude" }), expect.objectContaining({ id: "antigravity", driver: "antigravity" })]);
+  });
+
+  it("only starts billing reads for visible, available subscriptions", async () => {
+    const ids = ["visible", "private", "out", "missing", "paid"];
+    const { run, load } = route({
+      instances: () => ids.map(id => instance(id, "grokAgent")),
+      configs: () => Object.fromEntries(ids.map(id => [id, { driver: "grokAgent", environment: id === "private"
+        ? { GROK_HOME: join(audienceHome(DATA, memberAudience("other")), ".grok") } : {} }])) as InstanceConfigMap,
+      status: id => id === "missing" ? undefined : id === "paid" ? { ...ready, billing: "metered" } : { ...ready, billing: undefined, authenticated: id !== "out" },
+    });
+    await call(run);
+    expect(load).toHaveBeenCalledWith([expect.objectContaining({ id: "visible" })]);
   });
 
   it("refuses a turn someone else started, without reading anything", async () => {
