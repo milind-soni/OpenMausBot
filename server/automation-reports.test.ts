@@ -1,10 +1,11 @@
 import { rmSync } from "node:fs";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ROUTINE_HANDOFF_WAIT, type RoutineRunReport } from "../shared/routines.ts";
 import "./server-line-packs.ts";
 import { clipRunOutput } from "./routine-lines.ts";
 import { automationContextText, createAutomationReports, newestAutomationLines, readRunReply, recoveredText, routineRunNeedsReview, routineRunPushLine } from "./automation-reports.ts";
+import { prepareWidgetPress, reopenCancelledPress } from "./chat-widgets.ts";
 import { DATA_DIR } from "./config.ts";
 import type { RoutineRun } from "./routines.ts";
 import { Store, type BotRecord, type Message } from "./store.ts";
@@ -635,6 +636,21 @@ describe("automation reports", () => {
     expect(f.store.messagesFor(f.main).filter((message) => message.kind === "options")).toHaveLength(1);
   });
 
+  it("keeps an earlier run's card copy in step after a later run reuses its conversation", () => {
+    const f = fixture();
+    const first = f.finished(null, "Inbox brief", { status: "running" });
+    const card = { title: "Update skill \"notes\"?", subtitle: "Keeps notes short.", options: ["Update", "Deny"], requestId: "skill-1", tool: "stage_skill" };
+    const original = f.store.appendMessage(first.threadId!, { role: "bot", kind: "options", card });
+    const copy = f.store.messagesFor(f.main).find((message) => message.card?.requestId === "skill-1")!;
+    f.runs.get(first.id)!.status = "completed";
+    const later = f.finished(null, "Inbox brief", { status: "running", threadId: first.threadId });
+    f.store.patchTask(f.bot.id, first.threadId!, { routineRunId: later.id });
+    f.store.patchMessage(first.threadId!, original.id, { card: { ...card, answered: "allow" } });
+    const updated = f.store.messagesFor(f.main).find((message) => message.id === copy.id);
+    expect(updated?.card).toEqual({ ...card, answered: "allow" });
+    expect(updated?.automation).not.toHaveProperty("needsYou");
+  });
+
   describe("widgets a run showed", () => {
     const widget = (name = "Pick a time") => ({ v: 1 as const, root: { type: "Card", title: name, children: [{ type: "Button", label: "8 PM", onClickAction: { type: "time", payload: {} } }] } as never });
     const show = (f: ReturnType<typeof fixture>, run: RoutineRun, title = "Pick a time", at?: number) =>
@@ -702,6 +718,123 @@ describe("automation reports", () => {
       f.store.patchMessage(f.main, copyId, { widget: { ...copy().widget!, settled } });
       f.store.patchMessage(run.threadId!, original.id, { text: "Pick later", widget: { ...widget("Pick later"), rev: 2 } });
       expect(copy()).toMatchObject({ text: "Pick a day", widget: { settled: { label: "8 PM" } } });
+    });
+
+    function queuedWidgets() {
+      const f = fixture();
+      f.busy.add(f.main);
+      const first = f.finished("First report.");
+      f.reports.runSettled(first, `turn-${first.id}`);
+      const later = f.finished(null, "Inbox brief", { threadId: first.threadId });
+      f.store.patchTask(f.bot.id, later.threadId!, { routineRunId: later.id });
+      const original = show(f, later);
+      f.reports.runSettled(later, `turn-${later.id}`);
+      expect(f.added()).toHaveLength(0);
+      f.busy.delete(f.main);
+      f.reports.flush();
+
+      const copies = () => f.added().filter((message) => message.automation?.copyOf === original.id);
+      expect(copies().map((copy) => copy.automation?.runId)).toEqual([first.id, later.id]);
+      return { f, later, original, copies };
+    }
+
+    const confirmation = (label: string) => ({
+      v: 1 as const,
+      root: { type: "Card", id: "card", confirm: { label, action: { type: "pick", payload: { label } } } },
+    });
+
+    it("reopens only the copy answered by the cancelled source press", () => {
+      const { f, later, original, copies } = queuedWidgets();
+      const thread = later.threadId!;
+      f.store.patchMessage(thread, original.id, { widget: confirmation("Monday") });
+      const [, independent] = copies();
+      const local = prepareWidgetPress(f.store, f.main, { messageId: independent.id, ref: "confirm", rev: 1 }, "local");
+      const source = prepareWidgetPress(f.store, thread, { messageId: original.id, ref: "confirm" }, "source");
+      if (!local.ok || !source.ok) throw new Error("expected both presses to be accepted");
+      local.settle("other");
+      source.settle("queued");
+      expect(copies().map((row) => row.widget?.settled?.queueId)).toEqual(["queued", "other"]);
+      reopenCancelledPress(f.store, thread, "queued");
+      expect(copies().map((row) => row.widget?.settled?.queueId)).toEqual([undefined, "other"]);
+      const [reopened] = copies();
+      expect(prepareWidgetPress(f.store, f.main, { messageId: reopened.id, ref: "confirm", rev: reopened.widget?.rev }, "again").ok).toBe(true);
+    });
+
+    it("does not settle replacement controls when an earlier press finishes", () => {
+      const { f, later, original, copies } = queuedWidgets();
+      f.store.patchMessage(later.threadId!, original.id, { widget: confirmation("Monday") });
+      const action = { messageId: copies()[0].id, ref: "confirm", rev: 1 };
+      const pending = prepareWidgetPress(f.store, f.main, action, "monday");
+      if (!pending.ok) throw new Error(pending.error);
+      expect(pending.settles).toBe(true);
+      f.store.patchMessage(later.threadId!, original.id, { widget: confirmation("Tuesday") });
+      pending.settle();
+      expect(copies()[0].widget?.settled).toBeUndefined();
+      expect(prepareWidgetPress(f.store, f.main, { ...action, rev: 2 }, "tuesday")).toMatchObject({ ok: true, label: "Tuesday" });
+    });
+
+    it("rejects a press on an older copy after independent edits reach the same revision", () => {
+      const { f, later, original, copies } = queuedWidgets();
+      const [older] = copies();
+      const press = { messageId: older.id, ref: "pick", rev: 1 };
+      const choice = (label: string) => ({
+        v: 1 as const, rev: 1,
+        root: { type: "Card", id: "card", children: [{ type: "Button", id: "pick", label, onClickAction: { type: label, payload: {} } }] },
+      });
+      f.store.patchMessage(f.main, older.id, { widget: choice("Monday") });
+      expect(prepareWidgetPress(f.store, f.main, press, undefined).ok).toBe(true);
+      f.store.patchMessage(later.threadId!, original.id, { widget: choice("Tuesday") });
+      expect(prepareWidgetPress(f.store, f.main, press, undefined)).toMatchObject({ ok: false, status: 409 });
+      expect(prepareWidgetPress(f.store, f.main, { ...press, rev: 2 }, undefined).ok).toBe(true);
+      expect(copies()[1].widget?.rev).toBe(1);
+    });
+
+    it.each([0, 1])("refreshes the other widget copy when writing copy %i fails", (index) => {
+      const { f, later, original, copies } = queuedWidgets();
+      const failedId = copies()[index]!.id;
+      const patch = f.store.patchMessage.bind(f.store);
+      const error = new Error("failed widget write");
+      const log = vi.spyOn(console, "error").mockImplementation(() => {});
+      const writer = vi.spyOn(f.store, "patchMessage").mockImplementation((...args) => {
+        if (args[1] === failedId) throw error;
+        return patch(...args);
+      });
+      try {
+        f.store.patchMessage(later.threadId!, original.id, { text: "Pick a day", widget: { ...widget("Pick a day"), rev: 1 } });
+        expect(copies()[1 - index]).toMatchObject({ text: "Pick a day", widget: { rev: 1 } });
+        expect(writer.mock.calls.filter(([thread]) => thread === f.main).map(([, id]) => id)).toEqual([copies()[1]!.id, copies()[0]!.id]);
+        expect(log).toHaveBeenCalledWith("store: change listener threw", error);
+      } finally {
+        writer.mockRestore();
+        log.mockRestore();
+      }
+    });
+
+    it("updates every unpressed copy of a widget when reports wait behind a busy chat", () => {
+      const { f, later, original, copies } = queuedWidgets();
+      f.store.patchMessage(later.threadId!, original.id, { text: "Pick a day", widget: { ...widget("Pick a day"), rev: 1 } });
+      expect(copies().map((copy) => copy.text)).toEqual(["Pick a day", "Pick a day"]);
+
+      const pressed = copies()[0]!;
+      const settled = { ref: "a", label: "8 PM", tone: "submit", at: 1 } as const;
+      f.store.patchMessage(f.main, pressed.id, { widget: { ...pressed.widget!, settled } });
+      f.store.patchMessage(later.threadId!, original.id, { text: "Pick later", widget: { ...widget("Pick later"), rev: 2 } });
+      expect(copies()).toMatchObject([
+        { text: "Pick a day", widget: { rev: 1, settled } },
+        { text: "Pick later", widget: { rev: 2 } },
+      ]);
+    });
+
+    it("keeps an earlier run's copy in step after a later run reuses its conversation", () => {
+      const f = fixture();
+      const run = f.finished("Done.");
+      const original = show(f, run);
+      f.reports.runSettled(run, `turn-${run.id}`);
+      const copyId = f.added()[1]!.id;
+      const later = f.finished(null, "Inbox brief", { status: "running", threadId: run.threadId });
+      f.store.patchTask(f.bot.id, run.threadId!, { routineRunId: later.id });
+      f.store.patchMessage(run.threadId!, original.id, { text: "Pick a day", widget: { ...widget("Pick a day"), rev: 1 } });
+      expect(f.store.messagesFor(f.main).find((message) => message.id === copyId)).toMatchObject({ text: "Pick a day", widget: { rev: 1 } });
     });
 
     it("keeps a run quiet that ends on NOTHING NEW even when it showed a card", () => {
