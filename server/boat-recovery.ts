@@ -647,6 +647,8 @@ export function createBoatRecovery(deps: BoatRecoveryDeps) {
    * provider still reports it asleep. `kept` says why not, for the operators' log. */
   async function neverWakes(owner: string, boxId: string, ctx: WakeTimeoutContext & { why: string }): Promise<WakeTimeoutOutcome> {
     if (!eligible(owner)) return kept("a team's shared computer is never set aside by itself");
+    // A new computer on a person's own provider key would be made, and paid, on their own account: never by itself.
+    if (boat.boatAccount(deps.cfg())?.included !== true) return kept("a computer on the person's own provider key is never replaced by itself for not waking");
     if (!autoReplace()) return kept("automatic replacement is off");
     if (unreadable) return kept("the record of earlier replacements could not be read");
     if (now() - noRoomAt < NO_ROOM_BACKOFF_MS) return kept("the plan had no room for a new computer in the last hours");
@@ -664,6 +666,9 @@ export function createBoatRecovery(deps: BoatRecoveryDeps) {
     if (!seen.identity || !(await boat.boatNameMatchesBot(owner, seen.identity.name))) return { kind: "gone" };
     if (READY.has(seen.identity.state)) return { kind: "answers" };
     if (!boat.SLEEPING_BOAT_STATES.has(seen.identity.state)) return kept(`the provider now reports it ${seen.identity.state}`);
+    // The relay's own brake, read last (an operator's switch, or many Clouds stuck at once): it is said on every computer read.
+    const box = await read(cfg, boxId);
+    if (box && typeof box === "object" && (box as { replace?: unknown }).replace === "hold") return kept("the Cloud's relay holds automatic replacements now");
     deps.log(`cloud computer ${owner}: ${boxId} did not wake (${ctx.why}); setting it aside for a new one`);
     const outcome = await setAside(owner, seen.identity, { wake: true, onReplacing: ctx.onReplacing });
     return outcome === "set-aside" || outcome === "deleted" || outcome === "deleting" ? { kind: "replaced" } : kept(`it was not set aside (${outcome})`);

@@ -45,6 +45,9 @@ describe("the one owner of a cloud computer's wakes and lifetime", () => {
     expect(await typed.wake("bot-a", ASLEEP, 1)).toMatchObject({ ok: false, verdict: { reason: "plan_hours", retryAt: "2027-01-01T00:00:00.000Z" }, error: expect.any(Error) });
     const older = make({ ready: async () => { throw refusal({ code: "limit_reached", reason: "hours_used" }); } });
     expect(await older.wake("bot-a", ASLEEP, 1)).toMatchObject({ ok: false, verdict: { reason: "plan_hours" } });
+    const held = make({ ready: async () => null, missOf: () => ({ ...STUCK, stateSince: 1_000, resume: { status: 409, code: "resume_in_progress", wake: { reason: "waking", retry: "soon", newComputerHelps: false, replace: "hold" } } }) });
+    await held.wake("bot-a", ASLEEP, 1);
+    expect(held.misses(BOX).at(-1)).toMatchObject({ reason: "still_stopping", stateSince: 1_000, hold: true });
     const unreachable = make({ ready: async () => { throw new TypeError("fetch failed"); } });
     expect(await unreachable.wake("bot-a", ASLEEP, 1)).toMatchObject({ ok: false, verdict: { reason: "provider_unavailable" }, detail: expect.stringContaining("fetch failed") });
   });

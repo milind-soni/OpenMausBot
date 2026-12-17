@@ -39,7 +39,8 @@ const SLEEPING = new Set(["archived", "archiving"]);
 
 interface Machine { id: string; state: string }
 /** One wait that did not wake the computer: when, and why. */
-export interface MissRecord { at: number; reason: WakeVerdict["reason"]; retry: WakeVerdict["retry"]; newComputerHelps: boolean; state: string | null }
+/** `stateSince`: since when the relay had seen that state, when it said; `hold`: the relay held replacements then. */
+export interface MissRecord { at: number; reason: WakeVerdict["reason"]; retry: WakeVerdict["retry"]; newComputerHelps: boolean; state: string | null; stateSince?: number; hold?: true }
 interface ComputerRecord { owner: string; boxId: string; startedAt?: number; firstSeen: number; touched: number; misses: MissRecord[] }
 
 export type WakeResult =
@@ -128,7 +129,8 @@ export function createCloudComputerLifecycle(deps: CloudComputerLifecycleDeps) {
     const miss = missOf(machine.id, since);
     const verdict = error !== undefined ? verdictOfAnswer(errorAnswer(error)) : verdictOfMiss(miss);
     const entry = recordOf(owner, machine.id);
-    entry.misses = [...entry.misses, { at: now(), reason: verdict.reason, retry: verdict.retry, newComputerHelps: verdict.newComputerHelps, state: miss?.state ?? null }].slice(-MISSES_KEPT);
+    entry.misses = [...entry.misses, { at: now(), reason: verdict.reason, retry: verdict.retry, newComputerHelps: verdict.newComputerHelps, state: miss?.state ?? null,
+      ...(miss?.stateSince !== undefined ? { stateSince: miss.stateSince } : {}), ...(verdict.replace === "hold" ? { hold: true as const } : {}) }].slice(-MISSES_KEPT);
     save();
     const detail = `${describeVerdict(verdict)}: ${error !== undefined && !miss ? errorAnswer(error).message : describeWakeMiss(miss)}`;
     return { ok: false, verdict, detail, miss, ...(error !== undefined ? { error } : {}) };

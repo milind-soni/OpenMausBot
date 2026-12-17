@@ -147,15 +147,15 @@ describe("a cloud computer that keeps not waking", () => {
     const old = rows[0]!;
     const name = old.name;
 
-    // Stopped by the server, then stuck stopping at the provider. Three earlier waits that did not wake it, the first
-    // forty minutes ago, are on record when the server comes back, with the routine known to use the computer.
+    // Stopped by the server, then stuck stopping at the provider. Three earlier waits that found it stuck in the same stop,
+    // the first seventy minutes ago, are on record when the server comes back, with the routine known to use the computer.
     await waitForExit(child!, { signal: "SIGTERM" });
     child = null;
     old.state = "archiving";
     old.stuck = true;
-    const now = Date.now(), miss = (ago: number) => ({ at: now - ago, reason: "still_stopping", retry: "later", newComputerHelps: false, state: "archiving" });
+    const now = Date.now(), miss = (ago: number) => ({ at: now - ago, reason: "still_stopping", retry: "later", newComputerHelps: false, state: "archiving", stateSince: now - 2 * 60 * MINUTE });
     writeFileSync(join(data, "cloud-computer-lifecycle.json"), JSON.stringify([{ owner: bot.id, boxId: old.id, firstSeen: now - 2 * 60 * MINUTE, touched: now,
-      startedAt: now - 2 * 60 * MINUTE, misses: [miss(40 * MINUTE), miss(25 * MINUTE), miss(10 * MINUTE)] }]));
+      startedAt: now - 2 * 60 * MINUTE, misses: [miss(70 * MINUTE), miss(40 * MINUTE), miss(10 * MINUTE)] }]));
     writeFileSync(join(data, "routine-computers.json"), JSON.stringify([routine.id]));
     await launch();
     const before = calls.length;
@@ -182,6 +182,6 @@ describe("a cloud computer that keeps not waking", () => {
     // The replacement is on record, marked as one for a computer that never woke.
     const replacements = JSON.parse(readFileSync(join(data, "boat-replacements.json"), "utf8")) as { boxId: string; wake?: boolean; setAside?: { newBoxId?: string } }[];
     expect(replacements).toEqual([expect.objectContaining({ boxId: old.id, wake: true, setAside: expect.objectContaining({ newBoxId: rows[1]!.id }) })]);
-    expect(output).toMatch(new RegExp(`keeps not waking: set aside for a new computer: it stayed down \\(still_stopping\\) 3 times in a row over \\d+ minutes`));
+    expect(output).toMatch(/keeps not waking: set aside for a new computer: it stayed stuck stopping 3 times in a row over \d+ minutes/);
   }, 180_000);
 });

@@ -1,32 +1,36 @@
 // Whether a bot's cloud computer that keeps not waking should be replaced by itself, read from the waits the lifecycle
 // owner recorded for it (cloud-computer-lifecycle.ts: each with its typed reason, kept across restarts). The replacement
-// itself, its limits and every guard on the computer are the recovery's (boat-recovery.ts neverWakes): stopped, renamed
-// and kept with its files, its place at once freed at the relay, and the bot given a new computer.
+// itself, its limits and every guard on the computer are the recovery's (boat-recovery.ts neverWakes): stopped, renamed and
+// set aside with its files for DEAD_COMPUTER.setAsideKeepMs (seven days, then deleted by the recovery's sweep), its place at
+// once freed at the relay, and the bot given a new computer. Only the plan's included computers: never one on a person's
+// own provider key, where a new computer would be made on their own account.
 //
 // Replaced:
-// - at once, when the last wait's reason says this computer as it is never wakes and a new one would (the relay's
-//   cannot-wake on a refusal about the computer itself, or its kept data expired at the provider);
-// - after WAKE_HEAL.misses waits in a row that found it still stopping or asleep (nothing refused it: it just never came
-//   up), spread over at least WAKE_HEAL.spanMs, so one routine's own few tries are not enough.
-// Never replaced, whatever came before: a last wait that failed for the plan, the account or the service (a limit, a
-// refusal of the key or subscription, a relay or provider that did not answer), a computer that is gone (the next start
-// makes one) or broken (the broken-computer recovery's), and any of it while another of this Cloud's computers also did
-// not wake lately: several at once is the provider's trouble, which a new computer would not fix and which must not use up
-// the plan's creates.
+// - at once, when the last wait's typed reason from the relay says this computer as it is never wakes and a new one would
+//   (`newComputerHelps`: its cannot-wake on a refusal about the computer itself, or its kept data expired);
+// - after WAKE_HEAL.misses waits in a row that found it stuck stopping (`archiving` the whole wait, its take-back resume
+//   refused or ignored), spread over at least WAKE_HEAL.spanMs, and, where the relay says since when it has been so
+//   (`stateSince`), with that unchanged across them: a computer that never left its stop.
+// Never counted: a wait that ended while the provider was working on it ("resume in progress", "not ready yet", asleep with
+// its resumes taken): a slow provider is not a stuck computer. Never replaced: a last wait that failed for the plan, the
+// account or the service (a limit, a refused key or subscription, a relay or provider that did not answer), a computer gone
+// (the next start makes one) or broken (the broken-computer recovery's), while the relay holds replacements (`replace:
+// "hold"`: an operator's switch, or many Clouds stuck at once), and while another of this Cloud's computers also did not
+// wake lately: the provider's trouble, which a new computer would not fix and which must not use up the plan's creates.
 import type { MissRecord } from "./host/cloud-computer-lifecycle.ts";
 
 const MINUTE_MS = 60_000;
 export const WAKE_HEAL = {
-  /** Waits in a row that found the computer still stopping or asleep. */
+  /** Waits in a row that found the computer stuck stopping. */
   misses: 3,
-  /** From the first of them to the last, at least: a routine's tries (5, 12 and 20 minutes after its time) span 15. */
-  spanMs: 30 * MINUTE_MS,
+  /** From the first of them to the last, at least: an hourly routine's three occurrences. */
+  spanMs: 60 * MINUTE_MS,
   /** Another computer of this Cloud that did not wake within this long: none is replaced. */
   outageMs: 30 * MINUTE_MS,
 } as const;
 
-/** Nothing refused it: it just did not come up. */
-const STAYED_DOWN = new Set<MissRecord["reason"]>(["still_stopping", "still_asleep", "not_ready_yet", "waking"]);
+/** It never left its stop: nothing was working on it. */
+const STUCK = new Set<MissRecord["reason"]>(["still_stopping"]);
 /** The computer itself never wakes as it is, and a new one would (the relay sets `newComputerHelps` only then). */
 const NEVER_AS_IT_IS = new Set<MissRecord["reason"]>(["cannot_wake", "snapshot_expired"]);
 
@@ -37,18 +41,21 @@ export type WakeHealDecision = { replace: true; why: string } | { replace: false
 export function shouldReplace(misses: readonly MissRecord[], othersMissedAt: readonly number[], now: number): WakeHealDecision {
   const last = misses.at(-1);
   if (!last) return { replace: false, why: "no wait has failed to wake it" };
+  if (last.hold) return { replace: false, why: "the Cloud's relay holds automatic replacements now" };
   if (othersMissedAt.some((at) => now - at < WAKE_HEAL.outageMs)) {
     return { replace: false, why: `another of this Cloud's computers also did not wake in the last ${WAKE_HEAL.outageMs / MINUTE_MS} minutes` };
   }
   if (NEVER_AS_IT_IS.has(last.reason) && last.newComputerHelps) return { replace: true, why: `${last.reason}: it does not wake as it is, and a new computer would` };
-  if (!STAYED_DOWN.has(last.reason)) return { replace: false, why: `its last wait failed for a reason a new computer would not fix (${last.reason})` };
+  if (!STUCK.has(last.reason)) return { replace: false, why: `its last wait did not find it stuck stopping (${last.reason})` };
+  // The waits in a row that found it stuck in the same stop: one whose relay-seen start of that state moved is a new stop.
   let first = misses.length - 1;
-  while (first > 0 && STAYED_DOWN.has(misses[first - 1]!.reason)) first -= 1;
+  while (first > 0 && STUCK.has(misses[first - 1]!.reason) && !misses[first - 1]!.hold
+    && (misses[first - 1]!.stateSince === undefined || last.stateSince === undefined || misses[first - 1]!.stateSince === last.stateSince)) first -= 1;
   const run = misses.slice(first), span = last.at - run[0]!.at, minutes = Math.round(span / MINUTE_MS);
-  if (run.length >= WAKE_HEAL.misses && span >= WAKE_HEAL.spanMs) return { replace: true, why: `it stayed down (${last.reason}) ${run.length} times in a row over ${minutes} minutes` };
+  if (run.length >= WAKE_HEAL.misses && span >= WAKE_HEAL.spanMs) return { replace: true, why: `it stayed stuck stopping ${run.length} times in a row over ${minutes} minutes` };
   return { replace: false, why: run.length < WAKE_HEAL.misses
-    ? `it stayed down (${last.reason}) ${run.length} of the ${WAKE_HEAL.misses} times in a row before it is replaced`
-    : `it stayed down ${run.length} times in a row, but over ${minutes} of the ${WAKE_HEAL.spanMs / MINUTE_MS} minutes before it is replaced` };
+    ? `it stayed stuck stopping ${run.length} of the ${WAKE_HEAL.misses} times in a row before it is replaced`
+    : `it stayed stuck stopping ${run.length} times in a row, but over ${minutes} of the ${WAKE_HEAL.spanMs / MINUTE_MS} minutes before it is replaced` };
 }
 
 /** What became of a look at a computer that keeps not waking. `next`: look the owner's computer up again and go on with

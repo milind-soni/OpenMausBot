@@ -36,6 +36,8 @@ const keyedCreates = new Map<string, Box>();
 let createFailures = 0;
 /** Computers the relay was told are set aside. */
 const asideAt = new Set<string>();
+/** The relay holds every app's automatic replacements (`replace: "hold"` on computer reads). */
+let replaceHold = false;
 /** Only the person's Replace computer, and a broken computer the provider will not stop, may send a DELETE. */
 let deletesAllowed = false;
 const teamOwners = new Set<string>();
@@ -84,7 +86,7 @@ beforeAll(async () => {
       const action = match[2];
       if (!action && method === "GET") {
         const status = boxReadStatus.get(box.id) ?? 200;
-        return status === 200 ? send(res, 200, { ok: true, box }) : send(res, status, { ok: false, code: "upstream_unavailable" });
+        return status === 200 ? send(res, 200, { ok: true, box: replaceHold ? { ...box, replace: "hold" } : box }) : send(res, status, { ok: false, code: "upstream_unavailable" });
       }
       if (!action && method === "PATCH") {
         if (renameRefused.has(box.id)) return send(res, 409, { ok: false, code: "invalid_state", message: "The computer is still archiving." });
@@ -181,7 +183,7 @@ beforeEach(async () => {
   boxes = []; requests = []; commandStatus = new Map(); boxReadStatus = new Map(); listStatus = 200; deleteCompletes = true; resumeAnswers = new Set();
   pendingDeletes.clear();
   deleteDelayMs = 0; autoOn = true; deleteSpans.length = 0; teamOwners.clear(); watched.clear(); stopRefused = new Set(); deletesAllowed = false;
-  renameRefused = new Set(); keyedCreates.clear(); createFailures = 0; working.clear(); asideAt.clear();
+  renameRefused = new Set(); keyedCreates.clear(); createFailures = 0; working.clear(); asideAt.clear(); replaceHold = false;
   at += 24 * 60 * 60_000;
   file = join(mkdtempSync(join(tmpdir(), "omb-repl-")), "boat-replacements.json");
   await load();
@@ -895,6 +897,19 @@ describe("a cloud computer that never wakes", () => {
     await expect(recovery.neverWakes(asking.botId, asking.box.id, { why: WHY, turn: { threadId: "thread-1", generation: "g1" } })).resolves.toEqual({ kind: "replaced" });
     expect(stops()).toHaveLength(1);
     expect(creates()).toHaveLength(1);
+  });
+
+  it("is never replaced on a person's own provider key, nor while the relay holds replacements", async () => {
+    const own = recoveryModule.createBoatRecovery({ cfg: () => ({ box: { token: "box_personal_key" } }) as AppConfig, tell: () => {}, log: () => {}, file: `${file}.own`, now, health,
+      pollMs: 5, autoReplace: () => true, stalled: () => false });
+    const mine = await botWith("archiving");
+    await expect(own.neverWakes(mine.botId, mine.box.id, { why: WHY })).resolves.toEqual({ kind: "kept", why: "a computer on the person's own provider key is never replaced by itself for not waking" });
+    own.close();
+    replaceHold = true;
+    const held = await botWith("archiving");
+    await expect(recovery.neverWakes(held.botId, held.box.id, { why: WHY })).resolves.toEqual({ kind: "kept", why: "the Cloud's relay holds automatic replacements now" });
+    expect(stops()).toHaveLength(0);
+    expect(creates()).toHaveLength(0);
   });
 
   it("is left as it is when it is awake after all, or gone", async () => {
