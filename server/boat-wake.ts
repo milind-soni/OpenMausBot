@@ -34,6 +34,8 @@ export interface WakeMiss {
   /** Resumes sent in this wait (`takeBack`: one for a computer still `archiving`), and the last one's answer. */
   resumes: number;
   takeBack?: true;
+  /** The provider accepted one of this wait's resumes (2xx): the computer was not left as it was. */
+  accepted?: true;
   resume?: WakeAnswer;
   /** The wait ended on an error, not its budget: the relay's or the provider's refusal, or no answer at all. */
   error?: WakeAnswer & { message: string };
@@ -144,7 +146,7 @@ export async function waitForReady(deps: WaitForReadyDeps, boxId: string, budget
     miss.resume = {};
     const resumed = await deps.read(`/sandboxes/${boxId}/resume`, { method: "POST", signal: untilDeadline() });
     miss.resume = wakeAnswerOf(resumed.status, resumed.body);
-    if (resumed.ok) resumeFailure = null;
+    if (resumed.ok) { resumeFailure = null; miss.accepted = true; }
     else if (resumed.status !== 409 && !takeBack) {
       // The refusal carries this resume's own answer, so whoever reads the error gets its typed reason (boat-wake-reason.ts).
       const refusal = Object.assign(deps.refusal(resumed.status, resumed.body), { wakeAnswer: miss.resume });

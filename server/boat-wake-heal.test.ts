@@ -25,6 +25,14 @@ describe("when a computer that keeps not waking is replaced", () => {
     }
   });
 
+  it("never counts a wait in which the provider accepted a resume, whatever stateSince an older relay still says", () => {
+    const since = { stateSince: -5 * MINUTE };
+    expect(shouldReplace([stuck(0, since), stuck(30 * MINUTE, { ...since, resumed: true }), stuck(70 * MINUTE, since)], [], 71 * MINUTE))
+      .toMatchObject({ replace: false, why: expect.stringContaining("1 of the 3") });
+    expect(shouldReplace([stuck(0, since), stuck(30 * MINUTE, since), stuck(70 * MINUTE, { ...since, resumed: true })], [], 71 * MINUTE))
+      .toMatchObject({ replace: false, why: expect.stringContaining("a resume was accepted") });
+  });
+
   it("counts a run only while the relay says the computer never left the same stop", () => {
     const since = (at: number) => ({ stateSince: at });
     expect(shouldReplace([stuck(0, since(-5 * MINUTE)), stuck(30 * MINUTE, since(-5 * MINUTE)), stuck(70 * MINUTE, since(-5 * MINUTE))], [], 71 * MINUTE)).toMatchObject({ replace: true });
