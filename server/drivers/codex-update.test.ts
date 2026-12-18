@@ -74,3 +74,11 @@ it("quotes the app's folder and package for the shell that runs the copied comma
     "npm install -g --prefix '/home/o'\\''neil/My Data/tools/npm' --loglevel=error --include=optional '--allow-scripts=@openai/codex' '@openai/codex@0.172.0'",
   );
 });
+
+it("quotes low double quotes in Windows Codex install paths as PowerShell literals", () => {
+  expect(codexAppCopyUpdateCommand("0.172.0", "C:\\Data„Files", "win32")).toContain("--prefix 'C:\\Data„Files'");
+});
+
+it("preserves smart single quotes in Windows PowerShell literal paths", () => {
+  expect(codexAppCopyUpdateCommand("0.172.0", "C:\\$data\\a‘b’c‚d‛e", "win32")).toContain("--prefix 'C:\\$data\\a‘‘b’’c‚‚d‛‛e'");
+});
