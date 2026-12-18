@@ -227,6 +227,12 @@ describe("what the app may do", () => {
     ["POST", "/api/mcp/servers/warehouse/sign-in"],
     ["GET", "/api/mcp/servers/warehouse/sign-in/0f8e7d6c-5b4a-4392-8170-6f5e4d3c2b1a"],
     ["POST", "/api/mcp/servers/warehouse/sign-in/0f8e7d6c-5b4a-4392-8170-6f5e4d3c2b1a"],
+    ["GET", "/api/webhooks"],
+    ["POST", "/api/webhooks"],
+    ["PATCH", "/api/webhooks/wh_1"],
+    ["DELETE", "/api/webhooks/wh_1"],
+    ["POST", "/api/webhooks/wh_1/test"],
+    ["POST", "/api/webhooks/wh_1/rotate"],
     ["GET", "/api/calendar-calls"],
     ["POST", "/api/calendar-calls"],
     ["PATCH", "/api/calendar-calls/call_1"],
@@ -315,8 +321,8 @@ describe("what it may not", () => {
       ["GET", "/api/devices"],
       ["GET", "/api/companion"],
       ["POST", "/api/local-computer/start"],
-      ["POST", "/api/webhooks"],
-      ["POST", "/api/webhooks/wh_1/rotate"],
+      ["GET", "/api/webhooks/wh_1/address"],
+      ["GET", "/api/webhooks/wh_1"],
       ["DELETE", "/api/connectors/gmail"],
       ["POST", "/api/teams/import"],
     ] as Array<[string, string]>) {
@@ -391,10 +397,11 @@ describe("what it may not", () => {
     }
   });
 
-  it("still keeps webhooks, devices, SQL, dashboards, skill text, memory deletes and host settings on the computer", () => {
+  it("still keeps a webhook's stored address, devices, SQL, dashboards, skill text, memory deletes and host settings on the computer", () => {
     for (const [method, path] of [
-      ["GET", "/api/webhooks"],
-      ["POST", "/api/webhooks"],
+      ["GET", "/api/webhooks/wh_1/address"],
+      ["PUT", "/api/webhooks/wh_1"],
+      ["POST", "/api/webhooks/wh_1/verify"],
       ["DELETE", "/api/companion/devices/dev_1"],
       ["POST", "/api/bots/bot_123/data/run"],
       ["PATCH", "/api/local-apps/la_abcdefghijklmnop"],

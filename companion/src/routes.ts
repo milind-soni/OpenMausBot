@@ -387,7 +387,6 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   // dropped.
   { method: "POST", path: /^\/api\/presence\/active$/ },
 
-  // Webhook management stays denied below.
   { method: "GET", path: /^\/api\/routines$/ },
   { method: "POST", path: /^\/api\/routines$/ },
   { method: "PATCH", path: /^\/api\/routines\/[\w-]+$/ },
@@ -406,6 +405,14 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "POST", path: /^\/api\/calendar-calls$/ },
   { method: "PATCH", path: /^\/api\/calendar-calls\/[\w-]+$/ },
   { method: "DELETE", path: /^\/api\/calendar-calls\/[\w-]+$/ },
+  // Webhooks, as the owner has them in the desktop's own editor: list, make one, pause or edit, test, replace the address
+  // and delete. The handler takes only that editor's fields from a paired phone. Making one or replacing its address
+  // answers with the address once; the stored address (GET /api/webhooks/:id/address) stays on the computer.
+  { method: "GET", path: /^\/api\/webhooks$/ },
+  { method: "POST", path: /^\/api\/webhooks$/ },
+  { method: "PATCH", path: /^\/api\/webhooks\/[\w-]+$/ },
+  { method: "DELETE", path: /^\/api\/webhooks\/[\w-]+$/ },
+  { method: "POST", path: /^\/api\/webhooks\/[\w-]+\/(?:test|rotate)$/ },
   // App-event automations: list, make one, pause or resume, edit, test and delete, as routines above. The handler offers
   // only apps the chosen bot may use; the events list holds app and event names, account aliases and config field names.
   // Resyncing every automation with the connected-apps service stays on the computer.
@@ -459,7 +466,7 @@ const EXPLAINED: ReadonlyArray<{ path: RegExp; error: string }> = [
   { path: /^\/api\/config$/, error: "this setting is changed on your computer" },
   { path: /^\/api\/local-computer(\/|$)/, error: "the Local VM is set up on your computer" },
   {
-    // Creating one exposes an endpoint to the internet.
+    // The stored address holds its secret: the computer shows it, a phone sees it only when it is made or replaced.
     path: /^\/api\/webhooks(\/|$)/,
     error: "webhooks are set up on your computer",
   },

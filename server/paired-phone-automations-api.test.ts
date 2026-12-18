@@ -66,4 +66,37 @@ describe("automations from a phone on a desktop pairing", () => {
     expect(refused).toEqual(await owner("POST", "/api/app-triggers", draft));
     expect((await owner("GET", "/api/app-triggers")).body.triggers).toEqual([]);
   });
+
+  it("makes, changes, tests, readdresses and deletes a webhook with the desktop editor's fields only", async () => {
+    const bot = (await owner("POST", "/api/bots", { name: "Hooks" })).body.bot;
+    const room = (await owner("POST", "/api/groups", { name: "Ops", memberIds: [bot.id] })).body.group;
+    const draft = { name: "Deploys", prompt: "Summarize the deploy", botId: bot.id, runOn: "maus", enabled: true, verificationPending: false, eventTypes: ["push"], maxPendingRuns: 3 };
+    const made = await phone("POST", "/api/webhooks", draft);
+    expect(made.status, made.text).toBe(201);
+    expect(made.body.webhook).toMatchObject({ name: "Deploys", botId: bot.id, eventTypes: ["push"], maxPendingRuns: 3 });
+    expect(made.body.credential.url).toBe(`${made.body.credential.endpointUrl}/${encodeURIComponent(made.body.credential.secret)}`);
+    const id = made.body.webhook.id;
+
+    const listed = await phone("GET", "/api/webhooks");
+    expect(listed.body.webhooks.map((one: { id: string }) => one.id)).toEqual([id]);
+    expect(listed.text).not.toContain(made.body.credential.secret);
+
+    for (const extra of [{ groupId: room.id }, { payloadFilter: { path: "ref", equals: "main" } }, { delivery: "post" }, { sameConversation: true }]) {
+      expect((await phone("POST", "/api/webhooks", { ...draft, ...extra })).status, JSON.stringify(extra)).toBe(403);
+      expect((await phone("PATCH", `/api/webhooks/${id}`, extra)).status, JSON.stringify(extra)).toBe(403);
+    }
+    expect((await owner("GET", "/api/webhooks")).body.webhooks).toHaveLength(1);
+
+    const paused = await phone("PATCH", `/api/webhooks/${id}`, { enabled: false, verificationPending: false });
+    expect(paused.status, paused.text).toBe(200);
+    expect(paused.body.webhook.enabled).toBe(false);
+    expect((await phone("POST", `/api/webhooks/${id}/test`, { event: "openmaus.test", message: "hi" })).status).toBe(202);
+    const rotated = await phone("POST", `/api/webhooks/${id}/rotate`);
+    expect(rotated.status, rotated.text).toBe(200);
+    expect(rotated.body.credential.secret).not.toBe(made.body.credential.secret);
+    expect(denyReason({ method: "GET", path: `/api/webhooks/${id}/address`, authenticated: true })?.status).toBe(403);
+
+    expect((await phone("DELETE", `/api/webhooks/${id}`)).status).toBe(200);
+    expect((await owner("GET", "/api/webhooks")).body.webhooks).toEqual([]);
+  });
 });
