@@ -19,6 +19,7 @@ import { requiredScope, resolveRequestAuth, serviceAllowed, type RequestAuth } f
 import { SessionRegistry } from "../sessions.ts";
 import { makeFakeDriver } from "../testing/fake-driver.ts";
 import { appUpdateLock } from "../cli-updates.ts";
+import { officialModels } from "../agent-endpoint-models.ts";
 import { createInstanceRoutes, type InstanceRouteDeps } from "./instances.ts";
 import { dispatchRoutes } from "./table.ts";
 
@@ -882,5 +883,31 @@ describe("a CLI path the bots' sandbox cannot see", () => {
     expect(persisted.at(-1)).toMatchObject({ a: { driver: "fake", config: { cli: join(DATA_DIR, "tools", "standalone", "grok", "grok") } } });
     await call("PATCH", "/api/instances/a", { cli: "" });
     expect(persisted.at(-1)).toMatchObject({ a: { driver: "fake" } });
+  });
+});
+
+describe("refresh-models for an official endpoint spelling", () => {
+  it.each([true, false])("restores the standard catalog over a stored list (Codex=%s)", async (codex) => {
+    const persisted: any[] = [];
+    const entry = codex
+      ? { driver: "codex", config: { endpoint: { url: "https://api.openai.com/v1/", models: ["old"] } }, environment: { OPENMAUSBOT_CODEX_API_KEY: "fixture-secret" } }
+      : { driver: "claudeAgent", config: { endpointModels: ["old"] }, environment: { ANTHROPIC_BASE_URL: "https://api.anthropic.com/", ANTHROPIC_API_KEY: "fixture-secret" } };
+    const { call } = await serve({
+      cfg: { instances: { a: entry } } as unknown as AppConfig,
+      registry: {
+        get: () => undefined,
+        refreshModels: async () => true,
+        installRuntime: async () => false,
+        cliTarget: () => undefined,
+        forgetSnapshots: () => {},
+        onWrongCli: () => {},
+      } as unknown as InstanceRouteDeps["registry"],
+      persistProviderInstance: async (_id: string, instances: unknown) => { persisted.push(structuredClone(instances)); },
+    });
+    await call("POST", "/api/instances/a/refresh-models", {});
+    expect(persisted).toHaveLength(1);
+    const models = codex ? persisted[0].a.config.endpoint.models : persisted[0].a.config.endpointModels;
+    expect(models).toEqual(officialModels(codex));
+    expect(models).not.toContain("old");
   });
 });

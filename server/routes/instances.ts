@@ -1,4 +1,4 @@
-import { agentEndpointAddress, discoverAgentEndpointModels, hasExplicitModel, isGatewayEndpoint } from "../agent-endpoint-models.ts";
+import { agentEndpointAddress, discoverAgentEndpointModels, hasExplicitModel } from "../agent-endpoint-models.ts";
 import { codexEndpointSchema, codexEndpointUpdateSchema, newCodexEndpoint, updateCodexEndpoint, withCodexEndpointInfo, isCodexEndpoint } from "../codex-endpoints.ts";
 import { userError, userErrorFields } from "../user-errors.ts";
 import { signInReasonOf } from "../../shared/sign-in-outcome.ts";
@@ -451,7 +451,7 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
         }
         if (action === "refresh-models") {
           const endpoint = persistableInstanceConfigs(cfg)[instanceId];
-          if (endpoint && (isClaudeEndpoint(endpoint) || isCodexEndpoint(endpoint)) && isGatewayEndpoint(endpoint) && !hasExplicitModel(endpoint)) {
+          if (endpoint && (isClaudeEndpoint(endpoint) || isCodexEndpoint(endpoint)) && !hasExplicitModel(endpoint)) {
             if (providerConfigBusy.get()) return json(res, 409, { error: "provider settings are already being updated" });
             providerConfigBusy.set(true);
             try {

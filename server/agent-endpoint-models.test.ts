@@ -126,6 +126,8 @@ it.each([
   expect(isGatewayEndpoint(entry)).toBe(false);
   await discoverAgentEndpointModels(entry, request);
   expect(request).not.toHaveBeenCalled();
+  const models = codex ? (entry.config as any).endpoint.models : (entry.config as any).endpointModels;
+  expect(models).toEqual(officialModels(codex as boolean));
 });
 it.each([
   [true, "https://gateway.example/v1"],
@@ -133,6 +135,10 @@ it.each([
   [true, "https://api.openai.com:8443/v1"],
   [true, "https://api.openai.com/v1/models"],
   [false, "https://api.anthropic.com/v1"],
+  [true, "https://api.openai.com/v1?"],
+  [true, "https://api.openai.com/v1#"],
+  [false, "https://api.anthropic.com?"],
+  [false, "https://api.anthropic.com#"],
   [true, "not a url"],
 ])("still treats a non-official address as a gateway (Codex=%s, %s)", (codex, url) => {
   expect(isGatewayEndpoint(endpoint(codex as boolean, url as string))).toBe(true);

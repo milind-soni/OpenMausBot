@@ -24,7 +24,7 @@ export function isGatewayEndpoint(entry: InstanceConfig): boolean {
     const official = new URL(OFFICIAL_URL[entry.driver === "codex" ? "codex" : "claude"]);
     const path = url.pathname.replace(/\/+$/, "");
     return url.protocol !== official.protocol || url.hostname !== official.hostname || url.port !== official.port
-      || path !== official.pathname.replace(/\/+$/, "") || Boolean(url.username || url.password || url.search || url.hash);
+      || path !== official.pathname.replace(/\/+$/, "") || Boolean(url.username || url.password || /[?#]/.test(url.href));
   } catch {
     return true;
   }
