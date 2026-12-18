@@ -13,6 +13,7 @@ import {
   keepAuthConfigPick,
   listConnectedAccounts,
   MAX_CONNECTED_ACCOUNT_PAGES,
+  isPersonalKey,
   noAuthConfigReason,
   projectHeaders,
   refusedAuthConfigReason,
@@ -921,6 +922,7 @@ export async function authorizeService(cfg: AppConfig, slug: string, requestedAl
     const fresh = await sessionForToolkit(cfg, toolkit, { fresh: true });
     if (!fresh.choice) {
       if (fresh.readError) throw new Error(`Composio auth configs: ${fresh.readError}`);
+      if (isPersonalKey(apiKey)) throw inputError(`Your Composio key is personal (uak_), so it uses no project auth configs and ${toolkit} needs none: Composio For You signs in with its own apps. No auth config to create — check that your personal key's permissions cover this toolkit, then click Connect again.`);
       throw inputError(noAuthConfigReason(toolkit));
     }
     res = await link(fresh.session.session_id);
