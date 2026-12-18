@@ -6,7 +6,7 @@ import { z } from "zod";
 
 import { MAX_DECIDER_TIMEOUT_MS, MIN_DECIDER_TIMEOUT_MS } from "../../shared/decider-timeouts.ts";
 import { IMAGE_COMPLEXITIES, IMAGE_PROVIDERS } from "../../shared/image-generation.ts";
-import { EFFORT_LEVELS } from "../../shared/wire.ts";
+import { GLOBAL_EFFORT_LEVELS } from "../../shared/wire.ts";
 import { DEFAULT_WINDOW_MINUTES } from "../cache-keepwarm.ts";
 import { botsTowardLimit } from "../../shared/bot-limit.ts";
 import { parseSocks5Proxy } from "../browser/egress/policy.ts";
@@ -100,7 +100,7 @@ export function configEntries(deps: Pick<RegistryDeps, "cfg" | "saveConfig" | "b
     }),
     section({
       id: "bots.newBotEffort", label: "Effort for new bots", help: "The reasoning effort a new bot starts with when its model names none; null uses the engine's own.", where: "new-bots",
-      synonyms: ["effort", "reasoning", "new bots", "thinking"], value: z.enum(EFFORT_LEVELS).nullable(), allowed: `${EFFORT_LEVELS.join(", ")}, or null`,
+      synonyms: ["effort", "reasoning", "new bots", "thinking"], value: z.enum(GLOBAL_EFFORT_LEVELS).nullable(), allowed: `${GLOBAL_EFFORT_LEVELS.join(", ")}, or null`,
       current: () => cfg().newBots?.effort ?? null, patch: (effort) => ({ newBots: { effort } }),
     }),
     section({
