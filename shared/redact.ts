@@ -107,24 +107,30 @@ function pemEdits(text: string, openEnd: boolean): Edit[] {
   return edits;
 }
 
-/** Merge the edits and apply them in a single pass. Overlapping value spans
- * become one, so the whole union is masked and no opening around an inner
- * token stands; a private key block takes precedence (a span that crosses it
- * is dropped, since the block's own mask covers its body); spans that merely
- * touch merge too, and touching secrets are still all masked. */
+/** Merge the edits and apply them in a single pass. The patterns run in the
+ * same priority order the sequential passes did, and the first pattern whose
+ * span covers a secret wins: a later pattern's span that overlaps an earlier
+ * kept span is dropped whole, so its looser value class cannot swallow text
+ * (a trailing sentence period, say) the earlier pass left standing. Spans
+ * that merely touch still merge, and a private key block takes precedence (a
+ * span that crosses it is dropped, since the block's own mask covers its
+ * body). */
 function applyEdits(text: string, edits: Edit[]): string {
   const pem = edits.filter((e) => e.replacement !== undefined);
-  const sorted = edits
-    .filter((e) => e.replacement === undefined)
-    .map((e) => [e.start, e.end] as [number, number])
-    .sort((a, b) => a[0] - b[0]);
+  const kept: Array<[number, number]> = [];
+  for (const e of edits) {
+    if (e.replacement !== undefined) continue;
+    if (kept.some(([start, end]) => e.start < end && e.end > start)) continue;
+    kept.push([e.start, e.end]);
+  }
+  kept.sort((a, b) => a[0] - b[0]);
   const merged: Array<[number, number]> = [];
-  for (const [start, end] of sorted) {
+  for (const [start, end] of kept) {
     const last = merged[merged.length - 1];
     if (last && start <= last[1]) last[1] = Math.max(last[1], end);
     else merged.push([start, end]);
   }
-  const kept = merged.filter(([start, end]) => !pem.some((p) => start < p.end && end > p.start));
+  const spans = merged.filter(([start, end]) => !pem.some((p) => start < p.end && end > p.start));
   let out = "", at = 0;
   for (const e of [...pem, ...kept.map(([start, end]): Edit => ({ start, end }))].sort((a, b) => a.start - b.start)) {
     out += text.slice(at, e.start) + (e.replacement ?? mask(text.slice(e.start, e.end)));
