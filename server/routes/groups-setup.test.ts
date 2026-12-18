@@ -1,6 +1,8 @@
 import { rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DATA_DIR } from "../config.ts";
@@ -11,6 +13,8 @@ import { flushLaterSaves } from "../save-batch.ts";
 import { Store } from "../store.ts";
 import { createGroupRoutes } from "./groups.ts";
 import { dispatchRoutes } from "./table.ts";
+
+const FOLDER = resolve(tmpdir());
 
 const selection = (): ModelSelection => ({ instanceId: "claude", model: "claude-sonnet-5" });
 const servers: Server[] = [];
@@ -102,7 +106,7 @@ describe("PATCH /api/groups/:id/setup", () => {
     expect(store.group(toSkip.id)?.setupSkippedAt).toEqual(expect.any(Number));
   });
 
-  it("lets a paired phone skip setup or finish it without a folder, never name the room's working folder", async () => {
+  it("lets a paired phone skip setup or finish it with a folder that exists", async () => {
     const store = new Store(selection);
     const bot = store.createBot({ name: "Scout" }, { seedMessages: false });
     const room = store.createGroup("Desk", [bot.id]);
@@ -110,9 +114,10 @@ describe("PATCH /api/groups/:id/setup", () => {
     const phone = { "x-openmausbot-companion": "1" };
     const finish = { action: "complete", bulletin: "", defaultResponder: { kind: "auto" } };
 
-    expect((await patchSetup(base, room.id, { ...finish, cwd: "/" }, phone)).status).toBe(403);
+    expect((await patchSetup(base, room.id, { ...finish, cwd: "/no/such/folder" }, phone)).status).toBe(400);
     expect(store.group(room.id)?.cwd).toBeUndefined();
-    expect((await patchSetup(base, room.id, finish, phone)).status).toBe(200);
+    expect((await patchSetup(base, room.id, { ...finish, cwd: FOLDER }, phone)).status).toBe(200);
+    expect(store.group(room.id)?.cwd).toBe(FOLDER);
     expect((await patchSetup(base, room.id, { action: "skip" }, phone)).status).toBe(200);
   });
 });

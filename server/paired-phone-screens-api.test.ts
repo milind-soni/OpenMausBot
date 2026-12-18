@@ -1,7 +1,11 @@
+import { tmpdir } from "node:os";
+import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { denyReason } from "../companion/src/routes.ts";
 import { launchVerificationServer, type VerificationServer } from "../scripts/control-omb.ts";
+
+const FOLDER = resolve(tmpdir());
 
 // The companion's mark alone makes a request a paired device's to the harness, so each phone call here is also
 // checked against the companion's own allowlist.
@@ -53,25 +57,50 @@ describe("phone screens on a desktop pairing", () => {
     expect((await owner("GET", "/api/usage/caps")).body.server).toEqual({ monthlyUsd: 50 });
   });
 
-  it("renames, re-members, holds and skips setup in a room, never its working folder, responder or audience", async () => {
+  it("renames, re-members, holds and sets up a room, its working folder and responder, never its audience", async () => {
     const [ada, bea] = await Promise.all(["Ada", "Bea"].map(async (name) => (await owner("POST", "/api/bots", { name })).body.bot));
     const room = (await owner("POST", "/api/groups", { name: "Desk", memberIds: [ada.id] })).body.group;
 
     const changed = await phone("PATCH", `/api/groups/${room.id}`, { name: "Front desk", memberIds: [ada.id, bea.id], unread: false });
     expect(changed.status, changed.text).toBe(200);
     expect(changed.body.group).toMatchObject({ name: "Front desk", memberIds: [ada.id, bea.id] });
-    for (const body of [{ cwd: "/" }, { defaultResponder: { kind: "everyone" } }, { resetAudience: true }, { name: "Sneaky", cwd: "/" }]) {
+    const settings = await phone("PATCH", `/api/groups/${room.id}`, { cwd: FOLDER, defaultResponder: { kind: "member", botId: bea.id }, turnsPerMember: 2, bulletin: "Be brief." });
+    expect(settings.status, settings.text).toBe(200);
+    expect(settings.body.group).toMatchObject({ cwd: FOLDER, defaultResponder: { kind: "member", botId: bea.id }, turnsPerMember: 2, bulletin: "Be brief." });
+    expect((await phone("PATCH", `/api/groups/${room.id}`, { cwd: "/no/such/folder" })).status).toBe(400);
+    expect((await phone("PATCH", `/api/groups/${room.id}`, { defaultResponder: { kind: "member", botId: "stranger" } })).status).toBe(400);
+    for (const body of [{ resetAudience: true }, { name: "Sneaky", resetAudience: true }]) {
       const refused = await phone("PATCH", `/api/groups/${room.id}`, body);
       expect(refused.status, JSON.stringify(body)).toBe(403);
     }
-    expect((await owner("PATCH", `/api/groups/${room.id}`, { cwd: "/tmp" })).status).toBe(200);
 
-    const setupWithFolder = await phone("PATCH", `/api/groups/${room.id}/setup`, { action: "complete", cwd: "/", bulletin: "", defaultResponder: { kind: "auto" } });
-    expect(setupWithFolder.status, setupWithFolder.text).toBe(403);
-    expect((await phone("PATCH", `/api/groups/${room.id}/setup`, { action: "skip" })).status).toBe(200);
+    const setupWithFolder = await phone("PATCH", `/api/groups/${room.id}/setup`, { action: "complete", cwd: FOLDER, bulletin: "", defaultResponder: { kind: "auto" } });
+    expect(setupWithFolder.status, setupWithFolder.text).toBe(200);
 
     const held = await phone("POST", `/api/groups/${room.id}/holds`, { botId: bea.id, held: true });
     expect(held.status, held.text).toBe(200);
+  });
+
+  it("edits About me and reads what the bots added to it, and changes no other profile field", async () => {
+    expect((await phone("GET", "/api/profile/learned")).body).toEqual({ learned: [] });
+    const saved = await phone("PUT", "/api/config", { profile: { aboutMe: "I work nights." } });
+    expect(saved.status, saved.text).toBe(200);
+    expect((await owner("GET", "/api/config")).body.profile.aboutMe).toBe("I work nights.");
+    expect((await phone("GET", "/api/config")).body.profile.aboutMe).toBe("I work nights.");
+    expect(saved.body.profile.aboutMe).toBe("I work nights.");
+    expect((await phone("PUT", "/api/config", { profile: { aboutMe: "x", name: "Someone else" } })).status).toBe(403);
+    expect((await phone("POST", "/api/profile/learned/fact_gone/remove")).status).toBe(404);
+  });
+
+  it("sets the privacy and feature switches, and no other setting", async () => {
+    const off = await phone("PUT", "/api/config", { privacy: { offTheGrid: true } });
+    expect(off.status, off.text).toBe(200);
+    expect(off.body.privacy.offTheGrid).toBe(true);
+    const feature = await phone("PUT", "/api/config", { features: { suggestedReplies: false } });
+    expect(feature.status, feature.text).toBe(200);
+    expect((await owner("GET", "/api/config")).body.features.suggestedReplies).toBe(false);
+    expect((await phone("PUT", "/api/config", { features: { phonePush: false } })).status).toBe(403);
+    expect((await phone("PUT", "/api/config", { rooms: { turnTimeoutMinutes: 9 } })).status).toBe(403);
   });
 
   it("adds a server reached by URL and switches it, never one that runs a program, and reads no command or key", async () => {

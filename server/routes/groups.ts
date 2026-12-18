@@ -1,7 +1,7 @@
 import type { RoomCreateResponse, RoomUpdateResponse, WireGroup } from "../../shared/wire.ts";
 import { validateBotCwd } from "../bot-cwd.ts";
 import type { VisibleSet } from "../bot-visibility.ts";
-import { fromPairedDevice, type RequestAuth } from "../request-auth.ts";
+import type { RequestAuth } from "../request-auth.ts";
 import type { GroupDefaultResponder, GroupRecord, Store } from "../store.ts";
 import type { ThreadStarters } from "../thread-starters.ts";
 import { PASS, type RouteHandler } from "./table.ts";
@@ -124,9 +124,6 @@ export function createGroupRoutes(deps: GroupRouteDeps): RouteHandler {
       const body = await readBody(req);
       if (body.action !== "complete" && body.action !== "skip") {
         return json(res, 400, { error: "action must be complete or skip" });
-      }
-      if (body.action === "complete" && body.cwd != null && fromPairedDevice(req, auth)) {
-        return json(res, 403, { error: "a room's working folder is chosen on your computer" });
       }
       const settled = group.setupCompletedAt != null || group.setupSkippedAt != null;
       const talkedIn = store.newestMessageId(group.threadId) !== undefined;

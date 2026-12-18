@@ -455,6 +455,20 @@ describe("what it may not", () => {
     }
   });
 
+  it("reads and removes what the bots added to About me, and nothing beside it", () => {
+    expect(allowed("GET", "/api/profile/learned")).toBe(true);
+    expect(allowed("POST", "/api/profile/learned/fact_1/remove")).toBe(true);
+    for (const [method, path] of [
+      ["POST", "/api/profile/learned"],
+      ["DELETE", "/api/profile/learned/fact_1"],
+      ["GET", "/api/profile/learned/fact_1/remove"],
+      ["POST", "/api/profile/learned/../remove"],
+      ["PUT", "/api/profile"],
+    ] as Array<[string, string]>) {
+      expect(allowed(method, path), `${method} ${path}`).toBe(false);
+    }
+  });
+
   it("reads a bot's prompt preview and nothing that changes it", () => {
     for (const [method, path] of [
       ["POST", "/api/bots/bot_123/system-prompt"],
@@ -501,6 +515,20 @@ describe("what it may not", () => {
       ["DELETE", "/api/skill-burgers/Weekly_Report"],
       ["POST", "/api/skill-burger-summary"],
       ["POST", "/api/skill-burger-draft"],
+    ] as Array<[string, string]>) {
+      expect(allowed(method, path), `${method} ${path}`).toBe(false);
+    }
+  });
+
+  it("reads and clears a bot's signed-in sites, and nothing else of the browser's", () => {
+    expect(allowed("GET", "/api/browser-sites")).toBe(true);
+    expect(allowed("POST", "/api/browser-sites/sign-out")).toBe(true);
+    for (const [method, path] of [
+      ["POST", "/api/browser-sites"],
+      ["DELETE", "/api/browser-sites"],
+      ["GET", "/api/browser-sites/sign-out"],
+      ["POST", "/api/browser-sites/sign-out/all"],
+      ["POST", "/api/browser-engine/install"],
     ] as Array<[string, string]>) {
       expect(allowed(method, path), `${method} ${path}`).toBe(false);
     }

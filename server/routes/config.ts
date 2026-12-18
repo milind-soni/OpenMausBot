@@ -138,14 +138,34 @@ export interface ConfigRouteDeps {
   postiz?: Pick<Postiz, "configCheck" | "configSaved">;
 }
 
-/** True when `body` is exactly `{ profile: { avatarUrl: string } }`: the owner's own photo, the one setting besides keys a paired phone may change. */
-function isPhoneProfilePhotoPatch(body: unknown): boolean {
+const PHONE_PROFILE_FIELDS: ReadonlySet<string> = new Set(["avatarUrl", "aboutMe"]);
+/** The switches of the desktop's Privacy and Features settings: on or off, each one the owner's own choice. */
+const PHONE_SWITCHES: Readonly<Record<string, ReadonlySet<string>>> = {
+  privacy: new Set(["offTheGrid", "usageData", "dailyCheckin"]),
+  features: new Set(["skillBurger", "threadTabs", "suggestedReplies", "skillsLibrary", "promotions"]),
+};
+
+/** True when `body` sets only named privacy and feature switches, each to true or false. */
+function isPhoneSwitchPatch(body: unknown): boolean {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return false;
+  const groups = Object.entries(body);
+  return groups.length > 0 && groups.every(([group, switches]) => {
+    const names = Object.hasOwn(PHONE_SWITCHES, group) ? PHONE_SWITCHES[group] : undefined;
+    if (!names || typeof switches !== "object" || switches === null || Array.isArray(switches)) return false;
+    const entries = Object.entries(switches);
+    return entries.length > 0 && entries.every(([name, value]) => names.has(name) && typeof value === "boolean");
+  });
+}
+
+/** True when `body` is exactly `{ profile }` with the owner's own photo and/or About me as strings: the settings besides keys a paired phone may change. */
+function isPhoneProfilePatch(body: unknown): boolean {
   if (typeof body !== "object" || body === null || Array.isArray(body)) return false;
   const keys = Object.keys(body);
   if (keys.length !== 1 || keys[0] !== "profile") return false;
   const profile = (body as { profile: unknown }).profile;
-  return typeof profile === "object" && profile !== null && !Array.isArray(profile)
-    && Object.keys(profile).length === 1 && typeof (profile as { avatarUrl?: unknown }).avatarUrl === "string";
+  if (typeof profile !== "object" || profile === null || Array.isArray(profile)) return false;
+  const entries = Object.entries(profile);
+  return entries.length > 0 && entries.every(([field, value]) => PHONE_PROFILE_FIELDS.has(field) && typeof value === "string");
 }
 
 /** The label that lists only this installation's VPS computers, or null when its ID can't be read. */
@@ -171,8 +191,8 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
     if ((method === "PUT" || method === "PATCH") && path === "/api/config") {
       const body = await readBody(req);
       const pairedDevice = fromPairedDevice(req, auth);
-      if (pairedDevice && !isPhoneKeyPatch(body) && !isPhoneProfilePhotoPatch(body)) {
-        return json(res, 403, { error: "From a phone, only API keys and your profile photo can be changed. Change other settings on your computer." });
+      if (pairedDevice && !isPhoneKeyPatch(body) && !isPhoneProfilePatch(body) && !isPhoneSwitchPatch(body)) {
+        return json(res, 403, { error: "From a phone, only API keys, your profile photo, About me, privacy and optional features can be changed. Change other settings on your computer." });
       }
       if (hostedModels && ["instances", "anthropic", "openai", "openrouter", "openaiCompat", "xai", "mistral", "minimax", "cerebras", "groq", "greenference", "modelgo", "meta", "opencodeGo"].some(key => Object.hasOwn(body, key))) return json(res, 403, { error: HOSTED_PROVIDER_SETTINGS_ERROR });
       const patch = parseConfigPatchForPerson(body);
