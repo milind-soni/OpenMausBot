@@ -228,3 +228,29 @@ describe("toolCallLoopSteerFailure", () => {
     expect(await toolCallLoopSteerFailure({ promptAnswered: () => null })).toBeUndefined();
   });
 });
+
+describe("toolCallLoopSteerFailure with an open approval", () => {
+  it("does not wait for a steer that is stuck behind an approval that is already open", async () => {
+    const stuck = { promptAnswered: () => new Promise<void>(() => {}) };
+    const started = Date.now();
+    expect(await toolCallLoopSteerFailure(stuck, () => true)).toBeUndefined();
+    expect(Date.now() - started).toBeLessThan(1_000);
+  });
+
+  it("stops waiting when an approval opens during the wait", async () => {
+    let open = false;
+    setTimeout(() => { open = true; }, 100);
+    const stuck = { promptAnswered: () => new Promise<void>(() => {}) };
+    const started = Date.now();
+    expect(await toolCallLoopSteerFailure(stuck, () => open)).toBeUndefined();
+    expect(open).toBe(true);
+    expect(Date.now() - started).toBeLessThan(2_000);
+  });
+
+  it("still waits for the steer and hands back its failure when no approval opens", async () => {
+    const unrelated = acpRpcError({ code: -32603, message: "steer prompt failed" }, "session/prompt");
+    const steering = { failure: unrelated, promptAnswered: () => new Promise<void>((resolve) => setTimeout(resolve, 50)) };
+    expect(await toolCallLoopSteerFailure(steering, () => false)).toBe(unrelated);
+  });
+});
+

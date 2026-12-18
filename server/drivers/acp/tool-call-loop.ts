@@ -23,9 +23,19 @@ export function toolCallLoopContinued(turn: object): boolean {
 }
 
 /** A steer prompt that failed on the stopped attempt is kept on that attempt's steering, which the continuation
- * replaces: wait for the steers still out, then hand a failure back so the turn does not end as a success. */
-export async function toolCallLoopSteerFailure(steering?: { promptAnswered(): Promise<void> | null; failure?: unknown; failures?: unknown[] }): Promise<unknown> {
-  await steering?.promptAnswered();
+ * replaces: wait for the steers still out, then hand a failure back so the turn does not end as a success.
+ * A steer can wait on an open approval, which only settlement cancels, so the wait also ends once blocked() is true. */
+export async function toolCallLoopSteerFailure(steering?: { promptAnswered(): Promise<void> | null; failure?: unknown; failures?: unknown[] }, blocked?: () => boolean): Promise<unknown> {
+  const drained = Promise.resolve(steering?.promptAnswered()).then(() => undefined, () => undefined);
+  if (!blocked) await drained;
+  else if (!blocked()) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const opened = new Promise<void>((resolve) => {
+      const check = () => { if (blocked()) resolve(); else timer = setTimeout(check, 50); };
+      check();
+    });
+    try { await Promise.race([drained, opened]); } finally { clearTimeout(timer); }
+  }
   // A steer prompt that ended with the same loop stop is the stopped run itself, not a lost follow-up.
   // Any other failure is handed back, whichever steer failed first.
   const failures = steering?.failures ?? (steering?.failure !== undefined ? [steering.failure] : []);
