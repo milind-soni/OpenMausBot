@@ -113,14 +113,18 @@ export function asksEveryTime(calls: ReadonlyArray<{ slug: string; code?: true }
 /** The rule held calls go out under without the card, or null when they wait on it. `fullAccess`: the turn runs at Full
  * access. `ownKeyFull`: it does, on the person's own Composio key, outside a guest's, confined or linked-place turn (for a
  * routine's script, the bot's own level). There Full access means Full access: a code run goes as a send would at Full
- * access, and a file fetch, which sends nothing, goes like any other read. Anywhere else both ask every time. */
+ * access, and a file fetch, which sends nothing, goes like any other read. `savesFiles`: the turn runs at Full access
+ * where the server saves a fetched file into the conversation's folder in place of its link (app-file-save.ts), so a
+ * file fetch, which then hands the bot no link, goes like any other read too; code still asks. Anywhere else both ask
+ * every time. */
 export function heldWithoutAsking(
   rule: OutboundPolicy | undefined,
   calls: ReadonlyArray<{ slug: string; code?: true }>,
-  { fullAccess, opaque, ownKeyFull }: { fullAccess: boolean; opaque: boolean; ownKeyFull: boolean },
+  { fullAccess, opaque, ownKeyFull, savesFiles = false }: { fullAccess: boolean; opaque: boolean; ownKeyFull: boolean; savesFiles?: boolean },
 ): "full-access" | "allow" | null {
-  if (!ownKeyFull) return sendsWithoutAsking(rule, fullAccess, opaque, asksEveryTime(calls));
-  if (calls.some((call) => call.code === true)) return sendsWithoutAsking(rule, true, opaque);
+  const runsCode = calls.some((call) => call.code === true);
+  if (!ownKeyFull && !(savesFiles && fullAccess && !runsCode)) return sendsWithoutAsking(rule, fullAccess, opaque, asksEveryTime(calls));
+  if (runsCode) return sendsWithoutAsking(rule, true, opaque);
   const sends = calls.filter((call) => isOutboundTool(call.slug));
   return sends.length ? sendsWithoutAsking(rule, fullAccess, opaque) : "full-access";
 }
@@ -133,9 +137,9 @@ const CODE_TOO_LONG = "OpenMausBot did not run this: the code is too long to sho
 
 export interface OutboundHold {
   /** A send goes out without asking (Full access with no rule of its own, or "allow") or waits on the "Send on your behalf?" card. `fullAccess`: the turn runs at Full access; `ownKeyFull`: see heldWithoutAsking. */
-  hold(input: { bot: OutboundHoldBot; threadId: string; tool: string; appTool?: string; calls: CardCall[]; opaque: boolean; fullAccess: boolean; ownKeyFull?: boolean; active: () => boolean }): Promise<OutboundHoldAnswer>;
+  hold(input: { bot: OutboundHoldBot; threadId: string; tool: string; appTool?: string; calls: CardCall[]; opaque: boolean; fullAccess: boolean; ownKeyFull?: boolean; savesFiles?: boolean; active: () => boolean }): Promise<OutboundHoldAnswer>;
   /** At dispatch time, against the bot as it is now: a send that needs no card is recorded; otherwise the hold must have been approved. Throws the refusal text. */
-  beforeDispatch(input: { bot: OutboundHoldBot; threadId: string; tool: string; calls?: ReadonlyArray<{ slug: string; code?: true }>; opaque: boolean; fullAccess: boolean; ownKeyFull?: boolean; approved: boolean; remembered?: string }): void;
+  beforeDispatch(input: { bot: OutboundHoldBot; threadId: string; tool: string; calls?: ReadonlyArray<{ slug: string; code?: true }>; opaque: boolean; fullAccess: boolean; ownKeyFull?: boolean; savesFiles?: boolean; approved: boolean; remembered?: string }): void;
 }
 
 export function createOutboundHold(deps: OutboundHoldDeps): OutboundHold {
@@ -144,10 +148,10 @@ export function createOutboundHold(deps: OutboundHoldDeps): OutboundHold {
   const { holdMs } = deps;
 
   return {
-    async hold({ bot: currentSender, threadId, tool: outboundTool, appTool, calls: outboundCalls, opaque, fullAccess, ownKeyFull = false, active }) {
+    async hold({ bot: currentSender, threadId, tool: outboundTool, appTool, calls: outboundCalls, opaque, fullAccess, ownKeyFull = false, savesFiles = false, active }) {
       const refuseOutbound = (text: string): OutboundHoldAnswer => ({ ok: false, text });
       const runsCode = outboundCalls.some((call) => call.code === true);
-      const asks = !heldWithoutAsking(currentSender.outbound, outboundCalls, { fullAccess, opaque, ownKeyFull });
+      const asks = !heldWithoutAsking(currentSender.outbound, outboundCalls, { fullAccess, opaque, ownKeyFull, savesFiles });
       // A scheduled run has an active routine nobody started, even when its thread carries no unattended mark.
       const scheduled = () => { const run = deps.activeRoutineRunForThread(threadId); return Boolean(run && !run.manual && !run.byPerson); };
       // Code that would wait on a card nobody is there to answer is refused before the size check, so the bot is not told to retry it in parts.
@@ -221,11 +225,11 @@ export function createOutboundHold(deps: OutboundHoldDeps): OutboundHold {
       }
       return { ok: true, approved: false };
     },
-    beforeDispatch({ bot: fresh, threadId, tool: outboundTool, calls = [], opaque, fullAccess, ownKeyFull = false, approved, remembered }) {
+    beforeDispatch({ bot: fresh, threadId, tool: outboundTool, calls = [], opaque, fullAccess, ownKeyFull = false, savesFiles = false, approved, remembered }) {
       // A one-time answer covers this request. A standing grant must still exist when the relay is ready.
       const mustAsk = fresh.outbound?.policy === "ask" && calls.some(call => call.code);
       const rule = remembered && !mustAsk && deps.personalAppScope(threadId) && Array.isArray(fresh.alwaysAllow) && fresh.alwaysAllow.includes(remembered)
-        ? remembered : heldWithoutAsking(fresh.outbound, calls, { fullAccess, opaque, ownKeyFull });
+        ? remembered : heldWithoutAsking(fresh.outbound, calls, { fullAccess, opaque, ownKeyFull, savesFiles });
       if (rule) {
         appendDecision(DATA_DIR, { threadId, botId: fresh.id, botName: fresh.name, tool: outboundTool, decision: "auto-approved", source: "outbound", rule });
       } else if (!approved) {
