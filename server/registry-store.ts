@@ -10,6 +10,7 @@ import { OwnedFile } from "./atomic.ts";
 import { DATA_DIR } from "./config.ts";
 import { botSafetyDigest } from "./bot-safety-digest.ts";
 import { RegistryText, type OwnerPersistence, type OwnerText } from "./bots-text.ts";
+import { rosterRecordOk } from "./registry-stop.ts";
 import { batchSaves, saveLater, saveSoon, supersedeLaterSave } from "./save-batch.ts";
 import type { BotRecord, GroupRecord, TaskRecord } from "./store.ts";
 
@@ -115,13 +116,13 @@ export const ROOM_PERSISTENCE: OwnerPersistence<GroupRecord, NonNullable<GroupRe
 /** What groups.json holds: a room's running turn is never saved. */
 export const persistedGroups = (groups: readonly GroupRecord[]) => groups.map((g) => persistedRoom(g, g.tasks?.map((task) => persistedPin(task))));
 
-/** A roster file holds a list of records, each with its id. Valid JSON of any other shape (an object, null, a list
- * holding null or a record with no id) is unreadable in the same way corrupt JSON is: it throws before the text
+/** A roster file holds a list of records, each with its id (a room also with its memberIds). Valid JSON of any other
+ * shape (an object, null, a list holding null or a record with no id) is unreadable in the same way corrupt JSON is:
+ * it throws before the text
  * counts as loaded, so the Store starts empty with nothing loaded instead of crashing on it at every restart. */
-function rosterList<T>(text: string, file: string): T[] {
+function rosterList<T>(text: string, file: string, room: boolean): T[] {
   const parsed: unknown = JSON.parse(text);
-  if (!Array.isArray(parsed) || parsed.some((entry) => !entry || typeof entry !== "object" || Array.isArray(entry)
-    || typeof (entry as { id?: unknown }).id !== "string" || !(entry as { id: string }).id)) {
+  if (!Array.isArray(parsed) || parsed.some((entry) => !rosterRecordOk(entry, room))) {
     console.warn(`store: ${file} does not hold a list of records; starting with an empty roster and refusing to overwrite the file`);
     throw new Error(`${file} does not hold a list of records`);
   }
@@ -155,7 +156,7 @@ export class JsonRegistry implements RegistryStore {
 
   private readRoster<T>(file: "bots" | "groups", path: string, name: string, owned: OwnedFile, remember: (text: string) => void): T[] {
     try {
-      const text = readFileSync(path, "utf8"), list = rosterList<T>(text, name);
+      const text = readFileSync(path, "utf8"), list = rosterList<T>(text, name, file === "groups");
       owned.loaded(text);
       remember(text);
       this.unreadable[file] = false;

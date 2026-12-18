@@ -57,16 +57,24 @@ export class RegistryLoadError extends Error {
   }
 }
 
+/** A saved record the Store can start from: an object with a non-empty string id, and for a room a memberIds list of
+ * strings, which the Store reads before anything else can repair it. Anything else is unreadable, not a roster. */
+export function rosterRecordOk(entry: unknown, room = false): boolean {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false;
+  const record = entry as { id?: unknown; memberIds?: unknown };
+  if (typeof record.id !== "string" || !record.id) return false;
+  return !room || (Array.isArray(record.memberIds) && record.memberIds.every((id) => typeof id === "string"));
+}
+
 /** A registry's list, or an empty one when it cannot be read: an unreadable file must never read as "every bot was
  * deleted", so the Store notes that nothing was loaded. A flipped folder's stop is never swallowed: it ends the start. */
-export function rosterOrEmpty<T>(load: () => T[]): { list: T[]; loaded: boolean } {
+export function rosterOrEmpty<T>(load: () => T[], room = false): { list: T[]; loaded: boolean } {
   try {
     const list = load();
     // Valid JSON of the wrong shape is unreadable, not a roster: handing the original value back as the list
     // crashed the Store spreading it, on every restart until the file was fixed by hand. A record with no id
     // crashed it the same way, on the path that names the bot's folder from that id.
-    if (!Array.isArray(list) || list.some((entry) => !entry || typeof entry !== "object" || Array.isArray(entry)
-      || typeof (entry as { id?: unknown }).id !== "string" || !(entry as { id: string }).id)) {
+    if (!Array.isArray(list) || list.some((entry) => !rosterRecordOk(entry, room))) {
       console.warn("store: the saved roster is not a list of records; starting with an empty roster and refusing to overwrite the file");
       return { list: [], loaded: false };
     }

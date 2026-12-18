@@ -728,8 +728,12 @@ export function recoverLibrarySkillRename(input: {
   root?: string;
   dataDir?: string;
   bots?: readonly RenameRecoveryBot[];
+  /** False when the bot roster could not be read: replaying against an empty roster would skip every assignment
+   * and delete the record, so the recovery waits for a start that can read the roster. */
+  botsLoaded?: boolean;
   patchAssigned?: (botId: string, assignedSkills: string[]) => void;
 }): { recovered: boolean } | { error: string; saved?: true } {
+  if (input.botsLoaded === false) return { recovered: false };
   const root = input.root ?? skillsLibraryRoot();
   const result = replaySkillRenameRecovery({ ...input, root, dataDir: input.dataDir ?? DATA_DIR, committedSide: (record) => {
     for (const file of record.references) {

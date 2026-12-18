@@ -292,7 +292,7 @@ export class Store {
     this.botsUnreadable = !botsLoaded && existsSync(BOTS_FILE);
     this.bots = roster.list;
     this.desktopReceipts = takeDesktopReceipts(this.bots);
-    this.groups = rosterOrEmpty(() => this.registry.loadGroups()).list;
+    this.groups = rosterOrEmpty(() => this.registry.loadGroups(), true).list;
     this.rememberSections([...this.bots, ...this.groups].map((record) => record.section));
     // Before the grant recovery below sets a thread to Ask: that Ask is not the legacy default's.
     const legacyWork = repairLegacyWorkThreads(DATA_DIR, this.bots, botsLoaded || !existsSync(BOTS_FILE)); let botsMigrated = Boolean(legacyWork?.changed);

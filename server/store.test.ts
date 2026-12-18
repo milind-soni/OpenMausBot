@@ -1966,10 +1966,12 @@ describe("Store", () => {
         expect(existsSync(join(DATA_DIR, "always-allow-recovered")), "the recovery is not marked done").toBe(false);
       }
       writeFileSync(join(DATA_DIR, "bots.json"), "[]");
-      writeFileSync(join(DATA_DIR, "groups.json"), "[{}]");
-      const groupsUnreadable = new Store(selection);
-      expect(groupsUnreadable.groups).toEqual([]);
-      expect(readFileSync(join(DATA_DIR, "groups.json"), "utf8")).toBe("[{}]");
+      for (const text of ["[{}]", '[{"id":"g"}]', '[{"id":"g","memberIds":"a"}]']) {
+        writeFileSync(join(DATA_DIR, "groups.json"), text);
+        const groupsUnreadable = new Store(selection);
+        expect(groupsUnreadable.groups, text).toEqual([]);
+        expect(readFileSync(join(DATA_DIR, "groups.json"), "utf8"), "the unreadable file is left as it is").toBe(text);
+      }
     } finally {
       warn.mockRestore();
     }

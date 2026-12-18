@@ -21,6 +21,21 @@ describe("rosterOrEmpty", () => {
     }
   });
 
+  it("a room record needs its memberIds as a list of strings; other fields may be missing", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const room = [{ id: "g", memberIds: ["a"] }];
+      expect(rosterOrEmpty(() => room, true)).toEqual({ list: room, loaded: true });
+      expect(rosterOrEmpty(() => [{ id: "g", memberIds: [] }], true).loaded).toBe(true);
+      for (const value of [[{ id: "g" }], [{ id: "g", memberIds: "a" }], [{ id: "g", memberIds: [42] }], [{ id: "g", memberIds: null }]]) {
+        expect(rosterOrEmpty(() => value as never, true), JSON.stringify(value)).toEqual({ list: [], loaded: false });
+      }
+      expect(rosterOrEmpty(() => [{ id: "a" }]).loaded, "a bot record needs no memberIds").toBe(true);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it("still lets a flipped folder's stop through", () => {
     const stop = new RegistryLoadError("db_missing", "the database is missing");
     expect(() => rosterOrEmpty(() => { throw stop; })).toThrow(stop);
