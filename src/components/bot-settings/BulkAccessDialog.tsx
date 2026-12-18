@@ -8,6 +8,7 @@ import { cn } from "@/lib/cn";
 import { botInDepartment, filterableDepartments, GENERAL_DEPARTMENT } from "@/lib/department-filter";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { Layer, useIsTopLayer } from "../Layer";
+import { Select } from "../Select";
 import { inputCls } from "./field";
 
 interface ApplyResponse {
@@ -142,11 +143,11 @@ export function BulkAccessDialog({ bot, bots, sections = [], onClose }: { bot: B
               {departments.names.length + (departments.hasGeneral ? 1 : 0) > 1 && (
                 <label className="mt-4 block">
                   <span className="mb-1 block text-[12px] font-medium text-ink-secondary">{t("botAccess.bulk.department")}</span>
-                  <select value={department} onChange={(event) => { setDepartment(event.target.value); setResult(null); }} className={cn(inputCls, "w-full")} aria-label={t("botAccess.bulk.department")}>
+                  <Select value={department} onChange={(event) => { setDepartment(event.target.value); setResult(null); }} className="w-full" aria-label={t("botAccess.bulk.department")}>
                     <option value="all">{t("botAccess.bulk.allDepartments")}</option>
                     {departments.names.map((name) => <option key={name} value={name}>{name}</option>)}
                     {departments.hasGeneral && <option value={GENERAL_DEPARTMENT}>{t("automations.generalDepartment")}</option>}
-                  </select>
+                  </Select>
                 </label>
               )}
               <div className="mt-4 flex items-center gap-2">

@@ -85,7 +85,7 @@ describe("BulkAccessDialog", () => {
     const mpr = bot("mpr-1", "MPR One", false, "MPR");
     fixture.api.mockResolvedValueOnce({ bots: [repyFirst, repySecond], changed: 2, undoToken: "undo-dept" });
     flushSync(() => root.render(createElement(BulkAccessDialog, { bot: source, bots: [source, repyFirst, repySecond, mpr], sections: ["REPY", "MPR"], onClose: vi.fn() })));
-    const select = document.body.querySelector<HTMLSelectElement>('select[aria-label="Department"]')!;
+    const select = document.body.querySelector<HTMLSelectElement>("select[data-select-native]")!;
     select.value = "REPY";
     flushSync(() => select.dispatchEvent(new Event("change", { bubbles: true })));
     expect([...document.body.querySelectorAll('input[type="checkbox"]')].map((input) => input.closest("label")?.textContent?.trim())).toEqual(["REPY One", "REPY Two"]);
