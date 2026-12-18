@@ -208,12 +208,15 @@ describe("LimitResetClock", () => {
     expect(instance.blockedUntil("codex")).toBeNull();
   });
 
-  it("ignores a refusal that names no engine, no time or a time already past", () => {
+  it("ignores a refusal that names no engine, and holds one that names no reset or a time already past", () => {
     const { instance } = clock();
     instance.noteRefusal(undefined, NOW + HOUR);
+    expect(instance.report().engines, "no engine, nothing held").toEqual([]);
     instance.noteRefusal("claude", undefined);
-    instance.noteRefusal("claude", NOW - 1);
-    expect(instance.report().engines).toEqual([]);
+    instance.noteRefusal("codex", NOW - 1);
+    expect(instance.blockedUntil("claude")).toBe(NOW + UNNAMED_LIMIT_MS);
+    expect(instance.blockedUntil("codex")).toBe(NOW + UNNAMED_LIMIT_MS);
+    expect(instance.report().engines.map((limit) => limit.resetsAt), "a guess is never shown as a reset").toEqual([null, null]);
   });
 
   it("reports a refused engine as blocked even before its usage was read", () => {
@@ -447,7 +450,7 @@ describe("LimitResetClock and the turns that follow a refusal", () => {
   const accounts = [{ id: "claude", name: "Claude", driver: "claude" as const, environment: {} }];
   const base = { eventId: "e", provider: "claudeAgent", createdAt: "2026-10-19T10:00:00Z" };
   const started = (threadId: string) => ({ ...base, threadId, type: "turn.started" }) as RuntimeEvent;
-  const refused = (threadId: string, limitResetsAt?: number) => ({ ...base, threadId, type: "runtime.error", message: "limit", ...(limitResetsAt ? { limitResetsAt } : {}) }) as RuntimeEvent;
+  const refused = (threadId: string, limitResetsAt?: number) => ({ ...base, threadId, type: "runtime.error", message: "You've hit your usage limit.", ...(limitResetsAt ? { limitResetsAt } : {}) }) as RuntimeEvent;
   const completed = (threadId: string, ok: boolean) => ({ ...base, threadId, type: "turn.completed", ok }) as RuntimeEvent;
   const clock = (onChange = vi.fn()) => ({ onChange, instance: new LimitResetClock({ accounts: () => accounts, now: () => NOW, onChange }) });
 
@@ -476,10 +479,18 @@ describe("LimitResetClock and the turns that follow a refusal", () => {
     expect(instance.blockedUntil("claude")).toBe(NOW + HOUR);
   });
 
-  it("holds nothing for a refusal without an engine-wide reset", () => {
+  it("holds an engine an hour when its refusal names no reset, without needing the driver's limit flag", () => {
     const { instance } = clock();
     instance.noteRuntimeEvent("claude", started("t1"));
     instance.noteRuntimeEvent(undefined, refused("t1"));
+    expect(instance.blockedUntil("claude"), "a refusal with no reset still holds the engine").toBe(NOW + UNNAMED_LIMIT_MS);
+    expect(instance.resetAt("claude"), "a guess is no reset time").toBeNull();
+  });
+
+  it("holds nothing for a failed turn that is no usage limit", () => {
+    const { instance } = clock();
+    instance.noteRuntimeEvent("claude", started("t1"));
+    instance.noteRuntimeEvent(undefined, { ...base, threadId: "t1", type: "runtime.error", message: "The tool returned no output." } as RuntimeEvent);
     expect(instance.blockedUntil("claude")).toBeNull();
   });
 
@@ -664,7 +675,7 @@ describe("LimitResetClock and the turns that follow a refusal", () => {
     expect(loadUsage, "nothing held, nothing waiting: no reads").not.toHaveBeenCalled();
     // A turn on Claude meets its limit: the home is in use.
     instance.noteRuntimeEvent("claude", { eventId: "e", provider: "claudeAgent", createdAt: iso(Date.now()), threadId: "t1", type: "runtime.error",
-      message: "limit", limitResetsAt: Date.now() + 23 * HOUR } as RuntimeEvent);
+      message: "You've hit your usage limit.", limitResetsAt: Date.now() + 23 * HOUR } as RuntimeEvent);
     await vi.advanceTimersByTimeAsync(6_000);
     expect(instance.blockedUntil("claude"), "the read soon after the refusal still shows the full window").not.toBeNull();
     usage = report(claude([2, NOW + 5 * HOUR], [8, NOW + 5 * 24 * HOUR]));
