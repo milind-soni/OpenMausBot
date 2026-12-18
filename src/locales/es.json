@@ -5305,6 +5305,8 @@
   "botAccess.phone.cap.location": "Ubicación",
   "botAccess.phone.cap.home": "Casa",
   "botAccess.phone.cap.messages": "Mensajes",
+  "botAccess.phone.cap.alarms": "Alarmas",
+  "botAccess.phone.cap.shortcuts": "Atajos",
   "botAccess.teams.title": "También a cargo de",
   "botAccess.teams.description": "{name} ya puede hablar con todos los bots, de cualquier departamento. Elige los otros departamentos de los que también se encarga como jefe de gabinete: cuida de sus bots, se entera de sus problemas y puede sugerir cambios en cómo están configurados. Su propio departamento siempre está incluido.",
   "botAccess.teams.legend": "Departamentos a cargo de {name}",

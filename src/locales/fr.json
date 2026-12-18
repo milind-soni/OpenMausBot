@@ -2391,6 +2391,8 @@
   "botAccess.phone.cap.location": "Position",
   "botAccess.phone.cap.home": "Maison",
   "botAccess.phone.cap.messages": "Messages",
+  "botAccess.phone.cap.alarms": "Alarmes",
+  "botAccess.phone.cap.shortcuts": "Raccourcis",
   "botAccess.teams.title": "Responsable aussi de",
   "botAccess.teams.description": "{name} peut déjà parler à tous les bots, dans n'importe quel département. Choisissez les autres départements dont il est aussi responsable en tant que chef de cabinet : il s'occupe de leurs bots, est informé de leurs problèmes et peut proposer des changements à leur configuration. Son propre département est toujours inclus.",
   "botAccess.teams.legend": "Départements dont {name} est responsable",

@@ -6331,6 +6331,8 @@
   "botAccess.phone.cap.location": "위치",
   "botAccess.phone.cap.home": "홈",
   "botAccess.phone.cap.messages": "메시지",
+  "botAccess.phone.cap.alarms": "알람",
+  "botAccess.phone.cap.shortcuts": "단축어",
   "botAccess.scopes.off": "끄기",
   "botAccess.scopes.offHint": "이 봇은 쓸 수 없어요.",
   "botAccess.scopes.read": "읽기",

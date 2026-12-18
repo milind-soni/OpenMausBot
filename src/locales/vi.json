@@ -4646,6 +4646,8 @@
   "botAccess.phone.cap.location": "Vị trí",
   "botAccess.phone.cap.home": "Nhà",
   "botAccess.phone.cap.messages": "Tin nhắn",
+  "botAccess.phone.cap.alarms": "Báo thức",
+  "botAccess.phone.cap.shortcuts": "Phím tắt",
   "botAccess.teams.title": "Cũng phụ trách",
   "botAccess.teams.description": "{name} đã có thể nói chuyện với mọi bot ở bất kỳ phòng ban nào. Hãy chọn các phòng ban khác mà nó cũng phụ trách với vai trò Chief of Staff: nó trông coi các bot ở đó, được báo về sự cố của chúng và có thể đề xuất thay đổi cách thiết lập. Phòng ban của chính nó luôn được tính.",
   "botAccess.teams.legend": "Các phòng ban {name} phụ trách",

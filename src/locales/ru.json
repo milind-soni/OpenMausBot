@@ -5918,6 +5918,8 @@
   "botAccess.phone.cap.location": "Геолокация",
   "botAccess.phone.cap.home": "Дом",
   "botAccess.phone.cap.messages": "Сообщения",
+  "botAccess.phone.cap.alarms": "Будильники",
+  "botAccess.phone.cap.shortcuts": "Быстрые команды",
   "botAccess.scopes.off": "Выкл.",
   "botAccess.scopes.offHint": "Этот бот не может его использовать.",
   "botAccess.scopes.read": "Чтение",

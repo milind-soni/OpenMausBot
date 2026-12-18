@@ -5873,6 +5873,8 @@
   "botAccess.phone.cap.location": "Lokalizacja",
   "botAccess.phone.cap.home": "Dom",
   "botAccess.phone.cap.messages": "Wiadomości",
+  "botAccess.phone.cap.alarms": "Budziki",
+  "botAccess.phone.cap.shortcuts": "Skróty",
   "botAccess.scopes.off": "Wyłączone",
   "botAccess.scopes.offHint": "Ten bot nie może z tego korzystać.",
   "botAccess.scopes.read": "Odczyt",
