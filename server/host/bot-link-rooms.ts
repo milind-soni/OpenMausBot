@@ -182,10 +182,11 @@ export function createLinkedRooms(deps: LinkedRoomsDeps) {
   const farIds = () => new Set(store.groups.filter((group) => !group.dm).flatMap((group) => group.memberIds.filter(isLinkedId)));
   const nameOf = (linked: string, fallback = "Teammate") => store.bot(linked)?.name ?? kept.members[linked]?.name ?? fallback;
   const placeOf = (linked: string) => store.bot(linked)?.home?.placeName ?? kept.members[linked]?.placeName ?? "";
-  const note = (threadId: string, linked: string, key: ServerLineKey, more: { ok?: boolean; output?: string; receipt?: string } = {}) => {
+  const failedMerge = (id: string) => `room-merge-failed-${id}`;
+  const note = (threadId: string, linked: string, key: ServerLineKey, more: { ok?: boolean; output?: string; receipt?: string; itemId?: string } = {}) => {
     const member = store.bot(linked);
     store.appendMessage(threadId, { role: "bot", kind: "activity", from: { botId: linked, name: nameOf(linked), color: member?.color ?? kept.members[linked]?.color ?? "blue" },
-      tool: { name: deps.line(threadId, key, { bot: nameOf(linked), place: placeOf(linked) }), ok: more.ok ?? false, ...(more.output ? { output: more.output } : {}) } },
+      tool: { name: deps.line(threadId, key, { bot: nameOf(linked), place: placeOf(linked) }), ok: more.ok ?? false, ...(more.itemId ? { itemId: more.itemId } : {}), ...(more.output ? { output: more.output } : {}) } },
     more.receipt ? { kind: "bot-link.room-reply", key: more.receipt } : undefined);
   };
 
@@ -280,7 +281,10 @@ export function createLinkedRooms(deps: LinkedRoomsDeps) {
         if (turn?.budgets) {
           turn.budgets = [...new Set([...turn.budgets, ...roots])];
           turn.hop = Math.min(hop, turn.hop);
-          if (!save()) note(threadId, member.id, "server.rooms.linkedNotSent", { output: "Could not save the combined room turn." });
+          if (!save()) {
+            delete turn.budgets;
+            note(threadId, member.id, "server.rooms.linkedNotSent", { itemId: failedMerge(waiting.id) });
+          }
         }
       } else {
         // The room asks, not a bot: the root's own name is the room's, in the link's address space so that no turn is ever run for it here.
@@ -291,14 +295,15 @@ export function createLinkedRooms(deps: LinkedRoomsDeps) {
         // a webhook's, a guest's or another app's is not.
         const opener = deps.opener?.(seatHere.botId, threadId);
         const origin = workOrigin(path.findLast((message) => message.role === "user" && message.kind === "text" && Boolean(message.text)));
+        kept.turns[root] = { budgets: roots, seat: thread, hop, at: now() };
+        if (!save()) {
+          delete kept.turns[root];
+          note(threadId, member.id, "server.rooms.linkedNotSent");
+          return true;
+        }
         let queued = false;
         try {
           coordinator.beginTurn({ id: root, address: seatHere, brief: latest.slice(0, 2_000), level: "full", ...(opener ? { opener } : {}), origin });
-          kept.turns[root] = { budgets: roots, seat: thread, hop, at: now() };
-          if (!save()) {
-            delete kept.turns[root];
-            throw new Error("Could not save the room turn.");
-          }
           coordinator.enqueue(seatHere, root, undefined, { botId: member.id, threadId: thread }, latest.slice(0, 2_000) || `Your turn in the room ${group.name}`, { mode: "work", reply: "poll", thread: "standing" });
           queued = true;
           coordinator.endTurn(root, { ok: true, text: "" });
@@ -370,6 +375,8 @@ export function createLinkedRooms(deps: LinkedRoomsDeps) {
         store.markGroupThreadUnread(group.id, at.threadId, true);
         const hop = turn?.hop ?? hopOf(parent?.id ?? child.parentId);
         if (turn?.budgets && member && !member.home?.gone && group.memberIds.includes(member.id) && hop < (deps.maxHops ?? ROOM_MENTION_HOPS)) {
+          // A failed merge leaves the older counters on disk. Its room activity survives a restart independently.
+          if (store.messagesFor(at.threadId).some((line) => line.from?.botId === child.botId && line.tool?.itemId === failedMerge(child.id))) return true;
           try { deps.follow?.(group.id, at.threadId, member, said, hop, turn.budgets); } catch (error) { deps.log?.(`bot link: the mentions in ${from.name}'s answer were not followed (${String(error)})`); }
         }
         return true;

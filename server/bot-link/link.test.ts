@@ -1006,6 +1006,27 @@ describe("the link between a computer and its Cloud", () => {
     expect(computer.said(room.id).join(" ")).toContain("linkedNotSent");
   });
 
+  it("posts the answer without spending a stale allowance after a failed merge and restart", async () => {
+    const { computer, cloud } = await two();
+    const room = computer.room("Launch", [onCloud("cloud-analyst"), "local-writer"]);
+    await cloud.unplug();
+    await until(() => !computer.link.online(), "offline");
+    computer.say(room.id, "@Analyst first");
+    const file = join(computer.dir, "bot-link-rooms.json");
+    const previous = readFileSync(file);
+    rmSync(file);
+    mkdirSync(file);
+    computer.say(room.id, "@Analyst second");
+    rmSync(file, { recursive: true });
+    writeFileSync(file, previous);
+    await computer.restart();
+    cloud.engine(async () => ({ ok: true, text: "@Writer check" }));
+    await cloud.listen(cloud.port);
+    computer.dialer.start();
+    await until(() => computer.said(room.id).includes("Analyst: @Writer check"), "answer posted");
+    expect(computer.followed).toEqual([]);
+  });
+
   it("shares the remaining room replies between linked members across a restart", async () => {
     const { computer, cloud } = await two();
     const room = computer.room("Launch", ["local-writer", onCloud("cloud-analyst"), onCloud("shared")]);
