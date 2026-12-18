@@ -224,6 +224,11 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "POST", path: /^\/api\/logins$/ },
   { method: "PATCH", path: VAULT_ITEM("logins") },
   { method: "DELETE", path: VAULT_ITEM("logins") },
+  // A bot's signed-in sites: site names and counts, never a cookie or stored
+  // value; signing out of one, or all. The harness refuses a paired device a
+  // browser profile's list, which is the desktop's Settings.
+  { method: "GET", path: /^\/api\/browser-sites$/ },
+  { method: "POST", path: /^\/api\/browser-sites\/sign-out$/ },
   // The harness rejects fields outside identity, soul (byte-capped), avatar,
   // notifications and voice preferences.
   { method: "PATCH", path: /^\/api\/bots\/[\w-]+\/profile$/ },

@@ -383,6 +383,20 @@ describe("what it may not", () => {
     }
   });
 
+  it("reads and clears a bot's signed-in sites, and nothing else of the browser's", () => {
+    expect(allowed("GET", "/api/browser-sites")).toBe(true);
+    expect(allowed("POST", "/api/browser-sites/sign-out")).toBe(true);
+    for (const [method, path] of [
+      ["POST", "/api/browser-sites"],
+      ["DELETE", "/api/browser-sites"],
+      ["GET", "/api/browser-sites/sign-out"],
+      ["POST", "/api/browser-sites/sign-out/all"],
+      ["POST", "/api/browser-engine/install"],
+    ] as Array<[string, string]>) {
+      expect(allowed(method, path), `${method} ${path}`).toBe(false);
+    }
+  });
+
   it("reads a bot's quick actions and nothing else under them", () => {
     expect(ask("GET", "/api/bots/bot_123/quick-actions", false)?.status).toBe(401);
     for (const [method, path] of [
