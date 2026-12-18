@@ -15,6 +15,7 @@ import { dirname } from "node:path";
 import type { CloudHealth } from "./cloud-health.ts";
 import { diagnoseWalk, type DiagnoseFs, type DiagnoseWalkResult } from "./perf/diagnose-walk.ts";
 import type { StorageReport } from "./perf/disk-usage.ts";
+import type { MoveWindow } from "./perf/move-damage.ts";
 import { DIAGNOSE_GROWTH_WINDOWS, type Growth, type StorageHistory } from "./perf/storage-history.ts";
 
 export const CLOUD_DIAGNOSE_PATH = "/api/cloud/diagnose";
@@ -44,9 +45,10 @@ const growthOf = (growth: Growth | null | undefined) => (growth ? { since: growt
 
 export function createCloudDiagnose(deps: DiagnoseDeps) {
   const now = deps.now ?? Date.now;
-  let last: { at: number; report: DiagnoseReport } | null = null, running: Promise<DiagnoseReport> | null = null;
+  // Kept per move window asked (none: the plain read), so a read with a window is never answered with one made without.
+  let last: { at: number; key: string; report: DiagnoseReport } | null = null, running: { key: string; report: Promise<DiagnoseReport> } | null = null;
 
-  const build = async (): Promise<DiagnoseReport> => {
+  const build = async (moveWindow: MoveWindow | null): Promise<DiagnoseReport> => {
     const started = now();
     const health = deps.health.report(null);
     let storage: StorageReport | null = null;
@@ -55,7 +57,7 @@ export function createCloudDiagnose(deps: DiagnoseDeps) {
     const home = deps.home ?? dirname(deps.dataDir);
     let walk: DiagnoseWalkResult | null = null;
     try {
-      walk = await diagnoseWalk([{ path: home, scope: "home" }, { path: deps.dataDir, scope: "data" }], { ...deps.walk, ...(deps.fs ? { fs: deps.fs } : {}), now });
+      walk = await diagnoseWalk([{ path: home, scope: "home" }, { path: deps.dataDir, scope: "data" }], { ...deps.walk, ...(deps.fs ? { fs: deps.fs } : {}), now, ...(moveWindow ? { moveWindow } : {}) });
     } catch { walk = null; }
     const failures = [...deps.health.ledger.read(null).incidents].sort((a, b) => b.lastAt - a.lastAt).slice(0, DIAGNOSE_FAILURES)
       .flatMap((row) => (code(row.code) ? [{ kind: row.kind, code: row.code, engine: code(row.engine), count: row.count, firstAt: row.firstAt, lastAt: row.lastAt }] : []));
@@ -93,12 +95,19 @@ export function createCloudDiagnose(deps: DiagnoseDeps) {
   };
 
   return {
-    /** The report, or the last one when it is younger than DIAGNOSE_REUSE_MS; concurrent reads share one build. */
-    async read(): Promise<DiagnoseReport> {
-      if (last && now() - last.at < DIAGNOSE_REUSE_MS) return { ...last.report, reused: true };
-      if (running) return running;
-      running = build().then((report) => { last = { at: now(), report }; return report; }).finally(() => { running = null; });
-      return running;
+    /** The report, or the last one for the same move window when it is younger than DIAGNOSE_REUSE_MS; concurrent reads share one
+     * build. `moveWindow` (the Admin's, already checked: move-damage.ts `parseMoveWindow`): the walk also counts that move's files. */
+    async read(moveWindow: MoveWindow | null = null): Promise<DiagnoseReport> {
+      const key = moveWindow ? `${moveWindow.since}-${moveWindow.until}` : "";
+      if (last && last.key === key && now() - last.at < DIAGNOSE_REUSE_MS) return { ...last.report, reused: true };
+      if (running) {
+        if (running.key === key) return running.report;
+        await running.report.catch(() => {});
+        return this.read(moveWindow);
+      }
+      const report = build(moveWindow).then((made) => { last = { at: now(), key, report: made }; return made; }).finally(() => { running = null; });
+      running = { key, report };
+      return report;
     },
   };
 }

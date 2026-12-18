@@ -145,15 +145,15 @@ describe("GET /api/cloud/diagnose", () => {
     const now = () => T0;
     const diagnose = createCloudDiagnose({ health: health(data, now), storage: () => null, dataDir: data, home, now, uptimeS: () => ({ process: 1, machine: 2 }) });
     const handle = createCloudSignedRoutes({ secret, sessions: new SessionRegistry({ file: join(data, "sessions.json"), now }), health: health(data, now), diagnose, now, ...(clock ? { clock } : {}) });
-    const sign = (method = "GET", key = secret, at = now()) => {
+    const sign = (method = "GET", key = secret, at = now(), query = "") => {
       const timestamp = String(Math.floor(at / 1000)), nonce = `nonce-${String(++counter).padStart(12, "0")}`;
-      return { "x-omb-cloud-timestamp": timestamp, "x-omb-cloud-nonce": nonce, "x-omb-cloud-signature": `v1=${cloudRequestSignature(key, timestamp, nonce, method, CLOUD_DIAGNOSE_PATH, "")}` };
+      return { "x-omb-cloud-timestamp": timestamp, "x-omb-cloud-nonce": nonce, "x-omb-cloud-signature": `v1=${cloudRequestSignature(key, timestamp, nonce, method, `${CLOUD_DIAGNOSE_PATH}${query}`, "")}` };
     };
-    const send = async (method: string, headers: Record<string, string>) => {
-      const req = Object.assign(new PassThrough(), { method, url: CLOUD_DIAGNOSE_PATH, headers, socket: { remoteAddress: "127.0.0.1" } }) as unknown as IncomingMessage;
+    const send = async (method: string, headers: Record<string, string>, query = "") => {
+      const req = Object.assign(new PassThrough(), { method, url: `${CLOUD_DIAGNOSE_PATH}${query}`, headers, socket: { remoteAddress: "127.0.0.1" } }) as unknown as IncomingMessage;
       let status = 0, text = "";
       const res = { setHeader() {}, writeHead(code: number) { status = code; }, end(body: string) { text = body; } } as unknown as ServerResponse;
-      const url = new URL(CLOUD_DIAGNOSE_PATH, "http://localhost");
+      const url = new URL(`${CLOUD_DIAGNOSE_PATH}${query}`, "http://localhost");
       const answered = handle({ req, res, url, path: url.pathname, method });
       (req as unknown as PassThrough).end("");
       return { answered: await answered, status, body: text ? JSON.parse(text) : null };
@@ -169,6 +169,23 @@ describe("GET /api/cloud/diagnose", () => {
     expect((await send("GET", sign("GET", "W".repeat(43)))).status).toBe(401);
     expect((await send("GET", {})).status).toBe(401);
     expect((await send("POST", sign("POST"))).status).toBe(405);
+  });
+
+  it("takes the Admin's move window: counts by kind in the walk; refuses a window that is not one bounded day in the past; none, as before", async () => {
+    const { sign, send } = routes();
+    const plain = await send("GET", sign());
+    expect(plain.status).toBe(200);
+    expect(plain.body.disk.detail).not.toHaveProperty("moveDamage");
+    const query = `?moveSince=${T0 - 3 * 3_600_000}&moveUntil=${T0 - 3_600_000}`;
+    const moved = await send("GET", sign("GET", secret, T0, query), query);
+    expect(moved.status).toBe(200);
+    expect(moved.body.reused).toBe(false);
+    expect(moved.body.disk.detail.moveDamage).toMatchObject({ since: T0 - 3 * 3_600_000, until: T0 - 3_600_000, inWindow: 0, empty: { json: 0 }, nulFilled: { sqlite: 0 } });
+    for (const bad of [`?moveSince=${T0 - 3_600_000}`, `?moveSince=${T0 - 3_600_000}&moveUntil=${T0 + 60_000}`, `?moveSince=${T0 - 3 * 86_400_000}&moveUntil=${T0 - 3_600_000}`, "?moveSince=x&moveUntil=y"]) {
+      expect(await send("GET", sign("GET", secret, T0, bad), bad), bad).toMatchObject({ status: 400, body: { error: "invalid_move_window" } });
+    }
+    // The window is part of what the Admin signed: one added on the way is refused.
+    expect((await send("GET", sign(), query)).status).toBe(401);
   });
 
   it("answers the Admin while a resume left this clock behind: judged by the measured time, as health and power reads are", async () => {

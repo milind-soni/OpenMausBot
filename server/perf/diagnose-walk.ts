@@ -2,14 +2,17 @@
 // its newest and oldest file are, which the storage pass (disk-usage.ts) does not keep. It runs only when the Admin asks, under
 // a hard budget: at most `maxEntries` entries, `maxMs` of its own clock and `maxDepth` levels, one file-system call at a time,
 // yielding to the event loop every YIELD_EVERY entries, and it stops early (`incomplete`) rather than run long on a nearly
-// full, busy Cloud. lstat only: never a link followed, never a file opened, never past the root's filesystem.
+// full, busy Cloud. lstat only: never a link followed, never past the root's filesystem, and never a file opened, but for the
+// Admin's `move` window alone (move-damage.ts), whose NUL check reads small files unpacked by a move, under its own caps and
+// within this budget, and says only whether every byte was NUL.
 // Privacy invariant: it returns category names, fixed bucket names, counts, bytes and times. No name read from the disk.
 import { lstat, opendir } from "node:fs/promises";
 import { join } from "node:path";
 
 import { placeChild, placeStoragePath, type Placement, type StorageCategory, type StorageScope } from "./disk-categories.ts";
+import { moveDamageTally, type MoveDamage, type MoveWindow, type ReadAllNul } from "./move-damage.ts";
 
-export interface DiagnoseStat { dev: number; size: number; blocks?: number; mtimeMs: number; isDirectory(): boolean; isSymbolicLink(): boolean }
+export interface DiagnoseStat { dev: number; size: number; blocks?: number; mtimeMs: number; ctimeMs?: number; isDirectory(): boolean; isSymbolicLink(): boolean; isFile?(): boolean }
 export interface DiagnoseDir { read(): Promise<{ name: string } | null>; close(): Promise<void> }
 export interface DiagnoseFs { lstat(path: string): Promise<DiagnoseStat>; opendir(path: string): Promise<DiagnoseDir> }
 export const nodeDiagnoseFs: DiagnoseFs = { lstat: (path) => lstat(path), opendir: (path) => opendir(path, { bufferSize: 32 }) };
@@ -36,6 +39,8 @@ export interface DiagnoseWalkResult {
   tooDeep: number;
   unreadable: number;
   buckets: Array<{ name: DiagnoseBucket } & BucketTally>;
+  /** Only when a `moveWindow` was asked for (move-damage.ts). */
+  moveDamage?: MoveDamage;
 }
 
 export interface DiagnoseWalkOptions {
@@ -46,6 +51,9 @@ export interface DiagnoseWalkOptions {
   maxDepth?: number;
   /** Awaited every YIELD_EVERY entries; a test counts these. */
   yieldNow?: () => Promise<void>;
+  /** The Admin's move window: the files it unpacked that are empty or all NUL, counted (move-damage.ts). */
+  moveWindow?: MoveWindow;
+  readAllNul?: ReadAllNul;
 }
 
 const tally = (): BucketTally => ({ bytes: 0, files: 0, newestAt: null, oldestAt: null });
@@ -67,6 +75,7 @@ export async function diagnoseWalk(roots: ReadonlyArray<{ path: string; scope: S
   const started = now(), rootPaths = new Set(roots.map((root) => root.path));
   const buckets = new Map<DiagnoseBucket, BucketTally>();
   let entries = 0, tooDeep = 0, unreadable = 0, stoppedBy: DiagnoseWalkResult["stoppedBy"] = null;
+  const moved = options.moveWindow ? moveDamageTally(options.moveWindow, options.readAllNul) : null;
   const add = (bucket: DiagnoseBucket, stat: DiagnoseStat, file: boolean) => {
     const row = buckets.get(bucket) ?? buckets.set(bucket, tally()).get(bucket)!;
     row.bytes += bytesOf(stat);
@@ -112,6 +121,7 @@ export async function diagnoseWalk(roots: ReadonlyArray<{ path: string; scope: S
         const placement = frame.segments.length === 0 ? placeStoragePath(frame.scope, segments, directory) : placeChild(frame.placement, frame.scope, segments, directory);
         const bucket = fine(frame.scope, segments, placement);
         add(bucket, child, !directory);
+        if (moved && !directory && !child.isSymbolicLink() && (child.isFile?.() ?? true)) await moved.note(path, next.name, child, () => now() - started < maxMs);
         if (!(await spend())) break walk;
         if (!directory || child.dev !== frame.dev) continue;
         if (segments.length >= maxDepth) { tooDeep += 1; continue; }
@@ -124,5 +134,6 @@ export async function diagnoseWalk(roots: ReadonlyArray<{ path: string; scope: S
   return {
     incomplete: stoppedBy !== null, stoppedBy, entries, tookMs: Math.max(0, now() - started), tooDeep, unreadable,
     buckets: [...buckets.entries()].map(([name, row]) => ({ name, ...row })).filter((row) => row.bytes > 0 || row.files > 0).sort((a, b) => b.bytes - a.bytes),
+    ...(moved ? { moveDamage: moved.result() } : {}),
   };
 }
