@@ -32,7 +32,9 @@ import * as vps from "../vps-computer.ts";
 import { vpsAliasesInPlay } from "../vps-hosts.ts";
 import type { BusyFlag, RemoteComputerProvider } from "./config.ts";
 import { createBotComputersRoute, type BotComputersHost } from "./bot-computers.ts";
+import { createCloudComputerAsideRoutes } from "./cloud-computer-aside.ts";
 import { createCloudComputerRecoveryRoutes, type CloudComputerRecoveryRouteDeps } from "./cloud-computer-recovery.ts";
+import type { BoatRecovery } from "../boat-recovery.ts";
 import { createComputerBrowsingRoutes, type ComputerBrowsingRouteDeps } from "./computer-browsing.ts";
 import { createComputerFramesRoutes, createMapFrames } from "./computer-frames.ts";
 import { createComputerUsageRoutes } from "./computer-usage.ts";
@@ -87,7 +89,7 @@ export interface ComputerRouteDeps {
   claimManagedVpsMutation(containerName: string): () => void;
   /** A cloud computer was just woken, created or opened: its idle window starts again. */
   cloudComputerUsed(owner: string): void;
-  boatRecovery: CloudComputerRecoveryRouteDeps["boatRecovery"];
+  boatRecovery: CloudComputerRecoveryRouteDeps["boatRecovery"] & Pick<BoatRecovery, "takeBack" | "asideAgain" | "opened" | "asideUntil">;
   /** Whose cloud computer a bot uses: its own id, or its team computer's key. */
   cloudComputerOwner(bot: BotRecord): string;
   botComputers: BotComputersHost;
@@ -115,12 +117,14 @@ export function createComputerRoutes(deps: ComputerRouteDeps): RouteHandler {
   const botComputers = createBotComputersRoute({ ...deps, frames: mapFrames });
   const recovery = createCloudComputerRecoveryRoutes({ ...deps, botComputerControlKey: deps.cloudComputerOwner });
   const browsing = createComputerBrowsingRoutes(deps);
+  const aside = createCloudComputerAsideRoutes(deps);
   return async (context) => {
     if (await usage(context) !== PASS) return;
     if (await frames(context) !== PASS) return;
     if (await botComputers(context) !== PASS) return;
     if (await recovery(context) !== PASS) return;
     if (await browsing(context) !== PASS) return;
+    if (await aside(context) !== PASS) return;
     const { req, res, url, path, method, auth, json, readBody } = context;
     const routines = deps.routines();
     let m: RegExpMatchArray | null = null;
@@ -229,8 +233,13 @@ export function createComputerRoutes(deps: ComputerRouteDeps): RouteHandler {
       res.setHeader("cache-control", "private, no-store");
       const inventory = await boat.listManagedBoats(cfg, managedBoatOwners());
       // A computer that stopped answering is not shown running, whatever the provider still says.
-      return json(res, 200, { ...inventory, instances: inventory.instances.map((instance) =>
-        boatHealth.notRespondingSince(instance.boxId) === null ? instance : { ...instance, state: "error" }) });
+      // A set-aside computer says when it is to be deleted.
+      return json(res, 200, { ...inventory, instances: inventory.instances.map((instance) => {
+        // Only while it has the name it was recorded with: a swap cut short leaves a record on the bot's own computer.
+        const until = deps.boatRecovery.asideUntil(instance.boxId, instance.name);
+        const dated = until === null ? instance : { ...instance, asideUntil: until };
+        return boatHealth.notRespondingSince(instance.boxId) === null ? dated : { ...dated, state: "error" };
+      }) });
     }
     m = path.match(/^\/api\/computers\/boxes\/([\w-]+)\/(sleep|delete)$/);
     if (m && method === "POST") {
@@ -245,7 +254,10 @@ export function createComputerRoutes(deps: ComputerRouteDeps): RouteHandler {
       try {
         const owners = managedBoatOwners();
         if (m[2] === "sleep") {
-          return json(res, 200, await boat.sleepManagedBoat(cfg, owners, m[1], claimManagedBoatMutation));
+          const slept = await boat.sleepManagedBoat(cfg, owners, m[1], claimManagedBoatMutation);
+          // A set-aside computer the person opened frees its place at the relay again once stopped.
+          await deps.boatRecovery.asideAgain(m[1]);
+          return json(res, 200, slept);
         }
         if (typeof body?.confirmName !== "string" || body.confirmName.length > 100) {
           return json(res, 400, { error: "confirmName must be the cloud computer name shown in Settings" });
