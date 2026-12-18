@@ -56,6 +56,7 @@ async function serve(extra: Partial<InstanceRouteDeps> = {}, authFor: RequestAut
     threadBusy: () => false,
     botForThread: () => null,
     activeGroupTurnForBot: () => null,
+    runningInstanceId: () => undefined,
     ...extra,
   } as unknown as InstanceRouteDeps;
   const routes = [createInstanceRoutes(deps)];
@@ -265,6 +266,7 @@ describe("installing an engine's own build from Settings", () => {
       threadBusy: () => false,
       botForThread: () => null,
       activeGroupTurnForBot: () => null,
+    runningInstanceId: () => undefined,
     } as unknown as InstanceRouteDeps;
     const routes = [createInstanceRoutes(deps)];
     const server = createServer(async (req, res) => {
@@ -939,6 +941,68 @@ describe("refresh-models for an official endpoint spelling", () => {
     expect(response.status).toBe(409);
     expect(await response.json()).toMatchObject({ error: expect.stringContaining("Wait for bots using this endpoint to finish") });
     expect(persisted).toHaveLength(0);
+    expect(refreshModels).not.toHaveBeenCalled();
+  });
+
+  it.each(["room backup", "image route"])("refuses while a turn runs on the endpoint through the %s", async (route) => {
+    const persisted: any[] = [];
+    const refreshModels = vi.fn(async () => true);
+    const room = route === "room backup";
+    const { base } = await serve({
+      cfg: { instances: { a: { driver: "codex", config: { endpoint: { url: "https://api.openai.com/v1/", models: ["old"] } }, environment: { OPENMAUSBOT_CODEX_API_KEY: "fixture-secret" } } } } as unknown as AppConfig,
+      store: {
+        bots: [{ id: "b", name: "B", busy: true, modelSelection: { instanceId: "primary", model: "m" } }],
+        tasks: () => room ? [] : [{ threadId: "t1" }],
+      } as unknown as InstanceRouteDeps["store"],
+      threadBusy: () => !room,
+      botForThread: () => ({ modelSelection: { instanceId: "primary", model: "m" } }),
+      activeGroupTurnForBot: () => room ? { threadId: "room" } : null,
+      runningInstanceId: () => "a",
+      registry: {
+        get: () => undefined,
+        refreshModels,
+        installRuntime: async () => false,
+        cliTarget: () => undefined,
+        forgetSnapshots: () => {},
+        onWrongCli: () => {},
+      } as unknown as InstanceRouteDeps["registry"],
+      persistProviderInstance: async (_id: string, instances: unknown) => { persisted.push(structuredClone(instances)); },
+    });
+    const response = await fetch(`${base}/api/instances/a/refresh-models`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: "{}",
+    });
+    expect(response.status).toBe(409);
+    expect(persisted).toHaveLength(0);
+    expect(refreshModels).not.toHaveBeenCalled();
+  });
+
+  it("restores the previous list when the refreshed endpoint cannot restart", async () => {
+    const persisted: any[] = [];
+    const refreshModels = vi.fn(async () => true);
+    const get = vi.fn()
+      .mockReturnValueOnce({ instanceId: "a" })
+      .mockReturnValueOnce(null)
+      .mockReturnValue({ instanceId: "a" });
+    const { base } = await serve({
+      cfg: { instances: { a: { driver: "codex", config: { endpoint: { url: "https://api.openai.com/v1/", models: ["old"] } }, environment: { OPENMAUSBOT_CODEX_API_KEY: "fixture-secret" } } } } as unknown as AppConfig,
+      registry: {
+        get,
+        refreshModels,
+        installRuntime: async () => false,
+        cliTarget: () => undefined,
+        forgetSnapshots: () => {},
+        onWrongCli: () => {},
+      } as unknown as InstanceRouteDeps["registry"],
+      persistProviderInstance: async (_id: string, instances: unknown) => { persisted.push(structuredClone(instances)); },
+    });
+    const response = await fetch(`${base}/api/instances/a/refresh-models`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: "{}",
+    });
+    expect(response.status).toBe(500);
+    expect(await response.json()).toMatchObject({ error: expect.stringContaining("previous model list was restored") });
+    expect(persisted).toHaveLength(2);
+    expect(persisted[0].a.config.endpoint.models).toEqual(officialModels(true));
+    expect(persisted[1].a.config.endpoint.models).toEqual(["old"]);
     expect(refreshModels).not.toHaveBeenCalled();
   });
 });
