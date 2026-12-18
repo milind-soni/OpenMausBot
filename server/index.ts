@@ -470,7 +470,7 @@ import { flushAllProfileHistory, flushProfileHistory, readHistory } from "./prof
 import { TeamMemory, TEAM_MEMORY_KINDS, type TeamMemoryKind } from "./team-memory.ts";
 import { describeTool } from "./activity.ts";
 import { OutboundRequestService } from "./outbound-requests.ts";
-import { selfHostedAppOwner, appToolForGrant, createOutboundHold, outboundFrame, OUTBOUND_HOLD_MS, type OutboundHoldAnswer } from "./outbound-hold.ts";
+import { selfHostedAppOwner, appToolForGrant, createOutboundHold, outboundFrame, OUTBOUND_HOLD_MS, type OutboundHoldAnswer } from "./outbound-hold.ts"; import { conversationFolder, createAppFileSaver, fileFetchIn, savesAppFiles } from "./app-file-save.ts";
 import { isScriptThread } from "./routine-script-thread.ts";
 import { connectorAccessDecision, describeConnectorScopes } from "../shared/connector-scopes.ts";
 import { bindThreadLogCapProvider, threadLogCapOrDefault } from "./thread-log-rotation.ts";
@@ -9064,7 +9064,7 @@ const outsideWrites = createOutsideWrites({ store, notify, language: (threadId) 
   writeMemory: (botId, threadId, change) => { const written = botMemoryUpdate(teamHost.layer(botId, threadId), change, { source: memorySourceLabel({ room: store.groupByThread(threadId), task: store.taskByThread(teamHost.baseBotId(botId), threadId), threadId }), aboutMe: null, prefer: null }); return written.ok ? null : written.error; } });
 const outboundRequests = new OutboundRequestService();
 const personalAppScope = (id: string) => !workspaceTeam() && !linkLimits.held(id) && !cloudGuestDriven(id) && !botApiThread(id) && !proactive.fence.confines(id) && (CLOUD_HOME !== null || selfHostedAppOwner(id, directRequestOwners.get(id), store.messagesFor(id), () => sessions.list()));
-const outboundHold = createOutboundHold({ store, dataDir: DATA_DIR, outboundRequests, holdMs: OUTBOUND_HOLD_MS, connectorThread, activeGroupTurnForBot, notify, isUnattended, threadLanguage, activeRoutineRunForThread, personalAppScope });
+const outboundHold = createOutboundHold({ store, dataDir: DATA_DIR, outboundRequests, holdMs: OUTBOUND_HOLD_MS, connectorThread, activeGroupTurnForBot, notify, isUnattended, threadLanguage, activeRoutineRunForThread, personalAppScope }); const appFiles = createAppFileSaver({ taskWorkspaces: TASK_WORKSPACES_DIR, partialDir: join(DATA_DIR, "app-file-downloads") });
 
 const { resolveAndSendTrust } = createTrustAnswers({ store, dataDir: DATA_DIR, teamMemoryRequests, outsideWrites, outboundRequests });
 
@@ -14104,7 +14104,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         const scopeRefusal = managedPolicy.appsCallRefusal(connectorCalls, serviceSlugs) ?? await teamConnections.callRefusal(internalCapability, connectorCalls); if (scopeRefusal) return refuseOutbound(scopeRefusal);
         // A room turn can run at a Chief's delegated level, which only the room handoff carries.
         const sendsFreely = () => roomTurnLevels.forRequest(internalCapability.threadId, internalCapability.botId,
-          () => sourceApprovalMode(internalCapability.botId, internalCapability.threadId)) === "full"; const ownKey = () => !teamConnections.via(actor.access)[1] && Boolean(composio.projectApiKey(teamConnections.via(actor.access)[0])), levelFull = () => { if (!isScriptThread(internalCapability.threadId)) return sendsFreely(); const own = store.bot(internalCapability.botId); return own ? approvalModeForTurn(own, false, internalCapability.threadId) === "full" : false; }, sandbox = appSandboxRule(body, () => ownKey() && levelFull()), ownKeyFull = () => ownKey() && levelFull() && !cloudGuestDriven(internalCapability.threadId) && !botApiThread(internalCapability.threadId) && !proactive.fence.confines(internalCapability.threadId) && !linkLimits.held(internalCapability.threadId); // the sandbox exists only on the person's own key, at Full access (a routine's script, which has no conversation, at its bot's own level); there Full access means Full access: code runs and file fetches go without a card and keep their links, outside guest, confined and linked-place turns
+          () => sourceApprovalMode(internalCapability.botId, internalCapability.threadId)) === "full"; const ownKey = () => !teamConnections.via(actor.access)[1] && Boolean(composio.projectApiKey(teamConnections.via(actor.access)[0])), levelFull = () => { if (!isScriptThread(internalCapability.threadId)) return sendsFreely(); const own = store.bot(internalCapability.botId); return own ? approvalModeForTurn(own, false, internalCapability.threadId) === "full" : false; }, sandbox = appSandboxRule(body, () => ownKey() && levelFull()), ownKeyFull = () => ownKey() && levelFull() && !cloudGuestDriven(internalCapability.threadId) && !botApiThread(internalCapability.threadId) && !proactive.fence.confines(internalCapability.threadId) && !linkLimits.held(internalCapability.threadId), savesFiles = () => savesAppFiles({ managed: !ownKey(), levelFull: levelFull(), room: Boolean(connectorThread(internalCapability.botId, internalCapability.threadId)?.group), script: isScriptThread(internalCapability.threadId), elsewhere: Boolean(internalCapability.externalRuntime) || localVmThreadTargets.has(internalCapability.threadId), team: workspaceTeam(), limited: cloudGuestDriven(internalCapability.threadId) || botApiThread(internalCapability.threadId) || proactive.fence.confines(internalCapability.threadId) || Boolean(linkLimits.held(internalCapability.threadId)), folder: conversationFolder(TASK_WORKSPACES_DIR, internalCapability.botId, internalCapability.threadId) !== null }); // savesFiles: at Full access on the managed service the server saves a fetched file into the conversation's folder in place of its link (app-file-save.ts), so the fetch needs no card. The sandbox exists only on the person's own key, at Full access (a routine's script, which has no conversation, at its bot's own level); there Full access means Full access: code runs and file fetches go without a card and keep their links, outside guest, confined and linked-place turns
         const access = connectorAccessDecision(currentSender.connectorScopes, connectorCalls, serviceSlugs); const linkApps = linkLimits.held(internalCapability.threadId); if (linkApps && linkAppWriteRefused(connectorCalls, serviceSlugs)) return refuseOutbound(linkApps.lines.appWriteRefusal);
         if (!access.ok) {
           const described = describeTool(access.slug);
@@ -14122,7 +14122,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         const fullAccess = outboundTool !== null && sendsFreely();
         const held: OutboundHoldAnswer = outboundTool
           ? await outboundHold.hold({
-            bot: currentSender, threadId: internalCapability.threadId, tool: outboundTool, calls: files.cardCalls(outboundCalls), opaque, fullAccess, ownKeyFull: ownKeyFull(),
+            bot: currentSender, threadId: internalCapability.threadId, tool: outboundTool, calls: files.cardCalls(outboundCalls), opaque, fullAccess, ownKeyFull: ownKeyFull(), savesFiles: savesFiles(),
             appTool: !linkApps && turnOrigin(internalCapability).kind === "user" ? appToolForGrant(name, connectorCalls, Boolean(files.upload)) : undefined,
             active: () => internalCapabilityIsActive(internalCapability),
           })
@@ -14161,14 +14161,14 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
               try {
                 outboundHold.beforeDispatch({
                   bot: fresh, threadId: internalCapability.threadId, tool: outboundTool, opaque, calls: outboundCalls,
-                  fullAccess: fullAccess && sendsFreely(), ownKeyFull: ownKeyFull(), approved: held.approved, remembered: held.remembered,
+                  fullAccess: fullAccess && sendsFreely(), ownKeyFull: ownKeyFull(), savesFiles: savesFiles(), approved: held.approved, remembered: held.remembered,
                 });
               } catch (error) {
                 refuseDispatch(error instanceof Error ? error.message : String(error));
               }
             }
             const sent = files.upload ? await files.upload().catch((error: unknown) => refuseDispatch(error instanceof Error ? error.message : String(error))) : undefined; requireActiveInternalCapability(); if (disconnect.signal.aborted) refuseDispatch("The caller went away before the call could be sent."); for (const key of nextDrafts) reservedDrafts.add(key); return sent as typeof body | undefined;
-          }, disconnect.signal, teamConnections.via(actor.access)[1], () => outboundApproved || ownKeyFull(),
+          }, disconnect.signal, teamConnections.via(actor.access)[1], () => outboundApproved || ownKeyFull(), fileFetchIn(connectorCalls) && savesFiles() ? (raw) => appFiles.save(raw, { botId: internalCapability.botId, threadId: internalCapability.threadId, app: describeTool(fileFetchIn(connectorCalls)!).app ?? null, signal: disconnect.signal, service: (teamConnections.via(actor.access)[1] ?? composio.brokerAccess())?.url }) : undefined,
         ); if (answer.status === 404 && req.headers["mcp-session-id"]) releaseGmailDrafts(connectorCalls, internalCapability.gmailDrafts); if (answer.status === 200 && connectorCalls.length) showDraftAnswer(store, internalCapability.threadId, internalCapability.botId, connectorCalls, answer.bytes, rpc?.id, conversationLanguage(internalCapability.threadId)); return answer; }); } catch (error) {
           if (dispatchRefusal) return refuseOutbound(dispatchRefusal);
           throw error;
