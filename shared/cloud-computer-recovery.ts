@@ -73,6 +73,11 @@ export const cloudComputerSetAsideNotice = (date: string): string =>
   `This bot's cloud computer stopped responding, so MausBot set it aside and gave this bot a new one. The old computer is kept, stopped and with its files, until ${date}; `
   + "the person finds it in Settings → Desktops & browser → Desktops. Files, programs and sign-ins that were only on the old computer are not on the new one: "
   + "clone, download or install again, and sign in again, as this task needs.";
+/** Told once, on the bot's first computer call after the person took back a computer set aside from it (Settings → Desktops):
+ * the one it used until then is kept until `date`. */
+export const cloudComputerSwappedNotice = (date: string): string =>
+  `The person made an earlier cloud computer of this bot its computer again, with that computer's own files, programs and sign-ins. The one this bot used until now is kept, stopped and with its files, until ${date}; `
+  + "the person finds it in Settings → Desktops & browser → Desktops. Check what is on this computer before relying on earlier work.";
 export const CLOUD_COMPUTER_REPLACED_BY_PERSON =
   "This bot's cloud computer was replaced with a new one. Files that were only on the old computer are gone.";
 export const CLOUD_COMPUTER_RESTARTED =

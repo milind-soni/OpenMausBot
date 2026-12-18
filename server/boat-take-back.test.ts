@@ -3,7 +3,7 @@
 // plan's computers at once stay right. Every step that fails is undone; nothing is ever deleted. A loopback stand-in plays
 // the Cloud's relay, with its set-aside rules (BOAT_ASIDE: a set-aside computer that is stopped holds no place, and its wake
 // is checked against the plan's limit first) or, as an older relay, without the route. No network, no real computer.
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -29,6 +29,8 @@ let oldRelay = false;
 let refuseRename = new Set<string>();
 /** The relay refuses to set these aside. */
 let refuseAside = new Set<string>();
+/** A rename of these computers is done but answered 502, as a reply lost on the way. */
+let answerRenameFailed = new Set<string>();
 /** A stop reads `ready`, then `archiving`, for this many reads before `archived`. */
 let slowStop = 0;
 let stopReads = new Map<string, number>();
@@ -55,6 +57,8 @@ beforeAll(async () => {
       const method = req.method ?? "GET";
       requests.push({ method, path, ...(typeof body.name === "string" ? { name: body.name } : {}) });
       if (path === "/boxes" && method === "GET") return send(res, 200, { ok: true, boxes, pageInfo: { nextCursor: null } });
+      const operation = /^\/deletion-operations\/([^/]+)$/.exec(path);
+      if (operation && method === "GET") return send(res, 200, { ok: true, operation: { id: operation[1], kind: "box", targetId: "", status: "completed" } });
       const match = /^\/boxes\/([^/]+)(?:\/(stop|resume|desktop|set-aside|commands))?$/.exec(path);
       if (match?.[2] === "set-aside" && oldRelay) return send(res, 403, { ok: false, code: "not_available", message: "This cloud computer action is not included." });
       const box = match ? boxes.find((candidate) => candidate.id === match[1]) : undefined;
@@ -71,7 +75,12 @@ beforeAll(async () => {
       if (!action && method === "PATCH") {
         if (refuseRename.has(box.id) && !String(body.name).includes("-set-aside-")) return send(res, 409, { ok: false, code: "conflict", message: "Not now." });
         box.name = body.name;
+        if (answerRenameFailed.has(box.id)) { answerRenameFailed.delete(box.id); return send(res, 502, { ok: false, code: "upstream_unavailable" }); }
         return send(res, 200, { ok: true, box });
+      }
+      if (!action && method === "DELETE") {
+        boxes = boxes.filter((candidate) => candidate.id !== box.id);
+        return send(res, 202, { ok: true, operation: { id: `bdop_${Buffer.from(box.id.padEnd(16, "x")).toString("hex").slice(0, 32)}`, kind: "box", targetId: box.id, status: "completed" } });
       }
       if (action === "stop") {
         if (slowStop) stopReads.set(box.id, slowStop); else box.state = "archived";
@@ -115,6 +124,7 @@ const cfg = {} as AppConfig;
 const DAY = 24 * 60 * 60_000;
 let boat: typeof import("./boat.ts");
 let setAsideName: typeof import("./boat-set-aside.ts").setAsideBoatName;
+let words: typeof import("../shared/cloud-computer-recovery.ts");
 let recovery: import("./boat-recovery.ts").BoatRecovery;
 let dir: string;
 let file: string;
@@ -123,21 +133,33 @@ let forgotten: string[];
 let at = Date.UTC(2026, 11, 18, 12);
 
 beforeEach(async () => {
-  boxes = []; requests = []; aside = new Set(); planLimit = 1; oldRelay = false; refuseRename = new Set(); refuseAside = new Set(); slowStop = 0; stopReads = new Map();
-  logs = []; forgotten = [];
+  boxes = []; requests = []; aside = new Set(); planLimit = 1; oldRelay = false; refuseRename = new Set(); refuseAside = new Set(); slowStop = 0; stopReads = new Map(); answerRenameFailed = new Set();
+  logs = []; forgotten = []; sweepDeletes = false;
   dir = mkdtempSync(join(tmpdir(), "omb-take-back-"));
   file = join(dir, "boat-replacements.json");
   vi.resetModules();
   boat = await import("./boat.ts");
   setAsideName = (await import("./boat-set-aside.ts")).setAsideBoatName;
+  words = await import("../shared/cloud-computer-recovery.ts");
   const { createBoatRecovery } = await import("./boat-recovery.ts");
-  recovery = createBoatRecovery({ cfg: () => cfg, tell: () => {}, log: (line) => logs.push(line), file, now: () => at, forgetWakes: (boxId) => forgotten.push(boxId) });
+  makeRecovery = () => createBoatRecovery({ cfg: () => cfg, tell: () => {}, log: (line) => logs.push(line), file, now: () => at, forgetWakes: (boxId) => forgotten.push(boxId) });
+  recovery = makeRecovery();
 });
+let makeRecovery: () => import("./boat-recovery.ts").BoatRecovery;
+/** The recovery started again on records written as given: a restart. */
+function restartWith(records: unknown[]) {
+  recovery.close();
+  writeFileSync(file, JSON.stringify(records));
+  recovery = makeRecovery();
+}
+/** The 7-day sweep may delete in this test; nothing else ever may. */
+let sweepDeletes = false;
+const deletes = () => requests.filter((request) => request.method === "DELETE" && !request.path.endsWith("/set-aside"));
 afterEach(() => {
   recovery.close();
   rmSync(dir, { recursive: true, force: true });
-  // Nothing here ever deletes a computer.
-  expect(requests.filter((request) => request.method === "DELETE" && !request.path.endsWith("/set-aside"))).toEqual([]);
+  // Nothing here deletes a computer, but the sweep of one whose time is up.
+  if (!sweepDeletes) expect(deletes()).toEqual([]);
 });
 
 let bots = 0;
@@ -170,7 +192,9 @@ describe("a computer set aside from a bot", () => {
   it("is taken back: it has the bot's name again, and the bot's computer until then is stopped and set aside in its place, at the relay too", async () => {
     const { botId, name, old, current } = await setAsideFor({ daysAgo: 2 });
     await expect(recovery.takeBack(botId, old.id)).resolves.toEqual({ ok: true, previous: current!.id });
-    const swappedName = await setAsideName(botId, at);
+    // With the time: never the name of a computer set aside the same day.
+    const swappedName = await setAsideName(botId, at, { time: true });
+    expect(swappedName).toMatch(/-set-aside-2026-12-18-120000$/);
     expect(old).toMatchObject({ name });
     expect(current).toMatchObject({ name: swappedName, state: "archived" });
     expect([...aside]).toEqual([current!.id]);
@@ -187,18 +211,35 @@ describe("a computer set aside from a bot", () => {
     expect((await boat.findBoat(cfg, botId))?.id).toBe(old.id);
     // The swapped-out one is kept seven days like any other, as the person's own (counted against no limit, told to no one).
     const records = JSON.parse(readFileSync(file, "utf8"));
-    expect(records).toEqual([expect.objectContaining({ owner: botId, boxId: current!.id, manual: true, toldBot: true, toldPerson: true, relayAside: true, setAside: { name: swappedName, until: at + 7 * DAY } })]);
+    expect(records).toEqual([expect.objectContaining({ owner: botId, boxId: current!.id, manual: true, toldPerson: true, relayAside: true, swapped: true, setAside: { name: swappedName, until: at + 7 * DAY } })]);
+    expect(records[0]).not.toHaveProperty("toldBot");
     expect(forgotten.sort()).toEqual([old.id, current!.id].sort());
+    // The bot hears it once, on its first computer call on the one taken back, with the date the other one is kept until.
+    expect(recovery.notice(old.id)).toBe(words.cloudComputerSwappedNotice("2026-12-25"));
     expect(recovery.notice(old.id)).toBeNull();
+    // The listing shows each one's date to be deleted, and the one taken back has none.
+    expect(recovery.asideUntil(current!.id)).toBe(at + 7 * DAY);
+    expect(recovery.asideUntil(old.id)).toBeNull();
+    const listed = await boat.listManagedBoats(cfg, [{ botId, name: "Scout", inUse: false }]);
+    expect(listed.instances.find((instance) => instance.boxId === current!.id)).toMatchObject({ asideFor: { botId, name: "Scout" } });
   });
 
-  it("is taken back the same day it was set aside, when both carry the same set-aside name for a moment", async () => {
+  it("is taken back the same day it was set aside without two computers ever sharing a name", async () => {
     const { botId, name, old, current } = await setAsideFor({ daysAgo: 0 });
     expect(old.name).toBe(await setAsideName(botId, at));
     await recovery.takeBack(botId, old.id);
     expect(old.name).toBe(name);
-    expect(current!.name).toBe(await setAsideName(botId, at));
+    expect(current!.name).toBe(await setAsideName(botId, at, { time: true }));
+    expect(requests.filter((request) => request.method === "PATCH").map((request) => request.name)).not.toContain(await setAsideName(botId, at));
     expect((await boat.findBoat(cfg, botId))?.id).toBe(old.id);
+  });
+
+  it("reads back a rename that got no answer: done, it counts as done, and no stray name is left", async () => {
+    const { botId, name, old, current } = await setAsideFor();
+    answerRenameFailed.add(old.id);
+    await expect(recovery.takeBack(botId, old.id)).resolves.toEqual({ ok: true, previous: current!.id });
+    expect(old.name).toBe(name);
+    expect(current!.name).toMatch(/-set-aside-/);
   });
 
   it("is taken back by a bot that has no computer now: only renamed, and counted at the relay again", async () => {
@@ -213,7 +254,7 @@ describe("a computer set aside from a bot", () => {
     const { botId, name, old, current } = await setAsideFor();
     await recovery.takeBack(botId, old.id);
     expect(old.name).toBe(name);
-    expect(current!.name).toMatch(/-set-aside-2026-12-18$/);
+    expect(current!.name).toMatch(/-set-aside-2026-12-18-120000$/);
   });
 
   it("undoes the swap when the relay will not free the bot's computer's place: on a full plan the one taken back could not wake", async () => {
@@ -242,7 +283,10 @@ describe("a computer set aside from a bot", () => {
   it("keeps both, set aside and listed, when neither can be given the bot's name: the next take-back only renames", async () => {
     const { botId, name, old, current } = await setAsideFor();
     refuseRename.add(old.id).add(current!.id);
-    await expect(recovery.takeBack(botId, old.id)).rejects.toMatchObject({ status: 503, message: "The cloud desktops could not be swapped, and both are now set aside with their files. Try again in a minute." });
+    await expect(recovery.takeBack(botId, old.id)).rejects.toMatchObject({ status: 503, message: "The cloud desktops could not be swapped: both are now set aside with their files, each kept until the date shown beside it, and this bot gets a new cloud desktop on its next use. Use again makes either one its desktop." });
+    // Each keeps a date, shown beside it; the bot is told nothing of a swap that did not happen.
+    expect(recovery.asideUntil(current!.id)).toBe(at + 7 * DAY);
+    expect(recovery.notice(boxes.find((box) => box.id !== old.id && box.id !== current!.id)?.id ?? "none")).toBeNull();
     expect([old.name, current!.name].every((each) => each.includes("-set-aside-"))).toBe(true);
     expect(aside).toEqual(new Set([old.id, current!.id]));
     expect(JSON.parse(readFileSync(file, "utf8"))).toEqual([expect.objectContaining({ boxId: current!.id, setAside: expect.objectContaining({ name: current!.name }) })]);
@@ -294,5 +338,84 @@ describe("a computer set aside from a bot", () => {
     swapped.state = "archived";
     await recovery.asideAgain(swapped.id);
     expect(aside.has(swapped.id)).toBe(true);
+  });
+
+  it("is kept at least seven days from when the person opens it, and never deleted within a day of that or while it is awake", async () => {
+    sweepDeletes = true;
+    const { botId, old } = await setAsideFor();
+    const record = (extra: Record<string, unknown>) => ({ owner: botId, boxId: old.id, at: at - 7 * DAY, toldBot: true, toldPerson: true, setAside: { name: old.name, until: at - 60_000 }, ...extra });
+    // Open moves its date to seven days from now.
+    restartWith([record({ setAside: { name: old.name, until: at + DAY } })]);
+    expect(recovery.opened(botId, old.id)).toBe(at + 7 * DAY);
+    expect(recovery.asideUntil(old.id)).toBe(at + 7 * DAY);
+    // Past its date, but opened two hours ago: kept.
+    restartWith([record({ openedAt: at - 2 * 60 * 60_000 })]);
+    await recovery.sweep();
+    expect(deletes()).toEqual([]);
+    // Past its date and awake (the person is on it): kept.
+    old.state = "ready";
+    restartWith([record({})]);
+    await recovery.sweep();
+    expect(deletes()).toEqual([]);
+    // Past its date, stopped, opened over a day ago: deleted, as before.
+    old.state = "archived";
+    restartWith([record({ openedAt: at - 25 * 60 * 60_000 })]);
+    await recovery.sweep();
+    expect(deletes().map((request) => request.path)).toEqual([`/boxes/${old.id}`]);
+  });
+
+  it("is put back to sleep an hour after the person opened it, after a restart too, and set aside at the relay again", async () => {
+    const { botId, old } = await setAsideFor();
+    planLimit = 2;
+    // A take-back's computer: set aside at the relay too.
+    restartWith([{ owner: botId, boxId: old.id, at, manual: true, toldBot: true, toldPerson: true, relayAside: true, setAside: { name: old.name, until: at + 7 * DAY } }]);
+    await boat.openBoatDesktop(cfg, old.id);
+    recovery.opened(botId, old.id);
+    expect(old.state).toBe("ready");
+    at += 59 * 60_000;
+    await recovery.sleepOpened();
+    expect(old.state).toBe("ready");
+    // The server restarts within the hour: the open is read back from the records.
+    recovery.close();
+    recovery = makeRecovery();
+    at += 2 * 60_000;
+    await recovery.sleepOpened();
+    expect(old.state).toBe("archived");
+    expect(requests.filter((request) => request.method === "POST" && request.path === `/boxes/${old.id}/stop`)).toHaveLength(1);
+    expect(aside.has(old.id)).toBe(true);
+    // Taken back meanwhile, one is left alone.
+    const other = await setAsideFor();
+    await boat.openBoatDesktop(cfg, other.old.id).catch(() => undefined);
+    planLimit = 3;
+    await boat.openBoatDesktop(cfg, other.old.id);
+    recovery.opened(other.botId, other.old.id);
+    await recovery.takeBack(other.botId, other.old.id);
+    at += 61 * 60_000;
+    await recovery.sleepOpened();
+    expect(other.old.state).toBe("ready");
+  });
+
+  it("is opened or taken back only by the member whose own MausBot it is, on a Team Cloud", async () => {
+    const { botId, old } = await setAsideFor();
+    const { createCloudComputerAsideRoutes } = await import("./routes/cloud-computer-aside.ts");
+    const member = { id: botId, name: "Scout", defaultBot: { person: "Mira@Acme.test" } };
+    const route = createCloudComputerAsideRoutes({
+      store: { bot: (id: string) => (id === botId ? member : undefined) } as never, cfg, managedBoatOwners: () => [{ botId, name: "Scout", inUse: false }],
+      boatRecovery: { takeBack: async () => ({ ok: true as const, previous: null }), opened: () => null }, computerProviderConfigTransitions: new Set(),
+      providerTransitionMessage: () => "", botHasActiveTurn: () => false, cloudComputerOwner: (bot) => bot.id, claimBotComputerLifecycle: () => () => {},
+      claimBoatInventoryRequest: () => () => {}, claimManagedBoatMutation: () => () => {}, cloudComputerUsed: () => {},
+    });
+    const call = async (email: string, action: string) => {
+      let answer: { status: number; body: any } | null = null;
+      await route({ req: { headers: { "content-type": "application/json" } } as never, res: {} as never, url: new URL("http://x"), method: "POST",
+        path: `/api/computers/boxes/${old.id}/${action}`, auth: { kind: "session", session: { email } as never, via: "cookie", scopes: ["admin"] },
+        json: ((_res: unknown, status: number, body: unknown) => { answer = { status, body }; }) as never, readBody: (async () => ({ confirmName: old.name })) as never });
+      return answer!;
+    };
+    expect(await call("admin@acme.test", "open")).toEqual({ status: 403, body: { error: "Only the member whose own MausBot this is can open or take back its set-aside desktop." } });
+    expect(await call("admin@acme.test", "take-back")).toMatchObject({ status: 403 });
+    // The member: past the check (the plan's limit answers the open, the take-back goes through).
+    expect(await call("mira@acme.test", "open")).toMatchObject({ status: 429 });
+    expect(await call("mira@acme.test", "take-back")).toEqual({ status: 200, body: { ok: true, previous: null } });
   });
 });

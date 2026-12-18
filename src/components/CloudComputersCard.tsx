@@ -1,6 +1,7 @@
 import { AlertTriangle, ArrowUpRight, Cloud, ExternalLink, Loader2, Moon, Trash2, Undo2 } from "lucide-react";
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/cn";
+import { namesLocale } from "@/lib/clock-time";
 import { SettingsSkeletonRows } from "./settings/SettingsStates";
 import { Card, FIELD_EDGE } from "./SettingsPrimitives";
 import { KeysLink } from "./keys/KeysLink";
@@ -139,14 +140,22 @@ export function CloudComputersCard({
                 <div className="mt-1 break-all text-[12px] text-ink-secondary">
                   {aside ? t("vm.owner.setAside") : instance.orphaned ? t("vm.owner.gone") : t("vm.owner.owned")} · {instance.name}
                 </div>
+                {instance.asideUntil !== undefined && (
+                  <div className="mt-1 text-[12px] text-ink-secondary">
+                    {t("vm.cloud.keptUntil", { date: new Date(instance.asideUntil).toLocaleDateString(namesLocale(), { month: "short", day: "numeric" }) })}
+                  </div>
+                )}
                 {instance.inUse && (
                   <div className="mt-1 text-[12px] text-ink-secondary">{t("vm.cloud.stopFirst")}</div>
                 )}
                 {/* Security: only a deliberate https link, never an iframe (as CanvasComputers). */}
                 {opened?.boxId === instance.boxId && opened.url.startsWith("https://") && (
-                  <a href={opened.url} target="_blank" rel="noopener noreferrer" className="mt-1 inline-flex items-center gap-1 text-[12px] text-accent hover:underline">
-                    {t("canvasComputers.openSecure")} <ArrowUpRight size={12} aria-hidden="true" />
-                  </a>
+                  <>
+                    <a href={opened.url} target="_blank" rel="noopener noreferrer" className="mt-1 inline-flex items-center gap-1 text-[12px] text-accent hover:underline">
+                      {t("canvasComputers.openSecure")} <ArrowUpRight size={12} aria-hidden="true" />
+                    </a>
+                    <div className="mt-1 text-[12px] text-ink-secondary">{t("vm.cloud.openedSleeps")}</div>
+                  </>
                 )}
               </div>
               <div className="flex shrink-0 items-center gap-1.5">

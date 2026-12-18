@@ -1,3 +1,4 @@
+import { ownerEmail } from "../../shared/bot-owner.ts";
 import * as boat from "../boat.ts";
 import type { BoatRecovery } from "../boat-recovery.ts";
 import type { AppConfig } from "../config.ts";
@@ -9,7 +10,7 @@ export interface CloudComputerAsideRouteDeps {
   store: Pick<Store, "bot">;
   cfg: AppConfig;
   managedBoatOwners(): boat.ManagedBoatOwner[];
-  boatRecovery: Pick<BoatRecovery, "takeBack">;
+  boatRecovery: Pick<BoatRecovery, "takeBack" | "opened">;
   computerProviderConfigTransitions: Pick<Set<RemoteComputerProvider>, "has">;
   providerTransitionMessage(provider: RemoteComputerProvider): string;
   botHasActiveTurn(botId: string): boolean;
@@ -21,14 +22,15 @@ export interface CloudComputerAsideRouteDeps {
   cloudComputerUsed(owner: string): void;
 }
 
-const NOT_ASIDE = "Only a cloud desktop set aside from one of your bots can be opened or taken back here.";
+const NOT_ASIDE = "Only a cloud desktop set aside from a bot that still exists can be opened or taken back here.";
+const MEMBERS_OWN = "Only the member whose own MausBot this is can open or take back its set-aside desktop.";
 
 /** POST /api/computers/boxes/:id/open and /take-back, for a computer set aside from a bot that still exists (Settings →
  * Desktops & browser → Desktops). Open wakes it and gives its desktop's link: the relay checks a set-aside computer's wake
  * against the plan's computers at once first, and its refusal is said as it is. Take back makes it the bot's computer again,
  * setting the bot's computer until then aside in its place (boat-recovery.ts takeBack). Admin-only like every computer route. */
 export function createCloudComputerAsideRoutes(deps: CloudComputerAsideRouteDeps): RouteHandler {
-  return async ({ req, res, path, method, json, readBody }) => {
+  return async ({ req, res, path, method, auth, json, readBody }) => {
     const m = path.match(/^\/api\/computers\/boxes\/([\w-]+)\/(open|take-back)$/);
     if (!m || method !== "POST") return PASS;
     const boxId = m[1]!, action = m[2]!;
@@ -44,12 +46,21 @@ export function createCloudComputerAsideRoutes(deps: CloudComputerAsideRouteDeps
       const instance = inventory.instances.find((candidate) => candidate.boxId === boxId);
       if (!instance) return json(res, 404, { error: "that OpenMaus-managed cloud computer no longer exists" });
       if (!instance.asideFor) return json(res, 409, { error: NOT_ASIDE });
+      const bot = deps.store.bot(instance.asideFor.botId);
+      if (!bot) return json(res, 404, { error: "no such bot" });
+      // A Team Cloud member's own MausBot's files are theirs: an admin who is not that member neither opens nor takes it back.
+      const member = bot.defaultBot?.person?.trim();
+      if (member && !(auth.kind === "session" && auth.session.email && ownerEmail(auth.session.email) === ownerEmail(member))) {
+        return json(res, 403, { error: MEMBERS_OWN });
+      }
       if (action === "open") {
         const releaseBox = deps.claimManagedBoatMutation(instance);
         try {
           const opened = await boat.openBoatDesktop(deps.cfg, boxId);
           if (!opened) return json(res, 409, { error: "the cloud computer did not wake in time — try again" });
-          return json(res, 200, opened);
+          // Kept at least seven days from now, never deleted within a day, and put back to sleep in an hour.
+          const until = deps.boatRecovery.opened(bot.id, boxId);
+          return json(res, 200, { ...opened, ...(until === null ? {} : { asideUntil: until }) });
         } catch (error) {
           // The relay's refusal (the plan's computers at once, say), in its own words.
           const refused = error as Error & { boatStatus?: number; boatCode?: string };
@@ -62,8 +73,6 @@ export function createCloudComputerAsideRoutes(deps: CloudComputerAsideRouteDeps
       if (typeof body?.confirmName !== "string" || body.confirmName !== instance.name) {
         return json(res, 409, { error: "cloud computer confirmation no longer matches — refresh and try again" });
       }
-      const bot = deps.store.bot(instance.asideFor.botId);
-      if (!bot) return json(res, 404, { error: "no such bot" });
       if (bot.cloudBackend === "vps") return json(res, 409, { error: "This bot uses a VPS, not a cloud computer." });
       if (deps.cloudComputerOwner(bot) !== bot.id) return json(res, 409, { error: "Manage this shared computer from the Team map" });
       // As Sleep and Delete refuse for the bot's computer: a turn, a routine run or a person's control.

@@ -36,6 +36,9 @@ describe("a computer set aside from a bot", () => {
   const aside = new Set<string>();
   /** A relay from before the set-aside route answers it 403 `not_available`. */
   let oldRelay = false;
+  /** A rename to this name is never answered (the server is killed meanwhile). */
+  let holdRename: string | null = null;
+  let heldRename: import("node:http").ServerResponse | null = null;
   const boxId = (n: number) => `bx_${"23456789abcdefgh"[n]}3456789`;
   /** Held against the plan of one computer as the relay counts them: all but a stopped set-aside one. */
   const held = (except: string) => rows.filter(row => row.id !== except && !(aside.has(row.id) && row.state === "archived")).length;
@@ -111,7 +114,11 @@ describe("a computer set aside from a bot", () => {
         if (verb === "set-aside" && oldRelay) return send(403, { ok: false, code: "not_available", message: "This cloud computer action is not included." });
         const row = rows.find(candidate => candidate.id === id);
         if (!row) return send(404, { ok: false, code: "not_found", message: "Not found" });
-        if (!verb && req.method === "PATCH") { row.name = body.name; return send(200, { ok: true, box: row }); }
+        if (!verb && req.method === "PATCH") {
+          if (body.name === holdRename) { heldRename = res; return; }
+          row.name = body.name;
+          return send(200, { ok: true, box: row });
+        }
         if (!verb && req.method === "GET") {
           if (row.state === "provisioning" || row.state === "resuming") row.state = "ready";
           return send(200, { ok: true, box: { ...row } });
@@ -180,7 +187,7 @@ describe("a computer set aside from a bot", () => {
 
     // Settings lists it as the bot's, set aside: not "its bot no longer exists".
     const before = await listed();
-    expect(before.find(instance => instance.boxId === old.id)).toMatchObject({ ownerBotId: null, orphaned: true, asideFor: { botId: bot.id, name: "Sweeper" } });
+    expect(before.find(instance => instance.boxId === old.id)).toMatchObject({ ownerBotId: null, orphaned: true, asideFor: { botId: bot.id, name: "Sweeper" }, asideUntil: setAt + 7 * DAY });
     expect(before.find(instance => instance.boxId === current.id)).toMatchObject({ ownerBotId: bot.id, orphaned: false });
 
     // On a plan of one computer, opening it would make two: the relay says so, and nothing starts.
@@ -196,7 +203,7 @@ describe("a computer set aside from a bot", () => {
     const callsBefore = calls.length;
     expect(await apiOk("POST", `/api/computers/boxes/${old.id}/take-back`, { confirmName: setAsideName })).toEqual({ ok: true, previous: current.id });
     expect(old.name).toBe(name);
-    expect(current.name).toMatch(new RegExp(`^${name}-set-aside-\\d{4}-\\d{2}-\\d{2}$`));
+    expect(current.name).toMatch(new RegExp(`^${name}-set-aside-\\d{4}-\\d{2}-\\d{2}-\\d{6}$`));
     expect([...aside]).toEqual([current.id]);
     expect(calls.slice(callsBefore).filter(call => call.method === "DELETE" && !call.path.endsWith("/set-aside"))).toEqual([]);
     const records = JSON.parse(readFileSync(join(data, "boat-replacements.json"), "utf8")) as Array<Record<string, any>>;
@@ -227,9 +234,35 @@ describe("a computer set aside from a bot", () => {
     const name = mine.name!;
     expect(await apiOk("POST", `/api/computers/boxes/${setAside.id}/take-back`, { confirmName: setAside.name })).toEqual({ ok: true, previous: mine.id });
     expect(setAside.name).toBe(name);
-    expect(mine.name).toMatch(/-set-aside-\d{4}-\d{2}-\d{2}$/);
+    expect(mine.name).toMatch(/-set-aside-\d{4}-\d{2}-\d{2}-\d{6}$/);
     expect(mine.state).toBe("archived");
     expect((await listed()).find(instance => instance.boxId === mine.id)).toMatchObject({ asideFor: { botId: bot.id } });
     expect(output).toMatch(/the relay did not set it aside \(403 not_available\); it holds its place as before/);
+  }, 120_000);
+
+  it("leaves both set aside and listed, nothing deleted, when the server stops between the two renames; Use again then only renames", async () => {
+    oldRelay = false;
+    const bot = (await apiOk("GET", "/api/bots?messages=0")).bots.find((candidate: any) => candidate.name === "Sweeper");
+    const target = rows.find(row => row.name?.includes("-set-aside-"))!, mine = rows.find(row => row !== target)!;
+    const name = mine.name!;
+    holdRename = name;
+    const swapping = api("POST", `/api/computers/boxes/${target.id}/take-back`, { confirmName: target.name }).catch(() => null);
+    await until(() => heldRename, Boolean);
+    // The bot's computer was stopped, renamed and set aside; the one taken back not yet renamed. The server dies here.
+    expect(mine.name).toMatch(/-set-aside-\d{4}-\d{2}-\d{2}-\d{6}$/);
+    await waitForExit(child!, { signal: "SIGKILL" });
+    child = null;
+    heldRename?.destroy();
+    heldRename = null;
+    holdRename = null;
+    await swapping;
+    await launch();
+    const listedNow = await listed();
+    expect(listedNow.find(instance => instance.boxId === mine.id)).toMatchObject({ asideFor: { botId: bot.id }, asideUntil: expect.any(Number) });
+    expect(listedNow.find(instance => instance.boxId === target.id)).toMatchObject({ asideFor: { botId: bot.id }, asideUntil: expect.any(Number) });
+    expect(listedNow.some(instance => instance.ownerBotId === bot.id)).toBe(false);
+    expect(await apiOk("POST", `/api/computers/boxes/${target.id}/take-back`, { confirmName: target.name })).toEqual({ ok: true, previous: null });
+    expect(target.name).toBe(name);
+    expect(calls.filter(call => call.method === "DELETE" && !call.path.endsWith("/set-aside"))).toEqual([]);
   }, 120_000);
 });

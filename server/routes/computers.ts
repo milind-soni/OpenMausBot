@@ -89,7 +89,7 @@ export interface ComputerRouteDeps {
   claimManagedVpsMutation(containerName: string): () => void;
   /** A cloud computer was just woken, created or opened: its idle window starts again. */
   cloudComputerUsed(owner: string): void;
-  boatRecovery: CloudComputerRecoveryRouteDeps["boatRecovery"] & Pick<BoatRecovery, "takeBack" | "asideAgain">;
+  boatRecovery: CloudComputerRecoveryRouteDeps["boatRecovery"] & Pick<BoatRecovery, "takeBack" | "asideAgain" | "opened" | "asideUntil">;
   /** Whose cloud computer a bot uses: its own id, or its team computer's key. */
   cloudComputerOwner(bot: BotRecord): string;
   botComputers: BotComputersHost;
@@ -233,8 +233,11 @@ export function createComputerRoutes(deps: ComputerRouteDeps): RouteHandler {
       res.setHeader("cache-control", "private, no-store");
       const inventory = await boat.listManagedBoats(cfg, managedBoatOwners());
       // A computer that stopped answering is not shown running, whatever the provider still says.
-      return json(res, 200, { ...inventory, instances: inventory.instances.map((instance) =>
-        boatHealth.notRespondingSince(instance.boxId) === null ? instance : { ...instance, state: "error" }) });
+      // A set-aside computer says when it is to be deleted.
+      return json(res, 200, { ...inventory, instances: inventory.instances.map((instance) => {
+        const until = deps.boatRecovery.asideUntil(instance.boxId), dated = until === null ? instance : { ...instance, asideUntil: until };
+        return boatHealth.notRespondingSince(instance.boxId) === null ? dated : { ...dated, state: "error" };
+      }) });
     }
     m = path.match(/^\/api\/computers\/boxes\/([\w-]+)\/(sleep|delete)$/);
     if (m && method === "POST") {

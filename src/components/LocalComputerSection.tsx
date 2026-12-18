@@ -88,6 +88,8 @@ export interface CloudComputerInventoryInstance {
   inUse: boolean;
   /** Set aside from this bot, which still exists: it can be opened or taken back. */
   asideFor?: { botId: string; name: string };
+  /** A set-aside computer's date to be deleted (ms). */
+  asideUntil?: number;
 }
 
 export interface CloudComputerInventoryPayload {
@@ -913,7 +915,9 @@ export function LocalComputerSection({ privateOnly = false }: { privateOnly?: bo
 
   /** A set-aside computer: opened (woken, its desktop's link shown) or taken back as its bot's computer, once confirmed. */
   const actOnSetAside = async (action: "open" | "take-back", instance: CloudComputerInventoryInstance) => {
-    if (action === "take-back" && !window.confirm(t("vm.confirm.takeBackCloud", { name: instance.asideFor?.name ?? "" }))) return;
+    // What is said is what happens: a bot with a computer now has it set aside in its place; one without has nothing stopped.
+    const current = cloudInventoryRef.current.some((other) => other.ownerBotId === instance.asideFor?.botId);
+    if (action === "take-back" && !window.confirm(t(current ? "vm.confirm.takeBackCloud" : "vm.confirm.takeBackCloudNoCurrent", { name: instance.asideFor?.name ?? "" }))) return;
     setCloudPending({ boxId: instance.boxId, action });
     setCloudError(null);
     setCloudOpened(null);

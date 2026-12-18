@@ -18,8 +18,11 @@ import type { AppConfig } from "./config.ts";
 
 /** `-set-aside-YYYY-MM-DD` after the bot's own computer name (boat.SET_ASIDE_BOAT_NAME): only characters every computer
  * name already has, and a name Settings lists as this installation's, owned by no bot. */
-export async function setAsideBoatName(owner: string, at: number): Promise<string> {
-  return `${await boat.boatNameFor(owner)}-set-aside-${new Date(at).toISOString().slice(0, 10)}`;
+export async function setAsideBoatName(owner: string, at: number, options: { time?: boolean } = {}): Promise<string> {
+  const iso = new Date(at).toISOString();
+  // `time`: `-HHMMSS` (UTC) after the date, for a take-back's computer, so it never carries the name of the one taken back,
+  // set aside the same day: the provider does not say whether two computers may share a name.
+  return `${await boat.boatNameFor(owner)}-set-aside-${iso.slice(0, 10)}${options.time ? `-${iso.slice(11, 19).replaceAll(":", "")}` : ""}`;
 }
 
 /** `set-aside`: the old computer is stopped and renamed, and the bot has `newBoxId`. `stop-refused`: nothing was changed.
@@ -67,14 +70,15 @@ const STOP_WAIT_MS = 60_000;
 const POLL_MS = 2_500;
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** True once the computer has `name`: a rename that failed or got no answer is read back, since it may have been done. */
 const rename = async (cfg: AppConfig, boxId: string, name: string): Promise<boolean> => {
   try {
     const renamed = await boat.boatFetch(cfg, `/sandboxes/${boxId}`, { method: "PATCH", body: JSON.stringify({ name }), signal: AbortSignal.timeout(30_000) });
     await renamed.body?.cancel().catch(() => undefined);
-    return renamed.ok;
-  } catch {
-    return false;
-  }
+    if (renamed.ok) return true;
+  } catch { /* read back below */ }
+  const seen = await boat.inspectBoatIdentity(cfg, boxId);
+  return seen.available && seen.identity?.name === name;
 };
 
 /** Stops the computer and waits, up to STOP_WAIT_MS, until the provider no longer reports it `archiving`; false when the stop
@@ -131,7 +135,9 @@ export async function setAsideBoat(cfg: AppConfig, owner: string, target: { boxI
  * free the bot's computer's place, so on a plan at its limit the bot could not wake the one taken back): every change was
  * undone, but the bot's computer was stopped if `stopped`. `stuck`: a name could not be given back, so the bot has no computer
  * until its next use makes one; both computers are kept, set aside. Never sends a DELETE. */
-export type TakeBackOutcome = { kind: "taken-back" | "stop-refused" | "rename-failed" | "relay-refused" | "stuck"; stopped?: true };
+export type TakeBackOutcome = { kind: "taken-back" | "stop-refused" | "rename-failed" | "relay-refused" | "stuck"; stopped?: true;
+  /** The set-aside computer was taken back at the relay and could not be set aside there again: it counts there meanwhile. */
+  counted?: true };
 
 /** The bot's computer now: `dead` when the provider reports it broken (it is not stopped, only renamed). */
 export type TakeBackCurrent = { boxId: string; name: string; state?: string; dead?: boolean };
@@ -146,16 +152,15 @@ export async function takeBackBoat(cfg: AppConfig, botName: string, target: { bo
   let stopped = false;
   await aside(cfg, target.boxId, false);
   const undo = async (kind: TakeBackOutcome["kind"], renamed: boolean): Promise<TakeBackOutcome> => {
-    const said = (outcome: TakeBackOutcome["kind"]): TakeBackOutcome => ({ kind: outcome, ...(stopped ? { stopped: true as const } : {}) });
+    const said = async (outcome: TakeBackOutcome["kind"]): Promise<TakeBackOutcome> => ({ kind: outcome, ...(stopped ? { stopped: true as const } : {}),
+      ...(await aside(cfg, target.boxId, true) === "refused" ? { counted: true as const } : {}) });
     if (renamed && current) {
       if (!(await renameRetried(cfg, current.boxId, current.name))) {
         deps.log(`cloud computer ${current.boxId}: it was set aside as ${asideName} for ${target.boxId}, which could not be taken back, and its name could not be given back`);
-        await aside(cfg, target.boxId, true);
         return said("stuck");
       }
       if (!current.dead) await aside(cfg, current.boxId, false);
     }
-    await aside(cfg, target.boxId, true);
     return said(kind);
   };
   if (current) {
@@ -195,6 +200,9 @@ export async function deleteExpiredSetAside(cfg: AppConfig, record: { boxId: str
   if (!seen.available) return "kept";
   if (!seen.identity) return "gone";
   if (seen.identity.name !== record.name || !boat.SET_ASIDE_BOAT_NAME.test(seen.identity.name)) return "renamed";
+  // Awake or waking (the person opened it, and may be working on it): looked at again on a later pass, never deleted under
+  // them. A stopped or broken one goes.
+  if (!["archived", "archiving", "error", "cancelled"].includes(seen.identity.state)) return "kept";
   // No owner: the deletion of a set-aside computer never holds up its bot's new one.
   await boat.requestRecordedBoatDeletion(cfg, { boxId: record.boxId, name: record.name, ownerBotId: null });
   return "deleted";
