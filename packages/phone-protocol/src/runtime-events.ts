@@ -73,6 +73,8 @@ export type RuntimeEvent = RuntimeEventBase &
         /** With stopReason "auth_required": the driver proves the prompt never reached the model, so sending it
          * again repeats nothing. */
         unsent?: true;
+        /** With ok: false: a resumed session id the provider refused to continue, cleared before the next turn. */
+        invalidatedSessionId?: string;
         cost?: number | null;
         denials?: string[];
         /** THIS turn's token total, as the provider reports it at the end: the
