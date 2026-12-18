@@ -26,7 +26,9 @@ export type TeamMemoryEntry = z.infer<typeof entrySchema>;
  * and the note says it was shortened. */
 export function teamMemoryLine(text: string, name: string, at: number): string {
   const all = text.replace(/\s+/g, " ").trim();
-  const cut = all.length > TEAM_MEMORY_TEXT_MAX ? all.slice(0, TEAM_MEMORY_TEXT_MAX).replace(/\s+\S*$/, "") : all;
+  const head = all.slice(0, TEAM_MEMORY_TEXT_MAX);
+  // Back off to the previous word only when the cut falls inside one; a word ending exactly at the limit is complete.
+  const cut = all.length > TEAM_MEMORY_TEXT_MAX && all[TEAM_MEMORY_TEXT_MAX] !== " " ? head.replace(/\s+\S*$/, "") : head;
   const who = name.replace(/\s+/g, " ").trim().slice(0, 80) || "a teammate";
   const day = new Date(at).toISOString().slice(0, 10);
   return cut === all ? `${all} (saved by ${who}, ${day})` : `${cut}… (shortened; saved by ${who}, ${day})`;
