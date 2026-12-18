@@ -127,4 +127,15 @@ describe("a team memory line", () => {
     const head = "a".repeat(TEAM_MEMORY_TEXT_MAX - 1);
     expect(teamMemoryLine(`${head} bbbb`, "Rui", Date.UTC(2026, 10, 11))).toBe(`${head}… (shortened; saved by Rui, 2026-11-11)`);
   });
+
+  it("does not leave half a character when the cut falls inside one", () => {
+    const head = "x".repeat(TEAM_MEMORY_TEXT_MAX - 1);
+    expect(teamMemoryLine(`${head}😀 more`, "Rui", Date.UTC(2026, 10, 11)))
+      .toBe(`${head}… (shortened; saved by Rui, 2026-11-11)`);
+    expect(teamMemoryLine(`hello ${"x".repeat(TEAM_MEMORY_TEXT_MAX - 7)}😀tail`, "Rui", Date.UTC(2026, 10, 11)))
+      .toBe("hello… (shortened; saved by Rui, 2026-11-11)");
+    const whole = `${"x".repeat(TEAM_MEMORY_TEXT_MAX - 2)}😀`;
+    expect(teamMemoryLine(`${whole} more`, "Rui", Date.UTC(2026, 10, 11)))
+      .toBe(`${whole}… (shortened; saved by Rui, 2026-11-11)`);
+  });
 });
