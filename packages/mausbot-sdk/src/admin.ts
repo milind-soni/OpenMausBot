@@ -48,10 +48,10 @@ function management(connection: AdminConnection): Request {
   const url = new URL(connection.endpoint);
   const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
   if (url.username || url.password || url.pathname !== "/" || url.search || url.hash ||
-    !(url.protocol === "https:" || (local && url.protocol === "http:"))) throw new TypeError("Expected a private server origin");
+    !(url.protocol === "https:" || (local && url.protocol === "http:"))) throw new TypeError("Expected an HTTPS server origin without a path");
   const token = connection.token;
   if (connection.local === true ? !local || token !== undefined : !token?.trim() || /^(omp|oms|omw|ommon)_/.test(token)) {
-    throw new TypeError("Use a private management credential or opt in to local loopback");
+    throw new TypeError("Use a workspace admin token or opt in to local loopback");
   }
   const request = connection.fetch ?? globalThis.fetch;
   return async <T>(path: string, method = "GET", data?: object, signal?: AbortSignal) => {

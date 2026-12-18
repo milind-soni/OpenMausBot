@@ -22,7 +22,8 @@ import { sameAudience } from "./bot-visibility.ts";
 import type { AdminActionRow } from "./admin-activity.ts";
 import { BOT_API_MAX_MESSAGE_CHARS, BOT_API_MAX_PENDING, BotApiManager, botApiOwnerPrompt, botApiPrompt, withoutAttachmentTags, type BotApiAttempt, type BotApiStatus } from "./bot-api.ts";
 import { personKey } from "./person-key.ts";
-import type { RequestAuth } from "./request-auth.ts";
+import type { IncomingMessage } from "node:http";
+import { isProxied, requestOrigin, type RequestAuth } from "./request-auth.ts";
 import { PASS, type RouteHandler } from "./routes/table.ts";
 import { parseJson, schemaIssue } from "./schema.ts";
 import type { Message, Store } from "./store.ts";
@@ -95,6 +96,9 @@ export interface BotApiHostDeps {
   };
   manager?: BotApiManager;
   platformHome?: string;
+  /** The one origin the platform admin route may arrive on through a proxy, a socket or the network
+   * (`OMB_PLATFORM_ADMIN_ORIGIN`). Unset: only this machine, directly. */
+  platformAdminOrigin?: string;
   stopPlatformTurn?(botId: string, threadId: string): Promise<void>;
   waitMs?: number;
 }
@@ -166,6 +170,15 @@ function replySegment(lines: readonly Message[], afterId: string): Message[] {
   const rest = lines.slice(lines.findIndex((line) => line.id === afterId) + 1);
   const next = rest.findIndex((line) => line.role === "user");
   return next === -1 ? rest : rest.slice(0, next);
+}
+
+/** Provisioning tenants stays off the public origin: a request that came through a proxy, a socket or from another machine
+ * is refused unless it arrived on the admin origin the operator named. */
+export function platformAdminReachable(req: IncomingMessage, adminOrigin: string | undefined): boolean {
+  if (!isProxied(req)) return true;
+  const arrived = requestOrigin(req);
+  if (!adminOrigin?.trim() || !arrived) return false;
+  try { return new URL(arrived).origin === new URL(adminOrigin.trim()).origin; } catch { return false; }
 }
 
 export function createBotApiHost(deps: BotApiHostDeps) {
@@ -512,6 +525,9 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     const target = { kind: "bot", id: bot.id, name: bot.name };
     try {
       if (match[2] === "platform") {
+        if (!platformAdminReachable(req, deps.platformAdminOrigin ?? process.env.OMB_PLATFORM_ADMIN_ORIGIN)) {
+          return answer(res, 403, { error: "admin_origin_required" });
+        }
         if (!auth.scopes.includes("admin")) return answer(res, 403, { error: "forbidden" });
         const parsed = z.strictObject({ action: z.enum(["enable", "rotate", "disable", "recover"]), tenant: z.string().regex(/^[A-Za-z0-9_-]{1,96}$/).optional() }).safeParse(await readBody(req));
         if (!parsed.success) return answer(res, 400, { error: "invalid_request" });

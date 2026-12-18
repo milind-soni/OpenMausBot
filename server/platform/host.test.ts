@@ -232,6 +232,22 @@ it("deletes an installation's history only on explicit disable or bot deletion",
   await expect(createPlatformClient({ endpoint: f.endpoint, token: next.key! }).get(run.id)).rejects.toMatchObject({ status: 404 });
 });
 
+it("refuses to recover over a journal that holds another installation for the bot, and still allows disable", async () => {
+  const f = await fixture("north");
+  await f.client.propose(f.proposal, key("theirs"));
+  const stored = JSON.parse(readFileSync(f.file, "utf8"));
+  stored.bots[0].platform.id = "00000000-0000-4000-8000-000000000001";
+  writeFileSync(f.file, JSON.stringify(stored));
+  f.restart();
+  await expect(f.client.list()).rejects.toMatchObject({ status: 503, code: "missing_journal" });
+  for (const action of ["enable", "rotate", "recover"] as const) {
+    expect(() => f.host.configure("bot", action, "admin", "north")).toThrow("missing_journal");
+  }
+  f.host.configure("bot", "disable", "admin", "north");
+  const fresh = f.host.configure("bot", "enable", "admin", "north");
+  expect((await createPlatformClient({ endpoint: f.endpoint, token: fresh.key!, tenant: "north" }).list()).runs).toEqual([]);
+});
+
 it("recovers an installation whose workspace moved without its journal", async () => {
   const f = await fixture("north");
   await f.client.propose(f.proposal, key("before"));

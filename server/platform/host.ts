@@ -125,7 +125,9 @@ export function createPlatformHost(deps: PlatformDeps) {
     // A workspace moved or restored without its journal: `recover` starts an empty one under the same installation,
     // unless the journal holds another installation for this bot.
     const missing = !!existing && !journal().exists(bot, existing.id);
-    if (missing && (action === "enable" || action === "rotate" || journal().installationOf(bot))) refuse(409, "missing_journal");
+    if (missing && (action === "enable" || action === "rotate" || (action === "recover" && journal().installationOf(bot)))) {
+      refuse(409, "missing_journal");
+    }
     const held = !missing && !!existing && (existing.held === true || journal().protection(existing.id)?.held === 1);
     if (held && action !== "recover") refuse(409, "recovery_required");
     if (!held && !missing && action === "recover") refuse(409, "not_restored");

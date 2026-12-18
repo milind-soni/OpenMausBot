@@ -10,7 +10,7 @@ The form can show a name, role, instructions and approved connections. Validate 
 import { createAdminClient, createPlatformClient } from "@mausbot/sdk"
 
 const admin = createAdminClient({
-  endpoint: process.env.OMB_PRIVATE_ORIGIN!,
+  endpoint: process.env.OMB_ADMIN_ENDPOINT!,
   token: process.env.OMB_ADMIN_TOKEN!
 })
 const { bot, installation } = await admin.bots.provision({
@@ -22,7 +22,7 @@ const sales = createPlatformClient({
 })
 ```
 
-Use the server's HTTPS origin without a path and a dedicated expiring admin token from the [headless CLI](headless-cli.md). For example, on the server run `openmausbot token create "SDK operator" --scope admin --expires 90d --out operator-token` and move the token into your secret manager. Only a trusted local fixture should use `local: true` on loopback. Platform keys cannot manage the server. OMB does not keep these routes on a private origin: they answer wherever the main server is reachable, guarded only by the admin token.
+Use the server's HTTPS origin without a path and a dedicated expiring admin token from the [headless CLI](headless-cli.md). For example, on the server run `openmausbot token create "SDK operator" --scope admin --expires 90d --out operator-token` and move the token into your secret manager. Only a trusted local fixture should use `local: true` on loopback. Platform keys cannot manage the server. `install`, `provision`, `rotate`, `recover` and `disable` work only on the server's own machine or on the origin named by `OMB_PLATFORM_ADMIN_ORIGIN`; the other calls answer wherever the main server is reachable, guarded only by the admin token ([details](platform.md#onboard-a-tenant)).
 
 Provisioning creates an admin-visible bot with computers and connectors off, enables confined Bot API access and binds a tenant. Save `bot.id`, `installation.id` and the endpoint in your directory. Store the one-time backend, worker and monitor keys separately. Send only the display fields to the UI. Issue a [short record session](platform.md#add-chat-to-a-record) when a user opens the bot.
 

@@ -1,9 +1,10 @@
 import { readFileSync } from "node:fs";
+import { request as httpRequest } from "node:http";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { launchVerificationServer } from "../scripts/control-omb.ts";
 import { createAdminClient, createMonitorClient, createPlatformClient, createSessionClient, createTenantRouter } from "../packages/mausbot-sdk/src/index.ts";
-import { launchCloudSendFixture } from "../scripts/testing/cloud-send-fixture.ts";
+import { CLOUD_HOST, launchCloudSendFixture } from "../scripts/testing/cloud-send-fixture.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
 const context = { subject: "staff-27", resource: "case-18" };
@@ -116,7 +117,8 @@ it("cancels an active confined turn from a session and refuses a revoked session
 it("limits a Team Cloud installation to admins and accepts the installation key only at the receiver", async () => {
   const fixture = await launchCloudSendFixture({
     onePasswordToken: "ops_fake-platform",
-    team: { id: "team-platform", name: "Platform", engine: "" },
+    // The Team Cloud is reached only through its edge, so the admin route needs its origin named.
+    team: { id: "team-platform", name: "Platform", engine: "", env: { OMB_PLATFORM_ADMIN_ORIGIN: "https://" + CLOUD_HOST } },
   });
   try {
     const team = fixture.team!;
@@ -125,7 +127,22 @@ it("limits a Team Cloud installation to admins and accepts the installation key 
     const bot = (await team.as(admin, "POST", "/api/bots", { name: "Support" })).body.bot;
     const path = "/api/bots/" + bot.id + "/bot-api";
     expect((await team.as(admin, "POST", path, { enabled: true })).status).toBe(200);
-    const install = (token: string, action: string) => team.as(token, "POST", path + "/platform", { action });
+    // Through the edge with the Host it forwards; fetch can't set Host, so this goes by node:http.
+    const viaEdge = (token: string, action: string, host = CLOUD_HOST) => new Promise<{ status: number; body: any }>((resolve, reject) => {
+      const base = new URL(team.base), sent = JSON.stringify({ action });
+      const call = httpRequest({ host: base.hostname, port: base.port, method: "POST", path: path + "/platform", headers: {
+        host, origin: "https://" + host, "x-forwarded-for": "203.0.113.9", "x-forwarded-proto": "https",
+        authorization: "Bearer " + token, "content-type": "application/json", "content-length": Buffer.byteLength(sent),
+      } }, res => {
+        let text = "";
+        res.setEncoding("utf8").on("data", chunk => { text += chunk; }).on("end", () => resolve({ status: res.statusCode!, body: JSON.parse(text || "{}") }));
+      });
+      call.on("error", reject).end(sent);
+    });
+    const install = (token: string, action: string) => viaEdge(token, action);
+    for (const host of ["127.0.0.1", "elsewhere.example.test"]) {
+      expect(await viaEdge(admin, "enable", host)).toMatchObject({ status: 403, body: { error: "admin_origin_required" } });
+    }
     expect((await install(member, "enable")).status).toBe(403);
     const enabled = await install(admin, "enable");
     expect(enabled.status).toBe(200);

@@ -51,7 +51,7 @@ Show your own form with a name, role and approved capabilities. In a private pro
 import { createAdminClient } from "@mausbot/sdk"
 
 const admin = createAdminClient({
-  endpoint: process.env.OMB_PRIVATE_ORIGIN!,
+  endpoint: process.env.OMB_ADMIN_ENDPOINT!,
   token: process.env.OMB_ADMIN_TOKEN!
 })
 const { bot, installation } = await admin.bots.provision({
