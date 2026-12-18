@@ -126,6 +126,20 @@ describe("browser sign-in from a paired phone", () => {
   const start = (base: string, headers: Record<string, string> = {}) =>
     fetch(`${base}/api/instances/a/auth/start`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: "{}" });
 
+  it("explains the separately billed workspace option for Vibe without starting a browser", async () => {
+    const { base, registry } = await serve();
+    const startAuthentication = vi.fn();
+    Object.assign(registry.get("a")!, { driverKind: "mistralVibeAgent", authenticationMethod: "browser", startAuthentication });
+
+    const refused = await start(base, phoneHeaders);
+    expect(refused.status).toBe(403);
+    const { error } = await refused.json() as { error: string };
+    expect(error).toContain("Mistral Vibe");
+    expect(error).toContain("workspace");
+    expect(error).toContain("billed separately");
+    expect(startAuthentication).not.toHaveBeenCalled();
+  });
+
   it("is refused with the instruction to use the computer, while a code sign-in and the desktop itself are not", async () => {
     const phone: RequestAuth = { kind: "loopback", scopes: ["admin", "client"], companionDevice: "phone-1" };
     const onPhone = await serve({}, phone);

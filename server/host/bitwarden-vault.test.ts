@@ -6,6 +6,7 @@ import { findLinkedSecret, linkedCandidates, linkedSecrets, linkedSites, readLin
 import { loginOriginCheck } from "../../shared/logins.ts";
 import { parseBitwardenCredentials } from "../routes/logins.ts";
 import { BITWARDEN_BAD_KEY, BITWARDEN_WRONG_PASSWORD, BitwardenLogins, bitwardenServerUrl, parseBitwardenReference } from "./bitwarden-vault.ts";
+import { BitwardenCliUnavailable } from "./bitwarden-cli.ts";
 import { teamVaultReport } from "./team-vault-report.ts";
 
 // Obvious fakes only; no network.
@@ -191,6 +192,31 @@ describe("Bitwarden through its command line tool", () => {
     expect(vault.failure()).toBe("cant-connect");
     expect(teamVaultReport({ secrets: [], bots: [], onePassword: { connected: false }, bitwarden: { status: vault.status(), failure: vault.failure() } }).providers)
       .toEqual([{ kind: "1password", connected: false, label: "" }, { kind: "bitwarden", connected: true, label: "vault.bitwarden.com", lastError: "cant-connect" }]);
+  });
+
+  it("never shows what the tool printed: a failure it cannot name says only that it could not be read", async () => {
+    // The tool's own output is not what the person reads. An error this code does not
+    // recognise must not put its message into the status, where the UI shows it.
+    const vault = new BitwardenLogins({
+      credentials: () => CREDENTIALS,
+      run: async () => { throw new Error("vault failed for client_id user.0f3c1a2b with client_secret fake-client-secret-xyz"); },
+    });
+    await vault.refresh();
+    expect(vault.status().error).toBe("Bitwarden could not be read. Try again, or connect it again.");
+    expect(vault.status().error).not.toContain("fake-client-secret-xyz");
+    expect(vault.failure()).toBe("unavailable");
+  });
+
+  it("says the tool is missing when it could not be set up, because that is what the person has to do", async () => {
+    // The tool failing to install is a setup problem, not a vault that could not be read.
+    // Its own message names the download, never the account, so it may be shown.
+    const vault = new BitwardenLogins({
+      credentials: () => CREDENTIALS,
+      run: async () => { throw new BitwardenCliUnavailable("the download failed its SHA-256 check"); },
+    });
+    await vault.refresh();
+    expect(vault.status().error).toBe("Bitwarden's command line tool is missing on this computer. Connect again to set it up.");
+    expect(vault.failure()).toBe("unavailable");
   });
 
   it("offers a regular-expression login only on a URL the pattern matches", async () => {

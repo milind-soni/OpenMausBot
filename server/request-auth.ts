@@ -8,7 +8,7 @@ import type { SessionEndCode } from "../shared/session-end.ts";
 
 import { BOT_PROFILE_PATCH_FIELDS } from "./bot-profile.ts";
 import { LICENSE_PROOF_HEADER } from "./license-proof.ts";
-import type { Scope, SessionRecord, SessionRegistry } from "./sessions.ts";
+import type { Scope, SessionRecord, SessionRegistry, TicketPurpose } from "./sessions.ts";
 import { denyReason as companionDenial, isCompanionNotice } from "../companion/src/routes.ts";
 import type { ServerTextParams } from "../shared/server-text.ts";
 import { userError, type UserError, type UserErrorKey } from "./user-errors.ts";
@@ -28,7 +28,11 @@ export type RequestAuth =
      * or, on a development server run from source, this machine's own browser. Never a phone, a proxy or another machine. */
     desktopViewer?: true;
   }
-  | { kind: "session"; session: SessionRecord; via: "bearer" | "cookie" | "ticket"; scopes: readonly Scope[] };
+  | {
+    kind: "session"; session: SessionRecord; via: "bearer" | "cookie" | "ticket"; scopes: readonly Scope[];
+    /** Set only on a browser link ticket: the copy of MausBot the ticket was issued to. */
+    installation?: string;
+  };
 
 export interface RequestAuthResult {
   auth: RequestAuth | null;
@@ -36,8 +40,9 @@ export interface RequestAuthResult {
   error: string;
   errorKey?: UserErrorKey;
   errorParams?: ServerTextParams;
-  /** Why a presented bearer or cookie no longer authenticates. Absent on every other refusal. */
-  code?: SessionEndCode;
+  /** Why a presented bearer, cookie or browser link ticket no longer authenticates; `browser_link_ticket` for a link ticket
+   * that is unknown, spent or expired. Absent on every other refusal. */
+  code?: SessionEndCode | "browser_link_ticket";
 }
 
 const SESSION_END_KEYS = {
@@ -52,10 +57,9 @@ const SERVICE_SCOPES: readonly Scope[] = ["client"];
 /** What a `service`-trust loopback caller may reach: health and identity, the cloud Slack worker's routes (it
  * shares the workspace's network namespace), and the turn-scoped capability routes, whose bearer the handler checks.
  *
- * Open risk: a bot's shell is a loopback caller too, so it can do everything the Slack worker does: post into any
- * bot's thread through the guarded route, including an existing Full-access thread, open new Full-access threads
- * while the operator's shared Full access is on, stop a request and decline a card. Planned fix: a relay token only
- * the Slack worker holds, so these routes stop answering session-less loopback. */
+ * A bot's shell is a loopback caller too. With a relay token configured
+ * (`OMB_SLACK_RELAY_TOKEN`), the worker's five mutation routes (SLACK_RELAY_ROUTES) answer a session-less loopback
+ * caller only with the matching `x-openmausbot-relay-token` header; without one they stay open to it as before. */
 export const SERVICE_ALLOW: ReadonlyArray<{ methods: readonly string[]; path: RegExp }> = [
   { methods: ["GET"], path: /^\/api\/health$/ },
   { methods: ["GET"], path: /^\/api\/health\/engines$/ }, // a count: deploy/update.sh checks the server can still start a bot
@@ -383,6 +387,9 @@ export const CLIENT_ALLOW: ReadonlyArray<{
   { methods: ["GET"], path: /^\/api\/shared-computers$/, feature: "sharedComputers" },
   // The same desktop's device link: a WebSocket bound to that secret too.
   { methods: ["GET"], path: /^\/api\/shared-computers\/[\w-]+\/link$/, feature: "sharedComputers" },
+  // MausBot's browser link in this person's own Chrome: the ticket is bound to the session's installation.
+  { methods: ["POST"], path: /^\/api\/browser\/extension-link\/ticket$/, feature: "sharedComputers" },
+  { methods: ["GET"], path: /^\/api\/browser\/extension-link$/, feature: "sharedComputers" },
   // This phone's own apps, keyed by its session (routes/phones.ts): register, poll, lease, answer.
   { methods: ["GET", "PUT", "DELETE"], path: /^\/api\/phones\/self$/ },
   { methods: ["GET"], path: /^\/api\/phones\/self\/jobs$/ },
@@ -418,8 +425,8 @@ export const CLIENT_ALLOW: ReadonlyArray<{
   { methods: ["POST"], path: /^\/api\/bots\/[\w-]+\/messages$/ },
   // Only says whether a line is a stop, so the Team map knows where an @everyone line goes (routes/stop-line.ts).
   { methods: ["POST"], path: /^\/api\/stop-line$/ },
-  // One suggested next line for a conversation the caller reads and may write in (routes/suggested-reply.ts).
-  { methods: ["POST"], path: /^\/api\/suggested-reply$/ },
+  // Suggested next lines for a conversation the caller reads and may write in, and whether they are on (routes/suggested-reply.ts).
+  { methods: ["GET", "POST"], path: /^\/api\/suggested-reply$/ },
   // A /btw side question on a conversation the caller reads and may write in, and its dismissal (routes/side-question.ts).
   { methods: ["POST"], path: /^\/api\/side-question$/ },
   { methods: ["DELETE"], path: /^\/api\/side-question\/[\w-]+$/ },
@@ -510,6 +517,9 @@ export const CLIENT_ALLOW: ReadonlyArray<{
   { methods: ["POST"], path: /^\/api\/routines\/[\w-]+\/run$/ },
   { methods: ["POST"], path: /^\/api\/routine-runs\/[\w-]+\/(?:cancel|seen)$/ },
   { methods: ["POST"], path: /^\/api\/routine-runs\/seen-all$/ },
+  // Pinned home-screen widgets of the chats this viewer reads; only someone who may edit the bot removes one (routes/home-widgets.ts).
+  { methods: ["GET"], path: /^\/api\/home-widgets$/ },
+  { methods: ["DELETE"], path: /^\/api\/home-widgets\/hw[A-Za-z0-9]{6,32}$/ },
   // webhook list is secret-free; creating or rotating one is not
   { methods: ["GET"], path: /^\/api\/webhooks$/ },
   // app-event automations: the list carries no credential; creating or changing one is the owner's
@@ -553,6 +563,7 @@ export const CLIENT_ALLOW: ReadonlyArray<{
   { methods: ["POST"], path: /^\/api\/inbox\/read-all$/ },
   { methods: ["POST"], path: /^\/api\/inbox\/[\w-]+\/(?:read|unread|done)$/ },
   // who a Team Cloud bot can report to, and handing over a bot the member owns: the handler checks who may
+  { methods: ["GET", "POST"], path: /^\/api\/team\/direct$/ },
   { methods: ["GET"], path: /^\/api\/team\/people$/ },
   { methods: ["GET"], path: /^\/api\/sidebar-sections\/meta$/ },
   // a department's people, its bots (those the Lead can edit) and its brief: the handlers take the owner, an admin, or a Lead of that very department
@@ -588,7 +599,7 @@ export const CLIENT_ALLOW: ReadonlyArray<{
   { methods: ["POST"], path: /^\/api\/team-files\/(?:folder|rename|delete)$/ },
   // a Team Cloud's board: the handler shows and changes an item only for someone who sees its room thread and may write in
   // the room (routes/board.ts); off a Team Cloud, or with the board off, they answer 404
-  { methods: ["GET"], path: /^\/api\/board$/ },
+  { methods: ["GET"], path: /^\/api\/board(?:\/people)?$/ },
   { methods: ["POST"], path: /^\/api\/board\/items$/ },
   { methods: ["PATCH", "DELETE"], path: /^\/api\/board\/items\/[\w-]+$/ },
   // Slack for Clouds: the Admin calls these with the member's own session, and the handler answers each as that member
@@ -741,6 +752,8 @@ export interface ResolveOptions {
   sessions: SessionRegistry;
   cookieName: string;
   streamPath: string;
+  /** The path whose `ticket` query is a browser link ticket; absent redeems none. */
+  linkPath?: string;
   url: URL;
   /** Desktop capability over Electron's private child port: with it, every public loopback mutation must come through the desktop's web session. */
   loopbackMutationToken?: string;
@@ -750,6 +763,9 @@ export interface ResolveOptions {
   loopbackTrust?: LoopbackTrust;
   /** Under `service`: a per-launch secret from `openmausbot serve` over stdin (never env, which other children read); it opens only pairing codes. */
   cliOwnerToken?: string;
+  /** Under `service`: the cloud Slack worker's relay token. When set, that worker's five mutation routes
+   * (see SLACK_RELAY_ROUTES) require it in the `x-openmausbot-relay-token` header; unset keeps today's behaviour. */
+  slackRelayToken?: string;
   /** resolveLoopbackTrust's `localBrowsers`: a development server lets this machine's browsers use loopback trust. */
   trustLocalBrowser?: boolean;
   /** Why a session made for one task may not make this request (a Team Cloud's sign-in that moves one bot in), else null. */
@@ -760,6 +776,23 @@ export interface ResolveOptions {
 
 const CLI_OWNER_HEADER = "x-openmausbot-cli-owner";
 const CLI_OWNER_ROUTE = /^\/api\/auth\/pairing$/;
+
+const RELAY_TOKEN_HEADER = "x-openmausbot-relay-token";
+
+/** The cloud Slack worker's five mutation routes. Under `service` trust with a relay token configured,
+ * a session-less loopback caller reaches these only with the matching `x-openmausbot-relay-token` header. */
+const SLACK_RELAY_ROUTES: ReadonlyArray<{ methods: readonly string[]; path: RegExp }> = [
+  { methods: ["POST"], path: /^\/api\/bots\/[\w-]+\/tasks$/ },
+  { methods: ["POST"], path: /^\/api\/bots\/[\w-]+\/messages\/guarded$/ },
+  { methods: ["POST"], path: /^\/api\/bots\/[\w-]+\/requests\/[\w-]+\/interrupt$/ },
+  { methods: ["DELETE"], path: /^\/api\/bots\/[\w-]+\/queue\/[\w-]+$/ },
+  { methods: ["POST"], path: /^\/api\/threads\/[\w-]+\/respond$/ },
+];
+
+function slackRelayRoute(method: string, path: string): boolean {
+  const upper = method.toUpperCase();
+  return SLACK_RELAY_ROUTES.some((rule) => rule.methods.includes(upper) && rule.path.test(path));
+}
 
 const DESKTOP_OWNER_HEADER = "x-openmausbot-desktop-owner";
 
@@ -838,14 +871,20 @@ export function resolveRequestAuth(req: IncomingMessage, options: ResolveOptions
   // A presented session credential wins over the loopback rule.
   const bearer = bearerToken(req.headers.authorization);
   const cookie = parseCookies(headerValue(req.headers.cookie)).get(options.cookieName);
-  const ticket = path === options.streamPath ? options.url.searchParams.get("ticket") : null;
+  let purpose: TicketPurpose | null = null;
+  if (path === options.streamPath) purpose = "events";
+  else if (options.linkPath && path === options.linkPath) purpose = "extension-link";
+  const ticket = purpose ? options.url.searchParams.get("ticket") : null;
   let session: SessionRecord | null = null;
   let via: "bearer" | "cookie" | "ticket" | null = null;
+  let installation: string | undefined;
   if (bearer?.startsWith("omb_sess_")) {
     session = options.sessions.authenticate(bearer);
     via = "bearer";
-  } else if (ticket) {
-    session = options.sessions.redeemStreamTicket(ticket);
+  } else if (ticket && purpose) {
+    const redeemed = options.sessions.redeemTicket(ticket, purpose);
+    session = redeemed?.session ?? null;
+    installation = redeemed?.installation;
     via = "ticket";
   } else if (cookie) {
     session = options.sessions.authenticate(cookie);
@@ -870,15 +909,19 @@ export function resolveRequestAuth(req: IncomingMessage, options: ResolveOptions
     if (!session.scopes.includes(needed) && !(session.installation && session.scopes.includes("admin"))) {
       return deny(403, options.scopeRefusal?.(method, path) ?? userError("serverError.auth.lacksScope", { scope: needed }));
     }
-    // Redeeming a stream ticket does not renew: an unattended open stream must not keep a session alive.
+    // Redeeming a ticket does not renew: an unattended open stream or link must not keep a session alive.
     if (via !== "ticket") options.sessions.renew(session.id);
     const scopes: readonly Scope[] = session.installation ? ["client"] : session.scopes;
-    return { auth: { kind: "session", session, via, scopes }, status: 401, error: "" };
+    return { auth: { kind: "session", session, via, scopes, ...(installation ? { installation } : {}) }, status: 401, error: "" };
   }
 
   // A removed member's invalid credential must not fall back to loopback owner.
   if (via) {
     const presented = via === "bearer" ? bearer : via === "cookie" ? cookie : null;
+    if (!presented && ticket && purpose === "extension-link") {
+      const ended = options.sessions.ticketEnd(ticket, purpose);
+      return { ...deny(401, userError(ended ? SESSION_END_KEYS[ended] : "serverError.auth.sessionExpired")), code: ended ?? "browser_link_ticket" };
+    }
     if (!presented) return deny(401, userError("serverError.auth.sessionExpired"));
     const code = options.sessions.sessionEnd(presented);
     return { ...deny(401, userError(SESSION_END_KEYS[code])), code };
@@ -918,6 +961,14 @@ export function resolveRequestAuth(req: IncomingMessage, options: ResolveOptions
       // On a shared server "local" includes every bot's shell: default deny outside SERVICE_ALLOW.
       if (!serviceAllowed(method, path)) {
         return deny(403, userError("serverError.auth.sharedServerServiceOnly"));
+      }
+      // The cloud Slack worker's five mutation routes need its relay token when one is configured.
+      if (
+        options.slackRelayToken !== undefined &&
+        slackRelayRoute(method, path) &&
+        !secureTokenMatch(headerValue(req.headers[RELAY_TOKEN_HEADER]), options.slackRelayToken)
+      ) {
+        return deny(403, userError("serverError.auth.slackRelayTokenRequired"));
       }
       return { auth: { kind: "loopback", scopes: SERVICE_SCOPES, trust: "service" }, status: 401, error: "" };
     }

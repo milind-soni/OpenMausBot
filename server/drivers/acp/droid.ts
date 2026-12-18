@@ -3,7 +3,7 @@
 // not configure JSON-RPC sessions: -m/--model, --auto, -r/--reasoning-effort, and
 // --disable-builtin-skills are still validated, but session settings come from JSON-RPC requests."
 // So model and autonomy are set over the wire in configureSession (verified on droid 0.196.0).
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { ModelCatalog } from "../../contracts.ts";
@@ -114,8 +114,12 @@ export function applyDroidLocalAuthEnv(
   env.FACTORY_API_KEY = "openmausbot-local";
 }
 
+function settingsPath(env: Record<string, string | undefined>) {
+  return join(env.FACTORY_HOME_OVERRIDE || userHome(env), ".factory", "settings.json");
+}
+
 function readSettings(env: Record<string, string | undefined>): FactorySettings {
-  return JSON.parse(readFileSync(join(env.FACTORY_HOME_OVERRIDE || userHome(env), ".factory", "settings.json"), "utf8")) as FactorySettings;
+  return JSON.parse(readFileSync(settingsPath(env), "utf8")) as FactorySettings;
 }
 
 /** The installed CLI's own catalog; the curated list when its help names no models (older CLI). A CLI that cannot
@@ -151,7 +155,10 @@ async function resolveModels(env: Record<string, string | undefined>, config: Ac
       default: configured && options.some((o) => o.id === configured) ? configured : fallback,
       options,
     };
-  } catch {}
+  } catch (error) {
+    // No settings file means the built-in list; an unreadable or malformed one is a failed read, so the saved list stays.
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
   return mergeLocalInject(catalog, env);
 }
 
@@ -220,6 +227,14 @@ const support: AcpSupport = {
   authFailure: "continue",
   isAuthenticated: (env) => authFilePaths(env).some(existsSync) || Boolean(env.FACTORY_API_KEY),
   resolveModels,
+  // A settings.json saved after the list was saved refreshes it at the next start; otherwise the saved list is used.
+  modelConfigMtimeMs: (env) => {
+    try {
+      return statSync(settingsPath(env)).mtimeMs;
+    } catch {
+      return undefined;
+    }
+  },
   // Each model's effort levels from the help; core sends the picked one as the session's `reasoning_effort`.
   modelVariants: true,
   resolveTurnModel: (model, env) => (model ? ensureDroidInjectModel(model, env) : model),

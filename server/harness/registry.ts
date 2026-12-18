@@ -674,6 +674,15 @@ export class ProviderRegistry {
     this.lastAuth.set(instanceId, { authenticated: true, read: ++this.readsBegun });
   }
 
+  async refreshAfterRenewal(instanceId: InstanceId): Promise<void> {
+    const instance = this.get(instanceId);
+    if (!instance) return;
+    instance.forgetAuthentication?.();
+    this.sawSignedIn(instanceId);
+    this.forgetSnapshots();
+    await this.read(instance);
+  }
+
   private saveStatus(): void {
     this.status?.save(this.instances().flatMap(({ instanceId, driverKind }) => {
       const snapshot = this.lastSnapshots.get(instanceId) ?? this.seeds.get(instanceId);
