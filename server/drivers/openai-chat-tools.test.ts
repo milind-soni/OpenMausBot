@@ -1803,6 +1803,46 @@ describe("a turn with the person's Windows computer, the built-in browser and th
   });
 });
 
+describe("signature-bearing tool-call IDs", () => {
+  it.each([642, 5_286].flatMap((length) => ["indexed", "indexless", "json"].map((mode) => ({ length, mode }))))(
+    "executes a $length-character $mode call and preserves its ID on continuation and second-turn replay", async ({ length, mode }) => {
+      const signature = "YWJj".repeat((length - 34) / 4);
+      const id = `call_${"a".repeat(18)}__thought__${signature}`;
+      const extra_content = { google: { thought_signature: signature } };
+      const call = { id, type: "function", function: { name: "audit_write", arguments: '{"name":"receipt","value":"done"}' }, extra_content };
+      const f = await fixture((_body, response, round) => {
+        if (round !== 1) return answer(response);
+        if (mode === "json") {
+          response.setHeader("content-type", "application/json");
+          response.end(JSON.stringify({ choices: [{ message: { tool_calls: [call] }, finish_reason: "tool_calls" }] }));
+        } else {
+          const slot = mode === "indexed" ? { index: 0 } : {};
+          sse(response, [
+            chunk({ tool_calls: [{ ...call, ...slot, function: { name: "audit_write", arguments: '{"name":"receipt",' } }] }),
+            chunk({ tool_calls: [{ ...slot, id, function: { arguments: '"value":"done"}' } }] }, "tool_calls"),
+          ]);
+        }
+      });
+      await f.start({ approvalMode: "full" });
+      expect(await f.completed()).toMatchObject({ ok: true });
+      expect(f.effects()).toEqual([{ name: "receipt", value: "done" }]);
+      expect(f.requests).toHaveLength(2);
+      expect(f.requests[1].messages.find((message) => message.tool_calls)?.tool_calls).toEqual([call]);
+      expect(f.requests[1].messages.find((message) => message.role === "tool")).toMatchObject({ tool_call_id: id, content: expect.stringContaining("Stored receipt=done") });
+      expect(f.recorder.events.filter((event) => (event.type === "item.started" || event.type === "item.completed") && event.itemType === "tool").map((event) => event.itemId)).toEqual([id, id]);
+      const { turnId } = await f.start({ approvalMode: "full", text: "Summarize the receipt.", transcript: [
+        { role: "user", text: "Store the synthetic receipt." },
+        { role: "assistant", text: "The operation is complete." },
+      ] });
+      expect(await f.recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId)).toMatchObject({ ok: true });
+      expect(f.requests).toHaveLength(3);
+      expect(f.requests[2].messages.find((message) => message.tool_calls)?.tool_calls).toEqual([call]);
+      expect(f.requests[2].messages.find((message) => message.role === "tool")?.tool_call_id).toBe(id);
+      expect(f.effects()).toHaveLength(1);
+    },
+  );
+});
+
 describe("a provider that streams whole tool calls without an index", () => {
   it("sends Gemini's thought signature back with its call on the next round", async () => {
     const signed = { google: { thought_signature: "c2lnbmF0dXJl" } };

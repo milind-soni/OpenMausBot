@@ -93,7 +93,8 @@ describe("CodexDriver turns (fake app-server)", () => {
       await fx.create({ environment });
       expect(fx.instance.quickModelsUsable?.()).toBe(false);
       writeFileSync(join(environment.CODEX_HOME, "auth.json"), JSON.stringify({ auth_mode: "apikey", OPENAI_API_KEY: "sk-fixture", tokens: null }));
-      expect(fx.instance.quickModelsUsable?.()).toBe(true);
+      // Codex is asked who the changed login is, and its answer stands from then on.
+      await vi.waitFor(() => expect(fx.instance.quickModelsUsable?.()).toBe(true), { timeout: 10_000 });
       await fx.instance.dispose();
       await fx.create({ managed: true });
       expect(fx.instance.quickModelsUsable?.()).toBe(true);
