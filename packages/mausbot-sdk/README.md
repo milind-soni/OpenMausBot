@@ -6,7 +6,7 @@ Create a backend with `createPlatformClient({ endpoint, tenant, token: key })`. 
 
 ## Private operator client
 
-Use `createAdminClient({ endpoint, token })` only in a trusted operator service with a workspace admin token. Supply the private HTTPS server origin. Keep it separate from tenant traffic. See [provisioning, connections, headless tasks and fleet examples](https://github.com/milind-soni/OpenMausBot/blob/mausbot-sdk-v0.2.0-rc.3/docs/platform-operators.md) and [self-hosting](https://github.com/milind-soni/OpenMausBot/blob/mausbot-sdk-v0.2.0-rc.3/docs/platform-onboarding.md).
+Use `createAdminClient({ endpoint, token })` only in a trusted operator service with a workspace admin token. Supply the server's HTTPS origin. OMB does not keep the admin routes on a private origin: they answer wherever the main server is reachable, guarded only by the admin token. Behind the repository's `deploy/Caddyfile` or on a hosted Cloud that is the public app origin. Keep the token out of tenant traffic. See [provisioning, connections, headless tasks and fleet examples](https://github.com/milind-soni/OpenMausBot/blob/mausbot-sdk-v0.2.0-rc.3/docs/platform-operators.md) and [self-hosting](https://github.com/milind-soni/OpenMausBot/blob/mausbot-sdk-v0.2.0-rc.3/docs/platform-onboarding.md).
 
 | Namespace | Operations |
 | --- | --- |

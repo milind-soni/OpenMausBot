@@ -8,7 +8,7 @@ For your own installation, see [self-hosted onboarding](platform-onboarding.md).
 
 | Surface | Responsibility |
 | --- | --- |
-| OMB bot settings → Advanced → Access | Enable Bot API. A trusted administrator then binds the tenant using the private [setup endpoint](platform.md#onboard-a-tenant). |
+| OMB bot settings → Advanced → Access | Enable Bot API. A trusted administrator then binds the tenant using the admin [setup endpoint](platform.md#onboard-a-tenant). |
 | Enterprise Settings → Installations | When fleet management is configured, view workspace state and monthly usage and suspend or resume whole workspaces. This affects every bot in the workspace. |
 | Enterprise Usage → History | With billing enabled, see model costs and billable amounts and export CSV. Budgets apply to the workspace. |
 | Your admin panel | Map customers to installations, check subscriptions and permissions, show health and link to your billing provider. Build this integration in your backend. |
@@ -18,7 +18,7 @@ The SDK has no hosted checkout, invoice service or prebuilt customer panel. Flee
 ## Onboard a paying customer
 
 1. Create the account in your billing system. After verified payment or an approved pilot, provision a dedicated bot. Use a separate workspace if the customer needs independent operators, storage, recovery or spend limits.
-2. Use `admin.bots.provision` to create and bind in one SDK call. For an existing eligible bot with Bot API enabled, from trusted admin infrastructure call `POST /api/bots/<botId>/bot-api/platform` with `{"action":"enable","tenant":"dealer_41"}`. Keep this endpoint private. The backend SDK token cannot administer installations.
+2. Use `admin.bots.provision` to create and bind in one SDK call. For an existing eligible bot with Bot API enabled, from trusted admin infrastructure call `POST /api/bots/<botId>/bot-api/platform` with `{"action":"enable","tenant":"dealer_41"}`. It answers on the main server's origin, guarded only by the admin token, so keep that token on trusted infrastructure. The backend SDK token cannot administer installations.
 3. Store the account ID, subscription status, workspace, bot ID, installation ID and endpoint in your private directory. Store backend, worker and monitor keys separately in a secret manager. Show only status and non-secret identifiers in the panel.
 4. Resolve the signed-in user’s tenant on every request. Enforce the plan before issuing sessions or accepting work. Recheck permissions at execution. Monitor queue age, failures and backup freshness with the [read-only health client](platform-operations.md).
 5. On suspension, block submissions and verified event delivery for that tenant, revoke outstanding sessions and pause new worker claims. Reconcile in-flight writes. Review outstanding approvals before resuming. **Never use `disable` to pause billing.** It deletes platform history.

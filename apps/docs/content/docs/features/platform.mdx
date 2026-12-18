@@ -31,7 +31,7 @@ Self-host the open-source core on your own infrastructure. For production enterp
 
 ## Connect your admin panel
 
-- **Provision a customer.** An OMB admin enables Bot API and uses the private setup endpoint to bind a dedicated bot to the tenant. Store the returned credentials in your secret manager.
+- **Provision a customer.** An OMB admin enables Bot API and uses the admin setup endpoint to bind a dedicated bot to the tenant. Store the returned credentials in your secret manager.
 - **Control access.** Your backend checks the subscription and record permissions, routes each signed-in user to their own tenant and grants a short session. Your worker rechecks access before writing.
 - **Manage usage.** Enterprise Settings → Installations manages whole workspaces when fleet management is configured. Enterprise billing can show billable model usage. Your own billing service handles plans, payments and invoices. Pause subscriptions in your application. Disabling the installation deletes its history.
 

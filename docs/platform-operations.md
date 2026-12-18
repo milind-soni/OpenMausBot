@@ -47,7 +47,7 @@ The tool takes a consistent SQLite snapshot, encrypts it with AES-256-GCM, verif
 1. Stop both writers and workers, block ingress and preserve the existing data. Restore the matching workspace backup into an isolated directory. Keep the original home untouched. The target must contain matching `bot-api.json` settings and no `platform-v1/runs.db` or SQLite sidecars.
 2. Run the command below. Authentication, database integrity and installation checks must succeed. The command prints counts and a snapshot timestamp. It leaves every installation on hold.
 3. Compare downstream receipts and upstream deliveries since that timestamp. Reconcile any work missing from the snapshot **before** allowing new submissions. Decide how to handle any partial actions. Do not replay an input stream blindly.
-4. Start the restored server with private admin access only. Send `POST /api/bots/<botId>/bot-api/platform` with `{"action":"recover","tenant":"north"}` per installation. Omit `tenant` for legacy installations. Save all newly issued credentials, discard old sessions and restart consumers with reset cursors. Normal rotation cannot clear a restore hold.
+4. Start the restored server and keep its main origin unreachable from outside until recovery is done: OMB does not restrict the admin routes to a private origin. Send `POST /api/bots/<botId>/bot-api/platform` with `{"action":"recover","tenant":"north"}` per installation. Omit `tenant` for legacy installations. Save all newly issued credentials, discard old sessions and restart consumers with reset cursors. Normal rotation cannot clear a restore hold.
 5. Start supervised workers. Executing steps require read-only receipt lookup. Unconfirmed writes stay unresolved. Unstarted approvals and subsequent steps after reconciliation require fresh review. Interrupted chat turns become failed. Verify known receipts and health, take a new backup and reopen ingress only after confirming the old writer remains stopped.
 
 ```sh
@@ -57,3 +57,11 @@ node dist-server/platform-backup.js restore "$RECOVERED_DATA_DIR" "$KEY" "$ARCHI
 After recovery or credential rotation, review both ends of each delegation and reapply approved sender lists. Reconcile browser and Boat actions with the destination before releasing workers. Neither a closed browser context nor a lost remote response proves the action was rolled back.
 
 A missing journal, mismatched key generation or pending recovery returns 503. Investigate the workspace and key files before taking action. Never disable and reinstall as a recovery shortcut. Disabling deletes platform history.
+
+## Recover without a journal
+
+A workspace moved or restored without `platform-v1/runs.db` keeps its installations in `bot-api.json`, and every platform request answers 503 `missing_journal`. If an archive exists, restore it first with the steps above: `restore` refuses a workspace that already has a journal. Without one, send `{"action":"recover","tenant":"north"}` (or call `admin.bots.recover(botId, "north")`) per installation. It keeps the installation ID and tenant binding, issues new credentials and starts an empty journal. The earlier runs, receipts and sender lists are gone: reconcile with your own records and reapply sender lists before resuming.
+
+## Installations on hold
+
+When the teammate who provisioned an installation, or who made the bot's Bot API key, leaves, OMB revokes the installation's credentials and puts it on the same hold a restore leaves. On an installation without a tenant, **New key** and **Acts as me** on the bot's Bot API card do the same. The history, including executing steps, is kept. Only `recover` lifts the hold; `rotate` and `disable` are refused until then.

@@ -22,11 +22,11 @@ const sales = createPlatformClient({
 })
 ```
 
-Use a private HTTPS server origin without a path and a dedicated expiring admin token from the [headless CLI](headless-cli.md). For example, on the server run `openmausbot token create "SDK operator" --scope admin --expires 90d --out operator-token` and move the token into your secret manager. Only a trusted local fixture should use `local: true` on loopback. Platform keys cannot manage the server.
+Use the server's HTTPS origin without a path and a dedicated expiring admin token from the [headless CLI](headless-cli.md). For example, on the server run `openmausbot token create "SDK operator" --scope admin --expires 90d --out operator-token` and move the token into your secret manager. Only a trusted local fixture should use `local: true` on loopback. Platform keys cannot manage the server. OMB does not keep these routes on a private origin: they answer wherever the main server is reachable, guarded only by the admin token.
 
 Provisioning creates an admin-visible bot with computers and connectors off, enables confined Bot API access and binds a tenant. Save `bot.id`, `installation.id` and the endpoint in your directory. Store the one-time backend, worker and monitor keys separately. Send only the display fields to the UI. Issue a [short record session](platform.md#add-chat-to-a-record) when a user opens the bot.
 
-Creation and installation are separate writes. If interrupted, reconcile the stable ID using `admin.bots.list()` and private Bot API settings. Call `install(id, tenant)` only for a verified unbound bot. Rotate lost credentials explicitly. `update(id, patch)` edits the profile. `disable` deletes platform history and `remove` deletes a bot after API access is off.
+Creation and installation are separate writes. If interrupted, reconcile the stable ID using `admin.bots.list()` and private Bot API settings. Call `install(id, tenant)` only for a verified unbound bot. Rotate lost credentials explicitly. `update(id, patch)` edits the profile. `disable` deletes platform history and `remove` deletes a bot after API access is off. Removing the teammate who provisioned an installation does not delete it: it is put on hold until `recover`.
 
 ## Connect tools
 
@@ -88,4 +88,4 @@ try { await runTeam(browser) } finally { await browser.close() }
 
 ## Manage a fleet
 
-An enterprise Linux fleet agent and its private management origin are prerequisites. Use `workspaces.create({ slug, admins, members, cap, memory })` to provision, `list()` for status and usage, and `membership(slug, email, "add")` for chat-only access by default. Configure each workspace's own private origin and operator credential before provisioning its bots. `suspend` and `resume` affect the whole workspace. `retire` requests removal with data retained. Establish an independent [backup and restore procedure](platform-operations.md) first.
+An enterprise Linux fleet agent and its management origin are prerequisites. Use `workspaces.create({ slug, admins, members, cap, memory })` to provision, `list()` for status and usage, and `membership(slug, email, "add")` for chat-only access by default. Configure each workspace's own origin and operator credential before provisioning its bots. `suspend` and `resume` affect the whole workspace. `retire` requests removal with data retained. Establish an independent [backup and restore procedure](platform-operations.md) first.

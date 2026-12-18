@@ -29,7 +29,7 @@ async function simulate(endpoint, browser) {
   const grant = await sales.api.createSession({ ...scope, permissions: ["read", "chat", "decide"] });
   const chat = createSessionClient({ endpoint: sales.installation.endpoint, tenant, token: grant.token });
   const message = await completed(chat, await chat.send(
-    { message: "Alex asked for a blue Golf. Summarize the request." }, { idempotencyKey: "question-1" }));
+    { message: "Alex asked for a blue hatchback. Summarize the request." }, { idempotencyKey: "question-1" }));
   const review = await completed(chat, await sales.api.delegate({
     target: stock.installation.id, sourceRunId: message.id, instruction: "Review the request against the sample inventory.",
   }, { idempotencyKey: "review-1" }));
