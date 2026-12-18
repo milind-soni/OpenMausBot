@@ -7,6 +7,7 @@ import { cn } from "@/lib/cn";
 import { MENU_SHEET } from "./menu-recipe";
 import { useHeldMenuMotion } from "./MenuMotion";
 import { t } from "@/lib/i18n";
+import { imeComposing } from "@/lib/send-key";
 
 const FOLDER_EMOJI = ["📁", "💼", "🏠", "📬", "💡", "🚀", "🎨", "🧪", "📚", "🌱", "⭐", "🛠️"];
 
@@ -109,6 +110,10 @@ export function BotProjectDialog({ bot, project, onClose, onCreated }: {
     <div data-thread-overlay className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4"
       onMouseDown={(event) => { event.stopPropagation(); if (event.target === event.currentTarget) onClose(); }}
       onKeyDown={(event) => {
+        if (imeComposing(event.nativeEvent)) {
+          if (event.key === "Escape") event.stopPropagation();
+          return;
+        }
         if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); onCloseRef.current(); }
         if (event.key !== "Tab") return;
         const controls = dialogRef.current?.querySelectorAll<HTMLElement>("button:not([disabled]), input:not([disabled]), select:not([disabled])");
@@ -144,7 +149,13 @@ export function BotProjectDialog({ bot, project, onClose, onCreated }: {
           <button ref={iconRef} type="button" disabled={saving} aria-label={t("folder.icon")} aria-expanded={choosingIcon} onClick={() => setChoosingIcon((open) => !open)}
             className="mt-3 flex items-center gap-2 rounded-lg border border-hairline/50 px-2.5 py-2 text-[12px] text-ink-secondary hover:bg-raised"><FolderIcon emoji={emoji} size={18} />{t("folder.icon")}</button>
           {choosingIcon && <div className="mt-2 rounded-lg border border-hairline/40 bg-inset p-3"
-            onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setChoosingIcon(false); iconRef.current?.focus(); } }}>
+            onKeyDown={(event) => {
+              if (imeComposing(event.nativeEvent)) {
+                if (event.key === "Escape") event.stopPropagation();
+                return;
+              }
+              if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setChoosingIcon(false); iconRef.current?.focus(); }
+            }}>
             <p className="mb-2 text-[12px] text-ink-secondary">{t("folder.emojiHint")}</p>
             <div className="flex flex-wrap gap-1">
               <button type="button" disabled={saving} aria-label={t("folder.defaultIcon")} aria-pressed={!emoji} onClick={() => setEmoji("")} className="flex size-8 items-center justify-center rounded hover:bg-raised aria-pressed:bg-raised"><FolderIcon size={18} /></button>
