@@ -55,7 +55,7 @@ async function serve(extra: Partial<InstanceRouteDeps> = {}, authFor: RequestAut
     describeInstances: () => registry.describe({ reuse: { ms: ENGINE_LIST_REUSE_MS, changed: () => {} } }),
     threadBusy: () => false,
     botForThread: () => null,
-    activeGroupTurnForBot: () => null,
+    groupTurnsForBot: () => [],
     runningInstanceId: () => undefined,
     ...extra,
   } as unknown as InstanceRouteDeps;
@@ -265,7 +265,7 @@ describe("installing an engine's own build from Settings", () => {
       persistProviderInstance: async (instanceId: string, instances: unknown) => { persisted.push({ instanceId, instances }); },
       threadBusy: () => false,
       botForThread: () => null,
-      activeGroupTurnForBot: () => null,
+      groupTurnsForBot: () => [],
     runningInstanceId: () => undefined,
     } as unknown as InstanceRouteDeps;
     const routes = [createInstanceRoutes(deps)];
@@ -956,7 +956,7 @@ describe("refresh-models for an official endpoint spelling", () => {
       } as unknown as InstanceRouteDeps["store"],
       threadBusy: () => !room,
       botForThread: () => ({ modelSelection: { instanceId: "primary", model: "m" } }),
-      activeGroupTurnForBot: () => room ? { threadId: "room" } : null,
+      groupTurnsForBot: () => room ? [{ threadId: "room" }] : [],
       runningInstanceId: () => "a",
       registry: {
         get: () => undefined,
@@ -1003,6 +1003,45 @@ describe("refresh-models for an official endpoint spelling", () => {
     expect(persisted).toHaveLength(2);
     expect(persisted[0].a.config.endpoint.models).toEqual(officialModels(true));
     expect(persisted[1].a.config.endpoint.models).toEqual(["old"]);
+    expect(refreshModels).not.toHaveBeenCalled();
+  });
+
+  it.each(["restore write fails", "restored endpoint still cannot restart"])("says so when %s after a failed refresh restart", async (mode) => {
+    const persisted: any[] = [];
+    const refreshModels = vi.fn(async () => true);
+    const get = vi.fn()
+      .mockReturnValueOnce({ instanceId: "a" })
+      .mockReturnValue(null);
+    let saves = 0;
+    const { base } = await serve({
+      cfg: { instances: { a: { driver: "codex", config: { endpoint: { url: "https://api.openai.com/v1/", models: ["old"] } }, environment: { OPENMAUSBOT_CODEX_API_KEY: "fixture-secret" } } } } as unknown as AppConfig,
+      registry: {
+        get,
+        refreshModels,
+        installRuntime: async () => false,
+        cliTarget: () => undefined,
+        forgetSnapshots: () => {},
+        onWrongCli: () => {},
+      } as unknown as InstanceRouteDeps["registry"],
+      persistProviderInstance: async (_id: string, instances: unknown) => {
+        saves += 1;
+        if (mode === "restore write fails" && saves === 2) throw new Error("disk full");
+        persisted.push(structuredClone(instances));
+      },
+    });
+    const response = await fetch(`${base}/api/instances/a/refresh-models`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: "{}",
+    });
+    expect(response.status).toBe(500);
+    const body = await response.json();
+    if (mode === "restore write fails") {
+      expect(body).toMatchObject({ error: expect.stringContaining("restoring its previous model list failed too") });
+      expect(persisted).toHaveLength(1);
+    } else {
+      expect(body).toMatchObject({ error: expect.stringContaining("still could not restart") });
+      expect(persisted).toHaveLength(2);
+      expect(persisted[1].a.config.endpoint.models).toEqual(["old"]);
+    }
     expect(refreshModels).not.toHaveBeenCalled();
   });
 });

@@ -75,7 +75,7 @@ export interface InstanceRouteDeps {
   cliProbeEnvironment(): NodeJS.ProcessEnv;
   threadBusy(botId: string, threadId: string): boolean;
   botForThread(botId: string, threadId: string): Pick<{ modelSelection: ModelSelection }, "modelSelection"> | null;
-  activeGroupTurnForBot(botId: string): { threadId: string } | null;
+  groupTurnsForBot(botId: string): { threadId: string }[];
   runningInstanceId(botId: string, threadId: string): string | undefined;
   /** The server's tested-AI record (server/tested-ai.ts): a check there also settles the new-bot default. */
   checkInstance?(instance: ProviderInstance): Promise<EngineCheck>;
@@ -124,7 +124,7 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
   const {
     store, cfg, registry, sessions, providerAuthSessions, hostedModels, providerConfigBusy, providerInstancesChanging,
     persistProviderInstance, configStatus, broadcast, testCliBinary, cliProbeEnvironment, threadBusy,
-    botForThread, activeGroupTurnForBot, runningInstanceId,
+    botForThread, groupTurnsForBot, runningInstanceId,
   } = deps;
   const detectModels = deps.endpointModelsReadable ?? endpointModelsReadable;
   const describeInstances = async () => hostedModels ? deps.describeInstances()
@@ -148,7 +148,7 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
     const more = threads.length > 5 ? ` and ${threads.length - 5} more` : "";
     return `These conversations are set to this ${action === "removing" ? "account" : "provider"}: ${threads.slice(0, 5).join(", ")}${more}. Pick another model in them first, then try ${action} it again.`;
   };
-  const busyProviderSelections = () => busySelections({ store, threadBusy, botForThread, activeGroupTurnForBot, runningInstanceId }).map(({ selection }) => selection);
+  const busyProviderSelections = () => busySelections({ store, threadBusy, botForThread, groupTurnsForBot, runningInstanceId }).map(({ selection }) => selection);
   /** After the app installed its own copy of an engine whose CLI found a copy that does not start: point the engine at the
    * app's copy, as Set CLI would. Not while provider settings are changing or a bot is using the engine. */
   const useAppCopy = async (instanceId: string, cli: string): Promise<boolean> => {
@@ -466,7 +466,18 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
               await discoverAgentEndpointModels(instances[instanceId]);
               await persistProviderInstance(instanceId, instances);
               if (wasLive && !registry.get(instanceId)) {
-                await persistProviderInstance(instanceId, before);
+                let restored = true;
+                try {
+                  await persistProviderInstance(instanceId, before);
+                } catch {
+                  restored = false;
+                }
+                if (!restored) {
+                  return json(res, 500, { error: "Refreshing the models could not restart this endpoint, and restoring its previous model list failed too, so the new list is still saved and the endpoint may be unavailable. Check the endpoint settings, then try again." });
+                }
+                if (!registry.get(instanceId)) {
+                  return json(res, 500, { error: "Refreshing the models could not restart this endpoint. Its previous model list was restored, but the endpoint still could not restart. Try again once the endpoint starts cleanly." });
+                }
                 return json(res, 500, { error: "Refreshing the models could not restart this endpoint, so its previous model list was restored. Try again once the endpoint starts cleanly." });
               }
             } finally {

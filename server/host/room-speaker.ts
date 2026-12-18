@@ -1,6 +1,8 @@
 /** A room's speaker entry, kept while its turn still holds the room. */
 export interface RoomSpeaker {
   botId: string;
+  /** The engine this turn selected, recorded at claim time so setup counts as using it before dispatch. */
+  instanceId?: string;
   name: string;
   color: string;
   since?: number;

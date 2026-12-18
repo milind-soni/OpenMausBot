@@ -48,7 +48,7 @@ async function serve(options: {
     },
     threadBusy: () => false,
     botForThread: () => null,
-    activeGroupTurnForBot: () => null,
+    groupTurnsForBot: () => [],
     runningInstanceId: () => undefined,
   } as unknown as InstanceRouteDeps;
   const routes = [createInstanceRoutes(deps)];

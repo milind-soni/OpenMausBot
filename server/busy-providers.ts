@@ -5,7 +5,7 @@ export interface BusyProviderDeps {
   store: Pick<Store, "bots" | "tasks">;
   threadBusy(botId: string, threadId: string): boolean;
   botForThread(botId: string, threadId: string): Pick<{ modelSelection: ModelSelection }, "modelSelection"> | null;
-  activeGroupTurnForBot(botId: string): { threadId: string } | null;
+  groupTurnsForBot(botId: string): { threadId: string }[];
   runningInstanceId(botId: string, threadId: string): string | undefined;
 }
 
@@ -18,9 +18,9 @@ export function busyProviderSelections(deps: BusyProviderDeps): Array<{ selectio
     };
     const busyTasks = deps.store.tasks(bot.id).filter((task) => deps.threadBusy(bot.id, task.threadId));
     const selections = busyTasks.map((task) => onRunningEngine(deps.botForThread(bot.id, task.threadId)!.modelSelection, task.threadId));
-    const groupTurn = deps.activeGroupTurnForBot(bot.id);
-    if (groupTurn) selections.push(onRunningEngine(bot.modelSelection, groupTurn.threadId));
-    else if (bot.busy && busyTasks.length === 0) selections.push(bot.modelSelection);
+    const groupTurns = deps.groupTurnsForBot(bot.id);
+    selections.push(...groupTurns.map((turn) => onRunningEngine(bot.modelSelection, turn.threadId)));
+    if (groupTurns.length === 0 && bot.busy && busyTasks.length === 0) selections.push(bot.modelSelection);
     return selections.map((selection) => ({ selection, botName: bot.name }));
   });
 }
