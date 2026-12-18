@@ -223,6 +223,26 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   // the phone read.
   { method: "GET", path: /^\/api\/bots\/[\w-]+\/history$/ },
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/history\/rollback$/ },
+  // A hosted bot's Slack management link: identifiers and an https address on the organisation's Admin, never a credential.
+  { method: "GET", path: /^\/api\/bots\/[\w-]+\/slack-management$/ },
+  // Which Composio user's connected apps this computer uses, in the person's own Composio project: ids, app names and
+  // counts, never an account record or token. Switching and refreshing change only that choice. Signing in with Composio
+  // hands back a personal key, so it stays on the computer.
+  { method: "GET", path: /^\/api\/connectors\/composio-users$/ },
+  { method: "POST", path: /^\/api\/connectors\/composio-users$/ },
+  { method: "POST", path: /^\/api\/connectors\/composio-users\/refresh$/ },
+  { method: "GET", path: /^\/api\/connectors\/composio-users\/organizations$/ },
+  { method: "POST", path: /^\/api\/connectors\/composio-users\/organizations$/ },
+  // The VPS servers' computers and their state, read-only. Adding a server needs an SSH key and removing a computer runs
+  // docker over SSH, so both stay on the computer.
+  { method: "GET", path: /^\/api\/computers\/vps$/ },
+  // Image and video settings: the provider and model lists, and a key check that answers with a verdict only. The keys are
+  // sent only to the provider's own address (or the custom address already saved); the choice is saved through PUT
+  // /api/config, which takes only those fields from a paired device.
+  { method: "GET", path: /^\/api\/images\/(?:openrouter|modelgo)-models$/ },
+  { method: "POST", path: /^\/api\/images\/test$/ },
+  { method: "GET", path: /^\/api\/videos\/models$/ },
+  { method: "POST", path: /^\/api\/videos\/test$/ },
   // Read-only: what the model sees, as the desktop's prompt preview shows it.
   { method: "GET", path: /^\/api\/bots\/[\w-]+\/system-prompt$/ },
   // The Bot API: on, off and a new key. The harness answers with the key once, on the answer that made it, and lets

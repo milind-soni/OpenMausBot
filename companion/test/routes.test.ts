@@ -99,6 +99,18 @@ describe("what the app may do", () => {
     ["GET", "/api/bots/bot_123/history"],
     ["POST", "/api/bots/bot_123/history/rollback"],
     ["GET", "/api/bots/bot_123/system-prompt"],
+    ["GET", "/api/bots/bot_123/slack-management"],
+    ["GET", "/api/connectors/composio-users"],
+    ["POST", "/api/connectors/composio-users"],
+    ["POST", "/api/connectors/composio-users/refresh"],
+    ["GET", "/api/connectors/composio-users/organizations"],
+    ["POST", "/api/connectors/composio-users/organizations"],
+    ["GET", "/api/computers/vps"],
+    ["GET", "/api/images/openrouter-models"],
+    ["GET", "/api/images/modelgo-models"],
+    ["POST", "/api/images/test"],
+    ["GET", "/api/videos/models"],
+    ["POST", "/api/videos/test"],
     ["GET", "/api/bots/bot_123/bot-api"],
     ["POST", "/api/bots/bot_123/bot-api"],
     ["POST", "/api/bots/bot_123/bot-api/new-key"],
@@ -502,6 +514,24 @@ describe("what it may not", () => {
       ["GET", "/api/profile/learned/fact_1/remove"],
       ["POST", "/api/profile/learned/../remove"],
       ["PUT", "/api/profile"],
+    ] as Array<[string, string]>) {
+      expect(allowed(method, path), `${method} ${path}`).toBe(false);
+    }
+  });
+
+  it("keeps the Composio sign-in, VPS changes and image and video internals on the computer", () => {
+    for (const [method, path] of [
+      ["GET", "/api/connectors/composio-sign-in"],
+      ["POST", "/api/connectors/composio-sign-in"],
+      ["DELETE", "/api/connectors/composio-users"],
+      ["POST", "/api/computers/vps"],
+      ["POST", "/api/computers/vps/omb-vps-1/remove"],
+      ["GET", "/api/computers/vps/omb-vps-1"],
+      ["POST", "/api/bots/bot_123/slack-management"],
+      ["POST", "/api/images/openrouter-models"],
+      ["POST", "/api/internal/images/generate"],
+      ["POST", "/api/internal/videos/generate"],
+      ["POST", "/api/bot-defaults/avatar/../../config"],
     ] as Array<[string, string]>) {
       expect(allowed(method, path), `${method} ${path}`).toBe(false);
     }

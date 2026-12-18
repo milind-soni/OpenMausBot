@@ -20,7 +20,7 @@ async function put(from: { auth: RequestAuth; headers: Record<string, string> },
   return replies[0];
 }
 
-const SENTENCE = "From a phone, only API keys, your profile photo, About me, privacy and optional features can be changed. Change other settings on your computer.";
+const SENTENCE = "From a phone, only API keys, your profile photo, About me, privacy, optional features and the image and video models can be changed. Change other settings on your computer.";
 
 describe.each([["through the desktop app", viaDesktop], ["through the standalone companion", standalone]])("config writes from a paired phone %s", (_name, phone) => {
   it.each<Record<string, unknown>>([
@@ -119,5 +119,34 @@ describe.each([["through the desktop app", viaDesktop], ["through the standalone
     { privacy: true },
   ])("refuses any other switch or setting: %j", async (body) => {
     expect(await put(phone, body)).toEqual({ status: 403, body: { error: SENTENCE } });
+  });
+});
+
+describe.each([["through the desktop app", viaDesktop], ["through the standalone companion", standalone]])("image and video models from a paired phone %s", (_name, phone) => {
+  it.each<Record<string, unknown>>([
+    { imageGen: { primary: { provider: "openai", model: "gpt-image-2" } } },
+    { imageGen: { primary: null, provider: null, fallback: { provider: "custom", model: "m" }, maxPerTurn: 3, complexity: "low" } },
+    { videoGen: { provider: "xai", model: "grok-imagine-video-1.5", maxPerTurn: 4, dailyUsd: 10 } },
+    { videoGen: { provider: null, model: null } },
+    { imageGen: { maxPerTurn: 2 }, videoGen: { dailyUsd: 5 } },
+  ])("lets a model choice past the guard: %j", async (body) => {
+    expect((await put(phone, body))?.status).toBe(409);
+  });
+
+  it.each<Record<string, unknown>>([
+    { imageGen: { key: "k" } },
+    { imageGen: { customUrl: "https://evil.test/v1" } },
+    { imageGen: { customApiKey: "k" } },
+    { imageGen: { primary: { provider: "custom", model: "m", url: "https://evil.test" } } },
+    { imageGen: { primary: "openai" } },
+    { imageGen: { provider: "custom" } },
+    { imageGen: {} },
+    { imageGen: "x" },
+    { videoGen: { key: "k" } },
+    { videoGen: [] },
+    { videoGen: { dailyUsd: 5 }, mistral: { key: "k" } },
+    { videoGen: { dailyUsd: 5 }, signIn: { admins: [] } },
+  ])("refuses anything else: %j", async (body) => {
+    expect(await put(phone, body, "PATCH")).toEqual({ status: 403, body: { error: SENTENCE } });
   });
 });
