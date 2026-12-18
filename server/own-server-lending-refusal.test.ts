@@ -1,6 +1,3 @@
-// What a conversation the server cannot attribute to the owner is told about the lent computer it cannot use:
-// online, the lending rule is the whole why; lent but offline, the why is that OpenMausBot there is not running,
-// and the step that helps is opening it — asking in a new conversation cannot reach a computer that is off.
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ownServerLendingRefusal } from "./own-server-lending-refusal.ts";
