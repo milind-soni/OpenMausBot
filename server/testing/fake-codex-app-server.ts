@@ -36,6 +36,9 @@
 //   FAKE_CODEX_APPROVAL_REQUEST  JSON {method, params} override in approval mode
 //   FAKE_CODEX_ACCOUNT_EMAIL  synthetic ChatGPT identity (default ada@example.test)
 //   FAKE_CODEX_ACCOUNT_MODE  chatgpt (default) | api-key | none | unsupported | error | hang
+//   FAKE_CODEX_RATE_LIMITS  JSON result of account/rateLimits/read; "unsupported": method not found; "api-key": the invalid
+//     request codex-cli answers an API-key login; "failed": the internal error of a failed fetch; "hang": never answered;
+//     unset: answered {} as other methods are
 //   FAKE_CODEX_LOGIN_FILE  "1": the login lives in $CODEX_HOME/auth.json, as codex-cli keeps it: `login --device-auth` prints a
 //     device code and writes it (FAKE_CODEX_DEVICE_EMAIL names the account), `login status` and account/read report it,
 //     `logout` removes it; each call appends {args, codexHome} to FAKE_CODEX_LOGIN_LOG
@@ -666,6 +669,16 @@ process.stdin.on("data", (chunk) => {
         unarchived = true;
         out({ jsonrpc: "2.0", id: msg.id, result: { thread: { id: msg.params?.threadId } } });
         break;
+      case "account/rateLimits/read": {
+        dump();
+        const limits = process.env.FAKE_CODEX_RATE_LIMITS;
+        if (limits === "hang") break;
+        const refusal = limits === "unsupported" ? { code: -32601, message: "method not found" }
+          : limits === "api-key" ? { code: -32600, message: "chatgpt authentication required to read rate limits" }
+          : limits === "failed" ? { code: -32603, message: "failed to fetch codex rate limits: offline fixture" } : null;
+        out({ jsonrpc: "2.0", id: msg.id, ...(refusal ? { error: refusal } : { result: limits ? JSON.parse(limits) : {} }) });
+        break;
+      }
       case "account/read": {
         dump();
         const accountMode = process.env.FAKE_CODEX_ACCOUNT_MODE;
@@ -677,11 +690,17 @@ process.stdin.on("data", (chunk) => {
           } });
           break;
         }
+        // As codex-cli 0.174.0 names the fixture login in its home's auth.json ($CODEX_HOME, else ~/.codex): an API key, or a
+        // ChatGPT account (its routing id).
+        const home = process.env.CODEX_HOME || join(process.env.HOME || process.env.USERPROFILE || "", ".codex");
+        const fixture = (() => { try { return JSON.parse(readFileSync(join(home, "auth.json"), "utf8")) as { auth_mode?: string; tokens?: { account_id?: string } }; } catch { return null; } })();
         const account = accountMode === "none" || mode === "logged-out" || (loginFile && !storedLogin()) ? null
           : loginFile ? { type: "chatgpt", email: storedLogin()!.email, planType: "pro" }
-          : accountMode === "api-key" ? { type: "apiKey" }
+          : accountMode === "api-key" || (!accountMode && fixture?.auth_mode === "apikey") ? { type: "apiKey" }
           : { type: "chatgpt", email: process.env.FAKE_CODEX_ACCOUNT_EMAIL ?? "ada@example.test", planType: "pro" };
-        out({ jsonrpc: "2.0", id: msg.id, result: { account, requiresOpenaiAuth: true } });
+        const routing = account?.type === "chatgpt" && fixture?.tokens?.account_id
+          ? { chatgptAccountId: fixture.tokens.account_id, backendOrigin: "https://chatgpt.example.test", accountRoutingOverride: "NO_CONSTRAINT" } : null;
+        out({ jsonrpc: "2.0", id: msg.id, result: { account, userId: null, requiresOpenaiAuth: true, workspaceRouting: routing } });
         break;
       }
       case "model/list": {

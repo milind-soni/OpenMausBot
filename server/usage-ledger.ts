@@ -398,19 +398,20 @@ export function openCodeTurnBilling(
   chosen: Pick<UsageRow, "driverKind" | "instanceId" | "model">,
   ran: { instanceId: string; turnId?: string; billing?: UsageBilling },
   reported?: { instanceId?: string; turnId?: string; model: string },
-): UsageBilling | undefined {
-  if (chosen.driverKind !== "opencodeGo") return undefined;
-  if (ran.instanceId !== chosen.instanceId) return ran.billing ?? "metered";
+): { model?: string; billing?: UsageBilling } {
+  if (chosen.driverKind !== "opencodeGo") return {};
+  if (ran.instanceId !== chosen.instanceId) return { billing: ran.billing ?? "metered" };
   const model = reported && reported.instanceId === ran.instanceId && reported.turnId === ran.turnId ? reported.model : chosen.model;
-  return openCodeBilling({ driverKind: chosen.driverKind, model });
+  const billing = openCodeBilling({ driverKind: chosen.driverKind, model });
+  return { ...(model !== chosen.model && { model }), ...(billing && { billing }) };
 }
 
 /** What a session said a turn runs on. */
 export interface SessionTurnModel { instanceId?: string; turnId?: string; model: string }
 /** What a completed turn's rows share: every field but the model, the tokens and the cost. */
 export type CompletedTurnShare = Omit<UsageRow, "at" | "costSource" | "model" | "input" | "output" | "costUsd">;
-/** The billing to spread into a completed turn's row for `model`; `session`: the row is the turn's own model, which the session may have reported. */
-export type TurnBilled = (model: string, session?: boolean) => { billing?: UsageBilling };
+/** The model override and billing to spread into a completed turn's row for `model`; `session`: the row is the turn's own model, which the session may have reported. */
+export type TurnBilled = (model: string, session?: boolean) => ReturnType<typeof openCodeTurnBilling>;
 
 /** The model a session says each turn runs on, by thread; OpenCode runs an offered default when the saved model is gone. */
 export function createSessionTurnModels() {
@@ -426,8 +427,7 @@ export function createSessionTurnModels() {
       const reported = models.get(chosen.threadId);
       models.delete(chosen.threadId);
       return (model, session = false) => {
-        const billing = openCodeTurnBilling({ ...chosen, model }, { ...ran, billing: snapshotBilling(ran.instanceId) }, session ? reported : undefined);
-        return billing ? { billing } : {};
+        return openCodeTurnBilling({ ...chosen, model }, { ...ran, billing: snapshotBilling(ran.instanceId) }, session ? reported : undefined);
       };
     },
   };
