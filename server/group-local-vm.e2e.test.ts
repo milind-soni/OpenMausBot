@@ -268,8 +268,9 @@ describe("scheduled Auto Local VM", () => {
       const file = await fetch(base + "/api/internal/request-credential", { method: "POST", headers,
         body: JSON.stringify({ fromBotId: bot.id, fromThreadId: started.threadId, label, reason: "Fixture only", delivery: "file" }) });
       expect(file.status).toBe(200);
-      const path = (await file.json()).text.match(/to the file (.+?)\. Read/)?.[1];
-      expect(path).toBeTruthy();
+      const result = await file.json() as { text: string };
+      const path = result.text.match(/to the file (.+?)\. Read/)?.[1];
+      if (!path) throw new Error("Missing file path in credential response");
       expect(readFileSync(path, "utf8") === "inert-placeholder").toBe(true);
       expect(actions()).toEqual([]);
       for (const command of ["pwd", "whoami"]) {
