@@ -494,6 +494,22 @@ describe("Settings → Vault: logins", () => {
     act(() => root.unmount());
     root = createRoot(host);
 
+    // Failed automatic cold-load clears loading indicator and leaves Refresh enabled for retry.
+    fixture.api
+      .mockResolvedValueOnce({ logins: [], secrets: [], onePassword: OFF, bitwarden: { connected: true, account: "bots@acme.test", items: 0, loading: true } })
+      .mockRejectedValueOnce(new Error("Bitwarden did not answer in time."))
+      .mockResolvedValueOnce({ bitwarden: { connected: true, account: "bots@acme.test", items: 0, empty: { total: 0, hiddenPasswords: 0 } } })
+      .mockResolvedValueOnce({ logins: [], secrets: [], onePassword: OFF, bitwarden: { connected: true, account: "bots@acme.test", items: 0, empty: { total: 0, hiddenPasswords: 0 } } });
+    await render();
+    expect(host.querySelector("[role=alert]")?.textContent).toBe("Bitwarden did not answer in time.");
+    expect(host.querySelector("[data-bitwarden-line]")?.textContent).not.toContain("loading items");
+    expect((button("Refresh") as HTMLButtonElement).disabled).toBe(false);
+    await click("Refresh");
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(host.querySelector("[data-bitwarden-empty-hint]")?.textContent).toContain("Bitwarden returned 0 items");
+    act(() => root.unmount());
+    root = createRoot(host);
+
     fixture.api.mockResolvedValueOnce({ logins: [], secrets: [], onePassword: OFF, bitwarden: { connected: true, account: "bots@acme.test", items: 0, error: "Bitwarden could not be read.", empty: { total: 0, hiddenPasswords: 0 } } });
     await render();
     expect(host.querySelector("[data-bitwarden-empty-hint]")).toBeNull();

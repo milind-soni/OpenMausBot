@@ -36,15 +36,19 @@ export function BitwardenConnection({ status, disabled, team, onChange }: {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState<"connect" | "refresh" | "disconnect" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [coldLoadFailed, setColdLoadFailed] = useState(false);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
   useEffect(() => {
+    setColdLoadFailed(false);
     if (!status.connected || !status.loading) return;
     let cancelled = false;
     void refreshBitwarden()
       .then((next) => { if (!cancelled) return onChangeRef.current(next); })
       .catch((cause) => {
-        if (!cancelled) setError(cause instanceof Error && cause.message ? cause.message : t("settings.vault.bitwarden.error"));
+        if (cancelled) return;
+        setColdLoadFailed(true);
+        setError(cause instanceof Error && cause.message ? cause.message : t("settings.vault.bitwarden.error"));
       });
     return () => { cancelled = true; };
   }, [status.connected, status.loading]);
@@ -63,10 +67,11 @@ export function BitwardenConnection({ status, disabled, team, onChange }: {
     event.preventDefault();
     if (ready) void run("connect", () => connectBitwarden({ serverUrl, clientId: clientId.trim(), clientSecret: clientSecret.trim(), password }));
   };
+  const loading = Boolean(status.connected && status.loading && !coldLoadFailed);
   const line = status.connected
-    ? t(status.loading ? "settings.vault.bitwarden.loading" : "settings.vault.bitwarden.connected", { account: status.account ?? status.server ?? "Bitwarden", count: String(status.items ?? 0) })
+    ? t(loading ? "settings.vault.bitwarden.loading" : "settings.vault.bitwarden.connected", { account: status.account ?? status.server ?? "Bitwarden", count: String(status.items ?? 0) })
     : t("settings.vault.bitwarden.line");
-  const emptyMessage = status.connected && !status.loading && !status.error && !error && (status.items ?? 0) === 0 && status.empty
+  const emptyMessage = status.connected && !loading && !status.error && !error && (status.items ?? 0) === 0 && status.empty
     ? emptyHint(status.empty)
     : null;
   return (
@@ -77,7 +82,7 @@ export function BitwardenConnection({ status, disabled, team, onChange }: {
           <span className="text-[13px] leading-[18px] text-ink-secondary" data-bitwarden-line>{line}</span>
         </div>
         {status.connected ? <>
-          <button type="button" className="settings-quiet cursor-pointer" disabled={disabled || busy !== null || Boolean(status.loading)} onClick={() => void run("refresh", refreshBitwarden)}>{t("settings.logins.onePassword.refresh")}</button>
+          <button type="button" className="settings-quiet cursor-pointer" disabled={disabled || busy !== null || loading} onClick={() => void run("refresh", refreshBitwarden)}>{t("settings.logins.onePassword.refresh")}</button>
           <button type="button" className="ui-button" disabled={disabled || busy !== null} aria-label={t("settings.vault.bitwarden.disconnect")}
             onClick={() => void run("disconnect", disconnectBitwarden)}>{t("settings.logins.onePassword.disconnect")}</button>
         </> : <button type="button" className="ui-button" disabled={disabled} onClick={() => setOpen(true)}>{t("settings.vault.bitwarden.connect")}</button>}
