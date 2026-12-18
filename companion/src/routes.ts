@@ -224,6 +224,9 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "POST", path: /^\/api\/logins$/ },
   { method: "PATCH", path: VAULT_ITEM("logins") },
   { method: "DELETE", path: VAULT_ITEM("logins") },
+  // What the bots added to About me, and taking one of those lines out of it.
+  { method: "GET", path: /^\/api\/profile\/learned$/ },
+  { method: "POST", path: /^\/api\/profile\/learned\/[\w-]+\/remove$/ },
   // A bot's signed-in sites: site names and counts, never a cookie or stored
   // value; signing out of one, or all. The harness refuses a paired device a
   // browser profile's list, which is the desktop's Settings.

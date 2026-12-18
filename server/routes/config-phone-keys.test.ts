@@ -20,7 +20,7 @@ async function put(from: { auth: RequestAuth; headers: Record<string, string> },
   return replies[0];
 }
 
-const SENTENCE = "From a phone, only API keys and your profile photo can be changed. Change other settings on your computer.";
+const SENTENCE = "From a phone, only API keys, your profile photo and About me can be changed. Change other settings on your computer.";
 
 describe.each([["through the desktop app", viaDesktop], ["through the standalone companion", standalone]])("config writes from a paired phone %s", (_name, phone) => {
   it.each<Record<string, unknown>>([
@@ -75,17 +75,19 @@ it("leaves the desktop's own write alone", async () => {
   expect((await put(own, { signIn: { admins: [] } }))?.status).toBe(409);
 });
 
-describe.each([["through the desktop app", viaDesktop], ["through the standalone companion", standalone]])("profile photo writes from a paired phone %s", (_name, phone) => {
-  it.each(["PUT", "PATCH"])("lets the owner's photo past the guard (%s)", async (method) => {
-    for (const avatarUrl of ["/api/attachments/photo.png", ""]) {
-      expect((await put(phone, { profile: { avatarUrl } }, method))?.status).toBe(409);
+describe.each([["through the desktop app", viaDesktop], ["through the standalone companion", standalone]])("profile photo and About me writes from a paired phone %s", (_name, phone) => {
+  it.each(["PUT", "PATCH"])("lets the owner's photo and About me past the guard (%s)", async (method) => {
+    for (const profile of [{ avatarUrl: "/api/attachments/photo.png" }, { avatarUrl: "" }, { aboutMe: "I work nights." }, { aboutMe: "" }]) {
+      expect((await put(phone, { profile }, method))?.status).toBe(409);
     }
   });
 
   it.each<Record<string, unknown>>([
     { profile: { avatarUrl: "/api/attachments/photo.png", name: "Someone else" } },
+    { profile: { aboutMe: "x", email: "someone@example.com" } },
     { profile: { name: "Someone else" } },
-    { profile: { aboutMe: "x" } },
+    { profile: {} },
+    { profile: { aboutMe: 5 } },
     { profile: { avatarUrl: 5 } },
     { profile: "x" },
     { profile: { avatarUrl: "/api/attachments/photo.png" }, signIn: { admins: [] } },

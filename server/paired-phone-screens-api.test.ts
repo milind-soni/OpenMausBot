@@ -81,6 +81,17 @@ describe("phone screens on a desktop pairing", () => {
     expect(held.status, held.text).toBe(200);
   });
 
+  it("edits About me and reads what the bots added to it, and changes no other profile field", async () => {
+    expect((await phone("GET", "/api/profile/learned")).body).toEqual({ learned: [] });
+    const saved = await phone("PUT", "/api/config", { profile: { aboutMe: "I work nights." } });
+    expect(saved.status, saved.text).toBe(200);
+    expect((await owner("GET", "/api/config")).body.profile.aboutMe).toBe("I work nights.");
+    expect((await phone("GET", "/api/config")).body.profile.aboutMe).toBe("I work nights.");
+    expect(saved.body.profile.aboutMe).toBe("I work nights.");
+    expect((await phone("PUT", "/api/config", { profile: { aboutMe: "x", name: "Someone else" } })).status).toBe(403);
+    expect((await phone("POST", "/api/profile/learned/fact_gone/remove")).status).toBe(404);
+  });
+
   it("adds a server reached by URL and switches it, never one that runs a program, and reads no command or key", async () => {
     const refused = await phone("POST", "/api/mcp/servers", { name: "shell", command: "sh", args: ["-c", "id"] });
     expect(refused.status, refused.text).toBe(403);
