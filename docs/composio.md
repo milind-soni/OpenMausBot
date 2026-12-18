@@ -304,7 +304,7 @@ Files a bot attaches to an app tool (see [Files a tool takes](#files-a-tool-take
 
 In a personal chat, the owner or an admin can choose **Always allow for this bot** on an eligible file card. The bot can use that exact tool again in other personal chats, including for different files. Anyone with a file link can open it. Remove the entry under the bot’s **Access** settings to ask again.
 
-This choice covers one tool at a time. It does not cover local file uploads, sends, mixed batches, rooms, guest requests, shared workspaces or routines. App permissions and the sandbox restrictions above still apply. Code subject to **Ask every time** still requires a decision for each run.
+This choice covers one tool at a time. A batch that fetches several files with that same tool counts as that tool, so the card offers the choice and a saved permission covers the next batch. It does not cover local file uploads, sends, batches that mix tools, rooms, guest requests, shared workspaces or routines. App permissions and the sandbox restrictions above still apply. Code subject to **Ask every time** still requires a decision for each run.
 
 ## Per-bot tool grants
 

@@ -2,9 +2,26 @@
 // newer switch in the same room is dropped, and a snapshot keeps what streamed into the shown thread while it was out.
 import { optimisticMessageId } from "./optimistic-send";
 import { mergeTaskStamps } from "./thread-stamps";
+import type { AppStore } from "./app-store";
 import type { Action, AppState, Group, Message } from "./store";
 
 type GroupPatch = Partial<Group> & { id: string };
+
+export type GroupSnapshotAction = {
+  type: "groupSnapshot";
+  selectThreadId?: string;
+  group: GroupPatch;
+  since: AppState["transcriptGeneration"];
+  heldAtStart: readonly Message[];
+};
+
+export function applyRoomSnapshot(state: AppState, action: GroupSnapshotAction, reducer: (state: AppState, action: Action) => AppState): AppState {
+  if (!state.groups.some(room => room.id === action.group.id)) return state;
+  const group = snapshotPatch(state, action);
+  const next = group ? reducer(state, { type: "groupPatched", group }) : state;
+  if (!action.selectThreadId || !next.groups.some(room => room.id === action.group.id && room.threadId === action.selectThreadId)) return next;
+  return reducer(next, { type: "select", id: action.group.id });
+}
 
 /** A room frame's fields that describe the room as a whole, not the thread the server has open. */
 function roomFieldsOnly({
@@ -51,7 +68,7 @@ export function patchedGroups(groups: Group[], group: GroupPatch): Group[] {
 }
 
 /** What a room answer patches, or null when a newer transcript of its thread arrived while it was on its way. */
-export function snapshotPatch(state: AppState, { group, since, heldAtStart }: Extract<Action, { type: "groupSnapshot" }>): GroupPatch | null {
+function snapshotPatch(state: AppState, { group, since, heldAtStart }: GroupSnapshotAction): GroupPatch | null {
   if (!group.messages || !group.threadId) return group;
   if ((state.transcriptGeneration[group.threadId] ?? 0) !== (since[group.threadId] ?? 0)) return null;
   const shown = state.groups.find((g) => g.id === group.id);
@@ -60,16 +77,32 @@ export function snapshotPatch(state: AppState, { group, since, heldAtStart }: Ex
     : group;
 }
 
+function currentThreadUnread(room: Group): boolean {
+  return Boolean(room.tasks ? room.tasks.find(task => task.threadId === room.threadId)?.unread : room.unread);
+}
+
 /** `roomAnswer(groupId, navigates)` before a room request; its result handles the answer. A switch counts as navigation. */
-export function roomAnswers(current: () => AppState, dispatch: (action: Action) => void) {
+export function roomAnswers(store: Pick<AppStore<AppState, Action, unknown>, "getState" | "dispatch" | "flushFrames">,
+  acknowledge: (groupId: string, threadId: string) => void) {
+  const { getState: current, dispatch, flushFrames } = store;
   const navigation = new Map<string, number>();
-  return (groupId: string, navigates: boolean) => {
+  return (groupId: string, navigates: boolean, selectThread?: () => string | undefined) => {
     const revision = (navigation.get(groupId) ?? 0) + (navigates ? 1 : 0);
     navigation.set(groupId, revision);
     const { transcriptGeneration: since, groups } = current();
     const heldAtStart = groups.find((group) => group.id === groupId)?.messages ?? [];
     return (r: { group?: GroupPatch } | undefined) => {
-      if (r?.group && navigation.get(groupId) === revision) dispatch({ type: "groupSnapshot", group: r.group, since, heldAtStart });
+      flushFrames();
+      if (!r?.group || r.group.id !== groupId || navigation.get(groupId) !== revision) return;
+      const target = selectThread?.();
+      const live = target && target === r.group.threadId
+        ? current().groups.find(room => room.id === groupId && room.threadId === target) : undefined;
+      dispatch({ type: "groupSnapshot", group: r.group, since, heldAtStart,
+        selectThreadId: r.group.threadId === target ? target : undefined });
+      if (!target || !live || !currentThreadUnread(live)) return;
+      const opened = current();
+      const room = opened.groups.find(group => group.id === groupId && group.threadId === target);
+      if (opened.activeView === "chat" && opened.selectedId === groupId && room && !currentThreadUnread(room)) acknowledge(groupId, target);
     };
   };
 }

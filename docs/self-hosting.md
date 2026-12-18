@@ -1026,6 +1026,12 @@ On a hosted server, the engine CLIs sign in from Settings → AI → Providers:
   configuration directory, confirmed with `claude auth status`, so a different
   person can sign in with their own subscription. Stop running Claude tasks
   before switching accounts: signing out does not cancel them.
+- **Mistral Vibe**: the built-in provider opens the browser on the computer
+  running OpenMausBot, not on a paired phone or remote computer. If the
+  server has no browser, ask the workspace owner about configuring a
+  **Mistral API key** in **Settings → AI**. API usage may be billed separately
+  from a personal Vibe subscription. The workspace key also applies to
+  other built-in Vibe instances without a key of their own.
 
 ## Using it from your computer
 
