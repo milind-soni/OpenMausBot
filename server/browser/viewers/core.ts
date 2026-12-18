@@ -16,7 +16,7 @@ import type { CdpSession, Params } from "../cdp/connection.ts";
 import type { Download } from "../cdp/downloads.ts";
 import { callOnNode } from "../cdp/evaluate.ts";
 import type { OpenFileChooser } from "../cdp/files.ts";
-import { editingCommands, keyDescription, MODIFIER_BITS, US_KEYBOARD } from "../cdp/keyboard.ts";
+import { keyDescription, US_KEYBOARD, viewerEditingCommands } from "../cdp/keyboard.ts";
 import type { ProfileControl, TakeResult } from "../control.ts";
 import { personUrl } from "../dispatch.ts";
 import { extensionInput, type InstalledExtension } from "../extensions.ts";
@@ -937,9 +937,7 @@ export class ViewerHub {
         const named = US_KEYBOARD[code] ?? US_KEYBOARD[key];
         const layout = named ? keyDescription(US_KEYBOARD[code] ? code : key, modifiers) : null;
         const text = typeof message.text === "string" ? message.text.slice(0, 16) : layout?.text || undefined;
-        const macHost = this.host.browser()?.mac ?? process.platform === "darwin";
-        const commandSelectOrCopy = modifiers === MODIFIER_BITS.Meta && /^[ac]$/i.test(key);
-        const commands = editingCommands(key, modifiers, macHost || commandSelectOrCopy);
+        const commands = viewerEditingCommands(key, modifiers, this.host.browser()?.mac ?? process.platform === "darwin");
         const copying = commands[0] === "copy" || commands[0] === "cut";
         if (copying) await tab.page.takeCopiedText();
         await session.send("Input.dispatchKeyEvent", {
