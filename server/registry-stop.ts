@@ -65,7 +65,7 @@ export function rosterRecordOk(entry: unknown, room = false): boolean {
   const record = entry as { id?: unknown; memberIds?: unknown; tasks?: unknown; dm?: unknown };
   if (typeof record.id !== "string" || !record.id) return false;
   if (room && !(Array.isArray(record.memberIds) && record.memberIds.every((id) => typeof id === "string"))) return false;
-  if (record.tasks === undefined || (room && record.dm)) return true;
+  if (record.tasks === undefined || record.tasks === null || (room && record.dm)) return true;
   return Array.isArray(record.tasks) && record.tasks.every((task) =>
     Boolean(task) && typeof task === "object" && !Array.isArray(task)
     && typeof (task as { threadId?: unknown }).threadId === "string" && Boolean((task as { threadId: string }).threadId));

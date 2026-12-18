@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, rmSync, unlinkSync } from "node:fs";
 import { join } from "node:path"; import { isDeepStrictEqual } from "node:util";
 
-import { writeFileAtomic } from "./atomic.ts"; import { BOTS_FILE, persistedPin, type RegistryDurability, type RegistryStore } from "./registry-store.ts"; import { createRegistry } from "./registry-dual.ts"; import { discardNativeLog } from "./drivers/native.ts";
+import { writeFileAtomic } from "./atomic.ts"; import { BOTS_FILE, GROUPS_FILE, persistedPin, type RegistryDurability, type RegistryStore } from "./registry-store.ts"; import { createRegistry } from "./registry-dual.ts"; import { discardNativeLog } from "./drivers/native.ts";
 import { commitRegistryChange, deferrablePatch, keptRevocation, saveRegistryFor, touchesPermissions } from "./registry-save.ts";
 import { rosterOrEmpty } from "./registry-stop.ts";
 import { parseToolScope, toolScopeWidens } from "../shared/tool-scope.ts"; import { grantScopedApps } from "../shared/connector-scopes.ts"; import { dropRetiredApps } from "./retired-apps.ts";
@@ -267,6 +267,8 @@ export class Store {
   /** bots.json was there and could not be read: the empty roster is not a new place, so nothing seeds over it and
    * no one-time recovery is marked done against it. */
   readonly botsUnreadable: boolean;
+  /** groups.json was there and could not be read: the empty room list is not every room deleted. */
+  readonly groupsUnreadable: boolean;
   /** A room turn's activity, per room thread: clearing one must not clear another thread's or a task's. */
   readonly roomActivities = new RoomActivities();
 
@@ -292,7 +294,9 @@ export class Store {
     this.botsUnreadable = !botsLoaded && existsSync(BOTS_FILE);
     this.bots = roster.list;
     this.desktopReceipts = takeDesktopReceipts(this.bots);
-    this.groups = rosterOrEmpty(() => this.registry.loadGroups(), true).list;
+    const groupsRoster = rosterOrEmpty(() => this.registry.loadGroups(), true);
+    this.groupsUnreadable = !groupsRoster.loaded && existsSync(GROUPS_FILE);
+    this.groups = groupsRoster.list;
     this.rememberSections([...this.bots, ...this.groups].map((record) => record.section));
     // Before the grant recovery below sets a thread to Ask: that Ask is not the legacy default's.
     const legacyWork = repairLegacyWorkThreads(DATA_DIR, this.bots, botsLoaded || !existsSync(BOTS_FILE)); let botsMigrated = Boolean(legacyWork?.changed);
