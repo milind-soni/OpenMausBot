@@ -96,6 +96,16 @@ describe("what the app may do", () => {
     ["PATCH", "/api/bots/bot_123/skills/research-notes"],
     ["DELETE", "/api/bots/bot_123/skills/research-notes"],
     ["POST", "/api/bots/bot_123/skill-template"],
+    ["GET", "/api/bots/bot_123/history"],
+    ["POST", "/api/bots/bot_123/history/rollback"],
+    ["GET", "/api/bots/bot_123/system-prompt"],
+    ["GET", "/api/bots/bot_123/bot-api"],
+    ["POST", "/api/bots/bot_123/bot-api"],
+    ["POST", "/api/bots/bot_123/bot-api/new-key"],
+    ["PUT", "/api/bots/bot_123/skills-library"],
+    ["GET", "/api/skill-burgers"],
+    ["GET", "/api/skill-burgers/weekly-report"],
+    ["DELETE", "/api/skill-burgers/weekly-report"],
     ["GET", "/api/bots/bot_123/command-allowlist"],
     ["POST", "/api/bots/bot_123/command-allowlist"],
     ["DELETE", "/api/bots/bot_123/command-allowlist/rule_1"],
@@ -427,6 +437,70 @@ describe("what it may not", () => {
       ["GET", "/api/bots/bot_123/../skills"],
       ["GET", "/api/skills"],
       ["POST", "/api/skills/library"],
+    ] as Array<[string, string]>) {
+      expect(allowed(method, path), `${method} ${path}`).toBe(false);
+    }
+  });
+
+  it("reads a bot's settings history and undoes an instructions change, and nothing else of its profile files", () => {
+    for (const [method, path] of [
+      ["DELETE", "/api/bots/bot_123/history"],
+      ["GET", "/api/bots/bot_123/history/rollback"],
+      ["POST", "/api/bots/bot_123/history/other"],
+      ["GET", "/api/bots/bot_123/soul"],
+      ["POST", "/api/bots/bot_123/soul/apply-file"],
+      ["POST", "/api/bots/bot_123/soul/discard-file"],
+    ] as Array<[string, string]>) {
+      expect(allowed(method, path), `${method} ${path}`).toBe(false);
+    }
+  });
+
+  it("reads a bot's prompt preview and nothing that changes it", () => {
+    for (const [method, path] of [
+      ["POST", "/api/bots/bot_123/system-prompt"],
+      ["GET", "/api/bots/bot_123/system-prompt/extra"],
+    ] as Array<[string, string]>) {
+      expect(allowed(method, path), `${method} ${path}`).toBe(false);
+    }
+  });
+
+  it("switches the Bot API and makes a new key, and never makes the key act as the owner", () => {
+    expect(ask("GET", "/api/bots/bot_123/bot-api", false)?.status).toBe(401);
+    for (const [method, path] of [
+      ["POST", "/api/bots/bot_123/bot-api/acts-as-owner"],
+      ["GET", "/api/bots/bot_123/bot-api/new-key"],
+      ["DELETE", "/api/bots/bot_123/bot-api"],
+      ["PATCH", "/api/bots/bot_123/bot-api"],
+    ] as Array<[string, string]>) {
+      expect(allowed(method, path), `${method} ${path}`).toBe(false);
+    }
+  });
+
+  it("adds library skills to a bot, and keeps the library itself on the computer", () => {
+    for (const [method, path] of [
+      ["GET", "/api/bots/bot_123/skills-library"],
+      ["DELETE", "/api/bots/bot_123/skills-library/notes"],
+      ["GET", "/api/skills-library"],
+      ["POST", "/api/skills-library"],
+      ["GET", "/api/skills-library/notes"],
+      ["PATCH", "/api/skills-library/notes"],
+    ] as Array<[string, string]>) {
+      expect(allowed(method, path), `${method} ${path}`).toBe(false);
+    }
+  });
+
+  it("lists, reads and removes Skill Burgers, and saves, renames or edits none", () => {
+    expect(ask("GET", "/api/skill-burgers", false)?.status).toBe(401);
+    for (const [method, path] of [
+      ["POST", "/api/skill-burgers"],
+      ["PATCH", "/api/skill-burgers/weekly-report"],
+      ["GET", "/api/skill-burgers/weekly-report/runs"],
+      ["POST", "/api/skill-burgers/weekly-report/fix"],
+      ["POST", "/api/skill-burgers/weekly-report/paths"],
+      ["GET", "/api/skill-burgers/weekly-report%2Fruns"],
+      ["DELETE", "/api/skill-burgers/Weekly_Report"],
+      ["POST", "/api/skill-burger-summary"],
+      ["POST", "/api/skill-burger-draft"],
     ] as Array<[string, string]>) {
       expect(allowed(method, path), `${method} ${path}`).toBe(false);
     }

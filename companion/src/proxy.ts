@@ -415,7 +415,8 @@ export function createProxyHandler(options: ProxyOptions) {
     // threads: the forks, title and side-question routes.
     // notices: a paired phone may read the notification history and the announcements.
     // agentCards: the burst, check-back, saved-steps, draft and put-back-files routes are open to a paired phone.
-    return { ...endpointSnapshot(options), ...(version ? { version } : {}), ...(descriptor ? { e2e: descriptor } : {}), capabilities: { botSettings: 1, threads: 1, notices: 1, agentCards: 1 } };
+    // botDepth: a bot's settings history and undo, the prompt preview, the Bot API, library skills and Skill Burgers.
+    return { ...endpointSnapshot(options), ...(version ? { version } : {}), ...(descriptor ? { e2e: descriptor } : {}), capabilities: { botSettings: 1, threads: 1, notices: 1, agentCards: 1, botDepth: 1 } };
   };
   const handle = function handle(req: IncomingMessage, res: ServerResponse, listener: ProxyListener = "lan"): void {
     const target = requestTarget(req.url);

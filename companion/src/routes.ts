@@ -219,6 +219,25 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "PATCH", path: /^\/api\/bots\/[\w-]+\/skills\/[\w-]+$/ },
   { method: "DELETE", path: /^\/api\/bots\/[\w-]+\/skills\/[\w-]+$/ },
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/skill-template$/ },
+  // Settings history and undoing an instructions change: the harness undoes SOUL.md rows only, against the revision
+  // the phone read.
+  { method: "GET", path: /^\/api\/bots\/[\w-]+\/history$/ },
+  { method: "POST", path: /^\/api\/bots\/[\w-]+\/history\/rollback$/ },
+  // Read-only: what the model sees, as the desktop's prompt preview shows it.
+  { method: "GET", path: /^\/api\/bots\/[\w-]+\/system-prompt$/ },
+  // The Bot API: on, off and a new key. The harness answers with the key once, on the answer that made it, and lets
+  // only someone who can edit the bot change it. Making the key act as the owner stays on the host.
+  { method: "GET", path: /^\/api\/bots\/[\w-]+\/bot-api$/ },
+  { method: "POST", path: /^\/api\/bots\/[\w-]+\/bot-api$/ },
+  { method: "POST", path: /^\/api\/bots\/[\w-]+\/bot-api\/new-key$/ },
+  // Adding library skills to a bot: the harness takes only names already in the library. The library's own list,
+  // its skills' text and imports stay on the host.
+  { method: "PUT", path: /^\/api\/bots\/[\w-]+\/skills-library$/ },
+  // Skill Burgers: list them, read one's inputs to run it, and remove one the harness says this person may change.
+  // Saving, renaming, editing steps and run history stay on the host. A name never holds an encoded slash.
+  { method: "GET", path: /^\/api\/skill-burgers$/ },
+  { method: "GET", path: /^\/api\/skill-burgers\/[a-z0-9]+(?:-[a-z0-9]+)*$/ },
+  { method: "DELETE", path: /^\/api\/skill-burgers\/[a-z0-9]+(?:-[a-z0-9]+)*$/ },
   // Read-only: a few requests a bot's new chat offers, written from what the bot is.
   { method: "GET", path: /^\/api\/bots\/[\w-]+\/quick-actions$/ },
   // The bot's Data, read-only: the sheet and tables, a page of rows (a POST
