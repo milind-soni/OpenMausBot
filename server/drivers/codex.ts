@@ -48,7 +48,7 @@ import { classifyError, computeBackoff, interruptibleDelay, RETRY_MAX_ATTEMPTS }
 import { appendNative } from "./native.ts";
 import { mayAnswerAlone } from "./auto-approve-gate.ts"; import { permissionLaunchCwd, shellRequest } from "./permission-command.ts";
 import { commandSummary, toolDetailPreview } from "../tool-summary.ts";
-import { codexDeveloperInstructions, codexInstructionLimit, codexSandboxNote, codexStableLayout, noteCodexCompaction, syncCodexInstructions } from "./codex-instructions.ts";
+import { codexDeveloperInstructions, codexInstructionLimit, codexSandboxNote, codexTurnInstructions, noteCodexCompaction, syncCodexInstructions } from "./codex-instructions.ts";
 import { rosterContextNote, volatileContextNote, withContextNote } from "./prompt-split.ts";
 import type { ApprovalMode } from "../../shared/approval-mode.ts";
 import { CodexDeviceAuthController } from "./codex-device-auth.ts"; import { messageItem } from "../harness/text-items.ts";
@@ -161,7 +161,8 @@ function codexNativeLogMessage(message: unknown): unknown {
   if (record.method === "thread/inject_items") {
     return { ...record, params: { ...params, items: "[developer instruction update omitted]" } };
   }
-  return record.method === "turn/start" ? withoutInlineImages(message) : message;
+  if (record.method !== "turn/start") return message;
+  return withoutInlineImages("additionalContext" in params ? { ...record, params: { ...params, additionalContext: "[application context omitted]" } } : message);
 }
 
 /** A response arriving after its request timed out is still sanitized, never a secret-bearing orphan. */
@@ -319,7 +320,8 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       pid?: number;
     }
     const active = new Map<string, Turn>();
-    const warm = codexWarmSessions<{ initialized: any; approvalParams: CodexApprovalParams; rolloutPath: unknown }>(instanceId);
+    type Carried = { initialized: { userAgent?: unknown }; approvalParams: CodexApprovalParams; rolloutPath: unknown; legacySkills?: string };
+    const warm = codexWarmSessions<Carried>(instanceId);
 
     const emit = (event: RuntimeEvent) => {
       for (const l of Array.from(listeners)) l(event);
@@ -381,7 +383,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       // Interrupt state belongs to this turn so activity on other threads cannot cancel or revive its retry.
       let stopRequested = false;
       let promptSubmitted = false;
-      let recoveredSession = false, droppedSession: "unsupported-input" | "instruction-overflow" | null = null;
+      let recoveredSession = false, droppedSession: "unsupported-input" | "instruction-overflow" | "instruction-unsupported" | null = null;
       let loginRaceRetried = false;
       const stopSignal = new AbortController();
       const { threadId } = turn;
@@ -549,7 +551,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       let startingNativeTurn = false;
       const earlyNotifications: any[] = [];
       const mcpStartup = reused ? null : mcpStartupTracker(child);
-      let mcpFailed = false, keepable: { configDigest: string; cwd: string; identity: CodexIdentityInputs; provider: string | null; model: string | null; carried: { initialized: any; approvalParams: CodexApprovalParams; rolloutPath: unknown } } | null = null;
+      let mcpFailed = false, keepable: { configDigest: string; cwd: string; identity: CodexIdentityInputs; provider: string | null; model: string | null; carried: Carried } | null = null;
       const state = {
         settled: false,
         lastError: "",
@@ -1222,17 +1224,15 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         if (shellOff(turn) && !codexShellDisabled(effectiveConfig)) {
           throw new Error(`This Codex could not turn its shell off, so it can't run this turn. Update Codex, or switch this bot to Claude.${turn.confinedWhy ? ` ${turn.confinedWhy}` : ""}`);
         }
-        const stableInstructions = typeof turn.systemStable === "string" && typeof turn.systemVolatile === "string"
-          ? turn.systemStable
-          : null;
+        const { stable: stableInstructions, layout, additionalContext, legacySkills } = codexTurnInstructions(turn, initialized?.userAgent);
+        if (reused && reused.carried.legacySkills !== legacySkills) return relaunch("", "Codex skills changed", "rpc_error", true);
         const promptSplit = stableInstructions !== null;
         // Omitting these on a resumed thread would keep the previous named mode.
         let approvalParams: CodexApprovalParams = approvalMode === "custom" ? customApprovalParams(effectiveConfig) : namedApprovalParams(approvalMode, codexInSeccompBox());
         const instructionsFor = (params: CodexApprovalParams) => codexDeveloperInstructions(effectiveConfig, stableInstructions ?? turn.system ?? "", shellOff(turn) ? "" : codexSandboxNote(params));
         // Validate effectiveConfig upfront so invalid native rules fail before thread creation/reuse.
         instructionsFor(approvalParams);
-        // Codex's `never` means "do not ask to escalate", not "grant every requested permission":
-        // only Full may synthesize approvals.
+        // `never` means no escalation requests. Only Full may synthesize approvals.
         autoAcceptPermissions = approvalMode === "full";
         const selection = codexThreadSelection({ routedProvider: routed ? routedProvider : undefined, plan }, turn.model);
         const cursor = !droppedSession && typeof turn.resumeCursor === "string" ? turn.resumeCursor : null;
@@ -1305,22 +1305,22 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         }
         if (!codexThreadId) throw new Error("Codex did not return a native thread id");
         const { deliverVolatile, hadVolatile, deliverRoster, hadRoster, commitVolatile, resetSession } = await syncCodexInstructions(threadId, codexThreadId, instructionsFor(approvalParams),
-          promptSplit ? turn.systemVolatile ?? "" : "", resumedNativeThread, request, Boolean(turn.mentionTurn), Boolean(turn.recoveryText?.trim()), { roster: promptSplit ? turn.systemRoster ?? "" : "", configUpdated: !reused, layout: promptSplit ? codexStableLayout(stableInstructions, turn.systemStableLayout) : undefined, limit: codexInstructionLimit(loginMark() !== null, selection.modelProvider), log: (msg) => appendNative(threadId, { dir: "out", source: "codex.instructions", msg }) });
-        if (resetSession) { droppedSession = "instruction-overflow"; return relaunch("instruction_overflow", "Codex did not shut down while moving this conversation to a fresh session", "rpc_error"); }
+          promptSplit ? turn.systemVolatile ?? "" : "", resumedNativeThread, request, Boolean(turn.mentionTurn), Boolean(turn.recoveryText?.trim()), { roster: promptSplit ? turn.systemRoster ?? "" : "", configUpdated: !reused, layout, limit: codexInstructionLimit(loginMark() !== null, selection.modelProvider), log: (msg) => appendNative(threadId, { dir: "out", source: "codex.instructions", msg }) });
+        if (resetSession) { droppedSession = resetSession; return relaunch(resetSession.replace("-", "_"), "Codex did not shut down while moving this conversation to a fresh session", "rpc_error"); }
         if (deliverVolatile) promptText = withContextNote(volatileContextNote(promptSplit ? turn.systemVolatile ?? "" : "", hadVolatile), promptText);
         if (deliverRoster) promptText = withContextNote(rosterContextNote(promptSplit ? turn.systemRoster ?? "" : "", hadRoster), promptText);
         emit({ ...base(threadId, turnId), type: "session.started", sessionId: codexThreadId, model: startedModel ?? turn.model ?? null, ...(rebuiltFromReplay || busySession ? { rebuilt: true } : {}) });
-        if (busySession || (rebuiltFromReplay && !coldEphemeral)) emit({ ...base(threadId, turnId), type: "runtime.notice", message: sessionRebuildNotice("Codex", busySession, droppedSession) });
+        if (busySession || droppedSession === "instruction-unsupported" || (rebuiltFromReplay && !coldEphemeral)) emit({ ...base(threadId, turnId), type: "runtime.notice", message: sessionRebuildNotice("Codex", busySession, droppedSession) });
         const turnInput = [
           ...(promptText ? [{ type: "text" as const, text: withTrailingTurnClock(promptText) }] : []),
           ...await codexImageInputs(turn.images),
         ];
         const startTurn = () => {
           promptSubmitted = true;
-          startingNativeTurn = true; keepable = { configDigest, cwd: turn.cwd ?? homedir(), identity: codexIdentityInputs(config.cli, env, ownLogin), provider: selection.modelProvider, model: turn.model && selection.serviceTier ? codexTierOf(turn.model)?.model ?? turn.model : turn.model ?? null, carried: { initialized, approvalParams, rolloutPath: rolloutAt?.path } };
+          startingNativeTurn = true; keepable = { configDigest, cwd: turn.cwd ?? homedir(), identity: codexIdentityInputs(config.cli, env, ownLogin), provider: selection.modelProvider, model: turn.model && selection.serviceTier ? codexTierOf(turn.model)?.model ?? turn.model : turn.model ?? null, carried: { initialized, approvalParams, rolloutPath: rolloutAt?.path, legacySkills } };
           return request("turn/start", {
             threadId: codexThreadId,
-            input: turnInput,
+            input: turnInput, ...(additionalContext ? { additionalContext } : {}),
             ...approvalParams.turn,
             // No environment: exec_command, apply_patch and view_image are refused (codex-cli 0.159.0).
             // Without the experimental API the field is rejected, not ignored.
