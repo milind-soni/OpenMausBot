@@ -2,8 +2,13 @@
 import type { FollowUp } from "../shared/follow-up.ts";
 import type { ResolvedSender, SteerQueueReason } from "../shared/wire.ts";
 import type { DataContext } from "./data-context.ts";
-import type { Message } from "./store.ts";
+import type { Message, Store } from "./store.ts";
 import type { UsageTrigger } from "./usage-ledger.ts";
+import { newId, type SteerOutcome } from "./contracts.ts";
+import { spokenLineFields } from "./live-call-record.ts";
+import { cancelledChatFollowup, dispatchingBotFollowup, saveChatFollowup, settleChatFollowups, type FollowupPayload } from "./message-db.ts";
+import { acceptedSendMatch } from "./send-idempotency.ts";
+import { queuedSteeredMessage } from "./steer-queue.ts";
 
 /** What came with the person's words for the bot to read, ahead of them in the turn. */
 export interface DirectApp {
@@ -42,3 +47,79 @@ export interface DirectSendInput {
 export type DirectSendReceipt =
   | { ok: true; threadId: string; message: Message; steered?: true }
   | { ok: true; queued: true; queueId: string; threadId: string; at?: number; reason?: SteerQueueReason; why?: string; blockedBy?: "images" };
+
+/** A held queue is absent from pending chips, but a retry still owns its original receipt. */
+export function pendingDirectSend(botId: string, threadId: string, sendId: string): { id: string; payload: FollowupPayload } | undefined {
+  const queued = queuedSteeredMessage(botId, threadId, sendId);
+  return queued ? { id: queued.id, payload: queued } : dispatchingBotFollowup(botId, threadId, sendId);
+}
+
+/** Only after the transcript holds the receipt. A leftover dispatching claim is recoverable without redelivery. */
+export function settleRecordedSteers(ids: string[]): void {
+  try { settleChatFollowups(ids, null); }
+  catch (error) { console.warn("direct-send: could not retire recorded steers", error); }
+}
+
+/** Called inside the send sequencer, so a direct claim left without a receipt has no live sender. */
+export function priorDirectSend(
+  store: Pick<Store, "messagesFor" | "appendMessage">, input: DirectSendInput,
+  why: (threadId: string, reason: SteerQueueReason | undefined) => string | undefined,
+): DirectSendReceipt | undefined {
+  const { botId, threadId, sendId, text, replyTo } = input;
+  if (!sendId) return;
+  if (cancelledChatFollowup("bot", botId, threadId, sendId)) {
+    throw Object.assign(new Error("this queued sendId was cancelled; send a new message to try again"), { status: 409 });
+  }
+  const accepted = acceptedSendMatch(store.messagesFor(threadId), sendId, text, replyTo?.id);
+  if (accepted.kind === "match") {
+    const { message } = accepted;
+    if (message.steered && !message.queueId) {
+      const claim = dispatchingBotFollowup(botId, threadId, sendId);
+      if (claim?.payload.directSteer && claim.payload.text === text && claim.payload.replyToId === replyTo?.id) {
+        settleRecordedSteers([claim.id]);
+      }
+    }
+    return { ok: true, threadId, message, ...(message.steered ? { steered: true } : {}) };
+  }
+  const pending = pendingDirectSend(botId, threadId, sendId);
+  if (accepted.kind === "conflict" || (pending && (pending.payload.text !== text || pending.payload.replyToId !== replyTo?.id))) {
+    throw Object.assign(new Error("sendId already belongs to another message"), { status: 409 });
+  }
+  if (!pending) return;
+  const { id, payload } = pending;
+  if (payload.directSteer) {
+    const message = recordDirectSteer(store, threadId, payload);
+    settleRecordedSteers([id]);
+    return { ok: true, threadId, steered: true, message };
+  }
+  return {
+    ok: true, threadId, queued: true, queueId: id, at: payload.queuedAt, reason: payload.reason, why: why(threadId, payload.reason),
+    ...(payload.blockedBy === "images" ? { blockedBy: "images" } : {}),
+  };
+}
+
+/** A direct steer must never be restored as pending, even if the host goes away before the adapter answers. */
+export async function sendDirectSteer(input: DirectSendInput, send: () => Promise<SteerOutcome>) {
+  const { botId, threadId, text, sender, replyTo, dataContext, app, via, callId } = input;
+  const id = newId();
+  const payload: FollowupPayload = {
+    directSteer: true, text, sendId: input.sendId ?? id, sender, replyToId: replyTo?.id, dataContext,
+    fromApp: app?.fromApp, pointedRefs: app?.pointed, ...spokenLineFields(via, callId),
+  };
+  saveChatFollowup({ id, kind: "bot", ownerId: botId, threadId, payload }, "dispatching");
+  let outcome: SteerOutcome;
+  try { outcome = await send(); }
+  catch { outcome = "indeterminate"; }
+  if (outcome !== "refused") return { id, payload, outcome };
+  settleChatFollowups([id], null);
+  return null;
+}
+
+export function recordDirectSteer(store: Pick<Store, "appendMessage">, threadId: string, payload: FollowupPayload, confirmed = false) {
+  const { text, replyToId, sendId, sender, dataContext, fromApp, pointedRefs, via, callId } = payload;
+  return store.appendMessage(threadId, {
+    role: "user", kind: "text", text, replyToId, sendId, sender, steered: true,
+    ...(!confirmed ? { steerUnconfirmed: true } : {}), ...spokenLineFields(via, callId),
+    ...(dataContext ? { dataContext } : {}), ...(fromApp ? { fromApp } : {}), ...(pointedRefs ? { pointed: pointedRefs } : {}),
+  });
+}

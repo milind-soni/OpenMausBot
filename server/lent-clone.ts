@@ -4,7 +4,8 @@
 // the computer: changes not pushed yet, and files git ignores, such as .env. A clone that can't sign in or fails leaves
 // the copy to Files, as for any other folder. The person chooses nothing.
 import { spawn } from "node:child_process";
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
@@ -23,6 +24,18 @@ type CloneRecord = { state: "cloning" | "cloned" | "failed"; at: number; repo: s
 
 const CLONE_MS = 10 * 60_000;
 const RETRY_MS = 24 * 60 * 60_000;
+
+export async function cleanupLentCloneDir(
+  dir: string,
+  remove: typeof rm = rm,
+  warn: (message: string, error: unknown) => void = console.warn,
+): Promise<void> {
+  try {
+    await remove(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  } catch (error) {
+    warn(`[files] failed to remove clone temp dir ${dir}:`, error);
+  }
+}
 
 /** Security: while the bot box is on (`boxed`), a boxed bot can write HOME, so git reads no config from there: a
  * helper, an `insteadOf`, an fsmonitor or an `ext::` address a bot left would otherwise run outside the box. Its sign-in
@@ -74,7 +87,7 @@ export function createLentClones(options: {
   async function clone(syncId: string, copy: string, wanted: LentGit): Promise<void> {
     const work = join(dir, "clones", syncId);
     try {
-      rmSync(work, { recursive: true, force: true });
+      await rm(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       mkdirSync(join(dir, "clones"), { recursive: true, mode: 0o700 });
       // History without file contents; checking out the computer's commit fetches only what that commit holds.
       await git(["clone", "--quiet", "--filter=blob:none", "--no-checkout", "--", url(wanted.repo), work]);
@@ -96,7 +109,7 @@ export function createLentClones(options: {
       try { set(syncId, { state: "failed", at: now(), repo: wanted.repo }); } catch {}
       console.warn(`[files] cloning ${wanted.repo} for a lent folder: ${error instanceof Error ? error.message : String(error)}; Files copies it instead`);
     } finally {
-      rmSync(work, { recursive: true, force: true });
+      await cleanupLentCloneDir(work);
       options.changed?.(syncId);
     }
   }
