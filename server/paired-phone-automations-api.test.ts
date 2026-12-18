@@ -53,4 +53,17 @@ describe("automations from a phone on a desktop pairing", () => {
     expect((await phone("DELETE", `/api/calendar-calls/${id}`)).status).toBe(200);
     expect((await owner("GET", "/api/calendar-calls")).body.calls).toEqual([]);
   });
+
+  it("reads the app events a bot may watch and asks to make an app-event automation as the owner does", async () => {
+    const bot = (await owner("POST", "/api/bots", { name: "Inbox" })).body.bot;
+    const events = await phone("GET", `/api/app-triggers/events?botId=${bot.id}`);
+    expect(events.status, events.text).toBe(200);
+    expect(events.body).toEqual(await owner("GET", `/api/app-triggers/events?botId=${bot.id}`).then((answer) => answer.body));
+    expect((await phone("GET", "/api/app-triggers/events?botId=nobody")).status).toBe(404);
+    const draft = { botId: bot.id, app: "gmail", event: "GMAIL_NEW_GMAIL_MESSAGE", prompt: "Sort it", name: "Sort mail" };
+    const refused = await phone("POST", "/api/app-triggers", draft);
+    expect(refused.body.error).toMatch(/app events are unavailable/);
+    expect(refused).toEqual(await owner("POST", "/api/app-triggers", draft));
+    expect((await owner("GET", "/api/app-triggers")).body.triggers).toEqual([]);
+  });
 });

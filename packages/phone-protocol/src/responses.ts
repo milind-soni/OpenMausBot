@@ -24,7 +24,8 @@ export interface CompanionEndpointsSnapshot {
    * `botDepth`: it opens a bot's settings history and undo, the prompt preview, the Bot API, adding library skills and Skill Burgers to them.
    * `ownerSettings`: it takes a room's responder, turns and working folder (`PAIRED_DEVICE_GROUP_PATCH_FIELDS`), reads and clears a bot's
    * signed-in sites, edits About me and the lines bots added to it, and sets the privacy and optional-feature switches of its Settings.
-   * `automations`: a level. 1: it opens scheduled calls (`/api/calendar-calls`, without attachments) to a paired phone. */
+   * `automations`: a level. 1: it opens scheduled calls (`/api/calendar-calls`, without attachments) to a paired phone.
+   * 2: also making an app-event automation (`POST /api/app-triggers`, `GET /api/app-triggers/events`). */
   capabilities?: { botSettings?: 1; threads?: 1; notices?: 1; agentCards?: 1; botDepth?: 1; ownerSettings?: 1; automations?: number };
 }
 

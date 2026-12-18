@@ -406,9 +406,12 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "POST", path: /^\/api\/calendar-calls$/ },
   { method: "PATCH", path: /^\/api\/calendar-calls\/[\w-]+$/ },
   { method: "DELETE", path: /^\/api\/calendar-calls\/[\w-]+$/ },
-  // App-event automations made on the computer: list, pause or resume, edit, test and delete, as routines above.
-  // Making one stays on the computer.
+  // App-event automations: list, make one, pause or resume, edit, test and delete, as routines above. The handler offers
+  // only apps the chosen bot may use; the events list holds app and event names, account aliases and config field names.
+  // Resyncing every automation with the connected-apps service stays on the computer.
   { method: "GET", path: /^\/api\/app-triggers$/ },
+  { method: "POST", path: /^\/api\/app-triggers$/ },
+  { method: "GET", path: /^\/api\/app-triggers\/events$/ },
   { method: "PATCH", path: /^\/api\/app-triggers\/[\w-]+$/ },
   { method: "DELETE", path: /^\/api\/app-triggers\/[\w-]+$/ },
   { method: "POST", path: /^\/api\/app-triggers\/[\w-]+\/test$/ },
