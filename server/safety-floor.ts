@@ -367,6 +367,14 @@ const PREFIXES: Record<string, { values?: string; named?: string[]; operands?: n
   // `command -v rm` looks a command up; it does not run it.
   command: { asks: "vV" },
   nohup: {}, time: {}, builtin: {}, busybox: {},
+  // util-linux, coreutils and macOS: the command comes after the scheduling, buffering or session options.
+  stdbuf: { values: "ioe", named: ["input", "output", "error"] },
+  setsid: {},
+  ionice: { values: "cn", named: ["class", "classdata"], asks: "pPu", asksNamed: ["pid", "pgid", "uid"] },
+  // `chrt PRIORITY CMD` and `taskset MASK CMD`; their -p works on a running process instead.
+  chrt: { values: "TPD", named: ["sched-runtime", "sched-period", "sched-deadline"], asks: "pm", asksNamed: ["pid", "max"], operands: 1 },
+  taskset: { asks: "p", asksNamed: ["pid"], operands: 1 },
+  caffeinate: { values: "tw" },
 };
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*\+?=/;
 const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "ash", "fish"]);

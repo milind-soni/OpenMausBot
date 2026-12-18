@@ -363,6 +363,18 @@ const BLOCKED: Case[] = [
   ["rm -rf / >/dev/null 2>&1 &", "delete-root"],
   ["rm -rf / # clean", "delete-root"],
   ["timeout 10 rm -rf /", "delete-root"],
+  // scheduling, buffering and session wrappers run the command after their options
+  ["stdbuf -oL rm -rf /", "delete-root"],
+  ["stdbuf -o 0 -e 0 rm -rf ~", "delete-home"],
+  ["setsid -f rm -rf ~", "delete-home"],
+  ["ionice -c3 rm -rf /", "delete-root"],
+  ["ionice -c 2 -n 7 rm -rf ~", "delete-home"],
+  ["chrt -i 0 rm -rf ~", "delete-home"],
+  ["chrt --sched-runtime 5000 -d 0 rm -rf /", "delete-root"],
+  ["taskset -c 0-3 rm -rf ~", "delete-home"],
+  ["taskset 0x1 rm -rf /usr", "delete-system-directory"],
+  ["caffeinate -i -t 60 rm -rf ~", "delete-home"],
+  ["nice -n 5 ionice -c3 stdbuf -oL rm -rf ~", "delete-home"],
   ["sudo -E env PATH=/x rm -rf /", "delete-root"],
   ["while true; do rm -rf /; done", "delete-root"],
   ["case x in x) rm -rf / ;; esac", "delete-root"],
@@ -546,6 +558,11 @@ const ALLOWED: Array<[command: string, on?: Platform | "posix"]> = [
   ["bash -c -- 'rm -rf ./build'"],
   // review round 1: sudo -l lists what may be run and runs nothing
   ["sudo -l rm -rf /"],
+  // these work on a running process and run nothing
+  ["ionice -c3 -p 1234"],
+  ["chrt -p 1234"],
+  ["taskset -pc 0 1234"],
+  ["stdbuf -oL make build"],
   ["sudo --list rm -rf /"],
   ["sudo -nl rm -rf /"],
   // review round 1: the devices a disk image is built on, and a name only a variable knows
