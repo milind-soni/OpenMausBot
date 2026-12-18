@@ -35,6 +35,10 @@ interface Entry {
   pleas: Array<{ reason: string; ref: ComputerHelpRef }>;
   /** Opaque workspace lease. It is deliberately absent from every snapshot. */
   controlLeaseId: string | null;
+  /** The kind of machine the hold names, recorded at take time ("boat", "vm", "vps", "local"): the key a hold
+   * lands on does not distinguish a cloud-pinned conversation's Boat machine from the bot's own Local VM in
+   * per-bot mode, so the identity must ride with the hold. Absent for legacy holds and non-machine takes. */
+  computer?: string;
   expiry?: ReturnType<typeof setTimeout>;
 }
 
@@ -84,31 +88,37 @@ export class ComputerControl {
     return this.lastHoldStarted.get(botId) ?? 0;
   }
 
-  private hold(botId: string, entry: Entry | undefined, controlLeaseId: string | null): void {
-    this.entries.set(botId, { heldSinceMs: this.now(), pleas: entry?.pleas ?? [], controlLeaseId });
+  private hold(botId: string, entry: Entry | undefined, controlLeaseId: string | null, computer?: string): void {
+    this.entries.set(botId, { heldSinceMs: this.now(), pleas: entry?.pleas ?? [], controlLeaseId, computer });
     this.lastHoldStarted.set(botId, ++this.holdsStarted);
   }
 
   /** Idempotent: a second click must not reset `heldSinceMs`. */
-  take(botId: string): ControlSnapshot {
+  take(botId: string, computer?: string): ControlSnapshot {
     const entry = this.entries.get(botId);
     if (entry?.heldSinceMs != null) return this.snapshot(botId);
-    this.hold(botId, entry, null);
+    this.hold(botId, entry, null, computer);
     return this.changed(botId);
+  }
+
+  /** The machine kind recorded with this key's active hold, if any: `undefined` while unheld or unrecorded. */
+  heldComputer(botId: string): string | undefined {
+    const entry = this.entries.get(botId);
+    return entry?.heldSinceMs !== null && entry ? entry.computer : undefined;
   }
 
   /**
    * The opaque lease is never returned in a snapshot, broadcast or API response.
    * `armed` starts the expiry clock at once, as a beat would, when the lease owns the hold.
    */
-  acquireLease(botId: string, controlLeaseId: string, options: { armed?: boolean } = {}): ControlLeaseResult {
+  acquireLease(botId: string, controlLeaseId: string, options: { armed?: boolean; computer?: string } = {}): ControlLeaseResult {
     const entry = this.entries.get(botId);
     if (entry?.heldSinceMs != null) {
       const owned = entry.controlLeaseId === controlLeaseId;
       if (owned && options.armed) this.beat(botId, controlLeaseId);
       return { snapshot: this.snapshot(botId), owned, acquired: false };
     }
-    this.hold(botId, entry, controlLeaseId);
+    this.hold(botId, entry, controlLeaseId, options.computer);
     if (options.armed) this.beat(botId, controlLeaseId);
     return { snapshot: this.changed(botId), owned: true, acquired: true };
   }

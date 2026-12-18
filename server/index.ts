@@ -5921,11 +5921,14 @@ function providerTransitionMessage(provider: RemoteComputerProvider): string {
 /** A computer-control hold blocks a provider change only when the held computer comes from the provider being changed:
  * a hold on the shared desktop, a Local VM or a VPS machine names a computer that keeps working after the Boat account
  * is gone, so it must not block removing or replacing that account (a person working on a self-hosted desktop could
- * otherwise never remove it). The held computer is classified by the key the hold names — a team computer's key or a
- * cloud bot's own key is a Boat machine; the shared desktop and a non-cloud bot's key are not — instead of by whether
- * some unrelated task of the bot carries a cloud surface. An unassigned team computer has no bot to inherit its
- * synthetic owner key, so its hold is read from that key directly. */
+ * otherwise never remove it). The held computer is classified by the machine kind recorded with the hold at take time —
+ * the per-bot key does not say whether a hold came from a cloud-pinned conversation or the bot's own Local VM — falling
+ * back to the key's own resolution for holds taken before that identity was recorded: a team computer's key or a cloud
+ * bot's own key is a Boat machine; the shared desktop and a non-cloud bot's key are not. An unassigned team computer has
+ * no bot to inherit its synthetic owner key, so its hold is read from that key directly. */
 function boatComputerHeld(ownerKey: string): boolean {
+  const recorded = computerControl.heldComputer(ownerKey);
+  if (recorded !== undefined) return recorded === "boat";
   const bot = store.bot(ownerKey);
   if (!bot) {
     return teamComputers.list().some((computer) => teamComputerOwner(computer.id) === ownerKey) &&
@@ -5946,7 +5949,13 @@ function providerOperationConflict(provider: RemoteComputerProvider): string | n
     return Boolean(bot?.busy) || hasDirectDispatch(botId) || activeGroupTurnForBot(botId) !== null ||
       Boolean(routines?.activeRunForBot(botId)) || activeVpsThreads.has(botId) || boatComputerHeld(botId);
   };
-  if (managedBoatOwners().some((owner) => boatOwnerBusy(owner.botId))) {
+  // A Boat change is blocked by active work or a hold on a Boat machine. A VPS change keeps the broader in-use check:
+  // a control hold on an idle VPS bot does not name a Boat machine, yet it must keep refusing SSH alias changes.
+  const owners = managedBoatOwners();
+  const providerBusy = provider === "box"
+    ? owners.some((owner) => boatOwnerBusy(owner.botId))
+    : owners.some((owner) => owner.inUse);
+  if (providerBusy) {
     return `stop active bot work and computer control before changing ${provider === "box" ? "the Boat account" : "the VPS connection"}`;
   }
   if (boatLifecycleBusyBots.size > 0 || computerPreviews.size > 0) {
