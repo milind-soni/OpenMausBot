@@ -378,6 +378,10 @@ const BLOCKED: Case[] = [
   ["x=$(case a in a) echo a;; esac); rm -rf /", "delete-root"],
   ["echo $(case x in x) case y in y) echo;; esac;; *) rm -rf ~;; esac)", "delete-home"],
   ["echo $(time case x in x) rm -rf ~;; esac)", "delete-home"],
+  // a quoted `esac` is a pattern, not the end of the case
+  ["echo $(case esac in a) echo;; 'esac') rm -rf ~;; esac)", "delete-home"],
+  ['echo $(case esac in a) echo;; "esac") rm -rf ~;; esac)', "delete-home"],
+  ["echo $(case esac in a) echo;; \\esac) rm -rf ~;; esac)", "delete-home"],
   ["x=$(rm -rf /usr)", "delete-system-directory"],
   ["dd if=/dev/zero of=/dev/disk/by-id/ata-X", "overwrite-disk"],
   ["dd if=x of=/dev/vda", "overwrite-disk"],
@@ -600,6 +604,9 @@ const ALLOWED: Array<[command: string, on?: Platform | "posix"]> = [
   ["os=$(case $(uname) in Darwin) echo mac;; *) echo other;; esac); echo $os"],
   ["echo \"$(case $1 in (-h|--help) echo usage;; esac)\" done"],
   ["echo $(echo case x in y) z"],
+  // a case with no patterns ends at its esac
+  ["echo $(case x in esac; echo a); echo b"],
+  ["echo $(case x in esac)"],
   // review round 3: PowerShell that deletes nothing on the list
   ["pwsh -c 'Remove-Item -Recurse -Force ./build'"],
   ["pwsh -c 'Get-ChildItem /'"],

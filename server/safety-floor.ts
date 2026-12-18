@@ -187,6 +187,10 @@ function lex(source: string, windows: boolean): Reading {
     // Bash ends a case pattern at `)` (`case x in x) … ;; esac`), and that `)` does not close a substitution.
     let cases = 0;
     let pattern = false;
+    // A quoted, escaped or expanded word is never a reserved word: `'esac')` is a pattern.
+    let marked = false;
+    const endsCase = () => word === "esac" && !marked && cases > 0
+      && (command.words.length === 0 || (pattern && command.words[command.words.length - 1] === "in"));
 
     const add = (text: string) => {
       if (word === null) {
@@ -198,19 +202,21 @@ function lex(source: string, windows: boolean): Reading {
     const endWord = () => {
       if (word === null) return;
       if (next === "argument") {
+        const closes = endsCase();
         command.words.push(word);
         command.starts.push(wordAt);
         const lead = command.words.length - 3;
         if (word === "in" && command.words[lead] === "case" && command.words.slice(0, lead).every((w) => KEYWORDS.has(w) || w === "time" || w === "-p")) {
           cases++;
           pattern = true;
-        } else if (word === "esac" && cases > 0 && command.words.length === 1) {
+        } else if (closes) {
           cases--;
           pattern = false;
         }
       } else if (next === "write") command.writes.push(word);
       else if (next !== "read") heredocs.push({ end: word, tabs: next === "heredoc-tabs" });
       word = null;
+      marked = false;
       next = "argument";
     };
     const cut = (skip: number) => {
@@ -262,7 +268,7 @@ function lex(source: string, windows: boolean): Reading {
         endWord();
         pattern = cases > 0;
       }
-      if (pattern && depth === 0 && (c === "(" ? word === null : c === ")" && !(word === "esac" && command.words.length === 0))) {
+      if (pattern && depth === 0 && (c === "(" ? word === null : c === ")" && !endsCase())) {
         bare += c;
         if (c === "(") at++;
         else {
@@ -277,19 +283,27 @@ function lex(source: string, windows: boolean): Reading {
       }
       if (windows ? c === "^" || c === "`" : c === "\\") {
         // An escaped newline continues the line; anything else is itself.
-        if (after !== "\n" && after !== undefined) add(after);
+        if (after !== "\n" && after !== undefined) {
+          add(after);
+          marked = true;
+        }
         at += 2;
       } else if (c === "'") {
+        marked = true;
         const end = endOf("'", at + 1);
         if (end === source.length) synced = false;
         add(source.slice(at + 1, end));
         at = end + 1;
       } else if (c === '"') {
         add("");
+        marked = true;
         at++;
         quoted();
-      } else if (c === "$") add(dollar(false));
-      else if (c === "`") {
+      } else if (c === "$") {
+        add(dollar(false));
+        marked = true;
+      } else if (c === "`") {
+        marked = true;
         at++;
         nested("`");
         add(DYNAMIC);
