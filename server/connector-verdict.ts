@@ -221,8 +221,11 @@ export function connectorUnrecognizedText(invoked: string, reason: string): stri
 export function connectorScopeRefusalText(call: ConnectorCall, reason: "app" | "write" | "account", bot: string, app: string, tool: string, allowed: readonly string[] = []): string {
   if (call.kind === "unrecognized") return connectorUnrecognizedText(call.invoked, call.reason);
   if (reason === "account") {
+    const guidance = call.kind === "tools" && call.invoked === COMPOSIO_MULTI_EXECUTE_TOOL
+      ? `For each ${app} item, put the intended account ID in tools[].account alongside tool_slug and outside arguments. If you need another account, ask the user to allow it in Access settings.`
+      : "Name one of those in the call's account field, or ask the user to allow another account under the bot's Access settings.";
     return `OpenMausBot did not run this: ${bot} may use only account id ${allowed.map((id) => `"${id}"`).join(" or ")} in ${app}. `
-      + "Name one of those in the call's account field, or ask the user to allow another account under the bot's Access settings.";
+      + guidance;
   }
   return reason === "app"
     ? `OpenMausBot did not run this: ${bot} has not been given access to ${app}. Ask the user to allow it under the bot's Access settings, and do not retry.`
