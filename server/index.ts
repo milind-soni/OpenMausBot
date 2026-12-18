@@ -5928,7 +5928,7 @@ function providerTransitionMessage(provider: RemoteComputerProvider): string {
  * no bot to inherit its synthetic owner key, so its hold is read from that key directly. */
 function boatComputerHeld(ownerKey: string): boolean {
   const recorded = computerControl.heldComputer(ownerKey);
-  if (recorded !== undefined) return recorded === "boat";
+  if (recorded) return recorded.includes("boat");
   const bot = store.bot(ownerKey);
   if (!bot) {
     return teamComputers.list().some((computer) => teamComputerOwner(computer.id) === ownerKey) &&

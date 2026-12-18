@@ -38,7 +38,7 @@ export interface BotCloudComputerRouteDeps {
   levelOf(auth: RequestAuth, botId: string): BotAccessLevel;
   placeForTurn(bot: BotRecord, threadId?: string): string | undefined;
   hidesTarget(auth: RequestAuth, threadId: string): boolean;
-  sharedVm: Pick<ReturnType<typeof createSharedVmControl>, "shown" | "botSnapshot" | "release" | "check" | "holdKey" | "takeRefusal" | "armed">;
+  sharedVm: Pick<ReturnType<typeof createSharedVmControl>, "shown" | "botSnapshot" | "release" | "check" | "holdKey" | "takeRefusal" | "armed" | "computerKind">;
   computerControl: Pick<ComputerControl, "snapshot" | "release" | "take" | "acquireLease" | "releaseLease" | "beat">;
   desktopViewerCloseForOwner(sessionId: string, botId: string): number;
   cloudComputerPower: {

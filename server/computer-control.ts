@@ -35,10 +35,11 @@ interface Entry {
   pleas: Array<{ reason: string; ref: ComputerHelpRef }>;
   /** Opaque workspace lease. It is deliberately absent from every snapshot. */
   controlLeaseId: string | null;
-  /** The kind of machine the hold names, recorded at take time ("boat", "vm", "vps", "local"): the key a hold
+  /** The kinds of machine the hold names, recorded at take time ("boat", "vm", "vps", "local"): the key a hold
    * lands on does not distinguish a cloud-pinned conversation's Boat machine from the bot's own Local VM in
-   * per-bot mode, so the identity must ride with the hold. Absent for legacy holds and non-machine takes. */
-  computer?: string;
+   * per-bot mode, and per-bot mode shares one key between conversations pinned to different machines, so every
+   * kind a hold has covered must ride with the hold. Absent for legacy holds and non-machine takes. */
+  computers?: string[];
   expiry?: ReturnType<typeof setTimeout>;
 }
 
@@ -89,22 +90,28 @@ export class ComputerControl {
   }
 
   private hold(botId: string, entry: Entry | undefined, controlLeaseId: string | null, computer?: string): void {
-    this.entries.set(botId, { heldSinceMs: this.now(), pleas: entry?.pleas ?? [], controlLeaseId, computer });
+    this.entries.set(botId, { heldSinceMs: this.now(), pleas: entry?.pleas ?? [], controlLeaseId, computers: computer ? [computer] : undefined });
     this.lastHoldStarted.set(botId, ++this.holdsStarted);
   }
 
-  /** Idempotent: a second click must not reset `heldSinceMs`. */
+  /** Idempotent: a second click must not reset `heldSinceMs`. A take for a different machine kind is still the same
+   * hold (the person keeps one hold per key), but the kind is added so the Boat checks see every machine it covered. */
   take(botId: string, computer?: string): ControlSnapshot {
     const entry = this.entries.get(botId);
-    if (entry?.heldSinceMs != null) return this.snapshot(botId);
+    if (entry?.heldSinceMs != null) {
+      if (computer && entry.heldSinceMs !== null && !entry.computers?.includes(computer)) {
+        entry.computers = entry.computers ? [...entry.computers, computer] : [computer];
+      }
+      return this.snapshot(botId);
+    }
     this.hold(botId, entry, null, computer);
     return this.changed(botId);
   }
 
-  /** The machine kind recorded with this key's active hold, if any: `undefined` while unheld or unrecorded. */
-  heldComputer(botId: string): string | undefined {
+  /** The machine kinds recorded with this key's active hold, if any: `undefined` while unheld or unrecorded. */
+  heldComputer(botId: string): string[] | undefined {
     const entry = this.entries.get(botId);
-    return entry?.heldSinceMs !== null && entry ? entry.computer : undefined;
+    return entry?.heldSinceMs !== null && entry ? entry.computers : undefined;
   }
 
   /**
@@ -116,6 +123,9 @@ export class ComputerControl {
     if (entry?.heldSinceMs != null) {
       const owned = entry.controlLeaseId === controlLeaseId;
       if (owned && options.armed) this.beat(botId, controlLeaseId);
+      if (owned && options.computer && entry.heldSinceMs !== null && !entry.computers?.includes(options.computer)) {
+        entry.computers = entry.computers ? [...entry.computers, options.computer] : [options.computer];
+      }
       return { snapshot: this.snapshot(botId), owned, acquired: false };
     }
     this.hold(botId, entry, controlLeaseId, options.computer);
