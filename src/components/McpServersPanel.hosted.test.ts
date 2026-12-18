@@ -225,7 +225,8 @@ describe.each(HOSTED_MCP_APPS.filter((app) => !("key" in app)))("The $label card
   it("shows its logo, or its glyph and no image when the service publishes no logo we may ship", async () => {
     await mount();
     const icon = card(app).querySelector(".size-10")!;
-    expect(icon.matches("img")).toBe("image" in app.icon);
+    expect(icon.matches("img")).toBe("logo" in app.icon);
+    if ("logo" in app.icon) expect(icon.getAttribute("src")).toContain(`${app.icon.logo}/logo`);
     expect(icon.querySelector("svg") !== null).toBe("glyph" in app.icon);
   });
 });

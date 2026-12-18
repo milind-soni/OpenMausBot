@@ -1,11 +1,13 @@
-import { Blocks, Clapperboard, CreditCard, Mail, PhoneCall, RadioTower, Smartphone, type LucideIcon } from "lucide-react";
+// The server reads this table too (server/hosted-app-offers.ts, for phones), straight under node's type stripping: so no
+// asset, component or `@/` import, and relative imports keep their `.ts`.
+import type en from "../locales/en.json";
+import { googleService } from "../../shared/google-mcp.ts";
+import { POSTIZ_SERVER } from "../../shared/postiz.ts";
 
-import adplugLogo from "@/assets/adplug/logo.png";
-import bubblavLogo from "@/assets/bubblav/logo.png";
-import whopLogo from "@/assets/whop/logo.png";
-import type { LocaleKey } from "@/locales";
-import { googleService } from "../../shared/google-mcp";
-import { POSTIZ_SERVER } from "../../shared/postiz";
+type LocaleKey = keyof typeof en;
+
+/** The neutral glyphs a card may show; HostedMcpIcon draws each. */
+export type HostedGlyph = "blocks" | "clapperboard" | "credit-card" | "mail" | "phone-call" | "radio-tower" | "smartphone";
 
 export interface HostedMcpApp {
   /** The card's id (`data-app-tile`) and the name the server is added under (then `-2`, `-3`…): a valid server name. */
@@ -17,8 +19,9 @@ export interface HostedMcpApp {
   /** A service with no browser sign-in takes a key the person pastes, sent as `Authorization: Bearer`; `url` is where
    * they make one. Without it the card signs in with browser OAuth. */
   readonly key?: { readonly url: string };
-  /** Its licensed logo, or a neutral lucide glyph when the service publishes none we may ship. */
-  readonly icon: { readonly image: string } | { readonly glyph: LucideIcon };
+  /** Its licensed logo, the folder under src/assets holding its logo.png (128 px), or a neutral glyph when the service
+   * publishes none we may ship. */
+  readonly icon: { readonly logo: string } | { readonly glyph: HostedGlyph };
   readonly description: LocaleKey;
   /** What signing in grants, and who owns the service's own approvals. Shown on the card and on the server's row. */
   readonly notice: LocaleKey;
@@ -50,7 +53,7 @@ export const HOSTED_MCP_APPS = [
     label: "AdPlug Ads",
     partner: true,
     url: "https://api.adplug.app/mcp",
-    icon: { image: adplugLogo },
+    icon: { logo: "adplug" },
     category: "marketing",
     signUp: ADPLUG_SIGN_UP,
     description: "adplug.description",
@@ -61,7 +64,7 @@ export const HOSTED_MCP_APPS = [
     id: "whop",
     label: "Whop",
     url: "https://mcp.whop.com/mcp",
-    icon: { image: whopLogo },
+    icon: { logo: "whop" },
     description: "whop.description",
     notice: "whop.notice",
     keywords: "whop checkout memberships",
@@ -71,7 +74,7 @@ export const HOSTED_MCP_APPS = [
     label: "Agentcard",
     url: "https://mcp.agentcard.sh/mcp",
     // Agentcard's packages are "SEE LICENSE IN LICENSE" and it publishes no logo licence, so a neutral glyph stands in.
-    icon: { glyph: CreditCard },
+    icon: { glyph: "credit-card" },
     description: "agentcard.description",
     notice: "agentcard.notice",
     keywords: "agentcard agent card opencommerce shopping payments buy virtual debit card",
@@ -81,7 +84,7 @@ export const HOSTED_MCP_APPS = [
     id: "agentmail",
     label: "AgentMail",
     url: "https://mcp.agentmail.to/mcp",
-    icon: { glyph: Mail },
+    icon: { glyph: "mail" },
     description: "agentmail.description",
     notice: "agentmail.notice",
     keywords: "agentmail email inbox mail address send reply",
@@ -91,7 +94,7 @@ export const HOSTED_MCP_APPS = [
     label: "Vapi",
     url: "https://mcp.vapi.ai/mcp",
     key: { url: "https://dashboard.vapi.ai" },
-    icon: { glyph: PhoneCall },
+    icon: { glyph: "phone-call" },
     description: "vapi.description",
     notice: "vapi.notice",
     keywords: "vapi phone call calls voice dial assistant",
@@ -101,7 +104,7 @@ export const HOSTED_MCP_APPS = [
     label: "Telnyx",
     url: "https://api.telnyx.com/v2/mcp",
     key: { url: "https://portal.telnyx.com/#/api-keys" },
-    icon: { glyph: RadioTower },
+    icon: { glyph: "radio-tower" },
     description: "telnyx.description",
     notice: "telnyx.notice",
     keywords: "telnyx phone number numbers sms text call calls international",
@@ -110,7 +113,7 @@ export const HOSTED_MCP_APPS = [
     id: "agentphone",
     label: "AgentPhone",
     url: "https://mcp.agentphone.ai/mcp",
-    icon: { glyph: Smartphone },
+    icon: { glyph: "smartphone" },
     description: "agentphone.description",
     notice: "agentphone.notice",
     keywords: "agentphone phone number sms text call calls",
@@ -119,7 +122,7 @@ export const HOSTED_MCP_APPS = [
     id: "bubblav",
     label: "BubblaV",
     url: "https://www.bubblav.com/mcp",
-    icon: { image: bubblavLogo },
+    icon: { logo: "bubblav" },
     description: "bubblav.description",
     notice: "bubblav.notice",
     keywords: "bubblav chatbot chat widget website customer support service knowledge base conversations leads analytics",
@@ -129,7 +132,7 @@ export const HOSTED_MCP_APPS = [
     label: "Higgsfield",
     url: "https://mcp.higgsfield.ai/mcp",
     // Higgsfield publishes no logo licence we have checked, so a neutral glyph stands in.
-    icon: { glyph: Clapperboard },
+    icon: { glyph: "clapperboard" },
     description: "higgsfield.description",
     notice: "higgsfield.notice",
     keywords: "higgsfield ai image video generate generation picture clip film soul kling seedance",
@@ -139,7 +142,7 @@ export const HOSTED_MCP_APPS = [
     label: "Composio Connect",
     url: "https://connect.composio.dev/mcp",
     // Composio publishes no logo licence we have checked, so a neutral glyph stands in.
-    icon: { glyph: Blocks },
+    icon: { glyph: "blocks" },
     description: "composioConnect.description",
     notice: "composioConnect.notice",
     keywords: "composio connect apps mcp oauth google sheets gmail slack github notion trello asana hubspot salesforce",
@@ -149,7 +152,7 @@ export const HOSTED_MCP_APPS = [
     id: "adplug-google-ads",
     label: "AdPlug Google Ads",
     url: "https://api.adplug.app/mcp/google-ads",
-    icon: { image: adplugLogo },
+    icon: { logo: "adplug" },
     category: "marketing",
     signUp: ADPLUG_SIGN_UP,
     description: "adplugGoogleAds.description",
@@ -160,7 +163,7 @@ export const HOSTED_MCP_APPS = [
     id: "adplug-linkedin-ads",
     label: "AdPlug LinkedIn Ads",
     url: "https://api.adplug.app/mcp/linkedin-ads",
-    icon: { image: adplugLogo },
+    icon: { logo: "adplug" },
     category: "marketing",
     signUp: ADPLUG_SIGN_UP,
     description: "adplugLinkedinAds.description",
@@ -171,7 +174,7 @@ export const HOSTED_MCP_APPS = [
     id: "adplug-merchant-center",
     label: "AdPlug Merchant Center",
     url: "https://api.adplug.app/mcp/google-merchant-center",
-    icon: { image: adplugLogo },
+    icon: { logo: "adplug" },
     category: "marketing",
     signUp: ADPLUG_SIGN_UP,
     description: "adplugMerchantCenter.description",
@@ -182,7 +185,7 @@ export const HOSTED_MCP_APPS = [
     id: "adplug-search-console",
     label: "AdPlug Search Console",
     url: "https://api.adplug.app/mcp/google-search-console",
-    icon: { image: adplugLogo },
+    icon: { logo: "adplug" },
     category: "marketing",
     signUp: ADPLUG_SIGN_UP,
     description: "adplugSearchConsole.description",
@@ -193,7 +196,7 @@ export const HOSTED_MCP_APPS = [
     id: "adplug-google-analytics",
     label: "AdPlug Google Analytics",
     url: "https://api.adplug.app/mcp/google-analytics",
-    icon: { image: adplugLogo },
+    icon: { logo: "adplug" },
     category: "marketing",
     signUp: ADPLUG_SIGN_UP,
     description: "adplugGoogleAnalytics.description",
@@ -204,7 +207,7 @@ export const HOSTED_MCP_APPS = [
     id: "adplug-hubspot",
     label: "AdPlug HubSpot",
     url: "https://api.adplug.app/mcp/hubspot",
-    icon: { image: adplugLogo },
+    icon: { logo: "adplug" },
     category: "marketing",
     signUp: ADPLUG_SIGN_UP,
     description: "adplugHubspot.description",
