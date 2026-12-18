@@ -1,0 +1,350 @@
+// A sleeping Cloud gets nothing from this app's background work: the guard on main's session (cloud-quiet-fetch.mjs), and
+// each of the app's own background loops run over hours with the app open and idle, its window seen and hidden. The Cloud
+// here is the costly case: the Admin put it to sleep after this app's last read of the session, so the word this app
+// holds still says awake. Any request reaching it would wake it (Fly's proxy starts a sleeping machine for any request).
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+
+import { CONFIRM_FRESH_MS, createCloudPowerGate } from "./cloud-power.mjs";
+import { createQuietCloudFetch, markedBackground } from "./cloud-quiet-fetch.mjs";
+import { createCloudFilesService } from "./cloud-sync.mjs";
+import { createHomeWindow } from "./home-window.mjs";
+import { createPlaceInboxWatch } from "./place-inbox-watch.mjs";
+import { accountCloudOrigins, createServerStatus } from "./server-status.mjs";
+
+const AT = 1_792_355_000_000;
+const CLOUD = "https://omb-t-1.fly.dev";
+const OWN = "https://omb-c-a.fly.dev";
+const LOCAL = "http://127.0.0.1:8799";
+const HOURS = 6 * 3_600_000;
+const BACKGROUND = { "x-omb-background": "1" };
+const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+const settle = async (turns = 4) => { for (let i = 0; i < turns; i++) await new Promise(resolve => setImmediate(resolve)); };
+
+/**
+ * A manual clock and timer queue, shared by everything under test: `set`/`clear` (one-shot), `every` (repeating), and
+ * `advance(ms)`, which runs what falls due in steps, letting promises settle between them.
+ */
+function clock() {
+  const c = { now: AT, queue: [] };
+  c.set = (work, ms) => { const timer = { work, at: c.now + Math.max(0, ms) }; c.queue.push(timer); return timer; };
+  c.every = (work, ms) => { const timer = { work, at: c.now + ms, every: ms }; c.queue.push(timer); return timer; };
+  c.clear = timer => { c.queue = c.queue.filter(entry => entry !== timer); };
+  c.advance = async (ms, step = 5_000) => {
+    const end = c.now + ms;
+    while (c.now < end) {
+      c.now = Math.min(end, c.now + step);
+      for (const timer of c.queue.filter(entry => entry.at <= c.now)) {
+        if (timer.every) timer.at += timer.every; else c.clear(timer);
+        timer.work();
+      }
+      await settle();
+    }
+  };
+  return c;
+}
+
+/**
+ * My Cloud on a plan that sleeps, the Admin's session as this app reads it, and the network. `admin`: what the Admin
+ * says now (asleep from the start here); `word`: what this app last read (awake, a while ago). `sent`: every request that
+ * reached My Cloud (each would have woken it). `own`: another Cloud of the person's own, asleep too.
+ */
+function sleepingCloud(c) {
+  const s = { word: { state: "awake", since: AT - 600_000, sleeps: true }, admin: { state: "asleep", since: AT - 30_000, sleeps: true },
+    verifiedAt: AT - 60_000, reads: 0, sent: [], ownWord: { state: "awake", since: AT - 600_000, sleeps: true }, ownAdmin: { state: "asleep", since: AT - 30_000, sleeps: true } };
+  s.read = { verifiedAt: () => s.verifiedAt, refresh: async () => { s.reads++; s.word = s.admin; s.ownWord = s.ownAdmin; s.verifiedAt = c.now; } };
+  s.gate = createCloudPowerGate({ power: () => s.word, read: s.read, now: () => c.now, setTimer: c.set, clearTimer: c.clear });
+  s.network = async (url, init) => {
+    const origin = new URL(String(url)).origin;
+    if (origin === CLOUD || origin === OWN) s.sent.push([String(url), markedBackground(url, init)]);
+    return json({ count: 4, version: "0.1.200", kind: "session" });
+  };
+  s.quiet = createQuietCloudFetch({ fetch: s.network, mine: () => CLOUD, gate: s.gate, wordOf: origin => (origin === OWN ? s.ownWord : null), now: () => c.now });
+  return s;
+}
+
+test("the guard: a background call reaches a sleeping-plan Cloud only on a fresh awake; anything else goes as before", async () => {
+  const c = clock();
+  const s = sleepingCloud(c);
+  const answer = await s.quiet.fetch(`${CLOUD}/api/inbox/count`, { headers: BACKGROUND });
+  assert.equal(answer.status, 503);
+  assert.equal(answer.headers.get("x-omb-cloud-power"), "asleep");
+  assert.deepEqual(s.sent, [], "the Admin's word was read again first, and it says asleep");
+  assert.equal(s.reads, 1);
+  assert.equal(s.gate.asleep(), true, "My Cloud's gate holds the answer, as for the Cloud's own");
+  await s.quiet.fetch(`${CLOUD}/api/inbox/count`, { headers: new Headers(BACKGROUND) });
+  await s.quiet.fetch(new Request(`${CLOUD}/api/sync/changes`, { headers: BACKGROUND }));
+  assert.equal(s.reads, 1, "asleep and held: nothing more to read");
+  assert.equal((await s.quiet.fetch(`${OWN}/api/inbox/count`, { headers: [["X-OMB-Background", "1"]] })).status, 503, "another Cloud of the person's own, by the Clouds list's word");
+  assert.deepEqual(s.sent, []);
+
+  // Someone's own request (no background mark) goes, and wakes it: the person asked.
+  await s.quiet.fetch(`${CLOUD}/api/auth/session`, { credentials: "include" });
+  // Neither a Cloud whose plan doesn't sleep, nor another server, is held back.
+  await s.quiet.fetch("https://omb-u-acme.fly.dev/api/inbox/count", { headers: BACKGROUND });
+  assert.deepEqual(s.sent, [[`${CLOUD}/api/auth/session`, false]]);
+
+  // Awake again on a fresh word: background calls go, and each answer vouches for the next few seconds without a read.
+  s.admin = { state: "awake", since: c.now, sleeps: true };
+  s.word = s.admin;
+  s.verifiedAt = c.now;
+  s.gate.woke();
+  c.now += CONFIRM_FRESH_MS - 1;
+  assert.equal((await s.quiet.fetch(`${CLOUD}/api/inbox/count`, { headers: BACKGROUND })).status, 200);
+  c.now += CONFIRM_FRESH_MS - 1;
+  assert.equal((await s.quiet.fetch(`${CLOUD}/api/inbox/count`, { headers: BACKGROUND })).status, 200);
+  assert.equal(s.reads, 1, "My Cloud answered a moment ago");
+  c.now += CONFIRM_FRESH_MS;
+  await s.quiet.fetch(`${CLOUD}/api/inbox/count`, { headers: BACKGROUND });
+  assert.equal(s.reads, 2);
+  assert.equal(s.sent.length, 4);
+});
+
+test("the guard wraps the session once, so every caller of session.fetch goes through it", async () => {
+  const c = clock();
+  const s = sleepingCloud(c);
+  const session = { calls: 0, async fetch(url, init) { this.calls++; return s.network(url, init); } };
+  s.quiet.install(session);
+  s.quiet.install(session);
+  assert.equal((await session.fetch(`${CLOUD}/.well-known/openmausbot/environment`, { headers: BACKGROUND })).status, 503);
+  assert.equal(session.calls, 0);
+  await session.fetch(`${CLOUD}/api/auth/session`, {});
+  assert.equal(session.calls, 1, "bound to the session it wraps");
+});
+
+test("rail inbox counts: hours with the app open and idle send a sleeping Cloud nothing, seen or hidden, and its last number stays", async () => {
+  for (const seen of [true, false]) {
+    const c = clock();
+    const s = sleepingCloud(c);
+    // Before it slept: a fresh word, and the count it gave then.
+    s.word = { state: "awake", since: AT - 600_000, sleeps: true };
+    s.verifiedAt = c.now;
+    const awake = { ...s.admin };
+    s.admin = s.word;
+    let shown = true;
+    const watch = createPlaceInboxWatch({
+      places: () => [{ id: "local", local: true }, { id: "cloud", origin: CLOUD }], activeId: () => "local",
+      local: async () => json({ count: 0 }), cloudFetch: s.quiet.fetch, asleep: () => s.gate.asleep(), shown: () => shown, changed: () => {},
+      setTimer: c.every,
+    });
+    watch.waiting("cloud");
+    await settle();
+    assert.equal(watch.waiting("cloud"), true);
+    assert.equal(s.sent.length, 1);
+    // The Admin puts it to sleep; this app's word still says awake.
+    s.admin = awake;
+    s.sent.length = 0;
+    shown = seen;
+    await c.advance(HOURS);
+    assert.deepEqual(s.sent, [], seen ? "window seen" : "window hidden");
+    assert.equal(watch.waiting("cloud"), true, "it keeps the last number it gave");
+    assert.ok(s.reads <= 2, `the session read once when the word got old, and once when the hold ran out (${s.reads})`);
+  }
+});
+
+/** The window onto My Cloud (home-window.mjs) over `s`, with a window whose sight and focus the test sets. */
+function homeWindow(c, s, { down = false } = {}) {
+  const w = { url: "", seen: true, minimized: false, focused: false, wakes: 0, down, went: [] };
+  const machine = () => ({ status: "ready", origin: CLOUD, power: s.word });
+  const account = {
+    state: () => ({ status: "connected", account: { id: "acct-1" }, machine: machine(), verifiedAt: s.verifiedAt }),
+    refresh: () => s.read.refresh(), freshen: () => null, failingUntil: () => 0, lastAttemptAt: () => 0,
+    power: () => s.word, powerOf: origin => (origin === CLOUD ? s.word : null),
+    async wakeHome() { w.wakes++; s.admin = { state: "awake", since: c.now, sleeps: true }; s.word = s.admin; s.verifiedAt = c.now; return "awake"; },
+    setWaking: () => {}, pairHome: async () => ({ origin: CLOUD, code: "AAAA-BBBB-CCCC", expiresAt: c.now + 60_000 }),
+  };
+  const fetchCloud = async (url, init) => {
+    if (w.down && s.admin.state !== "asleep") throw new TypeError("fetch failed");
+    if (s.admin.state === "asleep") { s.sent.push([String(url), markedBackground(url, init)]); return json({}, 404); }
+    return s.network(url, init);
+  };
+  s.quiet = createQuietCloudFetch({ fetch: fetchCloud, mine: () => CLOUD, gate: s.gate, now: () => c.now });
+  const win = { isDestroyed: () => false, isVisible: () => w.seen, isMinimized: () => w.minimized, isFocused: () => w.focused, webContents: { id: 7, getURL: () => w.url, reload: () => {} } };
+  w.home = createHomeWindow({
+    journal: () => ({ v: 1, phase: "done", cloud: { origin: CLOUD, account: "acct-1", machine: CLOUD }, doneAt: 1 }), frozen: async () => null,
+    account: () => account, window: () => win, ensureWindow: () => {}, localOrigin: () => LOCAL, cookieFetch: s.quiet.fetch, power: s.gate,
+    go: async (url, origin) => { w.went.push(origin); w.url = url; }, showLocal: () => {}, now: () => c.now, timers: c,
+  });
+  return w;
+}
+
+test("the window's own looks: its version check sends a sleeping My Cloud nothing for hours, seen or hidden", async () => {
+  for (const seen of [true, false]) {
+    const c = clock();
+    const s = sleepingCloud(c);
+    s.admin = { state: "awake", since: AT - 600_000, sleeps: true };
+    s.word = s.admin;
+    s.verifiedAt = c.now;
+    const w = homeWindow(c, s);
+    w.focused = true;
+    await w.home.show();
+    await settle();
+    assert.equal(w.went.at(-1), CLOUD, "opened while awake");
+    // The Admin puts it to sleep a minute later; this app's word still says awake. The person has gone.
+    s.admin = { state: "asleep", since: c.now + 60_000, sleeps: true };
+    s.sent.length = 0;
+    w.focused = false;
+    w.seen = seen;
+    await c.advance(HOURS);
+    assert.deepEqual(s.sent, [], seen ? "window seen" : "window hidden");
+    assert.equal(w.wakes, 0);
+  }
+});
+
+test("the window's screen looking again by itself never wakes a sleeping My Cloud; the person's own action does, through the Admin", async () => {
+  for (const sight of ["seen", "minimized", "hidden"]) {
+    const c = clock();
+    const s = sleepingCloud(c);
+    s.admin = { state: "awake", since: AT - 600_000, sleeps: true };
+    s.word = s.admin;
+    s.verifiedAt = c.now;
+    const w = homeWindow(c, s, { down: true });
+    w.focused = true;
+    await w.home.show();
+    await settle();
+    assert.equal(w.home.view().screen, "offline", "it didn't answer when opened");
+    // It goes to sleep while the screen says so; this app's word still says awake. The person has gone.
+    s.admin = { state: "asleep", since: c.now + 60_000, sleeps: true };
+    w.focused = false;
+    w.seen = sight !== "hidden";
+    w.minimized = sight === "minimized";
+    await c.advance(HOURS);
+    // The page's own looks: it lands, and the network comes back, with nobody at the window.
+    await w.home.retry();
+    await settle();
+    assert.deepEqual(s.sent, [], sight);
+    assert.equal(w.wakes, 0, sight);
+    if (sight === "seen") assert.equal(w.home.view().screen, "asleep", "it says My Cloud is asleep, with its wake button");
+    assert.ok(s.reads <= 2, `the session read at most twice in ${HOURS / 3_600_000} h (${s.reads})`);
+
+    // The person comes back: the window in front wakes it through the Admin and opens it.
+    w.seen = true; w.minimized = false; w.focused = true;
+    await w.home.retry();
+    await settle(8);
+    assert.equal(w.wakes, 1, sight);
+    assert.equal(w.went.at(-1), CLOUD);
+  }
+});
+
+test("the wake button on that screen wakes My Cloud at once, whatever the window's focus", async () => {
+  const c = clock();
+  const s = sleepingCloud(c);
+  const w = homeWindow(c, s);
+  await w.home.retry();
+  await settle();
+  assert.equal(w.home.view().screen, "asleep");
+  assert.deepEqual(s.sent, []);
+  await w.home.retry({ pressed: true });
+  await settle(8);
+  assert.equal(w.wakes, 1);
+  assert.equal(w.went.at(-1), CLOUD);
+});
+
+test("Files: hours with the app open and idle send a sleeping My Cloud nothing; the hold ends only on a fresh word", async (t) => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "omb-files-quiet-")));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, "home"), { recursive: true });
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: AT });
+  const c = { now: AT, set: (work, ms) => setTimeout(work, ms), clear: timer => clearTimeout(timer) };
+  const s = sleepingCloud(c);
+  s.gate = createCloudPowerGate({ power: () => s.word, read: s.read, now: () => Date.now() });
+  s.read.refresh = async () => { s.reads++; s.word = s.admin; s.verifiedAt = Date.now(); };
+  s.quiet = createQuietCloudFetch({ fetch: s.network, mine: () => CLOUD, gate: s.gate, now: () => Date.now() });
+  const service = createCloudFilesService({
+    settingsFile: join(dir, "user", "settings.json"), stateFile: join(dir, "user", "state.db"),
+    documentsDir: join(dir, "home", "Documents"), localDataDir: join(dir, "home", ".openmausbot"), homeDir: join(dir, "home"),
+    platform: process.platform, hostname: "Ash-PC", cloudOrigin: () => CLOUD, fetch: s.quiet.fetch, power: s.gate,
+    trashItem: async () => {}, markDownloaded: async () => {}, watch: () => () => {}, freeBytes: () => 100 * 1024 ** 3, now: () => Date.now(),
+  });
+  t.after(() => service.close());
+  service.start();
+  for (let at = 0; at < HOURS; at += 5_000) {
+    t.mock.timers.tick(5_000);
+    await settle();
+  }
+  assert.deepEqual(s.sent, []);
+  assert.equal(service.state().phase, "asleep");
+  assert.ok(s.reads <= 3, `the session read a few times at most (${s.reads})`);
+});
+
+test("saved servers: a Cloud of the person's own saved by hand is never looked at here, its session check least of all", async () => {
+  const c = clock();
+  const looked = [];
+  const state = { status: "connected", machine: { origin: CLOUD }, clouds: [{ origin: OWN }], teams: [{ machine: { origin: "https://omb-u-acme.fly.dev" } }] };
+  assert.deepEqual([...accountCloudOrigins(state)], [CLOUD, OWN, "https://omb-u-acme.fly.dev"]);
+  assert.equal(accountCloudOrigins({ status: "signed-out" }).size, 0);
+  const status = createServerStatus({
+    entries: () => [{ id: "mine", origin: CLOUD }, { id: "box", origin: "https://box.example.test" }],
+    cloud: origin => accountCloudOrigins(state).has(origin),
+    check: async origin => { looked.push(origin); return { kind: "ok", version: "0.1.200", install: null }; },
+    appVersion: "0.1.200", setTimeout: c.set, clearTimeout: c.clear, now: () => c.now,
+  });
+  status.sync();
+  await c.advance(HOURS, 30_000);
+  assert.ok(looked.length > 300, `the other server is still looked at each minute (${looked.length})`);
+  assert.equal(looked.includes(CLOUD), false);
+  assert.deepEqual(status.saved().map(entry => entry.id), ["box"]);
+  assert.deepEqual(status.list().map(row => row.id), ["box"]);
+});
+
+test("Files on a Cloud awake and in use goes on for hours while the Admin doesn't answer: its own answers and open long-poll vouch", async (t) => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "omb-files-quiet-")));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, "home"), { recursive: true });
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: AT });
+  const word = { state: "awake", since: AT - 600_000, sleeps: true };
+  let reads = 0, changes = 0;
+  const read = { verifiedAt: () => AT - 60_000, refresh: async () => { reads++; throw new Error("the Admin is down"); }, failingUntil: () => 0 };
+  const gate = createCloudPowerGate({ power: () => word, read, now: () => Date.now() });
+  const network = async (url) => {
+    const route = new URL(String(url)).pathname;
+    if (route === "/api/sync/changes") { changes++; await new Promise(resolve => setTimeout(resolve, 55_000)); return json({ cursor: changes, folderIds: [] }); }
+    return json({ folders: [], disk: null });
+  };
+  const quiet = createQuietCloudFetch({ fetch: network, mine: () => CLOUD, gate, now: () => Date.now() });
+  const service = createCloudFilesService({
+    settingsFile: join(dir, "user", "settings.json"), stateFile: join(dir, "user", "state.db"),
+    documentsDir: join(dir, "home", "Documents"), localDataDir: join(dir, "home", ".openmausbot"), homeDir: join(dir, "home"),
+    platform: process.platform, hostname: "Ash-PC", cloudOrigin: () => CLOUD, fetch: quiet.fetch, power: gate,
+    trashItem: async () => {}, markDownloaded: async () => {}, watch: () => () => {}, freeBytes: () => 100 * 1024 ** 3, now: () => Date.now(),
+  });
+  t.after(() => service.close());
+  // The Cloud answered a moment ago (the person is using it): Files starts on that proof.
+  gate.answered();
+  service.start();
+  for (let at = 0; at < 2 * 3_600_000; at += 5_000) {
+    t.mock.timers.tick(5_000);
+    await settle();
+  }
+  assert.ok(changes > 100, `the long-poll kept going (${changes})`);
+  assert.notEqual(service.state().phase, "asleep");
+  assert.equal(gate.asleep(), false, "nothing held for an Admin that doesn't answer");
+  assert.ok(reads <= 2, `the Admin barely asked (${reads})`);
+});
+
+test("opening My Cloud with the Admin slow to answer still opens it: the person's own look isn't held for the Admin", async () => {
+  const c = clock();
+  const s = sleepingCloud(c);
+  s.admin = { state: "awake", since: AT - 600_000, sleeps: true };
+  s.word = s.admin;
+  s.read.refresh = () => new Promise(() => {});
+  const w = homeWindow(c, s);
+  w.focused = true;
+  await w.home.show();
+  await settle(8);
+  assert.equal(w.went.at(-1), CLOUD);
+  assert.equal(s.reads, 0, "no read of the session in the way");
+});
+
+test("a background-marked look a person asked for (`wakes`) goes as it is, and the flag itself is never sent", async () => {
+  const c = clock();
+  const s = sleepingCloud(c);
+  const sent = [];
+  const quiet = createQuietCloudFetch({ fetch: async (url, init) => { sent.push(init); return json({}); }, mine: () => CLOUD, gate: s.gate, now: () => c.now });
+  assert.equal((await quiet.fetch(`${CLOUD}/api/health`, { headers: BACKGROUND, wakes: true })).status, 200);
+  assert.deepEqual(sent, [{ headers: BACKGROUND }]);
+  assert.equal(s.reads, 0);
+});
