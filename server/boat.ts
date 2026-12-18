@@ -8,7 +8,7 @@ import { DATA_DIR, type AppConfig } from "./config.ts";
 import { loadEnvironmentId } from "./environment.ts";
 import { boatCredential, boatProviderApi, type ServiceCredential } from "./included-services.ts";
 import { relayBody } from "./boat-relay.ts"; import { boatCall, boatSignInWords } from "./boat-call.ts"; import { BOAT_SIGN_IN_MARK } from "../shared/boat-sign-in.ts"; import { COMMAND_WALL, runToEnd, type CommandOutcome } from "./boat-command.ts";
-import { boatHealth, DEAD_COMPUTER, unansweredStatus } from "./boat-health.ts";
+import { boatHealth, DEAD_COMPUTER, unansweredStatus } from "./boat-health.ts"; import { noteDeadline, waitForReady } from "./boat-wake.ts";
 import { CLOUD_COMPUTER_NO_ANSWER } from "../shared/cloud-computer-recovery.ts";
 import { cloudLimitFromBody, type CloudLimit } from "../shared/place-view.ts";
 import {
@@ -374,37 +374,9 @@ async function mintDesktopUrl(cfg: AppConfig, boxId: string, { vncBudgetMs = 60_
   return body?.desktopUrl ?? null;
 }
 
-async function waitReady(cfg: AppConfig, boxId: string, budgetMs = 90_000) {
-  assertBoatNotDeleting(boxId);
-  const deadline = Date.now() + budgetMs;
-  const untilDeadline = () => AbortSignal.timeout(Math.max(1, deadline - Date.now()));
-  const outOfTime = (error: unknown) => error instanceof Error && error.name === "TimeoutError";
-  let resumeFailure: Error | null = null;
-  try {
-    while (Date.now() < deadline) {
-      assertBoatNotDeleting(boxId);
-      const { body } = await boatJson(cfg, `/sandboxes/${boxId}`, { signal: untilDeadline() });
-      const state = body?.sandbox?.state;
-      if (READY.has(state)) return body.sandbox;
-      if (TERMINAL.has(state)) return null;
-      // Boat: an archiving sandbox resumes only after its snapshot lands; a 5xx is retried next poll; 409 races a wake under way.
-      if (state === "archived") {
-        const resumed = await boatJson(cfg, `/sandboxes/${boxId}/resume`, { method: "POST", signal: untilDeadline() });
-        if (resumed.ok) resumeFailure = null;
-        else if (resumed.status !== 409) {
-          const refusal = boatRefusal(resumed.status, "waking the cloud computer", resumed.body, usesIncludedBoat(cfg));
-          if (resumed.status < 500) throw refusal;
-          resumeFailure = refusal;
-        }
-      }
-      await new Promise((r) => setTimeout(r, Math.min(2500, Math.max(0, deadline - Date.now()))));
-    }
-  } catch (error) {
-    if (!outOfTime(error)) throw error;
-  }
-  if (resumeFailure) throw resumeFailure;
-  return null;
-}
+/** Reads the computer until it is ready, waking it as needed; what a wait that ended otherwise saw is kept (boat-wake.ts). */
+const waitReady = (cfg: AppConfig, boxId: string, budgetMs = 90_000, signal?: AbortSignal) => waitForReady({ read: (path, init) => boatJson(cfg, path, init), fence: () => assertBoatNotDeleting(boxId),
+  refusal: (status, body) => boatRefusal(status, "waking the cloud computer", body, usesIncludedBoat(cfg)), ...(signal ? { signal } : {}) }, boxId, budgetMs);
 
 const boatIdCache = new Map<string, string>();
 /** The bot's computer the provider reports in `error`: its machine is gone and it never runs again, but until it is
@@ -838,7 +810,7 @@ export async function findBoat(cfg: AppConfig, botId: string) {
     } catch {
     }
     const directBoat = direct?.body?.sandbox;
-    if (direct?.ok && directBoat?.id === cachedId && !TERMINAL.has(directBoat.state)) return directBoat;
+    if (direct?.ok && directBoat?.id === cachedId && !TERMINAL.has(directBoat.state)) return noteDeadline(directBoat);
     if (direct?.ok && directBoat?.id !== cachedId) {
       throw Object.assign(new Error("boat.dev returned an invalid cloud computer identity"), { status: 503 });
     }
@@ -866,15 +838,15 @@ export async function findBoat(cfg: AppConfig, botId: string) {
     if (found.name === legacyName) adoptResolvedBoat(botId, found.id);
     boatIdCache.set(botId, found.id);
   }
-  return found;
+  return noteDeadline(found);
 }
 
-export async function readyBoat(cfg: AppConfig, botId: string, budgetMs = 60_000) {
+export async function readyBoat(cfg: AppConfig, botId: string, budgetMs = 60_000, signal?: AbortSignal) {
   cfg = snapshotBoatConfig(cfg);
   const boat = await findBoat(cfg, botId);
   if (!boat) return null;
   if (READY.has(boat.state)) return boat;
-  return waitReady(cfg, boat.id, budgetMs);
+  return waitReady(cfg, boat.id, budgetMs, signal);
 }
 
 export const boatAccount = (cfg: AppConfig): ServiceCredential | null => boatCredential(cfg.box?.signIn ? BOAT_SIGN_IN_MARK : cfg.box?.token);

@@ -35,3 +35,20 @@ describe("acpRuntimeFailure: an MCP server that failed to connect at session sta
     expect(acpRuntimeFailure(error, "DeepSeek Harness", { text })).toEqual({ message: error.message, text });
   });
 });
+
+describe("acpRuntimeFailure: a usage limit the engine reports as a failed turn", () => {
+  it("carries the limit and the reset omp's provider named, so a backup takes the next turn", () => {
+    const message = "Provider request failed: Codex error event: The usage limit has been reached (code=usage_limit_reached) retry-after-ms=3600000";
+    const failure = acpRuntimeFailure(new Error(message), "OMP");
+    expect(failure).toMatchObject({ limit: "engine", limitResetsAt: expect.any(Number), text: { key: expect.stringMatching(/^chat\.notice\.usageLimit/) } });
+    expect(failure.limitResetsAt! - Date.now()).toBeGreaterThan(3_500_000);
+  });
+
+  it("holds the engine even when the refusal names no reset", () => {
+    expect(acpRuntimeFailure(new Error("OMP says: You've hit your usage limit."), "OMP")).toMatchObject({ limit: "engine" });
+  });
+
+  it("leaves a failed turn that is no usage limit without limit facts", () => {
+    expect(acpRuntimeFailure(new Error("fake acp: turn failed after streaming"), "OMP")).toEqual({ message: "fake acp: turn failed after streaming" });
+  });
+});

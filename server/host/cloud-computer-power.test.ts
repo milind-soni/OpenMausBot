@@ -313,6 +313,38 @@ describe("cloud computer power", () => {
     expect(fake.provisionBoat).not.toHaveBeenCalled();
   });
 
+  it("wakes through the lifecycle owner, logs why a computer did not wake, tells it of a computer made here, and renews a used one", async () => {
+    const seen: string[] = [];
+    const refused = Object.assign(new Error("Your cloud computer was woken too often."), { boatStatus: 429 });
+    let outcome: "asleep" | "refused" | "awake" = "asleep";
+    const owned = createCloudComputerPower({
+      cfg: { box: { token: "box_test" } }, busy: () => false, claim: () => () => {}, owners: () => [], routines: () => [], routineComputer: () => null,
+      broadcast: () => {}, log: line => logs.push(line),
+      lifecycle: {
+        wake: async (owner, machine) => {
+          seen.push(`wake ${owner} ${machine.id} ${machine.state}`);
+          if (outcome === "awake") return { ok: true, machine: { id: machine.id, state: "ready" }, woke: true };
+          return outcome === "refused" ? { ok: false, verdict: { reason: "too_many_starts", retry: "later", newComputerHelps: false }, detail: "too_many_starts (retry later): …", miss: null, error: refused }
+            : { ok: false, verdict: { reason: "still_stopping", retry: "later", newComputerHelps: false }, detail: "still_stopping (retry later): the provider read it archiving for 150 s", miss: null };
+        },
+        started: (owner, boxId) => { seen.push(`started ${owner} ${boxId}`); },
+        used: async (owner) => { seen.push(`used ${owner}`); },
+      },
+    });
+    fake.states.set("stuck", "archiving");
+    expect(await owned.start(bot("stuck"), turn("t1"))).toBeNull();
+    expect(logs).toContain("cloud computer stuck: did not wake for a turn: still_stopping (retry later): the provider read it archiving for 150 s");
+    outcome = "refused";
+    await expect(owned.start(bot("stuck"), turn("t2"))).rejects.toBe(refused);
+    outcome = "awake";
+    expect(await owned.start(bot("stuck"), turn("t3"))).toEqual({ id: "bx_stuck", state: "ready" });
+    expect(await owned.start(bot("new"), turn("t4"))).toMatchObject({ state: "ready" });
+    expect(seen).toContain("started new bx_new");
+    expect(seen.filter((line) => line.startsWith("wake"))).toEqual(["wake stuck bx_stuck archiving", "wake stuck bx_stuck archiving", "wake stuck bx_stuck archiving"]);
+    expect(seen).toContain("used stuck");
+    owned.close();
+  });
+
   it("waking a stopped computer waits the whole start budget, not a shorter wait of its own", async () => {
     fake.states.set("asleep", "archived");
     await power.start(bot("asleep"), turn("t1"), { budgetMs: 150_000 });

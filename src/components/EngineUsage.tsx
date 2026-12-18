@@ -8,7 +8,7 @@ import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
 import {
-  leftTone, limitLine, limitsCheckedAt, loadLimits, releaseLimit, reportsUsage, resetTime, usageBars, usageRows, usageTone, useEngineLimits, USAGE_BARS, windowLabel,
+  leftTone, limitForModel, limitLine, limitsCheckedAt, loadLimits, releaseLimit, reportsUsage, resetTime, usageBars, usageRows, usageTone, useEngineLimits, USAGE_BARS, windowLabel,
   type EngineLimit, type LeftTone, type UsageRow, type UsageTone,
 } from "@/lib/limit-resets";
 import type { Routine } from "@/lib/routines";
@@ -72,9 +72,10 @@ export function usePastLimitNotice(tool: NonNullable<Message["tool"]>, messageAt
   );
 }
 
-export function useEngineUsage(engine: string | undefined): EngineLimit | undefined {
+export function useEngineUsage(engine: string | undefined, model?: string): EngineLimit | undefined {
+  const defaultModel = useStoreSelector((state) => (model === "default" && engine ? state.instances?.find((candidate) => candidate.instanceId === engine)?.models.default : undefined));
   const limit = useEngineLimits(engine !== undefined).find((candidate) => candidate.engine === engine);
-  return reportsUsage(limit) ? limit : undefined;
+  return reportsUsage(limit) ? limitForModel(limit, model === "default" ? defaultModel : model) : undefined;
 }
 
 const BAR_STEP = 4;
@@ -129,14 +130,15 @@ const LEFT_FILL: Record<LeftTone, string> = { plenty: "bg-success", some: "bg-su
 
 /** An AI's short and weekly limits as two short bars, each under a word that says which it is: the bar's fill is the
  * share left, green while there is room, amber when low, red when used up. The words for each are its tooltip. */
-export function UsageGauges({ engine, className }: { engine: string | undefined; className?: string }) {
-  const limit = useEngineUsage(engine);
+export function UsageGauges({ engine, model, className }: { engine: string | undefined; model?: string; className?: string }) {
+  const limit = useEngineUsage(engine, model);
   if (!limit) return null;
   const now = Date.now();
   const allRows = usageRows(limit);
   const rows = limit.meter && allRows.some((row) => row.meter === limit.meter) ? allRows.filter((row) => row.meter === limit.meter) : allRows;
   const week = rows.find((row) => row.window === "weekly");
-  const short = rows.find((row) => row.window !== "weekly");
+  const shortRow = rows.find((row) => row.window !== "weekly");
+  const short = shortRow && week?.tone === "out" ? { ...shortRow, left: 0, tone: "out" as const, resetsAt: null } : shortRow;
   const gauge = (row: UsageRow, kind: "short" | "week") => {
     const said = [
       t(row.tone === "out" ? "limits.gauge.out" : "limits.gauge.left", { window: windowLabel(row.window, row.meter ?? limit.meter), remaining: row.left }),
@@ -319,8 +321,8 @@ function UsageCard({ limit, anchor, onEnter, onLeave }: { limit: EngineLimit; an
 /** The usage left as bars inside the model button, with every window in a card on hover. `compact` hides the bars in
  * the narrow chat header while there is plenty left. The words are in the button's name for screen readers, and the
  * same rows open at the top of the model menu for keyboard and touch. */
-export function UsageBars({ engine, compact = false, hover = true, className }: { engine: string | undefined; compact?: boolean; hover?: boolean; className?: string }) {
-  const limit = useEngineUsage(engine);
+export function UsageBars({ engine, model, compact = false, hover = true, className }: { engine: string | undefined; model?: string; compact?: boolean; hover?: boolean; className?: string }) {
+  const limit = useEngineUsage(engine, model);
   // The person may ask a bot for one ring instead (src/lib/composer-layout.ts); a click on it opens Spending.
   const ring = useComposerLayout().usage === "ring", dispatch = useStoreDispatch();
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
@@ -369,9 +371,9 @@ export function UsageAtLimit({ engine }: { engine: string | undefined }) {
 }
 
 /** A phone's header has no model button: near or at the limit, the bars stand alone and open the bot's model. */
-export function UsageAlert({ engine }: { engine: string | undefined }) {
+export function UsageAlert({ engine, model }: { engine: string | undefined; model?: string }) {
   const dispatch = useStoreDispatch();
-  const limit = useEngineUsage(engine);
+  const limit = useEngineUsage(engine, model);
   if (!limit || usageTone(limit) === "fine") return null;
   const line = limitLine(limit, Date.now(), ", ");
   return (
