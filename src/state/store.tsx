@@ -2562,16 +2562,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                   queueId: body.queueId,
                   text: action.text,
                 });
-                // "Sending while a bot works" applies in rooms too: a fresh queue head is handed to the running
-                // turn when the speaker can take it. A steer that cannot be delivered (another addressee, a
-                // message ahead of it, the turn just ended) stays queued and says why.
-                const ahead = (stateRef.current.pendingQueued[body.threadId] ?? []).some((entry) => entry.queueId !== body.queueId);
+                // "Sending while a bot works" applies in rooms too: the server decides whether this line is the
+                // queue head and can join the running turn; a steer that cannot be delivered stays queued and says why.
                 if (action.followUp === "steer") {
-                  if (ahead) {
-                    wrapped({ type: "notice", notice: { kind: "note", botName: null, text: t("composer.queued.roomSteerAhead"), threadId: body.threadId } });
-                  } else {
-                    wrapped({ type: "steerGroupQueued", groupId: action.groupId, threadId: body.threadId, queueId: body.queueId });
-                  }
+                  wrapped({ type: "steerGroupQueued", groupId: action.groupId, threadId: body.threadId, queueId: body.queueId });
                 }
               }
             })

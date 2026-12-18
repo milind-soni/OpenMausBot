@@ -3103,6 +3103,12 @@ describe("restoring the open conversation", () => {
         "/api/groups/room-1/queue/q-room-ahead/steer": { ok: true, queued: true, threadId: "room-thread", blockedBy: "ahead" },
         "/api/groups/room-1/queue/q-room-pending/steer": { ok: true, queued: true, threadId: "room-thread", blockedBy: "pending" },
         "/api/groups/room-1/queue/q-room-interrupted/steer": { ok: true, queued: true, threadId: "room-thread", blockedBy: "interrupted" },
+        "/api/groups/room-1/queue/q-room-pointed/steer": { ok: true, queued: true, threadId: "room-thread", blockedBy: "pointed" },
+        "/api/groups/room-1/queue/q-room-unconfirmed/steer": {
+          ok: true, steered: false, unconfirmed: true, threadId: "room-thread",
+          messages: [{ id: "m-unconfirmed", role: "user", kind: "text", text: "unconfirmed line", at: 1, steered: true }],
+          queueIds: ["q-room-unconfirmed"],
+        },
         "/api/bots/bot-1/queue/q-plain/steer": { ok: true, queued: true, threadId: "bot-1-thread" },
       };
       const bodies: Array<{ path: string; body: unknown }> = [];
@@ -3155,7 +3161,15 @@ describe("restoring the open conversation", () => {
 
       flushSync(() => dispatch({ type: "steerGroupQueued", groupId: "room-1", queueId: "q-room-interrupted", onSettled: settled }));
       await settle();
-      expect(seen.notice).toMatchObject({ kind: "note", text: expect.stringContaining("did not run"), threadId: "room-thread" });
+      expect(seen.notice).toMatchObject({ kind: "note", text: expect.stringContaining("Review the result"), threadId: "room-thread" });
+
+      flushSync(() => dispatch({ type: "steerGroupQueued", groupId: "room-1", queueId: "q-room-pointed", onSettled: settled }));
+      await settle();
+      expect(seen.notice).toMatchObject({ kind: "note", text: expect.stringContaining("points to a page"), threadId: "room-thread" });
+
+      flushSync(() => dispatch({ type: "steerGroupQueued", groupId: "room-1", queueId: "q-room-unconfirmed", onSettled: settled }));
+      await settle();
+      expect(seen.notice).toMatchObject({ kind: "note", text: expect.stringContaining("could not be confirmed"), threadId: "room-thread" });
     });
 
     it("a room send with the steer follow-up hands its fresh queue head to the running turn", async () => {
@@ -3229,6 +3243,9 @@ describe("restoring the open conversation", () => {
         if (clean === "/api/groups/room-1/queue/q-refused/steer") {
           return Promise.resolve(new Response(JSON.stringify({ error: "only the first queued message can steer" }), { status: 409 }));
         }
+        if (clean === "/api/groups/room-1/queue/q-behind/steer") {
+          return Promise.resolve(new Response(JSON.stringify({ ok: true, queued: true, threadId: "room-thread", blockedBy: "ahead" })));
+        }
         return Promise.resolve(new Response(JSON.stringify({ ok: true, queued: true, threadId: "room-thread" })));
       });
 
@@ -3242,7 +3259,7 @@ describe("restoring the open conversation", () => {
       queueId = "q-behind";
       flushSync(() => dispatch({ type: "sendGroup", groupId: "room-1", text: "second", sendId: "s-2", followUp: "steer" }));
       await settle();
-      expect(steered, "q-refused is still queued ahead of it").toEqual([]);
+      expect(steered, "the server decides that q-behind waits behind q-refused").toEqual(["/api/groups/room-1/queue/q-behind/steer"]);
       expect(seen.pendingQueued["room-thread"]?.map((entry) => entry.queueId)).toEqual(["q-refused", "q-behind"]);
       expect(seen.error).toBeFalsy();
       expect(seen.notice).toMatchObject({ kind: "note", text: expect.stringContaining("ahead of this one"), threadId: "room-thread" });

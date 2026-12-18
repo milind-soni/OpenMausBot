@@ -13,9 +13,11 @@ import {
   restoreChannelMessages,
   restoreHeldChannelQueue,
   resolveHeldReplyTarget,
+  retryHeldChannelQueueRestores,
   settleHeldChannelQueueHead,
   type ChannelQueueItem,
 } from "./channel-queue.ts";
+import * as journal from "./message-db.ts";
 import { chatFollowups, saveChatFollowup } from "./message-db.ts";
 
 describe("channel queue batches", () => {
@@ -203,6 +205,49 @@ describe("channel queue", () => {
     // Leave the shared map clean for the tests that follow.
     for (const item of held!.items) cancelChannelMessage("group-c", item.id);
     expect(_queuedChannelCount("thread-c")).toBe(0);
+  });
+
+  it("keeps one active hold per room thread and leaves a new send waiting behind it", () => {
+    const head = queueChannelMessage("group-collide", "thread-collide", "steer me first");
+    const held = holdChannelQueue("group-collide", "thread-collide", head.id)!;
+    const late = queueChannelMessage("group-collide", "thread-collide", "wait behind the hold");
+
+    expect(holdChannelQueue("group-collide", "thread-collide", late.id)).toBeNull();
+    expect(heldChannelQueueItem("group-collide", "thread-collide", head.id)).toMatchObject({ head: true, item: { id: head.id } });
+    expect(heldChannelQueueItem("group-collide", "thread-collide", late.id)).toBeNull();
+    expect(_queuedChannelCount("thread-collide")).toBe(1);
+    const run = vi.fn();
+    drainChannelMessages(() => false, run);
+    expect(run, "the late send must not drain ahead of the unresolved hold").not.toHaveBeenCalled();
+
+    restoreHeldChannelQueue(held);
+    expect(_queuedChannelCount("thread-collide")).toBe(2);
+    cancelChannelMessage("group-collide", head.id);
+    cancelChannelMessage("group-collide", late.id);
+  });
+
+  it("keeps refused words recoverable when writing pending fails, then restores them without steering again", () => {
+    const head = queueChannelMessage("group-recover", "thread-recover", "head");
+    const tail = queueChannelMessage("group-recover", "thread-recover", "tail");
+    const held = holdChannelQueue("group-recover", "thread-recover", head.id)!;
+    beginHeldChannelQueueSteer(held, [held.items[0]!]);
+    const settle = vi.spyOn(journal, "settleChatFollowups").mockImplementationOnce(() => { throw new Error("disk full"); });
+    try {
+      expect(() => restoreHeldChannelQueue(held, { pending: true, head: [held.items[0]!] })).toThrow("disk full");
+    } finally {
+      settle.mockRestore();
+    }
+    expect(heldChannelQueueItem("group-recover", "thread-recover", head.id)).toMatchObject({ head: true, item: { id: head.id } });
+    expect(_queuedChannelCount("thread-recover")).toBe(0);
+    const late = queueChannelMessage("group-recover", "thread-recover", "late");
+
+    retryHeldChannelQueueRestores();
+    expect(_queuedChannelCount("thread-recover")).toBe(3);
+    expect(chatFollowups("channel").find((row) => row.id === head.id)?.status).toBe("pending");
+    expect(heldChannelQueueItem("group-recover", "thread-recover", head.id)).toBeNull();
+    cancelChannelMessage("group-recover", head.id);
+    cancelChannelMessage("group-recover", tail.id);
+    cancelChannelMessage("group-recover", late.id);
   });
 
   it("refuses to lift the queue when the request names a later item, not the head", () => {

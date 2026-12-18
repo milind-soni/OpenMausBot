@@ -359,6 +359,12 @@ export function cancelledChatFollowup(kind: ChatFollowup["kind"], ownerId: strin
   ).get(kind, ownerId, threadId, sendId));
 }
 
+export function interruptedChatFollowup(kind: ChatFollowup["kind"], ownerId: string, threadId: string, id: string): boolean {
+  return Boolean(prepared(
+    "SELECT 1 FROM chat_followups WHERE kind = ? AND owner_id = ? AND thread_id = ? AND id = ? AND status = 'interrupted'",
+  ).get(kind, ownerId, threadId, id));
+}
+
 const rowToMessage = (row: { json: string }): Message => JSON.parse(row.json) as Message;
 
 export interface ThreadRows {

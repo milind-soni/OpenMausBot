@@ -132,20 +132,27 @@ export function cancelChannelMessage(groupId: string, queueId: string): boolean 
   return false;
 }
 
+export type ChannelQueueDrainResult = "started" | "failed" | "missing";
+
 export interface HeldChannelQueue {
   groupId: string;
   threadId: string;
   items: ChannelQueueItem[];
+  /** Set when a refused steer could not return its words to the live queue; retried without steering again. */
+  recovery?: { pendingIds: string[] | null; warned?: boolean };
 }
 
 /** The entry leaves first, so a room settling meanwhile can never also drain the same words. Only the head group can be
  * lifted, and the caller must either restore the held queue or settle its head group. */
 export function holdChannelQueue(groupId: string, threadId: string, queueId: string): HeldChannelQueue | null {
+  retryHeldChannelQueueRestores();
+  const key = heldQueueKey(groupId, threadId);
+  if (heldQueues.has(key)) return null;
   const entry = queues.get(threadId);
   if (!entry || entry.groupId !== groupId || entry.items[0]?.id !== queueId) return null;
   queues.delete(threadId);
   const held = { groupId, threadId, items: entry.items };
-  heldQueues.set(heldQueueKey(groupId, threadId), held);
+  heldQueues.set(key, held);
   return held;
 }
 
@@ -163,31 +170,54 @@ export function heldChannelQueueItem(
 }
 
 /** The head group is now handed to the engine, so a restart must recover it as interrupted rather than replay it. */
-export function beginHeldChannelQueueSteer(held: HeldChannelQueue): void {
-  const head = headChannelGroup(held.items);
-  settleChatFollowups(head.map((item) => item.id), "dispatching");
+export function beginHeldChannelQueueSteer(
+  held: HeldChannelQueue,
+  headItems: readonly ChannelQueueItem[] = headChannelGroup(held.items),
+): void {
+  settleChatFollowups(headItems.map((item) => item.id), "dispatching");
 }
 
 export function releaseHeldChannelQueue(held: HeldChannelQueue): void {
+  if (held.recovery) return;
   const key = heldQueueKey(held.groupId, held.threadId);
   if (heldQueues.get(key) === held) heldQueues.delete(key);
 }
 
 /** Words queued while the hold was open keep their place behind the restored items. */
-export function restoreHeldChannelQueue(held: HeldChannelQueue, options: { pending?: boolean } = {}): void {
+export function restoreHeldChannelQueue(
+  held: HeldChannelQueue,
+  options: { pending?: boolean; head?: readonly ChannelQueueItem[] } = {},
+): void {
+  const pendingIds = options.pending === true
+    ? (options.head ?? headChannelGroup(held.items)).map((item) => item.id)
+    : held.recovery?.pendingIds ?? null;
   try {
-    if (options.pending) {
-      const head = headChannelGroup(held.items);
-      settleChatFollowups(head.map((item) => item.id), "pending");
-    }
+    if (pendingIds?.length) settleChatFollowups(pendingIds, "pending");
     const existing = queues.get(held.threadId);
     if (existing && existing.groupId !== held.groupId) throw new Error("queued task belongs to another channel");
     queues.set(held.threadId, {
       groupId: held.groupId,
       items: existing ? [...held.items, ...existing.items] : held.items,
     });
-  } finally {
-    releaseHeldChannelQueue(held);
+  } catch (error) {
+    held.recovery = { ...held.recovery, pendingIds };
+    throw error;
+  }
+  delete held.recovery;
+  releaseHeldChannelQueue(held);
+}
+
+/** Retries returning refused words to the live queue after a transient write failure, without steering them again. */
+export function retryHeldChannelQueueRestores(): void {
+  for (const held of heldQueues.values()) {
+    if (!held.recovery) continue;
+    try { restoreHeldChannelQueue(held); }
+    catch (error) {
+      if (!held.recovery?.warned) {
+        console.warn("channel-queue: could not restore held queue", error);
+        if (held.recovery) held.recovery.warned = true;
+      }
+    }
   }
 }
 
@@ -207,11 +237,17 @@ export function resolveHeldReplyTarget<T>(
 }
 
 /** A restart must not replay the steered words as a fresh follow-up. */
-export function settleHeldChannelQueueHead(held: HeldChannelQueue): void {
+export function settleHeldChannelQueueHead(
+  held: HeldChannelQueue,
+  headItems: readonly ChannelQueueItem[] = headChannelGroup(held.items),
+): void {
+  const headIds = headItems.map((item) => item.id);
+  const idSet = new Set(headIds);
+  const rest = held.items.filter((item) => !idSet.has(item.id));
+  let headSettled = false;
   try {
-    const head = headChannelGroup(held.items);
-    const rest = held.items.slice(head.length);
-    settleChatFollowups(head.map((item) => item.id), null);
+    settleChatFollowups(headIds, null);
+    headSettled = true;
     if (rest.length === 0) return;
     const existing = queues.get(held.threadId);
     if (existing && existing.groupId !== held.groupId) throw new Error("queued task belongs to another channel");
@@ -219,6 +255,13 @@ export function settleHeldChannelQueueHead(held: HeldChannelQueue): void {
       groupId: held.groupId,
       items: existing ? [...rest, ...existing.items] : rest,
     });
+    delete held.recovery;
+  } catch (error) {
+    if (headSettled) {
+      held.items = rest;
+      held.recovery = { pendingIds: null };
+    }
+    throw error;
   } finally {
     releaseHeldChannelQueue(held);
   }
@@ -229,7 +272,9 @@ export function drainChannelMessages(
   isWorking: (groupId: string, threadId: string) => boolean,
   run: (input: { groupId: string; threadId: string; items: ChannelQueueItem[] }) => void | Promise<void>,
 ): void {
+  retryHeldChannelQueueRestores();
   for (const [threadId, entry] of queues) {
+    if (heldQueues.has(heldQueueKey(entry.groupId, threadId))) continue;
     if (isWorking(entry.groupId, threadId)) continue;
     if (entry.items.length === 0) {
       queues.delete(threadId);

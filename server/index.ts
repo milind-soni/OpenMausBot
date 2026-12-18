@@ -260,6 +260,7 @@ import {
 import {
   drainChannelMessages,
   restoreChannelMessages,
+  type ChannelQueueDrainResult,
   type ChannelQueueItem,
 } from "./channel-queue.ts"; import { copyRoomPick, pointedResponders, roomPickBots, takeRoomPick, undeliveredPickBots, type RoomPick } from "./room-pointed.ts";
 import {
@@ -10804,17 +10805,21 @@ function startGroupTurn(
   return message;
 }
 
+const QUEUED_CHANNEL_START_FAILURE = "queued channel message could not start";
 let drainingQueuedChannelSends = false, queuedChannelSendsDrainOwed = false;
-function drainQueuedChannelSends(): void {
-  if (!followupsReady) return;
-  if (drainingQueuedChannelSends) { queuedChannelSendsDrainOwed = true; return; }
+function drainQueuedChannelSends(watchThreadId?: string): ChannelQueueDrainResult | undefined {
+  if (!followupsReady) return undefined;
+  if (drainingQueuedChannelSends) { queuedChannelSendsDrainOwed = true; return undefined; }
   drainingQueuedChannelSends = true;
-  try { drainQueuedChannelSendsNow(); } finally {
+  let result: ChannelQueueDrainResult | undefined;
+  try { result = drainQueuedChannelSendsNow(watchThreadId); } finally {
     drainingQueuedChannelSends = false;
     if (queuedChannelSendsDrainOwed) { queuedChannelSendsDrainOwed = false; drainQueuedChannelSends(); }
   }
+  return result;
 }
-function drainQueuedChannelSendsNow(): void {
+function drainQueuedChannelSendsNow(watchThreadId?: string): ChannelQueueDrainResult | undefined {
+  let result: ChannelQueueDrainResult | undefined;
   drainChannelMessages(
     (groupId, threadId) => groupThreadIsWorking(groupId, threadId),
     ({ groupId, threadId, items }) => {
@@ -10822,7 +10827,10 @@ function drainQueuedChannelSendsNow(): void {
       const ownsThread = group?.dm
         ? group.threadId === threadId
         : Boolean(group && store.groupTaskByThread(group.id, threadId));
-      if (!group || !ownsThread) return;
+      if (!group || !ownsThread) {
+        if (threadId === watchThreadId) result = "missing";
+        return;
+      }
       const head = items[0]!;
       const last = items[items.length - 1]!;
       const joined = items.map((item) => item.text).join("\n\n");
@@ -10842,15 +10850,23 @@ function drainQueuedChannelSendsNow(): void {
         store.appendMessage(threadId, {
           role: "bot",
           kind: "activity",
-          tool: failedTurnTool(`queued channel message could not start — ${error instanceof Error ? error.message : String(error)}`),
+          tool: {
+            ...failedTurnTool(`${QUEUED_CHANNEL_START_FAILURE} — ${error instanceof Error ? error.message : String(error)}`),
+            failedQueueIds: items.map((item) => item.id),
+          },
         });
+        try { settleChatFollowups(items.map((item) => item.id), null); }
+        catch (settleError) { console.warn("channel-queue: could not settle reported start failure", settleError); }
+        if (threadId === watchThreadId) result = "failed";
         queueMicrotask(drainQueuedChannelSends);
-        throw error;
+        return;
       }
+      if (threadId === watchThreadId) result = "started";
       queueMicrotask(drainQueuedChannelSends);
       return groupQueues.get(threadId);
     },
   );
+  return result;
 }
 
 function sameCalendarRoster(group: GroupRecord, botIds: readonly string[]): boolean {
@@ -14388,7 +14404,9 @@ for (const row of chatFollowups()) {
   for (const [instanceId, state] of Object.entries(recoveredTask?.handedMessages ?? {})) {
     if (state.session !== undefined) store.setHandedMessages(row.ownerId, row.threadId, instanceId, recordHanded(state, order, [recovered.id]));
   }
-  if (!messages.some((message) => message.queueId === row.id && message.kind === "activity")) {
+  const reportedFailure = row.kind === "channel" && messages.some((message) =>
+    message.kind === "activity" && message.tool?.failedQueueIds?.includes(row.id));
+  if (!reportedFailure && !messages.some((message) => message.queueId === row.id && message.kind === "activity")) {
     store.appendMessage(row.threadId, {
       role: "bot", kind: "activity", queueId: row.id,
       tool: noticeTool("chat.notice.followupInterrupted", undefined, { ok: false }),

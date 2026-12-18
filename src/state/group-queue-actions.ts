@@ -36,12 +36,15 @@ export function steerGroupQueued(
     body: JSON.stringify({ threadId: action.threadId, ...(action.force ? { force: true } : {}) }),
   })
     .then((body) => {
-      if (body?.steered === true && Array.isArray(body.messages) && typeof body.threadId === "string") {
+      if ((body?.steered === true || body?.unconfirmed === true) && Array.isArray(body.messages) && typeof body.threadId === "string") {
         for (const message of body.messages) {
           send.dispatch({ type: "messageAdded", threadId: body.threadId, message });
         }
         for (const queueId of body.queueIds ?? []) {
           send.dispatch({ type: "consumePendingQueued", threadId: body.threadId, queueId });
+        }
+        if (body.unconfirmed === true) {
+          send.notice({ type: "notice", notice: { kind: "note", botName: null, text: t("composer.queued.roomSteerUnconfirmed"), threadId: body.threadId } });
         }
       } else if (body?.queued === true) {
         const key = body.blockedBy === "addressee" ? "composer.queued.roomSteerAddressee"
@@ -50,7 +53,8 @@ export function steerGroupQueued(
               : body.blockedBy === "turn" ? "composer.queued.roomSteerTurn"
                 : body.blockedBy === "ahead" ? "composer.queued.roomSteerAhead"
                   : body.blockedBy === "pending" ? "composer.queued.roomSteerPending"
-                    : body.blockedBy === "interrupted" ? "composer.queued.roomSteerInterrupted" : "composer.queued.roomSteerHeld";
+                    : body.blockedBy === "interrupted" ? "composer.queued.roomSteerInterrupted"
+                      : body.blockedBy === "pointed" ? "composer.queued.roomSteerPointed" : "composer.queued.roomSteerHeld";
         send.notice({ type: "notice", notice: body.blockedBy === "images" ? { kind: "steer-images", botName: null, threadId: body.threadId } : { kind: "note", botName: null, text: t(key), threadId: body.threadId } });
       }
       action.onSettled?.();
