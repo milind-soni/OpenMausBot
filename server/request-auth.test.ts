@@ -16,6 +16,7 @@ import {
   clientBotPatchViolation,
   clientGroupPatchViolation,
   ipcPeer,
+  pairedDeviceBotPatchViolation,
   pairedDeviceGroupPatchViolation,
   isAllowedOrigin,
   isLoopbackHost,
@@ -321,6 +322,19 @@ describe("scopes", () => {
     expect(pairedDeviceGroupPatchViolation({ defaultResponder: { kind: "everyone" } })).toBe("defaultResponder");
     expect(pairedDeviceGroupPatchViolation({ resetAudience: true })).toBe("resetAudience");
     expect(pairedDeviceGroupPatchViolation([])).toBe("body");
+  });
+
+  it("lets the owner's paired phone change a bot's access and settings, never This computer, its tools or chain of command", () => {
+    expect(pairedDeviceBotPatchViolation({
+      cwd: "/tmp", browser: true, recordBrowserSteps: true, xResearch: true, composio: true, connectorScopes: null,
+      computer: "cloud", cloudBackend: "box", visibility: "admins", checkWork: null, memoryModel: null, cacheKeepWarm: null, maxThreads: 2,
+    })).toBeNull();
+    expect(pairedDeviceBotPatchViolation({ computer: null })).toBeNull();
+    expect(pairedDeviceBotPatchViolation({ computer: "local" })).toBe("computer");
+    expect(pairedDeviceBotPatchViolation({ browser: true, toolsOff: ["browser"] })).toBe("toolsOff");
+    expect(pairedDeviceBotPatchViolation({ vpsAlias: "gamma" })).toBe("vpsAlias");
+    expect(pairedDeviceBotPatchViolation({ reportsTo: "bot_other" })).toBe("reportsTo");
+    expect(pairedDeviceBotPatchViolation([])).toBe("body");
   });
 
   it("refuses a session without the admin scope a bot's move into or out of a department", () => {

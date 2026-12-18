@@ -166,6 +166,8 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   // Read-only: no settings, no transcript.
   { method: "GET", path: /^\/api\/bots\/[\w-]+\/overview$/ },
   { method: "GET", path: /^\/api\/bots\/[\w-]+\/memory\/capacity$/ },
+  // Read-only: whether upkeep is on, its last runs' counts and what they learned, and which model it ran on.
+  { method: "GET", path: /^\/api\/bots\/[\w-]+\/memory\/upkeep$/ },
   // The bot's memory, as the owner's Cloud phone has it: the harness keeps every file inside the bot's memory folder,
   // refuses links and checks the hash it was shown. Deleting a file stays on the host.
   { method: "GET", path: /^\/api\/bots\/[\w-]+\/memory$/ },

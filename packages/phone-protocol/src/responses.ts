@@ -16,6 +16,9 @@ export interface CompanionEndpointsSnapshot {
   /** The desktop app's or server's release version (x.y.z, maybe with a suffix); absent from older versions. */
   version?: string;
   e2e?: CompanionE2EDescriptor;
+  /** A desktop's companion only. `botSettings`: its harness takes a bot's access and settings fields from a paired phone
+   * (`PAIRED_DEVICE_BOT_PATCH_FIELDS`), at this level; absent from older versions, which refuse them. */
+  capabilities?: { botSettings?: 1 };
 }
 
 /** A paired phone. A computer's companion sends its whole record; a server or Cloud sends only the first four fields. */

@@ -687,13 +687,19 @@ export function clientBotPatchViolation(body: unknown, ownMausBot = false, teamM
 }
 
 /** What the owner's paired phone may change on a bot, as on their Cloud: its look, whether it is archived, its approval
- * level, backup AIs and MCP servers. Where it runs, its folder, tools and whom it answers to stay on the host. The
- * handler still refuses Custom approval moves and Auto on This computer without the warning confirmed. */
+ * level, backup AIs, MCP servers, what it may use, where it works (never This computer) and in which folder, who sees it,
+ * its checker, memory model and thread limits. Its tools and whom it answers to stay on the host. The handler still checks
+ * each field, and refuses Custom approval moves and Auto on This computer without the warning confirmed. Phones offer
+ * these fields only where the companion says `capabilities.botSettings` (companion/src/proxy.ts): bump it to widen them. */
 const PAIRED_DEVICE_BOT_PATCH_FIELDS: ReadonlySet<string> = new Set([
   ...CLIENT_BOT_PATCH_FIELDS, "hidden", "approvalMode", "acknowledgeLocalAuto", "fallback", "mcpServers",
+  "cwd", "browser", "recordBrowserSteps", "xResearch", "composio", "connectorScopes", "computer", "cloudBackend",
+  "visibility", "checkWork", "memoryModel", "cacheKeepWarm", "maxThreads",
 ]);
 export function pairedDeviceBotPatchViolation(body: unknown): string | null {
   if (!body || typeof body !== "object" || Array.isArray(body)) return "body";
+  // Security: This computer hands a bot the desktop's own screen and keyboard, so it is chosen at the desktop only.
+  if ((body as Record<string, unknown>).computer === "local") return "computer";
   return Object.keys(body).find((key) => !PAIRED_DEVICE_BOT_PATCH_FIELDS.has(key)) ?? null;
 }
 
