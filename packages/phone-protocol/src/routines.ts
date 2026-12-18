@@ -11,6 +11,7 @@ export interface RoutineIntervalWindow {
 }
 
 export type RoutineSchedule =
+  | { type: "event" }
   | RoutineCronSchedule
   | LimitResetSchedule
   | { type: "once"; at: number }
@@ -28,7 +29,7 @@ export type RoutineSchedule =
   };
 
 export type RoutineScheduleInput =
-  | Extract<RoutineSchedule, { type: "once" | "daily" | "cron" }>
+  | Extract<RoutineSchedule, { type: "once" | "daily" | "cron" | "event" }>
   | LimitResetScheduleInput
   | {
     type: "interval";
@@ -92,6 +93,8 @@ export interface RoutineScript {
 
 /** What a routine's script did last, and what it keeps for its next run. */
 export interface RoutineScriptRun {
+  /** A parked script resumes on a matching delivery or its absolute deadline. */
+  resume?: { types: string[]; key?: string; at?: number; token: string; external?: boolean };
   state?: RoutineScriptJson;
   /** Runs that ended without an error. */
   runs: number;

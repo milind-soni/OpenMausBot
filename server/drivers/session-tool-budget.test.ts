@@ -86,12 +86,12 @@ function plan(servers: AcpMcpServer[], recordsDir: string, env: NodeJS.ProcessEn
 }
 
 
-/** The relay gets what the own servers leave at their shortest: all its tools but at most one, in order. wait_until's
- * thread field (thread_idle) took the room its last one had in this session. */
-function expectRelayKeepsAllButOne(lists: Record<string, readonly ListedTool[]>): void {
+/** The relay gets what the own servers leave at their shortest: all its tools but at most two, in order. wait_until's
+ * thread fields (thread_idle, then the other threads it can wait on) and automation_event took the room its last ones had. */
+function expectRelayKeepsAllButTwo(lists: Record<string, readonly ListedTool[]>): void {
   const relayed = lists.composio!.map((tool) => tool.name);
   expect(relayed).toEqual(LISTS.composio!.map((tool) => tool.name).filter((name) => relayed.includes(name)));
-  expect(LISTS.composio!.length - relayed.length).toBeLessThanOrEqual(1);
+  expect(LISTS.composio!.length - relayed.length).toBeLessThanOrEqual(2);
 }
 describe("the session's tool budget over every server", () => {
   const session = [agents, harness("browser"), harness("data"), composio];
@@ -113,7 +113,7 @@ describe("the session's tool budget over every server", () => {
     expect(share).toBeGreaterThanOrEqual(UNKNOWN_LIST_RESERVE);
     const lists = shown(planned);
     for (const [server, tools] of Object.entries(OWN)) expect(lists[server]!.map((tool) => tool.name)).toEqual(tools.map((tool) => tool.name));
-    expectRelayKeepsAllButOne(lists);
+    expectRelayKeepsAllButTwo(lists);
     expect(cliDrops(flat(lists), CLI_DROP_FLOOR)).toEqual([]);
   });
 
@@ -123,7 +123,7 @@ describe("the session's tool budget over every server", () => {
     const { planned } = plan(session, recordsDir);
     const lists = shown(planned);
     for (const [server, tools] of Object.entries(OWN)) expect(lists[server]!.map((tool) => tool.name)).toEqual(tools.map((tool) => tool.name));
-    expectRelayKeepsAllButOne(lists);
+    expectRelayKeepsAllButTwo(lists);
     expect(cliDrops(flat(lists), CLI_DROP_FLOOR)).toEqual([]);
     for (const [server, tools] of Object.entries(lists)) {
       const relayed = new Set(tools.map((tool) => tool.name));
@@ -145,12 +145,12 @@ describe("the session's tool budget over every server", () => {
       const lists = shown(planned);
       expect(lists.workspace!.map((tool) => tool.name)).toEqual(["search_tools", "describe_tool", "call_tool"]);
       for (const [server, tools] of Object.entries(OWN)) expect(lists[server]!.map((tool) => tool.name)).toEqual(tools.map((tool) => tool.name));
-      // The relay gets what the own servers leave. That is all its tools but at most three: the browser's script tool
-      // (about 330 bytes even at its shortest), propose_profile's picture and the home-screen widget tools took the room
-      // the last ones had.
+      // The relay gets what the own servers leave. That is all its tools but at most four: the browser's script tool
+      // (about 330 bytes even at its shortest), propose_profile's picture, the home-screen widget tools and the automation
+      // event tool took the room the last ones had.
       const relayed = lists.composio!.map((tool) => tool.name);
       expect(relayed).toEqual(LISTS.composio!.map((tool) => tool.name).filter((name) => relayed.includes(name)));
-      expect(LISTS.composio!.length - relayed.length).toBeLessThanOrEqual(3);
+      expect(LISTS.composio!.length - relayed.length).toBeLessThanOrEqual(4);
       expect(cliDrops(flat(lists), CLI_DROP_FLOOR)).toEqual([]);
       expect(logged[0]).toBe("[mcp] this session's MCP tools are over the 55000-byte tool budget, so workspace is served through a tool search");
     } finally {

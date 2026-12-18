@@ -1089,6 +1089,7 @@
   "chat.openProfile": "Відкрити профіль агента",
   "chat.openProfileAria": "Відкрити профіль {name}",
   "chat.showConversations": "Показати розмови з {name}",
+  "chat.markDone": "Позначити як виконане",
   "chat.find": "Знайти в розмові",
   "chat.findShortcut": "Знайти в розмові (⌘F)",
   "chat.stop": "Стоп",
@@ -3370,6 +3371,8 @@
   "connect.copy": "Копіювати",
   "connect.copied": "Скопійовано",
   "rail.hide": "Сховати ваші комп'ютери",
+  "viewHistory.back": "Назад",
+  "viewHistory.forward": "Вперед",
   "rail.show": "Показати ваші комп'ютери",
   "rail.showSub": "Значок для кожного місця, де живуть ваші боти, ліворуч у застосунку.",
   "settings.windowFrame.title": "Рамка вікна",
@@ -5161,6 +5164,7 @@
   "native.placeMove.relay.unchecked": "{place} повідомляє, що {bot} живе на {other}, але зараз це не перевірити. Нічого не перенесено; спробуйте знову, коли {other} буде доступний.",
   "native.placeMove.unreachableHere": "OpenMausBot на цьому комп'ютері не відповідає. Перенесення продовжиться, коли він відповість.",
   "officeNetwork.title": "Офісна мережа",
+  "shortcuts.view-history": "Назад / вперед туди, де ви були",
   "native.sshLaunch.connecting": "Під'єднання до {name}…",
   "native.sshLaunch.fellBack": "{reason} Поки що ви на «Цей комп'ютер». Коли {name} знову відповість, застосунок повернеться до нього.",
   "native.sshLaunch.stay": "Залишитися на «Цей комп'ютер»",
@@ -5343,5 +5347,6 @@
   "point.recording.step.pointHere": "Вказано сюди",
   "native.point.stopRecording": "Зупинити",
   "point.chip.area": "Область",
+  "handoff.captchaWarning": "Якщо сайт заблокував доступ, не повторюйте спробу. Блокування може також торкнутися інших пристроїв у цій мережі.",
   "native.menu.pointAt": "Вказати на щось"
 }

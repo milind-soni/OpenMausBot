@@ -177,6 +177,28 @@ describe("live events supervisor", () => {
     }
   });
 
+  it.each([true, false])("sends a sleeping Cloud nothing for hours with the page open and idle (seen: %s)", (seen) => {
+    const test = harness({ now: 1_000 });
+    const stop = openLiveEvents({ onFrame: vi.fn(), onSnapshotRequired: async () => true, staleMs: 45_000 }, test.platform);
+    try {
+      test.sources[0].message({ kind: "power", state: "sleeping" });
+      test.setVisible(seen);
+      // Hours go by; the network drops and comes back; nobody touches the page.
+      for (let minute = 0; minute < 6 * 60; minute++) {
+        test.setNow(1_000 + (minute + 1) * 60_000);
+        vi.advanceTimersByTime(60_000);
+      }
+      test.setOnline(false);
+      test.windowTarget.emit("offline");
+      test.setOnline(true);
+      test.windowTarget.emit("online");
+      vi.advanceTimersByTime(60 * 60_000);
+      expect(test.sources).toHaveLength(1);
+    } finally {
+      stop();
+    }
+  });
+
   it("uses data pings as liveness without forwarding them", () => {
     const test = harness();
     const onFrame = vi.fn();

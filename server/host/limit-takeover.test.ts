@@ -298,6 +298,169 @@ describe("a model's own limit", () => {
     expect(instance.modelHeld(on("claude", "claude-sonnet-5"))).toBeNull();
   });
 
+  it("keeps the model held when the turn that ends on it was stopped, and frees it when one works", () => {
+    const { instance } = takeover();
+    const model = on("claude", "claude-opus-5-5");
+    const completed = (stopReason?: string) => ({ eventId: "e2", provider: "claudeAgent", createdAt: new Date(NOW).toISOString(), threadId: "t1",
+      type: "turn.completed", ok: true, ...(stopReason ? { stopReason } : {}) }) as RuntimeEvent;
+    instance.noteRuntimeEvent("kai", model, error("model", NOW + 2 * HOUR));
+    instance.noteRuntimeEvent("kai", model, completed("cancelled"));
+    expect(instance.modelHeld(model), "a stopped turn says nothing about the limit").not.toBeNull();
+    instance.noteRuntimeEvent("kai", model, completed("end_turn"));
+    expect(instance.modelHeld(model)).toBeNull();
+  });
+
+  it("keeps a reset it named when a later refusal names none", () => {
+    const { instance } = takeover();
+    const model = on("claude", "claude-opus-5-5");
+    instance.noteRuntimeEvent("kai", model, error("model", NOW + 2 * HOUR));
+    instance.noteRuntimeEvent("kai", model, error("model"));
+    expect(instance.modelHeld(model)).toEqual({ until: NOW + 2 * HOUR, resetsAt: NOW + 2 * HOUR, scope: "model" });
+  });
+
+  it("holds a model again from a later refusal that names no reset, inside the reset it kept", () => {
+    const { instance, now } = takeover();
+    const model = on("claude", "claude-opus-5-5");
+    instance.noteRuntimeEvent("kai", model, error("model", NOW + 24 * HOUR));
+    expect(instance.modelHeld(model)).toEqual({ until: NOW + MODEL_HOLD_MS, resetsAt: NOW + 24 * HOUR, scope: "model" });
+    now.at = NOW + MODEL_HOLD_MS - 60_000;
+    instance.noteRuntimeEvent("kai", model, error("model"));
+    expect(instance.modelHeld(model), "an hour more from the later refusal, and the named reset kept")
+      .toEqual({ until: NOW + MODEL_HOLD_MS + UNNAMED_LIMIT_MS - 60_000, resetsAt: NOW + 24 * HOUR, scope: "model" });
+  });
+
+  it("frees every id one refusal held once a turn on any of them works", () => {
+    const { instance } = takeover();
+    const agentDefault = on("codex", "agent-default");
+    const resolved = on("codex", "gpt-6");
+    instance.holdModel(on("claude", "claude-sonnet-5"), "credits");
+    instance.noteRuntimeEvent("kai", agentDefault,
+      { ...error("model", NOW + 2 * HOUR), limitModels: ["gpt-6", "agent-default"] } as RuntimeEvent);
+    expect(instance.modelHeld(agentDefault)).toEqual({ until: NOW + 2 * HOUR, resetsAt: NOW + 2 * HOUR, scope: "model" });
+    instance.worked("kai", resolved);
+    expect(instance.modelHeld(agentDefault), "the default runs the model that worked").toBeNull();
+    expect(instance.modelHeld(on("claude", "claude-sonnet-5")), "another AI's own hold is untouched").not.toBeNull();
+  });
+
+  it("frees only the ids one refusal held, not another model's own hold that names the same reset", () => {
+    const { instance } = takeover();
+    const opus = on("claude", "claude-opus-5-5");
+    const sonnet = on("claude", "claude-sonnet-5");
+    instance.noteRuntimeEvent("kai", opus, error("model", NOW + 2 * HOUR));
+    instance.noteRuntimeEvent("kai", sonnet, error("model", NOW + 2 * HOUR));
+    expect(instance.modelHeld(sonnet)).toEqual({ until: NOW + 2 * HOUR, resetsAt: NOW + 2 * HOUR, scope: "model" });
+    instance.worked("kai", opus);
+    expect(instance.modelHeld(opus)).toBeNull();
+    expect(instance.modelHeld(sonnet), "its own refusal still holds it").not.toBeNull();
+  });
+
+  it("frees one refusal's ids together though a later refusal moved one of their deadlines", () => {
+    const { instance, now } = takeover();
+    const agentDefault = on("codex", "agent-default");
+    const resolved = on("codex", "gpt-6");
+    instance.noteRuntimeEvent("kai", agentDefault,
+      { ...error("model"), limitModels: ["gpt-6", "agent-default"] } as RuntimeEvent);
+    now.at = NOW + 30 * 60_000;
+    instance.noteRuntimeEvent("kai", resolved, error("model", NOW + 3 * HOUR));
+    expect(instance.modelHeld(resolved)).toEqual({ until: NOW + 3 * HOUR, resetsAt: NOW + 3 * HOUR, scope: "model" });
+    expect(instance.modelHeld(agentDefault), "the earlier refusal's deadline").toEqual({ until: NOW + UNNAMED_LIMIT_MS, scope: "model" });
+    instance.worked("kai", resolved);
+    expect(instance.modelHeld(agentDefault), "the default runs the model that worked").toBeNull();
+  });
+
+  it("frees a model still held once a turn on the id whose own hour ran out works", () => {
+    const { instance, now } = takeover();
+    const agentDefault = on("codex", "agent-default");
+    const resolved = on("codex", "gpt-6");
+    instance.noteRuntimeEvent("kai", agentDefault,
+      { ...error("model"), limitModels: ["gpt-6", "agent-default"] } as RuntimeEvent);
+    now.at = NOW + 30 * 60_000;
+    instance.noteRuntimeEvent("kai", resolved, error("model", NOW + 3 * HOUR));
+    now.at = NOW + UNNAMED_LIMIT_MS + 60_000;
+    expect(instance.modelHeld(agentDefault), "the default's own hour ran out").toBeNull();
+    instance.worked("kai", agentDefault);
+    expect(instance.modelHeld(resolved), "the default runs the model that worked").toBeNull();
+  });
+
+  it("keeps a refusal's ids together through a restart, so a turn on one that ran out frees the other", () => {
+    const dir = freshDir();
+    const at = { now: NOW };
+    const agentDefault = on("codex", "agent-default");
+    const resolved = on("codex", "gpt-6");
+    const before = takeover({ now: () => at.now }, dir);
+    before.instance.noteRuntimeEvent("kai", agentDefault,
+      { ...error("model"), limitModels: ["gpt-6", "agent-default"] } as RuntimeEvent);
+    at.now = NOW + 30 * 60_000;
+    before.instance.noteRuntimeEvent("kai", resolved, error("model", NOW + 3 * HOUR));
+    at.now = NOW + UNNAMED_LIMIT_MS + 60_000;
+    const { instance } = takeover({ now: () => at.now }, dir);
+    expect(instance.modelHeld(agentDefault), "the default's own hour ran out").toBeNull();
+    instance.worked("kai", agentDefault);
+    expect(instance.modelHeld(resolved), "the default runs the model that worked").toBeNull();
+  });
+
+  it("sends a conversation moved off a model back at its next turn once a turn on that model works", () => {
+    const backup = on("claude", "claude-opus-5-5");
+    const model = on("codex", "gpt-6");
+    let failovers: LimitFailovers | null = null;
+    const { instance, now } = takeover({ released: (engine, model, until) => { failovers?.recoverHold(engine, until, model); } });
+    failovers = new LimitFailovers({
+      file: join(freshDir(), "limit-failovers.json"), now: () => now.at, blockedUntil: () => null,
+      threadModel: () => backup, switchBack: () => true, note: () => {}, engineName: (id) => NAMES[id] ?? id,
+    });
+    failovers.record({ botId: "kai", threadId: "t1", from: model, to: backup, resetsAt: null, at: now.at });
+    instance.noteRuntimeEvent("kai", model, error("model"));
+    now.at = NOW + 10 * 60_000;
+    expect(failovers.restore("kai", "t1"), "waiting out the hour the refusal named none for").toBe(false);
+    instance.noteRuntimeEvent("kai", model, { eventId: "e2", provider: "codex", createdAt: new Date(now.at).toISOString(), threadId: "t1", type: "turn.completed", ok: true } as RuntimeEvent);
+    expect(failovers.restore("kai", "t1"), "the model worked, so it goes back now").toBe(true);
+  });
+
+  it("sends a conversation back when a turn on its model works, though it moved off that model after the refusal", () => {
+    const backup = on("claude", "claude-opus-5-5");
+    const model = on("codex", "gpt-6");
+    let failovers: LimitFailovers | null = null;
+    const { instance, now } = takeover({ released: (engine, freed, until) => { failovers?.recoverHold(engine, until, freed); } });
+    failovers = new LimitFailovers({
+      file: join(freshDir(), "limit-failovers.json"), now: () => now.at, blockedUntil: () => null,
+      threadModel: () => backup, switchBack: () => true, note: () => {}, engineName: (id) => NAMES[id] ?? id,
+    });
+    instance.noteRuntimeEvent("kai", model, error("model"));
+    now.at = NOW + 5 * 60_000;
+    failovers.record({ botId: "kai", threadId: "t1", from: model, to: backup, resetsAt: null, at: now.at });
+    now.at = NOW + 10 * 60_000;
+    expect(failovers.restore("kai", "t1"), "the hour it waits is counted from the move").toBe(false);
+    instance.noteRuntimeEvent("kai", model, { eventId: "e2", provider: "codex", createdAt: new Date(now.at).toISOString(), threadId: "t1", type: "turn.completed", ok: true } as RuntimeEvent);
+    expect(failovers.restore("kai", "t1"), "the model worked, so it goes back now").toBe(true);
+  });
+
+  it("holds a model refused again after its old group ran out, though the other id of that group works", () => {
+    const { instance, now } = takeover();
+    const agentDefault = on("codex", "agent-default");
+    const resolved = on("codex", "gpt-6");
+    instance.noteRuntimeEvent("kai", agentDefault,
+      { ...error("model"), limitModels: ["gpt-6", "agent-default"] } as RuntimeEvent);
+    now.at = NOW + UNNAMED_LIMIT_MS + 60_000;
+    instance.noteRuntimeEvent("kai", resolved, error("model", NOW + 3 * UNNAMED_LIMIT_MS));
+    instance.worked("kai", agentDefault);
+    expect(instance.modelHeld(resolved), "the refusal after the old stretch still holds it").not.toBeNull();
+  });
+
+  it("tells again when an id one refusal held refuses after a turn on another of them worked", () => {
+    const { instance } = takeover();
+    const agentDefault = on("codex", "agent-default");
+    const resolved = on("codex", "gpt-6");
+    instance.noteRuntimeEvent("kai", agentDefault,
+      { ...error("model", NOW + 2 * HOUR), limitModels: ["gpt-6", "agent-default"] } as RuntimeEvent);
+    expect(instance.tell(KAI, agentDefault, { scope: "model", resetsAt: NOW + 2 * HOUR, backup: resolved })).not.toBeNull();
+    expect(instance.firstIncident("kai", agentDefault, "model", NOW + 2 * HOUR)).toBe(true);
+    expect(instance.tell(KAI, agentDefault, { scope: "model", resetsAt: NOW + 2 * HOUR, backup: resolved }), "once for the stretch").toBeNull();
+    instance.worked("kai", resolved);
+    expect(instance.tell(KAI, agentDefault, { scope: "model", resetsAt: NOW + 2 * HOUR, backup: resolved }), "a new stretch once a turn on the allowance worked")
+      .not.toBeNull();
+    expect(instance.firstIncident("kai", agentDefault, "model", NOW + 2 * HOUR)).toBe(true);
+  });
+
   it("holds every model one shared allowance covers", () => {
     const { instance } = takeover();
     instance.noteRuntimeEvent("kai", on("claude", "claude-opus-5-5"),

@@ -91,8 +91,8 @@ export interface TurnImageInput {
   path: string;
   mime: "image/png" | "image/jpeg" | "image/gif" | "image/webp";
   bytes: number;
-  /** Set on a frame sampled from an attached video, so a content-type router can tell it apart from a person's own picture. */
-  source?: "video-frame";
+  /** Distinguishes sampled video frames and images from earlier messages from a newly attached picture. */
+  source?: "video-frame" | "replay";
 }
 
 /** A video already admitted to the private attachment store; a driver with `nativeImageInput` gets it as the clip within its `nativeVideoBytes`. Otherwise, best effort, a driver with `nativeImageInput` gets TurnImageInput frames when the turn has image slots left and ffprobe and ffmpeg can sample it, and none when they can't. */
@@ -150,7 +150,7 @@ export interface SendTurnInput {
   linkLimited?: true;
   /** Why this turn is confined, in the owner's words, for a refusal to end with. */
   confinedWhy?: string;
-  /** Images for this user turn only; kept out of replay transcripts. */
+  /** Images to send, including any earlier images marked as replay. */
   images?: TurnImageInput[];
   /** Video clips for this user turn only, sent as they are; set only for a driver with `capabilities.nativeVideoBytes`. */
   videos?: TurnVideoInput[];
