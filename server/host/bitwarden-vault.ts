@@ -11,7 +11,7 @@ import type { VaultProviderFailure } from "../onepassword.ts";
 import { parseTotpKey, totpCode } from "../totp.ts";
 import type { LinkedItem, LinkedValue, VaultProvider } from "../vault/providers.ts";
 import { BitwardenCliUnavailable, bitwardenRunner, forgetBitwardenAppData, installBitwardenCli, type BwResult, type BwRun } from "./bitwarden-cli.ts";
-import { bitwardenItemMatches, bitwardenLoginDisposition, bitwardenLoginPlaces, bitwardenPlaceForPage, bitwardenUriRules, type BitwardenLoginDisposition, type BitwardenUriRule } from "./bitwarden-uri-match.ts";
+import { bitwardenItemMatches, bitwardenLoginDisposition, bitwardenLoginPlaces, bitwardenPlaceForPage, bitwardenUriRules, type BitwardenLoginDisposition, type BitwardenUriPlace, type BitwardenUriRule } from "./bitwarden-uri-match.ts";
 
 const ID_PREFIX = "bitwarden:";
 const STALE_MS = 10 * 60_000;
@@ -133,11 +133,12 @@ function entryOf(item: BwItem): ItemEntry {
 /** Whether the item's name alone reads something: a Secure Note's text, or a custom field. */
 const listedAsSecret = (entry: ItemEntry) => (entry.type === SECURE_NOTE && entry.has.notes) || entry.main !== undefined;
 
-type ListPriority = "primary" | "unplacedLogin" | "other";
+type ListPriority = "primary" | "unplacedLogin" | "matchingLogin" | "other";
 
-function listPriority(disposition: BitwardenLoginDisposition, entry: ItemEntry): ListPriority {
-  if (disposition === "login" || listedAsSecret(entry)) return "primary";
+function listPriority(disposition: BitwardenLoginDisposition, hasPlaces: boolean, entry: ItemEntry): ListPriority {
+  if ((disposition === "login" && hasPlaces) || listedAsSecret(entry)) return "primary";
   if (disposition === "unplaced") return "unplacedLogin";
+  if (disposition === "login") return "matchingLogin";
   return "other";
 }
 
@@ -180,6 +181,8 @@ export class BitwardenLogins implements VaultProvider {
   private account: string | undefined;
   private logins: LoginEntry[] = [];
   private entries = new Map<string, ItemEntry>();
+  private allEntries = new Map<string, ItemEntry>();
+  private knownIds = new Set<string>();
   private ambiguousNames = new Set<string>();
   /** Logins that filled no site — an empty or non-http(s) URI list — so they list as secrets, not nowhere. */
   private unplaced = new Set<string>();
@@ -202,10 +205,12 @@ export class BitwardenLogins implements VaultProvider {
     const credentials = this.credentials();
     if (!credentials) return { connected: false };
     const items = this.logins.filter((entry) => entry.listed).length + this.listedSecrets().length;
+    const loading = this.refreshedAt === null && !this.error && this.refreshing !== null;
     return {
       connected: true, server: hostOf(credentials.serverUrl), ...(this.account ? { account: this.account } : {}),
       items,
-      ...(items === 0 && !this.error && this.emptySummary ? { empty: this.emptySummary } : {}),
+      ...(loading ? { loading: true } : {}),
+      ...(items === 0 && !loading && !this.error && this.emptySummary ? { empty: this.emptySummary } : {}),
       ...(this.error ? { error: this.error.message } : {}),
     };
   }
@@ -259,6 +264,8 @@ export class BitwardenLogins implements VaultProvider {
     this.account = undefined;
     this.logins = [];
     this.entries = new Map();
+    this.allEntries = new Map();
+    this.knownIds = new Set();
     this.ambiguousNames = new Set();
     this.unplaced = new Set();
     this.refreshedAt = null;
@@ -297,14 +304,19 @@ export class BitwardenLogins implements VaultProvider {
       }
       const active = (listed as BwItem[]).filter((item) => !item.deletedDate);
       let hiddenPasswords = 0;
-      const buckets: Record<ListPriority, Array<{ item: BwItem; entry: ItemEntry; rules: BitwardenUriRule[]; disposition: BitwardenLoginDisposition }>> = {
+      const knownIds = new Set<string>();
+      const allEntries = new Map<string, ItemEntry>();
+      const buckets: Record<ListPriority, Array<{ item: BwItem; entry: ItemEntry; rules: BitwardenUriRule[]; disposition: BitwardenLoginDisposition; places: BitwardenUriPlace[] }>> = {
         primary: [],
         unplacedLogin: [],
+        matchingLogin: [],
         other: [],
       };
       for (const item of active) {
+        knownIds.add(item.id);
         if (item.type !== LOGIN && item.type !== SECURE_NOTE) continue;
         const entry = entryOf(item);
+        allEntries.set(item.id, entry);
         let rules: BitwardenUriRule[] = [];
         let disposition: BitwardenLoginDisposition = "skip";
         if (item.type === LOGIN) {
@@ -314,9 +326,10 @@ export class BitwardenLogins implements VaultProvider {
             disposition = bitwardenLoginDisposition(rules);
           }
         }
-        buckets[listPriority(disposition, entry)].push({ item, entry, rules, disposition });
+        const places = disposition === "login" ? bitwardenLoginPlaces(rules) : [];
+        buckets[listPriority(disposition, places.length > 0, entry)].push({ item, entry, rules, disposition, places });
       }
-      const ordered = [...buckets.primary, ...buckets.unplacedLogin, ...buckets.other];
+      const ordered = [...buckets.primary, ...buckets.unplacedLogin, ...buckets.matchingLogin, ...buckets.other];
       const nameCounts = new Map<string, number>();
       for (const { entry } of ordered) nameCounts.set(nameKey(entry.name), (nameCounts.get(nameKey(entry.name)) ?? 0) + 1);
       const ambiguousNames = new Set<string>();
@@ -324,14 +337,13 @@ export class BitwardenLogins implements VaultProvider {
       const logins: LoginEntry[] = [];
       const entries = new Map<string, ItemEntry>();
       const unplaced = new Set<string>();
-      for (const { item, entry, rules, disposition } of ordered.slice(0, MAX_ITEMS)) {
+      for (const { item, entry, rules, disposition, places } of ordered.slice(0, MAX_ITEMS)) {
         entries.set(item.id, entry);
         if (item.type !== LOGIN || !item.login?.password) continue;
         if (disposition === "unplaced") { unplaced.add(item.id); continue; }
         if (disposition !== "login") continue;
         const username = item.login.username ?? "";
         const hasTotp = Boolean(parseTotpKey(item.login.totp));
-        const places = bitwardenLoginPlaces(rules);
         if (places.length === 0) {
           // A secret of this item is `bitwarden:<item id>`, so a login with no host keeps a suffix.
           logins.push({ id: `${ID_PREFIX}${item.id}:uri`, itemId: item.id, site: "", hosts: [], exactHost: true, username, hasTotp, uris: rules, listed: false });
@@ -344,6 +356,8 @@ export class BitwardenLogins implements VaultProvider {
       if (stale()) return this.status();
       this.logins = logins.sort((a, b) => a.site.localeCompare(b.site) || a.username.localeCompare(b.username));
       this.entries = entries;
+      this.allEntries = allEntries;
+      this.knownIds = knownIds;
       this.unplaced = unplaced;
       this.ambiguousNames = ambiguousNames;
       if (this.session?.credentials === credentialKey(credentials) && this.session.hasAccount) this.account = this.session.account;
@@ -531,11 +545,16 @@ export class BitwardenLogins implements VaultProvider {
   resolve(reference: string): { secret: LinkedSecret; field: string } | null {
     const ref = this.credentials() ? parseBitwardenReference(reference) : null;
     if (!ref) return null;
-    const all = [...this.entries.values()];
-    const byId = all.filter((entry) => entry.itemId === ref.item);
-    const found = byId.length ? byId : (this.ambiguousNames.has(nameKey(ref.item)) ? [] : all.filter((entry) => sameText(entry.name, ref.item)));
-    if (found.length !== 1) return null;
-    const entry = found[0]!;
+    const byId = this.allEntries.get(ref.item);
+    let entry: ItemEntry | undefined;
+    if (byId) entry = byId;
+    else if (this.knownIds.has(ref.item) || this.ambiguousNames.has(nameKey(ref.item))) return null;
+    else {
+      const matches = [...this.allEntries.values()].filter((candidate) => sameText(candidate.name, ref.item));
+      if (matches.length !== 1) return null;
+      entry = matches[0];
+    }
+    if (!entry) return null;
     const asked = ref.field ?? (entry.type === LOGIN ? "password" : "notes");
     const builtIn = BUILT_IN.find((one) => sameText(one, asked));
     if (builtIn) return entry.has[builtIn] ? { secret: this.secretOf(entry), field: builtIn } : null;
@@ -551,7 +570,7 @@ export class BitwardenLogins implements VaultProvider {
       return { password: item.login.password, totp: parseTotpKey(item.login.totp) };
     }
     const id = itemId.startsWith(ID_PREFIX) ? itemId.slice(ID_PREFIX.length) : "";
-    const entry = this.entries.get(id);
+    const entry = this.allEntries.get(id);
     if (!entry) return {};
     const item = await this.item(id);
     const value = item ? valueOf(item, entry, field, this.now()) : undefined;
@@ -560,7 +579,7 @@ export class BitwardenLogins implements VaultProvider {
 
   markUsed(id: string): void {
     const itemId = this.logins.find((entry) => entry.id === id)?.itemId ?? (id.startsWith(ID_PREFIX) ? id.slice(ID_PREFIX.length) : "");
-    if (this.entries.has(itemId)) this.lastUsed.set(itemId, this.now());
+    if (this.allEntries.has(itemId)) this.lastUsed.set(itemId, this.now());
   }
 }
 

@@ -360,21 +360,33 @@ describe("Bitwarden through its command line tool", () => {
     expect(vault.items()).toEqual([]);
   });
 
-  it("reads host:port URIs, ignores trashed items, and keeps website logins and listed secrets ahead of MAX_ITEMS filler", async () => {
+  it("prioritizes website logins and listed secrets ahead of MAX_ITEMS filler, keeps explicit Host host:port URIs scoped, and keeps default host:port unplaced", async () => {
     const filler: FakeBwItem[] = Array.from({ length: 1005 }, (_, i) => ({
       id: `i-filler-${i}`, name: `Filler ${i}`, type: 1 as const, login: { password: "fake-filler-password" },
     }));
     const items: Array<FakeBwItem & { deletedDate?: string | null }> = [
       ...filler,
       { id: "i-deleted", name: "Deleted", type: 1, deletedDate: "2026-11-20T00:00:00Z", login: { uris: [{ uri: "https://deleted.example.test" }], password: "fake-deleted-password" } },
-      { id: "i-port", name: "App", type: 1, login: { uris: [null as unknown as { uri: string }, { uri: "app.example.com:8443/login" }], username: "port-user", password: "fake-port-password" } },
+      { id: "i-port", name: "App", type: 1, login: { uris: [null as unknown as { uri: string }, { uri: "app.example.com:8443/login", match: 1 }], username: "port-user", password: "fake-port-password" } },
+      { id: "i-default-port", name: "Default Port", type: 1, login: { uris: [{ uri: "app.example.com:8443/login" }], username: "default-port-user", password: "fake-default-port-password" } },
       { id: "i-secret-note", name: "Deploy key", type: 2, notes: "fake-deploy-secret" },
     ];
     const fake = fakeBw({ ...CREDENTIALS, email: "bot@acme.test", items });
     const vault = new BitwardenLogins({ credentials: () => CREDENTIALS, run: fake.run });
     expect(await vault.refresh(CREDENTIALS)).toEqual({ connected: true, server: "vault.bitwarden.com", account: "bot@acme.test", items: 1000 });
-    expect(linkedSites(vault, "pepper")).toEqual([{ site: "example.com", hosts: ["app.example.com"], exactHost: false, username: "port-user" }]);
+    expect(linkedSites(vault, "pepper")).toEqual([{ site: "example.com", hosts: ["app.example.com"], exactHost: true, username: "port-user" }]);
+    expect(usernamesOn(vault, "https://app.example.com:8443/login")).toEqual(["port-user"]);
+    expect(usernamesOn(vault, "https://other.example.com:8443/")).toEqual([]);
+    expect(usernamesOn(vault, "https://app.example.com:9000/")).toEqual([]);
     expect(linkedSecrets(vault).some((secret) => secret.name === "Deploy key")).toBe(true);
+    expect(linkedSites(vault, "pepper").some((site) => site.username === "default-port-user")).toBe(false);
+
+    const defaultPortVault = await vaultOf([
+      { id: "i-default-port", name: "Default Port", type: 1, login: { uris: [{ uri: "app.example.com:8443/login" }], username: "default-port-user", password: "fake-default-port-password" } },
+    ]);
+    expect(linkedSites(defaultPortVault, "pepper")).toEqual([]);
+    expect(usernamesOn(defaultPortVault, "https://other.example.com/")).toEqual([]);
+    expect(linkedSecrets(defaultPortVault).map((secret) => secret.name)).toContain("Default Port");
   });
 
   it("explains why a connected vault lists 0 items, and never silently turns malformed CLI output into 0 items", async () => {
@@ -776,5 +788,63 @@ describe("Bitwarden through its command line tool", () => {
     const switched = await switchVault.refresh(nextCreds);
     expect(switched).toEqual({ connected: true, server: "vault.bitwarden.com", items: 5 });
     expect(switched.account).toBeUndefined();
+  });
+
+  it("resolves and reads ID references beyond MAX_ITEMS and never retargets an unreadable item ID by name", async () => {
+    const capFiller: FakeBwItem[] = Array.from({ length: 1005 }, (_, i) => ({
+      id: `i-fill-${i}`, name: `Fill ${i}`, type: 1 as const, login: { uris: [{ uri: `https://fill-${i}.example.test` }], password: "fake-fill-password" },
+    }));
+    const cardItem = { id: "i-card-1", name: "Corporate Card", type: 3 } as unknown as FakeBwItem;
+    const collidingLogin: FakeBwItem = {
+      id: "i-collider", name: "i-card-1", type: 1, login: { uris: [{ uri: "https://collider.example.test`".replace("`", "") }], password: "wrong-target-password" },
+    };
+    const displacedItem: FakeBwItem = {
+      id: "i-late-secret", name: "Late Secret", type: 1, login: { password: "late-secret-password" },
+    };
+    const items = [...capFiller, cardItem, collidingLogin, displacedItem];
+    const fake = fakeBw({ ...CREDENTIALS, email: "bot@acme.test", items });
+    const vault = new BitwardenLogins({ credentials: () => CREDENTIALS, run: fake.run });
+    await vault.refresh(CREDENTIALS);
+    expect(vault.items().length).toBeLessThanOrEqual(1000);
+    expect(findLinkedSecret([vault], "bw://i-card-1/password", "pepper")).toBeNull();
+    expect(await readLinkedSecret(findLinkedSecret([vault], "bw://i-late-secret/password", "pepper")!)).toBe("late-secret-password");
+  });
+
+  it("keeps regex-only logins behind website rows and listed secrets under MAX_ITEMS", async () => {
+    const regexLogins: FakeBwItem[] = Array.from({ length: 1005 }, (_, i) => ({
+      id: `i-regex-${i}`, name: `Regex ${i}`, type: 1 as const, login: { uris: [{ uri: `^https://r${i}\\.example\\.test/`, match: 4 }], password: "regex-password" },
+    }));
+    const websiteLogin: FakeBwItem = {
+      id: "i-web-after", name: "Web App", type: 1, login: { uris: [{ uri: "https://webapp.example.test" }], username: "web", password: "web-password" },
+    };
+    const secretNote: FakeBwItem = { id: "i-note-after", name: "Important Note", type: 2, notes: "note-secret" };
+    const fake = fakeBw({ ...CREDENTIALS, email: "bot@acme.test", items: [...regexLogins, websiteLogin, secretNote] });
+    const vault = new BitwardenLogins({ credentials: () => CREDENTIALS, run: fake.run });
+    expect(await vault.refresh(CREDENTIALS)).toEqual({ connected: true, server: "vault.bitwarden.com", account: "bot@acme.test", items: 2 });
+    expect(linkedSites(vault, "pepper")).toEqual([{ site: "example.test", hosts: ["webapp.example.test"], exactHost: false, username: "web" }]);
+    expect(linkedSecrets(vault).map((s) => s.name)).toContain("Important Note");
+  });
+
+  it("reports loading during a cold vault refresh and delivers the empty summary once finished", async () => {
+    let releaseList!: () => void;
+    let onList!: () => void;
+    const listStarted = new Promise<void>((resolve) => { onList = resolve; });
+    const listGate = new Promise<void>((resolve) => { releaseList = resolve; });
+    const coldVault = new BitwardenLogins({
+      credentials: () => CREDENTIALS,
+      run: async (args) => {
+        if (args[0] === "status") return { code: 0, stdout: JSON.stringify({ status: "unlocked", userEmail: "bot@acme.test" }), stderr: "", timedOut: false };
+        if (args[0] === "unlock") return { code: 0, stdout: "cold-session", stderr: "", timedOut: false };
+        if (args[0] === "sync") return { code: 0, stdout: "Syncing complete.", stderr: "", timedOut: false };
+        if (args[0] === "list") { onList(); await listGate; return { code: 0, stdout: JSON.stringify([]), stderr: "", timedOut: false }; }
+        return { code: 0, stdout: "", stderr: "", timedOut: false };
+      },
+    });
+    const pending = coldVault.fresh();
+    await listStarted;
+    expect(coldVault.status()).toEqual({ connected: true, server: "vault.bitwarden.com", items: 0, loading: true });
+    releaseList();
+    await pending;
+    expect(coldVault.status()).toEqual({ connected: true, server: "vault.bitwarden.com", account: "bot@acme.test", items: 0, empty: { total: 0, hiddenPasswords: 0 } });
   });
 });

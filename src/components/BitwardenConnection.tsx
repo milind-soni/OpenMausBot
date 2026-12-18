@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Loader2 } from "lucide-react";
 
 import { BITWARDEN_SERVERS, type BitwardenEmptySummary, type BitwardenStatus } from "../../shared/logins";
@@ -36,6 +36,18 @@ export function BitwardenConnection({ status, disabled, team, onChange }: {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState<"connect" | "refresh" | "disconnect" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+  useEffect(() => {
+    if (!status.connected || !status.loading) return;
+    let cancelled = false;
+    void refreshBitwarden()
+      .then((next) => { if (!cancelled) return onChangeRef.current(next); })
+      .catch((cause) => {
+        if (!cancelled) setError(cause instanceof Error && cause.message ? cause.message : t("settings.vault.bitwarden.error"));
+      });
+    return () => { cancelled = true; };
+  }, [status.connected, status.loading]);
   const forget = () => { setClientId(""); setClientSecret(""); setPassword(""); };
   const run = async (kind: NonNullable<typeof busy>, work: () => Promise<BitwardenStatus>) => {
     if (busy) return;
@@ -52,8 +64,11 @@ export function BitwardenConnection({ status, disabled, team, onChange }: {
     if (ready) void run("connect", () => connectBitwarden({ serverUrl, clientId: clientId.trim(), clientSecret: clientSecret.trim(), password }));
   };
   const line = status.connected
-    ? t("settings.vault.bitwarden.connected", { account: status.account ?? status.server ?? "Bitwarden", count: String(status.items ?? 0) })
+    ? t(status.loading ? "settings.vault.bitwarden.loading" : "settings.vault.bitwarden.connected", { account: status.account ?? status.server ?? "Bitwarden", count: String(status.items ?? 0) })
     : t("settings.vault.bitwarden.line");
+  const emptyMessage = status.connected && !status.loading && !status.error && !error && (status.items ?? 0) === 0 && status.empty
+    ? emptyHint(status.empty)
+    : null;
   return (
     <section className="flex flex-col gap-2 px-4 py-3" aria-label={t("settings.vault.bitwarden.title")} data-bitwarden>
       <div className="flex items-center gap-6">
@@ -62,15 +77,15 @@ export function BitwardenConnection({ status, disabled, team, onChange }: {
           <span className="text-[13px] leading-[18px] text-ink-secondary" data-bitwarden-line>{line}</span>
         </div>
         {status.connected ? <>
-          <button type="button" className="settings-quiet cursor-pointer" disabled={disabled || busy !== null} onClick={() => void run("refresh", refreshBitwarden)}>{t("settings.logins.onePassword.refresh")}</button>
+          <button type="button" className="settings-quiet cursor-pointer" disabled={disabled || busy !== null || Boolean(status.loading)} onClick={() => void run("refresh", refreshBitwarden)}>{t("settings.logins.onePassword.refresh")}</button>
           <button type="button" className="ui-button" disabled={disabled || busy !== null} aria-label={t("settings.vault.bitwarden.disconnect")}
             onClick={() => void run("disconnect", disconnectBitwarden)}>{t("settings.logins.onePassword.disconnect")}</button>
         </> : <button type="button" className="ui-button" disabled={disabled} onClick={() => setOpen(true)}>{t("settings.vault.bitwarden.connect")}</button>}
       </div>
       {team && <p className="text-[12px] leading-4 text-ink-tertiary" data-bitwarden-team>{t("settings.vault.bitwarden.team")}</p>}
-      {status.connected && !status.error && !error && (status.items ?? 0) === 0 && status.empty && (
-        <p className="text-[12px] leading-4 text-ink-tertiary" data-bitwarden-empty-hint>{emptyHint(status.empty)}</p>
-      )}
+      <div role="status" className={emptyMessage ? undefined : "sr-only"}>
+        {emptyMessage && <p className="text-[12px] leading-4 text-ink-tertiary" data-bitwarden-empty-hint>{emptyMessage}</p>}
+      </div>
       {status.connected && status.error && <p role="alert" className="text-[12px] leading-4 text-danger">{status.error}</p>}
       {error && !open && <p role="alert" className="text-[12px] leading-4 text-danger">{error}</p>}
       {open && !status.connected && (

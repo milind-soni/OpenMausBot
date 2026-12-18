@@ -447,18 +447,53 @@ describe("Settings → Vault: logins", () => {
     expect(host.querySelector("[data-bitwarden]")).toBeNull();
   });
 
-  it("explains why a connected Bitwarden account lists 0 logins and secrets", async () => {
+  it("explains why a connected Bitwarden account lists 0 logins and secrets and announces updates via status region", async () => {
     for (const [empty, needle] of [
       [{ total: 0, hiddenPasswords: 0 }, "Bitwarden returned 0 items"],
-      [{ total: 3, hiddenPasswords: 2 }, "hidden by collection permissions"],
-      [{ total: 2, hiddenPasswords: 0 }, "website logins with passwords"],
+      [{ total: 3, hiddenPasswords: 2 }, "none can be listed here. 2 logins had no password"],
+      [{ total: 2, hiddenPasswords: 0 }, "none can be listed here as website logins with passwords"],
     ] as const) {
       fixture.api.mockResolvedValueOnce({ logins: [], secrets: [], onePassword: OFF, bitwarden: { connected: true, account: "bots@acme.test", items: 0, empty } });
       await render();
-      expect(host.querySelector("[data-bitwarden-empty-hint]")?.textContent).toContain(needle);
+      const statusRegion = host.querySelector("[data-bitwarden] [role=status]");
+      expect(statusRegion).not.toBeNull();
+      expect(statusRegion?.textContent).toContain(needle);
       act(() => root.unmount());
       root = createRoot(host);
     }
+
+    // Mounted status region updates cleanly from empty-hidden to healthy-empty after Refresh.
+    fixture.api
+      .mockResolvedValueOnce({ logins: [], secrets: [], onePassword: OFF, bitwarden: { connected: true, account: "bots@acme.test", items: 0 } })
+      .mockResolvedValueOnce({ bitwarden: { connected: true, account: "bots@acme.test", items: 0, empty: { total: 0, hiddenPasswords: 0 } } })
+      .mockResolvedValueOnce({ logins: [], secrets: [], onePassword: OFF, bitwarden: { connected: true, account: "bots@acme.test", items: 0, empty: { total: 0, hiddenPasswords: 0 } } });
+    await render();
+    const regionBeforeRefresh = host.querySelector("[data-bitwarden] [role=status]");
+    expect(regionBeforeRefresh).not.toBeNull();
+    expect(host.querySelector("[data-bitwarden-empty-hint]")).toBeNull();
+    await click("Refresh");
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(host.querySelector("[data-bitwarden] [role=status]")).toBe(regionBeforeRefresh);
+    expect(regionBeforeRefresh?.textContent).toContain("Bitwarden returned 0 items");
+    act(() => root.unmount());
+    root = createRoot(host);
+
+    // Cold-load loading state automatically awaits completion and renders the empty summary.
+    let releaseColdRefresh!: (value: unknown) => void;
+    const coldRefresh = new Promise((resolve) => { releaseColdRefresh = resolve; });
+    fixture.api
+      .mockResolvedValueOnce({ logins: [], secrets: [], onePassword: OFF, bitwarden: { connected: true, account: "bots@acme.test", items: 0, loading: true } })
+      .mockReturnValueOnce(coldRefresh)
+      .mockResolvedValueOnce({ logins: [], secrets: [], onePassword: OFF, bitwarden: { connected: true, account: "bots@acme.test", items: 0, empty: { total: 1, hiddenPasswords: 1 } } });
+    await render();
+    expect(host.querySelector("[data-bitwarden-line]")?.textContent).toContain("loading items");
+    releaseColdRefresh({ bitwarden: { connected: true, account: "bots@acme.test", items: 0, empty: { total: 1, hiddenPasswords: 1 } } });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(host.querySelector("[data-bitwarden-empty-hint]")?.textContent).toContain("1 logins had no password");
+    act(() => root.unmount());
+    root = createRoot(host);
+
     fixture.api.mockResolvedValueOnce({ logins: [], secrets: [], onePassword: OFF, bitwarden: { connected: true, account: "bots@acme.test", items: 0, error: "Bitwarden could not be read.", empty: { total: 0, hiddenPasswords: 0 } } });
     await render();
     expect(host.querySelector("[data-bitwarden-empty-hint]")).toBeNull();

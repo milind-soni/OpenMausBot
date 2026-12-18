@@ -98,6 +98,8 @@ export interface BitwardenStatus {
   account?: string;
   /** How many logins and secrets it lists. */
   items?: number;
+  /** True while the first cold vault load is still running. */
+  loading?: boolean;
   /** Set once loaded when connected with 0 listed items and no error. */
   empty?: BitwardenEmptySummary;
   error?: string;
@@ -163,10 +165,7 @@ export function normalizeLoginHost(raw: unknown): string | null {
   if (!text || text.length > 2048 || /[\u0000- \u007f\\]/u.test(text)) return null;
   let url: URL;
   try {
-    // Treat dotted host:port entries (common in Bitwarden Host match URIs) as https:// rather than an unknown URL scheme;
-    // bare single-label host:port such as localhost:3000 stays refused here so base-domain Bitwarden items keep it unplaced.
-    const hasScheme = /^[a-z][a-z\d+.-]*:/i.test(text) && !/^[a-z\d-]+(?:\.[a-z\d-]+)+:\d+(?:$|[/?#])/i.test(text);
-    url = new URL(hasScheme ? text : `https://${text}`);
+    url = new URL(/^[a-z][a-z\d+.-]*:/i.test(text) ? text : `https://${text}`);
   } catch {
     return null;
   }
