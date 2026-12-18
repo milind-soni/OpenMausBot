@@ -18,7 +18,7 @@ import { removeTempDir } from "../testing/cleanup.ts";
 import { createDialer, WAKES_PER_HOUR } from "./dial.ts";
 import { createBotLink, SPOOL_KEEP_MS, type BotLink } from "./link.ts";
 import { createBotLinkRoutes as routesOf, linkSessionRefusal } from "../routes/bot-link.ts";
-import { createLinkedRooms, type LinkedRooms } from "../host/bot-link-rooms.ts";
+import { createLinkedRooms, followRoomMentions, reserveRoomReply, type LinkedRooms, type LinkedRoomsDeps } from "../host/bot-link-rooms.ts";
 import { createRoomTranscript } from "../host/room-transcript.ts";
 import { CLOUD_IDLE_AWAKE_MS, createCloudPower, type CloudPower } from "../cloud-power.ts";
 import { EXCHANGE_BYTES, LINK_EXPIRES_MS, PAIR_PATH, STATE_PATH, SYNC_PATH, linkedId, peerKey, type Frame } from "./protocol.ts";
@@ -72,6 +72,7 @@ function place(label: string, bots: Bot[], version?: number) {
    * what the store keeps on disk, so they outlive `boot()`. */
   type Line = { id: string; role: "user" | "bot"; kind: string; text?: string; from?: { botId: string; name: string }; tool?: { name: string; ok?: boolean }; via?: "api"; relayed?: boolean; webhookPost?: unknown; peerPost?: { unattended?: boolean } };
   const groups: Array<{ id: string; name: string; threadId: string; memberIds: string[]; dm: boolean }> = [];
+  const replies: Parameters<NonNullable<LinkedRoomsDeps["follow"]>>[] = [];
   const words = new Map<string, Line[]>(), receipts = new Set<string>(), followed: string[] = [];
   let rooms!: LinkedRooms, lines = 0;
   /** Room threads a routine is running in now. */
@@ -106,7 +107,7 @@ function place(label: string, bots: Bot[], version?: number) {
     rooms = createLinkedRooms({ dataDir: dir, store: roomStore as never, coordinator: () => coordinator, on: () => link.on(), linked: (peer) => link.has(peer), online: (peer) => link.online(peer), linkedBots: () => link.linked(), selfName: () => link.selfName(), wanted: (person) => link.wanted(person),
       window: (threadId, reader) => createRoomTranscript({ store: roomStore as never, teammateReportContext: () => "" }).window(threadId, "Sam", undefined, reader),
       opener: (botId, threadId) => (routineThreads.has(threadId) ? { requester: { kind: "routine_run", runId: "run-1", botId, threadId }, origin: { kind: "routine", source: "routine", ref: "routine-1" } } : undefined),
-      personName: () => "Sam", line: (_threadId, key, params) => `${key} ${params.bot ?? params.bots}${params.place ? ` [${params.place}]` : ""}`, follow: (_groupId, _threadId, speaker, text, hop) => { followed.push(`${speaker.name} at ${hop}: ${text}`); } });
+      personName: () => "Sam", line: (_threadId, key, params) => `${key} ${params.bot ?? params.bots}${params.place ? ` [${params.place}]` : ""}`, follow: (_groupId, _threadId, speaker, text, hop, budget) => { replies.push([_groupId, _threadId, speaker, text, hop, budget]); followed.push(`${speaker.name} at ${hop}: ${text}`); } });
     link = createBotLink({
       rooms, directoryChanged: () => { directoryChanges += 1; rooms.sync(); },
       dataDir: dir, coordinator: () => coordinator, bots: () => bots, bot: (id) => bots.find((bot) => bot.id === id), level: () => "full", paused: (bot) => Boolean((bot as Bot).paused), acceptRefusal: (bot) => (bot as Bot).farWorkRefused ?? null,
@@ -213,16 +214,16 @@ function place(label: string, bots: Bot[], version?: number) {
     attach: (id: string, name: string, words: string) => { const batch = ledger.get(`${id}:returned`) ?? { from: { botId: "x", name: "x" }, files: [] }; batch.files.push(keep(name, Buffer.from(words))); ledger.set(`${id}:returned`, batch); },
     /** The files still waiting in this place's spool folder. */
     spooled: () => { const root = join(dir, "bot-link-files"); return existsSync(root) ? readdirSync(root, { recursive: true }).map(String).filter((entry) => /[\\/](?:sent|returned)[\\/]/.test(entry)) : []; },
-    followed, routineThreads, get rooms() { return rooms; },
+    replies, followed, routineThreads, get rooms() { return rooms; },
     /** A line in a room that takes no turn by itself: a bot's, an outside app's. */
     post(groupId: string, line: Omit<Line, "id">) { roomStore.appendMessage(groups.find((one) => one.id === groupId)!.threadId, line); },
     /** A room of this place; its members may live in either. */
     room(name: string, memberIds: string[]) { const group = { id: `${name.toLowerCase()}-room`, name, threadId: `${name.toLowerCase()}-thread`, memberIds, dm: false }; groups.push(group); rooms.sync(); return group; },
     /** The person writes in a room: each member the line names takes its turn. */
-    say(groupId: string, text: string, hop = 0, more: Partial<Line> = {}) {
+    say(groupId: string, text: string, hop = 0, more: Partial<Line> = {}, operation = {}) {
       const group = groups.find((one) => one.id === groupId)!;
       roomStore.appendMessage(group.threadId, { role: "user", kind: "text", text, ...more });
-      for (const id of group.memberIds) { const bot = member(id); if (bot && text.includes(`@${bot.name}`) && rooms.forwards(bot as never)) rooms.memberTurn(group as never, group.threadId, bot as never, hop); }
+      for (const id of group.memberIds) { const bot = member(id); if (bot && text.includes(`@${bot.name}`) && rooms.forwards(bot as never)) rooms.memberTurn(group as never, group.threadId, bot as never, hop, undefined, operation); }
     },
     said: (groupId: string) => (words.get(groups.find((one) => one.id === groupId)!.threadId) ?? []).map((line) => (line.kind === "text" ? `${line.from?.name ?? "Sam"}: ${line.text}` : `(${line.tool?.name})`)),
     get link() { return link; }, get dialer() { return dialer; }, get coordinator() { return coordinator; }, get port() { return port; },
@@ -954,6 +955,36 @@ describe("the link between a computer and its Cloud", () => {
     expect(String(left.answer.body.error)).toContain("a room you are a member of");
     await new Promise((resolve) => setTimeout(resolve, 150));
     expect(cloud.runs.filter((run) => run.botId === "cloud-analyst")).toHaveLength(1);
+  });
+
+  it("shares the remaining room replies between linked members across a restart", async () => {
+    const { computer, cloud } = await two();
+    const room = computer.room("Launch", ["local-writer", onCloud("cloud-analyst"), onCloud("shared")]);
+    await cloud.unplug();
+    await until(() => !computer.link.online(), "offline");
+    const operation = {};
+    computer.say(room.id, "@Analyst @Atlas check", 0, {}, operation);
+    for (let i = 0; i < 10; i++) expect(reserveRoomReply(operation)).toBe(true);
+    await computer.restart();
+    cloud.engine(async () => ({ ok: true, text: "@Writer check" }));
+    await cloud.listen(cloud.port);
+    computer.dialer.start();
+    await until(() => computer.replies.length === 2, "both members replied");
+    const queue = new Map<string, Promise<void>>();
+    const runs: number[] = [];
+    const follow = followRoomMentions({
+      members: () => [{ id: "local-writer" } as never], mentioned: (_, members) => members,
+      begin: () => ({ cancelled: false }), finish() {}, queue, wait: async () => "run",
+      run: async (_g, _t, _b, hop, _spoken, next) => {
+        runs.push(hop);
+        if (reserveRoomReply(next)) runs.push(hop + 1);
+        return true;
+      },
+    });
+    for (const reply of computer.replies) follow(...reply);
+    await queue.get(room.threadId);
+    expect(runs).toEqual([1, 2]);
+    expect(reserveRoomReply({})).toBe(true);
   });
 
   it("a room with a member from the other place: its turn runs there once, with what was said, and its answer is its own line in the room", async () => {
