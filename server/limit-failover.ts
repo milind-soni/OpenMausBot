@@ -90,6 +90,9 @@ export interface LimitFailoverDeps {
   recheck?: () => void;
   /** This engine refused a turn because it is signed out, and has not been signed in again since. */
   signedOut?: (engine: string) => boolean;
+  /** This engine's model is held by its own limit, which a later refusal can extend past the reset this move was
+   * recorded with: the conversation stays on its backup while it is. */
+  modelHeld?: (engine: string, model: string) => boolean;
   /** The thread's model now, or null when the thread is gone. */
   threadModel: (botId: string, threadId: string) => ModelSelection | null;
   /** Switches the thread back; false when that is not allowed now (a busy thread, a permission change). */
@@ -122,11 +125,16 @@ export class LimitFailovers {
   /** A thread moved to `to` because `from`'s usage limit refused it, or `from` was signed out. */
   record(failover: LimitFailover): void {
     const earlier = this.rows.find((row) => row.threadId === failover.threadId);
-    // A second failover keeps the engine the conversation started on, so it still goes back there.
-    const from = earlier && sameModelSelection(earlier.to, failover.from) ? earlier.from : failover.from;
+    // A second failover keeps the engine the conversation started on, so it still goes back there, with the reason and
+    // the reset that engine has to clear: the newest hop's say nothing about it.
+    const chained = earlier !== undefined && sameModelSelection(earlier.to, failover.from);
+    const from = chained ? earlier.from : failover.from;
     // A reset already past when the limit refused names no time: the engine's own hold decides when it goes back.
-    const resetsAt = failover.resetsAt !== null && failover.resetsAt > failover.at ? failover.resetsAt : null;
-    this.rows = [...this.rows.filter((row) => row.threadId !== failover.threadId), { ...failover, from, resetsAt }].slice(-500);
+    const resetsAt = chained ? earlier.resetsAt
+      : failover.resetsAt !== null && failover.resetsAt > failover.at ? failover.resetsAt : null;
+    const kept = chained
+      ? { why: earlier.why, meter: earlier.meter, at: earlier.at } : {};
+    this.rows = [...this.rows.filter((row) => row.threadId !== failover.threadId), { ...failover, from, resetsAt, ...kept }].slice(-500);
     this.save();
   }
 
@@ -146,6 +154,7 @@ export class LimitFailovers {
       return false;
     }
     if (row.why === "signed-out" && this.deps.signedOut?.(row.from.instanceId)) return false;
+    if (row.why !== "signed-out" && this.deps.modelHeld?.(row.from.instanceId, row.from.model)) return false;
     if (!this.deps.switchBack(row)) return false;
     this.forget(threadId);
     this.deps.note(threadId, backLine(this.deps.engineName(row.from.instanceId), row.why), row.why === "signed-out" ? { key: "chat.notice.failoverSignedInAgain", params: { engine: this.deps.engineName(row.from.instanceId) } } : undefined);
@@ -154,13 +163,16 @@ export class LimitFailovers {
 
   /** `engine`'s hold ended before the reset it named (fresh usage showed room, a turn on it worked, Try again now): the
    * conversations waiting on that same reset, or on the hour a refusal naming none holds it, go back at their next turn
-   * instead. Returns how many rows were shortened. */
-  recoverHold(engine: string, heldUntil: number): number {
+   * instead. `model`, when the hold that ended names one, links each row to that hold: a conversation that moved later
+   * waits on its own move time, not on the refusal, so the wait alone would not find it. Returns how many rows were
+   * shortened. */
+  recoverHold(engine: string, heldUntil: number, model?: string): number {
     const now = this.deps.now?.() ?? Date.now();
     let changed = 0;
     this.rows = this.rows.map((row) => {
       if (row.from.instanceId !== engine || row.why === "signed-out" || row.meter) return row;
-      if (Math.abs(waitUntil(row) - heldUntil) > HOLD_MATCH_MS || waitUntil(row) <= now) return row;
+      const sameHold = model !== undefined ? row.from.model === model : Math.abs(waitUntil(row) - heldUntil) <= HOLD_MATCH_MS;
+      if (!sameHold || waitUntil(row) <= now) return row;
       changed++;
       return { ...row, resetsAt: now };
     });
