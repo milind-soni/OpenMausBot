@@ -321,6 +321,13 @@ describe("the sidecar in front of an unmodified harness", () => {
     expect(history.body).toMatchObject({ rows: expect.any(Array), revision: expect.any(String) });
   });
 
+  it("reads a bot's prompt preview through the real harness", async () => {
+    const { body } = await device("GET", "/api/bots");
+    const prompt = await device("GET", `/api/bots/${body.bots[0].id}/system-prompt`);
+    expect(prompt.status, JSON.stringify(prompt.body)).toBe(200);
+    expect(prompt.body.sections.length).toBeGreaterThan(0);
+  });
+
   it("refuses unauthenticated appearance saves and protected fields without changing the bot", async () => {
     const { body } = await device("GET", "/api/bots");
     const bot = body.bots[0];

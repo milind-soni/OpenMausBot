@@ -204,6 +204,8 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   // the phone read.
   { method: "GET", path: /^\/api\/bots\/[\w-]+\/history$/ },
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/history\/rollback$/ },
+  // Read-only: what the model sees, as the desktop's prompt preview shows it.
+  { method: "GET", path: /^\/api\/bots\/[\w-]+\/system-prompt$/ },
   // Read-only: a few requests a bot's new chat offers, written from what the bot is.
   { method: "GET", path: /^\/api\/bots\/[\w-]+\/quick-actions$/ },
   // The bot's Data, read-only: the sheet and tables, a page of rows (a POST

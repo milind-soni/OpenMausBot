@@ -84,6 +84,7 @@ describe("what the app may do", () => {
     ["POST", "/api/bots/bot_123/skill-template"],
     ["GET", "/api/bots/bot_123/history"],
     ["POST", "/api/bots/bot_123/history/rollback"],
+    ["GET", "/api/bots/bot_123/system-prompt"],
     ["GET", "/api/bots/bot_123/command-allowlist"],
     ["POST", "/api/bots/bot_123/command-allowlist"],
     ["DELETE", "/api/bots/bot_123/command-allowlist/rule_1"],
@@ -393,6 +394,15 @@ describe("what it may not", () => {
       ["GET", "/api/bots/bot_123/soul"],
       ["POST", "/api/bots/bot_123/soul/apply-file"],
       ["POST", "/api/bots/bot_123/soul/discard-file"],
+    ] as Array<[string, string]>) {
+      expect(allowed(method, path), `${method} ${path}`).toBe(false);
+    }
+  });
+
+  it("reads a bot's prompt preview and nothing that changes it", () => {
+    for (const [method, path] of [
+      ["POST", "/api/bots/bot_123/system-prompt"],
+      ["GET", "/api/bots/bot_123/system-prompt/extra"],
     ] as Array<[string, string]>) {
       expect(allowed(method, path), `${method} ${path}`).toBe(false);
     }
