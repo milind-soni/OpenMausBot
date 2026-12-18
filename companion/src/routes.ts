@@ -340,6 +340,11 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "DELETE", path: /^\/api\/attachments\/[\w-]+\.[A-Za-z0-9]{1,10}$/ },
   // Raw upload, capped and stored under a generated filename by the harness.
   { method: "POST", path: /^\/api\/files$/ },
+  // Settings → Storage's Attachments: how full the store is, and the desktop's clear, which the phone confirms in the
+  // desktop's words. The harness removes only chat attachments over 10 minutes old, never bot or profile pictures, the
+  // banner or files routines use, and answers counts and sizes only.
+  { method: "GET", path: /^\/api\/attachment-storage$/ },
+  { method: "POST", path: /^\/api\/attachment-storage$/ },
 
   // Never expose or mutate the workspace ElevenLabs key.
   { method: "GET", path: /^\/api\/tts\/voices$/ },
@@ -411,6 +416,11 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "GET", path: /^\/api\/usage$/ },
   { method: "GET", path: /^\/api\/usage\/insights$/ },
   { method: "PUT", path: /^\/api\/usage\/caps$/ },
+  // The owner's GitHub sign-in for bots' git and pull requests, as the desktop's Apps row: its state, GitHub's device code
+  // (typed on github.com), a pasted token, cancel and sign out. No answer carries a token; the person's own GitHub CLI
+  // sign-in is only ever read.
+  { method: "GET", path: /^\/api\/github\/sign-in$/ },
+  { method: "POST", path: /^\/api\/github\/sign-in\/(?:start|cancel|token|sign-out)$/ },
 
   // Opaque ids and aliases only. Account removal is allowed (the handler proves
   // ownership first); the whole-service DELETE stays with the host.
