@@ -86,7 +86,7 @@ const VAULT_ITEM = (collection: string) =>
 const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   // Configured-or-not booleans, never keys.
   { method: "GET", path: /^\/api\/config$/ },
-  // The harness takes only provider keys from a paired device; every other setting stays on the host.
+  // The harness takes only provider keys, the profile photo and the Hindsight switch and key from a paired device; every other setting stays on the host.
   { method: "PUT", path: /^\/api\/config$/ },
   { method: "POST", path: /^\/api\/keys\/test$/ },
   { method: "GET", path: /^\/api\/events$/ },

@@ -139,7 +139,7 @@ export interface ConfigRouteDeps {
   postiz?: Pick<Postiz, "configCheck" | "configSaved">;
 }
 
-/** True when `body` is exactly `{ profile: { avatarUrl: string } }`: the owner's own photo, the one setting besides keys a paired phone may change. */
+/** True when `body` is exactly `{ profile: { avatarUrl: string } }`: the owner's own photo, one of the settings besides keys a paired phone may change. */
 function isPhoneProfilePhotoPatch(body: unknown): boolean {
   if (typeof body !== "object" || body === null || Array.isArray(body)) return false;
   const keys = Object.keys(body);
@@ -147,6 +147,18 @@ function isPhoneProfilePhotoPatch(body: unknown): boolean {
   const profile = (body as { profile: unknown }).profile;
   return typeof profile === "object" && profile !== null && !Array.isArray(profile)
     && Object.keys(profile).length === 1 && typeof (profile as { avatarUrl?: unknown }).avatarUrl === "string";
+}
+
+/** True when `body` is exactly `{ hindsight: { enabled?, key? } }` with at least one of them: the phone's External memory
+ * switch and key. A key from a phone is checked with Hindsight below, as the desktop's is. */
+function isPhoneHindsightPatch(body: unknown): boolean {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return false;
+  const keys = Object.keys(body);
+  if (keys.length !== 1 || keys[0] !== "hindsight") return false;
+  const hindsight = (body as { hindsight: unknown }).hindsight;
+  if (typeof hindsight !== "object" || hindsight === null || Array.isArray(hindsight)) return false;
+  const fields = Object.entries(hindsight);
+  return fields.length > 0 && fields.every(([name, value]) => (name === "enabled" && typeof value === "boolean") || (name === "key" && typeof value === "string"));
 }
 
 /** The label that lists only this installation's VPS computers, or null when its ID can't be read. */
@@ -172,7 +184,7 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
     if ((method === "PUT" || method === "PATCH") && path === "/api/config") {
       const body = await readBody(req);
       const pairedDevice = fromPairedDevice(req, auth);
-      if (pairedDevice && !isPhoneKeyPatch(body) && !isPhoneProfilePhotoPatch(body)) {
+      if (pairedDevice && !isPhoneKeyPatch(body) && !isPhoneProfilePhotoPatch(body) && !isPhoneHindsightPatch(body)) {
         return json(res, 403, { error: "From a phone, only API keys and your profile photo can be changed. Change other settings on your computer." });
       }
       if (hostedModels && ["instances", "anthropic", "openai", "openrouter", "openaiCompat", "xai", "mistral", "minimax", "cerebras", "groq", "greenference", "modelgo", "meta", "opencodeGo"].some(key => Object.hasOwn(body, key))) return json(res, 403, { error: HOSTED_PROVIDER_SETTINGS_ERROR });
