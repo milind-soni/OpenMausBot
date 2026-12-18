@@ -207,7 +207,10 @@ export function createLocalVoice({ models, missingModel = () => {}, helper, spee
     /** Settings: whether this Mac can run a local model, which one is in use, and each model's state. */
     state: () => ({ available: supported(), ...models.state() }),
     async act(action, id) {
-      if (!available()) return this.state();
+      if (!available()) {
+        if (!closed && here() && !supported() && action === "use" && id === null && models.state().external) models.use(null);
+        return this.state();
+      }
       if (action === "install") void models.install(id, { use: true }).catch(() => {});
       else if (action === "cancel") await models.cancel(id);
       else if (action === "remove") { await models.remove(id); helper.send("voice-unload"); }

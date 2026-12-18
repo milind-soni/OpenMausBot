@@ -226,7 +226,7 @@ export function createVoiceModels({ dir, fetch = globalThis.fetch, onChange = ()
       job.promise = run(model, job).then(() => {
         installs.delete(id);
         const current = settings();
-        if (use || (!current.inUse && !current.external)) save({ inUse: id });
+        if (!current.external && (use || !current.inUse)) save({ inUse: id });
         log(`voice model ${id} installed`);
         onChange();
         return true;

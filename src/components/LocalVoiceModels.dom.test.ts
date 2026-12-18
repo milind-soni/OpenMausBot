@@ -71,6 +71,18 @@ describe("Settings › Voice", () => {
     expect(asked.at(-1)).toEqual(["use", null]);
   });
 
+  it("offers only system speech to recover a restored link on unsupported Macs", async () => {
+    state = { ...state, available: false, external: "whisper" };
+    await render(false);
+    expect(host.querySelector("[data-voice-in-use]")).not.toBeNull();
+    await render(true);
+    expect(host.querySelector("[data-voice-install]")).toBeNull();
+    const select = host.querySelector<HTMLSelectElement>("[data-voice-in-use]")!;
+    expect([...select.options].map(option => option.value)).toEqual(["external", "system"]);
+    await act(async () => { select.value = "system"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(asked.at(-1)).toEqual(["use", null]);
+  });
+
   it("shows a restored choice without offering new links", async () => {
     state = { ...state, external: "whisper" };
     await render(true);

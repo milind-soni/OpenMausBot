@@ -322,3 +322,18 @@ test("refusing a replacement stops the recording owned by that page", t => {
   assert.deepEqual(h.stopped, [owner]);
   assert.equal(h.started.length, 1);
 });
+
+test("an unsupported Mac can explicitly clear a restored link only on its own desktop", async t => {
+  const h = harness();
+  t.after(h.done);
+  const file = join(h.dir, "voice.json");
+  writeFileSync(file, JSON.stringify({ external: { engine: "whisper", folder: h.dir } }));
+  let here = false;
+  const voice = createLocalVoice({ models: createVoiceModels({ dir: h.dir }), supported: () => false, here: () => here,
+    helper: { send: assert.fail, start: assert.fail, stop() {} }, speech: {}, tmpdir: h.dir });
+  assert.equal((await voice.act("use", null)).external, "whisper");
+  here = true;
+  assert.equal((await voice.act("use", "whisper-base")).external, "whisper");
+  assert.equal((await voice.act("use", null)).external, undefined);
+  assert.equal(createVoiceModels({ dir: h.dir }).state().external, undefined);
+});
