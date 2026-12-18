@@ -125,16 +125,35 @@ export async function withSavableFile(
       defaultName: path.basename(filePath),
       copyTo: async (destination) => {
         // Saving onto the source itself, or a hard link or link to it, would truncate it before it is read.
-        // It is already saved there, so there is nothing to copy.
-        const destinationStats = await fsp.stat(destination, { bigint: true }).catch((error) => {
-          if (error?.code === "ENOENT" || error?.code === "ENOTDIR") return null;
+        // It is already saved there, so there is nothing to copy. Open the destination without truncating it
+        // and judge the opened file, so a destination swapped for a link to the source after a path check
+        // cannot slip past: only a different file is truncated, and only once it is open.
+        let out;
+        try {
+          out = await fsp.open(destination, fs.constants.O_WRONLY | fs.constants.O_CREAT);
+        } catch (error) {
+          // A read-only source saved onto itself cannot be opened for writing, but there is nothing to write.
+          if (error?.code === "EACCES" || error?.code === "EPERM") {
+            const destinationStats = await fsp.stat(destination, { bigint: true }).catch(() => null);
+            if (destinationStats && isSameFile(stats, destinationStats)) return;
+          }
           throw error;
-        });
-        if (destinationStats && isSameFile(stats, destinationStats)) return;
-        await pipeline(
-          handle.createReadStream({ autoClose: false, start: 0 }),
-          fs.createWriteStream(destination),
-        );
+        }
+        // Once the write stream exists it owns the handle and closes it, even when the copy fails;
+        // closing it again here would throw, and pipeline waits for that close to finish.
+        let writing = false;
+        try {
+          if (isSameFile(stats, await out.stat({ bigint: true }))) return;
+          await out.truncate(0);
+          const destinationStream = out.createWriteStream({ start: 0 });
+          writing = true;
+          await pipeline(
+            handle.createReadStream({ autoClose: false, start: 0 }),
+            destinationStream,
+          );
+        } finally {
+          if (!writing) await out.close();
+        }
       },
     });
   } finally {

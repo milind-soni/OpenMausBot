@@ -234,6 +234,52 @@ describe("save-file source handles", () => {
     }
   });
 
+  it("replaces a longer file already at the destination, and creates one that is not there", async () => {
+    const source = path.join(botHome, "workspaces", "bot", "overwrite-source.txt");
+    const existing = path.join(home, "overwrite-existing.txt");
+    const fresh = path.join(home, "overwrite-fresh.txt");
+    fs.writeFileSync(source, "short");
+    fs.writeFileSync(existing, "a much longer file that was there before");
+    try {
+      await withSavableFile(source, { home }, async ({ copyTo }) => {
+        await copyTo(existing);
+        await copyTo(fresh);
+      });
+      assert.equal(fs.readFileSync(existing, "utf8"), "short");
+      assert.equal(fs.readFileSync(fresh, "utf8"), "short");
+    } finally {
+      fs.rmSync(source, { force: true });
+      fs.rmSync(existing, { force: true });
+      fs.rmSync(fresh, { force: true });
+    }
+  });
+
+  it("fails when the destination folder is not there, leaving the source intact", async () => {
+    const source = path.join(botHome, "workspaces", "bot", "no-folder-source.txt");
+    fs.writeFileSync(source, "bot output");
+    try {
+      await assert.rejects(
+        withSavableFile(source, { home }, ({ copyTo }) => copyTo(path.join(home, "no-such-folder", "copy.txt"))),
+        { code: "ENOENT" },
+      );
+      assert.equal(fs.readFileSync(source, "utf8"), "bot output");
+    } finally {
+      fs.rmSync(source, { force: true });
+    }
+  });
+
+  it("leaves a read-only source intact when it is saved onto itself", { skip: process.platform === "win32" }, async () => {
+    const source = path.join(botHome, "workspaces", "bot", "read-only-copy.txt");
+    fs.writeFileSync(source, "bot output", { mode: 0o444 });
+    try {
+      await withSavableFile(source, { home }, ({ copyTo }) => copyTo(source));
+      assert.equal(fs.readFileSync(source, "utf8"), "bot output");
+    } finally {
+      fs.chmodSync(source, 0o644);
+      fs.rmSync(source, { force: true });
+    }
+  });
+
   it("does not follow a symlink swap after the source is opened", { skip: !canSymlink || process.platform === "win32" }, async () => {
     const source = path.join(botHome, "workspaces", "bot", "report.docx");
     const moved = `${source}.moved`;
