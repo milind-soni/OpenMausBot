@@ -7905,12 +7905,13 @@ async function beginTurn(
       };
 
       // Fenced to this dispatch generation, so a rejection landing after settle never touches a newer turn.
-      const surfaceLazyClaimRejection = (label: string) => (failure: string, error?: unknown) => {
+      const surfaceLazyClaimRejection = (label: string, optional = false) => (failure: string, error?: unknown) => {
         if (activeInternalGenerationByThread.get(threadId) !== resourceOwner.generation || !threadBusy(bot.id, threadId)) return;
         if (resourceOwner.computerParkedOn) {
           void interruptParkedTurn(bot.id, threadId).catch(() => {});
           return;
         }
+        if (optional) return;
         const placeFailure = error instanceof PlaceUnavailableError ? error : undefined;
         const slot = autoVmClaims.get(threadId);
         if (placeFailure && clearFailedAutoPin(bot.id, threadId, placeFailure.place) && slot?.owner.generation === resourceOwner.generation) slot.backOnAuto = true;
@@ -7985,7 +7986,7 @@ async function beginTurn(
               lazy: true,
               label: "the Local VM",
               localVm: true,
-              onRejected: surfaceLazyClaimRejection("the Local VM"),
+              onRejected: surfaceLazyClaimRejection("the Local VM", !strict && opts?.automationSource === "schedule"),
               claim: async () => {
                 await claimAutoLocalVm(threadId, localVmTarget);
                 // A poller started after its own turn.completed would never be torn down: restart it only while the turn runs.

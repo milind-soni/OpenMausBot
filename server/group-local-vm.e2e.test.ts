@@ -244,11 +244,11 @@ describe("scheduled Auto Local VM", () => {
   beforeAll(() => restartWithScreenshot(false));
   afterAll(() => restartWithScreenshot(true));
 
-  it.each(["stopped", "missing"])("defers a scheduled Auto desktop when %s until the first command", async initial => {
+  it.each(["stopped", "missing", "start failed"])("defers a scheduled Auto desktop when %s until the first command", async initial => {
     for (const path of [dumpFile, finishFile]) rmSync(path, { force: true });
     const { bot } = await api("POST", "/api/bots", { name: "Scheduled Auto", useDefaults: false, settings: { browser: false } });
-    const stopped = initial === "stopped";
-    vmState({ containers: stopped ? ["shared"] : [], stopped: stopped ? ["shared"] : [] });
+    const stopped = initial !== "missing";
+    vmState({ failStart: initial === "start failed", containers: stopped ? ["shared"] : [], stopped: stopped ? ["shared"] : [] });
     const actions = () => JSON.parse(readFileSync(stateFile, "utf8")).actions ?? [];
     let routineId: string | undefined;
     try {
@@ -282,7 +282,21 @@ describe("scheduled Auto Local VM", () => {
       expect((await attach(outside)).status).toBe(403);
       const host = await attach(report);
       expect(host.status, await host.text()).toBe(200);
+      const encoded = join(mounted.cwd, "host report #2.txt");
+      writeFileSync(encoded, "another report");
+      expect((await attach(pathToFileURL(encoded).href)).status).toBe(200);
+      expect((await attach(pathToFileURL(outside).href)).status).toBe(403);
       expect(actions()).toEqual([]);
+      if (initial === "start failed") {
+        const exec = () => fetch(base + "/api/internal/vm-exec", { method: "POST", headers, body: JSON.stringify({ command: "pwd" }) });
+        expect((await exec()).status).toBe(409);
+        expect((await attach(report)).status).toBe(200);
+        expect((await attach(outside)).status).toBe(403);
+        expect((await exec()).status).toBe(409);
+        writeFileSync(finishFile, "finish");
+        await until(run, row => row?.status === "completed");
+        return;
+      }
       for (const command of ["pwd", "whoami"]) {
         const response = await fetch(base + "/api/internal/vm-exec", { method: "POST", headers, body: JSON.stringify({ command }) });
         expect(response.status, await response.text()).toBe(200);

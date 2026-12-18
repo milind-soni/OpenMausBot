@@ -56,10 +56,16 @@ export function guestWorkspaceToHost(input: string, guestRoot: string, hostRoot:
   return join(hostRoot, ...relative.split("/"));
 }
 
+function localAttachmentPath(path: string): string | null {
+  if (!/^file:/i.test(path)) return path;
+  try { return fileURLToPath(path); } catch { return null; }
+}
+
 /** Relative paths still resolve in the guest first. A host attachment must retain the VM turn’s restricted file access. */
 export function scheduledHostAttachment(slot: AutoVmClaimSlot | undefined, generation: string, path: string, guestRoot: string): boolean {
-  return Boolean(slot?.localVm && slot.lazy && !slot.begin && !slot.failed && !slot.claimed &&
-    slot.owner.generation === generation && isAbsolute(path.trim()) && !guestWorkspaceToHost(path, guestRoot, "."));
+  if (!slot?.localVm || !slot.lazy || (slot.begin && !slot.failed) || slot.claimed || slot.owner.generation !== generation) return false;
+  const local = localAttachmentPath(path.trim());
+  return Boolean(local && isAbsolute(local) && !guestWorkspaceToHost(local.replaceAll("\\", "/"), guestRoot, ".") && !guestWorkspaceToHost(path, guestRoot, "."));
 }
 
 /** Directory parts are dropped, never trusted. */
@@ -155,10 +161,8 @@ async function openSource(path: string, roots: readonly string[], savedThisTurn:
 /** Opened under the name it was attached with, since the store names its files by an id. Security: only a file directly
  * in the attachment store; a tag naming anything else on disk opens nothing. */
 async function openAttached(path: string, list: (() => readonly ConversationAttachment[]) | undefined): Promise<OpenedMessageFile | null> {
-  let local = path;
-  if (/^file:/i.test(path)) {
-    try { local = fileURLToPath(path); } catch { return null; }
-  }
+  const local = localAttachmentPath(path);
+  if (!local) return null;
   const [wanted, store] = await Promise.all([realpath(local).catch(() => null), realpath(ATTACHMENTS_DIR).catch(() => null)]);
   if (!wanted || !store || dirname(wanted) !== store) return null;
   const attached = list?.() ?? [];
