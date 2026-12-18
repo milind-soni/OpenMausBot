@@ -18,7 +18,7 @@ const MAX_TOKEN_RESPONSE_BYTES = 256 * 1024;
 /** RFC 6749 §2.3.1: Basic credentials are form-encoded first. */
 const formEncoded = (value: string) => new URLSearchParams({ v: value }).toString().slice(2);
 
-async function readBoundedJson(response: Response): Promise<{ body: Record<string, unknown>; tooLarge?: true }> {
+async function readBoundedJson(response: Response): Promise<{ body: Record<string, unknown>; tooLarge?: true; unreadable?: true }> {
   try {
     const lengthHeader = response.headers.get("content-length");
     const declared = lengthHeader === null ? NaN : Number(lengthHeader);
@@ -52,7 +52,8 @@ async function readBoundedJson(response: Response): Promise<{ body: Record<strin
     const parsed: unknown = JSON.parse(raw);
     return { body: parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {} };
   } catch {
-    return { body: {} };
+    // The answer's headers arrived but its body did not: a reply lost on its way here, not one that issued nothing.
+    return { body: {}, unreadable: true };
   }
 }
 
@@ -62,7 +63,7 @@ export async function postForm(
   form: Record<string, string>,
   client?: ClientAuth,
   fetchImpl: typeof fetch = fetch,
-): Promise<{ status: number; body: Record<string, unknown>; retryAfter: string | null; tooLarge?: true }> {
+): Promise<{ status: number; body: Record<string, unknown>; retryAfter: string | null; tooLarge?: true; unreadable?: true }> {
   const headers: Record<string, string> = { "content-type": "application/x-www-form-urlencoded", accept: "application/json" };
   const fields = { ...form };
   if (client?.method === "client_secret_basic" && client.secret) {
@@ -78,8 +79,8 @@ export async function postForm(
     redirect: "error",
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
-  const { body, tooLarge } = await readBoundedJson(response);
-  return { status: response.status, body, retryAfter: response.headers.get("retry-after"), ...(tooLarge ? { tooLarge } : {}) };
+  const { body, tooLarge, unreadable } = await readBoundedJson(response);
+  return { status: response.status, body, retryAfter: response.headers.get("retry-after"), ...(tooLarge ? { tooLarge } : {}), ...(unreadable ? { unreadable } : {}) };
 }
 
 /** Failures before the connection opened: the request never left, so nothing was presented. */

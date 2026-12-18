@@ -638,8 +638,7 @@ it("sends a signed-out AI's turns only to the backups a turn its AI never starte
 
 describe("a conversation moved off Codex while its window was full", () => {
   const rolling = (credits?: unknown) => ({ fetchedAt: new Date(NOW).toISOString(), providers: [{ id: "codex", name: "Codex", driver: "codex", ok: true, error: null, ...parseCodexUsage({
-    rate_limit: { secondary_window: { used_percent: 100, limit_window_seconds: 7 * 86400, reset_at: Math.floor((NOW + 90 * HOUR) / 1000) } },
-    ...(credits ? { credits } : {}),
+    rateLimits: { secondary: { usedPercent: 100, windowDurationMins: 7 * 1440, resetsAt: Math.floor((NOW + 90 * HOUR) / 1000) }, ...(credits ? { credits } : {}) },
   }) }] });
 
   function moved(refused = false) {
@@ -664,13 +663,13 @@ describe("a conversation moved off Codex while its window was full", () => {
   it("goes back at its next turn once credits appear, though the window is still full", () => {
     const { clock, failovers } = moved();
     expect(failovers.restore("kai", "t1"), "the meter still holds Codex").toBe(false);
-    clock.noteUsage(rolling({ has_credits: true, unlimited: false, balance: "12.50" }));
+    clock.noteUsage(rolling({ hasCredits: true, unlimited: false, balance: "12.50" }));
     expect(failovers.restore("kai", "t1")).toBe(true);
   });
 
   it("stays on the backup after a refusal from Codex itself, credits or not", () => {
     const { clock, failovers } = moved(true);
-    clock.noteUsage(rolling({ has_credits: true, unlimited: false, balance: "12.50" }));
+    clock.noteUsage(rolling({ hasCredits: true, unlimited: false, balance: "12.50" }));
     expect(failovers.restore("kai", "t1")).toBe(false);
   });
 });
