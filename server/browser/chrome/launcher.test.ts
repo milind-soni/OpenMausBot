@@ -107,6 +107,23 @@ describe("the Chrome launcher", () => {
     expect(install).toHaveBeenCalledTimes(1);
   });
 
+  it("uses installed Chrome when the separate download stalls", async () => {
+    const machine = mac();
+    const install = vi.fn(() => new Promise<string>(() => {}));
+    const chrome = launcher(machine, { wrapper: false, install, readyWaitMs: 200, calibrate: async () => identity("155") });
+    expect((await chrome.binary()).path).toBe(machine.chrome);
+  });
+
+  it("bounds and shares installed Chrome calibration for newer profiles", async () => {
+    const machine = mac();
+    const install = vi.fn(() => new Promise<string>(() => {}));
+    const calibrate = vi.fn(() => new Promise<never>(() => {}));
+    const chrome = launcher(machine, { wrapper: false, install, readyWaitMs: 50, calibrate });
+    await Promise.all([1, 2].map(() => expect(chrome.binary("154.0")).rejects.toThrow("Getting the browser ready")));
+    expect(calibrate).toHaveBeenCalledTimes(1);
+    expect(install).not.toHaveBeenCalled();
+  });
+
   it("leaves Intel and explicitly selected Mac browsers alone", async () => {
     const machine = mac();
     const install = vi.fn(async () => { throw new Error("unexpected download"); });

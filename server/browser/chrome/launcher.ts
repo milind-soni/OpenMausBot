@@ -81,6 +81,7 @@ export class ChromeLauncher implements BrowserLaunch {
   private unbuildable = false;
   private given: string | null = null;
   private state: State = { kind: "idle" };
+  private readonly pendingIdentities = new Map<string, Promise<CalibratedIdentity>>();
   private preparing: Promise<void> | null = null;
   private screen: Promise<Screen> | null = null;
   private readonly options: Required<Pick<ChromeLauncherOptions, "dataDir" | "env" | "platform" | "readyWaitMs">> & ChromeLauncherOptions;
@@ -214,12 +215,7 @@ export class ChromeLauncher implements BrowserLaunch {
       if (this.windowless && this.uses(spec, this.windowless)) throw new Error("Getting the browser ready. Try again in a moment.");
       return;
     }
-    let timer: NodeJS.Timeout | undefined;
-    const done = await Promise.race([
-      this.prepare().then(() => true),
-      new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), this.options.readyWaitMs); timer.unref?.(); }),
-    ]);
-    clearTimeout(timer);
+    const done = await within(this.prepare().then(() => true), this.options.readyWaitMs);
     if (!done) {
       const state = this.state;
       throw new Error(state.kind === "downloading"
@@ -341,7 +337,15 @@ export class ChromeLauncher implements BrowserLaunch {
   }
 
   /** Read once per binary version and kept, since starting a browser to read it takes about a second. */
-  private async identityOf(chrome: FoundChrome): Promise<CalibratedIdentity> {
+  private identityOf(chrome: FoundChrome): Promise<CalibratedIdentity> {
+    const pending = this.pendingIdentities.get(chrome.path);
+    if (pending) return pending;
+    const read = this.readIdentity(chrome).finally(() => { this.pendingIdentities.delete(chrome.path); });
+    this.pendingIdentities.set(chrome.path, read);
+    return read;
+  }
+
+  private async readIdentity(chrome: FoundChrome): Promise<CalibratedIdentity> {
     const env = this.chromeEnv();
     const injected = this.options.calibrate;
     const calibrate = injected
@@ -359,12 +363,14 @@ export class ChromeLauncher implements BrowserLaunch {
   async binary(profileVersion?: string | null): Promise<{ path: string; identity: ChromeIdentity; product: string; source: FoundChrome["source"] }> {
     const plan = this.plan();
     if (plan.kind === "legacy") throw new Error(`no Chrome to run here (${plan.reason})`);
-    let timer: NodeJS.Timeout | undefined;
-    const done = await Promise.race([
-      this.prepare().then(() => true),
-      new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), this.options.readyWaitMs); timer.unref?.(); }),
-    ]);
-    clearTimeout(timer);
+    const budget = this.options.readyWaitMs;
+    const separate = this.options.wrapper === false && plan.kind === "chrome" && plan.fallback?.platform === "mac-arm64";
+    const deadline = performance.now() + budget;
+    if (separate && plan.fallback && profileVersion && compareVersions(plan.fallback.version, profileVersion) < 0) {
+      return this.installedBinary(plan.chrome, deadline);
+    }
+    const done = await within(this.prepare().then(() => true), separate ? budget / 2 : budget);
+    if (!done && separate) return this.installedBinary(plan.chrome, deadline);
     const state = this.state;
     if (!done) {
       throw new Error(state.kind === "downloading"
@@ -375,10 +381,15 @@ export class ChromeLauncher implements BrowserLaunch {
     if (state.kind !== "ready") throw new Error("Chrome is not ready yet. Try again in a moment.");
     if (profileVersion && state.chrome.source === "downloaded" && plan.kind === "chrome" && plan.fallback?.platform === "mac-arm64"
       && compareVersions(versionOf(state.product), profileVersion) < 0) {
-      const identity = await this.identityOf(plan.chrome);
-      return { path: plan.chrome.path, identity: { userAgent: identity.userAgent, userAgentMetadata: identity.userAgentMetadata }, product: identity.product, source: plan.chrome.source };
+      return this.installedBinary(plan.chrome, deadline);
     }
     return { path: state.chrome.path, identity: state.identity, product: state.product, source: state.chrome.source };
+  }
+
+  private async installedBinary(chrome: FoundChrome, deadline: number) {
+    const identity = await within(this.identityOf(chrome), deadline - performance.now());
+    if (!identity) throw new Error("Getting the browser ready. Try again in a moment.");
+    return { path: chrome.path, identity: { userAgent: identity.userAgent, userAgentMetadata: identity.userAgentMetadata }, product: identity.product, source: chrome.source };
   }
 
   private managedEngine(): ChromeEngine | null {
@@ -406,3 +417,15 @@ function product(chrome: FoundChrome, identity?: ChromeIdentity): string {
 
 // Linux discovery looks where agent-browser does: it is started with the augmented PATH.
 export const chromeLauncher = new ChromeLauncher({ dataDir: DATA_DIR, host: chromeHost({ dataDir: DATA_DIR, enginePath: augmentedPath }) });
+
+async function within<T>(work: Promise<T>, ms: number): Promise<T | undefined> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      work,
+      new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), ms); timer.unref?.(); }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}

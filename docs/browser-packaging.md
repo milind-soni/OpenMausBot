@@ -31,8 +31,10 @@ On Apple silicon Macs, the built-in local browser prefers **Chrome for Testing**
 over an unmanaged Google Chrome installation. The separate app keeps the
 bot's windows apart from Google Chrome in the Dock. The first use may download
 about 191 MB. Explicit browser paths still win. If the separate app cannot be
-prepared or a profile needs a newer version, the local browser tries installed
+prepared within half the startup budget or a profile needs a newer version, the local browser tries installed
 Chrome. It still refuses to open a profile with an older browser.
+To switch back, set `OMB_CHROME_PATH` to an unmanaged Chrome executable
+at least as new as the profile and restart OpenMausBot. Keep the profile intact.
 
 The underlying search order (`server/browser/chrome/resolve.ts`) also
 applies to Intel Macs and the agent-browser launcher:
