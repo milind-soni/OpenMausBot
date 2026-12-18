@@ -297,6 +297,15 @@ for (const engine of ["whisper", "parakeet"]) {
     assert.equal(h.win.webContents.sent[0][0], "speech:end");
     assert.equal(restored.link(moved), true);
     assert.equal(createVoiceModels({ dir }).inUse().folder, realpathSync(moved));
+    let here = true;
+    const away = createLocalVoice({ models: restored, supported: () => true, tmpdir: h.dir,
+      here: () => here, speech: { start: assert.fail }, missingModel: () => notices.push("missing") });
+    assert.ok(away.ref());
+    here = false;
+    away.start(h.win, {});
+    assert.deepEqual(h.win.webContents.sent.at(-1), ["speech:end", { code: 1, reason: "desktop-unavailable" }]);
+    assert.equal(away.missingExternal(), true);
+    assert.deepEqual(notices, ["missing"]);
     const busy = createLocalVoice({ models: restored, supported: () => true, tmpdir: h.dir,
       voiceInUse: () => true, speech: { start: () => notices.push("call") }, missingModel: assert.fail });
     busy.start(h.win, {});

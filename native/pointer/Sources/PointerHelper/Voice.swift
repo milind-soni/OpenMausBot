@@ -65,8 +65,7 @@ final class Voice {
     private func engine(for ref: VoiceModelRef) async throws -> SpeechEngine {
         if let engine, loaded == ref { return engine }
         if let loading, loading.ref == ref { return try await loading.task.value }
-        engine = nil
-        loaded = nil
+        unload()
         let began = Date()
         let task = Task { () throws -> SpeechEngine in
             Pipe.send(.voice(.model(id: ref.id, state: .loading)))
@@ -94,6 +93,7 @@ final class Voice {
     }
 
     private func keepAwhile() {
+        guard engine != nil, loading == nil else { return }
         idle?.cancel()
         let item = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.unload() } }
         idle = item

@@ -50,6 +50,11 @@ export function createLocalVoice({ models, missingModel = () => {}, helper, spee
     const model = available() ? models.inUse() : null;
     return model ? { engine: model.engine, model: model.id, folder: model.folder } : null;
   };
+  const externalProblem = () => {
+    if (!models.state().external) return null;
+    if (!available()) return { code: 1, reason: "desktop-unavailable" };
+    return models.inUse() ? null : { code: 2, reason: "missing-local-model" };
+  };
   const keepAwhile = () => {
     if (idle) clearTimer(idle);
     idle = setTimer(() => { idle = null; if (!waiting.size && !dictations.size) helper.stop(); }, IDLE_MS);
@@ -91,9 +96,9 @@ export function createLocalVoice({ models, missingModel = () => {}, helper, spee
     ref,
     models,
     missingExternal() {
-      if (!models.state().external || ref()) return false;
-      missingModel();
-      return true;
+      const problem = externalProblem();
+      if (problem?.reason === "missing-local-model") missingModel();
+      return Boolean(problem);
     },
     newFile,
     hear,
@@ -180,11 +185,11 @@ export function createLocalVoice({ models, missingModel = () => {}, helper, spee
       const session = this.dictate(win, options);
       if (session) return session;
       newest.delete(win);
-      if (!options?.endpointMs && models.state().external && !ref()) {
-        const info = { code: 2, reason: "missing-local-model" };
+      const info = !options?.endpointMs && externalProblem();
+      if (info) {
         if (typeof win?.transcript === "function") win.end(info);
         else if (!win.isDestroyed()) pageOf(win).send("speech:end", info);
-        missingModel();
+        if (info.reason === "missing-local-model") missingModel();
         return undefined;
       }
       speech.start(win, options);
