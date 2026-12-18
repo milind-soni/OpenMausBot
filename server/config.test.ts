@@ -992,6 +992,23 @@ describe("saving the newer sections", () => {
     }
   });
 
+  it("persists the swarm parallelism so a reload reads it back", () => {
+    const path = join(DATA_DIR, "config.json");
+    mkdirSync(DATA_DIR, { recursive: true });
+    writeFileSync(path, JSON.stringify({ language: "en" }));
+    try {
+      saveConfig({ burst: { maxParallel: 5 } });
+      const disk = JSON.parse(readFileSync(path, "utf8"));
+      expect(disk).toEqual({ language: "en", burst: { maxParallel: 5 } });
+      expect(loadConfig().burst).toEqual({ maxParallel: 5 });
+      saveConfig({ burst: { maxParallel: 7 } });
+      expect(loadConfig().burst).toEqual({ maxParallel: 7 });
+      expect(JSON.parse(readFileSync(path, "utf8")).language).toBe("en");
+    } finally {
+      rmSync(path, { force: true });
+    }
+  });
+
   it("clears a thread event-log knob with null while other keys survive", () => {
     const path = join(DATA_DIR, "config.json");
     mkdirSync(DATA_DIR, { recursive: true });
