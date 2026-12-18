@@ -31,7 +31,7 @@ import { bootFailureMessage, bootTimeoutFor, listeningSignal, pollServerIdentity
 import { createServerSupervisor } from "./server-supervisor.mjs";
 import { serverChildLaunch } from "./server-child-launch.mjs"; import { postDesktopMutationToken } from "./desktop-mutation-token.mjs";
 import { packageUrlFromCommandLine, packageUrlFromDeepLink } from "./package-link.mjs";
-import { chatLinkFrom, chatLinkFromCommandLine } from "./chat-link.mjs"; import { installDesktopNotifications } from "./desktop-notifications.mjs"; import { createMacWidgets } from "./mac-widgets.mjs";
+import { chatLinkFrom, chatLinkFromCommandLine, sendToHomePage } from "./chat-link.mjs"; import { installDesktopNotifications } from "./desktop-notifications.mjs"; import { createMacWidgets } from "./mac-widgets.mjs";
 import { createOrganizationEntry, isOrganizationDeepLink, takeOrganizationDeepLink, organizationRestartIntent, withOrganizationRestartIntent, withoutOrganizationRestartIntent } from "./organization-entry.mjs";
 import { windowBackground, windowChromeOptions } from "./window-chrome.mjs";
 import { createAllWindowsClosedQuit } from "./window-all-closed.mjs";
@@ -194,18 +194,9 @@ if (!app.requestSingleInstanceLock()) {
 // before app.quit()). The new build can start before before-quit cleanup ends, so release the lock here.
 nativeAutoUpdater.on("before-quit-for-update", () => releaseSingleInstanceLock(app));
 
-/** To this computer's page, or to My Cloud's once it is home; another server's page is first left for that page. */
 function sendToPage(win, channel, value) {
-  if (!win || win.isDestroyed() || pageOf(win).isLoadingMainFrame()) return false;
-  let shown = null;
-  try { shown = new URL(pageOf(win).getURL()).origin; } catch {}
-  const home = homeWindow.cloudOrigin();
-  if (home ? shown !== home : shown !== rendererOrigin()) {
-    if (home) void showHome({ place: "cloud" }); else if (activeRemote(environmentsState)) void workspaceMenuAction(() => switchEnvironment(LOCAL_ID));
-    return false;
-  }
-  pageOf(win).send(channel, value);
-  return true;
+  return sendToHomePage(win, channel, value, { pageOf, home: homeWindow.cloudOrigin(), local: rendererOrigin,
+    goHome: () => void showHome({ place: "cloud" }), goLocal: () => { if (activeRemote(environmentsState)) void workspaceMenuAction(() => switchEnvironment(LOCAL_ID)); } });
 }
 
 function deliverPackageInstall(win = mainWindow) {
@@ -796,7 +787,7 @@ function ensureCloudAccount() {
     platform: process.platform, deviceName: os.hostname().slice(0, 100) || "My computer", appVersion: app.getVersion(), origin: cloudTarget(process.env).origin,
     openBrowser: url => shell.openExternal(url), awaitingWake: () => cloudPower.awaiting(), warn: slog, attended: () => { try { const win = mainWindow; return BrowserWindow.getFocusedWindow() !== null || Boolean(win && !win.isDestroyed() && win.isVisible() && !win.isMinimized()) || oneHome.underWay(); } catch { return true; } }, // in front or visible (an inactive app's window too), or a move under way
     onState: state => {
-      cloudSync.accountChanged(state.account?.id ?? null); rememberCloudHome(state);
+      talk.placeChanged(); cloudSync.accountChanged(state.account?.id ?? null); rememberCloudHome(state);
       rememberedHome = rememberedCloudHome(rememberedHome, state);
       sendUpdaterState();
       cloudPower.changed(); computerSharing?.cloudChanged(); try { placesTogether.scopeChanged(); } catch {} try { void botLink?.look(); } catch {} try { void oneHome.kick(); void homeWindow.changed(); announceAddedCloud(state); railChanged(); } catch {}
@@ -1515,7 +1506,7 @@ function mainWindowTitle() { return workspaceWindowTitle(environmentsState, desk
 function persistEnvironments(next) {
   environmentsStore.write(next);
   environmentsState = next;
-  refreshApplicationMenu();
+  talk.placeChanged(); refreshApplicationMenu();
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setTitle(mainWindowTitle());
   try { railChanged(); } catch {} try { sshServers.sync(next.environments, next.activeId); } catch {}
 }
@@ -1959,7 +1950,7 @@ function createWindow({ deferNavigation = false } = {}) {
   applyUnreadBadge(win);
   if (restored.maximized && !startupScreen) win.maximize();
   win.once("closed", () => {
-    if (mainWindow === win) { mainWindow = null; browserPanes.windowClosed(win); }
+    if (mainWindow === win) { mainWindow = null; talk.placeChanged(); browserPanes.windowClosed(win); }
   });
 
   page.setWindowOpenHandler(({ url }) => {
@@ -2016,7 +2007,8 @@ function createWindow({ deferNavigation = false } = {}) {
     });
     void workspaceMenuAction(() => switchEnvironment(LOCAL_ID));
   });
-  page.on("did-navigate", (_event, url) => { homeWindow.navigated(url); placesTogether.navigated(homeOfUrl(url)); newBotThere.navigated(url, rendererOrigin()); if (settingsFile.flipped()) refreshApplicationMenu(); });
+  page.on("did-start-navigation", (_event, _url, inPlace, main) => { if (main && !inPlace) talk.navigating(); });
+  page.on("did-navigate", (_event, url) => { talk.placeChanged(); homeWindow.navigated(url); placesTogether.navigated(homeOfUrl(url)); newBotThere.navigated(url, rendererOrigin()); if (settingsFile.flipped()) refreshApplicationMenu(); });
   // Not did-finish-load: Electron still reports the main frame as loading then.
   page.on("did-stop-loading", () => {
     deliverPackageInstall(win);
@@ -2814,7 +2806,10 @@ app.whenReady().then(async () => { launchRecord.mark("ready");
     },
     onLanguage: language => { if (nativeText.set(language)) { applyNativeLanguage(); talk.relabel(); } }, onShown: (language, sender) => { if (isPlacePage(sender) && nativeText.follow(language)) { applyNativeLanguage(); talk.relabel(); } },
     page: event => senderIsLocal(event) ? "local" : cloudPageAsking(event) ?? (workspaceSenderAllowed(event, placePage(), environmentsState, rendererOrigin()) ? "server" : null) });
-  talk.start({ globalShortcut, screen, prefs: desktopPrefs, remote: () => Boolean(desktopRemoteAccess), away: () => homeWindow.current().kind !== "computer" && !homeWindow.profile(), starting: () => !serverReady, localRequest: localServerRequest, dataDir: () => runningDataDir, origin: rendererOrigin, menuChanged: refreshApplicationMenu });
+  talk.start({ pointPlace: () => ({ account: cloudAccount, active: activeRemote(environmentsState), page: placePage() }),
+    cookies: session.defaultSession.cookies, cloudFetch: (...args) => session.defaultSession.fetch(...args),
+    unavailable: () => void dialog.showMessageBox({ type: "info", message: nativeT("native.cloud.notReady") }),
+    globalShortcut, screen, prefs: desktopPrefs, remote: () => Boolean(desktopRemoteAccess), away: () => homeWindow.current().kind !== "computer" && !homeWindow.profile(), starting: () => !serverReady, localRequest: localServerRequest, dataDir: () => runningDataDir, origin: rendererOrigin, menuChanged: refreshApplicationMenu });
   // Before the window, so the harness has the CUA descriptor on first render.
   cuaReady =
     !desktopRemoteAccess && (process.platform === "darwin" || process.platform === "linux" || process.platform === "win32")

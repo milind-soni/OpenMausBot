@@ -5,6 +5,7 @@ import nativeText from "./native-text.cjs";
 import { developmentPointerHelper } from "./build-pointer-helper.mjs";
 import { createLocalVoice } from "./local-voice.mjs";
 import { createPointerHelper } from "./point-helper.mjs";
+import { createPointPlaces } from "./point-places.mjs";
 import { createPointAndAsk, pointerHelperPath, pointerSupported, POINT_AND_ASK_UNAVAILABLE } from "./point-main.mjs";
 import { fileRecorder } from "./point-voice.mjs";
 import { createVoiceModels } from "./voice-models.mjs";
@@ -59,8 +60,17 @@ export function installTalk({ ipcMain, localOnly, localOrHome, BrowserWindow, ap
     enabled: typeof change?.enabled === "boolean" ? change.enabled : undefined,
     key: typeof change?.key === "string" ? change.key : undefined,
   }) ?? TALK_SHORTCUT_UNAVAILABLE));
-  ipcMain.handle("point-and-ask:state", localOnly("point-and-ask:state", () => point?.state() ?? POINT_AND_ASK_UNAVAILABLE));
-  ipcMain.handle("point-and-ask:set", localOnly("point-and-ask:set", (_event, change) => point?.set(change?.enabled) ?? POINT_AND_ASK_UNAVAILABLE));
+  const pointOnly = (channel, handler) => {
+    const local = localOnly(channel, handler);
+    return (event, ...args) => {
+      if (point?.allows(event)) return handler(event, ...args);
+      if (point && !point.local()) return POINT_AND_ASK_UNAVAILABLE;
+      return local(event, ...args);
+    };
+  };
+  ipcMain.on?.("point-and-ask:cloud", event => { event.returnValue = point?.allows(event) === true; });
+  ipcMain.handle("point-and-ask:state", pointOnly("point-and-ask:state", () => point?.state() ?? POINT_AND_ASK_UNAVAILABLE));
+  ipcMain.handle("point-and-ask:set", pointOnly("point-and-ask:set", (_event, change) => point?.set(change?.enabled) ?? POINT_AND_ASK_UNAVAILABLE));
   ipcMain.handle("local-voice", localOnly("local-voice", (_event, ask) => voice?.act(String(ask?.action ?? ""), typeof ask?.id === "string" ? ask.id : null) ?? null));
   ipcMain.handle("call:active", localOrHome("call:active", (event, active) => {
     callPresence.set(event.sender, active === true);
@@ -76,7 +86,7 @@ export function installTalk({ ipcMain, localOnly, localOrHome, BrowserWindow, ap
      * so its own copy is frozen, and no profile of its own is on screen. `starting()`: this computer's server is on its
      * way up. `dataDir()`: the data folder this process runs. `origin()`: where the app's own page loads from.
      * `menuChanged()`: the app's menu is built again, as "Point at something" comes and goes. */
-    start({ globalShortcut, screen, prefs, remote, away, starting, localRequest, dataDir, origin = () => new URL(devUrl).origin, menuChanged = () => {} }) {
+    start({ pointPlace = () => ({}), cloudFetch, cookies, unavailable, globalShortcut, screen, prefs, remote, away, starting, localRequest, dataDir, origin = () => new URL(devUrl).origin, menuChanged = () => {} }) {
       const request = (route, init) => (packaged ? localRequest(route, init) : fetch(new URL(route, devUrl), init));
       const helperPath = pointerHelper ?? pointerHelperPath({ packaged, resourcesPath, build: developmentPointerHelper });
       // Development only, with holds simulated: recordings are copies of an audio file and the mic is never opened.
@@ -89,14 +99,14 @@ export function installTalk({ ipcMain, localOnly, localOrHome, BrowserWindow, ap
       }
       if (platform === "darwin" && pointerSupported(systemVersion())) {
         try {
-          point = createPointAndAsk({ BrowserWindow, screen, request, origin, t, log, packaged, openLink,
-            available: () => !remote() && !away(),
-            helperPath,
-            isTrusted: () => systemPreferences?.isTrustedAccessibilityClient(false) === true,
-            openAccessibility: () => privacySettings("accessibility"), openScreenRecording: () => privacySettings("screen"), openExternal,
-            localVoice: voice, speech: mic, voiceInUse: () => callPresence.active(), changed: logged("menu", menuChanged) });
+          point = createPointPlaces({ here: pointPlace, remote, away, origin, request, cloudFetch, cookies, unavailable, openLink, reveal, changed: logged("menu", menuChanged),
+            make: destination => createPointAndAsk({ BrowserWindow, screen, ...destination, t, log, packaged, helperPath,
+              isTrusted: () => systemPreferences?.isTrustedAccessibilityClient(false) === true,
+              openAccessibility: () => privacySettings("accessibility"), openScreenRecording: () => privacySettings("screen"), openExternal,
+              localVoice: voice, speech: mic, voiceInUse: () => callPresence.active(), changed: logged("menu", menuChanged) }),
+          });
           pointMenu = () => (point?.running() ? () => point?.pointAt() : null);
-          point.start();
+          void point.sync();
         } catch (error) {
           point = null;
           log(`point and ask unavailable: ${error?.message ?? error}`);
@@ -119,6 +129,8 @@ export function installTalk({ ipcMain, localOnly, localOrHome, BrowserWindow, ap
         log(`talk shortcut unavailable: ${error?.message ?? error}`);
       }
     },
+    placeChanged: logged("place change", () => { void point?.sync(); }),
+    navigating: logged("navigation", () => point?.navigating()),
     /** Home changed (My Cloud, or this computer again): the key is let go or taken again to match. */
     homeChanged: logged("home change", () => { shortcut?.refresh(); point?.refresh(); }),
     /** A page painted the app's skin (its id, resolved from the Theme setting): the box takes its light or dark. */
