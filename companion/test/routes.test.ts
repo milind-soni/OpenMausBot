@@ -239,6 +239,8 @@ describe("what the app may do", () => {
     ["POST", "/api/github/sign-in/cancel"],
     ["POST", "/api/github/sign-in/token"],
     ["POST", "/api/github/sign-in/sign-out"],
+    ["GET", "/api/attachment-storage"],
+    ["POST", "/api/attachment-storage"],
   ];
 
   for (const [method, path] of calls) {
@@ -396,6 +398,22 @@ describe("what it may not", () => {
       ["POST", "/api/github/sign-in/start/x"],
       ["GET", "/api/github/sign-in/../../config"],
       ["GET", "/api/github"],
+    ] as Array<[string, string]>) {
+      expect(allowed(method, path), `${method} ${path}`).toBe(false);
+    }
+  });
+
+  it("opens the attachments store's size and clear, and not the Cloud's cache clear or storage passes", () => {
+    expect(ask("POST", "/api/attachment-storage", false)?.status).toBe(401);
+    for (const [method, path] of [
+      ["DELETE", "/api/attachment-storage"],
+      ["PUT", "/api/attachment-storage"],
+      ["POST", "/api/attachment-storage/all"],
+      ["POST", "/api/caches/clear"],
+      ["GET", "/api/caches"],
+      ["POST", "/api/diagnostics/storage/measure"],
+      ["GET", "/api/workspace-backup/status"],
+      ["POST", "/api/workspace-backup/restore"],
     ] as Array<[string, string]>) {
       expect(allowed(method, path), `${method} ${path}`).toBe(false);
     }

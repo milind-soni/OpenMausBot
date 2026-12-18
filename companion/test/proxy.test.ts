@@ -253,7 +253,7 @@ describe("the sidecar in front of an unmodified harness", () => {
     expect(await fetch(`${HARNESS}/api/health`).then((reply) => reply.json())).toMatchObject({ app: "openmausbot", version: DESKTOP_VERSION });
     expect((await device("GET", "/api/health")).body).toEqual({ app: "openmausbot", version: DESKTOP_VERSION });
     expect((await device("GET", "/api/health", { token: "omb_wrong" })).body).toEqual({ app: "openmausbot" });
-    expect((await device("GET", "/api/companion/endpoints")).body).toEqual({ serverName: "Test computer", endpoints: [], version: DESKTOP_VERSION, capabilities: { botSettings: 1, threads: 1, notices: 1, agentCards: 1, botDepth: 1, ownerSettings: 1, githubSignIn: 1 } });
+    expect((await device("GET", "/api/companion/endpoints")).body).toEqual({ serverName: "Test computer", endpoints: [], version: DESKTOP_VERSION, capabilities: { botSettings: 1, threads: 1, notices: 1, agentCards: 1, botDepth: 1, ownerSettings: 1, githubSignIn: 1, storage: 1 } });
   });
 
   it("refuses what a device has no business doing, by default", async () => {
@@ -765,7 +765,7 @@ describe("live companion endpoint refresh", () => {
       expect(await direct.json()).toEqual({
         serverName: "Test computer",
         endpoints: [{ kind: "lan", priority: 200, url: "http://192.168.1.42:8810" }],
-        capabilities: { botSettings: 1, threads: 1, notices: 1, agentCards: 1, botDepth: 1, ownerSettings: 1, githubSignIn: 1 },
+        capabilities: { botSettings: 1, threads: 1, notices: 1, agentCards: 1, botDepth: 1, ownerSettings: 1, githubSignIn: 1, storage: 1 },
       });
       expect(direct.headers.get("cache-control")).toBe("private, no-store");
 
@@ -776,14 +776,14 @@ describe("live companion endpoint refresh", () => {
       expect(await (await load(TOKEN)).json()).toEqual({
         serverName: "Test computer",
         endpoints,
-        capabilities: { botSettings: 1, threads: 1, notices: 1, agentCards: 1, botDepth: 1, ownerSettings: 1, githubSignIn: 1 },
+        capabilities: { botSettings: 1, threads: 1, notices: 1, agentCards: 1, botDepth: 1, ownerSettings: 1, githubSignIn: 1, storage: 1 },
       });
 
       endpoints = [{ kind: "lan", priority: 200, url: "http://192.168.1.42:8810" }];
       expect(await (await load(TOKEN)).json()).toEqual({
         serverName: "Test computer",
         endpoints,
-        capabilities: { botSettings: 1, threads: 1, notices: 1, agentCards: 1, botDepth: 1, ownerSettings: 1, githubSignIn: 1 },
+        capabilities: { botSettings: 1, threads: 1, notices: 1, agentCards: 1, botDepth: 1, ownerSettings: 1, githubSignIn: 1, storage: 1 },
       });
 
       endpoints = Array.from({ length: 12 }, (_unused, index) => ({

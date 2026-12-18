@@ -419,7 +419,8 @@ export function createProxyHandler(options: ProxyOptions) {
     // botDepth: a bot's settings history and undo, the prompt preview, the Bot API, library skills and Skill Burgers.
     // ownerSettings: a room's responder, turns and folder, a bot's signed-in sites, About me and the privacy and optional-feature switches.
     // githubSignIn: the owner's GitHub sign-in routes.
-    return { ...endpointSnapshot(options), ...(version ? { version } : {}), ...(descriptor ? { e2e: descriptor } : {}), capabilities: { botSettings: 1, threads: 1, notices: 1, agentCards: 1, botDepth: 1, ownerSettings: 1, githubSignIn: 1 } };
+    // storage: the attachments store's size and its clear.
+    return { ...endpointSnapshot(options), ...(version ? { version } : {}), ...(descriptor ? { e2e: descriptor } : {}), capabilities: { botSettings: 1, threads: 1, notices: 1, agentCards: 1, botDepth: 1, ownerSettings: 1, githubSignIn: 1, storage: 1 } };
   };
   const handle = function handle(req: IncomingMessage, res: ServerResponse, listener: ProxyListener = "lan"): void {
     const target = requestTarget(req.url);

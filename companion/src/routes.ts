@@ -340,6 +340,11 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "DELETE", path: /^\/api\/attachments\/[\w-]+\.[A-Za-z0-9]{1,10}$/ },
   // Raw upload, capped and stored under a generated filename by the harness.
   { method: "POST", path: /^\/api\/files$/ },
+  // Settings → Storage's Attachments: how full the store is, and the desktop's clear, which the phone confirms in the
+  // desktop's words. The harness removes only chat attachments over 10 minutes old, never bot or profile pictures, the
+  // banner or files routines use, and answers counts and sizes only.
+  { method: "GET", path: /^\/api\/attachment-storage$/ },
+  { method: "POST", path: /^\/api\/attachment-storage$/ },
 
   // Never expose or mutate the workspace ElevenLabs key.
   { method: "GET", path: /^\/api\/tts\/voices$/ },
