@@ -659,6 +659,20 @@ describe("the Bot API door on the webhook receiver", () => {
 });
 
 describe("a key that acts as the owner", () => {
+  it("withholds a completed response when the key was rotated during the turn", async () => {
+    const h = await harness((_fake, bot, _prompt, opts) => {
+      h.manager.enable(bot);
+      opts.onSettled({ ok: true, text: "done" });
+    });
+    const key = h.manager.enable("b1").key;
+    const response = await fetch(h.base + "/hooks/api/bots/b1/messages", {
+      method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+      body: JSON.stringify({ message: "Delegate" }),
+    });
+    expect(response.headers.has("x-bot-api-request")).toBe(false);
+    expect(response.status).toBe(401);
+  });
+
   it("withholds the stalled thread if the original key was replaced by another owner key", async () => {
     const h = await harness((_fake, bot, _prompt, opts) => {
       h.manager.enable(bot);

@@ -448,21 +448,26 @@ export function createBotApiHost(deps: BotApiHostDeps) {
         json(res, 409, { error: `The bot is busy: ${BOT_API_MAX_PENDING} calls are still being answered` });
         return true;
       }
+      let requestId: string | undefined;
       try {
         const answer = await runCall(botId, call, messageId => {
           release();
-          res.setHeader("x-bot-api-request", messageId);
+          requestId = messageId;
         }, keyAsOwner);
+        if (!manager.authorize(botId, bearerSecret(req))) fail(401, "Invalid key");
+        if (keyAsOwner && !asOwner(botId)) fail(403, NO_LONGER_OWNER);
+        if (requestId) res.setHeader("x-bot-api-request", requestId);
         manager.record(botId, { outcome: "accepted", statusCode: answer.status, threadId: answer.body.thread, preview: call.message,
           ...(deps.store.taskByThread(botId, answer.body.thread)?.botApiAsOwner ? { asOwner: true as const } : {}),
           reason: "reply" in answer.body ? "Replied" : answer.body.status === "needs_approval" ? "Stopped at an approval" : "Still working" });
         json(res, answer.status, answer.body);
       } catch (error) {
-        if (!manager.authorize(botId, bearerSecret(req)) || (keyAsOwner && !asOwner(botId))) res.removeHeader("x-bot-api-request");
+        const recover = error instanceof StalledOwnerTurn && manager.authorize(botId, bearerSecret(req)) && asOwner(botId);
+        if (recover && requestId) res.setHeader("x-bot-api-request", requestId);
         manager.record(botId, { outcome: "rejected", statusCode: statusOf(error), reason: detailOf(error), preview: call.message });
         const retryAt = z.object({ retryAt: z.number() }).safeParse(error).data?.retryAt;
         if (retryAt !== undefined) res.setHeader("retry-after", String(Math.max(1, Math.ceil((retryAt - Date.now()) / 1000))));
-        json(res, statusOf(error), { error: callerWords(error), ...(error instanceof StalledOwnerTurn && manager.authorize(botId, bearerSecret(req)) && asOwner(botId) ? { thread: error.thread } : {}) });
+        json(res, statusOf(error), { error: callerWords(error), ...(recover ? { thread: error.thread } : {}) });
       }
       return true;
     } finally {
