@@ -2,7 +2,7 @@
 // letting a command through; words used as data (an echo, a commit message, a heredoc body) are never a command.
 // Security invariant: a line not read to its end is "could not read", never "clear"; a block found before that stands.
 
-export type FloorRule = "delete-root" | "delete-home" | "delete-system-directory" | "format-disk" | "overwrite-disk" | "fork-bomb";
+export type FloorRule = "delete-root" | "delete-home" | "delete-system-directory" | "format-disk" | "overwrite-disk" | "fork-bomb" | "remote-script-exec";
 
 export interface FloorVerdict {
   /** Which rule matched: a stable name, for the decision log. */
@@ -17,6 +17,7 @@ const DELETE_HOME: FloorVerdict = { rule: "delete-home", label: "recursive delet
 const FORMAT_DISK: FloorVerdict = { rule: "format-disk", label: "formatting a disk" };
 const OVERWRITE_DISK: FloorVerdict = { rule: "overwrite-disk", label: "overwriting a disk device" };
 const FORK_BOMB: FloorVerdict = { rule: "fork-bomb", label: "a fork bomb" };
+const REMOTE_SCRIPT_EXEC: FloorVerdict = { rule: "remote-script-exec", label: "executing a downloaded script directly" };
 const deleteSystem = (name: string): FloorVerdict => ({ rule: "delete-system-directory", label: `recursive delete of ${name}` });
 
 const SYSTEM_DIRECTORIES = [
@@ -70,6 +71,10 @@ interface Command {
   starts: number[];
   /** Redirection targets. */
   writes: string[];
+  /** Stdout feeds the next command through `|` or `|&`. */
+  piped?: boolean;
+  /** Commands run inside `$(…)`, backticks or `<(…)` while building this command's words. */
+  substitutions?: Command[];
   from: number;
   to: number;
 }
@@ -226,8 +231,10 @@ function lex(source: string, windows: boolean): Reading {
           at += 2;
         } else if (c === "$") add(dollar(true));
         else if (c === "`" && !windows) {
+          const before = commands.length;
           at++;
           nested("`");
+          if (commands.length > before) (command.substitutions ??= []).push(...commands.slice(before));
           add(DYNAMIC);
         } else {
           add(c);
@@ -238,8 +245,10 @@ function lex(source: string, windows: boolean): Reading {
     };
     const dollar = (inDoubleQuotes: boolean): string => {
       if (source[at + 1] !== "(") return variableAt(inDoubleQuotes);
+      const before = commands.length;
       at += 2;
       nested(")");
+      if (commands.length > before) (command.substitutions ??= []).push(...commands.slice(before));
       return DYNAMIC;
     };
 
@@ -266,8 +275,10 @@ function lex(source: string, windows: boolean): Reading {
         quoted();
       } else if (c === "$") add(dollar(false));
       else if (c === "`") {
+        const before = commands.length;
         at++;
         nested("`");
+        if (commands.length > before) (command.substitutions ??= []).push(...commands.slice(before));
         add(DYNAMIC);
       } else if (c === " " || c === "\t" || c === "\r") {
         endWord();
@@ -290,8 +301,14 @@ function lex(source: string, windows: boolean): Reading {
         command.from = command.to = at;
       } else if (c === "#" && word === null) at = endOf("\n", at);
       else if (c === ";" || c === "|" || (c === "&" && after !== ">")) {
-        bare += c;
-        cut(1);
+        const isPipe = c === "|" && after !== "|";
+        const skip = (c === "|" && after === "|") || (c === "&" && after === "&") || (isPipe && after === "&") ? 2 : 1;
+        bare += source.slice(at, at + skip);
+        if (isPipe) {
+          if (command.words.length || command.writes.length || word !== null) command.piped = true;
+          else if (commands.length) commands[commands.length - 1].piped = true;
+        }
+        cut(skip);
       } else if (c === "(" && word !== null && !/^\s*\)/.test(source.slice(at + 1, at + 40))
         && !(command.words.length === 0 && (KEYWORDS.has(word) || word === "time"))) {
         // Inside a word `( … )` is data (`name=( … )`, `logs/(old|tmp)`), except `name()`, which defines a function,
@@ -304,8 +321,10 @@ function lex(source: string, windows: boolean): Reading {
         depth = Math.max(0, depth + (c === "(" ? 1 : -1));
         cut(1);
       } else if ((c === "<" || c === ">") && after === "(") {
+        const before = commands.length;
         at += 2;
         nested(")");
+        if (c === "<" && commands.length > before) (command.substitutions ??= []).push(...commands.slice(before));
         add(DYNAMIC);
       } else if (c === "<" || c === ">" || c === "&") {
         // Digits right before a redirection name a descriptor (2>).
@@ -467,6 +486,136 @@ function commandIndex(words: string[], unread: () => void): number {
   return -1;
 }
 
+/** Whether a POSIX shell invocation reads its script from stdin (not `-c` or a script file operand). */
+function shellReadsStdin(args: string[]): boolean {
+  let fromStdin = false;
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index];
+    if (arg === "--") return fromStdin || index === args.length - 1;
+    if (arg === "-") return true;
+    if (/^--[a-z-]+$/.test(arg)) {
+      if (arg === "--version" || arg === "--help") return false;
+      if (arg === "--rcfile" || arg === "--init-file") index++;
+    } else if (/^[-+][A-Za-z]+$/.test(arg)) {
+      if (arg[0] === "-" && arg.includes("c")) return false;
+      if (arg[0] === "-" && arg.includes("s")) fromStdin = true;
+      if (/[oO]$/.test(arg)) index++;
+    } else return fromStdin;
+  }
+  return true;
+}
+
+function curlWritesStdout(args: string[]): boolean {
+  let hasOperand = false;
+  let operandsOnly = false;
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index];
+    if (operandsOnly || !/^-./.test(arg)) {
+      hasOperand = true;
+      continue;
+    }
+    if (arg === "--") {
+      operandsOnly = true;
+      continue;
+    }
+    if (arg === "-O" || arg === "--remote-name" || arg === "--remote-name-all" || arg === "-I" || arg === "--head") return false;
+    if (arg === "--output") {
+      if (args[++index] !== "-") return false;
+      continue;
+    }
+    if (arg.startsWith("--output=")) {
+      if (arg.slice("--output=".length) !== "-") return false;
+      continue;
+    }
+    if (!arg.startsWith("--")) {
+      const letters = arg.slice(1);
+      if (letters.includes("O") || letters.includes("I")) return false;
+      const out = letters.indexOf("o");
+      if (out >= 0) {
+        const target = letters.slice(out + 1) || args[++index];
+        if (target !== "-") return false;
+      }
+    }
+  }
+  return hasOperand;
+}
+
+function wgetWritesStdout(args: string[]): boolean {
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index];
+    if (arg === "--") break;
+    if (arg === "--output-document=-") return true;
+    if (arg === "--output-document") return args[index + 1] === "-";
+    if (arg.startsWith("-") && !arg.startsWith("--")) {
+      const out = arg.indexOf("O", 1);
+      if (out >= 0) {
+        const target = arg.slice(out + 1) || args[index + 1];
+        if (target === "-") return true;
+      }
+    }
+  }
+  return false;
+}
+
+function fetchWritesStdout(args: string[]): boolean {
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index];
+    if (arg === "--") break;
+    if (arg.startsWith("-") && !arg.startsWith("--")) {
+      const out = arg.indexOf("o", 1);
+      if (out >= 0) {
+        const target = arg.slice(out + 1) || args[index + 1];
+        if (target === "-") return true;
+      }
+    }
+  }
+  return false;
+}
+
+const PS_DOWNLOADERS = new Set(["irm", "invoke-restmethod", "iwr", "invoke-webrequest", "curl", "wget"]);
+
+function isRemoteDownloader(command: Command, mode: Mode): boolean {
+  const words = [...command.words];
+  const index = commandIndex(words, () => {});
+  if (index < 0) return false;
+  const program = programName(words[index]);
+  const args = words.slice(index + 1);
+  if (mode === "posix") {
+    if (program === "curl") return curlWritesStdout(args);
+    if (program === "wget") return wgetWritesStdout(args);
+    if (program === "fetch") return fetchWritesStdout(args);
+    return false;
+  }
+  if (!PS_DOWNLOADERS.has(program)) return false;
+  const writesFile = args.some((arg) => {
+    const name = parameterName(arg.split(":")[0]);
+    return name.length >= "-outf".length && "-outfile".startsWith(name);
+  });
+  return !writesFile && args.some((arg) => !/^-./.test(parameterName(arg)));
+}
+
+function isStdinScriptExec(command: Command, mode: Mode): boolean {
+  const words = [...command.words];
+  const index = commandIndex(words, () => {});
+  if (index < 0) return false;
+  const program = programName(words[index]);
+  const args = words.slice(index + 1);
+  if (mode === "posix") return SHELLS.has(program) && shellReadsStdin(args);
+  return program === "iex" || program === "invoke-expression";
+}
+
+function runsDownloadedSubstitution(program: string, args: string[], command: Command): boolean {
+  if (!command.substitutions?.some((sub) => isRemoteDownloader(sub, "posix"))) return false;
+  if (SHELLS.has(program)) {
+    const inline = inlineScript(args);
+    return inline !== null ? inline.includes(DYNAMIC) : args.some((arg) => arg.includes(DYNAMIC));
+  }
+  if (program === "eval" || program === "source" || program === ".") {
+    return args.some((arg) => arg.includes(DYNAMIC));
+  }
+  return false;
+}
+
 /** The command line a shell is handed with `-c`, or null. */
 function inlineScript(args: string[]): string | null {
   let inline = false;
@@ -608,7 +757,10 @@ function judge(command: Command, source: string, pass: Pass, mode: Mode, depth: 
     return scan(line, pass, as, depth + 1);
   };
 
-  if (SHELLS.has(program)) return run(inlineScript(args), "posix");
+  if (SHELLS.has(program)) {
+    if (mode === "posix" && runsDownloadedSubstitution(program, args, command)) return REMOTE_SCRIPT_EXEC;
+    return run(inlineScript(args), "posix");
+  }
   // PowerShell 7 off Windows: `rm` is the real rm and Remove-Item takes POSIX paths, so its script is read both ways.
   // The outer shell already removed the quotes, so the words after the flag are the script.
   if (!host.windows && mode === "posix" && (program === "pwsh" || program === "powershell")) {
@@ -637,6 +789,7 @@ function judge(command: Command, source: string, pass: Pass, mode: Mode, depth: 
   }
 
   if (mode === "posix") {
+    if (runsDownloadedSubstitution(program, args, command)) return REMOTE_SCRIPT_EXEC;
     if (program === "eval") return run((args[0] === "--" ? args.slice(1) : args).join(" "), "posix");
     if (program === "rm") {
       for (const target of rmTargets(args) ?? []) {
@@ -704,9 +857,14 @@ function scan(source: string, pass: Pass, mode: Mode, depth: number): FloorVerdi
   const reading = lex(source, mode !== "posix");
   if (!reading.synced) pass.synced = false;
   if (mode === "posix" && FORK_BOMBS.some((bomb) => bomb.test(reading.bare))) return FORK_BOMB;
+  let downloadedInPipe = false;
   for (const command of reading.commands) {
     const verdict = judge(command, source, pass, mode, depth);
     if (verdict) return verdict;
+    if (downloadedInPipe && isStdinScriptExec(command, mode)) return REMOTE_SCRIPT_EXEC;
+    if (command.piped) {
+      if (isRemoteDownloader(command, mode)) downloadedInPipe = true;
+    } else downloadedInPipe = false;
   }
   return null;
 }
