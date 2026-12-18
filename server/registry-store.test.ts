@@ -1,8 +1,8 @@
-import { mkdirSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DATA_DIR } from "./config.ts";
-import { BOTS_FILE, JsonRegistry, persistedBots, type RegistryStore } from "./registry-store.ts";
+import { BOTS_FILE, GROUPS_FILE, JsonRegistry, persistedBots, type RegistryStore } from "./registry-store.ts";
 import { flushLaterSaves } from "./save-batch.ts";
 import type { BotRecord } from "./store.ts";
 
@@ -23,6 +23,23 @@ describe("the JSON registry: today's bots.json and groups.json behind the regist
     const registry = new JsonRegistry();
     expect(() => registry.loadBots()).toThrow();
     expect(() => registry.loadGroups()).toThrow();
+  });
+
+  it("throws on valid JSON that is not a list of records, the same as on corrupt JSON", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const registry = new JsonRegistry();
+      for (const text of ["{}", "null", "\"x\"", "42", "[null]", "[42]"]) {
+        writeFileSync(BOTS_FILE, text);
+        expect(() => registry.loadBots(), text).toThrow(/bots\.json does not hold a list of records/);
+        writeFileSync(GROUPS_FILE, text);
+        expect(() => registry.loadGroups(), text).toThrow(/groups\.json does not hold a list of records/);
+      }
+      writeFileSync(BOTS_FILE, "[]");
+      expect(registry.loadBots()).toEqual([]);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("writes the whole file owner-only, skips an unchanged one, and reads back what it wrote", () => {
