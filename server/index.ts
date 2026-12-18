@@ -85,7 +85,7 @@ import { EMAIL_APP_VERIFY_PATH, EMAIL_START_PATH, EMAIL_VERIFY_PATH, emailSignIn
 import { createPersonStop } from "./host/person-stop.ts"; import { createTurnOrder } from "./host/turn-order.ts";
 import { createQueuedNotes, createWaitWords } from "./host/wait-words.ts";
 import { applyToolItemUpdate, createToolTurnMessages, startToolActivity } from "./host/tool-turn-messages.ts";
-import { landTurnFiles, parkedFilesKey, settleParkedFiles, takeParkedFiles, type ParkedTurnAttachment } from "./host/turn-attachments.ts";
+import { landTurnFiles, parkedFilesKey, settleParkedFiles, takeParkedFiles, type ParkedTurnAttachment } from "./host/turn-attachments.ts"; import { createChiefReviews, type ChiefReview } from "./host/chief-review.ts";
 import { createReplyVoiceNotes } from "./host/reply-voice-notes.ts";
 import { runtimeRequestCardFields } from "./request-card.ts";
 import { priorDirectSend, recordDirectSteer, sendDirectSteer, settleRecordedSteers, type DirectApp, type DirectSendInput, type DirectSendReceipt } from "./direct-send.ts";
@@ -2070,7 +2070,7 @@ function directRootPending(threadId: string): boolean {
 function settleDirectFollowup(generation: string | undefined, outcome: DirectTurnOutcome = { ok: false, text: "The coordinated turn was interrupted" }): void {
   if (!generation) return;
   const pending = directFollowupSettlers.get(generation);
-  const review = pending && chiefReviews.get(pending.threadId)?.generation === generation;
+  const review = pending && Boolean(chiefReviews.active(pending.threadId, generation));
   settleDirectCoordination(generation, outcome);
   if (!pending) return;
   directFollowupSettlers.delete(generation);
@@ -2304,14 +2304,8 @@ const retiredProviderTurns = new RetiredTurnRegistry(undefined, toolTurnMessages
 const pendingCancelledProviderHandshakes = new PendingTurnCancellations();
 
 const turnAttachmentsByTurn = new Map<string, Array<ParkedTurnAttachment>>();
-const chiefReviews = new Map<string, { rootId: string; generation: string; text: string }>();
-const chiefReviewFiles = new Map<string, ParkedTurnAttachment[]>();
-type ChiefReview = NonNullable<ReturnType<typeof activeChiefReview>>;
-const chiefReviewDecisions = new WeakMap<RuntimeEvent, { accepted: boolean; holdFiles: boolean }>();
-function activeChiefReview(threadId: string) {
-  const review = chiefReviews.get(threadId);
-  return review?.generation === directTurnGenerationByThread.get(threadId) ? review : undefined;
-}
+const chiefReviews = createChiefReviews(discardUnpublishedAttachment);
+const activeChiefReview = (threadId: string) => chiefReviews.active(threadId, directTurnGenerationByThread.get(threadId));
 function decideChiefReview(event: Extract<RuntimeEvent, { type: "turn.completed" }>, review: ChiefReview) {
   const root = coordinator.node(review.rootId);
   const stopped = personStops.stopped(event.threadId, event.turnId);
@@ -2320,10 +2314,6 @@ function decideChiefReview(event: Extract<RuntimeEvent, { type: "turn.completed"
     || turnStops.read(event.threadId, event.turnId)?.handoffPath || directCoordinationCards(root).length));
   return { accepted: Boolean(root && !stopped && !continues && !root.reviewDeferred && event.ok && event.stopReason !== "interrupted"),
     holdFiles: continues && !root?.reviewDeferred };
-}
-function discardChiefReviewFiles(rootId: string): void {
-  for (const file of chiefReviewFiles.get(rootId) ?? []) discardUnpublishedAttachment(file.path);
-  chiefReviewFiles.delete(rootId);
 }
 const turnAttachmentKey = parkedFilesKey;
 
@@ -3923,7 +3913,7 @@ const handedLines: HandedLineDeps | undefined = CLOUD_TEAM ? undefined : { store
       return true;
     },
     changed: (groupIds, directThreadIds, terminalRootIds) => {
-      for (const id of terminalRootIds) discardChiefReviewFiles(id);
+      for (const id of terminalRootIds) chiefReviews.discardFiles(id);
       for (const id of groupIds) {
         const group = store.group(id);
         if (group) broadcast({ kind: "group", group: publicGroupState(group) });
@@ -5063,8 +5053,7 @@ bus.subscribe((event: RuntimeEvent) => {
     revokeInternalCapabilityForProviderEvent(event);
     if (event.turnId && store.botByThread(event.threadId)) {
       const review = activeChiefReview(event.threadId);
-      const decision = review ? decideChiefReview(event, review) : undefined;
-      if (decision) chiefReviewDecisions.set(event, decision);
+      const decision = review ? chiefReviews.decision(event, () => decideChiefReview(event, review)) : undefined;
       const bufferedReply = event.ok && !review ? goalTurns.visibleReply(event.threadId, event.turnId) : undefined;
       const reply = !event.ok ? undefined
         : review ? (decision?.accepted ? review.text : undefined)
@@ -6299,11 +6288,7 @@ bus.subscribe((event: RuntimeEvent) => {
     releaseLocalVmThread(event.threadId);
   }
   const review = activeChiefReview(event.threadId);
-  if (review && event.type === "item.completed" && event.itemType === "assistant_text") {
-    if (event.text.trim()) review.text = event.text;
-    return;
-  }
-  if (review && event.type === "content.delta" && event.streamKind === "assistant_text") return;
+  if (review && chiefReviews.buffer(review, event)) return;
   const ambiguousCoordinatorText = !event.turnId && goalTurns.count(event.threadId) > 1;
   const goalCoordinatorTurn = goalTurns.forEvent(event);
   const completedTurnId = event.type === "turn.completed"
@@ -6394,23 +6379,12 @@ bus.subscribe((event: RuntimeEvent) => {
     lastReply.set(event.threadId, spoken.text);
   };
   const decision = review && event.type === "turn.completed"
-    ? chiefReviewDecisions.get(event) ?? decideChiefReview(event, review) : undefined;
+    ? chiefReviews.decision(event, () => decideChiefReview(event, review)) : undefined;
   const landParkedFiles = () => {
     if (review && event.type !== "turn.completed") return;
     const { files, strays } = takeParkedFiles(turnAttachmentsByTurn, event.threadId, event.turnId);
     if (strays.length) console.warn(`[turn-files] thread=${event.threadId} turn=${event.turnId ?? "none"} took files parked under ${strays.join(", ")}`);
-    if (review) {
-      files.unshift(...(chiefReviewFiles.get(review.rootId) ?? []));
-      chiefReviewFiles.delete(review.rootId);
-      if (decision?.holdFiles) {
-        if (files.length) chiefReviewFiles.set(review.rootId, files);
-        return;
-      }
-      if (!decision?.accepted) {
-        for (const file of files) discardUnpublishedAttachment(file.path);
-        return;
-      }
-    }
+    if (review && !chiefReviews.releaseFiles(review.rootId, files, decision)) return;
     const { land, discard } = settleParkedFiles(files, (text) => redactSecretsInText(text, eventBotId), Boolean(goalCoordinatorTurn || ambiguousCoordinatorText));
     for (const file of discard) deleteAttachment(file.path);
     landTurnFiles(store, { threadId: event.threadId, turnId: completedTurnId, ...(speaker ? { from: speaker } : {}) }, land, pushMessage);
@@ -6683,7 +6657,7 @@ bus.subscribe((event: RuntimeEvent) => {
       const internal = isInternalTurn(event.threadId);
       clearInternalTurn(event.threadId);
       const reviewAnswer = reviewAnswerThreads.delete(event.threadId);
-      if (review) chiefReviews.delete(event.threadId);
+      if (review) chiefReviews.end(event.threadId);
       const stoppedTurnId = stoppedTurns.get(event.threadId);
       const clientStopped = personStops.stopped(event.threadId, completedTurnId) || (stoppedTurns.has(event.threadId)
         && (stoppedTurnId === undefined || completedTurnId === undefined || stoppedTurnId === completedTurnId));
@@ -7646,10 +7620,7 @@ async function beginTurn(
   const resourceOwner: TurnOwner = { threadId, generation: dispatchClaimId }; noteTurnTypingSession(threadId, dispatchClaimId, typingSession);
   turnResourceOwners.set(threadId, resourceOwner);
   directTurnGenerationByThread.set(threadId, dispatchClaimId);
-  if (opts?.chiefReview && opts.coordination) {
-    const rootId = opts.coordination.id;
-    chiefReviews.set(threadId, { rootId, generation: dispatchClaimId, text: "" });
-  } else chiefReviews.delete(threadId);
+  chiefReviews.start(threadId, dispatchClaimId, opts?.chiefReview ? opts.coordination?.id : undefined);
   let requestMessageId = opts?.cardContinuation ? opts.requestMessageId : userMessage.id;
   const previousRequest = directRequestOwners.get(threadId);
   // Close the previous request first, or it reads unsettled forever.
@@ -11964,7 +11935,7 @@ const roomReactionNotes = createRoomReactionNotes({ store }), { react, note } = 
 }); const internalReactionRoutes = createInternalReactionRoutes({ group: (threadId) => store.groupByThread(threadId), eligible: roomPostEligibility, note });
 const publishedPages = createPublishedPages({ dataDir: DATA_DIR, cloudHome: CLOUD_HOME, selfHosted: !CLOUD_HOME && !HOSTED_WORKSPACE && utilityParentPort === undefined, patch: (threadId, messageId, text, publishedPage) => void store.patchMessage(threadId, messageId, { text, publishedPage }), liveRoots: (botId, threadId) => liveRoots(threadId, botId), pageOrigin: () => publicUrl() ?? `http://127.0.0.1:${PORT}`, sessionLive: (id) => sessions.isLive(id), paused: () => workspaceMaintenance.active || moveFreeze.frozen(), apps: { chat: chatApps, store } }); ROUTES.push(createReactionRoutes({ react, reactorFor, cloudGuestSendRefusal }), publishedPages.routes, createBotLibraryRoutes({ bot: (id) => store.bot(id), visibleFor: (auth) => visibleTo(viewerFor(auth)), pages: () => publishedPages.store.list() }), savedSteps.routes, createPlacesElsewhereRoutes({ elsewhere: placesElsewhere, owner: (auth) => !sharedMembership() && !HOSTED_WORKSPACE && (auth.kind === "loopback" || ownHome.owner(auth) || (CLOUD_PERSONAL && cloudOwnerSession(auth))) }));
 // `let` slots are read per request.
-const engineEnvironments = () => [process.env, ...Object.values(providerConfigs()).map((instance) => instanceEnvironment(process.env, instance))].flatMap((env) => engineHomes.everyHome(env)); const folderCleanup = CLOUD_HOME && (deleteTimeCleanup(process.env, true, () => true) || orphanSweepMode() !== "off" || idleReclaimMode() !== "off") ? createConversationFolderCleanup({ dataDir: DATA_DIR, records: () => store, heldText: () => routines ? JSON.stringify([cfg, routines.listRoutines()]) : null, mentions: (words) => threadsMentioning(join(DATA_DIR, "messages.db"), words), paused: () => (moveFreeze.frozen() ? "frozen after a move" : workspaceMaintenance.active ? "a backup is being made or restored" : null), processFolders: linuxProcessPaths, processPaths: linuxProcessPaths }) : undefined; const keptAttachments = () => { const routineFiles = routines?.attachmentPaths(); return routineFiles && calendarCalls ? keptAttachmentNames([...store.bots.map((bot) => bot.avatarUrl), cfg.profile?.avatarUrl, ...teamHost.people.avatarUrls()], [workspaceBannerStore.current()?.name, ...routineFiles, ...calendarCalls.list().flatMap((call) => call.attachments?.map((file) => file.path) ?? []), ...[...turnAttachmentsByTurn.values(), ...chiefReviewFiles.values()].flat().map((file) => file.path)]) : null; }; createDeleteLeftovers({ dataDir: DATA_DIR, store, checkpointsQuiet: checkpoints.quiet, references: attachmentReferences, keptAttachments, deleteAttachments: (names) => deleteAttachments(names.map((name) => join(ATTACHMENTS_DIR, name))), engineFolders: () => engineSessionFolders(DATA_DIR, engineEnvironments()), layers: memoryLayerRecords, folders: deleteTimeCleanup(process.env, Boolean(folderCleanup), () => folderCleanup!) }); startEngineSessionSweep({ cloudHome: CLOUD_HOME !== null, env: process.env, dataDir: DATA_DIR, bots: () => store.bots, folders: () => engineSessionFolders(DATA_DIR, engineEnvironments()), environments: engineEnvironments, paused: () => moveFreeze.frozen() || workspaceMaintenance.active, turnsRunning: () => store.bots.some((bot) => botHasActiveTurn(bot.id)) || store.groups.some(groupIsWorking) || Boolean(routines?.hasActiveRuns()) });
+const engineEnvironments = () => [process.env, ...Object.values(providerConfigs()).map((instance) => instanceEnvironment(process.env, instance))].flatMap((env) => engineHomes.everyHome(env)); const folderCleanup = CLOUD_HOME && (deleteTimeCleanup(process.env, true, () => true) || orphanSweepMode() !== "off" || idleReclaimMode() !== "off") ? createConversationFolderCleanup({ dataDir: DATA_DIR, records: () => store, heldText: () => routines ? JSON.stringify([cfg, routines.listRoutines()]) : null, mentions: (words) => threadsMentioning(join(DATA_DIR, "messages.db"), words), paused: () => (moveFreeze.frozen() ? "frozen after a move" : workspaceMaintenance.active ? "a backup is being made or restored" : null), processFolders: linuxProcessPaths, processPaths: linuxProcessPaths }) : undefined; const keptAttachments = () => { const routineFiles = routines?.attachmentPaths(); return routineFiles && calendarCalls ? keptAttachmentNames([...store.bots.map((bot) => bot.avatarUrl), cfg.profile?.avatarUrl, ...teamHost.people.avatarUrls()], [workspaceBannerStore.current()?.name, ...routineFiles, ...calendarCalls.list().flatMap((call) => call.attachments?.map((file) => file.path) ?? []), ...[...turnAttachmentsByTurn.values(), ...chiefReviews.files()].flat().map((file) => file.path)]) : null; }; createDeleteLeftovers({ dataDir: DATA_DIR, store, checkpointsQuiet: checkpoints.quiet, references: attachmentReferences, keptAttachments, deleteAttachments: (names) => deleteAttachments(names.map((name) => join(ATTACHMENTS_DIR, name))), engineFolders: () => engineSessionFolders(DATA_DIR, engineEnvironments()), layers: memoryLayerRecords, folders: deleteTimeCleanup(process.env, Boolean(folderCleanup), () => folderCleanup!) }); startEngineSessionSweep({ cloudHome: CLOUD_HOME !== null, env: process.env, dataDir: DATA_DIR, bots: () => store.bots, folders: () => engineSessionFolders(DATA_DIR, engineEnvironments()), environments: engineEnvironments, paused: () => moveFreeze.frozen() || workspaceMaintenance.active, turnsRunning: () => store.bots.some((bot) => botHasActiveTurn(bot.id)) || store.groups.some(groupIsWorking) || Boolean(routines?.hasActiveRuns()) });
 ROUTES.push(createThreadRoutes({
   threadGuards: threadPages.guardsFor,
   groupFor: personRooms.groupForAuth, ...(botOrders ? { botOrderFor: (auth: RequestAuth, bots: readonly BotRecord[]) => { const person = botOrders.personOf(auth); return person ? botOrders.ordered(person, bots) : bots; } } : {}),
