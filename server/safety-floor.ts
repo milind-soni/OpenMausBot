@@ -355,8 +355,9 @@ function lex(source: string, windows: boolean): Reading {
 
 /** Commands that run the command after them. `values`/`named`: options taking a value; `asks`: options that only
  * report on the command; `split`: the option whose value is more arguments (`env -S`); `loneDash`: a `-` after the
- * options is one more option (env's `-` is `-i`); `assigns`: every operand holding `=` is set, whatever its name. */
-const PREFIXES: Record<string, { values?: string; named?: string[]; operands?: number; asks?: string; asksNamed?: string[]; split?: { letter: string; named: string }; loneDash?: boolean; assigns?: boolean }> = {
+ * options is one more option (env's `-` is `-i`); `assigns`: every operand holding `=` is set, whatever its name;
+ * `priority`: a number before the command is skipped, if there is one. */
+const PREFIXES: Record<string, { values?: string; named?: string[]; operands?: number; asks?: string; asksNamed?: string[]; split?: { letter: string; named: string }; loneDash?: boolean; assigns?: boolean; priority?: boolean }> = {
   // `sudo -l rm` lists whether rm may be run; it runs nothing.
   sudo: { values: "CDghpRrtTUu", named: ["user", "group", "host", "prompt", "chdir", "chroot", "role", "type", "other-user", "close-from", "command-timeout"], asks: "l", asksNamed: ["list"] },
   doas: { values: "Cu" },
@@ -372,7 +373,8 @@ const PREFIXES: Record<string, { values?: string; named?: string[]; operands?: n
   setsid: {},
   ionice: { values: "cn", named: ["class", "classdata"], asks: "pPu", asksNamed: ["pid", "pgid", "uid"] },
   // `chrt PRIORITY CMD` and `taskset MASK CMD`; their -p works on a running process instead.
-  chrt: { values: "TPD", named: ["sched-runtime", "sched-period", "sched-deadline"], asks: "pm", asksNamed: ["pid", "max"], operands: 1 },
+  // util-linux 2.42 makes chrt's priority optional (`chrt -o CMD` runs at priority 0).
+  chrt: { values: "TPDUX", named: ["sched-runtime", "sched-period", "sched-deadline", "clamp-min", "clamp-max"], asks: "pm", asksNamed: ["pid", "max"], priority: true },
   taskset: { asks: "p", asksNamed: ["pid"], operands: 1 },
   caffeinate: { values: "tw" },
 };
@@ -471,6 +473,7 @@ function commandIndex(words: string[], unread: () => void): number {
     if (prefix.loneDash && words[index] === "-") index++;
     if (prefix.assigns) while (index < words.length && words[index].includes("=")) index++;
     index += prefix.operands ?? 0;
+    if (prefix.priority && /^\d+$/.test(words[index] ?? "")) index++;
   }
   return -1;
 }
