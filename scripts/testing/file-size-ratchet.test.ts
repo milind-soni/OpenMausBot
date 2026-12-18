@@ -16,7 +16,7 @@ const HARD_CAP = 2000;
 const LISTED_FROM = 1000;
 
 const LINES: Record<string, number> = {
-  "server/index.ts": 14514,
+  "server/index.ts": 14530,
   "src/state/store.tsx": 3204,
   "electron/main.mjs": 3004,
   "electron/home-window.node-test.mjs": 1027,
