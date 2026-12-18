@@ -63,9 +63,11 @@ export function rosterOrEmpty<T>(load: () => T[]): { list: T[]; loaded: boolean 
   try {
     const list = load();
     // Valid JSON of the wrong shape is unreadable, not a roster: handing the original value back as the list
-    // crashed the Store spreading it, on every restart until the file was fixed by hand.
-    if (!Array.isArray(list) || list.some((entry) => !entry || typeof entry !== "object" || Array.isArray(entry))) {
-      console.warn("store: the saved roster is not a list of records; starting with an empty roster and leaving the file as it is");
+    // crashed the Store spreading it, on every restart until the file was fixed by hand. A record with no id
+    // crashed it the same way, on the path that names the bot's folder from that id.
+    if (!Array.isArray(list) || list.some((entry) => !entry || typeof entry !== "object" || Array.isArray(entry)
+      || typeof (entry as { id?: unknown }).id !== "string" || !(entry as { id: string }).id)) {
+      console.warn("store: the saved roster is not a list of records; starting with an empty roster and refusing to overwrite the file");
       return { list: [], loaded: false };
     }
     return { list, loaded: true };

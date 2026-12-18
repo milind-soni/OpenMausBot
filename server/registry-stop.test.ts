@@ -12,7 +12,7 @@ describe("rosterOrEmpty", () => {
   it("falls back to an empty, not-loaded roster for a value that is not a list of records", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
-      for (const value of [{ id: "a" }, null, "x", 42, [null], [42]]) {
+      for (const value of [{ id: "a" }, null, "x", 42, [null], [42], [{}], [{ id: "" }], [{ id: 42 }], [{ id: "a" }, {}]]) {
         expect(rosterOrEmpty(() => value as never), JSON.stringify(value)).toEqual({ list: [], loaded: false });
       }
       expect(warn).toHaveBeenCalled();

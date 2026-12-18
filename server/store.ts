@@ -264,6 +264,9 @@ export class Store {
   private registeringInitialSections = true;
   /** Where bots, rooms and their threads are saved (server/registry-store.ts). */
   private readonly registry: RegistryStore = createRegistry(() => this);
+  /** bots.json was there and could not be read: the empty roster is not a new place, so nothing seeds over it and
+   * no one-time recovery is marked done against it. */
+  readonly botsUnreadable: boolean;
   /** A room turn's activity, per room thread: clearing one must not clear another thread's or a task's. */
   readonly roomActivities = new RoomActivities();
 
@@ -286,6 +289,7 @@ export class Store {
     // An unreadable bots.json must never read as "every member was deleted".
     const roster = rosterOrEmpty(() => this.registry.loadBots());
     const botsLoaded = roster.loaded;
+    this.botsUnreadable = !botsLoaded && existsSync(BOTS_FILE);
     this.bots = roster.list;
     this.desktopReceipts = takeDesktopReceipts(this.bots);
     this.groups = rosterOrEmpty(() => this.registry.loadGroups()).list;
@@ -408,7 +412,7 @@ export class Store {
       delete b.approvePeerComms;
       botsMigrated = true;
     }
-    if (recoverThreadGrantsOnce(DATA_DIR, this.bots)) botsMigrated = true;
+    if (!this.botsUnreadable && recoverThreadGrantsOnce(DATA_DIR, this.bots)) botsMigrated = true;
     const botIds = new Set(this.bots.map((b) => b.id));
     for (const g of this.groups) {
       g.busyBotId = null;
@@ -2217,7 +2221,7 @@ export class Store {
     return { bot, deleted, missing };
   }
 
-  needsSeed() { return this.bots.length === 0; }
+  needsSeed() { return this.bots.length === 0 && !this.botsUnreadable; }
 
   /** A new place's first bot is its MausBot and its Chief; a Team Cloud's (`defaultBot: false`) is the team's Chief only. */
   seedIfEmpty({ defaultBot = true, intro }: { defaultBot?: boolean; intro?: DefaultBotIntro } = {}) {
