@@ -50,6 +50,9 @@ describe("rosterOrEmpty", () => {
         expect(rosterOrEmpty(() => value as never, true), JSON.stringify(value)).toEqual({ list: [], loaded: false });
       }
       expect(rosterOrEmpty(() => [{ id: "a", tasks: [null] }] as never)).toEqual({ list: [], loaded: false });
+      expect(rosterOrEmpty(() => [{ id: "a", dm: true, tasks: [null] }] as never), "the DM exception is for rooms only").toEqual({ list: [], loaded: false });
+      expect(rosterOrEmpty(() => [{ id: "a", dm: true }] as never).loaded, "absent tasks are repaired").toBe(true);
+      expect(rosterOrEmpty(() => [{ id: "g", memberIds: [], dm: true, tasks: [null] }] as never, true).loaded, "a DM room drops its saved tasks").toBe(true);
     } finally {
       warn.mockRestore();
     }
