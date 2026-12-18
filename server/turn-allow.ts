@@ -39,6 +39,31 @@ export function turnAllowToolKey(input: TurnAllowCandidateInput): string | null 
   return `tool:${provider}:${tool.toLowerCase()}`;
 }
 
+/** Extract turn-allow eligibility directly from a runtime request event. */
+export function turnAllowKeyForRequest(
+  event: { requestId?: string; tool?: string; summary?: string; requiresExplicitApproval?: boolean; approvalScope?: string },
+  turnId: string | undefined,
+  permission: boolean,
+  hasAsker: boolean,
+  providerInstanceId: string,
+  toolAllowKey: string | null,
+  guestDriven: boolean,
+  linkHeld: boolean,
+): string | null {
+  return turnAllowToolKey({
+    permission: Boolean(permission && hasAsker && event.requestId),
+    turnId,
+    tool: event.tool,
+    summary: event.summary,
+    providerInstanceId,
+    toolAllowKey,
+    requiresExplicitApproval: event.requiresExplicitApproval,
+    approvalScope: event.approvalScope,
+    guestDriven,
+    linkHeld,
+  });
+}
+
 export interface PendingTurnAllow {
   threadId: string;
   turnId: string;
@@ -78,6 +103,18 @@ export class TurnAllowStore {
       this.grantsByTurn.set(key, tools);
     }
     tools.add(toolKey);
+  }
+
+  grantIfAllowed(
+    pending: PendingTurnAllow | undefined,
+    allowTurn: boolean | undefined,
+    outcome: string,
+    behavior: string,
+    cardAllowsTurn: boolean | undefined,
+  ): void {
+    if (allowTurn && pending && outcome === "allowed-once" && behavior === "allow" && cardAllowsTurn === true) {
+      this.grant(pending.threadId, pending.turnId, pending.toolKey);
+    }
   }
 
   allows(threadId: string, turnId: string | undefined, toolKey: string | null | undefined): boolean {

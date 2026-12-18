@@ -5602,5 +5602,6 @@
   "handoff.captchaWarning": "Wenn die Website den Zugriff sperrt, versuche es nicht erneut. Auch andere Geräte in diesem Netzwerk können betroffen sein.",
   "native.menu.pointAt": "Auf etwas zeigen",
   "approval.action.allowTurn": "Für diese Anfrage erlauben",
-  "approval.action.allowTurnHint": "Dieses Werkzeug bis zum Ende des aktuellen Durchlaufs erlauben; es wird nichts gespeichert"
+  "approval.action.allowTurnHint": "Dieses Werkzeug bis zum Ende des aktuellen Durchlaufs erlauben; es wird nichts gespeichert",
+  "server.approvals.turnAllowGrant": "die Berechtigung für diese Anfrage"
 }
