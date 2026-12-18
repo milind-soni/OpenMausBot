@@ -7955,10 +7955,10 @@ async function beginTurn(
           if (!localVmSeen.has(poolCandidate.key) && !opts?.automationSource) return false;
         }
         const localVmTarget = { ...localVmTargetForThread(bot.id, threadId) };
-        let lazyReadyVm: { runtime: Runtime } | null = null;
+        let lazyRuntime: Runtime | null = null;
         if (strict) {
           const seen = opts?.automationSource === "schedule" ? null : await containerComputerStatus(undefined, undefined, localVmTarget).catch(() => null);
-          if (seen?.ready && seen.runtime && !localVmUpdates.observe(localVmTarget, seen) && !localVmImageBusy && !localVmModeChangeBusy && !localVmLifecycleBusy.has(localVmTarget.key)) lazyReadyVm = { runtime: seen.runtime };
+          if (seen?.ready && seen.runtime && !localVmUpdates.observe(localVmTarget, seen) && !localVmImageBusy && !localVmModeChangeBusy && !localVmLifecycleBusy.has(localVmTarget.key)) lazyRuntime = seen.runtime;
         } else {
           if (!localVmSeen.has(localVmTarget.key) && !opts?.automationSource) return false;
           let seen = await containerComputerStatus(undefined, undefined, localVmTarget).catch(() => null);
@@ -7971,12 +7971,12 @@ async function beginTurn(
           }
           if (!seen || !autoLocalVmAttachable(seen)) return false;
           if (localVmImageBusy || localVmModeChangeBusy || localVmLifecycleBusy.has(localVmTarget.key)) return false;
-          if (seen.ready && seen.runtime) lazyReadyVm = { runtime: seen.runtime };
+          if (seen.runtime && (seen.ready || opts?.automationSource === "schedule")) lazyRuntime = seen.runtime;
         }
         try {
-          if (lazyReadyVm) {
+          if (lazyRuntime) {
             integrations.localComputer = containerComputerMcp(
-              lazyReadyVm.runtime,
+              lazyRuntime,
               controlIntegration(bot.id, threadId, dispatchClaimId),
               localVmTarget, burgerDesk.enabled(),
             );

@@ -232,6 +232,64 @@ describe("Local VM stop and resume", () => {
   });
 });
 
+describe("scheduled Auto Local VM", () => {
+  async function restartWithScreenshot(enabled: boolean) {
+    await waitForExit(child, { signal: "SIGTERM" });
+    const path = join(fixtureHome, "data", "config.json");
+    const cfg = JSON.parse(readFileSync(path, "utf8"));
+    cfg.instances.claude.environment.FAKE_CLAUDE_USES_CLOUD_COMPUTER = enabled ? "1" : "0";
+    writeFileSync(path, JSON.stringify(cfg));
+    await startServer();
+  }
+  beforeAll(() => restartWithScreenshot(false));
+  afterAll(() => restartWithScreenshot(true));
+
+  it.each(["stopped", "missing"])("defers a scheduled Auto desktop when %s until the first command", async initial => {
+    for (const path of [dumpFile, finishFile]) rmSync(path, { force: true });
+    const { bot } = await api("POST", "/api/bots", { name: "Scheduled Auto", useDefaults: false, settings: { browser: false } });
+    const stopped = initial === "stopped";
+    vmState({ containers: stopped ? ["shared"] : [], stopped: stopped ? ["shared"] : [] });
+    const actions = () => JSON.parse(readFileSync(stateFile, "utf8")).actions ?? [];
+    let routineId: string | undefined;
+    try {
+      const { routine } = await api("POST", "/api/routines", { name: "Auto fixture", prompt: "Return a summary.",
+        botId: bot.id, runOn: "maus", schedule: { type: "once", at: Date.now() + 1_000 } });
+      routineId = routine.id;
+      const run = async () => (await api("GET", "/api/routines")).runs.find((row: any) => row.routineId === routineId);
+      const started = await until(run, row => Boolean(row?.threadId));
+      expect(started).toMatchObject({ triggerSource: "schedule", manual: false });
+      const mounted: any = await dump();
+      expect(computer(mounted)).toBeTruthy();
+      expect(actions()).toEqual([]);
+      const token = mounted.mcpConfig.mcpServers.agents.env.OMB_COMMS_TOKEN;
+      const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
+      const label = `Fixture ${initial}`;
+      await api("POST", "/api/vault/secrets", { name: label, value: "inert-placeholder", bots: [bot.id] });
+      const file = await fetch(base + "/api/internal/request-credential", { method: "POST", headers,
+        body: JSON.stringify({ fromBotId: bot.id, fromThreadId: started.threadId, label, reason: "Fixture only", delivery: "file" }) });
+      expect(file.status).toBe(200);
+      const path = (await file.json()).text.match(/to the file (.+?)\. Read/)?.[1];
+      expect(path).toBeTruthy();
+      expect(readFileSync(path, "utf8") === "inert-placeholder").toBe(true);
+      expect(actions()).toEqual([]);
+      for (const command of ["pwd", "whoami"]) {
+        const response = await fetch(base + "/api/internal/vm-exec", { method: "POST", headers, body: JSON.stringify({ command }) });
+        expect(response.status, await response.text()).toBe(200);
+        expect(JSON.parse(readFileSync(stateFile + ".exec", "utf8"))).toMatchObject({ target: { key: "shared" }, command });
+        expect(actions()).toEqual([{ action: stopped ? "start" : "run", target: "shared" }]);
+      }
+      expect(existsSync(path)).toBe(true);
+      writeFileSync(finishFile, "finish");
+      await until(run, row => row?.status === "completed");
+    } finally {
+      writeFileSync(finishFile, "finish");
+      await api("POST", `/api/bots/${bot.id}/interrupt`, {}); await idle(bot.id);
+      if (routineId) await api("DELETE", `/api/routines/${routineId}`);
+      await api("DELETE", `/api/bots/${bot.id}`);
+    }
+  }, 30_000);
+});
+
 describe("scheduled Local VM readiness", () => {
   afterAll(async () => {
     // The scheduled pool run leaves thread affinity in memory, which changes the next cold pool's seat order.
