@@ -34,7 +34,7 @@ export async function readRawBody(req: IncomingMessage, maxBytes = MAX_WEBHOOK_B
 }
 
 /** The body's original bytes, which a signature is checked over. */
-async function readRawBytes(req: IncomingMessage, maxBytes = MAX_WEBHOOK_BODY_BYTES): Promise<Buffer> {
+export async function readRawBytes(req: IncomingMessage, maxBytes = MAX_WEBHOOK_BODY_BYTES): Promise<Buffer> {
   const chunks: Buffer[] = [];
   let bytes = 0;
   try {

@@ -27,6 +27,7 @@ import {
   changeDraftAttachmentPending,
   forgetFailedComposerSend,
   markDraftEdited,
+  saveDrafts,
   prependComposerDraft,
   recoverFailedComposerSend,
   rememberFailedComposerSend,
@@ -628,6 +629,7 @@ export function Composer({
       directMessageSent(state.instances, bot.modelSelection?.instanceId, busy && followUp !== "steer");
     }
     setText("");
+    saveDrafts();
     setAttachments(leftPictures); picks.clear();
     onConsumeReply?.();
     setChannelMode("chat");
