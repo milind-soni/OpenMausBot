@@ -4,20 +4,12 @@
 // state change and the dedicated IP across archive/resume, so never persist either.
 import { createHash } from "node:crypto";
 
-import { DATA_DIR, type AppConfig } from "./config.ts";
-import { loadEnvironmentId } from "./environment.ts";
+import { DATA_DIR, type AppConfig } from "./config.ts"; import { loadEnvironmentId } from "./environment.ts";
 import { boatCredential, boatProviderApi, type ServiceCredential } from "./included-services.ts";
 import { relayBody } from "./boat-relay.ts"; import { boatCall, boatSignInWords } from "./boat-call.ts"; import { BOAT_SIGN_IN_MARK } from "../shared/boat-sign-in.ts"; import { COMMAND_WALL, runToEnd, type CommandOutcome } from "./boat-command.ts";
 import { boatHealth, DEAD_COMPUTER, unansweredStatus } from "./boat-health.ts"; import { noteDeadline, waitForReady } from "./boat-wake.ts";
-import { CLOUD_COMPUTER_NO_ANSWER } from "../shared/cloud-computer-recovery.ts";
-import { cloudLimitFromBody, type CloudLimit } from "../shared/place-view.ts";
-import {
-  blockedUntilBoatFinishes,
-  boatDeletionOperation,
-  deletionBlockedError,
-  keptForNewerSnapshots,
-  type BoatDeletionOperation,
-} from "./boat-deletion.ts";
+import { CLOUD_COMPUTER_NO_ANSWER } from "../shared/cloud-computer-recovery.ts"; import { cloudLimitFromBody, type CloudLimit } from "../shared/place-view.ts";
+import { blockedUntilBoatFinishes, boatDeletionOperation, deletionBlockedError, keptForNewerSnapshots, type BoatDeletionOperation } from "./boat-deletion.ts";
 import {
   adoptResolvedBoat,
   beginBoatCreate,
@@ -106,8 +98,7 @@ export interface ManagedBoatInventoryInstance {
   ownerName: string | null;
   orphaned: boolean;
   inUse: boolean;
-  /** A computer set aside from this bot (boat-set-aside.ts), the bot still here: no bot's, but the person can take it back. */
-  asideFor?: { botId: string; name: string };
+  asideFor?: { botId: string; name: string }; // a computer set aside from this bot (boat-set-aside.ts), the bot still here: no bot's, but the person can take it back
 }
 
 export interface ManagedBoatInventory {
@@ -1111,9 +1102,7 @@ export async function joinBoat(cfg: AppConfig, botId: string) {
 
 /** A computer no bot owns (one set aside), woken and opened for the person: null when it did not wake within `budgetMs`. */
 export async function openBoatDesktop(cfg: AppConfig, boxId: string, budgetMs = 90_000) {
-  cfg = snapshotBoatConfig(cfg);
-  const ready = await waitReady(cfg, boxId, budgetMs);
-  return ready ? { joinUrl: await mintDesktopUrl(cfg, boxId), state: ready.state ?? null } : null;
+  cfg = snapshotBoatConfig(cfg); const ready = await waitReady(cfg, boxId, budgetMs); return ready ? { joinUrl: await mintDesktopUrl(cfg, boxId), state: ready.state ?? null } : null;
 }
 
 /** The only join path allowed while a bot turn is active: no lifecycle or guest-process change. */
