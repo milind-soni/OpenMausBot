@@ -128,7 +128,17 @@ again. See [BubblaV's OpenMausBot guide](https://docs.bubblav.com/user-guide/int
 
 ### Hindsight
 
-In Plugins, find **Hindsight** and click **Connect**. The card uses Hindsight's
+The main way to use Hindsight is **Settings → AI → External memory**: switch
+Hindsight on and paste a Hindsight Cloud key from
+[ui.hindsight.ai/connect](https://ui.hindsight.ai/connect). Every bot with
+memory on then gets its own bank, `mausbot-<bot id>`: MausBot recalls from it
+before a reply, adds each exchange to it afterwards, and gives the bot
+Hindsight's tools on that bank as a `hindsight-memory` server. That server is
+made for each turn and never saved in `mcpServers`. See
+[Hindsight](../apps/docs/content/docs/connected-apps/hindsight.mdx).
+
+The card below is for connecting your own Hindsight account to chosen bots by
+sign-in, with access to all your banks. In Plugins, find **Hindsight** and click **Connect**. The card uses Hindsight's
 official hosted MCP endpoint, `https://api.hindsight.ai/mcp`, and opens
 Hindsight's browser sign-in with your own Hindsight account. No API key is
 needed. After sign-in and tool discovery it enables the connection, and
