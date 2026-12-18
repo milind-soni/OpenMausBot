@@ -492,9 +492,10 @@ export function createBotApiHost(deps: BotApiHostDeps) {
   /** What callers sent is for the people who manage the key, not everyone who can see the bot. */
   const ownerRefusal = (auth: RequestAuth) => deps.actsAsOwner?.refusal(auth) ?? (deps.actsAsOwner ? null : ACTS_AS_OWNER_NEVER);
   /** `actsAsOwner` is what the key does now: marked, and allowed on this server. `mayActAsOwner`: this person may change it. */
-  const view = (botId: string, auth: RequestAuth): BotApiStatus & { included: boolean; canTakeCalls: boolean; url: string; canManage: boolean; mayActAsOwner: boolean; calls: BotApiAttempt[] } => {
+  /** `tenantBound`: an embedded platform installation owns this bot's API, managed only through its admin endpoint. */
+  const view = (botId: string, auth: RequestAuth): BotApiStatus & { included: boolean; canTakeCalls: boolean; url: string; canManage: boolean; mayActAsOwner: boolean; tenantBound: boolean; calls: BotApiAttempt[] } => {
     const canManage = deps.manageRefusal(auth, botId) === null;
-    return { included: included(), canTakeCalls: asOwner(botId) || deps.canConfine(botId), ...manager.status(botId), actsAsOwner: asOwner(botId), url: botApiEndpoint(deps.hooksBaseUrl(), botId), canManage,
+    return { included: included(), tenantBound: !!manager.platform(botId)?.tenant, canTakeCalls: asOwner(botId) || deps.canConfine(botId), ...manager.status(botId), actsAsOwner: asOwner(botId), url: botApiEndpoint(deps.hooksBaseUrl(), botId), canManage,
       mayActAsOwner: canManage && ownerRefusal(auth) === null, calls: canManage ? manager.callsSinceOn(botId).slice(-10).reverse() : [] };
   };
 
@@ -528,7 +529,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
       }
       if (manager.platform(botId)?.tenant) {
         if (!auth.scopes.includes("admin")) return answer(res, 403, { error: "forbidden" });
-        if (match[2]) return answer(res, 409, { error: "Manage this installation through the platform endpoint" });
+        if (match[2]) return answer(res, 409, { error: "tenant_bound" });
       }
       if (match[2] === "acts-as-owner") {
         const parsed = switchSchema.safeParse(await readBody(req));
@@ -563,7 +564,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
         deps.record?.(auth, { category: "bot-api", action: "bot-api.on", target });
         return answer(res, 200, { key: minted.key, ...view(botId, auth) });
       }
-      if (manager.platform(botId)?.tenant) return answer(res, 409, { error: "Disable the tenant installation first" });
+      if (manager.platform(botId)?.tenant) return answer(res, 409, { error: "tenant_bound" });
       const wasOwner = manager.actsAsOwner(botId);
       if (manager.disable(botId)) {
         deps.record?.(auth, { category: "bot-api", action: "bot-api.off", target });

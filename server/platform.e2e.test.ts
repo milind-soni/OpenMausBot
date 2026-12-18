@@ -151,9 +151,11 @@ it("routes identical subject, resource and request IDs to different tenant bots 
   try {
     const north = await create("North", "north");
     const south = await create("South", "south");
-    await admin(north.path, { enabled: false }, 409);
-    await admin(north.path + "/new-key", {}, 409);
-    await admin(north.path + "/acts-as-owner", { enabled: true }, 409);
+    // The Bot API card gets codes it never shows as words, and a view that hides the controls that can't work.
+    expect(await admin(north.path, { enabled: false }, 409)).toEqual({ error: "tenant_bound" });
+    expect(await admin(north.path + "/new-key", {}, 409)).toEqual({ error: "tenant_bound" });
+    expect(await admin(north.path + "/acts-as-owner", { enabled: true }, 409)).toEqual({ error: "tenant_bound" });
+    expect(await admin(north.path)).toMatchObject({ enabled: true, tenantBound: true });
     await admin(north.path + "/platform", { action: "rotate", tenant: "south" }, 409);
     const directory = new Map([["north", north], ["south", south]]);
     const route = createTenantRouter(async tenant => {
