@@ -146,3 +146,10 @@ export function validateEventRun(run: RoutineRun, routine?: Routine): string | u
     return "This checkpoint has already ended";
   return undefined;
 }
+
+/** Code delivery to an automation is set up only in the owning bot's own workspace conversation: never for another bot, from outside or for a guest, or on a team Cloud. */
+export function codeDeliveryRefused(request: { kind: string; forBotId?: unknown; operation?: object }, elsewhere: boolean): boolean {
+  const operation = (request.operation ?? {}) as { trigger?: unknown; webhook?: unknown };
+  const route = request.kind === "app" ? operation.trigger : request.kind === "webhook" ? operation.webhook : undefined;
+  return Boolean(route && typeof route === "object" && "automationId" in route && (request.forBotId || elsewhere));
+}
