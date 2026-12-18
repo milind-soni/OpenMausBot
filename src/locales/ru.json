@@ -8263,6 +8263,8 @@
   "media.moreAria": "Ещё для {name}",
   "media.zoomReset": "Масштаб {zoom}%: вернуть по размеру",
   "media.loadFailed": "Просмотрщик не загрузился. Закройте его и попробуйте снова.",
+  "native.menu.chatBubble": "Пузырь чата",
+  "native.bubble.hide": "Скрыть пузырь",
   "native.recovery.windowTitle": "OpenMausBot нужна ваша помощь, чтобы запуститься",
   "native.recovery.title": "Выберите, как OpenMausBot следует продолжить",
   "native.recovery.titleNone": "OpenMausBot не может открыть ваши разговоры",

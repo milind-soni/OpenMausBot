@@ -13788,6 +13788,8 @@
   "media.moreAria": "{name} için diğer",
   "media.zoomReset": "Yakınlaştırma %{zoom}: sığdırmaya dön",
   "media.loadFailed": "Görüntüleyici yüklenmedi. Kapatıp yeniden deneyin.",
+  "native.menu.chatBubble": "Sohbet Balonu",
+  "native.bubble.hide": "Balonu gizle",
   "native.recovery.windowTitle": "OpenMausBot'un başlaması için yardımınız gerekiyor",
   "native.recovery.title": "OpenMausBot'un nasıl devam edeceğini seçin",
   "native.recovery.titleNone": "OpenMausBot konuşmalarınızı açamıyor",

@@ -35,6 +35,8 @@ const OWN_PAGES = {
   "point-main.mjs": { "win": 1 },
   // The talk shortcut's floating panel window.
   "talk-panel.mjs": { "target": 7 },
+  // The chat bubble: a small always-on-top window with its own page.
+  "chat-bubble.mjs": { "target": 6, "win": 1 },
   // A saved app opened in a window of its own (openmausbot://app/<id>?window=1).
   "local-app-windows.mjs": { "win": 6 },
   // The lending activity window.
@@ -253,7 +255,7 @@ test("main's window controls and skin act on the sender's own window, and on non
   const main_ = fakeWin("main"), other = fakeWin("other"), page = fakePage(), otherPage = fakePage(), stray = fakePage();
   main_.webContents = page; other.webContents = otherPage;
   const context = vm.createContext({ ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) }, isKnownSkin: () => true,
-    chromeRail: { owns: () => false, wearSkin: (skin) => acts.push(["rail-skin", skin]) }, talk: { skin: () => {} }, skinChrome: () => ({ color: "#123456" }),
+    chromeRail: { owns: () => false, wearSkin: (skin) => acts.push(["rail-skin", skin]) }, talk: { skin: () => {} }, chatBubble: { skin: () => {} }, skinChrome: () => ({ color: "#123456" }),
     mainWindow: main_ });
   installPlacePage({ window: () => main_, BrowserWindow: { fromWebContents: (contents) => (contents === page ? main_ : contents === otherPage ? other : null) } });
   Object.assign(context, { windowOf, isPlacePage });

@@ -68,7 +68,7 @@ test("main's activity window follows the shown Chinese language without a saved 
   assert.equal(windows.length, 1);
 });
 
-test("a new language redraws main's menu, both trays, the window title and the badge", () => {
+test("a new language redraws main's menu, both trays, the window title, the badge and the chat bubble", () => {
   const text = createNativeText({ saved: "en" });
   const trays = [], calls = [];
   class Tray {
@@ -88,6 +88,7 @@ test("a new language redraws main's menu, both trays, the window title and the b
     mainWindow: { isDestroyed: () => false, setTitle: (title) => calls.push(["title", title]) },
     environmentsState: { environments: [office], activeId: "o" }, desktopRemoteAccess: null,
     homeWindow: { cloudOrigin: () => null }, workspaceWindowTitle: environments.workspaceWindowTitle,
+    chatBubble: { relabel: () => calls.push(["bubble"]) },
   });
   const start = MAIN.indexOf("function mainWindowTitle() {"), end = MAIN.indexOf("async function workspaceMenuAction(", start);
   assert.ok(start > 0 && end > start, "main.mjs still has applyNativeLanguage");
@@ -98,7 +99,7 @@ test("a new language redraws main's menu, both trays, the window title and the b
 
   text.set("pt-br");
   context.applyNativeLanguage();
-  assert.deepEqual(calls, [["menu", "Servidor"], ["title", "OpenMausBot — Hospedado: Office (office.example.test)"], ["badge", "Nenhuma conversa não lida"]]);
+  assert.deepEqual(calls, [["menu", "Servidor"], ["title", "OpenMausBot — Hospedado: Office (office.example.test)"], ["badge", "Nenhuma conversa não lida"], ["bubble"]]);
   assert.deepEqual(said(trays[0]), ["Abrir o OpenMausBot", "Sair do OpenMausBot"]);
   assert.deepEqual(said(trays[1]), ["My Cloud com acesso a este PC", "Pausar", "Permitir que os Clouds executem comandos neste PC", "Ver atividade"]);
   assert.equal(trays[1].tip, "OpenMausBot: My Cloud com acesso a este PC");

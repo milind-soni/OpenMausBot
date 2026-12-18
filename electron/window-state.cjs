@@ -37,7 +37,7 @@ function validWorkAreas(workAreas) {
 }
 
 /** workAreas must put the primary display first. */
-function resolveWindowState(state, workAreas, defaults = DEFAULT_BOUNDS) {
+function resolveWindowState(state, workAreas, defaults = DEFAULT_BOUNDS, min = MIN_BOUNDS) {
   const areas = validWorkAreas(workAreas);
   const primary = areas[0];
   const defaultBounds = {
@@ -57,8 +57,8 @@ function resolveWindowState(state, workAreas, defaults = DEFAULT_BOUNDS) {
     }
   }
 
-  const minWidth = Math.min(MIN_BOUNDS.width, target.width);
-  const minHeight = Math.min(MIN_BOUNDS.height, target.height);
+  const minWidth = Math.min(min.width, target.width);
+  const minHeight = Math.min(min.height, target.height);
   const width = clamp(parsed.bounds.width, minWidth, target.width);
   const height = clamp(parsed.bounds.height, minHeight, target.height);
   if (bestArea === 0) {

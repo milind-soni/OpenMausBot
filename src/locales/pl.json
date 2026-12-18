@@ -8212,6 +8212,8 @@
   "media.moreAria": "Więcej dla {name}",
   "media.zoomReset": "Powiększenie {zoom}%: wróć do dopasowania",
   "media.loadFailed": "Przeglądarka się nie wczytała. Zamknij ją i spróbuj ponownie.",
+  "native.menu.chatBubble": "Dymek czatu",
+  "native.bubble.hide": "Ukryj dymek",
   "native.recovery.windowTitle": "OpenMausBot potrzebuje Twojej pomocy, aby się uruchomić",
   "native.recovery.title": "Wybierz, jak OpenMausBot ma kontynuować",
   "native.recovery.titleNone": "OpenMausBot nie może otworzyć Twoich rozmów",
