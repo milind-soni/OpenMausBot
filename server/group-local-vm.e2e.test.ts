@@ -273,12 +273,27 @@ describe("scheduled Auto Local VM", () => {
       if (!path) throw new Error("Missing file path in credential response");
       expect(readFileSync(path, "utf8") === "inert-placeholder").toBe(true);
       expect(actions()).toEqual([]);
+      expect(mounted.cwd.startsWith(fixtureHome)).toBe(true);
+      const report = join(mounted.cwd, "host-report.txt");
+      writeFileSync(report, "scheduled report");
+      const attach = (path: string) => fetch(base + "/api/internal/attach-file", { method: "POST", headers, body: JSON.stringify({ path }) });
+      const outside = join(fixtureHome, "outside.txt");
+      writeFileSync(outside, "unrelated");
+      expect((await attach(outside)).status).toBe(403);
+      const host = await attach(report);
+      expect(host.status, await host.text()).toBe(200);
+      expect(actions()).toEqual([]);
       for (const command of ["pwd", "whoami"]) {
         const response = await fetch(base + "/api/internal/vm-exec", { method: "POST", headers, body: JSON.stringify({ command }) });
         expect(response.status, await response.text()).toBe(200);
         expect(JSON.parse(readFileSync(stateFile + ".exec", "utf8"))).toMatchObject({ target: { key: "shared" }, command });
         expect(actions()).toEqual([{ action: stopped ? "start" : "run", target: "shared" }]);
       }
+      const { target } = JSON.parse(readFileSync(stateFile + ".exec", "utf8"));
+      expect(target.workspaceDir.startsWith(fixtureHome)).toBe(true);
+      mkdirSync(target.workspaceDir, { recursive: true });
+      writeFileSync(join(target.workspaceDir, "guest-report.txt"), "guest report");
+      expect((await attach("/home/cua/workspace/guest-report.txt")).status).toBe(200);
       expect(existsSync(path)).toBe(true);
       writeFileSync(finishFile, "finish");
       await until(run, row => row?.status === "completed");

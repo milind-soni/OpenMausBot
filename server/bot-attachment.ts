@@ -3,8 +3,9 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { realpath } from "node:fs/promises";
-import { basename, dirname, join, posix } from "node:path";
+import { basename, dirname, isAbsolute, join, posix } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import type { AutoVmClaimSlot } from "./auto-vm-claims.ts";
 import { DATA_DIR } from "./config.ts";
 import { openInboxFile, type InboxRead } from "./host/handoff-inbox.ts";
 import {
@@ -53,6 +54,12 @@ export function guestWorkspaceToHost(input: string, guestRoot: string, hostRoot:
   const relative = posix.relative(guestRoot, normalized);
   if (!relative || relative === ".." || relative.startsWith("../") || posix.isAbsolute(relative)) return null;
   return join(hostRoot, ...relative.split("/"));
+}
+
+/** Relative paths still resolve in the guest first. A host attachment must retain the VM turn’s restricted file access. */
+export function scheduledHostAttachment(slot: AutoVmClaimSlot | undefined, generation: string, path: string, guestRoot: string): boolean {
+  return Boolean(slot?.localVm && slot.lazy && !slot.begin && !slot.failed && !slot.claimed &&
+    slot.owner.generation === generation && isAbsolute(path.trim()) && !guestWorkspaceToHost(path, guestRoot, "."));
 }
 
 /** Directory parts are dropped, never trusted. */
