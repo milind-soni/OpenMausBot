@@ -311,25 +311,26 @@ export function openLiveEvents(
     retryTimer = setTimeout(() => {
       retryTimer = null;
       if (!platform.isVisible()) return;
-      unlessAsleep(() => connect());
+      unlessAsleep(() => { if (platform.isVisible()) connect(); });
     }, delay);
   };
   /** A reconnect nobody asked for just now (back online, shown again, the stale check, the retry after a loss) asks the desktop
    * first where it can say: a Cloud it knows is asleep is left asleep, as after the Cloud's own "sleeping" frame (a page can
    * miss that frame), until the person is back (src/lib/cloud-power.ts). A person's own return reconnects at once. */
   // `desktopAsk`: the question in flight; a reconnect since (the person's) makes its answer stale.
-  let askingDesktop = false, desktopAsk = 0;
+  // `personAt`: the person's last click or key here, which wins over an answer still on its way.
+  let askingDesktop = false, desktopAsk = 0, personAt = -Infinity;
   const unlessAsleep = (go: () => void) => {
     if (askingDesktop) return;
     const asking = platform.asleepElsewhere?.() ?? null;
     if (!asking) { go(); return; }
     askingDesktop = true;
-    const asked = ++desktopAsk;
+    const asked = ++desktopAsk, askedAt = platform.now();
     void asking.then((asleep) => {
       if (asked !== desktopAsk) return;
       askingDesktop = false;
       if (stopped) return;
-      if (!asleep) { go(); return; }
+      if (!asleep || personAt >= askedAt) { go(); return; }
       clearRetry();
       closeSource();
       markCloudAsleep();
@@ -477,6 +478,7 @@ export function openLiveEvents(
   };
 
   const reconnectNow = (reportDisconnect: boolean) => {
+    if (!stopped && !platform.isOnline()) livePhaseNow = "offline";
     if (stopped || !platform.isOnline()) return;
     desktopAsk++;
     askingDesktop = false;
@@ -521,6 +523,9 @@ export function openLiveEvents(
   platform.windowTarget?.addEventListener("online", onOnline);
   platform.windowTarget?.addEventListener("offline", updateHelloDeadline);
   platform.windowTarget?.addEventListener("focus", onFocus);
+  const onPerson = () => { personAt = platform.now(); };
+  platform.windowTarget?.addEventListener("pointerdown", onPerson);
+  platform.windowTarget?.addEventListener("keydown", onPerson);
   platform.windowTarget?.addEventListener(RETRY_LIVE_EVENTS, onRetry);
   platform.documentTarget?.addEventListener("visibilitychange", onVisibilityChange);
 
@@ -535,6 +540,8 @@ export function openLiveEvents(
     platform.windowTarget?.removeEventListener("online", onOnline);
     platform.windowTarget?.removeEventListener("offline", updateHelloDeadline);
     platform.windowTarget?.removeEventListener("focus", onFocus);
+    platform.windowTarget?.removeEventListener("pointerdown", onPerson);
+    platform.windowTarget?.removeEventListener("keydown", onPerson);
     platform.windowTarget?.removeEventListener(RETRY_LIVE_EVENTS, onRetry);
     platform.documentTarget?.removeEventListener("visibilitychange", onVisibilityChange);
   };

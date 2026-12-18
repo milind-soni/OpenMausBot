@@ -541,3 +541,19 @@ test("only My Cloud's own page hears that My Cloud sleeps: a team's page on scre
   w.power = { state: "asleep", since: 2 };
   assert.equal(await w.home.sleeping(), true);
 });
+
+test("the home screen's own look as it loads, mid-wake with the window in front, continues that ask: one wake", async () => {
+  const c = clock();
+  const { s, w } = wiredWindow(c, { focused: false });
+  await w.home.retry();
+  await settle();
+  s.wakeFails = true;
+  w.focused = true;
+  void w.home.retry({ pressed: true });
+  await settle();
+  // The window shows this computer's screen while the wake takes long; the screen asks again as it lands, unpressed.
+  await c.advance(200, 200);
+  void w.home.retry();
+  assert.equal(await w.until(60_000), null);
+  assert.equal(w.wakes, 1);
+});

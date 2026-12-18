@@ -271,6 +271,61 @@ describe("live events supervisor", () => {
     }
   });
 
+  it("a click while the desktop is still being asked wins over its late asleep answer: the person is here", async () => {
+    const test = harness({ now: 1_000 });
+    let answer: (asleep: boolean) => void = () => {};
+    const stop = openLiveEvents({ onFrame: vi.fn(), onSnapshotRequired: async () => true, staleMs: 45_000 }, {
+      ...test.platform, asleepElsewhere: () => new Promise<boolean>((resolve) => { answer = resolve; }),
+    });
+    try {
+      test.sources[0].open();
+      test.setNow(100_000);
+      await vi.advanceTimersByTimeAsync(10_000);
+      test.setNow(101_000);
+      test.windowTarget.emit("pointerdown");
+      answer(true);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(cloudAsleep()).toBe(false);
+      expect(test.sources).toHaveLength(2);
+    } finally {
+      stop();
+    }
+  });
+
+  it("a retry whose desktop answer lands after the page was hidden opens nothing while hidden", async () => {
+    const test = harness({ now: 1_000 });
+    let answer: (asleep: boolean) => void = () => {};
+    const stop = openLiveEvents({ onFrame: vi.fn(), onSnapshotRequired: async () => true, staleMs: 45_000 }, {
+      ...test.platform, asleepElsewhere: () => new Promise<boolean>((resolve) => { answer = resolve; }),
+    });
+    try {
+      test.sources[0].open();
+      test.sources[0].error();
+      await vi.advanceTimersByTimeAsync(60_000);
+      test.setVisible(false);
+      answer(false);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(test.sources).toHaveLength(1);
+    } finally {
+      stop();
+    }
+  });
+
+  it("the live phase says offline when the person wakes the Cloud while this device is offline", () => {
+    const test = harness({ now: 1_000 });
+    const stop = openLiveEvents({ onFrame: vi.fn(), onSnapshotRequired: async () => true }, test.platform);
+    try {
+      test.sources[0].open();
+      test.sources[0].message({ kind: "power", state: "sleeping" });
+      expect(livePhase()).toBe("asleep");
+      test.setOnline(false);
+      markCloudAwake();
+      expect(livePhase()).toBe("offline");
+    } finally {
+      stop();
+    }
+  });
+
   it("the live phase says asleep once the desktop says so", async () => {
     const test = harness({ now: 1_000 });
     const stop = openLiveEvents({ onFrame: vi.fn(), onSnapshotRequired: async () => true, staleMs: 45_000 }, { ...test.platform, asleepElsewhere: () => Promise.resolve(true) });
