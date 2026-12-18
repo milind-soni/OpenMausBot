@@ -4,20 +4,12 @@
 // state change and the dedicated IP across archive/resume, so never persist either.
 import { createHash } from "node:crypto";
 
-import { DATA_DIR, type AppConfig } from "./config.ts";
-import { loadEnvironmentId } from "./environment.ts";
+import { DATA_DIR, type AppConfig } from "./config.ts"; import { loadEnvironmentId } from "./environment.ts";
 import { boatCredential, boatProviderApi, type ServiceCredential } from "./included-services.ts";
 import { relayBody } from "./boat-relay.ts"; import { boatCall, boatSignInWords } from "./boat-call.ts"; import { BOAT_SIGN_IN_MARK } from "../shared/boat-sign-in.ts"; import { COMMAND_WALL, runToEnd, type CommandOutcome } from "./boat-command.ts";
 import { boatHealth, DEAD_COMPUTER, unansweredStatus } from "./boat-health.ts"; import { noteDeadline, waitForReady } from "./boat-wake.ts";
-import { CLOUD_COMPUTER_NO_ANSWER } from "../shared/cloud-computer-recovery.ts";
-import { cloudLimitFromBody, type CloudLimit } from "../shared/place-view.ts";
-import {
-  blockedUntilBoatFinishes,
-  boatDeletionOperation,
-  deletionBlockedError,
-  keptForNewerSnapshots,
-  type BoatDeletionOperation,
-} from "./boat-deletion.ts";
+import { CLOUD_COMPUTER_NO_ANSWER } from "../shared/cloud-computer-recovery.ts"; import { cloudLimitFromBody, type CloudLimit } from "../shared/place-view.ts";
+import { blockedUntilBoatFinishes, boatDeletionOperation, deletionBlockedError, keptForNewerSnapshots, type BoatDeletionOperation } from "./boat-deletion.ts";
 import {
   adoptResolvedBoat,
   beginBoatCreate,
@@ -60,24 +52,8 @@ export function isolatedRemoteCommand(command: string): string {
   ].join(" ");
 }
 
-const READY = new Set(["idle", "ready", "running"]);
-export const SLEEPING_BOAT_STATES = new Set(["archived", "archiving"]);
-/** Never usable again: `cancelled` is a create that got no machine; its GET answers 404 next. */
-const TERMINAL = new Set(["error", "cancelled"]);
-const DEFAULT_BOAT_TTL_SECONDS = 8 * 60 * 60;
-const TRIAL_BOAT_TTL_SECONDS = 2 * 60 * 60;
-const BOAT_CREATE_IN_PROGRESS_RETRY_DELAYS_MS = [250, 750, 1_500] as const;
-const BOAT_DELETE_OPERATION_POLL_DELAYS_MS = [0, 100, 250, 500, 1_000, 2_000] as const;
-const BOAT_INVENTORY_PAGE_SIZE = 200;
-// Bounded: a broken or adversarial cursor must not hold Settings open.
-const MAX_BOAT_INVENTORY_PAGES = 10;
-const LEGACY_MANAGED_BOAT_NAME = /^ogb-[a-z0-9]{1,8}-[a-f0-9]{6}$/;
-const SCOPED_MANAGED_BOAT_NAME = /^ogb-[a-f0-9]{12}-[a-z0-9]{1,8}-[a-f0-9]{6}$/; /** Set aside (boat-set-aside.ts): this installation's, no bot's. */ export const SET_ASIDE_BOAT_NAME = /^ogb-[a-f0-9]{12}-[a-z0-9]{1,8}-[a-f0-9]{6}-set-aside-\d{4}-\d{2}-\d{2}(?:-\d{6})?$/; // A take-back's adds the time (boat-set-aside.ts).
-const BOAT_ID = /^bx_[23456789abcdefghjkmnpqrstuvwxyz]{8}$/;
-/** Sandbox.state in v1, plus OpenMausBot's own `removing` for a sandbox whose deletion is under way. */
-const BOAT_STATES = new Set([
-  "init", "provisioning", "provisioned", "cloning", "ready", "idle", "running", "archiving", "archived", "error", "cancelled", "removing",
-]);
+import { READY, SLEEPING_BOAT_STATES, TERMINAL, DEFAULT_BOAT_TTL_SECONDS, TRIAL_BOAT_TTL_SECONDS, BOAT_CREATE_IN_PROGRESS_RETRY_DELAYS_MS, BOAT_DELETE_OPERATION_POLL_DELAYS_MS, BOAT_INVENTORY_PAGE_SIZE, MAX_BOAT_INVENTORY_PAGES, LEGACY_MANAGED_BOAT_NAME, SCOPED_MANAGED_BOAT_NAME, SET_ASIDE_BOAT_NAME, BOAT_ID, BOAT_STATES } from "./boat-constants.ts";
+export { SLEEPING_BOAT_STATES, SET_ASIDE_BOAT_NAME } from "./boat-constants.ts";
 // Names carry a hash of the local environment id, so another installation on the same account never claims these computers.
 let scopedBoatPrefixCache: string | null = null;
 
@@ -106,8 +82,7 @@ export interface ManagedBoatInventoryInstance {
   ownerName: string | null;
   orphaned: boolean;
   inUse: boolean;
-  /** A computer set aside from this bot (boat-set-aside.ts), the bot still here: no bot's, but the person can take it back. */
-  asideFor?: { botId: string; name: string };
+  asideFor?: { botId: string; name: string }; // a computer set aside from this bot (boat-set-aside.ts), the bot still here: no bot's, but the person can take it back
 }
 
 export interface ManagedBoatInventory {
@@ -1111,9 +1086,7 @@ export async function joinBoat(cfg: AppConfig, botId: string) {
 
 /** A computer no bot owns (one set aside), woken and opened for the person: null when it did not wake within `budgetMs`. */
 export async function openBoatDesktop(cfg: AppConfig, boxId: string, budgetMs = 90_000) {
-  cfg = snapshotBoatConfig(cfg);
-  const ready = await waitReady(cfg, boxId, budgetMs);
-  return ready ? { joinUrl: await mintDesktopUrl(cfg, boxId), state: ready.state ?? null } : null;
+  cfg = snapshotBoatConfig(cfg); const ready = await waitReady(cfg, boxId, budgetMs); return ready ? { joinUrl: await mintDesktopUrl(cfg, boxId), state: ready.state ?? null } : null;
 }
 
 /** The only join path allowed while a bot turn is active: no lifecycle or guest-process change. */
