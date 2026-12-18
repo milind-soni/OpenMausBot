@@ -12,7 +12,7 @@ import { REFRESH_MS } from "./cloud-cadence.mjs";
 import { cloudHomeConnectUrl, cloudSetupOf, cloudUnreachableCause, cloudUnreachableText, machineSetup, readyCloudOrigin } from "./cloud-home.mjs";
 import { cloudMachine, cloudState, myCloudOf, otherOwnClouds, ownCloud } from "./cloud-list.mjs";
 import { cloudOperationAt, createOperationOutages, OPERATION_FRESH_MS, OPERATION_REFRESH_MS } from "./cloud-operation.mjs";
-import { asleepAnswer, BACKGROUND_HEADERS, openSleepingCloud, SIGNED_IN_MS, WAKING_SIGNED_IN_MS } from "./cloud-power.mjs";
+import { asleepAnswer, BACKGROUND_HEADERS, openSleepingCloud, SIGNED_IN_MS } from "./cloud-power.mjs"; import { createHomeAsk } from "./home-ask.mjs";
 import nativeText from "./native-text.cjs";
 import { createPairWait, nameNotFound } from "./home-pairing.mjs";
 import { awayIn, parseJournal, sameCloud } from "./one-home.mjs";
@@ -249,10 +249,8 @@ export function createHomeWindow(deps) {
     splash = () => null, lastInput = () => 0, publish = () => {}, rehomed = () => {}, versionEveryMs = VERSION_EVERY_MS, quietMs = QUIET_MS,
     now = Date.now, timers = DEFAULT_TIMERS, hosts = () => null, readyStore = null, ownMove = () => null, useHere = null, log = () => {}, t = nativeText.englishText.t } = deps;
   let home = { kind: "computer" }, screen = null, status = null, opens = 0, retry = null, tries = 0, loaded = null, newer = false, repairing = null;
-  /** `quietOpen`: the opening under way was asked by nobody just now (`show({ background })`). `askedAt`: when the person last
-   * asked for a place; for WAKING_SIGNED_IN_MS after it (a Cloud still starting), its own looks again stay theirs (`personal`). */
-  let recovering = null, quietOpen = false, askedAt = -Infinity;
-  const personal = () => now() - askedAt < WAKING_SIGNED_IN_MS;
+  /** `quietOpen`: the opening under way was asked by nobody just now (`show({ background })`). `ask`: the person's last ask. */
+  let recovering = null, quietOpen = false; const ask = createHomeAsk({ now, word: () => account()?.power?.() ?? null, wakeHome: () => account()?.wakeHome() }), personal = ask.personal;
   /** The next sign-in code's wait, and since when My Cloud's page failed to connect from here (home-pairing.mjs). */
   const waits = createPairWait({ now });
   /** The profile (clean-workspace.mjs) the person opened from the rail while My Cloud is home, until they pick a place. */
@@ -550,7 +548,8 @@ export function createHomeWindow(deps) {
     const blank = !win || win.isDestroyed() || !originOf(pageOf(win).getURL());
     // A team's Cloud never sleeps, and the Admin wakes only My Cloud: a team that answers asleep is simply not reachable yet.
     let asleep = place.kind === "cloud" && power.asleep();
-    if (asleep && background) return leftAsleep(token);
+    // Nobody asked just now, or this ask's wake already failed (only another ask tries again): it stays asleep, and says so.
+    if (asleep && (background || ask.tried())) return leftAsleep(token);
     say(asleep ? "waking" : "opening");
     const handoff = blank ? timers.set(() => { if (wanted(token) && status) goScreen(); }, SPLASH_HANDOFF_MS) : null;
     try {
@@ -566,7 +565,7 @@ export function createHomeWindow(deps) {
       }
       let session = null;
       const signedIn = asleep
-        ? await openSleepingCloud({ power: client?.power() ?? { state: "asleep" }, wake: () => client?.wakeHome(), waking: (on) => client?.setWaking(on), signedIn: (ms) => signedInAt(origin, ms) })
+        ? await openSleepingCloud({ power: client?.power() ?? { state: "asleep" }, wake: () => ask.wake(), waking: (on) => client?.setWaking(on), signedIn: (ms) => signedInAt(origin, ms) })
         : Boolean(session = await sessionAt(origin, SIGNED_IN_MS));
       if (!wanted(token)) return;
       let grant = null;
@@ -609,7 +608,7 @@ export function createHomeWindow(deps) {
   async function show({ open = null, place = null, background = false, again = false } = {}) {
     if (recovering) { if (!open && !place) return; recovering = null; }
     const token = ++opens;
-    quietOpen = background; if (!background && !again) askedAt = now();
+    quietOpen = background; if (!background && !again) ask.asked();
     if (open || place) profileShown = null;
     const current = await refresh();
     if (!wanted(token)) return;
@@ -813,8 +812,9 @@ export function createHomeWindow(deps) {
     view,
     /** My Cloud's origin while it is home, else null. */
     cloudOrigin,
-    /** Whether the Cloud at `origin` sleeps now (see `asleepAt`): nothing in the background asks it then. */
-    asleepAt,
+    /** Whether the Cloud at `origin` sleeps now (see `asleepAt`): nothing in the background asks it then. `sleeping()`: My Cloud's,
+     * by a confirmed word (an old "awake" read again first), for its page's own reconnects (preload `home.power`). */
+    asleepAt, sleeping: async () => { if (!cloudOrigin()) return false; try { await power.awakeNow?.(); } catch {} return power.asleep(); },
     /** The origin of the place the window shows (a team's Cloud, or My Cloud), else null. */
     placeOrigin,
     /** Home as last worked out. */
@@ -989,6 +989,7 @@ export function installHomeWindowIpc({ ipcMain, homeWindow, cloudPage, repairLoc
     throw new Error("home:repair is only available in this app's window");
   });
   ipcMain.handle("home:operation", from("home:operation", (event) => homeWindow.homePage(event), () => homeWindow.operation()));
+  ipcMain.handle("home:power", from("home:power", (event) => homeWindow.homePage(event), async () => ({ asleep: await homeWindow.sleeping() })));
   ipcMain.on("home:page", (event) => { try { event.returnValue = homeWindow.homePage(event); } catch { event.returnValue = false; } });
   ipcMain.on("home:updating", (event) => { try { event.returnValue = homeWindow.updating(event); } catch { event.returnValue = false; } });
 }

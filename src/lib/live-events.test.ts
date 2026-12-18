@@ -199,6 +199,71 @@ describe("live events supervisor", () => {
     }
   });
 
+  it("a page that missed the Cloud's sleeping frame asks the desktop before reconnecting by itself, and stays asleep when told so", async () => {
+    const test = harness({ now: 1_000 });
+    let asleep = true;
+    const asked: string[] = [];
+    const stop = openLiveEvents({ onFrame: vi.fn(), onSnapshotRequired: async () => true, staleMs: 45_000 }, {
+      ...test.platform, asleepElsewhere: () => { asked.push("asked"); return Promise.resolve(asleep); },
+    });
+    try {
+      test.sources[0].open();
+      // The Cloud was suspended under the page: the stream drops with no sleeping frame.
+      test.sources[0].error();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(test.sources).toHaveLength(1);
+      expect(cloudAsleep()).toBe(true);
+      expect(asked.length).toBeGreaterThan(0);
+      // Hours go by, the network drops and comes back, the page is hidden and shown: still nothing reaches the Cloud.
+      for (let minute = 0; minute < 6 * 60; minute++) { test.setNow(1_000 + (minute + 1) * 60_000); await vi.advanceTimersByTimeAsync(60_000); }
+      test.setOnline(false); test.windowTarget.emit("offline"); test.setOnline(true); test.windowTarget.emit("online");
+      test.setVisible(false); test.documentTarget.emit("visibilitychange"); test.setVisible(true); test.documentTarget.emit("visibilitychange");
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(test.sources).toHaveLength(1);
+      // The person comes back (a click): it reconnects at once, which wakes it.
+      markCloudAwake();
+      expect(test.sources).toHaveLength(2);
+    } finally {
+      stop();
+    }
+  });
+
+  it.each(["online", "visible", "stale", "retry"] as const)("reconnects by itself (%s) when the desktop says the Cloud is awake", async (how) => {
+    const test = harness({ now: 1_000 });
+    const asked: string[] = [];
+    const stop = openLiveEvents({ onFrame: vi.fn(), onSnapshotRequired: async () => true, staleMs: 45_000 }, {
+      ...test.platform, asleepElsewhere: () => { asked.push(how); return Promise.resolve(false); },
+    });
+    try {
+      test.sources[0].open();
+      if (how === "retry") test.sources[0].error();
+      if (how === "stale") { test.setNow(100_000); }
+      if (how === "online") { test.sources[0].error(); test.setOnline(false); test.setOnline(true); test.windowTarget.emit("online"); }
+      if (how === "visible") { test.setVisible(false); test.sources[0].error(); test.setVisible(true); test.documentTarget.emit("visibilitychange"); }
+      await vi.advanceTimersByTimeAsync(how === "retry" ? 60_000 : 25_000);
+      expect(test.sources.length).toBeGreaterThan(1);
+      expect(asked.length).toBeGreaterThan(0);
+      expect(cloudAsleep()).toBe(false);
+    } finally {
+      stop();
+    }
+  });
+
+  it("the window coming to the front reconnects at once, without asking the desktop", async () => {
+    const test = harness({ now: 1_000 });
+    const asked = vi.fn(() => Promise.resolve(true));
+    const stop = openLiveEvents({ onFrame: vi.fn(), onSnapshotRequired: async () => true, staleMs: 45_000 }, { ...test.platform, asleepElsewhere: asked });
+    try {
+      test.sources[0].open();
+      test.setNow(100_000);
+      test.windowTarget.emit("focus");
+      expect(test.sources).toHaveLength(2);
+      expect(asked).not.toHaveBeenCalled();
+    } finally {
+      stop();
+    }
+  });
+
   it("uses data pings as liveness without forwarding them", () => {
     const test = harness();
     const onFrame = vi.fn();

@@ -49,6 +49,9 @@ export interface LiveEventsPlatform {
   isVisible: () => boolean;
   isOnline: () => boolean;
   now: () => number;
+  /** Whether the desktop app knows the Cloud is asleep (My Cloud's page in the app: preload `home.power`); null where nothing
+   * can say (a browser, another place, an older app). */
+  asleepElsewhere?: () => Promise<boolean> | null;
 }
 
 export interface LiveEventsHandlers {
@@ -218,6 +221,10 @@ function browserPlatform(overrides: Partial<LiveEventsPlatform>): LiveEventsPlat
       overrides.isVisible ?? (() => !browserDocument || browserDocument.visibilityState === "visible"),
     isOnline: overrides.isOnline ?? (() => globalThis.navigator?.onLine !== false),
     now: overrides.now ?? Date.now,
+    asleepElsewhere: overrides.asleepElsewhere ?? (() => {
+      const power = browserWindow?.ogb?.home?.power;
+      return power ? power().then((answer) => answer?.asleep === true, () => false) : null;
+    }),
   };
 }
 
@@ -304,8 +311,26 @@ export function openLiveEvents(
     retryTimer = setTimeout(() => {
       retryTimer = null;
       if (!platform.isVisible()) return;
-      connect();
+      unlessAsleep(() => connect());
     }, delay);
+  };
+  /** A reconnect nobody asked for just now (back online, shown again, the stale check, the retry after a loss) asks the desktop
+   * first where it can say: a Cloud it knows is asleep is left asleep, as after the Cloud's own "sleeping" frame (a page can
+   * miss that frame), until the person is back (src/lib/cloud-power.ts). A person's own return reconnects at once. */
+  let askingDesktop = false;
+  const unlessAsleep = (go: () => void) => {
+    if (askingDesktop) return;
+    const asking = platform.asleepElsewhere?.() ?? null;
+    if (!asking) { go(); return; }
+    askingDesktop = true;
+    void asking.then((asleep) => {
+      askingDesktop = false;
+      if (stopped) return;
+      if (!asleep) { go(); return; }
+      clearRetry();
+      closeSource();
+      markCloudAsleep();
+    });
   };
 
   const connectionLost = (current: LiveEventSourceLike) => {
@@ -456,17 +481,19 @@ export function openLiveEvents(
     connect();
   };
 
-  const recover = () => {
+  /** `person`: the window came to the front, so it reconnects at once (waking the Cloud); otherwise it asks first (`unlessAsleep`). */
+  const recover = (person = false) => {
     // Background tabs suspend timers and network delivery: recover once on wake.
     if (stopped || !platform.isOnline() || !platform.isVisible() || cloudAsleep()) return;
     if (source && sourceIsSocket && !helloReceived) return;
     if (!source || shouldReconnectLiveEvents(lastHeardAt, platform.now(), staleMs)) {
-      reconnectNow(source !== null);
+      if (person) reconnectNow(source !== null);
+      else unlessAsleep(() => recover(true));
     }
   };
   const onOnline = () => { updateHelloDeadline(); recover(); };
   const onFocus = () => {
-    if (platform.isVisible()) recover();
+    if (platform.isVisible()) recover(true);
   };
   const onVisibilityChange = () => {
     updateHelloDeadline();
@@ -481,7 +508,7 @@ export function openLiveEvents(
   });
   screenWishListeners.add(onScreenWish);
   connect();
-  const staleTimer = setInterval(recover, staleCheckMs);
+  const staleTimer = setInterval(() => recover(), staleCheckMs);
   // The person is back after the Cloud slept: reconnect at once, which wakes it.
   const stopPower = onCloudPower((asleep) => { updateHelloDeadline(); if (!asleep) reconnectNow(false); });
   platform.windowTarget?.addEventListener("online", onOnline);
