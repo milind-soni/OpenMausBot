@@ -173,6 +173,7 @@ export class BitwardenLogins implements VaultProvider {
   private logins: LoginEntry[] = [];
   private entries = new Map<string, ItemEntry>();
   private ambiguousNames = new Set<string>();
+  private trashedIds = new Set<string>();
   /** Logins that filled no site — an empty or non-http(s) URI list — so they list as secrets, not nowhere. */
   private unplaced = new Set<string>();
   private refreshedAt: number | null = null;
@@ -254,6 +255,7 @@ export class BitwardenLogins implements VaultProvider {
     this.logins = [];
     this.entries = new Map();
     this.ambiguousNames = new Set();
+    this.trashedIds = new Set();
     this.unplaced = new Set();
     this.refreshedAt = null;
     this.syncedAt = null;
@@ -289,7 +291,12 @@ export class BitwardenLogins implements VaultProvider {
       if (!Array.isArray(listed) || listed.some((item) => !item || typeof item !== "object" || Array.isArray(item) || typeof (item as Partial<BwItem>).id !== "string" || typeof (item as Partial<BwItem>).type !== "number")) {
         throw new BitwardenProblem(UNREADABLE, "unreadable");
       }
-      const active = (listed as BwItem[]).filter((item) => !item.deletedDate);
+      const active: BwItem[] = [];
+      const trashedIds = new Set<string>();
+      for (const item of listed as BwItem[]) {
+        if (item.deletedDate) trashedIds.add(item.id);
+        else active.push(item);
+      }
       let hiddenPasswords = 0;
       for (const item of active) {
         if (item.type === LOGIN && !item.login?.password) hiddenPasswords++;
@@ -330,6 +337,7 @@ export class BitwardenLogins implements VaultProvider {
       this.logins = logins.sort((a, b) => a.site.localeCompare(b.site) || a.username.localeCompare(b.username));
       this.entries = entries;
       this.ambiguousNames = ambiguousNames;
+      this.trashedIds = trashedIds;
       this.unplaced = unplaced;
       if (this.session?.credentials === credentialKey(credentials) && this.session.hasAccount) this.account = this.session.account;
       else if (candidate) this.account = undefined;
@@ -518,6 +526,7 @@ export class BitwardenLogins implements VaultProvider {
     if (!ref) return null;
     const all = [...this.entries.values()];
     const byId = all.filter((entry) => entry.itemId === ref.item);
+    if (!byId.length && this.trashedIds.has(ref.item)) return null;
     const found = byId.length ? byId : (this.ambiguousNames.has(nameKey(ref.item)) ? [] : all.filter((entry) => sameText(entry.name, ref.item)));
     if (found.length !== 1) return null;
     const entry = found[0]!;

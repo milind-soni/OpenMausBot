@@ -792,10 +792,11 @@ describe("Bitwarden through its command line tool", () => {
     expect(coldVault.status()).toEqual({ connected: true, server: "vault.bitwarden.com", account: "bot@acme.test", items: 0, empty: { total: 0, hiddenPasswords: 0 } });
   });
 
-  it("rejects ambiguous bw://<name> references when the duplicate falls past MAX_ITEMS", async () => {
+  it("rejects ambiguous bw://<name> references when the duplicate falls past MAX_ITEMS and blocks trashed ID name fallback", async () => {
     const filler: Array<FakeBwItem & { deletedDate?: string | null }> = [
       { id: "i-trashed", name: "Trashed", type: 1, deletedDate: "2026-11-20T00:00:00Z", login: { password: "trashed-password" } },
-      ...Array.from({ length: 999 }, (_, i) => ({
+      { id: "i-collision", name: "i-trashed", type: 1, login: { uris: [{ uri: "https://collision.example.test" }], password: "wrong-item-password" } },
+      ...Array.from({ length: 998 }, (_, i) => ({
         id: `i-keep-${i}`, name: `Keep ${i}`, type: 1 as const, login: { uris: [{ uri: `https://keep-${i}.example.test` }], password: "keep-password" },
       })),
     ];
@@ -807,6 +808,7 @@ describe("Bitwarden through its command line tool", () => {
     const fake = fakeBw({ ...CREDENTIALS, email: "bot@acme.test", items });
     const vault = new BitwardenLogins({ credentials: () => CREDENTIALS, run: fake.run });
     await vault.refresh(CREDENTIALS);
+    expect(findLinkedSecret([vault], "bw://i-trashed/password", "pepper")).toBeNull();
     expect(findLinkedSecret([vault], "bw://Deploy/password", "pepper")).toBeNull();
     expect(await readLinkedSecret(findLinkedSecret([vault], "bw://i-deploy-first/password", "pepper")!)).toBe("first-deploy-password");
   });
