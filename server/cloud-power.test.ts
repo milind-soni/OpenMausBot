@@ -228,6 +228,10 @@ describe("what woke the home", () => {
     h.pass(WOKE_BY_MS);
     h.power.arrived("/api/bots", {});
     expect(h.power.report().wokeBy).toBeNull();
+    // The mark means something on the health check alone.
+    h.jump(3600_000);
+    h.power.arrived("/api/bots", probe);
+    expect(h.power.report().wokeBy).toEqual({ by: "api", background: false });
     // Someone's own health check, by the home's name, is still what woke it.
     h.jump(3600_000);
     h.power.arrived("/api/health", {});

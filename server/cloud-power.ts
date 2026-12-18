@@ -75,9 +75,11 @@ export const CLOUD_POWER_SLEEP_PATH = "/api/cloud/power/sleep";
 export const CLOUD_BACKGROUND_HEADER = "x-omb-background";
 export const CLOUD_POWER_HEADER = "x-omb-cloud-power";
 /** Set by the home's edge alone (deploy/fly/edge-routes.caddy, which drops any client's copy) on a health check that
- * reached it by address, not by its public name: the provider's own machine check, which never woke anything. */
+ * reached it by address, not by its public name: the provider's own machine check, which never woke anything. Read on
+ * the health path alone. */
 export const CLOUD_PROBE_HEADER = "x-omb-probe";
-const byAddress = (headers: IncomingHttpHeaders) => {
+const byAddress = (path: string, headers: IncomingHttpHeaders) => {
+  if (wakeCode(path) !== "health") return false;
   const marked = headers[CLOUD_PROBE_HEADER];
   return marked === "address" || (Array.isArray(marked) && marked.includes("address"));
 };
@@ -218,7 +220,7 @@ export function createCloudPower(options: {
     arrived(path: string, headers: IncomingHttpHeaders) {
       const at = now();
       resumed(at);
-      if (wokeSeen || at - wokeAt > WOKE_BY_MS || byAddress(headers)) return;
+      if (wokeSeen || at - wokeAt > WOKE_BY_MS || byAddress(path, headers)) return;
       wokeSeen = true;
       wokeBy = { by: wakeCode(path), background: !countsAsActivity(path, headers) };
       if (bootWake) options.onBootWakeRequest?.(at);
