@@ -13,8 +13,10 @@ vi.mock("@/state/store-select", () => ({ useStoreDispatch: () => vi.fn(), useSto
 vi.mock("@/state/store-ref", () => ({ useStoreRef: () => ({ state: () => state }) }));
 vi.mock("./use-room-threads", () => ({ useRoomThreads: () => ({ threads: fixture.threads, failed: false, retry: () => {} }) }));
 vi.mock("./use-room-work", () => ({ useRoomWorkStatuses: () => new Map() }));
-vi.mock("./FeedComposer", () => ({ FeedComposer: ({ onPending }: { onPending: (text: string) => void }) =>
-  createElement("button", { "data-start": "", onClick: () => onPending("New topic") }) }));
+vi.mock("./FeedComposer", () => ({ FeedComposer: ({ onPending, onStarted }: { onPending: (text: string) => void; onStarted: (id: string) => void }) =>
+  createElement("div", null,
+    createElement("button", { "data-start": "", onClick: () => onPending("New topic") }),
+    createElement("button", { "data-started": "", onClick: () => onStarted("new") })) }));
 vi.mock("../RoomHeader", () => ({ RoomHeader: () => null }));
 vi.mock("../RoomBulletin", () => ({ RoomBulletin: () => null }));
 vi.mock("../RoomChiefAbsent", () => ({ RoomChiefAbsent: () => null }));
@@ -68,6 +70,20 @@ describe("a room's feed with few threads", () => {
     expect(toggle.getAttribute("aria-pressed")).toBe("false");
     expect(column().textContent).toContain("Start second");
     expect(column().textContent).toContain("New topic");
+  });
+
+  it("reveals the started thread when Pinned was selected during the send", () => {
+    const threads = [thread("first", { pinned: true }), thread("second")];
+    render(threads);
+    act(() => document.querySelector<HTMLButtonElement>("[data-start]")!.click());
+    const toggle = document.querySelector<HTMLButtonElement>("[data-feed-pinned-toggle]")!;
+    act(() => toggle.click());
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    act(() => document.querySelector<HTMLButtonElement>("[data-started]")!.click());
+    expect(column().textContent).toContain("New topic");
+    render([...threads, thread("new")]);
+    expect(column().textContent).toContain("Start new");
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
   });
 
   it("starts its threads at the top, under the header, instead of under an empty block", () => {

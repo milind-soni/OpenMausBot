@@ -140,7 +140,10 @@ export function RoomFeedView({ group }: { group: Group }) {
     setPending(text === null ? null : { text, at: Date.now(), threadId: null });
     atFoot.current = true;
   }, []);
-  const started = useCallback((threadId: string) => setPending((current) => current && { ...current, threadId }), []);
+  const started = useCallback((threadId: string) => {
+    setPinnedOnly(false);
+    setPending((current) => current && { ...current, threadId });
+  }, []);
   const open = useCallback((threadId: string) => { if (threadId) dispatch(openFeedThread(group.id, threadId, true)); }, [dispatch, group.id]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
