@@ -8339,7 +8339,9 @@
   "history.restoreUnavailable": "Não é possível desfazer esta alteração porque a versão exata das instruções anteriores não está disponível.",
   "keys.treg.label": "Chave do treg",
   "keys.postiz.label": "Chave de API do Postiz",
+  "keys.hindsight.label": "Chave do Hindsight",
   "keys.purpose.postiz": "Criar rascunhos, agendar e publicar posts nas redes sociais",
+  "keys.purpose.hindsight": "Sua chave de API do Hindsight Cloud",
   "keys.purpose.jev": "Decisões rápidas e leitura para seus bots",
   "keys.purpose.openrouterHelper": "Decisões rápidas pelo OpenRouter",
   "keys.purpose.workersAi": "Decisões e leitura grátis na Cloudflare",
@@ -13308,6 +13310,12 @@
   "room.thread.resize": "Redimensionar conversa",
   "room.thread.closedBy": "Encerrada por {name} · {when}",
   "settings.features.error": "Não foi possível salvar. Verifique sua conexão e tente de novo.",
+  "settings.externalMemory.group": "Memória externa",
+  "settings.externalMemory.hindsight.line": "Memória de longo prazo para cada bot. Os bots consultam antes de responder e adicionam cada conversa a ela.",
+  "settings.externalMemory.hindsight.switch": "Usar a memória do Hindsight",
+  "settings.externalMemory.hindsight.needsKey": "Adicione sua chave do Hindsight abaixo para ativar.",
+  "settings.externalMemory.hindsight.on": "Ativada para todos os bots.",
+  "settings.externalMemory.hindsight.rejected": "O Hindsight não aceitou esta chave. Adicione uma nova abaixo.",
   "skillBurger.pill.cooking": "Cozinhando… {count}",
   "skillBurger.pill.add": "Salvar como habilidade",
   "skillBurger.pill.running": "Executando… {count}",
@@ -14318,5 +14326,8 @@
   "point.recording.step.pointHere": "Apontou aqui",
   "native.point.stopRecording": "Parar",
   "point.chip.area": "Uma área",
-  "native.menu.pointAt": "Apontar para algo"
+  "native.menu.pointAt": "Apontar para algo",
+  "hindsightOffer.title": "Dê aos seus bots memória de longo prazo",
+  "hindsightOffer.body": "O Hindsight, nosso parceiro, lembra o que importa de cada conversa para que seus bots continuem de onde você parou.",
+  "hindsightOffer.setUp": "Configurar"
 }

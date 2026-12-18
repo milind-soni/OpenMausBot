@@ -2907,7 +2907,9 @@
   "apps.x.remove": "Schlüssel entfernen",
   "keys.treg.label": "treg-Schlüssel",
   "keys.postiz.label": "Postiz-API-Schlüssel",
+  "keys.hindsight.label": "Hindsight-Schlüssel",
   "keys.purpose.postiz": "Social-Media-Beiträge entwerfen, planen und veröffentlichen",
+  "keys.purpose.hindsight": "Dein Hindsight-Cloud-API-Schlüssel",
   "keys.treg.placeholder": "Füge deinen treg-Schlüssel ein",
   "keys.postiz.placeholder": "Füge deinen Postiz-API-Schlüssel ein",
   "keys.treg.link": "Hol dir einen Schlüssel bei treg.to",
@@ -4897,6 +4899,12 @@
   "room.thread.resize": "Thread-Breite ändern",
   "room.thread.closedBy": "Abgeschlossen von {name} · {when}",
   "settings.features.error": "Das konnte nicht gespeichert werden. Prüfe deine Verbindung und versuche es erneut.",
+  "settings.externalMemory.group": "Externes Gedächtnis",
+  "settings.externalMemory.hindsight.line": "Langzeitgedächtnis für jeden Bot. Bots schauen vor jeder Antwort hinein und fügen jedes Gespräch hinzu.",
+  "settings.externalMemory.hindsight.switch": "Hindsight-Gedächtnis verwenden",
+  "settings.externalMemory.hindsight.needsKey": "Füge unten deinen Hindsight-Schlüssel hinzu, um es einzuschalten.",
+  "settings.externalMemory.hindsight.on": "Für jeden Bot an.",
+  "settings.externalMemory.hindsight.rejected": "Hindsight hat diesen Schlüssel nicht angenommen. Füge unten einen neuen hinzu.",
   "skillBurger.pill.cooking": "Wird gekocht… {count}",
   "skillBurger.pill.running": "Läuft… {count}",
   "skillBurger.pill.stopped": "Angehalten",
@@ -5600,5 +5608,9 @@
   "native.point.stopRecording": "Stopp",
   "point.chip.area": "Ein Bereich",
   "handoff.captchaWarning": "Wenn die Website den Zugriff sperrt, versuche es nicht erneut. Auch andere Geräte in diesem Netzwerk können betroffen sein.",
-  "native.menu.pointAt": "Auf etwas zeigen"
+  "native.menu.pointAt": "Auf etwas zeigen",
+  "hindsightOffer.title": "Gib deinen Bots ein Langzeitgedächtnis",
+  "hindsightOffer.body": "Hindsight, unser Partner, merkt sich das Wichtige aus jedem Chat, damit deine Bots dort weitermachen, wo du aufgehört hast.",
+  "hindsightOffer.setUp": "Einrichten",
+  "hostedMcp.partner": "Partner"
 }

@@ -4451,6 +4451,7 @@
   "keys.xai.link": "xAI 管理后台",
   "keys.treg.label": "treg 密钥",
   "keys.postiz.label": "Postiz API 密钥",
+  "keys.hindsight.label": "Hindsight 密钥",
   "keys.treg.placeholder": "粘贴你的 treg 密钥",
   "keys.postiz.placeholder": "粘贴你的 Postiz API 密钥",
   "keys.treg.desc": "让机器人通过 treg 搜索 X，并查询公司、人物、融资、新闻等。调用费用从你的 treg 余额中扣除，MausBot 不做限制。",
@@ -8546,6 +8547,7 @@
   "keys.purpose.composio": "通过你自己的 Composio 项目接入 Gmail、Slack、GitHub 等",
   "keys.purpose.treg": "在 X 上调研，以及查询公司和人物",
   "keys.purpose.postiz": "撰写草稿、排期并发布社交帖子",
+  "keys.purpose.hindsight": "你的 Hindsight Cloud API 密钥",
   "keys.purpose.jev": "为机器人快速做判断和阅读",
   "keys.purpose.openrouterHelper": "通过 OpenRouter 快速做判断",
   "keys.purpose.workersAi": "在 Cloudflare 上免费做判断和阅读",
@@ -12563,6 +12565,12 @@
   "room.thread.resize": "调整对话大小",
   "room.thread.closedBy": "由 {name} 关闭 · {when}",
   "settings.features.error": "无法保存。请检查网络连接后重试。",
+  "settings.externalMemory.group": "外部记忆",
+  "settings.externalMemory.hindsight.line": "为每个机器人提供长期记忆。机器人在回复前会查阅它，并把每次对话加进去。",
+  "settings.externalMemory.hindsight.switch": "使用 Hindsight 记忆",
+  "settings.externalMemory.hindsight.needsKey": "在下方添加你的 Hindsight 密钥即可开启。",
+  "settings.externalMemory.hindsight.on": "已为所有机器人开启。",
+  "settings.externalMemory.hindsight.rejected": "Hindsight 没有接受这个密钥。请在下方添加新的密钥。",
   "skillBurger.pill.cooking": "烹饪中… {count}",
   "skillBurger.pill.running": "运行中… {count}",
   "skillBurger.pill.stopped": "已停止",
@@ -13169,5 +13177,8 @@
   "point.recording.step.pointHere": "指向这里",
   "native.point.stopRecording": "停止",
   "point.chip.area": "一个区域",
-  "native.menu.pointAt": "指向某处"
+  "native.menu.pointAt": "指向某处",
+  "hindsightOffer.title": "让你的机器人拥有长期记忆",
+  "hindsightOffer.body": "我们的合作伙伴 Hindsight 会记住每次聊天中的要点，让你的机器人从上次停下的地方继续。",
+  "hindsightOffer.setUp": "设置"
 }

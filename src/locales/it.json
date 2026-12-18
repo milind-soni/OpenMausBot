@@ -4409,6 +4409,7 @@
   "keys.xai.link": "Console xAI",
   "keys.treg.label": "Chiave treg",
   "keys.postiz.label": "Chiave API di Postiz",
+  "keys.hindsight.label": "Chiave Hindsight",
   "keys.treg.placeholder": "Incolla la tua chiave treg",
   "keys.postiz.placeholder": "Incolla la tua chiave API di Postiz",
   "keys.treg.desc": "Permette ai bot di cercare su X e di consultare aziende, persone, finanziamenti, notizie e altro tramite treg. Le chiamate vengono addebitate sul tuo saldo treg, senza limiti da MausBot.",
@@ -8519,6 +8520,7 @@
   "keys.purpose.composio": "Gmail, Slack, GitHub e altro tramite il tuo progetto Composio",
   "keys.purpose.treg": "Ricerche su X, aziende e persone",
   "keys.purpose.postiz": "Crea bozze, programma e pubblica post sui social",
+  "keys.purpose.hindsight": "La tua chiave API di Hindsight Cloud",
   "keys.purpose.jev": "Decisioni rapide e lettura per i bot",
   "keys.purpose.openrouterHelper": "Decisioni rapide tramite OpenRouter",
   "keys.purpose.workersAi": "Decisioni e lettura gratuite su Cloudflare",
@@ -12546,6 +12548,12 @@
   "room.thread.resize": "Ridimensiona conversazione",
   "room.thread.closedBy": "Chiusa da {name} · {when}",
   "settings.features.error": "Impossibile salvare. Controlla la connessione e riprova.",
+  "settings.externalMemory.group": "Memoria esterna",
+  "settings.externalMemory.hindsight.line": "Memoria a lungo termine per ogni bot. I bot la consultano prima di rispondere e vi aggiungono ogni conversazione.",
+  "settings.externalMemory.hindsight.switch": "Usa la memoria di Hindsight",
+  "settings.externalMemory.hindsight.needsKey": "Aggiungi qui sotto la tua chiave Hindsight per attivarla.",
+  "settings.externalMemory.hindsight.on": "Attiva per ogni bot.",
+  "settings.externalMemory.hindsight.rejected": "Hindsight non ha accettato questa chiave. Aggiungine una nuova qui sotto.",
   "skillBurger.pill.cooking": "In cottura… {count}",
   "skillBurger.pill.running": "In esecuzione… {count}",
   "skillBurger.pill.stopped": "Fermato",
@@ -13827,5 +13835,8 @@
   "point.recording.step.pointHere": "Indicato qui",
   "native.point.stopRecording": "Interrompi",
   "point.chip.area": "Un'area",
-  "native.menu.pointAt": "Indica qualcosa"
+  "native.menu.pointAt": "Indica qualcosa",
+  "hindsightOffer.title": "Dai ai tuoi bot una memoria a lungo termine",
+  "hindsightOffer.body": "Hindsight, nostro partner, ricorda ciò che conta di ogni chat, così i tuoi bot riprendono da dove avevi lasciato.",
+  "hindsightOffer.setUp": "Configura"
 }

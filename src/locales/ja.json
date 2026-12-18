@@ -4529,6 +4529,7 @@
   "keys.xai.link": "xAI コンソール",
   "keys.treg.label": "treg キー",
   "keys.postiz.label": "PostizのAPIキー",
+  "keys.hindsight.label": "Hindsight キー",
   "keys.treg.placeholder": "treg キーを貼り付け",
   "keys.postiz.placeholder": "PostizのAPIキーを貼り付け",
   "keys.treg.desc": "ボットが treg を通じて X の検索や、企業、人物、資金調達、ニュースなどの調査を行えるようにします。利用料金は treg の残高から差し引かれ、MausBot による制限はありません。",
@@ -8758,6 +8759,7 @@
   "keys.purpose.composio": "自分の Composio プロジェクト経由で使う Gmail、Slack、GitHub など",
   "keys.purpose.treg": "X、企業、人物についての調査",
   "keys.purpose.postiz": "ソーシャル投稿の下書き、予約、公開",
+  "keys.purpose.hindsight": "Hindsight Cloud の API キー",
   "keys.purpose.jev": "ボットのための素早い判定と読み取り",
   "keys.purpose.openrouterHelper": "OpenRouter 経由の素早い判定",
   "keys.purpose.workersAi": "Cloudflare 上での無料の判定と読み取り",
@@ -12934,6 +12936,12 @@
   "room.thread.resize": "スレッドのサイズを変更",
   "room.thread.closedBy": "{name} が閉じました · {when}",
   "settings.features.error": "保存できませんでした。接続を確認して、もう一度お試しください。",
+  "settings.externalMemory.group": "外部メモリ",
+  "settings.externalMemory.hindsight.line": "すべてのボットのための長期メモリ。ボットは返信の前にここを確認し、会話ごとに内容を追加します。",
+  "settings.externalMemory.hindsight.switch": "Hindsight メモリを使う",
+  "settings.externalMemory.hindsight.needsKey": "オンにするには、下に Hindsight のキーを追加してください。",
+  "settings.externalMemory.hindsight.on": "すべてのボットでオン。",
+  "settings.externalMemory.hindsight.rejected": "Hindsight がこのキーを受け付けませんでした。下に新しいキーを追加してください。",
   "skillBurger.pill.cooking": "調理中… {count}",
   "skillBurger.pill.running": "実行中… {count}",
   "skillBurger.pill.stopped": "停止",
@@ -13649,5 +13657,8 @@
   "point.recording.step.pointHere": "ここを指し示した",
   "native.point.stopRecording": "停止",
   "point.chip.area": "範囲",
-  "native.menu.pointAt": "何かを指し示す"
+  "native.menu.pointAt": "何かを指し示す",
+  "hindsightOffer.title": "ボットに長期メモリを",
+  "hindsightOffer.body": "パートナーの Hindsight が各チャットの大切なことを覚えておくので、ボットは前回の続きから始められます。",
+  "hindsightOffer.setUp": "設定する"
 }

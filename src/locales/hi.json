@@ -2655,7 +2655,9 @@
   "apps.x.remove": "कुंजी हटाएँ",
   "keys.treg.label": "treg कुंजी",
   "keys.postiz.label": "Postiz API कुंजी",
+  "keys.hindsight.label": "Hindsight key",
   "keys.purpose.postiz": "सोशल पोस्ट का ड्राफ़्ट बनाएँ, शेड्यूल करें और प्रकाशित करें",
+  "keys.purpose.hindsight": "आपकी Hindsight Cloud API key",
   "keys.treg.placeholder": "अपनी treg कुंजी पेस्ट करें",
   "keys.postiz.placeholder": "अपनी Postiz API कुंजी पेस्ट करें",
   "keys.treg.link": "treg.to पर कुंजी पाएँ",
@@ -4214,6 +4216,12 @@
   "settings.features.suggestedReplies": "सुझाए गए जवाब",
   "settings.features.suggestedRepliesLine": "बॉट के जवाब के बाद सुझाता है कि आप आगे क्या कह सकते हैं। बॉट का अपना AI इसे अपने सबसे छोटे मॉडल से लिखता है, जिससे आपके प्लान या API क्रेडिट का थोड़ा हिस्सा खर्च होता है।",
   "settings.features.error": "इसे सहेजा नहीं जा सका। अपना कनेक्शन जाँचें और फिर से कोशिश करें।",
+  "settings.externalMemory.group": "बाहरी मेमोरी",
+  "settings.externalMemory.hindsight.line": "हर बॉट के लिए लंबे समय की मेमोरी। बॉट जवाब देने से पहले इसमें देखते हैं और हर बातचीत इसमें जोड़ते हैं।",
+  "settings.externalMemory.hindsight.switch": "Hindsight मेमोरी इस्तेमाल करें",
+  "settings.externalMemory.hindsight.needsKey": "इसे चालू करने के लिए नीचे अपनी Hindsight key जोड़ें।",
+  "settings.externalMemory.hindsight.on": "हर बॉट के लिए चालू।",
+  "settings.externalMemory.hindsight.rejected": "Hindsight ने यह key स्वीकार नहीं की। नीचे नई key जोड़ें।",
   "chat.botExchange.open": "{asker} और {helper} की बातचीत खोलें",
   "chat.botExchange.teammate": "एक साथी",
   "chat.botExchange.asking": "पूछ रहा है…",
@@ -4935,5 +4943,9 @@
   "native.point.stopRecording": "रोकें",
   "point.chip.area": "एक हिस्सा",
   "handoff.captchaWarning": "अगर साइट ऐक्सेस रोक देती है, तो दोबारा कोशिश न करें। इस नेटवर्क के दूसरे डिवाइस भी प्रभावित हो सकते हैं।",
-  "native.menu.pointAt": "किसी चीज़ की ओर इशारा करें"
+  "native.menu.pointAt": "किसी चीज़ की ओर इशारा करें",
+  "hindsightOffer.title": "अपने बॉट्स को लंबे समय की मेमोरी दें",
+  "hindsightOffer.body": "हमारा पार्टनर Hindsight हर चैट की ज़रूरी बातें याद रखता है, ताकि आपके बॉट वहीं से आगे बढ़ें जहाँ आपने छोड़ा था।",
+  "hindsightOffer.setUp": "सेट अप करें",
+  "hostedMcp.partner": "पार्टनर"
 }
