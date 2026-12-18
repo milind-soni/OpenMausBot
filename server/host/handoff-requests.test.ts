@@ -193,6 +193,16 @@ describe("a site sign-in with a saved login is bounced to fill_login first", () 
     await expect(none.requests.request(BOT, "work", ask)).resolves.toMatchObject({ messageId: "m1" });
   });
 
+  it("releases the guard for 30 minutes after noteFillLogin for that bot and conversation", async () => {
+    const w = world({ savedLogins: true });
+    w.requests.noteFillLogin(BOT.id, "elsewhere");
+    await expect(w.requests.request(BOT, "work", ask)).resolves.toMatchObject({ status: 409 });
+    w.requests.noteFillLogin(BOT.id, "work");
+    await expect(w.requests.request(BOT, "work", ask)).resolves.toMatchObject({ messageId: "m1" });
+    w.advance(30 * 60_000 + 1);
+    await expect(w.requests.request(BOT, "work", { ...ask, instruction: "Sign in again." })).resolves.toMatchObject({ status: 409 });
+  });
+
   it("leaves other needs alone: a CAPTCHA ask is never bounced", async () => {
     const w = world({ savedLogins: true });
     await expect(w.requests.request(BOT, "work", { ...ask, instruction: "Solve the CAPTCHA.", kind: "captcha" })).resolves.toMatchObject({ messageId: "m1" });
