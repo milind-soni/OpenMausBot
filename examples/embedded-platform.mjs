@@ -115,5 +115,12 @@ async function simulate({ url, dataDir }) {
 }
 
 const fixture = await launchVerificationServer({ FAKE_CLAUDE_MODE: "happy", FAKE_CLAUDE_VERSION: "2.1.284" });
-try { await simulate(fixture.info); }
+try {
+  if (process.argv.includes("--crm")) {
+    const { simulateDealership } = await import("./dealership.mjs");
+    await simulateDealership(tenant, await install(fixture.info.url));
+  } else {
+    await simulate(fixture.info);
+  }
+}
 finally { await fixture.close(); }
