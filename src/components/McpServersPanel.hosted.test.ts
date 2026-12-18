@@ -3,7 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ADPLUG_SIGN_UP, HOSTED_MCP_APPS, PARTNER_APP, type HostedApp } from "@/lib/hosted-mcp-apps";
+import { ADPLUG_SIGN_UP, HINDSIGHT_SIGN_UP, HOSTED_MCP_APPS, PARTNER_APP, POPPY_SIGN_UP, type HostedApp } from "@/lib/hosted-mcp-apps";
 import { setLocale } from "@/lib/i18n";
 
 const fixture = vi.hoisted(() => ({
@@ -416,17 +416,23 @@ describe("AdPlug, a partner", () => {
   const adplug = HOSTED_MCP_APPS.filter((app) => app.id.startsWith("adplug"));
   const signUp = (app: HostedApp) => [...card(app).querySelectorAll("button")].find((element) => element.textContent === "No account? Sign up");
 
-  it("leads the table, and only its all-platforms card says Partner", async () => {
+  it("leads the table, and only its all-platforms card, Poppy's and Hindsight's say Partner", async () => {
     expect(HOSTED_MCP_APPS[0]).toBe(PARTNER_APP);
     expect(PARTNER_APP?.id).toBe("adplug");
     await mount();
-    expect([...host.querySelectorAll("[data-partner-label]")].map((label) => [label.closest("[data-app-tile]")!.getAttribute("data-app-tile"), label.textContent])).toEqual([["adplug", "Partner"]]);
+    expect([...host.querySelectorAll("[data-partner-label]")].map((label) => [label.closest("[data-app-tile]")!.getAttribute("data-app-tile"), label.textContent])).toEqual([["adplug", "Partner"], ["poppy", "Partner"], ["hindsight", "Partner"]]);
   });
 
-  it("links every AdPlug card to its tracked sign-up page until it connects, and no other card", async () => {
+  it("links every AdPlug card, Poppy's and Hindsight's to its tracked sign-up page until it connects, and no other card", async () => {
     servers = [listing(adplug[1]!, { enabled: true, auth: "signed-in" })];
     await mount();
-    for (const app of HOSTED_MCP_APPS) expect(Boolean(signUp(app)), app.id).toBe(app.id.startsWith("adplug") && app !== adplug[1]);
+    for (const app of HOSTED_MCP_APPS) expect(Boolean(signUp(app)), app.id).toBe((app.id.startsWith("adplug") && app !== adplug[1]) || app.id === "poppy" || app.id === "hindsight");
+    await act(async () => signUp(HOSTED_MCP_APPS.find((app) => app.id === "poppy")!)!.click());
+    expect(vi.mocked(openExternalLink)).toHaveBeenCalledWith(POPPY_SIGN_UP);
+    expect(new URL(POPPY_SIGN_UP).searchParams.get("utm_campaign")).toBe("partnership");
+    await act(async () => signUp(HOSTED_MCP_APPS.find((app) => app.id === "hindsight")!)!.click());
+    expect(vi.mocked(openExternalLink)).toHaveBeenCalledWith(HINDSIGHT_SIGN_UP);
+    expect(new URL(HINDSIGHT_SIGN_UP).searchParams.get("utm_campaign")).toBe("partnership");
     await act(async () => signUp(PARTNER_APP!)!.click());
     expect(vi.mocked(openExternalLink)).toHaveBeenCalledWith(ADPLUG_SIGN_UP);
     expect(new URL(ADPLUG_SIGN_UP).searchParams.get("utm_campaign")).toBe("partnership");

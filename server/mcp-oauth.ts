@@ -2,7 +2,6 @@
 // compared in constant time, single-valued parameters, and a listener that lives only until its last sign-in settles.
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { isDeepStrictEqual } from "node:util";
 
 import type { McpServerSpec } from "./contracts.ts";
 import { discoverMcpAuth, isMicrosoftIdentityIssuer, type McpAuthMetadata } from "./mcp-oauth-discovery.ts";
@@ -13,7 +12,7 @@ import { httpsOrigin, MCP_OAUTH_CALLBACK_PATH, MCP_OAUTH_CLIENT_METADATA_PATH, m
 import { publicMcpUrl } from "./mcp-public-url.ts";
 export { MCP_OAUTH_CALLBACK_PATH, MCP_OAUTH_CLIENT_METADATA_PATH, mcpCallbackOrigin, mcpClientMetadataAnswer, mcpClientMetadataDocument, mcpClientMetadataUrl, type McpClientMetadataDocument };
 import type { McpOAuthClientConfig } from "./mcp-registry.ts";
-import { neverSent, postForm, tokensFrom, type ClientAuth, type TokenAuthMethod } from "./mcp-oauth-form.ts";
+import { postForm, tokensFrom, type ClientAuth, type TokenAuthMethod } from "./mcp-oauth-form.ts";
 
 export type McpSignInPhase = "waiting" | "succeeded" | "failed" | "cancelled" | "expired";
 
@@ -46,7 +45,9 @@ export type McpAuthState = "signed-in" | "needs-sign-in" | "none";
 
 /** How a token refresh ended: a new token, refused for good (the sign-in ended), nothing could refresh an expired token, or
  * no answer from the authorization server. */
-export type McpRefreshOutcome = "refreshed" | "rejected" | "expired" | "unreachable";
+import { renewSignIn, type McpRefreshOutcome } from "./mcp-oauth-refresh.ts";
+
+export type { McpRefreshOutcome };
 /** A server refused a sign-in's token on a real call: a refresh got a new one, the sign-in has ended, the server refused
  * a token renewed moments ago (the sign-in lacks something), or nothing could be learned. */
 export type McpTokenRefusal = "refreshed" | "ended" | "again" | "unknown";
@@ -531,70 +532,13 @@ export class McpOAuthManager {
   }
 
   private async refresh(name: string, record: McpOAuthRecord, forced: boolean): Promise<{ token: string | null; outcome: McpRefreshOutcome | null }> {
-    const tokens = record.tokens!;
-    const stillValid = !forced && tokens.expiresAt !== undefined && tokens.expiresAt > Date.now();
-    const client = this.recordClient(name, record);
-    if (!tokens.refresh || !record.tokenEndpoint || !client) {
-      if (stillValid) return { token: tokens.access, outcome: null };
-      this.markNeedsSignIn(name, record.url);
-      return { token: null, outcome: "expired" };
-    }
-    // A refresh token the server may already have rotated must never be presented again: such a server revokes the
-    // whole grant when it sees one of them a second time. A token this server already sent is therefore spent, whatever
-    // the answer was, and the sign-in ends rather than being refreshed a second time with it.
-    // The mark lives in the store, not in memory: a restart must not present the token either.
-    // MausBot's sign-in relay, when it asked to wait (Retry-After), is not asked again yet.
-    const relay = isRelayRecord(this.google, name, record);
-    if (relay && this.backoff.waiting(name)) return { token: stillValid ? tokens.access : null, outcome: "unreachable" };
-    if (this.store.spentRefreshFor(name) === tokens.refresh) {
-      this.markNeedsSignIn(name, record.url);
-      return { token: null, outcome: "expired" };
-    }
-    // Remember it before the request leaves: if the answer is lost the server may have rotated it, and the next
-    // attempt must not send it again.
-    const sent = tokens.refresh;
-    this.store.markSpentRefresh(name, sent);
-    let answer: Awaited<ReturnType<typeof postForm>>;
-    try {
-      answer = await this.post(name, record.tokenEndpoint, {
-        grant_type: "refresh_token",
-        refresh_token: tokens.refresh,
-        ...resourceField(record.issuer, record.url, name),
-      }, client);
-    } catch (error) {
-      // A connection that never opened sent nothing, so the token is still good. Any other lost answer keeps it spent,
-      // because the server may have rotated it; but not through the relay, which keeps a replaced refresh token valid for
-      // ten minutes, with Google that rarely rotates: there one dropped connection must not end the sign-in.
-      if (relay || neverSent(error)) this.store.clearSpentRefresh(name, sent);
-      if (!isDeepStrictEqual(this.store.get(name, record.url), record)) return { token: null, outcome: null };
-      return { token: stillValid ? tokens.access : null, outcome: "unreachable" };
-    }
-    if (!isDeepStrictEqual(this.store.get(name, record.url), record)) return { token: null, outcome: null };
-    if (answer.tooLarge && answer.status >= 200 && answer.status < 300) {
-      const stillValidNow = !forced && tokens.expiresAt !== undefined && tokens.expiresAt > Date.now();
-      return { token: stillValidNow ? tokens.access : null, outcome: "unreachable" };
-    }
-    const next = answer.status >= 200 && answer.status < 300 ? tokensFrom(answer.body, tokens, name === GOOGLE_ACCOUNT_KEY) : null;
-    if (!next) {
-      // Through MausBot's sign-in relay only Google's own invalid_grant ends a grant, and the relay's wrong_cloud (a sign-in
-      // another Cloud received, which no retry can use here). Its other refusals are about this Cloud for now.
-      const dead = relay ? answer.body.error === "invalid_grant" || answer.body.error === "wrong_cloud" : (answer.status === 400 || answer.status === 401)
-        && (answer.body.error === "invalid_grant" || answer.body.error === "invalid_client");
-      // The server answered without a token (busy, rate-limited, down for a moment): it issued nothing, so the token is
-      // still good and the next attempt may present it.
-      if (!dead) {
-        this.store.clearSpentRefresh(name, sent);
-        if (relay) this.backoff.note(name, answer.retryAfter);
-        return { token: stillValid ? tokens.access : null, outcome: "unreachable" };
-      }
-      this.markNeedsSignIn(name, record.url);
-      return { token: null, outcome: "rejected" };
-    }
-    // The server answered and kept the same refresh token: it is still valid (RFC 6749 section 6), so it may be
-    // presented again later. A rotated token leaves its mark: the one that was sent is dead for good.
-    if (next.refresh === sent) this.store.clearSpentRefresh(name, sent);
-    this.store.put(name, { ...record, state: "signed-in", tokens: next });
-    return { token: next.access, outcome: "refreshed" };
+    return renewSignIn({
+      name, record, forced, store: this.store, google: this.google, backoff: this.backoff,
+      resource: resourceField(record.issuer, record.url, name),
+      post: (endpoint, form, client) => this.post(name, endpoint, form, client),
+      recordClient: (each) => this.recordClient(name, each),
+      markNeedsSignIn: (url) => this.markNeedsSignIn(name, url),
+    });
   }
 
   private async challenge(url: string): Promise<string | null> {

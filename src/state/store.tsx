@@ -19,11 +19,11 @@ import { DATA_ROUTES, type DataSheet, type DataTable } from "../../shared/data-s
 import type { NotificationLogEntry } from "../../shared/notification";
 import { isNotificationFeedAction, reduceNotificationFeed, type NotificationFeedAction } from "./notification-feed";
 import { bumpThreadUpdatedAt, mergeTaskStamps, rewindThreadUpdatedAt } from "./thread-stamps";
-import { botOpensTo, closeTrayUnlessShown, closeUnpinnedTray, dropPendingSwitch, focusSwitchedWait, openBot, openThread, visibleNotificationThread, withRememberedTrayPin } from "./thread-navigation";
+import { botOpensTo, prepareThreadSwitch, threadReveal, closeTrayUnlessShown, closeUnpinnedTray, dropPendingSwitch, focusSwitchedWait, openBot, openThread, visibleNotificationThread, withRememberedTrayPin } from "./thread-navigation";
 import { patchGroupTask, pinGroupMessage, pinGroupMessagePath } from "./thread-edits"; import { unreadBeyondFrame, wholeBotFrame } from "./bot-thread-frame";
 import type { EngineInstall } from "./engine-install"; import { holdRestoredUnread, launchNavigation } from "./read-visible";
 import { leafAfterOptimisticRollback, optimisticMessageId, optimisticUserMessage, sendArrived, sendReconciled } from "./optimistic-send";
-import { patchedGroups, roomAnswers, snapshotPatch } from "./room-frames";
+import { applyRoomSnapshot, patchedGroups, roomAnswers, type GroupSnapshotAction } from "./room-frames";
 import { savedStateAction, type SavedOwner, type SavedSnapshot } from "./saved-state";
 import { hydratedSelectedId, keepBotNavigation, keepGroupNavigation, navigatedSince, reconcileSwitchRead, replaySwitchEvents, switchedBot, switchBotBranch, visibleMessages } from "./snapshot-navigation";
 export { visibleMessages } from "./snapshot-navigation";
@@ -539,6 +539,7 @@ export interface AppState {
   error: string | null;
   notice: { kind: "thread-gone" | "bot-gone" | "steer-images" | "note"; botName: string | null; text?: string; threadId?: string } | null;
   revealThread: { threadId: string; nonce: number } | null;
+  revealNonce: number; preserveFolderFor?: string;
   newChat?: NewChat | null;
   mascotMotion: {
     botId: string;
@@ -597,12 +598,7 @@ export type Action =
   | { type: "markRoutineRunSeen"; runId: string }
   | { type: "markAllRoutineRunsSeen" }
   | { type: "groupPatched"; group: Partial<Group> & { id: string } }
-  | {
-      type: "groupSnapshot";
-      group: Partial<Group> & { id: string };
-      since: AppState["transcriptGeneration"];
-      heldAtStart: readonly Message[];
-    }
+  | GroupSnapshotAction
   | { type: "groupDeleted"; groupId: string }
   | { type: "createGroup"; peopleOnly?: true; memberIds: string[]; name?: string; section?: string; setup?: { bulletin: string; defaultResponder: GroupDefaultResponder } }
   | {
@@ -624,7 +620,7 @@ export type Action =
   | { type: "deleteGroup"; groupId: string }
   | { type: "newGroupTask"; groupId: string }
   | ForkPanelAction | NewChatAction
-  | { type: "switchGroupTask"; groupId: string; threadId: string }
+  | { type: "switchGroupTask"; groupId: string; threadId: string; selectOnSuccess?: boolean }
   | { type: "renameGroupTask"; groupId: string; threadId: string; title: string }
   | { type: "pinGroupTask"; groupId: string; threadId: string; pinned: boolean } | { type: "pinGroupMessage"; groupId: string; threadId: string; messageId: string }
   | { type: "archiveGroupTask"; groupId: string; threadId: string; archivedAt: number | null }
@@ -676,7 +672,7 @@ export type Action =
       onError?: (message: string) => void;
     } & SkillDecisions)
   | { type: "newTask"; botId: string; projectId?: string; cwd?: string; onCreated?: () => void; onError?: (message: string) => void; blankChat?: number }
-  | { type: "switchTask"; botId: string; threadId: string; whole?: true; auto?: true; focusWait?: true }
+  | { type: "switchTask"; botId: string; threadId: string; whole?: true; auto?: true; focusWait?: true; preserveSidebar?: true }
   | { type: "switchTaskFailed"; botId: string; threadId: string }
   | { type: "taskSwitched"; bot: Bot; taskAtStart?: Task }
   | { type: "renameTask"; botId: string; threadId: string; title: string }
@@ -711,7 +707,7 @@ export type Action =
   | { type: "connected"; value: boolean }
   | { type: "error"; message: string | null }
   | { type: "notice"; notice: AppState["notice"] }
-  | { type: "revealThread"; threadId: string }
+  | { type: "revealThread"; threadId: string | null }
   | { type: "toggleSettings"; open?: boolean; section?: BotSettingsSection; botId?: string }
   | { type: "togglePlugins"; open?: boolean; surface?: "apps" | "mcp" }
   | { type: "toggleComputer"; open?: boolean; botId?: string }
@@ -995,10 +991,7 @@ function reduceApp(state: AppState, action: Action): AppState {
       const groups = patchedGroups(state.groups, action.group), held = action.group.messages && groups.find((g) => g.id === action.group.id && g.threadId === state.unreadDivider?.threadId);
       return { ...fenced, groups, ...(held ? { unreadDivider: placeUnreadDivider(state.unreadDivider, held.threadId, visibleMessages(held), Boolean(held.hasMore)) } : {}) };
     }
-    case "groupSnapshot": {
-      const group = snapshotPatch(state, action);
-      return group ? reducer(state, { type: "groupPatched", group }) : state;
-    }
+    case "groupSnapshot": return applyRoomSnapshot(state, action, reducer);
     case "groupDeleted": {
       const groups = state.groups.filter((g) => g.id !== action.groupId);
       const selectedId = state.selectedId === action.groupId ? (state.bots[0]?.id ?? "") : state.selectedId;
@@ -1023,6 +1016,7 @@ function reduceApp(state: AppState, action: Action): AppState {
         config: { ...state.config, profile: { name: "", email: "", ...state.config.profile, ...action.profile } },
       } : state;
     case "select": {
+      if (state.preserveFolderFor) state = { ...state, preserveFolderFor: undefined };
       const room = state.groups.find((g) => g.id === action.id);
       if (room) {
         return {
@@ -1390,7 +1384,7 @@ function reduceApp(state: AppState, action: Action): AppState {
     case "notice":
       return { ...state, notice: action.notice };
     case "revealThread":
-      return { ...state, appSettingsOpen: false, shortcutsOpen: false, pluginsOpen: false, revealThread: { threadId: action.threadId, nonce: (state.revealThread?.nonce ?? 0) + 1 } };
+      return { ...state, appSettingsOpen: false, shortcutsOpen: false, pluginsOpen: false, ...threadReveal(state, action.threadId) };
     case "focusMessage":
       return {
         ...state,
@@ -1667,14 +1661,11 @@ function reduceApp(state: AppState, action: Action): AppState {
       return state;
     case "newTask":
       return action.cwd !== undefined ? dropPendingSwitch(state, action.botId) : { ...closeUnpinnedTray(dropPendingSwitch(state, action.botId)), selectedId: action.botId, activeView: "chat" };
-    case "switchTask": {
-      state = dropPendingSwitch(closeTrayUnlessShown(state, action.botId, action.threadId), action.botId);
-      const { [action.threadId]: _old, ...backgroundThreadEvents } = state.backgroundThreadEvents;
-      return updateBot({ ...state, backgroundThreadEvents, selectedId: action.botId, forkPanel: null, activeView: "chat", revealThread: { threadId: action.threadId, nonce: (state.revealThread?.nonce ?? 0) + 1 } }, action.botId,
+    case "switchTask":
+      return updateBot(prepareThreadSwitch(state, action), action.botId,
         (bot) => ({ ...bot, switchingTo: action.threadId }));
-    }
     case "switchTaskFailed":
-      return dropPendingSwitch(state, action.botId, action.threadId);
+      return dropPendingSwitch(state.preserveFolderFor === action.threadId ? { ...state, preserveFolderFor: undefined } : state, action.botId, action.threadId);
     case "renameTask":
       return updateBot(state, action.botId, (bot) => ({
         ...bot,
@@ -1839,7 +1830,7 @@ export const initialState: AppState = {
   connected: false,
   error: null,
   notice: null,
-  revealThread: null,
+  revealThread: null, revealNonce: 0,
   mascotMotion: null,
   pendingQueued: {},
   consumedQueueIds: {},
@@ -2047,7 +2038,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const dispatch = useMemo(() => {
     const navigation = new Map<string, number>();
-    const roomAnswer = roomAnswers(() => stateRef.current, rawDispatch);
+    const roomAnswer = roomAnswers(store, (groupId, threadId) => {
+      api(`/api/groups/${groupId}/read`, { method: "POST", body: JSON.stringify({ threadId }) }).catch(() => {});
+    });
     const olderPagesInFlight = new Set<string>();
     const newTaskOnce = createNewTaskOnce(), runNewChat = createNewChat({ state: () => store.getState(), rawDispatch, dispatch: (action) => wrapped(action), showError: (error) => showError(error),
       settled: (botId, threadId) => waitForExecutionSettings(stateRef.current.bots.filter((bot) => bot.id === botId), threadId), navigated: (botId) => navigation.set(botId, (navigation.get(botId) ?? 0) + 1), create: (botId, projectId, sendId) => botPatchQueue.flush(botId).then(() => api<{ bot: Bot }>(`/api/bots/${botId}/tasks`, { method: "POST", body: JSON.stringify({ projectId, sendId }) })), prepare: (botId, projectId, sendId) => botPatchQueue.flush(botId).then(() => api<{ prepared?: string | null }>(`/api/bots/${botId}/tasks`, { method: "POST", body: JSON.stringify({ projectId, sendId, select: false, prepare: true }) })), discard: (botId, threadId) => api(`/api/bots/${botId}/prepared-tasks/${threadId}`, { method: "DELETE" }) });
@@ -2723,11 +2716,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             .then(roomAnswer(action.groupId, true))
             .catch(showError);
           break;
-        case "switchGroupTask":
+        case "switchGroupTask": {
+          const selectedAtStart = selectionRevision.current;
+          const { selectOnSuccess, threadId } = action;
           api<{ group?: Partial<Group> & { id: string } }>(`/api/groups/${action.groupId}/tasks/${action.threadId}?messages=${SWITCH_MESSAGE_COUNT}`, { method: "POST" })
-            .then(roomAnswer(action.groupId, true))
+            .then(roomAnswer(action.groupId, true, () => selectOnSuccess && selectedAtStart === selectionRevision.current ? threadId : undefined))
             .catch((error) => (error instanceof ApiError && error.status === 404 ? rawDispatch({ type: "notice", notice: { kind: "thread-gone", botName: null } }) : showError(error)));
           break;
+        }
         case "renameGroupTask":
         case "pinGroupTask":
         case "archiveGroupTask":

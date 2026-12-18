@@ -196,6 +196,26 @@ export function evaluateConnectorTools(
   return { allowed: denials.length === 0, legacy: false, denials, rule };
 }
 
+/** What the decision log records for one tools call: a row per refused tool, or one row for a call that went through. */
+export function connectorVerdictRows(
+  names: string[],
+  verdict: ConnectorVerdict,
+): Array<{ tool: string; summary: string; decision: "auto-denied" | "auto-approved"; rule: string }> {
+  if (verdict.allowed) {
+    return [{ tool: names[0], summary: ("allowed " + names.join(", ")).slice(0, 240), decision: "auto-approved", rule: verdict.rule }];
+  }
+  return verdict.denials.map((denial) => ({
+    tool: denial.tool,
+    summary: denial.service === null
+      ? "tool name does not name a service"
+      : denial.onGrantedService
+        ? "tool is not in this service's grant"
+        : "service is not granted",
+    decision: "auto-denied" as const,
+    rule: denial.service ? "connectorTools." + denial.service : "connectorTools",
+  }));
+}
+
 /** Never lists what the bot could have called instead: enumerating adjacent grants teaches the model to probe. */
 export function connectorRefusalText(denials: ConnectorDenial[]): string {
   if (denials.length && denials.every((denial) => APP_SANDBOX_TOOLS.includes(denial.tool))) return APP_SANDBOX_REFUSAL;

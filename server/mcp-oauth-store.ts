@@ -1,7 +1,7 @@
 // Kept apart from config.json so a pasted or exported config never carries a token; a token never follows its entry to another URL.
 import { z } from "zod";
 
-import { DESKTOP_SIGN_IN_SEAL, signInBacking, type SignInBacking, type SignInLock, type SignInSeal } from "./mcp-oauth-sealed.ts";
+import { DESKTOP_SIGN_IN_SEAL, signInBacking, type SignInBacking, type SignInDocument, type SignInLock, type SignInSeal } from "./mcp-oauth-sealed.ts";
 
 const tokensSchema = z.object({
   access: z.string().min(1),
@@ -35,14 +35,16 @@ const fileSchema = z.object({
   /** Refresh tokens already sent to a token endpoint, per server. Presenting one of them again can be a replay, so the
    * mark is kept here and not in memory: a restart must not present it either. */
   spentRefresh: z.record(z.string(), z.string().min(1)).default({}),
+  /** When each of those was sent: an answer that never came may still be on its way, and a server that keeps its refresh
+   * token may be asked again once it cannot. */
+  spentAt: z.record(z.string(), z.number()).default({}),
 });
 
 export type McpOAuthTokens = z.infer<typeof tokensSchema>;
 export type McpOAuthRecord = z.infer<typeof recordSchema>;
-/** The file as it is kept on disk. Both maps are always present: the schema fills the missing one in. */
-interface StoreFile {
-  servers: Record<string, McpOAuthRecord>;
-  spentRefresh: Record<string, string>;
+/** The file as it is kept on disk. Every map is always present: the schema fills the missing one in. */
+interface StoreFile extends SignInDocument<McpOAuthRecord> {
+  spentAt: Record<string, number>;
 }
 
 /** One sign-in as this store keeps it, from anywhere else (a sign-in moved from the person's own computer); null if not. */
@@ -86,6 +88,7 @@ export class McpOAuthStore {
     if (!Object.hasOwn(data.servers, name) && !Object.hasOwn(data.spentRefresh, name)) return;
     delete data.servers[name];
     delete data.spentRefresh[name];
+    delete data.spentAt[name];
     this.write(data);
   }
 
@@ -94,6 +97,7 @@ export class McpOAuthStore {
     const data = this.read();
     if (!Object.hasOwn(data.spentRefresh, name)) return;
     delete data.spentRefresh[name];
+    delete data.spentAt[name];
     this.write(data);
   }
 
@@ -102,11 +106,17 @@ export class McpOAuthStore {
     return this.read().spentRefresh[name];
   }
 
+  /** When that token went out, or undefined when the mark was made by a version that kept no time. */
+  spentRefreshSentAt(name: string): number | undefined {
+    return this.read().spentAt[name];
+  }
+
   /** Remember a refresh token that has been sent, before its answer arrives: a lost answer may mean the server
    * rotated it, and a restart must not present it again. */
-  markSpentRefresh(name: string, token: string): void {
+  markSpentRefresh(name: string, token: string, at = Date.now()): void {
     const data = this.read();
     data.spentRefresh = { ...data.spentRefresh, [name]: token };
+    data.spentAt = { ...data.spentAt, [name]: at };
     this.write(data);
   }
 
@@ -115,12 +125,14 @@ export class McpOAuthStore {
     const data = this.read();
     if (data.spentRefresh[name] !== token) return;
     delete data.spentRefresh[name];
+    delete data.spentAt[name];
     this.write(data);
   }
 
   // Read through on every call: the file is the only copy, so no store over it ever acts on a stale one.
   private read(): StoreFile {
-    return this.backing.load() ?? { servers: {}, spentRefresh: {} };
+    const loaded = this.backing.load();
+    return loaded ? { ...loaded, spentAt: loaded.spentAt ?? {} } : { servers: {}, spentRefresh: {}, spentAt: {} };
   }
 
   private write(data: StoreFile): void {

@@ -2676,6 +2676,7 @@
   "chat.backToMainThread": "Sohbetinize dönün",
   "chat.openProfileAria": "{name} profilini aç",
   "chat.showConversations": "{name} ile sohbetleri göster",
+  "chat.markDone": "Tamamlandı olarak işaretle",
   "chat.find": "Sohbette bul",
   "chat.findShortcut": "Sohbette bul (⌘F)",
   "chat.stop": "Durdur",
@@ -8239,6 +8240,8 @@
   "connect.copy": "Kopyala",
   "connect.copied": "Kopyalandı",
   "rail.hide": "Bilgisayarlarınızı gizleyin",
+  "viewHistory.back": "Geri",
+  "viewHistory.forward": "İleri",
   "rail.show": "Bilgisayarlarınızı gösterin",
   "rail.showSub": "Botlarınızın yaşadığı her yer için uygulamanın solunda bir simge.",
   "settings.windowFrame.title": "Pencere çerçevesi",
@@ -13722,6 +13725,7 @@
   "native.placeMove.relay.unchecked": "{place}, {bot} için {other} üzerinde olduğunu söylüyor; bu şu an kontrol edilemiyor. Hiçbir şey taşınmadı; {other} erişilebilir olunca yeniden dene.",
   "native.placeMove.unreachableHere": "Bu bilgisayardaki OpenMausBot yanıt vermiyor. Taşıma, yanıt verdiğinde devam eder.",
   "officeNetwork.title": "Ofis ağı",
+  "shortcuts.view-history": "Bulunduğun yere geri / ileri git",
   "officeNetwork.description": "Botların ofisinizdeki Snipe-IT veya yardım masası gibi araçlara erişmesine izin verin. Bir ofis bilgisayarındaki küçük bir program bu Bulut'a bağlanır, böylece internete hiçbir şey açılmaz ve botlar yalnızca burada listelenen sitelere ulaşır.",
   "officeNetwork.add": "Bağlayıcı ekle",
   "officeNetwork.empty": "Henüz bağlayıcı yok.",
@@ -14028,5 +14032,6 @@
   "point.recording.step.pointHere": "Burası gösterildi",
   "native.point.stopRecording": "Durdur",
   "point.chip.area": "Bir alan",
+  "handoff.captchaWarning": "Site erişimi engellerse tekrar denemeyin. Bu ağdaki diğer cihazlar da etkilenebilir.",
   "native.menu.pointAt": "Bir şeyi göster"
 }

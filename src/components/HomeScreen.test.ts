@@ -28,6 +28,10 @@ it("names a team's Cloud on every screen that waits on it, and keeps My Cloud's 
   expect(homeScreenText({ screen: "moving", name: "Garage server" })).toMatchObject({ title: "Moving to Garage server… almost done", action: null, busy: true });
 });
 
+it("My Cloud left asleep says so without promising how fast it wakes, with its wake button and no spinner", () => {
+  expect(homeScreenText({ screen: "asleep" })).toEqual({ title: "My Cloud", body: "Asleep or off", reason: null, action: "wake", busy: false });
+});
+
 it("while the Admin sets My Cloud up, the screen says so plainly, with its step, and never asks the person to do anything", () => {
   const setup = homeScreenText({ screen: "setup", step: "storage" });
   expect(setup).toEqual({ title: "Setting up My Cloud…", body: "This takes about a minute. It opens by itself when it's ready.", reason: null, action: null, busy: true });

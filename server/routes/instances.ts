@@ -476,6 +476,9 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
           if ((instance.authenticationMethod === "browser-pkce" || instance.authenticationMethod === "browser")
             && (isProxied(req) || !isLoopbackHost(req.socket.remoteAddress) || fromPairedDevice(req, auth))) {
             if (instance.authenticationMethod === "browser") {
+              if (instance.driverKind === "mistralVibeAgent") {
+                return json(res, 403, { error: `Mistral Vibe opens a browser on the computer running ${productName()}. Sign in there. If it has no browser, ask the workspace owner about a Mistral API key. API usage may be billed separately.` });
+              }
               return json(res, 403, { error: `This sign-in happens in a browser on the computer running ${productName()}. Open ${productName()} there to sign in.` });
             }
             return json(res, 403, { error: `Continue with ChatGPT on the computer running ${productName()}: this sign-in finishes in a browser there. Open ${productName()} on that computer to sign in.` });
