@@ -6,7 +6,7 @@ import { type ServerText } from "../../../shared/server-text.ts";
 // `allow`-kind option approves, and option order is never a security contract.
 import { mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { readFile } from "node:fs/promises";
+import { readAcpImageBlocks, withoutReplayImages } from "./image-input.ts";
 import { join } from "node:path";
 import { answerClientFileRequest } from "./client-file-request.ts"; import { loadUntilReplayQuiet } from "./load-replay.ts";
 import { createHash } from "node:crypto";
@@ -56,7 +56,7 @@ import { supportsApprovalMode } from "../../../shared/approval-mode.ts";
 import { MAX_QUESTION_TEXT, parseAskQuestions, parseChoices, questionAnswersByQuestion } from "../../../shared/ask-question.ts";
 
 import { appendNative } from "../native.ts";
-import { acpAnswersAlone, acpSessionOperationKey, acpShellRequest, permissionLaunchCwd } from "../permission-command.ts"; import { acpReadPaths } from "../../own-file-reads.ts";
+import { acpAnswersAlone, acpSessionOperationKey, acpShellRequest, permissionLaunchCwd } from "../permission-command.ts"; import { acpReadPaths } from "../../own-file-reads.ts"; import { acpMayAnswerAlone } from "../auto-approve-gate.ts";
 import { openQuestionRequest, questionRequestFor, type AcpQuestionRequest } from "./question-requests.ts";
 import { AcpToolTracker, acpToolEndEvents } from "./tool-items.ts"; import { isOwnScreenToolName, ownScreenMounts } from "../../mcp-tool-images.ts";
 import { AcpRetryPreparation, type AcpTurnOwner } from "./retry-preparation.ts";
@@ -128,6 +128,8 @@ export interface AcpSupport extends AcpDriverHooks, QuietHints {
   nativeSource: string;
   /** Whether models behind this CLI can consume a referenced image. */
   images?: boolean;
+  /** A text-only runtime can keep earlier image references without their bytes. */
+  allowReplayImageFallback?: boolean;
   /** Narrow compatibility exception for a CLI with verified native image
    * transport but a defective initialize capability (never a path fallback). */
   acceptsUnadvertisedImages?(initializeResult: unknown): boolean;
@@ -295,14 +297,6 @@ function nextUnkeyedToolId(current: AcpTurn): string {
   const id = `acp-tool-unkeyed-${++unkeyedToolSeq}`;
   current.unkeyedToolIds.push(id);
   return id;
-}
-
-async function readAcpImageBlocks(images: readonly TurnImageInput[]) {
-  return Promise.all(images.map(async (image) => ({
-    type: "image" as const,
-    data: (await readFile(image.path)).toString("base64"),
-    mimeType: image.mime,
-  })));
 }
 
 export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> {
@@ -580,7 +574,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
 
           const toolCall = params.toolCall ?? {};
           const isQuestion = String(toolCall.toolCallId ?? "").startsWith("interaction_");
-          if ((support.allowsAlone?.(instanceId, current.turn, toolCall) || (current.turnConfig.fullAuto && current.turn.approvalMode === undefined)) && !isQuestion && acpAnswersAlone(toolCall.rawInput)) {
+          if (acpMayAnswerAlone({ agentSaysAlone: support.allowsAlone?.(instanceId, current.turn, toolCall) === true, fullAuto: current.turnConfig.fullAuto, approvalMode: current.turn.approvalMode, isQuestion, rawInput: toolCall.rawInput })) {
             const allow = optionFor("allow");
             if (!allow) missing("allow");
             return send({ jsonrpc: "2.0", id: msg.id, result: allow ? { outcome: { outcome: "selected", optionId: allow } } : cancelled });
@@ -1106,7 +1100,8 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
               const images = turn.images ?? [];
               const accepts = session.initResult?.agentCapabilities?.promptCapabilities?.image === true ||
                 support.acceptsUnadvertisedImages?.(session.initResult) === true;
-              if (images.length && support.images === true && !accepts) {
+              const replayOnly = support.allowReplayImageFallback && images.every(image => image.source === "replay");
+              if (images.length && support.images === true && !accepts && !replayOnly) {
                 throw new Error(
                   `${support.displayName} is configured for image attachments, but this installed runtime does not advertise ACP image input. Update the ${support.displayName} CLI or send the message without an image.`,
                 );
@@ -1261,6 +1256,9 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
               throw error;
             }
             emitSessionStarted();
+            if (!runtimeAcceptsImages && support.allowReplayImageFallback && turn.images?.length) {
+              promptTurn = withoutReplayImages(promptTurn);
+            }
             const { input: promptInput, note: contextNote, split } = turnPrompt(DRIVER_KIND, { threadId, sessionId }, toolCallLoopContinued(turn) ? promptTurn : turn, promptTurn, heldSystem(), ACP_PROMPT_RE_ANCHOR_TURNS);
             if (split) { state.usagePeak = split.previous?.peakUsed ?? split.previous?.lastUsed ?? null; pendingSplitReceipt = split; }
             const text = support.buildPromptText
