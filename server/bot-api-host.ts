@@ -209,7 +209,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     if (threadId !== undefined) {
       const task = store.taskByThread(botId, threadId);
       // Only a thread this API opened: the caller never writes into the person's own conversations.
-      if (!task || task.botApi !== true) fail(404, "no such thread");
+      if (!task || task.botApi !== true || (!!task.botApiPlatform !== !!bind)) fail(404, "no such thread");
       owned = task.botApiAsOwner === true;
       if (owned && !keyAsOwner) fail(403, NO_LONGER_OWNER);
       if (deps.threadBusy(botId, threadId)) return { status: 409, body: { thread: threadId, status: "working" } };
@@ -241,7 +241,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
         if (!task) fail(404, "no such bot");
         threadId = task.threadId;
         opened = true;
-        store.patchTask(botId, threadId, owned ? { botApi: true, botApiAsOwner: true } : { botApi: true, outside: true });
+        store.patchTask(botId, threadId, owned ? { botApi: true, botApiAsOwner: true } : { botApi: true, outside: true, ...(bind ? { botApiPlatform: true } : {}) });
       }
       userMessage = store.appendMessage(threadId, { role: "user", kind: "text", text: message + imageLine, via: "api", ...(imagePath && call.image ? { attachments: [{ kind: "image" as const, path: imagePath, mime: call.image.mime }] } : {}), ...(owned ? { apiAsOwner: true as const } : {}) });
       recordedImagePath = imagePath;
@@ -338,13 +338,13 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     },
     current(botId, thread, messageId) {
       const task = deps.store.taskByThread(botId, thread);
-      return !!task?.botApi && !task.botApiAsOwner && !deps.threadBusy(botId, thread) &&
+      return !!task?.botApiPlatform && !task.botApiAsOwner && !deps.threadBusy(botId, thread) &&
         deps.store.activePath(thread).findLast(line => line.role === "user")?.id === messageId &&
         deps.store.messagesFor(thread).findLast(line => line.role === "user")?.id === messageId;
     },
     inspect(botId, thread, messageId) {
       const task = deps.store.taskByThread(botId, thread);
-      if (!task?.botApi || task.botApiAsOwner) return { status: "failed" };
+      if (!task?.botApiPlatform || task.botApiAsOwner) return { status: "failed" };
       const lines = deps.store.messagesFor(thread);
       if (!lines.some(line => line.id === messageId && line.via === "api" && line.role === "user")) return { status: "failed" };
       const segment = replySegment(lines, messageId);
@@ -380,6 +380,10 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     // A call can wait minutes for its reply: the claim that holds off maintenance ends once the turn has started.
     const release = () => { claim?.(); claim = undefined; };
     try {
+      if (manager.platform(botId)?.tenant) {
+        json(res, 403, { error: "Use the tenant platform endpoint" });
+        return true;
+      }
       if (!manager.enabled(botId) || !deps.store.bot(botId)) {
         if (deps.store.bot(botId)) manager.recordRefused(botId, 403, "The Bot API is off for this bot");
         json(res, 403, { error: "The Bot API is off for this bot" });
@@ -406,7 +410,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
       if (req.method === "GET") {
         const threadId = url.searchParams.get("thread") ?? "";
         const task = /^[\w-]{1,128}$/.test(threadId) ? deps.store.taskByThread(botId, threadId) : undefined;
-        if (!task || task.botApi !== true) { json(res, 404, { error: "no such thread" }); return true; }
+        if (!task || task.botApi !== true || task.botApiPlatform) { json(res, 404, { error: "no such thread" }); return true; }
         if (task.botApiAsOwner === true && !keyAsOwner) { json(res, 403, { error: NO_LONGER_OWNER }); return true; }
         if (url.searchParams.has("message_id") || url.searchParams.has("attachment_index")) {
           const message = url.searchParams.get("message_id");
@@ -502,19 +506,23 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     try {
       if (match[2] === "platform") {
         if (!auth.scopes.includes("admin")) return answer(res, 403, { error: "forbidden" });
-        const parsed = z.strictObject({ action: z.enum(["enable", "rotate", "disable"]) }).safeParse(await readBody(req));
+        const parsed = z.strictObject({ action: z.enum(["enable", "rotate", "disable"]), tenant: z.string().regex(/^[A-Za-z0-9_-]{1,96}$/).optional() }).safeParse(await readBody(req));
         if (!parsed.success) return answer(res, 400, { error: "invalid_request" });
         const { action } = parsed.data;
         if (action !== "disable" && (!included() || !deps.canConfine(botId))) return answer(res, 403, { error: "unavailable" });
         res.setHeader("Cache-Control", "no-store");
         try {
-          const result = platform.configure(botId, action, minter(auth));
+          const result = platform.configure(botId, action, minter(auth), parsed.data.tenant);
           deps.record?.(auth, { category: "bot-api", action: "bot-api.platform." + action, target });
           const endpoint = deps.hooksBaseUrl().replace(/\/+$/, "") + "/hooks/platform/v1/" + botId;
           return answer(res, 200, { ...result, endpoint });
         } catch (error) {
           return answer(res, statusOf(error), { error: error instanceof PlatformError ? error.message : "platform_unavailable" });
         }
+      }
+      if (manager.platform(botId)?.tenant) {
+        if (!auth.scopes.includes("admin")) return answer(res, 403, { error: "forbidden" });
+        if (match[2]) return answer(res, 409, { error: "Manage this installation through the platform endpoint" });
       }
       if (match[2] === "acts-as-owner") {
         const parsed = switchSchema.safeParse(await readBody(req));
@@ -549,6 +557,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
         deps.record?.(auth, { category: "bot-api", action: "bot-api.on", target });
         return answer(res, 200, { key: minted.key, ...view(botId, auth) });
       }
+      if (manager.platform(botId)?.tenant) return answer(res, 409, { error: "Disable the tenant installation first" });
       const wasOwner = manager.actsAsOwner(botId);
       if (manager.disable(botId)) {
         deps.record?.(auth, { category: "bot-api", action: "bot-api.off", target });

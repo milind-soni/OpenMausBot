@@ -8,6 +8,7 @@ export type Entry = {
   thread?: string;
   messageId?: string;
   signalKey?: string;
+  finished?: { key: string; receipt: string; outcome: string }[];
   claimKey?: string;
 };
 
@@ -18,7 +19,8 @@ export function openJournal(home: string, notify: (installation: string, run: Ru
   closeSync(openSync(file, "a", 0o600));
   const db = new DatabaseSync(file);
   db.exec('PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON; PRAGMA busy_timeout=1000;');
-  db.exec('CREATE TABLE IF NOT EXISTS installations (id TEXT PRIMARY KEY, bot TEXT UNIQUE NOT NULL);' +
+  db.exec('CREATE TABLE IF NOT EXISTS bindings (bot TEXT PRIMARY KEY, tenant TEXT NOT NULL);' +
+    'CREATE TABLE IF NOT EXISTS installations (id TEXT PRIMARY KEY, bot TEXT UNIQUE NOT NULL);' +
     'CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, installation TEXT NOT NULL REFERENCES installations(id) ON DELETE CASCADE,' +
     ' subject TEXT NOT NULL, resource TEXT NOT NULL, request TEXT NOT NULL, digest TEXT NOT NULL, state TEXT NOT NULL,' +
     ' updated INTEGER NOT NULL, parent TEXT UNIQUE, data TEXT NOT NULL, UNIQUE(installation,subject,resource,request));' +
@@ -45,8 +47,10 @@ export function openJournal(home: string, notify: (installation: string, run: Ru
   const args = (scope?: Scope) => scope ? [scope.subject, scope.resource] : [];
   return {
     close: () => db.close(),
-    enroll(bot: string, id: string) {
+    binding(bot: string) { return db.prepare("SELECT tenant FROM bindings WHERE bot=?").get(bot)?.tenant; },
+    enroll(bot: string, id: string, tenantHash?: string) {
       commit(() => {
+        if (tenantHash) db.prepare("INSERT OR IGNORE INTO bindings VALUES (?,?)").run(bot, tenantHash);
         db.prepare("DELETE FROM installations WHERE bot=? AND id<>?").run(bot, id);
         db.prepare("INSERT OR IGNORE INTO installations VALUES (?,?)").run(id, bot);
       });
@@ -67,6 +71,13 @@ export function openJournal(home: string, notify: (installation: string, run: Ru
     recent(installation: string, scope?: Scope) {
       return db.prepare("SELECT data FROM runs r WHERE installation=?" + scopeQuery(scope) + " ORDER BY updated DESC, rowid DESC LIMIT 25")
         .all(installation, ...args(scope)).map(row => decode({ data: row.data }));
+    },
+    work(installation: string) {
+      const rows = db.prepare("SELECT data FROM runs WHERE installation=? AND state IN ('approved','executing') ORDER BY updated,rowid").all(installation);
+      return rows.map(row => decode({ data: row.data }));
+    },
+    cursor(installation: string) {
+      return Number(db.prepare("SELECT max(cursor) AS latest FROM changes WHERE installation=?").get(installation)?.latest ?? 0);
     },
     active(installation: string, scope?: Scope) {
       return db.prepare("SELECT data FROM runs r WHERE installation=? AND state IN ('starting','running','operator_required','waiting','review','approved')" + scopeQuery(scope))

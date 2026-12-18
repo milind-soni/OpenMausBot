@@ -1,3 +1,5 @@
+export * from "./workflow.js";
+
 export type Permission = "read" | "chat" | "cancel" | "decide";
 export type Scope = { subject: string; resource: string };
 export type Session = Scope & { id: string; permissions: Permission[]; expiresAt: number };
@@ -8,6 +10,7 @@ export type Action = {
 };
 export type Proposal = {
   action: Action;
+  nextSteps?: Action[];
   expiresAt: number;
   wait?: { event: string } | { until: number };
 };
@@ -15,10 +18,10 @@ export type Status = "starting" | "running" | "operator_required" | "waiting" | 
   "approved" | "executing" | "completed" | "failed" | "rejected" | "expired" | "cancelled";
 export type Run = Scope & {
   id: string; createdAt: number; updatedAt: number; status: Status;
-  decisionAt?: number; receipt?: string;
+  decisionAt?: number; receipt?: string; receipts?: string[];
 } & ({ kind: "message"; parentId?: string; reply?: string } | ({ kind: "action" } & Proposal));
 export type Change = { cursor: number; runId: string; status: Status; at: number };
-export type Connection = { endpoint: string; token: string; fetch?: typeof fetch };
+export type Connection = { tenant?: string; endpoint: string; token: string; fetch?: typeof fetch };
 export type Options = { signal?: AbortSignal };
 export type Submission = Options & { idempotencyKey: string };
 
@@ -38,7 +41,8 @@ function segment(id: string) {
   return id;
 }
 
-function transport({ endpoint, token, fetch: request = globalThis.fetch }: Connection) {
+function transport({ endpoint, tenant, token, fetch: request = globalThis.fetch }: Connection) {
+  if (tenant !== undefined && !/^[A-Za-z0-9_-]{1,96}$/.test(tenant)) throw new TypeError("Invalid tenant");
   const url = new URL(endpoint);
   const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
   if (url.username || url.password || url.search || url.hash ||
@@ -49,14 +53,16 @@ function transport({ endpoint, token, fetch: request = globalThis.fetch }: Conne
   const base = url.href.replace(/\/+$/, "");
   return async function call<T>(path: string, body?: object, options: Options = {}): Promise<T> {
     const headers = new Headers({ authorization: "Bearer " + token });
+    if (tenant) headers.set("x-omb-tenant", tenant);
     if (body) headers.set("content-type", "application/json");
     if ("idempotencyKey" in options) {
       if (typeof options.idempotencyKey !== "string" || !options.idempotencyKey.trim()) throw new TypeError("Missing idempotency key");
       headers.set("idempotency-key", options.idempotencyKey);
     }
+    const timeout = AbortSignal.timeout(35_000);
     const res = await request(base + path, {
       method: body ? "POST" : "GET", body: body && JSON.stringify(body),
-      redirect: "error", credentials: "omit", cache: "no-store", headers, signal: options.signal,
+      redirect: "error", credentials: "omit", cache: "no-store", headers, signal: options.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
     });
     const value = await res.json().catch(() => null) as { error?: unknown } | null;
     if (!res.ok || !value) throw new MausBotError(res.status,
@@ -107,6 +113,7 @@ export function createPlatformClient(connection: Connection) {
   const call = transport(connection);
   return {
     ...observe(call),
+    installation: (options?: Options) => call<{ id: string; tenant?: string }>("/installation", undefined, options),
     createSession: (body: Scope & { permissions: Permission[]; ttlSeconds?: number }, options?: Options) =>
       call<Session & { token: string }>("/sessions", body, options),
     revokeSession: (id: string, options?: Options) =>
@@ -114,9 +121,27 @@ export function createPlatformClient(connection: Connection) {
     send: (body: Scope & Message, options: Submission) => call<Run>("/runs", body, options),
     propose: (body: Scope & Proposal, options: Submission) => call<Run>("/proposals", body, options),
     publish: (body: { runId: string; event: string }, options: Submission) => call<Run>("/events", body, options),
-    claim: (id: string, version: string, options: Submission) =>
-      call<{ run: Run; acquired: boolean }>("/runs/" + segment(id) + "/claim", { version }, options),
-    finish: (id: string, outcome: "completed" | "failed", receipt: string, options: Submission) =>
-      call<Run>("/runs/" + segment(id) + "/finish", { outcome, receipt }, options),
+    work: (options: Options & { after?: number; wait?: number } = {}) => {
+      const query = new URLSearchParams({ wait: String(options.wait ?? 0) });
+      if (options.after !== undefined) query.set("after", String(options.after));
+      return call<{ runs: Run[]; cursor: number; tenant?: string; installation: string }>("/work?" + query, undefined, options);
+    },
+    claim: (id: string, version: string, options: Submission & { step?: number }) =>
+      call<{ run: Run; acquired: boolean }>("/runs/" + segment(id) + "/claim", { version, step: options.step }, options),
+    finish: (id: string, outcome: "completed" | "failed", receipt: string, options: Submission & { step?: number }) =>
+      call<Run>("/runs/" + segment(id) + "/finish", { outcome, receipt, step: options.step }, options),
+  };
+}
+
+/** Resolve authenticated tenants from a backend-owned directory. There is no default installation. */
+export function createTenantRouter(resolve: (tenant: string) => Promise<(Connection & { installation: string }) | undefined>) {
+  return async (tenant: string, options?: Options) => {
+    if (!tenant || !/^[A-Za-z0-9_-]{1,96}$/.test(tenant)) throw new TypeError("Invalid tenant");
+    const target = await resolve(tenant);
+    if (!target || (target.tenant !== undefined && target.tenant !== tenant)) throw new Error("Unknown tenant");
+    const client = createPlatformClient({ ...target, tenant });
+    const identity = await client.installation(options);
+    if (identity.tenant !== tenant || identity.id !== target.installation) throw new Error("Installation mismatch");
+    return client;
   };
 }

@@ -165,6 +165,7 @@
   },
   "devDependencies": {
     "@modelcontextprotocol/ext-apps": "2.0.3",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@tailwindcss/vite": "^4.1.11",
     "@types/jmespath": "0.15.2",
     "@types/node": "^26.2.0",

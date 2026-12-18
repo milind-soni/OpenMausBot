@@ -23,6 +23,7 @@ const SHAPES: ReadonlyArray<[name: string, sample: string]> = [
   ["webhook", "whsec_AbCdEfGhIjKlMnOpQrSt"],
   ["mausbot", "omd_" + "A".repeat(43)],
   ["platform key", "omp_AbCdEfGhIjKlMnOpQrSt"],
+  ["platform worker", "omw_AbCdEfGhIjKlMnOpQrSt"],
   ["platform session", "oms_AbCdEfGhIjKlMnOpQrSt"],
   ["bot api", "bak_AbCdEfGhIjKlMnOpQrSt"],
   ["cerebras", "csk-" + "A".repeat(32)],

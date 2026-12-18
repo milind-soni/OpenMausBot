@@ -1,47 +1,51 @@
-# Embed OpenMausBot
+# Embed OpenMausBot in a product
 
-Use your own interface, sign-in and business rules. OMB runs confined conversations, tracks approvals and records changes. Your backend owns access to customer records and executes approved actions.
+Use your own sign-in, interface and business rules. OMB runs confined chat and records approvals. A worker in your infrastructure executes approved changes through your services or MCP.
 
-## Try it locally
+## Try it without customer data
 
-From a checkout with Node 24 and pnpm, run `pnpm install --frozen-lockfile` and `pnpm demo:platform`. The [example](../examples/embedded-platform.mjs) launches a disposable OMB server with a fake engine. It asks a question, waits for a ticket event, simulates approval, updates an in-memory ticket once and shuts down. No external account is needed.
+Use the [SDK release candidate](https://github.com/milind-soni/OpenMausBot/releases/tag/mausbot-sdk-v0.2.0-rc.1) with the matching server revision. From that checkout with Node 24 and pnpm, run `pnpm install --frozen-lockfile` and `pnpm demo:platform`. The [example](../examples/embedded-platform.mjs) uses a disposable server, fake engine, simulated approval and in-memory MCP server. It resolves a ticket and archives it in two steps.
 
-## Connect a backend
+Install the SDK in your backend with Node 22 or later.
 
-1. Use a separate workspace per independent customer and a dedicated bot per installation. Bot instructions, memory and operator access are shared within that bot. Keep private customer data out of shared instructions and memory.
-2. Enable [Bot API](bot-api.md#turning-it-on) on a confined engine. Leave **Acts as me** off. From the trusted app origin as an admin, send `POST /api/bots/<botId>/bot-api/platform` with JSON `{"action":"enable"}`. Save the returned `id`, `endpoint` and one-time `key` in your backend. The ordinary Bot API key cannot authenticate platform requests.
-3. Route `/hooks/platform/v1/<botId>/*` to the webhook receiver over HTTPS. Keep the main management API private. For local development, the SDK accepts loopback HTTP.
-4. Run `npm pack ./packages/mausbot-sdk` in the checkout, then `npm install /path/to/mausbot-sdk-0.1.0.tgz` in your service. The [SDK reference](../packages/mausbot-sdk/README.md) also covers plain HTTP.
-
-```ts
-import { createPlatformClient, createSessionClient } from "@mausbot/sdk"
-
-const endpoint = process.env.OMB_ENDPOINT!
-const backend = createPlatformClient({ endpoint, token: process.env.OMB_INSTALLATION_KEY! })
-
-async function ask(subject: string, resource: string, requestId: string, message: string) {
-  const grant = await backend.createSession({ subject, resource, permissions: ["read", "chat"] })
-  const user = createSessionClient({ endpoint, token: grant.token })
-  try {
-    const run = await user.send({ message }, { idempotencyKey: requestId })
-    return run.id
-  } finally {
-    await backend.revokeSession(grant.id)
-  }
-}
+```sh
+npm install https://github.com/milind-soni/OpenMausBot/releases/download/mausbot-sdk-v0.2.0-rc.1/mausbot-sdk-0.2.0-rc.1.tgz
 ```
 
-Derive both IDs from your authenticated user and an authorized record. Reuse a session for the same scope until logout or expiry. Proxy calls through your backend or a same-origin gateway that forwards only session requests. Never send the installation key to a browser. Use `get(id)` for a reply and `parentId` to continue the latest completed turn.
+For a local build, run `npm pack ./packages/mausbot-sdk` from the checkout and install the resulting tarball. See the [HTTP and SDK reference](../packages/mausbot-sdk/README.md).
 
-## Approve an action
+## Onboard a tenant
 
-1. Your backend calls `propose` with a specific action, record version and expiry. A proposal can wait for a named event delivered by `publish` or a timestamp. Checks run on access, including an open watch. There is no scheduled worker or model call for these waits.
-2. Show the exact proposed values to the authorized reviewer. Grant `decide` only after checking their role. Submit their decision with the version they saw. Engine approvals stay inside OMB.
-3. On approval, a worker rechecks authorization and the current record version, then calls `claim`. Only `acquired: true` permits execution. Validate the action name and arguments against your own allowlist. Apply a conditional write through your API or MCP server, using the run ID for downstream deduplication.
-4. Persist the claim key and pass it to `finish` with a receipt. If the result is uncertain, reconcile with your system before finishing. A claim never expires or automatically repeats a write. OMB cannot guarantee exactly-once execution in another system.
+1. Give each tenant a fresh, dedicated bot. Use separate workspaces for independent companies with separate administrators, storage or residency requirements. Bots in a workspace share operators, host resources and a database. Everyone who can prompt a given bot may learn its instructions and memory.
+2. Enable [Bot API](bot-api.md#turning-it-on) with a confined engine and **Acts as me** off. As an admin on the trusted app origin, send `POST /api/bots/<botId>/bot-api/platform` with JSON `{"action":"enable","tenant":"north"}`. Tenant IDs are case sensitive and use 1–96 letters, digits, underscores or hyphens. Use opaque IDs.
+3. Save `id` as the installation ID and `endpoint` as its URL. Deliver the one-time `key` to your backend and `workerKey` only to that tenant’s worker via your secret manager. The regular Bot API endpoint is disabled for this tenant bot. The binding survives disabling and reenabling on the same journal.
+4. Route only `/hooks/platform/v1/<botId>/*` to the receiver over HTTPS, preserving authorization and `X-OMB-Tenant`. Allow requests lasting over 20 seconds. Keep management private. Use one OMB writer per persistent workspace.
 
-## Operate and recover
+```ts
+import { createTenantRouter, createSessionClient } from "@mausbot/sdk"
 
-- Use one OMB writer per workspace. The local SQLite journal in `platform-v1/runs.db` contains action inputs, IDs, receipts and change history. Ordinary OMB threads hold chat content. Use opaque IDs and exclude secrets. The journal is excluded from workspace exports. A missing journal blocks further use until an admin reconciles outstanding work and reinstalls.
-- Send `{"action":"rotate"}` to the same admin endpoint to preserve history while replacing the key and revoking sessions. Restarting also expires sessions. Save the last processed event cursor and reconnect after refreshing credentials.
-- **Disable deletes platform history.** The same applies to replacing or disabling the underlying Bot API key, turning on owner mode, deleting the bot or removing a key issuer. Reconcile outstanding actions first. Existing OMB conversations follow workspace retention.
+const route = createTenantRouter(async tenant => directory.get(tenant))
+const backend = await route(identity.tenant)
+const { endpoint } = await directory.get(identity.tenant)
+const grant = await backend.createSession({
+  subject: identity.id, resource: authorizedRecord.id, permissions: ["read", "chat"]
+})
+const chat = createSessionClient({ endpoint, tenant: identity.tenant, token: grant.token })
+const run = await chat.send({ message }, { idempotencyKey: requestId })
+```
+
+The private directory returns `{ installation, endpoint, token }`. Resolve tenant and subject from authenticated identity. Authorize the resource before issuing a grant. The router checks the installed tenant and installation ID. Never accept the endpoint, credentials or roles from the request body. Use a backend proxy or same-origin session gateway. Revoke sessions on logout or access changes. Use `get(run.id)` for a reply and `parentId` to continue the latest completed turn.
+
+## Execute a workflow
+
+- Propose an immutable `action` and up to seven `nextSteps`. Supply the expected version for **each** step. Optional `wait` gates the first review on a timestamp or matching event. Authenticate the source before calling `publish`. Time gates advance on access or an open event watch, without invoking AI.
+- Show the reviewer the entire ordered plan, record and expiry. Grant `decide` only to an authorized reviewer for that scope. Their approval covers all steps. To require another review, submit another proposal. Engine approvals stay in OMB.
+- Run `createWorkflowWorker` with the tenant’s worker key, installation ID and an explicit handler map. Call `run(signal, report)` under a supervisor or `tick()` for one pass. A pass attempts one step per eligible run. Restarting recovers outstanding work from OMB. Back off on network errors and alert on `blocked`, `unhandled`, `uncertain` or `unavailable`.
+- For MCP, provide a connected, tenant-authenticated client to `mcpAction`. Pin the tool and destination in worker configuration. Validate the approved values, recheck authorization and pass only mapped arguments. Require conditional writes and deduplication by `context.idempotencyKey` at the destination. The [example](../examples/embedded-platform.mjs) shows both MCP and application handlers.
+
+## Before going live
+
+- Test with two tenant identities and the real customer’s sandbox. Check record permissions, disabled users, duplicate deliveries, stale versions, lost responses and receipts. Set per-customer ingress limits and monitor job age, failures and queue depth. Review [licensing](../LICENSING.md) for hosted and white-label deployments.
+- A timeout can leave an `executing` step. Implement read-only `lookup` using the step key. Return a receipt only for an authoritative outcome. If unknown, investigate before calling `finish`. Never automatically resubmit. Completed steps remain applied after failure, cancellation or expiry.
+- Protect `platform-v1/runs.db` and `bot-api.json` on encrypted storage. The journal contains action inputs and receipts. Chat stays in ordinary OMB threads. Portable exports omit the journal. Keep consistent private backups and reconcile pending writes before resuming after restore. A missing journal blocks use.
+- Send `{"action":"rotate","tenant":"north"}` to the admin endpoint to replace both credentials and revoke sessions while preserving history. Restarting also expires sessions. **Disable deletes platform history** and requires reconciliation of executing steps first. Bot deletion and removal of a credential issuer can also erase history. Export required audit records to your own system first.

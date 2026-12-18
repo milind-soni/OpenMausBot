@@ -26,7 +26,7 @@ const REFUSED_BURST_MS = 15 * 60_000;
 const recordSchema = z.object({
   botId: z.string().min(1),
   keyHash: z.string().regex(/^[a-f0-9]{64}$/),
-  platform: z.object({ id: z.string().uuid(), keyHash: z.string().regex(/^[a-f0-9]{64}$/), mintedBy: z.string().optional() }).optional(),
+  platform: z.object({ id: z.string().uuid(), tenant: z.string().regex(/^[A-Za-z0-9_-]{1,96}$/).optional(), workerHash: z.string().regex(/^[a-f0-9]{64}$/).optional(), keyHash: z.string().regex(/^[a-f0-9]{64}$/), mintedBy: z.string().optional() }).optional(),
   /** Whose key it is, on a Team Cloud: it goes when they leave. */
   mintedBy: z.string().optional(),
   createdAt: z.number().finite().nonnegative(),
@@ -152,7 +152,7 @@ export class BotApiManager {
   revokeMintedBy(person: string): string[] {
     const gone = this.bots.filter((record) => record.mintedBy === person).map((record) => record.botId);
     for (const botId of gone) this.disable(botId);
-    for (const record of this.bots) if (record.platform?.mintedBy === person) this.configurePlatform(record.botId, "disable");
+    for (const record of this.bots) if (record.platform?.mintedBy === person) this.configurePlatform(record.botId, "disable", undefined, record.platform.tenant);
     return gone;
   }
 
@@ -196,19 +196,22 @@ export class BotApiManager {
     return record?.actsAsOwner ? undefined : record?.platform;
   }
 
-  configurePlatform(botId: string, action: "enable" | "rotate" | "disable", mintedBy?: string) {
+  configurePlatform(botId: string, action: "enable" | "rotate" | "disable", mintedBy?: string, tenant?: string) {
     this.assertWritable();
     const record = this.bots.find(candidate => candidate.botId === botId);
     if (!record || record.actsAsOwner || (action === "rotate" && !record.platform)) {
       throw Object.assign(new Error("Enable a confined Bot API first."), { status: 409 });
     }
     const previous = record.platform;
-    if (action === "enable" && previous) return { id: previous.id };
+    if (previous && previous.tenant !== tenant) throw Object.assign(new Error("Tenant mismatch"), { status: 409 });
+    if (action === "enable" && previous) return { id: previous.id, tenant };
     const key = action === "disable" ? undefined : "omp_" + randomBytes(32).toString("base64url");
-    record.platform = key ? { id: previous?.id ?? randomUUID(), keyHash: hashBotApiKey(key), mintedBy } : undefined;
+    const workerKey = key && tenant ? "omw_" + randomBytes(32).toString("base64url") : undefined;
+    record.platform = key ? { id: previous?.id ?? randomUUID(), keyHash: hashBotApiKey(key), mintedBy, tenant,
+      workerHash: workerKey && hashBotApiKey(workerKey) } : undefined;
     try { this.save(); } catch (error) { record.platform = previous; throw error; }
     if (!key && previous) this.onPlatformRemoved?.(botId, previous.id);
-    return { id: record.platform?.id, key };
+    return { id: record.platform?.id, key, workerKey, tenant };
   }
 
   /** Constant-time: a wrong key costs the same as a right one, whatever it shares with it. */

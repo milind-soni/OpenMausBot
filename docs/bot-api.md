@@ -4,7 +4,7 @@ Send a message with a per-bot key and read the reply. For user sessions, approva
 
 ## Turning it on
 
-In Bot settings → Advanced → Access → **Bot API**, enable **Let apps talk to this bot**. Copy the command now. OMB stores only the key hash. Bot editors can replace the key with **New key** or disable access. Both revoke existing integrations, including any platform installation and its journal. Keys also expire when their issuer leaves.
+In Bot settings → Advanced → Access → **Bot API**, enable **Let apps talk to this bot**. Copy the command now. OMB stores only the key hash. Bot editors can replace the key with **New key** or disable access. For a tenant-bound bot, use the platform admin endpoint to rotate or disable credentials. Other installations lose their journal when the parent key changes. Keys also expire when their issuer leaves.
 
 Settings → Activity records changes. The card shows recent calls and groups bursts of refusals. Keep the key private.
 

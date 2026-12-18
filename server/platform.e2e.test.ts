@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { launchVerificationServer } from "../scripts/control-omb.ts";
-import { createPlatformClient, createSessionClient } from "../packages/mausbot-sdk/src/index.ts";
+import { createPlatformClient, createSessionClient, createTenantRouter } from "../packages/mausbot-sdk/src/index.ts";
 import { launchCloudSendFixture } from "../scripts/testing/cloud-send-fixture.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
@@ -21,15 +21,15 @@ async function setup(mode: "happy" | "hang") {
   };
   try {
     const bots = async () => (await admin("/api/bots")).bots;
-    const create = async (name: string) => {
+    const create = async (name: string, tenant?: string) => {
       const { bot } = await admin("/api/bots", { name }, 201);
       const path = "/api/bots/" + bot.id + "/bot-api";
       const api = await admin(path, { enabled: true });
-      const install = (action: string) => admin(path + "/platform", { action });
-      const { key, endpoint } = await install("enable");
+      const install = (action: string) => admin(path + "/platform", { action, tenant });
+      const { key, endpoint, workerKey, id: installation } = await install("enable");
       expect(key).toMatch(/^omp_/);
       expect(await install("enable")).not.toHaveProperty("key");
-      return { id: bot.id, endpoint, key, api, install, path, client: createPlatformClient({ endpoint, token: key }) };
+      return { id: bot.id, endpoint, key, workerKey, installation, api, install, path, client: createPlatformClient({ endpoint, token: key, tenant }) };
     };
     return { fixture, admin, bots, create };
   } catch (error) { await fixture.close(); throw error; }
@@ -83,9 +83,10 @@ it("runs the public SDK against two isolated installations and resumes only a sc
       method: "POST", headers: { authorization: "Bearer " + a.api.key, "content-type": "application/json" },
       body: JSON.stringify({ message: "Operator handoff", thread: tasks[0].threadId }),
     });
-    expect(handoff.status).toBe(200);
-    await expect(user.send({ parentId: next.id, message: "Continue" }, { idempotencyKey: "handoff" }))
-      .rejects.toMatchObject({ code: "not_latest" });
+    expect(handoff.status).toBe(404);
+    const read = await fetch(a.api.url + "?thread=" + tasks[0].threadId, { headers: { authorization: "Bearer " + a.api.key } });
+    expect(read.status).toBe(404);
+    expect((await user.get(next.id)).status).toBe("completed");
     const rotated = await a.install("rotate");
     await expect(backend.list()).rejects.toMatchObject({ status: 401 });
     await expect(user.get(run.id)).rejects.toMatchObject({ status: 401 });
@@ -144,3 +145,40 @@ it("limits a Team Cloud installation to admins and accepts the installation key 
     await expect(client.list()).rejects.toMatchObject({ status: 401 });
   } finally { await fixture.close?.(); }
 }, hostTimeout(180_000));
+
+it("routes identical subject, resource and request IDs to different tenant bots and denies cross-tenant reads", async () => {
+  const { fixture, create, admin } = await setup("happy");
+  try {
+    const north = await create("North", "north");
+    const south = await create("South", "south");
+    await admin(north.path, { enabled: false }, 409);
+    await admin(north.path + "/new-key", {}, 409);
+    await admin(north.path + "/acts-as-owner", { enabled: true }, 409);
+    await admin(north.path + "/platform", { action: "rotate", tenant: "south" }, 409);
+    const directory = new Map([["north", north], ["south", south]]);
+    const route = createTenantRouter(async tenant => {
+      const bot = directory.get(tenant);
+      return bot && { endpoint: bot.endpoint, token: bot.key, installation: bot.installation };
+    });
+    const a = await route("north"), b = await route("south");
+    await expect(route("unknown")).rejects.toThrow("Unknown tenant");
+    directory.set("north", south);
+    await expect(route("north")).rejects.toMatchObject({ code: "tenant_mismatch" });
+    const [one, two] = await Promise.all([a.send({ ...context, message: "north" }, request), b.send({ ...context, message: "south" }, request)]);
+    expect(one.id).not.toBe(two.id);
+    await expect(a.get(two.id)).rejects.toMatchObject({ status: 404 });
+    await expect(b.cancel(one.id)).rejects.toMatchObject({ status: 404 });
+    expect((await a.events()).events.every(event => event.runId === one.id)).toBe(true);
+    const session = await a.createSession({ ...context, permissions: ["read"] });
+    const reader = createSessionClient({ endpoint: north.endpoint, tenant: "north", token: session.token });
+    await expect.poll(() => reader.get(one.id), { timeout: hostTimeout(30_000) }).toMatchObject({ status: "completed" });
+    await expect(createSessionClient({ endpoint: north.endpoint, tenant: "south", token: session.token }).get(one.id))
+      .rejects.toMatchObject({ status: 403 });
+    const worker = createPlatformClient({ endpoint: north.endpoint, tenant: "north", token: north.workerKey });
+    expect((await worker.work()).runs).toEqual([]);
+    await expect(worker.get(one.id)).rejects.toMatchObject({ status: 403 });
+    await north.install("rotate");
+    await expect(reader.list()).rejects.toMatchObject({ status: 401 });
+    await expect(worker.work()).rejects.toMatchObject({ status: 401 });
+  } finally { await fixture.close(); }
+}, hostTimeout(120_000));

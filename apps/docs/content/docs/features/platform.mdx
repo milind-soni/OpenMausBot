@@ -4,16 +4,16 @@ description: Add conversations and approval workflows to your own product with t
 icon: Code
 ---
 
-Your app signs users in and decides which records they can access. MausBot runs the conversation and tracks each step. A dedicated bot shares its instructions and memory, so give independent customers separate workspaces.
+Your app signs users in and decides which records they can access. MausBot runs the conversation and tracks each step. Bind each tenant to a dedicated bot. Use separate workspaces when companies need independent operators or storage.
 
 ## Choose an integration
 
 - **One backend, simple replies** — turn on **Bot API** in the bot’s advanced access settings and copy the example command.
 - **An embedded experience** — use the platform API to issue short-lived sessions for one user and record. Your interface can display replies, let people cancel work and reconnect to an event feed.
-- **Business actions** — propose an exact change, optionally wait for a time or event, and ask for review. After approval, your backend claims the action, checks permissions and writes through your own API. Waiting uses no AI calls.
+- **Business actions** — propose an exact change, optionally wait for a time or event, and ask for review. A worker checks permissions and runs up to eight approved steps through your API or an allowlisted MCP tool. Waiting uses no AI calls.
 
 ## Try a ticket workflow
 
-From an OpenMausBot checkout with dependencies installed, run `pnpm demo:platform`. The demo starts a temporary server, simulates a reviewer and resolves an in-memory ticket. It needs no live credentials.
+From an OpenMausBot checkout with dependencies installed, run `pnpm demo:platform`. The demo starts a temporary server, simulates a reviewer and resolves a ticket through a local MCP server and archives it. It needs no live credentials.
 
-Follow the [integration guide](https://github.com/milind-soni/OpenMausBot/blob/main/docs/platform.md) for setup, [SDK and HTTP reference](https://github.com/milind-soni/OpenMausBot/tree/main/packages/mausbot-sdk) for calls and [example](https://github.com/milind-soni/OpenMausBot/blob/main/examples/embedded-platform.mjs) for the complete flow.
+Download the [SDK release candidate](https://github.com/milind-soni/OpenMausBot/releases/tag/mausbot-sdk-v0.2.0-rc.1). Follow the [integration guide](https://github.com/milind-soni/OpenMausBot/blob/main/docs/platform.md) for setup, [SDK and HTTP reference](https://github.com/milind-soni/OpenMausBot/tree/main/packages/mausbot-sdk) for calls and [example](https://github.com/milind-soni/OpenMausBot/blob/main/examples/embedded-platform.mjs) for the complete flow.

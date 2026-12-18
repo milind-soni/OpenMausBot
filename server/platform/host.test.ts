@@ -4,6 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { createPlatformClient, createSessionClient, MausBotError, type Permission } from "../../packages/mausbot-sdk/src/index.ts";
+import { createWorkflowWorker, mcpAction, type Handler, type StepContext } from "../../packages/mausbot-sdk/src/index.ts";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { z } from "zod";
 import { BotApiManager } from "../bot-api.ts";
 import { createPlatformHost } from "./host.ts";
 
@@ -13,7 +18,7 @@ const key = (idempotencyKey: string) => ({ idempotencyKey });
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0)) await close(); });
 
-async function fixture() {
+async function fixture(tenant?: string) {
   const home = mkdtempSync(join(tmpdir(), "omb-platform-"));
   const file = join(home, "bot-api.json");
   let clock = Date.now(), available = true;
@@ -23,7 +28,8 @@ async function fixture() {
     dispatch, current: () => true, inspect: () => ({ status: "failed" }), cancel: async () => {} });
   let host = create();
   manager.enable("bot");
-  const token = host.configure("bot", "enable", "admin").key!;
+  const installed = host.configure("bot", "enable", "admin", tenant);
+  const token = installed.key!;
   let started!: () => void;
   const watching = new Promise<void>(resolve => { started = resolve; });
   const http = createServer((req, res) => {
@@ -39,12 +45,14 @@ async function fixture() {
   const address = http.address();
   if (!address || typeof address === "string") throw new Error("No listener");
   const endpoint = "http://127.0.0.1:" + address.port + "/hooks/platform/v1/bot";
-  const client = createPlatformClient({ endpoint, token });
+  const client = createPlatformClient({ endpoint, token, tenant });
+  const worker = createPlatformClient({ endpoint, token: installed.workerKey ?? token, tenant });
   async function session(permissions: Permission[] = ["read", "decide"]) {
     const grant = await client.createSession({ ...scope, permissions, ttlSeconds: 30 });
-    return { grant, user: createSessionClient({ endpoint, token: grant.token }) };
+    return { grant, user: createSessionClient({ endpoint, token: grant.token, tenant }) };
   }
-  return { endpoint, token, client, session, watching, host, manager, dispatch,
+  return { endpoint, token, client, session, watching, get host() { return host; }, manager, dispatch,
+    installed, worker,
     proposal: { ...scope, action, expiresAt: clock + 86_400_000 },
     restart(loseJournal = false) {
       host.close();
@@ -240,3 +248,165 @@ it("rejects unsafe transport, credentials in URLs and invalid SDK paths", async 
   await expect(client.list()).rejects.toBeInstanceOf(MausBotError);
   expect(mock).toHaveBeenCalledTimes(1);
 });
+
+async function approved(steps = 1) {
+  const f = await fixture("north");
+  const job = await f.client.propose({ ...f.proposal,
+    nextSteps: steps > 1 ? Array.from({ length: steps - 1 }, (_, i) => ({ ...action, version: "rev" + (4 + i) })) : undefined,
+  }, key("proposal"));
+  const { user } = await f.session();
+  await user.decide(job.id, "approve", "rev3");
+  const worker = (handler: Handler, timeoutMs?: number) => createWorkflowWorker({
+    client: f.worker, installation: f.installed.id!, tenant: "north", timeoutMs, handlers: new Map([[action.name, handler]]),
+  });
+  return { ...f, workerFor: worker, job, user };
+}
+
+it("runs approved steps through the MCP SDK exactly once under competing workers and restarts", async () => {
+  const f = await approved(3);
+  const server = new McpServer({ name: "orders", version: "1" });
+  const client = new Client({ name: "fixture", version: "1" });
+  const writes: string[] = [];
+  server.registerTool("add_note", { inputSchema: {
+    order: z.literal(scope.resource), note: z.literal("ready"), version: z.string(), request: z.string(),
+  } }, async args => {
+    writes.push(args.request);
+    return { content: [{ type: "text", text: "ok" }], structuredContent: { receipt: args.version } };
+  });
+  const [left, right] = InMemoryTransport.createLinkedPair();
+  await server.connect(right);
+  await client.connect(left);
+  cleanup.push(async () => { await client.close(); await server.close(); });
+  const handler = mcpAction({
+    client, tool: "add_note",
+    authorize: async ctx => ctx.tenant === "north" && ctx.subject === scope.subject &&
+      ctx.resource === scope.resource && ctx.action.version === "rev" + (3 + writes.length),
+    arguments: ctx => ({ order: ctx.resource, note: ctx.action.input.note, version: ctx.action.version, request: ctx.idempotencyKey }),
+    receipt: result => z.object({ receipt: z.string() }).parse(result.structuredContent).receipt,
+  });
+  await expect(f.client.claim(f.job.id, "rev3", key("manual"))).rejects.toMatchObject({ status: 403 });
+  await expect(f.user.cancel(f.job.id)).rejects.toMatchObject({ status: 403 });
+  await expect(f.worker.createSession({ ...scope, permissions: ["read"] })).rejects.toMatchObject({ status: 403 });
+  await expect(f.worker.list()).rejects.toMatchObject({ status: 403 });
+  for (let step = 0; step < 3; step++) {
+    let release!: () => void;
+    const barrier = new Promise<void>(resolve => { release = resolve; });
+    let consumers = 0;
+    const competitor = () => f.workerFor({ ...handler, async authorize(ctx) {
+      if (++consumers === 2) release();
+      await barrier;
+      return handler.authorize(ctx);
+    } }).tick();
+    const both = await Promise.all([competitor(), competitor()]);
+    expect(both.flatMap(page => page.results).filter(row => row.state === "completed")).toHaveLength(1);
+    expect(writes).toHaveLength(step + 1);
+    f.restart();
+  }
+  expect(writes).toEqual([0, 1, 2].map(index => f.job.id + ":" + index));
+  expect(await f.client.get(f.job.id)).toMatchObject({ status: "completed", receipts: ["rev3", "rev4", "rev5"] });
+  expect((await f.worker.work()).runs).toEqual([]);
+  expect(f.dispatch).not.toHaveBeenCalled();
+}, 30_000);
+
+it("recovers a lost MCP response by receipt lookup and never reissues the tool call", async () => {
+  const f = await approved(2);
+  const receipts = new Map<string, string>();
+  const execute = vi.fn(async (ctx: StepContext) => {
+    receipts.set(ctx.idempotencyKey, "confirmed");
+    throw new Error("response lost");
+  });
+  const handler = { authorize: async () => true, execute };
+  expect((await f.workerFor(handler).tick()).results[0]?.state).toBe("uncertain");
+  f.restart();
+  expect((await f.workerFor(handler).tick()).results[0]?.state).toBe("uncertain");
+  expect(() => f.host.configure("bot", "disable", "admin", "north")).toThrow("reconcile_before_disable");
+  const resumed = f.workerFor({ ...handler, lookup: async ctx => ({ outcome: "completed", receipt: receipts.get(ctx.idempotencyKey)! }) });
+  expect((await resumed.tick()).results[0]?.state).toBe("completed");
+  expect(execute).toHaveBeenCalledTimes(1);
+  expect((await f.worker.claim(f.job.id, "rev3", key(f.job.id + ":0"))).acquired).toBe(false);
+  await expect(f.worker.claim(f.job.id, "rev4", key("stale"))).rejects.toMatchObject({ code: "stale_step" });
+  expect(await f.client.get(f.job.id)).toMatchObject({ status: "approved", receipts: ["confirmed"] });
+  f.tick(86_400_001);
+  expect((await resumed.tick()).results).toEqual([]);
+  expect(await f.client.get(f.job.id)).toMatchObject({ status: "expired" });
+});
+
+it("refuses unregistered, wrong-tenant and unauthorized actions and stops on known failure", async () => {
+  const f = await approved(2);
+  const execute = vi.fn(async () => ({ outcome: "failed" as const, receipt: "version_conflict" }));
+  const wrong = createWorkflowWorker({ installation: "other", tenant: "north", client: f.worker, handlers: new Map() });
+  await expect(wrong.tick()).rejects.toThrow("Worker installation mismatch");
+  const empty = createWorkflowWorker({ installation: f.installed.id!, tenant: "north", client: f.worker, handlers: new Map() });
+  expect((await empty.tick()).results[0]?.state).toBe("unhandled");
+  expect((await f.workerFor({ authorize: async () => false, execute }).tick()).results[0]?.state).toBe("blocked");
+  expect(execute).not.toHaveBeenCalled();
+  const real = f.workerFor({ authorize: async () => true, execute });
+  expect((await real.tick()).results[0]?.state).toBe("failed");
+  expect((await real.tick()).results).toEqual([]);
+  expect(execute).toHaveBeenCalledTimes(1);
+  expect(await f.client.get(f.job.id)).toMatchObject({ status: "failed", receipt: "version_conflict" });
+});
+
+it("limits MCP timeouts, leaves uncertain outcomes for reconciliation and never retries a write", async () => {
+  const f = await approved();
+  const callTool = vi.fn(() => new Promise<never>(() => {}));
+  const handler = mcpAction({ client: { callTool }, tool: "fixed", arguments: () => ({}),
+    authorize: async () => true, receipt: () => "unreachable" });
+  const worker = f.workerFor(handler, 250);
+  expect((await worker.tick()).results[0]?.state).toBe("uncertain");
+  expect((await worker.tick()).results[0]?.state).toBe("uncertain");
+  expect(callTool).toHaveBeenCalledTimes(1);
+  expect(await f.client.get(f.job.id)).toMatchObject({ status: "executing" });
+});
+
+it("persists tenant binding after disabling, restarts, and administrative credential changes", async () => {
+  const f = await fixture("north");
+  await expect(createPlatformClient({ endpoint: f.endpoint, token: f.token }).list()).rejects.toMatchObject({ status: 403 });
+  expect(() => f.host.configure("bot", "rotate", "admin", "south")).toThrow();
+  f.host.configure("bot", "disable", "admin", "north");
+  f.restart();
+  expect(() => f.host.configure("bot", "enable", "admin", "south")).toThrow();
+  expect(() => f.host.configure("bot", "enable", "admin")).toThrow();
+  const fresh = f.host.configure("bot", "enable", "admin", "north");
+  expect(fresh.id).not.toEqual(f.installed.id);
+  await expect(f.worker.work()).rejects.toMatchObject({ status: 401 });
+});
+
+it("drains more than one list page after restart, wakes for new approvals and shuts down cleanly", async () => {
+  const f = await fixture("north");
+  const submit = (index: number) => f.client.propose(f.proposal, key("batch-" + index));
+  const first = await f.session();
+  for (let i = 0; i < 32; i++) {
+    const job = await submit(i);
+    await first.user.decide(job.id, "approve", action.version);
+  }
+  f.restart();
+  expect((await f.client.list()).runs).toHaveLength(25);
+  const writes = new Set<string>();
+  const worker = createWorkflowWorker({
+    tenant: "north", installation: f.installed.id!, client: f.worker,
+    handlers: new Map([[action.name, {
+      authorize: async () => true,
+      execute: async ctx => {
+        if (writes.has(ctx.idempotencyKey)) throw new Error("duplicate");
+        writes.add(ctx.idempotencyKey);
+        return { outcome: "completed" as const, receipt: "done" };
+      },
+    }]]),
+  });
+  const controller = new AbortController();
+  const pending = worker.run(controller.signal, result => {
+    expect(result.state).toBe("completed");
+    if (writes.size === 33) controller.abort();
+  });
+  try {
+    await f.watching;
+    expect(writes.size).toBe(32);
+    const next = await submit(32);
+    await (await f.session()).user.decide(next.id, "approve", action.version);
+    await pending;
+    expect(await f.client.get(next.id)).toMatchObject({ status: "completed" });
+    expect(writes.size).toBe(33);
+    expect(f.dispatch).not.toHaveBeenCalled();
+  } finally { controller.abort(); }
+}, 60_000);

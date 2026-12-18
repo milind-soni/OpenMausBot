@@ -48,6 +48,7 @@ export function createPlatformHost(deps: PlatformDeps) {
   const { manager } = deps;
   let storage: Journal | undefined;
   let closed = false;
+  const watcherCounts = new Map<string, number>();
   const watchers = new Set<(installation?: string, run?: Run) => void>();
   function notify(installation: string, run?: Run) {
     for (const wake of watchers) wake(installation, run);
@@ -68,10 +69,15 @@ export function createPlatformHost(deps: PlatformDeps) {
   };
 
   function waitForChange(installation: string, scope: Scope | undefined, ms: number, res: import("node:http").ServerResponse) {
-    if (watchers.size >= 512) refuse(429, "watch_limit");
+    const count = watcherCounts.get(installation) ?? 0;
+    if (count >= 64 || watchers.size >= 512) refuse(429, "watch_limit");
+    watcherCounts.set(installation, count + 1);
     return new Promise<void>(resolve => {
       function done() {
-        watchers.delete(wake);
+        if (!watchers.delete(wake)) return;
+        const left = (watcherCounts.get(installation) ?? 1) - 1;
+        if (left) watcherCounts.set(installation, left);
+        else watcherCounts.delete(installation);
         clearTimeout(timer);
         res.off("close", done);
         resolve();
@@ -87,14 +93,19 @@ export function createPlatformHost(deps: PlatformDeps) {
     });
   }
 
-  function configure(bot: string, action: "enable" | "rotate" | "disable", actor?: string) {
+  function configure(bot: string, action: "enable" | "rotate" | "disable", actor?: string, tenant?: string) {
     const existing = manager.platform(bot);
     if (existing && action !== "disable" && !journal().exists(bot, existing.id)) refuse(409, "missing_journal");
-    const result = manager.configurePlatform(bot, action, actor);
+    const binding = action === "disable" ? undefined : journal().binding(bot);
+    if (binding && (!tenant || binding !== hash(tenant))) refuse(409, "tenant_mismatch");
+    if (existing?.tenant && action === "disable" && journal().work(existing.id).some(entry => entry.run.status === "executing")) {
+      refuse(409, "reconcile_before_disable");
+    }
+    const result = manager.configurePlatform(bot, action, actor, tenant);
     if (existing && action === "rotate") invalidate(existing.id);
     if (result.id && !existing) {
-      try { journal().enroll(bot, result.id); }
-      catch (error) { manager.configurePlatform(bot, "disable"); throw error; }
+      try { journal().enroll(bot, result.id, tenant && hash(tenant)); }
+      catch (error) { manager.configurePlatform(bot, "disable", undefined, tenant); throw error; }
     }
     return result;
   }
@@ -108,15 +119,19 @@ export function createPlatformHost(deps: PlatformDeps) {
       const token = bearerSecret(req);
       const credential = manager.platform(bot);
       if (!credential || !token) refuse(401, "unauthorized");
-      const { id: installation, keyHash } = credential;
+      const { id: installation, keyHash, tenant } = credential;
       const digest = hash(token);
       const session = sessions.get(digest);
+      const worker = !!credential.workerHash && timingSafeEqual(Buffer.from(credential.workerHash), Buffer.from(digest));
+      const workerRoute = path === "/work" || /^\/runs\/[\w-]+\/(claim|finish)$/.test(path);
       function check() {
         if (closed || manager.platform(bot) !== credential) refuse(401, "unauthorized");
         if (session) {
           if (sessions.get(digest) !== session || session.installation !== installation ||
               session.generation !== keyHash || session.expiresAt <= now()) refuse(401, "unauthorized");
-        } else if (!timingSafeEqual(Buffer.from(keyHash), Buffer.from(digest))) refuse(401, "unauthorized");
+        } else if (!worker && !timingSafeEqual(Buffer.from(keyHash), Buffer.from(digest))) refuse(401, "unauthorized");
+        if (header(req, "x-omb-tenant") !== tenant) refuse(403, "tenant_mismatch");
+        if ((worker && !workerRoute) || (tenant && workerRoute && !worker)) refuse(403, "forbidden");
         if (!deps.available(bot)) refuse(403, "unavailable");
       }
       check();
@@ -157,12 +172,17 @@ export function createPlatformHost(deps: PlatformDeps) {
       }
       const runMatch = runPath.exec(path);
       const revoke = sessionPath.exec(path);
-      if (post && path === "/sessions") {
+      if (!post && path === "/installation") {
+        permit();
+        send({ id: installation, tenant: credential.tenant });
+      } else if (post && path === "/sessions") {
         permit();
         const { ttlSeconds, ...input } = sessionSchema.parse(body);
         if (!input.permissions.includes("read")) refuse(400, "read_required");
         for (const [id, grant] of sessions) if (grant.expiresAt <= at) sessions.delete(id);
-        if (sessions.size >= 4096) refuse(429, "session_limit");
+        let used = 0;
+        for (const grant of sessions.values()) if (grant.installation === installation) used++;
+        if (used >= 1024 || sessions.size >= 16384) refuse(429, "session_limit");
         const secret = "oms_" + randomBytes(32).toString("base64url");
         const grant = { ...input, id: randomUUID(), expiresAt: at + ttlSeconds * 1000 };
         sessions.set(hash(secret), { ...grant, installation, generation: credential.keyHash });
@@ -173,6 +193,23 @@ export function createPlatformHost(deps: PlatformDeps) {
         for (const [id, grant] of sessions) if (grant.installation === installation && grant.id === revoke[1]) sessions.delete(id);
         notify(installation);
         send({ revoked: true });
+      } else if (!post && path === "/work") {
+        permit();
+        const after = z.coerce.number().int().nonnegative().optional().parse(url.searchParams.get("after") ?? undefined);
+        const wait = z.coerce.number().int().min(0).max(20).parse(url.searchParams.get("wait") ?? 0);
+        const pending = () => db.work(installation).map(refresh).filter(run => run.status !== "expired");
+        let runs = pending();
+        if (wait && after === db.cursor(installation)) {
+          release?.();
+          release = undefined;
+          await waitForChange(installation, undefined, wait * 1000, res);
+          if (res.destroyed) return true;
+          check();
+          release = deps.claim?.();
+          at = now();
+          runs = pending();
+        }
+        send({ runs, cursor: db.cursor(installation), tenant: credential.tenant, installation });
       } else if (!post && (path === "/events" || path === "/runs")) {
         permit("read");
         const active = db.active(installation, scope);
@@ -250,7 +287,9 @@ export function createPlatformHost(deps: PlatformDeps) {
         permit(command === "decision" ? "decide" : command === "cancel" ? "cancel" : undefined);
         if (command === "decision" && !session) refuse(403, "reviewer_required");
         const entry = get(runMatch?.[1] ?? signal.parse(body).runId);
+        if (worker && (entry.run.kind !== "action" || entry.run.decisionAt === undefined)) refuse(404, "not_found");
         const run = refresh(entry);
+        let acquired = false;
         if (command === "cancel") {
           empty.parse(body);
           if (run.status !== "cancelled") {
@@ -263,8 +302,8 @@ export function createPlatformHost(deps: PlatformDeps) {
             db.update(installation, entry, "cancelled", now());
             check();
           }
-        } else advance(db, installation, entry, command, body, key, at);
-        send(command === "claim" ? { acquired: run.status === "approved", run: entry.run } : entry.run);
+        } else acquired = advance(db, installation, entry, command, body, key, at) === true;
+        send(command === "claim" ? { acquired, run: entry.run } : entry.run);
       } else refuse(404, "not_found");
     } catch (error) {
       if (error instanceof PlatformError) json(res, error.status, { error: error.message });

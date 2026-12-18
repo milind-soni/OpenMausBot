@@ -19,16 +19,18 @@ export const scopeFields = { subject: identifier, resource: identifier };
 const version = z.string().min(1).max(128);
 const time = z.number().int().positive();
 const value = z.union([z.string().max(4000), z.number().finite(), z.boolean(), z.null()]);
+const action = z.strictObject({
+  name: identifier,
+  input: z.record(identifier.refine(k => !["__proto__", "constructor", "prototype"].includes(k)), value),
+  version,
+});
 export const proposalSchema = z.strictObject({
   ...scopeFields,
-  action: z.strictObject({
-    name: identifier,
-    input: z.record(identifier.refine(k => !["__proto__", "constructor", "prototype"].includes(k)), value),
-    version,
-  }).refine(action => Buffer.byteLength(JSON.stringify(action)) <= 16384),
+  action,
+  nextSteps: z.array(action).min(1).max(7).optional(),
   expiresAt: time,
   wait: z.union([z.strictObject({ event: identifier }), z.strictObject({ until: time })]).optional(),
-});
+}).refine(proposal => Buffer.byteLength(JSON.stringify([proposal.action, ...(proposal.nextSteps ?? [])])) <= 16384);
 
 export function initialStatus(proposal: Proposal, now: number): Status {
   if (proposal.expiresAt <= now || proposal.expiresAt > now + 30 * 86400_000) refuse(400, "invalid_expiry");
@@ -48,8 +50,9 @@ export function dueStatus(entry: Entry, now: number): Status {
 }
 
 const decision = z.strictObject({ version, decision: z.enum(["approve", "reject"]) });
-const claim = z.strictObject({ version });
-const finish = z.strictObject({ outcome: z.enum(["completed", "failed"]), receipt: identifier });
+const step = z.number().int().min(0).max(7).default(0);
+const claim = z.strictObject({ version, step });
+const finish = z.strictObject({ step, outcome: z.enum(["completed", "failed"]), receipt: identifier });
 export const signal = z.strictObject({ runId: z.string().uuid(), event: identifier });
 
 export function advance(journal: Journal, installation: string, entry: Entry, command: string, body: unknown,
@@ -78,20 +81,38 @@ export function advance(journal: Journal, installation: string, entry: Entry, co
       return;
     }
     case "claim": {
-      if (claim.parse(body).version !== run.action.version) refuse(409, "stale_version");
-      if (entry.claimKey === key()) return;
+      const request = claim.parse(body);
+      const index = run.receipts?.length ?? 0;
+      const action = index === 0 ? run.action : run.nextSteps?.[index - 1];
+      const digest = key();
+      if (entry.finished?.some(item => item.key === digest)) return false;
+      if (request.step !== index || !action) refuse(409, "stale_step");
+      if (request.version !== action.version) refuse(409, "stale_version");
+      if (entry.claimKey === digest) return false;
       if (run.status !== "approved") refuse(409, "not_approved");
-      entry.claimKey = key();
+      entry.claimKey = digest;
       update("executing");
-      return;
+      return true;
     }
     case "finish": {
       const result = finish.parse(body);
-      if (entry.claimKey !== key()) refuse(409, "wrong_claim");
-      if (run.status === result.outcome && run.receipt === result.receipt) return;
-      if (run.status !== "executing") refuse(409, "not_executing");
-      run.receipt = result.receipt;
-      update(result.outcome);
+      const prior = entry.finished?.[result.step];
+      const digest = key();
+      if (prior) {
+        if (prior.key === digest && prior.outcome === result.outcome && prior.receipt === result.receipt) return;
+        refuse(409, "receipt_conflict");
+      }
+      if (entry.claimKey !== digest) refuse(409, "wrong_claim");
+      if (run.status !== "executing" || result.step !== (run.receipts?.length ?? 0)) refuse(409, "not_executing");
+      (entry.finished ??= []).push({ key: digest, receipt: result.receipt, outcome: result.outcome });
+      delete entry.claimKey;
+      (run.receipts ??= []).push(result.receipt);
+      if (result.outcome === "completed" && run.nextSteps?.[result.step]) {
+        update(now >= run.expiresAt ? "expired" : "approved");
+      } else {
+        run.receipt = result.receipt;
+        update(result.outcome);
+      }
       return;
     }
     default: refuse(404, "not_found");
