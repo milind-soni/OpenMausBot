@@ -121,7 +121,6 @@ export type TaskPatch = Partial<Pick<TaskRecord, typeof TASK_PATCH_FIELDS[number
 
 export type GroupTaskPatch = Partial<Pick<GroupTaskRecord, "title" | "titleMode" | "pinned">> & { pinnedMessageId?: string | null; turnTimeoutMinutes?: number | null; archivedAt?: number | null; activity?: "waiting-on-you" | null; closed?: { at: number; by: NonNullable<GroupTaskRecord["closedBy"]> } | null; owner?: NonNullable<GroupTaskRecord["owner"]> | null };
 
-
 export { ACTIVITY_BUSY };
 
 export type StoreChange =
