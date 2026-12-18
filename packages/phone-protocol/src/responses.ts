@@ -19,8 +19,9 @@ export interface CompanionEndpointsSnapshot {
   /** A desktop's companion only. `botSettings`: its harness takes a bot's access and settings fields from a paired phone
    * (`PAIRED_DEVICE_BOT_PATCH_FIELDS`), at this level; absent from older versions, which refuse them.
    * `threads`: it opens forks, Rename with AI and /btw side questions to a paired phone.
-   * `notices`: it lets a paired phone read the notification history and the announcements. */
-  capabilities?: { botSettings?: 1; threads?: 1; notices?: 1 };
+   * `notices`: it lets a paired phone read the notification history and the announcements.
+   * `agentCards`: it opens the agent cards' burst, check-back, saved-steps, draft and put-back-files routes to a paired phone. */
+  capabilities?: { botSettings?: 1; threads?: 1; notices?: 1; agentCards?: 1 };
 }
 
 /** A paired phone. A computer's companion sends its whole record; a server or Cloud sends only the first four fields. */

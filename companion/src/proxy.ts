@@ -411,8 +411,11 @@ export function createProxyHandler(options: ProxyOptions) {
   const version = options.version !== undefined && RELEASE_VERSION.test(options.version) ? options.version : undefined;
   const endpointsFor = (deviceId: string | null) => {
     const descriptor = options.e2eDescriptor?.(deviceId) ?? null;
-    // botSettings: the harness takes the bot access and settings fields of PAIRED_DEVICE_BOT_PATCH_FIELDS from a paired phone; older desktops refuse them. threads: the forks, title and side-question routes. notices: a paired phone may read the notification history and the announcements.
-    return { ...endpointSnapshot(options), ...(version ? { version } : {}), ...(descriptor ? { e2e: descriptor } : {}), capabilities: { botSettings: 1, threads: 1, notices: 1 } };
+    // botSettings: the harness takes the bot access and settings fields of PAIRED_DEVICE_BOT_PATCH_FIELDS from a paired phone; older desktops refuse them.
+    // threads: the forks, title and side-question routes.
+    // notices: a paired phone may read the notification history and the announcements.
+    // agentCards: the burst, check-back, saved-steps, draft and put-back-files routes are open to a paired phone.
+    return { ...endpointSnapshot(options), ...(version ? { version } : {}), ...(descriptor ? { e2e: descriptor } : {}), capabilities: { botSettings: 1, threads: 1, notices: 1, agentCards: 1 } };
   };
   const handle = function handle(req: IncomingMessage, res: ServerResponse, listener: ProxyListener = "lan"): void {
     const target = requestTarget(req.url);

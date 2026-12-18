@@ -136,6 +136,19 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "PATCH", path: /^\/api\/bots\/[\w-]+\/cards\/[\w-]+$/ },
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/respond$/ },
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/interrupt$/ },
+  // A burst card's rows and its buttons (Run, Cancel, Retry, Edit): the handler answers only whoever may answer that chat's cards.
+  { method: "GET", path: /^\/api\/bursts\/[\w-]+$/ },
+  { method: "POST", path: /^\/api\/bursts\/[\w-]+\/(?:run|cancel|retry|edit)$/ },
+  // A check-back line's Cancel; the handler refuses a line whose turn already started.
+  { method: "POST", path: /^\/api\/check-backs\/[\w-]+\/cancel$/ },
+  // Forget the steps a reply saved; the handler takes one bot's one recipe id.
+  { method: "DELETE", path: /^\/api\/bots\/[\w-]+\/saved-steps\/[\w-]+$/ },
+  // Save or send a Gmail draft card, and save a draft block. Send runs through the bot's own Gmail connection, behind the
+  // Rules and the bot's app permissions, and only when the card's draft still matches Gmail's.
+  { method: "POST", path: /^\/api\/email-draft$/ },
+  { method: "POST", path: /^\/api\/draft-block$/ },
+  // Put back the files one finished turn changed (or undo that): only that turn's own kept copies, only while the bot is idle.
+  { method: "POST", path: /^\/api\/bots\/[\w-]+\/turns\/[\w-]+\/put-back-files$/ },
   { method: "DELETE", path: /^\/api\/bots\/[\w-]+\/queue\/[\w-]+$/ },
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/queue\/[\w-]+\/steer$/ },
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/read$/ },
