@@ -88,6 +88,12 @@ export function createPlatformHost(deps: PlatformDeps) {
     try { journal().remove(bot); }
     catch { console.error("Could not remove revoked platform journal"); }
   };
+  // The credentials are already revoked in bot-api.json, so a journal that can't record the hold still refuses them.
+  manager.onPlatformHeld = (_bot, installation) => {
+    invalidate(installation);
+    try { journal().hold(installation); }
+    catch { console.error("Could not hold platform journal"); }
+  };
 
   function waitForChange(installation: string, scope: Scope | undefined, ms: number, res: import("node:http").ServerResponse) {
     const count = watcherCounts.get(installation) ?? 0;
@@ -116,10 +122,13 @@ export function createPlatformHost(deps: PlatformDeps) {
 
   function configure(bot: string, action: "enable" | "rotate" | "disable" | "recover", actor?: string, tenant?: string) {
     const existing = manager.platform(bot);
-    if (existing && action !== "disable" && !journal().exists(bot, existing.id)) refuse(409, "missing_journal");
-    const held = existing && journal().protection(existing.id)?.held === 1;
+    // A workspace moved or restored without its journal: `recover` starts an empty one under the same installation,
+    // unless the journal holds another installation for this bot.
+    const missing = !!existing && !journal().exists(bot, existing.id);
+    if (missing && (action === "enable" || action === "rotate" || journal().installationOf(bot))) refuse(409, "missing_journal");
+    const held = !missing && !!existing && (existing.held === true || journal().protection(existing.id)?.held === 1);
     if (held && action !== "recover") refuse(409, "recovery_required");
-    if (!held && action === "recover") refuse(409, "not_restored");
+    if (!held && !missing && action === "recover") refuse(409, "not_restored");
     const binding = action === "disable" ? undefined : journal().binding(bot);
     if (binding && (!tenant || binding !== hash(tenant))) refuse(409, "tenant_mismatch");
     if (existing?.tenant && action === "disable" && journal().work(existing.id).some(entry => entry.run.status === "executing")) {
@@ -130,7 +139,7 @@ export function createPlatformHost(deps: PlatformDeps) {
     if (result.id && !existing) {
       try { journal().enroll(bot, result.id, tenant && hash(tenant)); }
       catch (error) { manager.configurePlatform(bot, "disable", undefined, tenant); throw error; }
-    }
+    } else if (result.id && missing) journal().enroll(bot, result.id, tenant && hash(tenant));
     if (result.id && result.key) journal().activate(result.id, generation(manager.platform(bot)!));
     return result;
   }
@@ -416,6 +425,7 @@ export function createPlatformHost(deps: PlatformDeps) {
       closed = true;
       for (const wake of watchers) wake();
       manager.onPlatformRemoved = undefined;
+      manager.onPlatformHeld = undefined;
       storage?.close();
       storage = undefined;
       sessions.clear();

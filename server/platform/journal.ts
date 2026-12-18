@@ -96,6 +96,14 @@ export function openJournal(home: string, notify: (installation: string, run: Ru
       return { counts, total, pending, failedLastHour: Number(failed?.n), oldestApprovedMs: age("approved"), oldestExecutingMs: age("executing") };
     },
     remove(bot: string) { db.prepare("DELETE FROM installations WHERE bot=?").run(bot); },
+    /** Puts an installation on the same hold a restore leaves: only `recover` reopens it. */
+    hold(installation: string) {
+      db.prepare("INSERT INTO protection (installation,generation,held) SELECT id,'',1 FROM installations WHERE id=? " +
+        "ON CONFLICT(installation) DO UPDATE SET held=1").run(installation);
+    },
+    installationOf(bot: string) {
+      return db.prepare("SELECT id FROM installations WHERE bot=?").get(bot)?.id as string | undefined;
+    },
     find(installation: string, id: string, scope?: Scope) {
       const row = db.prepare("SELECT data FROM runs r WHERE installation=? AND id=?" + scopeQuery(scope))
         .get(installation, id, ...args(scope));

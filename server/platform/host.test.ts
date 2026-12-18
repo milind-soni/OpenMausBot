@@ -21,7 +21,7 @@ const key = (idempotencyKey: string) => ({ idempotencyKey });
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0)) await close(); });
 
-async function fixture(tenant?: string) {
+async function fixture(tenant?: string, keyMinter?: string) {
   const home = mkdtempSync(join(tmpdir(), "omb-platform-"));
   const file = join(home, "bot-api.json");
   let clock = Date.now(), available = true;
@@ -30,7 +30,7 @@ async function fixture(tenant?: string) {
   const create = () => createPlatformHost({ home, manager, available: () => available, now: () => clock, ready() {},
     dispatch, current: () => true, inspect: () => ({ status: "failed" }), cancel: async () => {} });
   let host = create();
-  manager.enable("bot");
+  manager.enable("bot", keyMinter);
   const installed = host.configure("bot", "enable", "admin", tenant);
   const token = installed.key!;
   let started!: () => void;
@@ -54,7 +54,7 @@ async function fixture(tenant?: string) {
     const grant = await client.createSession({ ...scope, permissions, ttlSeconds: 30 });
     return { grant, user: createSessionClient({ endpoint, token: grant.token, tenant }) };
   }
-  return { endpoint, token, client, session, watching, get host() { return host; }, manager, dispatch,
+  return { endpoint, token, client, session, watching, get host() { return host; }, get manager() { return manager; }, dispatch,
     installed, worker, home, file,
     proposal: { ...scope, action, expiresAt: clock + 86_400_000 },
     async restore(key: string, archive: string) {
@@ -176,19 +176,82 @@ it("wakes a waiting subscriber on a committed change and rechecks revocation", a
   await expect(pending).rejects.toMatchObject({ status: 401 });
 });
 
-it("removes outstanding grants and the journal when a minter leaves or the Bot API key changes", async () => {
-  const f = await fixture();
-  const run = await f.client.propose(f.proposal, key("new"));
+it.each([
+  ["the teammate who provisioned the installation", "admin", undefined],
+  ["the teammate who made the bot's Bot API key", "alice", "alice"],
+])("holds the installation and keeps executing steps when %s leaves", async (_who, leaving, keyMinter) => {
+  const f = await approved(1, keyMinter);
+  const lost = f.workerFor({ authorize: async () => true, execute: async () => { throw new Error("response lost"); } });
+  expect((await lost.tick()).results[0]?.state).toBe("uncertain");
+  expect(() => f.host.configure("bot", "disable", "admin", "north")).toThrow("reconcile_before_disable");
   const { user } = await f.session();
-  f.manager.revokeMintedBy("admin");
-  await expect(user.list()).rejects.toMatchObject({ status: 401 });
-  const token = f.host.configure("bot", "enable").key!;
-  const next = createPlatformClient({ endpoint: f.endpoint, token });
-  await expect(next.get(run.id)).rejects.toMatchObject({ status: 404 });
-  f.manager.enable("bot");
-  await expect(next.list()).rejects.toMatchObject({ status: 401 });
+  expect(f.manager.revokeMintedBy(leaving)).toEqual(keyMinter ? ["bot"] : []);
+  for (const client of [f.client, f.worker, user]) await expect(client.list()).rejects.toMatchObject({ status: 401 });
+  for (const action of ["enable", "rotate", "disable"] as const) {
+    expect(() => f.host.configure("bot", action, "admin", "north")).toThrow("recovery_required");
+  }
+  f.restart();
+  await expect(f.client.list()).rejects.toMatchObject({ status: 401 });
+  const fresh = f.host.configure("bot", "recover", "owner", "north");
+  expect(fresh.id).toBe(f.installed.id);
+  const worker = createPlatformClient({ endpoint: f.endpoint, token: fresh.workerKey!, tenant: "north" });
+  expect((await worker.work()).runs).toMatchObject([{ id: f.job.id, status: "executing" }]);
+  expect(await createPlatformClient({ endpoint: f.endpoint, token: fresh.key!, tenant: "north" }).get(f.job.id))
+    .toMatchObject({ status: "executing" });
+});
+
+it.each(["New key", "Acts as me"])("holds a legacy installation and keeps an executing step after %s", async (change) => {
+  const f = await fixture();
+  const run = await f.client.propose(f.proposal, key("kept"));
+  const { user } = await f.session();
+  await user.decide(run.id, "approve", action.version);
+  await f.client.claim(run.id, action.version, key("kept-step"));
+  if (change === "New key") f.manager.enable("bot");
+  else {
+    f.manager.setActsAsOwner("bot", true);
+    expect(() => f.host.configure("bot", "recover")).toThrow();
+    f.manager.setActsAsOwner("bot", false);
+  }
+  for (const client of [f.client, user]) await expect(client.list()).rejects.toMatchObject({ status: 401 });
+  expect(() => f.host.configure("bot", "rotate")).toThrow("recovery_required");
+  expect(() => f.host.configure("bot", "disable")).toThrow("recovery_required");
+  const fresh = f.host.configure("bot", "recover", "owner");
+  expect(fresh.id).toBe(f.installed.id);
+  await expect(f.client.list()).rejects.toMatchObject({ status: 401 });
+  expect(await createPlatformClient({ endpoint: f.endpoint, token: fresh.key! }).get(run.id)).toMatchObject({ status: "executing" });
+});
+
+it("deletes an installation's history only on explicit disable or bot deletion", async () => {
+  const f = await fixture();
+  const run = await f.client.propose(f.proposal, key("gone"));
   f.manager.setActsAsOwner("bot", true);
-  expect(() => f.host.configure("bot", "enable")).toThrow();
+  f.manager.removeForBot("bot");
+  f.manager.enable("bot");
+  const next = f.host.configure("bot", "enable");
+  expect(next.id).not.toBe(f.installed.id);
+  await expect(createPlatformClient({ endpoint: f.endpoint, token: next.key! }).get(run.id)).rejects.toMatchObject({ status: 404 });
+});
+
+it("recovers an installation whose workspace moved without its journal", async () => {
+  const f = await fixture("north");
+  await f.client.propose(f.proposal, key("before"));
+  f.restart(true);
+  await expect(f.client.list()).rejects.toMatchObject({ status: 503, code: "missing_journal" });
+  for (const action of ["enable", "rotate"] as const) {
+    expect(() => f.host.configure("bot", action, "admin", "north")).toThrow("missing_journal");
+  }
+  expect(() => f.host.configure("bot", "recover", "admin", "south")).toThrow();
+  const fresh = f.host.configure("bot", "recover", "admin", "north");
+  expect(fresh.id).toBe(f.installed.id);
+  expect(() => f.host.configure("bot", "recover", "admin", "north")).toThrow("not_restored");
+  await expect(f.client.list()).rejects.toMatchObject({ status: 401 });
+  f.restart();
+  const recovered = createPlatformClient({ endpoint: f.endpoint, token: fresh.key!, tenant: "north" });
+  expect((await recovered.list()).runs).toEqual([]);
+  expect((await recovered.propose(f.proposal, key("after"))).id).toBeTruthy();
+  expect(() => f.host.configure("bot", "disable", "admin", "south")).toThrow();
+  f.host.configure("bot", "disable", "admin", "north");
+  expect(() => f.host.configure("bot", "enable", "admin", "south")).toThrow("tenant_mismatch");
 });
 
 it("replays 100 unique jobs without an AI turn and resumes from a change cursor", async () => {
@@ -259,8 +322,8 @@ it("rejects unsafe transport, credentials in URLs and invalid SDK paths", async 
   expect(mock).toHaveBeenCalledTimes(1);
 });
 
-async function approved(steps = 1) {
-  const f = await fixture("north");
+async function approved(steps = 1, keyMinter?: string) {
+  const f = await fixture("north", keyMinter);
   const job = await f.client.propose({ ...f.proposal,
     nextSteps: steps > 1 ? Array.from({ length: steps - 1 }, (_, i) => ({ ...action, version: "rev" + (4 + i) })) : undefined,
   }, key("proposal"));
