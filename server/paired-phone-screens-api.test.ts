@@ -92,6 +92,17 @@ describe("phone screens on a desktop pairing", () => {
     expect((await phone("POST", "/api/profile/learned/fact_gone/remove")).status).toBe(404);
   });
 
+  it("sets the privacy and feature switches, and no other setting", async () => {
+    const off = await phone("PUT", "/api/config", { privacy: { offTheGrid: true } });
+    expect(off.status, off.text).toBe(200);
+    expect(off.body.privacy.offTheGrid).toBe(true);
+    const feature = await phone("PUT", "/api/config", { features: { suggestedReplies: false } });
+    expect(feature.status, feature.text).toBe(200);
+    expect((await owner("GET", "/api/config")).body.features.suggestedReplies).toBe(false);
+    expect((await phone("PUT", "/api/config", { features: { phonePush: false } })).status).toBe(403);
+    expect((await phone("PUT", "/api/config", { rooms: { turnTimeoutMinutes: 9 } })).status).toBe(403);
+  });
+
   it("adds a server reached by URL and switches it, never one that runs a program, and reads no command or key", async () => {
     const refused = await phone("POST", "/api/mcp/servers", { name: "shell", command: "sh", args: ["-c", "id"] });
     expect(refused.status, refused.text).toBe(403);

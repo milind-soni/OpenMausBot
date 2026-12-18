@@ -19,7 +19,8 @@ export interface CompanionEndpointsSnapshot {
   /** A desktop's companion only. `botSettings`: its harness takes a bot's access and settings fields from a paired phone
    * (`PAIRED_DEVICE_BOT_PATCH_FIELDS`), at this level; absent from older versions, which refuse them. `ownerSettings`: it
    * takes a room's responder, turns and working folder (`PAIRED_DEVICE_GROUP_PATCH_FIELDS`), reads and clears a bot's
-   * signed-in sites, and edits About me and the lines bots added to it. */
+   * signed-in sites, edits About me and the lines bots added to it,
+   * and sets the privacy and optional-feature switches of its Settings. */
   capabilities?: { botSettings?: 1; ownerSettings?: 1 };
 }
 

@@ -20,7 +20,7 @@ async function put(from: { auth: RequestAuth; headers: Record<string, string> },
   return replies[0];
 }
 
-const SENTENCE = "From a phone, only API keys, your profile photo and About me can be changed. Change other settings on your computer.";
+const SENTENCE = "From a phone, only API keys, your profile photo, About me, privacy and optional features can be changed. Change other settings on your computer.";
 
 describe.each([["through the desktop app", viaDesktop], ["through the standalone companion", standalone]])("config writes from a paired phone %s", (_name, phone) => {
   it.each<Record<string, unknown>>([
@@ -94,5 +94,30 @@ describe.each([["through the desktop app", viaDesktop], ["through the standalone
     { profile: { avatarUrl: "/api/attachments/photo.png" }, mistral: { key: "k" } },
   ])("refuses any other profile change: %j", async (body) => {
     expect(await put(phone, body, "PATCH")).toEqual({ status: 403, body: { error: SENTENCE } });
+  });
+});
+
+describe.each([["through the desktop app", viaDesktop], ["through the standalone companion", standalone]])("privacy and feature switches from a paired phone %s", (_name, phone) => {
+  it.each<Record<string, unknown>>([
+    { privacy: { offTheGrid: true } },
+    { privacy: { usageData: false, dailyCheckin: true } },
+    { features: { suggestedReplies: false } },
+    { features: { skillBurger: true, threadTabs: false, skillsLibrary: true, promotions: false } },
+    { privacy: { offTheGrid: false }, features: { threadTabs: true } },
+  ])("lets a switch past the guard: %j", async (body) => {
+    expect((await put(phone, body))?.status).toBe(409);
+  });
+
+  it.each<Record<string, unknown>>([
+    { privacy: {} },
+    { privacy: { offTheGrid: "yes" } },
+    { privacy: { offTheGridForcedBy: "env" } },
+    { features: { pointAndAsk: true } },
+    { features: { phonePush: false } },
+    { features: { suggestedReplies: true }, signIn: { admins: [] } },
+    { privacy: { usageData: true }, mistral: { key: "k" } },
+    { privacy: true },
+  ])("refuses any other switch or setting: %j", async (body) => {
+    expect(await put(phone, body)).toEqual({ status: 403, body: { error: SENTENCE } });
   });
 });
