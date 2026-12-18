@@ -46,6 +46,14 @@ describe("what a coordinate_bots call tells its sender", () => {
     expect(coordinateResultMessage("none", false, ["queued", "injected"])).toContain("some work is queued");
   });
 
+  it("does not claim an unconfirmed one-way addition was delivered or tell the sender to retry", () => {
+    const said = coordinateResultMessage("none", false, ["indeterminate"]);
+    expect(said).toContain("unconfirmed");
+    expect(said).toContain("Do not resend");
+    expect(coordinateResultMessage("none", false, ["queued", "indeterminate"])).toContain("Some work is queued");
+    expect(said).not.toContain("Sent one way");
+  });
+
   it("leaves resume and poll messages alone", () => {
     expect(coordinateResultMessage("resume", false, ["queued"])).not.toContain("Queued one way");
     expect(coordinateResultMessage("poll", false, ["queued"])).toContain("assignment_status");

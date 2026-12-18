@@ -20,6 +20,16 @@ export function mirrorActiveGroupTask(group: GroupRecord, task: GroupTask): void
     lastReadMessageId: task.lastReadMessageId });
 }
 
+/** Pins or clears a message on one room thread, keeping the active thread's pin mirrored on the room record. */
+export function applyGroupTaskPinnedMessage(group: GroupRecord, task: GroupTask, patch: { pinnedMessageId?: string | null }): void {
+  if (!Object.hasOwn(patch, "pinnedMessageId")) return;
+  if (patch.pinnedMessageId === null || patch.pinnedMessageId === "") delete task.pinnedMessageId;
+  else if (patch.pinnedMessageId !== undefined) task.pinnedMessageId = patch.pinnedMessageId;
+  if (task.threadId !== group.threadId) return;
+  if (task.pinnedMessageId) group.pinnedMessageId = task.pinnedMessageId;
+  else delete group.pinnedMessageId;
+}
+
 export function migrateGroupTaskRead(group: GroupRecord, active: GroupTask): boolean {
   let changed = false;
   if (group.lastReadMessageId && !active.lastReadMessageId) {

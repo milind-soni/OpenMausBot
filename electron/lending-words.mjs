@@ -238,7 +238,7 @@ export const WORDS = Object.freeze({
     "lending.action.screenTools": "Uygulama ve ekran kontrollerini denetledi",
     "lending.action.screen": "Uygulamaları ve ekranı kullandı",
     "lending.action.website": "Bir web sitesi açtı",
-    "lending.action.chrome": "Used your Chrome",
+    "lending.action.chrome": "Chrome tarayıcınızı kullandı",
     "lending.action.invalid": "Hatalı biçimlendirilmiş istek",
     "lending.action.other": "Diğer istek",
   }),
