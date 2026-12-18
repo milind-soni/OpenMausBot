@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -86,6 +86,21 @@ describe("file tools on disk", () => {
     expect(await call("write_file", { path: join(home, "Documents", "elsewhere", "b.txt"), content: "b" }))
       .toEqual({ text: `Saved 1 bytes to ${join(root, "outside", "b.txt")}.`, error: false });
     expect((await call("list_files", { path: join(home, "Documents") })).text.split("\n")).toEqual(expect.arrayContaining(["link    elsewhere", "link    key.txt"]));
+  });
+
+  it.skipIf(process.platform === "win32")("replaces a dangling link itself only with overwrite", async () => {
+    const { root, home, call } = fixture();
+    const link = join(home, "Documents", "gone.txt");
+    symlinkSync(join(root, "outside", "missing.txt"), link);
+    expect(await call("write_file", { path: link, content: "new" }))
+      .toEqual({ text: `${link} already exists. To replace it, call write_file again with overwrite: true.`, error: true });
+    expect(lstatSync(link).isSymbolicLink()).toBe(true);
+    expect(await call("write_file", { path: link, content: "new", overwrite: true }))
+      .toEqual({ text: `Saved 3 bytes to ${link} (replaced the file that was there).`, error: false });
+    expect(lstatSync(link).isSymbolicLink()).toBe(false);
+    expect(readFileSync(link, "utf8")).toBe("new");
+    expect(existsSync(join(root, "outside", "missing.txt"))).toBe(false);
+    expect(readdirSync(join(home, "Documents"))).toEqual(["gone.txt"]);
   });
 
   it("keeps the overwrite flag, the size caps and full paths, and passes the OS's own errors on", async () => {
