@@ -1,12 +1,47 @@
 # Embed OpenMausBot in a product
 
-Use your own sign-in, interface and business rules. OMB runs confined chat and records approvals. A worker in your infrastructure executes approved changes through your services or MCP.
+Use the TypeScript SDK to add an assistant or approval flow inside an app your customers already use. Your team builds the buttons and connects the business data. OpenMausBot (OMB) keeps the conversation, tracks each step and records approvals. A worker you run calls the tools you allow. For a single question and reply, start with the [Bot API](bot-api.md).
 
-## Try it without customer data
+## What the user sees
 
-Use the [SDK release candidate](https://github.com/milind-soni/OpenMausBot/releases/tag/mausbot-sdk-v0.2.0-rc.2) with the matching server revision. From that checkout with Node 24 and pnpm, run `pnpm install --frozen-lockfile` and `pnpm demo:platform`. The [example](../examples/embedded-platform.mjs) uses a disposable server, fake engine, simulated approval and in-memory MCP server. It resolves a ticket and archives it in two steps.
+A salesperson opens enquiry 41 in a dealership CRM and clicks **Remind me when this car is in stock**.
 
-Install the SDK in your backend with Node 22 or later.
+1. The CRM displays **Waiting for stock**. OMB saves the request. Waiting uses no model calls.
+2. The stock system reports availability. The CRM shows **Create a task for me to call about a test drive?** with Approve and Reject buttons.
+3. The salesperson approves. The worker checks access and the current enquiry version, creates one CRM task and returns its ID. The CRM can link to the task. No call or customer message is sent.
+
+The same pattern works for a support ticket awaiting checks or a purchase order awaiting review. Chat is optional. A record ID scopes access. To answer questions about a record, your backend must also supply the authorized facts or connect a permitted tool.
+
+## Run the dealership example
+
+Use Node 24, Git and pnpm. This checkout includes the [CRM simulation](../examples/dealership.mjs) and builds the SDK locally. It uses disposable data and simulated approval. You need no customer account, payment provider or model key.
+
+```sh
+git init omb-demo
+cd omb-demo
+git fetch --depth=1 https://github.com/milind-soni/OpenMausBot.git eb4090ece0538a7e031a86614251d82bfea652a4
+git checkout --detach FETCH_HEAD
+pnpm install --frozen-lockfile
+pnpm demo:platform --crm
+```
+
+The demo delivers the same stock event twice and pauses the dealer after approval. It checks that no task is created while paused. On resumption the last line reads **Dealer resumed • One CRM task after two deliveries • Receipt task-1**.
+
+Run `pnpm demo:platform` for [chat and a two-step support workflow](../examples/embedded-platform.mjs) using an in-memory Model Context Protocol (MCP) server. Run `pnpm demo:recovery` to rehearse encrypted backup and restore.
+
+## Connect your product
+
+| Where | What to implement |
+| --- | --- |
+| Your UI | Show the question, status and exact proposed change. Send the user’s decision to your backend. |
+| Your backend | Verify sign-in, subscription and record permissions. Select the dealer’s installation. Call `propose` and save the run ID against the enquiry. |
+| Your event handler | Verify the stock notification and match it to the dealer and enquiry before calling `publish` with the saved run ID. Reuse the delivery key on retries. |
+| Reviewer session | Use `watch` and `get` to display the current plan. Call `decide` only after the authorized person chooses. |
+| Your worker | Recheck access and version. Use the CRM API or a fixed MCP tool to create the task. Persist the step key and receipt at the destination. |
+
+See [admin setup and subscriptions](platform-admin.md) for who manages access and usage.
+
+Install the [SDK release candidate](https://github.com/milind-soni/OpenMausBot/releases/tag/mausbot-sdk-v0.2.0-rc.2) in your backend with Node 22 or later. Run the matching OMB server on Node 24.
 
 ```sh
 npm install https://github.com/milind-soni/OpenMausBot/releases/download/mausbot-sdk-v0.2.0-rc.2/mausbot-sdk-0.2.0-rc.2.tgz
@@ -20,6 +55,8 @@ For a local build, run `npm pack ./packages/mausbot-sdk` from the checkout and i
 2. Enable [Bot API](bot-api.md#turning-it-on) with a confined engine and **Acts as me** off. As an admin on the trusted app origin, send `POST /api/bots/<botId>/bot-api/platform` with JSON `{"action":"enable","tenant":"north"}`. Tenant IDs are case sensitive and use 1–96 letters, digits, underscores or hyphens. Use opaque IDs.
 3. Save `id` as the installation ID and `endpoint` as its URL. Deliver the one-time `key` to your backend and `workerKey` only to that tenant’s worker via your secret manager. Give `monitorKey` only to your monitoring service. Enabling the tenant invalidates the previous Bot API key and blocks the regular Bot API endpoint. The binding survives disabling and reenabling on the same journal.
 4. Route only `/hooks/platform/v1/<botId>/*` to the receiver over HTTPS, preserving authorization and `X-OMB-Tenant`. Allow requests lasting over 20 seconds. Keep management private. Use one OMB writer per persistent workspace.
+
+## Add chat to a record
 
 ```ts
 import { createTenantRouter, createSessionClient } from "@mausbot/sdk"

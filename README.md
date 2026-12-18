@@ -349,7 +349,11 @@ openmausbot team apply team.yaml
 openmausbot run "Room Lead" "Rehearse the launch of https://example.com" --export ./out
 ```
 
-Use the [CLI for scripts and CI](docs/headless-cli.md) or [embed OMB in your product](docs/platform.md) with the headless API and TypeScript SDK.
+Use the [CLI for scripts and CI](docs/headless-cli.md).
+
+### Embed an assistant in your app
+
+[Try the TypeScript SDK](docs/platform.md) with `pnpm demo:platform --crm` after installing dependencies. A salesperson asks for a reminder, a stock update triggers review and approval creates one callback task. Your app keeps its own sign-in and interface. See [admin setup and subscriptions](docs/platform-admin.md).
 
 ## Quick start
 

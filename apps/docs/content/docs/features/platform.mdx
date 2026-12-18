@@ -4,11 +4,34 @@ description: Install the TypeScript SDK, scope a conversation to one customer re
 icon: Code
 ---
 
-Your application owns sign-in, record access and the user interface. MausBot runs the conversation and records approvals. For simple text replies without user sessions, use Bot API in the bot’s advanced access settings.
+Use the TypeScript SDK to put chat, approvals and automated tasks inside your existing app. You provide the interface and sign-in. MausBot tracks the conversation and workflow. For a single text reply, use Bot API in the bot’s advanced access settings.
+
+## Try a dealership CRM
+
+A salesperson clicks **Remind me when this car is in stock**. Your CRM saves a proposal. When the stock system confirms availability, the salesperson reviews a callback task and clicks **Approve**. A worker creates the task in the CRM and returns its ID. The workflow waits without model calls. It never calls the customer.
+
+Run this [local simulation](https://github.com/milind-soni/OpenMausBot/blob/eb4090ece0538a7e031a86614251d82bfea652a4/examples/dealership.mjs) with Node 24, Git and pnpm. It uses disposable data and simulates approval.
+
+```sh
+git init omb-demo
+cd omb-demo
+git fetch --depth=1 https://github.com/milind-soni/OpenMausBot.git eb4090ece0538a7e031a86614251d82bfea652a4
+git checkout --detach FETCH_HEAD
+pnpm install --frozen-lockfile
+pnpm demo:platform --crm
+```
+
+You should see **One CRM task after two deliveries**. The demo also pauses the dealer’s subscription after approval. No task is created until access is restored.
+
+## Connect your admin panel
+
+- **Provision a customer.** An OMB admin enables Bot API and uses the private setup endpoint to bind a dedicated bot to the tenant. Store the returned credentials in your secret manager.
+- **Control access.** Your backend checks the subscription and record permissions, routes each signed-in user to their own tenant and grants a short session. Your worker rechecks access before writing.
+- **Manage usage.** Enterprise Settings → Installations manages whole workspaces when fleet management is configured. Enterprise billing can show billable model usage. Your own billing service handles plans, payments and invoices. Pause subscriptions in your application. Disabling the installation deletes its history.
 
 ## Install the SDK
 
-Use Node 22 or later in your backend and the matching [server release candidate](https://github.com/milind-soni/OpenMausBot/releases/tag/mausbot-sdk-v0.2.0-rc.2).
+For your own product, use Node 22 or later in your backend and the matching [server release candidate](https://github.com/milind-soni/OpenMausBot/releases/tag/mausbot-sdk-v0.2.0-rc.2).
 
 ```sh
 npm install https://github.com/milind-soni/OpenMausBot/releases/download/mausbot-sdk-v0.2.0-rc.2/mausbot-sdk-0.2.0-rc.2.tgz
@@ -35,7 +58,7 @@ const chat = createSessionClient({
 const run = await chat.send({ message }, { idempotencyKey: requestId })
 ```
 
-Derive the identity from your signed-in session. Check record access before creating a grant. Reuse the same request ID for a retry. Read the result with `chat.get(run.id)`. Keep installation, worker and monitoring keys out of the browser.
+Your app supplies the authorized record details in the message or through a permitted tool. A record ID alone gives the bot no CRM data. Derive the identity from your signed-in session. Check record access before creating a grant. Reuse the same request ID for a retry. Read the result with `chat.get(run.id)`. Keep installation, worker and monitoring keys out of the browser.
 
 ## Run a workflow
 
