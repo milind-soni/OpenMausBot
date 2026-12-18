@@ -19,12 +19,13 @@
 import { execFile, execFileSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 
+import { botBox } from "../../bot-box/box.ts";
 import { productName } from "../../brand.ts";
 import type { ModelCatalog } from "../../contracts.ts";
 import { createAcpDriver, type AcpConfig, type AcpSupport } from "./core.ts";
-import { discoverAcpModels } from "./custom-model-catalog.ts";
+import { discoverAcpModels, probeAcpAccount } from "./custom-model-catalog.ts";
 import { acpModelOption } from "./config-options.ts";
 import { MISTRAL_VIBE_STANDALONE } from "./mistral-vibe-release.ts";
 
@@ -66,8 +67,28 @@ export function macKeychainSignIn(env: Record<string, string | undefined>): bool
   }
 }
 
+type VibeEnv = Record<string, string | undefined>;
+
+// Vibe 3.2.4 persists the mechanism, not the session's validity. Only Vibe can check the latter.
+function usesOidc(env: VibeEnv): boolean {
+  if (env.VIBE_AUTH_MECHANISM?.trim().toLowerCase() === "api_key") return false;
+  try {
+    return JSON.parse(readFileSync(join(vibeHome(env), "auth_mechanism.json"), "utf8"))?.mechanism === "oidc";
+  } catch { return false; }
+}
+
+async function oidcStatus(env: VibeEnv, cli: string, allowEnv?: readonly string[]): Promise<boolean> {
+  // A relative home or one the box would strip could point the probe at a different account.
+  if (!isAbsolute(vibeHome(env)) || (env.VIBE_HOME && botBox.enabled() && !allowEnv?.includes("VIBE_HOME"))) return false;
+  return probeAcpAccount(env, cli, "mistralVibeAgent", allowEnv, async (request) => {
+    const status = await request("_auth/status", {}) as { authenticated?: unknown } | null;
+    return status?.authenticated === true;
+  }).catch(() => false);
+}
+
 export function vibeSignedIn(env: Record<string, string | undefined>, keychainProbe = macKeychainSignIn): boolean {
   if (nonEmpty(env.MISTRAL_API_KEY)) return true;
+  if (usesOidc(env)) return false;
   const path = join(vibeHome(env), "whoami_cache.json");
   if (existsSync(path)) {
     try {
@@ -179,7 +200,11 @@ export const mistralVibeSupport: AcpSupport = {
         case "expired": return "The Mistral sign-in window expired. Start it again to retry.";
       }
     },
-    removeCredentials: removeMistralVibeSignIn,
+    async removeCredentials(env) {
+      // Deleting the legacy cache does not sign out an OIDC profile.
+      if (usesOidc(env)) throw new Error("Sign out in Mistral Vibe, then check again here.");
+      await removeMistralVibeSignIn(env);
+    },
     signedInByApiKey: (env) => nonEmpty(env.MISTRAL_API_KEY),
   },
   // Model is a session config option (see header); ids pass through unchanged.
@@ -198,9 +223,16 @@ export const mistralVibeSupport: AcpSupport = {
 
   // initialize advertises exactly one method: a browser sign-in the process opens itself, which the authenticate
   // request blocks on until the person finishes (see header). Already signed in, a turn skips it: no browser per turn.
-  pickAuthMethod: (methods, env) => (!vibeSignedIn(env) && methods.some((method) => method.id === "browser-auth") ? "browser-auth" : null),
+  pickAuthMethod(methods, env, context) {
+    // An unattended one-shot must never start an interactive OIDC login.
+    if (context === "background" && usesOidc(env)) return null;
+    return !vibeSignedIn(env) && methods.some((method) => method.id === "browser-auth") ? "browser-auth" : null;
+  },
   authFailure: "continue",
-  isAuthenticated: (env) => vibeSignedIn(env),
+  skipAuthenticateWhenAuthenticated: true,
+  isAuthenticated: (env, config, _instanceId, allowEnv) => nonEmpty(env.MISTRAL_API_KEY) || (usesOidc(env)
+    ? oidcStatus(env, config.cli, allowEnv)
+    : vibeSignedIn(env)),
 
   // vibe-acp 3.1.2 opens every session in config.toml's `default_agent`: "accept-edits" unless set, which writes files
   // without a permission request; "auto-approve" also runs shell commands without one. Every level OMB offers for

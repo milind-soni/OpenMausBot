@@ -227,6 +227,14 @@ describe("harness HTTP API", () => {
     }
   });
 
+  it("refuses a My Chrome (MausBot) profile where MausBot can't work, and keeps the list as it was", async () => {
+    const before = (await api("GET", "/api/config")).body.browserProfiles ?? [];
+    const refused = await api("PATCH", "/api/config", { browserProfiles: [...before, { id: "mausbot-here", name: "My Chrome", browser: "mausbot" }] });
+    expect(refused.status).toBe(400);
+    expect(refused.body.code).toBe("mausbot_unavailable");
+    expect((await api("GET", "/api/config")).body.browserProfiles ?? []).toEqual(before);
+  });
+
   it.each([
     ["bot", "key-write"], ["bot", "engine-exit"],
     ["profile", "key-write"], ["profile", "engine-exit"],

@@ -124,9 +124,9 @@ describe("advertisedCommands", () => {
 describe("acpRequestSteering", () => {
   const rpcError = Object.assign(new Error("unsupported"), { code: -32603 });
 
-  it("steers with the trimmed text when the agent kept it", async () => {
+  it.each(["steered", "injected"])("steers with the trimmed text when the agent reports %s", async (outcome) => {
     const sent: string[] = [];
-    const steering = acpRequestSteering(() => true, async (text) => { sent.push(text); return { outcome: "steered" }; });
+    const steering = acpRequestSteering(() => true, async (text) => { sent.push(text); return { outcome }; });
     expect(await steering.steer("  use pytest  ")).toBe("steered");
     expect(sent).toEqual(["use pytest"]);
     expect(steering.promptAnswered()).toBeNull();

@@ -30,8 +30,9 @@ The folder is the bot's private workspace: the directory its file tools work in
 when it has no project folder set. It is created the first time the bot runs a
 turn. **Open in Obsidian** and **Show in Finder** (Explorer, or your file
 manager) in the Memory panel open this folder; because it is on the server's
-disk, those buttons only work from the computer running OpenMausBot — a
-paired phone or a remote browser is shown the path instead.
+disk, the server shows those buttons only to a page on its own computer
+(`canOpenHere` in the overview). A paired phone, a remote browser or a desktop
+app connected to a server elsewhere is shown the path instead.
 
 Files are written with owner-only permissions (`0600`), atomically (a crash
 mid-write leaves the old file intact, never a torn one), and anything that
@@ -509,7 +510,7 @@ free form, or one you rewrite by hand, works the same.
 
 | Method | Path | What it does |
 | --- | --- | --- |
-| `GET` | `/api/bots/:id/memory` | Overview: gauge numbers, topic and log lists, the folder path. |
+| `GET` | `/api/bots/:id/memory` | Overview: gauge numbers, topic and log lists, the folder path, and `canOpenHere`: whether this request may open the folder on the server's computer. |
 | `GET` | `/api/bots/:id/memory/file?path=` | One file's text and hash (`MEMORY.md`, `memory/<topic>.md`, `memory/log/<day>.md`). |
 | `PUT` | `/api/bots/:id/memory/file` | `{ path, text, expectedHash? }` — `409` with the current text when the hash no longer matches. |
 | `DELETE` | `/api/bots/:id/memory/file?path=` | Removes a topic or log; refuses `MEMORY.md`. |
