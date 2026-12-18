@@ -116,10 +116,12 @@ it("the person's own server their bots moved to doesn't answer: Use this compute
   expect(host.querySelector("[data-home-use-here]"), "a Cloud that didn't answer: Try again only").toBeNull();
 });
 
-it("My Cloud left asleep: the Cloud page's own words, and Wake it now asks main as a press, which wakes it", async () => {
+it("My Cloud left asleep: no promise of how fast it wakes, and Wake it now asks main as a press, which wakes it", async () => {
   const asleep = bridgeOf({ screen: "asleep" });
   await mount(asleep);
-  expect(host.querySelector("[role='status']")?.textContent).toBe("The Cloud is asleep. It wakes in about a second when you use it.");
+  expect(host.querySelector("[role='status']")?.textContent).toBe("My Cloud");
+  expect(host.textContent).toContain("Asleep or off");
+  expect(host.textContent).not.toContain("about a second");
   expect(host.querySelector("[role='status'] span"), "nothing spins: it waits for the person").toBeNull();
   const looks = asleep.retry.mock.calls.length;
   await click("[data-home-action='wake']");

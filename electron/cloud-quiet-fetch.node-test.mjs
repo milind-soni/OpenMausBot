@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { CONFIRM_FRESH_MS, createCloudPowerGate } from "./cloud-power.mjs";
+import { CONFIRM_FRESH_MS, WAKING_SIGNED_IN_MS, createCloudPowerGate } from "./cloud-power.mjs";
 import { createQuietCloudFetch, markedBackground } from "./cloud-quiet-fetch.mjs";
 import { createCloudFilesService } from "./cloud-sync.mjs";
 import { createHomeWindow } from "./home-window.mjs";
@@ -206,9 +206,11 @@ test("the window's screen looking again by itself never wakes a sleeping My Clou
     await w.home.show();
     await settle();
     assert.equal(w.home.view().screen, "offline", "it didn't answer when opened");
-    // It goes to sleep while the screen says so; this app's word still says awake. The person has gone.
-    s.admin = { state: "asleep", since: c.now + 60_000, sleeps: true };
+    // The person goes; the screen keeps looking (the first WAKING_SIGNED_IN_MS of looks are still theirs). Then it goes to
+    // sleep while the screen says so; this app's word still says awake.
     w.focused = false;
+    await c.advance(WAKING_SIGNED_IN_MS);
+    s.admin = { state: "asleep", since: c.now, sleeps: true };
     w.seen = sight !== "hidden";
     w.minimized = sight === "minimized";
     await c.advance(HOURS);
@@ -347,4 +349,89 @@ test("a background-marked look a person asked for (`wakes`) goes as it is, and t
   assert.equal((await quiet.fetch(`${CLOUD}/api/health`, { headers: BACKGROUND, wakes: true })).status, 200);
   assert.deepEqual(sent, [{ headers: BACKGROUND }]);
   assert.equal(s.reads, 0);
+});
+
+/**
+ * The window onto My Cloud wired as main wires it: each new word from the Admin (a read of the session, a wake) is published
+ * to `changed()` (main.mjs). The Admin's word follows `s.bootAt`: asleep until a wake, "waking" until the Cloud answers, then
+ * awake. The Cloud answers nothing before `s.bootAt`. `s.sent`: every request that reached it, with when.
+ */
+function wiredWindow(c, { focused = true } = {}) {
+  const s = { word: { state: "asleep", since: AT - 30_000, sleeps: true }, verifiedAt: AT - 60_000, reads: 0, sent: [], bootAt: null, wokeAt: null, bootMs: 0 };
+  const adminWord = () => (s.bootAt === null ? s.word : c.now >= s.bootAt ? { state: "awake", since: s.bootAt, sleeps: true } : { state: "waking", since: s.wokeAt, sleeps: true });
+  const w = { url: "", focused, wakes: 0, went: [] };
+  const publish = () => { void w.home?.changed(); };
+  s.read = { verifiedAt: () => s.verifiedAt, refresh: async () => { s.reads++; s.word = adminWord(); s.verifiedAt = c.now; publish(); } };
+  s.wake = () => { s.wokeAt = c.now; s.bootAt = c.now + s.bootMs; };
+  s.gate = createCloudPowerGate({ power: () => s.word, read: s.read, now: () => c.now, setTimer: c.set, clearTimer: c.clear });
+  const account = {
+    state: () => ({ status: "connected", account: { id: "acct-1" }, machine: { status: "ready", origin: CLOUD, power: s.word }, verifiedAt: s.verifiedAt }),
+    refresh: () => s.read.refresh(), freshen: () => null, failingUntil: () => 0, lastAttemptAt: () => 0,
+    power: () => s.word, powerOf: origin => (origin === CLOUD ? s.word : null),
+    async wakeHome() { w.wakes++; s.wake(); s.word = adminWord(); s.verifiedAt = c.now; publish(); return s.word.state; },
+    setWaking: () => {}, pairHome: async () => ({ origin: CLOUD, code: "AAAA-BBBB-CCCC", expiresAt: c.now + 60_000 }),
+  };
+  const network = async (url, init) => {
+    s.sent.push([new URL(String(url)).pathname, markedBackground(url, init), c.now - AT]);
+    if (s.bootAt === null || c.now < s.bootAt) throw new TypeError("fetch failed");
+    return json({ kind: "session", version: "0.1.200" });
+  };
+  const quiet = createQuietCloudFetch({ fetch: network, mine: () => CLOUD, gate: s.gate, now: () => c.now });
+  const win = { isDestroyed: () => false, isVisible: () => true, isMinimized: () => false, isFocused: () => w.focused, webContents: { id: 7, getURL: () => w.url, reload: () => {} } };
+  w.home = createHomeWindow({
+    journal: () => ({ v: 1, phase: "done", cloud: { origin: CLOUD, account: "acct-1", machine: CLOUD }, doneAt: 1 }), frozen: async () => null,
+    account: () => account, window: () => win, ensureWindow: () => {}, localOrigin: () => LOCAL, cookieFetch: quiet.fetch, power: s.gate,
+    go: async (url, origin) => { if (origin === CLOUD) w.went.push([origin, c.now - AT]); w.url = url; }, showLocal: () => {}, now: () => c.now, timers: c,
+  });
+  /** Runs the clock in half seconds until My Cloud opens (or `ms` pass), reading the session every `readEvery` as the
+   * account does while someone is at the window (REFRESH_MS, a little under for its spread). Returns when it opened. */
+  w.until = async (ms, readEvery = 55_000) => {
+    let lastRead = c.now;
+    for (const end = c.now + ms; c.now < end && !w.went.length;) {
+      await c.advance(500, 500);
+      if (c.now - lastRead >= readEvery) { lastRead = c.now; await s.read.refresh(); await settle(); }
+    }
+    return w.went.at(-1)?.[1] ?? null;
+  };
+  return { s, w };
+}
+
+test("a person's wake of a Cloud still starting opens it as soon as it answers, across the Admin's new word and the screen's own looks", async () => {
+  for (const [said, bootMs, opensBy] of [["awake", 0, 1_000], ["waking", 1_000, 5_000], ["waking", 20_000, 30_000]]) {
+    const c = clock();
+    const { s, w } = wiredWindow(c, { focused: false });
+    await w.home.retry();
+    await settle();
+    assert.equal(w.home.view().screen, "asleep");
+    assert.deepEqual(s.sent, [], "nothing reached it before the person asked");
+    // The person presses Wake it now. The Admin answers `said` and publishes it, which restarts the opening (`changed()`).
+    s.bootMs = bootMs;
+    w.focused = true;
+    const pressedAt = c.now - AT;
+    void w.home.retry({ pressed: true });
+    const opened = await w.until(120_000);
+    assert.equal(said, bootMs ? "waking" : "awake");
+    assert.equal(w.wakes, 1, `one wake (${said}, ${bootMs} ms)`);
+    assert.ok(opened !== null && opened - pressedAt <= opensBy, `opened ${opened === null ? "never" : `after ${(opened - pressedAt) / 1000} s`}, by ${opensBy / 1000} s (${said}, boots in ${bootMs / 1000} s)`);
+    assert.ok(opened - pressedAt >= bootMs, "never before it answers");
+    assert.ok(s.reads <= 1, `the session isn't read in a loop while it starts (${s.reads})`);
+  }
+});
+
+test("a screen saying My Cloud sleeps, seen but not in front, opens on the next read of the session once it was woken elsewhere", async () => {
+  const c = clock();
+  const { s, w } = wiredWindow(c, { focused: false });
+  await w.home.retry();
+  await settle();
+  assert.equal(w.home.view().screen, "asleep");
+  // An hour of ordinary reads while it sleeps: nothing reaches it.
+  assert.equal(await w.until(3_600_000), null);
+  assert.deepEqual(s.sent, []);
+  // Its phone wakes it (through the Admin). The window learns of it at the next ordinary read, and opens without waking it again.
+  s.wake();
+  const wokeAt = c.now - AT;
+  const opened = await w.until(120_000);
+  assert.ok(opened !== null && opened - wokeAt <= 60_000, `opened within a read (${opened === null ? "never" : (opened - wokeAt) / 1000} s)`);
+  assert.equal(w.wakes, 0);
+  assert.ok(s.sent.every(([, , at]) => at >= wokeAt), "nothing sent before it woke");
 });

@@ -12,7 +12,7 @@ import { REFRESH_MS } from "./cloud-cadence.mjs";
 import { cloudHomeConnectUrl, cloudSetupOf, cloudUnreachableCause, cloudUnreachableText, machineSetup, readyCloudOrigin } from "./cloud-home.mjs";
 import { cloudMachine, cloudState, myCloudOf, otherOwnClouds, ownCloud } from "./cloud-list.mjs";
 import { cloudOperationAt, createOperationOutages, OPERATION_FRESH_MS, OPERATION_REFRESH_MS } from "./cloud-operation.mjs";
-import { asleepAnswer, BACKGROUND_HEADERS, openSleepingCloud, SIGNED_IN_MS } from "./cloud-power.mjs";
+import { asleepAnswer, BACKGROUND_HEADERS, openSleepingCloud, SIGNED_IN_MS, WAKING_SIGNED_IN_MS } from "./cloud-power.mjs";
 import nativeText from "./native-text.cjs";
 import { createPairWait, nameNotFound } from "./home-pairing.mjs";
 import { awayIn, parseJournal, sameCloud } from "./one-home.mjs";
@@ -249,8 +249,10 @@ export function createHomeWindow(deps) {
     splash = () => null, lastInput = () => 0, publish = () => {}, rehomed = () => {}, versionEveryMs = VERSION_EVERY_MS, quietMs = QUIET_MS,
     now = Date.now, timers = DEFAULT_TIMERS, hosts = () => null, readyStore = null, ownMove = () => null, useHere = null, log = () => {}, t = nativeText.englishText.t } = deps;
   let home = { kind: "computer" }, screen = null, status = null, opens = 0, retry = null, tries = 0, loaded = null, newer = false, repairing = null;
-  /** `quietOpen`: the opening under way was asked by nobody just now (`show({ background })`). */
-  let recovering = null, quietOpen = false;
+  /** `quietOpen`: the opening under way was asked by nobody just now (`show({ background })`). `askedAt`: when the person last
+   * asked for a place; for WAKING_SIGNED_IN_MS after it (a Cloud still starting), its own looks again stay theirs (`personal`). */
+  let recovering = null, quietOpen = false, askedAt = -Infinity;
+  const personal = () => now() - askedAt < WAKING_SIGNED_IN_MS;
   /** The next sign-in code's wait, and since when My Cloud's page failed to connect from here (home-pairing.mjs). */
   const waits = createPairWait({ now });
   /** The profile (clean-workspace.mjs) the person opened from the rail while My Cloud is home, until they pick a place. */
@@ -414,7 +416,7 @@ export function createHomeWindow(deps) {
   function later(delays = RETRY_MS, count = () => tries++, atMost = Infinity) {
     clearRetry();
     const ms = Math.min(delays[Math.min(count(), delays.length - 1)], atMost);
-    retry = timers.set(() => { retry = null; if (screen && !inSight()) later([delays[delays.length - 1]], () => 0); else if (screen) void show({ background: true }); }, ms);
+    retry = timers.set(() => { retry = null; if (screen && !inSight()) later([delays[delays.length - 1]], () => 0); else if (screen) void show({ background: !personal(), again: true }); }, ms);
   }
   /** My Cloud sleeps and nobody asked for it just now: it is left asleep, and this computer's screen says so until the
    * person wakes it (its button, the window coming to the front, or opening My Cloud: each wakes it through the Admin). */
@@ -604,10 +606,10 @@ export function createHomeWindow(deps) {
   /** Shows the window onto the person's home. `open: "phone"` opens My Cloud's Settings on its phone pairing. `place`:
    * "cloud" for My Cloud, `{ team }` for a team's Cloud, `{ cloud }` for another of the person's own, else the place
    * remembered from last time. */
-  async function show({ open = null, place = null, background = false } = {}) {
+  async function show({ open = null, place = null, background = false, again = false } = {}) {
     if (recovering) { if (!open && !place) return; recovering = null; }
     const token = ++opens;
-    quietOpen = background;
+    quietOpen = background; if (!background && !again) askedAt = now();
     if (open || place) profileShown = null;
     const current = await refresh();
     if (!wanted(token)) return;
@@ -865,8 +867,10 @@ export function createHomeWindow(deps) {
       const moved = Boolean(next && (next.kind !== shown.kind || (next.origin ?? null) !== (shown.origin ?? null) || (next.id ?? null) !== (shown.id ?? null)));
       // A new word from the Admin is nobody's action: it never wakes a sleeping My Cloud, and a screen saying it sleeps stays
       // until the person wakes it.
-      const resting = screen?.screen === "asleep";
-      if (moved || after.kind !== before.kind || after.origin !== before.origin || after.clean !== before.clean || (screen && !resting) || status) await show({ background: status && !screen ? quietOpen : true });
+      // The same opening when the person just asked for it: a Cloud the Admin reports still starting is looked at as theirs.
+      // A screen saying it sleeps opens by itself once a fresh word says it is awake (woken from a phone, or on schedule).
+      const resting = screen?.screen === "asleep", awakeNow = resting && !power.asleep() && account()?.power?.()?.state === "awake";
+      if (moved || after.kind !== before.kind || after.origin !== before.origin || after.clean !== before.clean || (screen && !resting) || status || awakeNow) await show({ background: !personal() && (status && !screen ? quietOpen : true), again: true });
     },
     /** The signed-in account is about to change: nothing under way for the one leaving goes on, and the next show() takes
      * the window off whatever it shows of that account. */

@@ -46,8 +46,9 @@ export function homeScreenText(view: HomeView | null, now = Date.now()): { title
   if (view?.screen === "checkout") return { title: named("cloudHome.checkout", "cloudHome.checkoutNamed"), body: null, reason: null, action: "continue", busy: false };
   if (view?.screen === "payment") return { title: named("cloudHome.payment", "cloudHome.paymentNamed"), body: t("cloudHome.paymentBody"), reason: null, action: "card", busy: false };
   if (view?.screen === "waking") return { title: t("homeScreen.waking"), body: null, reason: null, action: null, busy: true };
-  // My Cloud sleeps and nobody asked for it just now: it stays asleep until the person wakes it (the Cloud page's own words).
-  if (view?.screen === "asleep") return { title: t("cloudPower.asleep"), body: null, reason: null, action: "wake", busy: false };
+  // My Cloud sleeps and nobody asked for it just now: it stays asleep until the person presses Wake it now. No promise of how
+  // fast it wakes (a Cloud that sleeps by a stop takes about 20 s), and nothing here wakes it but the button.
+  if (view?.screen === "asleep") return { title: t("cloudSetup.myCloud"), body: t("devices.reach.short.asleep"), reason: null, action: "wake", busy: false };
   if (view?.screen === "moving") return { title: named("homeScreen.moving", "homeScreen.movingNamed"), body: null, reason: null, action: null, busy: true };
   return { title: named("homeScreen.opening", "homeScreen.openingNamed"), body: null, reason: null, action: null, busy: true };
 }
