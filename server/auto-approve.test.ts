@@ -176,8 +176,29 @@ describe("tools that ask a person", () => {
 
   it("never answers ask_user, bare or MCP-prefixed", () => {
     for (const mode of modes) {
-      expect(autoVerdict(mode, "ask_user").approve, mode).toBeNull();
-      expect(autoVerdict(mode, "mcp__ogb__ask_user").approve, mode).toBeNull();
+      expect(autoVerdict(mode, "ask_user"), mode).toEqual({ approve: null, source: "no-grant" });
+      expect(autoVerdict(mode, "mcp__ogb__ask_user"), mode).toEqual({ approve: null, source: "no-grant" });
+    }
+  });
+
+  it("never answers an ask a generic ACP report or a flattened MCP name carries", () => {
+    for (const mode of modes) {
+      expect(autoVerdict(mode, "other", { summary: "Run mcp__ogb__ask_user" }), mode).toEqual({ approve: null, source: "no-grant" });
+      expect(autoVerdict(mode, "mcp_ogb_ask_user"), mode).toEqual({ approve: null, source: "no-grant" });
+      expect(autoVerdict(mode, "other", { summary: "Run mcp_ogb_ask_user" }), mode).toEqual({ approve: null, source: "no-grant" });
+      expect(autoVerdict(mode, "mcp_my_agent_ask_user"), mode).toEqual({ approve: null, source: "no-grant" });
+      expect(autoVerdict(mode, "mcp_ogb_askuserquestion"), mode).toEqual({ approve: null, source: "no-grant" });
+    }
+  });
+
+  it("still lets Full access run a flat MCP name that is not an ask, and a summary naming no MCP tool", () => {
+    expect(autoVerdict("full", "mcp_ogb_unmask_user").source).toBe("full-access");
+    expect(autoVerdict("full", "other", { summary: "Run ls -la" }).source).toBe("full-access");
+  });
+
+  it("still holds a generic ACP outbound call under every mode but Full", () => {
+    for (const mode of ["ask", "edits", "auto", "custom"] as const) {
+      expect(autoVerdict(mode, "other", { summary: "Run mcp__composio__GMAIL_SEND_EMAIL" }), mode).toEqual({ approve: null, source: "outbound-guard" });
     }
   });
 

@@ -5,7 +5,7 @@
 
 import { supportsApprovalMode, type ApprovalMode } from "../shared/approval-mode.ts";
 import { failedTurnTool, type FailedTurnTool } from "../shared/failed-turn.ts";
-import { isOutboundTool } from "../shared/outbound.ts";
+import { effectiveToolName, isOutboundTool } from "../shared/outbound.ts";
 import type { ProviderAdapter, RequestOutcome } from "./contracts.ts";
 
 /** An expired ask must never become a fresh Allow/Deny card. */
@@ -74,6 +74,17 @@ function bareToolName(tool: string): string {
   return tool.replace(/^mcp__.+?__/, "").toLowerCase();
 }
 
+/** The name the ask-a-person guard decides on: a generic ACP report (`tool: "other"`) carries the MCP name only in
+ * `summary: "Run mcp_…"`, and a flattened `mcp_<server>_<tool>` has no `__` to split at — the server part may itself
+ * contain `_`, so a flat name is an ask-a-person tool when one of its `_`-separated tails is. */
+function asksAPerson(tool: string, summary?: string): boolean {
+  const resolved = effectiveToolName(tool, summary);
+  if (ASKS_A_PERSON.has(bareToolName(resolved))) return true;
+  const flat = resolved.toLowerCase();
+  return flat.startsWith("mcp_") && !flat.startsWith("mcp__") &&
+    [...ASKS_A_PERSON].some((ask) => flat.endsWith(`_${ask}`));
+}
+
 /** The decision log's "which rule": `full-access` and `command-allowlist` are user grants, `web-search` Approve for me's own,
  * `native-approval` a card the provider's reviewer left, `explicit-approval-block` a sandbox widening only Full may answer. */
 export type AutoVerdictSource =
@@ -110,7 +121,7 @@ export function autoVerdict(
     summary?: string;
   },
 ): AutoVerdict {
-  if (ASKS_A_PERSON.has(bareToolName(tool))) {
+  if (asksAPerson(tool, context?.summary)) {
     return { approve: null, source: "no-grant" };
   }
   // Full's promise is literal, sandbox widening included; entering Full is consent-gated by the bot PATCH endpoint.
