@@ -184,6 +184,9 @@ function lex(source: string, windows: boolean): Reading {
     let token = 0;
     let next: "argument" | "write" | "read" | "heredoc" | "heredoc-tabs" = "argument";
     let depth = 0;
+    // Bash ends a case pattern at `)` (`case x in x) … ;; esac`), and that `)` does not close a substitution.
+    let cases = 0;
+    let pattern = false;
 
     const add = (text: string) => {
       if (word === null) {
@@ -197,6 +200,14 @@ function lex(source: string, windows: boolean): Reading {
       if (next === "argument") {
         command.words.push(word);
         command.starts.push(wordAt);
+        const lead = command.words.length - 3;
+        if (word === "in" && command.words[lead] === "case" && command.words.slice(0, lead).every((w) => KEYWORDS.has(w) || w === "time" || w === "-p")) {
+          cases++;
+          pattern = true;
+        } else if (word === "esac" && cases > 0 && command.words.length === 1) {
+          cases--;
+          pattern = false;
+        }
       } else if (next === "write") command.writes.push(word);
       else if (next !== "read") heredocs.push({ end: word, tabs: next === "heredoc-tabs" });
       word = null;
@@ -247,6 +258,19 @@ function lex(source: string, windows: boolean): Reading {
       const c = source[at];
       const after = source[at + 1];
       token = at;
+      if (cases > 0 && c === ";" && (after === ";" || after === "&")) {
+        endWord();
+        pattern = cases > 0;
+      }
+      if (pattern && depth === 0 && (c === "(" ? word === null : c === ")" && !(word === "esac" && command.words.length === 0))) {
+        bare += c;
+        if (c === "(") at++;
+        else {
+          pattern = false;
+          cut(1);
+        }
+        continue;
+      }
       if (c === close && depth === 0) {
         cut(1);
         return true;
