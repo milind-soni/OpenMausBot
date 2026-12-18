@@ -1,4 +1,4 @@
-import { closeSync, mkdirSync, openSync } from "node:fs";
+import { closeSync, constants, lstatSync, mkdirSync, openSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Change, Run, Scope, Status } from "../../packages/mausbot-sdk/src/index.ts";
@@ -10,17 +10,21 @@ export type Entry = {
   signalKey?: string;
   finished?: { key: string; receipt: string; outcome: string }[];
   claimKey?: string;
+  reviewAfterFinish?: boolean;
 };
 
 export function openJournal(home: string, notify: (installation: string, run: Run) => void) {
   const directory = join(home, "platform-v1");
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const file = join(directory, "runs.db");
-  closeSync(openSync(file, "a", 0o600));
+  if (!lstatSync(directory).isDirectory()) throw new Error("Invalid platform storage");
+  closeSync(openSync(file, constants.O_CREAT | constants.O_RDWR | (constants.O_NOFOLLOW ?? 0), 0o600));
   const db = new DatabaseSync(file);
   db.exec('PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON; PRAGMA busy_timeout=1000;');
   db.exec('CREATE TABLE IF NOT EXISTS bindings (bot TEXT PRIMARY KEY, tenant TEXT NOT NULL);' +
     'CREATE TABLE IF NOT EXISTS installations (id TEXT PRIMARY KEY, bot TEXT UNIQUE NOT NULL);' +
+    'CREATE TABLE IF NOT EXISTS protection (installation TEXT PRIMARY KEY REFERENCES installations(id) ON DELETE CASCADE,' +
+    ' generation TEXT NOT NULL, held INTEGER NOT NULL DEFAULT 0, backupAt INTEGER);' +
     'CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, installation TEXT NOT NULL REFERENCES installations(id) ON DELETE CASCADE,' +
     ' subject TEXT NOT NULL, resource TEXT NOT NULL, request TEXT NOT NULL, digest TEXT NOT NULL, state TEXT NOT NULL,' +
     ' updated INTEGER NOT NULL, parent TEXT UNIQUE, data TEXT NOT NULL, UNIQUE(installation,subject,resource,request));' +
@@ -56,6 +60,22 @@ export function openJournal(home: string, notify: (installation: string, run: Ru
       });
     },
     exists: (bot: string, id: string) => !!db.prepare("SELECT 1 FROM installations WHERE id=? AND bot=?").get(id, bot),
+    protection(installation: string) {
+      return db.prepare("SELECT generation,held,backupAt FROM protection WHERE installation=?").get(installation);
+    },
+    activate(installation: string, generation: string) {
+      db.prepare("INSERT INTO protection (installation,generation) VALUES (?,?) ON CONFLICT(installation) DO UPDATE SET generation=excluded.generation,held=0")
+        .run(installation, generation);
+    },
+    summary(installation: string, at: number) {
+      const rows = db.prepare("SELECT state,count(*) n,min(updated) oldest FROM runs WHERE installation=? GROUP BY state").all(installation);
+      const counts = Object.fromEntries(rows.map(row => [String(row.state), Number(row.n)]));
+      const age = (state: Status) => Math.max(0, at - Number(rows.find(row => row.state === state)?.oldest ?? at));
+      const failed = db.prepare("SELECT count(*) n FROM runs WHERE installation=? AND state='failed' AND updated>=?").get(installation, at - 3600000);
+      const total = rows.reduce((sum, row) => sum + Number(row.n), 0);
+      const pending = total - ["failed", "completed", "expired", "cancelled", "rejected"].reduce((n, state) => n + (counts[state] ?? 0), 0);
+      return { counts, total, pending, failedLastHour: Number(failed?.n), oldestApprovedMs: age("approved"), oldestExecutingMs: age("executing") };
+    },
     remove(bot: string) { db.prepare("DELETE FROM installations WHERE bot=?").run(bot); },
     find(installation: string, id: string, scope?: Scope) {
       const row = db.prepare("SELECT data FROM runs r WHERE installation=? AND id=?" + scopeQuery(scope))

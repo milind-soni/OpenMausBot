@@ -506,7 +506,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     try {
       if (match[2] === "platform") {
         if (!auth.scopes.includes("admin")) return answer(res, 403, { error: "forbidden" });
-        const parsed = z.strictObject({ action: z.enum(["enable", "rotate", "disable"]), tenant: z.string().regex(/^[A-Za-z0-9_-]{1,96}$/).optional() }).safeParse(await readBody(req));
+        const parsed = z.strictObject({ action: z.enum(["enable", "rotate", "disable", "recover"]), tenant: z.string().regex(/^[A-Za-z0-9_-]{1,96}$/).optional() }).safeParse(await readBody(req));
         if (!parsed.success) return answer(res, 400, { error: "invalid_request" });
         const { action } = parsed.data;
         if (action !== "disable" && (!included() || !deps.canConfine(botId))) return answer(res, 403, { error: "unavailable" });

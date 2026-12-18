@@ -4,7 +4,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { z } from "zod";
-import { createTenantRouter, createPlatformClient, createSessionClient, createWorkflowWorker, mcpAction } from "../packages/mausbot-sdk/dist/index.js";
+import { createMonitorClient, createTenantRouter, createPlatformClient, createSessionClient, createWorkflowWorker, mcpAction } from "../packages/mausbot-sdk/dist/index.js";
 
 const tenant = "example";
 
@@ -23,8 +23,9 @@ async function install(url) {
   return post(path + "/platform", { action: "enable", tenant });
 }
 
-async function simulate(url) {
-  const { endpoint, key, id: installation, workerKey } = await install(url);
+async function simulate({ url, dataDir }) {
+  const { endpoint, key, id: installation, workerKey, monitorKey } = await install(url);
+  const monitor = createMonitorClient({ endpoint, tenant, token: monitorKey });
   const directory = new Map([[tenant, { installation, endpoint, token: key }]]);
   const forTenant = createTenantRouter(async id => directory.get(id));
   const backend = await forTenant(tenant);
@@ -105,8 +106,14 @@ async function simulate(url) {
   console.log("Ticket", ticket.status, (await reviewer.events()).events
     .filter(change => change.runId === job.id).map(change => change.status).join(" → "));
   await backend.revokeSession(grant.id);
+  assert.deepEqual((await monitor.health()).alerts, ["backup_due"]);
+  if (process.argv.includes("--recovery")) {
+    const { drill } = await import("./platform-recovery.mjs");
+    await drill(dataDir);
+    assert.equal((await monitor.health()).status, "ok");
+  }
 }
 
 const fixture = await launchVerificationServer({ FAKE_CLAUDE_MODE: "happy", FAKE_CLAUDE_VERSION: "2.1.284" });
-try { await simulate(fixture.info.url); }
+try { await simulate(fixture.info); }
 finally { await fixture.close(); }

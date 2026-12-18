@@ -20,6 +20,18 @@ export type Run = Scope & {
   id: string; createdAt: number; updatedAt: number; status: Status;
   decisionAt?: number; receipt?: string; receipts?: string[];
 } & ({ kind: "message"; parentId?: string; reply?: string } | ({ kind: "action" } & Proposal));
+export type PlatformHealth = {
+  status: "ok" | "degraded";
+  alerts: string[];
+  counts: Partial<Record<Status, number>>;
+  total: number;
+  pending: number;
+  failedLastHour: number;
+  oldestApprovedMs: number;
+  oldestExecutingMs: number;
+  workerIdleMs: number | null;
+  backupAgeMs: number | null;
+};
 export type Change = { cursor: number; runId: string; status: Status; at: number };
 export type Connection = { tenant?: string; endpoint: string; token: string; fetch?: typeof fetch };
 export type Options = { signal?: AbortSignal };
@@ -96,6 +108,12 @@ function observe(call: Call) {
 }
 
 type Message = { message: string; parentId?: string };
+
+/** A read-only monitor receives aggregate health for a single installation. */
+export function createMonitorClient(connection: Connection) {
+  const call = transport(connection);
+  return { health: (options?: Options) => call<PlatformHealth>("/health", undefined, options) };
+}
 
 /** Use a short-lived, resource-bound session from your backend. */
 export function createSessionClient(connection: Connection) {

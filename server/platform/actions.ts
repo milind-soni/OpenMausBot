@@ -108,7 +108,10 @@ export function advance(journal: Journal, installation: string, entry: Entry, co
       delete entry.claimKey;
       (run.receipts ??= []).push(result.receipt);
       if (result.outcome === "completed" && run.nextSteps?.[result.step]) {
-        update(now >= run.expiresAt ? "expired" : "approved");
+        const review = entry.reviewAfterFinish;
+        delete entry.reviewAfterFinish;
+        if (review) delete run.decisionAt;
+        update(now >= run.expiresAt ? "expired" : review ? "review" : "approved");
       } else {
         run.receipt = result.receipt;
         update(result.outcome);

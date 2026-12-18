@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,6 +10,8 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { z } from "zod";
 import { BotApiManager } from "../bot-api.ts";
+import { randomBytes } from "node:crypto";
+import { backupPlatform, readPlatformBackup } from "./snapshot.ts";
 import { createPlatformHost } from "./host.ts";
 
 const scope = { subject: "u42", resource: "order-77" };
@@ -52,8 +54,15 @@ async function fixture(tenant?: string) {
     return { grant, user: createSessionClient({ endpoint, token: grant.token, tenant }) };
   }
   return { endpoint, token, client, session, watching, get host() { return host; }, manager, dispatch,
-    installed, worker,
+    installed, worker, home, file,
     proposal: { ...scope, action, expiresAt: clock + 86_400_000 },
+    async restore(key: string, archive: string) {
+      host.close();
+      rmSync(join(home, "platform-v1"), { recursive: true });
+      await readPlatformBackup(key, archive, home);
+      manager = new BotApiManager({ file });
+      host = create();
+    },
     restart(loseJournal = false) {
       host.close();
       if (loseJournal) rmSync(join(home, "platform-v1"), { recursive: true });
@@ -410,3 +419,131 @@ it("drains more than one list page after restart, wakes for new approvals and sh
     expect(f.dispatch).not.toHaveBeenCalled();
   } finally { controller.abort(); }
 }, 60_000);
+
+function scratch() {
+  const dir = mkdtempSync(join(tmpdir(), "omb-snapshot-"));
+  cleanup.push(async () => { rmSync(dir, { recursive: true, force: true }); });
+  const key = join(dir, "key"), archive = join(dir, "snapshot");
+  writeFileSync(key, randomBytes(32), { mode: 0o600 });
+  return { dir, key, archive };
+}
+
+it("reports anonymous tenant health, worker liveness, pressure and backup age with a read-only credential", async () => {
+  const f = await approved();
+  const monitor = f.installed.monitorKey!;
+  const health = async (token = monitor, tenant = "north") => {
+    const res = await fetch(f.endpoint + "/health", { headers: { authorization: "Bearer " + token, "x-omb-tenant": tenant } });
+    return { status: res.status, body: await res.json() as { alerts: string[] } };
+  };
+  expect(await health()).toMatchObject({ status: 200, body: { status: "degraded", alerts: ["backup_due", "worker_offline"],
+    counts: { approved: 1 }, pending: 1, backupAgeMs: null } });
+  const reader = createPlatformClient({ endpoint: f.endpoint, tenant: "north", token: monitor });
+  await expect(reader.list()).rejects.toMatchObject({ status: 403 });
+  await expect(reader.work()).rejects.toMatchObject({ status: 403 });
+  await expect(reader.createSession({ ...scope, permissions: ["read"] })).rejects.toMatchObject({ status: 403 });
+  expect((await health(monitor, "south")).status).toBe(403);
+  expect((await health((await f.session()).grant.token)).status).toBe(403);
+  expect((await health(f.installed.workerKey)).status).toBe(403);
+  const storage = scratch();
+  await backupPlatform(f.home, storage.key, storage.archive);
+  await f.worker.work();
+  const healthy = await health();
+  expect(healthy.body).toMatchObject({ status: "ok", alerts: [], workerIdleMs: 0 });
+  for (const value of [monitor, f.job.id, scope.subject, scope.resource, "north", action.name]) {
+    expect(JSON.stringify(healthy.body)).not.toContain(value);
+  }
+  f.tick(301_000);
+  expect((await health()).body.alerts).toEqual(["worker_offline", "approval_backlog"]);
+  await f.worker.claim(f.job.id, action.version, key("step"));
+  f.tick(301_000);
+  expect((await health()).body.alerts).toContain("reconciliation_due");
+  await f.worker.finish(f.job.id, "failed", "declined", key("step"));
+  expect((await health()).body.alerts).toEqual(["recent_failures"]);
+  f.tick(86_400_000);
+  expect((await health()).body.alerts).toEqual(["backup_due"]);
+  f.host.configure("bot", "rotate", "admin", "north");
+  expect((await health()).status).toBe(401);
+});
+
+it("limits a monitoring client without taking down worker access or revocation", async () => {
+  const f = await fixture("north");
+  const read = () => fetch(f.endpoint + "/health", { headers: {
+    authorization: "Bearer " + f.installed.monitorKey, "x-omb-tenant": "north",
+  } });
+  for (let i = 0; i < 60; i++) expect((await read()).status).toBe(200);
+  const denied = await read();
+  expect(denied.status).toBe(429);
+  expect(denied.headers.get("retry-after")).toBe("60");
+  expect((await f.worker.work()).runs).toEqual([]);
+  f.tick(60_000);
+  expect((await read()).status).toBe(200);
+});
+
+it("refuses a rolled-back key file even after a cold restart", async () => {
+  const f = await fixture("north");
+  const before = readFileSync(f.file);
+  f.host.configure("bot", "rotate", "admin", "north");
+  writeFileSync(f.file, before);
+  f.restart();
+  await expect(f.client.list()).rejects.toMatchObject({ code: "credential_mismatch" });
+  await expect(f.worker.work()).rejects.toMatchObject({ code: "credential_mismatch" });
+});
+
+it("restores under a hold, reconciles in-flight work and requires fresh approval before further writes", async () => {
+  const f = await fixture("north");
+  const { user } = await f.session();
+  const job = await f.client.propose({ ...f.proposal, nextSteps: [action] }, key("active"));
+  const queued = await f.client.propose(f.proposal, key("queued"));
+  const done = await f.client.propose(f.proposal, key("done"));
+  const waiting = await f.client.propose({ ...f.proposal, wait: { event: "shipped" } }, key("waiting"));
+  for (const item of [job, queued, done]) await user.decide(item.id, "approve", action.version);
+  await f.worker.claim(job.id, action.version, key("active-step"));
+  await f.worker.claim(done.id, action.version, key("done-step"));
+  await f.worker.finish(done.id, "completed", "saved", key("done-step"));
+  const store = scratch();
+  const backup = await backupPlatform(f.home, store.key, store.archive);
+  expect(backup).toMatchObject({ runs: 4, executing: 1, installations: 1 });
+  expect(await readPlatformBackup(store.key, store.archive)).toEqual(backup);
+  expect(readFileSync(store.archive).includes(Buffer.from(scope.resource))).toBe(false);
+  expect((await f.worker.work()).runs).toHaveLength(2);
+  await f.restore(store.key, store.archive);
+  await expect(f.worker.work()).rejects.toMatchObject({ status: 503, code: "recovery_required" });
+  await expect(f.client.list()).rejects.toMatchObject({ status: 503 });
+  expect(() => f.host.configure("bot", "rotate", "admin", "north")).toThrow("recovery_required");
+  expect(() => f.host.configure("bot", "recover", "admin", "south")).toThrow("tenant_mismatch");
+  const fresh = f.host.configure("bot", "recover", "admin", "north");
+  expect(() => f.host.configure("bot", "recover", "admin", "north")).toThrow("not_restored");
+  await expect(f.worker.work()).rejects.toMatchObject({ status: 401 });
+  await expect(f.client.list()).rejects.toMatchObject({ status: 401 });
+  const client = (token: string) => createPlatformClient({ endpoint: f.endpoint, token, tenant: "north" });
+  const recovered = client(fresh.key!), worker = client(fresh.workerKey!);
+  expect((await worker.work()).runs.map(item => item.status)).toEqual(["executing"]);
+  expect((await worker.claim(job.id, action.version, key("active-step"))).acquired).toBe(false);
+  expect(await worker.finish(job.id, "completed", "verified", key("active-step"))).toMatchObject({ status: "review", receipts: ["verified"] });
+  expect((await worker.work()).runs).toEqual([]);
+  expect(await recovered.get(queued.id)).toMatchObject({ status: "review" });
+  expect(await recovered.get(waiting.id)).toMatchObject({ status: "waiting" });
+  expect(await recovered.propose(f.proposal, key("done"))).toMatchObject({ id: done.id, status: "completed", receipt: "saved" });
+  f.restart();
+  expect((await worker.work()).runs).toEqual([]);
+  expect(f.dispatch).not.toHaveBeenCalled();
+});
+
+it("rejects corrupted and wrong-key snapshots, foreign installations, and any existing destination", async () => {
+  const f = await fixture("north"), another = await fixture("north");
+  const store = scratch(), other = scratch();
+  await backupPlatform(f.home, store.key, store.archive);
+  const original = readFileSync(store.archive);
+  await expect(backupPlatform(f.home, store.key, store.archive)).rejects.toThrow();
+  expect(readFileSync(store.archive)).toEqual(original);
+  await expect(readPlatformBackup(store.key, store.archive, f.home)).rejects.toThrow("overwrite");
+  await expect(readPlatformBackup(store.key, store.archive, another.home)).rejects.toThrow("mismatch");
+  await expect(readPlatformBackup(other.key, store.archive)).rejects.toThrow();
+  const target = scratch();
+  copyFileSync(f.file, join(target.dir, "bot-api.json"));
+  original[100] = original[100]! ^ 1;
+  writeFileSync(store.archive, original);
+  await expect(readPlatformBackup(store.key, store.archive, target.dir)).rejects.toThrow();
+  expect(existsSync(join(target.dir, "platform-v1", "runs.db"))).toBe(false);
+  expect((await f.client.list()).runs).toEqual([]);
+});

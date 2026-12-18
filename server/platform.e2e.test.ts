@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { launchVerificationServer } from "../scripts/control-omb.ts";
-import { createPlatformClient, createSessionClient, createTenantRouter } from "../packages/mausbot-sdk/src/index.ts";
+import { createMonitorClient, createPlatformClient, createSessionClient, createTenantRouter } from "../packages/mausbot-sdk/src/index.ts";
 import { launchCloudSendFixture } from "../scripts/testing/cloud-send-fixture.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
@@ -26,10 +26,10 @@ async function setup(mode: "happy" | "hang") {
       const path = "/api/bots/" + bot.id + "/bot-api";
       const api = await admin(path, { enabled: true });
       const install = (action: string) => admin(path + "/platform", { action, tenant });
-      const { key, endpoint, workerKey, id: installation } = await install("enable");
+      const { key, endpoint, workerKey, monitorKey, id: installation } = await install("enable");
       expect(key).toMatch(/^omp_/);
       expect(await install("enable")).not.toHaveProperty("key");
-      return { id: bot.id, endpoint, key, workerKey, installation, api, install, path, client: createPlatformClient({ endpoint, token: key, tenant }) };
+      return { id: bot.id, endpoint, key, workerKey, monitorKey, installation, api, install, path, client: createPlatformClient({ endpoint, token: key, tenant }) };
     };
     return { fixture, admin, bots, create };
   } catch (error) { await fixture.close(); throw error; }
@@ -42,7 +42,7 @@ it("runs the public SDK against two isolated installations and resumes only a sc
     const b = await create("Inventory");
     const backend = a.client;
     const grant = await backend.createSession({ ...context, permissions: ["read", "chat", "cancel"] });
-    for (const token of [a.key, grant.token]) {
+    for (const token of [a.key, grant.token, a.monitorKey]) {
       const response = await fetch(fixture.info.url + "/api/bots", { headers: { authorization: "Bearer " + token } });
       expect(response.status).toBe(403);
     }
@@ -174,10 +174,20 @@ it("routes identical subject, resource and request IDs to different tenant bots 
     await expect.poll(() => reader.get(one.id), { timeout: hostTimeout(30_000) }).toMatchObject({ status: "completed" });
     await expect(createSessionClient({ endpoint: north.endpoint, tenant: "south", token: session.token }).get(one.id))
       .rejects.toMatchObject({ status: 403 });
+    const monitor = createMonitorClient({ endpoint: north.endpoint, tenant: "north", token: north.monitorKey });
+    expect(await monitor.health()).toMatchObject({ alerts: ["backup_due"], total: 1, counts: { completed: 1 } });
     const worker = createPlatformClient({ endpoint: north.endpoint, tenant: "north", token: north.workerKey });
     expect((await worker.work()).runs).toEqual([]);
     await expect(worker.get(one.id)).rejects.toMatchObject({ status: 403 });
-    await north.install("rotate");
+    const fresh = await north.install("rotate");
+    await expect(monitor.health()).rejects.toMatchObject({ status: 401 });
+    await north.install("disable");
+    const legacy = await fetch(north.api.url, {
+      method: "POST", headers: { authorization: "Bearer " + north.api.key, "content-type": "application/json" },
+      body: JSON.stringify({ message: "old key" }),
+    });
+    expect(legacy.status).toBe(401);
+    expect(fresh.monitorKey).not.toBe(north.monitorKey);
     await expect(reader.list()).rejects.toMatchObject({ status: 401 });
     await expect(worker.work()).rejects.toMatchObject({ status: 401 });
   } finally { await fixture.close(); }

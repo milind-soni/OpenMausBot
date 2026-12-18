@@ -39,7 +39,7 @@ pnpm control:omb doctor --url http://127.0.0.1:PORT
 Mutating commands refuse silent port discovery. This prevents a verification
 recipe from sending messages to the user's running app by accident.
 
-For the headless platform, run `pnpm demo:platform` from the repository root. It launches and closes its own fixture, simulates user approval and verifies a two-step workflow with a local MCP server.
+For the headless platform, run `pnpm demo:platform` from the repository root. It launches and closes its own fixture, simulates user approval and verifies a two-step workflow with a local MCP server. Run `pnpm demo:recovery` to include the packaged backup, verification and restore drill.
 
 ## Drive
 

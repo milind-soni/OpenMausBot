@@ -26,7 +26,14 @@ const REFUSED_BURST_MS = 15 * 60_000;
 const recordSchema = z.object({
   botId: z.string().min(1),
   keyHash: z.string().regex(/^[a-f0-9]{64}$/),
-  platform: z.object({ id: z.string().uuid(), tenant: z.string().regex(/^[A-Za-z0-9_-]{1,96}$/).optional(), workerHash: z.string().regex(/^[a-f0-9]{64}$/).optional(), keyHash: z.string().regex(/^[a-f0-9]{64}$/), mintedBy: z.string().optional() }).optional(),
+  platform: z.object({
+    id: z.string().uuid(),
+    tenant: z.string().regex(/^[A-Za-z0-9_-]{1,96}$/).optional(),
+    workerHash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+    monitorHash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+    keyHash: z.string().regex(/^[a-f0-9]{64}$/),
+    mintedBy: z.string().optional(),
+  }).optional(),
   /** Whose key it is, on a Team Cloud: it goes when they leave. */
   mintedBy: z.string().optional(),
   createdAt: z.number().finite().nonnegative(),
@@ -207,11 +214,15 @@ export class BotApiManager {
     if (action === "enable" && previous) return { id: previous.id, tenant };
     const key = action === "disable" ? undefined : "omp_" + randomBytes(32).toString("base64url");
     const workerKey = key && tenant ? "omw_" + randomBytes(32).toString("base64url") : undefined;
+    const monitorKey = key ? "ommon_" + randomBytes(32).toString("base64url") : undefined;
+    const parentHash = record.keyHash;
+    // A pre-existing Bot API key must never regain access when the tenant installation ends.
+    if (tenant && key) record.keyHash = hashBotApiKey(newKey());
     record.platform = key ? { id: previous?.id ?? randomUUID(), keyHash: hashBotApiKey(key), mintedBy, tenant,
-      workerHash: workerKey && hashBotApiKey(workerKey) } : undefined;
-    try { this.save(); } catch (error) { record.platform = previous; throw error; }
+      workerHash: workerKey && hashBotApiKey(workerKey), monitorHash: monitorKey && hashBotApiKey(monitorKey) } : undefined;
+    try { this.save(); } catch (error) { record.platform = previous; record.keyHash = parentHash; throw error; }
     if (!key && previous) this.onPlatformRemoved?.(botId, previous.id);
-    return { id: record.platform?.id, key, workerKey, tenant };
+    return { id: record.platform?.id, key, workerKey, monitorKey, tenant };
   }
 
   /** Constant-time: a wrong key costs the same as a right one, whatever it shares with it. */

@@ -1,0 +1,57 @@
+# Operate an embedded installation
+
+Start with the [SDK guide](platform.md). Use one persistent writer per workspace and separate workspaces for customers needing separate administrators, storage or backups. The journal backup covers **every platform installation in one workspace**.
+
+## Monitor each tenant
+
+Store the one-time `monitorKey` separately from the backend and worker secrets. Rotate an older installation once to obtain it. A monitor can only read `GET /health` at its tenant endpoint. Check once a minute and alert on failed requests or a degraded response.
+
+```ts
+import { createMonitorClient } from "@mausbot/sdk"
+
+const monitor = createMonitorClient({ endpoint, tenant, token: monitorKey })
+const health = await monitor.health()
+if (health.status === "degraded") console.warn(health.alerts)
+```
+
+| Alert | What to check |
+| --- | --- |
+| `worker_offline` | Work is pending and no worker polled in two minutes or since restart. Check worker credentials, logs and connectivity. |
+| `approval_backlog` | A step has awaited execution for over five minutes. Check the handler allowlist and permissions. |
+| `reconciliation_due` | Execution has exceeded five minutes. Query the destination by step key before deciding any outcome. |
+| `capacity` | At least 200 open or 16,000 stored runs. Limits are 250 and 20,000. Review stuck work and retention. |
+| `recent_failures` | At least one failed run in the past hour. Inspect the affected tenant's events. |
+| `backup_due` | No recorded verified snapshot or the latest is older than 24 hours. Check the scheduled job and off-host copy. |
+
+Health reflects recorded state. Worker activity means a queue poll, not proof a tool succeeded. Monitor the worker’s `report` callback, destination receipts and off-site replication separately. The endpoint returns aggregate values without prompts, arguments, receipts or record IDs. Rate-limit unauthenticated traffic at the gateway and redact authorization headers.
+
+## Back up
+
+Use Node 24 and the packaged `dist-server/platform-backup.js` from `pnpm build:server`. Run as the workspace owner. Provide a private key path and a new archive path **outside** the data directory. Protect the key separately from the archives. Provision and escrow the key once.
+
+```sh
+node dist-server/platform-backup.js keygen "$KEY"
+```
+
+Schedule these commands with a unique archive name at your required recovery interval. Check the exit status and copy verified files to protected off-host storage.
+
+```sh
+node dist-server/platform-backup.js backup "$OMB_DATA_DIR" "$KEY" "$ARCHIVE"
+node dist-server/platform-backup.js verify "$KEY" "$ARCHIVE"
+```
+
+The tool takes a consistent SQLite snapshot, encrypts it with AES-256-GCM, verifies the encrypted copy and refuses overwrites. Allow space for two temporary copies on the workspace disk. Use encrypted storage for staging and temporary files. The archive holds the workflow journal only. Keep a corresponding private workspace backup including `bot-api.json`, bot records and conversations. Portable workspace exports omit the journal. Verify after transfer and rehearse restoration on a separate host.
+
+## Restore without replaying writes
+
+1. Stop both writers and workers, block ingress and preserve the existing data. Restore the matching workspace backup into an isolated directory. Keep the original home untouched. The target must contain matching `bot-api.json` settings and no `platform-v1/runs.db` or SQLite sidecars.
+2. Run the command below. Authentication, database integrity and installation checks must succeed. The command prints counts and a snapshot timestamp. It leaves every installation on hold.
+3. Compare downstream receipts and upstream deliveries since that timestamp. Reconcile any work missing from the snapshot **before** allowing new submissions. Decide how to handle any partial actions. Do not replay an input stream blindly.
+4. Start the restored server with private admin access only. Send `POST /api/bots/<botId>/bot-api/platform` with `{"action":"recover","tenant":"north"}` per installation. Omit `tenant` for legacy installations. Save all newly issued credentials, discard old sessions and restart consumers with reset cursors. Normal rotation cannot clear a restore hold.
+5. Start supervised workers. Executing steps require read-only receipt lookup. Unconfirmed writes stay unresolved. Unstarted approvals and subsequent steps after reconciliation require fresh review. Interrupted chat turns become failed. Verify known receipts and health, take a new backup and reopen ingress only after confirming the old writer remains stopped.
+
+```sh
+node dist-server/platform-backup.js restore "$RECOVERED_DATA_DIR" "$KEY" "$ARCHIVE"
+```
+
+A missing journal, mismatched key generation or pending recovery returns 503. Investigate the workspace and key files before taking action. Never disable and reinstall as a recovery shortcut. Disabling deletes platform history.

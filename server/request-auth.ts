@@ -323,7 +323,7 @@ export function parseCookies(header: string | undefined): Map<string, string> {
 }
 
 // Platform credentials must never inherit the local app's ambient owner authority.
-const platformBearer = (token?: string) => token?.startsWith("omp_") || token?.startsWith("oms_") || token?.startsWith("omw_");
+const platformBearer = (token?: string) => !!token && /^om(?:p|s|w|mon)_/.test(token);
 
 export function bearerToken(header: string | string[] | undefined): string | undefined {
   const value = headerValue(header);

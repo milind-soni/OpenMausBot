@@ -36,7 +36,7 @@ const KEY_PREFIXES: RegExp[] = [
   /\bpplx-[A-Za-z0-9]{48}(?![A-Za-z0-9_-])/g, // perplexity api keys
   /\bwhsec_[A-Za-z0-9_-]{20,}/g, // webhook secrets, alone or in an automation's address
   /\bSG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/g, // sendgrid api keys
-  /\b(?:bak|omp|oms|omw)_[A-Za-z0-9_-]{20,}/g, // Bot API keys
+  /\b(?:bak|omp|oms|omw|ommon)_[A-Za-z0-9_-]{20,}/g, // Bot API keys
 ];
 const KEY_PREFIX_TESTS = KEY_PREFIXES.map((re) => new RegExp(re.source));
 const PRIVATE_KEY_BLOCK = /-----BEGIN [A-Z ]*PRIVATE KEY-----/;
