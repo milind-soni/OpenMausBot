@@ -70,14 +70,20 @@ describe("a Codex app-server's launch contract", () => {
   });
 
   it("holds one login across a renewed token, and tells accounts and sign-in kinds apart", () => {
-    const login = (tokens: Record<string, string>, extra: Record<string, unknown> = {}) => JSON.stringify({ auth_mode: "chatgpt", tokens, last_refresh: tokens.access_token, ...extra });
-    const first = codexLoginIdentity(login({ account_id: "account-1", access_token: "one" }));
-    expect(codexLoginIdentity(login({ account_id: "account-1", access_token: "two" }))).toBe(first);
-    expect(codexLoginIdentity(login({ account_id: "account-2", access_token: "one" }))).not.toBe(first);
-    expect(codexLoginIdentity(JSON.stringify({ OPENAI_API_KEY: "key-1" }))).not.toBe(codexLoginIdentity(JSON.stringify({ OPENAI_API_KEY: "key-2" })));
-    expect(codexLoginIdentity(login({ access_token: "one" }))).not.toBe(codexLoginIdentity(login({ access_token: "two" })));
-    expect(codexLoginIdentity("{ half written")).not.toBe(first);
-    expect(codexLoginIdentity(null)).toBeNull();
+    const chatgpt = (account: string, email = "ada@example.test") => ({ type: "chatgpt", email, plan: "pro", workspace: null, user: "user-1", account });
+    const first = codexLoginIdentity("stamp-1", chatgpt("account-1"));
+    // A renewal rewrites the file (a new stamp); Codex still names the same account.
+    expect(codexLoginIdentity("stamp-2", chatgpt("account-1"))).toBe(first);
+    expect(codexLoginIdentity("stamp-1", { ...chatgpt("account-1"), plan: "plus" })).not.toBe(first);
+    expect(codexLoginIdentity("stamp-1", chatgpt("account-2"))).not.toBe(first);
+    expect(codexLoginIdentity("stamp-1", chatgpt("account-1", "grace@example.test"))).not.toBe(first);
+    // Codex does not tell two API keys apart, nor is a login it was not asked about yet known: the file stands for them.
+    const apiKey = { type: "apiKey", email: null, plan: null, workspace: null, user: null, account: null };
+    expect(codexLoginIdentity("stamp-1", apiKey)).not.toBe(codexLoginIdentity("stamp-2", apiKey));
+    expect(codexLoginIdentity("stamp-1", undefined)).not.toBe(codexLoginIdentity("stamp-2", undefined));
+    expect(codexLoginIdentity("stamp-1", undefined)).not.toBe(first);
+    expect(codexLoginIdentity("stamp-1", null)).not.toBe(codexLoginIdentity("stamp-1", undefined));
+    expect(codexLoginIdentity(null, chatgpt("account-1"))).toBeNull();
   });
 });
 

@@ -952,6 +952,7 @@
   "chat.openProfile": "Ouvrir le profil de l'agent",
   "chat.openProfileAria": "Ouvrir le profil de {name}",
   "chat.showConversations": "Voir les conversations avec {name}",
+  "chat.markDone": "Marquer comme terminé",
   "chat.find": "Rechercher dans la conversation",
   "chat.findShortcut": "Rechercher dans la conversation (⌘F)",
   "chat.stop": "Arrêter",
@@ -5073,5 +5074,6 @@
   "point.recording.step.pointHere": "Désigné ici",
   "native.point.stopRecording": "Arrêter",
   "point.chip.area": "Une zone",
+  "handoff.captchaWarning": "Si le site bloque l’accès, ne réessayez pas. D’autres appareils sur ce réseau pourraient aussi être touchés.",
   "native.menu.pointAt": "Pointer quelque chose"
 }
