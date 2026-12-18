@@ -2213,7 +2213,7 @@ ipcMain.handle("desktop:relaunch", localOnly("desktop:relaunch", (event) => {
 }));
 
 const talk = installTalk({ ipcMain, localOnly, localOrHome, BrowserWindow, appleSpeech: nativeActions.appleSpeech, windowsSpeech: nativeActions.windowsSpeech,
-  speech: { start: startSpeech, stop: stopSpeech, finish: finishSpeech, busy: speechBusy, micStatus: speechMicStatus }, userData: app.getPath("userData"), language: () => nativeText.prefs.language() ?? "", packaged: app.isPackaged, devUrl: DEV_URL, nativeImage, iconPath: APP_ICON, openLink: queueChatLink, reveal: revealForLink, log: slog, t: nativeT, privacySettings, openExternal: url => void shell.openExternal(url), systemPreferences });
+  speech: { start: startSpeech, stop: stopSpeech, finish: finishSpeech, busy: speechBusy, micStatus: speechMicStatus }, userData: app.getPath("userData"), dialog, language: () => nativeText.prefs.language() ?? "", packaged: app.isPackaged, devUrl: DEV_URL, nativeImage, iconPath: APP_ICON, openLink: queueChatLink, reveal: revealForLink, log: slog, t: nativeT, privacySettings, openExternal: url => void shell.openExternal(url), systemPreferences });
 
 ipcMain.handle("companion:state", localOnly("companion:state", () => desktopCompanionState()));
 function managedRemoteAccessRefusal() {

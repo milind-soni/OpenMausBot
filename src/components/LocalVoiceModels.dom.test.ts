@@ -61,14 +61,24 @@ describe("Settings › Voice", () => {
     await render(false);
     expect(rows()[0]).toContain("Every mic in the app hears with Whisper Base");
     await render(true);
-    expect(rows()).toHaveLength(6);
-    expect(rows()[1]).toContain("In use");
-    expect(rows()[1]).toContain("Delete");
-    expect(rows()[5]).toContain("by NVIDIA, CC BY 4.0");
+    expect(rows()).toHaveLength(7);
+    expect(rows()[2]).toContain("In use");
+    expect(rows()[2]).toContain("Delete");
+    expect(rows()[6]).toContain("by NVIDIA, CC BY 4.0");
     const select = host.querySelector<HTMLSelectElement>("[data-voice-in-use]")!;
     expect([...select.options].map((option) => option.value)).toEqual(["system", "whisper-base"]);
     await act(async () => { select.value = "system"; select.dispatchEvent(new Event("change", { bubbles: true })); });
     expect(asked.at(-1)).toEqual(["use", null]);
+  });
+
+  it("asks the desktop to pick a folder without sending a path and shows the linked model", async () => {
+    await render(true);
+    state = { ...state, external: "whisper" };
+    await act(async () => { host.querySelector<HTMLButtonElement>("[data-voice-link]")!.click(); });
+    expect(asked.at(-1)).toEqual(["link", undefined]);
+    expect(host.querySelector<HTMLSelectElement>("[data-voice-in-use]")!.value).toBe("external");
+    await render(false);
+    expect(rows()[0]).toContain("WhisperKit");
   });
 
   it("shows an install's progress with Cancel", async () => {
@@ -85,6 +95,6 @@ describe("Settings › Voice", () => {
     expect(rows()[0]).toContain("The first time you talk while pointing, the default model (140 MB) downloads.");
     await render(true);
     expect(host.querySelector("[data-voice-install='whisper-small']")?.textContent).toBe("Retry");
-    expect(rows()[2]).toContain("Could not download it. Try again.");
+    expect(rows()[3]).toContain("Could not download it. Try again.");
   });
 });

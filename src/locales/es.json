@@ -1,4 +1,8 @@
 {
+  "native.voice.folder": "Usar una carpeta de WhisperKit o Parakeet v3 (Core ML)",
+  "native.voice.missing": "Dictado detenido. Vuelve a conectar la carpeta del modelo o elige otro reconocimiento en los ajustes de voz.",
+  "settings.voice.external": "{engine} (carpeta vinculada)",
+  "settings.voice.invalidFolder": "Elige una carpeta del modelo completa y legible fuera de las descargas de la aplicación.",
   "grokMove.connector.title": "MausBot MCP",
   "chat.draftBlock.title": "Borrador",
   "chat.draftBlock.edited": "Editado",

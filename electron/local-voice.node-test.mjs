@@ -4,7 +4,8 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { mkdirSync, readdirSync } from "node:fs";
+import { mkdirSync, readdirSync, renameSync, symlinkSync } from "node:fs";
+import { createVoiceModels } from "./voice-models.mjs";
 import { createLocalVoice, sweepVoiceFolders } from "./local-voice.mjs";
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
@@ -258,3 +259,53 @@ test("with no model in use the talk shortcut's box is the system recognizer's al
     h.done();
   }
 });
+
+for (const engine of ["whisper", "parakeet"]) {
+  test(`external ${engine} survives restart, stops on a moved folder and unlinks without deleting`, (t) => {
+    const h = harness();
+    t.after(h.done);
+    const dir = join(h.dir, "managed");
+    const folder = join(h.dir, "model");
+    const moved = join(h.dir, "moved");
+    const parts = engine === "whisper" ? ["MelSpectrogram", "AudioEncoder", "TextDecoder"] : ["Preprocessor", "Encoder", "Decoder", "JointDecisionv3"];
+    const metadata = engine === "whisper" ? ["tokenizer.json", "tokenizer_config.json"] : ["parakeet_vocab.json", "config.json"];
+    const models = createVoiceModels({ dir });
+    for (const part of parts) {
+      const component = join(folder, part + ".mlmodelc");
+      mkdirSync(component, { recursive: true });
+      writeFileSync(join(component, "coremldata.bin"), "binary");
+    }
+    assert.equal(models.link(folder), false);
+    for (const name of metadata) writeFileSync(join(folder, name), '{"version":1}');
+    const managedCopy = join(dir, "test-model");
+    renameSync(folder, managedCopy);
+    assert.equal(models.link(managedCopy), false);
+    renameSync(managedCopy, folder);
+    assert.equal(models.link(folder), true);
+    assert.equal(models.inUse().engine, engine);
+    assert.ok(!JSON.stringify(models.state()).includes(folder));
+    renameSync(folder, moved);
+    const restored = createVoiceModels({ dir });
+    const notices = [];
+    const voice = createLocalVoice({ models: restored, supported: () => true, tmpdir: h.dir,
+      helper: { start: assert.fail, stop() {} }, speech: { start: () => notices.push("system") },
+      missingModel: () => notices.push("missing") });
+    assert.equal(restored.inUse(), null);
+    assert.equal(restored.link(join(dir, "unknown")), false);
+    voice.start(h.win, {});
+    assert.deepEqual(notices, ["missing"]);
+    assert.equal(h.win.webContents.sent[0][0], "speech:end");
+    assert.equal(restored.link(moved), true);
+    assert.equal(createVoiceModels({ dir }).inUse().folder, moved);
+    assert.equal(voice.missingExternal(), false);
+    restored.use(null);
+    voice.start(h.win, {});
+    assert.deepEqual(notices, ["missing", "system"]);
+    assert.ok(existsSync(join(moved, metadata[0])));
+    assert.equal(restored.state().external, undefined);
+    if (process.platform !== "win32") {
+      symlinkSync(moved, folder);
+      assert.equal(restored.link(folder), false);
+    }
+  });
+}

@@ -1,4 +1,8 @@
 {
+  "native.voice.folder": "Використовувати папку WhisperKit або Parakeet v3 (Core ML)",
+  "native.voice.missing": "Диктування зупинено. Знову підключіть папку моделі або виберіть інший рушій у голосових налаштуваннях.",
+  "settings.voice.external": "{engine} (пов’язана папка)",
+  "settings.voice.invalidFolder": "Виберіть доступну для читання папку з усіма файлами моделі поза завантаженнями застосунку.",
   "grokMove.connector.title": "MausBot MCP",
   "chat.draftBlock.title": "Чернетка",
   "chat.draftBlock.edited": "Змінено",

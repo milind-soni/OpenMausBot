@@ -28,7 +28,7 @@ export const pointAtMenu = () => pointMenu();
  * the same terms as the talk shortcut: `privacySettings(pane)` opens a System Settings pane, `openExternal(url)` a web
  * link in the person's browser, `systemPreferences` is Electron's.
  */
-export function installTalk({ ipcMain, localOnly, localOrHome, BrowserWindow, appleSpeech, windowsSpeech = false, speech, language = () => "", packaged, devUrl, nativeImage, iconPath, openLink, reveal, log, fetch = globalThis.fetch, t = nativeText.englishText.t,
+export function installTalk({ dialog, ipcMain, localOnly, localOrHome, BrowserWindow, appleSpeech, windowsSpeech = false, speech, language = () => "", packaged, devUrl, nativeImage, iconPath, openLink, reveal, log, fetch = globalThis.fetch, t = nativeText.englishText.t,
   privacySettings = () => false, openExternal = () => {}, systemPreferences = null, platform = process.platform, systemVersion = () => process.getSystemVersion?.() ?? "", resourcesPath = process.resourcesPath, pointerHelper = null, userData = null }) {
   const callPresence = createCallPresence();
   let point = null, voice = null;
@@ -61,7 +61,15 @@ export function installTalk({ ipcMain, localOnly, localOrHome, BrowserWindow, ap
   }) ?? TALK_SHORTCUT_UNAVAILABLE));
   ipcMain.handle("point-and-ask:state", localOnly("point-and-ask:state", () => point?.state() ?? POINT_AND_ASK_UNAVAILABLE));
   ipcMain.handle("point-and-ask:set", localOnly("point-and-ask:set", (_event, change) => point?.set(change?.enabled) ?? POINT_AND_ASK_UNAVAILABLE));
-  ipcMain.handle("local-voice", localOnly("local-voice", (_event, ask) => voice?.act(String(ask?.action ?? ""), typeof ask?.id === "string" ? ask.id : null) ?? null));
+  ipcMain.handle("local-voice", localOnly("local-voice", async (event, ask) => {
+    if (!voice) return null;
+    if (ask?.action !== "link") return voice.act(String(ask?.action ?? ""), typeof ask?.id === "string" ? ask.id : null);
+    const win = windowOf(event.sender);
+    if (!win || !voice.available()) return voice.state();
+    const result = await dialog.showOpenDialog(win, { properties: ["openDirectory"], title: t("native.voice.folder") });
+    if (result.canceled || win.isDestroyed() || !voice?.available()) return voice?.state() ?? null;
+    return voice.link(result.filePaths[0]);
+  }));
   ipcMain.handle("call:active", localOrHome("call:active", (event, active) => {
     callPresence.set(event.sender, active === true);
   }));
@@ -84,7 +92,8 @@ export function installTalk({ ipcMain, localOnly, localOrHome, BrowserWindow, ap
       if (platform === "darwin" && pointerSupported(systemVersion()) && userData) {
         const voiceHelper = createPointerHelper({ spawn, binary: helperPath, args: ["--voice-only"], log,
           onEvent: (event) => voice?.event(event), onStart: () => voice?.helperStarted(), onStop: () => voice?.helperStopped() });
-        voice = createLocalVoice({ models: createVoiceModels({ dir: path.join(userData, "models"), log }), helper: voiceHelper, speech: mic, log, tmpdir: os.tmpdir(), voiceInUse: () => callPresence.active(),
+        voice = createLocalVoice({ missingModel: () => dialog.showErrorBox(t("native.voice.folder"), t("native.voice.missing")),
+          models: createVoiceModels({ dir: path.join(userData, "models"), log }), helper: voiceHelper, speech: mic, log, tmpdir: os.tmpdir(), voiceInUse: () => callPresence.active(),
           supported: () => os.cpus()[0]?.model?.startsWith("Apple") === true, here: () => !remote() && !away() });
       }
       if (platform === "darwin" && pointerSupported(systemVersion())) {

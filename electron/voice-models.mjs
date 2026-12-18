@@ -3,6 +3,7 @@
 // listing. Nothing here downloads on its own: only install() does.
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { externalVoice } from "./external-voice.mjs";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { Readable, Transform } from "node:stream";
@@ -149,6 +150,7 @@ export function createVoiceModels({ dir, fetch = globalThis.fetch, onChange = ()
   const settings = () => {
     try {
       const saved = JSON.parse(readFileSync(settingsFile(), "utf8"));
+      if (saved.external) return { inUse: null, external: saved.external };
       return { inUse: typeof saved.inUse === "string" && voiceModel(saved.inUse) ? saved.inUse : null };
     } catch {
       return { inUse: null };
@@ -160,8 +162,9 @@ export function createVoiceModels({ dir, fetch = globalThis.fetch, onChange = ()
   };
 
   function state() {
-    const { inUse } = settings();
+    const { inUse, external } = settings();
     return {
+      ...(external ? { external: external.engine } : {}),
       inUse: inUse && installed(voiceModel(inUse)) ? inUse : null,
       models: VOICE_MODELS.map((model) => {
         const job = installs.get(model.id);
@@ -206,10 +209,22 @@ export function createVoiceModels({ dir, fetch = globalThis.fetch, onChange = ()
     installed: (id) => Boolean(voiceModel(id) && installed(voiceModel(id))),
     /** Whether the person, or a first use, has ever installed, chosen or deleted a model here. */
     chosen: () => existsSync(settingsFile()),
-    /** The model in use and its folder, if one is installed. */
+    link(folder) {
+      if (installs.size) return false;
+      mkdirSync(dir, { recursive: true });
+      const external = externalVoice(folder, dir);
+      if (!external) return false;
+      save({ external });
+      onChange();
+      return true;
+    },
     inUse() {
-      const { inUse } = state();
-      return inUse ? { ...voiceModel(inUse), folder: path.join(dir, inUse) } : null;
+      const { external, inUse } = settings();
+      if (external) {
+        const ref = externalVoice(external.folder, dir);
+        return ref && ref.engine === external.engine && ref.folder === external.folder ? ref : null;
+      }
+      return inUse && installed(voiceModel(inUse)) ? { ...voiceModel(inUse), folder: path.join(dir, inUse) } : null;
     },
     /** Downloads the model; the promise ends when it is in, cancelled or failed. A cancelled or cut-off download keeps
      * what it fetched, and the next install goes on from there. */
@@ -224,7 +239,8 @@ export function createVoiceModels({ dir, fetch = globalThis.fetch, onChange = ()
         tick: () => { const now = Date.now(); if (now - last > 250) { last = now; onChange(); } } };
       job.promise = run(model, job).then(() => {
         installs.delete(id);
-        if (use || !settings().inUse) save({ ...settings(), inUse: id });
+        const current = settings();
+        if (use || (!current.inUse && !current.external)) save({ inUse: id });
         log(`voice model ${id} installed`);
         onChange();
         return true;
@@ -269,7 +285,7 @@ export function createVoiceModels({ dir, fetch = globalThis.fetch, onChange = ()
     /** `null`: the system's own recognizer for every mic. */
     use(id) {
       if (id !== null && !(voiceModel(id) && installed(voiceModel(id)))) return;
-      save({ ...settings(), inUse: id });
+      save({ inUse: id });
       onChange();
     },
     close() {

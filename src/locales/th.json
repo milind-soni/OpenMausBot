@@ -1,4 +1,8 @@
 {
+  "native.voice.folder": "ใช้โฟลเดอร์ WhisperKit หรือ Parakeet v3 (Core ML)",
+  "native.voice.missing": "หยุดการป้อนตามคำบอกแล้ว เชื่อมต่อโฟลเดอร์โมเดลอีกครั้งหรือเลือกตัวรู้จำอื่นในการตั้งค่าเสียง",
+  "settings.voice.external": "{engine} (โฟลเดอร์ที่เชื่อมโยง)",
+  "settings.voice.invalidFolder": "เลือกโฟลเดอร์โมเดลที่ครบถ้วนและอ่านได้ภายนอกโฟลเดอร์ดาวน์โหลดของแอป",
   "chat.draftBlock.title": "ฉบับร่าง",
   "chat.draftBlock.edited": "แก้ไขแล้ว",
   "chat.draftBlock.copy": "คัดลอก",

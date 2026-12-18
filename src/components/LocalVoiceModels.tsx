@@ -68,7 +68,9 @@ export function LocalVoiceModels({ advanced = false }: { advanced?: boolean }) {
   }
   const inUse = state.models.find((model) => model.id === state.inUse);
   const installed = state.models.filter((model) => model.installed);
+  const linked = state.external && t("settings.voice.external", { engine: state.external === "whisper" ? "WhisperKit" : "Parakeet v3" });
   if (!advanced) {
+    if (linked) return <SettingRow title={t("settings.voice.models")} subtitle={linked}>{null}</SettingRow>;
     const shown = inUse ?? state.models.find((model) => model.installing) ?? state.models.find((model) => model.id === DEFAULT_ID)!;
     return (
       <SettingRow title={t("settings.voice.models")} subtitle={inUse ? t("settings.voice.inUseLine", { name: voiceModelName(inUse.id) }) : t("settings.voice.offLine", { size: storageSize(state.models.find((model) => model.id === DEFAULT_ID)?.bytes ?? 0) })}>
@@ -79,11 +81,15 @@ export function LocalVoiceModels({ advanced = false }: { advanced?: boolean }) {
   return (
     <>
       <SettingRow title={t("settings.voice.engine")} subtitle={t("settings.voice.chooseLine")}>
-        <Select size="sm" className="w-full max-w-[200px]" data-voice-in-use="" aria-label={t("settings.voice.inUseAria")} value={state.inUse ?? SYSTEM}
+        <Select size="sm" className="w-full max-w-[200px]" data-voice-in-use="" aria-label={t("settings.voice.inUseAria")} value={linked ? "external" : state.inUse ?? SYSTEM}
           onChange={(event) => act("use", event.target.value === SYSTEM ? null : event.target.value)}>
+          {linked && <option value="external" disabled>{linked}</option>}
           <option value={SYSTEM}>{t("settings.voice.system")}</option>
           {installed.map((model) => <option key={model.id} value={model.id}>{voiceModelName(model.id)}</option>)}
         </Select>
+      </SettingRow>
+      <SettingRow title={t("native.voice.folder")} message={state.invalidFolder ? <div role="alert" className="text-danger">{t("settings.voice.invalidFolder")}</div> : null}>
+        <button type="button" className="ui-button" disabled={installing} data-voice-link="" onClick={() => act("link")}>{t("computerSharing.chooseFolder")}</button>
       </SettingRow>
       {state.models.map((model) => (
         <SettingRow key={model.id} title={voiceModelName(model.id)} subtitle={detail(model)} tag={model.id === state.inUse ? t("settings.voice.inUse") : undefined}

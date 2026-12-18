@@ -1,4 +1,8 @@
 {
+  "native.voice.folder": "Gunakan folder WhisperKit atau Parakeet v3 (Core ML)",
+  "native.voice.missing": "Dikte berhenti. Hubungkan kembali folder model atau pilih pengenal lain di pengaturan suara.",
+  "settings.voice.external": "{engine} (folder tertaut)",
+  "settings.voice.invalidFolder": "Pilih folder model lengkap yang dapat dibaca di luar unduhan aplikasi.",
   "connectedWorkspaces.localTitle": "Lingkungan di komputer ini",
   "connectedWorkspaces.missing": "tidak ditemukan",
   "connectedWorkspaces.current": "Saat ini",

@@ -1,4 +1,8 @@
 {
+  "native.voice.folder": "WhisperKit 또는 Parakeet v3 Core ML 폴더 사용",
+  "native.voice.missing": "받아쓰기가 중지되었습니다. 모델 폴더를 다시 연결하거나 음성 설정에서 다른 인식 엔진을 선택하세요.",
+  "settings.voice.external": "{engine} (연결된 폴더)",
+  "settings.voice.invalidFolder": "앱 다운로드 경로 밖에서 필요한 파일이 모두 있는 읽기 가능한 모델 폴더를 선택하세요.",
   "grokMove.connector.title": "MausBot MCP",
   "chat.draftBlock.title": "초안",
   "chat.draftBlock.edited": "수정됨",

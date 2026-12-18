@@ -1,4 +1,8 @@
 {
+  "native.voice.folder": "Usar pasta do WhisperKit ou Parakeet v3 (Core ML)",
+  "native.voice.missing": "Ditado interrompido. Reconecte a pasta do modelo ou escolha outro reconhecedor nas configurações de voz.",
+  "settings.voice.external": "{engine} (pasta vinculada)",
+  "settings.voice.invalidFolder": "Escolha uma pasta de modelo completa e legível fora dos downloads do aplicativo.",
   "chat.draftBlock.title": "Rascunho",
   "chat.draftBlock.edited": "Editado",
   "chat.draftBlock.copy": "Copiar",

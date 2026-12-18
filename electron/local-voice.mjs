@@ -35,7 +35,7 @@ export function sweepVoiceFolders(tmpdir, { alive = running, own = process.pid }
  * computer's own app, at home here. `tmpdir`: where a private folder for recordings is made, named for this process
  * so a later run can sweep it (point-main.mjs sweepPictureFolders).
  */
-export function createLocalVoice({ models, helper, speech, supported, here = () => true, voiceInUse = () => false, tmpdir, log = () => {}, setTimer = setTimeout, clearTimer = clearTimeout, pid = process.pid }) {
+export function createLocalVoice({ models, missingModel = () => {}, helper, speech, supported, here = () => true, voiceInUse = () => false, tmpdir, log = () => {}, setTimer = setTimeout, clearTimer = clearTimeout, pid = process.pid }) {
   let jobs = 0, recordings = 0, sessions = 0, idle = null, folder = null, closed = false;
   const waiting = new Map();
   const dictations = new Map();
@@ -90,6 +90,11 @@ export function createLocalVoice({ models, helper, speech, supported, here = () 
     available,
     ref,
     models,
+    missingExternal() {
+      if (!models.state().external || ref()) return false;
+      missingModel();
+      return true;
+    },
     newFile,
     hear,
     /** Loads the model in use ahead of the audio it will hear. */
@@ -175,6 +180,13 @@ export function createLocalVoice({ models, helper, speech, supported, here = () 
       const session = this.dictate(win, options);
       if (session) return session;
       newest.delete(win);
+      if (!options?.endpointMs && models.state().external) {
+        const info = { code: 2, reason: "missing-local-model" };
+        if (typeof win?.transcript === "function") win.end(info);
+        else if (!win.isDestroyed()) pageOf(win).send("speech:end", info);
+        missingModel();
+        return undefined;
+      }
       speech.start(win, options);
       return undefined;
     },
@@ -188,6 +200,11 @@ export function createLocalVoice({ models, helper, speech, supported, here = () 
     busy: () => speech.busy(),
     /** Settings: whether this Mac can run a local model, which one is in use, and each model's state. */
     state: () => ({ available: supported(), ...models.state() }),
+    link(folder) {
+      if (!models.link(folder)) return { ...this.state(), invalidFolder: true };
+      helper.send("voice-unload");
+      return this.state();
+    },
     async act(action, id) {
       if (!available()) return this.state();
       if (action === "install") void models.install(id, { use: true }).catch(() => {});

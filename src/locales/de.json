@@ -1,4 +1,8 @@
 {
+  "native.voice.folder": "WhisperKit- oder Parakeet-v3-Ordner (Core ML) verwenden",
+  "native.voice.missing": "Diktat gestoppt. Verbinde den Modellordner erneut oder wähle in den Spracheinstellungen eine andere Erkennung.",
+  "settings.voice.external": "{engine} (verknüpfter Ordner)",
+  "settings.voice.invalidFolder": "Wähle einen vollständigen, lesbaren Modellordner außerhalb der App-Downloads.",
   "grokMove.connector.title": "MausBot MCP",
   "chat.draftBlock.title": "Entwurf",
   "chat.draftBlock.edited": "Bearbeitet",
