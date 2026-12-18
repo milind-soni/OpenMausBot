@@ -126,7 +126,9 @@ export function createComposioSignIn(options: { now?: () => number; fetchImpl?: 
         cancelResponseBody(res);
         return { state: "waiting", url: current.url };
       }
-      const body = polledSchema.parse(await readBoundedJson(res, SIGN_IN_RESPONSE_MAX_BYTES));
+      const raw = await readBoundedJson(res, SIGN_IN_RESPONSE_MAX_BYTES);
+      if (pending !== current) return pending ? { state: "waiting", url: pending.url } : { state: "none" };
+      const body = polledSchema.parse(raw);
       if (body.status !== "linked") return { state: "waiting", url: current.url };
       pending = null;
       if (!body.api_key?.trim().startsWith("uak_")) return { state: "refused", reason: "Composio linked the sign-in but sent no personal key" };
