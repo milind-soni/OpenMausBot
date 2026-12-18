@@ -19,6 +19,7 @@ export const CHAT_NOTICE = {
   "chat.notice.engineExited": "the process running this turn's AI ended — the turn was stopped",
   "chat.notice.followupInterrupted":
     "Queued follow-up interrupted by restart or restore — it may have already run. Review the result before sending it again.",
+  "chat.notice.steerUnconfirmed": "Delivery unconfirmed. Check the result before sending this again.",
   "chat.notice.usageLimit": "Your {provider} usage limit is used up{detail}. This is {provider}'s limit, not your {app} plan. Wait for it to reset, or switch this bot to another AI.",
   "chat.notice.usageLimitNoPlan": "Your {provider} usage limit is used up{detail}. Wait for it to reset, or switch this bot to another AI.",
   "chat.notice.claudeExtraUsage":

@@ -17,12 +17,13 @@ it("disables closing rows immediately, reverses rapid toggles and skips motion w
     Object.defineProperties(box, { animate: { value: animate }, offsetHeight: { value: 54 } });
     render(false);
     expect(box.hasAttribute("inert")).toBe(true);
-    expect(animate).toHaveBeenCalledOnce();
+    expect(animate).toHaveBeenCalledExactlyOnceWith(expect.any(Array), expect.objectContaining({ fill: "both" }));
     render(true);
     expect(box.hasAttribute("inert")).toBe(false);
     expect(motion.reverse).toHaveBeenCalledOnce();
     flushSync(() => motion.onfinish());
     expect(host.firstElementChild).toBe(box);
+    expect(motion.cancel).toHaveBeenCalledOnce();
     render(false);
     flushSync(() => motion.onfinish());
     expect(host.firstElementChild).toBeNull();
