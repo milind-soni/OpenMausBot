@@ -25,7 +25,7 @@ describe("screen words", () => {
     ["fa", ["ارسال", "ارسال پیام", "حذف", "حذف دائمی", "خرید", "پرداخت", "ثبت سفارش", "انتشار", "اشتراک‌گذاری", "انتقال وجه", "ذخیره نکن", "خالی کردن سطل زباله",
       "تأیید", "تأييد", "حذف كن"]],
     ["ar", ["إرسال", "ارسل", "حذف", "احذف", "حذف نهائي", "اشتر الآن", "ادفع", "إتمام الشراء", "تقديم الطلب", "نشر", "تحويل", "لا تحفظ",
-      "إفراغ سلة المهملات", "تأكيد"]],
+      "إفراغ سلة المهملات", "تأكيد", "امسحه وأرسل الرمز", "واحذف الملف", "فادفع الآن", "حول", "سحب الأموال"]],
   ])("name a final action in %s", (_, labels) => {
     for (const label of labels) expect(namesFinalAction(label), label).toBe(true);
   });
@@ -33,7 +33,7 @@ describe("screen words", () => {
   it("leave everyday labels alone, in many languages", () => {
     for (const label of ["Inbox", "Sent", "Sender", "Deleted Items", "Drafts", "Open", "Save", "Cancel", "OK", "Settings", "PayPal", "Gesendet", "Speichern",
       "Envoyés", "Enregistrer", "Enviados", "Guardar", "Inviati", "Salva", "Wysłane", "Отправленные", "Сохранить", "Надіслані", "Gönderilenler", "Kaydet",
-      "Lưu", "Đăng nhập", "सहेजें", "保存", "受信", "收件箱", "收件匣", "받은 편지함", "보낸 편지함", "저장", "취소", "확인", "열기", "설정", "ذخیره", "لغو", "تنظیمات", "صندوق ورودی", "باز کردن", "حفظ", "إلغاء", "الإعدادات", "البريد الوارد", "فتح", "المسودات", "الرسائل المرسلة",
+      "Lưu", "Đăng nhập", "सहेजें", "保存", "受信", "收件箱", "收件匣", "받은 편지함", "보낸 편지함", "저장", "취소", "확인", "열기", "설정", "ذخیره", "لغو", "تنظیمات", "صندوق ورودی", "باز کردن", "حفظ", "إلغاء", "الإعدادات", "البريد الوارد", "فتح", "المسودات", "الرسائل المرسلة", "حول التطبيق", "معلومات حول OpenMausBot", "اسحب للتحديث", "ورد", "فرد", "تقديم عرض",
       "Terkirim", "Dihapus", "Kotak masuk", "Simpan", "Batal", "Pengaturan", "Draf", "Belinda", "Pesan baru", "Pesan masuk", "Sampah",
       "Riwayat pembelian", "Lihat pesanan", "Riwayat pemesanan", "Tarik untuk memperbarui", "", undefined]) {
       expect(namesFinalAction(label), String(label)).toBe(false);

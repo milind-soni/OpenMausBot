@@ -1,7 +1,9 @@
 /** Words another app shows in the person's own language, for each language this app ships its interface in. A word
  * names a whole word or phrase; `word*` also matches longer words that start with it; `=word` matches only a label that
- * is exactly that. Languages written without spaces match anywhere in the label. */
-export interface LanguageWords { words: readonly string[]; unspaced?: true }
+ * is exactly that. Languages written without spaces match anywhere in the label. `prefixes` are one-letter words a
+ * language writes joined to the next word (Arabic و "and", ف "so"): a word of three or more letters also matches with
+ * one of them in front, so "وأرسل" reads as "أرسل". */
+export interface LanguageWords { words: readonly string[]; unspaced?: true; prefixes?: readonly string[] }
 
 /** Security invariant: steps that press one of these (send, delete, buy, pay, post, submit, order, transfer, publish and
  * their like) are never saved, so that request always goes to the AI. */
@@ -82,11 +84,11 @@ export const FINAL_ACTIONS: Readonly<Record<string, LanguageWords>> = {
     "ذخیره نشود", "ذخیره نکردن", "خرید", "بخر", "پرداخت", "تسویه حساب", "ثبت سفارش", "سفارش دهید", "سفارش بده", "رزرو", "اهدا", "کمک مالی", "اشتراک*",
     "انتشار", "منتشر کن", "منتشر شود", "=پست", "پست کن", "پست کردن", "پاسخ", "ثبت نظر", "ارسال نظر", "ثبت", "تأیید", "تایید", "انتقال", "واریز",
     "برداشت", "بارگذاری", "آپلود", "تصویب", "موافقت", "بازنشانی", "ریست", "خاموش کردن", "خاموش کن", "راه اندازی مجدد", "ری استارت"] },
-  ar: { words: ["إرسال", "ارسال", "أرسل", "ارسل", "الإرسال", "إعادة إرسال", "إعادة الإرسال", "حذف", "احذف", "الحذف", "حذف نهائي", "إزالة", "ازالة", "أزل",
+  ar: { prefixes: ["و", "ف"], words: ["إرسال", "ارسال", "أرسل", "ارسل", "الإرسال", "إعادة إرسال", "إعادة الإرسال", "حذف", "احذف", "الحذف", "حذف نهائي", "إزالة", "ازالة", "أزل",
     "تجاهل", "إفراغ سلة المهملات", "نقل إلى سلة المهملات", "نقل إلى المهملات", "عدم الحفظ", "لا تحفظ", "شراء", "اشتر", "اشتري", "الشراء", "اشتر الآن",
     "إتمام الشراء", "دفع", "ادفع", "الدفع", "إتمام الدفع", "تقديم الطلب", "إتمام الطلب", "اطلب", "اطلب الآن", "حجز", "احجز", "احجز الآن", "تبرع", "اشتراك",
-    "اشترك", "إلغاء الاشتراك", "نشر", "انشر", "مشاركة", "شارك", "رد", "الرد", "تعليق", "علق", "تقديم", "قدم", "إرسال الطلب", "تأكيد", "أكد", "تحويل", "حول",
-    "تحويل الأموال", "سحب", "اسحب", "رفع", "ارفع", "موافقة", "وافق", "اعتماد", "إلغاء التثبيت", "إعادة تعيين", "إعادة الضبط", "إيقاف التشغيل",
+    "اشترك", "إلغاء الاشتراك", "نشر", "انشر", "مشاركة", "شارك", "رد", "الرد", "تعليق", "علق", "=تقديم", "إرسال الطلب", "تأكيد", "أكد", "تحويل", "=حول",
+    "تحويل الأموال", "سحب الأموال", "سحب الرصيد", "اسحب الأموال", "رفع", "ارفع", "موافقة", "وافق", "اعتماد", "إلغاء التثبيت", "إعادة تعيين", "إعادة الضبط", "إيقاف التشغيل",
     "إعادة التشغيل"] },
 };
 
@@ -137,12 +139,14 @@ function matcher(table: Readonly<Record<string, LanguageWords>>): (text: string 
   const whole: string[] = [];
   const starts: string[] = [];
   const inside: string[] = [];
-  for (const { words, unspaced } of Object.values(table)) {
+  for (const { words, unspaced, prefixes } of Object.values(table)) {
+    const joined = prefixes?.length ? `(?:${prefixes.map((prefix) => escaped(fold(prefix))).join("|")})?` : "";
+    const withPrefix = (folded: string) => (joined && [...folded.replace(/\s/g, "")].length >= 3 ? joined : "") + escaped(folded);
     for (const word of words) {
       if (word.startsWith("=")) exact.add(fold(word.slice(1)));
       else if (unspaced) inside.push(escaped(fold(word)));
-      else if (word.endsWith("*")) starts.push(escaped(fold(word.slice(0, -1))));
-      else whole.push(escaped(fold(word)));
+      else if (word.endsWith("*")) starts.push(withPrefix(fold(word.slice(0, -1))));
+      else whole.push(withPrefix(fold(word)));
     }
   }
   const pattern = new RegExp([
