@@ -109,6 +109,10 @@ export function isWritableLocation(loc: FinderLocation): boolean {
     || base.kind === "device";
 }
 
+function isScopedOrigin(origin: WorkspaceSkillItem["origin"]): boolean {
+  return origin === "workspace" || origin === "linked" || origin === "library";
+}
+
 export function skillsForLocation(
   loc: FinderLocation,
   snapshot: WorkspaceSkillsSnapshot,
@@ -118,10 +122,10 @@ export function skillsForLocation(
     case "root":
       return [];
     case "all-bots":
-      return snapshot.skills.filter((s) => (s.origin === "workspace" || s.origin === "linked") && s.scope.allBots);
+      return snapshot.skills.filter((s) => isScopedOrigin(s.origin) && s.scope.allBots);
     case "department":
       return snapshot.skills.filter((s) =>
-        (s.origin === "workspace" || s.origin === "linked")
+        isScopedOrigin(s.origin)
         && (s.scope.departments.includes(loc.department) || s.scope.allBots),
       );
     case "bot": {
@@ -130,13 +134,13 @@ export function skillsForLocation(
       const botDevices = (snapshot.devices ?? []).filter((d) => d.botIds.includes(bot.id)).map((d) => d.id);
       return snapshot.skills.filter((s) => {
         if (s.origin === "bot") return s.containerId === bot.id;
-        if (s.origin === "workspace" || s.origin === "linked") return skillInScopeForBot(s.scope, bot, botDevices);
+        if (isScopedOrigin(s.origin)) return skillInScopeForBot(s.scope, bot, botDevices);
         return false;
       });
     }
     case "device":
       return snapshot.skills.filter((s) =>
-        (s.origin === "workspace" || s.origin === "linked")
+        isScopedOrigin(s.origin)
         && (Boolean(s.scope.devices?.includes(loc.deviceId)) || s.scope.allBots),
       );
     case "computer":
@@ -154,10 +158,10 @@ export function directCountForLocation(
   bots: readonly FinderBotSummary[],
 ): number {
   if (loc.kind === "department") {
-    return snapshot.skills.filter((s) => (s.origin === "workspace" || s.origin === "linked") && s.scope.departments.includes(loc.department)).length;
+    return snapshot.skills.filter((s) => isScopedOrigin(s.origin) && s.scope.departments.includes(loc.department)).length;
   }
   if (loc.kind === "device") {
-    return snapshot.skills.filter((s) => (s.origin === "workspace" || s.origin === "linked") && Boolean(s.scope.devices?.includes(loc.deviceId))).length;
+    return snapshot.skills.filter((s) => isScopedOrigin(s.origin) && Boolean(s.scope.devices?.includes(loc.deviceId))).length;
   }
   return skillsForLocation(loc, snapshot, bots).length;
 }
