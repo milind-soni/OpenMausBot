@@ -658,6 +658,8 @@ export interface OptionCardData extends WaitCardField, ComputerAskField, AccessR
   allowKey?: string;
   /** the provider can remember an allow for the rest of its session. */
   allowSession?: boolean;
+  /** the harness can remember an allow for this single active turn only. */
+  allowTurn?: boolean;
   /** Exact native command offered for an owner/admin to remember. */
   commandAllowlist?: CommandAllowlistCandidate;
   /** Local actions never share remembered grants with cloud/tool approvals. */

@@ -891,6 +891,8 @@
   "approval.alwaysCode": "Si permites siempre {tool}, este bot podrá ejecutar otro código que modifique tus aplicaciones.",
   "approval.action.allowSession": "Permitir en esta sesión",
   "approval.action.alwaysAllowSessionHint": "El proveedor deja de preguntar por esta acción hasta que termine la sesión",
+  "approval.action.allowTurn": "Permitir para esta solicitud",
+  "approval.action.allowTurnHint": "Permite esta herramienta hasta que termine el turno actual; no se guarda nada",
   "approval.action.alwaysAllowCommand": "Permitir siempre este comando",
   "approval.action.alwaysAllowCommandHint": "Recordar este comando exacto para este bot y proveedor en {cwd}, incluidos otros hilos que usen esa carpeta",
   "commandAllowlist.title": "Lista de comandos permitidos",

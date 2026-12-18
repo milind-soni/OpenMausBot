@@ -1348,6 +1348,8 @@
   "approval.alwaysCode": "Se consenti sempre {tool}, questo bot potrà eseguire altro codice in grado di modificare le tue app.",
   "approval.action.allowSession": "Consenti in questa sessione",
   "approval.action.alwaysAllowSessionHint": "Il provider smette di chiedere di questa azione fino alla fine della sessione",
+  "approval.action.allowTurn": "Consenti per questa richiesta",
+  "approval.action.allowTurnHint": "Consente questo strumento fino al termine del turno corrente; non viene salvato nulla",
   "approval.action.alwaysAllowCommand": "Consenti sempre questo comando",
   "approval.action.alwaysAllowCommandHint": "Ricorda questo comando esatto per questo bot e questo provider in {cwd}, anche nelle altre conversazioni che usano quella cartella",
   "commandAllowlist.title": "Elenco dei comandi consentiti",

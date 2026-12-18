@@ -1337,6 +1337,8 @@
   "approval.alwaysCode": "با اجازهٔ همیشگی به {tool}، این ربات می‌تواند کدهای دیگری را هم اجرا کند که برنامه‌هایتان را تغییر می‌دهند.",
   "approval.action.allowSession": "اجازه برای این جلسه",
   "approval.action.alwaysAllowSessionHint": "ارائه‌دهنده تا پایان جلسه درباره این اقدام نمی‌پرسد",
+  "approval.action.allowTurn": "اجازه برای این درخواست",
+  "approval.action.allowTurnHint": "این ابزار را تا پایان نوبت فعلی مجاز کن؛ چیزی ذخیره نمی‌شود",
   "approval.action.alwaysAllowCommand": "همیشه این دستور را اجازه بده",
   "approval.action.alwaysAllowCommandHint": "این دستور دقیق را برای این ربات و ارائه‌دهنده در {cwd} به خاطر بسپار، از جمله رشته‌های دیگر که از آن پوشه استفاده می‌کنند",
   "commandAllowlist.title": "فهرست مجاز دستورات",

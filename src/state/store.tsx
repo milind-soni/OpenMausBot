@@ -97,6 +97,7 @@ export interface OptionCardData extends Pick<WireOptionCard, "fixedOptions" | "l
   heldCode?: string;
   allowKey?: string;
   allowSession?: boolean;
+  allowTurn?: boolean;
   commandAllowlist?: { command: string; cwd: string; providerInstanceId: string };
   approvalScope?: "local-computer";
   autoApplied?: boolean;
@@ -668,6 +669,7 @@ export type Action =
       alwaysAllow?: { botId: string; key: string };
       always?: boolean;
       rememberCommand?: boolean;
+      allowTurn?: boolean;
       onError?: (message: string) => void;
     } & SkillDecisions)
   | { type: "newTask"; botId: string; projectId?: string; cwd?: string; onCreated?: () => void; onError?: (message: string) => void; blankChat?: number }
@@ -2360,6 +2362,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 ...skillDecisionFields(action),
                 always: action.always,
                 rememberCommand: action.rememberCommand,
+                allowTurn: action.allowTurn,
               }),
             });
           void waitForExecutionSettings(executionBotsBeforeAction, action.threadId)

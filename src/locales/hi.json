@@ -4935,5 +4935,7 @@
   "native.point.stopRecording": "रोकें",
   "point.chip.area": "एक हिस्सा",
   "handoff.captchaWarning": "अगर साइट ऐक्सेस रोक देती है, तो दोबारा कोशिश न करें। इस नेटवर्क के दूसरे डिवाइस भी प्रभावित हो सकते हैं।",
-  "native.menu.pointAt": "किसी चीज़ की ओर इशारा करें"
+  "native.menu.pointAt": "किसी चीज़ की ओर इशारा करें",
+  "approval.action.allowTurn": "इस अनुरोध के लिए अनुमति दें",
+  "approval.action.allowTurnHint": "मौजूदा टर्न पूरा होने तक इस टूल को अनुमति दें; कुछ भी सेव नहीं होगा"
 }

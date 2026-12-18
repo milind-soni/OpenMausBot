@@ -1254,6 +1254,8 @@
   "approval.alwaysCode": "一律允許 {tool} 後，此機器人也能執行可能變更你應用程式的其他程式碼。",
   "approval.action.allowSession": "本次工作階段允許",
   "approval.action.alwaysAllowSessionHint": "在工作階段結束前，供應商不會再詢問這個動作。",
+  "approval.action.allowTurn": "本次請求允許",
+  "approval.action.allowTurnHint": "僅在目前輪次結束前允許此工具；不會儲存",
   "approval.action.alwaysAllowCommand": "一律允許這個指令",
   "approval.action.alwaysAllowCommandHint": "針對此機器人與供應商，在 {cwd} 中記住這個完全相符的指令，也適用於使用該資料夾的其他對話",
   "commandAllowlist.title": "允許的指令",

@@ -1587,6 +1587,8 @@
   "approval.alwaysCode": "Always allowing {tool} also lets this bot run different code that can change your apps.",
   "approval.action.allowSession": "Allow for this session",
   "approval.action.alwaysAllowSessionHint": "The provider stops asking about this action until the session ends",
+  "approval.action.allowTurn": "Allow for this request",
+  "approval.action.allowTurnHint": "Allow this tool until the current turn finishes; nothing is saved",
   "approval.action.alwaysAllowCommand": "Always allow this command",
   "approval.action.alwaysAllowCommandHint": "Remember this exact command for this bot and provider in {cwd}, including other threads using that folder",
   "commandAllowlist.title": "Command allowlist",

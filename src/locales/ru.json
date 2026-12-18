@@ -986,6 +986,8 @@
   "approval.alwaysCode": "Если всегда разрешать {tool}, бот сможет запускать и другой код, который может изменять ваши приложения.",
   "approval.action.allowSession": "Разрешить в этом сеансе",
   "approval.action.alwaysAllowSessionHint": "Провайдер перестанет запрашивать подтверждение этого действия до конца сеанса",
+  "approval.action.allowTurn": "Разрешить для этого запроса",
+  "approval.action.allowTurnHint": "Разрешить этот инструмент до конца текущего хода; ничего не сохраняется",
   "approval.action.alwaysAllowCommand": "Всегда разрешать эту команду",
   "approval.action.alwaysAllowCommandHint": "Сохраняет эту точную команду для этого бота и провайдера в {cwd}, включая другие ветки, использующие эту папку",
   "commandAllowlist.title": "Список разрешённых команд",
