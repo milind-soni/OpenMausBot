@@ -4,6 +4,8 @@
  * or the server of the person's own a frozen copy goes back to (absent for My Cloud). */
 export type HomeView = { name?: string } & (
   | { screen: "opening" | "waking" | "moving" }
+  /** My Cloud sleeps and nobody asked for it just now: the person wakes it from here. */
+  | { screen: "asleep" }
   /** The Admin is setting it up (or a brand-new one's name isn't found yet, at `checking`): the step it reports. */
   | { screen: "setup"; step?: import("./cloud-home.mjs").CloudSetupStep; slow?: true }
   /** `network`: My Cloud's page has failed to connect from this computer to its address (`host`) for about a minute while the
