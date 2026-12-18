@@ -66,7 +66,7 @@ export function createComputerCallGate<T extends { threadId: string; generation:
           if (signal?.aborted || now > deadline || now - askedAt - startupMs > COMPUTER_CALL_ACT_WITHIN_MS) {
             return { held: true, helpOpen, blockedReason: computerGateAnswers.waited(owner) };
           }
-          return startupMs ? { held: false, helpOpen, startupMs } : { held: false, helpOpen };
+          return { held: false, helpOpen, ...(lazyClaim?.localVm ? { takeSequence: tookFrom } : {}), ...(startupMs ? { startupMs } : {}) };
         }
       }
       if (Date.now() >= deadline || signal?.aborted || !internalCapabilityIsActive(internalCapability)) return held;

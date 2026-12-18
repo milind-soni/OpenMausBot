@@ -52,6 +52,7 @@ export const CONTROL_TURN_ENDED =
   "Retrying will not help: stop calling the computer tools now and end your turn. The computer can be used again in a new turn.";
 
 export interface ControlState {
+  takeSequence?: number;
   startupMs?: number;
   held: boolean;
   helpOpen: boolean;
@@ -108,6 +109,7 @@ export function createControlClient(options?: {
       }
       // Too large, cut off or not JSON reads as no answer: the check fails closed.
       const body = await readBoundedJson(res, MAX_CONTROL_RESPONSE_BYTES).catch(() => null) as {
+        takeSequence?: unknown;
         startupMs?: unknown;
         held?: unknown;
         helpOpen?: unknown;
@@ -117,6 +119,7 @@ export function createControlClient(options?: {
       if (typeof body?.held !== "boolean" || typeof body?.helpOpen !== "boolean") return UNCONFIRMED;
       return {
         held: body.held,
+        ...(typeof body.takeSequence === "number" && Number.isSafeInteger(body.takeSequence) ? { takeSequence: body.takeSequence } : {}),
         ...(typeof body.startupMs === "number" && Number.isSafeInteger(body.startupMs) && body.startupMs > 0 && body.startupMs <= CONTROL_WAIT_MS ? { startupMs: body.startupMs } : {}),
         helpOpen: body.helpOpen,
         ...(body.reason === "person" ? { reason: "person" as const } : {}),
