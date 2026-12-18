@@ -1,8 +1,6 @@
 {
-  "native.voice.folder": "WhisperKit या Parakeet v3 का Core ML फ़ोल्डर इस्तेमाल करें",
-  "native.voice.missing": "डिक्टेशन रुक गया। सेटिंग में एडवांस्ड मोड चालू करें। फिर वॉइस में मॉडल का फ़ोल्डर दोबारा जोड़ें या कोई दूसरा पहचान इंजन चुनें।",
+  "native.voice.missing": "डिक्टेशन रुक गया। सेटिंग में एडवांस्ड मोड चालू करें। फिर वॉइस में कोई दूसरा पहचान इंजन चुनें।",
   "settings.voice.external": "{engine} (लिंक किया गया फ़ोल्डर)",
-  "settings.voice.invalidFolder": "ऐप के डाउनलोड से बाहर मॉडल का पूरा फ़ोल्डर चुनें जिसे ऐप पढ़ सके।",
   "grokMove.connector.title": "MausBot MCP",
   "chat.draftBlock.title": "ड्राफ़्ट",
   "chat.draftBlock.edited": "बदला गया",

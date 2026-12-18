@@ -27,11 +27,10 @@ export interface VoiceState {
   /** The installed model, or null for a linked folder or the system recognizer. */
   inUse: VoiceModelView["id"] | null;
   models: VoiceModelView[];
-  external?: "whisper" | "parakeet";
-  invalidFolder?: boolean;
+  external?: "whisper" | "parakeet" | "unknown";
 }
 
-export type VoiceAction = "link" | "state" | "install" | "cancel" | "remove" | "use";
+export type VoiceAction = "state" | "install" | "cancel" | "remove" | "use";
 
 /** `window.ogb.pointAndAsk` on this Mac app's own page. */
 export interface PointAndAskBridge {

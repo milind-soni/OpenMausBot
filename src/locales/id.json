@@ -1,8 +1,6 @@
 {
-  "native.voice.folder": "Gunakan folder WhisperKit atau Parakeet v3 (Core ML)",
-  "native.voice.missing": "Dikte berhenti. Aktifkan mode lanjutan di Pengaturan. Lalu buka Suara untuk menghubungkan kembali folder model atau memilih pengenal lain.",
+  "native.voice.missing": "Dikte berhenti. Aktifkan mode lanjutan di Pengaturan. Lalu buka Suara untuk memilih pengenal lain.",
   "settings.voice.external": "{engine} (folder tertaut)",
-  "settings.voice.invalidFolder": "Pilih folder model lengkap yang dapat dibaca di luar unduhan aplikasi.",
   "connectedWorkspaces.localTitle": "Lingkungan di komputer ini",
   "connectedWorkspaces.missing": "tidak ditemukan",
   "connectedWorkspaces.current": "Saat ini",

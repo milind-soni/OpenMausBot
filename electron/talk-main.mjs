@@ -46,7 +46,8 @@ export function installTalk({ dialog, ipcMain, localOnly, localOrHome, BrowserWi
     // The app's language setting picks what Windows listens for; a page never names it.
     const { language: _page, ...asked } = options ?? {};
     const chosen = language();
-    return (voice ?? speech).start(win, chosen ? { ...asked, language: chosen } : asked);
+    const request = chosen ? { ...asked, language: chosen } : asked;
+    return voice ? voice.start(win, request, callPresence.has(event.sender)) : speech.start(win, request);
   }));
   ipcMain.handle("speech:stop", localOnly("speech:stop", (event) => {
     if (nativeSpeech) (voice ?? speech).stop(windowOf(event.sender));
@@ -61,15 +62,7 @@ export function installTalk({ dialog, ipcMain, localOnly, localOrHome, BrowserWi
   }) ?? TALK_SHORTCUT_UNAVAILABLE));
   ipcMain.handle("point-and-ask:state", localOnly("point-and-ask:state", () => point?.state() ?? POINT_AND_ASK_UNAVAILABLE));
   ipcMain.handle("point-and-ask:set", localOnly("point-and-ask:set", (_event, change) => point?.set(change?.enabled) ?? POINT_AND_ASK_UNAVAILABLE));
-  ipcMain.handle("local-voice", localOnly("local-voice", async (event, ask) => {
-    if (!voice) return null;
-    if (ask?.action !== "link") return voice.act(String(ask?.action ?? ""), typeof ask?.id === "string" ? ask.id : null);
-    const win = windowOf(event.sender);
-    if (!win || !voice.available()) return voice.state();
-    const result = await dialog.showOpenDialog(win, { properties: ["openDirectory"], title: t("native.voice.folder") });
-    if (result.canceled || win.isDestroyed() || !voice?.available()) return voice?.state() ?? null;
-    return voice.link(result.filePaths[0]);
-  }));
+  ipcMain.handle("local-voice", localOnly("local-voice", (_event, ask) => voice?.act(String(ask?.action ?? ""), typeof ask?.id === "string" ? ask.id : null) ?? null));
   ipcMain.handle("call:active", localOrHome("call:active", (event, active) => {
     callPresence.set(event.sender, active === true);
   }));
@@ -89,12 +82,13 @@ export function installTalk({ dialog, ipcMain, localOnly, localOrHome, BrowserWi
       const helperPath = pointerHelper ?? pointerHelperPath({ packaged, resourcesPath, build: developmentPointerHelper });
       // Development only, with holds simulated: recordings are copies of an audio file and the mic is never opened.
       const mic = !packaged && process.env.OMB_POINT_SIMULATED === "1" && process.env.OMB_POINT_VOICE_FILE ? fileRecorder(process.env.OMB_POINT_VOICE_FILE, speech) : speech;
-      if (platform === "darwin" && pointerSupported(systemVersion()) && userData) {
+      if (platform === "darwin" && userData) {
+        const canLoad = pointerSupported(systemVersion());
         const voiceHelper = createPointerHelper({ spawn, binary: helperPath, args: ["--voice-only"], log,
           onEvent: (event) => voice?.event(event), onStart: () => voice?.helperStarted(), onStop: () => voice?.helperStopped() });
-        voice = createLocalVoice({ missingModel: () => dialog.showErrorBox(t("native.voice.folder"), t("native.voice.missing")),
+        voice = createLocalVoice({ missingModel: () => dialog.showErrorBox(t("settings.voice.models"), t("native.voice.missing")),
           models: createVoiceModels({ dir: path.join(userData, "models"), log }), helper: voiceHelper, speech: mic, log, tmpdir: os.tmpdir(), voiceInUse: () => callPresence.active(),
-          supported: () => os.cpus()[0]?.model?.startsWith("Apple") === true, here: () => !remote() && !away() });
+          supported: () => canLoad && os.cpus()[0]?.model?.startsWith("Apple") === true, here: () => !remote() && !away() });
       }
       if (platform === "darwin" && pointerSupported(systemVersion())) {
         try {

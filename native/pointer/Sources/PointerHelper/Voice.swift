@@ -65,35 +65,34 @@ final class Voice {
     private func engine(for ref: VoiceModelRef) async throws -> SpeechEngine {
         if let engine, loaded == ref { return engine }
         if let loading, loading.ref == ref { return try await loading.task.value }
-        unload()
-        let began = Date()
+        engine = nil
+        loaded = nil
         let task = Task { () throws -> SpeechEngine in
             Pipe.send(.voice(.model(id: ref.id, state: .loading)))
+            let began = Date()
             let made = SpeechEngines.make(ref.engine)
             try await made.load(folder: URL(fileURLWithPath: ref.folder, isDirectory: true))
+            Pipe.send(.voice(.model(id: ref.id, state: .ready(ms: Int(Date().timeIntervalSince(began) * 1000)))))
             return made
         }
         loading = (ref, task)
         do {
             let made = try await task.value
-            if loading?.task == task {
-                Pipe.send(.voice(.model(id: ref.id, state: .ready(ms: Int(Date().timeIntervalSince(began) * 1000)))))
+            if loading?.ref == ref {
                 engine = made
                 loaded = ref
                 loading = nil
-                keepAwhile()
             }
+            keepAwhile()
             return made
         } catch {
-            guard loading?.task == task else { throw error }
-            loading = nil
+            if loading?.ref == ref { loading = nil }
             Pipe.send(.voice(.model(id: ref.id, state: .failed("load-failed"))))
             throw error
         }
     }
 
     private func keepAwhile() {
-        guard engine != nil, loading == nil else { return }
         idle?.cancel()
         let item = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.unload() } }
         idle = item
@@ -103,7 +102,6 @@ final class Voice {
     private func unload() {
         idle?.cancel()
         idle = nil
-        loading = nil
         engine = nil
         loaded = nil
     }

@@ -1,8 +1,6 @@
 {
-  "native.voice.folder": "Использовать папку WhisperKit или Parakeet v3 (Core ML)",
-  "native.voice.missing": "Диктовка остановлена. Включите расширенный режим в настройках. Затем в настройках голоса подключите папку модели заново или выберите другой движок распознавания.",
+  "native.voice.missing": "Диктовка остановлена. Включите расширенный режим в настройках. Затем в настройках голоса выберите другой движок распознавания.",
   "settings.voice.external": "{engine} (связанная папка)",
-  "settings.voice.invalidFolder": "Выберите доступную для чтения папку со всеми файлами модели вне загрузок приложения.",
   "grokMove.connector.title": "MausBot MCP",
   "chat.draftBlock.title": "Черновик",
   "chat.draftBlock.edited": "Изменено",

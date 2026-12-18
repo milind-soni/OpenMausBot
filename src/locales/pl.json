@@ -1,8 +1,6 @@
 {
-  "native.voice.folder": "Użyj folderu WhisperKit lub Parakeet v3 (Core ML)",
-  "native.voice.missing": "Dyktowanie zatrzymane. Włącz tryb zaawansowany w ustawieniach. Następnie w ustawieniach głosu ponownie połącz folder modelu lub wybierz inny silnik rozpoznawania mowy.",
+  "native.voice.missing": "Dyktowanie zatrzymane. Włącz tryb zaawansowany w ustawieniach. Następnie w ustawieniach głosu wybierz inny silnik rozpoznawania mowy.",
   "settings.voice.external": "{engine} (połączony folder)",
-  "settings.voice.invalidFolder": "Wybierz kompletny i czytelny folder modelu poza plikami pobranymi przez aplikację.",
   "grokMove.connector.title": "MausBot MCP",
   "chat.draftBlock.title": "Szkic",
   "chat.draftBlock.edited": "Edytowano",

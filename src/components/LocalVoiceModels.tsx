@@ -68,7 +68,7 @@ export function LocalVoiceModels({ advanced = false }: { advanced?: boolean }) {
   }
   const inUse = state.models.find((model) => model.id === state.inUse);
   const installed = state.models.filter((model) => model.installed);
-  const linked = state.external && t("settings.voice.external", { engine: state.external === "whisper" ? "WhisperKit" : "Parakeet v3" });
+  const linked = state.external === "unknown" ? t("settings.voice.unavailable") : state.external && t("settings.voice.external", { engine: state.external === "whisper" ? "WhisperKit" : "Parakeet v3" });
   if (!advanced) {
     if (linked) return <SettingRow title={t("settings.voice.models")} subtitle={linked}>{null}</SettingRow>;
     const shown = inUse ?? state.models.find((model) => model.installing) ?? state.models.find((model) => model.id === DEFAULT_ID)!;
@@ -87,9 +87,6 @@ export function LocalVoiceModels({ advanced = false }: { advanced?: boolean }) {
           <option value={SYSTEM}>{t("settings.voice.system")}</option>
           {installed.map((model) => <option key={model.id} value={model.id}>{voiceModelName(model.id)}</option>)}
         </Select>
-      </SettingRow>
-      <SettingRow title={t("native.voice.folder")} message={state.invalidFolder ? <div role="alert" className="text-danger">{t("settings.voice.invalidFolder")}</div> : null}>
-        <button type="button" className="ui-button" disabled={installing} data-voice-link="" onClick={() => act("link")}>{t("computerSharing.chooseFolder")}</button>
       </SettingRow>
       {state.models.map((model) => (
         <SettingRow key={model.id} title={voiceModelName(model.id)} subtitle={detail(model)} tag={model.id === state.inUse ? t("settings.voice.inUse") : undefined}

@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { mkdirSync, realpathSync, readdirSync, renameSync, symlinkSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { createVoiceModels } from "./voice-models.mjs";
 import { createLocalVoice, sweepVoiceFolders } from "./local-voice.mjs";
 
@@ -261,64 +261,64 @@ test("with no model in use the talk shortcut's box is the system recognizer's al
 });
 
 for (const engine of ["whisper", "parakeet"]) {
-  test(`external ${engine} survives restart, stops on a moved folder and unlinks without deleting`, (t) => {
+  test(`compatibility reader preserves ${engine} across settings writes and blocks capture until an explicit switch`, async t => {
     const h = harness();
     t.after(h.done);
     const dir = join(h.dir, "managed");
-    const folder = join(h.dir, "model");
-    const moved = join(h.dir, "moved");
-    const parts = engine === "whisper" ? ["MelSpectrogram", "AudioEncoder", "TextDecoder"] : ["Preprocessor", "Encoder", "Decoder", "JointDecisionv3"];
-    const metadata = engine === "whisper" ? ["tokenizer.json", "tokenizer_config.json"] : ["parakeet_vocab.json", "config.json"];
+    const folder = join(h.dir, "external");
+    mkdirSync(dir);
+    mkdirSync(folder);
+    const marker = join(folder, "untouched");
+    writeFileSync(marker, "fixture");
+    const selected = { external: { engine, folder } };
+    const file = join(dir, "voice.json");
+    writeFileSync(file, JSON.stringify(selected));
     const models = createVoiceModels({ dir });
-    for (const part of parts) {
-      const component = join(folder, part + ".mlmodelc");
-      mkdirSync(component, { recursive: true });
-      writeFileSync(join(component, "coremldata.bin"), "binary");
-    }
-    assert.equal(models.link(folder), false);
-    for (const name of metadata) writeFileSync(join(folder, name), '{"version":1}');
-    const managedCopy = join(dir, "test-model");
-    renameSync(folder, managedCopy);
-    assert.equal(models.link(managedCopy), false);
-    renameSync(managedCopy, folder);
-    assert.equal(models.link(folder), true);
-    assert.equal(models.inUse().engine, engine);
+    assert.equal(models.state().external, engine);
     assert.ok(!JSON.stringify(models.state()).includes(folder));
-    renameSync(folder, moved);
+    await models.cancel("whisper-base");
+    await models.remove("parakeet-v3");
+    assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), selected);
     const restored = createVoiceModels({ dir });
     const notices = [];
-    const voice = createLocalVoice({ models: restored, supported: () => true, tmpdir: h.dir,
-      helper: { start: assert.fail, stop() {} }, speech: { start: () => notices.push("system") },
-      missingModel: () => notices.push("missing") });
-    assert.equal(restored.inUse(), null);
-    assert.equal(restored.link(join(dir, "unknown")), false);
-    voice.start(h.win, {});
-    assert.deepEqual(notices, ["missing"]);
-    assert.equal(h.win.webContents.sent[0][0], "speech:end");
-    assert.equal(restored.link(moved), true);
-    assert.equal(createVoiceModels({ dir }).inUse().folder, realpathSync(moved));
     let here = true;
-    const away = createLocalVoice({ models: restored, supported: () => true, tmpdir: h.dir,
-      here: () => here, speech: { start: assert.fail }, missingModel: () => notices.push("missing") });
-    assert.ok(away.ref());
-    here = false;
-    away.start(h.win, {});
-    assert.deepEqual(h.win.webContents.sent.at(-1), ["speech:end", { code: 1, reason: "desktop-unavailable" }]);
-    assert.equal(away.missingExternal(), true);
-    assert.deepEqual(notices, ["missing"]);
-    const busy = createLocalVoice({ models: restored, supported: () => true, tmpdir: h.dir,
-      voiceInUse: () => true, speech: { start: () => notices.push("call") }, missingModel: assert.fail });
-    busy.start(h.win, {});
-    assert.equal(notices.pop(), "call");
-    assert.equal(voice.missingExternal(), false);
-    restored.use(null);
-    voice.start(h.win, {});
-    assert.deepEqual(notices, ["missing", "system"]);
-    assert.ok(existsSync(join(moved, metadata[0])));
-    assert.equal(restored.state().external, undefined);
-    if (process.platform !== "win32") {
-      symlinkSync(moved, folder);
-      assert.equal(restored.link(folder), false);
+    const voice = createLocalVoice({ models: restored, supported: () => true, here: () => here, tmpdir: h.dir,
+      helper: { start: assert.fail, stop() {} }, speech: { start: () => notices.push("system"), stop: owner => notices.push(owner) },
+      missingModel: () => notices.push("missing") });
+    assert.equal(voice.ref(), null);
+    assert.equal(voice.missingExternal(), true);
+    for (const options of [{}, { endpointMs: 900 }]) {
+      notices.length = 0;
+      voice.start(h.win, options);
+      assert.deepEqual(notices, [h.win, "missing"]);
+      assert.deepEqual(h.win.webContents.sent.at(-1), ["speech:end", { code: 2, reason: "missing-local-model" }]);
     }
+    here = false;
+    voice.start(h.win, {});
+    assert.deepEqual(h.win.webContents.sent.at(-1), ["speech:end", { code: 1, reason: "desktop-unavailable" }]);
+    here = true;
+    notices.length = 0;
+    voice.start(h.win, {}, true);
+    voice.start(h.win, { endpointMs: 800 }, true);
+    assert.deepEqual(notices, ["system", "system"]);
+    assert.equal(typeof models.link, "undefined");
+    assert.equal(typeof voice.link, "undefined");
+    restored.use(null);
+    assert.equal(createVoiceModels({ dir }).state().external, undefined);
+    voice.start(h.win, {});
+    assert.equal(notices.length, 3);
+    assert.ok(existsSync(marker));
   });
 }
+
+test("refusing a replacement stops the recording owned by that page", t => {
+  const h = harness();
+  t.after(h.done);
+  h.voice.start(h.win, {});
+  const owner = h.started[0].owner;
+  h.voice.models.inUse = () => null;
+  h.voice.models.state = () => ({ external: "whisper", inUse: null, models: [] });
+  h.voice.start(h.win, {});
+  assert.deepEqual(h.stopped, [owner]);
+  assert.equal(h.started.length, 1);
+});

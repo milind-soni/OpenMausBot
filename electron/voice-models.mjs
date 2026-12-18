@@ -3,7 +3,6 @@
 // listing. Nothing here downloads on its own: only install() does.
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { externalVoice } from "./external-voice.mjs";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { Readable, Transform } from "node:stream";
@@ -150,7 +149,7 @@ export function createVoiceModels({ dir, fetch = globalThis.fetch, onChange = ()
   const settings = () => {
     try {
       const saved = JSON.parse(readFileSync(settingsFile(), "utf8"));
-      if (saved.external) return { inUse: null, external: saved.external };
+      if (saved.external) return { external: saved.external };
       return { inUse: typeof saved.inUse === "string" && voiceModel(saved.inUse) ? saved.inUse : null };
     } catch {
       return { inUse: null };
@@ -164,7 +163,7 @@ export function createVoiceModels({ dir, fetch = globalThis.fetch, onChange = ()
   function state() {
     const { inUse, external } = settings();
     return {
-      ...(external ? { external: external.engine } : {}),
+      ...(external ? { external: external.engine === "whisper" ? "whisper" : external.engine === "parakeet" ? "parakeet" : "unknown" } : {}),
       inUse: inUse && installed(voiceModel(inUse)) ? inUse : null,
       models: VOICE_MODELS.map((model) => {
         const job = installs.get(model.id);
@@ -209,21 +208,8 @@ export function createVoiceModels({ dir, fetch = globalThis.fetch, onChange = ()
     installed: (id) => Boolean(voiceModel(id) && installed(voiceModel(id))),
     /** Whether the person, or a first use, has ever installed, chosen or deleted a model here. */
     chosen: () => existsSync(settingsFile()),
-    link(folder) {
-      if (installs.size) return false;
-      mkdirSync(dir, { recursive: true });
-      const external = externalVoice(folder, dir);
-      if (!external) return false;
-      save({ external });
-      onChange();
-      return true;
-    },
     inUse() {
-      const { external, inUse } = settings();
-      if (external) {
-        const ref = externalVoice(external.folder, dir);
-        return ref && ref.engine === external.engine && ref.folder === external.folder ? ref : null;
-      }
+      const { inUse } = settings();
       return inUse && installed(voiceModel(inUse)) ? { ...voiceModel(inUse), folder: path.join(dir, inUse) } : null;
     },
     /** Downloads the model; the promise ends when it is in, cancelled or failed. A cancelled or cut-off download keeps

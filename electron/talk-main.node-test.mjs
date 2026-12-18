@@ -1,5 +1,6 @@
 import { EventEmitter } from "node:events";
-import { readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -18,7 +19,7 @@ const json = body => Promise.resolve(new Response(JSON.stringify(body), { status
 const names = windows => windows.map(win => win?.name ?? null);
 const englishLabels = { labels: TALK_LABELS, dismiss: "Dismiss", release: "Let go to send" };
 
-function harness({ packaged = true, appleSpeech = true, windowsSpeech = false, remote = false, register, serve = () => undefined, language } = {}) {
+function harness({ userData, packaged = true, appleSpeech = true, windowsSpeech = false, remote = false, register, serve = () => undefined, language } = {}) {
   const h = { handlers: new Map(), guards: new Map(), started: [], stopped: [], finished: [], requests: [], links: [], reveals: 0, log: [],
     registered: new Map(), windows: [], busy: false, fail: {}, away: false, starting: false };
   const owners = new Map();
@@ -52,7 +53,7 @@ function harness({ packaged = true, appleSpeech = true, windowsSpeech = false, r
   installPlacePage({ window: () => null, BrowserWindow: FakeBrowserWindow });
   h.talk = installTalk({
     ipcMain: { handle: (channel, handler) => h.handlers.set(channel, handler) },
-    localOnly: guard("localOnly"), localOrHome: guard("localOrHome"), BrowserWindow: FakeBrowserWindow, appleSpeech, windowsSpeech, language, platform: "linux",
+    localOnly: guard("localOnly"), localOrHome: guard("localOrHome"), BrowserWindow: FakeBrowserWindow, appleSpeech, windowsSpeech, language, platform: userData ? "darwin" : "linux", userData, systemVersion: () => "13.6", resourcesPath: here,
     speech: {
       start: (target, options) => { h.started.push([target, options]); },
       stop: failing("stop", owner => { h.stopped.push(owner); }),
@@ -339,4 +340,25 @@ test("quitting while listening logs a failure to stop speech and still lets the 
   assert.doesNotThrow(() => h.talk.close());
   assert.deepEqual(h.log, ["talk close failed: stop broke"]);
   assert.deepEqual([...h.registered.keys()], []);
+});
+
+test("a Mac without the model helper respects a newer profile and exempts only the calling page", t => {
+  const userData = mkdtempSync(join(tmpdir(), "voice-rollback-"));
+  t.after(() => rmSync(userData, { recursive: true, force: true }));
+  mkdirSync(join(userData, "models"));
+  writeFileSync(join(userData, "models", "voice.json"), JSON.stringify({ external: { engine: "whisper", folder: "fixture" } }));
+  const h = harness({ userData });
+  t.after(() => h.talk.close());
+  h.start();
+  const call = { sender: h.page("call").webContents };
+  const page = { sender: h.page("composer").webContents };
+  h.handle("call:active", call, true);
+  h.handle("speech:start", page, { endpointMs: 900, inCall: true });
+  assert.equal(h.started.length, 0);
+  h.handle("speech:start", call);
+  h.handle("speech:start", call, { endpointMs: 800 });
+  assert.deepEqual(names(h.started.map(([win]) => win)), ["call", "call"]);
+  call.sender.emit("did-navigate");
+  h.handle("speech:start", call, { endpointMs: 800 });
+  assert.equal(h.started.length, 2);
 });

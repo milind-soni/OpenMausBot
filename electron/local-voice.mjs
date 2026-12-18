@@ -53,7 +53,7 @@ export function createLocalVoice({ models, missingModel = () => {}, helper, spee
   const externalProblem = () => {
     if (!models.state().external) return null;
     if (!available()) return { code: 1, reason: "desktop-unavailable" };
-    return models.inUse() ? null : { code: 2, reason: "missing-local-model" };
+    return { code: 2, reason: "missing-local-model" };
   };
   const keepAwhile = () => {
     if (idle) clearTimer(idle);
@@ -181,12 +181,13 @@ export function createLocalVoice({ models, missingModel = () => {}, helper, spee
     },
     /** speech.mjs's own start, stop and finish for a page's mic or the talk shortcut's box, through the model in use
      * when there is one; the session's number when it is the model's. */
-    start(win, options) {
+    start(win, options, inCall = false) {
       const session = this.dictate(win, options);
       if (session) return session;
       newest.delete(win);
-      const info = !options?.endpointMs && externalProblem();
+      const info = !inCall && externalProblem();
       if (info) {
+        this.stop(win);
         if (typeof win?.transcript === "function") win.end(info);
         else if (!win.isDestroyed()) pageOf(win).send("speech:end", info);
         if (info.reason === "missing-local-model") missingModel();
@@ -205,11 +206,6 @@ export function createLocalVoice({ models, missingModel = () => {}, helper, spee
     busy: () => speech.busy(),
     /** Settings: whether this Mac can run a local model, which one is in use, and each model's state. */
     state: () => ({ available: supported(), ...models.state() }),
-    link(folder) {
-      if (!models.link(folder)) return { ...this.state(), invalidFolder: true };
-      helper.send("voice-unload");
-      return this.state();
-    },
     async act(action, id) {
       if (!available()) return this.state();
       if (action === "install") void models.install(id, { use: true }).catch(() => {});

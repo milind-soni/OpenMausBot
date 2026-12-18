@@ -1,8 +1,6 @@
 {
-  "native.voice.folder": "使用 WhisperKit 或 Parakeet v3 的 Core ML 資料夾",
-  "native.voice.missing": "聽寫已停止。請在設定中開啟進階模式，再到語音設定重新連接模型資料夾或選擇其他辨識引擎。",
+  "native.voice.missing": "聽寫已停止。請在設定中開啟進階模式，再到語音設定選擇其他辨識引擎。",
   "settings.voice.external": "{engine}（已連結資料夾）",
-  "settings.voice.invalidFolder": "請選擇應用程式下載目錄以外、檔案完整且可讀取的模型資料夾。",
   "chat.draftBlock.title": "草稿",
   "chat.draftBlock.edited": "已編輯",
   "chat.draftBlock.copy": "複製",

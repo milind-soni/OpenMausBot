@@ -1,8 +1,6 @@
 {
-  "native.voice.folder": "Dùng thư mục WhisperKit hoặc Parakeet v3 (Core ML)",
-  "native.voice.missing": "Đã dừng đọc chính tả. Bật chế độ nâng cao trong Cài đặt. Sau đó mở cài đặt giọng nói để kết nối lại thư mục mô hình hoặc chọn bộ nhận dạng khác.",
+  "native.voice.missing": "Đã dừng đọc chính tả. Bật chế độ nâng cao trong Cài đặt. Sau đó mở cài đặt giọng nói để chọn bộ nhận dạng khác.",
   "settings.voice.external": "{engine} (thư mục đã liên kết)",
-  "settings.voice.invalidFolder": "Chọn thư mục mô hình đầy đủ và đọc được bên ngoài thư mục tải xuống của ứng dụng.",
   "grokMove.connector.title": "MausBot MCP",
   "chat.draftBlock.title": "Bản nháp",
   "chat.draftBlock.edited": "Đã sửa",

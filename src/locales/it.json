@@ -1,8 +1,6 @@
 {
-  "native.voice.folder": "Usa una cartella WhisperKit o Parakeet v3 (Core ML)",
-  "native.voice.missing": "Dettatura interrotta. Attiva la modalità avanzata nelle impostazioni. Poi apri Voce per ricollegare la cartella del modello o scegliere un altro motore di riconoscimento.",
+  "native.voice.missing": "Dettatura interrotta. Attiva la modalità avanzata nelle impostazioni. Poi apri Voce per scegliere un altro motore di riconoscimento.",
   "settings.voice.external": "{engine} (cartella collegata)",
-  "settings.voice.invalidFolder": "Scegli una cartella del modello completa e leggibile al di fuori dei download dell’app.",
   "chat.draftBlock.title": "Bozza",
   "chat.draftBlock.edited": "Modificata",
   "chat.draftBlock.copy": "Copia",
