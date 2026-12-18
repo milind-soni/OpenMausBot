@@ -2566,8 +2566,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 // turn when the speaker can take it. A steer that cannot be delivered (another addressee, a
                 // message ahead of it, the turn just ended) stays queued and says why.
                 const ahead = (stateRef.current.pendingQueued[body.threadId] ?? []).some((entry) => entry.queueId !== body.queueId);
-                if (action.followUp === "steer" && !ahead) {
-                  wrapped({ type: "steerGroupQueued", groupId: action.groupId, threadId: body.threadId, queueId: body.queueId });
+                if (action.followUp === "steer") {
+                  if (ahead) {
+                    wrapped({ type: "notice", notice: { kind: "note", botName: null, text: t("composer.queued.roomSteerAhead"), threadId: body.threadId } });
+                  } else {
+                    wrapped({ type: "steerGroupQueued", groupId: action.groupId, threadId: body.threadId, queueId: body.queueId });
+                  }
                 }
               }
             })

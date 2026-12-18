@@ -47,7 +47,10 @@ export function steerGroupQueued(
         const key = body.blockedBy === "addressee" ? "composer.queued.roomSteerAddressee"
           : body.blockedBy === "speaker" ? "composer.queued.roomSteerSpeaker"
             : body.blockedBy === "engine" ? "composer.queued.roomSteerEngine"
-              : body.blockedBy === "turn" ? "composer.queued.roomSteerTurn" : "composer.queued.roomSteerHeld";
+              : body.blockedBy === "turn" ? "composer.queued.roomSteerTurn"
+                : body.blockedBy === "ahead" ? "composer.queued.roomSteerAhead"
+                  : body.blockedBy === "pending" ? "composer.queued.roomSteerPending"
+                    : body.blockedBy === "interrupted" ? "composer.queued.roomSteerInterrupted" : "composer.queued.roomSteerHeld";
         send.notice({ type: "notice", notice: body.blockedBy === "images" ? { kind: "steer-images", botName: null, threadId: body.threadId } : { kind: "note", botName: null, text: t(key), threadId: body.threadId } });
       }
       action.onSettled?.();

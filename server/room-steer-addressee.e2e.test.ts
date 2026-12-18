@@ -134,7 +134,7 @@ it("a room steer of a waiting line says it stayed queued, and a delivered line i
     expect(queuedFirst).toMatchObject({ ok: true, queued: true });
     expect(queuedSecond).toMatchObject({ ok: true, queued: true });
     const behind = await api(`/api/groups/${room.id}/queue/${queuedSecond.queueId}/steer`, { threadId: room.threadId });
-    expect(behind).toEqual({ ok: true, queued: true, threadId: room.threadId });
+    expect(behind).toEqual({ ok: true, queued: true, threadId: room.threadId, blockedBy: "ahead" });
 
     writeFileSync(gate, "release");
     expect((await cli("wait", "--channel", room.id, "--timeout", "60")).status).toBe("settled");

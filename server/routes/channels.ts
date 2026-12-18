@@ -3,19 +3,22 @@ import { routeRunOwners, type Actor, type RouteRunOwners } from "../host/run-own
 import type { ResolvedSender, RoomTaskCreateResponse, RoomTaskUpdateResponse, RoomUpdateResponse, WireGroup } from "../../shared/wire.ts";
 import { admit } from "../admission.ts";
 import {
+  beginHeldChannelQueueSteer,
   cancelChannelMessage,
   channelQueueItem,
   headChannelGroup,
+  heldChannelQueueItem,
   holdChannelQueue,
   queueChannelMessage,
   queuedChannelMessage,
+  releaseHeldChannelQueue,
   resolveHeldReplyTarget,
   restoreHeldChannelQueue,
   settleHeldChannelQueueHead,
 } from "../channel-queue.ts";
 import { DATA_DIR, type AppConfig } from "../config.ts";
 import type { ProviderInstance, SteerOutcome } from "../contracts.ts";
-import { cancelledChatFollowup, readMessage } from "../message-db.ts";
+import { cancelledChatFollowup, chatFollowups, readMessage } from "../message-db.ts";
 import { roomThreadSummaries } from "../message-db-thread-summaries.ts";
 import type { RoomThreadCloser, RoomThreadOwner, RoomThreadSummariesResponse } from "../../shared/room-threads.ts";
 import { messageTextRefusal } from "../message-text.ts";
@@ -635,121 +638,144 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       // Hold the queue atomically: the room's settle drains it or this request steers its head, never both.
       const held = holdChannelQueue(current.id, targetThreadId, queueId);
       if (!held) {
+        const inFlight = heldChannelQueueItem(current.id, targetThreadId, queueId);
+        if (inFlight) {
+          const waitsItsTurn = owners.joinRefusal(auth, targetThreadId, [inFlight.item.sender]);
+          if (waitsItsTurn) return json(res, 403, { error: waitsItsTurn, code: "waits_its_turn" });
+          return json(res, 200, { ok: true, queued: true, threadId: targetThreadId, blockedBy: inFlight.head ? "pending" : "ahead" });
+        }
         const waiting = channelQueueItem(current.id, queueId);
         if (waiting && waiting.threadId === targetThreadId) {
           const waitsItsTurn = owners.joinRefusal(auth, targetThreadId, [waiting.item.sender]);
           if (waitsItsTurn) return json(res, 403, { error: waitsItsTurn, code: "waits_its_turn" });
-          return json(res, 200, { ok: true, queued: true, threadId: targetThreadId });
+          return json(res, 200, { ok: true, queued: true, threadId: targetThreadId, blockedBy: "ahead" });
         }
-        if (store.messagesFor(targetThreadId).some((message) => message.role === "user" && message.queueId === queueId)) {
+        const messages = store.messagesFor(targetThreadId);
+        if (messages.some((message) => message.role === "user" && message.queueId === queueId)) {
+          const preserved = messages.some((message) => message.kind === "activity" && message.queueId === queueId)
+            || chatFollowups("channel").some((row) => row.id === queueId && row.status === "interrupted");
+          if (preserved) return json(res, 200, { ok: true, queued: true, threadId: targetThreadId, blockedBy: "interrupted" });
           return json(res, 200, { ok: true, threadId: targetThreadId });
         }
         return json(res, 404, { error: "no such queued message" });
       }
-      const headGroup = headChannelGroup(held.items);
-      const [head] = headGroup;
-      const waitsItsTurn = owners.joinRefusal(auth, targetThreadId, headGroup.map((item) => item.sender));
-      if (waitsItsTurn) {
-        restoreHeldChannelQueue(held);
-        return json(res, 403, { error: waitsItsTurn, code: "waits_its_turn" });
-      }
-      const steerInput = extractSteerImages(headGroup.map((item) => item.text));
-      const members = current.memberIds.map((id) => store.bot(id)).filter((bot): bot is BotRecord => Boolean(bot));
-      const mentioned = [...new Set(headGroup.flatMap((item) => mentionedBots(item.text, members, item.mentions ?? []).map((bot) => bot.id)))];
-      const decision = admit("room-steer", {
-        speakerPresent: Boolean(speaker),
-        speakerAddressed: !speaker || steerMeantForSpeaker({
-          speakerId: speaker.id,
-          mentioned,
-          leadId: roomLeadId(current.defaultResponder),
-          speakerOnHandedWork: speakerOnHandedWork(targetThreadId, speaker.id),
-          force,
-        }),
-        engineCanSteer: Boolean(instance?.adapter.capabilities.queueing && instance.adapter.steer),
-        carriesImages: !steerInput || steerInput.images.length > 0,
-        engineCanSteerImages: Boolean(steerInput) && engineSteersImages(instance),
-        isQueueHead: Boolean(head && head.id === m[2]),
-      });
-      if (decision.action === "refuse") {
-        restoreHeldChannelQueue(held);
-        return json(res, 409, { error: "only the first queued message can steer" });
-      }
-      if (decision.action === "queue" || !steerInput || headGroup.some((item) => item.pointed)) {
-        restoreHeldChannelQueue(held);
-        return json(res, 200, {
-          ok: true,
-          queued: true,
-          threadId: targetThreadId,
-          ...(decision.action === "queue" && decision.blockedBy ? { blockedBy: decision.blockedBy } : {}),
-        });
-      }
-      const replyTo = resolveHeldReplyTarget(held, resolveReplyTarget);
-      const speakerName = deps.userName(targetThreadId);
-      let foldedPrompt: string;
       try {
-        foldedPrompt = headGroup
-          .map((item, index) =>
-            promptWithReply(
-              steerInput.texts[index] ?? item.text,
-              index === 0
-                ? replyTo
-                : item.replyToId
-                  ? resolveReplyTarget(targetThreadId, item.replyToId)
-                  : undefined,
-              speakerName,
-            ),
-          )
-          .join("\n\n");
-      } catch (error) {
-        restoreHeldChannelQueue(held);
-        throw error;
-      }
-      const steered: SteerOutcome = instance?.adapter.steer
-        ? await (steerInput.images.length > 0 && instance.adapter.capabilities.steerImages
-            ? instance.adapter.steer(targetThreadId, foldedPrompt, steerInput.images)
-            : instance.adapter.steer(targetThreadId, foldedPrompt))
-            .catch((): SteerOutcome => "indeterminate")
-        : "refused";
-      // The steer awaited adapter work: re-read every ownership invariant before writing anything.
-      const after = store.group(current.id);
-      const afterSpeakerBotId = after
-        ? groupSpeakers.get(targetThreadId)?.botId ??
-          (targetThreadId === after.threadId ? after.busyBotId : undefined)
-        : undefined;
-      // A steer the engine took never restores, whatever the speaker is now: the words are in the turn it took them into, and a replay would run them twice.
-      const delivered = steered !== "refused";
-      if (after && delivered) {
-        const messages = headGroup.map((item) => store.appendMessage(targetThreadId, {
-          role: "user",
-          kind: "text",
-          text: item.text,
-          replyToId: item.replyToId,
-          sendId: item.sendId,
-          channelMode: item.mode,
-          queueId: item.id,
-          via: item.via,
-          steered: true,
-          sender: item.sender,
-        }));
-        settleHeldChannelQueueHead(held);
-        return json(res, 200, {
-          ok: true,
-          steered: true,
-          threadId: targetThreadId,
-          messages,
-          queueIds: headGroup.map((item) => item.id),
+        const headGroup = headChannelGroup(held.items);
+        const [head] = headGroup;
+        const waitsItsTurn = owners.joinRefusal(auth, targetThreadId, headGroup.map((item) => item.sender));
+        if (waitsItsTurn) {
+          restoreHeldChannelQueue(held);
+          return json(res, 403, { error: waitsItsTurn, code: "waits_its_turn" });
+        }
+        const steerInput = extractSteerImages(headGroup.map((item) => item.text));
+        const members = current.memberIds.map((id) => store.bot(id)).filter((bot): bot is BotRecord => Boolean(bot));
+        const mentioned = [...new Set(headGroup.flatMap((item) => mentionedBots(item.text, members, item.mentions ?? []).map((bot) => bot.id)))];
+        const decision = admit("room-steer", {
+          speakerPresent: Boolean(speaker),
+          speakerAddressed: !speaker || steerMeantForSpeaker({
+            speakerId: speaker.id,
+            mentioned,
+            leadId: roomLeadId(current.defaultResponder),
+            speakerOnHandedWork: speakerOnHandedWork(targetThreadId, speaker.id),
+            force,
+          }),
+          engineCanSteer: Boolean(instance?.adapter.capabilities.queueing && instance.adapter.steer),
+          carriesImages: !steerInput || steerInput.images.length > 0,
+          engineCanSteerImages: Boolean(steerInput) && engineSteersImages(instance),
+          isQueueHead: Boolean(head && head.id === m[2]),
         });
+        if (decision.action === "refuse") {
+          restoreHeldChannelQueue(held);
+          return json(res, 409, { error: "only the first queued message can steer" });
+        }
+        if (decision.action === "queue" || !steerInput || headGroup.some((item) => item.pointed)) {
+          restoreHeldChannelQueue(held);
+          return json(res, 200, {
+            ok: true,
+            queued: true,
+            threadId: targetThreadId,
+            ...(decision.action === "queue" && decision.blockedBy ? { blockedBy: decision.blockedBy } : {}),
+          });
+        }
+        const replyTo = resolveHeldReplyTarget(held, resolveReplyTarget);
+        const speakerName = deps.userName(targetThreadId);
+        let foldedPrompt: string;
+        try {
+          foldedPrompt = headGroup
+            .map((item, index) =>
+              promptWithReply(
+                steerInput.texts[index] ?? item.text,
+                index === 0
+                  ? replyTo
+                  : item.replyToId
+                    ? resolveReplyTarget(targetThreadId, item.replyToId)
+                    : undefined,
+                speakerName,
+              ),
+            )
+            .join("\n\n");
+        } catch (error) {
+          restoreHeldChannelQueue(held);
+          throw error;
+        }
+        const callsAdapter = Boolean(instance?.adapter.steer);
+        if (callsAdapter) {
+          try {
+            beginHeldChannelQueueSteer(held);
+          } catch (error) {
+            restoreHeldChannelQueue(held);
+            throw error;
+          }
+        }
+        const steered: SteerOutcome = instance?.adapter.steer
+          ? await (steerInput.images.length > 0 && instance.adapter.capabilities.steerImages
+              ? instance.adapter.steer(targetThreadId, foldedPrompt, steerInput.images)
+              : instance.adapter.steer(targetThreadId, foldedPrompt))
+              .catch((): SteerOutcome => "indeterminate")
+          : "refused";
+        // The steer awaited adapter work: re-read every ownership invariant before writing anything.
+        const after = store.group(current.id);
+        const afterSpeakerBotId = after
+          ? groupSpeakers.get(targetThreadId)?.botId ??
+            (targetThreadId === after.threadId ? after.busyBotId : undefined)
+          : undefined;
+        // A steer the engine took never restores, whatever the speaker is now: the words are in the turn it took them into, and a replay would run them twice.
+        const delivered = steered !== "refused";
+        if (after && delivered) {
+          const messages = headGroup.map((item) => store.appendMessage(targetThreadId, {
+            role: "user",
+            kind: "text",
+            text: item.text,
+            replyToId: item.replyToId,
+            sendId: item.sendId,
+            channelMode: item.mode,
+            queueId: item.id,
+            via: item.via,
+            steered: true,
+            sender: item.sender,
+          }));
+          settleHeldChannelQueueHead(held);
+          return json(res, 200, {
+            ok: true,
+            steered: true,
+            threadId: targetThreadId,
+            messages,
+            queueIds: headGroup.map((item) => item.id),
+          });
+        }
+        if (!after && delivered) {
+          // Settle the head so a restart cannot replay words the dead turn may have run.
+          settleHeldChannelQueueHead(held);
+          return json(res, 404, { error: "no such room" });
+        }
+        restoreHeldChannelQueue(held, { pending: callsAdapter });
+        if (after && !groupThreadIsWorking(after.id, targetThreadId)) drainQueuedChannelSends();
+        if (!channelQueueItem(current.id, queueId)) return json(res, 200, { ok: true, threadId: targetThreadId });
+        const turnMoved = steered === "refused" && !(after && afterSpeakerBotId === speakerBotId && groupThreadIsWorking(after.id, targetThreadId));
+        return json(res, 200, { ok: true, queued: true, threadId: targetThreadId, ...(turnMoved ? { blockedBy: "turn" } : {}) });
+      } finally {
+        releaseHeldChannelQueue(held);
       }
-      if (!after && delivered) {
-        // Settle the head so a restart cannot replay words the dead turn may have run.
-        settleHeldChannelQueueHead(held);
-        return json(res, 404, { error: "no such room" });
-      }
-      restoreHeldChannelQueue(held);
-      if (after && !groupThreadIsWorking(after.id, targetThreadId)) drainQueuedChannelSends();
-      if (!channelQueueItem(current.id, queueId)) return json(res, 200, { ok: true, threadId: targetThreadId });
-      const turnMoved = steered === "refused" && !(after && afterSpeakerBotId === speakerBotId && groupThreadIsWorking(after.id, targetThreadId));
-      return json(res, 200, { ok: true, queued: true, threadId: targetThreadId, ...(turnMoved ? { blockedBy: "turn" } : {}) });
     }
     m = path.match(/^\/api\/groups\/([\w-]+)\/members\/([\w-]+)\/compact$/);
     if (m && method === "POST") {

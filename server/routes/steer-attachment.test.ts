@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { ATTACHMENTS_DIR } from "../attachments.ts";
 import { cancelChannelMessage, queueChannelMessage, _queuedChannelCount } from "../channel-queue.ts";
+import { saveChatFollowup, settleChatFollowups } from "../message-db.ts";
 import { DATA_DIR } from "../config.ts";
 import type { ModelSelection, SteerOutcome } from "../contracts.ts";
 import { json, readBody } from "../harness/http.ts";
@@ -127,5 +128,105 @@ describe("explicit steer of a picture queued with a video", () => {
     expect(store.messagesFor(room.threadId).some((message) => message.steered)).toBe(false);
     cancelChannelMessage(room.id, image.id);
     cancelChannelMessage(room.id, video.id);
+  });
+});
+
+describe("room steer acknowledgement", () => {
+  function roomFixture() {
+    const store = new Store(() => selection);
+    const bot = store.createBot({ name: "Scout" });
+    const room = store.createGroup("Studio", [bot.id], false, undefined, {
+      bulletin: "",
+      defaultResponder: { kind: "member", botId: bot.id },
+    });
+    store.patchGroup(room.id, { busyBotId: bot.id });
+    return { store, bot, room };
+  }
+
+  it("answers a concurrent steer of an in-flight hold as pending instead of missing", async () => {
+    const { store, room } = roomFixture();
+    const queued = queueChannelMessage(room.id, room.threadId, "fold into the turn");
+    let release!: (outcome: SteerOutcome) => void;
+    let started!: () => void;
+    const steerStarted = new Promise<void>((resolve) => { started = resolve; });
+    const steer = (...args: unknown[]): Promise<SteerOutcome> => {
+      void args;
+      started();
+      return new Promise((resolve) => { release = resolve; });
+    };
+    const base = await listen([createChannelRoutes({
+      store,
+      routines: () => null,
+      groupSpeakers: new Map(),
+      runningTurnInstance: () => ({ adapter: { capabilities: { queueing: true }, steer } }),
+      engineSteersImages: () => false,
+      speakerOnHandedWork: () => false,
+      userName: () => "Alex",
+    } as unknown as ChannelRouteDeps)]);
+
+    const first = fetch(`${base}/api/groups/${room.id}/queue/${queued.id}/steer`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ threadId: room.threadId }),
+    });
+    await steerStarted;
+    const second = await fetch(`${base}/api/groups/${room.id}/queue/${queued.id}/steer`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ threadId: room.threadId }),
+    });
+    expect(second.status).toBe(200);
+    expect(await second.json()).toEqual({ ok: true, queued: true, threadId: room.threadId, blockedBy: "pending" });
+
+    release("steered");
+    expect(await (await first).json()).toMatchObject({ ok: true, steered: true, threadId: room.threadId });
+  });
+
+  it("reports a preserved interrupted line as interrupted, not as a completed handoff", async () => {
+    const { store, room } = roomFixture();
+    const base = await listen([createChannelRoutes({
+      store,
+      routines: () => null,
+      groupSpeakers: new Map(),
+      runningTurnInstance: () => undefined,
+      engineSteersImages: () => false,
+      speakerOnHandedWork: () => false,
+      userName: () => "Alex",
+    } as unknown as ChannelRouteDeps)]);
+
+    const recovered = "q-recovered";
+    store.appendMessage(room.threadId, { role: "user", kind: "text", text: "recovered line", queueId: recovered });
+    store.appendMessage(room.threadId, { role: "bot", kind: "activity", queueId: recovered, tool: { name: "followup interrupted", ok: false } });
+    const fromRecovery = await fetch(`${base}/api/groups/${room.id}/queue/${recovered}/steer`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ threadId: room.threadId }),
+    });
+    expect(fromRecovery.status).toBe(200);
+    expect(await fromRecovery.json()).toEqual({ ok: true, queued: true, threadId: room.threadId, blockedBy: "interrupted" });
+
+    const failed = "q-failed-drain";
+    saveChatFollowup({ id: failed, kind: "channel", ownerId: room.id, threadId: room.threadId, payload: { text: "failed line", mode: "chat" } });
+    settleChatFollowups([failed], "interrupted");
+    store.appendMessage(room.threadId, { role: "user", kind: "text", text: "failed line", queueId: failed });
+    const fromFailedDrain = await fetch(`${base}/api/groups/${room.id}/queue/${failed}/steer`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ threadId: room.threadId }),
+    });
+    expect(fromFailedDrain.status).toBe(200);
+    expect(await fromFailedDrain.json()).toEqual({ ok: true, queued: true, threadId: room.threadId, blockedBy: "interrupted" });
+
+    const delivered = "q-delivered";
+    store.appendMessage(room.threadId, { role: "user", kind: "text", text: "delivered line", queueId: delivered });
+    const fromTranscript = await fetch(`${base}/api/groups/${room.id}/queue/${delivered}/steer`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ threadId: room.threadId }),
+    });
+    expect(fromTranscript.status).toBe(200);
+    expect(await fromTranscript.json()).toEqual({ ok: true, threadId: room.threadId });
+
+    settleChatFollowups([failed], null);
   });
 });

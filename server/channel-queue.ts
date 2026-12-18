@@ -31,9 +31,15 @@ interface ChannelQueueEntry {
 }
 
 const queues = new Map<string, ChannelQueueEntry>();
+const heldQueues = new Map<string, HeldChannelQueue>();
+
+function heldQueueKey(groupId: string, threadId: string): string {
+  return `${groupId}:${threadId}`;
+}
 
 export function restoreChannelMessages(): void {
   queues.clear();
+  heldQueues.clear();
   for (const row of chatFollowups("channel")) {
     if (row.status !== "pending") continue;
     const entry = queues.get(row.threadId) ?? { groupId: row.ownerId, items: [] };
@@ -138,17 +144,51 @@ export function holdChannelQueue(groupId: string, threadId: string, queueId: str
   const entry = queues.get(threadId);
   if (!entry || entry.groupId !== groupId || entry.items[0]?.id !== queueId) return null;
   queues.delete(threadId);
-  return { groupId, threadId, items: entry.items };
+  const held = { groupId, threadId, items: entry.items };
+  heldQueues.set(heldQueueKey(groupId, threadId), held);
+  return held;
+}
+
+/** An in-flight hold's item, and whether it is the head group a concurrent steer request named. */
+export function heldChannelQueueItem(
+  groupId: string,
+  threadId: string,
+  queueId: string,
+): { item: ChannelQueueItem; head: boolean } | null {
+  const held = heldQueues.get(heldQueueKey(groupId, threadId));
+  if (!held) return null;
+  const item = held.items.find((candidate) => candidate.id === queueId);
+  if (!item) return null;
+  return { item, head: headChannelGroup(held.items)[0]?.id === queueId };
+}
+
+/** The head group is now handed to the engine, so a restart must recover it as interrupted rather than replay it. */
+export function beginHeldChannelQueueSteer(held: HeldChannelQueue): void {
+  const head = headChannelGroup(held.items);
+  settleChatFollowups(head.map((item) => item.id), "dispatching");
+}
+
+export function releaseHeldChannelQueue(held: HeldChannelQueue): void {
+  const key = heldQueueKey(held.groupId, held.threadId);
+  if (heldQueues.get(key) === held) heldQueues.delete(key);
 }
 
 /** Words queued while the hold was open keep their place behind the restored items. */
-export function restoreHeldChannelQueue(held: HeldChannelQueue): void {
-  const existing = queues.get(held.threadId);
-  if (existing && existing.groupId !== held.groupId) throw new Error("queued task belongs to another channel");
-  queues.set(held.threadId, {
-    groupId: held.groupId,
-    items: existing ? [...held.items, ...existing.items] : held.items,
-  });
+export function restoreHeldChannelQueue(held: HeldChannelQueue, options: { pending?: boolean } = {}): void {
+  try {
+    if (options.pending) {
+      const head = headChannelGroup(held.items);
+      settleChatFollowups(head.map((item) => item.id), "pending");
+    }
+    const existing = queues.get(held.threadId);
+    if (existing && existing.groupId !== held.groupId) throw new Error("queued task belongs to another channel");
+    queues.set(held.threadId, {
+      groupId: held.groupId,
+      items: existing ? [...held.items, ...existing.items] : held.items,
+    });
+  } finally {
+    releaseHeldChannelQueue(held);
+  }
 }
 
 /** The queue is already lifted, so restore first, then let the error reach the request. */
@@ -168,16 +208,20 @@ export function resolveHeldReplyTarget<T>(
 
 /** A restart must not replay the steered words as a fresh follow-up. */
 export function settleHeldChannelQueueHead(held: HeldChannelQueue): void {
-  const head = headChannelGroup(held.items);
-  const rest = held.items.slice(head.length);
-  settleChatFollowups(head.map((item) => item.id), null);
-  if (rest.length === 0) return;
-  const existing = queues.get(held.threadId);
-  if (existing && existing.groupId !== held.groupId) throw new Error("queued task belongs to another channel");
-  queues.set(held.threadId, {
-    groupId: held.groupId,
-    items: existing ? [...rest, ...existing.items] : rest,
-  });
+  try {
+    const head = headChannelGroup(held.items);
+    const rest = held.items.slice(head.length);
+    settleChatFollowups(head.map((item) => item.id), null);
+    if (rest.length === 0) return;
+    const existing = queues.get(held.threadId);
+    if (existing && existing.groupId !== held.groupId) throw new Error("queued task belongs to another channel");
+    queues.set(held.threadId, {
+      groupId: held.groupId,
+      items: existing ? [...rest, ...existing.items] : rest,
+    });
+  } finally {
+    releaseHeldChannelQueue(held);
+  }
 }
 
 /** Removing first makes repeated settle notifications harmless. */

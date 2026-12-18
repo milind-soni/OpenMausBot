@@ -10844,6 +10844,8 @@ function drainQueuedChannelSendsNow(): void {
           kind: "activity",
           tool: failedTurnTool(`queued channel message could not start — ${error instanceof Error ? error.message : String(error)}`),
         });
+        queueMicrotask(drainQueuedChannelSends);
+        throw error;
       }
       queueMicrotask(drainQueuedChannelSends);
       return groupQueues.get(threadId);

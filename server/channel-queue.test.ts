@@ -2,9 +2,11 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   _queuedChannelCount,
+  beginHeldChannelQueueSteer,
   cancelChannelMessage,
   drainChannelMessages,
   headChannelGroup,
+  heldChannelQueueItem,
   holdChannelQueue,
   queuedChannelMessage,
   queueChannelMessage,
@@ -219,6 +221,23 @@ describe("channel queue", () => {
     }));
     expect(run).toHaveBeenCalledTimes(1);
     expect(_queuedChannelCount("thread-f")).toBe(0);
+  });
+
+  it("tracks an in-flight hold, marks the head dispatching before the engine takes it, and restores it pending on refusal", () => {
+    const head = queueChannelMessage("group-inflight", "thread-inflight", "head");
+    const tail = queueChannelMessage("group-inflight", "thread-inflight", "tail", { sender: { name: "Priya" } });
+    const held = holdChannelQueue("group-inflight", "thread-inflight", head.id)!;
+    expect(heldChannelQueueItem("group-inflight", "thread-inflight", head.id)).toMatchObject({ head: true, item: { id: head.id } });
+    expect(heldChannelQueueItem("group-inflight", "thread-inflight", tail.id)).toMatchObject({ head: false, item: { id: tail.id } });
+    beginHeldChannelQueueSteer(held);
+    expect(chatFollowups("channel").find((row) => row.id === head.id)?.status).toBe("dispatching");
+    restoreHeldChannelQueue(held, { pending: true });
+    expect(heldChannelQueueItem("group-inflight", "thread-inflight", head.id)).toBeNull();
+    expect(chatFollowups("channel").find((row) => row.id === head.id)?.status).toBe("pending");
+    restoreChannelMessages();
+    expect(_queuedChannelCount("thread-inflight")).toBe(2);
+    cancelChannelMessage("group-inflight", head.id);
+    cancelChannelMessage("group-inflight", tail.id);
   });
 
   it("restores a refused steer behind words that queued while the hold was open", () => {
