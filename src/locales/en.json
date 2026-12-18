@@ -8390,6 +8390,8 @@
   "botAccess.always.empty": "Nothing standing yet.",
   "botAccess.always.remove": "Remove {entry} from always allowed",
   "botAccess.always.removeButton": "Remove",
+  "botAccess.always.scopeApp": "Allowed without asking in your own chat with this bot. Rooms and routines still ask.",
+  "botAccess.always.scopeTool": "Allowed without asking, for any input, while the server’s setup is unchanged. Guests and linked places still ask.",
   "botAccess.scopes.limited": "Only the apps allowed below, at the level set for each. Everything else is off for this bot.",
   "botAccess.scopes.unlimited": "No app-level limits. The tool grants below still apply.",
   "botAccess.scopes.limitLabel": "Limit this bot to specific apps",
