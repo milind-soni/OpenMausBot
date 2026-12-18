@@ -155,6 +155,49 @@ describe("discoverMcpAuth", () => {
       expect(await discoverMcpAuth("https://mcp.example.com/mcp", null, { fetch: impl })).toBeNull();
     });
 
+    const microsoft = "https://login.microsoftonline.com";
+    const organizations = `${microsoft}/organizations`;
+    const common = `${microsoft}/common`;
+    const us = "https://login.microsoftonline.us/organizations";
+    const china = "https://login.chinacloudapi.cn/common";
+    const foreign = "https://auth.example.com/organizations";
+    const specificTenant = `${microsoft}/0b5c1d2e-0000-4000-8000-000000000001`;
+    const nonstandard = `${microsoft}:8443/organizations`;
+    it.each([
+      { name: "organizations", base: organizations, ok: true },
+      { name: "common", base: common, ok: true },
+      { name: "US", base: us, ok: true },
+      { name: "China", base: china, ok: true },
+      { name: "tenant-specific", base: specificTenant, ok: false },
+      { name: "foreign provider", base: foreign, ok: false },
+      { name: "nonstandard port", base: nonstandard, ok: false },
+      { name: "noncanonical path", base: organizations, path: `${microsoft}/extra/../organizations`, ok: false },
+      { name: "wrong placeholder", base: organizations, template: `${microsoft}/{tid}/v2.0`, ok: false },
+      { name: "foreign template", base: organizations, template: "https://auth.example.com/{tenantid}/v2.0", ok: false },
+      { name: "foreign token host", base: organizations, token: foreign, ok: false },
+      { name: "wrong token authority", base: organizations, token: common, ok: false },
+      { name: "foreign authorization host", base: organizations, authorize: foreign, ok: false },
+      { name: "wrong authorization authority", base: organizations, authorize: common, ok: false },
+      { name: "authorization port", base: organizations, authorize: nonstandard, ok: false },
+      { name: "authorization query", base: organizations, query: "?prompt=login", ok: false },
+    ])("checks Entra issuer templates: $name", async ({ base, path, template, token, authorize, query, ok }) => {
+      const issuer = `${path ?? base}/v2.0`;
+      const tokenEndpoint = `${token ?? base}/oauth2/v2.0/token`;
+      const authorizationEndpoint = `${authorize ?? base}/oauth2/v2.0/authorize${query ?? ""}`;
+      const { impl } = stubFetch({
+        "https://mcp.example.com/.well-known/oauth-protected-resource/mcp": { authorization_servers: [issuer] },
+        [`${issuer}/.well-known/openid-configuration`]: {
+          issuer: template ?? `${new URL(base).origin}/{tenantid}/v2.0`,
+          authorization_endpoint: authorizationEndpoint,
+          token_endpoint: tokenEndpoint,
+          code_challenge_methods_supported: ["S256"],
+        },
+      });
+      const meta = await discoverMcpAuth("https://mcp.example.com/mcp", null, { fetch: impl });
+      if (ok) expect(meta).toMatchObject({ issuer, authorizationEndpoint, tokenEndpoint });
+      else expect(meta).toBeNull();
+    });
+
     it.each([
       ["https://login.microsoftonline.com/common/v2.0", true],
       ["https://login.microsoftonline.us/tid/v2.0", true],

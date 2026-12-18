@@ -8,7 +8,9 @@ import { defuse } from "./records-block.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { DATA_DIR } from "./config.ts";
 import type { RoutineRunOn } from "./routines.ts";
-import { parseJson, schemaIssue, type JsonValue } from "./schema.ts";
+import { readTriggerFile, writeTriggerFile } from "./trigger-storage.ts";
+import type { EventRouter } from "./routine-events.ts";
+import { schemaIssue, type JsonValue } from "./schema.ts";
 import { AUTHORITY, fromNote, fromNoteWith, webhookWho } from "./provenance-label.ts";
 
 export type WebhookTriggerInput = z.input<typeof triggerInputSchema>;
@@ -57,6 +59,7 @@ export interface WebhookReceiveResult {
 }
 
 export interface WebhookManagerOptions {
+  router?: EventRouter;
   file?: string;
   now?: () => number;
   emit?: (event: WebhookManagerEvent) => void;
@@ -115,6 +118,7 @@ export const PAYLOAD_FILTER_MAX_FIELDS = 10;
 const payloadFilterSchema = z.record(z.string().max(200), z.string().max(200))
   .refine((filter) => Object.keys(filter).length <= PAYLOAD_FILTER_MAX_FIELDS, `A payload filter takes at most ${PAYLOAD_FILTER_MAX_FIELDS} fields`);
 const triggerInputSchema = z.object({
+  automationId: z.string().uuid().optional(),
   name: z.string(),
   prompt: z.string(),
   botId: z.string(),
@@ -136,6 +140,7 @@ const verificationSampleSchema = z.object({
   preview: z.string(),
 });
 const storedWebhookSchema = z.object({
+  automationId: z.string().uuid().optional(),
   id: z.string().min(1),
   endpointId: z.string().min(1),
   name: z.string(),
@@ -287,6 +292,10 @@ function cleanInput(input: WebhookTriggerInput): CleanWebhookInput {
   if (eventTypes.length) clean.eventTypes = eventTypes;
   const payloadFilter = cleanPayloadFilter(input.payloadFilter);
   if (payloadFilter) clean.payloadFilter = payloadFilter;
+  if (input.automationId) {
+    if (input.delivery === "post" || input.groupId || input.sameConversation) fail(400, "Code routes cannot post to chat or choose a conversation");
+    clean.automationId = input.automationId;
+  }
   if (input.delivery) clean.delivery = input.delivery;
   const groupId = typeof input.groupId === "string" ? input.groupId.trim() : "";
   if (groupId && clean.delivery !== "post") fail(400, "a webhook room is only for delivery \"post\" webhooks");
@@ -398,7 +407,7 @@ export class WebhookManager {
     this.file = options.file ?? join(DATA_DIR, "webhooks.json");
     this.now = options.now ?? Date.now;
     try {
-      const parsed = webhookFileSchema.safeParse(parseJson(readFileSync(this.file, "utf8")));
+      const parsed = webhookFileSchema.safeParse(readTriggerFile(this.file, "webhooks"));
       if (!parsed.success) throw parsed.error;
       this.webhooks = parsed.data.webhooks;
       this.deliveries = parsed.data.deliveries.slice(-MAX_DELIVERIES);
@@ -465,6 +474,10 @@ export class WebhookManager {
   create(input: JsonValue): CreatedWebhook {
     this.assertWritable();
     const clean = cleanInput(parseTriggerInput(input));
+    if (clean.automationId) {
+      if (!this.options.router) fail(503, "Code routing unavailable");
+      this.options.router.check(clean.automationId, clean.botId);
+    }
     if (this.options.botState(clean.botId) === "missing") fail(400, "That MAUS no longer exists");
     if (clean.groupId) this.assertRoomMember(clean.botId, clean.groupId);
     const now = this.now();
@@ -490,7 +503,8 @@ export class WebhookManager {
   adopt(record: WebhookTrigger): WebhookTrigger {
     this.assertWritable();
     const held = this.webhooks.find((candidate) => candidate.id === record.id);
-    const clean = cleanInput({ name: record.name, prompt: record.prompt, botId: record.botId, runOn: record.runOn, delivery: record.delivery,
+    if (held && held.automationId !== record.automationId) fail(409, "Different webhook action");
+    const clean = cleanInput({ automationId: record.automationId, name: record.name, prompt: record.prompt, botId: record.botId, runOn: record.runOn, delivery: record.delivery,
       groupId: record.groupId ?? null, enabled: held?.enabled ?? false, eventTypes: record.eventTypes, payloadFilter: record.payloadFilter, maxPendingRuns: record.maxPendingRuns ?? null,
       sameConversation: record.sameConversation });
     if (this.options.botState(clean.botId) === "missing") fail(409, "Its bot is not on this server yet");
@@ -516,8 +530,10 @@ export class WebhookManager {
     const trigger = this.webhooks.find((candidate) => candidate.id === id);
     if (!trigger) return null;
     const patch = parseTriggerPatch(value);
+    if (patch.automationId !== undefined && patch.automationId !== trigger.automationId) fail(409, "Create a new webhook to change its code route");
+    if (trigger.automationId && patch.botId && trigger.botId !== patch.botId) fail(409, "A code route belongs to its bot");
     const clean = cleanInput({
-      name: patch.name ?? trigger.name,
+      automationId: trigger.automationId, name: patch.name ?? trigger.name,
       prompt: patch.prompt ?? trigger.prompt,
       botId: patch.botId ?? trigger.botId,
       runOn: patch.runOn ?? trigger.runOn,
@@ -854,7 +870,9 @@ export class WebhookManager {
       this.emit(trigger);
       return { deliveryId, duplicate: false };
     }
-    const run = this.options.enqueue({
+    const run = trigger.automationId ? (this.options.router ?? fail(503, "Code routing unavailable")).deliver(trigger.automationId,
+      { source: "webhook", botId: trigger.botId, triggerId: trigger.id, deliveryId },
+      { triggerId: trigger.id, deliveryId, name: event.eventName ?? null, payload: event.payload, test: byPerson }) : this.options.enqueue({
       webhookId: trigger.id,
       webhookName: trigger.name,
       prompt: eventPrompt(trigger, event, now, deliveryId),
@@ -966,10 +984,6 @@ export class WebhookManager {
   private save(): void {
     if (this.unreadable) return;
     mkdirSync(dirname(this.file), { recursive: true });
-    writeFileAtomic(
-      this.file,
-      JSON.stringify({ version: 1, webhooks: this.webhooks, deliveries: this.deliveries, attempts: this.attempts, deleted: this.deleted } satisfies WebhookFile, null, 2),
-      { mode: 0o600 },
-    );
+    writeTriggerFile(this.file, "webhooks", { version: 1, webhooks: this.webhooks, deliveries: this.deliveries, attempts: this.attempts, deleted: this.deleted } satisfies WebhookFile);
   }
 }
