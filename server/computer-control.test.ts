@@ -76,6 +76,16 @@ describe("computer control", () => {
     expect(changes.map((change) => change.snapshot.held)).toEqual([true]);
   });
 
+  it("records the machine kind of a take another lease already holds", () => {
+    const { control } = tracked();
+    control.acquireLease("b1", "lease-a", { computer: "boat" });
+    control.acquireLease("b1", "lease-b", { computer: "vm" });
+
+    expect(control.heldComputer("b1")).toEqual(["boat", "vm"]);
+    expect(control.acquireLease("b1", "lease-c", { computer: "vm" }).acquired).toBe(false);
+    expect(control.heldComputer("b1")).toEqual(["boat", "vm"]);
+  });
+
   it("conditionally releases only the matching workspace lease", () => {
     const { control, changes } = tracked();
     const owner = "33e62f3a-89d9-4117-b48a-15f7deae3252";

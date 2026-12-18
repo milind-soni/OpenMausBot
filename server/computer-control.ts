@@ -123,7 +123,7 @@ export class ComputerControl {
     if (entry?.heldSinceMs != null) {
       const owned = entry.controlLeaseId === controlLeaseId;
       if (owned && options.armed) this.beat(botId, controlLeaseId);
-      if (owned && options.computer && entry.heldSinceMs !== null && !entry.computers?.includes(options.computer)) {
+      if (options.computer && !entry.computers?.includes(options.computer)) {
         entry.computers = entry.computers ? [...entry.computers, options.computer] : [options.computer];
       }
       return { snapshot: this.snapshot(botId), owned, acquired: false };
