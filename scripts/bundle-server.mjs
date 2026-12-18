@@ -6,6 +6,7 @@ import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writ
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { shipAboutDocs } from "../server/self-help.ts";
+import { HOSTED_MCP_APPS } from "../shared/hosted-mcp-apps.ts";
 import { serverLocalePlugin } from "./server-locale-plugin.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -219,6 +220,12 @@ copyFileSync(join(server, "model-catalog", "models-dev.snapshot.json"), catalogS
 
 // The starter apps' pages (server/local-apps/starters.ts), read from local-apps/starters/ beside the bundle.
 cpSync(join(server, "local-apps", "starters"), join(outdir, "local-apps", "starters"), { recursive: true });
+
+// The hosted apps' logos phones are sent (server/hosted-app-offers.ts), read from hosted-app-logos/ beside the bundle.
+mkdirSync(join(outdir, "hosted-app-logos"), { recursive: true });
+for (const logo of new Set(HOSTED_MCP_APPS.flatMap((app) => ("logo" in app.icon ? [app.icon.logo] : [])))) {
+  copyFileSync(join(root, "src", "assets", logo, "logo.png"), join(outdir, "hosted-app-logos", `${logo}.png`));
+}
 
 // The docs pages app_settings about answers from (server/self-help.ts), read from docs/ beside the bundle.
 shipAboutDocs(readFileSync(join(root, "skills", "openmausbot-docs", "SKILL.md"), "utf8"), join(root, "docs"), join(outdir, "docs"));

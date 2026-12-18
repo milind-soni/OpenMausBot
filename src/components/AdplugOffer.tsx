@@ -1,7 +1,7 @@
 import adplugLogo from "@/assets/adplug/logo.png";
 import { track } from "@/lib/analytics";
 import { t } from "@/lib/i18n";
-import { ADPLUG_OFFER_SIGN_UP } from "@/lib/hosted-mcp-apps";
+import { ADPLUG_OFFER_SIGN_UP } from "../../shared/hosted-mcp-apps";
 import { LinkButton, NoticeCard, NotNowButton } from "./NoticeCard";
 
 export type AdplugCardAction = "visit" | "set_up" | "not_now" | "close";

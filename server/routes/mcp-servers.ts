@@ -1,4 +1,5 @@
 import { userError, userErrorFields } from "../user-errors.ts";
+import { hostedAppOffers } from "../hosted-app-offers.ts";
 import { hostedWorkspaceConfiguration } from "../enterprise.ts";
 import { runsElsewhere, type McpConfig, type McpConfigDeps, type McpConfigResult } from "../host/mcp-config.ts";
 import { McpOAuthError, McpSignInError, mcpCallbackOrigin } from "../mcp-oauth.ts";
@@ -13,7 +14,7 @@ import { PASS, type RouteHandler } from "./table.ts";
 import type { json } from "../harness/http.ts";
 import { sessionMember } from "./team-phone.ts";
 
-type ListedMcpServer = { name: string; enabled: boolean; bot?: string; offFor?: readonly string[] };
+type ListedMcpServer = { name: string; enabled: boolean; type?: string; url?: string; bot?: string; offFor?: readonly string[] };
 
 // Security: built field by field, never spread. The settings list carries commands, arguments and addresses that can
 // hold secrets, so phones get this, or pairedDeviceList, instead.
@@ -107,6 +108,9 @@ export function createMcpServerRoutes(deps: McpServerRouteDeps): RouteHandler {
     const vaultKeys = (body: unknown) => vaultKeysOf(body, ownsVault() && !pairedDevice);
     if (method === "GET" && path === "/api/mcp/servers") {
       return json(res, 200, list(mcpServerResponse()));
+    }
+    if (method === "GET" && path === "/api/mcp/hosted-apps") {
+      return json(res, 200, hostedAppOffers(mcpServerResponse().servers, context.url.searchParams.get("language") ?? undefined));
     }
 
     const budgetOf = /^\/api\/bots\/([\w-]+)\/tool-budget$/.exec(path);

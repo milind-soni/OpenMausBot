@@ -41,7 +41,7 @@ vi.mock("@/state/store", () => ({
   }),
 }));
 vi.mock("./McpServersPanel", async () => {
-  const { HOSTED_MCP_APPS } = await import("@/lib/hosted-mcp-apps");
+  const { HOSTED_MCP_APPS } = await import("../../shared/hosted-mcp-apps");
   return {
     McpServersPanel: ({ embedded, hostedCards }: { embedded?: boolean; hostedCards?: { shown(id: string): boolean } }) => hostedCards
       ? createElement("div", { "data-hosted-cards": true }, HOSTED_MCP_APPS.filter((app) => hostedCards.shown(app.id)).map((app) => createElement("div", { key: app.id, "data-hosted-app": app.id }, `Connect ${app.label}`)))
@@ -64,7 +64,7 @@ vi.mock("./ICloudCalendarCard", () => ({ ICloudCalendarCard: () => null }));
 vi.mock("./PostizCard", () => ({
   PostizCard: () => createElement("div", { "data-postiz-card": true }, "Postiz"),
 }));
-import { HOSTED_MCP_APPS } from "@/lib/hosted-mcp-apps";
+import { HOSTED_MCP_APPS } from "../../shared/hosted-mcp-apps";
 import { APPS_PREVIEW_COUNT, PluginsPanel, USED_BY_AVATAR_SIZE, botsUsingService } from "./PluginsPanel";
 import { AppTile, AppTileView, type AppTileProps } from "./AppTile";
 import { connectedInventoryCopy } from "@/lib/connector-status";

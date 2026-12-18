@@ -1,8 +1,8 @@
 import { readFileSync, statSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import en from "../locales/en.json";
-import { RESERVED_MCP_NAMES } from "../../shared/mcp-name";
-import { GOOGLE_SERVICES } from "../../shared/google-mcp";
+import en from "../src/locales/en.json";
+import { RESERVED_MCP_NAMES } from "./mcp-name";
+import { GOOGLE_SERVICES } from "./google-mcp";
 import { HOSTED_MCP_APPS, hostedConnections, hostedMcpApp, hostedServerName, ownMcpServer, type HostedApp } from "./hosted-mcp-apps";
 
 describe("hosted MCP apps", () => {
@@ -72,7 +72,7 @@ describe("hosted MCP apps", () => {
 
   it.each(HOSTED_MCP_APPS.map((app) => [app.id, app] as const))("%s names a small PNG logo it ships, English words and an https sign-up", (_id, app) => {
     if ("logo" in app.icon) {
-      const file = new URL(`../assets/${app.icon.logo}/logo.png`, import.meta.url);
+      const file = new URL(`../src/assets/${app.icon.logo}/logo.png`, import.meta.url);
       // Phones get each logo inline with the list (server/hosted-app-offers.ts), so a big one slows every phone's Apps.
       expect(statSync(file).size).toBeLessThanOrEqual(32 * 1024);
       expect(readFileSync(file).subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));

@@ -120,6 +120,11 @@ describe("scopes", () => {
     ] as const) expect(requiredScope(method, path), `${method} ${path}`).toBe("admin");
   });
 
+  it("keeps the hosted apps a phone is offered to admins, as the MCP server list is", () => {
+    expect(requiredScope("GET", "/api/mcp/hosted-apps")).toBe(requiredScope("GET", "/api/mcp/servers"));
+    expect(requiredScope("GET", "/api/mcp/hosted-apps")).toBe("admin");
+  });
+
   it("lets a member reach a connection card's authorize, whose handler decides who may sign in, and nothing past it", () => {
     for (const [method, path] of [
       ["POST", "/api/bots/bot-1/connector-cards/card-1/authorize"],

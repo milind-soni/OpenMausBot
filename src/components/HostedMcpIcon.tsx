@@ -1,6 +1,6 @@
 import { Blocks, Clapperboard, CreditCard, Mail, PhoneCall, RadioTower, Smartphone, type LucideIcon } from "lucide-react";
 
-import type { HostedGlyph, HostedMcpApp } from "@/lib/hosted-mcp-apps";
+import type { HostedGlyph, HostedMcpApp } from "../../shared/hosted-mcp-apps";
 
 const LOGOS = import.meta.glob<string>("../assets/*/logo.png", { eager: true, import: "default" });
 const GLYPHS = {

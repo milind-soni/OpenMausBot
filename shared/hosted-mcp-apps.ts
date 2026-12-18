@@ -1,10 +1,7 @@
 // The server reads this table too (server/hosted-app-offers.ts, for phones), straight under node's type stripping: so no
 // asset, component or `@/` import, and relative imports keep their `.ts`.
-import type en from "../locales/en.json";
-import { googleService } from "../../shared/google-mcp.ts";
-import { POSTIZ_SERVER } from "../../shared/postiz.ts";
-
-type LocaleKey = keyof typeof en;
+import { googleService } from "./google-mcp.ts";
+import { POSTIZ_SERVER } from "./postiz.ts";
 
 /** The neutral glyphs a card may show; HostedMcpIcon draws each. */
 export type HostedGlyph = "blocks" | "clapperboard" | "credit-card" | "mail" | "phone-call" | "radio-tower" | "smartphone";
@@ -22,9 +19,11 @@ export interface HostedMcpApp {
   /** Its licensed logo, the folder under src/assets holding its logo.png (128 px), or a neutral glyph when the service
    * publishes none we may ship. */
   readonly icon: { readonly logo: string } | { readonly glyph: HostedGlyph };
-  readonly description: LocaleKey;
+  /** A key of the app's language packs. Not typed from en.json, since only the server's line readers may import a pack
+   * (server-lines.test.ts): the renderer's t() and the table test hold each row's key to it. */
+  readonly description: string;
   /** What signing in grants, and who owns the service's own approvals. Shown on the card and on the server's row. */
-  readonly notice: LocaleKey;
+  readonly notice: string;
   /** Search words besides the label and the description. */
   readonly keywords: string;
   /** A paying partner: labelled Partner, and offered in the Apps page's Suggested section. */
@@ -219,6 +218,11 @@ export const HOSTED_MCP_APPS = [
 /** A row of the table, with its own literal id. */
 export type HostedApp = (typeof HOSTED_MCP_APPS)[number];
 export type HostedMcpAppId = HostedApp["id"];
+
+/** The pack keys of the rows' words. The server words them for phones, so its bundle keeps these beside its own
+ * `server.` lines (scripts/server-locale-plugin.mjs). */
+export type HostedTextKey = HostedApp["description"] | HostedApp["notice"];
+export const HOSTED_TEXT_KEYS: ReadonlySet<string> = new Set(HOSTED_MCP_APPS.flatMap((app) => [app.description, app.notice]));
 
 /** The partner whose card the Apps page's Suggested section offers. */
 export const PARTNER_APP: HostedApp | undefined = HOSTED_MCP_APPS.find((app) => "partner" in app);

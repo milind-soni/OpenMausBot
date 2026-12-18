@@ -30,7 +30,7 @@ import { appCategoryLabel, CATEGORY_SECTION_SIZE, catalogCategory, catalogSectio
 import { McpServersPanel } from "./McpServersPanel";
 import { ComposioDashboardBanner } from "./ComposioDashboardBanner";
 import { composioAppName } from "./keys/ComposioUsers";
-import { HOSTED_MCP_APPS, mcpServerConnected, ownMcpServer, PARTNER_APP, type HostedApp, type HostedConnections, type HostedMcpAppId } from "@/lib/hosted-mcp-apps";
+import { HOSTED_MCP_APPS, mcpServerConnected, ownMcpServer, PARTNER_APP, type HostedApp, type HostedConnections, type HostedMcpAppId } from "../../shared/hosted-mcp-apps";
 import { isRemoteMcpListing, type McpServerListing } from "./mcp-draft";
 import { useSuggestedApps } from "@/lib/app-suggestions";
 import { matchesCatalogSearch, SUGGESTED_SECTION_SIZE } from "../../shared/app-suggestions";

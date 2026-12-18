@@ -22,7 +22,7 @@ vi.mock("@/state/store", () => ({
   api: vi.fn(() => new Promise(() => {})),
   useStore: () => ({ state: { config: null }, dispatch: vi.fn() }),
 }));
-import { HOSTED_MCP_APPS } from "@/lib/hosted-mcp-apps";
+import { HOSTED_MCP_APPS } from "../../shared/hosted-mcp-apps";
 import { McpServersPanel } from "./McpServersPanel";
 import { setLocale } from "@/lib/i18n";
 

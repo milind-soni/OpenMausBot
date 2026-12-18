@@ -3,7 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ADPLUG_SIGN_UP, HOSTED_MCP_APPS, PARTNER_APP, type HostedApp } from "@/lib/hosted-mcp-apps";
+import { ADPLUG_SIGN_UP, HOSTED_MCP_APPS, PARTNER_APP, type HostedApp } from "../../shared/hosted-mcp-apps";
 import { setLocale } from "@/lib/i18n";
 
 const fixture = vi.hoisted(() => ({

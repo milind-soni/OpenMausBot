@@ -17,6 +17,9 @@ import { startFakeHttpMcp, type FakeHttpMcp } from "../testing/fake-http-mcp-ser
 import { startFakeOAuth } from "../testing/fake-oauth-server.ts";
 import { createMcpConfig } from "../host/mcp-config.ts";
 import { forgetToolBudgets, noteToolBudget } from "../tool-budgets.ts";
+import ja from "../../src/locales/ja.json" with { type: "json" };
+import type { HostedAppOffers } from "../hosted-app-offers.ts";
+import "../server-line-packs.ts";
 import { createMcpServerRoutes } from "./mcp-servers.ts";
 import { dispatchRoutes } from "./table.ts";
 
@@ -377,6 +380,21 @@ describe("a phone paired through the companion", () => {
     ]);
     const switched = await send(base, "PATCH", "/api/mcp/servers/warehouse", { enabled: true });
     expect(await switched.text()).not.toMatch(/secret|npx/);
+  });
+
+  it("reads the hosted apps in its own language, adds one through the offer, and then sees it as that server", async () => {
+    const { cfg, base } = await serve();
+    const list = async () => (await (await send(base, "GET", "/api/mcp/hosted-apps?language=ja")).json()) as HostedAppOffers;
+    const offers = async () => (await list()).apps;
+    const { apps, logos } = await list();
+    const whop = apps.find((app) => app.id === "whop")!;
+    expect(whop.description).toBe(ja["whop.description"]);
+    expect(logos[whop.logo!]).toMatch(/^data:image\/png;base64,/);
+    expect("add" in whop && whop.add).toEqual({ name: "whop", url: "https://mcp.whop.com/mcp" });
+    const added = await send(base, "POST", "/api/mcp/servers", { ...("add" in whop ? whop.add : {}), type: "http", headers: {} });
+    expect(added.status, await added.clone().text()).toBe(201);
+    expect((await offers()).find((app) => app.id === "whop")).toMatchObject({ server: "whop" });
+    expect(Object.keys(cfg.mcpServers ?? {})).toEqual(["whop"]);
   });
 
   it("gives no Vault item to a server it adds", async () => {
