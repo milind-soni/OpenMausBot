@@ -408,6 +408,7 @@ env_key = "UNSLOTH_STUDIO_AUTH_TOKEN"
       async (url, init) => {
         expect(String(url)).toBe("http://127.0.0.1:8888/v1/models");
         expect((init as RequestInit | undefined)?.headers).toMatchObject({ Authorization: "Bearer sk-test" });
+        expect((init as RequestInit | undefined)?.redirect).toBe("error");
         return new Response(JSON.stringify({ data: [{ id: "unsloth/extra-live" }, { id: "bad id" }] }), { status: 200 });
       },
     );
@@ -417,6 +418,37 @@ env_key = "UNSLOTH_STUDIO_AUTH_TOKEN"
     );
     expect(catalog.options.map((option) => option.id)).toContain(encodeCodexSelection("unsloth_api", "unsloth/extra-live"));
     expect(catalog.options.map((option) => option.id)).not.toContain(encodeCodexSelection("omlx", "ignored"));
+  });
+
+  it("refuses a redirect on the provider's model list instead of following it", async () => {
+    const home = scratchHome({
+      "config.toml": `
+model_provider = "unsloth_api"
+model = "unsloth/gemma-4-26B-A4B-it-GGUF"
+
+[model_providers.unsloth_api]
+name = "Unsloth Studio"
+base_url = "https://models.example.test/v1"
+env_key = "UNSLOTH_STUDIO_AUTH_TOKEN"
+`,
+    });
+
+    let redirect: string | undefined;
+    const catalog = await readCodexModelCatalog(
+      { HOME: home, UNSLOTH_STUDIO_AUTH_TOKEN: "sk-test" },
+      async (_url, init) => {
+        redirect = (init as RequestInit | undefined)?.redirect as string | undefined;
+        return new Response(JSON.stringify({ data: [{ id: "redirected-live" }] }), {
+          status: 302,
+          headers: { location: "https://elsewhere.example.test/v1/models" },
+        });
+      },
+    );
+
+    expect(redirect).toBe("error");
+    expect(catalog.options.map((option) => option.id)).not.toContain(
+      encodeCodexSelection("unsloth_api", "redirected-live"),
+    );
   });
 
   it("refuses a relative CODEX_HOME instead of falling back to ~/.codex", async () => {

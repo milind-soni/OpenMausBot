@@ -74,6 +74,61 @@ describe("Mistral (Vibe) ACP driver", () => {
     expect(vibeSignedIn({ VIBE_HOME: join(scratch, "absent"), MISTRAL_API_KEY: "fixture-key" }, probe)).toBe(true);
   });
 
+  function oidcHome() {
+    const home = join(scratch, "vibe-home");
+    mkdirSync(home, { recursive: true });
+    writeFileSync(join(home, "auth_mechanism.json"), JSON.stringify({ version: 1, mechanism: "oidc" }));
+    return home;
+  }
+
+  it("reads Vibe's OIDC status without a whoami cache or a model session, and defers sign-out to Vibe", async () => {
+    oidcHome();
+    const { instance } = await create({
+      FAKE_ACP_VIBE_STATUS: JSON.stringify({ authenticated: true, signOutAvailable: true }),
+      VIBE_AUTH_MECHANISM: "ignored",
+    });
+    const methods = () => JSON.parse(readFileSync(join(scratch, "rpc.json"), "utf8"));
+    expect(await instance.snapshot()).toMatchObject({ state: "available", authenticated: true });
+    expect(methods()).toEqual(["initialize", "_auth/status"]);
+    await expect(instance.signOut!()).rejects.toThrow("Sign out in Mistral Vibe");
+    expect(methods()).toEqual(["initialize", "_auth/status"]);
+  });
+
+  it.each([false, "true", null])("does not let a stale cache overrule OIDC status %j", async (authenticated) => {
+    writeFileSync(join(oidcHome(), "whoami_cache.json"), JSON.stringify({ customer_id: "old" }));
+    const { instance } = await create({ FAKE_ACP_VIBE_STATUS: JSON.stringify({ authenticated }) });
+    expect(await instance.snapshot()).toMatchObject({ authenticated: false });
+  });
+
+  it("does not treat a rejected status method as a login", async () => {
+    oidcHome();
+    const failure = join(scratch, "unsupported.json");
+    writeFileSync(failure, JSON.stringify({ code: -32601, message: "not supported" }));
+    const { instance } = await create({ FAKE_ACP_RPC_FAILURE_FILE: failure, FAKE_ACP_RPC_FAILURE_METHOD: "_auth/status" });
+    expect(await instance.snapshot()).toMatchObject({ authenticated: false });
+  });
+
+  it.each([true, false])("checks the OIDC session before first-chat browser sign-in (authenticated: %j)", async (authenticated) => {
+    oidcHome();
+    const rpc = join(scratch, "rpc.jsonl");
+    const { instance, recorder } = await create({
+      FAKE_ACP_VIBE_STATUS: JSON.stringify({ authenticated }), FAKE_ACP_RPC_APPEND_FILE: rpc,
+    });
+    const { turnId } = await instance.adapter.sendTurn({ threadId: "oidc", text: "hello", approvalMode: "ask" });
+    await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
+    const methods = readFileSync(rpc, "utf8").trim().split("\n").map((row) => JSON.parse(row).method);
+    expect(methods).toContain("_auth/status");
+    expect(methods.includes("authenticate")).toBe(!authenticated);
+    expect(methods).toContain("session/prompt");
+  });
+
+  it("does not start a browser login for background memory on an OIDC profile", async () => {
+    writeFileSync(join(oidcHome(), "whoami_cache.json"), JSON.stringify({ customer_id: "old" }));
+    const { instance } = await create({ FAKE_ACP_TEXT_REPLY: "[]" });
+    expect(await instance.generateMemoryText!("hello")).toBe("[]");
+    expect(JSON.parse(readFileSync(join(scratch, "rpc.json"), "utf8"))).not.toContain("authenticate");
+  });
+
   it("reports a pasted key as an API-key account and keeps sign-out from removing the CLI's own sign-in", async () => {
     const home = join(scratch, "vibe-home");
     mkdirSync(home, { recursive: true });

@@ -448,7 +448,12 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
       ...base,
       adapter: {
         ...base.adapter,
-        sendTurn: async (turn) => base.adapter.sendTurn(stageAntigravitySkills(turn, antigravityProfileDirectory(input.instanceId))),
+        sendTurn: async (turn) => {
+          // The runtime this turn's process starts with. One that cannot be found fails the turn's launch instead.
+          const runtime = await resolveAntigravityRuntime(input.config.cli, environmentNow()).catch(() => null);
+          const nativeCli = runtime === null || runtime.harnessPath === null;
+          return base.adapter.sendTurn(stageAntigravitySkills(turn, antigravityProfileDirectory(input.instanceId), nativeCli));
+        },
       },
       get models() {
         return base.models;
