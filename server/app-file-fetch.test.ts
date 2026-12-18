@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type RequestListener, type Server } from "node:http";
 import { tmpdir } from "node:os";
@@ -71,7 +72,7 @@ describe("fetchStagedFile", () => {
     const { origin, hits } = await serve((_req, res) => res.end("x"));
     const target = join(folder(), "f.part");
     for (const link of [`${origin}/f`, "https://storage.composio.dev:8443/f", "https://user:pass@storage.composio.dev/f", "http://storage.composio.dev/f"]) {
-      expect(await fetchStagedFile(new URL(link), target, options(null))).toEqual({ ok: false, why: "refused" });
+      expect(await fetchStagedFile(new URL(link), target, options(null))).toEqual({ ok: false, why: "not-allowed" });
     }
     expect(hits).toEqual([]);
     expect(existsSync(target)).toBe(false);
@@ -80,7 +81,8 @@ describe("fetchStagedFile", () => {
   it("saves a whole file from the loopback service's own origin (development and tests)", async () => {
     const { origin } = await serve((_req, res) => { res.setHeader("content-type", "application/pdf"); res.end("%PDF-1.7 fixture"); });
     const target = join(folder(), "f.part");
-    expect(await fetchStagedFile(new URL(`${origin}/f.pdf`), target, options(origin))).toEqual({ ok: true, bytes: 16, contentType: "application/pdf" });
+    expect(await fetchStagedFile(new URL(`${origin}/f.pdf`), target, options(origin))).toEqual({ ok: true, bytes: 16, contentType: "application/pdf",
+      sha256: createHash("sha256").update("%PDF-1.7 fixture").digest("hex") });
     expect(readFileSync(target, "utf8")).toBe("%PDF-1.7 fixture");
   });
 

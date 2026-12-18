@@ -31,7 +31,7 @@ export interface FakeConnectedApps {
   uploads: Array<{ request: unknown; key: string; bytes?: Buffer; contentType?: string }>;
   /** Files a file-fetching tool (a download, an attachment) answers with a link to, by the id its call names (`file_id`,
    * `attachment_id`), as Composio stages a copy on its storage; served at `/storage/<id>` with `status` (default 200). */
-  staged: Record<string, { bytes: Buffer; contentType: string; status?: number }>;
+  staged: Record<string, { bytes: Buffer; contentType: string; status?: number; name?: string }>;
   /** The signature every staged link carries: what must never reach a bot where the server saves the file. */
   signature: string;
   /** Each request for a staged file, by id. */
@@ -74,7 +74,7 @@ export async function startFakeConnectedApps(): Promise<FakeConnectedApps> {
     const stagedId = String(field(args, "file_id") ?? field(args, "attachment_id") ?? "");
     if (returnsFileLink(slug) && fake.staged[stagedId]) {
       const port = (server.address() as { port: number }).port;
-      return { file: { name: `${stagedId}.pdf`, mimetype: fake.staged[stagedId]!.contentType, s3url: `http://127.0.0.1:${port}/storage/${stagedId}?X-Amz-Signature=${fake.signature}` } };
+      return { file: { name: fake.staged[stagedId]!.name ?? `${stagedId}.pdf`, mimetype: fake.staged[stagedId]!.contentType, s3url: `http://127.0.0.1:${port}/storage/${stagedId}?X-Amz-Signature=${fake.signature}` } };
     }
     if (slug === GMAIL_MESSAGE_TOOL) {
       const message = fake.emails.find((one) => field(one, "messageId") === field(args, "message_id"));
@@ -112,6 +112,9 @@ export async function startFakeConnectedApps(): Promise<FakeConnectedApps> {
       res.setHeader("content-type", file?.contentType ?? "text/plain");
       return res.end(res.statusCode === 200 ? file!.bytes : "AccessDenied");
     }
+    // A Cloud home registers its own installation (electron/managed-composio.mjs) and checks it later.
+    if (req.method === "POST" && req.url === "/v1/installations") return res.end(JSON.stringify({ token: "c".repeat(64), installationId: "fake-installation" }));
+    if (req.method === "GET" && req.url === "/v1/me") return res.end(JSON.stringify({ installationId: "fake-installation" }));
     if (req.method === "GET" && req.url === "/v1/connectors/connected") {
       if (fake.inventoryFailsAfter !== undefined && fake.inventoryFailsAfter-- <= 0) {
         res.statusCode = 503;

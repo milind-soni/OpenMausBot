@@ -7,6 +7,7 @@
 // public internet only, never this machine, a private network, a link-local address or the cloud metadata service), so
 // a name that resolves differently between a check and the connection (DNS rebinding) cannot reach anything else. A
 // redirect is never followed. The size is counted as the bytes arrive, whatever the answer says its length is.
+import { createHash } from "node:crypto";
 import { lookup as dnsLookup, type LookupAddress } from "node:dns";
 import { constants, promises as fsp } from "node:fs";
 import type { LookupFunction } from "node:net";
@@ -15,8 +16,11 @@ import type { Agent } from "undici";
 import type { ResolvedAddress } from "./browser/egress/gate.ts";
 import { boxRefusal } from "./bot-box/egress-gate.ts";
 
-export type StagedFetchFailure = "refused" | "too-large" | "too-slow" | "unreachable" | "not-public" | "redirected" | "aborted";
-export type StagedFetchResult = { ok: true; bytes: number; contentType: string | null } | { ok: false; why: StagedFetchFailure };
+/** `not-allowed`: the link itself is not one this module fetches (not https, a port, a sign-in); `refused`: the storage
+ * answered with an error. */
+export type StagedFetchFailure = "not-allowed" | "refused" | "too-large" | "too-slow" | "unreachable" | "not-public" | "redirected" | "aborted";
+/** `sha256`: of the bytes saved, so a copy of the file is known wherever it goes (app-file-origins.ts). */
+export type StagedFetchResult = { ok: true; bytes: number; contentType: string | null; sha256: string } | { ok: false; why: StagedFetchFailure };
 
 type Resolve = (hostname: string, options: { all: true; family?: number }, callback: (error: NodeJS.ErrnoException | null, addresses: LookupAddress[]) => void) => void;
 type Decide = (target: { host: string; port: number }, addresses: readonly ResolvedAddress[]) => Promise<string | null>;
@@ -82,7 +86,7 @@ function failureOf(error: unknown, signal: AbortSignal | undefined, timedOut: Ab
 /** Fetches `url` into a new file at `target` (which must not exist). On any failure nothing is left at `target`. */
 export async function fetchStagedFile(url: URL, target: string, options: StagedFetchOptions): Promise<StagedFetchResult> {
   const local = Boolean(options.loopbackOrigin) && url.origin === options.loopbackOrigin;
-  if (!local && (url.protocol !== "https:" || url.port || url.username || url.password)) return { ok: false, why: "refused" };
+  if (!local && (url.protocol !== "https:" || url.port || url.username || url.password)) return { ok: false, why: "not-allowed" };
   if (options.signal?.aborted) return { ok: false, why: "aborted" };
   const timedOut = AbortSignal.timeout(options.timeoutMs);
   const signal = options.signal ? AbortSignal.any([options.signal, timedOut]) : timedOut;
@@ -113,12 +117,14 @@ export async function fetchStagedFile(url: URL, target: string, options: StagedF
     file = await fsp.open(target, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0), 0o600);
     opened = true;
     const reader = response.body.getReader();
+    const hash = createHash("sha256");
     try {
       for (;;) {
         const { value, done } = await reader.read();
         if (done) break;
         written += value.byteLength;
         if (written > options.maxBytes) return { ok: false, why: "too-large" };
+        hash.update(value);
         await file.write(value);
       }
     } finally {
@@ -127,7 +133,7 @@ export async function fetchStagedFile(url: URL, target: string, options: StagedF
     await file.close();
     file = undefined;
     complete = true;
-    return { ok: true, bytes: written, contentType: response.headers.get("content-type") };
+    return { ok: true, bytes: written, contentType: response.headers.get("content-type"), sha256: hash.digest("hex") };
   } catch (error) {
     return { ok: false, why: failureOf(error, options.signal, timedOut) };
   } finally {

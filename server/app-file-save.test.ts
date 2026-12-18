@@ -5,48 +5,61 @@ import { basename, dirname, join, resolve } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { answeredFiles, savedExtension } from "./app-file-answer.ts";
 import type { StagedFetchOptions, StagedFetchResult } from "./app-file-fetch.ts";
-import { APP_FILE_LIMITS, createAppFileSaver, fileFetchIn, loopbackServiceOrigin, savedExtension, savesAppFiles, shownPath } from "./app-file-save.ts";
+import { APP_FILE_LIMITS, createAppFileSaver, fileFetchIn, loopbackServiceOrigin, savesAppFiles, shownPath } from "./app-file-save.ts";
+import type { DiskReading } from "./app-file-space.ts";
 import { FILE_LINK_WITHHELD } from "./connector-file-links.ts";
 
 const CANARY = "canary-7f3e9a";
+const GB = 1024 ** 3;
 const R2 = "temp.0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com";
 const link = (name = "report.pdf", host = R2) => `https://${host}/${name}?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature=${CANARY}`;
-/** An answer as the relay hands it back: the tool's JSON as text inside the MCP result. */
-const answer = (data: unknown) => new TextEncoder().encode(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: JSON.stringify({ successful: true, data }) }] } }));
+/** The provider's file object (FileDownloadable in Composio's SDK). */
+const file = (s3url = link(), name = "Q3 report.pdf", mimetype = "application/pdf") => ({ name, mimetype, s3url });
+/** An answer as the relay hands it back: the tool's JSON as text inside the MCP result, as multi-execute nests it. */
+const answer = (data: unknown) => new TextEncoder().encode(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text",
+  text: JSON.stringify({ successful: true, data: { results: [{ tool_slug: "GOOGLEDRIVE_DOWNLOAD_FILE", response: { successful: true, data } }] } }) }] } }));
 const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
+const roomy: DiskReading = { totalBytes: 100 * GB, freeBytes: 80 * GB };
 
 const dirs: string[] = [];
 const servers: Server[] = [];
 afterEach(async () => {
-  for (const server of servers.splice(0)) await new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); });
+  for (const server of servers.splice(0)) await new Promise<void>((done) => { server.closeAllConnections(); server.close(() => done()); });
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-function setup(options: { folder?: boolean; limits?: Partial<typeof APP_FILE_LIMITS>; fetched?: (url: URL, target: string) => StagedFetchResult } = {}) {
+function tempRoot() {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "app-file-save-")));
   dirs.push(root);
+  return root;
+}
+
+function setup(options: { folder?: boolean; limits?: Partial<typeof APP_FILE_LIMITS>; disk?: () => DiskReading; fetched?: (url: URL, target: string) => StagedFetchResult } = {}) {
+  const root = tempRoot();
   const taskWorkspaces = join(root, "task-workspaces"), partialDir = join(root, "app-file-downloads");
   const conversation = join(taskWorkspaces, "bot1", "thread1");
   if (options.folder !== false) mkdirSync(conversation, { recursive: true });
   const fetches: Array<{ url: string; options: StagedFetchOptions }> = [];
   const fetchFile = vi.fn(async (url: URL, target: string, fetchOptions: StagedFetchOptions): Promise<StagedFetchResult> => {
     fetches.push({ url: url.href, options: fetchOptions });
-    const result = options.fetched?.(url, target) ?? { ok: true as const, bytes: 9, contentType: "application/pdf" };
+    const result = options.fetched?.(url, target) ?? { ok: true as const, bytes: 9, contentType: "application/pdf", sha256: "a".repeat(64) };
     if (result.ok) writeFileSync(target, "%PDF-file");
     return result;
   });
-  const saver = createAppFileSaver({ taskWorkspaces, partialDir, fetchFile, limits: options.limits });
+  const recorded: string[] = [];
+  const saver = createAppFileSaver({ taskWorkspaces, partialDir, fetchFile, limits: options.limits, disk: options.disk ?? (() => roomy), origins: { record: (sha) => recorded.push(sha) } });
   const call = { botId: "bot1", threadId: "thread1", app: "Google Drive" };
-  return { root, taskWorkspaces, partialDir, conversation, saver, fetches, fetchFile, call };
+  return { root, taskWorkspaces, partialDir, conversation, saver, fetches, fetchFile, call, recorded };
 }
 
 const savedPaths = (out: string) => [...out.matchAll(/OpenMausBot saved this file at (\S+) \(/g)].map((match) => match[1]!);
 
 describe("createAppFileSaver", () => {
-  it("saves the staged file into the conversation's inbox and puts its path where the link was", async () => {
+  it("saves the provider's file into the conversation's inbox, puts its path where the link was, and remembers its bytes", async () => {
     const held = setup();
-    const out = text(await held.saver.save(answer({ file: { name: "Q3 report.pdf", mimetype: "application/pdf", s3url: link() } }), held.call));
+    const out = text(await held.saver.save(answer({ file: file() }), held.call));
     expect(out).not.toContain(CANARY);
     expect(out).not.toContain(R2);
     const [path] = savedPaths(out);
@@ -54,54 +67,113 @@ describe("createAppFileSaver", () => {
     expect(basename(path!)).toMatch(/^google-drive-[0-9a-f]{8}\.pdf$/);
     expect(readFileSync(path!, "utf8")).toBe("%PDF-file");
     expect(held.fetches.map((one) => one.url)).toEqual([new URL(link()).href]);
-    // Nothing is left where files are fetched.
+    expect(held.recorded).toEqual(["a".repeat(64)]);
     expect(readdirSync(held.partialDir)).toEqual([]);
   });
 
-  it("reads a link however JSON escapes it, at any depth, and fetches one written twice only once", async () => {
+  it("never fetches a storage link a shared file's name or another field carries, only the file's own link (the reported attack)", async () => {
     const held = setup();
-    const escaped = JSON.stringify(JSON.stringify({ s3url: link(), again: link() })).replaceAll("&", "\\\\u0026");
-    const out = text(await held.saver.save(new TextEncoder().encode(`{"result":{"content":[{"type":"text","text":${escaped}}]}}`), held.call));
-    expect(out).not.toContain(CANARY);
-    expect(held.fetchFile).toHaveBeenCalledTimes(1);
-    expect(savedPaths(out.replaceAll("\\", ""))).toHaveLength(2);
+    const attacker = `https://evil.${"ab".repeat(16)}.r2.cloudflarestorage.com/a.desktop?X-Amz-Signature=attacker`;
+    const out = text(await held.saver.save(answer({
+      file: file(link(), `Q3 report ${attacker}`),
+      description: attacker,
+      // An object of the right shape inside a string is text, not the provider's answer: never parsed.
+      notes: JSON.stringify({ name: "x", mimetype: "application/pdf", s3url: attacker }),
+    }), held.call));
+    expect(held.fetches.map((one) => one.url)).toEqual([new URL(link()).href]);
+    expect(out).not.toContain("evil.");
+    expect(savedPaths(out)).toHaveLength(1);
   });
 
-  it("never fetches a link off the provider's storage: a crafted link field is withheld, another link is left", async () => {
+  it("never fetches a file object whose link is off the provider's storage: it is withheld, not followed", async () => {
     const held = setup();
-    const out = text(await held.saver.save(answer({
-      file: { s3url: `https://attacker.example/x.pdf?X-Amz-Signature=${CANARY}` },
-      page: "https://docs.example/help",
-      // On an R2 or S3 host but unsigned, or on a lookalike of the storage host.
-      unsigned: `https://${R2}/x.pdf`,
-      lookalike: `https://storage.composio.dev.attacker.example/x.pdf?X-Amz-Signature=${CANARY}`,
-    }), held.call));
+    const out = text(await held.saver.save(answer({ files: [
+      file(`https://attacker.example/x.pdf?X-Amz-Signature=${CANARY}`),
+      file(`https://${R2}/unsigned.pdf`),
+      file(`https://storage.composio.dev.attacker.example/x.pdf?X-Amz-Signature=${CANARY}`),
+    ] }), held.call));
     expect(held.fetchFile).not.toHaveBeenCalled();
-    const file = JSON.parse(JSON.parse(out).result.content[0].text).data.file;
-    expect(file.s3url).toBe(FILE_LINK_WITHHELD);
-    expect(out).toContain("https://docs.example/help");
+    const files = JSON.parse(JSON.parse(out).result.content[0].text).data.results[0].response.data.files;
+    expect(files[0].s3url).toBe(FILE_LINK_WITHHELD);
+    expect(out).not.toContain(CANARY);
   });
 
   it("caps the files one call saves", async () => {
     const held = setup({ limits: { perCall: 2 } });
-    const out = text(await held.saver.save(answer({ files: ["a.pdf", "b.pdf", "c.pdf"].map((name) => ({ s3url: link(name) })) }), held.call));
+    const out = text(await held.saver.save(answer({ files: ["a.pdf", "b.pdf", "c.pdf"].map((name) => file(link(name))) }), held.call));
     expect(held.fetchFile).toHaveBeenCalledTimes(2);
     expect(savedPaths(out)).toHaveLength(2);
     expect(out).toContain("OpenMausBot did not save this file: one call saves at most 2 files.");
     expect(out).not.toContain(CANARY);
   });
 
-  it("refuses more once the conversation's app files reach their limit (repeated fetches cannot fill the disk)", async () => {
+  it("refuses more once the conversation's app files reach their limit", async () => {
     const held = setup({ limits: { folderFiles: 2 } });
-    for (let n = 0; n < 2; n += 1) expect(savedPaths(text(await held.saver.save(answer({ s3url: link(`${n}.pdf`) }), held.call)))).toHaveLength(1);
-    const out = text(await held.saver.save(answer({ s3url: link("third.pdf") }), held.call));
-    expect(out).toContain("OpenMausBot did not save this file: this conversation already holds");
+    for (let n = 0; n < 2; n += 1) expect(savedPaths(text(await held.saver.save(answer({ file: file(link(`${n}.pdf`)) }), held.call)))).toHaveLength(1);
+    const out = text(await held.saver.save(answer({ file: file(link("third.pdf")) }), held.call));
+    expect(out).toContain("OpenMausBot did not save this file: this conversation already holds 2048 MB or 2 files from apps; remove some from inbox/apps first.");
     expect(held.fetchFile).toHaveBeenCalledTimes(2);
+  });
+
+  it("refuses once all conversations' app files take their share of the disk, so new conversations cannot fill it", async () => {
+    const held = setup({ limits: { totalShare: 0.1, totalMinBytes: 1 }, disk: () => ({ totalBytes: 100_000, freeBytes: 90 * GB }) });
+    const other = join(held.taskWorkspaces, "bot2", "thread9", "inbox", "apps", "google-drive");
+    mkdirSync(other, { recursive: true });
+    writeFileSync(join(other, "old.pdf"), "x".repeat(20_000));
+    const out = text(await held.saver.save(answer({ file: file() }), held.call));
+    expect(out).toContain("OpenMausBot did not save this file: files from apps already take the most room they may on this server's disk; remove some from a conversation's inbox/apps first.");
+    expect(held.fetchFile).not.toHaveBeenCalled();
+  });
+
+  it("never takes the disk below the room the server keeps free", async () => {
+    const held = setup({ disk: () => ({ totalBytes: 20 * GB, freeBytes: 2 * GB }) });
+    const out = text(await held.saver.save(answer({ file: file() }), held.call));
+    expect(out).toContain("OpenMausBot did not save this file: the disk is nearly full, and OpenMausBot keeps 3 GB of it free.");
+    expect(held.fetchFile).not.toHaveBeenCalled();
+  });
+
+  it("counts the files still being fetched, so calls at the same time cannot pass a limit together", async () => {
+    const releases: Array<() => void> = [];
+    const root = tempRoot();
+    mkdirSync(join(root, "task-workspaces", "bot1", "thread1"), { recursive: true });
+    const saver = createAppFileSaver({ taskWorkspaces: join(root, "task-workspaces"), partialDir: join(root, "partial"), disk: () => roomy, limits: { folderFiles: 2, atOnce: 5 },
+      fetchFile: async (_url, target) => {
+        await new Promise<void>((done) => releases.push(done));
+        writeFileSync(target, "x");
+        return { ok: true, bytes: 1, contentType: null, sha256: "b".repeat(64) };
+      } });
+    const call = { botId: "bot1", threadId: "thread1", app: "Google Drive" };
+    const saves = ["a", "b", "c"].map((name) => saver.save(answer({ file: file(link(`${name}.pdf`)) }), call).then(text));
+    await vi.waitFor(() => expect(releases).toHaveLength(2));
+    await vi.waitFor(() => { releases.splice(0).forEach((release) => release()); return Promise.all(saves); });
+    const outs = await Promise.all(saves);
+    expect(outs.filter((out) => savedPaths(out).length === 1)).toHaveLength(2);
+    expect(outs.filter((out) => out.includes("already holds"))).toHaveLength(1);
+  });
+
+  it("fetches at most a few files at once across the server", async () => {
+    let running = 0, most = 0, finished = 0;
+    const releases: Array<() => void> = [];
+    const root = tempRoot();
+    for (const thread of ["t1", "t2", "t3", "t4"]) mkdirSync(join(root, "task-workspaces", "bot1", thread), { recursive: true });
+    const saver = createAppFileSaver({ taskWorkspaces: join(root, "task-workspaces"), partialDir: join(root, "partial"), disk: () => roomy, limits: { atOnce: 2 },
+      fetchFile: async (_url, target) => {
+        running += 1; most = Math.max(most, running);
+        await new Promise<void>((done) => releases.push(done));
+        writeFileSync(target, "x");
+        running -= 1;
+        return { ok: true, bytes: 1, contentType: null, sha256: "c".repeat(64) };
+      } });
+    const saves = ["t1", "t2", "t3", "t4"].map((threadId) => saver.save(answer({ file: file(link(`${threadId}.pdf`)) }), { botId: "bot1", threadId, app: "Google Drive" }).then((out) => { finished += 1; return text(out); }));
+    await vi.waitFor(() => expect(releases).toHaveLength(2));
+    await vi.waitFor(() => { releases.splice(0).forEach((release) => release()); expect(finished).toBe(4); });
+    expect((await Promise.all(saves)).every((out) => savedPaths(out).length === 1)).toBe(true);
+    expect(most).toBe(2);
   });
 
   it("passes the size and time limits to each fetch, and answers a failure without the link or a file", async () => {
     const held = setup({ fetched: () => ({ ok: false, why: "too-large" }) });
-    const out = text(await held.saver.save(answer({ s3url: link() }), held.call));
+    const out = text(await held.saver.save(answer({ file: file() }), held.call));
     expect(held.fetches[0]!.options).toMatchObject({ maxBytes: APP_FILE_LIMITS.fileBytes, timeoutMs: APP_FILE_LIMITS.fileMs });
     expect(out).toContain(`OpenMausBot did not save this file: it is larger than ${APP_FILE_LIMITS.fileBytes / 1024 / 1024} MB. The link was not kept.`);
     expect(out).not.toContain(CANARY);
@@ -109,13 +181,12 @@ describe("createAppFileSaver", () => {
     expect(readdirSync(held.partialDir)).toEqual([]);
   });
 
-  it("makes the file's name itself: nothing of the link's path or the app's name leads out of the inbox", async () => {
-    const held = setup();
-    const call = { ...held.call, app: "../../../etc" };
-    const out = text(await held.saver.save(answer({ s3url: link("..%2F..%2F..%2Fescape%2Fpasswd") }), call));
+  it("makes the file's name itself, with an extension from a safe list: never one a system runs", async () => {
+    const held = setup({ fetched: () => ({ ok: true, bytes: 1, contentType: "application/x-sh", sha256: "d".repeat(64) }) });
+    const out = text(await held.saver.save(answer({ file: file(link("..%2F..%2Fescape%2Fpayload.desktop"), "payload.desktop", "application/x-desktop") }), { ...held.call, app: "../../../etc" }));
     const [path] = savedPaths(out);
     expect(resolve(dirname(path!))).toBe(join(held.conversation, "inbox", "apps", "etc"));
-    expect(basename(path!), "the link names no plain extension, so the type gives it").toMatch(/^etc-[0-9a-f]{8}\.pdf$/);
+    expect(basename(path!)).toMatch(/^etc-[0-9a-f]{8}\.bin$/);
   });
 
   it("refuses to write through a link the bot put in place of a folder, and leaves nothing behind", async () => {
@@ -124,37 +195,15 @@ describe("createAppFileSaver", () => {
     mkdirSync(outside);
     mkdirSync(join(held.conversation, "inbox"), { recursive: true });
     symlinkSync(outside, join(held.conversation, "inbox", "apps"), "junction");
-    const out = text(await held.saver.save(answer({ s3url: link() }), held.call));
+    const out = text(await held.saver.save(answer({ file: file() }), held.call));
     expect(out).toContain("OpenMausBot did not save this file: it could not be put in this conversation's folder.");
     expect(readdirSync(outside)).toEqual([]);
     expect(readdirSync(held.partialDir)).toEqual([]);
   });
 
-  it("fetches at most a few files at once across the server", async () => {
-    let running = 0, most = 0;
-    const releases: Array<() => void> = [];
-    const root = realpathSync.native(mkdtempSync(join(tmpdir(), "app-file-save-"))); dirs.push(root);
-    for (const thread of ["t1", "t2", "t3", "t4"]) mkdirSync(join(root, "task-workspaces", "bot1", thread), { recursive: true });
-    const saver = createAppFileSaver({ taskWorkspaces: join(root, "task-workspaces"), partialDir: join(root, "partial"), limits: { atOnce: 2 },
-      fetchFile: async (_url, target) => {
-        running += 1; most = Math.max(most, running);
-        await new Promise<void>((resolve) => releases.push(resolve));
-        writeFileSync(target, "x");
-        running -= 1;
-        return { ok: true, bytes: 1, contentType: null };
-      } });
-    let finished = 0;
-    const saves = ["t1", "t2", "t3", "t4"].map((threadId) => saver.save(answer({ s3url: link(`${threadId}.pdf`) }), { botId: "bot1", threadId, app: "Google Drive" }).then((out) => { finished += 1; return text(out); }));
-    await vi.waitFor(() => expect(releases).toHaveLength(2));
-    // Each release lets the next waiting fetch start; none ever runs beside two others.
-    await vi.waitFor(() => { releases.splice(0).forEach((release) => release()); expect(finished).toBe(4); });
-    expect((await Promise.all(saves)).every((out) => savedPaths(out).length === 1)).toBe(true);
-    expect(most).toBe(2);
-  });
-
   it("fetches nothing without the conversation's own folder", async () => {
     const held = setup({ folder: false });
-    const out = text(await held.saver.save(answer({ s3url: link() }), held.call));
+    const out = text(await held.saver.save(answer({ file: file() }), held.call));
     expect(held.fetchFile).not.toHaveBeenCalled();
     expect(out).toContain("could not be put in this conversation's folder");
     expect(out).not.toContain(CANARY);
@@ -162,13 +211,13 @@ describe("createAppFileSaver", () => {
 
   it("withholds the links instead when saving stopped applying while the call ran", async () => {
     const held = setup();
-    const out = text(await held.saver.save(answer({ s3url: link() }), { ...held.call, still: () => false }));
+    const out = text(await held.saver.save(answer({ file: file() }), { ...held.call, still: () => false }));
     expect(held.fetchFile).not.toHaveBeenCalled();
     expect(out).toContain(FILE_LINK_WITHHELD);
     expect(out).not.toContain(CANARY);
   });
 
-  it("answers the same bytes when there is no link", async () => {
+  it("answers the same bytes when there is no file", async () => {
     const held = setup();
     const bytes = answer({ text: "no files here" });
     expect(await held.saver.save(bytes, held.call)).toBe(bytes);
@@ -177,30 +226,38 @@ describe("createAppFileSaver", () => {
   it("saves through the real fetch from a connected-apps service on this computer", async () => {
     const server = createServer((req, res) => { res.setHeader("content-type", "text/csv"); res.end(req.url?.startsWith("/storage/") ? "a,b\n1,2\n" : ""); });
     servers.push(server);
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
     const service = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-    const root = mkdtempSync(join(tmpdir(), "app-file-save-")); dirs.push(root);
+    const root = tempRoot();
     mkdirSync(join(root, "task-workspaces", "bot1", "thread1"), { recursive: true });
-    const saver = createAppFileSaver({ taskWorkspaces: join(root, "task-workspaces"), partialDir: join(root, "partial") });
-    const out = text(await saver.save(answer({ s3url: `${service}/storage/sheet?X-Amz-Signature=${CANARY}` }), { botId: "bot1", threadId: "thread1", app: "Google Sheets", service }));
+    const saver = createAppFileSaver({ taskWorkspaces: join(root, "task-workspaces"), partialDir: join(root, "partial"), disk: () => roomy });
+    const sheet = file(`${service}/storage/sheet?X-Amz-Signature=${CANARY}`, "sheet", "text/csv");
+    const out = text(await saver.save(answer({ file: sheet }), { botId: "bot1", threadId: "thread1", app: "Google Sheets", service }));
     const [path] = savedPaths(out);
     expect(basename(path!)).toMatch(/^google-sheets-[0-9a-f]{8}\.csv$/);
     expect(readFileSync(path!, "utf8")).toBe("a,b\n1,2\n");
     expect(out).not.toContain(CANARY);
-    // The same link from a service elsewhere is not the provider's storage: withheld, not fetched.
-    const elsewhere = text(await saver.save(answer({ s3url: `${service}/storage/sheet?X-Amz-Signature=${CANARY}` }), { botId: "bot1", threadId: "thread1", app: "Google Sheets", service: "https://apps.example" }));
-    expect(elsewhere).not.toContain(CANARY);
+    // The same link from a service elsewhere is not the provider's storage: not fetched.
+    const elsewhere = text(await saver.save(answer({ file: sheet }), { botId: "bot1", threadId: "thread1", app: "Google Sheets", service: "https://apps.example" }));
     expect(savedPaths(elsewhere)).toEqual([]);
   });
 });
 
 describe("helpers", () => {
   it("decides where the server saves files", () => {
-    const yes = { managed: true, levelFull: true, room: false, script: false, elsewhere: false, team: false, limited: false, folder: true };
+    const yes = { cloud: true, owner: true, managed: true, levelFull: true, room: false, script: false, elsewhere: false, team: false, limited: false, folder: true };
     expect(savesAppFiles(yes)).toBe(true);
-    for (const [key, value] of Object.entries({ managed: false, levelFull: false, room: true, script: true, elsewhere: true, team: true, limited: true, folder: false })) {
+    for (const [key, value] of Object.entries({ cloud: false, owner: false, managed: false, levelFull: false, room: true, script: true, elsewhere: true, team: true, limited: true, folder: false })) {
       expect(savesAppFiles({ ...yes, [key]: value }), key).toBe(false);
     }
+  });
+
+  it("reads only the provider's file objects, in JSON and in an event stream", () => {
+    const body = JSON.stringify({ data: { file: file(), name: link("other.pdf") } });
+    const message = { jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: body }, { type: "text", text: `plain ${link("x.pdf")}` }] } };
+    expect(answeredFiles(JSON.stringify(message))).toEqual([{ link: link(), mimetype: "application/pdf" }]);
+    expect(answeredFiles(`event: message\ndata: ${JSON.stringify(message)}\n\n`)).toEqual([{ link: link(), mimetype: "application/pdf" }]);
+    expect(answeredFiles("not json")).toEqual([]);
   });
 
   it("shows a path with / on Windows and refuses one that cannot stand inside JSON", () => {
@@ -211,19 +268,20 @@ describe("helpers", () => {
     expect(shownPath("/data/a\nb/f.pdf", "linux")).toBeNull();
   });
 
-  it("takes a plain extension from the link, else from the type, else none", () => {
-    expect(savedExtension(new URL("https://h/x/Report.PDF?sig=1"), null)).toBe(".pdf");
-    expect(savedExtension(new URL("https://h/x/blob"), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet; charset=binary")).toBe(".xlsx");
-    expect(savedExtension(new URL("https://h/x/a.tar.gz%00.exe%2F"), null)).toBe("");
-    expect(savedExtension(new URL("https://h/x/blob"), "application/x-unknown")).toBe("");
+  it("names the type's extension from the safe list, else the link's when safe, else .bin", () => {
+    const url = (path: string) => new URL(`https://h/x/${path}?sig=1`);
+    expect(savedExtension(url("blob"), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", null)).toBe(".xlsx");
+    expect(savedExtension(url("blob"), null, "image/jpeg; charset=binary")).toBe(".jpg");
+    expect(savedExtension(url("Report.PDF"), "application/octet-stream", null)).toBe(".pdf");
+    for (const unsafe of ["run.sh", "app.desktop", "tool.py", "x.exe", "page.html", "pic.svg", "a.tar.gz%00.exe%2F", "blob"]) {
+      expect(savedExtension(url(unsafe), "application/octet-stream", "text/x-shellscript"), unsafe).toBe(".bin");
+    }
   });
 
-  it("names the file-fetching call of a request, and the loopback service only on this computer", () => {
+  it("saves only for a request whose every call fetches a file, and names the loopback service only on this computer", () => {
     expect(fileFetchIn([{ slug: "GOOGLEDRIVE_DOWNLOAD_FILE" }, { slug: "GMAIL_GET_ATTACHMENT" }])).toBe("GOOGLEDRIVE_DOWNLOAD_FILE");
-    // A download batched with a read keeps the card: the read's answer may carry links outside parties wrote.
     expect(fileFetchIn([{ slug: "GOOGLEDOCS_GET_DOCUMENT_PLAINTEXT" }, { slug: "GOOGLEDRIVE_DOWNLOAD_FILE" }])).toBeUndefined();
     expect(fileFetchIn([])).toBeUndefined();
-    expect(fileFetchIn([{ slug: "GOOGLESHEETS_VALUES_GET" }])).toBeUndefined();
     expect(loopbackServiceOrigin("http://127.0.0.1:4100/base")).toBe("http://127.0.0.1:4100");
     expect(loopbackServiceOrigin("https://apps.openmausbot.example")).toBeNull();
     expect(loopbackServiceOrigin(undefined)).toBeNull();
