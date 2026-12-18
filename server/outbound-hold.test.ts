@@ -9,7 +9,7 @@ import type { Notification } from "../shared/notification.ts";
 import { flushDecisionLog, readDecisions } from "./decision-log.ts";
 import { ownWindowSendStarting } from "./own-window-sends.ts";
 import { personKey } from "./person-key.ts";
-import { selfHostedAppOwner, appToolForGrant, asksEveryTime, createOutboundHold, heldWithoutAsking, sendsWithoutAsking, UNATTENDED_CANNOT_FETCH, type OutboundHold, type OutboundHoldDeps } from "./outbound-hold.ts";
+import { selfHostedAppOwner, appToolForGrant, asksEveryTime, createOutboundHold, heldWithoutAsking, outboundFrame, sendsWithoutAsking, UNATTENDED_CANNOT_FETCH, type OutboundHold, type OutboundHoldDeps } from "./outbound-hold.ts";
 import { SCRIPT_CANNOT_ASK, SCRIPT_CANNOT_FETCH, scriptThreadId } from "./routine-script-thread.ts";
 import { CODE_SHOWN_MAX, OutboundRequestService } from "./outbound-requests.ts";
 
@@ -321,6 +321,77 @@ describe("Full access with no sending rule of its own", () => {
     expect(tool("COMPOSIO_MULTI_EXECUTE_TOOL", { tools: [item] })).toBe("GOOGLEDRIVE_DOWNLOAD_FILE");
     expect(tool("COMPOSIO_MULTI_EXECUTE_TOOL", { tools: [item, { tool_slug: "GMAIL_LIST_EMAILS" }] })).toBeUndefined();
     expect(tool("COMPOSIO_MULTI_EXECUTE_TOOL", { tools: [{ tool_slug: "COMPOSIO_REMOTE_WORKBENCH" }] })).toBeUndefined();
+  });
+
+  it("treats a batch of the same file-fetching tool as that one tool, and never a batch that mixes tools", () => {
+    const tool = (name: string, args = {}, upload = false) => appToolForGrant(name, connectorCallsIn(name, args), upload);
+    const download = (id: string) => ({ tool_slug: "googledrive_download_file", arguments: { file_id: id } });
+    expect(tool("COMPOSIO_MULTI_EXECUTE_TOOL", { tools: [download("a"), download("b"), download("c")] })).toBe("GOOGLEDRIVE_DOWNLOAD_FILE");
+    expect(tool("COMPOSIO_MULTI_EXECUTE_TOOL", { tools: [download("a"), download("b")] }, true)).toBeUndefined();
+    expect(tool("COMPOSIO_MULTI_EXECUTE_TOOL", { tools: [download("a"), { tool_slug: "GMAIL_GET_ATTACHMENT" }] })).toBeUndefined();
+    expect(tool("COMPOSIO_MULTI_EXECUTE_TOOL", { tools: [download("a"), { tool_slug: "GOOGLEDOCS_GET_DOCUMENT_PLAINTEXT" }] })).toBeUndefined();
+    expect(tool("COMPOSIO_MULTI_EXECUTE_TOOL", { tools: [{ tool_slug: "GMAIL_SEND_EMAIL" }, { tool_slug: "GMAIL_SEND_EMAIL" }] })).toBeUndefined();
+    expect(tool("COMPOSIO_MULTI_EXECUTE_TOOL", { tools: [{ tool_slug: "GMAIL_LIST_EMAILS" }, { tool_slug: "GMAIL_LIST_EMAILS" }] })).toBeUndefined();
+  });
+
+  it("offers Always allow on a batch of downloads by one tool, and the saved permission covers the next batch of it", async () => {
+    // As the relay route makes it: the request's frame, the tool a permission would be for, then the hold.
+    const frame = (...items: Array<{ tool_slug: string; arguments?: unknown }>) =>
+      outboundFrame({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "COMPOSIO_MULTI_EXECUTE_TOOL", arguments: { tools: items } } });
+    const download = (id: string) => ({ tool_slug: "GOOGLEDRIVE_DOWNLOAD_FILE", arguments: { file_id: id } });
+    const sender = bot(undefined);
+    const held = setup(sender);
+    const hold = (request: ReturnType<typeof frame>, threadId = "t1") => {
+      const input = { ...held.input, threadId, tool: request.outboundCalls[0]!.slug, calls: request.outboundCalls, opaque: false, fullAccess: true,
+        appTool: appToolForGrant(request.name, request.connectorCalls, false) };
+      return { input, answer: held.hold.hold({ ...input, active: () => true }) };
+    };
+    const key = "app-tool:GOOGLEDRIVE_DOWNLOAD_FILE";
+    const first = hold(frame(download("a"), download("b"), download("c")));
+    const card = held.appended[0]!.message.card!;
+    expect(card.allowKey, "a batch of one tool offers Always allow").toBe(key);
+    held.outboundRequests.resolve({ threadId: "t1", requestId: String(card.requestId), behavior: "allow" });
+    await expect(first.answer).resolves.toEqual({ ok: true, approved: true });
+
+    sender.alwaysAllow = [key];
+    const next = hold(frame(download("d"), download("e"), download("f"), download("g")), "t2");
+    await expect(next.answer).resolves.toEqual({ ok: true, approved: false, remembered: key });
+    expect(held.appended, "no card for the next batch").toHaveLength(1);
+    expect(() => held.hold.beforeDispatch({ ...next.input, approved: false, remembered: key })).not.toThrow();
+    const single = hold(frame(download("h")), "t2");
+    await expect(single.answer).resolves.toEqual({ ok: true, approved: false, remembered: key });
+
+    // Another file tool in the same batch is not what was allowed: it asks, with no Always allow, even with the tool passed in.
+    const mixed = frame(download("i"), { tool_slug: "GMAIL_GET_ATTACHMENT", arguments: { message_id: "m1" } });
+    const mixedHold = held.hold.hold({ ...held.input, threadId: "t2", tool: mixed.outboundCalls[0]!.slug, calls: mixed.outboundCalls, opaque: false, fullAccess: true,
+      appTool: "GOOGLEDRIVE_DOWNLOAD_FILE", active: () => true });
+    const mixedCard = held.appended[1]!.message.card!;
+    expect(mixedCard.allowKey).toBeUndefined();
+    held.outboundRequests.resolve({ threadId: "t2", requestId: String(mixedCard.requestId), behavior: "deny" });
+    await expect(mixedHold).resolves.toMatchObject({ ok: false });
+
+    // Removing the permission brings the card back for the batch.
+    sender.alwaysAllow = [];
+    expect(() => held.hold.beforeDispatch({ ...next.input, approved: false, remembered: key })).toThrow(/approval/);
+    const again = hold(frame(download("j"), download("k")), "t2");
+    expect(held.appended).toHaveLength(3);
+    held.outboundRequests.resolve({ threadId: "t2", requestId: String(held.appended[2]!.message.card!.requestId), behavior: "deny" });
+    await expect(again.answer).resolves.toMatchObject({ ok: false });
+  });
+
+  it("keeps a saved permission out of a batch in a routine's run and a room, as for one call", async () => {
+    const calls = heldCallsIn("COMPOSIO_MULTI_EXECUTE_TOOL", { tools: [{ tool_slug: "GOOGLEDRIVE_DOWNLOAD_FILE" }, { tool_slug: "GOOGLEDRIVE_DOWNLOAD_FILE" }] });
+    const held = setup({ ...bot(undefined), alwaysAllow: ["app-tool:GOOGLEDRIVE_DOWNLOAD_FILE"] });
+    const run = () => held.hold.hold({ ...held.input, tool: calls[0]!.slug, calls, appTool: "GOOGLEDRIVE_DOWNLOAD_FILE", fullAccess: true, active: () => true });
+    held.deps.activeRoutineRunForThread = () => ({ manual: false });
+    await expect(run()).resolves.toMatchObject({ ok: false, text: UNATTENDED_CANNOT_FETCH });
+    held.deps.activeRoutineRunForThread = () => null;
+    const room = createOutboundHold({ ...held.deps, connectorThread: () => ({ group: { id: "room" } as never }) });
+    const inRoom = room.hold({ ...held.input, tool: calls[0]!.slug, calls, appTool: "GOOGLEDRIVE_DOWNLOAD_FILE", fullAccess: true, active: () => true });
+    const card = held.appended[0]!.message.card!;
+    expect(card.allowKey).toBeUndefined();
+    held.outboundRequests.resolve({ threadId: "t1", requestId: String(card.requestId), behavior: "deny" });
+    await expect(inRoom).resolves.toMatchObject({ ok: false });
   });
 
   it("keeps unattended refusals and size limits ahead of a saved permission", async () => {

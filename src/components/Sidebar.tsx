@@ -594,13 +594,15 @@ export function BotThreadList({ bot, selected, drafting, query, pendingQueued, r
               onEdit={() => setEditingProject(project.id)} onMove={(direction, onSaved) => saveOrder(moveFolder(projectIds, project.id, direction), onSaved)}
               onMarkRead={(onSaved) => { void readFolder(project.id, onSaved); }} />
           </div>
-          <SidebarFold open={open || pinned.length > 0} className=""><div role="group" aria-label={t("task.namedList", { name: project.name })}>
-            {(open || !pinned.length ? visible : pinned).map(renderThread)}
-            {projectTasks.length === 0 && <p className="px-2.5 py-1 text-[12px] leading-4 text-ink-tertiary">{t("task.empty")}</p>}
-            {/* A closed folder shows only its pinned threads. The short list keeps only the newest threads, so an open folder can hold none of them: offer the rest. */}
-            {open && !query && !bulk.active && visible.length < listedProjectTasks.length && <button type="button" data-sidebar-folder-show-all={project.id} onClick={() => setShowAll(true)}
-              className="inline-flex h-7 items-center pl-6 text-[13px] font-medium leading-4 text-ink-secondary hover:text-ink">{t("folder.showAll")}</button>}
-          </div></SidebarFold>
+          <div role="group" aria-label={t("task.namedList", { name: project.name })}>
+            {pinned.map(renderThread)}
+            <SidebarFold open={open} className="">
+              {visible.filter(task => !task.pinned).map(renderThread)}
+              {projectTasks.length === 0 && <p className="px-2.5 py-1 text-[12px] leading-4 text-ink-tertiary">{t("task.empty")}</p>}
+              {!query && !bulk.active && visible.length < listedProjectTasks.length && <button type="button" data-sidebar-folder-show-all={project.id} onClick={() => setShowAll(true)}
+                className="inline-flex h-7 items-center pl-6 text-[13px] font-medium leading-4 text-ink-secondary hover:text-ink">{t("folder.showAll")}</button>}
+            </SidebarFold>
+          </div>
         </div>;
       })}
       {reorderError && <p role="alert" className="px-2.5 py-1 text-[12px] text-danger">{reorderError}</p>}
@@ -714,6 +716,7 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
   const { unread, noticing } = useBotUnread(bot); const beat = useMotionBeat(mascotMotion?.kind, mascotMotion?.nonce ?? 0);
   const onLiveCall = liveBadgeFor(bot.id, liveMedia, liveCall), placeMark = rowPlaceMark(bot, working, props.placeHere);
   const doing = working || waiting || teammateWait || (queued && !failed), dot = waiting ? "waiting" : working ? "working" : failed ? "failed" : unread ? "unread" : null;
+  const showRole = simpleRow && !doing && !deleting && Boolean(title);
   const body = (
     <>
       <span className={cn("relative flex shrink-0", simpleRow && "-m-[3px]")} title={iconOnly || simpleList ? undefined : [bot.name, ...details].join(" · ")}>
@@ -802,14 +805,14 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
           {expanded && unread && <span className="size-1.5 shrink-0 rounded-full bg-accent" aria-label={t("task.unreadMany")} />}
           {simpleRow && dot && <RowDot state={dot} />}
         </div>
-        {(!expanded || deleting) && <div className={cn("flex items-center justify-between gap-2", simpleList && !deleting && rowSecondLine(simpleRow && (doing || !title)))}>
+        {(!expanded || deleting) && <div className={cn("flex items-center justify-between gap-2", simpleList && !deleting && rowSecondLine(simpleRow))}>
           {deleting ? (
             <span role="status" className="flex min-w-0 items-center gap-1.5 truncate text-[13px] leading-[18px] text-ink-secondary">
               <Loader2 size={12} className="shrink-0 animate-spin" />
               {t("sidebar.bot.deletingRow")}
             </span>
           ) : (
-            <span className={cn("flex min-w-0 items-center gap-1.5 truncate text-[13px] leading-[18px]", waiting ? simpleRow ? "text-ink-secondary max-md:text-warning" : "font-semibold text-warning" : "text-ink-secondary")}>
+            <span className={cn("flex min-w-0 items-center gap-1.5 truncate text-[13px] leading-[18px]", showRole && "md:sr-only", waiting ? simpleRow ? "text-ink-secondary max-md:text-warning" : "font-semibold text-warning" : "text-ink-secondary")}>
               <RowMoveLine bot={bot}>{working ? (
                 <SidebarWorkingStep bot={bot} last={last} subagentMessages={workingThreadId(bot) === bot.threadId ? visible : []} />
               ) : (
@@ -817,10 +820,11 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
               )}</RowMoveLine>
             </span>
           )}
+          {showRole && <RowRole role={title} />}
           {simpleRow && <BotEngineMark bot={bot} instances={instances} className="ms-auto md:hidden md:group-hover:flex md:group-has-[:focus-visible]:flex md:touch:flex" />}
           {!simpleRow && unread && <span className="size-2 shrink-0 rounded-full bg-accent" aria-label={t("task.unreadMany")} />}
         </div>}
-        {simpleRow && !doing && !deleting && title && <RowRole role={title} />}{simpleRow && <RowStatusText working={working} failed={failed} unread={unread} />}
+        {simpleRow && <RowStatusText working={working} failed={failed} unread={unread} />}
       </div>
     </>
   );

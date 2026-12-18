@@ -13,6 +13,11 @@ import { EMAIL_SLUG } from "../shared/email.ts";
 export type PromptPart = { id: string; label: string; text: string };
 export type PromptSection = PromptPart & { bytes: number };
 
+export function codexRoomLaunchSections(sections: readonly PromptSection[]) {
+  return sections.filter(({ id }) => id === "persona" || id === "every-bot-rules" || id === "soul" ||
+    id === "section-context" || id === "team-memory" || id === "browser" || id === "composio");
+}
+
 /** `person`: on a Team Cloud, the name of the member whose conversation this is (a team has no one "user"). */
 export function userProfileSystemPrompt(profile?: { aboutMe?: string; person?: string }): string {
   const person = profile?.person?.trim();

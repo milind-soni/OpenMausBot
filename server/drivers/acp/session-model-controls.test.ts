@@ -57,6 +57,19 @@ describe("ACP session model controls", () => {
     expect(controls.usageLimit(() => ({ limit: "engine" }))).toEqual({ limit: "engine" });
   });
 
+  it("holds the agent default as well as the model it resolves to, so the next default turn finds the hold", () => {
+    let state = modern("openai-codex/gpt-6.1");
+    const controls = new SessionModelControls({
+      selection: { configId: "model", agentDefault: "agent-default" }, variants: false, displayName: "OMP",
+      model: () => "agent-default", reportedModel: () => "openai-codex/gpt-6.1",
+      state: () => state, store: (value) => { state = value; }, report: () => {},
+    });
+    controls.receive(modern("openai-codex/gpt-6.1"), true);
+    expect(controls.usageLimit((model) => model === "openai-codex/gpt-6.1"
+      ? { limit: "model", limitModels: ["openai-codex/gpt-6.1"] } : { limit: "engine" }))
+      .toEqual({ limit: "model", limitModels: ["openai-codex/gpt-6.1", "agent-default"] });
+  });
+
   it("keeps a confirmed notification when the modern setter replies with an empty acknowledgement", async () => {
     const { controls } = fixture();
     controls.receive(modern("one"), true);

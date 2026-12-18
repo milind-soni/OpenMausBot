@@ -193,3 +193,23 @@ describe("fill_login and a missing mailbox", () => {
     expect(moveToBrowser).toHaveBeenCalledOnce();
   });
 });
+
+describe("fill_login in a turn whose browser is the person's Chrome through MausBot", () => {
+  it("fills and holds that Chrome's session, never the bot's own browser elsewhere (a side-panel turn)", async () => {
+    const claim = vi.fn(() => true);
+    const chromeFill = vi.fn(async () => ({ ok: true, text: "Filled the login." }));
+    const { fill, target } = harness({ at: "browser", claim, inChrome: () => ({ session: "bot-b1-mausbot", fill: chromeFill }) });
+    const answer = await fill(bot, turn, undefined, undefined);
+    expect(answer).toEqual({ ok: true, text: "Filled the login." });
+    expect(target, "the bot's own browser isn't looked up").not.toHaveBeenCalled();
+    expect(claim).toHaveBeenCalledWith(turn, "browser:bot-b1-mausbot");
+    expect(chromeFill).toHaveBeenCalledOnce();
+  });
+
+  it("waits when another conversation holds that Chrome's session", async () => {
+    const chromeFill = vi.fn(async () => ({ ok: true, text: "Filled the login." }));
+    const { fill } = harness({ at: "browser", claim: () => false, inChrome: () => ({ session: "bot-b1-mausbot", fill: chromeFill }) });
+    expect((await fill(bot, turn, undefined, undefined)).text).toContain("Another conversation is using this browser");
+    expect(chromeFill).not.toHaveBeenCalled();
+  });
+});
