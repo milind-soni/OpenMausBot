@@ -76,15 +76,20 @@ interface Edit { start: number; end: number; replacement?: string; }
  * breaking each other: no pass mutates the text a later pattern reads, so a
  * mask inserted around an inner token can never break the outer pattern. The
  * value is the match's last stretch of value characters (at most a quote or
- * an `@` follows it), so finding it from the end cannot land on the lead. */
-function maskEdits(text: string, re: RegExp, group: number): Edit[] {
+ * an `@` follows it), so finding it from the end cannot land on the lead.
+ * An unclosed value that runs past the end of a known key or JWT only by dots
+ * (`--token sk-ant-….`) ends with the key: the dots end the sentence. */
+function maskEdits(text: string, re: RegExp, group: number, keyEnds?: ReadonlySet<number>): Edit[] {
   const edits: Edit[] = [];
   re.lastIndex = 0;
   for (let m: RegExpExecArray | null; (m = re.exec(text)); ) {
     const value = m[group] ?? "";
     if (value) {
       const start = m.index + m[0].lastIndexOf(value);
-      edits.push({ start, end: start + value.length });
+      let end = start + value.length, bare = end;
+      while (bare > start && text[bare - 1] === ".") bare -= 1;
+      if (bare < end && end === m.index + m[0].length && keyEnds?.has(bare)) end = bare;
+      edits.push({ start, end });
     }
     if (m.index === re.lastIndex) re.lastIndex += 1;
   }
@@ -108,12 +113,12 @@ function pemEdits(text: string, openEnd: boolean): Edit[] {
   return edits;
 }
 
-/** Merge the edits and apply them in a single pass. A span that fully contains
- * a tighter one is trimmed to the tighter span's boundaries, so a loose value
- * class cannot swallow text (a trailing sentence period, say) the precise
- * pattern left standing. Spans that merely touch still merge. A span that
- * crosses a private key block is cut at the block: only the part before the
- * block is masked, the in-block part is covered by the block's own mask. */
+/** Merge the edits and apply them in a single pass. Security invariant:
+ * overlapping spans are masked as their union, so a wider value (a URL
+ * password, an assigned value) holding a known key is masked whole, never just
+ * the key inside it. Spans that merely touch still merge. A span that crosses
+ * a private key block is cut at the block: only the part before the block is
+ * masked, the in-block part is covered by the block's own mask. */
 function applyEdits(text: string, edits: Edit[]): string {
   const pem = edits.filter((e) => e.replacement !== undefined);
   // Ordered block intervals + binary search: cutting a span only visits blocks
@@ -141,12 +146,7 @@ function applyEdits(text: string, edits: Edit[]): string {
     return parts;
   };
   const kept: Array<[number, number]> = [];
-  let keptStarts: number[] = [];
-  const overlaps = (start: number, end: number): boolean => {
-    const idx = lowerBound(keptStarts, end);
-    const left = kept[idx - 1];
-    return (left !== undefined && left[1] > start) || (idx < kept.length && kept[idx][0] < end);
-  };
+  const keptStarts: number[] = [];
   const lowerBound = (arr: number[], v: number): number => {
     let lo = 0, hi = arr.length;
     while (lo < hi) { const mid = (lo + hi) >> 1; if (arr[mid] < v) lo = mid + 1; else hi = mid; }
@@ -154,11 +154,14 @@ function applyEdits(text: string, edits: Edit[]): string {
   };
   for (const e of edits) {
     if (e.replacement !== undefined) continue;
-    for (const [start, end] of cut([e.start, e.end])) {
-      if (overlaps(start, end)) continue;
-      const idx = lowerBound(keptStarts, start);
-      kept.splice(idx, 0, [start, end]);
-      keptStarts.splice(idx, 0, start);
+    for (let [start, end] of cut([e.start, e.end])) {
+      let first = lowerBound(keptStarts, start);
+      if (first > 0 && kept[first - 1][1] > start) first -= 1;
+      let last = first;
+      while (last < kept.length && kept[last][0] < end) last += 1;
+      if (last > first) { start = Math.min(start, kept[first][0]); end = Math.max(end, kept[last - 1][1]); }
+      kept.splice(first, last - first, [start, end]);
+      keptStarts.splice(first, last - first, start);
     }
   }
   kept.sort((a, b) => a[0] - b[0]);
@@ -178,14 +181,15 @@ function applyEdits(text: string, edits: Edit[]): string {
 
 function redact(text: string, openEnd: boolean): string {
   const edits: Edit[] = pemEdits(text, openEnd);
-  for (const re of KEY_PREFIXES) for (const e of maskEdits(text, re, 0)) edits.push(e);
-  for (const [start, end] of jwtSpans(text)) edits.push({ start, end });
-  for (const e of maskEdits(text, BEARER, 2)) edits.push(e);
-  for (const e of maskEdits(text, BASIC_AUTH, 2)) edits.push(e);
-  for (const e of maskEdits(text, KEY_VALUE, 4)) edits.push(e);
-  for (const e of maskEdits(text, KEY_SUFFIX_ASSIGNMENT, 4)) edits.push(e);
-  for (const e of maskEdits(text, SECRET_FLAG, 3)) edits.push(e);
-  for (const e of maskEdits(text, URL_USERINFO, 2)) edits.push(e);
+  const keyEnds = new Set<number>();
+  for (const re of KEY_PREFIXES) for (const e of maskEdits(text, re, 0)) { edits.push(e); keyEnds.add(e.end); }
+  for (const [start, end] of jwtSpans(text)) { edits.push({ start, end }); keyEnds.add(end); }
+  for (const e of maskEdits(text, BEARER, 2, keyEnds)) edits.push(e);
+  for (const e of maskEdits(text, BASIC_AUTH, 2, keyEnds)) edits.push(e);
+  for (const e of maskEdits(text, KEY_VALUE, 4, keyEnds)) edits.push(e);
+  for (const e of maskEdits(text, KEY_SUFFIX_ASSIGNMENT, 4, keyEnds)) edits.push(e);
+  for (const e of maskEdits(text, SECRET_FLAG, 3, keyEnds)) edits.push(e);
+  for (const e of maskEdits(text, URL_USERINFO, 2, keyEnds)) edits.push(e);
   return applyEdits(text, edits);
 }
 
