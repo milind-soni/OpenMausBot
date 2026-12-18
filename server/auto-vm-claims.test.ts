@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { computerCallExpired, keepTransient, lazyClaimFailedText, lazyClaimRetryText, MAX_CLAIM_ATTEMPTS, startAutoVmClaim, transientClaimFailure, type AutoVmClaimSlot, type AutoVmClaimTable } from "./auto-vm-claims.ts";
+import { startupOverlap, keepTransient, lazyClaimFailedText, lazyClaimRetryText, MAX_CLAIM_ATTEMPTS, startAutoVmClaim, transientClaimFailure, type AutoVmClaimSlot, type AutoVmClaimTable } from "./auto-vm-claims.ts";
 
 const slot = (claim: () => Promise<void>, generation = "gen-1"): AutoVmClaimSlot => ({
   owner: { threadId: "t1", generation },
@@ -234,14 +234,11 @@ describe("lazyClaimFailedText", () => {
   });
 });
 
-it("credits each waiting command only for the part of readiness it waited through", () => {
+it("measures only the overlap with successful startup", () => {
   const started = { ...slot(async () => {}), claimed: true, localVmStartup: { start: 1_000, end: 9_000 } };
-  expect(computerCallExpired(0, 10_000, 45_000, 5_000, started)).toBe(false);
-  expect(computerCallExpired(2_000, 10_000, 47_000, 5_000, started)).toBe(false);
-  expect(computerCallExpired(2_000, 15_000, 47_000, 5_000, started)).toBe(true);
-  expect(computerCallExpired(10_000, 16_000, 55_000, 5_000, started)).toBe(true);
-  expect(computerCallExpired(0, 10_000, 45_000, 5_000)).toBe(true);
-  expect(computerCallExpired(0, 14_000, 45_000, 5_000, started)).toBe(true);
-  expect(computerCallExpired(0, 10_000, 8_500, 5_000, started)).toBe(true);
-  expect(computerCallExpired(0, 10_000, 45_000, 5_000, { ...started, claimed: false })).toBe(true);
+  expect(startupOverlap(0, 10_000, started)).toBe(8_000);
+  expect(startupOverlap(2_000, 10_000, started)).toBe(7_000);
+  expect(startupOverlap(10_000, 16_000, started)).toBe(0);
+  expect(startupOverlap(0, 10_000)).toBe(0);
+  expect(startupOverlap(0, 10_000, { ...started, claimed: false })).toBe(0);
 });

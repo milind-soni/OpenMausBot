@@ -135,8 +135,7 @@ export function withinBudget<T>(work: Promise<T>, ms: number, message: string): 
   return Promise.race([work, expired]).finally(() => clearTimeout(timer));
 }
 
-export function computerCallExpired(askedAt: number, now: number, deadline: number, maxAge: number, slot?: AutoVmClaimSlot): boolean {
+export function startupOverlap(askedAt: number, now: number, slot?: AutoVmClaimSlot): number {
   const ready = slot?.claimed && slot.localVmStartup;
-  const startup = ready ? Math.max(0, Math.min(now, ready.end) - Math.max(askedAt, ready.start)) : 0;
-  return now > deadline || now - askedAt - startup > maxAge;
+  return ready ? Math.max(0, Math.min(now, ready.end) - Math.max(askedAt, ready.start)) : 0;
 }

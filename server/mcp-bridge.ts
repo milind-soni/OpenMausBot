@@ -1,7 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
 
-import { CONTROL_ACT_WITHIN_MS, CONTROL_CALL_LATE, CONTROL_UNCONFIRMED, controlRefusal, createControlClient, type ControlState } from "./control-client.ts";
+import { CONTROL_ACT_WITHIN_MS, CONTROL_WAIT_MS, CONTROL_CALL_LATE, CONTROL_UNCONFIRMED, controlRefusal, createControlClient, type ControlState } from "./control-client.ts";
 import { augmentedPath, resolveCliSpawn } from "./env-path.ts";
 import { textOnlyErrorResultLine } from "./mcp-error-result.ts";
 import { createToolListNormalizer } from "./mcp-tool-schema.ts";
@@ -178,8 +178,11 @@ export function createGateInterceptor(options: {
         await options.forward(line);
         return;
       }
+      const checkingAt = Date.now();
       const state = await options.check(frame).catch((): ControlState => ({ held: true, helpOpen: false, blockedReason: CONTROL_UNCONFIRMED }));
-      if (!state.held && Date.now() - arrivedAt <= actWithinMs) {
+      const now = Date.now();
+      const startupMs = Math.min(state.startupMs ?? 0, Math.max(0, now - checkingAt));
+      if (!state.held && now - arrivedAt <= CONTROL_WAIT_MS && now - arrivedAt - startupMs <= actWithinMs) {
         // A relayed call is checked once, when it arrives; the next frame's check waits until it has acted.
         await options.forward(line);
         return;
