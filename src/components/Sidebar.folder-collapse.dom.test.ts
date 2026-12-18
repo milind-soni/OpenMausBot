@@ -2,8 +2,9 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { initialState, type AppState, type Bot } from "@/state/store";
+import { initialState, openThread, reducer, type AppState, type Bot } from "@/state/store";
 import { forgetSidebarCollapsedFoldersForTests, forgetSidebarShowAllForTests, SIDEBAR_COLLAPSED_FOLDERS_KEY } from "@/lib/sidebar-preferences";
+import { sidebarState } from "./sidebar-state";
 import { forgetHandledRevealForTests } from "./sidebar-folder-reveal";
 
 vi.mock("./DesktopCapabilities", () => ({ useDesktopCapabilities: () => ({}) }));
@@ -75,6 +76,64 @@ describe("a bot's collapsed chat folders", () => {
     await remount();
     expect(host.textContent).toContain("Filed chat");
     expect(saved()).toEqual([]);
+    await unmount();
+  });
+
+  it("reveals a later folder move after a Recents switch", async () => {
+    const refresh = async (candidate: Bot) => act(async () => {
+      const state = { ...initialState, selectedId: bot.id, preserveFolderFor: "filed" };
+      root.render(createElement(BotThreadList, botRowProps(sidebarState(state), vi.fn(), candidate, { density: "comfortable", query: "", onMenu: vi.fn() })));
+    });
+    await mount();
+    await click("Collapse Taxes threads");
+    await click("Collapse Trips threads");
+    await refresh(inFolder);
+    expect(host.textContent).not.toContain("Filed chat");
+    const tasks = inFolder.tasks!.map(task => task.threadId === "filed" ? { ...task, projectId: "other" } : task);
+    await refresh({ ...inFolder, tasks });
+    expect(host.textContent).toContain("Filed chat");
+    expect(saved()).toEqual(["maus\nfolder"]);
+    await unmount();
+  });
+
+  it("keeps a folder collapsed through a Recents switch until an explicit jump", async () => {
+    let state: AppState = { ...initialState, bots: [bot], selectedId: bot.id };
+    const dispatch = (action: Parameters<typeof reducer>[1]) => { state = reducer(state, action); };
+    const refresh = async () => act(async () => {
+      root.render(createElement(BotThreadList, botRowProps(sidebarState(state), dispatch, state.bots[0]!, { density: "comfortable", query: "", onMenu: vi.fn() })));
+    });
+    await mount();
+    await click("Collapse Taxes threads");
+    const target = { botId: bot.id, threadId: "filed" };
+    openThread(dispatch, target, state, true, "preserve");
+    await refresh();
+    expect(state.bots[0]?.switchingTo).toBe("filed");
+    expect(saved()).toEqual(["maus\nfolder"]);
+    dispatch({ type: "taskSwitched", bot: inFolder });
+    await refresh();
+    expect(state.bots[0]?.threadId).toBe("filed");
+    expect(saved()).toEqual(["maus\nfolder"]);
+    expect(host.textContent).not.toContain("Filed chat");
+    openThread(dispatch, target, state, true);
+    await refresh();
+    expect(host.textContent).toContain("Filed chat");
+    expect(saved()).toEqual([]);
+    await unmount();
+  });
+
+  it("reopens a collapsed folder on a notification after visiting the same chat from Recents", async () => {
+    let state: AppState = { ...initialState, bots: [inFolder], selectedId: inFolder.id };
+    const open = async (sidebar: "reveal" | "preserve") => {
+      openThread((action) => { state = reducer(state, action); }, { botId: inFolder.id, threadId: "filed" }, state, true, sidebar);
+      await render(inFolder, state.revealThread);
+    };
+    await mount(inFolder);
+    await open("reveal");
+    await open("preserve");
+    await click("Collapse Taxes threads");
+    expect(host.textContent).not.toContain("Filed chat");
+    await open("reveal");
+    expect(host.textContent).toContain("Filed chat");
     await unmount();
   });
 
