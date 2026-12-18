@@ -139,7 +139,7 @@ describe("how the engines turn their own tool off", () => {
   it("Windows turns run with unified exec off: its helper cannot start there", () => {
     expect(codexTurnConfigArgs({}, { OS: "Windows_NT" })).toEqual([...CODEX_UNIFIED_EXEC_OFF]);
     expect(codexTurnConfigArgs({}, {})).toEqual([]);
-    expect(codexTurnConfigArgs({ guestConfined: true }, { OS: "Windows_NT" })).toEqual(expect.arrayContaining(GUEST_CONFINED_CODEX_ARGS));
+    expect(codexTurnConfigArgs({ guestConfined: true }, { OS: "Windows_NT" })).toEqual(expect.arrayContaining([...GUEST_CONFINED_CODEX_ARGS]));
   });
 
   it("an engine's background one-shot (titles, memory, suggested replies) always starts with them off", () => {
