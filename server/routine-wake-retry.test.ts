@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { RUN_COMPUTER_LINES } from "../shared/cloud-computer-recovery.ts";
+import { RUN_COMPUTER_LINES, RUN_WAKE_PASSING_LIMITS, runWakeLimitedLine } from "../shared/cloud-computer-recovery.ts";
 import { CATCH_UP_MS } from "./routine-catch-up.ts";
 import { WAKE_RETRY_AFTER_MS, WAKE_RETRY_LAST_MS, waitsToWakeAgain, wakeRetry } from "./routine-wake-retry.ts";
 import type { RoutineScheduleInput } from "./routine-schedules.ts";
@@ -212,6 +212,16 @@ describe("whether a run that did not wake is tried again", () => {
     expect(wakeRetry(run(), RUN_COMPUTER_LINES.noWake, { enabled: true, nextRunAt: START + 9 * MINUTE, schedule: every }, START + 4 * MINUTE)).toBe(RUN_COMPUTER_LINES.noWake);
     // A run that already started once (a restart put it back) is not this run's to try again.
     expect(wakeRetry({ ...run(), startedAt: START + MINUTE, retried: "restarted" as const }, RUN_COMPUTER_LINES.noWake, hourly, START + 4 * MINUTE)).toBe(RUN_COMPUTER_LINES.noWake);
+  });
+
+  it("tries again after the plan's computers were all in use or its use could not be checked, which lift in minutes; never after its hours were used up", () => {
+    for (const passing of RUN_WAKE_PASSING_LIMITS) {
+      const busy = run();
+      expect(wakeRetry(busy, passing, hourly, START + 4 * MINUTE)).toBe(true);
+      expect(busy).toMatchObject({ status: "queued", retryAt: START + 6 * MINUTE, wakeRetries: 1 });
+    }
+    const hours = runWakeLimitedLine("This Cloud's cloud computer hours for this month are used up; they reset on 1 January.");
+    expect(wakeRetry(run(), hours, hourly, START + 4 * MINUTE)).toBe(hours);
   });
 
   it("waits at least a short gap after a try that ended late", () => {

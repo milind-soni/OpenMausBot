@@ -136,6 +136,30 @@ export async function discoverAcpModels(
   args: string[],
   discovery: AcpDiscoveryOptions = {},
 ): Promise<ModelCatalog> {
+  return runDiscovery(env, cli, args, discovery, (_request, readModels) => readModels());
+}
+
+type Request = (method: string, params: unknown) => Promise<unknown>;
+
+/** One initialized, bounded ACP process; no session, prompt, tools or filesystem requests. */
+export function probeAcpAccount(
+  env: Record<string, string | undefined>,
+  cli: string,
+  engine: string,
+  allowEnv: readonly string[] | undefined,
+  probe: (request: Request) => Promise<boolean>,
+): Promise<boolean> {
+  return runDiscovery(env, cli, [], { timeoutMs: 10_000, allowEnv }, probe, engine);
+}
+
+async function runDiscovery<T>(
+  env: Record<string, string | undefined>,
+  cli: string,
+  args: string[],
+  discovery: AcpDiscoveryOptions,
+  run: (request: Request, readModels: () => Promise<ModelCatalog>) => Promise<T>,
+  engine?: string,
+): Promise<T> {
   const cwd = await mkdtemp(join(tmpdir(), "omb-acp-models-"));
   let child: ReturnType<typeof spawnCli> | undefined;
   let globalTimer: ReturnType<typeof setTimeout> | undefined;
@@ -152,7 +176,7 @@ export async function discoverAcpModels(
   let outputBytes = 0;
   let buffer = "";
   const decoder = new StringDecoder("utf8");
-  let catalog: ModelCatalog | undefined;
+  let result: T;
   let thrown: unknown;
   const fail = (message: string, timedOut = false) => {
     failure ??= timedOut ? new AcpDiscoveryTimeoutError(message) : new Error(message);
@@ -227,7 +251,9 @@ export async function discoverAcpModels(
     });
   };
   try {
-    child = spawnCli(cli, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"], ...(discovery.allowEnv?.length ? { box: { allowEnv: discovery.allowEnv } } : {}) }, "bot");
+    const box = engine ? { engine, allowEnv: discovery.allowEnv } : discovery.allowEnv?.length ? { allowEnv: discovery.allowEnv } : undefined;
+    child = spawnCli(cli, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"], ...(box ? { box } : {}) }, "bot");
+    child.stdin.on("error", () => fail("Could not write to the ACP agent."));
     child.on("error", () => fail("Could not start the ACP agent for model discovery."));
     child.on("close", () => fail("ACP agent closed during model discovery."));
     child.stdout.on("data", (chunk: Buffer) => {
@@ -253,6 +279,27 @@ export async function discoverAcpModels(
         ...(discovery.clientCapabilitiesMeta ? { _meta: discovery.clientCapabilitiesMeta } : {}),
       },
     });
+    result = await run(request, readModels);
+  } catch (error) {
+    thrown = error;
+  } finally {
+    if (globalTimer) clearTimeout(globalTimer);
+    const deleted = sessionId && deletesAcpSessions(initialized) ? (await deleteAcpSessions(request, [sessionId])).length > 0 : false;
+    fail("ACP model discovery finished.");
+    let stopped = false;
+    try {
+      stopped = await stopDiscovery(child, discovery.exitGraceMs);
+      if (stopped && sessionId && !deleted) await discovery.forgetSession?.({ sessionId, cwd, env }).catch(() => undefined);
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+    // The discovery's own failure says more than a process that would not stop.
+    if (!stopped) thrown ??= new Error("The ACP discovery process could not be stopped.");
+  }
+  if (thrown !== undefined) throw thrown;
+  return result!;
+
+  async function readModels(): Promise<ModelCatalog> {
     const advertised = record(initialized);
     const methods: Array<{ id?: string }> = Array.isArray(advertised?.authMethods) ? advertised.authMethods as Array<{ id?: string }> : [];
     const methodId = discovery.authMethod?.(methods, env);
@@ -317,24 +364,8 @@ export async function discoverAcpModels(
     if (!discovered) throw new Error("The ACP agent did not advertise any usable models. The previous catalog was kept.");
     const preferred = discovery.default && options.some((option) => option.id === discovery.default) ? discovery.default : undefined;
     const current = usableDiscoveredId(modelOption.currentValue) ? modelOption.currentValue : undefined;
-    catalog = { default: passthrough?.id ?? preferred ?? current ?? options[0].id, options };
+    const catalog = { default: passthrough?.id ?? preferred ?? current ?? options[0].id, options };
     if (stoppedEarly) cutShort.add(catalog);
-  } catch (error) {
-    thrown = error;
-  } finally {
-    if (globalTimer) clearTimeout(globalTimer);
-    const deleted = sessionId && deletesAcpSessions(initialized) ? (await deleteAcpSessions(request, [sessionId])).length > 0 : false;
-    fail("ACP model discovery finished.");
-    let stopped = false;
-    try {
-      stopped = await stopDiscovery(child, discovery.exitGraceMs);
-      if (stopped && sessionId && !deleted) await discovery.forgetSession?.({ sessionId, cwd, env }).catch(() => undefined);
-    } finally {
-      await rm(cwd, { recursive: true, force: true });
-    }
-    // The discovery's own failure says more than a process that would not stop.
-    if (!stopped) thrown ??= new Error("The ACP discovery process could not be stopped.");
+    return catalog;
   }
-  if (thrown !== undefined) throw thrown;
-  return catalog!;
 }

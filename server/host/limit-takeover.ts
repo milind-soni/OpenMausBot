@@ -3,6 +3,7 @@ import { type ServerToolText } from "../../shared/server-text.ts";
 // until that limit resets or the AI is signed in again, without anyone being asked, and the person hears it once
 // for that stretch. What is held (an engine's limit on the reset clock, one model's own limit, a sign-in that expired)
 // is saved, so every new turn and thread of every bot starts on the AI that carries on, a restart included.
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 import { approvalModeFor, modelSwitchNeedsAsk, type ApprovalMode } from "../../shared/approval-mode.ts";
@@ -37,6 +38,9 @@ const EVERY_BOT = "every-bot";
 
 /** A model held by its own limit: until when, when the limit said it resets, and which limit it is. */
 export interface ModelHold { until: number; resetsAt?: number; scope: "model" | "credits" }
+/** A hold as kept, with the refusal that wrote it: one refusal holds every id of one allowance (a thread's agent default
+ * and the model it resolves to, or the models a meter covers), and a turn that works frees those ids and no others. */
+type HeldModel = ModelHold & { refusal: string }
 
 export type BackupSkip = "not-configured" | "not-ready" | "limited" | "model-held" | "signed-out" | "same-plan" | "needs-approval"
   | "missing-capability" | "unknown-model" | "probe-timed-out" | "switch-refused" | "conversation-changed";
@@ -73,6 +77,9 @@ export interface LimitTakeoverDeps {
   tell(bot: Bot, text: string): void;
   /** A conversation moved off a limited or signed-out AI: it goes back once that ends. */
   record(failover: LimitFailover): void;
+  /** One model's own hold ended before the wait it named, because a turn on it worked: the conversations moved off that
+   * model go back at their next turn rather than wait that out. */
+  released?(instanceId: string, model: string, until: number): void;
   /** OMB_QUOTA_SWITCH: off, nothing carries on by itself. */
   enabled?(): boolean;
   /** Where the AIs run, for the sign-out notice: "on the Cloud", "on this computer". */
@@ -91,7 +98,7 @@ export interface LimitTakeoverDeps {
   now?(): number;
 }
 
-interface SavedHolds { models?: Record<string, ModelHold>; signedOut?: Record<string, number> }
+interface SavedHolds { models?: Record<string, HeldModel>; signedOut?: Record<string, number> }
 
 /** A turn its AI stopped for want of a sign-in. ACP engines stop an account out of credit or with no active plan as
  * "auth_required" too; signing in again fixes neither, so those words are no sign-out. */
@@ -104,32 +111,55 @@ export interface CarriedOnRow extends ServerToolText { name: string; ok: boolean
 export function createLimitTakeover(deps: LimitTakeoverDeps) {
   const now = deps.now ?? Date.now;
   const notices = new LimitNotices(deps.file, now);
-  const heldModels = new Map<string, ModelHold>();
+  const heldModels = new Map<string, HeldModel>();
   /** Each signed-out AI and when it last refused a turn for that. */
   const signedOut = new Map<string, number>();
   /** What each thread's turn said in its last setup error, until that turn ends. */
   const setupSaid = new Map<string, string>();
   const modelKey = (selection: ModelSelection) => `${selection.instanceId}\u0000${selection.model}`;
+  /** The AI and model one of those ids names. */
+  const selectionOfKey = (key: string): ModelSelection => {
+    const at = key.indexOf("\u0000");
+    return { instanceId: key.slice(0, at), model: key.slice(at + 1) };
+  };
   const signedOutKey = (instanceId: string) => `signed-out\u0000${instanceId}`;
   const incidentKey = (botId: string) => `incident\u0000${botId}`;
   /** The notice and incident key of what refused: the account on an engine, a sign-in, or one model. */
   const limitedKey = (from: ModelSelection, scope: TakeoverScope) => scope === "engine" ? from.instanceId
     : scope === "signed-out" ? signedOutKey(from.instanceId) : modelKey(from);
 
-  /** What a restart left held, without what has run out. */
+  /** What a restart left held: an id that ran out is kept while another id of its refusal is still held. */
   const load = (file: string): void => {
     let saved: SavedHolds;
     try { saved = JSON.parse(readFileSync(file, "utf8")) as SavedHolds; } catch { return; }
     for (const [key, hold] of Object.entries(saved?.models ?? {})) {
-      if (Number.isFinite(hold?.until) && hold.until > now() && (hold.scope === "model" || hold.scope === "credits")) heldModels.set(key, hold);
+      // A file written before holds named their refusal frees each id on its own, as that build did.
+      if (Number.isFinite(hold?.until) && (hold.scope === "model" || hold.scope === "credits")) {
+        heldModels.set(key, { ...hold, refusal: typeof hold.refusal === "string" ? hold.refusal : randomUUID() });
+      }
     }
     for (const [instanceId, at] of Object.entries(saved?.signedOut ?? {})) {
       if (Number.isFinite(at) && at > now() - SIGNED_OUT_STRETCH_MS) signedOut.set(instanceId, at);
     }
+    prune();
   };
-  if (deps.holdsFile) load(deps.holdsFile);
+
+  /** Drops a hold that ran out, unless another id of its refusal is still held: a turn that works on the id that ran
+   * out still knows the refusal that frees its siblings. */
+  const prune = (): boolean => {
+    const live = new Set<string>();
+    for (const hold of heldModels.values()) if (hold.until > now()) live.add(hold.refusal);
+    let dropped = false;
+    for (const [id, hold] of heldModels) {
+      if (hold.until > now() || live.has(hold.refusal)) continue;
+      heldModels.delete(id);
+      dropped = true;
+    }
+    return dropped;
+  };
 
   const save = (): void => {
+    prune();
     if (!deps.holdsFile) return;
     const holds: SavedHolds = { models: Object.fromEntries(heldModels), signedOut: Object.fromEntries(signedOut) };
     try {
@@ -138,21 +168,47 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
       console.error(`limit takeover: could not save holds: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
+  if (deps.holdsFile) load(deps.holdsFile);
 
-  const modelHeld = (selection: ModelSelection): ModelHold | null => {
+  /** The hold kept for this model; one that has run out no longer holds it. */
+  const heldEntry = (selection: ModelSelection): HeldModel | null => {
     const held = heldModels.get(modelKey(selection));
-    if (!held) return null;
-    if (held.until > now()) return held;
-    heldModels.delete(modelKey(selection));
-    save();
+    if (!held || held.until > now()) return held ?? null;
+    if (prune()) save();
     return null;
   };
 
-  const holdModel = (selection: ModelSelection, scope: "model" | "credits", resetsAt?: number): void => {
+  const modelHeld = (selection: ModelSelection): ModelHold | null => {
+    const held = heldEntry(selection);
+    return held && { until: held.until, ...(held.resetsAt !== undefined ? { resetsAt: held.resetsAt } : {}), scope: held.scope };
+  };
+
+  /** One refusal holds every id of one allowance, with one deadline and one refusal id, so a turn that works on any of
+   * them frees them together and frees no other model's hold. */
+  const holdModels = (selections: readonly ModelSelection[], scope: "model" | "credits", resetsAt?: number): void => {
     const at = now(), named = resetsAt !== undefined && resetsAt > at ? resetsAt : undefined;
-    heldModels.set(modelKey(selection), { until: Math.min(named ?? at + UNNAMED_LIMIT_MS, at + MODEL_HOLD_MS), ...(named ? { resetsAt: named } : {}), scope });
+    // A group whose ids all ran out is over: only a group a sibling still holds keeps its refusal, so this refusal is a
+    // new stretch and no id of the old one frees it.
+    prune();
+    const before = selections.map((selection) => {
+      const kept = heldModels.get(modelKey(selection));
+      return { selection, held: kept && kept.until > at ? kept : undefined, refusal: kept?.refusal };
+    });
+    // A later refusal of an id this stretch held keeps that id's refusal, so the ids it held still free together.
+    const refusal = before.find((one) => one.refusal !== undefined)?.refusal ?? randomUUID();
+    for (const { selection, held } of before) {
+      // A refusal that names no reset never shortens one an earlier refusal named: only a guessed hold replaces a guess. It
+      // does hold the model again from now, since this refusal says the model is still limited.
+      if (!named && held?.resetsAt !== undefined) {
+        heldModels.set(modelKey(selection), { until: Math.max(held.until, Math.min(held.resetsAt, at + UNNAMED_LIMIT_MS)), resetsAt: held.resetsAt, scope, refusal });
+        continue;
+      }
+      heldModels.set(modelKey(selection), { until: Math.min(named ?? at + UNNAMED_LIMIT_MS, at + MODEL_HOLD_MS), ...(named ? { resetsAt: named } : {}), scope, refusal });
+    }
     save();
   };
+
+  const holdModel = (selection: ModelSelection, scope: "model" | "credits", resetsAt?: number): void => holdModels([selection], scope, resetsAt);
 
   /** A new turn on this AI goes to another one: it refused a sign-in within the re-check interval, or its status says
    * it is still signed out. */
@@ -273,11 +329,32 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
 
   /** A turn on `selection` worked for this bot: its engine's next limit is a new stretch, and it is plainly signed in. */
   const worked = (botId: string, selection: ModelSelection): void => {
+    const key = modelKey(selection);
+    const freed = heldModels.get(key);
+    // One refusal holds every id of one allowance, so the turn that works frees the ids that refusal wrote: another
+    // model's own hold stays, even one that names the same reset.
+    const released = new Set([key]);
+    if (freed) for (const [held, hold] of heldModels) if (hold.refusal === freed.refusal) released.add(held);
+    // The wait each freed id named, so a conversation moved off it goes back at its next turn instead of waiting it out.
+    const waits = new Set<{ id: string; wait: number }>();
+    let ended = false;
+    for (const id of released) {
+      const hold = heldModels.get(id);
+      if (!hold) continue;
+      waits.add({ id, wait: hold.resetsAt ?? hold.until });
+      heldModels.delete(id);
+      ended = true;
+    }
+    if (ended) save();
+    for (const { id, wait } of waits) {
+      const freed = selectionOfKey(id);
+      deps.released?.(freed.instanceId, freed.model, wait);
+    }
+    // The notice and incident marks of every id freed, so a refusal of one of them later is a new stretch, told again.
     for (const who of [botId, incidentKey(botId)]) {
       notices.ended(who, selection.instanceId);
-      notices.ended(who, modelKey(selection));
+      for (const id of released) notices.ended(who, id);
     }
-    if (heldModels.delete(modelKey(selection))) save();
     signedIn(selection.instanceId);
   };
 
@@ -314,7 +391,7 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
     /** This model alone, held by its own limit; null when it is not. */
     modelHeld,
     /** This model's own limit refused a turn: it is held until the reset the limit named, an hour when it named none,
-     * and at most MODEL_HOLD_MS. */
+     * and at most MODEL_HOLD_MS. A later refusal that names no reset keeps that reset and holds it an hour more from then. */
     holdModel,
     /** The AI refused a turn because it is signed out. */
     noteSignedOut,
@@ -334,9 +411,11 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
       if (said !== undefined) setupSaid.delete(event.threadId);
       if (!selection) return;
       if (event.type === "runtime.error" && (event.limit === "model" || event.limit === "credits")) {
-        for (const model of event.limitModels?.length ? event.limitModels : [selection.model]) holdModel({ ...selection, model }, event.limit, event.limitResetsAt);
+        const held = event.limitModels?.length ? event.limitModels : [selection.model];
+        holdModels(held.map((model) => ({ ...selection, model })), event.limit, event.limitResetsAt);
       }
-      else if (event.type === "turn.completed" && event.ok) worked(botId, selection);
+      // ACP answers a stopped prompt as a completed turn, so only a turn that was not stopped says the model works.
+      else if (event.type === "turn.completed" && event.ok && event.stopReason !== "cancelled") worked(botId, selection);
       else if (event.type === "turn.completed" && signedOutStop(event.stopReason, said)) noteSignedOut(selection.instanceId);
     },
     tell,
