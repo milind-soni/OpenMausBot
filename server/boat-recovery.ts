@@ -131,6 +131,9 @@ export interface BoatRecoveryDeps {
   forgetWakes?(boxId: string): void;
 }
 
+/** A take-back of a computer the provider reports broken (`error`): refused before anything is changed. */
+export const TAKE_BACK_BROKEN = "The provider reports this cloud desktop broken, so it can't be used again.";
+
 /** Why a take-back did not happen, and what it left: said to the person in Settings. Every sentence is true in its branch. */
 export const TAKE_BACK_WORDS = {
   stopRefused: "The bot's cloud desktop would not stop",
@@ -655,38 +658,48 @@ export function createBoatRecovery(deps: BoatRecoveryDeps) {
   /** Deletes the set-aside computers whose time is up, one at a time. */
   async function sweep(): Promise<void> {
     if (unreadable || closed) return;
-    for (const entry of entries.filter((candidate) => candidate.setAside && !candidate.undone && candidate.setAside.until <= now())) {
+    const due = (entry: Replacement | undefined): entry is Replacement => Boolean(entry?.setAside && !entry.undone && entry.setAside.until <= now()
       // Opened by the person within the last day: kept, whatever its date (deleteExpiredSetAside also keeps one awake).
-      if (now() - Math.max(entry.openedAt ?? -Infinity, opened.get(entry.boxId)?.at ?? -Infinity) < DAY_MS) continue;
-      let outcome: Awaited<ReturnType<typeof deleteExpiredSetAside>>;
-      try {
-        outcome = await deleteExpiredSetAside(deps.cfg(), { boxId: entry.boxId, name: entry.setAside!.name });
-      } catch (error) {
-        deps.log(`cloud computer ${entry.owner}: the set-aside ${entry.boxId} could not be deleted yet: ${error instanceof Error ? error.message : String(error)}`);
-        continue;
-      }
-      if (outcome === "kept") continue;
-      deps.log(`cloud computer ${entry.owner}: the set-aside ${entry.boxId} ${outcome === "deleted" ? "was deleted after its seven days" : outcome === "gone" ? "is gone" : "was renamed by someone, so it is kept"}`);
-      write(entries.filter((candidate) => candidate !== entry));
+      && now() - Math.max(entry.openedAt ?? -Infinity, opened.get(entry.boxId)?.at ?? -Infinity) >= DAY_MS);
+    for (const listed of entries.filter(due)) {
+      // In the bot's lane, its record read again there: a take-back or an open that came first (moving its date) wins.
+      await lane(listed.owner, async () => {
+        const entry = entries.find((candidate) => candidate.boxId === listed.boxId && candidate.setAside && !candidate.undone);
+        if (!due(entry)) return;
+        let outcome: Awaited<ReturnType<typeof deleteExpiredSetAside>>;
+        try {
+          outcome = await deleteExpiredSetAside(deps.cfg(), { boxId: entry.boxId, name: entry.setAside!.name });
+        } catch (error) {
+          deps.log(`cloud computer ${entry.owner}: the set-aside ${entry.boxId} could not be deleted yet: ${error instanceof Error ? error.message : String(error)}`);
+          return;
+        }
+        if (outcome === "kept") return;
+        deps.log(`cloud computer ${entry.owner}: the set-aside ${entry.boxId} ${outcome === "deleted" ? "was deleted after its seven days" : outcome === "gone" ? "is gone" : "was renamed by someone, so it is kept"}`);
+        write(entries.filter((candidate) => candidate !== entry));
+      });
     }
   }
-  /** A computer a take-back set aside at the relay that the person then opened (Settings → Desktops) counts there again from
-   * its wake: once stopped (its Sleep, or the provider's own stop), it is set aside there again. Nothing here stops it. The
-   * relay refuses one still awake; a relay from before the route counts it as before. */
+  /** A computer set aside at the relay (a take-back's, or one taken back there by a take-back that failed) that counts there
+   * again (the person opened it; the relay would not set it aside again): once stopped, it is set aside there again, while it
+   * still has the set-aside name it was recorded with (never the bot's own computer). The relay refuses one still awake; a
+   * relay from before the route counts it as before. */
   async function asideAgain(boxId?: string): Promise<void> {
-    for (const entry of entries.filter((candidate) => candidate.relayAside && candidate.setAside && !candidate.undone && candidate.setAside.until > now() && (boxId === undefined || candidate.boxId === boxId))) {
-      await (deps.aside ?? relayAside)(deps.cfg(), entry.boxId, true);
+    for (const entry of entries.filter((candidate) => candidate.relayAside && candidate.setAside && (boxId === undefined || candidate.boxId === boxId))) {
+      const cfg = deps.cfg(), seen = await boat.inspectBoatIdentity(cfg, entry.boxId);
+      if (!seen.available || !seen.identity || seen.identity.name !== entry.setAside!.name) continue;
+      await (deps.aside ?? relayAside)(cfg, entry.boxId, true);
     }
   }
   const sweeper = setInterval(() => void sweep().then(() => asideAgain()).catch((error) => deps.log(`cloud computers: ${String(error)}`)), SWEEP_MS);
   sweeper.unref?.();
 
-  /** Set-aside computers the person opened, until they are put back to sleep (OPENED_AWAKE_MS): from the records too, so a
-   * restart does not leave one awake. */
-  const opened = new Map<string, { owner: string; at: number }>(entries.filter((entry) => entry.openedAt !== undefined && now() - entry.openedAt < OPENED_AWAKE_MS)
+  /** Set-aside computers the person opened, until they are put back to sleep (OPENED_AWAKE_MS): every recorded open, whatever
+   * its age, so a server down across the hour does not leave one awake (one found asleep is dropped on the first pass). */
+  const opened = new Map<string, { owner: string; at: number }>(entries.filter((entry) => entry.openedAt !== undefined)
     .map((entry) => [entry.boxId, { owner: entry.owner, at: entry.openedAt! }]));
   /** Puts each opened set-aside computer back to sleep OPENED_AWAKE_MS after it was opened, as a bot's own computer sleeps after
-   * its idle window, and sets it aside at the relay again if it was. One taken back since (no longer set aside) is left. */
+   * its idle window, and sets it aside at the relay again if it was. Kept on the list, and tried again on the next pass, until
+   * its stop is accepted. One taken back since (no longer set aside) is left. */
   async function sleepOpened(): Promise<void> {
     // A copy: the loop deletes from the map.
     for (const [boxId, { owner, at }] of Array.from(opened)) {
@@ -694,12 +707,12 @@ export function createBoatRecovery(deps: BoatRecoveryDeps) {
       await lane(owner, async () => {
         const cfg = deps.cfg(), seen = await boat.inspectBoatIdentity(cfg, boxId);
         if (!seen.available) return;
-        opened.delete(boxId);
-        if (!seen.identity || !boat.SET_ASIDE_BOAT_NAME.test(seen.identity.name)) return;
+        if (!seen.identity || !boat.SET_ASIDE_BOAT_NAME.test(seen.identity.name)) { opened.delete(boxId); return; }
         if (!boat.SLEEPING_BOAT_STATES.has(seen.identity.state) && !["error", "cancelled"].includes(seen.identity.state)) {
-          try { await boat.stopBoat(cfg, boxId); } catch (error) { deps.log(`cloud computer ${owner}: the set-aside ${boxId} the person opened could not be put back to sleep: ${error instanceof Error ? error.message : String(error)}`); return; }
+          try { await boat.stopBoat(cfg, boxId); } catch (error) { deps.log(`cloud computer ${owner}: the set-aside ${boxId} the person opened could not be put back to sleep yet: ${error instanceof Error ? error.message : String(error)}`); return; }
           deps.log(`cloud computer ${owner}: the set-aside ${boxId} the person opened ${Math.round((now() - at) / 60_000)} minutes ago was put back to sleep`);
         }
+        opened.delete(boxId);
         if (entries.some((entry) => entry.boxId === boxId && entry.relayAside)) await (deps.aside ?? relayAside)(cfg, boxId, true);
       }).catch((error) => deps.log(`cloud computer ${owner}: ${String(error)}`));
     }
@@ -867,10 +880,21 @@ export function createBoatRecovery(deps: BoatRecoveryDeps) {
         if (!boat.SET_ASIDE_BOAT_NAME.test(seen.identity.name) || seen.identity.name.replace(/-set-aside-[\d-]+$/, "") !== botName) {
           throw Object.assign(new Error("cloud computer confirmation no longer matches — refresh and try again"), { status: 409 });
         }
+        // Its deletion was tried and not confirmed: never made the bot's (the existing 409).
+        boat.assertBoatNotDeleting(boxId);
+        // A broken one would take the place of the bot's working computer and never wake.
+        if (seen.identity.state === "error") throw Object.assign(new Error(TAKE_BACK_BROKEN), { status: 409 });
         // As the panel's Replace computer finds it: a broken one still has the bot's name until it is renamed.
         const found = await boat.findBoat(cfg, owner), dead = found ? null : boat.deadBoatOf(owner);
         const current = found ? { boxId: String(found.id), name: String(found.name), state: String(found.state) } : dead ? { ...dead, dead: true } : null;
         const at = now(), asideName = await setAsideBoatName(owner, at, { time: true }), until = at + DEAD_COMPUTER.setAsideKeepMs;
+        // Before anything is acted on, the one asked for is kept at least DEAD_COMPUTER.setAsideKeepMs from now: a take-back
+        // that fails, is cut short or races the sweep never leaves it to be deleted within the hour. One with no record gets one.
+        const targetEntry = entries.find((entry) => entry.boxId === boxId && entry.setAside && !entry.undone);
+        if (targetEntry?.setAside) update(boxId, { setAside: { ...targetEntry.setAside, until: Math.max(targetEntry.setAside.until, until) } });
+        else if (!entries.some((entry) => entry.boxId === boxId && entry.setAside)) {
+          write([...entries, { owner, boxId, at, manual: true, toldBot: true, toldPerson: true, setAside: { name: seen.identity.name, until } }]);
+        }
         // Told to the bot only once the swap is done (`swapped`): one cut short says nothing to it.
         if (current) write([...entries.filter((entry) => entry.boxId !== current.boxId), { owner, boxId: current.boxId, at, manual: true, toldBot: true, toldPerson: true, relayAside: true, setAside: { name: asideName, until } }]);
         deps.log(`cloud computer ${owner}: taking ${boxId} back${current ? `, setting ${current.boxId} aside as ${asideName}` : ""} (asked for)`);
@@ -910,9 +934,11 @@ export function createBoatRecovery(deps: BoatRecoveryDeps) {
       update(boxId, { openedAt: at, setAside: { ...entry.setAside, until } });
       return until;
     },
-    /** When this set-aside computer is to be deleted, if it is (Settings → Desktops shows it). */
-    asideUntil(boxId: string): number | null {
-      return entries.find((entry) => entry.boxId === boxId && entry.setAside && !entry.undone)?.setAside?.until ?? null;
+    /** When this set-aside computer is to be deleted, if it is (Settings → Desktops shows it): only while it has the name it was
+     * recorded with, so the bot's own computer after a swap cut short (recorded, never renamed) shows no date. */
+    asideUntil(boxId: string, name: string): number | null {
+      const entry = entries.find((candidate) => candidate.boxId === boxId && candidate.setAside && !candidate.undone);
+      return entry?.setAside?.name === name ? entry.setAside.until : null;
     },
     sleepOpened,
     /** Deletes set-aside computers whose time is up; runs by itself every hour. */

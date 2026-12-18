@@ -163,7 +163,7 @@ export function CloudComputersCard({
                   <button
                     type="button"
                     onClick={() => onOpen(instance)}
-                    disabled={busyNow || isRemoving}
+                    disabled={busyNow || isRemoving || instance.state === "error"}
                     aria-busy={isPending && pending?.action === "open" ? true : undefined}
                     className={ASIDE_ACTION}
                   >
@@ -175,7 +175,7 @@ export function CloudComputersCard({
                   <button
                     type="button"
                     onClick={() => onTakeBack(instance)}
-                    disabled={busyNow || isRemoving}
+                    disabled={busyNow || isRemoving || instance.state === "error"}
                     aria-busy={isPending && pending?.action === "take-back" ? true : undefined}
                     className={ASIDE_ACTION}
                   >

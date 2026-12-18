@@ -77,8 +77,13 @@ const rename = async (cfg: AppConfig, boxId: string, name: string): Promise<bool
     await renamed.body?.cancel().catch(() => undefined);
     if (renamed.ok) return true;
   } catch { /* read back below */ }
-  const seen = await boat.inspectBoatIdentity(cfg, boxId);
-  return seen.available && seen.identity?.name === name;
+  // A read that fails too is tried again: a rename that was done is never taken for one that was not.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt) await pause(POLL_MS);
+    const seen = await boat.inspectBoatIdentity(cfg, boxId);
+    if (seen.available) return seen.identity?.name === name;
+  }
+  return false;
 };
 
 /** Stops the computer and waits, up to STOP_WAIT_MS, until the provider no longer reports it `archiving`; false when the stop

@@ -320,6 +320,10 @@ describe("cloud computer inventory UI", () => {
     expect(awake).toContain("Kept at least seven more days. MausBot puts it back to sleep an hour after you opened it; open it again to keep working.");
     expect(awake).toContain('href="https://desktop.test/view"');
     expect(renderCard({ instances: [setAside], onOpen: vi.fn(), onTakeBack: vi.fn(), opened: { boxId: setAside.boxId, url: "http://desktop.test/view" } })).not.toContain("desktop.test");
+    // One the provider reports broken cannot be used again.
+    const broken = renderCard({ instances: [{ ...setAside, state: "error" }], onOpen: vi.fn(), onTakeBack: vi.fn() });
+    expect(broken).toMatch(/<button[^>]*disabled=""[^>]*>(?:(?!<\/button>).)*Use again<\/button>/);
+    expect(markup).not.toMatch(/<button[^>]*disabled=""[^>]*>(?:(?!<\/button>).)*Use again<\/button>/);
     // A left-behind desktop whose bot is gone keeps only Sleep and Delete.
     const gone = renderCard({ instances: [{ ...setAside, asideFor: undefined }], onOpen: vi.fn(), onTakeBack: vi.fn() });
     expect(gone).toContain("Its bot no longer exists");

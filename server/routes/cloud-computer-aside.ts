@@ -53,13 +53,16 @@ export function createCloudComputerAsideRoutes(deps: CloudComputerAsideRouteDeps
       if (member && !(auth.kind === "session" && auth.session.email && ownerEmail(auth.session.email) === ownerEmail(member))) {
         return json(res, 403, { error: MEMBERS_OWN });
       }
+      // A deletion of it that was tried and not confirmed: neither opened nor made the bot's (its existing 409).
+      boat.assertBoatNotDeleting(boxId);
       if (action === "open") {
         const releaseBox = deps.claimManagedBoatMutation(instance);
         try {
+          // Recorded before the wake: kept at least seven days from now, never deleted within a day (the sweep never races the
+          // wake), and put back to sleep in an hour, also when the wake outlasts this request.
+          const until = deps.boatRecovery.opened(bot.id, boxId);
           const opened = await boat.openBoatDesktop(deps.cfg, boxId);
           if (!opened) return json(res, 409, { error: "the cloud computer did not wake in time — try again" });
-          // Kept at least seven days from now, never deleted within a day, and put back to sleep in an hour.
-          const until = deps.boatRecovery.opened(bot.id, boxId);
           return json(res, 200, { ...opened, ...(until === null ? {} : { asideUntil: until }) });
         } catch (error) {
           // The relay's refusal (the plan's computers at once, say), in its own words.

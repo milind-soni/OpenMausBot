@@ -235,7 +235,9 @@ export function createComputerRoutes(deps: ComputerRouteDeps): RouteHandler {
       // A computer that stopped answering is not shown running, whatever the provider still says.
       // A set-aside computer says when it is to be deleted.
       return json(res, 200, { ...inventory, instances: inventory.instances.map((instance) => {
-        const until = deps.boatRecovery.asideUntil(instance.boxId), dated = until === null ? instance : { ...instance, asideUntil: until };
+        // Only while it has the name it was recorded with: a swap cut short leaves a record on the bot's own computer.
+        const until = deps.boatRecovery.asideUntil(instance.boxId, instance.name);
+        const dated = until === null ? instance : { ...instance, asideUntil: until };
         return boatHealth.notRespondingSince(instance.boxId) === null ? dated : { ...dated, state: "error" };
       }) });
     }
