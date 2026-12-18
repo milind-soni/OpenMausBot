@@ -128,7 +128,7 @@ again. See [BubblaV's OpenMausBot guide](https://docs.bubblav.com/user-guide/int
 
 ### Hindsight
 
-The main way to use Hindsight is **Settings → AI → External memory**: switch
+The main way to use Hindsight is **Settings → Features → External memory**: switch
 Hindsight on and paste a Hindsight Cloud key from
 [ui.hindsight.ai/connect](https://ui.hindsight.ai/connect). Every bot with
 memory on then gets its own bank, `mausbot-<bot id>`: MausBot recalls from it
