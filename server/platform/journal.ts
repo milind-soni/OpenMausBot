@@ -1,0 +1,111 @@
+import { closeSync, mkdirSync, openSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import type { Change, Run, Scope, Status } from "../../packages/mausbot-sdk/src/index.ts";
+
+export type Entry = {
+  run: Run;
+  thread?: string;
+  messageId?: string;
+  signalKey?: string;
+  claimKey?: string;
+};
+
+export function openJournal(home: string, notify: (installation: string, run: Run) => void) {
+  const directory = join(home, "platform-v1");
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const file = join(directory, "runs.db");
+  closeSync(openSync(file, "a", 0o600));
+  const db = new DatabaseSync(file);
+  db.exec('PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON; PRAGMA busy_timeout=1000;');
+  db.exec('CREATE TABLE IF NOT EXISTS installations (id TEXT PRIMARY KEY, bot TEXT UNIQUE NOT NULL);' +
+    'CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, installation TEXT NOT NULL REFERENCES installations(id) ON DELETE CASCADE,' +
+    ' subject TEXT NOT NULL, resource TEXT NOT NULL, request TEXT NOT NULL, digest TEXT NOT NULL, state TEXT NOT NULL,' +
+    ' updated INTEGER NOT NULL, parent TEXT UNIQUE, data TEXT NOT NULL, UNIQUE(installation,subject,resource,request));' +
+    'CREATE INDEX IF NOT EXISTS recent ON runs(installation,updated);' +
+    'CREATE INDEX IF NOT EXISTS active ON runs(installation,state);' +
+    'CREATE TABLE IF NOT EXISTS changes (cursor INTEGER PRIMARY KEY AUTOINCREMENT, runId TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,' +
+    ' installation TEXT NOT NULL, status TEXT NOT NULL, at INTEGER NOT NULL);' +
+    'CREATE INDEX IF NOT EXISTS feed ON changes(installation,cursor);' +
+    'CREATE INDEX IF NOT EXISTS by_run ON changes(runId);');
+
+  function commit(write: () => void) {
+    db.exec("BEGIN IMMEDIATE");
+    try { write(); db.exec("COMMIT"); }
+    catch (error) { db.exec("ROLLBACK"); throw error; }
+  }
+
+  function record(installation: string, run: Run) {
+    db.prepare("INSERT INTO changes(runId,installation,status,at) VALUES (?,?,?,?)")
+      .run(run.id, installation, run.status, run.updatedAt);
+  }
+
+  const decode = (row: { data: unknown }) => JSON.parse(String(row.data)) as Entry;
+  const scopeQuery = (scope?: Scope) => scope ? " AND r.subject=? AND r.resource=?" : "";
+  const args = (scope?: Scope) => scope ? [scope.subject, scope.resource] : [];
+  return {
+    close: () => db.close(),
+    enroll(bot: string, id: string) {
+      commit(() => {
+        db.prepare("DELETE FROM installations WHERE bot=? AND id<>?").run(bot, id);
+        db.prepare("INSERT OR IGNORE INTO installations VALUES (?,?)").run(id, bot);
+      });
+    },
+    exists: (bot: string, id: string) => !!db.prepare("SELECT 1 FROM installations WHERE id=? AND bot=?").get(id, bot),
+    remove(bot: string) { db.prepare("DELETE FROM installations WHERE bot=?").run(bot); },
+    find(installation: string, id: string, scope?: Scope) {
+      const row = db.prepare("SELECT data FROM runs r WHERE installation=? AND id=?" + scopeQuery(scope))
+        .get(installation, id, ...args(scope));
+      return row && decode({ data: row.data });
+    },
+    replay(installation: string, scope: Scope, request: string) {
+      const row = db.prepare("SELECT digest,data FROM runs WHERE installation=? AND subject=? AND resource=? AND request=?")
+        .get(installation, scope.subject, scope.resource, request);
+      return row && { digest: row.digest, entry: decode({ data: row.data }) };
+    },
+    continued: (id: string) => !!db.prepare("SELECT 1 FROM runs WHERE parent=?").get(id),
+    recent(installation: string, scope?: Scope) {
+      return db.prepare("SELECT data FROM runs r WHERE installation=?" + scopeQuery(scope) + " ORDER BY updated DESC, rowid DESC LIMIT 25")
+        .all(installation, ...args(scope)).map(row => decode({ data: row.data }));
+    },
+    active(installation: string, scope?: Scope) {
+      return db.prepare("SELECT data FROM runs r WHERE installation=? AND state IN ('starting','running','operator_required','waiting','review','approved')" + scopeQuery(scope))
+        .all(installation, ...args(scope)).map(row => decode({ data: row.data }));
+    },
+    capacity(installation: string, now: number) {
+      db.prepare("DELETE FROM runs WHERE installation=? AND updated<? AND state IN ('failed','completed','expired','cancelled','rejected')")
+        .run(installation, now - 30 * 86400_000);
+      const row = db.prepare("SELECT count(*) total, sum(state NOT IN ('failed','completed','expired','cancelled','rejected')) pending FROM runs WHERE installation=?")
+        .get(installation)!;
+      return Number(row.total) < 20_000 && Number(row.pending) < 250;
+    },
+    create(installation: string, request: string, digest: string, entry: Entry) {
+      const { run } = entry;
+      commit(() => {
+        db.prepare("INSERT INTO runs VALUES (?,?,?,?,?,?,?,?,?,?)").run(run.id, installation, run.subject, run.resource,
+          request, digest, run.status, run.updatedAt, run.kind === "message" ? run.parentId ?? null : null, JSON.stringify(entry));
+        record(installation, run);
+      });
+      notify(installation, run);
+    },
+    update(installation: string, entry: Entry, status: Status, at: number) {
+      const previous = entry.run.status;
+      if (previous === status) return;
+      const run = { ...entry.run, status, updatedAt: at };
+      commit(() => {
+        const result = db.prepare("UPDATE runs SET data=?,state=?,updated=? WHERE installation=? AND id=? AND state=?")
+          .run(JSON.stringify({ ...entry, run }), status, at, installation, run.id, previous);
+        if (!result.changes) throw new Error("Stale platform transition");
+        record(installation, run);
+      });
+      entry.run = run;
+      notify(installation, run);
+    },
+    events(installation: string, after: number, scope?: Scope): Change[] {
+      return db.prepare("SELECT c.cursor,c.runId,c.status,c.at FROM changes c JOIN runs r ON r.id=c.runId WHERE c.installation=? AND c.cursor>?" +
+        scopeQuery(scope) + " ORDER BY c.cursor LIMIT 100").all(installation, after, ...args(scope)) as Change[];
+    },
+  };
+}
+
+export type Journal = ReturnType<typeof openJournal>;

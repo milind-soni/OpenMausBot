@@ -1,0 +1,11 @@
+{
+  "name": "@mausbot/sdk",
+  "version": "0.1.0",
+  "description": "Typed fetch client for the OpenMausBot headless platform",
+  "type": "module",
+  "license": "Apache-2.0",
+  "exports": { ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" } },
+  "types": "./dist/index.d.ts",
+  "files": ["dist", "README.md", "LICENSE"],
+  "scripts": { "build": "tsc -p tsconfig.json", "prepack": "npm run build" }
+}

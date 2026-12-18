@@ -349,7 +349,7 @@ openmausbot team apply team.yaml
 openmausbot run "Room Lead" "Rehearse the launch of https://example.com" --export ./out
 ```
 
-See [Run OpenMausBot from scripts and CI](docs/headless-cli.md).
+Use the [CLI for scripts and CI](docs/headless-cli.md) or [embed OMB in your product](docs/platform.md) with the headless API and TypeScript SDK.
 
 ## Quick start
 

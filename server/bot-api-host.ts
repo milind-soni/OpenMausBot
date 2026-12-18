@@ -8,6 +8,9 @@
 // holds still apply. That holds only while the key still acts as the owner and the server still allows it: otherwise the
 // thread is fenced like any other API thread, and the key can't go on in it.
 import { z } from "zod";
+import { DATA_DIR } from "./config.ts";
+import { createPlatformHost } from "./platform/host.ts";
+import { PlatformError, refuse } from "./platform/actions.ts";
 import { dirname, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { pathToFileURL } from "node:url";
@@ -34,7 +37,7 @@ const BOT_API_MAX_WAIT_MS = 5 * 60_000;
 const POLL_MS = 250;
 const BOT_API_IMAGE_LIMIT = 5 * 1024 * 1024;
 const PUBLIC_PATH = /^\/hooks\/api\/bots\/([\w-]{1,128})\/messages$/;
-const APP_PATH = /^\/api\/bots\/([\w-]{1,128})\/bot-api(?:\/(new-key|acts-as-owner))?$/;
+const APP_PATH = /^\/api\/bots\/([\w-]{1,128})\/bot-api(?:\/(new-key|acts-as-owner|platform))?$/;
 
 const callSchema = z.object({
   message: z.string().min(1).max(BOT_API_MAX_MESSAGE_CHARS),
@@ -89,6 +92,8 @@ export interface BotApiHostDeps {
     refusal(auth: RequestAuth): string | null;
   };
   manager?: BotApiManager;
+  platformHome?: string;
+  stopPlatformTurn?(botId: string, threadId: string): Promise<void>;
   waitMs?: number;
 }
 
@@ -166,7 +171,6 @@ export function createBotApiHost(deps: BotApiHostDeps) {
   const waitMs = deps.waitMs ?? BOT_API_DEFAULT_WAIT_MS;
   /** Turns the API started that have not settled, per bot: the pending cap counts these. */
   const running = new Map<string, Set<string>>();
-  deps.store.onChange((change) => { if (change.type === "bot.deleted") manager.removeForBot(change.botId); });
 
   const included = () => deps.included?.() !== false;
   /** The key acts as the owner, and this server allows that now. */
@@ -197,7 +201,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     return finishedReply(after, threadId);
   }
 
-  async function runCall(botId: string, call: z.output<typeof callSchema>, turnStarted: () => void, keyAsOwner: boolean): Promise<{ status: number; body: BotApiReply }> {
+  async function runCall(botId: string, call: z.output<typeof callSchema>, turnStarted: () => void, keyAsOwner: boolean, bind?: (thread: string, messageId: string) => void): Promise<{ status: number; body: BotApiReply }> {
     const store = deps.store;
     let threadId = call.thread;
     // A thread keeps what it was opened as: a fenced one stays fenced whatever the key does now.
@@ -251,10 +255,11 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     let dispatchError: string | undefined;
     markRunning(botId, threadId, true);
     try {
+      bind?.(threadId, userMessage.id);
       await deps.startTurn(botId, (owned ? botApiOwnerPrompt(message) : botApiPrompt(message, receivedAt)) + imageLine, {
         threadId, automationSource: "api", unattended: true, userMessage,
-        onSettled: (outcome) => { settled = outcome; markRunning(botId, threadId!, false); },
-        onDispatchError: (message) => { dispatchError = message; markRunning(botId, threadId!, false); },
+        onSettled: (outcome) => { settled = outcome; markRunning(botId, threadId!, false); if (bind) platform.changed(botId); },
+        onDispatchError: (message) => { dispatchError = message; markRunning(botId, threadId!, false); if (bind) platform.changed(botId); },
       });
     } catch (error) {
       markRunning(botId, threadId, false);
@@ -314,7 +319,53 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     return userMessage;
   }
 
+  const platform = createPlatformHost({
+    home: deps.platformHome ?? DATA_DIR, manager, claim: deps.claimRequest,
+    available: botId => included() && !!deps.store.bot(botId) && deps.canConfine(botId),
+    ready(botId) {
+      if (pendingFor(botId) >= BOT_API_MAX_PENDING) refuse(409, "busy");
+      if (!manager.admit(botId)) refuse(429, "rate_limited");
+    },
+    async dispatch(botId, message, thread, bind) {
+      try {
+        const answer = await runCall(botId, { message, thread, wait: 0 }, () => {}, false, bind);
+        if (answer.status === 409) refuse(409, "busy");
+        manager.record(botId, { outcome: "accepted", statusCode: answer.status, threadId: answer.body.thread, reason: "Platform" });
+      } catch (error) {
+        manager.record(botId, { outcome: "rejected", statusCode: statusOf(error), reason: "Platform" });
+        throw error;
+      }
+    },
+    current(botId, thread, messageId) {
+      const task = deps.store.taskByThread(botId, thread);
+      return !!task?.botApi && !task.botApiAsOwner && !deps.threadBusy(botId, thread) &&
+        deps.store.activePath(thread).findLast(line => line.role === "user")?.id === messageId &&
+        deps.store.messagesFor(thread).findLast(line => line.role === "user")?.id === messageId;
+    },
+    inspect(botId, thread, messageId) {
+      const task = deps.store.taskByThread(botId, thread);
+      if (!task?.botApi || task.botApiAsOwner) return { status: "failed" };
+      const lines = deps.store.messagesFor(thread);
+      if (!lines.some(line => line.id === messageId && line.via === "api" && line.role === "user")) return { status: "failed" };
+      const segment = replySegment(lines, messageId);
+      if (pendingCard(segment)) return { status: "operator_required" };
+      if (deps.threadBusy(botId, thread) && lines.findLast(line => line.role === "user")?.id === messageId) return { status: "running" };
+      const reply = replyText(segment);
+      return reply ? { status: "completed", reply } : { status: "failed" };
+    },
+    async cancel(botId, thread, messageId) {
+      if (!deps.stopPlatformTurn || deps.store.messagesFor(thread).findLast(line => line.role === "user")?.id !== messageId) {
+        refuse(409, "not_cancellable");
+      }
+      await deps.stopPlatformTurn(botId, thread);
+    },
+  });
+  deps.store.onChange(change => {
+    if (change.type === "bot.deleted") manager.removeForBot(change.botId);
+  });
+
   const door: IngressDoor = async (req, res, url) => {
+    if (url.pathname.startsWith("/hooks/platform/")) return platform.door(req, res, url);
     const match = PUBLIC_PATH.exec(url.pathname);
     if (!match) return false;
     const botId = match[1]!;
@@ -449,6 +500,22 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     if (refusal) return answer(res, 403, { error: refusal });
     const target = { kind: "bot", id: bot.id, name: bot.name };
     try {
+      if (match[2] === "platform") {
+        if (!auth.scopes.includes("admin")) return answer(res, 403, { error: "forbidden" });
+        const parsed = z.strictObject({ action: z.enum(["enable", "rotate", "disable"]) }).safeParse(await readBody(req));
+        if (!parsed.success) return answer(res, 400, { error: "invalid_request" });
+        const { action } = parsed.data;
+        if (action !== "disable" && (!included() || !deps.canConfine(botId))) return answer(res, 403, { error: "unavailable" });
+        res.setHeader("Cache-Control", "no-store");
+        try {
+          const result = platform.configure(botId, action, minter(auth));
+          deps.record?.(auth, { category: "bot-api", action: "bot-api.platform." + action, target });
+          const endpoint = deps.hooksBaseUrl().replace(/\/+$/, "") + "/hooks/platform/v1/" + botId;
+          return answer(res, 200, { ...result, endpoint });
+        } catch (error) {
+          return answer(res, statusOf(error), { error: error instanceof PlatformError ? error.message : "platform_unavailable" });
+        }
+      }
       if (match[2] === "acts-as-owner") {
         const parsed = switchSchema.safeParse(await readBody(req));
         if (!parsed.success) return answer(res, 400, { error: schemaIssue(parsed.error, "Send {\"enabled\": true | false}") });
@@ -493,5 +560,5 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     }
   };
 
-  return { manager, door, routes, retry };
+  return { manager, door, routes, retry, close: platform.close };
 }

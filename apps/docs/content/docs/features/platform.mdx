@@ -1,0 +1,19 @@
+---
+title: Embed MausBot
+description: Add conversations and approval workflows to your own product with the headless API and TypeScript SDK.
+icon: Code
+---
+
+Your app signs users in and decides which records they can access. MausBot runs the conversation and tracks each step. A dedicated bot shares its instructions and memory, so give independent customers separate workspaces.
+
+## Choose an integration
+
+- **One backend, simple replies** — turn on **Bot API** in the bot’s advanced access settings and copy the example command.
+- **An embedded experience** — use the platform API to issue short-lived sessions for one user and record. Your interface can display replies, let people cancel work and reconnect to an event feed.
+- **Business actions** — propose an exact change, optionally wait for a time or event, and ask for review. After approval, your backend claims the action, checks permissions and writes through your own API. Waiting uses no AI calls.
+
+## Try a ticket workflow
+
+From an OpenMausBot checkout with dependencies installed, run `pnpm demo:platform`. The demo starts a temporary server, simulates a reviewer and resolves an in-memory ticket. It needs no live credentials.
+
+Follow the [integration guide](https://github.com/milind-soni/OpenMausBot/blob/main/docs/platform.md) for setup, [SDK and HTTP reference](https://github.com/milind-soni/OpenMausBot/tree/main/packages/mausbot-sdk) for calls and [example](https://github.com/milind-soni/OpenMausBot/blob/main/examples/embedded-platform.mjs) for the complete flow.

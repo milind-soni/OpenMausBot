@@ -26,6 +26,7 @@ const REFUSED_BURST_MS = 15 * 60_000;
 const recordSchema = z.object({
   botId: z.string().min(1),
   keyHash: z.string().regex(/^[a-f0-9]{64}$/),
+  platform: z.object({ id: z.string().uuid(), keyHash: z.string().regex(/^[a-f0-9]{64}$/), mintedBy: z.string().optional() }).optional(),
   /** Whose key it is, on a Team Cloud: it goes when they leave. */
   mintedBy: z.string().optional(),
   createdAt: z.number().finite().nonnegative(),
@@ -119,17 +120,20 @@ export class BotApiManager {
     const key = newKey();
     const now = this.now();
     const record = this.bots.find((candidate) => candidate.botId === botId);
+    const removed = record?.platform;
     if (record) {
       record.keyHash = hashBotApiKey(key);
       record.keyCreatedAt = now;
       // A new key is a new token: whoever is given it acts as the owner only once the owner says so again.
       delete record.actsAsOwner;
+      delete record.platform;
       if (mintedBy) record.mintedBy = mintedBy; else delete record.mintedBy;
     } else {
       this.bots.unshift({ botId, keyHash: hashBotApiKey(key), ...(mintedBy ? { mintedBy } : {}), createdAt: now, keyCreatedAt: now, callCount: 0 });
     }
     this.rate.delete(botId);
     this.save();
+    if (removed) this.onPlatformRemoved?.(botId, removed.id);
     return { key, status: this.status(botId) };
   }
 
@@ -137,9 +141,10 @@ export class BotApiManager {
     const at = this.bots.findIndex((candidate) => candidate.botId === botId);
     if (at === -1) return false;
     this.assertWritable();
-    this.bots.splice(at, 1);
+    const removed = this.bots.splice(at, 1)[0]?.platform;
     this.rate.delete(botId);
     this.save();
+    if (removed) this.onPlatformRemoved?.(botId, removed.id);
     return true;
   }
 
@@ -147,6 +152,7 @@ export class BotApiManager {
   revokeMintedBy(person: string): string[] {
     const gone = this.bots.filter((record) => record.mintedBy === person).map((record) => record.botId);
     for (const botId of gone) this.disable(botId);
+    for (const record of this.bots) if (record.platform?.mintedBy === person) this.configurePlatform(record.botId, "disable");
     return gone;
   }
 
@@ -154,10 +160,12 @@ export class BotApiManager {
   removeForBot(botId: string): void {
     if (!this.bots.some((candidate) => candidate.botId === botId) && !this.attempts.some((attempt) => attempt.botId === botId)) return;
     this.assertWritable();
+    const removed = this.platform(botId);
     this.bots = this.bots.filter((candidate) => candidate.botId !== botId);
     this.attempts = this.attempts.filter((attempt) => attempt.botId !== botId);
     this.rate.delete(botId);
     this.save();
+    if (removed) this.onPlatformRemoved?.(botId, removed.id);
   }
 
   enabled(botId: string): boolean {
@@ -174,9 +182,33 @@ export class BotApiManager {
     const record = this.bots.find((candidate) => candidate.botId === botId);
     if (!record) return false;
     this.assertWritable();
-    if (on) record.actsAsOwner = true; else delete record.actsAsOwner;
+    const removed = record.platform;
+    if (on) { record.actsAsOwner = true; delete record.platform; } else delete record.actsAsOwner;
     this.save();
+    if (on && removed) this.onPlatformRemoved?.(botId, removed.id);
     return true;
+  }
+
+  onPlatformRemoved?: (botId: string, id: string) => void;
+
+  platform(botId: string) {
+    const record = this.bots.find(candidate => candidate.botId === botId);
+    return record?.actsAsOwner ? undefined : record?.platform;
+  }
+
+  configurePlatform(botId: string, action: "enable" | "rotate" | "disable", mintedBy?: string) {
+    this.assertWritable();
+    const record = this.bots.find(candidate => candidate.botId === botId);
+    if (!record || record.actsAsOwner || (action === "rotate" && !record.platform)) {
+      throw Object.assign(new Error("Enable a confined Bot API first."), { status: 409 });
+    }
+    const previous = record.platform;
+    if (action === "enable" && previous) return { id: previous.id };
+    const key = action === "disable" ? undefined : "omp_" + randomBytes(32).toString("base64url");
+    record.platform = key ? { id: previous?.id ?? randomUUID(), keyHash: hashBotApiKey(key), mintedBy } : undefined;
+    try { this.save(); } catch (error) { record.platform = previous; throw error; }
+    if (!key && previous) this.onPlatformRemoved?.(botId, previous.id);
+    return { id: record.platform?.id, key };
   }
 
   /** Constant-time: a wrong key costs the same as a right one, whatever it shares with it. */
