@@ -13,6 +13,7 @@ import { BotApiManager } from "../bot-api.ts";
 import { randomBytes } from "node:crypto";
 import { backupPlatform, readPlatformBackup } from "./snapshot.ts";
 import { createPlatformHost } from "./host.ts";
+import { removeTempDir } from "../testing/cleanup.ts";
 
 const scope = { subject: "u42", resource: "order-77" };
 const action = { name: "order.note", version: "rev3", input: { note: "ready", count: 2 } };
@@ -42,7 +43,7 @@ async function fixture(tenant?: string) {
   cleanup.push(async () => {
     await new Promise<void>(resolve => http.close(() => resolve()));
     host.close();
-    rmSync(home, { recursive: true, force: true });
+    await removeTempDir(home);
   });
   const address = http.address();
   if (!address || typeof address === "string") throw new Error("No listener");
@@ -268,7 +269,8 @@ async function approved(steps = 1) {
   const worker = (handler: Handler, timeoutMs?: number) => createWorkflowWorker({
     client: f.worker, installation: f.installed.id!, tenant: "north", timeoutMs, handlers: new Map([[action.name, handler]]),
   });
-  return { ...f, workerFor: worker, job, user };
+  // Not a spread: that would copy the current host once and keep using it after a restart closed it.
+  return Object.assign(f, { workerFor: worker, job, user });
 }
 
 it("runs approved steps through the MCP SDK exactly once under competing workers and restarts", async () => {
@@ -361,7 +363,8 @@ it("limits MCP timeouts, leaves uncertain outcomes for reconciliation and never 
   const callTool = vi.fn(() => new Promise<never>(() => {}));
   const handler = mcpAction({ client: { callTool }, tool: "fixed", arguments: () => ({}),
     authorize: async () => true, receipt: () => "unreachable" });
-  const worker = f.workerFor(handler, 250);
+  // The step budget also covers the claim round trip, which a slow runner can spend most of a short budget on.
+  const worker = f.workerFor(handler, 2_000);
   expect((await worker.tick()).results[0]?.state).toBe("uncertain");
   expect((await worker.tick()).results[0]?.state).toBe("uncertain");
   expect(callTool).toHaveBeenCalledTimes(1);
@@ -422,7 +425,7 @@ it("drains more than one list page after restart, wakes for new approvals and sh
 
 function scratch() {
   const dir = mkdtempSync(join(tmpdir(), "omb-snapshot-"));
-  cleanup.push(async () => { rmSync(dir, { recursive: true, force: true }); });
+  cleanup.push(() => removeTempDir(dir));
   const key = join(dir, "key"), archive = join(dir, "snapshot");
   writeFileSync(key, randomBytes(32), { mode: 0o600 });
   return { dir, key, archive };

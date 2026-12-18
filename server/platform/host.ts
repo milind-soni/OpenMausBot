@@ -68,7 +68,11 @@ export function createPlatformHost(deps: PlatformDeps) {
   function notify(installation: string, run?: Run) {
     for (const wake of watchers) wake(installation, run);
   }
-  const journal = () => storage ??= openJournal(deps.home, notify);
+  // A request still in flight when the host closes must not reopen the journal and hold the workspace's files.
+  const journal = () => {
+    if (closed) refuse(503, "unavailable");
+    return storage ??= openJournal(deps.home, notify);
+  };
   const sessions = new Map<string, Grant>();
   const metrics = new Map<string, { poll?: number; service: Window; worker: Window; monitor: Window }>();
   const dispatching = new Set<string>();

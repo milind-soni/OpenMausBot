@@ -44,7 +44,8 @@ function workspace(home: string, key: string, archive: string) {
 }
 
 function publish(source: string, destination: string) {
-  const fd = openSync(source, "r");
+  // Windows refuses to flush a descriptor opened read-only.
+  const fd = openSync(source, "r+");
   try { fsyncSync(fd); } finally { closeSync(fd); }
   linkSync(source, destination);
 }
