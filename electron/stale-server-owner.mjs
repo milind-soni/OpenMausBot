@@ -23,7 +23,7 @@ function defaultTerminate(pid) {
   if (process.platform === "win32") {
     return new Promise((resolve) => {
       // The server child keeps helpers of its own; take the whole tree.
-      execFile("taskkill", ["/F", "/T", "/PID", String(pid)], () => resolve());
+      execFile("taskkill", ["/F", "/T", "/PID", String(pid)], { windowsHide: true }, () => resolve());
     });
   }
   try { process.kill(pid, "SIGTERM"); } catch {}
