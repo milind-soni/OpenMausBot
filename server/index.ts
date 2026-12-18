@@ -11339,16 +11339,12 @@ function signInPlace(bot: BotRecord, threadId: string): Surface | null {
 const handoffRequests = createHandoffRequests({
   store, owner: connectorThread, place: signInPlace, browserOn: (bot) => builtInBrowserEnabled(cfg) && bot.browser !== false, threadsWithCards: threadsWithCardsSince, botOf: (threadId) => store.botByThread(threadId)?.id ?? null,
   savedLoginFor: async (botId, site) => { try { const host = new URL(site).hostname.toLowerCase(); return (await botLogins.candidates(botId, host, site)).length > 0; } catch { return false; } },
-  fillLoginTried: (botId, threadId) => { const at = fillLoginAttempts.get(`${botId}\n${threadId}`); return at !== undefined && Date.now() - at < 30 * 60_000; },
   computer: (bot, threadId) => { const surface = store.taskByThread(bot.id, threadId)?.surface ?? parseSurface(bot.computer) ?? null; return surface === "browser" ? null : surface; },
   pageNow: async (bot, threadId) => { const browser = await botBrowserTarget(botForThread(bot.id, threadId) ?? bot, threadId); return browser ? (await observeSignInPage(loginInput(browser.session, browser.spec, browser.env).engine))?.page ?? null : null; },
   cardText: (name, site, threadId) => signInCardText(name, site, threadLanguage(threadId)), expire: (botId, threadId, messageId) => void signInSettle.expire(botId, threadId, messageId),
   supersede: (threadId, prior, next) => { store.patchMessage(threadId, prior.id, { signIn: { ...prior.signIn!, superseded: true } }); coordinator.followCard(threadId, prior.id, next.id); computerControl.settleHelp(prior.id); },
   requestHelp: (from, threadId, place, reason, ref) => void computerControl.requestHelp(sharedVm.signInKey(from, threadId, place), reason, ref),
 });
-
-/** Recent fill_login attempts per conversation: a failed fill releases the sign-in card's fill-first guard. */
-const fillLoginAttempts = new Map<string, number>();
 
 /** In a room, only the asking bot's own card. */
 function signInMessage(botId: string, threadId: string, messageId: string): Message | null {
@@ -11421,7 +11417,7 @@ async function botBrowserTarget(bot: BotRecord, threadId: string): Promise<{ ses
 const connectorCardRequests = createConnectorCards({ cfg: () => cfg, store, composio, connectorThread, refusal: async (capability, slugs) => managedPolicy.appsConnectRefusal(slugs) ?? await teamConnections.cardRefusal(capability, slugs), decide: (row) => appendDecision(DATA_DIR, row), language: threadLanguage, maybeResume: maybeResumeConnectors }); const connectCardSettle = createConnectCardSettle({ threadsWithCards: threadsWithCardsSince, messagesFor: (threadId) => store.messagesFor(threadId), patchMessage: (threadId, messageId, patch) => store.patchMessage(threadId, messageId, patch), resume: maybeResumeConnectors, now: Date.now, routineAsks: { apps: composio.CURATED_APPS, connected: async (slugs) => { const own = teamConnections.personApps(); const status = await composio.connectionStatus(cfg, slugs); return new Set(slugs.filter((slug) => !own.includes(slug) && status[slug]?.connected)); }, held: { asks: () => automationReports.heldAsks(), settle: (runId) => automationReports.settleHeld(runId) } } });
 const loginMailCodes = createLoginMailCodes({ dataDir: DATA_DIR, cfg: () => cfg, composio, personApps: () => teamConnections.personApps(), turnPerson: (threadId, generation) => teamConnections.turnPerson(threadId, generation), appsAccess: (person) => teamConnections.people.appsAccess(person), appAllowed: (slug) => managedPolicy.appAllowed(slug), imapAccounts: (bot) => (emailHost.mounts(bot) && emailAccess(bot, "EMAIL_READ_MESSAGE").ok ? emailService.store.list() : []), imapGuard: emailService.guard, unattended: (threadId) => directRequestOwners.get(threadId)?.automation !== undefined, connectCard: (turn, input) => connectorCardRequests.request(turn, input, () => {}) });
 const { fillLoginForTurn } = createFillLoginTurn({
-  mailCodes: loginMailCodes, turnActive: (turn) => internalCapabilityIsActive(turn as InternalCapability),
+  mailCodes: loginMailCodes, turnActive: (turn) => internalCapabilityIsActive(turn as InternalCapability), attempted: (botId, threadId) => handoffRequests.noteFillLogin(botId, threadId),
   place: signInPlace, current: (bot, threadId) => botForThread(bot.id, threadId) ?? bot, builtInBrowserOn: () => builtInBrowserEnabled(cfg),
   browserSelectable, moveToBrowser: (turn) => selectTurnPlace(turn, "browser"), myChrome: (bot) => usesMyChrome(bot.browserProfile),
   target: botBrowserTarget, claim: claimTurnResource, withSecretInput: (session, spec, fill, ctx) => browserRuntime.withSecretInput(session, spec, fill, ctx),
@@ -13996,7 +13992,6 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       if (method === "POST" && path === "/api/internal/fill-login") {
         const body = await readInternalBody();
         const outcome = await fillLoginForTurn(internalSender, internalCapability, body.username, body.submit, body.email);
-        fillLoginAttempts.set(`${internalSender.id}\n${internalCapability.threadId}`, Date.now());
         // A turn stopped while the page was filled receives no answer.
         requireActiveInternalCapability();
         return json(res, 200, outcome);
