@@ -184,6 +184,10 @@ describe("what the app may do", () => {
     ["GET", "/api/suggested-reply"],
     ["GET", "/api/bot-presets"],
     ["POST", "/api/bots/bot_123/context"],
+    ["POST", "/api/bots/bot_123/tasks/th_1/forks"],
+    ["POST", "/api/bots/bot_123/tasks/th_1/title"],
+    ["POST", "/api/side-question"],
+    ["DELETE", "/api/side-question/side_1"],
     ["POST", "/api/bots/bot_123/start-fresh"],
     ["POST", "/api/bots/bot_123/projects"],
     ["PATCH", "/api/bots/bot_123/projects/proj_1"],
@@ -300,6 +304,10 @@ describe("what it may not", () => {
   it("keeps the rest of presets, folders, rooms, app triggers and usage on the computer", () => {
     for (const [method, path] of [
       ["DELETE", "/api/bot-presets/preset_1"],
+      ["POST", "/api/groups/room-1/tasks/th_1/forks"],
+      ["GET", "/api/side-question"],
+      ["PUT", "/api/bots/bot_123/tasks/th_1/title"],
+      ["POST", "/api/bots/bot_123/tasks/th_1/forks/x"],
       ["PATCH", "/api/bots/bot_123/projects"],
       ["POST", "/api/bots/bot_123/projects/proj_1"],
       ["DELETE", "/api/bots/bot_123/projects/../tasks"],

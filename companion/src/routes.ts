@@ -163,6 +163,12 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/tasks\/[\w-]+$/ },
   { method: "PATCH", path: /^\/api\/bots\/[\w-]+\/tasks\/[\w-]+$/ },
   { method: "DELETE", path: /^\/api\/bots\/[\w-]+\/tasks\/[\w-]+$/ },
+  // Fork from a message and Rename with AI: the owner's own conversations, never a room's, and no settings.
+  { method: "POST", path: /^\/api\/bots\/[\w-]+\/tasks\/[\w-]+\/forks$/ },
+  { method: "POST", path: /^\/api\/bots\/[\w-]+\/tasks\/[\w-]+\/title$/ },
+  // /btw: a tool-free answer on the chat's own engine that never joins its transcript, kept only in memory.
+  { method: "POST", path: /^\/api\/side-question$/ },
+  { method: "DELETE", path: /^\/api\/side-question\/[\w-]+$/ },
   // Read-only: no settings, no transcript.
   { method: "GET", path: /^\/api\/bots\/[\w-]+\/overview$/ },
   { method: "GET", path: /^\/api\/bots\/[\w-]+\/memory\/capacity$/ },
