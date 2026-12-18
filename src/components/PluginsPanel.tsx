@@ -34,6 +34,7 @@ import { HOSTED_MCP_APPS, mcpServerConnected, ownMcpServer, PARTNER_APP, type Ho
 import { isRemoteMcpListing, type McpServerListing } from "./mcp-draft";
 import { useSuggestedApps } from "@/lib/app-suggestions";
 import { matchesCatalogSearch, SUGGESTED_SECTION_SIZE } from "../../shared/app-suggestions";
+import { TelegramConnection, useTelegram } from "./TelegramConnection";
 import { EmailCard } from "./EmailCard";
 import { ICloudCalendarCard } from "./ICloudCalendarCard";
 import { PostizCard } from "./PostizCard";
@@ -423,6 +424,7 @@ export function PluginsPanel({ paged = false }: { paged?: boolean } = {}) {
       .finally(() => setBusySlug(null));
   };
 
+  const telegram = useTelegram(surface !== "mcp", cardsRefresh);
   const search = useDeferredValue(typed);
   const shownCards = useMemo(() => cards ? withConnectedCards(cards, status, connectedOnlyCard) : null, [cards, status]);
   const matching = useMemo(() => (shownCards ?? []).filter((c) => (!managedConnectorUnavailableReason(mode, c.slug) || listedConnection(status[c.slug]))
@@ -448,11 +450,14 @@ export function PluginsPanel({ paged = false }: { paged?: boolean } = {}) {
   const connectedHosted = HOSTED_MCP_APPS.filter((app) => hostedConnected?.[app.id]);
   const ownServers = mcpServers.filter((server) => ownMcpServer(server));
   const ownServerShown = (server: McpServerListing) => matchesCatalogSearch(`${server.name} ${isRemoteMcpListing(server) ? server.url : [server.command, ...server.args].join(" ")}`, search);
-  const connectedCount = Object.values(status).filter(hasActiveConnection).length + connectedHosted.length + ownServers.filter(mcpServerConnected).length + Number(emailConnected === true) + Number(githubSignedIn === true) + Number(xConnected === true) + Number(postizConnected === true) + Number(googleConnected === true) + Number(icloudConnected === true);
+  const connectedCount = Object.values(status).filter(hasActiveConnection).length + connectedHosted.length + ownServers.filter(mcpServerConnected).length + Number(emailConnected === true) + Number(githubSignedIn === true) + Number(xConnected === true) + Number(postizConnected === true) + Number(googleConnected === true) + Number(icloudConnected === true) + Number(telegram.status?.state === "connected");
   const connectedEmptyCopy = connectedInventoryCopy(inventoryPhase);
   const close = () => dispatch({ type: "togglePlugins", open: false });
   const appName = (slug: string) => cards?.find((card) => card.slug === slug)?.label ?? composioAppName(slug);
-  const setupNotice = connectorSetupNotice({ configured, stale, setup, remoteClient });
+  const messaging = category === "omb-messaging" && filter === "all" && !searching;
+  const showTelegram = telegram.status && (listing === "all" || (listing === "connected" && telegram.status.state === "connected"))
+    && (!category || searching || messaging) && matchesCatalogSearch("Telegram MausBot messaging " + t("telegram.section") + " " + t("telegram.description"), search);
+  const setupNotice = messaging || (showTelegram && (searching || listing === "connected")) ? null : connectorSetupNotice({ configured, stale, setup, remoteClient });
   const chooseFilter = (next: AppsFilter) => {
     setCategory(null);
     if (next === "mcp") {
@@ -474,7 +479,7 @@ export function PluginsPanel({ paged = false }: { paged?: boolean } = {}) {
   const postizHere = showPostiz && (!inCategoryView || inCategory(POSTIZ_CATALOG_CARD, category));
   const hostedHere = (id: HostedMcpAppId) => shownHosted.has(id) && (!inCategoryView || hostedCategories.get(id) === category);
   const githubHere = showGithub && (!inCategoryView || inCategory({ slug: "github", categories: GITHUB_CARD_CATEGORIES }, category));
-  const nativeCardsShown = (!inCategoryView && (shownHosted.size > 0 || showEmail || showICloud || showX || showGoogle)) || HOSTED_MCP_APPS.some((app) => hostedHere(app.id)) || postizHere || githubHere || (filter === "connected" && ownServers.some((server) => server.enabled && ownServerShown(server)));
+  const nativeCardsShown = showTelegram || (!inCategoryView && (shownHosted.size > 0 || showEmail || showICloud || showX || showGoogle)) || HOSTED_MCP_APPS.some((app) => hostedHere(app.id)) || postizHere || githubHere || (filter === "connected" && ownServers.some((server) => server.enabled && ownServerShown(server)));
   const categoryCards = useMemo(() => inCategoryView ? visible.filter((card) => inCategory(card, category)) : visible, [inCategoryView, visible, category]);
   const sectioned = filter === "all" && !searching && category === null;
   const sections = useMemo(() => sectioned ? catalogSections(visible, activeApp, ranked.inline) : [], [sectioned, visible, activeApp, ranked]);
@@ -612,6 +617,13 @@ export function PluginsPanel({ paged = false }: { paged?: boolean } = {}) {
             >
               {t("apps.filter.all")}
             </button>
+            {telegram.status && (
+              <button type="button" data-apps-category="messaging" aria-pressed={messaging}
+                onClick={() => { setSearch(""); pickCategory(messaging ? null : "omb-messaging"); }}
+                className={cn(pill, pillTone(messaging))}>
+                {t("telegram.section")}
+              </button>
+            )}
             {ranked.inline.map((name) => (
               <button
                 key={name}
@@ -661,11 +673,11 @@ export function PluginsPanel({ paged = false }: { paged?: boolean } = {}) {
           ) : (
             <SavedKeysReset notice />
           )}
-          <ComposioDashboardBanner active={configured && mode === "self-hosted" && !remoteClient && filter !== "mcp"} onSwitched={() => loadConnectionInventory(true)} nameOf={appName} />
+          <ComposioDashboardBanner active={!messaging && configured && mode === "self-hosted" && !remoteClient && filter !== "mcp"} onSwitched={() => loadConnectionInventory(true)} nameOf={appName} />
           {setupNotice?.tone === "info" && filter !== "mcp" && connectedHosted.length === 0 ? (
             <section data-apps-setup="" aria-labelledby="apps-setup-title" className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-3 rounded-xl bg-control/50 px-4 py-3.5">
               <div className="min-w-0 flex-1 basis-64">
-                <h3 id="apps-setup-title" className="text-[14px] font-semibold text-ink">{t("connectors.setupTitle")}</h3>
+                <h3 id="apps-setup-title" className="text-[14px] font-semibold text-ink">{t(showTelegram ? "telegram.more" : "connectors.setupTitle")}</h3>
                 <p className="mt-0.5 text-[13px] text-ink-secondary">{t(setupNotice.key)}</p>
               </div>
               {!remoteClient && <button type="button" className="ui-button ui-button-primary shrink-0 rounded-full" onClick={() => { close(); dispatch(openKeySettings("composio")); }}>{t("connectors.openSettings")}</button>}
@@ -699,6 +711,11 @@ export function PluginsPanel({ paged = false }: { paged?: boolean } = {}) {
 
           {filter !== "mcp" && (
             <div data-apps-grid className="@container flex flex-col gap-7 pt-1">
+              {showTelegram && telegram.status && (
+                <AppsSection id="apps-section-messaging" title={t("telegram.section")}>
+                  <TelegramConnection status={telegram.status} update={telegram.update} openUrl={openConnectUrl} />
+                </AppsSection>
+              )}
               {!sections.some((section) => section.kind === "connected") && renderSuggested()}
               {sections.filter((section) => section.kind !== "all").map((section) => section.kind === "connected" ? (
                 <Fragment key="connected">
@@ -722,6 +739,7 @@ export function PluginsPanel({ paged = false }: { paged?: boolean } = {}) {
                 </AppsSection>
               ))}
               <AppsSection
+                hidden={messaging}
                 id="apps-grid-title"
                 gridRef={tileWindow.gridRef}
                 title={listTitle}

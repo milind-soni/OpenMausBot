@@ -2,7 +2,8 @@
 // and the automations due before a reset. One shared poll of /api/limit-resets feeds every place that shows them.
 import { useEffect, useState } from "react";
 
-import { AFTER_RESET_MS, NEAR_LIMIT_PERCENT, nearLimit, type EngineLimit, type EngineLimitsReport, type LimitResetSchedule, type LimitWindowName } from "../../shared/limit-reset";
+import { AFTER_RESET_MS, NEAR_LIMIT_PERCENT, nearLimit, type EngineLimit, type EngineLimitsReport, type LimitResetSchedule, type LimitWindowName, type LimitWindowUsage } from "../../shared/limit-reset";
+import { ANTIGRAVITY_ALLOWANCE_NAMES, antigravityQuotaFamily } from "../../shared/antigravity-quota";
 import { intlLocale, t } from "@/lib/i18n";
 import type { Routine } from "@/lib/routines";
 import { unlessRefused } from "@/lib/admin-scope";
@@ -138,6 +139,40 @@ export interface UsageRow {
   tone: UsageTone;
   /** The window's own allowance when it is not the whole engine's (LimitWindowUsage.meter). */
   meter?: string;
+}
+
+/** One Antigravity model group's limit for `model`, or `limit` unchanged when no single group matches. */
+export function limitForModel(limit: EngineLimit, model: string | undefined): EngineLimit {
+  const id = model?.trim();
+  const windows = limit.windows;
+  if (limit.blocked || limit.driver !== "antigravity" || !id || id === "default" || id === "auto" || !windows?.length) return limit;
+  const family = antigravityQuotaFamily(id);
+  const byMeter = (name: string) => windows.filter((entry) => entry.meter?.toLowerCase() === name.toLowerCase());
+  let matched = byMeter(ANTIGRAVITY_ALLOWANCE_NAMES[family]);
+  if (!matched.length) {
+    const meters = [...new Set(windows.map((entry) => entry.meter).filter((meter): meter is string => Boolean(meter)))];
+    if (family !== "shared") {
+      const base = byMeter(ANTIGRAVITY_ALLOWANCE_NAMES.gemini);
+      const gemini = meters.filter((meter) => /^gemini\b/iu.test(meter));
+      matched = base.length ? base : gemini.length === 1 ? byMeter(gemini[0]!) : [];
+    } else {
+      const other = meters.filter((meter) => !/^gemini\b/iu.test(meter));
+      if (other.length === 1) matched = byMeter(other[0]!);
+    }
+  }
+  if (!matched.length) return limit;
+  const deciding = decidingWindow(matched);
+  return { ...limit, meter: deciding.meter, window: deciding.window, usedPercent: deciding.usedPercent, resetsAt: deciding.resetsAt, windows: matched };
+}
+
+function decidingWindow(windows: readonly LimitWindowUsage[]): LimitWindowUsage {
+  const full = windows.filter((entry) => entry.usedPercent >= 100);
+  if (full.length) {
+    const latest = full.reduce((left, right) => (right.resetsAt ?? 0) > (left.resetsAt ?? 0) ? right : left);
+    const resetsAt = full.some((entry) => entry.resetsAt === null) ? null : latest.resetsAt;
+    return { ...latest, usedPercent: 100, resetsAt };
+  }
+  return [...windows].sort((left, right) => right.usedPercent - left.usedPercent || (left.resetsAt ?? Infinity) - (right.resetsAt ?? Infinity))[0]!;
 }
 
 /** One row per window the engine reported, or the deciding window alone from a server that sends no list. A blocked

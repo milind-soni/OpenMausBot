@@ -8,7 +8,7 @@ import { DATA_DIR, type AppConfig } from "./config.ts";
 import { loadEnvironmentId } from "./environment.ts";
 import { boatCredential, boatProviderApi, type ServiceCredential } from "./included-services.ts";
 import { relayBody } from "./boat-relay.ts"; import { boatCall, boatSignInWords } from "./boat-call.ts"; import { BOAT_SIGN_IN_MARK } from "../shared/boat-sign-in.ts"; import { COMMAND_WALL, runToEnd, type CommandOutcome } from "./boat-command.ts";
-import { boatHealth, DEAD_COMPUTER, unansweredStatus } from "./boat-health.ts";
+import { boatHealth, DEAD_COMPUTER, unansweredStatus } from "./boat-health.ts"; import { noteDeadline, waitForReady } from "./boat-wake.ts";
 import { CLOUD_COMPUTER_NO_ANSWER } from "../shared/cloud-computer-recovery.ts";
 import { cloudLimitFromBody, type CloudLimit } from "../shared/place-view.ts";
 import {
@@ -72,7 +72,7 @@ const BOAT_INVENTORY_PAGE_SIZE = 200;
 // Bounded: a broken or adversarial cursor must not hold Settings open.
 const MAX_BOAT_INVENTORY_PAGES = 10;
 const LEGACY_MANAGED_BOAT_NAME = /^ogb-[a-z0-9]{1,8}-[a-f0-9]{6}$/;
-const SCOPED_MANAGED_BOAT_NAME = /^ogb-[a-f0-9]{12}-[a-z0-9]{1,8}-[a-f0-9]{6}$/; /** Set aside (boat-set-aside.ts): this installation's, no bot's. */ export const SET_ASIDE_BOAT_NAME = /^ogb-[a-f0-9]{12}-[a-z0-9]{1,8}-[a-f0-9]{6}-set-aside-\d{4}-\d{2}-\d{2}$/;
+const SCOPED_MANAGED_BOAT_NAME = /^ogb-[a-f0-9]{12}-[a-z0-9]{1,8}-[a-f0-9]{6}$/; /** Set aside (boat-set-aside.ts): this installation's, no bot's. */ export const SET_ASIDE_BOAT_NAME = /^ogb-[a-f0-9]{12}-[a-z0-9]{1,8}-[a-f0-9]{6}-set-aside-\d{4}-\d{2}-\d{2}(?:-\d{6})?$/; // A take-back's adds the time (boat-set-aside.ts).
 const BOAT_ID = /^bx_[23456789abcdefghjkmnpqrstuvwxyz]{8}$/;
 /** Sandbox.state in v1, plus OpenMausBot's own `removing` for a sandbox whose deletion is under way. */
 const BOAT_STATES = new Set([
@@ -106,6 +106,8 @@ export interface ManagedBoatInventoryInstance {
   ownerName: string | null;
   orphaned: boolean;
   inUse: boolean;
+  /** A computer set aside from this bot (boat-set-aside.ts), the bot still here: no bot's, but the person can take it back. */
+  asideFor?: { botId: string; name: string };
 }
 
 export interface ManagedBoatInventory {
@@ -374,37 +376,9 @@ async function mintDesktopUrl(cfg: AppConfig, boxId: string, { vncBudgetMs = 60_
   return body?.desktopUrl ?? null;
 }
 
-async function waitReady(cfg: AppConfig, boxId: string, budgetMs = 90_000) {
-  assertBoatNotDeleting(boxId);
-  const deadline = Date.now() + budgetMs;
-  const untilDeadline = () => AbortSignal.timeout(Math.max(1, deadline - Date.now()));
-  const outOfTime = (error: unknown) => error instanceof Error && error.name === "TimeoutError";
-  let resumeFailure: Error | null = null;
-  try {
-    while (Date.now() < deadline) {
-      assertBoatNotDeleting(boxId);
-      const { body } = await boatJson(cfg, `/sandboxes/${boxId}`, { signal: untilDeadline() });
-      const state = body?.sandbox?.state;
-      if (READY.has(state)) return body.sandbox;
-      if (TERMINAL.has(state)) return null;
-      // Boat: an archiving sandbox resumes only after its snapshot lands; a 5xx is retried next poll; 409 races a wake under way.
-      if (state === "archived") {
-        const resumed = await boatJson(cfg, `/sandboxes/${boxId}/resume`, { method: "POST", signal: untilDeadline() });
-        if (resumed.ok) resumeFailure = null;
-        else if (resumed.status !== 409) {
-          const refusal = boatRefusal(resumed.status, "waking the cloud computer", resumed.body, usesIncludedBoat(cfg));
-          if (resumed.status < 500) throw refusal;
-          resumeFailure = refusal;
-        }
-      }
-      await new Promise((r) => setTimeout(r, Math.min(2500, Math.max(0, deadline - Date.now()))));
-    }
-  } catch (error) {
-    if (!outOfTime(error)) throw error;
-  }
-  if (resumeFailure) throw resumeFailure;
-  return null;
-}
+/** Reads the computer until it is ready, waking it as needed; what a wait that ended otherwise saw is kept (boat-wake.ts). */
+const waitReady = (cfg: AppConfig, boxId: string, budgetMs = 90_000, signal?: AbortSignal) => waitForReady({ read: (path, init) => boatJson(cfg, path, init), fence: () => assertBoatNotDeleting(boxId),
+  refusal: (status, body) => boatRefusal(status, "waking the cloud computer", body, usesIncludedBoat(cfg)), ...(signal ? { signal } : {}) }, boxId, budgetMs);
 
 const boatIdCache = new Map<string, string>();
 /** The bot's computer the provider reports in `error`: its machine is gone and it never runs again, but until it is
@@ -657,6 +631,7 @@ export async function listManagedBoats(
       }
     }
     seenBoatIds.add(boxId);
+    const asideFor = SET_ASIDE_BOAT_NAME.test(name) ? ownerByCurrentName.get(name.replace(/-set-aside-[\d-]+$/, "")) : undefined;
     instances.push({
       boxId,
       name,
@@ -665,6 +640,7 @@ export async function listManagedBoats(
       ownerName: owner?.name ?? null,
       orphaned: owner === null,
       inUse: owner?.inUse ?? false,
+      ...(asideFor ? { asideFor: { botId: asideFor.botId, name: asideFor.name } } : {}),
     });
   }
   instances.sort((a, b) => {
@@ -743,7 +719,7 @@ const QUIESCE_BROWSER = [
   'for i in 1 2 3 4 5 6 7 8; do if ! pgrep -x chrome >/dev/null 2>&1 && ! pgrep -x google-chrome >/dev/null 2>&1 && ! pgrep -x chromium >/dev/null 2>&1 && ! pgrep -x chromium-browser >/dev/null 2>&1; then break; fi; sleep 0.25; done',
 ].join("; ");
 
-async function stopBoat(cfg: AppConfig, boxId: string, browserSandbox = false): Promise<void> { // The Cloud's browser sandbox closes its Chromes itself before a stop (its pre-stop hook): no shell command goes to it.
+export async function stopBoat(cfg: AppConfig, boxId: string, browserSandbox = false): Promise<void> { // The Cloud's browser sandbox closes its Chromes itself before a stop (its pre-stop hook): no shell command goes to it.
   assertBoatNotDeleting(boxId);
   if (!browserSandbox) await runCommand(cfg, boxId, QUIESCE_BROWSER, { timeoutMs: 5_000 }).catch(() => null);
   const stopped = await boatJson(cfg, `/sandboxes/${boxId}/stop`, { method: "POST" });
@@ -838,7 +814,7 @@ export async function findBoat(cfg: AppConfig, botId: string) {
     } catch {
     }
     const directBoat = direct?.body?.sandbox;
-    if (direct?.ok && directBoat?.id === cachedId && !TERMINAL.has(directBoat.state)) return directBoat;
+    if (direct?.ok && directBoat?.id === cachedId && !TERMINAL.has(directBoat.state)) return noteDeadline(directBoat);
     if (direct?.ok && directBoat?.id !== cachedId) {
       throw Object.assign(new Error("boat.dev returned an invalid cloud computer identity"), { status: 503 });
     }
@@ -866,15 +842,15 @@ export async function findBoat(cfg: AppConfig, botId: string) {
     if (found.name === legacyName) adoptResolvedBoat(botId, found.id);
     boatIdCache.set(botId, found.id);
   }
-  return found;
+  return noteDeadline(found);
 }
 
-export async function readyBoat(cfg: AppConfig, botId: string, budgetMs = 60_000) {
+export async function readyBoat(cfg: AppConfig, botId: string, budgetMs = 60_000, signal?: AbortSignal) {
   cfg = snapshotBoatConfig(cfg);
   const boat = await findBoat(cfg, botId);
   if (!boat) return null;
   if (READY.has(boat.state)) return boat;
-  return waitReady(cfg, boat.id, budgetMs);
+  return waitReady(cfg, boat.id, budgetMs, signal);
 }
 
 export const boatAccount = (cfg: AppConfig): ServiceCredential | null => boatCredential(cfg.box?.signIn ? BOAT_SIGN_IN_MARK : cfg.box?.token);
@@ -1131,6 +1107,13 @@ export async function joinBoat(cfg: AppConfig, botId: string) {
   if (!ready) throw new Error("the cloud computer did not wake in time — try again");
   // Archive/resume keeps disk but not processes; the sandbox restarts its own driver daemon.
   boatHealth.personUsed(boat.id); return { joinUrl: await mintDesktopUrl(cfg, boat.id), state: ready.state ?? null };
+}
+
+/** A computer no bot owns (one set aside), woken and opened for the person: null when it did not wake within `budgetMs`. */
+export async function openBoatDesktop(cfg: AppConfig, boxId: string, budgetMs = 90_000) {
+  cfg = snapshotBoatConfig(cfg);
+  const ready = await waitReady(cfg, boxId, budgetMs);
+  return ready ? { joinUrl: await mintDesktopUrl(cfg, boxId), state: ready.state ?? null } : null;
 }
 
 /** The only join path allowed while a bot turn is active: no lifecycle or guest-process change. */
