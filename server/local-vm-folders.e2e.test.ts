@@ -57,13 +57,19 @@ else process.exit(1);
     writeFileSync(labels, JSON.stringify({ [MANAGED_LABEL]: "1", [WORKSPACE_LABEL]: "1", [TARGET_LABEL]: target.label }));
     const dir = join(fixture.info.dataDir, "vm-homes");
     mkdirSync(dir, { recursive: true });
+    const home = join(dir, target.label.slice(0, 16));
+    mkdirSync(home);
     const file = join(dir, target.label + ".folders.json");
     writeFileSync(file, "{");
     expect((await remove()).ok).toBe(false);
     expect(existsSync(removed)).toBe(false);
+    expect(existsSync(home)).toBe(true);
     writeFileSync(file, JSON.stringify([{ path: join(bin, "gone"), identity: "old", editable: false }]));
     expect((await remove()).ok).toBe(true);
     expect(existsSync(removed)).toBe(true);
+    expect(existsSync(home)).toBe(false);
+    expect(existsSync(join(dir, target.label + ".cleanup-committed"))).toBe(false);
+    expect(existsSync(join(dir, target.label + ".cleanup-pending"))).toBe(false);
   } finally {
     await fixture.close();
   }

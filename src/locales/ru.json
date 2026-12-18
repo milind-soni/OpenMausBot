@@ -2198,6 +2198,7 @@
   "chat.backToMainThread": "Назад к вашему чату",
   "chat.openProfileAria": "Открыть профиль {name}",
   "chat.showConversations": "Показать беседы {name}",
+  "chat.markDone": "Отметить как выполненное",
   "chat.find": "Найти в беседе",
   "chat.findShortcut": "Найти в беседе (⌘F)",
   "chat.stop": "Стоп",
@@ -8388,5 +8389,6 @@
   "point.recording.step.pointHere": "Указано сюда",
   "native.point.stopRecording": "Остановить",
   "point.chip.area": "Область",
+  "handoff.captchaWarning": "Если сайт заблокировал доступ, не повторяйте попытку. Блокировка может затронуть и другие устройства в этой сети.",
   "native.menu.pointAt": "Указать на что-то"
 }
