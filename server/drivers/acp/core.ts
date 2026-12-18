@@ -69,7 +69,7 @@ import { noticeFailure } from "../../chat-notices.ts";
 import { armIdleClose, engineIdleMs, sessionIdlePolicy, stopIdleClose, type ColdStartCost } from "../session-idle.ts";
 import { startupFailureRecoverable } from "./startup-recovery.ts";
 import { engineFailure, engineFailureKind } from "../engine-errors.ts";
-import { acpRuntimeFailure, acpStopFailure } from "./failure-words.ts";
+import { acpLimitFacts, acpRuntimeFailure, acpStopFailure, acpUsageLimit } from "./failure-words.ts";
 import { toolCallLoopContinued, toolCallLoopFollowUp, toolCallLoopSteerFailure, toolCallLoopStopped } from "./tool-call-loop.ts";
 import { narrowsNativeTools, parseToolScope } from "../../../shared/tool-scope.ts"; import { assertToolScopeSupported, TOOL_SCOPE_SUPPORT } from "../../../shared/tool-scope-support.ts";
 import { acpMcpServers, type AcpMcpServer } from "../turn-mcp.ts"; import { sessionBearers } from "./session-bearers.ts"; import { acpOwnMcpTransport, acpSessionMcpServers, loopbackUnproxied } from "../own-mcp-http.ts"; import { acpToolOutput, acpToolProgress } from "../tool-progress.ts";
@@ -1371,7 +1371,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
                 ...base(threadId, turnId), type: "runtime.error",
                 ...acpRuntimeFailure(e, support.displayName, accountError ? { message: support.describeAccountError?.(code, cliTurn.model), text: support.accountErrorText?.(code) } : undefined),
                 ...(needsAuth ? { setup: true } : {}), ...((e as any)?.acpPromptStall === true ? { stalled: true } : {}),
-                ...((e as any)?.acpUsageLimit === true || (code === "quota_or_region_restriction" && LIMIT_WORDS.test(message)) ? modelControls.usageLimit((sessionModel) => support.limitFacts?.(message, (e as any)?.acpUsageLimitModel as string | undefined ?? sessionModel) ?? { limit: "engine" as const }) : {}), // waited out, or the engine gave up: another AI can carry on
+                ...acpLimitFacts({ error: e, message, code, words: LIMIT_WORDS, scope: (resolve) => modelControls.usageLimit(resolve), limitFacts: support.limitFacts }), // waited out, or the engine gave up: another AI can carry on
                 ...(!state.promptSent ? { unsent: true as const } : {}),
               });
               // Never replay an accepted prompt (it may have run tools); evict before listeners start the next turn.
@@ -1384,7 +1384,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
               } else if (staleProcess && !state.promptSent && session.child.exitCode === null && !session.closing) {
                 closeSession(threadId, "stale-models");
               }
-              settle(threadId, session, state.stopped, state.stopped ? "cancelled" : needsAuth ? "auth_required" : (e as any)?.acpUsageLimit === true ? "quota" : "rpc_error");
+              settle(threadId, session, state.stopped, state.stopped ? "cancelled" : needsAuth ? "auth_required" : acpUsageLimit(e, message, code, LIMIT_WORDS) ? "quota" : "rpc_error");
             }
           }
         })();
