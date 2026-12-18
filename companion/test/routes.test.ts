@@ -64,6 +64,16 @@ describe("what the app may do", () => {
     ["PATCH", "/api/bots/bot_123/cards/msg_2"],
     ["POST", "/api/bots/bot_123/respond"],
     ["POST", "/api/bots/bot_123/interrupt"],
+    ["GET", "/api/bursts/burst_1"],
+    ["POST", "/api/bursts/burst_1/run"],
+    ["POST", "/api/bursts/burst_1/cancel"],
+    ["POST", "/api/bursts/burst_1/retry"],
+    ["POST", "/api/bursts/burst_1/edit"],
+    ["POST", "/api/check-backs/cb_1/cancel"],
+    ["DELETE", "/api/bots/bot_123/saved-steps/recipe_1"],
+    ["POST", "/api/email-draft"],
+    ["POST", "/api/draft-block"],
+    ["POST", "/api/bots/bot_123/turns/turn_1/put-back-files"],
     ["DELETE", "/api/bots/bot_123/queue/queue_1"],
     ["POST", "/api/bots/bot_123/queue/queue_1/steer"],
     ["POST", "/api/bots/bot_123/read"],
@@ -214,6 +224,25 @@ describe("what the app may do", () => {
 });
 
 describe("what it may not", () => {
+  it("opens the agent cards' buttons and nothing next to them", () => {
+    for (const [method, path] of [
+      ["DELETE", "/api/bursts/burst_1"],
+      ["PUT", "/api/bursts/burst_1/run"],
+      ["POST", "/api/bursts/burst_1/merge"],
+      ["GET", "/api/check-backs/cb_1/cancel"],
+      ["POST", "/api/check-backs/cb_1"],
+      ["GET", "/api/bots/bot_123/saved-steps/recipe_1"],
+      ["DELETE", "/api/bots/bot_123/saved-steps"],
+      ["DELETE", "/api/bots/bot_123/saved-steps/a/b"],
+      ["GET", "/api/email-draft"],
+      ["POST", "/api/email-draft/send"],
+      ["GET", "/api/draft-block"],
+      ["POST", "/api/bots/bot_123/turns/turn_1/redo"],
+      ["GET", "/api/bots/bot_123/turns/turn_1/put-back-files"],
+      ["POST", "/api/bots/bot_123/turns/turn_1/put-back-files/x"],
+    ] as const) expect(ask(method, path), `${method} ${path}`).not.toBeNull();
+  });
+
   it("opens next-message suggestions only to their GET and POST", () => {
     expect(ask("PUT", "/api/suggested-reply")).not.toBeNull();
     expect(ask("POST", "/api/suggested-reply/x")).not.toBeNull();
