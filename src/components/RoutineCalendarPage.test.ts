@@ -150,6 +150,16 @@ describe("a bot's run history", () => {
     expect(markup).not.toContain("data-automation=");
   });
 
+  it("lists only the runs inside the window it names", () => {
+    fixture.state = { ...initialState, bots: [bot], routineRunsSince: 500, routinesFocus: { section: "history", nonce: 1 }, routineRuns: [
+      run("recent", { routineName: "Fresh job", scheduledFor: 600, createdAt: 600 }),
+      run("ancient", { routineName: "Stale job", scheduledFor: 100, createdAt: 100 }),
+    ] };
+    const markup = markupOf();
+    expect(markup).toContain("Fresh job");
+    expect(markup).not.toContain("Stale job");
+  });
+
   it("says how far back the runs reach", () => {
     const since = Date.UTC(2026, 11, 4, 12);
     fixture.state = { ...initialState, bots: [bot], routineRuns: runs, routineRunsSince: since, routinesFocus: { section: "history", nonce: 1 } };

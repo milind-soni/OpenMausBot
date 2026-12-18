@@ -6323,6 +6323,7 @@
   "routines.showAllBots": "Show all bots",
   "routines.showAll": "Show all routines",
   "routines.loadMore": "Show more runs",
+  "routines.runUnavailable": "This run can’t be opened: its automation is no longer here.",
   "routines.loadedSince": "Showing runs from {date} onward. Older runs are in the calendar.",
   "routines.openRun": "Open {name} run: {status}",
   "routines.unavailableBot": "Bot unavailable",

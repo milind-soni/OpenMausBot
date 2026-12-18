@@ -56,6 +56,10 @@ describe("RoutineLogs", () => {
     const { onOpen } = show({ runs, canOpen: (candidate) => candidate.id === "1" });
     const rows = [...host.querySelectorAll<HTMLButtonElement>('section button[aria-label^="Open"]')];
     expect(rows.map((row) => row.disabled)).toEqual([true, false]);
+    expect(host.textContent).toContain("This run can’t be opened: its automation is no longer here.");
+    expect(rows[0]!.getAttribute("aria-describedby")).toBeTruthy();
+    expect(host.querySelector(`#${rows[0]!.getAttribute("aria-describedby")}`)!.textContent).toContain("no longer here");
+    expect(rows[1]!.getAttribute("aria-describedby")).toBeNull();
     flushSync(() => rows[0]!.click());
     expect(onOpen).not.toHaveBeenCalled();
   });
