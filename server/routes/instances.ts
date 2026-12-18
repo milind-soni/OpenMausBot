@@ -453,12 +453,19 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
           const endpoint = persistableInstanceConfigs(cfg)[instanceId];
           if (endpoint && (isClaudeEndpoint(endpoint) || isCodexEndpoint(endpoint)) && !hasExplicitModel(endpoint)) {
             if (providerConfigBusy.get()) return json(res, 409, { error: "provider settings are already being updated" });
+            if (busyProviderSelections().some((selection) => selection.instanceId === instanceId)) {
+              return json(res, 409, { error: "Wait for bots using this endpoint to finish before refreshing its models." });
+            }
             providerConfigBusy.set(true);
+            providerInstancesChanging.add(instanceId);
             try {
               const instances = persistableInstanceConfigs(cfg);
               await discoverAgentEndpointModels(instances[instanceId]);
               await persistProviderInstance(instanceId, instances);
-            } finally { providerConfigBusy.set(false); }
+            } finally {
+              providerInstancesChanging.delete(instanceId);
+              providerConfigBusy.set(false);
+            }
           }
           if (!(await registry.refreshModels(instanceId))) return json(res, 404, { error: "unknown instance" });
           return json(res, 200, { instances: await describeInstances() });

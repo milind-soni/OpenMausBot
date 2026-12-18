@@ -910,4 +910,35 @@ describe("refresh-models for an official endpoint spelling", () => {
     expect(models).toEqual(officialModels(codex));
     expect(models).not.toContain("old");
   });
+
+  it.each([true, false])("refuses while a turn runs on the endpoint (Codex=%s)", async (codex) => {
+    const persisted: any[] = [];
+    const refreshModels = vi.fn(async () => true);
+    const entry = codex
+      ? { driver: "codex", config: { endpoint: { url: "https://api.openai.com/v1/", models: ["old"] } }, environment: { OPENMAUSBOT_CODEX_API_KEY: "fixture-secret" } }
+      : { driver: "claudeAgent", config: { endpointModels: ["old"] }, environment: { ANTHROPIC_BASE_URL: "https://api.anthropic.com/", ANTHROPIC_API_KEY: "fixture-secret" } };
+    const { base } = await serve({
+      cfg: { instances: { a: entry } } as unknown as AppConfig,
+      store: {
+        bots: [{ id: "b", name: "B", busy: true, modelSelection: { instanceId: "a", model: "old" } }],
+        tasks: () => [],
+      } as unknown as InstanceRouteDeps["store"],
+      registry: {
+        get: () => undefined,
+        refreshModels,
+        installRuntime: async () => false,
+        cliTarget: () => undefined,
+        forgetSnapshots: () => {},
+        onWrongCli: () => {},
+      } as unknown as InstanceRouteDeps["registry"],
+      persistProviderInstance: async (_id: string, instances: unknown) => { persisted.push(structuredClone(instances)); },
+    });
+    const response = await fetch(`${base}/api/instances/a/refresh-models`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: "{}",
+    });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: expect.stringContaining("Wait for bots using this endpoint to finish") });
+    expect(persisted).toHaveLength(0);
+    expect(refreshModels).not.toHaveBeenCalled();
+  });
 });
