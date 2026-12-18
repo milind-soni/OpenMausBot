@@ -115,6 +115,18 @@ export const ROOM_PERSISTENCE: OwnerPersistence<GroupRecord, NonNullable<GroupRe
 /** What groups.json holds: a room's running turn is never saved. */
 export const persistedGroups = (groups: readonly GroupRecord[]) => groups.map((g) => persistedRoom(g, g.tasks?.map((task) => persistedPin(task))));
 
+/** A roster file holds a list of records. Valid JSON of any other shape (an object, null, a list holding null) is
+ * unreadable in the same way corrupt JSON is: it throws before the text counts as loaded, so the Store starts empty
+ * with nothing loaded instead of crashing on a non-list at every restart. */
+function rosterList<T>(text: string, file: string): T[] {
+  const parsed: unknown = JSON.parse(text);
+  if (!Array.isArray(parsed) || parsed.some((entry) => !entry || typeof entry !== "object" || Array.isArray(entry))) {
+    console.warn(`store: ${file} does not hold a list of records; starting with an empty roster and leaving the file as it is`);
+    throw new Error(`${file} does not hold a list of records`);
+  }
+  return parsed as T[];
+}
+
 /** Today's layout: bots.json and groups.json, each the whole list with its threads. */
 export class JsonRegistry implements RegistryStore {
   private readonly botsFile = new OwnedFile(BOTS_FILE, { mode: 0o600 });
@@ -135,7 +147,7 @@ export class JsonRegistry implements RegistryStore {
     tightenRegistryFile(BOTS_FILE);
     supersedeLaterSave(BOTS_FILE); // the file is read afresh, so a write still waiting has nothing left to add
     supersedeLaterSave(WHOLE_PASS);
-    const text = readFileSync(BOTS_FILE, "utf8"), bots = JSON.parse(text) as BotRecord[];
+    const text = readFileSync(BOTS_FILE, "utf8"), bots = rosterList<BotRecord>(text, "bots.json");
     this.botsFile.loaded(text);
     this.loaded.bots = text;
     return bots;
@@ -143,7 +155,7 @@ export class JsonRegistry implements RegistryStore {
 
   loadGroups(): GroupRecord[] {
     tightenRegistryFile(GROUPS_FILE);
-    const text = readFileSync(GROUPS_FILE, "utf8"), groups = JSON.parse(text) as GroupRecord[];
+    const text = readFileSync(GROUPS_FILE, "utf8"), groups = rosterList<GroupRecord>(text, "groups.json");
     this.groupsFile.loaded(text);
     this.loaded.groups = text;
     return groups;
