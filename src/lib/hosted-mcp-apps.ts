@@ -3,6 +3,7 @@ import { Blocks, Clapperboard, CreditCard, Mail, PhoneCall, RadioTower, Smartpho
 import adplugLogo from "@/assets/adplug/logo.png";
 import bubblavLogo from "@/assets/bubblav/logo.png";
 import hindsightLogo from "@/assets/hindsight/logo.png";
+import klingAiLogo from "@/assets/kling-ai/logo.png";
 import poppyLogo from "@/assets/poppy/logo.png";
 import whopLogo from "@/assets/whop/logo.png";
 import type { LocaleKey } from "@/locales";
@@ -168,6 +169,15 @@ export const HOSTED_MCP_APPS = [
     description: "higgsfield.description",
     notice: "higgsfield.notice",
     keywords: "higgsfield ai image video generate generation picture clip film soul kling seedance",
+  },
+  {
+    id: "kling-ai",
+    label: "Kling AI",
+    url: "https://kling.ai/mcp/plugin",
+    icon: { image: klingAiLogo },
+    description: "klingAi.description",
+    notice: "klingAi.notice",
+    keywords: "kling klingai kling-ai ai image video audio generate generation picture clip film omni motion control",
   },
   {
     id: "composio-connect",
