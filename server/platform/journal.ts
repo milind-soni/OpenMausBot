@@ -23,6 +23,9 @@ export function openJournal(home: string, notify: (installation: string, run: Ru
   db.exec('PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON; PRAGMA busy_timeout=1000;');
   db.exec('CREATE TABLE IF NOT EXISTS bindings (bot TEXT PRIMARY KEY, tenant TEXT NOT NULL);' +
     'CREATE TABLE IF NOT EXISTS installations (id TEXT PRIMARY KEY, bot TEXT UNIQUE NOT NULL);' +
+    'CREATE TABLE IF NOT EXISTS peers (sender TEXT NOT NULL REFERENCES installations(id) ON DELETE CASCADE,' +
+    ' recipient TEXT NOT NULL REFERENCES installations(id) ON DELETE CASCADE, PRIMARY KEY(recipient,sender));' +
+    'CREATE INDEX IF NOT EXISTS senders ON peers(sender);' +
     'CREATE TABLE IF NOT EXISTS protection (installation TEXT PRIMARY KEY REFERENCES installations(id) ON DELETE CASCADE,' +
     ' generation TEXT NOT NULL, held INTEGER NOT NULL DEFAULT 0, backupAt INTEGER);' +
     'CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, installation TEXT NOT NULL REFERENCES installations(id) ON DELETE CASCADE,' +
@@ -60,12 +63,28 @@ export function openJournal(home: string, notify: (installation: string, run: Ru
       });
     },
     exists: (bot: string, id: string) => !!db.prepare("SELECT 1 FROM installations WHERE id=? AND bot=?").get(id, bot),
+    botFor(id: string) {
+      return db.prepare("SELECT bot FROM installations WHERE id=?").get(id)?.bot as string | undefined;
+    },
+    senders(recipient: string) {
+      return db.prepare("SELECT sender FROM peers WHERE recipient=? ORDER BY sender").all(recipient).map(row => String(row.sender));
+    },
+    setSenders(recipient: string, senders: string[]) {
+      commit(() => {
+        db.prepare("DELETE FROM peers WHERE recipient=?").run(recipient);
+        const add = db.prepare("INSERT INTO peers VALUES (?,?)");
+        for (const sender of new Set(senders)) add.run(sender, recipient);
+      });
+    },
     protection(installation: string) {
       return db.prepare("SELECT generation,held,backupAt FROM protection WHERE installation=?").get(installation);
     },
     activate(installation: string, generation: string) {
-      db.prepare("INSERT INTO protection (installation,generation) VALUES (?,?) ON CONFLICT(installation) DO UPDATE SET generation=excluded.generation,held=0")
-        .run(installation, generation);
+      commit(() => {
+        db.prepare("DELETE FROM peers WHERE sender=? OR recipient=?").run(installation, installation);
+        db.prepare("INSERT INTO protection (installation,generation) VALUES (?,?) ON CONFLICT(installation) DO UPDATE SET generation=excluded.generation,held=0")
+          .run(installation, generation);
+      });
     },
     summary(installation: string, at: number) {
       const rows = db.prepare("SELECT state,count(*) n,min(updated) oldest FROM runs WHERE installation=? GROUP BY state").all(installation);

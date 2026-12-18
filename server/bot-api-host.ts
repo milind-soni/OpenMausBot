@@ -17,6 +17,8 @@ import { pathToFileURL } from "node:url";
 
 import { redactSecretsInText } from "../shared/redact.ts";
 import { BOT_API_UPGRADE, botApiEndpoint, type BotApiAttachment, type BotApiReply } from "../shared/bot-api.ts";
+import { audienceOf } from "./department-access.ts";
+import { sameAudience } from "./bot-visibility.ts";
 import type { AdminActionRow } from "./admin-activity.ts";
 import { BOT_API_MAX_MESSAGE_CHARS, BOT_API_MAX_PENDING, BotApiManager, botApiOwnerPrompt, botApiPrompt, withoutAttachmentTags, type BotApiAttempt, type BotApiStatus } from "./bot-api.ts";
 import { personKey } from "./person-key.ts";
@@ -321,6 +323,10 @@ export function createBotApiHost(deps: BotApiHostDeps) {
 
   const platform = createPlatformHost({
     home: deps.platformHome ?? DATA_DIR, manager, claim: deps.claimRequest,
+    sameAudience(a, b) {
+      const left = deps.store.bot(a), right = deps.store.bot(b);
+      return !!left && !!right && sameAudience(audienceOf(left), audienceOf(right));
+    },
     available: botId => included() && !!deps.store.bot(botId) && deps.canConfine(botId),
     ready(botId) {
       if (pendingFor(botId) >= BOT_API_MAX_PENDING) refuse(409, "busy");

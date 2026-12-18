@@ -1,4 +1,5 @@
 export * from "./workflow.js";
+export * from "./admin.js";
 
 export type Permission = "read" | "chat" | "cancel" | "decide";
 export type Scope = { subject: string; resource: string };
@@ -19,7 +20,7 @@ export type Status = "starting" | "running" | "operator_required" | "waiting" | 
 export type Run = Scope & {
   id: string; createdAt: number; updatedAt: number; status: Status;
   decisionAt?: number; receipt?: string; receipts?: string[];
-} & ({ kind: "message"; parentId?: string; reply?: string } | ({ kind: "action" } & Proposal));
+} & ({ kind: "message"; parentId?: string; reply?: string; delegation?: { target: string; sourceRunId: string } } | ({ kind: "action" } & Proposal));
 export type PlatformHealth = {
   status: "ok" | "degraded";
   alerts: string[];
@@ -132,6 +133,10 @@ export function createPlatformClient(connection: Connection) {
   return {
     ...observe(call),
     installation: (options?: Options) => call<{ id: string; tenant?: string }>("/installation", undefined, options),
+    senders: (options?: Options) => call<{ senders: string[] }>("/senders", undefined, options),
+    setSenders: (senders: string[], options?: Options) => call<{ senders: string[] }>("/senders", { senders }, options),
+    delegate: (body: { target: string; sourceRunId: string; instruction: string }, options: Submission) =>
+      call<Run>("/delegations", body, options),
     createSession: (body: Scope & { permissions: Permission[]; ttlSeconds?: number }, options?: Options) =>
       call<Session & { token: string }>("/sessions", body, options),
     revokeSession: (id: string, options?: Options) =>

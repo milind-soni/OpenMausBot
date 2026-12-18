@@ -2,6 +2,8 @@
 
 [Start with the dealership example](platform.md). A **tenant** is one customer account, such as a dealer. An **installation** connects that account to a dedicated OMB bot. Your customer signs into your app and never needs an OMB admin key.
 
+For your own installation, see [self-hosted onboarding](platform-onboarding.md). For programmatic bot creation, workspace management and headless jobs, use the private [operator SDK](platform-operators.md).
+
 ## Which screen does what?
 
 | Surface | Responsibility |
@@ -16,7 +18,7 @@ The SDK has no hosted checkout, invoice service or prebuilt customer panel. Flee
 ## Onboard a paying customer
 
 1. Create the account in your billing system. After verified payment or an approved pilot, provision a dedicated bot. Use a separate workspace if the customer needs independent operators, storage, recovery or spend limits.
-2. From trusted admin infrastructure call `POST /api/bots/<botId>/bot-api/platform` with `{"action":"enable","tenant":"dealer_41"}`. Keep this endpoint private. The backend SDK token cannot administer installations.
+2. Use `admin.bots.provision` to create and bind in one SDK call. For an existing eligible bot with Bot API enabled, from trusted admin infrastructure call `POST /api/bots/<botId>/bot-api/platform` with `{"action":"enable","tenant":"dealer_41"}`. Keep this endpoint private. The backend SDK token cannot administer installations.
 3. Store the account ID, subscription status, workspace, bot ID, installation ID and endpoint in your private directory. Store backend, worker and monitor keys separately in a secret manager. Show only status and non-secret identifiers in the panel.
 4. Resolve the signed-in user’s tenant on every request. Enforce the plan before issuing sessions or accepting work. Recheck permissions at execution. Monitor queue age, failures and backup freshness with the [read-only health client](platform-operations.md).
 5. On suspension, block submissions and verified event delivery for that tenant, revoke outstanding sessions and pause new worker claims. Reconcile in-flight writes. Review outstanding approvals before resuming. **Never use `disable` to pause billing.** It deletes platform history.

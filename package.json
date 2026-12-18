@@ -60,6 +60,7 @@
     "gen:bodies": "node --experimental-strip-types scripts/gen-mascot-bodies.ts",
     "gen:carved": "node --experimental-strip-types scripts/gen-carved-bodies.ts",
     "demo:recovery": "pnpm build:server && pnpm demo:platform --recovery",
+    "demo:team": "pnpm build:sdk && node --experimental-strip-types examples/embedded-team.mjs",
     "demo:platform": "pnpm build:sdk && node --experimental-strip-types examples/embedded-platform.mjs",
     "build:sdk": "tsc -p packages/mausbot-sdk/tsconfig.json",
     "build:server": "tsc -p tsconfig.server.build.json && node scripts/bundle-server.mjs",

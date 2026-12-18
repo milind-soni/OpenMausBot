@@ -54,4 +54,6 @@ The tool takes a consistent SQLite snapshot, encrypts it with AES-256-GCM, verif
 node dist-server/platform-backup.js restore "$RECOVERED_DATA_DIR" "$KEY" "$ARCHIVE"
 ```
 
+After recovery or credential rotation, review both ends of each delegation and reapply approved sender lists. Reconcile browser and Boat actions with the destination before releasing workers. Neither a closed browser context nor a lost remote response proves the action was rolled back.
+
 A missing journal, mismatched key generation or pending recovery returns 503. Investigate the workspace and key files before taking action. Never disable and reinstall as a recovery shortcut. Disabling deletes platform history.

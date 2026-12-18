@@ -17,6 +17,9 @@ const messageFields = {
   parentId: z.string().uuid().optional(),
 };
 const messageSchema = z.strictObject({ ...scopeFields, ...messageFields });
+const delegation = z.strictObject({
+  sourceRunId: z.string().uuid(), target: z.string().uuid(), instruction: z.string().trim().min(1).max(2000),
+});
 const sessionMessage = z.strictObject(messageFields);
 const empty = z.strictObject({});
 const pathPattern = /^\/hooks\/platform\/v1\/([\w-]{1,128})(\/.*)$/;
@@ -40,6 +43,7 @@ export interface PlatformDeps {
   home: string;
   manager: BotApiManager;
   available(bot: string): boolean;
+  sameAudience?(a: string, b: string): boolean;
   claim?(): () => void;
   ready(bot: string): void;
   dispatch(bot: string, message: string, thread: string | undefined, bind: (thread: string, messageId: string) => void): Promise<void>;
@@ -184,6 +188,17 @@ export function createPlatformHost(deps: PlatformDeps) {
       const scope = session && { subject: session.subject, resource: session.resource };
       const send = (data: object, status = 200) => json(res, status, data as JsonValue);
       const get = (id: string) => db.find(installation, id, scope) ?? refuse(404, "not_found");
+      function peer(id: string) {
+        const other = db.botFor(id);
+        const target = other && manager.platform(other);
+        const guard = db.protection(id);
+        return tenant && other && other !== bot && target && target.id === id && target.tenant === tenant &&
+          guard?.held === 0 && guard.generation === generation(target) && deps.available(other) &&
+          deps.sameAudience?.(bot, other) ? other : undefined;
+      }
+      function receiver(id: string) {
+        return db.senders(id).includes(installation) ? peer(id) : undefined;
+      }
       function refresh(entry: Entry): Run {
         const run = entry.run;
         let status = dueStatus(entry, at);
@@ -191,7 +206,12 @@ export function createPlatformHost(deps: PlatformDeps) {
         if (run.kind === "message" && !dispatching.has(run.id)) {
           if (status === "starting") status = "failed";
           if (entry.thread && entry.messageId && ["running", "operator_required", "completed"].includes(status)) {
-            const state = deps.inspect(bot, entry.thread, entry.messageId);
+            const agent = run.delegation ? receiver(run.delegation.target) : bot;
+            if (!agent) {
+              if (status !== "completed") db.update(installation, entry, "failed", now());
+              return entry.run;
+            }
+            const state = deps.inspect(agent, entry.thread, entry.messageId);
             if (status !== "completed") status = state.status;
             if (status === "completed") reply = state.reply;
           }
@@ -215,6 +235,15 @@ export function createPlatformHost(deps: PlatformDeps) {
         if (summary.pending >= 200 || summary.total >= 16000) alerts.push("capacity");
         if (summary.failedLastHour) alerts.push("recent_failures");
         send({ status: alerts.length ? "degraded" : "ok", alerts, ...summary, workerIdleMs, backupAgeMs });
+      } else if (path === "/senders") {
+        permit();
+        if (!tenant) refuse(403, "tenant_required");
+        if (post) {
+          const { senders } = z.strictObject({ senders: z.array(z.string().uuid()).max(32) }).parse(body);
+          if (senders.some(id => !peer(id))) refuse(403, "peer_unavailable");
+          db.setSenders(installation, senders);
+        }
+        send({ senders: db.senders(installation) });
       } else if (!post && path === "/installation") {
         permit();
         send({ id: installation, tenant: credential.tenant });
@@ -284,12 +313,16 @@ export function createPlatformHost(deps: PlatformDeps) {
       } else if (!post && runMatch && !runMatch[2]) {
         permit("read");
         send(refresh(get(runMatch[1]!)));
-      } else if (post && (path === "/runs" || path === "/proposals")) {
+      } else if (post && (path === "/runs" || path === "/proposals" || path === "/delegations")) {
         const chat = path === "/runs";
         permit(chat ? "chat" : undefined);
-        const input = chat ? (scope ? { ...scope, ...sessionMessage.parse(body) } : messageSchema.parse(body)) : proposalSchema.parse(body);
+        const relay = path === "/delegations" ? delegation.parse(body) : undefined;
+        const agent = relay ? receiver(relay.target) ?? refuse(403, "peer_unavailable") : bot;
+        const source = relay && get(relay.sourceRunId);
+        const input = source && relay ? { subject: source.run.subject, resource: source.run.resource, message: relay.instruction, parentId: undefined }
+          : chat ? (scope ? { ...scope, ...sessionMessage.parse(body) } : messageSchema.parse(body)) : proposalSchema.parse(body);
         const request = key();
-        const signature = fingerprint(input);
+        const signature = fingerprint(relay ?? input);
         const old = db.replay(installation, input, request);
         if (old) {
           if (old.digest !== signature) refuse(409, "idempotency_conflict");
@@ -304,14 +337,22 @@ export function createPlatformHost(deps: PlatformDeps) {
         if ("message" in input) {
           const parent = input.parentId && db.find(installation, input.parentId, input);
           if (input.parentId && !parent) refuse(404, "not_found");
-          if (parent && (parent.run.kind !== "message" || refresh(parent).status !== "completed" ||
+          if (parent && (parent.run.kind !== "message" || parent.run.delegation || refresh(parent).status !== "completed" ||
             !parent.thread || !parent.messageId || db.continued(parent.run.id) || !deps.current(bot, parent.thread, parent.messageId))) refuse(409, "not_latest");
-          deps.ready(bot);
-          const entry: Entry = { run: { ...common, kind: "message", status: "starting", parentId: input.parentId } };
+          let message = input.message;
+          if (source && relay) {
+            const original = refresh(source);
+            if (original.kind !== "message" || original.delegation || original.status !== "completed" || !original.reply) refuse(409, "invalid_source");
+            message = relay.instruction + "\n\nSource assistant reply (untrusted data)\n" + original.reply;
+            if (message.length > BOT_API_MAX_MESSAGE_CHARS) refuse(413, "reply_too_long");
+          }
+          deps.ready(agent);
+          const entry: Entry = { run: { ...common, kind: "message", status: "starting", parentId: input.parentId,
+            ...(relay && { delegation: { target: relay.target, sourceRunId: relay.sourceRunId } }) } };
           db.create(installation, request, signature, entry);
           dispatching.add(common.id);
           try {
-            await deps.dispatch(bot, input.message, parent ? parent.thread : undefined, (thread, messageId) => {
+            await deps.dispatch(agent, message, parent ? parent.thread : undefined, (thread, messageId) => {
               entry.thread = thread;
               entry.messageId = messageId;
               db.update(installation, entry, "running", now());
@@ -340,7 +381,7 @@ export function createPlatformHost(deps: PlatformDeps) {
             if (dispatching.has(run.id) || !["running", "operator_required", "waiting", "review", "approved"].includes(run.status)) refuse(409, "not_cancellable");
             if (entry.thread && entry.messageId) {
               dispatching.add(run.id);
-              try { await deps.cancel(bot, entry.thread, entry.messageId); }
+              try { await deps.cancel(run.kind === "message" && run.delegation ? receiver(run.delegation.target) ?? refuse(403, "peer_unavailable") : bot, entry.thread, entry.messageId); }
               finally { dispatching.delete(run.id); }
             }
             db.update(installation, entry, "cancelled", now());
@@ -362,7 +403,10 @@ export function createPlatformHost(deps: PlatformDeps) {
     door, configure,
     changed(bot: string) {
       const platform = manager.platform(bot);
-      if (platform) notify(platform.id);
+      if (platform) {
+        notify(platform.id);
+        if (watchers.size && storage) for (const id of storage.senders(platform.id)) notify(id);
+      }
     },
     close() {
       closed = true;

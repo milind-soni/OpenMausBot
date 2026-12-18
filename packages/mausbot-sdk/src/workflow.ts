@@ -137,3 +137,34 @@ export function createWorkflowWorker(config: WorkerConfig) {
     },
   };
 }
+
+
+/** Supply a worker-owned browser. Each claimed step gets an independent nonpersistent context. */
+export function browserAction<Page>(config: Pick<Handler, "authorize" | "lookup"> & {
+  browser: { newContext(options: { serviceWorkers: "block"; acceptDownloads: false }): Promise<{
+    newPage(): Promise<Page>; close(): Promise<void>;
+  }> };
+  perform(page: Page, context: StepContext): Promise<Receipt>;
+}): Handler {
+  return {
+    authorize: config.authorize,
+    lookup: config.lookup,
+    async execute(ctx) {
+      ctx.signal.throwIfAborted();
+      const context = await config.browser.newContext({ serviceWorkers: "block", acceptDownloads: false });
+      let closing: Promise<void> | undefined;
+      const close = () => closing ??= context.close();
+      const abort = () => { void close().catch(() => {}); };
+      ctx.signal.addEventListener("abort", abort, { once: true });
+      try {
+        ctx.signal.throwIfAborted();
+        const page = await context.newPage();
+        ctx.signal.throwIfAborted();
+        return await config.perform(page, ctx);
+      } finally {
+        ctx.signal.removeEventListener("abort", abort);
+        await close();
+      }
+    },
+  };
+}

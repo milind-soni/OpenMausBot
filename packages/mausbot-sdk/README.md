@@ -1,18 +1,32 @@
 # @mausbot/sdk
 
-Typed ESM client using standard Fetch. [Setup and sample](https://github.com/milind-soni/OpenMausBot/blob/mausbot-sdk-v0.2.0-rc.2/docs/platform.md) · [Type definitions](https://github.com/milind-soni/OpenMausBot/blob/mausbot-sdk-v0.2.0-rc.2/packages/mausbot-sdk/src/index.ts)
+Typed ESM client using standard Fetch. [Setup and sample](https://github.com/milind-soni/OpenMausBot/blob/mausbot-sdk-v0.2.0-rc.3/docs/platform.md) · [Type definitions](https://github.com/milind-soni/OpenMausBot/blob/mausbot-sdk-v0.2.0-rc.3/packages/mausbot-sdk/src/index.ts)
 
 Create a backend with `createPlatformClient({ endpoint, tenant, token: key })`. Use `createSessionClient({ endpoint, tenant, token })` with a scoped token. Both accept an optional `fetch` implementation. Pass `{ signal }` in the last options argument to abort a request. Aborting does not cancel the run.
 
+## Private operator client
+
+Use `createAdminClient({ endpoint, token })` only in a trusted operator service with a workspace admin token. Supply the private HTTPS server origin. Keep it separate from tenant traffic. See [provisioning, connections, headless tasks and fleet examples](https://github.com/milind-soni/OpenMausBot/blob/mausbot-sdk-v0.2.0-rc.3/docs/platform-operators.md) and [self-hosting](https://github.com/milind-soni/OpenMausBot/blob/mausbot-sdk-v0.2.0-rc.3/docs/platform-onboarding.md).
+
+| Namespace | Operations |
+| --- | --- |
+| `bots` | `create`, `list`, `update`, `install`, `provision`, `rotate`, `recover`, `disable`, `remove`. Disabling deletes platform history. |
+| `connections` | `apps`, `authorize`, `disconnect`, `mcp`, `addMcp`, `setMcpEnabled`, `startMcpLogin`, `checkMcpLogin`, `finishMcpLogin`, `signOutMcp`, `setAccess` |
+| `tasks` and `teams` | `start`, `job`, `wait`, `messages`, `interrupt` and native `createRoom`, `send` |
+| `computers` and `routines` | `attach`, `status`, `provisionBoat`, `sleep`, `boatAction` and `schedule`, `setEnabled`, `remove` |
+| `workspaces` | Enterprise fleet `list`, `create`, `membership`, `suspend`, `resume`, `retire` |
+
+Use `browserAction` with a worker-owned Playwright browser for an approved web step. Each execution creates and closes a new context. The worker supplies authorisation, network isolation and destination reconciliation. Native computer and connector permissions do not extend to platform chat.
+
 ## Monitoring
 
-Use `createMonitorClient({ endpoint, tenant, token: monitorKey }).health()` for aggregate metrics. Treat a non-200 response as a failed check. On 200, inspect `status` and `alerts`. See the [operations guide](https://github.com/milind-soni/OpenMausBot/blob/mausbot-sdk-v0.2.0-rc.2/docs/platform-operations.md) for thresholds, backup and recovery.
+Use `createMonitorClient({ endpoint, tenant, token: monitorKey }).health()` for aggregate metrics. Treat a non-200 response as a failed check. On 200, inspect `status` and `alerts`. See the [operations guide](https://github.com/milind-soni/OpenMausBot/blob/mausbot-sdk-v0.2.0-rc.3/docs/platform-operations.md) for thresholds, backup and recovery.
 
 ## Workers and tenant routing
 
 Resolve authenticated tenant IDs with `createTenantRouter(async tenant => directory.get(tenant))`. Each private entry holds `{ installation, endpoint, token }`. The returned function verifies both tenant and installation before returning a backend client.
 
-Use `createWorkflowWorker({ tenant, installation, client, handlers })` in a separate process with a platform client using `workerKey`. Map each allowed name to `{ authorize, execute, lookup? }` or `mcpAction({ client, tool, authorize, arguments, receipt, lookup? })`. Supply a connected MCP client scoped to the tenant. Pass the step key through to the tool. The SDK never chooses a server or tool from model input. See the [working example](https://github.com/milind-soni/OpenMausBot/blob/mausbot-sdk-v0.2.0-rc.2/examples/embedded-platform.mjs).
+Use `createWorkflowWorker({ tenant, installation, client, handlers })` in a separate process with a platform client using `workerKey`. Map each allowed name to `{ authorize, execute, lookup? }` or `mcpAction({ client, tool, authorize, arguments, receipt, lookup? })`. Supply a connected MCP client scoped to the tenant. Pass the step key through to the tool. The SDK never chooses a server or tool from model input. See the [working example](https://github.com/milind-soni/OpenMausBot/blob/mausbot-sdk-v0.2.0-rc.3/examples/embedded-platform.mjs).
 
 `tick()` attempts one step per open workflow. `run(signal, report)` waits for changes between passes and stops on abort or queue errors. Supervise it with backoff. Step timeout defaults to 30 seconds. `execute` and read-only `lookup` return `{ outcome, receipt }`. Return `undefined` from lookup when uncertain. The step stays executing until reconciled.
 
@@ -24,6 +38,8 @@ Paths below are relative to the returned endpoint. Use `Authorization: Bearer <t
 | --- | --- | --- |
 | `health()` | GET /health | Monitor or backend key. Aggregate state counts, queue ages, worker activity and backup age. |
 | `installation()` | GET /installation | Backend. Returns `id` and `tenant`. |
+| `senders()` / `setSenders(ids)` | GET /senders or POST /senders | Receiver backend. Replace the list with up to 32 sender installation IDs in the same tenant, workspace and audience. Empty revokes all. |
+| `delegate(body, opts)` * | POST /delegations | Sender backend supplies `target` installation ID, completed message `sourceRunId` and `instruction` (up to 2,000 characters). Sends the reply in a new thread with the same subject and resource. No chaining. |
 | `createSession(body)` | POST /sessions | Backend supplies `subject`, `resource`, `permissions` and optional `ttlSeconds` (300 by default, max 900). Include `read` and optionally `chat`, `decide`, `cancel`. Returns an ID, token, scope and expiry. |
 | `revokeSession(id)` | POST /sessions/:id/revoke | Backend, empty object |
 | `send(body, opts)` * | POST /runs | `chat`, message up to 20,000 characters and optional `parentId`. Backend must add subject and resource. Returns the run immediately. |

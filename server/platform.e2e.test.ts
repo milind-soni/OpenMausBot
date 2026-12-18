@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { launchVerificationServer } from "../scripts/control-omb.ts";
-import { createMonitorClient, createPlatformClient, createSessionClient, createTenantRouter } from "../packages/mausbot-sdk/src/index.ts";
+import { createAdminClient, createMonitorClient, createPlatformClient, createSessionClient, createTenantRouter } from "../packages/mausbot-sdk/src/index.ts";
 import { launchCloudSendFixture } from "../scripts/testing/cloud-send-fixture.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
@@ -192,3 +192,91 @@ it("routes identical subject, resource and request IDs to different tenant bots 
     await expect(worker.work()).rejects.toMatchObject({ status: 401 });
   } finally { await fixture.close(); }
 }, hostTimeout(120_000));
+
+it("provisions bots, controls same-tenant handoffs and runs private headless jobs", async () => {
+  const { fixture, admin: bootstrap } = await setup("happy");
+  try {
+    const label = "SDK operator";
+    const { code } = await bootstrap("/api/auth/pairing", { label, scopes: ["admin", "client"], tokenTtlMs: 3_600_000 });
+    const { token: operator } = await bootstrap("/api/auth/pair", { label, code });
+    const admin = createAdminClient({ endpoint: fixture.info.url, token: operator });
+    const create = async (id: string, tenant = "north") => {
+      const { bot, installation } = await admin.bots.provision({ id, name: id, tenant, instructions: "Answer inventory questions." });
+      expect(bot.id).toBe(id);
+      const { endpoint, key } = installation;
+      return { bot, installation, api: createPlatformClient({ endpoint, tenant, token: key }) };
+    };
+    const sales = await create("sales001");
+    const stock = await create("stock001");
+    const foreign = await create("sales002", "south");
+    await expect(create("sales001")).rejects.toMatchObject({ status: 409 });
+    await expect(admin.bots.update(sales.bot.id, { name: "Piper", instructions: "Summarize the enquiry." })).resolves.toMatchObject({ name: "Piper" });
+    expect((await admin.bots.list()).some(bot => bot.name === "Piper")).toBe(true);
+    await expect(admin.bots.remove(sales.bot.id)).rejects.toThrow("Decommission");
+    const source = await sales.api.send({ ...context, message: "Find a car for Alex" }, request);
+    const wait = { timeout: hostTimeout(30_000), interval: 120 };
+    await expect.poll(() => sales.api.get(source.id), wait).toMatchObject({ status: "completed" });
+    const handoff = { target: stock.installation.id, sourceRunId: source.id, instruction: "Check the model mentioned" };
+    const ask = () => sales.api.delegate(handoff, { idempotencyKey: "stock-review" });
+    await expect(ask()).rejects.toMatchObject({ status: 403 });
+    await expect(stock.api.setSenders([foreign.installation.id])).rejects.toMatchObject({ status: 403 });
+    await expect(stock.api.setSenders([stock.installation.id])).rejects.toMatchObject({ status: 403 });
+    await stock.api.setSenders([sales.installation.id]);
+    expect((await stock.api.senders()).senders).toEqual([sales.installation.id]);
+    for (const token of [stock.installation.workerKey, stock.installation.monitorKey,
+      (await stock.api.createSession({ ...context, permissions: ["read", "chat"] })).token]) {
+      const restricted = createPlatformClient({ token, tenant: "north", endpoint: stock.installation.endpoint });
+      await expect(restricted.setSenders([])).rejects.toMatchObject({ status: 403 });
+    }
+    const delegated = await ask();
+    expect((await ask()).id).toBe(delegated.id);
+    expect(delegated).toMatchObject({ ...context, delegation: { target: stock.installation.id, sourceRunId: source.id } });
+    await expect.poll(() => sales.api.get(delegated.id), wait).toMatchObject({ status: "completed", reply: "hello from fake claude" });
+    await expect(stock.api.get(delegated.id)).rejects.toMatchObject({ status: 404 });
+    await expect(sales.api.delegate({ ...handoff, sourceRunId: delegated.id }, { idempotencyKey: "relay-again" })).rejects.toMatchObject({ status: 409 });
+    await expect(sales.api.send({ ...context, message: "continue", parentId: delegated.id }, { idempotencyKey: "continue" })).rejects.toMatchObject({ status: 409 });
+    await stock.api.setSenders([]);
+    await expect(ask()).rejects.toMatchObject({ status: 403 });
+    expect(await sales.api.get(delegated.id)).not.toHaveProperty("reply");
+    await stock.api.setSenders([sales.installation.id]);
+    await admin.bots.rotate(sales.bot.id, "north");
+    expect((await stock.api.senders()).senders).toEqual([]);
+
+    const room = await admin.teams.createRoom("Operations", [sales.bot.id, stock.bot.id]);
+    expect(room.threadId).toBeTruthy();
+    await admin.teams.send(room, "Report status", "room-message-001");
+    await admin.tasks.wait(room.threadId, AbortSignal.timeout(hostTimeout(40_000)));
+    const bot = await admin.bots.create({ name: "Research", computer: "browser" });
+    expect(bot.computer).toBe("browser");
+    await admin.connections.setAccess(bot.id, { apps: { gmail: "read" }, mcpServers: [] });
+    await admin.connections.setAccess(bot.id, { apps: {}, mcpServers: [] });
+    await admin.connections.addMcp("stock", "https://stock.example.test/mcp");
+    const inventory = () => admin.connections.mcp(bot.id).then(servers => servers.find(server => server.name === "stock"));
+    expect(await inventory()).toMatchObject({ enabled: false, on: false });
+    await admin.connections.setMcpEnabled("stock", true);
+    expect(await inventory()).toMatchObject({ enabled: true, on: false });
+    await admin.connections.setAccess(bot.id, { apps: {}, mcpServers: ["stock"] });
+    expect(await inventory()).toMatchObject({ enabled: true, on: true });
+    await admin.connections.setMcpEnabled("stock", false);
+    expect(await inventory()).toMatchObject({ enabled: false, on: false });
+    await admin.connections.setAccess(bot.id, { apps: {}, mcpServers: [] });
+    expect((await admin.connections.apps()).configured).toBe(false);
+    const scheduled = await admin.routines.schedule(bot.id, "Weekly review", "Prepare status", "0 10 * * 1", "UTC");
+    await admin.routines.remove(scheduled.routine.id);
+    const start = () => admin.tasks.start(bot.id, "Summarise the sample product page", { requestId: "product-page-0001" });
+    const { threadId } = await start();
+    const job = await admin.tasks.wait(threadId, AbortSignal.timeout(hostTimeout(40_000)));
+    expect(job.state).toBe("completed");
+    expect((await start()).threadId).toBe(threadId);
+    const messages = (await admin.tasks.messages(threadId)).messages;
+    expect(messages.filter(message => message.role === "user")).toHaveLength(1);
+    expect((await admin.computers.attach(bot.id, "boat")).computer).toBe("cloud");
+    expect(await admin.computers.status(bot.id)).toMatchObject({ configured: false });
+    await admin.computers.attach(bot.id, "off");
+    await admin.bots.remove(bot.id);
+    await admin.bots.disable(foreign.bot.id, "south");
+    await expect(foreign.api.list()).rejects.toMatchObject({ status: 401 });
+    await admin.bots.remove(foreign.bot.id);
+    expect((await admin.bots.list()).some(item => item.id === bot.id)).toBe(false);
+  } finally { await fixture.close(); }
+}, hostTimeout(150_000));

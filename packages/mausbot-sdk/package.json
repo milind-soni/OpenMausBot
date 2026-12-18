@@ -1,6 +1,6 @@
 {
   "name": "@mausbot/sdk",
-  "version": "0.2.0-rc.2",
+  "version": "0.2.0-rc.3",
   "description": "Typed fetch client for the OpenMausBot headless platform",
   "type": "module",
   "license": "Apache-2.0",

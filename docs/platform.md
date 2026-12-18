@@ -2,6 +2,8 @@
 
 Use the TypeScript SDK to add an assistant or approval flow inside an app your customers already use. Your team builds the buttons and connects the business data. OpenMausBot (OMB) keeps the conversation, tracks each step and records approvals. A worker you run calls the tools you allow. For a single question and reply, start with the [Bot API](bot-api.md).
 
+**Self-hosting?** Start with [evaluation, licensing and launch](platform-onboarding.md). To build a **Create bot** form, connect apps, delegate to a second bot or run browser and VM tasks, see the [operator guide](platform-operators.md).
+
 ## What the user sees
 
 A salesperson opens enquiry 41 in a dealership CRM and clicks **Remind me when this car is in stock**.
@@ -19,13 +21,15 @@ Use Node 24, Git and pnpm. This checkout includes the [CRM simulation](../exampl
 ```sh
 git init omb-demo
 cd omb-demo
-git fetch --depth=1 https://github.com/milind-soni/OpenMausBot.git eb4090ece0538a7e031a86614251d82bfea652a4
+git fetch --depth=1 https://github.com/milind-soni/OpenMausBot.git mausbot-sdk-v0.2.0-rc.3
 git checkout --detach FETCH_HEAD
 pnpm install --frozen-lockfile
 pnpm demo:platform --crm
 ```
 
 The demo delivers the same stock event twice and pauses the dealer after approval. It checks that no task is created while paused. On resumption the last line reads **Dealer resumed • One CRM task after two deliveries • Receipt task-1**.
+
+Run `pnpm demo:team` to [create a sales bot and an inventory specialist](../examples/embedded-team.mjs), delegate one question and approve a stock check in a disposable workspace. The model and stock data are simulated. You can also [try a real headless browser](platform-operators.md#run-headless-work).
 
 Run `pnpm demo:platform` for [chat and a two-step support workflow](../examples/embedded-platform.mjs) using an in-memory Model Context Protocol (MCP) server. Run `pnpm demo:recovery` to rehearse encrypted backup and restore.
 
@@ -41,10 +45,10 @@ Run `pnpm demo:platform` for [chat and a two-step support workflow](../examples/
 
 See [admin setup and subscriptions](platform-admin.md) for who manages access and usage.
 
-Install the [SDK release candidate](https://github.com/milind-soni/OpenMausBot/releases/tag/mausbot-sdk-v0.2.0-rc.2) in your backend with Node 22 or later. Run the matching OMB server on Node 24.
+Install the [SDK release candidate](https://github.com/milind-soni/OpenMausBot/releases/tag/mausbot-sdk-v0.2.0-rc.3) in your backend with Node 22 or later. Run the matching OMB server on Node 24.
 
 ```sh
-npm install https://github.com/milind-soni/OpenMausBot/releases/download/mausbot-sdk-v0.2.0-rc.2/mausbot-sdk-0.2.0-rc.2.tgz
+npm install https://github.com/milind-soni/OpenMausBot/releases/download/mausbot-sdk-v0.2.0-rc.3/mausbot-sdk-0.2.0-rc.3.tgz
 ```
 
 For a local build, run `npm pack ./packages/mausbot-sdk` from the checkout and install the resulting tarball. See the [HTTP and SDK reference](../packages/mausbot-sdk/README.md).
