@@ -368,6 +368,7 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
       to: change.to,
       expectSha256: entry.sha256,
       bots: store.bots,
+      botsLoaded: !store.botsUnreadable,
       patchAssigned,
     });
     if ("stale" in renamed) return { error: `skill "${change.name}" changed since it was read — read it again first` };
@@ -616,6 +617,7 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
         to: request.from,
         expectSha256: request.sha256,
         bots: store.bots,
+        botsLoaded: !store.botsUnreadable,
         patchAssigned,
       });
       if ("stale" in renamed) return { claimed: true, state: "invalid", error: UNDO_STALE, status: 409, stale: true };

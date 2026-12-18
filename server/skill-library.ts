@@ -760,11 +760,15 @@ export function renameLibrarySkill(input: {
   dataDir?: string;
   /** Every bot, so an assignment follows the name; `patchAssigned` persists it. */
   bots?: readonly RenameRecoveryBot[];
+  /** False when the bot roster could not be read: a rename against an empty roster would strand the assignments
+   * saved in the unreadable file, and replaying a pending recovery would delete its record. */
+  botsLoaded?: boolean;
   patchAssigned?: (botId: string, assignedSkills: string[]) => void;
 }): LibrarySkillListing | { stale: true } | { error: string } {
   const root = input.root ?? skillsLibraryRoot();
   const dataDir = input.dataDir ?? DATA_DIR;
   const { from, to } = input;
+  if (input.botsLoaded === false) return { error: "the bot roster could not be read, so the skill cannot be renamed yet" };
   const recovery = recoverLibrarySkillRename(input);
   if ("error" in recovery) return recovery;
   if (!isSkillName(from)) return { error: "invalid skill name" };

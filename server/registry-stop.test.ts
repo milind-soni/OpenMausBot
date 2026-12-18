@@ -36,6 +36,25 @@ describe("rosterOrEmpty", () => {
     }
   });
 
+  it("a saved tasks list needs entries with a threadId; absent tasks may be repaired", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect(rosterOrEmpty(() => [{ id: "g", memberIds: [], tasks: [{ threadId: "t" }] }], true).loaded).toBe(true);
+      expect(rosterOrEmpty(() => [{ id: "g", memberIds: [] }], true).loaded, "absent tasks are repaired").toBe(true);
+      expect(rosterOrEmpty(() => [{ id: "a", tasks: [] }]).loaded).toBe(true);
+      for (const value of [
+        [{ id: "g", memberIds: [], tasks: [null] }],
+        [{ id: "g", memberIds: [], tasks: [{}] }],
+        [{ id: "g", memberIds: [], tasks: "t" }],
+      ]) {
+        expect(rosterOrEmpty(() => value as never, true), JSON.stringify(value)).toEqual({ list: [], loaded: false });
+      }
+      expect(rosterOrEmpty(() => [{ id: "a", tasks: [null] }] as never)).toEqual({ list: [], loaded: false });
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it("still lets a flipped folder's stop through", () => {
     const stop = new RegistryLoadError("db_missing", "the database is missing");
     expect(() => rosterOrEmpty(() => { throw stop; })).toThrow(stop);

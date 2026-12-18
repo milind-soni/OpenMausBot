@@ -57,13 +57,18 @@ export class RegistryLoadError extends Error {
   }
 }
 
-/** A saved record the Store can start from: an object with a non-empty string id, and for a room a memberIds list of
- * strings, which the Store reads before anything else can repair it. Anything else is unreadable, not a roster. */
+/** A saved record the Store can start from: an object with a non-empty string id, for a room a memberIds list of
+ * strings, and a tasks list whose entries carry a threadId when one is saved, all of which the Store reads before
+ * anything else can repair them. Anything else is unreadable, not a roster. */
 export function rosterRecordOk(entry: unknown, room = false): boolean {
   if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false;
-  const record = entry as { id?: unknown; memberIds?: unknown };
+  const record = entry as { id?: unknown; memberIds?: unknown; tasks?: unknown; dm?: unknown };
   if (typeof record.id !== "string" || !record.id) return false;
-  return !room || (Array.isArray(record.memberIds) && record.memberIds.every((id) => typeof id === "string"));
+  if (room && !(Array.isArray(record.memberIds) && record.memberIds.every((id) => typeof id === "string"))) return false;
+  if (record.tasks === undefined || record.dm) return true;
+  return Array.isArray(record.tasks) && record.tasks.every((task) =>
+    Boolean(task) && typeof task === "object" && !Array.isArray(task)
+    && typeof (task as { threadId?: unknown }).threadId === "string" && Boolean((task as { threadId: string }).threadId));
 }
 
 /** A registry's list, or an empty one when it cannot be read: an unreadable file must never read as "every bot was
