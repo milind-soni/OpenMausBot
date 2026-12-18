@@ -30,6 +30,7 @@ it.each([5_000, 5_001, 8_000, 45_000, 45_001])("checks concurrent startup at %i 
     } as unknown as Parameters<typeof createComputerCallGate>[0]);
     const [first, second] = await Promise.all([gate(owner), gate(owner)]);
     expect(first.held).toBe(duration > 45_000);
+    expect(first.takeSequence).toBe(duration > 45_000 ? undefined : 0);
     expect(first.startupMs).toBe(duration > 45_000 ? undefined : duration);
     expect(second.held).toBe(duration > 5_000);
     expect(second.startupMs).toBeUndefined();
