@@ -516,6 +516,9 @@ export class WebhookManager {
     const trigger = this.webhooks.find((candidate) => candidate.id === id);
     if (!trigger) return null;
     const patch = parseTriggerPatch(value);
+    if (trigger.verificationPending && patch.enabled === true) {
+      fail(409, "Send one sample event to this automation's address before turning it on.");
+    }
     const clean = cleanInput({
       name: patch.name ?? trigger.name,
       prompt: patch.prompt ?? trigger.prompt,

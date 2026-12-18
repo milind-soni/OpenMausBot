@@ -89,6 +89,7 @@ const storedSchema = z.object({
   botId: z.string().min(1),
   runOn: z.enum(["maus", "cloud"]),
   enabled: z.boolean(),
+  verificationPending: z.boolean().optional(),
   app: z.string().min(1),
   appName: z.string(),
   event: z.string().min(1),
@@ -148,6 +149,7 @@ export interface AppTriggerInput {
   config?: Record<string, unknown>;
   runOn?: RoutineRunOn;
   enabled?: boolean;
+  verificationPending?: boolean;
   sourceThreadId?: string;
   sameConversation?: boolean;
   /** Another server's automation, made here under its own id. */
@@ -287,6 +289,7 @@ export class AppTriggerManager {
     const now = this.now();
     const trigger: StoredTrigger = {
       id: input.id ?? randomUUID(), name, prompt, botId: input.botId, runOn: input.runOn ?? "maus", enabled: input.enabled ?? true,
+      ...(input.enabled === false && input.verificationPending === true ? { verificationPending: true } : {}),
       app, appName: appLabel(app), event: type.slug, eventName: type.name || type.slug, delivery: type.type === "poll" ? "poll" : "instant",
       accountId: account.id, ...(account.alias ? { accountLabel: account.alias } : {}), config, ...(filter ? { filter } : {}),
       remote: { state: "pending" }, ...(input.sourceThreadId ? { sourceThreadId: input.sourceThreadId } : {}),
@@ -354,6 +357,9 @@ export class AppTriggerManager {
       config = triggerConfig(type, Object.fromEntries(Object.entries(base).filter(([, value]) => value !== undefined)), filter);
     }
     await this.exclusive(async () => {
+      if (trigger.verificationPending && patch.enabled === true) {
+        throw new AppTriggerError("Run Test in Automations and wait for the test event before turning this automation on.", 409);
+      }
       if (options.protectInstructions) {
         const refusal = instructionsUpdateRefusal(trigger.prompt, patch.prompt);
         if (refusal) throw new AppTriggerError(refusal, 409);
@@ -474,6 +480,12 @@ export class AppTriggerManager {
       webhookId: trigger.id, webhookName: trigger.name, botId: trigger.botId, runOn: trigger.runOn, deliveryId: eventId, receivedAt: this.now(),
       eventSource: "app", resultsThreadId: this.resultsThreadId(trigger), sameConversation: trigger.sameConversation, prompt: eventPrompt(trigger.prompt, eventBlock(trigger, { id: eventId, receivedAt: this.now(), test: true, data })),
     });
+    if (trigger.verificationPending) {
+      delete trigger.verificationPending;
+      trigger.updatedAt = this.now();
+      this.save();
+      this.emitTrigger(trigger);
+    }
     return { via: "here", runId: run.id };
   }
 
@@ -545,7 +557,7 @@ export class AppTriggerManager {
     }
     const data = event.event.data ?? {};
     for (const trigger of this.bound(event.triggerId)) {
-      if (!trigger.enabled) {
+      if (!trigger.enabled && event.kind !== "test") {
         this.record(trigger, event, "skipped", { reason: "paused" });
         continue;
       }
@@ -586,6 +598,10 @@ export class AppTriggerManager {
       trigger.received += 1;
       trigger.lastEventAt = event.receivedAt;
       trigger.lastRunId = runId;
+      if (event.kind === "test" && trigger.verificationPending) {
+        delete trigger.verificationPending;
+        trigger.updatedAt = this.now();
+      }
       if (trigger.problem?.kind === "reconnect" && event.kind === "message") delete trigger.problem;
       this.record(trigger, event, joined ? "joined" : "started", { runId });
     }

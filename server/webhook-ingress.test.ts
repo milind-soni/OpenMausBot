@@ -1,13 +1,15 @@
 import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { request } from "node:http";
+import { createServer, request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import {
   advertisedWebhookBase,
+  createTunnelRequestHandler,
   listenWebhookIngress,
   MAX_WEBHOOK_BODY_BYTES,
+  webhookPublicUrlForEdge,
   webhookCredential,
   type WebhookIngress,
 } from "./webhook-ingress.ts";
@@ -51,6 +53,46 @@ afterAll(async () => {
 });
 
 describe("webhook-only ingress", () => {
+  it("advertises only an edge that carries hook traffic, unless the operator set one", () => {
+    expect(webhookPublicUrlForEdge({ edge: true, publicUrl: "https://bots.example.com/" })).toBe("https://bots.example.com");
+    expect(webhookPublicUrlForEdge({ edge: false, publicUrl: "https://bots.example.com" })).toBeUndefined();
+    expect(webhookPublicUrlForEdge({ configured: "https://hooks.example.com", edge: true, publicUrl: "https://bots.example.com" }))
+      .toBe("https://hooks.example.com");
+  });
+
+  it("routes only POST hook deliveries through a tunnel edge and keeps every other request on the app", async () => {
+    const calls: string[] = [];
+    const tunnel = createServer(createTunnelRequestHandler({
+      webhook: (_req, res) => {
+        calls.push("webhook");
+        res.writeHead(202).end("hook");
+      },
+      app: (_req, res) => {
+        calls.push("app");
+        res.writeHead(401).end("app");
+      },
+    }));
+    await new Promise<void>((resolve) => tunnel.listen(0, "127.0.0.1", resolve));
+    const address = tunnel.address();
+    if (!address || typeof address === "string") throw new Error("expected a TCP address");
+    const base = `http://127.0.0.1:${address.port}`;
+    try {
+      expect((await fetch(`${base}/hooks/wh_build/secret`, { method: "POST", body: "{}" })).status).toBe(202);
+      for (const [method, path] of [
+        ["GET", "/hooks/wh_build/secret"],
+        ["POST", "/health"],
+        ["POST", "/api/bots"],
+        ["POST", "/hooks/not-a-webhook/secret"],
+        ["POST", "/hooks/wh_build/../api/bots"],
+      ] as const) {
+        expect((await fetch(`${base}${path}`, { method, body: method === "POST" ? "{}" : undefined })).status).toBe(401);
+      }
+      expect(calls).toEqual(["webhook", "app", "app", "app", "app", "app"]);
+    } finally {
+      await new Promise<void>((resolve) => tunnel.close(() => resolve()));
+    }
+  });
+
   it("does not record or enqueue incoming webhooks during workspace backup", async () => {
     const gate = new WorkspaceBackupMaintenance();
     const guarded = await listenWebhookIngress(manager, { port: 0, claimRequest: () => gate.request() });

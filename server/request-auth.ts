@@ -522,6 +522,8 @@ export const CLIENT_ALLOW: ReadonlyArray<{
   { methods: ["DELETE"], path: /^\/api\/home-widgets\/hw[A-Za-z0-9]{6,32}$/ },
   // webhook list is secret-free; creating or rotating one is not
   { methods: ["GET"], path: /^\/api\/webhooks$/ },
+  // Built-in trigger recipes are static; creating one mints a webhook or app trigger and stays admin-only.
+  { methods: ["GET"], path: /^\/api\/trigger-recipes$/ },
   // app-event automations: the list carries no credential; creating or changing one is the owner's
   { methods: ["GET"], path: /^\/api\/app-triggers$/ },
   // counts and lines from the threads this viewer can see; engine and app fixes only for an admin
@@ -580,6 +582,8 @@ export const CLIENT_ALLOW: ReadonlyArray<{
   { methods: ["PUT"], path: /^\/api\/bots\/[\w-]+\/reports-to$/ },
   // a Team Cloud bot's sharing: the handler lets only someone who can edit the bot change it
   { methods: ["PUT"], path: /^\/api\/bots\/[\w-]+\/access$/ },
+  // Bulk copy and Undo of connected-app access: the handler requires edit on the source and every target bot.
+  { methods: ["POST"], path: /^\/api\/bots\/access\/bulk-(?:apply|undo)$/ },
   // a bot's API: anyone who sees the bot reads whether it is on; the handler lets only someone who can edit the bot change it
   { methods: ["GET", "POST"], path: /^\/api\/bots\/[\w-]+\/bot-api$/ },
   { methods: ["POST"], path: /^\/api\/bots\/[\w-]+\/bot-api\/new-key$/ },

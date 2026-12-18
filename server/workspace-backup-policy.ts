@@ -87,6 +87,8 @@ export function excludedWorkspaceAuthPath(path: string): boolean {
   if (/^(?:logins\.json\.enc|member-secrets\.json\.enc|logins-key|webhook-key|grok-connector-key)(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
   // A mailbox's sealed store and the key beside it: together they would restore its passwords in the clear.
   if (legacyMailboxCredentialPath(path)) return true;
+  // External chat bot tokens and conversation state stay on the computer they were connected on.
+  if (/^(?:channels\.json\.enc|channels-key)(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path.toLowerCase())) return true;
   // Restoring the sealed stores alongside their keys would copy the calendar password and Telegram token.
   if (/^(?:icloud-calendar\.json\.enc|icloud-calendar-key|telegram\.json\.enc|telegram-key)(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path.toLowerCase())) return true;
   // A Cloud home's connected-apps installation: its connected accounts belong to it, so a copy would share them.

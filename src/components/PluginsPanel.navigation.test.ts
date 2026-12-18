@@ -148,11 +148,14 @@ describe("Apps pop-up", () => {
     fixture.overrides.set(HOSTED_CONNECTED, { ...everyApp(false), [HOSTED_MCP_APPS[0].id]: true });
     expect(render().html).toContain("2 connected");
   });
-  it.each(HOSTED_MCP_APPS)("finds $label by its own name and shows no other hosted card", (app) => {
+  it.each(HOSTED_MCP_APPS)("finds $label by its own name and only where its search words match", (app) => {
     fixture.overrides.set(SEARCH, app.label.toLowerCase());
     const html = render().html;
-    expect(html).toContain(`data-hosted-app="${app.id}"`);
-    expect(html.match(/data-hosted-app="/g)).toHaveLength(1);
+    const shown = [...html.matchAll(/data-hosted-app="([^"]*)"/g)].map((match) => match[1]!);
+    const matching = HOSTED_MCP_APPS
+      .filter((candidate) => `${candidate.label} ${candidate.keywords}`.toLowerCase().includes(app.label.toLowerCase()))
+      .map((candidate) => candidate.id);
+    expect(shown).toEqual(matching);
   });
   it("shows a hosted card under Connected only while it is not known to be disconnected", () => {
     fixture.overrides.set(TAB, "connected");
@@ -639,7 +642,7 @@ describe("Apps pop-up", () => {
 
   const MCP_SERVERS = 25, SUGGESTIONS = 29;
   const headings = (html: string) => [...html.matchAll(/<h3 id="[^"]*"[^>]*>([^<]*)/g)].map((match) => match[1]);
-  const tiles = (html: string) => [...html.matchAll(/data-app-tile="([^"]*)"/g)].map((match) => match[1]).filter((slug) => !HOSTED_MCP_APPS.some((app) => app.id === slug));
+  const tiles = (html: string) => [...html.matchAll(/data-app-tile="([^"]*)"/g)].map((match) => match[1]!);
   const server = (name: string, extra: Record<string, unknown> = {}) => ({ name, type: "http", url: `https://${name}.example/mcp`, headerKeys: [], enabled: true, ...extra });
   const suggestedAction = (tree: Node[]) => tree.find((node) => node.props.id === "apps-section-suggested")!.props.viewAll as { label: string; onClick: () => void } | undefined;
 

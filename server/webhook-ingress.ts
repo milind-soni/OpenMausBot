@@ -12,6 +12,8 @@ const serverAddressSchema = z.object({ port: z.number().int().min(1).max(65_535)
 
 export interface WebhookIngress {
   server: Server;
+  /** Handles one request with the receiver's error boundary; another public edge may forward here. */
+  handle: (req: IncomingMessage, res: ServerResponse) => void;
   /** The same receiver on a Unix socket (OMB_WEBHOOK_SOCKET), for a proxy in another container: the compose files' Caddy. */
   socketServer?: Server;
   host: string;
@@ -188,6 +190,37 @@ export function advertisedWebhookBase(raw: string): string {
   return raw.replace(/\/+$/, "");
 }
 
+export function webhookPublicUrlForEdge(options: { configured?: string; edge: boolean; publicUrl?: string }): string | undefined {
+  if (options.configured?.trim()) return options.configured.trim();
+  if (!options.edge || !options.publicUrl) return undefined;
+  return advertisedWebhookBase(options.publicUrl);
+}
+
+export function isWebhookDeliveryPath(raw: string | undefined): boolean {
+  if (!raw) return false;
+  let url: URL;
+  try {
+    url = new URL(raw, "http://localhost");
+  } catch {
+    return false;
+  }
+  return /^\/hooks\/wh_[A-Za-z0-9_-]+(?:\/[^/]+)?$/u.test(url.pathname);
+}
+
+/** A public edge that already carries this server's app traffic, with hook posts routed only to the receiver. */
+export function createTunnelRequestHandler(options: {
+  webhook?: (req: IncomingMessage, res: ServerResponse) => void;
+  app: (req: IncomingMessage, res: ServerResponse) => void | Promise<void>;
+}) {
+  return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    if (options.webhook && req.method === "POST" && isWebhookDeliveryPath(req.url)) {
+      options.webhook(req, res);
+      return;
+    }
+    await options.app(req, res);
+  };
+}
+
 /** A TCP port on `host`, or a Unix socket's path when `host` is omitted. */
 function listenOn(server: Server, where: number | string, host?: string): Promise<void> {
   return new Promise<void>((resolve, reject) => {
@@ -237,6 +270,7 @@ export async function listenWebhookIngress(
   }
   return {
     server,
+    handle: receive,
     ...(socketServer ? { socketServer } : {}),
     host,
     port: address.data.port,

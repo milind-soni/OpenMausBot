@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import { customMcpServers } from "./config.ts";
+import { markOAuthServers } from "./mcp-oauth-mark.ts";
 import { attachCustomMcp, customMcpResultBudgets } from "./mcp-result-budget.ts";
+import { createTurnMcpBroker } from "./turn-mcp-broker.ts";
 
 const cfg = (mcpServers: Record<string, unknown>) =>
   ({ mcpServers }) as Parameters<typeof customMcpServers>[0];
@@ -33,5 +35,29 @@ describe("attachCustomMcp", () => {
     const none: Parameters<typeof attachCustomMcp>[0] = {};
     attachCustomMcp(none, {}, config);
     expect(none).toEqual({});
+  });
+
+  it("brokers only OAuth-backed URL servers outside the box, keeping the same address across a bearer refresh", () => {
+    const config = cfg({});
+    const broker = createTurnMcpBroker({ origin: "http://127.0.0.1:8799" });
+    const custom = markOAuthServers({
+      oauth: { type: "http" as const, url: "https://mcp.oauth.example/mcp", headers: { Authorization: "Bearer first" } },
+      fixed: { type: "http" as const, url: "https://mcp.fixed.example/mcp", headers: { "X-Key": "fixed-key" } },
+    }, new Set(["oauth"]));
+    const first: Parameters<typeof attachCustomMcp>[0] = {};
+    attachCustomMcp(first, custom, config, { botId: "b1", threadId: "t1" }, undefined, undefined, broker);
+    const mounted = first.custom!.oauth as { url: string; headers: Record<string, string> };
+    expect(mounted.url).toMatch(/^http:\/\/127\.0\.0\.1:8799\/api\/internal\/turn-mcp\/omb_tm_[a-f0-9]{48}\/mcp-oauth$/);
+    expect(mounted.headers).toEqual({});
+    expect(first.custom!.fixed).toEqual(custom.fixed);
+    expect(JSON.stringify(first.custom)).not.toContain("Bearer first");
+
+    const refreshed = markOAuthServers({
+      ...custom,
+      oauth: { ...custom.oauth, headers: { Authorization: "Bearer second" } },
+    }, new Set(["oauth"]));
+    const second: Parameters<typeof attachCustomMcp>[0] = {};
+    attachCustomMcp(second, refreshed, config, { botId: "b1", threadId: "t1" }, undefined, undefined, broker);
+    expect((second.custom!.oauth as { url: string }).url).toBe(mounted.url);
   });
 });
