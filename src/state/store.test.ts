@@ -3373,14 +3373,14 @@ describe("restoring the open conversation", () => {
       stream.send(hello());
       await settle();
       flushSync(() => dispatch({ type: "select", id: "room-1" }));
-      vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({ ok: true, joined: true, threadId: "room-thread" }))));
+      vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({ ok: true, threadId: "room-thread" }))));
       const settled = vi.fn();
       flushSync(() => dispatch({ type: "steerGroupQueued", groupId: "room-1", queueId: "q-drained", onSettled: settled }));
       await settle();
       expect(settled).toHaveBeenCalledOnce();
       expect(seen.notice).toMatchObject({ kind: "note", threadId: "room-thread", text: expect.stringContaining("already joined a turn") });
       flushSync(() => dispatch({ type: "notice", notice: null }));
-      vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({ ok: true, threadId: "room-thread" }))));
+      vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({ ok: true, started: true, threadId: "room-thread" }))));
       const restarted = vi.fn();
       flushSync(() => dispatch({ type: "steerGroupQueued", groupId: "room-1", queueId: "q-started", onSettled: restarted }));
       await settle();

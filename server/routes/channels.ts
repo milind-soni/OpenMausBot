@@ -669,7 +669,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
             || messages.some((message) => message.kind === "activity" && message.queueId === queueId)
             || chatFollowups("channel").some((row) => row.id === queueId && row.status === "interrupted");
           if (preserved) return json(res, 200, { ok: true, queued: true, threadId: targetThreadId, blockedBy: "interrupted" });
-          return json(res, 200, { ok: true, joined: true, threadId: targetThreadId });
+          return json(res, 200, { ok: true, threadId: targetThreadId });
         }
         return json(res, 404, { error: "no such queued message" });
       }
@@ -815,7 +815,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
         restoreHeldChannelQueue(held, { pending: callsAdapter, head: steerGroup });
         if (after && !groupThreadIsWorking(after.id, targetThreadId)) {
           const drained = drainQueuedChannelSends(targetThreadId);
-          if (drained === "started") return json(res, 200, { ok: true, threadId: targetThreadId });
+          if (drained === "started") return json(res, 200, { ok: true, started: true, threadId: targetThreadId });
           if (drained === "failed") return json(res, 200, { ok: true, queued: true, threadId: targetThreadId, blockedBy: "interrupted" });
           if (drained === "missing") return json(res, 409, { error: "the channel switched tasks before it could receive the message" });
         }

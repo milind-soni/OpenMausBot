@@ -56,7 +56,7 @@ export function steerGroupQueued(
                     : body.blockedBy === "interrupted" ? "composer.queued.roomSteerInterrupted"
                       : body.blockedBy === "pointed" ? "composer.queued.roomSteerPointed" : "composer.queued.roomSteerHeld";
         send.notice({ type: "notice", notice: body.blockedBy === "images" ? { kind: "steer-images", botName: null, threadId: body.threadId } : { kind: "note", botName: null, text: t(key), threadId: body.threadId } });
-      } else if (body?.ok === true && body.joined === true && typeof body.threadId === "string") {
+      } else if (body?.ok === true && typeof body.threadId === "string" && body.started !== true) {
         send.notice({ type: "notice", notice: { kind: "note", botName: null, text: t("composer.queued.roomSteerJoined"), threadId: body.threadId } });
       }
       action.onSettled?.();

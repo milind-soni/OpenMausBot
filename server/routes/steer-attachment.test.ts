@@ -227,7 +227,7 @@ describe("room steer acknowledgement", () => {
       body: JSON.stringify({ threadId: room.threadId }),
     });
     expect(fromTranscript.status).toBe(200);
-    expect(await fromTranscript.json()).toEqual({ ok: true, joined: true, threadId: room.threadId });
+    expect(await fromTranscript.json()).toEqual({ ok: true, threadId: room.threadId });
 
     settleChatFollowups([failed], null);
   });
@@ -409,6 +409,32 @@ describe("room steer acknowledgement", () => {
     expect(response.status).toBe(409);
     expect(store.messagesFor(room.threadId).some((message) => message.queueId === queued.id)).toBe(false);
     expect(_queuedChannelCount(room.threadId)).toBe(0);
+  });
+
+  it("marks a refused steer that starts a fresh turn instead of joining", async () => {
+    const { store, room } = roomFixture();
+    const queued = queueChannelMessage(room.id, room.threadId, "drain starts a fresh turn");
+    const steer = async (): Promise<SteerOutcome> => "refused";
+    const base = await listen([createChannelRoutes({
+      store,
+      routines: () => null,
+      groupSpeakers: new Map(),
+      runningTurnInstance: () => ({ adapter: { capabilities: { queueing: true }, steer } }),
+      engineSteersImages: () => false,
+      speakerOnHandedWork: () => false,
+      userName: () => "Alex",
+      groupThreadIsWorking: () => false,
+      drainQueuedChannelSends: () => "started",
+    } as unknown as ChannelRouteDeps)]);
+
+    const response = await fetch(`${base}/api/groups/${room.id}/queue/${queued.id}/steer`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ threadId: room.threadId }),
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: true, started: true, threadId: room.threadId });
+    cancelChannelMessage(room.id, queued.id);
   });
 
   it("reports a refused steer's failed drain start as interrupted", async () => {
