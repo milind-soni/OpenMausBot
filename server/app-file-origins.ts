@@ -7,7 +7,7 @@
 // changed is not; nor is anything the bot sends with its own shell, which no OpenMausBot tool carries.
 import { createHash } from "node:crypto";
 import { readFileSync, realpathSync } from "node:fs";
-import { resolve, sep } from "node:path";
+import { posix, win32 } from "node:path";
 
 import { writeFileAtomic } from "./atomic.ts";
 import { APP_FILES_PART } from "./app-file-space.ts";
@@ -24,14 +24,22 @@ const DAY_MS = 24 * 60 * 60_000;
 
 export const sha256Of = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
-/** Whether a path, as written or as it really is, lies in a conversation's `inbox/apps`. */
-export function underAppFiles(path: string, platform: NodeJS.Platform = process.platform): boolean {
-  const spelled = [resolve(path)];
-  try { spelled.push(realpathSync.native(path)); } catch { /* not there */ }
-  return spelled.some((one) => {
-    const parts = (platform === "win32" ? one.toLowerCase() : one).split(platform === "win32" ? /[\\/]/ : sep);
-    return parts.some((part, index) => part === "task-workspaces" && parts.slice(index + 3).some((rest, at, after) => rest === INBOX_FOLDER && after[at + 1] === APP_FILES_PART));
-  });
+/** Whether a path, as written or as it really is, is a file a connected app gave a conversation: exactly
+ * `<task-workspaces>/<bot>/<thread>/inbox/apps/<app>/<file>`, where app-file-save.ts puts them. A folder of the same name
+ * deeper down (a project's `inbox/apps`) is not. */
+export function underAppFiles(path: string, taskWorkspaces: string, platform: NodeJS.Platform = process.platform): boolean {
+  const paths = platform === "win32" ? win32 : posix;
+  const spell = (one: string) => { const out = [paths.resolve(one)]; try { out.push(realpathSync.native(one)); } catch { /* not there */ } return out; };
+  const fold = (one: string) => (platform === "win32" ? one.toLowerCase() : one);
+  for (const root of spell(taskWorkspaces)) {
+    for (const file of spell(path)) {
+      const rel = paths.relative(fold(root), fold(file));
+      if (!rel || rel.startsWith("..") || paths.isAbsolute(rel)) continue;
+      const parts = rel.split(paths.sep);
+      if (parts.length === 6 && parts[2] === INBOX_FOLDER && parts[3] === APP_FILES_PART) return true;
+    }
+  }
+  return false;
 }
 
 /** A run nobody is watching: a routine's script, a run marked unattended, or a scheduled routine nobody started. */
@@ -39,7 +47,7 @@ export function unattendedRun(turn: { script: boolean; unattended: boolean; run:
   return turn.script || turn.unattended || Boolean(turn.run && !turn.run.manual && !turn.run.byPerson);
 }
 
-export function createAppFileOrigins(options: { file: string; now?: () => number }) {
+export function createAppFileOrigins(options: { file: string; taskWorkspaces: string; now?: () => number }) {
   const now = options.now ?? Date.now;
   let known: Map<string, number> | undefined;
 
@@ -69,7 +77,7 @@ export function createAppFileOrigins(options: { file: string; now?: () => number
     },
     /** Whether a file the bot names came from a connected app: by where it is, or by its bytes. */
     cameFromApp(path: string, sha256?: string): boolean {
-      return underAppFiles(path) || (sha256 !== undefined && load().has(sha256));
+      return underAppFiles(path, options.taskWorkspaces) || (sha256 !== undefined && load().has(sha256));
     },
   };
 }

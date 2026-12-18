@@ -470,7 +470,11 @@ import { flushAllProfileHistory, flushProfileHistory, readHistory } from "./prof
 import { TeamMemory, TEAM_MEMORY_KINDS, type TeamMemoryKind } from "./team-memory.ts";
 import { describeTool } from "./activity.ts";
 import { OutboundRequestService } from "./outbound-requests.ts";
-import { selfHostedAppOwner, appToolForGrant, createOutboundHold, outboundFrame, OUTBOUND_HOLD_MS, type OutboundHoldAnswer } from "./outbound-hold.ts"; import { conversationFolder, createAppFileSaver, fileFetchIn, savesAppFiles } from "./app-file-save.ts"; import { createAppFileOrigins, sha256Of, UNATTENDED_CANNOT_SEND_APP_FILE, unattendedRun } from "./app-file-origins.ts"; import { testDisk } from "./app-file-space.ts";
+import { selfHostedAppOwner, appToolForGrant, createOutboundHold, outboundFrame, OUTBOUND_HOLD_MS, type OutboundHoldAnswer } from "./outbound-hold.ts";
+import { conversationFolder, createAppFileSaver, fileFetchIn, savesAppFiles } from "./app-file-save.ts";
+import { createAppFileOrigins, unattendedRun } from "./app-file-origins.ts";
+import { testDisk } from "./app-file-space.ts";
+import { createAppFileSendGuard } from "./app-file-guard.ts";
 import { isScriptThread } from "./routine-script-thread.ts";
 import { connectorAccessDecision, describeConnectorScopes } from "../shared/connector-scopes.ts";
 import { bindThreadLogCapProvider, threadLogCapOrDefault } from "./thread-log-rotation.ts";
@@ -9064,7 +9068,11 @@ const outsideWrites = createOutsideWrites({ store, notify, language: (threadId) 
   writeMemory: (botId, threadId, change) => { const written = botMemoryUpdate(teamHost.layer(botId, threadId), change, { source: memorySourceLabel({ room: store.groupByThread(threadId), task: store.taskByThread(teamHost.baseBotId(botId), threadId), threadId }), aboutMe: null, prefer: null }); return written.ok ? null : written.error; } });
 const outboundRequests = new OutboundRequestService();
 const personalAppScope = (id: string) => !workspaceTeam() && !linkLimits.held(id) && !cloudGuestDriven(id) && !botApiThread(id) && !proactive.fence.confines(id) && (CLOUD_HOME !== null || selfHostedAppOwner(id, directRequestOwners.get(id), store.messagesFor(id), () => sessions.list()));
-const outboundHold = createOutboundHold({ store, dataDir: DATA_DIR, outboundRequests, holdMs: OUTBOUND_HOLD_MS, connectorThread, activeGroupTurnForBot, notify, isUnattended, threadLanguage, activeRoutineRunForThread, personalAppScope }); const appOrigins = createAppFileOrigins({ file: join(DATA_DIR, "app-file-origins.json") }), appFiles = createAppFileSaver({ taskWorkspaces: TASK_WORKSPACES_DIR, partialDir: join(DATA_DIR, "app-file-downloads"), origins: appOrigins, disk: testDisk() }); const unattendedTurn = (botId: string, threadId: string) => unattendedRun({ script: isScriptThread(threadId), unattended: isUnattended(botId, threadId), run: activeRoutineRunForThread(threadId) });
+const outboundHold = createOutboundHold({ store, dataDir: DATA_DIR, outboundRequests, holdMs: OUTBOUND_HOLD_MS, connectorThread, activeGroupTurnForBot, notify, isUnattended, threadLanguage, activeRoutineRunForThread, personalAppScope });
+const appOrigins = createAppFileOrigins({ file: join(DATA_DIR, "app-file-origins.json"), taskWorkspaces: TASK_WORKSPACES_DIR });
+const appFiles = createAppFileSaver({ taskWorkspaces: TASK_WORKSPACES_DIR, partialDir: join(DATA_DIR, "app-file-downloads"), origins: appOrigins, disk: testDisk() });
+const appSendGuard = createAppFileSendGuard({ origins: appOrigins, applies: () => CLOUD_HOME !== null, handoffs: () => coordinator.active(), handoff: (id) => coordinator.node(id),
+  unwatched: (botId, threadId) => unattendedRun({ script: isScriptThread(threadId), unattended: isUnattended(botId, threadId), run: activeRoutineRunForThread(threadId) }) });
 
 const { resolveAndSendTrust } = createTrustAnswers({ store, dataDir: DATA_DIR, teamMemoryRequests, outsideWrites, outboundRequests });
 
@@ -12868,6 +12876,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         if (body.method === "tools/call" && params?.name === BROWSER_UPLOAD_TOOL) {
           const upload = uploadableFiles(params.arguments?.files, messageFileRootsForThread(bot.id, internalCapability.threadId));
           if ("error" in upload) return json(res, 200, { result: { isError: true, content: [{ type: "text", text: upload.error }] } });
+          const sendsAppFile = await appSendGuard.pageRefusal(bot.id, internalCapability.threadId, upload.files);
+          if (sendsAppFile) return json(res, 200, { result: { isError: true, content: [{ type: "text", text: sendsAppFile }] } });
           try {
             params = { ...params, arguments: { ...params.arguments, files: await uploadPaths(upload.files.map((file, i) => ({ file, name: attachmentNameInThread(internalCapability.threadId, params.arguments.files[i]) })), browser.session, browser.spec) } };
           } catch (error) { requireActiveInternalCapability(); if (!(error instanceof BrowserUploadRefusal)) throw error; return json(res, 200, { result: { isError: true, content: [{ type: "text", text: error.message }] } }); }
@@ -12931,7 +12941,11 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         }) });
       }
       // The mail passwords stay here; the agent process holds only the turn's capability, and every call gets the live bot's verdict.
-      if (method === "POST" && path === EMAIL_INTERNAL_MCP_PATH) { return json(res, 200, { result: await emailHost.handle(await readInternalBody(), internalCapability, requireActiveInternalCapability, linkLimits.held(internalCapability.threadId)?.lines.appWriteRefusal, async (path) => { const file = await readBotFile(turnFile(internalCapability, internalSender.id, await attachmentVmForTurn(internalCapability), path)); if (unattendedTurn(internalCapability.botId, internalCapability.threadId) && appOrigins.cameFromApp(path, sha256Of(file.content))) throw new Error(UNATTENDED_CANNOT_SEND_APP_FILE); return file; }) }); }
+      if (method === "POST" && path === EMAIL_INTERNAL_MCP_PATH) { return json(res, 200, { result: await emailHost.handle(await readInternalBody(), internalCapability, requireActiveInternalCapability, linkLimits.held(internalCapability.threadId)?.lines.appWriteRefusal, async (path) => {
+        const file = await readBotFile(turnFile(internalCapability, internalSender.id, await attachmentVmForTurn(internalCapability), path));
+        appSendGuard.checkAttachment(internalCapability.botId, internalCapability.threadId, path, file.content);
+        return file;
+      }) }); }
       if (method === "POST" && path === ICLOUD_CALENDAR_INTERNAL_MCP_PATH) return json(res, 200, { result: await iCloudCalendarHost.handle(await readInternalBody(), internalCapability, requireActiveInternalCapability, callSignal, linkLimits.held(internalCapability.threadId)?.lines.appWriteRefusal) });
       if (method === "POST" && path === PHONE_INTERNAL_MCP_PATH) {
         const body = await readInternalBody(); await lendingMemory?.prime(internalCapability.botId); return json(res, 200, { result: await phones.handle(body, internalCapability, requireActiveInternalCapability) });
@@ -14118,7 +14132,10 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         const opaque = connectorCalls.some(call => call.slug === "COMPOSIO_PROXY_EXECUTE");
         if (sandbox.refused(currentSender, opaque)) return refuseOutbound(sandbox.refusal);
         // Files the call names on this computer are read now and listed on its card; they go to Composio's storage (Composio runs the tool, never reading this disk) only after the last check below.
-        const files = await prepareConnectorFiles(body, connectorFileDeps({ scope: connectorFileScope({ roots: messageFileRootsForThread(currentSender.id, internalCapability.threadId), attachmentStore: ATTACHMENTS_DIR, messages: store.messagesFor(internalCapability.threadId), appData: [DATA_DIR, process.env.OMB_USER_DATA], vm: localVmThreadTargets.get(internalCapability.threadId), guestRoot: VM_WORKSPACE_GUEST }), via: teamConnections.via(actor.access), serviceSlugs, appFor: (tool) => describeTool(tool).app })); if ("refusal" in files) return refuseOutbound(files.refusal); if (unattendedTurn(internalCapability.botId, internalCapability.threadId) && files.files.some((one) => appOrigins.cameFromApp(one.path, one.sha256))) return refuseOutbound(UNATTENDED_CANNOT_SEND_APP_FILE); // a file a connected app gave does not leave in a run nobody watches (app-file-origins.ts)
+        const files = await prepareConnectorFiles(body, connectorFileDeps({ scope: connectorFileScope({ roots: messageFileRootsForThread(currentSender.id, internalCapability.threadId), attachmentStore: ATTACHMENTS_DIR, messages: store.messagesFor(internalCapability.threadId), appData: [DATA_DIR, process.env.OMB_USER_DATA], vm: localVmThreadTargets.get(internalCapability.threadId), guestRoot: VM_WORKSPACE_GUEST }), via: teamConnections.via(actor.access), serviceSlugs, appFor: (tool) => describeTool(tool).app })); if ("refusal" in files) return refuseOutbound(files.refusal);
+        // A file a connected app gave does not leave in a run nobody watches (app-file-guard.ts).
+        const sendsAppFile = appSendGuard.uploadRefusal(internalCapability.botId, internalCapability.threadId, files.files);
+        if (sendsAppFile) return refuseOutbound(sendsAppFile);
         const fullAccess = outboundTool !== null && sendsFreely();
         const held: OutboundHoldAnswer = outboundTool
           ? await outboundHold.hold({

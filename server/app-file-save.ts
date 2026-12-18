@@ -197,9 +197,17 @@ export function createAppFileSaver(deps: AppFileSaverDeps) {
   async function saveOne(url: URL, mimetype: string, call: AppFileSaveCall, folder: string, signal: AbortSignal, loopbackOrigin: string | null): Promise<string> {
     return atOnce(async () => {
       if (signal.aborted) return failedNote("aborted", limits, 0);
-      const room = space.claim(folder);
-      if (!room.ok) return failedNote(room.why, limits, space.reserveBytes(folder));
-      const partial = join(partialFolder(), `${randomBytes(12).toString("hex")}.part`);
+      // A disk that cannot be read (statfs, a folder listing) is a file that could not be put in place, not a failed call.
+      let room: { done(savedBytes: number): void } | undefined, partial: string;
+      try {
+        const claimed = space.claim(folder);
+        if (!claimed.ok) return failedNote(claimed.why, limits, space.reserveBytes(folder));
+        room = claimed;
+        partial = join(partialFolder(), `${randomBytes(12).toString("hex")}.part`);
+      } catch {
+        room?.done(0);
+        return failedNote("not-placed", limits, 0);
+      }
       let saved = 0;
       try {
         const fetched = await fetchFile(url, partial, { maxBytes: limits.fileBytes, timeoutMs: limits.fileMs, signal, loopbackOrigin });
@@ -222,7 +230,7 @@ export function createAppFileSaver(deps: AppFileSaverDeps) {
         return savedNote(shown, fetched.bytes);
       } finally {
         rmSync(partial, { force: true });
-        room.done(saved);
+        room?.done(saved);
       }
     });
   }

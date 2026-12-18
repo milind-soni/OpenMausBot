@@ -9,10 +9,10 @@
 import { lstatSync, readdirSync, statfsSync } from "node:fs";
 import { join } from "node:path";
 
-import { cloudReserveBytes } from "../electron/cloud-sync-rules.mjs";
-import { INBOX_FOLDER } from "./host/handoff-inbox.ts";
+import { cloudReserveBytes } from "./cloud-sync.ts";
+import { APP_FILES_PART, INBOX_FOLDER } from "./host/handoff-inbox.ts";
 
-export const APP_FILES_PART = "apps";
+export { APP_FILES_PART };
 
 export interface DiskReading { totalBytes: number; freeBytes: number }
 export type SpaceRefusal = "folder-full" | "cloud-full" | "disk-low";

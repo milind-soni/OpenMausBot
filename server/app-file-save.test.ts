@@ -132,6 +132,14 @@ describe("createAppFileSaver", () => {
     expect(held.fetchFile).not.toHaveBeenCalled();
   });
 
+  it("answers a disk it cannot read with a note, not a failed call", async () => {
+    const held = setup({ disk: () => { throw Object.assign(new Error("statfs failed"), { code: "EIO" }); } });
+    const out = text(await held.saver.save(answer({ file: file() }), held.call));
+    expect(out).toContain("OpenMausBot did not save this file: it could not be put in this conversation's folder.");
+    expect(held.fetchFile).not.toHaveBeenCalled();
+    expect(out).not.toContain(CANARY);
+  });
+
   it("counts the files still being fetched, so calls at the same time cannot pass a limit together", async () => {
     const releases: Array<() => void> = [];
     const root = tempRoot();
