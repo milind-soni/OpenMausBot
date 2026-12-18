@@ -62,7 +62,13 @@ export class RegistryLoadError extends Error {
 export function rosterOrEmpty<T>(load: () => T[]): { list: T[]; loaded: boolean } {
   try {
     const list = load();
-    return { list, loaded: Array.isArray(list) };
+    // Valid JSON of the wrong shape is unreadable, not a roster: handing the original value back as the list
+    // crashed the Store spreading it, on every restart until the file was fixed by hand.
+    if (!Array.isArray(list) || list.some((entry) => !entry || typeof entry !== "object" || Array.isArray(entry))) {
+      console.warn("store: the saved roster is not a list of records; starting with an empty roster and leaving the file as it is");
+      return { list: [], loaded: false };
+    }
+    return { list, loaded: true };
   } catch (error) {
     if (error instanceof RegistryLoadError) throw error;
     return { list: [], loaded: false };
