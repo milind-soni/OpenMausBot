@@ -150,18 +150,6 @@ it("keeps every working conversation in the list, ahead of newer finished ones",
   expect(order()).toEqual(["done-6", "done-5", "done-4", "done-3", "done-2", "done-1"]);
 });
 
-it("keeps selected and waiting rows visible beyond the preview, and identifies a generic thread by its bot", async () => {
-  const scout = bot("Scout", "Research", 1);
-  const rest = [2, 3, 4, 5].map((at) => bot(`Bot ${at}`, "Research", at));
-  scout.tasks![0]!.title = "Main";
-  await render([scout, ...rest], { groups: [] });
-  expect(rows().at(-1)?.getAttribute("aria-current")).toBe("page");
-  expect(rows().at(-1)?.querySelector("bdi")?.textContent).toBe("Scout");
-  const waiting = { ...scout, tasks: [{ ...scout.tasks![0]!, activity: "waiting-on-you" as const }] };
-  await render([waiting, ...rest], { groups: [], selectedId: "Bot 5" });
-  expect(rows().at(-1)?.dataset.sidebarRecentStatus).toBe("waiting");
-});
-
 it("opens a recent chat without revealing its bot or scrolling away from Recents", async () => {
   const builder = bot("Builder", "Engineering", 30);
   builder.tasks!.push({ threadId: "notes", title: "Notes", createdAt: 1 });
@@ -181,4 +169,16 @@ it("opens a recent chat without revealing its bot or scrolling away from Recents
   await render(next.bots, next);
   expect(host.querySelector('button[aria-label*="Builder"][aria-expanded]')?.getAttribute("aria-expanded")).toBe("false");
   expect(scroll).not.toHaveBeenCalled();
+});
+
+it("keeps selected and waiting rows visible beyond the preview, and identifies a generic thread by its bot", async () => {
+  const scout = bot("Scout", "Research", 1);
+  const rest = [2, 3, 4, 5].map((at) => bot(`Bot ${at}`, "Research", at));
+  scout.tasks![0]!.title = "Main";
+  await render([scout, ...rest], { groups: [] });
+  expect(rows().at(-1)?.getAttribute("aria-current")).toBe("page");
+  expect(rows().at(-1)?.querySelector("bdi")?.textContent).toBe("Scout");
+  const waiting = { ...scout, tasks: [{ ...scout.tasks![0]!, activity: "waiting-on-you" as const }] };
+  await render([waiting, ...rest], { groups: [], selectedId: "Bot 5" });
+  expect(rows().at(-1)?.dataset.sidebarRecentStatus).toBe("waiting");
 });

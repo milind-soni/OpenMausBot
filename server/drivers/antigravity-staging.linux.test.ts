@@ -65,7 +65,7 @@ describe.skipIf(detection.box !== "bwrap")("Antigravity profile staging in real 
     });
     const staged = stageAntigravitySkills({
       threadId: "thread", cwd, text: "Read " + JSON.stringify(file), skillFiles: [file],
-    }, profile);
+    }, profile, false);
     expect(vi.mocked(mkdtempSync)).toHaveBeenCalledTimes(1);
     expect(readFileSync(staged.skillFiles![0]!, "utf8")).toBe("Reviewed instructions");
     expect(readFileSync(token, "utf8")).toBe("refreshed token");
