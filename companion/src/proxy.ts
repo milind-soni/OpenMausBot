@@ -417,8 +417,9 @@ export function createProxyHandler(options: ProxyOptions) {
     // notices: a paired phone may read the notification history and the announcements.
     // agentCards: the burst, check-back, saved-steps, draft and put-back-files routes are open to a paired phone.
     // botDepth: a bot's settings history and undo, the prompt preview, the Bot API, library skills and Skill Burgers.
+    // integrations: a hosted bot's Slack link, Composio users, the VPS computers list, and the image and video models.
     // ownerSettings: a room's responder, turns and folder, a bot's signed-in sites, About me and the privacy and optional-feature switches.
-    return { ...endpointSnapshot(options), ...(version ? { version } : {}), ...(descriptor ? { e2e: descriptor } : {}), capabilities: { botSettings: 1, threads: 1, notices: 1, agentCards: 1, botDepth: 1, ownerSettings: 1 } };
+    return { ...endpointSnapshot(options), ...(version ? { version } : {}), ...(descriptor ? { e2e: descriptor } : {}), capabilities: { botSettings: 1, threads: 1, notices: 1, agentCards: 1, botDepth: 1, ownerSettings: 1, integrations: 1 } };
   };
   const handle = function handle(req: IncomingMessage, res: ServerResponse, listener: ProxyListener = "lan"): void {
     const target = requestTarget(req.url);

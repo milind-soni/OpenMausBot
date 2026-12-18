@@ -23,8 +23,9 @@ export interface CompanionEndpointsSnapshot {
    * `agentCards`: it opens the agent cards' burst, check-back, saved-steps, draft and put-back-files routes to a paired phone.
    * `botDepth`: it opens a bot's settings history and undo, the prompt preview, the Bot API, adding library skills and Skill Burgers to them.
    * `ownerSettings`: it takes a room's responder, turns and working folder (`PAIRED_DEVICE_GROUP_PATCH_FIELDS`), reads and clears a bot's
-   * signed-in sites, edits About me and the lines bots added to it, and sets the privacy and optional-feature switches of its Settings. */
-  capabilities?: { botSettings?: 1; threads?: 1; notices?: 1; agentCards?: 1; botDepth?: 1; ownerSettings?: 1 };
+   * signed-in sites, edits About me and the lines bots added to it, and sets the privacy and optional-feature switches of its Settings.
+   * `integrations`: it reads a hosted bot's Slack link, the Composio users and the VPS computers, switches Composio's user or organization, and sets the image and video providers and models. */
+  capabilities?: { botSettings?: 1; threads?: 1; notices?: 1; agentCards?: 1; botDepth?: 1; ownerSettings?: 1; integrations?: 1 };
 }
 
 /** A paired phone. A computer's companion sends its whole record; a server or Cloud sends only the first four fields. */
