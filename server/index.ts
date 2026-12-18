@@ -13584,7 +13584,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
               const lanes = new Map<string, { botId?: string; threadId?: string; runId?: string }>();
               for (const item of status.inbox) {
                 if (item.deliveredAt !== undefined) continue;
-                lanes.set(`${item.ownerBotId}^@${item.ownerThreadId}^@${item.ownerRunId}`, {
+                lanes.set(`${item.ownerBotId}\u0000${item.ownerThreadId}\u0000${item.ownerRunId}`, {
                   ...(item.ownerBotId !== undefined ? { botId: item.ownerBotId } : {}),
                   ...(item.ownerThreadId !== undefined ? { threadId: item.ownerThreadId } : {}),
                   ...(item.ownerRunId !== undefined ? { runId: item.ownerRunId } : {}),
