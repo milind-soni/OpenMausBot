@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { mkdirSync, readdirSync, renameSync, symlinkSync } from "node:fs";
+import { mkdirSync, realpathSync, readdirSync, renameSync, symlinkSync } from "node:fs";
 import { createVoiceModels } from "./voice-models.mjs";
 import { createLocalVoice, sweepVoiceFolders } from "./local-voice.mjs";
 
@@ -296,7 +296,11 @@ for (const engine of ["whisper", "parakeet"]) {
     assert.deepEqual(notices, ["missing"]);
     assert.equal(h.win.webContents.sent[0][0], "speech:end");
     assert.equal(restored.link(moved), true);
-    assert.equal(createVoiceModels({ dir }).inUse().folder, moved);
+    assert.equal(createVoiceModels({ dir }).inUse().folder, realpathSync(moved));
+    const busy = createLocalVoice({ models: restored, supported: () => true, tmpdir: h.dir,
+      voiceInUse: () => true, speech: { start: () => notices.push("call") }, missingModel: assert.fail });
+    busy.start(h.win, {});
+    assert.equal(notices.pop(), "call");
     assert.equal(voice.missingExternal(), false);
     restored.use(null);
     voice.start(h.win, {});

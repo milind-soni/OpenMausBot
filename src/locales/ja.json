@@ -1,6 +1,6 @@
 {
   "native.voice.folder": "WhisperKit または Parakeet v3 の Core ML フォルダを使用",
-  "native.voice.missing": "音声入力を停止しました。モデルのフォルダを再接続するか、音声設定で別の認識エンジンを選んでください。",
+  "native.voice.missing": "音声入力を停止しました。設定で詳細モードをオンにしてから、音声設定でモデルフォルダを再接続するか、別の認識エンジンを選んでください。",
   "settings.voice.external": "{engine}（リンク済みフォルダ）",
   "settings.voice.invalidFolder": "アプリのダウンロード先以外にある、必要なファイルが揃った読み取り可能なモデルフォルダを選んでください。",
   "connectedWorkspaces.localTitle": "このコンピューターの環境",

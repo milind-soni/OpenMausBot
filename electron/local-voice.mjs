@@ -180,7 +180,7 @@ export function createLocalVoice({ models, missingModel = () => {}, helper, spee
       const session = this.dictate(win, options);
       if (session) return session;
       newest.delete(win);
-      if (!options?.endpointMs && models.state().external) {
+      if (!options?.endpointMs && models.state().external && !ref()) {
         const info = { code: 2, reason: "missing-local-model" };
         if (typeof win?.transcript === "function") win.end(info);
         else if (!win.isDestroyed()) pageOf(win).send("speech:end", info);

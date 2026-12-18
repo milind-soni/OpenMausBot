@@ -1,6 +1,6 @@
 {
   "native.voice.folder": "Usar pasta do WhisperKit ou Parakeet v3 (Core ML)",
-  "native.voice.missing": "Ditado interrompido. Reconecte a pasta do modelo ou escolha outro reconhecedor nas configurações de voz.",
+  "native.voice.missing": "Ditado interrompido. Ative o modo avançado nas configurações. Depois abra Voz para reconectar a pasta do modelo ou escolher outro mecanismo de reconhecimento.",
   "settings.voice.external": "{engine} (pasta vinculada)",
   "settings.voice.invalidFolder": "Escolha uma pasta de modelo completa e legível fora dos downloads do aplicativo.",
   "chat.draftBlock.title": "Rascunho",

@@ -78,7 +78,7 @@ export function useComposerDictation({ draftId, text, onText }: {
       active = false;
       setRecording(false);
       if (code === 2) {
-        setSpeechError(t("composer.dictation.macOnly"));
+        setSpeechError(t(reason === "missing-local-model" ? "native.voice.missing" : "composer.dictation.macOnly"));
       } else if (code === 1) {
         // A refused permission comes with a way to the pane that grants it.
         setSpeechError(message ?? (reason === "speech-not-authorized" ? withOpenSettings(t("composer.dictation.permission"), "speech")
