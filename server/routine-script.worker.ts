@@ -63,7 +63,7 @@ async function run(start: WorkerStart): Promise<void> {
     limits: { timeoutMs: start.timeoutMs + 1_000, maxOutputBytes: start.resultBytes },
     globals: () => scriptGlobals({ uses: start.uses, tools: carried }, abort.signal),
   });
-  const bindings: Record<string, RoutineScriptJson> = { state: start.state, now: start.now, runs: start.runs, args: start.args ?? null };
+  const bindings: Record<string, RoutineScriptJson> = { state: start.state, now: start.now, runs: start.runs, args: start.args ?? null, event: start.event ?? null };
   let end: WorkerEnd;
   try {
     const outcome = await runtime.execute(start.code, { signal: abort.signal, bindings: { ...bindings, input: bindings } as Record<string, Json> });
