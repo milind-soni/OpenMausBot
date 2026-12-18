@@ -82,13 +82,13 @@ export const FINAL_ACTIONS: Readonly<Record<string, LanguageWords>> = {
     "ذخیره نشود", "ذخیره نکردن", "خرید", "بخر", "پرداخت", "تسویه حساب", "ثبت سفارش", "سفارش دهید", "سفارش بده", "رزرو", "اهدا", "کمک مالی", "اشتراک*",
     "انتشار", "منتشر کن", "منتشر شود", "=پست", "پست کن", "پست کردن", "پاسخ", "ثبت نظر", "ارسال نظر", "ثبت", "تأیید", "تایید", "انتقال", "واریز",
     "برداشت", "بارگذاری", "آپلود", "تصویب", "موافقت", "بازنشانی", "ریست", "خاموش کردن", "خاموش کن", "راه اندازی مجدد", "ری استارت"] },
-  nl: { words: ["verzenden", "verzend", "versturen", "verstuur", "opnieuw verzenden", "verwijderen", "verwijder", "definitief verwijderen", "wissen", "wis",
-    "weggooien", "prullenmand legen", "leeg prullenmand", "naar prullenmand", "verplaats naar prullenmand", "niet bewaren", "niet opslaan", "kopen", "koop",
-    "nu kopen", "afrekenen", "bestellen", "bestel", "nu bestellen", "bestelling plaatsen", "plaats bestelling", "betalen", "betaal", "nu betalen", "boeken",
-    "nu boeken", "reserveren", "reserveer", "doneren", "abonneren", "abonneer", "opzeggen", "publiceren", "publiceer", "posten", "plaats bericht",
-    "bericht plaatsen", "delen", "beantwoorden", "antwoorden", "reageren", "indienen", "dien in", "bevestigen", "bevestig", "overmaken", "maak over",
-    "overboeken", "geld opnemen", "uploaden", "goedkeuren", "keur goed", "deïnstalleren", "de-installeren", "resetten", "opnieuw instellen", "uitschakelen",
-    "afsluiten", "opnieuw opstarten", "herstarten"] },
+  nl: { words: ["verzenden", "verzend", "versturen", "verstuur", "opnieuw verzenden", "verwijderen", "verwijder", "definitief verwijderen", "=wissen", "wis",
+    "weggooien", "prullenmand legen", "leeg prullenmand", "naar prullenmand", "verplaats naar prullenmand", "niet bewaren", "niet opslaan", "kopen", "=koop",
+    "nu kopen", "afrekenen", "bestellen", "bestel", "nu bestellen", "bestelling plaatsen", "plaats bestelling", "betalen", "betaal", "nu betalen", "=boeken",
+    "nu boeken", "reserveren", "reserveer", "doneren", "abonneren", "abonneer", "opzeggen", "publiceren", "publiceer", "=posten", "plaats bericht",
+    "bericht plaatsen", "delen", "beantwoorden", "=antwoorden", "reageren", "indienen", "dien in", "bevestigen", "bevestig", "overmaken", "maak over",
+    "overboeken", "geld opnemen", "uploaden", "goedkeuren", "keur goed", "deïnstalleren", "de-installeren", "resetten", "opnieuw instellen", "computer uitschakelen",
+    "computer afsluiten", "systeem afsluiten", "opnieuw opstarten", "herstarten"] },
 };
 
 /** Security invariant: a field labelled with one of these holds a secret, and a step on it is never saved. */
