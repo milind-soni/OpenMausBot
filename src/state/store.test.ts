@@ -3368,6 +3368,58 @@ describe("restoring the open conversation", () => {
       expect(seen.notice).toEqual(current);
     });
 
+    it("acknowledges a room steer whose line already joined a turn", async () => {
+      const { stream } = await boot();
+      stream.send(hello());
+      await settle();
+      flushSync(() => dispatch({ type: "select", id: "room-1" }));
+      vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({ ok: true, joined: true, threadId: "room-thread" }))));
+      const settled = vi.fn();
+      flushSync(() => dispatch({ type: "steerGroupQueued", groupId: "room-1", queueId: "q-drained", onSettled: settled }));
+      await settle();
+      expect(settled).toHaveBeenCalledOnce();
+      expect(seen.notice).toMatchObject({ kind: "note", threadId: "room-thread", text: expect.stringContaining("already joined a turn") });
+      flushSync(() => dispatch({ type: "notice", notice: null }));
+      vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({ ok: true, threadId: "room-thread" }))));
+      const restarted = vi.fn();
+      flushSync(() => dispatch({ type: "steerGroupQueued", groupId: "room-1", queueId: "q-started", onSettled: restarted }));
+      await settle();
+      expect(restarted).toHaveBeenCalledOnce();
+      expect(seen.notice).toBeNull();
+    });
+
+    it("shows notices for the side-panel thread and clears them when that panel leaves", async () => {
+      const { stream } = await boot();
+      stream.send(hello());
+      await settle();
+      flushSync(() => dispatch({ type: "select", id: "room-1" }));
+      vi.stubGlobal("fetch", (path: string) => Promise.resolve(new Response(JSON.stringify(
+        path.includes("/messages?") ? { messages: [], activeLeafId: null, hasMore: false } : {},
+      ))));
+      flushSync(() => dispatch({ type: "openForkPanel", kind: "group", ownerId: "room-1", threadId: "panel-thread" }));
+      await settle();
+      flushSync(() => dispatch({ type: "notice", notice: { kind: "note", botName: null, text: "panel note", threadId: "panel-thread" } }));
+      expect(seen.notice).toMatchObject({ text: "panel note", threadId: "panel-thread" });
+      flushSync(() => dispatch({ type: "openForkPanel", kind: "group", ownerId: "room-1", threadId: "other-panel-thread" }));
+      expect(seen.notice).toBeNull();
+      flushSync(() => dispatch({ type: "notice", notice: { kind: "note", botName: null, text: "other panel note", threadId: "other-panel-thread" } }));
+      expect(seen.notice?.threadId).toBe("other-panel-thread");
+      flushSync(() => dispatch({ type: "closeForkPanel" }));
+      expect(seen.notice).toBeNull();
+      flushSync(() => dispatch({ type: "notice", notice: { kind: "note", botName: null, text: "hidden panel note", threadId: "panel-thread" } }));
+      expect(seen.notice).toBeNull();
+      flushSync(() => dispatch({ type: "notice", notice: { kind: "note", botName: null, text: "main thread note", threadId: "room-thread" } }));
+      expect(seen.notice?.threadId).toBe("room-thread");
+      flushSync(() => dispatch({ type: "select", id: "unknown" }));
+      expect(seen.notice).toBeNull();
+      flushSync(() => dispatch({ type: "openForkPanel", kind: "group", ownerId: "room-1", threadId: "panel-thread" }));
+      await settle();
+      flushSync(() => dispatch({ type: "notice", notice: { kind: "note", botName: null, text: "panel note without main thread", threadId: "panel-thread" } }));
+      expect(seen.notice?.threadId).toBe("panel-thread");
+      flushSync(() => dispatch({ type: "closeForkPanel" }));
+      expect(seen.notice).toBeNull();
+    });
+
     it("the provider restores the conversation remembered on this device", async () => {
       const { stored, stream } = await boot({ [LAST_CONVERSATION_KEY]: "room-1" });
       stream.send(hello());

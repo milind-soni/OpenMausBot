@@ -33,6 +33,24 @@ interface ChannelQueueEntry {
 
 const queues = new Map<string, ChannelQueueEntry>();
 const heldQueues = new Map<string, HeldChannelQueue>();
+const unsettledChannelHeads = new Set<string>();
+let unsettledHeadsWarned = false;
+
+/** Retire accepted head rows whose journal deletion failed, retrying on later queue work instead of leaving them in flight. */
+function retireSettledChannelHeads(ids: readonly string[]): void {
+  for (const id of ids) unsettledChannelHeads.add(id);
+  if (unsettledChannelHeads.size === 0) return;
+  try {
+    settleChatFollowups([...unsettledChannelHeads], null);
+    unsettledChannelHeads.clear();
+    unsettledHeadsWarned = false;
+  } catch (error) {
+    if (!unsettledHeadsWarned) {
+      console.warn("channel-queue: could not retire settled head", error);
+      unsettledHeadsWarned = true;
+    }
+  }
+}
 
 function heldQueueKey(groupId: string, threadId: string): string {
   return `${groupId}:${threadId}`;
@@ -41,6 +59,8 @@ function heldQueueKey(groupId: string, threadId: string): string {
 export function restoreChannelMessages(): void {
   queues.clear();
   heldQueues.clear();
+  unsettledChannelHeads.clear();
+  unsettledHeadsWarned = false;
   for (const row of chatFollowups("channel")) {
     if (row.status !== "pending") continue;
     const entry = queues.get(row.threadId) ?? { groupId: row.ownerId, items: [] };
@@ -144,6 +164,8 @@ export interface HeldChannelQueue {
   groupId: string;
   threadId: string;
   items: ChannelQueueItem[];
+  /** The head group handed to the engine; a concurrent steer of any of these lines waits on that steer. */
+  submittedIds?: string[];
   /** Set when a refused steer could not return its words to the live queue; retried without steering again. */
   recovery?: { pendingIds: string[] | null; warned?: boolean };
 }
@@ -162,7 +184,7 @@ export function holdChannelQueue(groupId: string, threadId: string, queueId: str
   return held;
 }
 
-/** An in-flight hold's item, and whether it is the head group a concurrent steer request named. */
+/** An in-flight hold's item, and whether it is in the active steer's submitted prefix (or, before submission, its head). */
 export function heldChannelQueueItem(
   groupId: string,
   threadId: string,
@@ -172,7 +194,8 @@ export function heldChannelQueueItem(
   if (!held) return null;
   const item = held.items.find((candidate) => candidate.id === queueId);
   if (!item) return null;
-  return { item, head: headChannelGroup(held.items)[0]?.id === queueId };
+  const submitted = held.submittedIds ?? [headChannelGroup(held.items)[0]?.id];
+  return { item, head: submitted.includes(queueId) };
 }
 
 /** The head group is now handed to the engine, so a restart must recover it as interrupted rather than replay it. */
@@ -180,7 +203,9 @@ export function beginHeldChannelQueueSteer(
   held: HeldChannelQueue,
   headItems: readonly ChannelQueueItem[] = headChannelGroup(held.items),
 ): void {
-  settleChatFollowups(headItems.map((item) => item.id), "dispatching");
+  const ids = headItems.map((item) => item.id);
+  settleChatFollowups(ids, "dispatching");
+  held.submittedIds = ids;
 }
 
 export function releaseHeldChannelQueue(held: HeldChannelQueue): void {
@@ -213,8 +238,9 @@ export function restoreHeldChannelQueue(
   releaseHeldChannelQueue(held);
 }
 
-/** Retries returning refused words to the live queue after a transient write failure, without steering them again. */
+/** Retries returning refused words to the live queue and retiring settled head rows after transient write failures. */
 export function retryHeldChannelQueueRestores(): void {
+  retireSettledChannelHeads([]);
   for (const held of heldQueues.values()) {
     if (!held.recovery) continue;
     try { restoreHeldChannelQueue(held); }
@@ -250,10 +276,7 @@ export function settleHeldChannelQueueHead(
   const headIds = headItems.map((item) => item.id);
   const idSet = new Set(headIds);
   const rest = held.items.filter((item) => !idSet.has(item.id));
-  let headSettled = false;
   try {
-    settleChatFollowups(headIds, null);
-    headSettled = true;
     if (rest.length === 0) return;
     const existing = queues.get(held.threadId);
     if (existing && existing.groupId !== held.groupId) throw new Error("queued task belongs to another channel");
@@ -263,12 +286,15 @@ export function settleHeldChannelQueueHead(
     });
     delete held.recovery;
   } catch (error) {
-    if (headSettled) {
+    // The head is already in the engine's turn; only the unsubmitted tail returns to recovery.
+    if (rest.length > 0) {
       held.items = rest;
       held.recovery = { pendingIds: null };
+      held.submittedIds = [];
     }
     throw error;
   } finally {
+    retireSettledChannelHeads(headIds);
     releaseHeldChannelQueue(held);
   }
 }

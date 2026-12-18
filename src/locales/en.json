@@ -3821,6 +3821,7 @@
   "composer.queued.roomSteerInterrupted": "This message was preserved after an interrupted turn and may already have run. Review the result before sending it again.",
   "composer.queued.roomSteerPointed": "This message points to a page, so it stayed queued to run as its own turn.",
   "composer.queued.roomSteerUnconfirmed": "This message may have reached the running turn, but delivery could not be confirmed. It was kept in the transcript; review the result before sending it again.",
+  "composer.queued.roomSteerJoined": "This message already joined a turn, so there was nothing left to steer.",
   "composer.queued.groupTurn": "Queued. This bot's room turn runs one at a time; it starts when that finishes.",
   "settings.threads.title": "Parallel threads",
   "settings.threads.subtitle": "Choose how much each bot can work on at once.",

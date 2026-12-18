@@ -12,6 +12,7 @@ import {
   queueChannelMessage,
   queuedChannelMessage,
   releaseHeldChannelQueue,
+  reportedQueueFailure,
   resolveHeldReplyTarget,
   restoreHeldChannelQueue,
   settleHeldChannelQueueHead,
@@ -652,11 +653,23 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
           return json(res, 200, { ok: true, queued: true, threadId: targetThreadId, blockedBy: "ahead" });
         }
         const messages = store.messagesFor(targetThreadId);
-        if (messages.some((message) => message.role === "user" && message.queueId === queueId)) {
-          const preserved = messages.some((message) => message.kind === "activity" && message.queueId === queueId)
+        const storedLine = messages.find((message) => message.role === "user" && message.queueId === queueId);
+        if (storedLine) {
+          if (storedLine.steerUnconfirmed) {
+            return json(res, 200, {
+              ok: true,
+              steered: false,
+              unconfirmed: true,
+              threadId: targetThreadId,
+              messages: [storedLine],
+              queueIds: [queueId],
+            });
+          }
+          const preserved = reportedQueueFailure(messages, queueId)
+            || messages.some((message) => message.kind === "activity" && message.queueId === queueId)
             || chatFollowups("channel").some((row) => row.id === queueId && row.status === "interrupted");
           if (preserved) return json(res, 200, { ok: true, queued: true, threadId: targetThreadId, blockedBy: "interrupted" });
-          return json(res, 200, { ok: true, threadId: targetThreadId });
+          return json(res, 200, { ok: true, joined: true, threadId: targetThreadId });
         }
         return json(res, 404, { error: "no such queued message" });
       }
@@ -776,9 +789,11 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
             queueId: item.id,
             via: item.via,
             steered: true,
+            ...(steered === "indeterminate" ? { steerUnconfirmed: true } : {}),
             sender: item.sender,
           }));
           settleHeldChannelQueueHead(held, steerGroup);
+          if (!groupThreadIsWorking(after.id, targetThreadId)) drainQueuedChannelSends(targetThreadId);
           return json(res, 200, {
             ok: true,
             steered: steered === "steered",

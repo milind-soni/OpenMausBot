@@ -163,6 +163,7 @@ describe("room steer acknowledgement", () => {
       engineSteersImages: () => false,
       speakerOnHandedWork: () => false,
       userName: () => "Alex",
+      groupThreadIsWorking: () => true,
     } as unknown as ChannelRouteDeps)]);
 
     const first = fetch(`${base}/api/groups/${room.id}/queue/${queued.id}/steer`, {
@@ -226,7 +227,7 @@ describe("room steer acknowledgement", () => {
       body: JSON.stringify({ threadId: room.threadId }),
     });
     expect(fromTranscript.status).toBe(200);
-    expect(await fromTranscript.json()).toEqual({ ok: true, threadId: room.threadId });
+    expect(await fromTranscript.json()).toEqual({ ok: true, joined: true, threadId: room.threadId });
 
     settleChatFollowups([failed], null);
   });
@@ -255,6 +256,7 @@ describe("room steer acknowledgement", () => {
       engineSteersImages: () => false,
       speakerOnHandedWork: () => false,
       userName: () => "Alex",
+      groupThreadIsWorking: () => true,
     } as unknown as ChannelRouteDeps)]);
 
     const response = await fetch(`${base}/api/groups/${room.id}/queue/${head.id}/steer`, {
@@ -357,6 +359,7 @@ describe("room steer acknowledgement", () => {
       engineSteersImages: () => false,
       speakerOnHandedWork: () => false,
       userName: () => "Alex",
+      groupThreadIsWorking: () => true,
     } as unknown as ChannelRouteDeps)]);
 
     const response = await fetch(`${base}/api/groups/${room.id}/queue/${queued.id}/steer`, {
@@ -438,5 +441,163 @@ describe("room steer acknowledgement", () => {
     expect(drainedThread).toBe(room.threadId);
     expect(_queuedChannelCount(room.threadId)).toBe(1);
     cancelChannelMessage(room.id, queued.id);
+  });
+
+  it("answers a concurrent steer of any submitted line as pending, and a waiting line as ahead", async () => {
+    const { store, room } = roomFixture();
+    const firstLine = queueChannelMessage(room.id, room.threadId, "first eligible line");
+    const secondLine = queueChannelMessage(room.id, room.threadId, "second eligible line");
+    const tail = queueChannelMessage(room.id, room.threadId, "another person's line", { sender: { name: "Priya" } });
+    let release!: (outcome: SteerOutcome) => void;
+    let started!: () => void;
+    const steerStarted = new Promise<void>((resolve) => { started = resolve; });
+    const steer = (...args: unknown[]): Promise<SteerOutcome> => {
+      void args;
+      started();
+      return new Promise((resolve) => { release = resolve; });
+    };
+    const base = await listen([createChannelRoutes({
+      store,
+      routines: () => null,
+      groupSpeakers: new Map(),
+      runningTurnInstance: () => ({ adapter: { capabilities: { queueing: true }, steer } }),
+      engineSteersImages: () => false,
+      speakerOnHandedWork: () => false,
+      userName: () => "Alex",
+      groupThreadIsWorking: () => true,
+    } as unknown as ChannelRouteDeps)]);
+
+    const firstRequest = fetch(`${base}/api/groups/${room.id}/queue/${firstLine.id}/steer`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ threadId: room.threadId }),
+    });
+    await steerStarted;
+    const second = await fetch(`${base}/api/groups/${room.id}/queue/${secondLine.id}/steer`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ threadId: room.threadId }),
+    });
+    expect(second.status).toBe(200);
+    expect(await second.json()).toEqual({ ok: true, queued: true, threadId: room.threadId, blockedBy: "pending" });
+    const behind = await fetch(`${base}/api/groups/${room.id}/queue/${tail.id}/steer`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ threadId: room.threadId }),
+    });
+    expect(behind.status).toBe(200);
+    expect(await behind.json()).toEqual({ ok: true, queued: true, threadId: room.threadId, blockedBy: "ahead" });
+
+    release("steered");
+    expect(await (await firstRequest).json()).toMatchObject({
+      ok: true, steered: true, threadId: room.threadId, queueIds: [firstLine.id, secondLine.id],
+    });
+    cancelChannelMessage(room.id, tail.id);
+  });
+
+  it("drains the remaining queue after a delivered steer releases its hold", async () => {
+    const { store, room } = roomFixture();
+    const head = queueChannelMessage(room.id, room.threadId, "fold into the turn");
+    const tail = queueChannelMessage(room.id, room.threadId, "waits behind", { sender: { name: "Priya" } });
+    const drained: Array<string | undefined> = [];
+    const steer = async (): Promise<SteerOutcome> => "steered";
+    const base = await listen([createChannelRoutes({
+      store,
+      routines: () => null,
+      groupSpeakers: new Map(),
+      runningTurnInstance: () => ({ adapter: { capabilities: { queueing: true }, steer } }),
+      engineSteersImages: () => false,
+      speakerOnHandedWork: () => false,
+      userName: () => "Alex",
+      groupThreadIsWorking: () => false,
+      drainQueuedChannelSends: (threadId?: string) => {
+        drained.push(threadId);
+        return "started";
+      },
+    } as unknown as ChannelRouteDeps)]);
+
+    const response = await fetch(`${base}/api/groups/${room.id}/queue/${head.id}/steer`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ threadId: room.threadId }),
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      ok: true, steered: true, threadId: room.threadId, queueIds: [head.id],
+    });
+    expect(drained).toEqual([room.threadId]);
+    expect(_queuedChannelCount(room.threadId)).toBe(1);
+    cancelChannelMessage(room.id, tail.id);
+  });
+
+  it("reports a recorded drain start failure when the line is steered again", async () => {
+    const { store, room } = roomFixture();
+    const queueId = "q-start-failure";
+    store.appendMessage(room.threadId, { role: "user", kind: "text", text: "failed to start", queueId });
+    store.appendMessage(room.threadId, {
+      role: "bot", kind: "activity",
+      tool: { name: "queued channel message could not start", ok: false, failedQueueIds: [queueId] },
+    });
+    const base = await listen([createChannelRoutes({
+      store,
+      routines: () => null,
+      groupSpeakers: new Map(),
+      runningTurnInstance: () => undefined,
+      engineSteersImages: () => false,
+      speakerOnHandedWork: () => false,
+      userName: () => "Alex",
+    } as unknown as ChannelRouteDeps)]);
+
+    const response = await fetch(`${base}/api/groups/${room.id}/queue/${queueId}/steer`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ threadId: room.threadId }),
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: true, queued: true, threadId: room.threadId, blockedBy: "interrupted" });
+  });
+
+  it("stores unconfirmed room delivery and reconstructs it on a repeated steer", async () => {
+    const { store, room } = roomFixture();
+    const queued = queueChannelMessage(room.id, room.threadId, "maybe delivered");
+    let calls = 0;
+    const steer = async (): Promise<SteerOutcome> => {
+      calls += 1;
+      return "indeterminate";
+    };
+    const base = await listen([createChannelRoutes({
+      store,
+      routines: () => null,
+      groupSpeakers: new Map(),
+      runningTurnInstance: () => ({ adapter: { capabilities: { queueing: true }, steer } }),
+      engineSteersImages: () => false,
+      speakerOnHandedWork: () => false,
+      userName: () => "Alex",
+      groupThreadIsWorking: () => true,
+    } as unknown as ChannelRouteDeps)]);
+
+    const first = await fetch(`${base}/api/groups/${room.id}/queue/${queued.id}/steer`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ threadId: room.threadId }),
+    });
+    expect(first.status).toBe(200);
+    const firstBody = await first.json() as { messages: Array<{ id: string }> };
+    expect(firstBody).toMatchObject({
+      ok: true, steered: false, unconfirmed: true, threadId: room.threadId, queueIds: [queued.id],
+      messages: [expect.objectContaining({ text: "maybe delivered", steered: true, steerUnconfirmed: true })],
+    });
+
+    const repeat = await fetch(`${base}/api/groups/${room.id}/queue/${queued.id}/steer`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ threadId: room.threadId }),
+    });
+    expect(repeat.status).toBe(200);
+    expect(await repeat.json()).toMatchObject({
+      ok: true, steered: false, unconfirmed: true, threadId: room.threadId, queueIds: [queued.id],
+      messages: [expect.objectContaining({ id: firstBody.messages[0].id, steered: true, steerUnconfirmed: true })],
+    });
+    expect(calls).toBe(1);
   });
 });
