@@ -11660,6 +11660,7 @@
   "native.talk.dictationOff": "Turn on Dictation in System Settings → Keyboard, then try again.",
   "native.talk.unavailable": "Talking couldn't start. Try again.",
   "native.talk.failed": "MausBot couldn't take that · Open chat",
+  "activity.tool.team.automationEvent": "Automation event",
   "activity.tool.team.cancelWait": "Cancel wait",
   "activity.tool.team.deleteTrigger": "Delete trigger",
   "activity.tool.team.listWaits": "List waits",
