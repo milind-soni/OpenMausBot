@@ -299,6 +299,9 @@ describe("a viewer's screencast", () => {
     const { viewer, outputs } = await watch();
     await viewer.input({ type: "takeControl" });
     const stillsBefore = outputs.filter((output) => output.type === "frame" && output.still).length;
+    // watch() already started the screencast (and its first start sends an explicit stop while #casting is false):
+    // only the commands added by the scroll itself count for the tier-change assertions.
+    const sentBeforeScroll = chrome().sent.length;
     await viewer.input({ type: "wheel", x: 100, y: 100, deltaX: 0, deltaY: 300 });
     for (let i = 0; i < 4; i++) {
       chrome().paint(page());
@@ -306,6 +309,8 @@ describe("a viewer's screencast", () => {
     }
     const restarts = chrome().sent.filter((sent) => sent.method === "Page.startScreencast").map((sent) => sent.params);
     expect(restarts).toContainEqual(expect.objectContaining({ quality: 50, maxWidth: 1600, maxHeight: 1000 }));
+    // The tier change reconfigures the running screencast in place: no stop leaves a gap the person sees as a jerk.
+    expect(chrome().sent.slice(sentBeforeScroll).filter((sent) => sent.method === "Page.stopScreencast").length).toBe(0);
     await sleep(SETTLE_MS + 100);
     expect(chrome().sent.filter((sent) => sent.method === "Page.startScreencast").at(-1)?.params).toMatchObject({ quality: 70, maxWidth: 3200 });
     expect(outputs.filter((output) => output.type === "frame" && output.still).length).toBe(stillsBefore + 1);

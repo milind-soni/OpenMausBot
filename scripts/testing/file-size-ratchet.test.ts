@@ -42,6 +42,7 @@ const LINES: Record<string, number> = {
   "server/cli.ts": 1052,
   "server/meetings/meetbot.ts": 1047,
   "server/mcp-oauth.ts": 1022,
+  "server/browser/viewers/core.ts": 1020, // The screencast tier-change reconfigure: one viewer class keeps the CDP frame, input and still paths together.
   "packages/phone-protocol/src/wire.ts": 1002, // The driver wire contract: one shared file keeps every request and reply shape together.
   "electron/data-dir-lease.node-test.mjs": 846, // the data-folder lease's own tests: many platform cases (Windows probes in data-dir-lease-windows.node-test.mjs)
 };
