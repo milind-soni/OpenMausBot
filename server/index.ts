@@ -5918,11 +5918,35 @@ function providerTransitionMessage(provider: RemoteComputerProvider): string {
     : "VPS connection settings are being updated — wait for them to finish";
 }
 
+/** A computer-control hold blocks a provider change only when the held computer comes from the provider being changed:
+ * a hold on the shared desktop, a Local VM or a VPS machine names a computer that keeps working after the Boat account
+ * is gone, so it must not block removing or replacing that account (a person working on a self-hosted desktop could
+ * otherwise never remove it). The held computer is classified by the key the hold names — a team computer's key or a
+ * cloud bot's own key is a Boat machine; the shared desktop and a non-cloud bot's key are not — instead of by whether
+ * some unrelated task of the bot carries a cloud surface. An unassigned team computer has no bot to inherit its
+ * synthetic owner key, so its hold is read from that key directly. */
+function boatComputerHeld(ownerKey: string): boolean {
+  const bot = store.bot(ownerKey);
+  if (!bot) {
+    return teamComputers.list().some((computer) => teamComputerOwner(computer.id) === ownerKey) &&
+      computerControl.snapshot(ownerKey).held;
+  }
+  if (bot.cloudBackend === "vps") return false;
+  const team = inheritedTeamComputer(bot);
+  if (team) return computerControl.snapshot(teamComputerOwner(team.id)).held;
+  return computerControl.snapshot(ownerKey).held && bot.computer === "cloud";
+}
+
 function providerOperationConflict(provider: RemoteComputerProvider): string | null {
   if (provider === "vps" && activeVpsThreads.size > 0) {
     return "stop the active VPS turn before changing the SSH config alias";
   }
-  if (managedBoatOwners().some((owner) => owner.inUse)) {
+  const boatOwnerBusy = (botId: string): boolean => {
+    const bot = store.bot(botId);
+    return Boolean(bot?.busy) || hasDirectDispatch(botId) || activeGroupTurnForBot(botId) !== null ||
+      Boolean(routines?.activeRunForBot(botId)) || activeVpsThreads.has(botId) || boatComputerHeld(botId);
+  };
+  if (managedBoatOwners().some((owner) => boatOwnerBusy(owner.botId))) {
     return `stop active bot work and computer control before changing ${provider === "box" ? "the Boat account" : "the VPS connection"}`;
   }
   if (boatLifecycleBusyBots.size > 0 || computerPreviews.size > 0) {
@@ -13531,7 +13555,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
               const lanes = new Map<string, { botId?: string; threadId?: string; runId?: string }>();
               for (const item of status.inbox) {
                 if (item.deliveredAt !== undefined) continue;
-                lanes.set(`${item.ownerBotId}\u0000${item.ownerThreadId}\u0000${item.ownerRunId}`, {
+                lanes.set(`${item.ownerBotId}^@${item.ownerThreadId}^@${item.ownerRunId}`, {
                   ...(item.ownerBotId !== undefined ? { botId: item.ownerBotId } : {}),
                   ...(item.ownerThreadId !== undefined ? { threadId: item.ownerThreadId } : {}),
                   ...(item.ownerRunId !== undefined ? { runId: item.ownerRunId } : {}),
