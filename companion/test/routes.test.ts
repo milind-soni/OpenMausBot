@@ -44,6 +44,10 @@ describe("what the app may do", () => {
     ["POST", "/api/inbox/line-1/read"],
     ["POST", "/api/inbox/line-1/unread"],
     ["POST", "/api/inbox/line-1/done"],
+    ["GET", "/api/notifications"],
+    ["POST", "/api/notifications/read-all"],
+    ["POST", "/api/notifications/note-1/read"],
+    ["GET", "/api/announcements"],
     ["GET", "/api/config"],
     ["GET", "/api/events"],
     ["GET", "/api/instances"],
@@ -249,6 +253,14 @@ describe("what it may not", () => {
       ["GET", "/api/inbox/line-1/read"],
       ["POST", "/api/inbox/line-1/answer"],
       ["POST", "/api/inbox/%2e%2e/done"],
+    ] as const) expect(ask(method, path)?.status, `${method} ${path}`).toBe(404);
+  });
+
+  it("opens the notification history to reads and read marks, not to clearing it", () => {
+    for (const [method, path] of [
+      ["POST", "/api/notifications/clear"],
+      ["DELETE", "/api/notifications"],
+      ["POST", "/api/announcements"],
     ] as const) expect(ask(method, path)?.status, `${method} ${path}`).toBe(404);
   });
 

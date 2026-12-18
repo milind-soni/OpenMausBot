@@ -335,6 +335,14 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "POST", path: /^\/api\/inbox\/read-all$/ },
   { method: "POST", path: /^\/api\/inbox\/[\w-]+\/(?:read|unread|done)$/ },
 
+  // The notification history and its read marks, as the harness lists them for this viewer. Clearing the history stays on
+  // the computer.
+  { method: "GET", path: /^\/api\/notifications$/ },
+  { method: "POST", path: /^\/api\/notifications\/read-all$/ },
+  { method: "POST", path: /^\/api\/notifications\/[\w-]+\/read$/ },
+  // The project's public announcement cards and release notes; the harness fetches them itself, from a fixed address.
+  { method: "GET", path: /^\/api\/announcements$/ },
+
   // The harness records only the owner's activation; a guest's is answered and
   // dropped.
   { method: "POST", path: /^\/api\/presence\/active$/ },
