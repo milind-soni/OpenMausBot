@@ -5647,7 +5647,6 @@ async function computerCallGate(internalCapability: InternalCapability, signal?:
   const { botId, threadId, generation } = internalCapability;
   const askedAt = Date.now();
   const deadline = askedAt + COMPUTER_CALL_WAIT_MS;
-  let started: AutoVmClaimSlot | undefined;
   let personHeld = false; const owner = { threadId, generation }, person = { held: () => sharedVm.snapshot(botId, threadId).held, lastTake: () => sharedVm.lastTake(botId, threadId) }, tookFrom = since ?? sharedVm.takeSequence();
   for (;;) {
     const snapshot = sharedVm.snapshot(botId, threadId);
@@ -5664,7 +5663,6 @@ async function computerCallGate(internalCapability: InternalCapability, signal?:
       // A rejected lazy claim refuses every screen call for the rest of the generation: never forward onto a desktop this turn never claimed.
       return { held: true, helpOpen: false, blockedReason: lazyClaimFailedText(lazyClaim) };
     } else if (lazyClaim?.lazy && !lazyClaim.claimed) {
-      if (!lazyClaim.begin) started = lazyClaim;
       startAutoVmClaim(autoVmClaims, threadId, generation, call);
       if (lazyClaim.begin && Date.now() < deadline && !signal?.aborted) {
         if (await computerGateAnswers.waitForClaim(lazyClaim.begin, deadline, owner, person, tookFrom, signal)) personHeld = true;
@@ -5682,7 +5680,7 @@ async function computerCallGate(internalCapability: InternalCapability, signal?:
       } else if (personHeld || computerGateAnswers.personCame(owner, person, tookFrom)) {
         return { held: true, helpOpen, blockedReason: CONTROL_HANDED_BACK };
       } else {
-        return signal?.aborted || computerCallExpired(askedAt, Date.now(), deadline, COMPUTER_CALL_ACT_WITHIN_MS, started === lazyClaim ? started : undefined) ? { held: true, helpOpen, blockedReason: computerGateAnswers.waited(owner) } : { held: false, helpOpen };
+        return signal?.aborted || computerCallExpired(askedAt, Date.now(), deadline, COMPUTER_CALL_ACT_WITHIN_MS, lazyClaim) ? { held: true, helpOpen, blockedReason: computerGateAnswers.waited(owner) } : { held: false, helpOpen };
       }
     }
     if (Date.now() >= deadline || signal?.aborted || !internalCapabilityIsActive(internalCapability)) return held;
@@ -7861,12 +7859,20 @@ async function beginTurn(
       const claimAutoLocalVm = async (claimThreadId: string, pinnedTarget?: LocalVmTarget, startup?: AutoVmClaimSlot): Promise<{ target: LocalVmTarget; runtime: Runtime }> => {
         const localVmTarget = pinnedTarget ?? localVmThreadTargets.get(claimThreadId) ?? { ...localVmTargetForThread(bot.id, claimThreadId) };
         await waitForLocalVmUpdate(localVmTarget, claimThreadId, () => directTurnClaimIsCurrent(bot.id, dispatchClaimId, claimThreadId));
-        await bindTurnComputer(resourceOwner, `computer:vm:${localVmTarget.key}`, true);
+        const resource = `computer:vm:${localVmTarget.key}`;
+        await bindTurnComputer(resourceOwner, resource, true);
+        const dropBinding = () => {
+          turnResources.releaseOne(resource, resourceOwner);
+          const binding = turnComputerResources.get(resourceOwner.threadId);
+          if (binding?.owner === resourceOwner && binding.resource === resource) turnComputerResources.delete(resourceOwner.threadId);
+        };
         if (localVmImageBusy || localVmModeChangeBusy || localVmLifecycleBusy.has(localVmTarget.key)) {
+          dropBinding();
           throw new Error("this Local VM is being started, stopped, or replaced — wait for setup to finish");
         }
         // Claim before the first await; the lifecycle route checks synchronously too.
         if (!localVmLeaseFor(localVmTarget).claim(claimThreadId, bot.id, localVmOwnerBusy)) {
+          dropBinding();
           throw new Error("this Local VM is already being used by another turn — wait for that turn to finish");
         }
         if (localVmMode(cfg) === "pool") localVmSeatPool.touch(claimThreadId);
@@ -7878,16 +7884,14 @@ async function beginTurn(
           localVmLeaseFor(localVmTarget).release(claimThreadId);
           if (localVmActiveThreads.get(localVmTarget.key) === claimThreadId) localVmActiveThreads.delete(localVmTarget.key);
           localVmThreadTargets.delete(claimThreadId);
-          const resource = `computer:vm:${localVmTarget.key}`;
-          turnResources.releaseOne(resource, resourceOwner);
-          if (turnComputerResources.get(resourceOwner.threadId)?.resource === resource) turnComputerResources.delete(resourceOwner.threadId);
+          dropBinding();
         };
         let localVm: Awaited<ReturnType<typeof readyLocalVmForTurn>>;
         try {
           const isCurrent = () => activeInternalGenerationByThread.get(claimThreadId) === resourceOwner.generation && !companyShutdown;
-          const readyAt = performance.now();
+          const start = Date.now();
           localVm = await readyLocalVmForTurn(bot.id, localVmTarget, isCurrent, opts?.automationSource === "schedule");
-          if (startup) startup.localVmStartupMs = performance.now() - readyAt;
+          if (startup) startup.localVmStartup = { start, end: Date.now() };
           if (!isCurrent()) throw new DirectTurnSetupCancelled("turn stopped while its Local VM was being prepared");
         } catch (error) {
           dropLease();

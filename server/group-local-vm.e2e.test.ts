@@ -244,7 +244,7 @@ describe("scheduled Auto Local VM", () => {
   beforeAll(() => restartWithScreenshot(false));
   afterAll(() => restartWithScreenshot(true));
 
-  it.each(["stopped", "missing", "start failed"])("defers a scheduled Auto desktop when %s until the first command", async initial => {
+  it.each(["stopped", "missing", "start failed", "image busy"])("defers a scheduled Auto desktop when %s until the first command", async initial => {
     for (const path of [dumpFile, finishFile]) rmSync(path, { force: true });
     const { bot } = await api("POST", "/api/bots", { name: "Scheduled Auto", useDefaults: false, settings: { browser: false } });
     const stopped = initial !== "missing";
@@ -288,6 +288,33 @@ describe("scheduled Auto Local VM", () => {
       expect((await attach(pathToFileURL(encoded).href)).status).toBe(200);
       expect((await attach(pathToFileURL(outside).href)).status).toBe(403);
       expect(actions()).toEqual([]);
+      if (initial === "image busy") {
+        rmSync(stateFile + ".pull", { force: true });
+        vmState({ containers: ["shared"], holdPull: true });
+        const pulling = api("POST", "/api/local-computer/pull", {});
+        try {
+          await until(() => existsSync(stateFile + ".pull"), Boolean);
+          expect((await check(computer(mounted))).blockedReason).toContain("wait for setup to finish");
+        } finally {
+          vmState({ containers: ["shared"] });
+          await pulling;
+        }
+        const { bot: next } = await api("POST", "/api/bots", { name: "Second desktop user" });
+        try {
+          rmSync(dumpFile, { force: true });
+          await api("PATCH", `/api/bots/${next.id}`, { computer: "vm" });
+          await api("POST", `/api/bots/${next.id}/messages`, { text: "Use the desktop" });
+          expect((await check(computer(await dump()))).held).toBe(false);
+          expect((await attach(report)).status).toBe(200);
+        } finally {
+          await api("POST", `/api/bots/${next.id}/interrupt`, {});
+          await idle(next.id);
+          await api("DELETE", `/api/bots/${next.id}`);
+        }
+        writeFileSync(finishFile, "finish");
+        await until(run, row => row?.status === "completed");
+        return;
+      }
       if (initial === "start failed") {
         const exec = () => fetch(base + "/api/internal/vm-exec", { method: "POST", headers, body: JSON.stringify({ command: "pwd" }) });
         expect((await exec()).status).toBe(409);
@@ -302,11 +329,13 @@ describe("scheduled Auto Local VM", () => {
         const pending = fetch(base + "/api/internal/vm-exec", { method: "POST", headers, body: JSON.stringify({ command }) });
         if (initial === "stopped" && command === "pwd") {
           await until(() => existsSync(stateFile + ".booting"), Boolean);
+          const joining = check(computer(mounted));
           const second = label + " second";
           await api("POST", "/api/vault/secrets", { name: second, value: "inert-second", bots: [bot.id] });
           const delivery = await fetch(base + "/api/internal/request-credential", { method: "POST", headers,
             body: JSON.stringify({ fromBotId: bot.id, fromThreadId: started.threadId, label: second, reason: "Fixture only", delivery: "file" }) });
           vmState({ ...JSON.parse(readFileSync(stateFile, "utf8")), booting: false });
+          expect((await joining).held).toBe(false);
           const result = await delivery.json() as { text: string };
           const during = result.text.match(/to the file (.+?)\. Read/)?.[1];
           expect(during && existsSync(during)).toBe(true);

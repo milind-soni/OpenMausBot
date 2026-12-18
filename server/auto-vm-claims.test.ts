@@ -234,11 +234,14 @@ describe("lazyClaimFailedText", () => {
   });
 });
 
-it("excludes only the initiating command's successful desktop startup from its age", () => {
-  const started = { ...slot(async () => {}), claimed: true, localVmStartupMs: 8_000 };
-  expect(computerCallExpired(0, 9_000, 45_000, 5_000, started)).toBe(false);
-  expect(computerCallExpired(0, 9_000, 45_000, 5_000)).toBe(true);
+it("credits each waiting command only for the part of readiness it waited through", () => {
+  const started = { ...slot(async () => {}), claimed: true, localVmStartup: { start: 1_000, end: 9_000 } };
+  expect(computerCallExpired(0, 10_000, 45_000, 5_000, started)).toBe(false);
+  expect(computerCallExpired(2_000, 10_000, 47_000, 5_000, started)).toBe(false);
+  expect(computerCallExpired(2_000, 15_000, 47_000, 5_000, started)).toBe(true);
+  expect(computerCallExpired(10_000, 16_000, 55_000, 5_000, started)).toBe(true);
+  expect(computerCallExpired(0, 10_000, 45_000, 5_000)).toBe(true);
   expect(computerCallExpired(0, 14_000, 45_000, 5_000, started)).toBe(true);
-  expect(computerCallExpired(0, 9_000, 8_500, 5_000, started)).toBe(true);
-  expect(computerCallExpired(0, 9_000, 45_000, 5_000, { ...started, claimed: false })).toBe(true);
+  expect(computerCallExpired(0, 10_000, 8_500, 5_000, started)).toBe(true);
+  expect(computerCallExpired(0, 10_000, 45_000, 5_000, { ...started, claimed: false })).toBe(true);
 });

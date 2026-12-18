@@ -30,7 +30,7 @@ export interface AutoVmClaimSlot {
   lazy?: boolean;
   label?: string;
   localVm?: boolean;
-  localVmStartupMs?: number;
+  localVmStartup?: { start: number; end: number };
   /** A Self-hosted VPS desktop: where vm_exec runs its commands once the claim holds it. */
   vps?: { sshAlias: string; container: string };
   pendingReason?: string;
@@ -135,7 +135,8 @@ export function withinBudget<T>(work: Promise<T>, ms: number, message: string): 
   return Promise.race([work, expired]).finally(() => clearTimeout(timer));
 }
 
-export function computerCallExpired(askedAt: number, now: number, deadline: number, maxAge: number, started?: AutoVmClaimSlot): boolean {
-  const startup = started?.claimed ? started.localVmStartupMs ?? 0 : 0;
+export function computerCallExpired(askedAt: number, now: number, deadline: number, maxAge: number, slot?: AutoVmClaimSlot): boolean {
+  const ready = slot?.claimed && slot.localVmStartup;
+  const startup = ready ? Math.max(0, Math.min(now, ready.end) - Math.max(askedAt, ready.start)) : 0;
   return now > deadline || now - askedAt - startup > maxAge;
 }
