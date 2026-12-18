@@ -316,11 +316,11 @@ describe("scopes", () => {
     expect(clientGroupPatchViolation({ memberIds: [] })).toBe("memberIds");
   });
 
-  it("lets the owner's paired phone rename, mark and re-member a room, never its folder, responder or audience", () => {
+  it("lets the owner's paired phone set a room's members, responder, turns and folder, never widen its audience", () => {
     expect(pairedDeviceGroupPatchViolation({ name: "Ops", unread: false, memberIds: ["ada"] })).toBeNull();
-    expect(pairedDeviceGroupPatchViolation({ name: "Ops", cwd: "/" })).toBe("cwd");
-    expect(pairedDeviceGroupPatchViolation({ defaultResponder: { kind: "everyone" } })).toBe("defaultResponder");
+    expect(pairedDeviceGroupPatchViolation({ name: "Ops", cwd: "/", defaultResponder: { kind: "everyone" }, turnsPerMember: 2 })).toBeNull();
     expect(pairedDeviceGroupPatchViolation({ resetAudience: true })).toBe("resetAudience");
+    expect(pairedDeviceGroupPatchViolation({ audienceFloor: "everyone" })).toBe("audienceFloor");
     expect(pairedDeviceGroupPatchViolation([])).toBe("body");
   });
 

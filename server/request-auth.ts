@@ -748,8 +748,10 @@ export function memberBotCreateViolation(body: Record<string, unknown>): string 
 
 /** Same for a room: name and reading state, never its folder or who answers. */
 const CLIENT_GROUP_PATCH_FIELDS: ReadonlySet<string> = new Set(["name", "bulletin", "unread", "pinnedMessageId", "section", "turnTimeoutMinutes"]);
-/** The owner's paired phone also picks a room's members; its folder, responder and audience floor stay on the host. */
-const PAIRED_DEVICE_GROUP_PATCH_FIELDS: ReadonlySet<string> = new Set([...CLIENT_GROUP_PATCH_FIELDS, "memberIds"]);
+/** The owner's paired phone also sets a room's members, who answers, each one's turns and its working folder, as the
+ * desktop's room panel does; the handler checks each (the folder must exist, the responder must be a member). Widening
+ * the audience floor stays on the host. Phones offer these where the companion says `capabilities.ownerSettings`. */
+const PAIRED_DEVICE_GROUP_PATCH_FIELDS: ReadonlySet<string> = new Set([...CLIENT_GROUP_PATCH_FIELDS, "memberIds", "defaultResponder", "turnsPerMember", "cwd"]);
 const groupPatchViolation = (body: unknown, fields: ReadonlySet<string>): string | null =>
   !body || typeof body !== "object" || Array.isArray(body) ? "body" : Object.keys(body).find((key) => !fields.has(key)) ?? null;
 export const clientGroupPatchViolation = (body: unknown) => groupPatchViolation(body, CLIENT_GROUP_PATCH_FIELDS);

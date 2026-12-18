@@ -412,7 +412,8 @@ export function createProxyHandler(options: ProxyOptions) {
   const endpointsFor = (deviceId: string | null) => {
     const descriptor = options.e2eDescriptor?.(deviceId) ?? null;
     // botSettings: the harness takes the bot access and settings fields of PAIRED_DEVICE_BOT_PATCH_FIELDS from a paired phone; older desktops refuse them.
-    return { ...endpointSnapshot(options), ...(version ? { version } : {}), ...(descriptor ? { e2e: descriptor } : {}), capabilities: { botSettings: 1 } };
+    // ownerSettings: the room fields of PAIRED_DEVICE_GROUP_PATCH_FIELDS.
+    return { ...endpointSnapshot(options), ...(version ? { version } : {}), ...(descriptor ? { e2e: descriptor } : {}), capabilities: { botSettings: 1, ownerSettings: 1 } };
   };
   const handle = function handle(req: IncomingMessage, res: ServerResponse, listener: ProxyListener = "lan"): void {
     const target = requestTarget(req.url);
