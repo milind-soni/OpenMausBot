@@ -2040,6 +2040,22 @@ teammates' skills" under Settings → You and your bots → Limits, and can ask 
 bot to change it (`bots.teammateSkills`). On a Team Cloud the same team admin
 rules apply as for every other server setting.
 
+## Unattended routines
+
+A routine asks again each time it runs. Set `unattendedWork` in `config.json` when it should decide ordinary questions itself and keep one human blocker instead of a new question every run:
+
+```json
+{ "unattendedWork": { "enabled": true, "remindMinutes": 1440 } }
+```
+
+`enabled` defaults to false. Invalid setting values produce a warning in the log. While it is on, a routine that ends on an ordinary question (which folder, which format) posts the work that reply already contains and the decision, and does not ask. A question only a person can answer — a sign-in, a password, a payment, which of their accounts, or access they have to grant such as a host panel — stays one item in the chat. Later runs of the same blocker update that item with how many times it has been seen and when it was last seen, and they still post any other work that same reply already contained. The run has already finished: this does not start another turn to do work it had not done when it stopped to ask. A different blocker is a new item. Short names such as "DB A" and "DB B" stay different items. A trailing question mark, or a filler word such as "again", is the same item. A request for approval or consent is asked as an ordinary question on every run: it is not kept as one item and does not start a retry.
+
+`remindMinutes` is how often that same item may notify again. Leave it out, or set 0, and the same item is not reminded. The maximum is 43200 (30 days). The setting is read when the run reports, so a change applies from the next run without a restart. Turning it off stops new decisions, and a blocker saved while it was on does not resolve or start a retry, including after a restart.
+
+If all 200 tracked blockers are open, a new blocker appears as an ordinary routine question. Existing blockers stay answerable.
+
+Approvals, sign-in cards, credentials and payments are unchanged: nothing here grants them, and another bot cannot answer one or start the retry. A question that asks for approval or consent is left for the person, including when it names a default. When the person answers that one item — a reply to it, a message in a chat that has only that item open, or marking it done — the routine runs once more. A message that does not pick one item does not resolve every open blocker. The same wake does not start a second run. After three retries that actually started, it stops starting new ones. A launch that did not start leaves the retry unused. The retry uses the routine's own bot and approval level.
+
 ## A turn that goes silent
 
 The server stops a turn that has sent it nothing for 20 minutes

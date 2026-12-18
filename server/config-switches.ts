@@ -1,7 +1,8 @@
-// Two config.json settings for a server with many bots, each defaulting to what the server always did:
+// Config.json settings for a server with many bots, each defaulting to what the server always did:
 // `teammateSkills` is whether a Chief of Staff's change to its teammates' skills applies as the approval level allows
 // ("apply"), always waits on the person's card ("ask"), or is refused ("off"); `maxTurnToolCalls` is how many tool calls
-// one turn may make on the engines built on OpenAI-compatible chat. Stored values are read leniently, so a typo here
+// one turn may make on the engines built on OpenAI-compatible chat; `unattendedWork` is the opt-in for routines that
+// decide ordinary questions themselves and keep one human blocker. Stored values are read leniently, so a typo here
 // never sets the whole file aside: it falls back to the default with one log line. Saves are checked strictly.
 import { z } from "zod";
 
@@ -17,11 +18,17 @@ export const MAX_MAX_TURN_TOOL_CALLS = 1000;
 export const TEAMMATE_SKILLS_OFF = "Changing other bots' skills is turned off on this server. Nothing was changed; the person can change a bot's skills in that bot's settings.";
 
 /** As config.json holds them: anything, read by the functions below. */
-export const configSwitchesStoredShape = { teammateSkills: z.unknown().optional(), maxTurnToolCalls: z.unknown().optional() };
+export const configSwitchesStoredShape = { teammateSkills: z.unknown().optional(), maxTurnToolCalls: z.unknown().optional(), unattendedWork: z.unknown().optional() };
+const UNATTENDED_REMIND_MINUTES_MAX = 30 * 24 * 60;
 /** As PUT /api/config takes them; null puts the default back. */
 export const configSwitchesPatchShape = {
   teammateSkills: z.enum(TEAMMATE_SKILLS_MODES).nullable().optional(),
   maxTurnToolCalls: z.number().int().min(MIN_MAX_TURN_TOOL_CALLS).max(MAX_MAX_TURN_TOOL_CALLS).nullable().optional(),
+  unattendedWork: z.object({
+    enabled: z.boolean(),
+    /** Minutes between reminders of the same blocker. Null or omitted: the same blocker is not reminded. 0 is the same. */
+    remindMinutes: z.number().int().min(0).max(UNATTENDED_REMIND_MINUTES_MAX).nullable().optional(),
+  }).strict().nullable().optional(),
 };
 
 const warned = new Set<string>();
@@ -51,4 +58,26 @@ export function maxTurnToolCalls(raw: unknown, warn: (line: string) => void = ()
   const limit = Math.min(MAX_MAX_TURN_TOOL_CALLS, Math.max(MIN_MAX_TURN_TOOL_CALLS, Math.round(raw)));
   if (limit !== raw) warn(`config: maxTurnToolCalls ${shown(raw)} is outside ${MIN_MAX_TURN_TOOL_CALLS}-${MAX_MAX_TURN_TOOL_CALLS}; using ${limit}`);
   return limit;
+}
+
+/** `unattendedWork` in config.json. Off unless `enabled` is true. `remindMinutes` is how often the same blocker may ping again; 0 or omitted does not remind the same blocker. */
+export interface UnattendedWorkSetting { enabled: boolean; remindMinutes?: number }
+
+export function unattendedWorkSetting(raw: unknown, warn: (line: string) => void = () => {}): UnattendedWorkSetting {
+  if (raw === undefined || raw === null) return { enabled: false };
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    warn(`config: unattendedWork ${shown(raw)} is not an object; leaving it off`);
+    return { enabled: false };
+  }
+  const record = raw as { enabled?: unknown; remindMinutes?: unknown };
+  if (record.enabled !== undefined && typeof record.enabled !== "boolean") warn(`config: unattendedWork.enabled ${shown(record.enabled)} is not true or false; leaving it off`);
+  const enabled = record.enabled === true;
+  if (record.remindMinutes === undefined || record.remindMinutes === null) return { enabled };
+  if (typeof record.remindMinutes !== "number" || !Number.isFinite(record.remindMinutes)) {
+    warn(`config: unattendedWork.remindMinutes ${shown(record.remindMinutes)} is not a number; reminders wait for a change`);
+    return { enabled };
+  }
+  const minutes = Math.min(UNATTENDED_REMIND_MINUTES_MAX, Math.max(0, Math.round(record.remindMinutes)));
+  if (minutes !== record.remindMinutes) warn(`config: unattendedWork.remindMinutes must be whole minutes from 0-${UNATTENDED_REMIND_MINUTES_MAX}; using ${minutes} for ${shown(record.remindMinutes)}`);
+  return minutes === 0 ? { enabled } : { enabled, remindMinutes: minutes };
 }

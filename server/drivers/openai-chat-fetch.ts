@@ -1,14 +1,31 @@
 import type { Agent } from "undici";
+import { assertPromptAllowed, type PromptSubmission } from "./prompt-submission.ts";
 
 // Node's fetch (undici 7.29 in Electron 43, 8.9 in Node 26) fails a request after 300 s without response headers
 // or body bytes, whatever its signal allows. A local model sends nothing until its first token.
 export const FETCH_LIMIT_MS = 300_000;
 let unlimitedAgent: Agent | undefined;
 
-export async function fetchPastLimit(url: string, init: RequestInit): Promise<Response> {
+export async function fetchPastLimit(url: string, init: RequestInit, dispatch = (send: () => Promise<Response>) => send()): Promise<Response> {
   const { Agent: UndiciAgent, fetch: fetchWithoutLimits } = (await import("undici")).default;
   unlimitedAgent ??= new UndiciAgent({ headersTimeout: 0, bodyTimeout: 0 });
-  return fetchWithoutLimits(url, { ...init, dispatcher: unlimitedAgent } as Parameters<typeof fetchWithoutLimits>[1]) as unknown as Promise<Response>;
+  return dispatch(() => fetchWithoutLimits(url, { ...init, dispatcher: unlimitedAgent } as Parameters<typeof fetchWithoutLimits>[1]) as unknown as Promise<Response>);
+}
+
+export function fetchChatPrompt(
+  url: string,
+  init: RequestInit & { signal: AbortSignal },
+  timeoutMs: number,
+  submission: PromptSubmission,
+): Promise<Response> {
+  const dispatch = (send: () => Promise<Response>) => {
+    init.signal.throwIfAborted();
+    assertPromptAllowed(submission);
+    const submitted = send();
+    submission.onPromptSubmitted?.();
+    return submitted;
+  };
+  return timeoutMs > FETCH_LIMIT_MS ? fetchPastLimit(url, init, dispatch) : dispatch(() => fetch(url, init));
 }
 
 /** Stop this completion's wait without cancelling model preparation shared with other turns. */

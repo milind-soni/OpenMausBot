@@ -24,6 +24,7 @@ import { peerStatus, peerStatusWords } from "../peer-roster.ts";
 import { conversationLanguage, serverLine } from "../server-lines.ts";
 import type { BotRecord, Message, Store, StoreChange } from "../store.ts";
 import type { Representative, SharedFacts } from "./representative.ts";
+import type { BlockerSettlement } from "../unattended-work.ts";
 import { clip, oneLine } from "./text-clip.ts";
 
 export const PERSON_INBOX_FILE = "person-inbox.json";
@@ -123,6 +124,8 @@ export interface PersonInboxDeps {
   /** A line reached a person's inbox. */
   delivered?(item: Item, delivery: Delivery): void;
   now?: () => number;
+  /** A person pressed Done on a routine's text-only blocker question (`messageId` in its own conversation). */
+  settleBlocker?(messageId: string): BlockerSettlement;
 }
 
 /** A line's wire with the reason of what it now says, or none. */
@@ -426,6 +429,16 @@ export function createPersonInbox(deps: PersonInboxDeps) {
       && !message.inbox && (!message.from || message.from.botId === botId))?.card;
   }
 
+  /** The open text-only blocker questions in a conversation, oldest first. */
+  function openBlockerQuestions(threadId: string) { return store.messagesFor(threadId).filter((message) => message.kind === "text" && message.automation?.needsYou && !message.automation.copyOf && message.unattendedQuestion); }
+
+  /** The open text-only blocker question a copied ask is about, when it is one. */
+  function blockerQuestion(item: Item): Message | undefined {
+    const threadId = item.origin?.threadId, messageId = item.origin?.messageId;
+    const said = threadId && messageId ? store.messagesFor(threadId).find((one) => one.id === messageId) : undefined;
+    return said?.kind === "text" && said.automation?.needsYou && !said.automation.copyOf && said.unattendedQuestion ? said : undefined;
+  }
+
   /** An ask, a failure or a routine's report routed to a person reaches their inbox, and the one notification about it
    * comes from there. Anything else, and an ask in the person's own chat where they are, goes out as it is. */
   function route(notification: Notification, how: { routine?: boolean } = {}): Notification | null {
@@ -437,11 +450,26 @@ export function createPersonInbox(deps: PersonInboxDeps) {
     const own = audienceMember(deps.audienceOf(notification.threadId)) === person;
     if (own && !how.routine && !deps.handedFrom?.(notification.threadId)) return notification;
     const card = notification.kind === "approval" || notification.kind === "question" ? openCard(notification.botId, notification.threadId) : undefined;
-    const copied = card && items.find((item) => item.requestId === card.requestId && item.origin?.threadId === notification.threadId && item.person === person);
+    // A routine's question asks in words, not on a card: its blocker is the open question line, so a reminder updates that line's copy.
+    const blocker = !card && notification.kind === "question"
+      ? openBlockerQuestions(notification.threadId).at(-1)
+      : undefined;
+    const copied = card
+      ? items.find((item) => item.requestId === card.requestId && item.origin?.threadId === notification.threadId && item.person === person)
+      : blocker && items.findLast((item) => item.person === person && item.origin?.threadId === notification.threadId && item.origin.messageId === blocker.id && !item.done && !settled(item));
+    if (copied && blocker) {
+      const text = oneLine(notification.body || notification.title, 400);
+      const posted = line(copied);
+      if (posted) store.patchMessage(copied.threadId, copied.id, { text, ...(posted.inbox ? { inbox: { ...posted.inbox, ...(posted.inbox.origin ? { origin: { ...posted.inbox.origin, messageId: blocker.id } } : {}) } } : {}) });
+      Object.assign(copied, { text, at: now(), seen: false });
+      save();
+      touch(copied.threadId);
+      store.patchTask(copied.botId, copied.threadId, { unread: true });
+    }
     const kind: Item["kind"] = card || notification.kind === "approval" || notification.kind === "question" ? "ask" : result ? "result" : "notice";
     const delivered = copied || deliver(person, {
       kind, from: { name: notification.botName, botId: notification.botId },
-      origin: { botId: notification.botId, threadId: notification.threadId, ...(notification.groupId ? { groupId: notification.groupId } : {}) },
+      origin: { botId: notification.botId, threadId: notification.threadId, ...(notification.groupId ? { groupId: notification.groupId } : {}), ...(blocker ? { messageId: blocker.id } : {}) },
       text: notification.body || notification.title, title: notification.title, notify: notification.kind, ...(card ? { card } : {}), quiet: true,
     });
     if (!delivered) return notification;
@@ -560,6 +588,16 @@ export function createPersonInbox(deps: PersonInboxDeps) {
       const item = items.find((one) => one.person === person && one.id === id);
       if (!item) return "unknown";
       if (item.kind === "ask" && item.requestId) return "an ask";
+      // A routine's question asks in words, not on a card: Done settles its blocker, as outside Team Cloud.
+      const blocker = item.kind === "ask" ? blockerQuestion(item) : undefined;
+      if (blocker) {
+        const outcome = deps.settleBlocker?.(blocker.id);
+        if (outcome === "refused") return "an ask";
+        if (outcome !== "queued" && outcome !== "settled") {
+          const { needsYou: _settled, ...automation } = blocker.automation!;
+          store.patchMessage(item.origin!.threadId, blocker.id, { automation });
+        }
+      }
       if (!item.done) { item.done = true; item.seen = true; save(); touch(item.threadId); }
       return "done";
     },

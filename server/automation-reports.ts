@@ -6,6 +6,7 @@
 // was queued behind a turn, ahead of that queue. A routine that delivers to the brief posts no line: its answer goes to
 // the brief, which reads it as a small JSON result. A run that already posted into a room or another thread said its
 // piece there: its closing words post no second copy here.
+import { approvalModeFor } from "../shared/approval-mode.ts";
 import { liveCardKind } from "../shared/live-approval.ts";
 import type { AutomationLine } from "../shared/routine-run.ts";
 import { ROUTINE_HANDOFF_WAIT } from "../shared/routines.ts";
@@ -13,10 +14,11 @@ import { signInWaits } from "../shared/sign-in-request.ts";
 import { intlLocale } from "./language.ts";
 import { openCardRows } from "./message-db.ts";
 import { needsInputQuestion } from "./runtime-coordinator.ts";
-import type { RoutineManager, RoutineRun } from "./routines.ts";
+import type { Routine, RoutineManager, RoutineRun } from "./routines.ts";
 import { serverLine } from "./server-lines.ts";
 import type { BotRecord, Message, Store } from "./store.ts";
 import { hostTimeZone } from "./turn-clock.ts";
+import type { Considered, UnattendedWork } from "./unattended-work.ts";
 import { AUTHORITY, fromNote, routineWho } from "./provenance-label.ts";
 
 const QUIET = /^[\s*_`"'.!-]*nothing new[\s*_`"'.!-]*$/i;
@@ -25,7 +27,7 @@ const QUIET = /^[\s*_`"'.!-]*nothing new[\s*_`"'.!-]*$/i;
 const QUIET_JSON = /^[\s`]*\{\s*"quiet"\s*:\s*true\s*\}[\s`]*$/;
 const NEEDS_INPUT = /^\s*needs input:\s*/i;
 
-export type RunReply = { quiet: true } | { quiet: false; text: string; question?: string };
+export type RunReply = { quiet: true } | { quiet: false; text: string; question?: string; report?: string };
 
 /** What a run's last reply says to the person. Its last line alone being NOTHING NEW or {"quiet": true} keeps it quiet. */
 export function readRunReply(text: string, attached = false): RunReply {
@@ -35,7 +37,10 @@ export function readRunReply(text: string, attached = false): RunReply {
   const question = needsInputQuestion(text);
   if (question === undefined) return { quiet: false, text: text.trim() };
   const at = lines.findLastIndex((line) => NEEDS_INPUT.test(line));
-  return { quiet: false, text: [...lines.slice(0, at), lines[at]!.replace(NEEDS_INPUT, ""), ...lines.slice(at + 1)].join("\n").trim(), question };
+  return {
+    quiet: false, text: [...lines.slice(0, at), lines[at]!.replace(NEEDS_INPUT, ""), ...lines.slice(at + 1)].join("\n").trim(),
+    question, report: lines.slice(0, at).join("\n").trim(),
+  };
 }
 
 /** A run puts its chat under To review only when the person is needed: it failed or was missed, waits on them (not on teammates), or ended on a question. */
@@ -115,13 +120,17 @@ type Waiting =
 
 export interface AutomationReportDeps {
   store: Pick<Store, "activePath" | "appendMessage" | "bot" | "botByThread" | "messagesFor" | "onChange" | "patchMessage" | "patchTask" | "taskByThread">;
-  routines(): Pick<RoutineManager, "listRuns" | "noteReport" | "runForThread"> | null;
+  routines(): (Pick<RoutineManager, "listRuns" | "noteReport" | "runForThread"> & {
+    routineHeld?(id: string): Pick<Routine, "schedule"> | undefined;
+  }) | null;
   /** A turn runs or settles in this conversation. */
   busy(botId: string, threadId: string): boolean;
   /** After a line this conversation's session did not write: it reaches the next turn. The chat is marked unread here. */
   wrote(bot: BotRecord, threadId: string): void;
   /** `run`: the routine run this notice reports on. */
   notify(kind: "done" | "question", bot: BotRecord, threadId: string, detail: string, run: RoutineRun): void;
+  /** Set only when unattended work is on. */
+  unattended?: UnattendedWork;
   /** A run that delivers to the brief completed: its answer is the brief's to read. */
   brief?(run: RoutineRun, turnId?: string): void;
   /** The language a line in this conversation is written in (server/server-lines.ts); absent, English. */
@@ -133,7 +142,10 @@ export interface AutomationReportDeps {
 
 /** The reply with the app's own line under it, apart from the bot's words. */
 const withNote = (reply: RunReply, note: string | null): RunReply =>
-  !note ? reply : reply.quiet ? { quiet: false, text: note } : { ...reply, text: `${reply.text}\n\n${note}` };
+  !note ? reply : reply.quiet ? { quiet: false, text: note } : {
+    ...reply, text: `${reply.text}\n\n${note}`,
+    ...(reply.report !== undefined ? { report: [reply.report, note].filter(Boolean).join("\n\n") } : {}),
+  };
 
 /** Run `a` came before run `b` of the same automation: scheduled earlier, or for the same time, started earlier. */
 const ranBefore = (a: Pick<RoutineRun, "scheduledFor" | "startedAt">, b: Pick<RoutineRun, "scheduledFor" | "startedAt">) =>
@@ -148,6 +160,7 @@ export function createAutomationReports(deps: AutomationReportDeps) {
   const markable = (run: RoutineRun | null): run is RoutineRun => run?.target === "bot" && (run.status === "running" || run.status === "waiting");
   let resumed = false;
   let flushing = false;
+  const postedReceipts = new Set<string>();
   /** Runs still waiting for their chat whose question a later quiet run of the same automation already answered. */
   const settled = new Set<string>();
 
@@ -308,6 +321,7 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     for (const message of store.messagesFor(threadId)) {
       const line = message.automation;
       if (message.kind !== "text" || !line?.needsYou || line.copyOf || line.routineId !== run.routineId || line.runId === run.id || line.scheduledFor === undefined) continue;
+      if (deps.unattended?.isOpen(message.id)) continue;
       if (!ranBefore({ scheduledFor: line.scheduledFor, startedAt: line.scheduledFor === run.scheduledFor ? startedAt(line.runId) : undefined }, run)) continue;
       const { needsYou: _settled, ...automation } = line;
       store.patchMessage(threadId, message.id, { automation });
@@ -323,6 +337,94 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     }
   };
 
+  const levelOf = (bot: BotRecord, threadId: string) => {
+    const task = store.taskByThread(bot.id, threadId);
+    return approvalModeFor(task && (task.approvalMode !== undefined || task.autoApprove !== undefined) ? task : bot);
+  };
+
+  const clearPostedReceipts = () => {
+    if (!postedReceipts.size) return;
+    try {
+      deps.unattended?.clearReported(postedReceipts);
+      postedReceipts.clear();
+    } catch (error) {
+      console.error("unattended work: could not clear posted receipts", error);
+    }
+  };
+
+  const postUnattended = (run: RoutineRun, target: { bot: BotRecord; threadId: string }, asked: Exclude<Considered, { action: "leave" }>, files: ReturnType<typeof sentWith>, widgets: Message[], writtenReport?: Message, writtenQuestion?: Message, writtenWidget?: Message) => {
+    const copyWidgets = () => {
+      return widgets.map((widget) => store.appendMessage(target.threadId, { role: "bot", kind: "widget", text: widget.text, widget: { ...widget.widget! }, automation: lineOf(run, { copyOf: widget.id }) }));
+    };
+    if (asked.action === "decide") {
+      const posted = store.appendMessage(target.threadId, {
+        role: "bot", kind: "text", text: asked.text, ...(files.length ? { attachments: files } : {}), automation: lineOf(run, {}),
+      });
+      copyWidgets();
+      deps.routines()?.noteReport(run.id, { state: "posted", threadId: target.threadId, messageId: posted.id });
+      deps.wrote(target.bot, target.threadId);
+      deps.notify("done", target.bot, target.threadId, `${run.routineName}: ${asked.text}`, run);
+      return;
+    }
+    const unattendedQuestion = { blockerId: asked.blockerId, notify: asked.action === "post" || (asked.action === "update" && asked.notify) };
+    const settledQuestion = asked.action === "settled" && !asked.report
+      ? writtenQuestion ?? store.messagesFor(target.threadId).find((row) => row.id === asked.messageId)
+      : undefined;
+    const reportFiles = files.filter((file) => !settledQuestion?.attachments?.some((old) => old.path === file.path));
+    const report = writtenReport ?? (asked.report || (asked.action === "settled" && reportFiles.length) ? store.appendMessage(target.threadId, {
+      role: "bot", kind: "text", text: asked.report ?? "", ...(reportFiles.length ? { attachments: reportFiles } : {}), automation: lineOf(run, {}),
+      unattendedQuestion,
+    }) : undefined);
+    const recordReport = (messageId: string | undefined) => {
+      const receipt = deps.routines()?.noteReport(run.id, messageId ? { state: "posted", threadId: target.threadId, messageId } : { state: "quiet" }, true);
+      if (receipt) {
+        postedReceipts.add(run.id);
+        clearPostedReceipts();
+      }
+      if (report?.text) deps.notify("done", target.bot, target.threadId, `${run.routineName}: ${report.text}`, run);
+    };
+    if (asked.action === "settled") {
+      const copies = copyWidgets();
+      const output = report ?? writtenWidget ?? copies[0];
+      if (output) deps.wrote(target.bot, target.threadId);
+      recordReport(output?.id ?? writtenQuestion?.id ?? asked.messageId);
+      return;
+    }
+    let questionId = asked.action === "update" ? asked.messageId : "";
+    const postQuestion = () => {
+      const posted = store.appendMessage(target.threadId, {
+        role: "bot", kind: "text", text: asked.text,
+        ...(files.length && !report ? { attachments: files } : {}),
+        automation: lineOf(run, { needsYou: true, question: asked.text }),
+        unattendedQuestion,
+      });
+      deps.unattended?.attached(asked.blockerId, posted.id);
+      return posted.id;
+    };
+    if (writtenQuestion) {
+      questionId = writtenQuestion.id;
+      deps.unattended?.attached(asked.blockerId, questionId);
+    } else if (asked.action === "update") {
+      const message = store.messagesFor(target.threadId).find((row) => row.id === asked.messageId);
+      if (message?.automation) {
+        const previous = message.attachments ?? [];
+        const attachments = files.filter((file) => !previous.some((old) => old.path === file.path));
+        store.patchMessage(target.threadId, message.id, {
+          text: asked.text, ...(attachments.length && !report ? { attachments: [...previous, ...attachments] } : {}),
+          automation: { ...message.automation, needsYou: true, question: asked.text }, unattendedQuestion,
+        });
+      } else questionId = postQuestion();
+    } else questionId = postQuestion();
+    copyWidgets();
+    deps.wrote(target.bot, target.threadId);
+    store.patchTask(target.bot.id, target.threadId, { unread: true });
+    if (asked.action === "post" || asked.notify) {
+      deps.notify("question", target.bot, target.threadId, `${run.routineName}: ${asked.text}`, { ...run, pushLine: undefined });
+      deps.unattended?.notified(asked.blockerId, run.id);
+    }
+    recordReport(questionId);
+  };
+
   /** False while the chat it goes to is busy. */
   const write = (line: Waiting): boolean => {
     const { run } = line;
@@ -336,10 +438,12 @@ export function createAutomationReports(deps: AutomationReportDeps) {
       writeCopy(line, target);
       return true;
     }
-    const written = store.messagesFor(target.threadId).find((message) =>
+    const messages = store.messagesFor(target.threadId);
+    const resume = deps.unattended?.resumeOccurrence(run.id);
+    const written = messages.find((message) =>
       (message.automation?.runId === run.id && (message.kind === "text" ? !message.automation.copyOf : message.kind === "widget" && message.automation.copyOf))
       || message.routineRun?.runId === run.id);
-    if (written) {
+    if (written && !resume) {
       deps.routines()?.noteReport(run.id, { state: "posted", threadId: target.threadId, messageId: written.id });
       return true;
     }
@@ -348,15 +452,33 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     const said: RunReply = line.kind === "reply" ? withNote(read(run, source), deps.notes?.take(run.id, language) ?? null)
       : withNote({ quiet: false, text: line.detail ? serverLine(language, run.partial ? "server.runs.partlyDoneWhy" : "server.runs.didNotFinishWhy", { detail: line.detail }) : serverLine(language, "server.runs.didNotFinish") }, deps.notes?.take(run.id, language) ?? null);
     const recovered = said.quiet && lastSaidFailed(run, target.threadId);
-    if (said.quiet && !recovered) {
+    if (said.quiet && !recovered && !resume) {
       deps.routines()?.noteReport(run.id, { state: "quiet" });
+      deps.unattended?.touch(run.routineId, run.id, "idle");
       settleAsks(run, target.threadId);
       return true;
     }
-    const reply: Extract<RunReply, { quiet: false }> = said.quiet ? { quiet: false, text: recoveredText(run.routineName, run.finishedAt ?? Date.now(), language) } : said;
+    const reply: Extract<RunReply, { quiet: false }> = said.quiet ? { quiet: false, text: recovered ? recoveredText(run.routineName, run.finishedAt ?? Date.now(), language) : "" } : said;
     const asks = reply.question !== undefined && !settled.has(run.id);
     const files = recovered ? [] : sentWith(run, source);
     const widgets = line.kind === "reply" && !recovered ? widgetsOf(run).filter((widget) => !copyOf(run, target.threadId, widget.id)) : [];
+    if (resume) {
+      const committed = messages.filter((row) => row.automation?.runId === run.id && row.unattendedQuestion?.blockerId === resume.blockerId);
+      const writtenQuestion = committed.find((row) => row.automation?.question);
+      const writtenReport = committed.find((row) => !row.automation?.question);
+      postUnattended(run, target, { ...resume, report: reply.report }, files, widgets, writtenReport, writtenQuestion, written?.kind === "widget" ? written : undefined);
+      return true;
+    }
+    if (asks && reply.question && deps.unattended) {
+      const asked = deps.unattended.consider({
+        routineId: run.routineId, runId: run.id, taskKey: run.taskKey, schedule: deps.routines()?.routineHeld?.(run.routineId)?.schedule, botId: target.bot.id, threadId: target.threadId,
+        approvalMode: levelOf(target.bot, target.threadId), question: reply.question, report: reply.report ?? "", at: Date.now(), kind: "question",
+      }, () => { deps.routines()?.noteReport(run.id, { state: "pending" }, true); });
+      if (asked.action !== "leave") {
+        postUnattended(run, target, asked, files, widgets);
+        return true;
+      }
+    }
     const textless = widgets.length > 0 && !reply.text && !files.length;
     const posted = textless ? undefined : store.appendMessage(target.threadId, {
       role: "bot", kind: "text", text: reply.text,
@@ -381,6 +503,7 @@ export function createAutomationReports(deps: AutomationReportDeps) {
       if (!resumed) {
         resumed = true;
         const runs = manager.listRuns().reverse();
+        if (deps.unattended) for (const run of runs) if (run.report?.state === "posted" || run.report?.state === "quiet") postedReceipts.add(run.id);
         reconcileOptionCopies(runs);
         const retained = new Set(runs.map((run) => run.id));
         settleSkillCopiesWithoutRun({ retained });
@@ -394,6 +517,7 @@ export function createAutomationReports(deps: AutomationReportDeps) {
           if (target) settleOlderHeld(run, target.threadId);
         }
       }
+      clearPostedReceipts();
       for (const [key, line] of waiting) {
         if (!write(line)) continue;
         waiting.delete(key);
@@ -408,7 +532,10 @@ export function createAutomationReports(deps: AutomationReportDeps) {
   };
 
   const hold = (key: string, line: Waiting) => {
-    if (line.kind !== "card") deps.routines()?.noteReport(line.run.id, { state: "pending" });
+    if (line.kind !== "card") {
+      if (line.run.report?.state === "posted") return;
+      deps.routines()?.noteReport(line.run.id, { state: "pending" });
+    }
     waiting.set(key, line);
     flush();
   };
@@ -513,6 +640,7 @@ export function createAutomationReports(deps: AutomationReportDeps) {
         const noted = withNote(reply, deps.notes?.take(run.id, deps.threadLanguage?.(run.threadId)) ?? null);
         if (noted.quiet) {
           deps.routines()?.noteReport(run.id, { state: "quiet" });
+          deps.unattended?.touch(run.routineId, run.id, "idle");
           if (target) settleAsks(run, target.threadId);
         }
         else if (bot) deps.notify("done", bot, run.threadId, noted.text, noted.question === undefined ? run : { ...run, pushLine: undefined });

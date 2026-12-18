@@ -646,11 +646,15 @@ export const MuseCodeDriver: ProviderDriver<MuseConfig> = {
         if (active.finished) return;
         emit({ type: "turn.started", threadId, turnId: active.turnId });
         const effort = museEffort(turn.effort);
+        const refusal = turn.promptRefusal?.();
+        if (refusal) throw new Error(refusal);
         // Notifications may settle the turn before turn/start's answer arrives.
         active.nativeTurnId = host.connection.mintCommandId();
-        await host.connection.command("turn/start", {
+        const submitted = host.connection.command("turn/start", {
           sessionId, input: [{ type: "text", text }, ...images], ...(effort ? { reasoningEffort: effort } : {}),
         }, { commandId: active.nativeTurnId });
+        turn.onPromptSubmitted?.();
+        await submitted;
       } catch (error) {
         failTurn(state, active, error instanceof Error ? error.message : String(error));
       }
@@ -660,6 +664,7 @@ export const MuseCodeDriver: ProviderDriver<MuseConfig> = {
       provider: DRIVER_KIND,
       capabilities: {
         sessionModelSwitch: "in-session",
+        deferredPromptSubmission: true,
         agentsMcp: true,
         customMcp: true,
         computerMcp: true,

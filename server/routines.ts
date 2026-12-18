@@ -18,12 +18,9 @@ import {
   type RoutineComputer, type RoutineHoldCause, type RoutineRunReport, type RoutineRunStatus, type RoutineRunTrigger,
 } from "../shared/routines.ts";
 import type { PartPair, RoutinePart } from "./package-parts.ts";
+import { ROUTINE_DEFERRAL_NOTICE_MS, ROUTINE_SUPERSEDED, routineFailure, supersededBy } from "./routine-execution.ts";
 import {
-  composeExecutionPrompt, continuityCarry, ROUTINE_DEFERRAL_NOTICE_MS, ROUTINE_SUPERSEDED,
-  routineFailure, supersededBy,
-} from "./routine-execution.ts";
-import {
-  dispatchRefusal, engineFacts, nextScheduledRun, recoverRun, requeueOnce, startPrompt, type RefusedRunLine, type RoutineAlert, type RoutineFailureFacts, type RoutineOwnerMark, type RoutineOwnerNotice,
+  dispatchRefusal, engineFacts, nextScheduledRun, recoverRun, requeueOnce, type RefusedRunLine, type RoutineAlert, type RoutineFailureFacts, type RoutineOwnerMark, type RoutineOwnerNotice,
 } from "./routine-recovery.ts";
 import { openAsk, settleAsk, waitingFor, type RoutineRunAsk } from "./routine-waits.ts";
 import { failsLikeLastOutcome, outcomesNewestFirst } from "./routine-outcomes.ts"; import { createRunGate, type RunPreparation } from "./routine-run-gate.ts";
@@ -43,7 +40,9 @@ import type { RoutineScriptInput } from "./routine-script.ts";
 import type { RoutineCheckResult, RoutineChecks } from "./routine-check-types.ts";
 import { lastTick, scriptLostRun, scriptRanFor, scriptResultKept } from "./routine-script-runs.ts";
 import { routineRequestOwnerKey, type RoutineRequestCommit, type RoutineRequestCommitFor, type RoutineRequestOwner, type RoutineRequestReceipt } from "./routine-request-receipt.ts";
-import { applyResultsInput, clearQueuedLent, resolveRoutineResultsThread, routineRunDefinition, type ResultsThreadAllocation } from "./routine-run-definition.ts";
+import { applyResultsInput, clearQueuedLent, matchesRoutineTask, resolveRoutineResultsThread, routineRunDefinition, routineTaskKey, type ResultsThreadAllocation } from "./routine-run-definition.ts";
+import type { UnattendedRetry } from "./unattended-work.ts";
+import { isUnattendedRetry, manualRoutineRuns, notifyRunDispatched, RETRY_UNDELIVERED, startRoutineBotTurn, unattendedRetryRefusal } from "./routine-run-start.ts";
 
 export type { RoutineContextAttachment, RoutineIntervalWindow, RoutineRunStatus, RoutineRunTrigger };
 export { intervalHasRestrictions } from "./routine-intervals.ts";
@@ -106,7 +105,8 @@ export interface RoutineRun extends RoutineLineCodes, RoutineOwnerMark, WakeRetr
   id: string;
   routineId: string;
   routineName: string;
-  prompt?: string;
+  prompt?: string; taskKey?: string;
+  unattendedAnswer?: string; unattendedRetry?: "pending" | "dispatched";
   durationMinutes?: number;
   timeoutMinutes?: number;
   attachments?: RoutineContextAttachment[];
@@ -221,7 +221,7 @@ export interface RoutineManagerOptions {
     prompt: string,
     runOn: RoutineRunOn,
     triggerSource: RoutineRunTrigger,
-    onDispatchError: (message: string) => void, runId: string,
+    onDispatchError: (message: string) => void, runId: string, onDispatched: () => void,
   ) => Promise<void>;
   startGoal?: (
     groupId: string | undefined,
@@ -239,6 +239,7 @@ export interface RoutineManagerOptions {
     outcome?: { status: "stopped" | "limit-reached"; detail: string },
   ) => Promise<void>;
   onRunChanged?: (run: RoutineRun) => void;
+  onRunDispatched?: (runId: string) => void; unattendedRetryRefusal?: (run: RoutineRun) => string | undefined; hasUnattendedReservation?: (id: string) => boolean;
   /** The thread's engine session will resume holding this message, so a second start need not send it again. */ promptSaid?: (threadId: string, prompt: string) => boolean;
   onRunFailed?: (run: RoutineRun, alert?: RoutineAlert | null) => void;
   onRunDeferred?: (run: RoutineRun, alert?: RoutineAlert) => void;
@@ -491,7 +492,7 @@ export class RoutineManager {
     return run ? cloneRun(run) : null;
   }
 
-  noteReport(id: string, report: RoutineRunReport | undefined): RoutineRun | null {
+  noteReport(id: string, report: RoutineRunReport | undefined, durable = false): RoutineRun | null {
     const run = this.runs.find((candidate) => candidate.id === id);
     if (!run) return null;
     const newPost = report?.state === "posted" && !(run.report?.state === "posted" && run.report.messageId === report.messageId);
@@ -503,9 +504,9 @@ export class RoutineManager {
         this.emitRoutine(routine);
       }
     }
-    if (report) run.report = report;
-    else delete run.report;
-    this.saveLater();
+    const before = run.report; run.report = report;
+    try { if (durable) this.save(); else this.saveLater(); }
+    catch (error) { run.report = before; throw error; }
     this.emitRun(run);
     return cloneRun(run);
   }
@@ -698,7 +699,7 @@ export class RoutineManager {
     if (changed) this.saveLater();
   }
 
-  runNow(id: string, request?: RoutineRequestCommitFor<"run_now">): RoutineRun | null {
+  runNow(id: string, request?: RoutineRequestCommitFor<"run_now">, retry?: UnattendedRetry): RoutineRun | null {
     if (this.closing) return null;
     if (request) {
       const receipt = this.matchingRoutineRequestReceipt(request);
@@ -709,18 +710,21 @@ export class RoutineManager {
     }
     const routine = this.routines.find((r) => r.id === id);
     if (!routine) return null;
-    let run!: RoutineRun;
-    const allocations: ResultsThreadAllocation[] = [], others: RoutineRun[] = [];
+    const bots = routineBots(routine);
+    if (retry && (!routine.enabled || runsOnce(routine.schedule) || !matchesRoutineTask(routine, retry.botId, retry.taskKey))) return null;
+    let runs!: [RoutineRun, ...RoutineRun[]];
+    const allocations: ResultsThreadAllocation[] = [];
     const previousDestination = routine.resultsThreadId;
     this.commitMutation(() => {
-      run = this.newRun(routine, this.now(), true, allocations, request?.threadId ?? routine.sourceThreadId); for (const botId of routineBots(routine).slice(1)) others.push(this.newRun(routine, this.now(), true, allocations, undefined, botId));
+      runs = manualRoutineRuns((sourceThreadId, botId) => this.newRun(routine, this.now(), true, allocations, sourceThreadId, botId), request?.threadId ?? routine.sourceThreadId, bots, retry);
+      const [run] = runs;
       if (request) run.sourceThreadId = request.threadId;
       if (request) this.rememberRoutineRequest(request, run.id, this.now());
     }, () => this.discardResultsThreads(allocations));
     if (routine.resultsThreadId !== previousDestination) this.emitRoutine(routine);
-    for (const one of [run, ...others]) this.emitRun(one);
+    for (const run of runs) this.emitRun(run);
     queueMicrotask(() => this.tickInBackground());
-    return cloneRun(run);
+    return cloneRun(runs[0]);
   }
 
   webhookRunReceipt(webhookId: string, deliveryId: string): { id: string } | null {
@@ -1054,11 +1058,9 @@ export class RoutineManager {
         if (this.closing) return; openSaves();
         if (indexed !== this.runs) [indexed, byId] = [this.runs, new Map(this.runs.map((run) => [run.id, run]))];
         const run = byId.get(id);
-        if (!run || run.status !== "queued" || (run.retryAt ?? 0) > now) continue;
+        if (!run || run.status !== "queued" || (run.retryAt ?? 0) > now) continue; const owner = this.routines.find((routine) => routine.id === run.routineId), refusal = unattendedRetryRefusal(run, owner, this.options); if (refusal) { this.failRun(run, refusal); continue; }
         const triggerSource = run.triggerSource ?? (run.manual ? "manual" : "schedule");
-        const definition = triggerSource === "schedule"
-          ? this.routines.find((routine) => routine.id === run.routineId)
-          : undefined;
+        const definition = triggerSource === "schedule" ? owner : undefined;
         if (definition?.schedule.type === "interval") {
           const latest = latestIntervalOccurrence(definition.schedule, now);
           if (latest !== null && latest > run.scheduledFor) {
@@ -1077,12 +1079,12 @@ export class RoutineManager {
             continue;
           }
         }
-        const checked = triggerSource === "webhook" || run.checkKey ? undefined : this.routines.find((routine) => routine.id === run.routineId && codeFirst(routine));
+        const checked = triggerSource !== "webhook" && !run.checkKey && owner && codeFirst(owner) ? owner : undefined;
         if (checked) {
           this.runChecks(checked.id, checkHold(this.runs, checked.id, now, run.id), run.id).catch((error) => console.error(`routines: the checks of ${checked.id} failed`, error));
           continue;
         }
-        const owner = this.routines.find((routine) => routine.id === run.routineId), mine = (other: RoutineRun) => owner ? onLane(other, owner, run.botId) : other.routineId === run.routineId, held = (triggerSource === "schedule" || run.sameConversation) && this.runs.some(other =>
+        const mine = (other: RoutineRun) => owner ? onLane(other, owner, run.botId) : other.routineId === run.routineId, held = (triggerSource === "schedule" || run.sameConversation) && this.runs.some(other =>
           other.id !== run.id && mine(other) && (["running", "waiting"].includes(other.status) || this.options.turnLive?.(other) === true)) ||
           this.runs.some((other) => mine(other) && this.slowStops.holds(other.threadId));
         const state = held ? "busy" : this.targetState(run);
@@ -1141,14 +1143,8 @@ export class RoutineManager {
               run.target, owner?.mentions,
             );
           } else {
-            await this.options.startTurn(
-              run.botId,
-              task.threadId,
-              startPrompt(run, prompt, composeExecutionPrompt({ id: run.routineId, name: run.routineName, trigger: triggerSource, runOn: run.runOn ?? "maus" }, prompt, run.attachments, continuityCarry(run, this.routines, this.runs)), (first) => this.options.promptSaid?.(task.threadId, first) === true),
-              run.runOn ?? "maus",
-              triggerSource,
-              (message) => this.failThread(task.threadId, message, { cause: "refused" }), run.id,
-            );
+            await startRoutineBotTurn(this.options, run, task.threadId, prompt, triggerSource, this.routines, this.runs,
+              (message) => this.failThread(task.threadId, message, { cause: "refused" }), () => notifyRunDispatched(this.options, this.runs.find((one) => one.id === id), () => this.save()));
           }
         } catch (error) {
           this.failThread(task.threadId, error instanceof Error ? error.message : String(error), dispatchRefusal(error));
@@ -1182,6 +1178,7 @@ export class RoutineManager {
     }
     const current = this.routines.find((candidate) => candidate.id === routineId);
     const queued = manual === undefined ? undefined : this.runs.find((run) => run.id === manual && run.status === "queued");
+    const refusal = !this.closing && queued && unattendedRetryRefusal(queued, current, this.options); if (queued && refusal) { if (result.run) hook.release(result.run.key); return this.failRun(queued, refusal); }
     if (ran && (this.closing || !current || (manual !== undefined && !queued) || !scriptResultKept(ran, current, manual !== undefined))) {
       // The script has run, with its side effects: its result is dropped, and it never runs again for this tick.
       if (result.run) hook.release(result.run.key);
@@ -1204,13 +1201,14 @@ export class RoutineManager {
         if (lost) lostRun = this.newRun(current, this.now(), false, allocations);
         if (result.run) {
           run = queued ?? this.newRun(current, this.now(), false, allocations);
-          if (queued) Object.assign(run, routineRunDefinition(current), {
+          if (queued && !isUnattendedRetry(queued, this.options)) Object.assign(run, routineRunDefinition(current), {
+            taskKey: routineTaskKey(current),
             timeoutMinutes: current.timeoutMinutes,
             resultsThreadId: resolveRoutineResultsThread(current, this.options.resolveResultsThread, allocations, this.now(), run.sourceThreadId),
           });
           if (run.timeoutMinutes === undefined) delete run.timeoutMinutes;
           Object.assign(run, { prompt: result.run.prompt, checkKey: result.run.key });
-        } else if (queued && !result.trouble) {
+        } else if (queued && !result.trouble && !isUnattendedRetry(queued, this.options)) {
           Object.assign(queued, { status: "completed", ...(result.quiet ?? nothingNewLine(current, result.read, hold !== undefined)), report: { state: "quiet" }, finishedAt: this.now() } satisfies Partial<RoutineRun>);
         }
       }, () => this.discardResultsThreads(allocations));
@@ -1219,7 +1217,7 @@ export class RoutineManager {
       return console.error(`routines: could not save the checks of ${routineId}`, error);
     }
     this.emitRoutine(current);
-    if (queued && !result.run && result.trouble) this.failRun(queued, result.trouble);
+    if (queued && !result.run && (result.trouble || isUnattendedRetry(queued, this.options))) this.failRun(queued, result.trouble || RETRY_UNDELIVERED);
     else if (run ?? queued) this.emitRun((run ?? queued)!);
     if (lostRun && lost) this.failRun(lostRun, lost.line, lost.status);
     if (run) queueMicrotask(() => this.tickInBackground());
@@ -1236,14 +1234,14 @@ export class RoutineManager {
     }
     const queued = manual === undefined ? undefined : this.runs.find((run) => run.id === manual && run.status === "queued");
     if (!queued) return;
-    if ("failed" in why) return this.failRun(queued, why.failed);
+    if ("failed" in why || isUnattendedRetry(queued, this.options)) return this.failRun(queued, "failed" in why ? why.failed : RETRY_UNDELIVERED);
     const line = { output: routineLine("routines.server.scriptDropped"), outputCode: "routines.server.scriptDropped" as const };
     Object.assign(queued, { status: "completed", ...line, report: { state: "quiet" }, finishedAt: this.now() } satisfies Partial<RoutineRun>);
     this.saveLater();
     this.emitRun(queued);
   }
 
-  handleRuntimeEvent(event: RuntimeEvent): RoutineRun | null {
+  handleRuntimeEvent(event: RuntimeEvent, automationRunId?: string): RoutineRun | null {
     const run = this.runs.find((r) => r.threadId === event.threadId && ["running", "waiting"].includes(r.status));
     if (event.type === "turn.completed") this.slowStops.confirmed(event.threadId); this.watch.seen(event.threadId);
     if (!run || (run.target === "bot" && run.status === "waiting" && !run.asked && this.options.routineTurn?.(event.threadId) === false)) return null;
@@ -1288,6 +1286,7 @@ export class RoutineManager {
       // A reply delivered beside a refusal (a safety-floor block, or the person's no on a card) completes the run, partly done with the step kept in its error line; any other failure still fails it.
       const delivered = !event.ok && event.stopReason === "tool_error" && facts.partial === true && facts.refusedAfterReply === true && Boolean(run.output);
       if (!event.ok && !delivered) { this.settleFailure(run, routineFailure(run.error, event.stopReason), facts); return cloneRun(run); }
+      if (automationRunId === run.id && (event.ok || delivered) && !event.unsent && event.stopReason !== "cancelled" && event.stopReason !== "interrupted") notifyRunDispatched(this.options, run, () => this.save());
       this.failureFacts.delete(run.id);
       const waitsOnTeammates = this.options.hasPendingDelegations?.(event.threadId) === true, handoffRefused = waitsOnTeammates ? null : this.options.refusedHandoff?.(event.threadId);
       if (handoffRefused) { const said = typeof handoffRefused === "string" ? { text: handoffRefused } : handoffRefused; this.failRun(Object.assign(run, { partial: (said.partial !== false && Boolean(run.output)) || undefined }, said.lendingRefused ? { lendingRefused: true as const } : {}), said.text); queueMicrotask(() => this.tickInBackground()); return cloneRun(run); }
@@ -1429,6 +1428,7 @@ export class RoutineManager {
       id: randomUUID(),
       routineId: routine.id,
       ...routineRunDefinition(routine),
+      taskKey: routineTaskKey(routine),
       botId, ...runLane(routine, botId), scheduledFor,
       status: "queued",
       manual,
@@ -1490,7 +1490,7 @@ export class RoutineManager {
   private commitMutation(mutate: () => void, rollback?: () => void): void {
     const before = {
       routines: this.routines.map(cloneRoutine),
-      runs: this.runs.map(cloneRun),
+      runs: this.runs.map((run) => ({ ...cloneRun(run), unattendedAnswer: run.unattendedAnswer })),
       receipts: this.routineRequestReceipts.map((receipt) => ({ ...receipt })),
     };
     try {

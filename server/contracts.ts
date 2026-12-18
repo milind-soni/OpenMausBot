@@ -164,6 +164,10 @@ export interface SendTurnInput {
   ephemeral?: boolean;
   /** Hold the startup ACK until prompt dispatch (Claude: first model activity); a retired transient setup failure or sign-in refusal may reject with TurnNotStartedError. */
   startupRecovery?: boolean;
+  /** A live refusal checked immediately before sending the prompt. A refusal fails the unsent turn. */
+  promptRefusal?: () => string | undefined;
+  /** A driver with deferred prompt submission calls this when it writes the prompt to the provider. */
+  onPromptSubmitted?: () => void;
   /** Given to a driver with `capabilities.engineAdmission`: awaited right before it starts an engine process ("process") or
    * adds this thread's session to the running one whose pid is `joining` ("session"); rejects with TurnNotStartedError when
    * the turn is stopped first. */
@@ -270,6 +274,8 @@ export interface ProviderAdapter {
   readonly provider: DriverKind;
   readonly capabilities: {
     sessionModelSwitch: "in-session" | "unsupported";
+    /** sendTurn can return before the prompt is submitted. */
+    deferredPromptSubmission?: true;
     /** The driver mounts integrations.agents. Every *Mcp flag guards one rule: never tell a bot about tools its driver cannot mount. */
     agentsMcp?: boolean;
     /** The driver mounts isolated computer MCP descriptors. */
