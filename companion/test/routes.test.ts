@@ -85,6 +85,9 @@ describe("what the app may do", () => {
     ["GET", "/api/bots/bot_123/history"],
     ["POST", "/api/bots/bot_123/history/rollback"],
     ["GET", "/api/bots/bot_123/system-prompt"],
+    ["GET", "/api/bots/bot_123/bot-api"],
+    ["POST", "/api/bots/bot_123/bot-api"],
+    ["POST", "/api/bots/bot_123/bot-api/new-key"],
     ["GET", "/api/bots/bot_123/command-allowlist"],
     ["POST", "/api/bots/bot_123/command-allowlist"],
     ["DELETE", "/api/bots/bot_123/command-allowlist/rule_1"],
@@ -403,6 +406,18 @@ describe("what it may not", () => {
     for (const [method, path] of [
       ["POST", "/api/bots/bot_123/system-prompt"],
       ["GET", "/api/bots/bot_123/system-prompt/extra"],
+    ] as Array<[string, string]>) {
+      expect(allowed(method, path), `${method} ${path}`).toBe(false);
+    }
+  });
+
+  it("switches the Bot API and makes a new key, and never makes the key act as the owner", () => {
+    expect(ask("GET", "/api/bots/bot_123/bot-api", false)?.status).toBe(401);
+    for (const [method, path] of [
+      ["POST", "/api/bots/bot_123/bot-api/acts-as-owner"],
+      ["GET", "/api/bots/bot_123/bot-api/new-key"],
+      ["DELETE", "/api/bots/bot_123/bot-api"],
+      ["PATCH", "/api/bots/bot_123/bot-api"],
     ] as Array<[string, string]>) {
       expect(allowed(method, path), `${method} ${path}`).toBe(false);
     }

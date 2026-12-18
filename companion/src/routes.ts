@@ -206,6 +206,11 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/history\/rollback$/ },
   // Read-only: what the model sees, as the desktop's prompt preview shows it.
   { method: "GET", path: /^\/api\/bots\/[\w-]+\/system-prompt$/ },
+  // The Bot API: on, off and a new key. The harness answers with the key once, on the answer that made it, and lets
+  // only someone who can edit the bot change it. Making the key act as the owner stays on the host.
+  { method: "GET", path: /^\/api\/bots\/[\w-]+\/bot-api$/ },
+  { method: "POST", path: /^\/api\/bots\/[\w-]+\/bot-api$/ },
+  { method: "POST", path: /^\/api\/bots\/[\w-]+\/bot-api\/new-key$/ },
   // Read-only: a few requests a bot's new chat offers, written from what the bot is.
   { method: "GET", path: /^\/api\/bots\/[\w-]+\/quick-actions$/ },
   // The bot's Data, read-only: the sheet and tables, a page of rows (a POST

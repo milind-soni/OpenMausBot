@@ -328,6 +328,17 @@ describe("the sidecar in front of an unmodified harness", () => {
     expect(prompt.body.sections.length).toBeGreaterThan(0);
   });
 
+  it("reads a bot's Bot API without a key, and refuses making the key act as the owner", async () => {
+    const { body } = await device("GET", "/api/bots");
+    const api = await device("GET", `/api/bots/${body.bots[0].id}/bot-api`);
+    expect(api.status, JSON.stringify(api.body)).toBe(200);
+    expect(api.body).toMatchObject({ enabled: false, canManage: true });
+    expect(api.body.key).toBeUndefined();
+    const asOwner = await device("POST", `/api/bots/${body.bots[0].id}/bot-api/acts-as-owner`, { body: { enabled: true } });
+    expect(asOwner.status).toBe(404);
+    expect(asOwner.body.error).toMatch(/^no route/);
+  });
+
   it("refuses unauthenticated appearance saves and protected fields without changing the bot", async () => {
     const { body } = await device("GET", "/api/bots");
     const bot = body.bots[0];
