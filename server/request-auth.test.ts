@@ -1205,6 +1205,8 @@ describe("a browser on this machine is not the owner", () => {
     if (!paired.ok) throw new Error(paired.error);
 
     expect(signedIn(remote)).toBe(false);
+    expect(signedIn({ host: "localhost", authorization: "Bearer omp_installation" })).toBe(false);
+    expect(signedIn({ host: "localhost", authorization: "Bearer oms_session" })).toBe(false);
     expect(signedIn({ ...remote, authorization: `Bearer ${paired.token}` })).toBe(true);
     expect(signedIn({ ...remote, authorization: "Bearer omb_sess_not-a-session" })).toBe(false);
     expect(signedIn({ host: "maus.example.test", cookie: `${cookieName}=${paired.token}` })).toBe(true);

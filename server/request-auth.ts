@@ -322,6 +322,9 @@ export function parseCookies(header: string | undefined): Map<string, string> {
   return out;
 }
 
+// Platform credentials must never inherit the local app's ambient owner authority.
+const platformBearer = (token?: string) => token?.startsWith("omp_") || token?.startsWith("oms_");
+
 export function bearerToken(header: string | string[] | undefined): string | undefined {
   const value = headerValue(header);
   if (!value) return undefined;
@@ -844,6 +847,7 @@ export function hasAuthenticatedRequest(
   options: Pick<ResolveOptions, "sessions" | "cookieName" | "loopbackMutationToken" | "companionMutationToken" | "loopbackTrust" | "trustLocalBrowser">,
 ): boolean {
   const bearer = bearerToken(req.headers.authorization);
+  if (platformBearer(bearer)) return false;
   if (bearer?.startsWith("omb_sess_")) {
     const session = options.sessions.authenticate(bearer);
     return Boolean(session && !session.cookieOnly);
@@ -870,6 +874,7 @@ export function resolveRequestAuth(req: IncomingMessage, options: ResolveOptions
 
   // A presented session credential wins over the loopback rule.
   const bearer = bearerToken(req.headers.authorization);
+  if (platformBearer(bearer)) return deny(403, userError("serverError.auth.lacksScope", { scope: "client" }));
   const cookie = parseCookies(headerValue(req.headers.cookie)).get(options.cookieName);
   let purpose: TicketPurpose | null = null;
   if (path === options.streamPath) purpose = "events";

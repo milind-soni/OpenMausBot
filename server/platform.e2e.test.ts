@@ -42,6 +42,10 @@ it("runs the public SDK against two isolated installations and resumes only a sc
     const b = await create("Inventory");
     const backend = a.client;
     const grant = await backend.createSession({ ...context, permissions: ["read", "chat", "cancel"] });
+    for (const token of [a.key, grant.token]) {
+      const response = await fetch(fixture.info.url + "/api/bots", { headers: { authorization: "Bearer " + token } });
+      expect(response.status).toBe(403);
+    }
     const user = createSessionClient({ endpoint: a.endpoint, token: grant.token });
     const another = async (overrides: Partial<typeof context>) => createSessionClient({ endpoint: a.endpoint,
       token: (await backend.createSession({ ...context, ...overrides, permissions: ["read", "chat", "cancel"] })).token });
@@ -126,7 +130,10 @@ it("limits a Team Cloud installation to admins and accepts the installation key 
     expect(enabled.status).toBe(200);
     const key = enabled.body.key;
     expect((await install(member, "rotate")).status).toBe(403);
-    expect((await team.as(key, "GET", "/api/bots")).status).toBe(401);
+    expect(typeof key === "string" && key.startsWith("omp_")).toBe(true);
+    const denied = await team.as(key, "GET", "/api/bots");
+    expect(denied.status).toBe(403);
+    expect(denied.body).not.toHaveProperty("bots");
     const receiver = new URL(team.base);
     receiver.port = String(Number(receiver.port) + 1);
     const endpoint = receiver.origin + "/hooks/platform/v1/" + bot.id;
