@@ -12,6 +12,7 @@ import { augmentedPath } from "../../env-path.ts";
 import { calibrateIdentity, chromeFingerprint, loadOrCalibrateIdentity, type CalibratedIdentity } from "./calibrate.ts";
 import { needsNoSandbox, type ChromeIdentity } from "./identity.ts";
 import { installChromeForTesting, type ChromeForTestingPin, type DownloadProgress } from "./install.ts";
+import { compareVersions, versionOf } from "./profile.ts";
 import { chromeHost, installedGoogleChrome, installedMicrosoftEdge, resolveChromePlan, type ChromeEngine, type ChromeHost, type ChromePlan, type FoundChrome } from "./resolve.ts";
 import { IdentitySidecars } from "./sidecar.ts";
 import { browserLanguage, browserTimeZone, buildWindowsLauncher, languageList, launcherFiles, launcherPath, primaryScreen, windowsLauncherPath, writeLauncher, type LauncherBox, type LauncherSettings, type Screen } from "./wrapper.ts";
@@ -275,6 +276,15 @@ export class ChromeLauncher implements BrowserLaunch {
   }
 
   private async prepareFor(plan: Exclude<ChromePlan, { kind: "legacy" }>): Promise<Ready> {
+    // A separate application keeps the Dock from activating the bot's profile when Chrome starts second.
+    if (this.options.wrapper === false && plan.kind === "chrome" && plan.fallback?.platform === "mac-arm64") {
+      try {
+        return await this.prepareFor({ kind: "download", pin: plan.fallback });
+      } catch (error) {
+        this.log(`browser: separate Chrome for Testing unavailable (${message(error)}); using installed Chrome`);
+        plan = { ...plan, fallback: null };
+      }
+    }
     let chrome = plan.kind === "download" ? await this.download(plan.pin) : plan.chrome;
     let identity: CalibratedIdentity;
     try {
@@ -346,7 +356,7 @@ export class ChromeLauncher implements BrowserLaunch {
   }
 
   /** The Chrome and its identity for OpenMausBot's own driver: found or downloaded once, and read once per version. */
-  async binary(): Promise<{ path: string; identity: ChromeIdentity; product: string; source: FoundChrome["source"] }> {
+  async binary(profileVersion?: string | null): Promise<{ path: string; identity: ChromeIdentity; product: string; source: FoundChrome["source"] }> {
     const plan = this.plan();
     if (plan.kind === "legacy") throw new Error(`no Chrome to run here (${plan.reason})`);
     let timer: NodeJS.Timeout | undefined;
@@ -363,6 +373,11 @@ export class ChromeLauncher implements BrowserLaunch {
     }
     if (state.kind === "failed") throw new Error(`Chrome could not be started (${state.reason}).`, { cause: state.cause });
     if (state.kind !== "ready") throw new Error("Chrome is not ready yet. Try again in a moment.");
+    if (profileVersion && state.chrome.source === "downloaded" && plan.kind === "chrome" && plan.fallback?.platform === "mac-arm64"
+      && compareVersions(versionOf(state.product), profileVersion) < 0) {
+      const identity = await this.identityOf(plan.chrome);
+      return { path: plan.chrome.path, identity: { userAgent: identity.userAgent, userAgentMetadata: identity.userAgentMetadata }, product: identity.product, source: plan.chrome.source };
+    }
     return { path: state.chrome.path, identity: state.identity, product: state.product, source: state.chrome.source };
   }
 
