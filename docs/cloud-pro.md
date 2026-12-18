@@ -2179,8 +2179,10 @@ the last resume (noticed as a jump of the clock, by the tick or by a request).
 its kind as a fixed code by path alone (`events` the page's stream, `version`
 the desktop's version check, `sync`, `lending`, `phone`, `presence`, `session`,
 `pair`, `admin`, `health`, `webhook`, `sign-in`, `api`, `page`) and whether it
-was a background one; `null` otherwise. The Admin counts it for a wake by
-Fly's proxy, to tell which app reaches a sleeping home.
+was a background one; `null` otherwise. A health check that reached the edge
+by address rather than by the home's name (Fly's own machine check, which the
+edge marks for the server and no client can) is never taken for it. The Admin
+counts it for a wake by Fly's proxy, to tell which app reaches a sleeping home.
 
 **`POST /api/cloud/machines/woke`** on the Admin (additive, sent by the home,
 signed with its machine secret over `{"v":1,"wokeAt":<ms>}`, as
