@@ -310,8 +310,9 @@ async function realBotApi(): Promise<{ base: string; key: string; manager: BotAp
   } as unknown as BotApiHostDeps["store"];
   const manager = new BotApiManager({ file: join(dirname(tempFile()), "bot-api.json") });
   const host = createBotApiHost({
-    store, manager, waitMs: 5_000,
+    store, manager, waitMs: 5_000, rootStatus: () => "completed",
     startTurn: async (_botId, prompt, opts) => {
+      opts.onGoalRoot?.(opts.userMessage.id);
       store.appendMessage(opts.threadId, { role: "bot", kind: "text", text: `got ${prompt.includes("ping") ? "ping" : "?"}` } as never);
       opts.onSettled({ ok: true, text: "" });
     },
@@ -324,13 +325,23 @@ async function realBotApi(): Promise<{ base: string; key: string; manager: BotAp
 }
 
 describe("against a real Bot API door", () => {
+  it("rejects a reply from an older server that ignores request_id", async () => {
+    const peer = teammate("https://maus.example.com");
+    const fetch = async () => Response.json({ thread: "t1", reply: "later reply" });
+    expect(await readRemote(peer, "t1", { requestId: "m1", fetch })).toMatchObject({ ok: false, problem: "bad_answer" });
+  });
+
   it("checks the key without starting anything, then sends and gets the reply", async () => {
     const remote = await realBotApi();
     expect(await checkRemote(teammate(remote.base, remote.key))).toEqual({ ok: true });
     expect(await checkRemote(teammate(remote.base))).toMatchObject({ ok: false, problem: "wrong_key", status: 401 });
     expect(remote.manager.status("b1").callCount).toBe(0);
     const sent = await sendToRemote(teammate(remote.base, remote.key), { message: "ping", wait: 5 });
-    expect(sent).toEqual({ ok: true, answer: { reply: "got ping", thread: expect.any(String) } });
+    expect(sent).toEqual({ ok: true, requestId: expect.any(String), answer: { reply: "got ping", thread: expect.any(String) } });
+    if (!sent.ok) throw new Error("Missing first reply");
+    const peer = teammate(remote.base, remote.key);
+    await sendToRemote(peer, { message: "different", thread: sent.answer.thread });
+    expect(await readRemote(peer, sent.answer.thread, { requestId: sent.requestId })).toEqual(sent);
     remote.manager.disable("b1");
     expect(await checkRemote(teammate(remote.base, remote.key))).toMatchObject({ ok: false, problem: "refused", status: 403 });
   });

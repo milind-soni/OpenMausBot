@@ -65,7 +65,7 @@ export interface BotApiHostDeps {
   startTurn(botId: string, text: string, opts: BotApiTurnOptions): Promise<unknown>;
   threadBusy(botId: string, threadId: string): boolean;
   awaitingTeammates?(threadId: string): boolean;
-  rootFailed?(id: string): boolean;
+  rootStatus?(id: string): string | undefined;
   /** Whether a new turn would start now, before anything is written. */
   canStart(botId: string, threadId: string): boolean;
   /** This bot's AI can run a turn with no shell and no tools; one that can't doesn't take a call. */
@@ -106,6 +106,7 @@ function callerWords(error: unknown): string {
   return z.object({ forCaller: z.literal(true), message: z.string() }).safeParse(error).data?.message ?? COULD_NOT_ANSWER;
 }
 
+const REQUEST_HISTORY_LIMIT = 64;
 const COULD_NOT_ANSWER = "The bot could not answer. Open this thread in the app to see why.";
 class StalledOwnerTurn extends Error {
   readonly status = 502;
@@ -167,7 +168,9 @@ function finishedReply(lines: readonly Message[], thread: string): Extract<BotAp
 }
 
 function replySegment(lines: readonly Message[], afterId: string): Message[] {
-  const rest = lines.slice(lines.findIndex((line) => line.id === afterId) + 1);
+  const start = lines.findIndex(line => line.id === afterId);
+  if (start < 0) return [];
+  const rest = lines.slice(start + 1);
   const next = rest.findIndex((line) => line.role === "user");
   return next === -1 ? rest : rest.slice(0, next);
 }
@@ -193,30 +196,30 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     if (set.size) running.set(botId, set); else running.delete(botId);
   };
 
-  /** The thread as the caller sees it now: only what answers the caller's own last message, up to the next thing anyone
-   * else typed there. A person's words and the bot's answers to them stay in the app. */
-  function latestApiReply(threadId: string): Message[] {
-    const lines = deps.store.messagesFor(threadId);
-    const last = lines.findLastIndex((line) => line.role === "user" && line.via === "api");
-    return last < 0 ? [] : replySegment(lines, lines[last]!.id);
+  function outcome(id: string) {
+    const status = deps.rootStatus?.(id);
+    if (status === "completed") return "completed";
+    if (!status || status === "failed" || status === "cancelled") return "failed";
+    return "working";
   }
 
-  const working = (botId: string, threadId: string) => deps.threadBusy(botId, threadId)
-    || (deps.store.taskByThread(botId, threadId)?.botApiAsOwner === true && deps.awaitingTeammates?.(threadId) === true);
-
-  function threadState(botId: string, threadId: string): BotApiReply | null {
-    const after = latestApiReply(threadId);
-    if (pendingCard(after)) return { thread: threadId, status: "needs_approval" };
-    if (working(botId, threadId)) return { thread: threadId, status: "working" };
+  function working(botId: string, threadId: string) {
+    if (deps.threadBusy(botId, threadId)) return true;
     const task = deps.store.taskByThread(botId, threadId);
-    if (task?.botApiAsOwner && task.botApiRoot && deps.rootFailed?.(task.botApiRoot.id)) {
-      const latest = deps.store.messagesFor(threadId).findLast(line => line.role === "user" && line.via === "api");
-      if (latest?.id === task.botApiRoot.messageId) return null;
-    }
-    return finishedReply(after, threadId);
+    if (task?.botApiAsOwner && deps.awaitingTeammates?.(threadId)) return true;
+    return !!task?.botApiRoot && outcome(task.botApiRoot.id) === "working";
   }
 
-  async function runCall(botId: string, call: z.output<typeof callSchema>, turnStarted: () => void, keyAsOwner: boolean): Promise<{ status: number; body: BotApiReply }> {
+  function recordRoot(botId: string, threadId: string, messageId: string) {
+    return (id: string) => {
+      const last = deps.store.taskByThread(botId, threadId)?.botApiRoot;
+      const previous = last ? [{ id: last.id, messageId: last.messageId }, ...(last.previous ?? [])]
+        .filter(entry => entry.messageId !== messageId).slice(0, REQUEST_HISTORY_LIMIT - 1) : [];
+      deps.store.patchTask(botId, threadId, { botApiRoot: { id, messageId, previous } });
+    };
+  }
+
+  async function runCall(botId: string, call: z.output<typeof callSchema>, turnStarted: (messageId: string) => void, keyAsOwner: boolean): Promise<{ status: number; body: BotApiReply }> {
     const store = deps.store;
     let threadId = call.thread;
     // A thread keeps what it was opened as: a fenced one stays fenced whatever the key does now.
@@ -272,9 +275,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     try {
       await deps.startTurn(botId, (owned ? botApiOwnerPrompt(message) : botApiPrompt(message, receivedAt)) + imageLine, {
         threadId, automationSource: "api", unattended: true, userMessage,
-        ...(owned ? { onGoalRoot: (id: string) => {
-          store.patchTask(botId, threadId!, { botApiRoot: { id, messageId: userMessage.id } });
-        } } : {}),
+        onGoalRoot: recordRoot(botId, threadId, userMessage.id),
         onSettled: (outcome) => { settled = outcome; markRunning(botId, threadId!, false); },
         onDispatchError: (message) => { dispatchError = message; markRunning(botId, threadId!, false); },
       });
@@ -286,7 +287,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
       const busy = z.object({ code: z.enum(["thread_busy", "thread_limit"]) }).safeParse(error).success;
       fail(busy ? 409 : 502, busy ? BUSY : COULD_NOT_ANSWER, error instanceof Error ? error.message : String(error));
     }
-    turnStarted();
+    turnStarted(userMessage.id);
     const deadline = Date.now() + (call.wait === undefined ? waitMs : call.wait * 1000);
     for (;;) {
       if (dispatchError !== undefined) fail(502, COULD_NOT_ANSWER, dispatchError);
@@ -323,6 +324,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     try {
       await deps.startTurn(botId, (owned ? botApiOwnerPrompt(words) : botApiPrompt(words, source.at)) + imageLine, {
         threadId, automationSource: "api", unattended: true, userMessage,
+        onGoalRoot: recordRoot(botId, threadId, userMessage.id),
         onSettled: () => markRunning(botId, threadId, false),
         onDispatchError: () => markRunning(botId, threadId, false),
       });
@@ -380,14 +382,26 @@ export function createBotApiHost(deps: BotApiHostDeps) {
         const task = /^[\w-]{1,128}$/.test(threadId) ? deps.store.taskByThread(botId, threadId) : undefined;
         if (!task || task.botApi !== true) { json(res, 404, { error: "no such thread" }); return true; }
         if (task.botApiAsOwner === true && !keyAsOwner) { json(res, 403, { error: NO_LONGER_OWNER }); return true; }
+        const requested = url.searchParams.get("request_id");
+        const messages = deps.store.messagesFor(threadId);
+        const source = messages.findLast(line => line.role === "user" && line.via === "api" && (requested === null || line.id === requested));
+        const latest = task.botApiRoot;
+        const root = latest?.messageId === source?.id ? latest : latest?.previous?.find(entry => entry.messageId === source?.id);
+        if (requested !== null && (!source || !root || url.searchParams.getAll("request_id").length !== 1)) {
+          json(res, 404, { error: "no such request" }); return true;
+        }
+        if (requested !== null) res.setHeader("x-bot-api-request", requested);
+        const lines = source ? replySegment(messages, source.id) : [];
+        const status = root && outcome(root.id);
+        const approval = pendingCard(lines);
+        const busy = status === "working" || ((requested === null || root === latest) && working(botId, threadId));
         if (url.searchParams.has("message_id") || url.searchParams.has("attachment_index")) {
           const message = url.searchParams.get("message_id");
           const rawIndex = url.searchParams.get("attachment_index");
           const index = rawIndex !== null && /^\d{1,3}$/.test(rawIndex) ? Number(rawIndex) : -1;
-          const lines = latestApiReply(threadId);
           const grant = replyAttachments(lines).find(a => a.message === message && a.index === index);
           const attachment = lines.find(line => line.id === message)?.attachments?.[index];
-          if (!grant || !attachment || working(botId, threadId) || pendingCard(lines)) {
+          if (!grant || !attachment || busy || approval || status === "failed") {
             json(res, 404, { error: "no such reply attachment" }); return true;
           }
           try {
@@ -404,9 +418,9 @@ export function createBotApiHost(deps: BotApiHostDeps) {
           }
           return true;
         }
-        const state = threadState(botId, threadId);
-        if (!state) { json(res, 502, { error: COULD_NOT_ANSWER }); return true; }
-        json(res, "reply" in state ? 200 : 202, state);
+        if (approval || busy) json(res, 202, { thread: threadId, status: approval ? "needs_approval" : "working" });
+        else if (status === "failed") json(res, 502, { error: COULD_NOT_ANSWER });
+        else json(res, 200, finishedReply(lines, threadId));
         return true;
       }
       let call: z.output<typeof callSchema>;
@@ -435,12 +449,16 @@ export function createBotApiHost(deps: BotApiHostDeps) {
         return true;
       }
       try {
-        const answer = await runCall(botId, call, release, keyAsOwner);
+        const answer = await runCall(botId, call, messageId => {
+          release();
+          res.setHeader("x-bot-api-request", messageId);
+        }, keyAsOwner);
         manager.record(botId, { outcome: "accepted", statusCode: answer.status, threadId: answer.body.thread, preview: call.message,
           ...(deps.store.taskByThread(botId, answer.body.thread)?.botApiAsOwner ? { asOwner: true as const } : {}),
           reason: "reply" in answer.body ? "Replied" : answer.body.status === "needs_approval" ? "Stopped at an approval" : "Still working" });
         json(res, answer.status, answer.body);
       } catch (error) {
+        if (!manager.authorize(botId, bearerSecret(req)) || (keyAsOwner && !asOwner(botId))) res.removeHeader("x-bot-api-request");
         manager.record(botId, { outcome: "rejected", statusCode: statusOf(error), reason: detailOf(error), preview: call.message });
         const retryAt = z.object({ retryAt: z.number() }).safeParse(error).data?.retryAt;
         if (retryAt !== undefined) res.setHeader("retry-after", String(Math.max(1, Math.ceil((retryAt - Date.now()) / 1000))));

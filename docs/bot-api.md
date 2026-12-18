@@ -66,6 +66,19 @@ Answers:
   check returns `502`. A remote teammate saves the thread from a stalled request
   and checks it without sending the work again.
 
+### Reading a particular reply
+
+Save the `X-Bot-Api-Request` response header with the thread ID from the POST.
+For a delayed reply, use `GET …/messages?thread=<id>&request_id=<header value>`
+with the same key. Include both parameters when downloading a reply attachment.
+Check that the response echoes the same header before using the reply. A read
+without `request_id` follows the latest API message in the conversation.
+
+The thread retains up to 64 request references. An unknown reference returns
+`404`. Failed, cancelled or expired work returns `502`. Pending work returns
+`202`. A remote teammate that cannot verify a delayed reply stops without
+resending the work. Older servers can still return immediate replies.
+
 ## What a call may do
 
 A call starts a normal thread the app shows, marked as sent through the Bot API.

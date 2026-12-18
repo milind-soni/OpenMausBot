@@ -59,7 +59,7 @@ function setup(more: Partial<RemoteHandoffDeps> = {}) {
 const call = (botIds: string[], more: Partial<CoordinateBotsCall> = {}): CoordinateBotsCall => ({ botIds, message: "Check the staging site", rework: false, thread: "standing", reply: "resume", consult: false, ...more });
 const local = vi.fn(async (sent: CoordinateBotsCall) => ({ status: 200, body: { receipts: sent.botIds.map((botId) => ({ botId, outcome: "queued", detail: "sent here" })), message: "Local sent." } }));
 const reply = (text: string, thread = "t-1"): RemoteResult => ({ ok: true, answer: { reply: text, thread } });
-const working = (status: "working" | "needs_approval" = "working", thread = "t-1"): RemoteResult => ({ ok: true, answer: { thread, status } });
+const working = (status: "working" | "needs_approval" = "working", thread = "t-1"): RemoteResult => ({ ok: true, requestId: "m1", answer: { thread, status } });
 
 /** Hands Ada the work and returns her node, as the coordinator would run it. */
 function handed(s: ReturnType<typeof setup>, more: Partial<CoordinateBotsCall> = {}) {
@@ -242,12 +242,26 @@ describe("remote teammate hand-off: the teammate's turn", () => {
     expect(read).toHaveBeenCalledTimes(6);
   });
 
+  it("never guesses which reply a legacy working response meant", async () => {
+    const read = vi.fn(async () => reply("another request"));
+    const s = setup({ send: async () => ({ ok: true, answer: { thread: "t-1", status: "working" } }), read });
+    expect((await run(s, handed(s))).ok).toBe(false);
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("stops polling when the identified request has failed", async () => {
+    const read = vi.fn(async (): Promise<RemoteResult> => ({ ok: false, problem: "failed", terminal: true, status: 502 }));
+    const s = setup({ send: async () => working(), read });
+    expect((await run(s, handed(s))).ok).toBe(false);
+    expect(read).toHaveBeenCalledExactlyOnceWith(expect.anything(), "t-1", expect.objectContaining({ requestId: "m1" }));
+  });
+
   it("saves a stalled POST thread before reading and resumes without another send", async () => {
-    const send = vi.fn(async (): Promise<RemoteResult> => ({ ok: false, problem: "failed", status: 502, recoveryThread: "t-1" }));
+    const send = vi.fn(async (): Promise<RemoteResult> => ({ ok: false, problem: "failed", status: 502, recoveryThread: "t-1", requestId: "m1" }));
     const s = setup({ send, read: async () => { throw new Error("restart"); } });
     const node = handed(s);
     await expect(run(s, node)).rejects.toThrow("restart");
-    expect(JSON.parse(readFileSync(s.deps.file, "utf8")).work[node.id].thread).toBe("t-1");
+    expect(JSON.parse(readFileSync(s.deps.file, "utf8")).work[node.id]).toMatchObject({ thread: "t-1", requestId: "m1" });
     const again = createRemoteHandoff({ ...s.deps, read: async () => reply("Recovered") }).host(innerHost());
     const result = await again.run(node, true, new AbortController().signal, { text: "", note: "", restartNote: "", turn: "rerun" });
     expect(result.text).toContain("Recovered");
