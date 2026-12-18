@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
+import { preload } from "./fixtures/home-preload.mjs";
 
 import { cloudPlanSnapshot } from "./cloud-account.mjs";
 import { installCloudPlanIpc } from "./cloud-plan-ipc.mjs";
@@ -472,21 +473,6 @@ test("the window's IPC: the screen reads and retries, My Cloud's page renews its
   await handlers.get("home:sign-in")({ ...page, cloudPage: "cloud" });
   assert.deepEqual(w.signIns, ["begin", "reopen"], "the sign-in the first click opened in the browser opens again");
 });
-
-const PRELOAD = readFileSync(new URL("./preload.cjs", import.meta.url), "utf8");
-function preload(origin, { home = false, ownHome = false, activation = false, pairedElsewhere = false } = {}) {
-  let bridge; const invoked = [], synced = [], listeners = new Map();
-  vm.runInNewContext(PRELOAD, {
-    process: { platform: "darwin", argv: [`--omb-local-origin=${LOCAL}`, ...(pairedElsewhere ? ["--openmausbot-remote-client"] : ["--omb-company-desktop=1"])] },
-    location: { origin }, navigator: { userActivation: { isActive: activation } }, TextEncoder, localStorage: { getItem: () => null },
-    queueMicrotask,
-    require: () => ({ webUtils: {}, contextBridge: { exposeInMainWorld: (_name, value) => { bridge = value; } },
-      ipcRenderer: { on: (channel, listener) => listeners.set(channel, listener), removeListener() {}, send() {}, sendSync: (channel) => { synced.push(channel); return channel === "home:page" ? home : channel === "own-home:page" ? ownHome : null; },
-        invoke: (...args) => { invoked.push(args); return Promise.resolve(); } } }),
-  });
-  const tell = (channel, ...args) => listeners.get(channel)?.({}, ...args);
-  return { bridge, invoked, synced, tell };
-}
 
 test("My Cloud's page in the app is the Cloud's own page, never a remote client: only a desktop paired to another computer is one", () => {
   assert.equal(preload(CLOUD, { home: true }).bridge.remoteClient, undefined, "a Cloud's own page isn't told it is remote at all");
