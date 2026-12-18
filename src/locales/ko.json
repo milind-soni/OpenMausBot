@@ -2316,6 +2316,7 @@
   "chat.backToMainThread": "내 채팅으로 돌아가기",
   "chat.openProfileAria": "{name}의 프로필 열기",
   "chat.showConversations": "{name}의 대화 보기",
+  "chat.markDone": "완료로 표시",
   "chat.find": "대화에서 찾기",
   "chat.findShortcut": "대화에서 찾기(⌘F)",
   "chat.stop": "중지",
@@ -8855,5 +8856,6 @@
   "point.recording.step.pointHere": "여기를 가리킴",
   "native.point.stopRecording": "중지",
   "point.chip.area": "영역",
+  "handoff.captchaWarning": "사이트에서 접근을 차단하면 다시 시도하지 마세요. 이 네트워크의 다른 기기도 영향을 받을 수 있습니다.",
   "native.menu.pointAt": "무언가 가리키기"
 }

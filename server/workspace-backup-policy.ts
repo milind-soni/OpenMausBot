@@ -72,6 +72,8 @@ export const setAsideRegistryCopy = (name: string): boolean => /^(?:bots\.json\.
 
 export function excludedWorkspaceAuthPath(path: string): boolean {
   if (inSecretFolder(path)) return true;
+  // A portable restore must never replay live deliveries or import worker credentials.
+  if (/^automation-queues\.db(?:-journal|-wal|-shm|\.key)?$/i.test(path)) return true;
   if (/^command-allowlist\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
   // MCP sign-ins, in plain text or sealed under a key only this computer's credential store holds, and the copies set
   // aside: a sealed file another key wrote, a plain file that did not parse.
@@ -85,8 +87,8 @@ export function excludedWorkspaceAuthPath(path: string): boolean {
   if (/^(?:logins\.json\.enc|member-secrets\.json\.enc|logins-key|webhook-key|grok-connector-key)(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
   // A mailbox's sealed store and the key beside it: together they would restore its passwords in the clear.
   if (legacyMailboxCredentialPath(path)) return true;
-  // The iCloud Calendar sign-in's sealed store and the key beside it, for the same reason: its app-specific password.
-  if (/^(?:icloud-calendar\.json\.enc|icloud-calendar-key)(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path.toLowerCase())) return true;
+  // Restoring the sealed stores alongside their keys would copy the calendar password and Telegram token.
+  if (/^(?:icloud-calendar\.json\.enc|icloud-calendar-key|telegram\.json\.enc|telegram-key)(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path.toLowerCase())) return true;
   // A Cloud home's connected-apps installation: its connected accounts belong to it, so a copy would share them.
   if (/^connected-apps-installation\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
   // A Team Cloud's kept rules: a restored Cloud asks the Admin for the ones in force now.
@@ -95,8 +97,8 @@ export function excludedWorkspaceAuthPath(path: string): boolean {
   if (/^people-connections(?:\/|$)/.test(path)) return true;
   // GitHub sign-ins (github/sign-in.ts): each holds its token in plain text for GitHub CLI, and stays on this server.
   if (/^github(?:\/|$)/.test(path)) return true;
-  // Host folder access is granted on this computer only.
-  if (/^vm-homes\/[a-f0-9]{64}\.folders\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/i.test(path)) return true;
+  // Host folder grants and desktop deletion records are valid on this computer only.
+  if (/^vm-homes\/[a-f0-9]{64}\.(?:folders\.json|cleanup-(?:pending|committed))(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/i.test(path)) return true;
   // A dated copy of the settings file, and the copy of one that could not be understood: they hold the credentials
   // the settings file holds, so they never leave the computer they were taken on.
   if (/^config\.json\.(?:bak\.\d{8}-\d{6}(?:-\d+)?|unreadable-[0-9a-f]{12})(?:\.\d+\.[0-9a-f-]+\.tmp)?$/.test(path)) return true;
