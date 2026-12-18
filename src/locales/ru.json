@@ -2198,6 +2198,7 @@
   "chat.backToMainThread": "Назад к вашему чату",
   "chat.openProfileAria": "Открыть профиль {name}",
   "chat.showConversations": "Показать беседы {name}",
+  "chat.markDone": "Отметить как выполненное",
   "chat.find": "Найти в беседе",
   "chat.findShortcut": "Найти в беседе (⌘F)",
   "chat.stop": "Стоп",
@@ -3461,6 +3462,7 @@
   "decider.test.slow": "Эта модель медленнее 1,5 с, которые допускаются на решение в комнате, поэтому комнаты будут переключаться на ведущего. Возьмите модель побыстрее.",
   "keys.vps.descLink": "руководство по настройке",
   "usage.title": "Использование",
+  "planUsage.claudeExpired": "Срок доступа к Claude истёк. Откройте Claude Code и снова обновите данные об использовании.",
   "planUsage.title": "Израсходовано по плану",
   "planUsage.subtitle": "Оставшийся лимит на каждом подключённом провайдере: 5-часовые и недельные окна, если они есть у этого плана.",
   "planUsage.creditsAvailable": "Есть доступные кредиты",
@@ -8387,5 +8389,6 @@
   "point.recording.step.pointHere": "Указано сюда",
   "native.point.stopRecording": "Остановить",
   "point.chip.area": "Область",
+  "handoff.captchaWarning": "Если сайт заблокировал доступ, не повторяйте попытку. Блокировка может затронуть и другие устройства в этой сети.",
   "native.menu.pointAt": "Указать на что-то"
 }

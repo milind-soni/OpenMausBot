@@ -1194,6 +1194,7 @@
   "chat.openProfile": "Agentenprofil öffnen",
   "chat.openProfileAria": "Profil von {name} öffnen",
   "chat.showConversations": "Unterhaltungen mit {name} anzeigen",
+  "chat.markDone": "Als erledigt markieren",
   "chat.find": "In der Unterhaltung suchen",
   "chat.findShortcut": "In der Unterhaltung suchen (⌘F)",
   "chat.stop": "Stopp",
@@ -3266,6 +3267,7 @@
   "model.fallback.add": "Ersatz-KI hinzufügen",
   "model.fallback.uses": "Werden der Reihe nach genutzt, ohne weitere Einstellung, wenn die KI dieses Bots ihr Nutzungslimit erreicht hat oder der Anbieter belegt, dass eine Anfrage nie gestartet ist. Arbeit, die schon gelaufen sein könnte, wird nicht wiederholt. Nur dieser Thread wechselt; Bot-Standards und andere Threads bleiben unverändert. Beim Ersatzanbieter können Kosten anfallen.",
   "settings.recovery.ownBackups": "Bots mit eigenen Ersatzmodellen (Modell → Ersatzmodelle für diesen Bot) nutzen stattdessen diese, ob das hier an ist oder nicht.",
+  "planUsage.claudeExpired": "Der Zugriff auf Claude ist abgelaufen. Öffne Claude Code und aktualisiere dann die Nutzung erneut.",
   "planUsage.creditsAvailable": "Guthaben verfügbar",
   "planUsage.fiveHour": "5 Stunden",
   "planUsage.weekly": "Wöchentlich",
@@ -5545,5 +5547,6 @@
   "point.recording.step.pointHere": "Hierhin gezeigt",
   "native.point.stopRecording": "Stopp",
   "point.chip.area": "Ein Bereich",
+  "handoff.captchaWarning": "Wenn die Website den Zugriff sperrt, versuche es nicht erneut. Auch andere Geräte in diesem Netzwerk können betroffen sein.",
   "native.menu.pointAt": "Auf etwas zeigen"
 }

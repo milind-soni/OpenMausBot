@@ -2165,6 +2165,7 @@
   "chat.openProfile": "Otwórz profil agenta",
   "chat.backToMainThread": "Wróć do swojego czatu",
   "chat.openProfileAria": "Otwórz profil: {name}",
+  "chat.markDone": "Oznacz jako ukończone",
   "chat.find": "Szukaj w rozmowie",
   "chat.findShortcut": "Szukaj w rozmowie (⌘F)",
   "chat.stop": "Zatrzymaj",
@@ -3420,6 +3421,7 @@
   "decider.test.slow": "To jest wolniejsze niż 1,5 s potrzebne na decyzję w pokoju, więc pokoje wrócą do lidera. Wypróbuj szybszy model.",
   "keys.vps.descLink": "przewodnik konfiguracji",
   "usage.title": "Wykorzystanie",
+  "planUsage.claudeExpired": "Dostęp do Claude wygasł. Otwórz Claude Code i ponownie odśwież dane użycia.",
   "planUsage.title": "Wykorzystanie planu",
   "planUsage.subtitle": "Pozostały limit u każdego zalogowanego dostawcy. Okna 5-godzinne i tygodniowe, jeśli plan je ma.",
   "planUsage.creditsAvailable": "Dostępne kredyty",
@@ -8336,5 +8338,6 @@
   "point.recording.step.pointHere": "Wskazano tutaj",
   "native.point.stopRecording": "Zatrzymaj",
   "point.chip.area": "Obszar",
+  "handoff.captchaWarning": "Jeśli witryna zablokuje dostęp, nie próbuj ponownie. Blokada może też dotyczyć innych urządzeń w tej sieci.",
   "native.menu.pointAt": "Wskaż coś"
 }

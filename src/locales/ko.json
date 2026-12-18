@@ -2316,6 +2316,7 @@
   "chat.backToMainThread": "내 채팅으로 돌아가기",
   "chat.openProfileAria": "{name}의 프로필 열기",
   "chat.showConversations": "{name}의 대화 보기",
+  "chat.markDone": "완료로 표시",
   "chat.find": "대화에서 찾기",
   "chat.findShortcut": "대화에서 찾기(⌘F)",
   "chat.stop": "중지",
@@ -3678,6 +3679,7 @@
   "decider.test.slow": "대화방 판단에 허용되는 1.5초보다 느려서, 대화방이 리더에게 넘어가게 돼요. 더 빠른 모델을 써 보세요.",
   "keys.vps.descLink": "설정 안내",
   "usage.title": "사용량",
+  "planUsage.claudeExpired": "Claude 접근 권한이 만료되었습니다. Claude Code를 열고 사용량을 다시 새로 고치세요.",
   "planUsage.title": "요금제 사용량",
   "planUsage.subtitle": "로그인한 각 제공자의 남은 허용량이에요. 요금제에 있으면 5시간 단위와 주간 단위로 보여 줘요.",
   "planUsage.creditsAvailable": "사용 가능한 크레딧 있음",
@@ -8854,5 +8856,6 @@
   "point.recording.step.pointHere": "여기를 가리킴",
   "native.point.stopRecording": "중지",
   "point.chip.area": "영역",
+  "handoff.captchaWarning": "사이트에서 접근을 차단하면 다시 시도하지 마세요. 이 네트워크의 다른 기기도 영향을 받을 수 있습니다.",
   "native.menu.pointAt": "무언가 가리키기"
 }
