@@ -144,6 +144,7 @@ export class Viewer {
   #recent: number[] = [];
   #settle: ReturnType<typeof setTimeout> | null = null;
   #frameSeen = false;
+  #casting = false;
   #paused = 0;
   #hidden = false;
   scrolledAt = 0;
@@ -221,6 +222,7 @@ export class Viewer {
     this.#settle = null;
     this.#motion = false;
     this.#recent = [];
+    this.#casting = false;
     if (!session || session.detached) return;
     await session.send("Page.stopScreencast").catch(() => {});
     await this.#hub.host.browser()?.detachSession(session);
@@ -231,13 +233,29 @@ export class Viewer {
     const session = this.#session;
     this.#params = this.#params.then(async () => {
       if (!session || session !== this.#session || session.detached || this.#paused > 0 || this.#hidden || this.closed || !this.options.frames) return;
-      await session.send("Page.stopScreencast").catch(() => {});
-      await session.send("Page.startScreencast", {
+      // Chromium reconfigures a running screencast in place on another Page.startScreencast (it keeps the new quality and
+      // size and forces a redraw), so a tier change keeps frames flowing instead of stopping first: the stop leaves a
+      // short gap with no frames, which shows as a jerk at the start and end of every scroll. Only a screencast that is
+      // not running (or may be lingering after a scaled capture) gets an explicit stop first.
+      const cast = {
         format: "jpeg",
         quality: scale < 1 ? Math.min(this.options.quality, MOTION_QUALITY) : this.options.quality,
         maxWidth: Math.max(1, Math.round(this.options.maxWidth * scale)),
         maxHeight: Math.max(1, Math.round(this.options.maxHeight * scale)),
-      }).catch(() => {});
+      };
+      if (this.#casting) {
+        // Chromium reconfigures in place, but some builds reject a start on an active screencast ("Screencast is
+        // already active") without applying the new quality or size: fall back to an explicit stop and start so the
+        // tier change still takes effect instead of silently keeping the old settings.
+        await session.send("Page.startScreencast", cast).catch(async () => {
+          await session.send("Page.stopScreencast").catch(() => {});
+          await session.send("Page.startScreencast", cast).catch(() => {});
+        });
+        return;
+      }
+      await session.send("Page.stopScreencast").catch(() => {});
+      await session.send("Page.startScreencast", cast).catch(() => {});
+      this.#casting = true;
     });
     return this.#params;
   }
@@ -245,6 +263,7 @@ export class Viewer {
   /** Stops the screencast while a scaled capture renders: it would show up in it. */
   pause(): Promise<void> {
     this.#paused++;
+    this.#casting = false;
     const session = this.#session;
     this.#params = this.#params.then(() => session?.send("Page.stopScreencast").then(() => undefined, () => undefined));
     return this.#params;
@@ -260,6 +279,7 @@ export class Viewer {
     if (hidden === this.#hidden) return;
     this.#hidden = hidden;
     if (hidden) {
+      this.#casting = false;
       const session = this.#session;
       this.#params = this.#params.then(() => session?.send("Page.stopScreencast").then(() => undefined, () => undefined));
       await this.#params;
