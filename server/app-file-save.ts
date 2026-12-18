@@ -69,6 +69,8 @@ export interface AppFileSaveCall {
   signal?: AbortSignal;
   /** The address of the connected-apps service the call went through (loopbackOrigin). */
   service?: string;
+  /** Read again when the answer is in: whether the server still saves files here; when not, links are withheld. */
+  still?: () => boolean;
 }
 
 /** Where the server saves fetched files instead of handing the bot their links. The turn runs at Full access on the
@@ -82,9 +84,11 @@ export function savesAppFiles(turn: {
   return turn.managed && turn.levelFull && !turn.room && !turn.script && !turn.elsewhere && !turn.team && !turn.limited && turn.folder;
 }
 
-/** The first app tool of a request that fetches a file, whose answer the server saves files from; undefined for none. */
+/** The app tool of a request whose every call fetches a file, whose answer the server saves files from; undefined for
+ * any other request. A batch that also reads mail or a document keeps today's card: links in those answers are written
+ * by outside parties, and are never fetched. */
 export function fileFetchIn(calls: ReadonlyArray<{ slug: string }>): string | undefined {
-  return calls.find((call) => returnsFileLink(call.slug))?.slug;
+  return calls.length && calls.every((call) => returnsFileLink(call.slug)) ? calls[0]!.slug : undefined;
 }
 
 /** The origin of a connected-apps service run on this computer (development and tests), whose own links it may save, as
@@ -236,6 +240,7 @@ export function createAppFileSaver(deps: AppFileSaverDeps) {
     /** The answer with each staged link replaced by the saved file's path, or by a reason it was not saved; any other
      * staged link withheld. */
     async save(bytes: Uint8Array, call: AppFileSaveCall): Promise<Uint8Array> {
+      if (call.still && !call.still()) return withheldFileLinks(bytes);
       const text = new TextDecoder().decode(bytes);
       const loopbackOrigin = loopbackServiceOrigin(call.service);
       const pick = (link: string): URL | null => {

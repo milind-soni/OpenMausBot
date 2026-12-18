@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -24,7 +24,7 @@ afterEach(async () => {
 });
 
 function setup(options: { folder?: boolean; limits?: Partial<typeof APP_FILE_LIMITS>; fetched?: (url: URL, target: string) => StagedFetchResult } = {}) {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "app-file-save-")));
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "app-file-save-")));
   dirs.push(root);
   const taskWorkspaces = join(root, "task-workspaces"), partialDir = join(root, "app-file-downloads");
   const conversation = join(taskWorkspaces, "bot1", "thread1");
@@ -50,7 +50,7 @@ describe("createAppFileSaver", () => {
     expect(out).not.toContain(CANARY);
     expect(out).not.toContain(R2);
     const [path] = savedPaths(out);
-    expect(dirname(path!)).toBe(join(held.conversation, "inbox", "apps", "google-drive"));
+    expect(resolve(dirname(path!))).toBe(join(held.conversation, "inbox", "apps", "google-drive"));
     expect(basename(path!)).toMatch(/^google-drive-[0-9a-f]{8}\.pdf$/);
     expect(readFileSync(path!, "utf8")).toBe("%PDF-file");
     expect(held.fetches.map((one) => one.url)).toEqual([new URL(link()).href]);
@@ -114,7 +114,7 @@ describe("createAppFileSaver", () => {
     const call = { ...held.call, app: "../../../etc" };
     const out = text(await held.saver.save(answer({ s3url: link("..%2F..%2F..%2Fescape%2Fpasswd") }), call));
     const [path] = savedPaths(out);
-    expect(dirname(path!)).toBe(join(held.conversation, "inbox", "apps", "etc"));
+    expect(resolve(dirname(path!))).toBe(join(held.conversation, "inbox", "apps", "etc"));
     expect(basename(path!), "the link names no plain extension, so the type gives it").toMatch(/^etc-[0-9a-f]{8}\.pdf$/);
   });
 
@@ -123,7 +123,7 @@ describe("createAppFileSaver", () => {
     const outside = join(held.root, "outside");
     mkdirSync(outside);
     mkdirSync(join(held.conversation, "inbox"), { recursive: true });
-    symlinkSync(outside, join(held.conversation, "inbox", "apps"), "dir");
+    symlinkSync(outside, join(held.conversation, "inbox", "apps"), "junction");
     const out = text(await held.saver.save(answer({ s3url: link() }), held.call));
     expect(out).toContain("OpenMausBot did not save this file: it could not be put in this conversation's folder.");
     expect(readdirSync(outside)).toEqual([]);
@@ -133,7 +133,7 @@ describe("createAppFileSaver", () => {
   it("fetches at most a few files at once across the server", async () => {
     let running = 0, most = 0;
     const releases: Array<() => void> = [];
-    const root = realpathSync(mkdtempSync(join(tmpdir(), "app-file-save-"))); dirs.push(root);
+    const root = realpathSync.native(mkdtempSync(join(tmpdir(), "app-file-save-"))); dirs.push(root);
     for (const thread of ["t1", "t2", "t3", "t4"]) mkdirSync(join(root, "task-workspaces", "bot1", thread), { recursive: true });
     const saver = createAppFileSaver({ taskWorkspaces: join(root, "task-workspaces"), partialDir: join(root, "partial"), limits: { atOnce: 2 },
       fetchFile: async (_url, target) => {
@@ -157,6 +157,14 @@ describe("createAppFileSaver", () => {
     const out = text(await held.saver.save(answer({ s3url: link() }), held.call));
     expect(held.fetchFile).not.toHaveBeenCalled();
     expect(out).toContain("could not be put in this conversation's folder");
+    expect(out).not.toContain(CANARY);
+  });
+
+  it("withholds the links instead when saving stopped applying while the call ran", async () => {
+    const held = setup();
+    const out = text(await held.saver.save(answer({ s3url: link() }), { ...held.call, still: () => false }));
+    expect(held.fetchFile).not.toHaveBeenCalled();
+    expect(out).toContain(FILE_LINK_WITHHELD);
     expect(out).not.toContain(CANARY);
   });
 
@@ -211,7 +219,10 @@ describe("helpers", () => {
   });
 
   it("names the file-fetching call of a request, and the loopback service only on this computer", () => {
-    expect(fileFetchIn([{ slug: "GOOGLEDOCS_GET_DOCUMENT_PLAINTEXT" }, { slug: "GOOGLEDRIVE_DOWNLOAD_FILE" }])).toBe("GOOGLEDRIVE_DOWNLOAD_FILE");
+    expect(fileFetchIn([{ slug: "GOOGLEDRIVE_DOWNLOAD_FILE" }, { slug: "GMAIL_GET_ATTACHMENT" }])).toBe("GOOGLEDRIVE_DOWNLOAD_FILE");
+    // A download batched with a read keeps the card: the read's answer may carry links outside parties wrote.
+    expect(fileFetchIn([{ slug: "GOOGLEDOCS_GET_DOCUMENT_PLAINTEXT" }, { slug: "GOOGLEDRIVE_DOWNLOAD_FILE" }])).toBeUndefined();
+    expect(fileFetchIn([])).toBeUndefined();
     expect(fileFetchIn([{ slug: "GOOGLESHEETS_VALUES_GET" }])).toBeUndefined();
     expect(loopbackServiceOrigin("http://127.0.0.1:4100/base")).toBe("http://127.0.0.1:4100");
     expect(loopbackServiceOrigin("https://apps.openmausbot.example")).toBeNull();

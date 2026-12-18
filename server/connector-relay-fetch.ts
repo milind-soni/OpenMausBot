@@ -5,10 +5,14 @@
 import type { Agent } from "undici";
 
 const agents = new Map<number, Agent>();
+let undici: typeof import("undici")["default"] | null | undefined;
 
-/** fetch whose answer may take up to `quietMs` to start and between its parts. */
+/** fetch whose answer may take up to `quietMs` to start and between its parts. Should undici not load, Node's own fetch
+ * still carries the call, with its 300 s limit, rather than every app call failing. */
 export async function relayFetch(url: string, init: RequestInit, quietMs: number): Promise<Response> {
-  const { Agent: UndiciAgent, fetch: undiciFetch } = (await import("undici")).default;
+  if (undici === undefined) undici = await import("undici").then((loaded) => loaded.default, () => null);
+  if (!undici) return fetch(url, init);
+  const { Agent: UndiciAgent, fetch: undiciFetch } = undici;
   let agent = agents.get(quietMs);
   if (!agent) {
     agent = new UndiciAgent({ headersTimeout: quietMs, bodyTimeout: quietMs });

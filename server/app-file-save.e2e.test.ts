@@ -3,7 +3,7 @@
 // stages the file, as Composio does, behind a link with a signature that must turn up nowhere.
 import { spawn, type ChildProcess } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { afterAll, beforeAll, expect, it } from "vitest";
@@ -119,7 +119,7 @@ it("at Full access saves the file into the conversation's folder with no card, a
   expect(answer.status).toBe(200);
   const path = savedPath(answer.text);
   expect(path, answer.text).toBeTruthy();
-  expect(path!.startsWith(join(realpathSync(conversationFolder(fullBot)), "inbox", "apps", "google-drive")), path).toBe(true);
+  expect(resolve(path!).startsWith(join(realpathSync.native(conversationFolder(fullBot)), "inbox", "apps", "google-drive")), path).toBe(true);
   expect(readFileSync(path!)).toEqual(PDF);
   expect(apps.storageHits).toEqual(["q3"]);
   expect(await outboundCards(fullBot.threadId)).toEqual([]);
