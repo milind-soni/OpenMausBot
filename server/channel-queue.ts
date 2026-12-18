@@ -7,6 +7,7 @@ import { drainCoalesceHead, DRAIN_COALESCE_MAX_ITEMS } from "./admission.ts";
 import type { ResolvedSender } from "../shared/wire.ts";
 import type { UsageTrigger } from "./usage-ledger.ts";
 import type { RoomPick } from "./room-pointed.ts";
+import type { Message } from "./store.ts";
 
 export interface ChannelQueueItem {
   id: string;
@@ -133,6 +134,11 @@ export function cancelChannelMessage(groupId: string, queueId: string): boolean 
 }
 
 export type ChannelQueueDrainResult = "started" | "failed" | "missing";
+export const QUEUED_CHANNEL_START_FAILURE = "queued channel message could not start";
+
+export function reportedQueueFailure(messages: readonly Message[], queueId: string): boolean {
+  return messages.some((message) => message.kind === "activity" && message.tool?.failedQueueIds?.includes(queueId));
+}
 
 export interface HeldChannelQueue {
   groupId: string;

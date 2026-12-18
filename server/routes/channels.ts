@@ -19,7 +19,7 @@ import {
 } from "../channel-queue.ts";
 import { DATA_DIR, type AppConfig } from "../config.ts";
 import type { ProviderInstance, SteerOutcome } from "../contracts.ts";
-import { cancelledChatFollowup, interruptedChatFollowup, readMessage } from "../message-db.ts";
+import { cancelledChatFollowup, chatFollowups, readMessage } from "../message-db.ts";
 import { roomThreadSummaries } from "../message-db-thread-summaries.ts";
 import type { RoomThreadCloser, RoomThreadOwner, RoomThreadSummariesResponse } from "../../shared/room-threads.ts";
 import { messageTextRefusal } from "../message-text.ts";
@@ -654,7 +654,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
         const messages = store.messagesFor(targetThreadId);
         if (messages.some((message) => message.role === "user" && message.queueId === queueId)) {
           const preserved = messages.some((message) => message.kind === "activity" && message.queueId === queueId)
-            || interruptedChatFollowup("channel", current.id, targetThreadId, queueId);
+            || chatFollowups("channel").some((row) => row.id === queueId && row.status === "interrupted");
           if (preserved) return json(res, 200, { ok: true, queued: true, threadId: targetThreadId, blockedBy: "interrupted" });
           return json(res, 200, { ok: true, threadId: targetThreadId });
         }

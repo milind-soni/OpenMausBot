@@ -1680,6 +1680,7 @@
   "chat.backToMainThread": "Quay lại cuộc trò chuyện của bạn",
   "chat.openProfileAria": "Mở hồ sơ của {name}",
   "chat.showConversations": "Xem các cuộc trò chuyện với {name}",
+  "chat.markDone": "Đánh dấu đã xong",
   "chat.find": "Tìm trong cuộc trò chuyện",
   "chat.findShortcut": "Tìm trong cuộc trò chuyện (⌘F)",
   "chat.stop": "Dừng",
@@ -5231,6 +5232,8 @@
   "connect.copy": "Sao chép",
   "connect.copied": "Đã sao chép",
   "rail.hide": "Ẩn các máy tính của bạn",
+  "viewHistory.back": "Quay lại",
+  "viewHistory.forward": "Tiến tới",
   "rail.show": "Hiện các máy tính của bạn",
   "rail.showSub": "Một biểu tượng cho mỗi nơi các bot của bạn sống, ở bên trái ứng dụng.",
   "settings.windowFrame.title": "Khung cửa sổ",
@@ -7151,6 +7154,7 @@
   "native.placeMove.relay.unchecked": "{place} cho biết {bot} đang ở {other}, hiện chưa kiểm tra được. Chưa có gì được chuyển; hãy thử lại khi kết nối được {other}.",
   "native.placeMove.unreachableHere": "OpenMausBot trên máy tính này không phản hồi. Việc chuyển sẽ tiếp tục khi nó phản hồi.",
   "officeNetwork.title": "Mạng văn phòng",
+  "shortcuts.view-history": "Quay lại / tiến tới nơi bạn đã ở",
   "native.sshLaunch.connecting": "Đang kết nối với {name}…",
   "native.sshLaunch.fellBack": "{reason} Tạm thời bạn đang ở Máy tính này. Khi {name} phản hồi lại, ứng dụng sẽ chuyển về đó.",
   "native.sshLaunch.stay": "Ở lại Máy tính này",
@@ -7324,5 +7328,6 @@
   "point.recording.step.pointHere": "Đã chỉ vào đây",
   "native.point.stopRecording": "Dừng",
   "point.chip.area": "Một vùng",
+  "handoff.captchaWarning": "Nếu trang web chặn truy cập, hãy ngừng thử. Các thiết bị khác trên mạng này cũng có thể bị ảnh hưởng.",
   "native.menu.pointAt": "Chỉ vào thứ gì đó"
 }
