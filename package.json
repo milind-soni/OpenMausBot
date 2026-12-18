@@ -135,6 +135,7 @@
     "mdast-util-from-markdown": "^2.0.3",
     "mermaid": "^12.1.0",
     "nodemailer": "10.3.1",
+    "ogg-opus-decoder": "1.7.5",
     "papaparse": "^5.7.0",
     "pdfjs-dist": "4.10.38",
     "posthog-js": "^1.415.6",
