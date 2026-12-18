@@ -2522,7 +2522,7 @@
   "settings.voice.groupLine": "Heard on this Mac: your voice never leaves it, and each recording is deleted once it is written down.",
   "settings.voice.models": "Voice model",
   "native.voice.folder": "Use a WhisperKit or Parakeet v3 Core ML folder",
-  "native.voice.missing": "Dictation stopped. Reconnect the model folder or choose another recognizer in Settings → Voice → Advanced.",
+  "native.voice.missing": "Dictation stopped. Reconnect the model folder or choose another speech recognizer in Voice settings.",
   "settings.voice.external": "{engine} (linked folder)",
   "settings.voice.invalidFolder": "Choose a complete, readable WhisperKit or Parakeet v3 folder outside the app’s downloads.",
   "settings.voice.engine": "Mics hear with",
