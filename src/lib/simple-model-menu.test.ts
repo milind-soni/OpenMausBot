@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { InstanceInfo, ModelSelection } from "@/state/store";
 import { favoriteKey, favoriteModels, forgetFavoriteModelsForTest, toggleFavoriteModel } from "./favorite-models";
+import { forgetHiddenModelsForTest, hiddenModelKey } from "./hidden-models";
 import { modelName, nameBesideMark, simpleModelMenu, SIMPLE_SEARCH_AFTER } from "./simple-model-menu";
 
 vi.hoisted(() => {
@@ -486,6 +487,29 @@ describe("custom ACP engine with a discovered catalog", () => {
     const built = menu([devin], { selection: devinSelection, bot: { name: "Pepper", selection: devinSelection } });
     expect(built.current?.label).toBe("SWE-2");
     expect(rows(built)).toEqual(["DeepSeek V4.1 Flash", "Agent default"]);
+  });
+});
+
+describe("hidden models", () => {
+  afterEach(() => {
+    forgetHiddenModelsForTest();
+  });
+
+  it("leaves hidden models out of suggestions and search, and lists them separately to bring back", () => {
+    const hidden = new Set([hiddenModelKey("claude", "haiku-5"), hiddenModelKey("claude", "opus-5-5")]);
+    const built = menu([claude()], { hidden });
+    expect(rows(built)).not.toContain("Haiku 5");
+    expect(rows(built)).not.toContain("Opus 5.5");
+    expect(built.hidden.map((entry) => entry.row.label)).toEqual(expect.arrayContaining(["Haiku 5", "Opus 5.5"]));
+    const found = menu([claude()], { hidden, query: "haiku" });
+    expect(found.groups.flatMap((group) => group.body.kind === "models" ? group.body.rows.map((row) => row.label) : [])).not.toContain("Haiku 5");
+    expect(found.hidden.map((entry) => entry.row.label)).toContain("Haiku 5");
+  });
+
+  it("keeps the selected model visible even when it is hidden, without listing it as hidden", () => {
+    const built = menu([claude()], { hidden: new Set([hiddenModelKey("claude", "sonnet-5")]) });
+    expect(built.hidden.map((entry) => entry.row.label)).not.toContain("Sonnet 5");
+    expect(built.current?.label).toContain("Sonnet 5");
   });
 });
 
