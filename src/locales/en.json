@@ -1,4 +1,5 @@
 {
+  "routines.eventSchedule": "On event",
   "connectedWorkspaces.localTitle": "Environments on this computer",
   "connectedWorkspaces.missing": "missing",
   "connectedWorkspaces.current": "Current",
@@ -11670,6 +11671,7 @@
   "native.talk.dictationOff": "Turn on Dictation in System Settings → Keyboard, then try again.",
   "native.talk.unavailable": "Talking couldn't start. Try again.",
   "native.talk.failed": "MausBot couldn't take that · Open chat",
+  "activity.tool.team.automationEvent": "Automation event",
   "activity.tool.team.cancelWait": "Cancel wait",
   "activity.tool.team.deleteTrigger": "Delete trigger",
   "activity.tool.team.listWaits": "List waits",
@@ -12018,6 +12020,9 @@
   "server.routines.card.scriptCadenceOnce": "once",
   "server.routines.card.scriptCadenceSchedule": "on this schedule",
   "server.routines.card.sessionContinues": "each run continues the previous run's conversation",
+  "server.routines.card.onEvent": "When an event is delivered",
+  "server.routines.card.eventAction": "Each delivered event runs the script. The bot starts only when the script asks.",
+  "server.routines.card.savedAction": "run the saved automation",
   "server.routines.card.onceContinues": "Will run once; each run continues the previous run's conversation.",
   "mcp.request.change": "Change",
   "mcp.request.remove": "Remove",
