@@ -100,6 +100,13 @@ describe("what the app may do", () => {
     ["POST", "/api/bots/bot_123/history/rollback"],
     ["GET", "/api/bots/bot_123/system-prompt"],
     ["GET", "/api/bots/bot_123/slack-management"],
+    ["GET", "/api/team-library/catalog"],
+    ["GET", "/api/team-library/teams/seo-growth"],
+    ["GET", "/api/share/library"],
+    ["POST", "/api/share/import"],
+    ["POST", "/api/teams/import"],
+    ["GET", "/api/org-library"],
+    ["POST", "/api/org-library/add"],
     ["GET", "/api/connectors/composio-users"],
     ["POST", "/api/connectors/composio-users"],
     ["POST", "/api/connectors/composio-users/refresh"],
@@ -343,7 +350,7 @@ describe("what it may not", () => {
       ["GET", "/api/webhooks/wh_1/address"],
       ["GET", "/api/webhooks/wh_1"],
       ["DELETE", "/api/connectors/gmail"],
-      ["POST", "/api/teams/import"],
+      ["POST", "/api/teams/export"],
     ] as Array<[string, string]>) {
       const denial = ask(method, path);
       expect(denial?.status, `${method} ${path}`).toBe(403);
@@ -549,6 +556,21 @@ describe("what it may not", () => {
       ["POST", "/api/internal/images/generate"],
       ["POST", "/api/internal/videos/generate"],
       ["POST", "/api/bot-defaults/avatar/../../config"],
+    ] as Array<[string, string]>) {
+      expect(allowed(method, path), `${method} ${path}`).toBe(false);
+    }
+  });
+
+  it("keeps publishing, exporting and the other library routes on the computer", () => {
+    for (const [method, path] of [
+      ["POST", "/api/share/export"],
+      ["POST", "/api/share/abcdef0123456789/publish"],
+      ["POST", "/api/share/abcdef0123456789/library"],
+      ["DELETE", "/api/share/library/reporter"],
+      ["POST", "/api/team-library/github"],
+      ["GET", "/api/org-library/packages/00000000-0000-0000-0000-000000000000"],
+      ["POST", "/api/org-library/skills"],
+      ["POST", "/api/teams/export"],
     ] as Array<[string, string]>) {
       expect(allowed(method, path), `${method} ${path}`).toBe(false);
     }

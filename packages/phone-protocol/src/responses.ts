@@ -29,8 +29,9 @@ export interface CompanionEndpointsSnapshot {
    * `integrations`: it reads a hosted bot's Slack link, the Composio users and the VPS computers, switches Composio's user or organization, and sets the image and video providers and models.
    * `automations`: a level. 1: it opens scheduled calls (`/api/calendar-calls`, without attachments) to a paired phone.
    * 2: also making an app-event automation (`POST /api/app-triggers`, `GET /api/app-triggers/events`).
-   * 3: also webhooks: list, make, pause or edit, test, replace the address and delete, with the desktop editor's fields only. */
-  capabilities?: { botSettings?: 1; threads?: 1; notices?: 1; agentCards?: 1; botDepth?: 1; ownerSettings?: 1; githubSignIn?: 1; storage?: 1; integrations?: 1; automations?: number };
+   * 3: also webhooks: list, make, pause or edit, test, replace the address and delete, with the desktop editor's fields only.
+   * `templates`: it lists the template libraries and adds a library template as new bots (`/api/team-library`, `/api/org-library`, `/api/share/import`, `/api/teams/import`), never publishing one. */
+  capabilities?: { botSettings?: 1; threads?: 1; notices?: 1; agentCards?: 1; botDepth?: 1; ownerSettings?: 1; githubSignIn?: 1; storage?: 1; integrations?: 1; automations?: number; templates?: 1 };
 }
 
 /** A paired phone. A computer's companion sends its whole record; a server or Cloud sends only the first four fields. */

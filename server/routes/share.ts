@@ -9,7 +9,7 @@ import { readShareFolder, SHARE_FOLDER_MAX_BYTES, type ShareFolder, type ShareFo
 import type { WireBot, WireGroup } from "../../shared/wire.ts";
 import type { json as sendJson } from "../harness/http.ts";
 import { PackageImportError, importPackageDocument, importTeamManifest, type PackageImportDeps, type PackageImportResult } from "../package-import.ts";
-import { ownerOrAdmin, type RequestAuth } from "../request-auth.ts";
+import { fromPairedDevice, ownerOrAdmin, type RequestAuth } from "../request-auth.ts";
 import type { Routine } from "../routines.ts";
 import { fetchGithubTemplate, GithubTemplateError } from "../share-github.ts";
 import { publishToRepo, readRepoFolder, repoFolder, repoFolderOf, repoName, type GithubConnection } from "../share-github-repo.ts";
@@ -225,6 +225,8 @@ export function createShareRoutes(deps: ShareRouteDeps): RouteHandler {
     if (method === "POST" && path === "/api/share/import") {
       const source = importSource(await readBody(req, SHARE_FOLDER_MAX_BYTES * 2));
       if (typeof source === "string") return json(res, 400, { error: source });
+      // Security: a paired phone adds a library template or a GitHub link, never a folder of this computer or files it sends.
+      if (fromPairedDevice(req, auth) && ("path" in source || "files" in source)) return json(res, 403, { error: "Choose a folder on your computer." });
       try {
         const folder = await readImport(source, readers(auth));
         if (url.searchParams.get("preview") === "1") return json(res, 200, { details: host.preview(folder) });

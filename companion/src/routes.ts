@@ -243,6 +243,16 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "POST", path: /^\/api\/images\/test$/ },
   { method: "GET", path: /^\/api\/videos\/models$/ },
   { method: "POST", path: /^\/api\/videos\/test$/ },
+  // Templates: browse the community library, the organization's library and a Team Cloud's own, and add one as new bots. The
+  // harness narrows both imports for a paired device: a library template or GitHub link only, never a folder of this computer,
+  // a backup, a working folder or a visibility. Publishing and exporting stay closed.
+  { method: "GET", path: /^\/api\/team-library\/catalog$/ },
+  { method: "GET", path: /^\/api\/team-library\/teams\/[a-z0-9][a-z0-9-]*$/ },
+  { method: "GET", path: /^\/api\/share\/library$/ },
+  { method: "POST", path: /^\/api\/share\/import$/ },
+  { method: "POST", path: /^\/api\/teams\/import$/ },
+  { method: "GET", path: /^\/api\/org-library$/ },
+  { method: "POST", path: /^\/api\/org-library\/add$/ },
   // Read-only: what the model sees, as the desktop's prompt preview shows it.
   { method: "GET", path: /^\/api\/bots\/[\w-]+\/system-prompt$/ },
   // The Bot API: on, off and a new key. The harness answers with the key once, on the answer that made it, and lets
