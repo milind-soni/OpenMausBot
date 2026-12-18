@@ -89,6 +89,9 @@ describe("what the app may do", () => {
     ["POST", "/api/bots/bot_123/bot-api"],
     ["POST", "/api/bots/bot_123/bot-api/new-key"],
     ["PUT", "/api/bots/bot_123/skills-library"],
+    ["GET", "/api/skill-burgers"],
+    ["GET", "/api/skill-burgers/weekly-report"],
+    ["DELETE", "/api/skill-burgers/weekly-report"],
     ["GET", "/api/bots/bot_123/command-allowlist"],
     ["POST", "/api/bots/bot_123/command-allowlist"],
     ["DELETE", "/api/bots/bot_123/command-allowlist/rule_1"],
@@ -432,6 +435,23 @@ describe("what it may not", () => {
       ["POST", "/api/skills-library"],
       ["GET", "/api/skills-library/notes"],
       ["PATCH", "/api/skills-library/notes"],
+    ] as Array<[string, string]>) {
+      expect(allowed(method, path), `${method} ${path}`).toBe(false);
+    }
+  });
+
+  it("lists, reads and removes Skill Burgers, and saves, renames or edits none", () => {
+    expect(ask("GET", "/api/skill-burgers", false)?.status).toBe(401);
+    for (const [method, path] of [
+      ["POST", "/api/skill-burgers"],
+      ["PATCH", "/api/skill-burgers/weekly-report"],
+      ["GET", "/api/skill-burgers/weekly-report/runs"],
+      ["POST", "/api/skill-burgers/weekly-report/fix"],
+      ["POST", "/api/skill-burgers/weekly-report/paths"],
+      ["GET", "/api/skill-burgers/weekly-report%2Fruns"],
+      ["DELETE", "/api/skill-burgers/Weekly_Report"],
+      ["POST", "/api/skill-burger-summary"],
+      ["POST", "/api/skill-burger-draft"],
     ] as Array<[string, string]>) {
       expect(allowed(method, path), `${method} ${path}`).toBe(false);
     }

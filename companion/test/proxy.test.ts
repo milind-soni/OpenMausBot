@@ -346,6 +346,12 @@ describe("the sidecar in front of an unmodified harness", () => {
     expect(added.body.error).not.toMatch(/^no route/);
   });
 
+  it("lists Skill Burgers through the real harness", async () => {
+    const burgers = await device("GET", "/api/skill-burgers");
+    expect(burgers.status, JSON.stringify(burgers.body)).toBe(200);
+    expect(burgers.body.skills).toEqual(expect.any(Array));
+  });
+
   it("refuses unauthenticated appearance saves and protected fields without changing the bot", async () => {
     const { body } = await device("GET", "/api/bots");
     const bot = body.bots[0];

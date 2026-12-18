@@ -214,6 +214,11 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   // Adding library skills to a bot: the harness takes only names already in the library. The library's own list,
   // its skills' text and imports stay on the host.
   { method: "PUT", path: /^\/api\/bots\/[\w-]+\/skills-library$/ },
+  // Skill Burgers: list them, read one's inputs to run it, and remove one the harness says this person may change.
+  // Saving, renaming, editing steps and run history stay on the host. A name never holds an encoded slash.
+  { method: "GET", path: /^\/api\/skill-burgers$/ },
+  { method: "GET", path: /^\/api\/skill-burgers\/[a-z0-9]+(?:-[a-z0-9]+)*$/ },
+  { method: "DELETE", path: /^\/api\/skill-burgers\/[a-z0-9]+(?:-[a-z0-9]+)*$/ },
   // Read-only: a few requests a bot's new chat offers, written from what the bot is.
   { method: "GET", path: /^\/api\/bots\/[\w-]+\/quick-actions$/ },
   // The bot's Data, read-only: the sheet and tables, a page of rows (a POST
