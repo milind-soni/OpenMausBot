@@ -9,12 +9,19 @@ import { LIMIT_IDLE_POLL_MS, LIMIT_POLL_MS, LIMIT_RECHECK_MS, limitReadDue } fro
 import { codexHasCreditRoom } from "./codex-credits.ts";
 import { claudeHasExtraUsageRoom, loadPlanUsage, type PlanAccount, type PlanExtra, type PlanProviderRow, type PlanUsageCli, type PlanUsageReport, type PlanWindow } from "./plan-usage.ts";
 import type { RuntimeEvent } from "../shared/runtime-events.ts";
+import { engineFailureKind } from "./drivers/engine-errors.ts";
 import { OPENCODE_GO_MODEL_PREFIX, typedOpenCodeModel } from "../shared/opencode-model-id.ts";
 
 export { LIMIT_POLL_MS };
 /** A refusal's reset is kept a little past its time, so a run due right then still finds it. */
 const REFUSAL_GRACE_MS = 10 * 60_000;
 const SOON_AFTER_REFUSAL_MS = 5_000;
+
+/** A runtime error whose words (or fixed sentence) are a usage limit, though the driver sent no `limit`: the engine is
+ * held by it, so no later turn walks into the same refusal. Any other failed turn holds nothing. */
+function usageLimitRefusal(event: { message: string; text?: { key: string } }): boolean {
+  return engineFailureKind(event.message) === "usage_limit" || event.text?.key.startsWith("chat.notice.usageLimit") === true;
+}
 
 type Driver = EngineLimit["driver"];
 
@@ -291,7 +298,8 @@ export class LimitResetClock {
       const refused = engine ?? this.turnEngines.get(event.threadId);
       // One model's own limit leaves the engine's other models working: only that model is held (host/limit-takeover).
       if (event.limit === "engine") this.noteLimit(refused, event.limitResetsAt);
-      else if (event.limit === undefined) this.noteRefusal(refused, event.limitResetsAt);
+      // A driver that sends no `limit` still refuses on a usage limit: its words decide, never every failed turn.
+      else if (event.limit === undefined && usageLimitRefusal(event)) this.noteRefusal(refused, event.limitResetsAt);
     }
     else if (event.type === "turn.completed" || event.type === "session.exited") {
       const ran = this.turnEngines.get(event.threadId) ?? engine;
@@ -305,17 +313,24 @@ export class LimitResetClock {
    * none: the refusal still holds the engine, so the next turn does not go there again at once. */
   noteLimit(engine: string | undefined, resetsAt: number | undefined): void {
     if (resetsAt !== undefined && resetsAt > this.now()) return this.noteRefusal(engine, resetsAt);
-    // A reset the engine named still stands: a refusal that names none never shortens it.
-    if (!engine || ((this.refusal(engine) ?? 0) > this.now() && !this.guessed.has(engine))) return;
-    this.hold(engine, this.now() + UNNAMED_LIMIT_MS, true);
+    if (engine) this.holdGuessed(engine);
   }
 
-  /** A turn on this engine was refused by its usage limit; `resetsAt` is when the engine said it resets. */
+  /** A turn on this engine was refused by its usage limit; `resetsAt` is when the engine said it resets. A refusal that
+   * named no reset still holds the engine for an hour: dropping it would send every later turn into the same refusal. */
   noteRefusal(engine: string | undefined, resetsAt: number | undefined): void {
-    if (!engine || resetsAt === undefined || !Number.isFinite(resetsAt) || resetsAt <= this.now()) return;
+    if (!engine) return;
+    if (resetsAt === undefined || !Number.isFinite(resetsAt) || resetsAt <= this.now()) return this.holdGuessed(engine);
     // Without this refresh, a usage read between two refusals would end the hold.
     if (this.refusals.get(engine) === resetsAt && !this.guessed.has(engine)) { this.heldAt.set(engine, this.now()); this.saveHolds(); return; }
     this.hold(engine, resetsAt, false);
+  }
+
+  /** A refusal that named no reset holds the engine for UNNAMED_LIMIT_MS, never shown as a reset time. A reset it named
+   * later still stands: a refusal naming none never shortens a hold. */
+  private holdGuessed(engine: string): void {
+    if ((this.refusal(engine) ?? 0) > this.now() && !this.guessed.has(engine)) return;
+    this.hold(engine, this.now() + UNNAMED_LIMIT_MS, true);
   }
 
   private hold(engine: string, until: number, guessed: boolean): void {

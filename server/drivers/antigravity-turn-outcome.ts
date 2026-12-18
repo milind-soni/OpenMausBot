@@ -30,8 +30,11 @@ import { lstat, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
+import { antigravityAllowanceLabel, antigravityQuotaFamily } from "../../shared/antigravity-quota.ts";
 import { AcpReportedFailure } from "./acp/failure-words.ts";
 import { engineFailure, limitQuietMs } from "./engine-errors.ts";
+
+export { antigravityAllowanceLabel, antigravityQuotaFamily };
 
 // CORTEX_STEP_TYPE_ERROR_MESSAGE in the native trajectory.
 const ERROR_STEP_TYPE = 17;
@@ -145,21 +148,6 @@ function resetAtFrom(text: string, now: number): number | undefined {
   for (const [, amount, unit] of delay.matchAll(GO_DURATION_PART)) delayMs += Number(amount) * (GO_DURATION_UNIT_MS[unit!] ?? 0);
   const after = Math.round(now + delayMs);
   return within(after) ? after : undefined;
-}
-
-/** Which of the account's separately metered allowances a model draws on: Gemini's own, a separately metered Gemini
- * family, or the one every other model shares. */
-export function antigravityQuotaFamily(model: string): string {
-  if (!/^gemini-/iu.test(model)) return "shared";
-  return /(?:^|-)argon(?:-|$)/iu.test(model) ? "gemini-argon" : /(?:^|-)carbon(?:-|$)/iu.test(model) ? "gemini-carbon" : "gemini";
-}
-
-/** The allowance a model draws on, so a limit notice names the model group that ran out instead of blaming every
- * model on the account. */
-const ALLOWANCE_NAMES: Record<string, string> = { gemini: "Gemini Models", "gemini-argon": "Gemini Argon models", "gemini-carbon": "Gemini Carbon models", shared: "Claude and GPT models" };
-
-export function antigravityAllowanceLabel(model: string | undefined): string | undefined {
-  return model ? ALLOWANCE_NAMES[antigravityQuotaFamily(model)] : undefined;
 }
 
 /** A quota belongs to one allowance, not the account: it holds the models that draw on the same one as `model`, and

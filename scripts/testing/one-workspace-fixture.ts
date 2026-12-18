@@ -22,7 +22,7 @@ import vm from "node:vm";
 import { createServer as createViteServer, type ViteDevServer } from "vite";
 import { appPermissionHandlers } from "../../electron/app-permissions.mjs";
 import capabilities from "../../electron/capabilities.cjs";
-import { chatLinkFrom } from "../../electron/chat-link.mjs";
+import { chatLinkFrom, sendToHomePage } from "../../electron/chat-link.mjs";
 import { pageOf } from "../../electron/place-page.mjs";
 import { createCleanWorkspace } from "../../electron/clean-workspace.mjs";
 import { createLocalProfiles, createProfileRegistry } from "../../electron/local-profiles.mjs";
@@ -619,13 +619,13 @@ export async function launchHomeWorld(fx: CloudSendFixture, { chrome, versionEve
   cleanup.unshift(() => homeRef!.close());
 
   // main.mjs's own delivery of a link the OS opened: queued, then sent to the page that is home.
-  const start = MAIN.indexOf("/** To this computer's page, or to My Cloud's once it is home");
+  const start = MAIN.indexOf("function sendToPage(");
   const end = MAIN.indexOf('app.on("open-url"', start);
   const linkContext = vm.createContext({
     homeWindow: home, rendererOrigin: () => localOrigin, activeRemote: () => null, environmentsState: { environments: [], activeId: "local" },
     showHome: () => homeRef!.show(), workspaceMenuAction: (action: () => unknown) => action(), switchEnvironment: () => {}, LOCAL_ID: "local",
     mainWindow: win, desktopTray: null, startupScreen: null, BrowserWindow: { getAllWindows: () => [win] }, activateExistingWindow: () => true,
-    chatLinkFrom, packageUrlFromDeepLink, pageOf, pendingChatLink: null, pendingPackageInstallUrl: null, URL,
+    chatLinkFrom, sendToHomePage, packageUrlFromDeepLink, pageOf, pendingChatLink: null, pendingPackageInstallUrl: null, URL,
   });
   vm.runInContext(`${MAIN.slice(start, end)}; this.queueChatLink = queueChatLink; this.deliverChatLink = deliverChatLink;`, linkContext);
   win.webContents.on("did-stop-loading", () => linkContext.deliverChatLink(win));
