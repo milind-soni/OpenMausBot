@@ -75,14 +75,22 @@ export function outboundFrame(body: unknown) {
   return { rpc, outboundCalls, connectorCalls, name };
 }
 
-/** A durable permission covers one exact tool. A proxy, a send or an upload still needs its own decision. */
+/** A durable permission covers one exact tool. A proxy, a send, an upload or a batch that mixes tools still needs its own
+ * decision. A batch whose every item is the same file-fetching tool (several files at once) is that one tool. */
 export function appToolForGrant(name: unknown, calls: ConnectorCall[], upload: boolean): string | undefined {
-  if (upload || calls.length !== 1 || typeof name !== "string") return;
+  if (upload || !calls.length || typeof name !== "string") return;
   const call = calls[0]!;
+  if (call.code ? calls.length !== 1 : !calls.every((each) => !each.code && each.slug === call.slug)) return;
   const tool = call.code ? canonicalToolName(name) : call.slug;
   if (!/^[A-Z][A-Z0-9_]{0,199}$/.test(tool)) return;
   if (call.code) return isAppSandboxTool(tool) ? tool : undefined;
   return returnsFileLink(tool) && !isOutboundTool(tool) ? tool : undefined;
+}
+
+/** The held calls are what a remembered `appTool` covers: one code run, or file fetches all by that one tool. */
+function coveredByOneTool(calls: ReadonlyArray<{ slug: string; code?: true }>, appTool: string, runsCode: boolean): boolean {
+  if (runsCode) return calls.length === 1;
+  return calls.length > 0 && calls.every((call) => !call.code && call.slug === appTool);
 }
 
 /** The rule a send goes out under without the card, or null when it waits on the card. At Full access a bot with no
@@ -155,7 +163,7 @@ export function createOutboundHold(deps: OutboundHoldDeps): OutboundHold {
         // Nor is anyone watching a routine's run: here no rule lets a file fetch go by itself, so it is refused now rather than after the card times out.
         if (fetchesFile && (deps.isUnattended?.(currentSender.id, threadId) || scheduled())) return refuseOutbound(UNATTENDED_CANNOT_FETCH);
         const owner = connectorThread(currentSender.id, threadId);
-        const allowKey = appTool && !(runsCode && currentSender.outbound?.policy === "ask") && deps.personalAppScope(threadId) && outboundCalls.length === 1 && (fileOnly || runsCode) && owner && !owner.group && !deps.activeRoutineRunForThread(threadId)
+        const allowKey = appTool && !(runsCode && currentSender.outbound?.policy === "ask") && deps.personalAppScope(threadId) && coveredByOneTool(outboundCalls, appTool, runsCode) && (fileOnly || runsCode) && owner && !owner.group && !deps.activeRoutineRunForThread(threadId)
           && !deps.isUnattended?.(currentSender.id, threadId) ? `app-tool:${appTool}` : undefined;
         const saved = allowKey && store.bot(currentSender.id)?.alwaysAllow;
         if (allowKey && Array.isArray(saved) && saved.includes(allowKey)) return { ok: true, approved: false, remembered: allowKey };

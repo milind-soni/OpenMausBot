@@ -2676,6 +2676,7 @@
   "chat.backToMainThread": "Sohbetinize dönün",
   "chat.openProfileAria": "{name} profilini aç",
   "chat.showConversations": "{name} ile sohbetleri göster",
+  "chat.markDone": "Tamamlandı olarak işaretle",
   "chat.find": "Sohbette bul",
   "chat.findShortcut": "Sohbette bul (⌘F)",
   "chat.stop": "Durdur",
@@ -14028,5 +14029,6 @@
   "point.recording.step.pointHere": "Burası gösterildi",
   "native.point.stopRecording": "Durdur",
   "point.chip.area": "Bir alan",
+  "handoff.captchaWarning": "Site erişimi engellerse tekrar denemeyin. Bu ağdaki diğer cihazlar da etkilenebilir.",
   "native.menu.pointAt": "Bir şeyi göster"
 }

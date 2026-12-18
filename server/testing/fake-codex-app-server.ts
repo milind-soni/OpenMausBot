@@ -690,11 +690,17 @@ process.stdin.on("data", (chunk) => {
           } });
           break;
         }
+        // As codex-cli 0.174.0 names the fixture login in its home's auth.json ($CODEX_HOME, else ~/.codex): an API key, or a
+        // ChatGPT account (its routing id).
+        const home = process.env.CODEX_HOME || join(process.env.HOME || process.env.USERPROFILE || "", ".codex");
+        const fixture = (() => { try { return JSON.parse(readFileSync(join(home, "auth.json"), "utf8")) as { auth_mode?: string; tokens?: { account_id?: string } }; } catch { return null; } })();
         const account = accountMode === "none" || mode === "logged-out" || (loginFile && !storedLogin()) ? null
           : loginFile ? { type: "chatgpt", email: storedLogin()!.email, planType: "pro" }
-          : accountMode === "api-key" ? { type: "apiKey" }
+          : accountMode === "api-key" || (!accountMode && fixture?.auth_mode === "apikey") ? { type: "apiKey" }
           : { type: "chatgpt", email: process.env.FAKE_CODEX_ACCOUNT_EMAIL ?? "ada@example.test", planType: "pro" };
-        out({ jsonrpc: "2.0", id: msg.id, result: { account, requiresOpenaiAuth: true } });
+        const routing = account?.type === "chatgpt" && fixture?.tokens?.account_id
+          ? { chatgptAccountId: fixture.tokens.account_id, backendOrigin: "https://chatgpt.example.test", accountRoutingOverride: "NO_CONSTRAINT" } : null;
+        out({ jsonrpc: "2.0", id: msg.id, result: { account, userId: null, requiresOpenaiAuth: true, workspaceRouting: routing } });
         break;
       }
       case "model/list": {
