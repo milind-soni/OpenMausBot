@@ -12,6 +12,7 @@ import { CONFIRM_FRESH_MS, WAKING_SIGNED_IN_MS, createCloudPowerGate } from "./c
 import { createQuietCloudFetch, markedBackground } from "./cloud-quiet-fetch.mjs";
 import { createCloudFilesService } from "./cloud-sync.mjs";
 import { createHomeWindow } from "./home-window.mjs";
+import { ACME, CLOUD as WORLD_CLOUD, TEAM, connected, world } from "./fixtures/home-window-world.mjs";
 import { createPlaceInboxWatch } from "./place-inbox-watch.mjs";
 import { accountCloudOrigins, createServerStatus } from "./server-status.mjs";
 
@@ -356,7 +357,7 @@ test("a background-marked look a person asked for (`wakes`) goes as it is, and t
  * to `changed()` (main.mjs). The Admin's word follows `s.bootAt`: asleep until a wake, "waking" until the Cloud answers, then
  * awake. The Cloud answers nothing before `s.bootAt`. `s.sent`: every request that reached it, with when.
  */
-function wiredWindow(c, { focused = true } = {}) {
+function wiredWindow(c, { focused = true, freshen = () => null } = {}) {
   const s = { word: { state: "asleep", since: AT - 30_000, sleeps: true }, verifiedAt: AT - 60_000, reads: 0, sent: [], bootAt: null, wokeAt: null, bootMs: 0 };
   const adminWord = () => (s.bootAt === null ? s.word : c.now >= s.bootAt ? { state: "awake", since: s.bootAt, sleeps: true } : { state: "waking", since: s.wokeAt, sleeps: true });
   const w = { url: "", focused, wakes: 0, went: [] };
@@ -366,7 +367,7 @@ function wiredWindow(c, { focused = true } = {}) {
   s.gate = createCloudPowerGate({ power: () => s.word, read: s.read, now: () => c.now, setTimer: c.set, clearTimer: c.clear });
   const account = {
     state: () => ({ status: "connected", account: { id: "acct-1" }, machine: { status: "ready", origin: CLOUD, power: s.word }, verifiedAt: s.verifiedAt }),
-    refresh: () => s.read.refresh(), freshen: () => null, failingUntil: () => 0, lastAttemptAt: () => 0,
+    refresh: () => s.read.refresh(), freshen, failingUntil: () => 0, lastAttemptAt: () => 0,
     power: () => s.word, powerOf: origin => (origin === CLOUD ? s.word : null),
     // As the account's own: the Admin's wake (300 ms; `s.wakeFails`: refused), then the session read again, which publishes.
     async wakeHome() { w.wakes++; await new Promise(resolve => c.set(resolve, 300)); if (!s.wakeFails) s.wake(); await s.read.refresh(); return s.wakeFails ? null : s.word.state; },
@@ -510,4 +511,33 @@ test("My Cloud's page asks the window whether My Cloud sleeps: a confirmed word,
   await s.read.refresh();
   assert.equal(await w.home.sleeping(), false);
   assert.deepEqual(s.sent, [], "asking reaches nothing but the Admin");
+});
+
+test("a press whose session read lands while its wake is still under way shares that wake: one press, one wake", async () => {
+  const c = clock();
+  let landed;
+  const { s, w } = wiredWindow(c, { focused: false, freshen: () => new Promise(resolve => { landed = resolve; }) });
+  await w.home.retry();
+  await settle();
+  s.wakeFails = true;
+  w.focused = true;
+  void w.home.retry({ pressed: true });
+  await settle();
+  landed();
+  assert.equal(await w.until(60_000), null);
+  assert.equal(w.wakes, 1);
+});
+
+test("only My Cloud's own page hears that My Cloud sleeps: a team's page on screen is never told so", async () => {
+  const w = world({ state: { ...connected(), teams: [ACME] }, remembered: { team: "team-acme", name: "Acme", origin: TEAM } });
+  await w.home.show();
+  assert.equal(w.home.placeOrigin(), TEAM);
+  w.power = { state: "asleep", since: 1 };
+  assert.equal(await w.home.sleeping(), false, "the team's Cloud is not My Cloud");
+  w.state = connected();
+  w.power = null;
+  await w.home.changed();
+  assert.equal(w.home.placeOrigin(), WORLD_CLOUD);
+  w.power = { state: "asleep", since: 2 };
+  assert.equal(await w.home.sleeping(), true);
 });

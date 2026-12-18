@@ -317,19 +317,23 @@ export function openLiveEvents(
   /** A reconnect nobody asked for just now (back online, shown again, the stale check, the retry after a loss) asks the desktop
    * first where it can say: a Cloud it knows is asleep is left asleep, as after the Cloud's own "sleeping" frame (a page can
    * miss that frame), until the person is back (src/lib/cloud-power.ts). A person's own return reconnects at once. */
-  let askingDesktop = false;
+  // `desktopAsk`: the question in flight; a reconnect since (the person's) makes its answer stale.
+  let askingDesktop = false, desktopAsk = 0;
   const unlessAsleep = (go: () => void) => {
     if (askingDesktop) return;
     const asking = platform.asleepElsewhere?.() ?? null;
     if (!asking) { go(); return; }
     askingDesktop = true;
+    const asked = ++desktopAsk;
     void asking.then((asleep) => {
+      if (asked !== desktopAsk) return;
       askingDesktop = false;
       if (stopped) return;
       if (!asleep) { go(); return; }
       clearRetry();
       closeSource();
       markCloudAsleep();
+      livePhaseNow = "asleep";
     });
   };
 
@@ -461,6 +465,7 @@ export function openLiveEvents(
         clearRetry();
         closeSource();
         markCloudAsleep();
+        livePhaseNow = "asleep";
         return;
       }
 
@@ -473,6 +478,8 @@ export function openLiveEvents(
 
   const reconnectNow = (reportDisconnect: boolean) => {
     if (stopped || !platform.isOnline()) return;
+    desktopAsk++;
+    askingDesktop = false;
     clearRetry();
     if (source) {
       closeSource();

@@ -814,7 +814,7 @@ export function createHomeWindow(deps) {
     cloudOrigin,
     /** Whether the Cloud at `origin` sleeps now (see `asleepAt`): nothing in the background asks it then. `sleeping()`: My Cloud's,
      * by a confirmed word (an old "awake" read again first), for its page's own reconnects (preload `home.power`). */
-    asleepAt, sleeping: async () => { if (!cloudOrigin()) return false; try { await power.awakeNow?.(); } catch {} return power.asleep(); },
+    asleepAt, sleeping: async () => { if (!cloudOrigin() || placeOrigin() !== cloudOrigin()) return false; try { await power.awakeNow?.(); } catch {} return power.asleep(); },
     /** The origin of the place the window shows (a team's Cloud, or My Cloud), else null. */
     placeOrigin,
     /** Home as last worked out. */
@@ -826,7 +826,7 @@ export function createHomeWindow(deps) {
      * Unless pressed or the window has focus, nobody asked just now: a sleeping My Cloud is left asleep (`background`). */
     async retry({ pressed = false } = {}) {
       // The screen is drawn at once; a session read that was due draws it again when it lands, however long it takes.
-      if (pressed) { waits.pressed(); const reading = account()?.freshen?.(); if (reading) void Promise.resolve(reading).then(() => show(), () => {}).catch(() => {}); }
+      if (pressed) { waits.pressed(); const reading = account()?.freshen?.(); if (reading) void Promise.resolve(reading).then(() => show({ again: true }), () => {}).catch(() => {}); }
       return show({ background: !pressed && !focused() });
     },
     /** The screen's one button: this device's MausBot Cloud sign-in, again, and always something the person sees. A sign-in
