@@ -846,10 +846,10 @@ export function AccessSection({
           <div className="mt-3 divide-y divide-hairline/40 overflow-hidden rounded-lg border border-hairline/40">
             {alwaysAllow.map((entry) => (
               <div key={entry} className="flex items-center justify-between gap-3 px-3 py-2">
-                <GrantDetails entry={entry} aiName={aiName} />
+                <GrantDetails entry={entry} aiName={aiName} instances={state.instances.map((instance) => instance.instanceId)} />
                 <button
                   type="button"
-                  aria-label={t("botAccess.always.remove", { entry: grantLabel(entry, aiName) })}
+                  aria-label={t("botAccess.always.remove", { entry: grantLabel(entry, aiName, state.instances.map((instance) => instance.instanceId)) })}
                   onClick={() => patch({ alwaysAllow: alwaysAllow.filter((key) => key !== entry) })}
                   className="shrink-0 rounded-md px-2 py-1 text-[12px] text-ink-secondary hover:bg-danger/10 hover:text-danger"
                 >

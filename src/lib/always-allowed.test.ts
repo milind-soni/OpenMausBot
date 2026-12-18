@@ -26,4 +26,15 @@ describe("grantDetails", () => {
       expect(grantDetails(key)).toEqual({ kind: "other", title: key });
     }
   });
+
+  it("finds an instance id that contains a colon among the known ones", () => {
+    const key = "provider-tool:team:ai:notes:search:0123456789abcdef";
+    expect(grantDetails(key, ["team:ai", "claude"])).toEqual({ kind: "tool", title: "Search", server: "notes", instance: "team:ai", fingerprint: "0123456789abcdef" });
+    expect(grantDetails(key, ["team", "team:ai"])).toMatchObject({ instance: "team:ai", server: "notes" });
+  });
+
+  it("shows the raw key when the boundary between the instance and the tool cannot be told", () => {
+    const key = "provider-tool:team:ai:notes:search:0123456789abcdef";
+    expect(grantDetails(key, ["claude"])).toEqual({ kind: "other", title: key });
+  });
 });

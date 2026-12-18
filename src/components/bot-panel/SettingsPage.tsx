@@ -233,10 +233,10 @@ export function SettingsPage({ bot, derived, renderPage, popup = null, onPopup }
                   <span className="text-[13px] text-ink-secondary">{t("botAccess.always.title")}</span>
                   {alwaysAllow.map((entry) => (
                     <div key={entry} className="flex min-w-0 items-center gap-2">
-                      <GrantDetails entry={entry} aiName={aiName} />
+                      <GrantDetails entry={entry} aiName={aiName} instances={state.instances.map((instance) => instance.instanceId)} />
                       <TrashButton
                         data-panel-action={`always-allow:${entry}`}
-                        label={t("botAccess.always.remove", { entry: grantLabel(entry, aiName) })}
+                        label={t("botAccess.always.remove", { entry: grantLabel(entry, aiName, state.instances.map((instance) => instance.instanceId)) })}
                         onClick={() => patch({ alwaysAllow: alwaysAllow.filter((key) => key !== entry) })}
                       />
                     </div>

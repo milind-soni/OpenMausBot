@@ -12,7 +12,7 @@ describe("GrantDetails", () => {
     const markup = renderToStaticMarkup(createElement(GrantDetails, { entry: KEY, aiName: names }));
     expect(markup).toContain("Agent browser click");
     expect(markup).toContain("browser · OpenRouter");
-    expect(markup).toContain("Allowed without asking, for any input, while the server’s setup is unchanged. Guests and linked places still ask.");
+    expect(markup).toContain("Allowed without asking, for any input, while the server’s setup is unchanged. These grants do not apply to guests or linked places.");
     expect(markup).toContain(KEY);
     expect(markup).toContain("break-all");
     expect(markup).not.toContain("truncate");
@@ -40,5 +40,20 @@ describe("GrantDetails", () => {
   it("tells two grants apart that differ only in the server's fingerprint", () => {
     const older = "provider-tool:claude:linear:list_issues:aaaaaaaaaaaaaaaa", newer = "provider-tool:claude:linear:list_issues:bbbbbbbbbbbbbbbb";
     expect(grantLabel(older, names)).not.toBe(grantLabel(newer, names));
+  });
+
+  it("wraps a long title and location, and reads the stored key at 12px", () => {
+    const long = `provider-tool:openrouter:browser:${"a".repeat(64)}:b0eafa43879180d7`;
+    const markup = renderToStaticMarkup(createElement(GrantDetails, { entry: long, aiName: names }));
+    expect(markup).toMatch(/class="[^"]*break-words[^"]*"[^>]*>Aa+<\/div>/);
+    expect(markup).toMatch(/class="[^"]*break-words[^"]*"[^>]*>browser · OpenRouter<\/div>/);
+    expect(markup).toMatch(/text-\[12px\][^"]*"[^>]*>provider-tool:/);
+    expect(markup).not.toContain("text-[11px]");
+  });
+
+  it("names a grant for an instance id with a colon once the ids are known", () => {
+    const key = "provider-tool:team:ai:notes:search:0123456789abcdef";
+    expect(renderToStaticMarkup(createElement(GrantDetails, { entry: key, aiName: (id) => id === "team:ai" ? "Team AI" : undefined, instances: ["team:ai"] }))).toContain("notes · Team AI");
+    expect(grantLabel(key, (id) => id === "team:ai" ? "Team AI" : undefined, ["team:ai"])).toBe("Search (notes · Team AI, 01234567)");
   });
 });
