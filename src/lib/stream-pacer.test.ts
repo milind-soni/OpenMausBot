@@ -129,7 +129,7 @@ describe("CJK streaming", () => {
     expect(wordBoundary("中文𠀀abc", false)).toBe(4);
     expect(wordBoundary("中文\u{1D165}", false)).toBe(1);
     const text = "中文𠀀后面 \n説明\u{1D165}続く ";
-    for (const cut of drain(text)) expect(!/^[́‍\u{1D165}]/u.test(text.slice(cut))).toBe(true);
+    for (const cut of drain(text)) expect(!/^[\u{0301}\u{200D}\u{1D165}]/u.test(text.slice(cut))).toBe(true);
   });
 
   it("never reveals inside an unclosed private-key block, falling back to its line breaks", () => {
