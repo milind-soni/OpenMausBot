@@ -1194,6 +1194,7 @@
   "chat.openProfile": "Agentenprofil öffnen",
   "chat.openProfileAria": "Profil von {name} öffnen",
   "chat.showConversations": "Unterhaltungen mit {name} anzeigen",
+  "chat.markDone": "Als erledigt markieren",
   "chat.find": "In der Unterhaltung suchen",
   "chat.findShortcut": "In der Unterhaltung suchen (⌘F)",
   "chat.stop": "Stopp",
@@ -5546,5 +5547,6 @@
   "point.recording.step.pointHere": "Hierhin gezeigt",
   "native.point.stopRecording": "Stopp",
   "point.chip.area": "Ein Bereich",
+  "handoff.captchaWarning": "Wenn die Website den Zugriff sperrt, versuche es nicht erneut. Auch andere Geräte in diesem Netzwerk können betroffen sein.",
   "native.menu.pointAt": "Auf etwas zeigen"
 }
