@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
+import nativeText from "./native-text.cjs";
 import { createDesktopPrefs } from "./desktop-prefs.mjs";
 import { installPlacePage } from "./place-page.mjs";
 import { installTalk, isTalkPanel } from "./talk-main.mjs";
@@ -20,7 +21,7 @@ const names = windows => windows.map(win => win?.name ?? null);
 const englishLabels = { labels: TALK_LABELS, dismiss: "Dismiss", release: "Let go to send" };
 
 function harness({ userData, packaged = true, appleSpeech = true, windowsSpeech = false, remote = false, register, serve = () => undefined, language } = {}) {
-  const h = { handlers: new Map(), guards: new Map(), started: [], stopped: [], finished: [], requests: [], links: [], reveals: 0, log: [],
+  const h = { notices: [], handlers: new Map(), guards: new Map(), started: [], stopped: [], finished: [], requests: [], links: [], reveals: 0, log: [],
     registered: new Map(), windows: [], busy: false, fail: {}, away: false, starting: false };
   const owners = new Map();
   class FakeBrowserWindow {
@@ -52,6 +53,7 @@ function harness({ userData, packaged = true, appleSpeech = true, windowsSpeech 
   // The window a sender belongs to comes from place-page.mjs, as main installs it.
   installPlacePage({ window: () => null, BrowserWindow: FakeBrowserWindow });
   h.talk = installTalk({
+    dialog: { showErrorBox: (_title, message) => h.notices.push(message) },
     ipcMain: { handle: (channel, handler) => h.handlers.set(channel, handler) },
     localOnly: guard("localOnly"), localOrHome: guard("localOrHome"), BrowserWindow: FakeBrowserWindow, appleSpeech, windowsSpeech, language, platform: userData ? "darwin" : "linux", userData, systemVersion: () => "13.6", resourcesPath: here,
     speech: {
@@ -355,9 +357,17 @@ test("a Mac without the model helper respects a newer profile and exempts only t
   h.handle("call:active", call, true);
   h.handle("speech:start", page, { endpointMs: 900, inCall: true });
   assert.equal(h.started.length, 0);
+  assert.deepEqual(page.sender.sent.at(-1), ["speech:end", { code: 2, reason: "missing-local-model" }]);
+  assert.deepEqual(h.notices, [nativeText.englishText.t("native.voice.missing")]);
+  h.away = true;
+  h.handle("speech:start", page);
+  assert.deepEqual(page.sender.sent.at(-1), ["speech:end", { code: 1, reason: "desktop-unavailable" }]);
+  assert.equal(h.notices.length, 1);
+  h.away = false;
   h.handle("speech:start", call);
   h.handle("speech:start", call, { endpointMs: 800 });
   assert.deepEqual(names(h.started.map(([win]) => win)), ["call", "call"]);
+  assert.equal(h.notices.length, 1);
   call.sender.emit("did-navigate");
   h.handle("speech:start", call, { endpointMs: 800 });
   assert.equal(h.started.length, 2);

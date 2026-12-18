@@ -52,7 +52,7 @@ export function createLocalVoice({ models, missingModel = () => {}, helper, spee
   };
   const externalProblem = () => {
     if (!models.state().external) return null;
-    if (!available()) return { code: 1, reason: "desktop-unavailable" };
+    if (closed || !here()) return { code: 1, reason: "desktop-unavailable" };
     return { code: 2, reason: "missing-local-model" };
   };
   const keepAwhile = () => {
