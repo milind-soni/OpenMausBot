@@ -115,11 +115,23 @@ function pemEdits(text: string, openEnd: boolean): Edit[] {
  * block is masked, the in-block part is covered by the block's own mask. */
 function applyEdits(text: string, edits: Edit[]): string {
   const pem = edits.filter((e) => e.replacement !== undefined);
-  const blockSpans = pem.map((p) => [p.start, p.end] as [number, number]);
+  // Ordered block intervals + binary search: cutting a span only visits blocks
+  // that can actually overlap it instead of scanning every PEM interval, and
+  // the kept-span overlap test is two neighbor probes on the sorted list. Both
+  // loops were O(spans * blocks) before, which showed up server-wide on TTS
+  // requests carrying many complete blocks and many disjoint matches.
+  const blockStarts = pem.map((p) => p.start);
+  const blockEnds = pem.map((p) => p.end);
+  const firstBlockAt = (end: number): number => {
+    let lo = 0, hi = blockStarts.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (blockEnds[mid] <= end) lo = mid + 1; else hi = mid; }
+    return lo;
+  };
   const cut = ([start, end]: [number, number]): Array<[number, number]> => {
     const parts: Array<[number, number]> = [];
     let at = start;
-    for (const [bs, be] of blockSpans) {
+    for (let i = firstBlockAt(end); i < blockStarts.length && blockStarts[i] < end; i++) {
+      const bs = blockStarts[i], be = blockEnds[i];
       if (be <= at || bs >= end) continue;
       if (bs > at) parts.push([at, Math.min(bs, end)]);
       at = Math.max(at, be);
@@ -128,10 +140,25 @@ function applyEdits(text: string, edits: Edit[]): string {
     return parts;
   };
   const kept: Array<[number, number]> = [];
+  let keptStarts: number[] = [];
+  const overlaps = (start: number, end: number): boolean => {
+    const idx = lowerBound(keptStarts, end);
+    const left = kept[idx - 1];
+    return (left !== undefined && left[1] > start) || (idx < kept.length && kept[idx][0] < end);
+  };
+  const lowerBound = (arr: number[], v: number): number => {
+    let lo = 0, hi = arr.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (arr[mid] < v) lo = mid + 1; else hi = mid; }
+    return lo;
+  };
   for (const e of edits) {
     if (e.replacement !== undefined) continue;
-    const parts = cut([e.start, e.end]).filter(([start, end]) => !kept.some(([s, t]) => start < t && end > s));
-    kept.push(...parts);
+    for (const [start, end] of cut([e.start, e.end])) {
+      if (overlaps(start, end)) continue;
+      const idx = lowerBound(keptStarts, start);
+      kept.splice(idx, 0, [start, end]);
+      keptStarts.splice(idx, 0, start);
+    }
   }
   kept.sort((a, b) => a[0] - b[0]);
   const merged: Array<[number, number]> = [];
