@@ -4,6 +4,7 @@ import {
   _queuedChannelCount,
   beginHeldChannelQueueSteer,
   cancelChannelMessage,
+  channelQueueRecoveryPending,
   drainChannelMessages,
   headChannelGroup,
   heldChannelQueueItem,
@@ -469,5 +470,41 @@ describe("channel queue", () => {
     expect(_queuedChannelCount("thread-idle")).toBe(0);
 
     cancelChannelMessage("group-multi", item1.id);
+  });
+});
+
+describe("channel queue recovery", () => {
+  it("reports a refused steer whose words could not return to the live queue until a retry restores them", () => {
+    const head = queueChannelMessage("g-recovery", "thread-recovery", "head");
+    const held = holdChannelQueue("g-recovery", "thread-recovery", head.id)!;
+    const settle = vi.spyOn(journal, "settleChatFollowups").mockImplementationOnce(() => { throw new Error("disk full"); });
+    try {
+      expect(() => restoreHeldChannelQueue(held, { pending: true })).toThrow("disk full");
+      expect(channelQueueRecoveryPending()).toBe(true);
+    } finally {
+      settle.mockRestore();
+    }
+    retryHeldChannelQueueRestores();
+    expect(channelQueueRecoveryPending()).toBe(false);
+    expect(_queuedChannelCount("thread-recovery")).toBe(1);
+    cancelChannelMessage("g-recovery", head.id);
+  });
+
+  it("reports a settled head whose journal row could not be retired until a retry retires it", () => {
+    const head = queueChannelMessage("g-retire", "thread-retire", "head");
+    const held = holdChannelQueue("g-retire", "thread-retire", head.id)!;
+    beginHeldChannelQueueSteer(held);
+    const settle = vi.spyOn(journal, "settleChatFollowups").mockImplementationOnce(() => { throw new Error("disk full"); });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      settleHeldChannelQueueHead(held);
+      expect(channelQueueRecoveryPending()).toBe(true);
+    } finally {
+      settle.mockRestore();
+      warn.mockRestore();
+    }
+    retryHeldChannelQueueRestores();
+    expect(channelQueueRecoveryPending()).toBe(false);
+    expect(chatFollowups("channel").find((row) => row.id === head.id)).toBeUndefined();
   });
 });

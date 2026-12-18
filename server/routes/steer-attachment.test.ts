@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ATTACHMENTS_DIR } from "../attachments.ts";
 import { cancelChannelMessage, queueChannelMessage, _queuedChannelCount } from "../channel-queue.ts";
-import { saveChatFollowup, settleChatFollowups } from "../message-db.ts";
+import { chatFollowups, saveChatFollowup, settleChatFollowups } from "../message-db.ts";
 import { DATA_DIR } from "../config.ts";
 import type { ModelSelection, SteerOutcome } from "../contracts.ts";
 import { json, readBody } from "../harness/http.ts";
@@ -320,6 +320,172 @@ describe("room steer acknowledgement", () => {
       cancelChannelMessage(room.id, second.id);
       cancelChannelMessage(room.id, tail.id);
     }
+  });
+
+  it("keeps a recovery row for a submitted line the transcript did not record", async () => {
+    const store = new Store(() => selection);
+    const scout = store.createBot({ name: "Scout" });
+    const room = store.createGroup("Studio", [scout.id], false, undefined, {
+      bulletin: "",
+      defaultResponder: { kind: "member", botId: scout.id },
+    });
+    store.patchGroup(room.id, { busyBotId: scout.id });
+    const head = queueChannelMessage(room.id, room.threadId, "head for scout");
+    const second = queueChannelMessage(room.id, room.threadId, "second for scout", { sendId: "7b2e9c4a-3d5f-4a71-8cbd-2e3f4a5b6c7d" });
+    const prompts: string[] = [];
+    const steer = async (_threadId: string, prompt: string): Promise<SteerOutcome> => { prompts.push(prompt); return "steered"; };
+    const base = await listen([createChannelRoutes({
+      store,
+      routines: () => null,
+      groupSpeakers: new Map(),
+      runningTurnInstance: () => ({ adapter: { capabilities: { queueing: true }, steer } }),
+      engineSteersImages: () => false,
+      speakerOnHandedWork: () => false,
+      userName: () => "Alex",
+      groupThreadIsWorking: () => true,
+      cfg: {},
+      sendSequencer: { run: (_key: unknown, _fingerprint: unknown, work: () => unknown) => work() },
+      usageTriggerFor: () => ({ kind: "user" }),
+      messageSender: () => undefined,
+      resolveReplyTarget: () => undefined,
+    } as unknown as ChannelRouteDeps)]);
+    const originalAppend = store.appendMessage.bind(store);
+    const append = vi.spyOn(store, "appendMessage")
+      .mockImplementationOnce((...args) => originalAppend(...args))
+      .mockImplementationOnce(() => { throw new Error("transcript write failed"); });
+    try {
+      const response = await fetch(`${base}/api/groups/${room.id}/queue/${head.id}/steer`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ threadId: room.threadId }),
+      });
+      expect(response.status).toBe(500);
+      expect(prompts).toHaveLength(1);
+      expect(prompts[0]).toContain("second for scout");
+    } finally {
+      append.mockRestore();
+    }
+    const rows = chatFollowups("channel");
+    expect(rows.find((row) => row.id === head.id)).toBeUndefined();
+    expect(rows.find((row) => row.id === second.id)?.status).toBe("dispatching");
+    const repeat = await fetch(`${base}/api/groups/${room.id}/queue/${second.id}/steer`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ threadId: room.threadId }),
+    });
+    expect(repeat.status).toBe(200);
+    expect(await repeat.json()).toEqual({ ok: true, queued: true, threadId: room.threadId, blockedBy: "interrupted" });
+    const resent = await fetch(`${base}/api/groups/${room.id}/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text: "second for scout", sendId: "7b2e9c4a-3d5f-4a71-8cbd-2e3f4a5b6c7d", threadId: room.threadId }),
+    });
+    expect(resent.status).toBe(409);
+    expect(_queuedChannelCount(room.threadId)).toBe(0);
+    expect(prompts).toHaveLength(1);
+    settleChatFollowups([second.id], null);
+  });
+
+  it("drains the restored tail when recording fails after the room went idle", async () => {
+    const store = new Store(() => selection);
+    const scout = store.createBot({ name: "Scout" });
+    const other = store.createBot({ name: "Other" });
+    const room = store.createGroup("Studio", [scout.id, other.id], false, undefined, {
+      bulletin: "",
+      defaultResponder: { kind: "member", botId: scout.id },
+    });
+    store.patchGroup(room.id, { busyBotId: scout.id });
+    const head = queueChannelMessage(room.id, room.threadId, "head for scout");
+    const tail = queueChannelMessage(room.id, room.threadId, "for @Other", { mentions: [other.id] });
+    const drained: (string | undefined)[] = [];
+    const base = await listen([createChannelRoutes({
+      store,
+      routines: () => null,
+      groupSpeakers: new Map(),
+      runningTurnInstance: () => ({ adapter: { capabilities: { queueing: true }, steer: async (): Promise<SteerOutcome> => "steered" } }),
+      engineSteersImages: () => false,
+      speakerOnHandedWork: () => false,
+      userName: () => "Alex",
+      groupThreadIsWorking: () => false,
+      drainQueuedChannelSends: (threadId?: string) => {
+        drained.push(threadId);
+        throw new Error("drain failed");
+      },
+    } as unknown as ChannelRouteDeps)]);
+    const append = vi.spyOn(store, "appendMessage").mockImplementationOnce(() => { throw new Error("transcript write failed"); });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const response = await fetch(`${base}/api/groups/${room.id}/queue/${head.id}/steer`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ threadId: room.threadId }),
+      });
+      expect(response.status).toBe(500);
+      expect(await response.json()).toEqual({ error: "transcript write failed" });
+      expect(drained).toEqual([room.threadId]);
+      expect(_queuedChannelCount(room.threadId)).toBe(1);
+    } finally {
+      append.mockRestore();
+      warn.mockRestore();
+      cancelChannelMessage(room.id, tail.id);
+      settleChatFollowups([head.id], null);
+    }
+  });
+
+  it("answers a repeated send and queues a new one behind a steer that is still in flight", async () => {
+    const store = new Store(() => selection);
+    const scout = store.createBot({ name: "Scout" });
+    const room = store.createGroup("Studio", [scout.id], false, undefined, {
+      bulletin: "",
+      defaultResponder: { kind: "member", botId: scout.id },
+    });
+    store.patchGroup(room.id, { busyBotId: scout.id });
+    const head = queueChannelMessage(room.id, room.threadId, "head for scout", { sendId: "5f0c7a2e-1b3d-4e5f-8a9b-0c1d2e3f4a5b" });
+    let finish!: (outcome: SteerOutcome) => void;
+    const steer = () => new Promise<SteerOutcome>((resolve) => { finish = resolve; });
+    let working = true;
+    const started: string[] = [];
+    const base = await listen([createChannelRoutes({
+      store,
+      cfg: {},
+      sendSequencer: { run: (_key: unknown, _fingerprint: unknown, work: () => unknown) => work() },
+      usageTriggerFor: () => ({ kind: "user" }),
+      messageSender: () => undefined,
+      applyRoomHoldsFromMessage: () => {},
+      resolveReplyTarget: () => undefined,
+      routines: () => null,
+      groupSpeakers: new Map(),
+      runningTurnInstance: () => ({ adapter: { capabilities: { queueing: true }, steer } }),
+      engineSteersImages: () => false,
+      speakerOnHandedWork: () => false,
+      userName: () => "Alex",
+      groupThreadIsWorking: () => working,
+      startGroupTurn: (_groupId: string, text: string) => { started.push(text); return { id: "started", role: "user", text }; },
+      drainQueuedChannelSends: () => undefined,
+    } as unknown as ChannelRouteDeps)]);
+    const steering = fetch(`${base}/api/groups/${room.id}/queue/${head.id}/steer`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ threadId: room.threadId }),
+    });
+    await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+    working = false;
+    const send = (text: string, sendId: string) => fetch(`${base}/api/groups/${room.id}/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text, sendId, threadId: room.threadId }),
+    });
+    try {
+      const repeated = await send("head for scout", "5f0c7a2e-1b3d-4e5f-8a9b-0c1d2e3f4a5b");
+      expect({ status: repeated.status, body: await repeated.json() }).toMatchObject({ status: 202, body: { ok: true, queued: true, queueId: head.id } });      const later = await send("a later line", "6a1d8b3f-2c4e-4f60-9bac-1d2e3f4a5b6c");
+      expect(later.status).toBe(202);
+      expect(await later.json()).toMatchObject({ ok: true, queued: true });
+      expect(started).toEqual([]);
+    } finally {
+      finish("steered");
+      await steering;
+    }
+    expect(_queuedChannelCount(room.threadId)).toBe(1);
   });
 
   it("keeps a head addressed to another bot queued even when a later line names the speaker", async () => {

@@ -33,6 +33,8 @@ interface ChannelQueueEntry {
 
 const queues = new Map<string, ChannelQueueEntry>();
 const heldQueues = new Map<string, HeldChannelQueue>();
+/** Lines the engine took whose transcript write failed; their journal rows stay dispatching so a restart recovers them for review. */
+const unrecordedSteers = new Map<string, Pick<ChannelQueueItem, "id" | "sendId" | "sender">[]>();
 const unsettledChannelHeads = new Set<string>();
 let unsettledHeadsWarned = false;
 
@@ -59,6 +61,7 @@ function heldQueueKey(groupId: string, threadId: string): string {
 export function restoreChannelMessages(): void {
   queues.clear();
   heldQueues.clear();
+  unrecordedSteers.clear();
   unsettledChannelHeads.clear();
   unsettledHeadsWarned = false;
   for (const row of chatFollowups("channel")) {
@@ -198,6 +201,28 @@ export function heldChannelQueueItem(
   return { item, head: submitted.includes(queueId) };
 }
 
+/** A line held by an in-flight steer, so a retried send answers with it instead of queueing it twice. */
+export function heldQueuedChannelMessage(groupId: string, threadId: string, sendId: string): ChannelQueueItem | null {
+  return heldQueues.get(heldQueueKey(groupId, threadId))?.items.find((item) => item.sendId === sendId) ?? null;
+}
+
+export function unrecordedChannelSteer(
+  groupId: string,
+  threadId: string,
+  match: { queueId: string } | { sendId: string },
+): Pick<ChannelQueueItem, "id" | "sendId" | "sender"> | null {
+  return unrecordedSteers.get(heldQueueKey(groupId, threadId))
+    ?.find((item) => "queueId" in match ? item.id === match.queueId : item.sendId === match.sendId) ?? null;
+}
+
+export function channelQueueHeld(groupId: string, threadId: string): boolean {
+  return heldQueues.has(heldQueueKey(groupId, threadId));
+}
+
+export function channelQueueRecoveryPending(): boolean {
+  return unsettledChannelHeads.size > 0 || [...heldQueues.values()].some((held) => held.recovery);
+}
+
 /** The head group is now handed to the engine, so a restart must recover it as interrupted rather than replay it. */
 export function beginHeldChannelQueueSteer(
   held: HeldChannelQueue,
@@ -272,8 +297,18 @@ export function resolveHeldReplyTarget<T>(
 export function settleHeldChannelQueueHead(
   held: HeldChannelQueue,
   headItems: readonly ChannelQueueItem[] = headChannelGroup(held.items),
+  recordedIds?: readonly string[],
 ): void {
   const headIds = headItems.map((item) => item.id);
+  const recorded = recordedIds ? new Set(recordedIds) : null;
+  const unrecorded = recorded ? headItems.filter((item) => !recorded.has(item.id)) : [];
+  if (unrecorded.length > 0) {
+    const key = heldQueueKey(held.groupId, held.threadId);
+    unrecordedSteers.set(key, [
+      ...unrecordedSteers.get(key) ?? [],
+      ...unrecorded.map(({ id, sendId, sender }) => ({ id, sendId, sender })),
+    ]);
+  }
   const idSet = new Set(headIds);
   const rest = held.items.filter((item) => !idSet.has(item.id));
   try {
@@ -294,7 +329,7 @@ export function settleHeldChannelQueueHead(
     }
     throw error;
   } finally {
-    retireSettledChannelHeads(headIds);
+    retireSettledChannelHeads(recorded ? headIds.filter((id) => recorded.has(id)) : headIds);
     releaseHeldChannelQueue(held);
   }
 }

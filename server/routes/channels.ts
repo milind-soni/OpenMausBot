@@ -5,9 +5,11 @@ import { admit } from "../admission.ts";
 import {
   beginHeldChannelQueueSteer,
   cancelChannelMessage,
+  channelQueueHeld,
   channelQueueItem,
   headChannelGroup,
   heldChannelQueueItem,
+  heldQueuedChannelMessage,
   holdChannelQueue,
   queueChannelMessage,
   queuedChannelMessage,
@@ -16,6 +18,7 @@ import {
   resolveHeldReplyTarget,
   restoreHeldChannelQueue,
   settleHeldChannelQueueHead,
+  unrecordedChannelSteer,
   type ChannelQueueDrainResult,
 } from "../channel-queue.ts";
 import { DATA_DIR, type AppConfig } from "../config.ts";
@@ -535,7 +538,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
             if (accepted.kind === "match") {
               return { ok: true as const, threadId, message: accepted.message };
             }
-            const queued = queuedChannelMessage(group.id, threadId, sendId);
+            const queued = queuedChannelMessage(group.id, threadId, sendId) ?? heldQueuedChannelMessage(group.id, threadId, sendId);
             if (queued) {
               if (
                 (queued.text !== text && queued.text !== deps.boardAddressed?.(group.id, threadId, text)) ||
@@ -545,6 +548,9 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
                 throw Object.assign(new Error("sendId already belongs to another message"), { status: 409 });
               }
               return { ok: true as const, queued: true as const, queueId: queued.id, threadId, at: queued.queuedAt };
+            }
+            if (unrecordedChannelSteer(group.id, threadId, { sendId })) {
+              throw Object.assign(new Error("this message reached the running turn but could not be recorded; review the result before sending it again"), { status: 409 });
             }
           }
           const current = store.group(group.id);
@@ -572,7 +578,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
           if (channelMode === "chat" && !owners.stopRefusal(auth, threadId)) applyRoomHoldsFromMessage(current.id, text, mentions);
           const board = channelMode === "chat" && !via && (trigger.kind === "user" || trigger.kind === "owner") ? deps.boardReply?.(current.id, threadId, text) ?? null : null;
           const lineText = board?.text ?? text, lineMentions = board ? [...new Set([...(mentions ?? []), board.botId])] : mentions;
-          const threadWorking = groupThreadIsWorking(current.id, threadId);
+          const threadWorking = groupThreadIsWorking(current.id, threadId) || channelQueueHeld(current.id, threadId);
           const decision = admit("room", {}, { roomWorking: threadWorking, threadWorking });
           if (decision.action === "queue") {
             const queued = queueChannelMessage(current.id, threadId, lineText, {
@@ -651,6 +657,12 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
           const waitsItsTurn = owners.joinRefusal(auth, targetThreadId, [waiting.item.sender]);
           if (waitsItsTurn) return json(res, 403, { error: waitsItsTurn, code: "waits_its_turn" });
           return json(res, 200, { ok: true, queued: true, threadId: targetThreadId, blockedBy: "ahead" });
+        }
+        const unrecorded = unrecordedChannelSteer(current.id, targetThreadId, { queueId });
+        if (unrecorded) {
+          const waitsItsTurn = owners.joinRefusal(auth, targetThreadId, [unrecorded.sender]);
+          if (waitsItsTurn) return json(res, 403, { error: waitsItsTurn, code: "waits_its_turn" });
+          return json(res, 200, { ok: true, queued: true, threadId: targetThreadId, blockedBy: "interrupted" });
         }
         const messages = store.messagesFor(targetThreadId);
         const storedLine = messages.find((message) => message.role === "user" && message.queueId === queueId);
@@ -779,9 +791,9 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
             settleHeldChannelQueueHead(held, held.items);
             return json(res, 409, { error: "the channel switched tasks before it could receive the message" });
           }
-          let messages: Message[];
+          const messages: Message[] = [];
           try {
-            messages = steerGroup.map((item) => store.appendMessage(targetThreadId, {
+            for (const item of steerGroup) messages.push(store.appendMessage(targetThreadId, {
               role: "user",
               kind: "text",
               text: item.text,
@@ -795,9 +807,13 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
               sender: item.sender,
             }));
           } catch (error) {
-            // Every line in steerGroup is already in the engine's turn; settle all of them and return only the unsubmitted tail.
-            try { settleHeldChannelQueueHead(held, steerGroup); }
+            // Every line in steerGroup is already in the engine's turn: none returns to the queue, and an unrecorded one keeps its dispatching row for review after a restart.
+            try { settleHeldChannelQueueHead(held, steerGroup, messages.map((message) => message.queueId!)); }
             catch (settleError) { console.warn("channel-route: could not settle held queue after transcript write failed", settleError); }
+            if (!groupThreadIsWorking(after.id, targetThreadId)) {
+              try { drainQueuedChannelSends(targetThreadId); }
+              catch (drainError) { console.warn("channel-route: could not drain queued sends after transcript write failed", drainError); }
+            }
             throw error;
           }
           settleHeldChannelQueueHead(held, steerGroup);
