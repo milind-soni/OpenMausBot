@@ -349,7 +349,7 @@ openmausbot team apply team.yaml
 openmausbot run "Room Lead" "Rehearse the launch of https://example.com" --export ./out
 ```
 
-Use the [CLI for scripts and CI](docs/headless-cli.md).
+See [Run OpenMausBot from scripts and CI](docs/headless-cli.md).
 
 ### Embed an assistant in your app
 
