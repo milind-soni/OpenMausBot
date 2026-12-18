@@ -791,4 +791,23 @@ describe("Bitwarden through its command line tool", () => {
     await pending;
     expect(coldVault.status()).toEqual({ connected: true, server: "vault.bitwarden.com", account: "bot@acme.test", items: 0, empty: { total: 0, hiddenPasswords: 0 } });
   });
+
+  it("rejects ambiguous bw://<name> references when the duplicate falls past MAX_ITEMS", async () => {
+    const filler: Array<FakeBwItem & { deletedDate?: string | null }> = [
+      { id: "i-trashed", name: "Trashed", type: 1, deletedDate: "2026-11-20T00:00:00Z", login: { password: "trashed-password" } },
+      ...Array.from({ length: 999 }, (_, i) => ({
+        id: `i-keep-${i}`, name: `Keep ${i}`, type: 1 as const, login: { uris: [{ uri: `https://keep-${i}.example.test` }], password: "keep-password" },
+      })),
+    ];
+    const items: Array<FakeBwItem & { deletedDate?: string | null }> = [
+      ...filler,
+      { id: "i-deploy-first", name: "Deploy", type: 1, login: { uris: [{ uri: "https://deploy-1.example.test" }], password: "first-deploy-password" } },
+      { id: "i-deploy-second", name: "Deploy", type: 1, login: { uris: [{ uri: "https://deploy-2.example.test" }], password: "second-deploy-password" } },
+    ];
+    const fake = fakeBw({ ...CREDENTIALS, email: "bot@acme.test", items });
+    const vault = new BitwardenLogins({ credentials: () => CREDENTIALS, run: fake.run });
+    await vault.refresh(CREDENTIALS);
+    expect(findLinkedSecret([vault], "bw://Deploy/password", "pepper")).toBeNull();
+    expect(await readLinkedSecret(findLinkedSecret([vault], "bw://i-deploy-first/password", "pepper")!)).toBe("first-deploy-password");
+  });
 });

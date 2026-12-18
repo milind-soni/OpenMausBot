@@ -115,4 +115,31 @@ describe("a Vault key behind a vault: pointer in an MCP server", () => {
     expect(holdsVaultPointer({ headers: { a: { secretRef: "secret-ref:ab" } } })).toBe(false);
     expect(holdsVaultPointer("vault:not-an-id")).toBe(false);
   });
+
+  it("does not let a stale rejected warm read clear a newer cached linked value", async () => {
+    let rejectOlder!: (err: Error) => void;
+    let olderStarted!: () => void;
+    const onOlderStart = new Promise<void>((resolve) => { olderStarted = resolve; });
+    let calls = 0;
+    const read = vi.fn(async () => {
+      calls += 1;
+      if (calls === 1) {
+        olderStarted();
+        return new Promise<string>((_resolve, reject) => { rejectOlder = reject; });
+      }
+      return "fresh-value";
+    });
+    const { store, keys } = setup({ fresh: async () => {}, byId: (id) => (id === LINKED ? { bots: "all", read } : null) });
+    store.grantMcpKeys("notion", [LINKED]);
+    const server = stdio({ NOTION: vaultPointer(LINKED) });
+
+    const olderWarm = keys.warm("notion", server);
+    await onOlderStart;
+    await keys.warm("notion", server);
+    expect(keys.resolve("notion", server, "ledger")).toEqual({ ok: true, server: { ...server, env: { NOTION: "fresh-value" } } });
+
+    rejectOlder(new Error("stale failure"));
+    await olderWarm;
+    expect(keys.resolve("notion", server, "ledger")).toEqual({ ok: true, server: { ...server, env: { NOTION: "fresh-value" } } });
+  });
 });

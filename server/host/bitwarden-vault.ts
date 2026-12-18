@@ -109,7 +109,8 @@ export function bitwardenServerUrl(raw: unknown): string | null {
   }
 }
 
-const sameText = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+const nameKey = (value: string) => value.trim().toLowerCase();
+const sameText = (a: string, b: string) => nameKey(a) === nameKey(b);
 const hostOf = (serverUrl: string) => { try { return new URL(serverUrl).host; } catch { return serverUrl; } };
 const credentialKey = (credentials: BitwardenCredentials) => `${credentials.serverUrl}\0${credentials.clientId}`;
 
@@ -171,6 +172,7 @@ export class BitwardenLogins implements VaultProvider {
   private account: string | undefined;
   private logins: LoginEntry[] = [];
   private entries = new Map<string, ItemEntry>();
+  private ambiguousNames = new Set<string>();
   /** Logins that filled no site — an empty or non-http(s) URI list — so they list as secrets, not nowhere. */
   private unplaced = new Set<string>();
   private refreshedAt: number | null = null;
@@ -251,6 +253,7 @@ export class BitwardenLogins implements VaultProvider {
     this.account = undefined;
     this.logins = [];
     this.entries = new Map();
+    this.ambiguousNames = new Set();
     this.unplaced = new Set();
     this.refreshedAt = null;
     this.syncedAt = null;
@@ -291,7 +294,15 @@ export class BitwardenLogins implements VaultProvider {
       for (const item of active) {
         if (item.type === LOGIN && !item.login?.password) hiddenPasswords++;
       }
-      const items = active.filter((item) => item.type === LOGIN || item.type === SECURE_NOTE).slice(0, MAX_ITEMS);
+      const candidates = active.filter((item) => item.type === LOGIN || item.type === SECURE_NOTE);
+      const nameCounts = new Map<string, number>();
+      for (const item of candidates) {
+        const key = nameKey(item.name?.trim() || "Untitled");
+        nameCounts.set(key, (nameCounts.get(key) ?? 0) + 1);
+      }
+      const ambiguousNames = new Set<string>();
+      for (const [key, count] of nameCounts) if (count >= 2) ambiguousNames.add(key);
+      const items = candidates.slice(0, MAX_ITEMS);
       const logins: LoginEntry[] = [];
       const entries = new Map<string, ItemEntry>();
       const unplaced = new Set<string>();
@@ -318,6 +329,7 @@ export class BitwardenLogins implements VaultProvider {
       if (stale()) return this.status();
       this.logins = logins.sort((a, b) => a.site.localeCompare(b.site) || a.username.localeCompare(b.username));
       this.entries = entries;
+      this.ambiguousNames = ambiguousNames;
       this.unplaced = unplaced;
       if (this.session?.credentials === credentialKey(credentials) && this.session.hasAccount) this.account = this.session.account;
       else if (candidate) this.account = undefined;
@@ -506,7 +518,7 @@ export class BitwardenLogins implements VaultProvider {
     if (!ref) return null;
     const all = [...this.entries.values()];
     const byId = all.filter((entry) => entry.itemId === ref.item);
-    const found = byId.length ? byId : all.filter((entry) => sameText(entry.name, ref.item));
+    const found = byId.length ? byId : (this.ambiguousNames.has(nameKey(ref.item)) ? [] : all.filter((entry) => sameText(entry.name, ref.item)));
     if (found.length !== 1) return null;
     const entry = found[0]!;
     const asked = ref.field ?? (entry.type === LOGIN ? "password" : "notes");
