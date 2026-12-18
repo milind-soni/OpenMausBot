@@ -51,7 +51,7 @@ describe("the Windows secret-file ACL check", () => {
     const data = dataFolder();
     writeFileSync(join(data, "config.json"), "{}");
     const check = windowsAclCheck({
-      read: () => ({ owner: OWNER, entries: parseAcl(SHARED) }),
+      readMany: (paths) => new Map(paths.map((path) => [path, { owner: OWNER, entries: parseAcl(SHARED) }])),
       apply: () => true,
       files: ["config.json"],
     });
@@ -64,21 +64,42 @@ describe("the Windows secret-file ACL check", () => {
     const data = dataFolder();
     writeFileSync(join(data, "config.json"), "{}");
     const check = windowsAclCheck({
-      read: () => ({ owner: OWNER, entries: parseAcl(OWNER_ONLY) }),
+      readMany: (paths) => new Map(paths.map((path) => [path, { owner: OWNER, entries: parseAcl(OWNER_ONLY) }])),
       files: ["config.json"],
     });
     expect(check.check(context(data)).status).toBe("ok");
   });
 
-  it("accepts a file whose ACL it cannot read, so an unreadable file is not called loose", () => {
+  it("reads existing file ACLs in one batch", () => {
+    const data = dataFolder();
+    for (const file of ["config.json", "bots.json"]) writeFileSync(join(data, file), "{}");
+    const batches: string[][] = [];
+    const check = windowsAclCheck({
+      readMany: (paths) => {
+        batches.push([...paths]);
+        return new Map(paths.map((path) => [path, { owner: OWNER, entries: parseAcl(OWNER_ONLY) }]));
+      },
+      files: ["config.json", "bots.json", "sessions.json"],
+    });
+    expect(check.check(context(data)).status).toBe("ok");
+    expect(batches).toHaveLength(1);
+    expect(batches[0]?.map((path) => path.split(/[\\/]/u).pop()).sort()).toEqual(["bots.json", "config.json"]);
+  });
+
+  it("reports a file whose ACL it cannot read as not checked, never as private", () => {
+    // The house rule: a file this user cannot read is not taken for fine. Saying "only the server's user can read
+    // them" about a file nobody could read would be a claim the check did not make.
     const data = dataFolder();
     writeFileSync(join(data, "config.json"), "{}");
-    const check = windowsAclCheck({ read: () => null, files: ["config.json"] });
-    expect(check.check(context(data)).status).toBe("ok");
+    const check = windowsAclCheck({ readMany: () => new Map(), files: ["config.json"] });
+    const finding = check.check(context(data));
+    expect(finding.status).toBe("problem");
+    expect(finding.summary).toContain("config.json");
+    expect(finding.summary).toContain("Could not check");
   });
 
   it("leaves a file that is not there alone", () => {
-    const check = windowsAclCheck({ read: () => null, files: ["config.json"] });
+    const check = windowsAclCheck({ readMany: () => new Map(), files: ["config.json"] });
     expect(check.check(context(dataFolder())).status).toBe("ok");
   });
 
@@ -87,7 +108,7 @@ describe("the Windows secret-file ACL check", () => {
     writeFileSync(join(data, "config.json"), "{}");
     const applied: Array<{ path: string; owner?: string }> = [];
     const check = windowsAclCheck({
-      read: () => ({ owner: OWNER, entries: parseAcl(SHARED) }),
+      readMany: (paths) => new Map(paths.map((path) => [path, { owner: OWNER, entries: parseAcl(SHARED) }])),
       apply: (path, acl) => { applied.push({ path, owner: acl?.owner }); return true; },
       files: ["config.json"],
     });
