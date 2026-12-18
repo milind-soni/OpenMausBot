@@ -421,7 +421,8 @@ export function createProxyHandler(options: ProxyOptions) {
     // ownerSettings: a room's responder, turns and folder, a bot's signed-in sites, About me and the privacy and optional-feature switches.
     // githubSignIn: the owner's GitHub sign-in routes.
     // storage: the attachments store's size and its clear.
-    return { ...endpointSnapshot(options), ...(version ? { version } : {}), ...(descriptor ? { e2e: descriptor } : {}), capabilities: { botSettings: 1, threads: 1, notices: 1, agentCards: 1, botDepth: 1, ownerSettings: 1, githubSignIn: 1, storage: 1, integrations: 1 } };
+    // automations: 1 the scheduled-call routes (no attachments from a phone); 2 making an app-event automation; 3 webhooks.
+    return { ...endpointSnapshot(options), ...(version ? { version } : {}), ...(descriptor ? { e2e: descriptor } : {}), capabilities: { botSettings: 1, threads: 1, notices: 1, agentCards: 1, botDepth: 1, ownerSettings: 1, githubSignIn: 1, storage: 1, integrations: 1, automations: 3 } };
   };
   const handle = function handle(req: IncomingMessage, res: ServerResponse, listener: ProxyListener = "lan"): void {
     const target = requestTarget(req.url);

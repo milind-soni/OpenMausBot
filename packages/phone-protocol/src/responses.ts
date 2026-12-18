@@ -26,8 +26,11 @@ export interface CompanionEndpointsSnapshot {
    * signed-in sites, edits About me and the lines bots added to it, and sets the privacy and optional-feature switches of its Settings.
    * `githubSignIn`: it lets a paired phone read and change the owner's GitHub sign-in (`/api/github/sign-in`).
    * `storage`: it lets a paired phone read the attachments store's size and clear it (`/api/attachment-storage`).
-   * `integrations`: it reads a hosted bot's Slack link, the Composio users and the VPS computers, switches Composio's user or organization, and sets the image and video providers and models. */
-  capabilities?: { botSettings?: 1; threads?: 1; notices?: 1; agentCards?: 1; botDepth?: 1; ownerSettings?: 1; githubSignIn?: 1; storage?: 1; integrations?: 1 };
+   * `integrations`: it reads a hosted bot's Slack link, the Composio users and the VPS computers, switches Composio's user or organization, and sets the image and video providers and models.
+   * `automations`: a level. 1: it opens scheduled calls (`/api/calendar-calls`, without attachments) to a paired phone.
+   * 2: also making an app-event automation (`POST /api/app-triggers`, `GET /api/app-triggers/events`).
+   * 3: also webhooks: list, make, pause or edit, test, replace the address and delete, with the desktop editor's fields only. */
+  capabilities?: { botSettings?: 1; threads?: 1; notices?: 1; agentCards?: 1; botDepth?: 1; ownerSettings?: 1; githubSignIn?: 1; storage?: 1; integrations?: 1; automations?: number };
 }
 
 /** A paired phone. A computer's companion sends its whole record; a server or Cloud sends only the first four fields. */
