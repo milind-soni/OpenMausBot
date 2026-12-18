@@ -53,7 +53,7 @@ export function SidebarRecentConversations({ bots, groups, routineRuns, viewerEm
       .map((entry) => ({ ...entry, at: entry.task.lastThreadOrderAt ?? threadRecency(entry.task) }))
       .sort((a, b) => b.at - a.at);
     const rows = sorted.map(({ owner, task }) => {
-      const live = { ...task, queued: Boolean(queued[task.threadId]?.length) };
+      const live: Task & { queued: boolean } = { ...task, queued: Boolean(queued[task.threadId]?.length) };
       return { owner, task: live, status: threadStatus(live) };
     });
     const working = rows.filter(({ status }) => status === "working");
@@ -85,8 +85,8 @@ export function SidebarRecentConversations({ bots, groups, routineRuns, viewerEm
           const active = status !== "finished";
           const last = status === "working" && owner.threadId === task.threadId && "modelSelection" in owner && !owner.switchingTo
             ? lastNonReceipt(visibleMessages(owner)) : undefined;
-          const { turnStartedAt: started = 0, handoff } = task as Partial<Task>;
-          const currentStep = (task.busy || task.activity === "working") && !handoff && (last?.at ?? 0) >= started;
+          const started = task.turnStartedAt ?? 0;
+          const currentStep = (task.busy || task.activity === "working") && !task.handoff && (last?.at ?? 0) >= started;
           const activity = currentStep && last?.kind === "activity" && last.tool && last.tool.ok === undefined && !last.comm
             ? activityStepLabel({ name: last.tool.name }) : label;
           const at = Math.max(task.updatedAt ?? 0, last?.at ?? 0, started);
@@ -97,7 +97,7 @@ export function SidebarRecentConversations({ bots, groups, routineRuns, viewerEm
             className={cn(ROW_CLASS, current && rowSelectedSurface)}>
             <span className="grid w-8 shrink-0 place-items-center"><Icon size={14} aria-hidden="true" className={colorClass} /></span>
             <span className={cn("min-w-0 flex-1", active && "py-1")}>
-              <span className="flex items-center gap-2">
+              <span className="flex items-center gap-1.5">
                 <span className="min-w-0 flex-1 truncate"><bdi>{generic ? owner.name : title}</bdi></span>
                 <span dir="auto" className="max-w-[40%] truncate text-[12px] text-ink-secondary">{generic ? title : owner.name}</span>
               </span>
@@ -108,19 +108,20 @@ export function SidebarRecentConversations({ bots, groups, routineRuns, viewerEm
             </span>
           </button>;
         })}
-        {fold && <button type="button" className={cn(ROW_CLASS, "text-ink-secondary hover:text-ink")} aria-expanded={showAll} aria-controls={LIST_ID} onClick={() => setShowAll(!showAll)}>
-          <span className="grid w-8 shrink-0 place-items-center"><ChevronDown size={14} aria-hidden="true" className={showAll ? "rotate-180" : undefined} /></span>
-          {showAll ? t("attach.showLess") : t("attach.showMore", { count: entries.length - PREVIEW_ROWS })}
-        </button>}
         {runs.map(({ owner, task }) => (
           <button key={task.threadId} type="button" data-sidebar-recent-run={task.threadId}
-            className={cn(ROW_CLASS, "text-[12px] text-ink-secondary")} onClick={() => onOpen({ botId: owner.id, threadId: task.threadId })}>
+            className={cn(ROW_CLASS, "text-ink-secondary")}
+            onClick={() => onOpen({ botId: owner.id, threadId: task.threadId })}>
             <span className="grid w-8 shrink-0 place-items-center"><Zap size={14} aria-hidden="true" /></span>
             <span className="shrink-0">{t("chat.automation.openRun")}</span>
             <span className="min-w-0 flex-1 truncate">{localizedTaskTitle(task.title)}</span>
             <span className="max-w-[35%] truncate">{owner.name}</span>
           </button>
         ))}
+        {fold && <button type="button" className={cn(ROW_CLASS, "text-ink-secondary hover:text-ink")} aria-expanded={showAll} aria-controls={LIST_ID} onClick={() => setShowAll(!showAll)}>
+          <span className="grid w-8 shrink-0 place-items-center"><ChevronDown size={14} aria-hidden="true" className={showAll ? "rotate-180" : undefined} /></span>
+          {showAll ? t("attach.showLess") : t("attach.showMore", { count: entries.length - PREVIEW_ROWS })}
+        </button>}
       </SidebarFold>
     </div>
   </section>;
