@@ -150,6 +150,58 @@ it("keeps every working conversation in the list, ahead of newer finished ones",
   expect(order()).toEqual(["done-6", "done-5", "done-4", "done-3", "done-2", "done-1"]);
 });
 
+it("shows only the current thread's tool category and last update while active", async () => {
+  const scout = bot("Scout", "Research", 10);
+  const at = Date.now() - 180_000;
+  scout.messages = [{ id: "step", role: "bot", kind: "activity", at, tool: { name: "read_file", spoken: "Private file" } }];
+  scout.tasks = [
+    { ...scout.tasks![0]!, busy: true, updatedAt: at },
+    { threadId: "other", title: "Other", busy: true, createdAt: 1, updatedAt: at - 1000 },
+  ];
+  await render([scout], { groups: [] });
+  const row = (id: string) => rows().find(item => item.dataset.sidebarRecentThread === id)!;
+  expect(row("Scout-main").textContent).toContain("Reading a file");
+  expect(row("Scout-main").textContent).not.toContain("Private file");
+  expect(row("Scout-main").querySelector("time")?.dateTime).toBe(new Date(at).toISOString());
+  expect(row("other").textContent).not.toContain("Reading a file");
+  expect(row("other").querySelector("time")?.dateTime).toBe(new Date(at - 1000).toISOString());
+  await render([{ ...scout, switchingTo: "other" }], { groups: [] });
+  expect(row("Scout-main").textContent).not.toContain("Reading a file");
+  expect(row("other").textContent).not.toContain("Reading a file");
+  await render([{ ...scout, tasks: [{ ...scout.tasks[0]!, turnStartedAt: at + 1000 }] }], { groups: [] });
+  expect(row("Scout-main").textContent).not.toContain("Reading a file");
+  await render([{ ...scout, tasks: scout.tasks.map(task => ({ ...task, busy: false })) }], { groups: [] });
+  expect(row("Scout-main").querySelector("time")).toBeNull();
+});
+
+it("links to a running automation's own chat without listing finished or hidden runs", async () => {
+  const scout = bot("Scout", "Research", 10);
+  scout.tasks = [
+    { threadId: "run", title: "Morning check", createdAt: 1, routineRunId: "r", busy: true },
+    { threadId: "past", title: "Past", createdAt: 2, routineRunId: "p" },
+  ];
+  const hidden = { ...bot("Hidden", "Operations", 1), hidden: true, tasks: [{ ...scout.tasks[0]!, threadId: "secret" }] };
+  await render([scout, hidden], { groups: [] });
+  const links = host.querySelectorAll<HTMLButtonElement>("[data-sidebar-recent-run]");
+  expect(links).toHaveLength(1);
+  expect(links[0]!.textContent).toContain("Morning check");
+  await act(async () => links[0]!.click());
+  expect(dispatch).toHaveBeenCalledWith({ type: "switchTask", botId: "Scout", threadId: "run" });
+});
+
+it("keeps a run waiting for a computer visible until archived", async () => {
+  const scout = bot("Scout", "Research", 10);
+  const run = { threadId: "parked", title: "Morning check", createdAt: 2, routineRunId: "r", busy: false, activity: "parked.computer" as const };
+  await render([{ ...scout, tasks: [...scout.tasks!, run] }], { groups: [] });
+  const link = () => host.querySelector<HTMLButtonElement>("[data-sidebar-recent-run]");
+  expect(link()?.textContent).toContain("Morning check");
+  expect(host.querySelector('[data-sidebar-activity-row="parked"]')?.textContent).toContain("Working");
+  await act(async () => link()!.click());
+  expect(dispatch).toHaveBeenCalledWith({ type: "switchTask", botId: "Scout", threadId: "parked" });
+  await render([{ ...scout, tasks: [...scout.tasks!, { ...run, archivedAt: 3 }] }], { groups: [] });
+  expect(link()).toBeNull();
+});
+
 it("keeps selected and waiting rows visible beyond the preview, and identifies a generic thread by its bot", async () => {
   const scout = bot("Scout", "Research", 1);
   const rest = [2, 3, 4, 5].map((at) => bot(`Bot ${at}`, "Research", at));
