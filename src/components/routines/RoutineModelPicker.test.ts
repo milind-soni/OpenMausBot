@@ -6,6 +6,8 @@ import { expect, it, vi } from "vitest";
 import { initialState, type Bot, type InstanceInfo } from "@/state/store";
 import { StoreSourceContext, type StoreSource } from "@/state/store-context";
 
+vi.mock("../Select", () => ({ Select: "select" }));
+
 const renders = vi.hoisted(() => ({ model: 0 }));
 vi.mock("../ModelPicker", async () => {
   const { createElement } = await import("react");
@@ -60,5 +62,27 @@ it("reads refreshed model data selectively through the draft source and never di
   } finally {
     flushSync(() => root.unmount());
     host.remove();
+  }
+});
+
+it("copies the bot model into a specific routine without copying Persistent effort", () => {
+  const source: Bot = { ...bot, modelSelection: { ...bot.modelSelection, effort: "persistent" } };
+  const change = vi.fn();
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    const parent: StoreSource = {
+      getState: () => initialState, subscribe: () => () => {}, dispatch: vi.fn(),
+      flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {},
+    };
+    flushSync(() => root.render(createElement(StoreSourceContext.Provider, { value: parent },
+      createElement(RoutineModelPicker, { bot: source, value: null, onChange: change }))));
+    const select = host.querySelector("select")!;
+    select.value = "specific";
+    flushSync(() => select.dispatchEvent(new Event("change", { bubbles: true })));
+    expect(change).toHaveBeenCalledWith(bot.modelSelection);
+    expect(source.modelSelection.effort).toBe("persistent");
+  } finally {
+    flushSync(() => root.unmount());
   }
 });

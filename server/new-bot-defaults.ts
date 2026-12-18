@@ -116,7 +116,8 @@ export const botSkillTemplateSchema = z.object({
 }).strict();
 
 export const newBotDefaultsSchema = z.object({
-  profile: botDefaultsProfileSchema.default({}),
+  profile: botDefaultsProfileSchema.refine(profile => profile.modelSelection?.effort !== "persistent",
+    "Persistent effort is available for individual bots and chats only").default({}),
   memory: z.record(z.string().regex(/^(?:MEMORY\.md|memory\/[a-zA-Z0-9_-]+\.md)$/),
     z.string().refine(value => Buffer.byteLength(value, "utf8") <= 262_144, "Memory file exceeds 256 KiB"))
     .refine(value => Object.keys(value).length <= 100, "At most 100 memory files").default({}),
