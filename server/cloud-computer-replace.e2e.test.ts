@@ -172,7 +172,8 @@ describe("a cloud computer that keeps not waking", () => {
     expect(since.filter(call => call.path === `/boxes/${old.id}/resume`)).toEqual([]);
     // Stopped, renamed, set aside at the relay (so it holds no place at once), never deleted; a new computer was made.
     expect(since.some(call => call.method === "POST" && call.path === `/boxes/${old.id}/stop`)).toBe(true);
-    expect(old.name).toMatch(/-set-aside-\d{4}-\d{2}-\d{2}$/);
+    // Named as a take-back's computer is, with the time.
+    expect(old.name).toMatch(/-set-aside-\d{4}-\d{2}-\d{2}-\d{6}$/);
     expect(old.name).not.toBe(name);
     expect(aside.has(old.id)).toBe(true);
     expect(since.filter(call => call.method === "DELETE")).toEqual([]);
@@ -184,5 +185,23 @@ describe("a cloud computer that keeps not waking", () => {
     const replacements = JSON.parse(readFileSync(join(data, "boat-replacements.json"), "utf8")) as { boxId: string; wake?: boolean; setAside?: { newBoxId?: string } }[];
     expect(replacements).toEqual([expect.objectContaining({ boxId: old.id, wake: true, setAside: expect.objectContaining({ newBoxId: rows[1]!.id }) })]);
     expect(output).toMatch(/keeps not waking: set aside for a new computer: it stayed stuck stopping 3 times in a row over \d+ minutes/);
+
+    // Settings lists it as set aside from this bot, with the date it is kept until, and Use again makes it the bot's again:
+    // the new computer is set aside in its place, and nothing is deleted.
+    const listed = (await apiOk("GET", "/api/computers/boxes")).instances as Array<Record<string, any>>;
+    const row = listed.find(instance => instance.boxId === old.id);
+    expect(row).toMatchObject({ ownerBotId: null, asideFor: { botId: bot.id } });
+    expect(row!.asideUntil).toBeGreaterThan(Date.now() + 6 * 24 * 60 * MINUTE);
+    const fresh = rows[1]!;
+    expect(await apiOk("POST", `/api/computers/boxes/${old.id}/take-back`, { confirmName: old.name })).toEqual({ ok: true, previous: fresh.id });
+    expect(old.name).toBe(name);
+    expect(fresh.name).toMatch(/-set-aside-\d{4}-\d{2}-\d{2}-\d{6}$/);
+    expect(aside.has(fresh.id)).toBe(true);
+    expect(aside.has(old.id)).toBe(false);
+    expect(calls.slice(before).filter(call => call.method === "DELETE" && !call.path.endsWith("/set-aside"))).toEqual([]);
+    // Taken back, it is no longer to be deleted, and its wake replacement is still counted.
+    const after = JSON.parse(readFileSync(join(data, "boat-replacements.json"), "utf8")) as { boxId: string; wake?: boolean; setAside?: unknown }[];
+    expect(after.find(entry => entry.boxId === old.id)).toEqual(expect.objectContaining({ wake: true }));
+    expect(after.find(entry => entry.boxId === old.id)).not.toHaveProperty("setAside");
   }, 180_000);
 });
