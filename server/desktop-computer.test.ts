@@ -1,5 +1,6 @@
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { createRequire } from "node:module";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
@@ -7,6 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createDesktopComputer, DESKTOP_COMPUTER_GRANT, thisComputerNotReady, thisComputerSelectRefusal } from "./desktop-computer.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
+const { createLocalComputerGrant } = createRequire(import.meta.url)("../electron/local-computer-grant.mjs");
 const READY = { mode: "embedded", status: "ready", socketPath: "/fixture/cua.sock", mcpCommand: "/fixture/cua-driver", mcpArgs: ["mcp"], mcpEnv: {} };
 const saved = { userData: process.env.OMB_USER_DATA, parent: process.env.OMB_DESKTOP_PARENT, home: process.env.HOME };
 const folders: string[] = [];
@@ -77,6 +79,28 @@ describe("this computer, only for the desktop app's own server", () => {
     expect(desktop.connection()).not.toBeNull();
     alive = false;
     expect(desktop.connection()).toBeNull();
+  });
+
+  it("preserves a Linux diagnostic through the private grant and clears it when the connection changes", () => {
+    const desktop = createDesktopComputer({ platform: "linux" });
+    let record: unknown = {
+      schemaVersion: 1, mode: "unavailable", platform: "linux", enabled: false, status: "unavailable",
+      reasonCode: "linux-hyprland-plugin-required", message: "Install and enable cua-hyprland-plugin, then reload Hyprland.",
+      compositor: "hyprland", ownerPid: process.pid,
+    };
+    const grant = createLocalComputerGrant({ connection: () => record });
+    grant.attach({ postMessage: (message: unknown) => desktop.receive(message) }, () => true);
+    expect(desktop.granted()).toBe(true);
+    expect(desktop.connection()).toBeNull();
+    expect(desktop.unavailableReason()).toBe("Install and enable cua-hyprland-plugin, then reload Hyprland.");
+    expect(thisComputerSelectRefusal("Digi", desktop, "linux")).toBe("OpenMausBot can't use this computer yet — Install and enable cua-hyprland-plugin, then reload Hyprland.");
+    for (const next of [null, READY, { mode: "unavailable", reason: "legacy record" }]) {
+      record = next;
+      grant.changed();
+      expect(desktop.connection()).toBeNull();
+      expect(desktop.unavailableReason()).toBeNull();
+      expect(thisComputerNotReady(desktop, "linux")).toBe("OpenMausBot can't use this computer yet — make sure OpenMausBot has the permissions it asks for, then restart it");
+    }
   });
 
   it("ignores every other parent message and refuses a malformed grant", () => {

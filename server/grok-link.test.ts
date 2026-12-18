@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { GROK_EXPORT_FORMAT } from "../shared/grok-import.ts";
 import { GROK_LINK_PATH_PREFIX, GROK_LINK_SECRET_HEADER, linkKey, type LinkSecret } from "../shared/grok-link.ts";
-import { createGrokMove, GROK_CONNECTOR_ENDED_FILE, GROK_CONNECTOR_INBOX_DIR, grokLinkBrokerUrl, type GrokMoveHost, type LinkSocketEvents } from "./grok-link.ts";
+import { cleanupGrokInboxDir, createGrokMove, GROK_CONNECTOR_ENDED_FILE, GROK_CONNECTOR_INBOX_DIR, grokLinkBrokerUrl, type GrokMoveHost, type LinkSocketEvents } from "./grok-link.ts";
 import { moveManifest } from "./grok-move-mcp.ts";
 
 const BASE = "https://broker.test";
@@ -21,14 +21,15 @@ const fakeTimers = () => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout
 interface Dialled { url: string; headers: Record<string, string>; events: LinkSocketEvents; sent: string[]; closed: boolean }
 
 /** The service's end of the socket, driven by hand: each dial is recorded and opens when the test says so. */
-function harness(options: { host?: GrokMoveHost; keyFile?: string | null; base?: string; hold?: (start: () => void, stop: () => void) => void } = {}) {
+function harness(options: { host?: GrokMoveHost; keyFile?: string | null; base?: string; hold?: (start: () => void, stop: () => void) => void; cleanupInbox?: (dir: string) => Promise<void> } = {}) {
   const keyFile = options.keyFile === null ? undefined : options.keyFile ?? join(dirs[dirs.push(mkdtempSync(join(tmpdir(), "omb-grok-link-"))) - 1]!, "grok-connector-key");
   const dials: Dialled[] = [];
   const deleted: Array<{ url: string; secret: string | null }> = [];
-  const make = () => createGrokMove({
+  const make = (overrides: { cleanupInbox?: (dir: string) => Promise<void> } = {}) => createGrokMove({
     ...(keyFile ? { keyFile } : {}),
     host: options.host,
     ...(options.hold ? { hold: options.hold } : {}),
+    ...((overrides.cleanupInbox ?? options.cleanupInbox) ? { cleanupInbox: overrides.cleanupInbox ?? options.cleanupInbox } : {}),
     now: () => 7,
     brokerUrl: () => options.base ?? BASE,
     dial: (url, headers, events) => {
@@ -394,5 +395,79 @@ describe("the Grok Bot link", () => {
     expect(grokLinkBrokerUrl({ OMB_COMPOSIO_BROKER_URL: "http://127.0.0.1:8787" })).toBe("http://127.0.0.1:8787");
     expect(grokLinkBrokerUrl({ OMB_COMPOSIO_BROKER_URL: "http://broker.example" })).toBe("");
     expect(grokLinkBrokerUrl({ OMB_COMPOSIO_BROKER_URL: "https://broker.example", OMB_COMPOSIO_BROKER: "off" })).toBe("");
+  });
+
+  it("removes inbox temp dirs with async retries and propagates removal failures after logging", async () => {
+    const calls: Array<{ dir: string; options: unknown }> = [];
+    await cleanupGrokInboxDir("/tmp/omb-grok-inbox-1", (async (path, options) => {
+      calls.push({ dir: String(path), options });
+    }) as typeof import("node:fs/promises").rm);
+    expect(calls).toEqual([{
+      dir: "/tmp/omb-grok-inbox-1",
+      options: { recursive: true, force: true, maxRetries: 5, retryDelay: 100 },
+    }]);
+
+    const warnings: Array<{ message: string; error: unknown }> = [];
+    await expect(cleanupGrokInboxDir(
+      "/tmp/omb-grok-inbox-2",
+      (async () => { throw new Error("EPERM"); }) as typeof import("node:fs/promises").rm,
+      (message, error) => warnings.push({ message, error }),
+    )).rejects.toThrow("EPERM");
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]!.message).toContain("/tmp/omb-grok-inbox-2");
+    expect((warnings[0]!.error as Error).message).toBe("EPERM");
+  });
+
+  it("records the ended key, drops the link before awaiting cleanup, sends DELETE, and blocks stale inbox reuse when inbox cleanup fails", async () => {
+    let releaseCleanup!: () => void;
+    let failCleanup = true;
+    const cleanupCalls: string[] = [];
+    const { move, keyFile, dials, dialled, deleted, call, answered, make } = harness({
+      cleanupInbox: async (dir) => {
+        cleanupCalls.push(dir);
+        if (cleanupCalls.length === 1) {
+          await new Promise<void>((resolve) => { releaseCleanup = resolve; });
+        }
+        if (failCleanup) throw new Error("EPERM");
+        await cleanupGrokInboxDir(dir);
+      },
+    });
+    const adopting = move.adopt(SECRET);
+    await dialled(1);
+    dials[0]!.events.open();
+    await adopting;
+    call(dials[0]!, "c1", "send_file", { bot: "Tango", path: "a.txt", text: "secret-words" });
+    await vi.waitFor(() => expect(answered(dials[0]!, "c1")).toBeDefined());
+
+    const ending = move.end();
+    await vi.waitFor(() => expect(cleanupCalls).toHaveLength(1));
+    expect(dials[0]!.closed, "drops the active link before awaiting inbox cleanup").toBe(true);
+    expect(move.look(0).link).toBeUndefined();
+    expect(existsSync(keyFile!)).toBe(false);
+    expect(JSON.parse(readFileSync(join(keyFile!, "..", GROK_CONNECTOR_ENDED_FILE), "utf8")).dirtyInbox, "persists dirtyInbox before awaiting cleanup").toBe(true);
+
+    releaseCleanup();
+    await expect(ending).rejects.toThrow("EPERM");
+    expect(deleted).toEqual([{ url: `${BASE}/v1/grok-link`, secret: SECRET }]);
+    expect((await move.adopt(SECRET)).outcome, "ended key is recorded despite cleanup failure").toBe("ended");
+
+    // While cleanup still fails, starting a new link refuses rather than exposing stale inbox files.
+    await expect(move.connect()).rejects.toThrow("EPERM");
+    expect(move.look(0).assets).toEqual([]);
+
+    // Across a restart, dirtyInbox state is preserved until cleanup succeeds.
+    const restartedFail = make();
+    await expect(restartedFail.adopt("b".repeat(43) as LinkSecret)).rejects.toThrow("EPERM");
+
+    // Once cleanup succeeds (via retry end() or new connect()), stale inbox files are purged before turning on.
+    failCleanup = false;
+    await move.end();
+    expect(existsSync(join(keyFile!, "..", GROK_CONNECTOR_INBOX_DIR))).toBe(false);
+    const connecting = restartedFail.connect();
+    await dialled(2);
+    dials[1]!.events.open();
+    const reconnected = await connecting;
+    expect(reconnected.assets).toEqual([]);
+    expect(reconnected.arrived).toEqual([]);
   });
 });

@@ -430,6 +430,7 @@ describe("AdPlug, a partner", () => {
     await act(async () => signUp(PARTNER_APP!)!.click());
     expect(vi.mocked(openExternalLink)).toHaveBeenCalledWith(ADPLUG_SIGN_UP);
     expect(new URL(ADPLUG_SIGN_UP).searchParams.get("utm_campaign")).toBe("partnership");
+    expect(new URL(ADPLUG_SIGN_UP).searchParams.get("utm_content")).toBe("apps");
   });
 
   it("shows the partner's card a second time in the Suggested slot, the same card, and connects from there", async () => {
