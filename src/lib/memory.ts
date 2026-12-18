@@ -30,6 +30,8 @@ export interface MemoryFileInfo {
 
 export interface MemoryOverview {
   lendingReview?: LendingReview;
+  /** Whether the server can open the memory folder in an app on its own computer for this page. */
+  canOpenHere?: boolean;
   botId: string;
   workspacePath: string;
   index: MemoryCapacity;

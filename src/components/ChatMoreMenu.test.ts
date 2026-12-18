@@ -1,9 +1,12 @@
+import type { InboxRow } from "../../shared/inbox";
+import { doneInboxRow, setInboxView } from "@/state/inbox";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot, Task } from "@/state/store";
 import type { SidebarMenuItem } from "./SidebarPopoverMenu";
 
+vi.mock("@/state/inbox", async (original) => ({ ...await original<typeof import("@/state/inbox")>(), doneInboxRow: vi.fn() }));
 const fixture = vi.hoisted(() => {
   vi.stubGlobal("window", {});
   return {
@@ -370,5 +373,56 @@ describe("Publish's choices", () => {
     expect(choices()).toEqual(["publish:community", "publish:repo", "publish:save", "publish:download"]);
     (window as { ogb?: unknown }).ogb = { pickFolder: vi.fn(), remoteClient: { active: true } };
     expect(choices()).toEqual(["publish:community", "publish:repo", "publish:download"]);
+  });
+});
+
+describe("Mark done in the waiting chat", () => {
+  const waiting = { ...bot, tasks: [task("side", "Trip plan", 3, { activity: "waiting-on-you" })] };
+  const origin = { botId: bot.id, threadId: "side", title: "Trip plan" };
+  const row: InboxRow = {
+    id: "report", kind: "ask", tab: "needs-you", text: "Report ready", at: 1, unread: true,
+    from: { botId: bot.id, name: bot.name }, origin,
+  };
+  const show = (...rows: InboxRow[]) => setInboxView({ botId: null, threadId: null, rows, anchor: null });
+  const action = (profile: Bot = waiting) => menuOf(createElement(ChatHeaderMenu, { bot: profile })).items.find(item => item.key === "mark-done");
+  afterEach(() => {
+    setInboxView(null);
+    vi.mocked(doneInboxRow).mockClear();
+  });
+
+  it("marks the matching report done without navigating", () => {
+    show(row, { ...row, id: "other", origin: { ...origin, threadId: "main" } });
+    const item = action();
+    expect(item?.label).toBe("Mark done");
+    item?.onSelect();
+    expect(doneInboxRow).toHaveBeenCalledWith(row);
+    expect(fixture.dispatch).not.toHaveBeenCalled();
+  });
+
+  it("skips idle chats, other owners, settled items, approvals and required replies", () => {
+    expect(action()).toBeUndefined();
+    show(row);
+    expect(action(bot)).toBeUndefined();
+    expect(action({ ...waiting, switchingTo: "main" })).toBeUndefined();
+    for (const patch of [
+      { origin: { ...origin, botId: "other" } }, { origin: { ...origin, threadId: "main" } },
+      { origin: { ...origin, groupId: "room" } }, { tab: "done" }, { replies: true }, { card: { title: "Approve?", subtitle: "Run", options: ["Yes"], requestId: "request", tool: "Bash" } },
+    ] satisfies Partial<InboxRow>[]) {
+      show({ ...row, ...patch });
+      expect(action()).toBeUndefined();
+    }
+  });
+
+  it("does not dismiss a replaced or ambiguous request", () => {
+    show(row);
+    const item = action();
+    expect(item).toBeDefined();
+    const newer = { ...row, id: "new" };
+    show(row, newer);
+    expect(action()).toBeUndefined();
+    item?.onSelect();
+    show(newer);
+    item?.onSelect();
+    expect(doneInboxRow).not.toHaveBeenCalled();
   });
 });

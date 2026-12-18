@@ -1,5 +1,7 @@
 import { useEffect, useRef, type RefObject } from "react";
 
+import { imeComposing } from "@/lib/send-key";
+
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]';
 
 /** Whether the key event belongs to an open menu: then Escape closes the menu, not the dialog around it. */
@@ -27,7 +29,7 @@ export function useModalDialog(dialogRef: RefObject<HTMLElement | null>, onClose
     const focusable = () => Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE))
       .filter((element) => element.getAttribute("tabindex") !== "-1" && !element.closest("[hidden], [inert]"));
     const onKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented) return;
+      if (event.defaultPrevented || imeComposing(event)) return;
       if (event.key === "Escape") {
         if (opensPopupNow(event.target) || insideNestedDialog(event.target, dialog)) return;
         event.preventDefault();
