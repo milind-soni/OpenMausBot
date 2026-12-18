@@ -464,8 +464,8 @@ test("the window's IPC: the screen reads and retries, My Cloud's page renews its
   // Only Try again's press, as the preload says it, is a press: never any other value a page sends.
   const asked = [], retry = w.home.retry;
   w.home.retry = (input) => { asked.push(input?.pressed ?? false); return retry(input); };
-  for (const pressed of [true, "true", 1, undefined]) { w.url = `${LOCAL}${HOME_SCREEN_PATH}`; await handlers.get("home:retry")(page, pressed); }
-  assert.deepEqual(asked, [true, false, false, false]);
+  for (const pressed of [true, "true", 1, undefined, "focus"]) { w.url = `${LOCAL}${HOME_SCREEN_PATH}`; await handlers.get("home:retry")(page, pressed); }
+  assert.deepEqual(asked, [true, false, false, false, false]);
   assert.equal(w.freshens, 1, "only a press reads the sign-in again first (when its last read began a minute ago)");
   w.home.retry = retry; w.url = `${LOCAL}${HOME_SCREEN_PATH}`;
   assert.throws(() => handlers.get("home:repair")(page), /only available/);

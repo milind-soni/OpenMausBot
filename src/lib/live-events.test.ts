@@ -292,6 +292,41 @@ describe("live events supervisor", () => {
     }
   });
 
+  it("a click before the desktop was asked is not one during it: a late asleep answer still leaves the Cloud asleep", async () => {
+    const test = harness({ now: 1_000 });
+    let answer: (asleep: boolean) => void = () => {};
+    const stop = openLiveEvents({ onFrame: vi.fn(), onSnapshotRequired: async () => true, staleMs: 45_000 }, {
+      ...test.platform, asleepElsewhere: () => new Promise<boolean>((resolve) => { answer = resolve; }),
+    });
+    try {
+      test.sources[0].open();
+      test.setNow(100_000);
+      test.windowTarget.emit("pointerdown");
+      await vi.advanceTimersByTimeAsync(10_000);
+      answer(true);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(cloudAsleep()).toBe(true);
+      expect(test.sources).toHaveLength(1);
+    } finally {
+      stop();
+    }
+  });
+
+  it("hears the person's keys before a dialog can stop them (capture), and lets go of them when closed", () => {
+    const test = harness();
+    const added: Array<[string, boolean | undefined]> = [], removed: Array<[string, boolean | undefined]> = [];
+    const windowTarget = {
+      addEventListener: (type: string, _listener: () => void, capture?: boolean) => { added.push([type, capture]); },
+      removeEventListener: (type: string, _listener: () => void, capture?: boolean) => { removed.push([type, capture]); },
+    };
+    const stop = openLiveEvents({ onFrame: vi.fn(), onSnapshotRequired: async () => true }, { ...test.platform, windowTarget });
+    stop();
+    for (const list of [added, removed]) {
+      expect(list).toContainEqual(["keydown", true]);
+      expect(list).toContainEqual(["pointerdown", true]);
+    }
+  });
+
   it("a retry whose desktop answer lands after the page was hidden opens nothing while hidden", async () => {
     const test = harness({ now: 1_000 });
     let answer: (asleep: boolean) => void = () => {};

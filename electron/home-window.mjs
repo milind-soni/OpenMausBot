@@ -824,10 +824,11 @@ export function createHomeWindow(deps) {
     /** The screen asked again (as it opens, back online, or the window focused); `pressed`: the person pressed Try again, which
      * no wait holds except the Admin's own 429, and which also reads the session when its last read began a minute ago.
      * Unless pressed or the window has focus, nobody asked just now: a sleeping My Cloud is left asleep (`background`). */
-    async retry({ pressed = false } = {}) {
+    async retry({ pressed = false, focus = false } = {}) {
       // The screen is drawn at once; a session read that was due draws it again when it lands, however long it takes.
       if (pressed) { waits.pressed(); const reading = account()?.freshen?.(); if (reading) void Promise.resolve(reading).then(() => show({ again: true }), () => {}).catch(() => {}); }
-      return show({ background: !pressed && !focused(), again: !pressed && personal() });
+      // The window coming to the front is a new ask; the screen's look as it loads, or back online, goes on with one still running.
+      return show({ background: !pressed && !focused(), again: !pressed && !focus && personal() });
     },
     /** The screen's one button: this device's MausBot Cloud sign-in, again, and always something the person sees. A sign-in
      * open in the browser and still good opens again; one that expired or never got that far starts afresh. One with an
@@ -979,7 +980,7 @@ export function installHomeWindowIpc({ ipcMain, homeWindow, cloudPage, repairLoc
   };
   const screenPage = (event) => homeWindow.screenPage(event);
   ipcMain.handle("home:state", from("home:state", screenPage, () => homeWindow.view()));
-  ipcMain.handle("home:retry", from("home:retry", screenPage, (pressed) => homeWindow.retry({ pressed: pressed === true }).then(() => homeWindow.view())));
+  ipcMain.handle("home:retry", from("home:retry", screenPage, (pressed) => homeWindow.retry({ pressed: pressed === true, focus: pressed === "focus" }).then(() => homeWindow.view())));
   ipcMain.handle("home:remove", from("home:remove", screenPage, () => homeWindow.remove()));
   ipcMain.handle("home:use-here", from("home:use-here", screenPage, () => homeWindow.useHere()));
   ipcMain.handle("home:sign-in", from("home:sign-in", (event) => screenPage(event) || cloudPage(event) === "cloud" || (homeWindow.homePage(event) && homeWindow.shown()?.kind === "own"), () => homeWindow.signIn()));

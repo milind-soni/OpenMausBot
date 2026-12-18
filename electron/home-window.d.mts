@@ -30,7 +30,7 @@ export interface HomeBridge {
   onState(callback: (view: HomeView) => void): () => void;
   /** This computer's screen only: look again now. `pressed`: the person pressed Try again, which no wait for the next
    * sign-in code holds except the Admin's own 429. */
-  retry(pressed?: boolean): Promise<HomeView>;
+  retry(pressed?: boolean | "focus"): Promise<HomeView>;
   /** This computer's screen only, once the person said yes there: the Cloud it shows leaves their list (absent: an older app). */
   remove?(): Promise<import("./cloud-account.mjs").CloudRemoveOutcome>;
   /** This computer's screen only, once the person said yes there: this computer's own copy opens again instead of the server
@@ -120,7 +120,7 @@ export interface HomeWindow {
   placeOrigin(): string | null;
   current(): Home;
   shown(): HomePlace | null;
-  retry(input?: { pressed?: boolean }): Promise<unknown>;
+  retry(input?: { pressed?: boolean; focus?: boolean }): Promise<unknown>;
   signIn(): Promise<void>;
   repair(): Promise<void>;
   changed(): Promise<void>;

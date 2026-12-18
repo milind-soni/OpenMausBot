@@ -37,8 +37,8 @@ export interface LiveFrame {
 export type { LiveEventSourceLike };
 
 interface ListenerTarget {
-  addEventListener: (type: string, listener: () => void) => void;
-  removeEventListener: (type: string, listener: () => void) => void;
+  addEventListener: (type: string, listener: () => void, capture?: boolean) => void;
+  removeEventListener: (type: string, listener: () => void, capture?: boolean) => void;
 }
 
 export interface LiveEventsPlatform {
@@ -205,8 +205,8 @@ function browserPlatform(overrides: Partial<LiveEventsPlatform>): LiveEventsPlat
       overrides.windowTarget ??
       (browserWindow
         ? {
-            addEventListener: (type, listener) => browserWindow.addEventListener(type, listener),
-            removeEventListener: (type, listener) => browserWindow.removeEventListener(type, listener),
+            addEventListener: (type, listener, capture) => browserWindow.addEventListener(type, listener, capture === true),
+            removeEventListener: (type, listener, capture) => browserWindow.removeEventListener(type, listener, capture === true),
           }
         : undefined),
     documentTarget:
@@ -318,19 +318,19 @@ export function openLiveEvents(
    * first where it can say: a Cloud it knows is asleep is left asleep, as after the Cloud's own "sleeping" frame (a page can
    * miss that frame), until the person is back (src/lib/cloud-power.ts). A person's own return reconnects at once. */
   // `desktopAsk`: the question in flight; a reconnect since (the person's) makes its answer stale.
-  // `personAt`: the person's last click or key here, which wins over an answer still on its way.
-  let askingDesktop = false, desktopAsk = 0, personAt = -Infinity;
+  // `personSeq`: counts the person's clicks and keys here; one since a question began wins over its answer.
+  let askingDesktop = false, desktopAsk = 0, personSeq = 0;
   const unlessAsleep = (go: () => void) => {
     if (askingDesktop) return;
     const asking = platform.asleepElsewhere?.() ?? null;
     if (!asking) { go(); return; }
     askingDesktop = true;
-    const asked = ++desktopAsk, askedAt = platform.now();
+    const asked = ++desktopAsk, seen = personSeq;
     void asking.then((asleep) => {
       if (asked !== desktopAsk) return;
       askingDesktop = false;
       if (stopped) return;
-      if (!asleep || personAt >= askedAt) { go(); return; }
+      if (!asleep || personSeq > seen) { go(); return; }
       clearRetry();
       closeSource();
       markCloudAsleep();
@@ -523,9 +523,10 @@ export function openLiveEvents(
   platform.windowTarget?.addEventListener("online", onOnline);
   platform.windowTarget?.addEventListener("offline", updateHelloDeadline);
   platform.windowTarget?.addEventListener("focus", onFocus);
-  const onPerson = () => { personAt = platform.now(); };
-  platform.windowTarget?.addEventListener("pointerdown", onPerson);
-  platform.windowTarget?.addEventListener("keydown", onPerson);
+  // Capture: a dialog that stops a key from bubbling still counts as the person here.
+  const onPerson = () => { personSeq++; };
+  platform.windowTarget?.addEventListener("pointerdown", onPerson, true);
+  platform.windowTarget?.addEventListener("keydown", onPerson, true);
   platform.windowTarget?.addEventListener(RETRY_LIVE_EVENTS, onRetry);
   platform.documentTarget?.addEventListener("visibilitychange", onVisibilityChange);
 
@@ -540,8 +541,8 @@ export function openLiveEvents(
     platform.windowTarget?.removeEventListener("online", onOnline);
     platform.windowTarget?.removeEventListener("offline", updateHelloDeadline);
     platform.windowTarget?.removeEventListener("focus", onFocus);
-    platform.windowTarget?.removeEventListener("pointerdown", onPerson);
-    platform.windowTarget?.removeEventListener("keydown", onPerson);
+    platform.windowTarget?.removeEventListener("pointerdown", onPerson, true);
+    platform.windowTarget?.removeEventListener("keydown", onPerson, true);
     platform.windowTarget?.removeEventListener(RETRY_LIVE_EVENTS, onRetry);
     platform.documentTarget?.removeEventListener("visibilitychange", onVisibilityChange);
   };

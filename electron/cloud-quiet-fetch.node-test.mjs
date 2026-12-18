@@ -557,3 +557,25 @@ test("the home screen's own look as it loads, mid-wake with the window in front,
   assert.equal(await w.until(60_000), null);
   assert.equal(w.wakes, 1);
 });
+
+test("the window coming to the front after a failed wake is a new ask: it asks the Admin once more", async () => {
+  const c = clock();
+  const { s, w } = wiredWindow(c, { focused: false });
+  await w.home.retry();
+  await settle();
+  s.wakeFails = true;
+  w.focused = true;
+  void w.home.retry({ pressed: true });
+  await w.until(5_000);
+  assert.equal(w.wakes, 1);
+  assert.equal(w.home.view().screen, "asleep");
+  // Within the same 30 s: the screen's own look (unpressed) asks nothing; the window coming to the front asks once more.
+  await w.home.retry();
+  await settle(8);
+  assert.equal(w.wakes, 1);
+  s.wakeFails = false;
+  s.bootMs = 1_000;
+  void w.home.retry({ focus: true });
+  assert.ok((await w.until(30_000)) !== null);
+  assert.equal(w.wakes, 2);
+});
