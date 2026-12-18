@@ -166,7 +166,8 @@ function storedUpload(path: string, cited: BotFileScope["cited"]): string {
 async function citation(canonical: string, cited: BotFileScope["cited"]) {
   if (!cited || dirname(canonical) !== await real(cited.store) || !cited.ours(basename(canonical))) return null;
   const files = await Promise.all(cited.files.map(async (file) => ({ ...file, path: await real(file.path) })));
-  return files.find((file) => file.path === canonical) ?? null;
+  // Two spellings of one path are two citations: the earliest sets the cutoff.
+  return files.filter((file) => file.path === canonical).reduce<(typeof files)[number] | null>((first, file) => (!first || file.at < first.at ? file : first), null);
 }
 
 /** The bot's file at `path`, read through the chat file-link resolver (realpath containment, no-follow, secret folders,

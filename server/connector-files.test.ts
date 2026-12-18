@@ -281,6 +281,17 @@ describe("which files a bot may send", () => {
       await expect(open(upload, chat(store, [...messages, { role: "user", at: Date.now() + 1_000, text: tag(upload) }]))).resolves.toBeNull();
     });
 
+    it("holds a cited upload to its earliest citation, whichever way the path was spelled", async () => {
+      const store = join(dir(), "attachments"), upload = put(join(store, "upload.pdf"));
+      const base = Date.now() - 60 * 60_000;
+      utimesSync(upload, new Date(base + 150), new Date(base + 150));
+      const alias = `${store}/./upload.pdf`; // join() would tidy the "./" away
+      // An imported history can list a later message before an earlier one.
+      const messages = [{ role: "user" as const, at: base + 200, text: tag(alias) }, { role: "user" as const, at: base + 100, text: tag(upload) }];
+      await expect(open(upload, chat(store, messages))).resolves.toBeNull();
+      await expect(open(upload, chat(store, messages.slice(0, 1)))).resolves.toMatchObject({ name: "Q3 report.pdf" });
+    });
+
     it("refuses a file that takes a cited upload's name between the check and the read", async () => {
       const store = join(dir(), "attachments"), upload = put(join(store, "upload.pdf"));
       const said = Date.now() - 60 * 60_000;
