@@ -57,7 +57,7 @@ import { applyWindowPref } from "@/lib/window-prefs"; import { applyThemeFrame }
 import { placeUnreadDivider, threadOpensUnread, threadReadCursor, unreadDividerFor, type UnreadDivider } from "@/lib/unread-divider";
 import type { ComputerStart } from "@/lib/computer-start";
 import { parseComputerHelp } from "@/lib/computer-control";
-import { dismissResponse, skillAnswerResponse, skillDecisionFields, type SkillDecisions } from "@/lib/card-answer";
+import { dismissResponse, skillAnswerResponse, skillDecisionFields, type RequestDecision, type SkillDecisions } from "@/lib/card-answer";
 import { forgetLiveTurns, noteRuntimeTurn, sendStop } from "@/lib/stop-turn";
 import { readLastConversation, rememberConversation } from "@/lib/last-conversation";
 import { readLastBotSection, rememberBotSection } from "@/lib/last-bot-section";
@@ -658,18 +658,7 @@ export type Action =
   | ({ type: "answerCard"; botId: string; messageId: string; answer: string; threadId?: string; groupId?: string } & SkillDecisions)
   | { type: "answerCardFailed"; botId: string; messageId: string; answer: string; threadId?: string; groupId?: string }
   | { type: "dismissCard"; botId: string; messageId: string; threadId?: string; groupId?: string }
-  | ({
-      type: "decideRequest";
-      threadId: string;
-      requestId: string;
-      behavior: "allow" | "deny" | "answer";
-      message?: string;
-      reviewedSha256?: string;
-      alwaysAllow?: { botId: string; key: string };
-      always?: boolean;
-      rememberCommand?: boolean;
-      onError?: (message: string) => void;
-    } & SkillDecisions)
+  | RequestDecision
   | { type: "newTask"; botId: string; projectId?: string; cwd?: string; onCreated?: () => void; onError?: (message: string) => void; blankChat?: number }
   | { type: "switchTask"; botId: string; threadId: string; whole?: true; auto?: true; focusWait?: true }
   | { type: "switchTaskFailed"; botId: string; threadId: string }
@@ -2356,6 +2345,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 requestId: action.requestId,
                 behavior: action.behavior,
                 message: action.message,
+                notificationMessageId: action.notificationMessageId,
                 reviewedSha256: action.reviewedSha256,
                 ...skillDecisionFields(action),
                 always: action.always,

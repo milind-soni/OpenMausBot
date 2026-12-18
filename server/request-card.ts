@@ -7,10 +7,11 @@ type RequestCardContext = Pick<OptionCardData, "commandAllowlist" | "allowKey" |
   guestDriven: boolean;
 };
 
-export function runtimeRequestCardFields(event: RequestOpened, context: RequestCardContext): Omit<OptionCardData, "title"> {
+export function runtimeRequestCardFields(event: RequestOpened, context: RequestCardContext): OptionCardData {
   const { permission, guestDriven } = context;
   const questions = event.questions?.length ? event.questions : undefined;
   return {
+    title: !permission ? "Your bot has a question" : event.approvalScope === "local-computer" ? "Local computer approval" : "Approval needed",
     subtitle: event.summary,
     ...(event.summaryCode ? {
       summaryCode: event.summaryCode,
@@ -31,4 +32,14 @@ export function runtimeRequestCardFields(event: RequestOpened, context: RequestC
     heldCode: context.heldCode,
     approvalScope: event.approvalScope,
   };
+}
+
+// A provider can reuse a request ID after a restart. Never apply an old banner to a new card.
+export function matchesLiveDenial(
+  messages: readonly { id: string; card?: OptionCardData }[], liveId: string | undefined,
+  requestId: string, messageId: unknown, behavior: string,
+): boolean {
+  if (behavior !== "deny" || !liveId || liveId !== messageId) return false;
+  const card = messages.find((message) => message.id === liveId)?.card;
+  return card?.requestType === "permission" && card.requestId === requestId && !card.answered && !card.dismissed && !card.expired;
 }

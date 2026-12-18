@@ -252,6 +252,40 @@ describe("steering the held bot queue", () => {
 });
 
 
+describe("POST /api/threads/:id/respond from a desktop notification", () => {
+  it("only denies the exact live permission card, even if a provider reuses its request ID", async () => {
+    let liveId: string | undefined;
+    const answerRequest = vi.fn(() => "denied");
+    const f = await fixture({
+      requestBehavior: (value: string) => value,
+      answeredIn: (thread: string) => thread,
+      cardAnswerRefusal: () => null,
+      answeringCardAs: async (_auth: unknown, _thread: string, _request: string, work: () => Promise<unknown>) => await work(),
+      liveRequestMessage: () => liveId,
+      resolveAndSendTrust: () => false,
+      harnessCardOutcome: () => null,
+      botForThread: () => null,
+      answerRequest,
+    });
+    const card = { title: "Run command", subtitle: "ls", options: ["Allow", "Deny"], requestType: "permission" as const, requestId: "req", tool: "Bash" };
+    const message = f.store.appendMessage(f.threadId, { role: "bot", kind: "options", card });
+    const tap = { requestId: "req", behavior: "deny", notificationMessageId: message.id };
+    const stale = { status: 200, body: { ok: true, outcome: "unavailable" } };
+    expect(await f.respond(tap)).toEqual(stale);
+    liveId = message.id;
+    expect(await f.respond({ ...tap, behavior: "allow" })).toEqual(stale);
+    expect(await f.respond({ ...tap, notificationMessageId: "old" })).toEqual(stale);
+    expect(answerRequest).not.toHaveBeenCalled();
+    expect((await f.respond(tap)).body.outcome).toBe("denied");
+    for (const closed of [{ answered: "allowed-once" }, { expired: true }, { dismissed: true }]) {
+      f.store.patchMessage(f.threadId, message.id, { card: { ...card, ...closed } });
+      expect(await f.respond(tap)).toEqual(stale);
+    }
+    expect(answerRequest).toHaveBeenCalledOnce();
+    expect(answerRequest.mock.calls[0]).toEqual(expect.arrayContaining([f.threadId, "req", "deny"]));
+  });
+});
+
 describe("POST /api/threads/:id/respond skill batches", () => {
   it("routes per-item decisions and reviewed hashes to the skill resolver", async () => {
     const resolveSkillRequest = vi.fn(() => ({ claimed: true as const, outcome: "allowed-once" as const }));

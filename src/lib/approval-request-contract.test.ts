@@ -40,7 +40,7 @@ function persistedRequest(event: RequestOpened): Message {
   const store = new Store(selection);
   const sent = store.appendMessage(event.threadId, {
     role: "bot", kind: "options",
-    card: { title: "Approval needed", ...runtimeRequestCardFields(event, { permission: true, guestDriven: false }) },
+    card: runtimeRequestCardFields(event, { permission: true, guestDriven: false }),
   });
   const stored = readMessage(event.threadId, sent.id);
   expect(stored?.card?.subtitle).toBe(sent.card?.subtitle);

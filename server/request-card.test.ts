@@ -17,7 +17,7 @@ describe("runtime request-card projection", () => {
     expect(runtimeRequestCardFields(event({ approvalScope: "local-computer", allowSession: true }), {
       ...context, commandAllowlist: command, allowKey: "exact-tool", held: "Held note", heldCode: "approval.held.fixture",
     })).toEqual({
-      subtitle: "ls memory", options: ["Allow", "Deny"],
+      title: "Local computer approval", subtitle: "ls memory", options: ["Allow", "Deny"],
       requestId: "request", requestType: "permission", tool: "Bash", questionRequest: undefined,
       commandAllowlist: command, allowKey: "exact-tool", allowSession: true,
       held: "Held note", heldCode: "approval.held.fixture", approvalScope: "local-computer",

@@ -12,6 +12,7 @@ import { APP_MENTIONS_MAX, parseAppMentions } from "../../shared/app-mentions.ts
 import { personWait } from "../../shared/person-wait.ts";
 import type { ResolvedSender } from "../../shared/wire.ts";
 import { admit } from "../admission.ts";
+import { matchesLiveDenial } from "../request-card.ts";
 import { dismissQuestionCard } from "../card-dismissal.ts";
 import { AppMessageRate, appContextBlock, prepareAppMessage } from "../chat-apps.ts";
 import { prepareWidgetPress, reopenCancelledPress } from "../chat-widgets.ts";
@@ -143,6 +144,7 @@ export interface BotMessageRouteDeps {
   serverPress(bot: BotRecord, threadId: string, messageId: string, action: WidgetAction, auth: RequestAuth): "handled" | "refused" | null;
   /** Shows a 👍 or 👎 relayed from another app on the message it answered, as that person's reaction. */
   relayedReaction(threadId: string, messageId: string, person: { email?: string; name?: string }, emoji: string): void;
+  liveRequestMessage(threadId: string, requestId: string): string | undefined;
   /** The conversation an answer to this card belongs to: a run's own, for the copy its automation posted in a chat. */
   answeredIn(threadId: string, requestId: string): string;
   /** The request came from one of the owner's registered phones. */
@@ -808,6 +810,9 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         if (refusal) return json(res, 403, { error: refusal });
       }
       return await answeringCardAs(auth, threadId, requestId, async () => {
+        if (body.notificationMessageId !== undefined && !matchesLiveDenial(
+          store.messagesFor(threadId), deps.liveRequestMessage(threadId, requestId), requestId, body.notificationMessageId, behavior,
+        )) return json(res, 200, { ok: true, outcome: "unavailable" });
         const access = deps.resolveAccessRequest?.(threadId, requestId, behavior, body.message);
         if (access) return json(res, access.status, access.body);
         if (resolveAndSendTrust(res, threadId, requestId, behavior)) return;
@@ -829,9 +834,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
             reviewedSha256ByStage: body.reviewedSha256ByStage,
           }), threadId, requestId)) return;
         }
-        const routineCard = store.messagesFor(threadId).find(
-          (message) => message.card?.requestId === requestId && message.card.routineRequest,
-        );
+        const routineCard = store.messagesFor(threadId).find((message) => message.card?.requestId === requestId && message.card.routineRequest);
         if (routineCard?.card?.routineRequest) {
           // Derive the owner from the conversation, never from the payload being authorized.
           const routineBotId = routineCard.from?.botId ?? store.botByThread(threadId)?.id;
@@ -857,9 +860,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
           if (!mcpBotId) return json(res, 400, { error: "This MCP server card has no valid owner" });
           if (await resolveAndSendMcp(res, { botId: mcpBotId, threadId, requestId, behavior }, ownerReview(auth, req))) return;
         }
-        const profileCard = store.messagesFor(threadId).find(
-          (message) => message.card?.requestId === requestId && message.card.profileRequest,
-        );
+        const profileCard = store.messagesFor(threadId).find((message) => message.card?.requestId === requestId && message.card.profileRequest);
         if (profileCard?.card?.profileRequest) {
           const profileBotId = profileCard.from?.botId ?? store.botByThread(threadId)?.id;
           if (!profileBotId) return json(res, 400, { error: "this profile request has no valid owner" });
@@ -872,9 +873,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
             behavior,
           })) return;
         }
-        const modelCard = store.messagesFor(threadId).find(
-          (message) => message.card?.requestId === requestId && message.card.modelRequest,
-        );
+        const modelCard = store.messagesFor(threadId).find((message) => message.card?.requestId === requestId && message.card.modelRequest);
         if (modelCard?.card?.modelRequest) {
           const modelBotId = modelCard.from?.botId ?? store.botByThread(threadId)?.id;
           if (!modelBotId) return json(res, 400, { error: "this model request has no valid owner" });
