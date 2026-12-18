@@ -591,7 +591,8 @@ function scriptFlag(arg: string): "command" | "encoded" | null {
 /** The script `-EncodedCommand` runs, or null when its argument is not base64 and so cannot be read. */
 function decodedScript(argument: string | undefined): string | null {
   if (!argument || argument.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(argument)) return null;
-  return Buffer.from(argument, "base64").toString("utf16le");
+  // Like the line itself, the script may not spell the lexer's own markers.
+  return Buffer.from(argument, "base64").toString("utf16le").replace(MARKERS, "\uFFFD");
 }
 
 /** `powershell`: PowerShell on macOS or Linux, whose deletes take POSIX paths. */

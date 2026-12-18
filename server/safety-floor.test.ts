@@ -341,6 +341,8 @@ const BLOCKED: Case[] = [
   [`pwsh -NoProfile -ec ${encoded("rm -rf /")}`, "delete-root", "posix"],
   [`pwsh -e ${encoded("Remove-Item -Recurse -Force $HOME")}`, "delete-home"],
   [`powershell \u2013enc ${encoded("Remove-Item -Recurse -Force C:\\")}`, "delete-root", "win32"],
+  // a marker character in the script is not taken for an unknown word
+  [`pwsh -enc ${encoded("Remove-Item -Recurse -Force /tmp/\uE001/../..")}`, "delete-root", "posix"],
   // review round 4: text inside `(( … ))` and `$[ … ]` runs, so it is read.
   // A substitution inside arithmetic:
   ["(( n = $(rm -rf /etc; echo 1) ))", "delete-system-directory"],
