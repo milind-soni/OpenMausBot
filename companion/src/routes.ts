@@ -200,6 +200,10 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "PATCH", path: /^\/api\/bots\/[\w-]+\/skills\/[\w-]+$/ },
   { method: "DELETE", path: /^\/api\/bots\/[\w-]+\/skills\/[\w-]+$/ },
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/skill-template$/ },
+  // Settings history and undoing an instructions change: the harness undoes SOUL.md rows only, against the revision
+  // the phone read.
+  { method: "GET", path: /^\/api\/bots\/[\w-]+\/history$/ },
+  { method: "POST", path: /^\/api\/bots\/[\w-]+\/history\/rollback$/ },
   // Read-only: a few requests a bot's new chat offers, written from what the bot is.
   { method: "GET", path: /^\/api\/bots\/[\w-]+\/quick-actions$/ },
   // The bot's Data, read-only: the sheet and tables, a page of rows (a POST

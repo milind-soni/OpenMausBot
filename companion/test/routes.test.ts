@@ -82,6 +82,8 @@ describe("what the app may do", () => {
     ["PATCH", "/api/bots/bot_123/skills/research-notes"],
     ["DELETE", "/api/bots/bot_123/skills/research-notes"],
     ["POST", "/api/bots/bot_123/skill-template"],
+    ["GET", "/api/bots/bot_123/history"],
+    ["POST", "/api/bots/bot_123/history/rollback"],
     ["GET", "/api/bots/bot_123/command-allowlist"],
     ["POST", "/api/bots/bot_123/command-allowlist"],
     ["DELETE", "/api/bots/bot_123/command-allowlist/rule_1"],
@@ -378,6 +380,19 @@ describe("what it may not", () => {
       ["GET", "/api/bots/bot_123/../skills"],
       ["GET", "/api/skills"],
       ["POST", "/api/skills/library"],
+    ] as Array<[string, string]>) {
+      expect(allowed(method, path), `${method} ${path}`).toBe(false);
+    }
+  });
+
+  it("reads a bot's settings history and undoes an instructions change, and nothing else of its profile files", () => {
+    for (const [method, path] of [
+      ["DELETE", "/api/bots/bot_123/history"],
+      ["GET", "/api/bots/bot_123/history/rollback"],
+      ["POST", "/api/bots/bot_123/history/other"],
+      ["GET", "/api/bots/bot_123/soul"],
+      ["POST", "/api/bots/bot_123/soul/apply-file"],
+      ["POST", "/api/bots/bot_123/soul/discard-file"],
     ] as Array<[string, string]>) {
       expect(allowed(method, path), `${method} ${path}`).toBe(false);
     }

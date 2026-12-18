@@ -253,7 +253,7 @@ describe("the sidecar in front of an unmodified harness", () => {
     expect(await fetch(`${HARNESS}/api/health`).then((reply) => reply.json())).toMatchObject({ app: "openmausbot", version: DESKTOP_VERSION });
     expect((await device("GET", "/api/health")).body).toEqual({ app: "openmausbot", version: DESKTOP_VERSION });
     expect((await device("GET", "/api/health", { token: "omb_wrong" })).body).toEqual({ app: "openmausbot" });
-    expect((await device("GET", "/api/companion/endpoints")).body).toEqual({ serverName: "Test computer", endpoints: [], version: DESKTOP_VERSION, capabilities: { botSettings: 1 } });
+    expect((await device("GET", "/api/companion/endpoints")).body).toEqual({ serverName: "Test computer", endpoints: [], version: DESKTOP_VERSION, capabilities: { botSettings: 1, botDepth: 1 } });
   });
 
   it("refuses what a device has no business doing, by default", async () => {
@@ -312,6 +312,13 @@ describe("the sidecar in front of an unmodified harness", () => {
     expect(saved.status, JSON.stringify(saved.body)).toBe(200);
     expect(saved.body.bot).toMatchObject({ recordBrowserSteps: true, visibility: "admins", maxThreads: 2 });
     expect((await device("PATCH", `/api/bots/${bot.id}`, { body: { computer: "local" } })).status).toBe(403);
+  });
+
+  it("reads a bot's settings history through the real harness", async () => {
+    const { body } = await device("GET", "/api/bots");
+    const history = await device("GET", `/api/bots/${body.bots[0].id}/history?limit=100`);
+    expect(history.status, JSON.stringify(history.body)).toBe(200);
+    expect(history.body).toMatchObject({ rows: expect.any(Array), revision: expect.any(String) });
   });
 
   it("refuses unauthenticated appearance saves and protected fields without changing the bot", async () => {
@@ -727,7 +734,7 @@ describe("live companion endpoint refresh", () => {
       expect(await direct.json()).toEqual({
         serverName: "Test computer",
         endpoints: [{ kind: "lan", priority: 200, url: "http://192.168.1.42:8810" }],
-        capabilities: { botSettings: 1 },
+        capabilities: { botSettings: 1, botDepth: 1 },
       });
       expect(direct.headers.get("cache-control")).toBe("private, no-store");
 
@@ -738,14 +745,14 @@ describe("live companion endpoint refresh", () => {
       expect(await (await load(TOKEN)).json()).toEqual({
         serverName: "Test computer",
         endpoints,
-        capabilities: { botSettings: 1 },
+        capabilities: { botSettings: 1, botDepth: 1 },
       });
 
       endpoints = [{ kind: "lan", priority: 200, url: "http://192.168.1.42:8810" }];
       expect(await (await load(TOKEN)).json()).toEqual({
         serverName: "Test computer",
         endpoints,
-        capabilities: { botSettings: 1 },
+        capabilities: { botSettings: 1, botDepth: 1 },
       });
 
       endpoints = Array.from({ length: 12 }, (_unused, index) => ({
