@@ -1,6 +1,8 @@
 import { useMemo, useState, type JSX } from "react";
-import { Bug, Copy, Cpu, Download, Gauge, GraduationCap, List, ListChecks, Monitor, MoreHorizontal, Pin, PinOff, RotateCcw, Search, SquarePen, Star, UserPlus, UserRound, Users } from "lucide-react";
+import { Bug, Check, Copy, Cpu, Download, Gauge, GraduationCap, List, ListChecks, Monitor, MoreHorizontal, Pin, PinOff, RotateCcw, Search, SquarePen, Star, UserPlus, UserRound, Users } from "lucide-react";
 import { currentTaskBot, openBotThread, visibleMessages, type Bot } from "@/state/store";
+import { currentInbox, doneInboxRow, useInboxView } from "@/state/inbox";
+import { wordsAsk } from "./inbox/inbox-view";
 import { skillReviewEnabled } from "@/lib/feature-flags";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
@@ -33,10 +35,18 @@ import { api } from "@/state/api";
 import { isPlaceId } from "@/lib/place-chat";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 
+function waitingReport(bot: Bot, view: ReturnType<typeof currentInbox>) {
+  if (!view || bot.switchingTo || bot.activity !== "waiting-on-you") return;
+  const asks = view.rows.filter(row => row.tab === "needs-you" && row.origin?.botId === bot.id && row.origin.threadId === bot.threadId);
+  const [row] = asks;
+  return asks.length === 1 && row && !row.origin?.groupId && !row.replies && wordsAsk(row) ? row : undefined;
+}
+
 /** One item list for the chat's ⋯ menu wherever it sits; it lists the threads whenever the sidebar hides them. The
  * Simple bot panel draws the same items as rows, and its Share button holds Publish and the two that export. */
 export function useChatMoreItems(profile: Bot, phoneHeader = false): { items: SidebarMenuItem[]; on: boolean } {
   const bot = useMemo(() => currentTaskBot(profile), [profile]);
+  const report = waitingReport(bot, useInboxView());
   const messages = useMemo(() => visibleMessages(bot), [bot]);
   const state = useStoreSelector((s) => ({ activityOpen: s.activityOpen, computerOpen: s.computerOpen, inspectorOpen: s.inspectorOpen, instances: s.instances }), sameFields), dispatch = useStoreDispatch();
   const advanced = useAdvancedMode();
@@ -95,7 +105,7 @@ export function useChatMoreItems(profile: Bot, phoneHeader = false): { items: Si
       label: t("model.simple.model"),
       icon: <Cpu size={16} />,
       value: modelName,
-      trailing: <UsageBars engine={selection?.instanceId} hover={false} />,
+      trailing: <UsageBars engine={selection?.instanceId} model={selection?.model} hover={false} />,
       onSelect: () => openBotSettings(dispatch, "model"),
     } satisfies SidebarMenuItem]),
     {
@@ -116,6 +126,14 @@ export function useChatMoreItems(profile: Bot, phoneHeader = false): { items: Si
       trailing: <ShortcutHint id="find-conversation" />,
       onSelect: () => requestChatFind(bot.threadId),
     },
+    ...(report ? [{
+      key: "mark-done",
+      label: t("chat.markDone"),
+      icon: <Check size={16} />,
+      onSelect: () => {
+        if (waitingReport(bot, currentInbox())?.id === report.id) doneInboxRow(report);
+      },
+    }] : []),
     ...phoneScreen,
     ...(showThreads || side === "team" ? [] : [{
       key: "new-thread",
@@ -307,7 +325,7 @@ export function ChatHeaderMenu({ bot }: { bot: Bot }): JSX.Element {
   );
 }
 
-const PANEL_THREAD_ITEMS = ["find", "start-fresh", "set-main", "share-team", "share-person", "usage", "activity", "inspector"];
+const PANEL_THREAD_ITEMS = ["find", "mark-done", "start-fresh", "set-main", "share-team", "share-person", "usage", "activity", "inspector"];
 
 const startsGroup = (items: SidebarMenuItem[]) => items.map((item, index) => ({ ...item, heading: undefined, separatorBefore: index === 0 }));
 

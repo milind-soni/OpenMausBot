@@ -349,6 +349,12 @@ describe("what the person reads about using this computer", () => {
     for (const reason of reasons) expect(reason, reason!).not.toMatch(JARGON);
     expect(reasons[3]).toBe("Only the MausBot app on this computer can let a bot use it. Open the app here to use it.");
     expect(reasons[6]).toBe("Bots can use this computer on Omarchy once its Hyprland add-on is installed and turned on. Open Local control for the steps.");
+    const abi = localComputerDisabledReason({
+      capabilities: { host: host("linux"), localComputer: { available: false, enabled: true, reasonCode: "linux-hyprland-plugin-abi" } } as DesktopCapabilities,
+      providerSupportsLocal: true,
+    });
+    expect(abi).toBe("The installed Hyprland add-on does not match this desktop, and loading it stops the desktop. Update that add-on before turning it on. This computer cannot run without the matching add-on. Open Local control for the steps.");
+    expect(abi).not.toMatch(JARGON);
   });
 
   it("keeps the same plain words in the questions and the place lines the app shows", () => {
