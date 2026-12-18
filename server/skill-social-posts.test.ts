@@ -25,7 +25,9 @@ describe("social-posts skill guide", () => {
     expect(guide).toContain("zyka-reels.md");
     const recipe = readFileSync(join(process.cwd(), "skills/social-posts/zyka-reels.md"), "utf8");
     expect(recipe).toContain("ZYKA_API_KEY");
-    expect(recipe).toContain("video.outputUrl");
+    expect(recipe).toMatch(/calculateVideoCredits\(request\)[\s\S]*credits <= 0 \|\| credits > maxCredits[\s\S]*createVideo\(request\)/);
+    expect(recipe).toMatch(/await saveId\(video\.id\)[\s\S]*video\.outputUrl/);
+    expect(recipe).toContain("client.getVideo(savedId)");
     expect(recipe).toContain("FACEBOOK_PUBLISH_PAGE_REEL");
     expect(recipe).toContain("INSTAGRAM_POST_IG_USER_MEDIA_PUBLISH");
   });

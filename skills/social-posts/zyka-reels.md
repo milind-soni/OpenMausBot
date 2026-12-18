@@ -30,26 +30,44 @@ Show the captions with the social post preview. Stop unless publish mode is auth
 Before spending credits, verify both connected accounts, IDs, permissions, action
 schemas and video requirements. Stop on any mismatch or missing input. Record the
 campaign and scheduled occurrence in the working folder. Skip completed occurrences.
-Reconcile unfinished ones with provider records before taking further action.
+Check that the Zyka account supports the exact model and settings below and
+that the quoted price is binding. Stop if either is uncertain. Run one worker
+per occurrence. Never generate again for an unfinished occurrence. Reconcile
+it with Zyka and both destinations first. Use `client.getVideo(savedId)` to
+recover the original clip and publish only to a confirmed missing destination.
+If the ID, clip or submission status cannot be recovered, stop and report it.
 
 Use the [Zyka SDK](https://zyka.ai/sdk) in a separate project with
 `zyka-sdk@0.4.10` and a securely configured `ZYKA_API_KEY`. Never ask for a
-key in chat. Save this as `generate.cjs` and pass the visual prompt as a string
-to the exported function. Keep credentials and signed links out of logs.
+key in chat. Save this as `generate.cjs` and call the exported function with the visual prompt,
+the approved numeric credit limit and a saveId function that writes the Zyka
+generation ID to the campaign and occurrence record. Resolve only after durable
+storage succeeds. Reject on error or conflict. Never store signed links.
+Keep credentials and signed links out of logs.
 
 ```js
 const { ZykaClient } = require("zyka-sdk");
 
-module.exports = async function generate(prompt) {
+module.exports = async function generate(prompt, maxCredits, saveId) {
   if (!process.env.ZYKA_API_KEY || typeof prompt !== "string" || !prompt.trim()) {
     throw new Error("Missing Zyka key or visual prompt");
   }
   if (process.env.ZYKA_API_URL) throw new Error("Use the default Zyka endpoint");
   const client = new ZykaClient({ apiKey: process.env.ZYKA_API_KEY });
-  const video = await client.createVideo({
+  if (!Number.isFinite(maxCredits) || maxCredits <= 0 || typeof saveId !== "function") {
+    throw new Error("Missing credit limit or storage");
+  }
+  const request = {
     model: "kling", sub_model: "kling-v2-master", duration: "5",
     aspect_ratio: "9:16", prompt,
-  });
+  };
+  const credits = await client.calculateVideoCredits(request);
+  if (!Number.isFinite(credits) || credits <= 0 || credits > maxCredits) {
+    throw new Error("Unknown or excessive generation cost");
+  }
+  const video = await client.createVideo(request);
+  if (typeof video.id !== "string" || !video.id.trim()) throw new Error("Missing video ID");
+  await saveId(video.id);
   if (!URL.canParse(video.outputUrl)) throw new Error("Missing video link");
   const url = new URL(video.outputUrl);
   if (url.protocol !== "https:" || url.username || url.password) {
