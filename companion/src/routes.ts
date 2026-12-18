@@ -411,6 +411,11 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "GET", path: /^\/api\/usage$/ },
   { method: "GET", path: /^\/api\/usage\/insights$/ },
   { method: "PUT", path: /^\/api\/usage\/caps$/ },
+  // The owner's GitHub sign-in for bots' git and pull requests, as the desktop's Apps row: its state, GitHub's device code
+  // (typed on github.com), a pasted token, cancel and sign out. No answer carries a token; the person's own GitHub CLI
+  // sign-in is only ever read.
+  { method: "GET", path: /^\/api\/github\/sign-in$/ },
+  { method: "POST", path: /^\/api\/github\/sign-in\/(?:start|cancel|token|sign-out)$/ },
 
   // Opaque ids and aliases only. Account removal is allowed (the handler proves
   // ownership first); the whole-service DELETE stays with the host.

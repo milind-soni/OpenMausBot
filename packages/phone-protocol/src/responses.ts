@@ -23,8 +23,9 @@ export interface CompanionEndpointsSnapshot {
    * `agentCards`: it opens the agent cards' burst, check-back, saved-steps, draft and put-back-files routes to a paired phone.
    * `botDepth`: it opens a bot's settings history and undo, the prompt preview, the Bot API, adding library skills and Skill Burgers to them.
    * `ownerSettings`: it takes a room's responder, turns and working folder (`PAIRED_DEVICE_GROUP_PATCH_FIELDS`), reads and clears a bot's
-   * signed-in sites, edits About me and the lines bots added to it, and sets the privacy and optional-feature switches of its Settings. */
-  capabilities?: { botSettings?: 1; threads?: 1; notices?: 1; agentCards?: 1; botDepth?: 1; ownerSettings?: 1 };
+   * signed-in sites, edits About me and the lines bots added to it, and sets the privacy and optional-feature switches of its Settings.
+   * `githubSignIn`: it lets a paired phone read and change the owner's GitHub sign-in (`/api/github/sign-in`). */
+  capabilities?: { botSettings?: 1; threads?: 1; notices?: 1; agentCards?: 1; botDepth?: 1; ownerSettings?: 1; githubSignIn?: 1 };
 }
 
 /** A paired phone. A computer's companion sends its whole record; a server or Cloud sends only the first four fields. */
