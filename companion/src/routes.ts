@@ -212,6 +212,9 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "POST", path: /^\/api\/mcp\/servers\/[a-z][a-z0-9_-]{0,31}\/(?:test|sign-in)$/ },
   { method: "GET", path: /^\/api\/mcp\/servers\/[a-z][a-z0-9_-]{0,31}\/sign-in\/[0-9a-f-]{36}$/ },
   { method: "POST", path: /^\/api\/mcp\/servers\/[a-z][a-z0-9_-]{0,31}\/sign-in\/[0-9a-f-]{36}$/ },
+  // The one-click hosted apps the phone offers: names, words and logos, never a server's address or key. Adding one goes
+  // through POST /api/mcp/servers above. The language rides as a query string.
+  { method: "GET", path: /^\/api\/mcp\/hosted-apps$/ },
   // A bot's skills: switch one, remove one, import from a GitHub or skills.sh link (they land off), or write a command.
   // The harness refuses a folder upload from a paired device; reading a skill's text stays on the host.
   { method: "GET", path: /^\/api\/bots\/[\w-]+\/skills$/ },

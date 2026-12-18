@@ -256,6 +256,7 @@ describe("what the app may do", () => {
     ["POST", "/api/calendar-calls"],
     ["PATCH", "/api/calendar-calls/call_1"],
     ["DELETE", "/api/calendar-calls/call_1"],
+    ["GET", "/api/mcp/hosted-apps"],
     ["GET", "/api/app-triggers"],
     ["POST", "/api/app-triggers"],
     ["GET", "/api/app-triggers/events"],
@@ -369,6 +370,7 @@ describe("what it may not", () => {
   it("reaches MCP servers only to list, add, switch, test and sign in", () => {
     expect(ask("GET", "/api/bots/bot_123/mcp-servers", false)?.status).toBe(401);
     expect(ask("GET", "/api/mcp/servers", false)?.status).toBe(401);
+    expect(ask("GET", "/api/mcp/hosted-apps", false)?.status).toBe(401);
     for (const [method, path] of [
       ["POST", "/api/bots/bot_123/mcp-servers"],
       ["PATCH", "/api/bots/bot_123/mcp-servers"],
@@ -385,6 +387,9 @@ describe("what it may not", () => {
       ["POST", "/api/mcp/servers/warehouse/sign-in/not-a-flow"],
       ["GET", "/api/mcp/servers/../config"],
       ["GET", "/api/mcp/google"],
+      ["POST", "/api/mcp/hosted-apps"],
+      ["GET", "/api/mcp/hosted-apps/whop"],
+      ["GET", "/api/mcp/hosted-apps/../servers"],
     ] as Array<[string, string]>) {
       expect(allowed(method, path), `${method} ${path}`).toBe(false);
     }
