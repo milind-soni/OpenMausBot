@@ -957,6 +957,55 @@ describe("the link between a computer and its Cloud", () => {
     expect(cloud.runs.filter((run) => run.botId === "cloud-analyst")).toHaveLength(1);
   });
 
+  it("charges each contributing message once for a combined answer across restart", async () => {
+    const { computer, cloud } = await two();
+    const room = computer.room("Launch", ["local-writer", onCloud("cloud-analyst"), onCloud("shared")]);
+    await cloud.unplug();
+    await until(() => !computer.link.online(), "offline");
+    const first = {}, second = {};
+    computer.say(room.id, "@Analyst check", 0, {}, first);
+    computer.say(room.id, "@Analyst @Atlas compare", 0, {}, second);
+    computer.say(room.id, "@Analyst check again", 1, {}, first);
+    for (let i = 0; i < 11; i++) expect(reserveRoomReply(first)).toBe(true);
+    for (let i = 0; i < 10; i++) expect(reserveRoomReply(second)).toBe(true);
+    await computer.restart();
+    cloud.engine(async () => ({ ok: true, text: "@Writer check" }));
+    await cloud.listen(cloud.port);
+    computer.dialer.start();
+    await until(() => computer.replies.length === 2, "both members replied");
+    const queue = new Map<string, Promise<void>>();
+    const runs: string[] = [];
+    const follow = followRoomMentions({
+      members: () => [{ id: "local-writer" } as never], mentioned: (_, members) => members,
+      begin: (_g, _t, _ids, speaker) => ({ cancelled: false, name: speaker.name }),
+      finish() {}, queue, wait: async () => "run",
+      run: async (_g, _t, _b, _hop, _spoken, next) => {
+        runs.push(next.name);
+        if (reserveRoomReply(next)) runs.push(next.name);
+        return true;
+      },
+    });
+    for (const name of ["Analyst", "Atlas"]) {
+      follow(...computer.replies.find((reply) => reply[2].name === name)!);
+      await queue.get(room.threadId);
+    }
+    expect(runs).toEqual(["Analyst", "Atlas"]);
+  });
+
+  it("does not queue a linked assignment without a durable reply allowance", async () => {
+    const { computer, cloud } = await two();
+    const room = computer.room("Launch", [onCloud("cloud-analyst"), "local-writer"]);
+    await cloud.unplug();
+    await until(() => !computer.link.online(), "offline");
+    const file = join(computer.dir, "bot-link-rooms.json");
+    rmSync(file, { force: true });
+    mkdirSync(file);
+    computer.say(room.id, "@Analyst check");
+    await computer.restart();
+    expect(computer.coordinator.active().filter((node) => node.botId === onCloud("cloud-analyst"))).toEqual([]);
+    expect(computer.said(room.id).join(" ")).toContain("linkedNotSent");
+  });
+
   it("shares the remaining room replies between linked members across a restart", async () => {
     const { computer, cloud } = await two();
     const room = computer.room("Launch", ["local-writer", onCloud("cloud-analyst"), onCloud("shared")]);

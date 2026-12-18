@@ -38,27 +38,32 @@ export const parseRoomWorkThread = (threadId: string): { linked: string; groupId
 export const ROOM_MENTION_HOPS = 6;
 const MAX_REPLIES = 12;
 interface ReplyBudget { id: string; left: number; persist?: () => boolean }
-const budgets = new WeakMap<object, ReplyBudget>();
+const budgets = new WeakMap<object, ReplyBudget[]>();
 
-function budgetFor(operation: object): ReplyBudget {
-  let budget = budgets.get(operation);
-  if (!budget) {
-    budget = { id: randomUUID(), left: MAX_REPLIES };
-    budgets.set(operation, budget);
+function budgetsFor(operation: object): ReplyBudget[] {
+  let roots = budgets.get(operation);
+  if (!roots) {
+    roots = [{ id: randomUUID(), left: MAX_REPLIES }];
+    budgets.set(operation, roots);
   }
-  return budget;
+  return roots;
+}
+
+function available(roots: ReplyBudget[]): boolean {
+  return roots.length > 0 && roots.every((root) => root.left > 0);
 }
 
 export function roomRepliesLeft(operation: object): boolean {
-  return budgetFor(operation).left > 0;
+  return available(budgetsFor(operation));
 }
 
 export function reserveRoomReply(operation: object): boolean {
-  const budget = budgetFor(operation);
-  if (budget.left <= 0) return false;
-  budget.left--;
-  if (budget.persist && !budget.persist()) {
-    budget.left = 0;
+  const roots = budgetsFor(operation);
+  if (!available(roots)) return false;
+  for (const root of roots) root.left--;
+  const persist = roots[0]?.persist;
+  if (persist && !persist()) {
+    for (const root of roots) root.left++;
     return false;
   }
   return true;
@@ -80,7 +85,7 @@ const RECORDS_MAX = 2_000;
 interface Known { name: string; color?: string; place: string; placeName: string; botId: string; kind?: "computer" | "cloud" | "server"; title?: string; mascotBody?: string; mascotFaceColor?: string; mascotBodyColor?: string; mascotMaterial?: string }
 /** One turn handed over: where its words started and ended, so that the same turn sent again says the same and more, never
  * less; and how many members' answers led to it. */
-interface Turn { budget?: ReplyBudget; seat: string; hop: number; at: number; composed?: boolean; after?: string; through?: string }
+interface Turn { budgets?: ReplyBudget[]; budget?: ReplyBudget; seat: string; hop: number; at: number; composed?: boolean; after?: string; through?: string }
 interface Kept {
   v: 1;
   members: Record<string, Known>;
@@ -115,7 +120,7 @@ export interface LinkedRoomsDeps {
   /** Who stands behind what is being said in this room thread now when it is not the person: a routine, a webhook, a guest. */
   opener?(botId: string, threadId: string): HandoffOpener | undefined;
   /** After a member's answer is in the room: the members it names take their turns, as after any member's answer. */
-  follow?(groupId: string, threadId: string, speaker: BotRecord, text: string, hop: number, budget: ReplyBudget): void;
+  follow?(groupId: string, threadId: string, speaker: BotRecord, text: string, hop: number, roots: ReplyBudget[]): void;
   /** Security: why what is said in this room thread now is not the owner's own to send to another place
    * (server/bot-link/owner-lineage.ts), or null. A room's turn for a far member never goes while it answers. */
   stays?(threadId: string): string | null;
@@ -150,20 +155,24 @@ export function createLinkedRooms(deps: LinkedRoomsDeps) {
   function restoreBudgets() {
     const shared = new Map<string, ReplyBudget>();
     for (const turn of Object.values(kept.turns)) {
-      const b = turn.budget;
-      if (!b || typeof b.id !== "string" || !Number.isInteger(b.left) || b.left < 0 || b.left > MAX_REPLIES) {
-        delete turn.budget;
-        continue;
-      }
-      const budget = shared.get(b.id) ?? { id: b.id, left: b.left, persist: save };
-      budget.left = Math.min(budget.left, b.left);
-      shared.set(b.id, budget);
-      turn.budget = budget;
+      const roots = turn.budgets ?? (turn.budget ? [turn.budget] : []);
+      delete turn.budget;
+      delete turn.budgets;
+      if (!Array.isArray(roots) || !roots.length || roots.some((b) => !b || typeof b.id !== "string" || !b.id || !Number.isInteger(b.left) || b.left < 0 || b.left > MAX_REPLIES)) continue;
+      turn.budgets = [...new Set(roots.map((b) => {
+        const budget = shared.get(b.id) ?? { id: b.id, left: b.left, persist: save };
+        budget.left = Math.min(budget.left, b.left);
+        shared.set(b.id, budget);
+        return budget;
+      }))];
     }
   }
   restoreBudgets();
 
   const owns = (group: GroupRecord, threadId: string) => (group.dm ? group.threadId === threadId : Boolean(store.groupTaskByThread(group.id, threadId)));
+  // New turns are saved under the room root before the coordinator assigns a child ID.
+  const turnKey = (node: HandoffView) => kept.turns[node.id] ? node.id : node.rootId;
+
   const seat = (node: HandoffView) => {
     const at = parseRoomWorkThread(node.threadId);
     if (!at || at.linked !== node.botId) return null;
@@ -262,13 +271,17 @@ export function createLinkedRooms(deps: LinkedRoomsDeps) {
       const thread = roomWorkThread(member.id, group.id, threadId);
       const waiting = coordinator.active().find((node) => node.botId === member.id && node.threadId === thread && node.status === "queued");
       const online = deps.online(address.peer);
-      const budget = budgetFor(operation);
-      budget.persist = save;
+      const roots = budgetsFor(operation);
+      for (const root of roots) root.persist = save;
       if (waiting) {
         // What is said now joins the turn that waits, and that turn is as near to the person as its nearest line: a line
         // the person writes into a turn that an answer's mention began is followed by its own mentions again.
-        const turn = kept.turns[waiting.id];
-        if (!turn || hop === 0 || hop < turn.hop) { kept.turns[waiting.id] = { ...turn, budget, seat: thread, hop: Math.min(hop, turn?.hop ?? hop), at: turn?.at ?? now() }; save(); }
+        const turn = kept.turns[turnKey(waiting)];
+        if (turn?.budgets) {
+          turn.budgets = [...new Set([...turn.budgets, ...roots])];
+          turn.hop = Math.min(hop, turn.hop);
+          if (!save()) note(threadId, member.id, "server.rooms.linkedNotSent", { output: "Could not save the combined room turn." });
+        }
       } else {
         // The room asks, not a bot: the root's own name is the room's, in the link's address space so that no turn is ever run for it here.
         const root = roomRoot(hop), seatHere = { groupId: group.id, threadId, botId: `link-room-${group.id}` };
@@ -278,13 +291,22 @@ export function createLinkedRooms(deps: LinkedRoomsDeps) {
         // a webhook's, a guest's or another app's is not.
         const opener = deps.opener?.(seatHere.botId, threadId);
         const origin = workOrigin(path.findLast((message) => message.role === "user" && message.kind === "text" && Boolean(message.text)));
+        let queued = false;
         try {
           coordinator.beginTurn({ id: root, address: seatHere, brief: latest.slice(0, 2_000), level: "full", ...(opener ? { opener } : {}), origin });
-          const { node } = coordinator.enqueue(seatHere, root, undefined, { botId: member.id, threadId: thread }, latest.slice(0, 2_000) || `Your turn in the room ${group.name}`, { mode: "work", reply: "poll", thread: "standing" });
-          kept.turns[node.id] = { budget, seat: thread, hop, at: now() };
-          save();
+          kept.turns[root] = { budgets: roots, seat: thread, hop, at: now() };
+          if (!save()) {
+            delete kept.turns[root];
+            throw new Error("Could not save the room turn.");
+          }
+          coordinator.enqueue(seatHere, root, undefined, { botId: member.id, threadId: thread }, latest.slice(0, 2_000) || `Your turn in the room ${group.name}`, { mode: "work", reply: "poll", thread: "standing" });
+          queued = true;
           coordinator.endTurn(root, { ok: true, text: "" });
         } catch (error) {
+          if (!queued && kept.turns[root]) {
+            delete kept.turns[root];
+            save();
+          }
           try { coordinator.endTurn(root, { ok: false, text: "" }); } catch { /* the root never began */ }
           const why = error instanceof Error ? error.message : String(error);
           deps.log?.(`bot link: ${member.name}'s room turn was not handed over (${why})`);
@@ -303,11 +325,12 @@ export function createLinkedRooms(deps: LinkedRoomsDeps) {
     brief(node: HandoffView): { from: { botId: string; name: string }; text: string; person?: string } | undefined {
       const at = seat(node), member = at?.group ? store.bot(at.linked) : null;
       if (!at?.group || !member) return undefined;
-      const turn: Turn = kept.turns[node.id] ?? { seat: node.threadId, hop: hopOf(node.rootId), at: now() };
+      const turn: Turn = kept.turns[turnKey(node)] ?? { seat: node.threadId, hop: hopOf(node.rootId), at: now() };
       const again = turn.composed === true;
       if (!again) { turn.composed = true; const after = kept.seats[node.threadId]?.through; if (after) turn.after = after; }
       const { text, through } = words(at.group, at.threadId, member, turn.after, again ? turn.through : undefined);
       if (through && !again) { turn.through = through; kept.seats[node.threadId] = { through, at: now() }; }
+      if (node.rootId !== node.id) delete kept.turns[node.rootId];
       kept.turns[node.id] = turn;
       save();
       const person = deps.personName(at.threadId);
@@ -325,13 +348,13 @@ export function createLinkedRooms(deps: LinkedRoomsDeps) {
     reply(child: HandoffView, parent: HandoffView | undefined, name: string): boolean {
       const at = parseRoomWorkThread(child.threadId);
       if (!at || at.linked !== child.botId) return false;
-      const turn = kept.turns[child.id];
+      const turn = kept.turns[turnKey(child)];
       if (turn) {
         // A turn that did not end with an answer was not heard: the next one starts where this one started.
         if (child.status !== "completed" && turn.composed && turn.through && kept.seats[turn.seat]?.through === turn.through) {
           if (turn.after) kept.seats[turn.seat] = { through: turn.after, at: now() }; else delete kept.seats[turn.seat];
         }
-        delete kept.turns[child.id];
+        delete kept.turns[turnKey(child)];
         save();
       }
       const group = store.group(at.groupId);
@@ -346,8 +369,8 @@ export function createLinkedRooms(deps: LinkedRoomsDeps) {
         if (store.activePath(at.threadId).length === lines) return true;
         store.markGroupThreadUnread(group.id, at.threadId, true);
         const hop = turn?.hop ?? hopOf(parent?.id ?? child.parentId);
-        if (turn?.budget && member && !member.home?.gone && group.memberIds.includes(member.id) && hop < (deps.maxHops ?? ROOM_MENTION_HOPS)) {
-          try { deps.follow?.(group.id, at.threadId, member, said, hop, turn.budget); } catch (error) { deps.log?.(`bot link: the mentions in ${from.name}'s answer were not followed (${String(error)})`); }
+        if (turn?.budgets && member && !member.home?.gone && group.memberIds.includes(member.id) && hop < (deps.maxHops ?? ROOM_MENTION_HOPS)) {
+          try { deps.follow?.(group.id, at.threadId, member, said, hop, turn.budgets); } catch (error) { deps.log?.(`bot link: the mentions in ${from.name}'s answer were not followed (${String(error)})`); }
         }
         return true;
       }
@@ -417,15 +440,15 @@ export interface RoomFollowPorts<Operation extends { cancelled: boolean }> {
 }
 
 export function followRoomMentions<Operation extends { cancelled: boolean }>(ports: RoomFollowPorts<Operation>): NonNullable<LinkedRoomsDeps["follow"]> {
-  return (groupId, threadId, speaker, text, hop, budget) => {
+  return (groupId, threadId, speaker, text, hop, roots) => {
     const next = ports.mentioned(text, ports.members(groupId).filter((member) => member.id !== speaker.id));
-    if (!next.length || !budget.left) return;
+    if (!next.length || !available(roots)) return;
     const operation = ports.begin(groupId, threadId, next.map((member) => member.id), speaker);
-    budgets.set(operation, budget);
+    budgets.set(operation, roots);
     const turns = (ports.queue.get(threadId) ?? Promise.resolve()).then(async () => {
       const spoken = new Set<string>([speaker.id]);
       for (const member of next) {
-        if (operation.cancelled || !budget.left) break;
+        if (operation.cancelled || !available(roots)) break;
         const verdict = await ports.wait(operation, threadId, member);
         if (verdict === "stop") break;
         if (verdict === "skip") continue;
