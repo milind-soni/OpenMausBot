@@ -106,7 +106,7 @@ async function openSavableFile(rawPath, { home, fsp, platform }) {
     if (platform === "win32" && !isSameFile(source.stats, openedStats)) {
       throw new Error("That file changed while it was being opened");
     }
-    return { handle, filePath: source.filePath };
+    return { handle, filePath: source.filePath, stats: openedStats };
   } catch (error) {
     await handle.close();
     throw error;
@@ -118,12 +118,19 @@ export async function withSavableFile(
   { home, fsp = fs.promises, platform = process.platform } = {},
   operation,
 ) {
-  const { handle, filePath } = await openSavableFile(rawPath, { home, fsp, platform });
+  const { handle, filePath, stats } = await openSavableFile(rawPath, { home, fsp, platform });
   try {
     return await operation({
       filePath,
       defaultName: path.basename(filePath),
       copyTo: async (destination) => {
+        // Saving onto the source itself, or a hard link or link to it, would truncate it before it is read.
+        // It is already saved there, so there is nothing to copy.
+        const destinationStats = await fsp.stat(destination, { bigint: true }).catch((error) => {
+          if (error?.code === "ENOENT" || error?.code === "ENOTDIR") return null;
+          throw error;
+        });
+        if (destinationStats && isSameFile(stats, destinationStats)) return;
         await pipeline(
           handle.createReadStream({ autoClose: false, start: 0 }),
           fs.createWriteStream(destination),

@@ -202,6 +202,38 @@ describe("save-file source handles", () => {
     fs.rmSync(destination);
   });
 
+  it("leaves the source intact when the destination is the source itself or a hard link to it", async () => {
+    const source = path.join(botHome, "workspaces", "bot", "self-copy.txt");
+    const hardLink = path.join(home, "self-copy-hard-link.txt");
+    fs.writeFileSync(source, "bot output");
+    try {
+      fs.linkSync(source, hardLink);
+      await withSavableFile(source, { home }, async ({ copyTo }) => {
+        await copyTo(source);
+        await copyTo(hardLink);
+      });
+      assert.equal(fs.readFileSync(source, "utf8"), "bot output");
+      assert.equal(fs.readFileSync(hardLink, "utf8"), "bot output");
+    } finally {
+      fs.rmSync(source, { force: true });
+      fs.rmSync(hardLink, { force: true });
+    }
+  });
+
+  it("leaves the source intact when the destination is a link to it", { skip: !canSymlink }, async () => {
+    const source = path.join(botHome, "workspaces", "bot", "linked-copy.txt");
+    const link = path.join(home, "linked-copy-link.txt");
+    fs.writeFileSync(source, "bot output");
+    try {
+      fs.symlinkSync(source, link);
+      await withSavableFile(source, { home }, ({ copyTo }) => copyTo(link));
+      assert.equal(fs.readFileSync(source, "utf8"), "bot output");
+    } finally {
+      fs.rmSync(source, { force: true });
+      fs.rmSync(link, { force: true });
+    }
+  });
+
   it("does not follow a symlink swap after the source is opened", { skip: !canSymlink || process.platform === "win32" }, async () => {
     const source = path.join(botHome, "workspaces", "bot", "report.docx");
     const moved = `${source}.moved`;
