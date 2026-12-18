@@ -211,6 +211,9 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "GET", path: /^\/api\/bots\/[\w-]+\/bot-api$/ },
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/bot-api$/ },
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/bot-api\/new-key$/ },
+  // Adding library skills to a bot: the harness takes only names already in the library. The library's own list,
+  // its skills' text and imports stay on the host.
+  { method: "PUT", path: /^\/api\/bots\/[\w-]+\/skills-library$/ },
   // Read-only: a few requests a bot's new chat offers, written from what the bot is.
   { method: "GET", path: /^\/api\/bots\/[\w-]+\/quick-actions$/ },
   // The bot's Data, read-only: the sheet and tables, a page of rows (a POST

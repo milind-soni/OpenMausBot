@@ -88,6 +88,7 @@ describe("what the app may do", () => {
     ["GET", "/api/bots/bot_123/bot-api"],
     ["POST", "/api/bots/bot_123/bot-api"],
     ["POST", "/api/bots/bot_123/bot-api/new-key"],
+    ["PUT", "/api/bots/bot_123/skills-library"],
     ["GET", "/api/bots/bot_123/command-allowlist"],
     ["POST", "/api/bots/bot_123/command-allowlist"],
     ["DELETE", "/api/bots/bot_123/command-allowlist/rule_1"],
@@ -418,6 +419,19 @@ describe("what it may not", () => {
       ["GET", "/api/bots/bot_123/bot-api/new-key"],
       ["DELETE", "/api/bots/bot_123/bot-api"],
       ["PATCH", "/api/bots/bot_123/bot-api"],
+    ] as Array<[string, string]>) {
+      expect(allowed(method, path), `${method} ${path}`).toBe(false);
+    }
+  });
+
+  it("adds library skills to a bot, and keeps the library itself on the computer", () => {
+    for (const [method, path] of [
+      ["GET", "/api/bots/bot_123/skills-library"],
+      ["DELETE", "/api/bots/bot_123/skills-library/notes"],
+      ["GET", "/api/skills-library"],
+      ["POST", "/api/skills-library"],
+      ["GET", "/api/skills-library/notes"],
+      ["PATCH", "/api/skills-library/notes"],
     ] as Array<[string, string]>) {
       expect(allowed(method, path), `${method} ${path}`).toBe(false);
     }

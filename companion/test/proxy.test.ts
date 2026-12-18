@@ -339,6 +339,13 @@ describe("the sidecar in front of an unmodified harness", () => {
     expect(asOwner.body.error).toMatch(/^no route/);
   });
 
+  it("refuses a library skill the library does not have, through the real harness", async () => {
+    const { body } = await device("GET", "/api/bots");
+    const added = await device("PUT", `/api/bots/${body.bots[0].id}/skills-library`, { body: { skills: ["not-in-the-library"] } });
+    expect([404, 422], JSON.stringify(added.body)).toContain(added.status);
+    expect(added.body.error).not.toMatch(/^no route/);
+  });
+
   it("refuses unauthenticated appearance saves and protected fields without changing the bot", async () => {
     const { body } = await device("GET", "/api/bots");
     const bot = body.bots[0];
