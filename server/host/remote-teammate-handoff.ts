@@ -42,7 +42,7 @@ const conversationSchema = z.object({ teammate: z.string(), thread: z.string(), 
 const workSchema = z.object({
   version: z.literal(1),
   /** By hand-off: the other server's thread, or none yet while the work is being sent. */
-  work: z.record(z.string(), conversationSchema.extend({ thread: z.string().optional(), requestId: z.string().optional() })),
+  work: z.record(z.string(), conversationSchema.extend({ thread: z.string().optional(), scopedThread: z.string().optional(), requestId: z.string().optional() })),
   /** By standing work thread here: the other server's thread a later hand-off goes on in. */
   conversations: z.record(z.string(), conversationSchema).default({}),
 });
@@ -194,10 +194,10 @@ export function createRemoteHandoff(deps: RemoteHandoffDeps) {
     const name = teammate.name;
     const earlier = sent[node.id]?.teammate === teammate.id ? sent[node.id] : undefined;
     // Marked before the call: a restart while the other server may have taken the work must not send it again.
-    if (earlier && earlier.thread === undefined) {
+    if (earlier && earlier.scopedThread === undefined && earlier.thread === undefined) {
       return failed(`This server stopped while sending the work to ${name}, so it may have arrived there; it was not sent again. Ask ${name} what it got before handing it on again.`);
     }
-    let thread = earlier?.thread;
+    let thread = earlier?.scopedThread ?? earlier?.thread;
     let requestId = earlier?.requestId;
     const ambiguous = () => failed(`${name}'s server did not identify this request. No later reply was used.`);
     if (thread && !requestId) return ambiguous();
@@ -216,11 +216,13 @@ export function createRemoteHandoff(deps: RemoteHandoffDeps) {
         const handle = result.ok ? result.answer.thread : result.recoveryThread;
         if (!thread && handle) {
           requestId = result.requestId;
-          if (!requestId && (!result.ok || ("status" in result.answer && result.answer.status === "working" && node.mode !== "notify"))) return ambiguous();
+          const needsRead = !result.ok || ("status" in result.answer && result.answer.status === "working" && node.mode !== "notify");
+          if (needsRead && !requestId) return ambiguous();
           thread = handle;
-          sent[node.id] = { teammate: teammate.id, thread, requestId, at: now() };
+          // A reader without request IDs must see only a pre-send marker after rollback.
+          sent[node.id] = { teammate: teammate.id, scopedThread: thread, requestId, at: now() };
           if (standing) conversations[node.threadId] = { teammate: teammate.id, thread, at: now() };
-          if (!save()) return failed(`Could not save the request sent to ${name}. It was not sent again.`);
+          if (!save() && needsRead) return failed(`Could not save the request sent to ${name}. It was not sent again.`);
           if (!result.ok) continue;
         }
         if (result.ok) {

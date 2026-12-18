@@ -256,12 +256,21 @@ describe("remote teammate hand-off: the teammate's turn", () => {
     expect(read).toHaveBeenCalledExactlyOnceWith(expect.anything(), "t-1", expect.objectContaining({ requestId: "m1" }));
   });
 
+  it("keeps an immediate reply if the second persistence write fails", async () => {
+    const send = async () => {
+      s.deps.file = join(s.deps.file, "invalid-child");
+      return reply("already completed");
+    };
+    const s = setup({ send });
+    expect(await run(s, handed(s))).toMatchObject({ ok: true, text: expect.stringContaining("already completed") });
+  });
+
   it("saves a stalled POST thread before reading and resumes without another send", async () => {
     const send = vi.fn(async (): Promise<RemoteResult> => ({ ok: false, problem: "failed", status: 502, recoveryThread: "t-1", requestId: "m1" }));
     const s = setup({ send, read: async () => { throw new Error("restart"); } });
     const node = handed(s);
     await expect(run(s, node)).rejects.toThrow("restart");
-    expect(JSON.parse(readFileSync(s.deps.file, "utf8")).work[node.id]).toMatchObject({ thread: "t-1", requestId: "m1" });
+    expect(JSON.parse(readFileSync(s.deps.file, "utf8")).work[node.id]).toMatchObject({ scopedThread: "t-1", requestId: "m1" });
     const again = createRemoteHandoff({ ...s.deps, read: async () => reply("Recovered") }).host(innerHost());
     const result = await again.run(node, true, new AbortController().signal, { text: "", note: "", restartNote: "", turn: "rerun" });
     expect(result.text).toContain("Recovered");
@@ -273,7 +282,8 @@ describe("remote teammate hand-off: the teammate's turn", () => {
     const node = handed(s);
     await expect(run(s, node)).rejects.toThrow("stop here");
     const kept = JSON.parse(readFileSync(s.deps.file, "utf8"));
-    expect(kept.work[node.id]).toMatchObject({ teammate: ADA.id, thread: "t-1" });
+    expect(kept.work[node.id]).toMatchObject({ teammate: ADA.id, scopedThread: "t-1" });
+    expect(kept.work[node.id]).not.toHaveProperty("thread");
     if (process.platform !== "win32") expect(statSync(s.deps.file).mode & 0o777).toBe(0o600);
 
     const send = vi.fn(async () => reply("never"));

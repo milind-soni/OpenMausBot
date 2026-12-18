@@ -59,8 +59,10 @@ Answers:
   this key, `502` the bot could not answer (the reason is on the card, not in the
   response). If a turn stalls on a thread opened with a key acting as the owner,
   the `502` includes `thread` while the original key still acts as the owner.
-  A teammate may still be working. Check
-  `GET …/messages?thread=<id>` with the same key before sending another request.
+  A teammate may still be working. Save the `X-Bot-Api-Request` header and check
+  `GET …/messages?thread=<id>&request_id=<header value>` with the same key.
+  Use the response only if it echoes that header. If either header is missing,
+  check the original work in the app before sending anything again.
   While the thread waits for a teammate, a status check returns `202` and another
   message to that thread returns `409`. If the resumed work fails, the status
   check returns `502`. A remote teammate saves the thread from a stalled request

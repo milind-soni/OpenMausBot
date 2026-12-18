@@ -48,7 +48,7 @@ const callSchema = z.object({
 });
 const switchSchema = z.object({ enabled: z.boolean() });
 
-type TurnOutcome = { stalled?: boolean; ok: boolean; text: string; cards?: unknown };
+type TurnOutcome = { cap?: { note: string }; stalled?: boolean; ok: boolean; text: string; cards?: unknown };
 
 export interface BotApiTurnOptions {
   threadId: string;
@@ -196,8 +196,9 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     if (set.size) running.set(botId, set); else running.delete(botId);
   };
 
-  function outcome(id: string) {
-    const status = deps.rootStatus?.(id);
+  function outcome(root: { id: string; failed?: true }) {
+    if (root.failed) return "failed";
+    const status = deps.rootStatus?.(root.id);
     if (status === "completed") return "completed";
     if (!status || status === "failed" || status === "cancelled") return "failed";
     return "working";
@@ -207,16 +208,29 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     if (deps.threadBusy(botId, threadId)) return true;
     const task = deps.store.taskByThread(botId, threadId);
     if (task?.botApiAsOwner && deps.awaitingTeammates?.(threadId)) return true;
-    return !!task?.botApiRoot && outcome(task.botApiRoot.id) === "working";
+    return !!task?.botApiRoot && outcome(task.botApiRoot) === "working";
   }
 
   function recordRoot(botId: string, threadId: string, messageId: string) {
     return (id: string) => {
       const last = deps.store.taskByThread(botId, threadId)?.botApiRoot;
-      const previous = last ? [{ id: last.id, messageId: last.messageId }, ...(last.previous ?? [])]
+      const previous = last ? [{ id: last.id, messageId: last.messageId, failed: last.failed }, ...(last.previous ?? [])]
         .filter(entry => entry.messageId !== messageId).slice(0, REQUEST_HISTORY_LIMIT - 1) : [];
       deps.store.patchTask(botId, threadId, { botApiRoot: { id, messageId, previous } });
     };
+  }
+
+  function finishCall(botId: string, threadId: string, messageId: string, owned: boolean, result: TurnOutcome) {
+    markRunning(botId, threadId, false);
+    // Caps and outside stalls leave the coordinator root open for its own cleanup.
+    if (!result.cap && !(result.stalled && !owned)) return;
+    const root = deps.store.taskByThread(botId, threadId)?.botApiRoot;
+    if (root?.messageId !== messageId) return;
+    try {
+      deps.store.patchTask(botId, threadId, { botApiRoot: { ...root, failed: true } });
+    } catch {
+      console.warn("Bot API could not record an interrupted request");
+    }
   }
 
   async function runCall(botId: string, call: z.output<typeof callSchema>, turnStarted: (messageId: string) => void, keyAsOwner: boolean): Promise<{ status: number; body: BotApiReply }> {
@@ -276,7 +290,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
       await deps.startTurn(botId, (owned ? botApiOwnerPrompt(message) : botApiPrompt(message, receivedAt)) + imageLine, {
         threadId, automationSource: "api", unattended: true, userMessage,
         onGoalRoot: recordRoot(botId, threadId, userMessage.id),
-        onSettled: (outcome) => { settled = outcome; markRunning(botId, threadId!, false); },
+        onSettled: (outcome) => { settled = outcome; finishCall(botId, threadId!, userMessage.id, owned, outcome); },
         onDispatchError: (message) => { dispatchError = message; markRunning(botId, threadId!, false); },
       });
     } catch (error) {
@@ -298,7 +312,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     }
     if (pendingCard(after())) return { status: 202, body: { thread: threadId, status: "needs_approval" } };
     if (!settled.ok && settled.stalled && owned && asOwner(botId)) throw new StalledOwnerTurn(threadId, settled.text);
-    if (!settled.ok) fail(502, COULD_NOT_ANSWER, settled.text);
+    if (settled.cap || !settled.ok) fail(502, COULD_NOT_ANSWER, settled.text);
     return { status: 200, body: finishedReply(after(), threadId) };
   }
 
@@ -309,6 +323,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     const store = deps.store;
     const task = store.taskByThread(botId, threadId);
     if (source.via !== "api" || source.role !== "user" || typeof source.text !== "string" || task?.botApi !== true) return null;
+    if (working(botId, threadId)) fail(409, BUSY);
     // Never upgraded: a thread opened as the owner's work runs as theirs only while the key still acts as the owner.
     const owned = task.botApiAsOwner === true && asOwner(botId);
     const message = source.text.trim();
@@ -325,7 +340,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
       await deps.startTurn(botId, (owned ? botApiOwnerPrompt(words) : botApiPrompt(words, source.at)) + imageLine, {
         threadId, automationSource: "api", unattended: true, userMessage,
         onGoalRoot: recordRoot(botId, threadId, userMessage.id),
-        onSettled: () => markRunning(botId, threadId, false),
+        onSettled: result => finishCall(botId, threadId, userMessage.id, owned, result),
         onDispatchError: () => markRunning(botId, threadId, false),
       });
     } catch (error) {
@@ -392,7 +407,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
         }
         if (requested !== null) res.setHeader("x-bot-api-request", requested);
         const lines = source ? replySegment(messages, source.id) : [];
-        const status = root && outcome(root.id);
+        const status = root && outcome(root);
         const approval = pendingCard(lines);
         const busy = status === "working" || ((requested === null || root === latest) && working(botId, threadId));
         if (url.searchParams.has("message_id") || url.searchParams.has("attachment_index")) {

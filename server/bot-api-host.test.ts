@@ -686,8 +686,21 @@ describe("a key that acts as the owner", () => {
     });
   });
 
+  it.each(["cap", "outside stall"])("releases a request after a %s even when its coordinator root stays source", async kind => {
+    const h = await harness((_fake, _bot, _prompt, opts) => {
+      opts.onGoalRoot?.(opts.userMessage.id);
+      opts.onSettled({ ok: false, text: "", ...(kind === "cap" ? { cap: { note: "limit" } } : { stalled: true }) });
+    }, { rootStatus: () => "source" });
+    const key = h.manager.enable("b1").key;
+    await h.call("b1", key, { message: "first" });
+    const thread = h.turns[0]!.opts.threadId;
+    expect((await h.call("b1", key, undefined, { method: "GET", query: "?thread=" + thread })).status).toBe(502);
+    expect((await h.call("b1", key, { message: "next", thread })).status).toBe(502);
+    expect(h.turns).toHaveLength(2);
+  });
+
   it("tracks the retried owner root until settlement and refuses missing outcomes", async () => {
-    let status: string | undefined = "running";
+    let status: string | undefined = "failed";
     const h = await harness((_fake, _bot, _prompt, opts) => {
       opts.onGoalRoot?.(opts.userMessage.id);
       opts.onSettled({ ok: false, stalled: true, text: "" });
@@ -697,10 +710,13 @@ describe("a key that acts as the owner", () => {
     const thread = (await h.call("b1", key, { message: "Delegate" })).body.thread as string;
     const sent = h.fake.messages.get(thread)!.find(line => line.role === "user")!;
     const retry = await h.host.retry("b1", thread, sent);
+    status = "running";
     const read = () => h.call("b1", key, undefined, { method: "GET", query: "?thread=" + thread });
     expect.soft(h.fake.store.taskByThread("b1", thread)?.botApiRoot?.messageId).toBe(retry!.id);
     expect.soft(await read()).toMatchObject({ status: 202, body: { status: "working" } });
     status = "queued";
+    await expect(h.host.retry("b1", thread, sent)).rejects.toMatchObject({ status: 409 });
+    expect(h.turns).toHaveLength(2);
     expect((await read()).status).toBe(202);
     expect((await h.call("b1", key, { message: "While queued", thread })).status).toBe(409);
     status = "failed";
