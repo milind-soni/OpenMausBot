@@ -1,7 +1,7 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ATTACHMENTS_DIR } from "../attachments.ts";
 import { cancelChannelMessage, queueChannelMessage, _queuedChannelCount } from "../channel-queue.ts";
@@ -274,6 +274,52 @@ describe("room steer acknowledgement", () => {
     expect(prompts[0]).not.toContain("for @Other");
     expect(_queuedChannelCount(room.threadId)).toBe(1);
     cancelChannelMessage(room.id, forOther.id);
+  });
+
+  it("restores the unsubmitted tail when recording an accepted steer throws", async () => {
+    const store = new Store(() => selection);
+    const scout = store.createBot({ name: "Scout" });
+    const other = store.createBot({ name: "Other" });
+    const room = store.createGroup("Studio", [scout.id, other.id], false, undefined, {
+      bulletin: "",
+      defaultResponder: { kind: "member", botId: scout.id },
+    });
+    store.patchGroup(room.id, { busyBotId: scout.id });
+    const head = queueChannelMessage(room.id, room.threadId, "head for scout");
+    const second = queueChannelMessage(room.id, room.threadId, "second for scout");
+    const tail = queueChannelMessage(room.id, room.threadId, "for @Other", { mentions: [other.id] });
+    const steer = async (): Promise<SteerOutcome> => "steered";
+    const base = await listen([createChannelRoutes({
+      store,
+      routines: () => null,
+      groupSpeakers: new Map(),
+      runningTurnInstance: () => ({ adapter: { capabilities: { queueing: true }, steer } }),
+      engineSteersImages: () => false,
+      speakerOnHandedWork: () => true,
+      userName: () => "Alex",
+      groupThreadIsWorking: () => true,
+    } as unknown as ChannelRouteDeps)]);
+    const originalAppend = store.appendMessage.bind(store);
+    const append = vi.spyOn(store, "appendMessage")
+      .mockImplementationOnce((...args) => originalAppend(...args))
+      .mockImplementationOnce(() => { throw new Error("transcript write failed"); });
+    try {
+      const response = await fetch(`${base}/api/groups/${room.id}/queue/${head.id}/steer`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ threadId: room.threadId, force: true }),
+      });
+      expect(response.status).toBe(500);
+      expect(await response.json()).toEqual({ error: "transcript write failed" });
+      expect(_queuedChannelCount(room.threadId)).toBe(1);
+      expect(store.messagesFor(room.threadId)).toEqual([
+        expect.objectContaining({ role: "user", kind: "text", text: "head for scout", queueId: head.id, steered: true }),
+      ]);
+    } finally {
+      append.mockRestore();
+      cancelChannelMessage(room.id, second.id);
+      cancelChannelMessage(room.id, tail.id);
+    }
   });
 
   it("keeps a head addressed to another bot queued even when a later line names the speaker", async () => {
@@ -554,6 +600,51 @@ describe("room steer acknowledgement", () => {
     expect(drained).toEqual([room.threadId]);
     expect(_queuedChannelCount(room.threadId)).toBe(1);
     cancelChannelMessage(room.id, tail.id);
+  });
+
+  it("keeps the successful steer receipt when the post-delivery drain fails and retries the drain", async () => {
+    const { store, room } = roomFixture();
+    const head = queueChannelMessage(room.id, room.threadId, "fold into the turn");
+    const tail = queueChannelMessage(room.id, room.threadId, "waits behind", { sender: { name: "Priya" } });
+    const drained: Array<string | undefined> = [];
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const steer = async (): Promise<SteerOutcome> => "steered";
+    let attempts = 0;
+    const base = await listen([createChannelRoutes({
+      store,
+      routines: () => null,
+      groupSpeakers: new Map(),
+      runningTurnInstance: () => ({ adapter: { capabilities: { queueing: true }, steer } }),
+      engineSteersImages: () => false,
+      speakerOnHandedWork: () => false,
+      userName: () => "Alex",
+      groupThreadIsWorking: () => false,
+      drainQueuedChannelSends: (threadId?: string) => {
+        drained.push(threadId);
+        attempts += 1;
+        if (attempts === 1) throw new Error("journal busy");
+        return "started";
+      },
+    } as unknown as ChannelRouteDeps)]);
+
+    try {
+      const response = await fetch(`${base}/api/groups/${room.id}/queue/${head.id}/steer`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ threadId: room.threadId }),
+      });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({
+        ok: true, steered: true, threadId: room.threadId, queueIds: [head.id],
+        messages: [expect.objectContaining({ text: "fold into the turn", steered: true })],
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(attempts).toBe(2);
+      expect(drained).toEqual([room.threadId, room.threadId]);
+    } finally {
+      warn.mockRestore();
+      cancelChannelMessage(room.id, tail.id);
+    }
   });
 
   it("reports a recorded drain start failure when the line is steered again", async () => {

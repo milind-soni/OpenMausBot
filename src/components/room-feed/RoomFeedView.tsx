@@ -162,7 +162,7 @@ export function RoomFeedView({ group }: { group: Group }) {
             findOpen={false} onToggleFind={() => {}} onToggleFolder={() => setFolderOpen((shown) => !shown)} onOpenMembers={() => setMembersOpen(true)}
             membersTriggerRef={membersTriggerRef} />
           <ChatErrorBanner message={error} onDismiss={() => dispatch({ type: "error", message: null })} />
-          <ChatNotice notice={notice} />
+          <ChatNotice notice={notice} threadId={group.threadId} />
           {!remoteClient && !simpleHeader && <RoomChiefAbsent group={group} />}
           <RoomHoldsBanner group={group} members={members} />
           {!simpleHeader && <RoomBulletin group={group} remoteClient={remoteClient} />}

@@ -779,21 +779,38 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
             settleHeldChannelQueueHead(held, held.items);
             return json(res, 409, { error: "the channel switched tasks before it could receive the message" });
           }
-          const messages = steerGroup.map((item) => store.appendMessage(targetThreadId, {
-            role: "user",
-            kind: "text",
-            text: item.text,
-            replyToId: item.replyToId,
-            sendId: item.sendId,
-            channelMode: item.mode,
-            queueId: item.id,
-            via: item.via,
-            steered: true,
-            ...(steered === "indeterminate" ? { steerUnconfirmed: true } : {}),
-            sender: item.sender,
-          }));
+          let messages: Message[];
+          try {
+            messages = steerGroup.map((item) => store.appendMessage(targetThreadId, {
+              role: "user",
+              kind: "text",
+              text: item.text,
+              replyToId: item.replyToId,
+              sendId: item.sendId,
+              channelMode: item.mode,
+              queueId: item.id,
+              via: item.via,
+              steered: true,
+              ...(steered === "indeterminate" ? { steerUnconfirmed: true } : {}),
+              sender: item.sender,
+            }));
+          } catch (error) {
+            // Every line in steerGroup is already in the engine's turn; settle all of them and return only the unsubmitted tail.
+            try { settleHeldChannelQueueHead(held, steerGroup); }
+            catch (settleError) { console.warn("channel-route: could not settle held queue after transcript write failed", settleError); }
+            throw error;
+          }
           settleHeldChannelQueueHead(held, steerGroup);
-          if (!groupThreadIsWorking(after.id, targetThreadId)) drainQueuedChannelSends(targetThreadId);
+          if (!groupThreadIsWorking(after.id, targetThreadId)) {
+            try { drainQueuedChannelSends(targetThreadId); }
+            catch (error) {
+              console.warn("channel-route: could not drain queued sends after steered delivery", error);
+              queueMicrotask(() => {
+                try { drainQueuedChannelSends(targetThreadId); }
+                catch (retryError) { console.warn("channel-route: could not retry queued drain after steered delivery", retryError); }
+              });
+            }
+          }
           return json(res, 200, {
             ok: true,
             steered: steered === "steered",
