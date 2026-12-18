@@ -43,6 +43,8 @@ key in chat. Save this as `generate.cjs` and call the exported function with the
 the approved numeric credit limit and a saveId function that writes the Zyka
 generation ID to the campaign and occurrence record. Resolve only after durable
 storage succeeds. Reject on error or conflict. Never store signed links.
+If saving fails, stop and retain `error.videoId` for recovery. Reconcile it
+with the occurrence and save it durably before resuming. Never resubmit.
 Keep credentials and signed links out of logs.
 
 ```js
@@ -65,9 +67,14 @@ module.exports = async function generate(prompt, maxCredits, saveId) {
   if (!Number.isFinite(credits) || credits <= 0 || credits > maxCredits) {
     throw new Error("Unknown or excessive generation cost");
   }
-  const video = await client.createVideo(request);
-  if (typeof video.id !== "string" || !video.id.trim()) throw new Error("Missing video ID");
-  await saveId(video.id);
+  const pending = await client.createVideo(request, { waitForCompletion: false });
+  if (typeof pending.id !== "string" || !pending.id.trim()) throw new Error("Missing video ID");
+  try {
+    await saveId(pending.id);
+  } catch {
+    throw Object.assign(new Error("Could not save Zyka ID"), { videoId: pending.id });
+  }
+  const video = await client.pollUntilComplete(pending.id, "video");
   if (!URL.canParse(video.outputUrl)) throw new Error("Missing video link");
   const url = new URL(video.outputUrl);
   if (url.protocol !== "https:" || url.username || url.password) {
