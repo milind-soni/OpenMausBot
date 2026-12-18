@@ -3,7 +3,7 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { realpath } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, posix } from "node:path";
+import { basename, dirname, isAbsolute, join, posix, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { AutoVmClaimSlot } from "./auto-vm-claims.ts";
 import { DATA_DIR } from "./config.ts";
@@ -65,7 +65,7 @@ function localAttachmentPath(path: string): string | null {
 export function scheduledHostAttachment(slot: AutoVmClaimSlot | undefined, generation: string, path: string, guestRoot: string): boolean {
   if (!slot?.localVm || !slot.lazy || (slot.begin && !slot.failed) || slot.claimed || slot.owner.generation !== generation) return false;
   const local = localAttachmentPath(path.trim());
-  return Boolean(local && isAbsolute(local) && !guestWorkspaceToHost(local.replaceAll("\\", "/"), guestRoot, ".") && !guestWorkspaceToHost(path, guestRoot, "."));
+  return Boolean(local && isAbsolute(local) && !guestWorkspaceToHost(sep === "/" ? local : local.replaceAll("\\", "/"), guestRoot, ".") && !guestWorkspaceToHost(path, guestRoot, "."));
 }
 
 /** Directory parts are dropped, never trusted. */

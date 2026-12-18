@@ -248,7 +248,8 @@ describe("scheduled Auto Local VM", () => {
     for (const path of [dumpFile, finishFile]) rmSync(path, { force: true });
     const { bot } = await api("POST", "/api/bots", { name: "Scheduled Auto", useDefaults: false, settings: { browser: false } });
     const stopped = initial !== "missing";
-    vmState({ failStart: initial === "start failed", containers: stopped ? ["shared"] : [], stopped: stopped ? ["shared"] : [] });
+    rmSync(stateFile + ".booting", { force: true });
+    vmState({ booting: initial === "stopped", failStart: initial === "start failed", containers: stopped ? ["shared"] : [], stopped: stopped ? ["shared"] : [] });
     const actions = () => JSON.parse(readFileSync(stateFile, "utf8")).actions ?? [];
     let routineId: string | undefined;
     try {
@@ -298,7 +299,19 @@ describe("scheduled Auto Local VM", () => {
         return;
       }
       for (const command of ["pwd", "whoami"]) {
-        const response = await fetch(base + "/api/internal/vm-exec", { method: "POST", headers, body: JSON.stringify({ command }) });
+        const pending = fetch(base + "/api/internal/vm-exec", { method: "POST", headers, body: JSON.stringify({ command }) });
+        if (initial === "stopped" && command === "pwd") {
+          await until(() => existsSync(stateFile + ".booting"), Boolean);
+          const second = label + " second";
+          await api("POST", "/api/vault/secrets", { name: second, value: "inert-second", bots: [bot.id] });
+          const delivery = await fetch(base + "/api/internal/request-credential", { method: "POST", headers,
+            body: JSON.stringify({ fromBotId: bot.id, fromThreadId: started.threadId, label: second, reason: "Fixture only", delivery: "file" }) });
+          vmState({ ...JSON.parse(readFileSync(stateFile, "utf8")), booting: false });
+          const result = await delivery.json() as { text: string };
+          const during = result.text.match(/to the file (.+?)\. Read/)?.[1];
+          expect(during && existsSync(during)).toBe(true);
+        }
+        const response = await pending;
         expect(response.status, await response.text()).toBe(200);
         expect(JSON.parse(readFileSync(stateFile + ".exec", "utf8"))).toMatchObject({ target: { key: "shared" }, command });
         expect(actions()).toEqual([{ action: stopped ? "start" : "run", target: "shared" }]);

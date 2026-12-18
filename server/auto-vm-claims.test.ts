@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { keepTransient, lazyClaimFailedText, lazyClaimRetryText, MAX_CLAIM_ATTEMPTS, startAutoVmClaim, transientClaimFailure, type AutoVmClaimSlot, type AutoVmClaimTable } from "./auto-vm-claims.ts";
+import { computerCallExpired, keepTransient, lazyClaimFailedText, lazyClaimRetryText, MAX_CLAIM_ATTEMPTS, startAutoVmClaim, transientClaimFailure, type AutoVmClaimSlot, type AutoVmClaimTable } from "./auto-vm-claims.ts";
 
 const slot = (claim: () => Promise<void>, generation = "gen-1"): AutoVmClaimSlot => ({
   owner: { threadId: "t1", generation },
@@ -232,4 +232,13 @@ describe("lazyClaimFailedText", () => {
     expect(lazyClaimFailedText({ label: "the Local VM", failure: "the Local VM is not ready" })).toBe(
       "This turn could not claim the Local VM (the Local VM is not ready). This call was not performed. Do not retry computer work in this turn; tell the person what you could not do.");
   });
+});
+
+it("excludes only the initiating command's successful desktop startup from its age", () => {
+  const started = { ...slot(async () => {}), claimed: true, localVmStartupMs: 8_000 };
+  expect(computerCallExpired(0, 9_000, 45_000, 5_000, started)).toBe(false);
+  expect(computerCallExpired(0, 9_000, 45_000, 5_000)).toBe(true);
+  expect(computerCallExpired(0, 14_000, 45_000, 5_000, started)).toBe(true);
+  expect(computerCallExpired(0, 9_000, 8_500, 5_000, started)).toBe(true);
+  expect(computerCallExpired(0, 9_000, 45_000, 5_000, { ...started, claimed: false })).toBe(true);
 });
