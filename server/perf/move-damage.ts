@@ -1,18 +1,21 @@
-// What a move of this Cloud's files to another server may have left empty (the diagnose read's `move` window, asked only by the
-// Admin, server/cloud-diagnose.ts). A move's copy is unpacked with its files' own times (tar restores each one's mtime), so the
-// moment it was written to this disk shows only in its ctime, inside the move's window. Seen Dec 18 2026: a copy whose receiver
-// was rebuilt (its power cut) before the kernel wrote what it had unpacked left files zero-length, or the right length and all
-// NUL bytes. A file the home itself wrote or changed since has a later ctime, so it is never counted.
-// Privacy invariant, as the walk's: counts by fixed kinds (from a fixed list of name endings), never a name, a path or a hash of
-// one, never a byte of what a file holds (a read only says whether every byte was NUL).
+// The diagnose read's `move` window (asked only by the Admin, server/cloud-diagnose.ts): how many of the files a move of this
+// Cloud's files to another server unpacked, and that nothing has changed since, are empty or all NUL. A move unpacks each file
+// with its own mtime (tar restores it), so only its ctime says when it reached this disk; a file written or changed since has a
+// later ctime and is never counted.
+// Counts only, by fixed kinds from a fixed list of name endings: an operator can tell whether to look closer without anything a
+// customer wrote leaving the Cloud. Never a name, a path or a hash of one, never a byte of what a file holds (a read says only
+// whether every byte it read was NUL).
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 
 /** The longest window asked about: a move's copy and switch take hours at most. */
 export const MOVE_WINDOW_MAX_MS = 24 * 60 * 60_000;
-/** The oldest window asked about: before this, no move's files are still as unpacked. */
+/** The shortest: never so narrow that the counts describe one file. */
+export const MOVE_WINDOW_MIN_MS = 60_000;
+/** The oldest window asked about. */
 export const MOVE_WINDOW_MAX_AGE_MS = 400 * 24 * 60 * 60_000;
-/** The NUL check reads only files of at most this many bytes, at most MOVE_NUL_MAX_FILES of them and MOVE_NUL_MAX_BYTES in all. */
+/** The NUL check reads at most this many bytes of a file (the whole of a smaller one, the head of a larger one), at most
+ * MOVE_NUL_MAX_FILES files and MOVE_NUL_MAX_BYTES in all. */
 export const MOVE_NUL_MAX_FILE_BYTES = 64 * 1024;
 export const MOVE_NUL_MAX_FILES = 2_000;
 export const MOVE_NUL_MAX_BYTES = 32 * 1024 * 1024;
@@ -24,33 +27,38 @@ export type KindCounts = Record<MoveKind, number>;
 export interface MoveDamage {
   since: number;
   until: number;
+  /** The walk stopped at a budget before it saw everything: the counts are a lower bound. */
+  partial: boolean;
   /** Regular files whose ctime is inside the window: unpacked by the move and not changed since. */
   inWindow: number;
   /** Of those, zero bytes long, by kind. */
   empty: KindCounts;
-  /** Of those, 1 to MOVE_NUL_MAX_FILE_BYTES bytes long and every byte NUL, by kind. */
+  /** Of those, at most MOVE_NUL_MAX_FILE_BYTES long and every byte NUL, by kind. */
   nulFilled: KindCounts;
-  /** Files the NUL check read, and those it would have read but its caps (or the walk's budget) left unread. */
+  /** Of those, longer, and the first MOVE_NUL_MAX_FILE_BYTES all NUL, by kind (a database whose header is all NUL is damaged). */
+  nulHead: KindCounts;
+  /** Non-empty files the NUL check read; those it could not read; those its caps or the walk's budget left unread. */
   nulChecked: number;
+  nulUnread: number;
   nulSkipped: number;
 }
 
 /**
  * The `moveSince` and `moveUntil` of a diagnose read, in epoch milliseconds: null when neither is given, "invalid" when the pair
- * is not a window in the past at most MOVE_WINDOW_MAX_MS long and at most MOVE_WINDOW_MAX_AGE_MS old (so it never asks for more
- * than one move's worth of files to be looked at).
+ * is not a window in the past from MOVE_WINDOW_MIN_MS to MOVE_WINDOW_MAX_MS long and at most MOVE_WINDOW_MAX_AGE_MS old.
  */
 export function parseMoveWindow(since: string | null, until: string | null, now: number): MoveWindow | null | "invalid" {
   if (since === null && until === null) return null;
   if (since === null || until === null || !/^\d{1,15}$/.test(since) || !/^\d{1,15}$/.test(until)) return "invalid";
   const from = Number(since), to = Number(until);
-  if (!(from < to) || to > now || to - from > MOVE_WINDOW_MAX_MS || now - from > MOVE_WINDOW_MAX_AGE_MS) return "invalid";
+  if (to > now || to - from < MOVE_WINDOW_MIN_MS || to - from > MOVE_WINDOW_MAX_MS || now - from > MOVE_WINDOW_MAX_AGE_MS) return "invalid";
   return { since: from, until: to };
 }
 
+// A database's -wal, -shm and -journal are often empty by design: `other`, so `sqlite` counts the databases themselves.
 const KINDS: ReadonlyArray<[RegExp, MoveKind]> = [
   [/\.json$/i, "json"],
-  [/\.(db|sqlite|sqlite3)(-wal|-shm|-journal)?$/i, "sqlite"],
+  [/\.(db|sqlite|sqlite3)$/i, "sqlite"],
   [/\.(jsonl|ndjson|log)$/i, "log"],
   [/\.(md|txt|csv|yaml|yml|toml)$/i, "text"],
 ];
@@ -58,16 +66,22 @@ const KINDS: ReadonlyArray<[RegExp, MoveKind]> = [
 export const moveKind = (name: string): MoveKind => KINDS.find(([pattern]) => pattern.test(name))?.[1] ?? "other";
 const counts = (): KindCounts => ({ json: 0, sqlite: 0, log: 0, text: 0, other: 0 });
 
-/** Whether every byte of a file of at most `max` bytes is NUL: read once, never followed through a link; null when unreadable. */
-export type ReadAllNul = (path: string, max: number) => Promise<boolean | null>;
-export const nodeReadAllNul: ReadAllNul = async (path, max) => {
+/** Whether every byte of a file's first `length` bytes is NUL, read into `buffer`: null when it is not a regular file any more, is
+ * shorter than that now, or cannot be read. Never follows a link and never waits on a FIFO swapped in for the file. */
+export type ReadHeadNul = (path: string, length: number, buffer: Buffer) => Promise<boolean | null>;
+export const nodeReadHeadNul: ReadHeadNul = async (path, length, buffer) => {
   let handle: Awaited<ReturnType<typeof open>> | null = null;
   try {
-    handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-    const buffer = Buffer.alloc(max + 1);
-    const { bytesRead } = await handle.read(buffer, 0, max + 1, 0);
-    if (bytesRead === 0 || bytesRead > max) return null;
-    for (let i = 0; i < bytesRead; i++) if (buffer[i] !== 0) return false;
+    handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    if (!(await handle.stat()).isFile()) return null;
+    let read = 0;
+    while (read < length) {
+      const { bytesRead } = await handle.read(buffer, read, length - read, read);
+      if (bytesRead === 0) break;
+      read += bytesRead;
+    }
+    if (read < length) return null;
+    for (let i = 0; i < length; i++) if (buffer[i] !== 0) return false;
     return true;
   } catch {
     return null;
@@ -77,9 +91,11 @@ export const nodeReadAllNul: ReadAllNul = async (path, max) => {
 };
 
 /** The tally the walk keeps for a window: `note` each regular file it sees; `result` once it is done. */
-export function moveDamageTally(window: MoveWindow, readAllNul: ReadAllNul = nodeReadAllNul) {
-  const damage: MoveDamage = { since: window.since, until: window.until, inWindow: 0, empty: counts(), nulFilled: counts(), nulChecked: 0, nulSkipped: 0 };
-  let nulBytes = 0;
+export function moveDamageTally(window: MoveWindow, readHeadNul: ReadHeadNul = nodeReadHeadNul) {
+  const damage: MoveDamage = { since: window.since, until: window.until, partial: false, inWindow: 0, empty: counts(), nulFilled: counts(), nulHead: counts(),
+    nulChecked: 0, nulUnread: 0, nulSkipped: 0 };
+  const buffer = Buffer.alloc(MOVE_NUL_MAX_FILE_BYTES);
+  let readBytes = 0;
   return {
     /** One regular file. `mayRead`: the walk's budget still allows a read. */
     async note(path: string, name: string, stat: { size: number; ctimeMs?: number }, mayRead: () => boolean): Promise<void> {
@@ -88,12 +104,15 @@ export function moveDamageTally(window: MoveWindow, readAllNul: ReadAllNul = nod
       damage.inWindow += 1;
       const kind = moveKind(name);
       if (stat.size === 0) { damage.empty[kind] += 1; return; }
-      if (stat.size > MOVE_NUL_MAX_FILE_BYTES) return;
-      if (damage.nulChecked >= MOVE_NUL_MAX_FILES || nulBytes + stat.size > MOVE_NUL_MAX_BYTES || !mayRead()) { damage.nulSkipped += 1; return; }
+      const length = Math.min(stat.size, MOVE_NUL_MAX_FILE_BYTES);
+      if (damage.nulChecked + damage.nulUnread >= MOVE_NUL_MAX_FILES || readBytes + length > MOVE_NUL_MAX_BYTES || !mayRead()) { damage.nulSkipped += 1; return; }
+      readBytes += length;
+      const nul = await readHeadNul(path, length, buffer);
+      if (nul === null) { damage.nulUnread += 1; return; }
       damage.nulChecked += 1;
-      nulBytes += stat.size;
-      if (await readAllNul(path, MOVE_NUL_MAX_FILE_BYTES)) damage.nulFilled[kind] += 1;
+      if (nul) (stat.size > MOVE_NUL_MAX_FILE_BYTES ? damage.nulHead : damage.nulFilled)[kind] += 1;
     },
-    result: (): MoveDamage => damage,
+    /** `partial`: the walk stopped at a budget. */
+    result: (partial: boolean): MoveDamage => ({ ...damage, partial }),
   };
 }

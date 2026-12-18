@@ -3,14 +3,14 @@
 // a hard budget: at most `maxEntries` entries, `maxMs` of its own clock and `maxDepth` levels, one file-system call at a time,
 // yielding to the event loop every YIELD_EVERY entries, and it stops early (`incomplete`) rather than run long on a nearly
 // full, busy Cloud. lstat only: never a link followed, never past the root's filesystem, and never a file opened, but for the
-// Admin's `move` window alone (move-damage.ts), whose NUL check reads small files unpacked by a move, under its own caps and
-// within this budget, and says only whether every byte was NUL.
+// Admin's `move` window alone (move-damage.ts), whose NUL check reads at most the first 64 KB of files a move unpacked, under its
+// own caps and within this budget, and says only whether every byte it read was NUL.
 // Privacy invariant: it returns category names, fixed bucket names, counts, bytes and times. No name read from the disk.
 import { lstat, opendir } from "node:fs/promises";
 import { join } from "node:path";
 
 import { placeChild, placeStoragePath, type Placement, type StorageCategory, type StorageScope } from "./disk-categories.ts";
-import { moveDamageTally, type MoveDamage, type MoveWindow, type ReadAllNul } from "./move-damage.ts";
+import { moveDamageTally, type MoveDamage, type MoveWindow, type ReadHeadNul } from "./move-damage.ts";
 
 export interface DiagnoseStat { dev: number; size: number; blocks?: number; mtimeMs: number; ctimeMs?: number; isDirectory(): boolean; isSymbolicLink(): boolean; isFile?(): boolean }
 export interface DiagnoseDir { read(): Promise<{ name: string } | null>; close(): Promise<void> }
@@ -51,9 +51,10 @@ export interface DiagnoseWalkOptions {
   maxDepth?: number;
   /** Awaited every YIELD_EVERY entries; a test counts these. */
   yieldNow?: () => Promise<void>;
-  /** The Admin's move window: the files it unpacked that are empty or all NUL, counted (move-damage.ts). */
+  /** The Admin's move window: the files it unpacked that are empty or all NUL, counted (move-damage.ts). With one, the data
+   * root is walked first: it holds what a move must keep, and a budget spent in the home root would otherwise never reach it. */
   moveWindow?: MoveWindow;
-  readAllNul?: ReadAllNul;
+  readHeadNul?: ReadHeadNul;
 }
 
 const tally = (): BucketTally => ({ bytes: 0, files: 0, newestAt: null, oldestAt: null });
@@ -75,7 +76,8 @@ export async function diagnoseWalk(roots: ReadonlyArray<{ path: string; scope: S
   const started = now(), rootPaths = new Set(roots.map((root) => root.path));
   const buckets = new Map<DiagnoseBucket, BucketTally>();
   let entries = 0, tooDeep = 0, unreadable = 0, stoppedBy: DiagnoseWalkResult["stoppedBy"] = null;
-  const moved = options.moveWindow ? moveDamageTally(options.moveWindow, options.readAllNul) : null;
+  const moved = options.moveWindow ? moveDamageTally(options.moveWindow, options.readHeadNul) : null;
+  const order = moved ? [...roots.filter((root) => root.scope === "data"), ...roots.filter((root) => root.scope !== "data")] : roots;
   const add = (bucket: DiagnoseBucket, stat: DiagnoseStat, file: boolean) => {
     const row = buckets.get(bucket) ?? buckets.set(bucket, tally()).get(bucket)!;
     row.bytes += bytesOf(stat);
@@ -99,7 +101,7 @@ export async function diagnoseWalk(roots: ReadonlyArray<{ path: string; scope: S
   const stack: Frame[] = [];
   const close = async (frame: Frame | undefined) => { if (frame?.dir) { try { await frame.dir.close(); } catch {} frame.dir = null; } };
   try {
-    walk: for (const root of roots) {
+    walk: for (const root of order) {
       let stat: DiagnoseStat;
       try { stat = await fs.lstat(root.path); } catch { unreadable += 1; continue; }
       if (!stat.isDirectory()) continue;
@@ -134,6 +136,6 @@ export async function diagnoseWalk(roots: ReadonlyArray<{ path: string; scope: S
   return {
     incomplete: stoppedBy !== null, stoppedBy, entries, tookMs: Math.max(0, now() - started), tooDeep, unreadable,
     buckets: [...buckets.entries()].map(([name, row]) => ({ name, ...row })).filter((row) => row.bytes > 0 || row.files > 0).sort((a, b) => b.bytes - a.bytes),
-    ...(moved ? { moveDamage: moved.result() } : {}),
+    ...(moved ? { moveDamage: moved.result(stoppedBy !== null) } : {}),
   };
 }

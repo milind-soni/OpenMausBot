@@ -79,6 +79,26 @@ describe("the diagnose read", () => {
     expect((await diagnose.read()).reused).toBe(false);
   });
 
+  it("walks at most once in DIAGNOSE_REUSE_MS whatever windows are asked: a different one is answered with the last report", async () => {
+    const { home, data } = homeFixture();
+    let clock = T0, builds = 0;
+    const now = () => clock;
+    const diagnose = createCloudDiagnose({ health: health(data, now), storage: () => { builds += 1; return null; }, dataDir: data, home, now, uptimeS: () => ({ process: 1, machine: 1 }) });
+    const windows = [null, { since: T0 - 3 * 3_600_000, until: T0 - 3_600_000 }, null, { since: T0 - 5 * 3_600_000, until: T0 - 4 * 3_600_000 }, { since: T0 - 7 * 3_600_000, until: T0 - 6 * 3_600_000 }, null, { since: T0 - 3 * 3_600_000, until: T0 - 3_600_000 }, null];
+    const answers = [];
+    for (const window of windows) answers.push(await diagnose.read(window));
+    expect(builds).toBe(1);
+    expect(answers.map((answer) => answer.reused)).toEqual([false, true, true, true, true, true, true, true]);
+    // A reused report says which window it counted, if any: here none, as the first read asked none.
+    expect(answers.every((answer) => answer.disk.detail && !("moveDamage" in answer.disk.detail))).toBe(true);
+    // Concurrent reads share one walk, whatever they ask.
+    clock += DIAGNOSE_REUSE_MS;
+    const [a, b] = await Promise.all([diagnose.read({ since: T0 - 3 * 3_600_000, until: T0 - 3_600_000 }), diagnose.read(null)]);
+    expect(builds).toBe(2);
+    expect(a).toBe(b);
+    expect(a.disk.detail!.moveDamage).toMatchObject({ since: T0 - 3 * 3_600_000, until: T0 - 3_600_000 });
+  });
+
   it("says what grew in the last day and week once the history reaches back that far, and unknown before", () => {
     const history = createStorageHistory({ file: null });
     history.note(storageReport(T0, { bot_files: 1e9, logs: 1e8 }));
@@ -173,15 +193,17 @@ describe("GET /api/cloud/diagnose", () => {
 
   it("takes the Admin's move window: counts by kind in the walk; refuses a window that is not one bounded day in the past; none, as before", async () => {
     const { sign, send } = routes();
-    const plain = await send("GET", sign());
-    expect(plain.status).toBe(200);
-    expect(plain.body.disk.detail).not.toHaveProperty("moveDamage");
     const query = `?moveSince=${T0 - 3 * 3_600_000}&moveUntil=${T0 - 3_600_000}`;
     const moved = await send("GET", sign("GET", secret, T0, query), query);
     expect(moved.status).toBe(200);
-    expect(moved.body.reused).toBe(false);
-    expect(moved.body.disk.detail.moveDamage).toMatchObject({ since: T0 - 3 * 3_600_000, until: T0 - 3_600_000, inWindow: 0, empty: { json: 0 }, nulFilled: { sqlite: 0 } });
-    for (const bad of [`?moveSince=${T0 - 3_600_000}`, `?moveSince=${T0 - 3_600_000}&moveUntil=${T0 + 60_000}`, `?moveSince=${T0 - 3 * 86_400_000}&moveUntil=${T0 - 3_600_000}`, "?moveSince=x&moveUntil=y"]) {
+    expect(moved.body).toMatchObject({ reused: false, disk: { detail: { moveDamage: { since: T0 - 3 * 3_600_000, until: T0 - 3_600_000, partial: false, inWindow: 0, empty: { json: 0 }, nulHead: { sqlite: 0 } } } } });
+    // A plain read within DIAGNOSE_REUSE_MS is that read again (one walk), and says which window it counted.
+    const plain = await send("GET", sign());
+    expect(plain.body).toMatchObject({ reused: true, disk: { detail: { moveDamage: { since: T0 - 3 * 3_600_000 } } } });
+    const fresh = routes();
+    expect((await fresh.send("GET", fresh.sign())).body.disk.detail).not.toHaveProperty("moveDamage");
+    for (const bad of [`?moveSince=${T0 - 3_600_000}`, `?moveSince=${T0 - 3_600_000}&moveUntil=${T0 + 60_000}`, `?moveSince=${T0 - 3 * 86_400_000}&moveUntil=${T0 - 3_600_000}`, "?moveSince=x&moveUntil=y",
+      `?moveSince=${T0 - 3_600_000}&moveUntil=${T0 - 3_600_000 + 1_000}`]) {
       expect(await send("GET", sign("GET", secret, T0, bad), bad), bad).toMatchObject({ status: 400, body: { error: "invalid_move_window" } });
     }
     // The window is part of what the Admin signed: one added on the way is refused.

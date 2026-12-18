@@ -4,7 +4,8 @@
 //
 // Cost: the storage figures are the last storage pass (perf/disk-usage.ts, never a new pass here); the only walk is
 // perf/diagnose-walk.ts under its own hard budget, which returns partial figures marked `incomplete` rather than run long.
-// A read within DIAGNOSE_REUSE_MS of the last one is answered with that one (`reused`), so a burst of reads walks once.
+// A read within DIAGNOSE_REUSE_MS of the last one is answered with that one (`reused`), whatever move window it asks (its
+// `moveDamage` says which window it counted), so a burst of reads walks once.
 //
 // Privacy invariant: category and bucket names from fixed lists, process kinds (server, engine:<kind>, browser, ...) never their
 // arguments, failure codes from the health ledger, numbers and times. Never a file name, a path, a bot's name, a title, content
@@ -45,8 +46,7 @@ const growthOf = (growth: Growth | null | undefined) => (growth ? { since: growt
 
 export function createCloudDiagnose(deps: DiagnoseDeps) {
   const now = deps.now ?? Date.now;
-  // Kept per move window asked (none: the plain read), so a read with a window is never answered with one made without.
-  let last: { at: number; key: string; report: DiagnoseReport } | null = null, running: { key: string; report: Promise<DiagnoseReport> } | null = null;
+  let last: { at: number; report: DiagnoseReport } | null = null, running: Promise<DiagnoseReport> | null = null;
 
   const build = async (moveWindow: MoveWindow | null): Promise<DiagnoseReport> => {
     const started = now();
@@ -95,19 +95,14 @@ export function createCloudDiagnose(deps: DiagnoseDeps) {
   };
 
   return {
-    /** The report, or the last one for the same move window when it is younger than DIAGNOSE_REUSE_MS; concurrent reads share one
-     * build. `moveWindow` (the Admin's, already checked: move-damage.ts `parseMoveWindow`): the walk also counts that move's files. */
+    /** The report, or the last one (whatever window it was made for) when it is younger than DIAGNOSE_REUSE_MS; concurrent reads
+     * share one build, so a burst of reads walks once whatever they ask. `moveWindow` (the Admin's, already checked: move-damage.ts
+     * `parseMoveWindow`): the walk also counts that move's files; a reused report says which window it counted, if any. */
     async read(moveWindow: MoveWindow | null = null): Promise<DiagnoseReport> {
-      const key = moveWindow ? `${moveWindow.since}-${moveWindow.until}` : "";
-      if (last && last.key === key && now() - last.at < DIAGNOSE_REUSE_MS) return { ...last.report, reused: true };
-      if (running) {
-        if (running.key === key) return running.report;
-        await running.report.catch(() => {});
-        return this.read(moveWindow);
-      }
-      const report = build(moveWindow).then((made) => { last = { at: now(), key, report: made }; return made; }).finally(() => { running = null; });
-      running = { key, report };
-      return report;
+      if (last && now() - last.at < DIAGNOSE_REUSE_MS) return { ...last.report, reused: true };
+      if (running) return running;
+      running = build(moveWindow).then((report) => { last = { at: now(), report }; return report; }).finally(() => { running = null; });
+      return running;
     },
   };
 }
