@@ -11,6 +11,7 @@ export interface RoutineIntervalWindow {
 }
 
 export type RoutineSchedule =
+  | { type: "event" }
   | RoutineCronSchedule
   | LimitResetSchedule
   | { type: "once"; at: number }
@@ -28,7 +29,7 @@ export type RoutineSchedule =
   };
 
 export type RoutineScheduleInput =
-  | Extract<RoutineSchedule, { type: "once" | "daily" | "cron" }>
+  | Extract<RoutineSchedule, { type: "once" | "daily" | "cron" | "event" }>
   | LimitResetScheduleInput
   | {
     type: "interval";
@@ -92,6 +93,8 @@ export interface RoutineScript {
 
 /** What a routine's script did last, and what it keeps for its next run. */
 export interface RoutineScriptRun {
+  /** A parked script resumes on a matching delivery or its absolute deadline. */
+  resume?: { types: string[]; key?: string; at?: number; token: string; external?: boolean };
   state?: RoutineScriptJson;
   /** Runs that ended without an error. */
   runs: number;
@@ -263,6 +266,8 @@ export interface RoutineRun {
   target: RoutineTarget;
   goalStatus?: RoutineGoalStatus;
   botId: string;
+  /** Its lane's occurrence id when its routine ran for several bots; kept when the bots change. */
+  laneId?: string;
   groupId?: string;
   runOn: RoutineRunOn;
   /** The routine's opt-in as it stood when the run started; absent means this run lends nothing. */
@@ -330,6 +335,8 @@ export interface RoutineInput {
   prompt: string;
   target?: RoutineTarget;
   botId: string;
+  /** Bots it runs for, `botId` first. Omitted on an update, they stay; null or a list of `botId` alone clears the others. */
+  botIds?: string[] | null;
   groupId?: string | null;
   /** The bots picked from the @ list for a room message's words. `null` clears them; omission preserves them on an
    * update that keeps the words. */

@@ -2,6 +2,7 @@ import { Blocks, Clapperboard, CreditCard, Mail, PhoneCall, RadioTower, Smartpho
 
 import adplugLogo from "@/assets/adplug/logo.png";
 import bubblavLogo from "@/assets/bubblav/logo.png";
+import poppyLogo from "@/assets/poppy/logo.png";
 import whopLogo from "@/assets/whop/logo.png";
 import type { LocaleKey } from "@/locales";
 import { googleService } from "../../shared/google-mcp";
@@ -32,8 +33,16 @@ export interface HostedMcpApp {
   readonly signUp?: string;
 }
 
-/** AdPlug's tracked sign-up page for this partnership. */
-export const ADPLUG_SIGN_UP = "https://www.adplug.app/?utm_source=MausBot&utm_medium=app&utm_campaign=partnership";
+/** AdPlug's tracked sign-up page for this partnership, tagged with the place it was opened from so AdPlug can count each. */
+const adplugSignUp = (place: "apps" | "popup") =>
+  `https://www.adplug.app/?utm_source=MausBot&utm_medium=app&utm_campaign=partnership&utm_content=${place}`;
+/** Linked from every AdPlug card in Apps. */
+export const ADPLUG_SIGN_UP = adplugSignUp("apps");
+/** Linked from AdPlug's one-time partner card. */
+export const ADPLUG_OFFER_SIGN_UP = adplugSignUp("popup");
+
+/** Poppy's tracked sign-up page for this partnership. */
+export const POPPY_SIGN_UP = "https://getpoppy.ai/?utm_source=MausBot&utm_medium=app&utm_campaign=partnership&utm_content=apps";
 
 /** The hosted MCP apps with a one-click card in Plugins. Adding one is adding a row: its card, Connect, Disconnect and
  * Bot access, its row in the MCP list, search, the Connected filter and the count all derive from this table. */
@@ -51,6 +60,20 @@ export const HOSTED_MCP_APPS = [
     description: "adplug.description",
     notice: "adplug.notice",
     keywords: "ppc paid ads advertising ad accounts google ads adwords meta ads facebook ads instagram ads linkedin ads microsoft ads microsoft advertising bing ads reddit ads paid search paid social sem campaigns ad spend budgets roas cpa cpc ctr conversions search terms keywords negative keywords audiences reports agency marketing mcp",
+  },
+  // Poppy is a partner too, so its card follows AdPlug's; AdPlug's keeps the Suggested slot. Poppy's logo is used under
+  // the partnership (src/assets/poppy/README.md).
+  {
+    id: "poppy",
+    label: "Poppy",
+    partner: true,
+    url: "https://api.getpoppy.ai/api/mcp",
+    icon: { image: poppyLogo },
+    category: "marketing",
+    signUp: POPPY_SIGN_UP,
+    description: "poppy.description",
+    notice: "poppy.notice",
+    keywords: "poppy viral content social media posts instagram tiktok youtube linkedin facebook x twitter reels shorts scripts captions carousels schedule publish creator marketing trends outliers analytics ads",
   },
   {
     id: "whop",

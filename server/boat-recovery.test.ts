@@ -210,7 +210,8 @@ const provisioned = async (botId: string) => {
 };
 const deletes = () => requests.filter((request) => request.method === "DELETE" && !request.path.endsWith("/set-aside"));
 const creates = () => requests.filter((request) => request.method === "POST" && request.path === "/boxes");
-const SET_ASIDE_NAME = /^ogb-[a-f0-9]{12}-[a-z0-9]{1,8}-[a-f0-9]{6}-set-aside-\d{4}-\d{2}-\d{2}$/;
+// A wake's set-aside, like a take-back's, adds the time.
+const SET_ASIDE_NAME = /^ogb-[a-f0-9]{12}-[a-z0-9]{1,8}-[a-f0-9]{6}-set-aside-\d{4}-\d{2}-\d{2}(?:-\d{6})?$/;
 /** Set aside: still there, stopped, under a name that is no bot's. */
 const setAside = (boxId: string) => {
   const box = boxes.find((candidate) => candidate.id === boxId);
@@ -863,6 +864,8 @@ describe("a cloud computer that never wakes", () => {
     const { botId, box } = await botWith("archiving");
     await expect(recovery.neverWakes(botId, box.id, { why: WHY })).resolves.toEqual({ kind: "replaced" });
     expect(setAside(box.id)).toBe(true);
+    // Named as a take-back's computer is, with the time, so Settings lists it with Open and Use again.
+    expect(boxes.find((candidate) => candidate.id === box.id)!.name).toMatch(/-set-aside-\d{4}-\d{2}-\d{2}-\d{6}$/);
     expect(deletes()).toHaveLength(0);
     expect(creates()).toHaveLength(1);
     // The relay was told before the new computer was made, so the old one holds no place at once.

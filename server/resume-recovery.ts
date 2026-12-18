@@ -57,5 +57,6 @@ export function instructionsOverflowNotice(engine: string): string {
 export function sessionRebuildNotice(engine: string, busy: boolean, droppedSession: string | null): string {
   return busy ? busySessionNotice(engine)
     : droppedSession === "instruction-overflow" ? instructionsOverflowNotice(engine)
+    : droppedSession === "instruction-unsupported" ? `${engine} started a fresh session because this version cannot update instructions in an existing session. Update ${engine} to keep the session when instructions change.`
     : rebuiltSessionNotice(engine);
 }

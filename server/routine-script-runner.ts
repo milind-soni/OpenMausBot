@@ -333,7 +333,7 @@ export async function runScript(input: ScriptInput): Promise<ScriptOutcome> {
         running.on("message", (message: WorkerCall | WorkerEnd) => ("end" in message ? resolve(outcomeOf(message, timeoutMs)) : queue.call(message)));
         running.on("error", (error: Error & { code?: string }) => resolve({ ok: false, error: error.code === "ERR_WORKER_OUT_OF_MEMORY" ? TOO_MUCH_MEMORY : `The script could not run: ${error.message}` }));
         running.on("exit", () => resolve({ ok: false, error: "The script could not run: its thread stopped." }));
-        running.postMessage({ code: input.code, ...(input.args === undefined ? {} : { args: input.args }), uses: [...input.uses], state: input.state, now: input.now, runs: input.runs, timeoutMs, resultBytes: RESULT_BYTES } satisfies WorkerStart);
+        running.postMessage({ code: input.code, ...(input.args === undefined ? {} : { args: input.args }), uses: [...input.uses], state: input.state, now: input.now, runs: input.runs, event: input.event, timeoutMs, resultBytes: RESULT_BYTES } satisfies WorkerStart);
       } catch (error) {
         resolve({ ok: false, error: `The script could not run: ${error instanceof Error ? error.message : String(error)}` });
       }

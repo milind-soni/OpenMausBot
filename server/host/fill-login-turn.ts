@@ -38,6 +38,8 @@ export interface FillLoginTurnDeps {
   mailCodes?: Pick<LoginMailCodes, "find" | "offerConnect">;
   /** False once the turn that asked has ended. */
   turnActive?(turn: Turn): boolean;
+  /** Called as a fill starts, whatever its outcome. */
+  attempted?(botId: string, threadId: string): void;
   /** This turn's browser is My Chrome (MausBot), the bot's own or a side-panel turn's: the fill runs there as one operation
    * over the browser link, holding that browser session. Null otherwise. */
   inChrome?(bot: BotRecord, turn: Turn): { session: string; fill(input: FillLoginInput, fill: Pick<FillLoginDeps, "remember" | "emailCode" | "turnActive">): Promise<FillLoginOutcome> } | null;
@@ -78,6 +80,7 @@ export function createFillLoginTurn(deps: FillLoginTurnDeps) {
 
   async function fillLoginForTurn(bot: BotRecord, capability: Turn, rawUsername: unknown, rawSubmit: unknown, rawEmail?: unknown): Promise<Answer> {
     const threadId = capability.threadId;
+    deps.attempted?.(bot.id, threadId);
     const place = deps.place(bot, threadId);
     const email = typeof rawEmail === "string" && rawEmail.trim() ? rawEmail.trim().slice(0, 320) : undefined;
     if (place !== "browser") return elsewhere(bot, capability, place, email !== undefined);

@@ -32,6 +32,24 @@ export const WAKE_HEAL = {
   outageMs: 30 * MINUTE_MS,
 } as const;
 
+/** A computer that never woke is replaced at most once per bot in `perBotMs` (one the person took back since still counts),
+ * and an installation replaces at most `perDay` such computers a day: on top of every automatic replacement's own limits
+ * (DEAD_COMPUTER). One whose set-aside the provider refused (it would not stop or rename it) is tried again after
+ * `unchangedRetryMs`. */
+export const WAKE_REPLACEMENTS = { perBotMs: 6 * 60 * MINUTE_MS, perDay: 3, unchangedRetryMs: 30 * MINUTE_MS };
+
+/** Why the recovery does not set aside `boxId`, a computer of `owner` that never woke, now; null when WAKE_REPLACEMENTS allow it.
+ * `records`: the recovery's replacements (boat-replacements.json). */
+export function wakeReplaceLimited(records: readonly { owner: string; boxId: string; at: number; wake?: true; manual?: true; unchanged?: true }[],
+  owner: string, boxId: string, now: number): string | null {
+  const woke = records.filter((entry) => entry.wake && !entry.manual && !entry.unchanged), hours = WAKE_REPLACEMENTS.perBotMs / (60 * MINUTE_MS);
+  if (woke.some((entry) => entry.owner === owner && now - entry.at < WAKE_REPLACEMENTS.perBotMs)) return `this bot's computer was already replaced for not waking in the last ${hours} hours`;
+  if (woke.filter((entry) => now - entry.at < 24 * 60 * MINUTE_MS).length >= WAKE_REPLACEMENTS.perDay) return `this installation already replaced ${WAKE_REPLACEMENTS.perDay} computers for not waking today`;
+  const refused = records.find((entry) => entry.boxId === boxId && entry.unchanged && now - entry.at < WAKE_REPLACEMENTS.unchangedRetryMs);
+  if (refused) return `the provider would not stop or rename it ${Math.round((now - refused.at) / MINUTE_MS)} minutes ago; tried again after ${WAKE_REPLACEMENTS.unchangedRetryMs / MINUTE_MS}`;
+  return null;
+}
+
 /** It never left its stop: nothing was working on it. */
 const STUCK = new Set<MissRecord["reason"]>(["still_stopping"]);
 /** The computer itself never wakes as it is, and a new one would (the relay sets `newComputerHelps` only then). */

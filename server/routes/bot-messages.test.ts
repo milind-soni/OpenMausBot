@@ -169,6 +169,10 @@ async function fixture(over: Partial<Record<keyof BotMessageRouteDeps, unknown>>
     const response = await fetch(`${base}/api/bots/${bot.id}/queue/${queueId}`, { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ threadId }) });
     return { status: response.status, body: await response.json() as Record<string, any> };
   };
+  const steerQueued = async (queueId: string) => {
+    const response = await fetch(`${base}/api/bots/${bot.id}/queue/${queueId}/steer`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ threadId }) });
+    return { status: response.status, body: await response.json() };
+  };
   const show = (sample: string, thread = threadId): string => {
     const result = createAgentCard({ store, bot, threadId: thread, input: { tool: "show_widget", widget: WIDGET_SAMPLES[sample] } });
     if (!result.ok) throw new Error(result.error);
@@ -188,8 +192,64 @@ async function fixture(over: Partial<Record<keyof BotMessageRouteDeps, unknown>>
     const response = await fetch(`${base}/api/bots/${bot.id}/turns/${turnId}/put-back-files`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     return { status: response.status, body: await response.json() as Record<string, any> };
   };
-  return { store, bot, threadId, state, post, respond, edit, cancelQueued, context, reviewSkills, putBackFiles, show, row, sent, patches: vi.spyOn(store, "patchMessage") };
+  return { store, bot, threadId, state, post, respond, edit, cancelQueued, steerQueued, context, reviewSkills, putBackFiles, show, row, sent, patches: vi.spyOn(store, "patchMessage") };
 }
+
+describe("steering the held bot queue", () => {
+  async function running() {
+    const run = { turn: "first" as string | undefined, switching: false, allowed: true };
+    const clearUnattended = vi.fn();
+    const steer = vi.fn(async (): Promise<"steered" | "indeterminate"> => "steered");
+    const f = await fixture({
+      liveTurn: () => run.turn,
+      runOwners: { joinRefusal: () => run.allowed ? null : "wait" },
+      pendingComputerSelection: () => run.switching,
+      runningTurnInstance: () => ({ instanceId: "claude", adapter: { capabilities: { queueing: true }, steer } }),
+      engineSteersImages: () => false,
+      handoffs: { current: () => undefined, steered: vi.fn() },
+      clearUnattended,
+    });
+    f.store.setTaskActivity(f.bot.id, f.threadId, "working");
+    const queued = queueSteeredMessage(f.bot.id, f.threadId, "one addition", { sendId: SEND });
+    return { ...f, run, steer, clearUnattended, queued };
+  }
+
+  it.each(["replaced", "ended", "unknown", "permission changed"])("records the receipt without changing an unrelated run (%s)", async (change) => {
+    const { run, steer, clearUnattended, store, bot, threadId, steerQueued, queued, sent } = await running();
+    if (change === "unknown") run.turn = undefined;
+    steer.mockImplementationOnce(async () => {
+      if (change === "replaced") run.turn = "next";
+      if (change === "permission changed") run.allowed = false;
+      if (change === "ended") {
+        run.turn = undefined;
+        store.setTaskActivity(bot.id, threadId, "idle");
+        store.patchTask(bot.id, threadId, { archivedAt: 1 });
+      }
+      return change === "replaced" ? "indeterminate" : "steered";
+    });
+    expect(await steerQueued(queued.id)).toMatchObject({ status: 200, body: { steered: true, queueIds: [queued.id] } });
+    expect(sent()).toMatchObject([{ sendId: SEND, queueId: queued.id, steered: true }]);
+    expect(sent()[0].steerUnconfirmed).toBe(change === "replaced" ? true : undefined);
+    expect(_queuedCount(threadId)).toBe(0);
+    if (change === "ended") expect(store.taskByThread(bot.id, threadId)?.archivedAt).toBe(1);
+    expect(clearUnattended).not.toHaveBeenCalled();
+  });
+
+  it("keeps the queue intact during a computer switch and steers it in order once the same run can accept it", async () => {
+    const { run, steer, clearUnattended, bot, threadId, steerQueued, queued, sent } = await running();
+    const next = queueSteeredMessage(bot.id, threadId, "another", { sendId: OTHER_SEND });
+    run.switching = true;
+    expect(await steerQueued(queued.id)).toMatchObject({ status: 200, body: { queued: true, threadId } });
+    expect(steer).not.toHaveBeenCalled();
+    expect(clearUnattended).not.toHaveBeenCalled();
+    expect(sent()).toEqual([]);
+    expect(queuedSteeredMessage(bot.id, threadId, SEND)?.id).toBe(queued.id);
+    run.switching = false;
+    expect(await steerQueued(queued.id)).toMatchObject({ status: 200, body: { steered: true, queueIds: [queued.id, next.id] } });
+    expect(steer).toHaveBeenCalledExactlyOnceWith(threadId, "one addition\n\nanother");
+    expect(clearUnattended).toHaveBeenCalledExactlyOnceWith(threadId);
+  });
+});
 
 
 describe("POST /api/threads/:id/respond skill batches", () => {

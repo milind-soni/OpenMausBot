@@ -43,6 +43,7 @@ export class WebhookRequestError extends Error {
 const NAME_MAX = 80;
 const INSTRUCTIONS_MAX = 20_000;
 const definitionSchema = z.object({
+  automationId: z.string().uuid().optional(),
   name: z.string().trim().min(1, "A webhook trigger needs a name").max(NAME_MAX),
   instructions: z.string().trim().max(INSTRUCTIONS_MAX).default(""),
   runOn: z.enum(["maus", "cloud"]).default("maus"),
@@ -50,7 +51,7 @@ const definitionSchema = z.object({
   payloadFilter: z.record(z.string().trim().min(1).max(200), z.string().trim().max(200)).optional(),
   sameConversation: z.boolean().optional(),
 }).strict();
-const changesSchema = definitionSchema.partial().extend({
+const changesSchema = definitionSchema.omit({ automationId: true }).partial().extend({
   instructions: definitionSchema.shape.instructions.removeDefault().optional(),
   runOn: definitionSchema.shape.runOn.removeDefault().optional(),
 }).strict()
@@ -94,6 +95,7 @@ function snapshot(webhook: WebhookTrigger, enabledOnly = false): WebhookRequestS
 
 function managerInput(definition: Partial<WebhookRequestDefinition>) {
   return {
+    ...(definition.automationId ? { automationId: definition.automationId } : {}),
     ...(definition.name !== undefined ? { name: definition.name } : {}),
     ...(definition.instructions !== undefined ? { prompt: definition.instructions } : {}),
     ...(definition.runOn !== undefined ? { runOn: definition.runOn } : {}),
@@ -104,11 +106,12 @@ function managerInput(definition: Partial<WebhookRequestDefinition>) {
 }
 
 /** What the card and the tool result say the trigger does, credential-scrubbed. */
-export function webhookTriggerSentence(webhook: Pick<WebhookTrigger, "prompt" | "eventTypes" | "payloadFilter">, botName: string): string {
+export function webhookTriggerSentence(webhook: Pick<WebhookTrigger, "automationId" | "prompt" | "eventTypes" | "payloadFilter">, botName: string): string {
   const instructions = redactSecretsInText(webhook.prompt).trim();
   const fields = Object.entries(webhook.payloadFilter ?? {}).map(([field, value]) => `${field} is ${redactSecretsInText(value)}`);
   const only = [...(webhook.eventTypes ?? []), ...fields];
   const events = only.length ? ` (only ${only.join(", ")})` : "";
+  if (webhook.automationId) return botName + " → " + webhook.automationId + events;
   return `When another app sends something${events}, ${botName} ${instructions ? `follows: ${instructions.slice(0, 400)}` : "does what it is asked"}`;
 }
 
@@ -164,7 +167,7 @@ export class WebhookRequestService {
     }
     if (operation.action === "create") {
       const duplicate = webhooks.list().find((webhook) => webhook.botId === owner && webhook.enabled &&
-        webhook.name === operation.webhook.name && webhook.prompt === operation.webhook.instructions);
+        webhook.automationId === operation.webhook.automationId && webhook.name === operation.webhook.name && webhook.prompt === operation.webhook.instructions);
       if (duplicate) {
         throw new WebhookRequestError(`An enabled webhook trigger with the same name and instructions already exists (${duplicate.id}). Use trigger_info to review it, then change that one instead.`, 409);
       }
