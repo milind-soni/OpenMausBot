@@ -400,6 +400,12 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   // Each engine's usage limit (how full, when it resets), for the phone's model chip and AI providers page.
   // Read-only; releasing a hold or moving an automation past a reset stays with the host.
   { method: "GET", path: /^\/api\/limit-resets$/ },
+  // Scheduled calls (the calendar's Call kind): list, schedule, change and delete, as routines above. The harness takes
+  // no attachments from a paired phone, since an attachment names a file on the host.
+  { method: "GET", path: /^\/api\/calendar-calls$/ },
+  { method: "POST", path: /^\/api\/calendar-calls$/ },
+  { method: "PATCH", path: /^\/api\/calendar-calls\/[\w-]+$/ },
+  { method: "DELETE", path: /^\/api\/calendar-calls\/[\w-]+$/ },
   // App-event automations made on the computer: list, pause or resume, edit, test and delete, as routines above.
   // Making one stays on the computer.
   { method: "GET", path: /^\/api\/app-triggers$/ },
