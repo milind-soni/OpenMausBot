@@ -1,4 +1,6 @@
 {
+  "famulor.description": "KI-Telefonagenten: Assistenten, Anrufe, Kampagnen, Leads und Buchungen über Famulors offizielle Integration.",
+  "famulor.notice": "Mit Famulor anmelden. Kein API-Schlüssel nötig. Famulor fragt Zugriff auf Assistenten, Anrufe, Kampagnen, Leads und Einstellungen deines Workspace. Anrufe und Kampagnen können Credits kosten. Bots mit vollem Zugriff können sie ohne weitere Bestätigung starten.",
   "grokMove.connector.title": "MausBot MCP",
   "chat.draftBlock.title": "Entwurf",
   "chat.draftBlock.edited": "Bearbeitet",

@@ -35,7 +35,7 @@ import type { McpMessage } from "./McpResultBudgetField";
 import { McpServerEditor, type McpServerSubmission } from "./McpServerEditor";
 import { SavedKeysReset } from "./SavedKeysReset";
 import { isRemoteMcpListing, type McpServerListing } from "./mcp-draft";
-import { HOSTED_KEY_HEADER, HOSTED_MCP_APPS, hostedConnections, hostedMcpApp, hostedServerName, mcpServerConnected, ownMcpServer, PARTNER_APP, type HostedApp, type HostedConnections, type HostedMcpAppId } from "@/lib/hosted-mcp-apps";
+import { HOSTED_KEY_HEADER, HOSTED_MCP_APPS, hostedConnections, hostedMcpApp, hostedServerName, mcpServerConnected, ownMcpServer, PARTNER_APP, preferredHostedServer, type HostedApp, type HostedConnections, type HostedMcpAppId } from "@/lib/hosted-mcp-apps";
 import { CHAT_TOOL_LIMIT, chatToolBudgetFit } from "../../shared/tool-budget";
 import { openBotSettings } from "./bot-panel/panel-link";
 
@@ -150,9 +150,18 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
   const [keys, setKeys] = useState<Partial<Record<HostedMcpAppId, string>>>({});
   const [loadError, setLoadError] = useState<string | null>(null);
   const [signInsLocked, setSignInsLocked] = useState<"keys" | "read" | null>(null);
+  /** Last useState on purpose (tests seed state by order). A card's failed sign-out stays bound to the server it targeted, so the retry does not jump to a duplicate. */
+  const [signOutRetry, setSignOutRetry] = useState<Partial<Record<HostedMcpAppId, string>>>({});
   const loadGeneration = useRef(0);
   const mounted = useRef(true);
   const hostedOf = (server: McpServerListing) => isRemoteMcpListing(server) ? hostedMcpApp(server) : undefined;
+  // A successful reconnect supersedes a failed sign-out of the same server, so a later Disconnect acts on the ready one.
+  const clearSignOutRetry = (id: HostedMcpAppId, name: string) => setSignOutRetry((current) => {
+    if (current[id] !== name) return current;
+    const next = { ...current };
+    delete next[id];
+    return next;
+  });
   const connections = useMemo(() => servers && hostedConnections(servers), [servers]);
   const onConnections = hostedCards?.onConnections;
   useEffect(() => { if (connections) onConnections?.(connections); }, [connections, onConnections]);
@@ -383,7 +392,10 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
         const enabled = await api(`/api/mcp/servers/${server.name}`, { method: "PATCH", body: JSON.stringify({ enabled: true }) });
         if (!mounted.current) return;
         listed(enabled.servers);
-        if (hosted) setNotice({ key: "hostedMcp.connected", params: { service: hosted.label } });
+        if (hosted) {
+          clearSignOutRetry(hosted.id, server.name);
+          setNotice({ key: "hostedMcp.connected", params: { service: hosted.label } });
+        }
       } else if (result.phase !== "cancelled") {
         setProbe((current) => ({ ...current, [server.name]: { ok: false, error: result.message || t("mcp.auth.failed") } }));
       }
@@ -406,7 +418,7 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
 
   const connectHosted = async (app: HostedApp) => {
     if (!servers || busy !== null || signingIn !== null) return;
-    const existing = servers.find((server) => hostedOf(server) === app);
+    const existing = preferredHostedServer(servers, app);
     if ("key" in app) { await connectWithKey(app, existing); return; }
     if (existing) { await signIn(existing); return; }
     setBusy(`hosted:${app.id}`);
@@ -449,6 +461,7 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
       if (!tested.ok) return;
       listed((await api(`/api/mcp/servers/${name}`, { method: "PATCH", body: JSON.stringify({ enabled: true }) })).servers);
       setKeys((current) => ({ ...current, [app.id]: "" }));
+      clearSignOutRetry(app.id, name);
       setNotice({ key: "hostedMcp.connected", params: { service: app.label } });
     } catch (cause) {
       if (mounted.current) setCardFailure({ id: app.id, message: cause instanceof Error ? cause.message : String(cause) });
@@ -477,20 +490,31 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
     setCardFailure(null);
     setNotice(null);
     forgetProbe(server.name);
+    let signedOut = false;
     try {
       // A key card's server is the key, so disconnecting removes it and the key with it.
       if (card && "key" in card) {
         listed((await api(`/api/mcp/servers/${server.name}`, { method: "DELETE" })).servers);
+        signedOut = true;
         return;
       }
       if (hostedOf(server)) {
         listed((await api(`/api/mcp/servers/${server.name}`, { method: "PATCH", body: JSON.stringify({ enabled: false }) })).servers);
       }
       listed((await api(`/api/mcp/servers/${server.name}/sign-out`, { method: "POST" })).servers);
+      signedOut = true;
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause);
       if (card) setCardFailure({ id: card.id, message }); else setError(message);
     } finally {
+      if (card) {
+        const id = card.id;
+        setSignOutRetry((current) => {
+          const next = { ...current };
+          if (signedOut) delete next[id]; else next[id] = server.name;
+          return next;
+        });
+      }
       setBusy(null);
     }
   };
@@ -560,7 +584,11 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
 
   /** `suggested`: the partner's second copy, in the Suggested section, which leaves `data-app-tile` to the list's. */
   function renderHostedCard(app: HostedApp, suggested = false) {
-    const server = servers?.find((listed) => hostedOf(listed) === app);
+    // A flow in progress (sign-in, sign-out, or a failed sign-out awaiting retry) stays on the server that started it,
+    // even if a refresh makes a duplicate the preferred one.
+    const bound = servers?.find((listed) => hostedOf(listed) === app
+      && (signingIn === listed.name || busy === `signout:${listed.name}` || signOutRetry[app.id] === listed.name));
+    const server = bound ?? (servers ? preferredHostedServer(servers, app) : undefined);
     const connected = Boolean(connections?.[app.id]);
     const result = server && probe[server.name];
     const failed = error || (cardFailure?.id === app.id ? cardFailure.message : null) || (result && !result.ok ? result.error : null);
