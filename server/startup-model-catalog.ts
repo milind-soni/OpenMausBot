@@ -118,6 +118,11 @@ export function carryModelReadMarks(from: ModelCatalog, to: ModelCatalog): void 
   if (unconfirmed.has(from)) unconfirmed.add(to);
 }
 
+export function carryUnconfirmedModelCatalog(from: ModelCatalog, to: ModelCatalog): ModelCatalog {
+  if (unconfirmed.has(from)) unconfirmed.add(to);
+  return to;
+}
+
 export interface StartupModelCacheEntry {
   catalog: ModelCatalog;
   checkedAt: number | null;

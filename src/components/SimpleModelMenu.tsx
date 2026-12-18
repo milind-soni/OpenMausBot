@@ -392,7 +392,7 @@ function AiPage(props: SimpleModelMenuProps) {
                 <span className="min-w-0 flex-1 truncate">{ai.label}</span>
                 {ai.meta
                   ? <span className={cn(SIMPLE_MENU_META, "max-w-[55%] shrink-0 text-warning")}>{ai.meta}</span>
-                  : <UsageGauges engine={ai.instance.instanceId} />}
+                  : <UsageGauges engine={ai.instance.instanceId} model={ai.current ? menu.current?.model : ai.pick} />}
                 <span className="flex size-3.5 shrink-0 items-center justify-center">
                   {ai.current ? <Check size={14} className="text-ink" aria-hidden="true" /> : setUp && <Forward />}
                 </span>
@@ -454,7 +454,7 @@ export function SimpleModelMenu(props: SimpleModelMenuProps) {
             <span className={PAGE_ROW_VALUE}>{ai?.label ?? current?.instance?.displayName ?? t("model.simple.unavailable")}</span>
             {ai?.meta
               ? <span data-simple-ai-warning className={cn(SIMPLE_MENU_META, "max-w-[45%] shrink-0 text-warning")}>{ai.meta}</span>
-              : <UsageGauges engine={ai?.instance.instanceId} />}
+              : <UsageGauges engine={ai?.instance.instanceId} model={current?.model} />}
             <Forward />
           </button>
           {!ai?.meta && <UsageAtLimit engine={ai?.instance.instanceId} />}

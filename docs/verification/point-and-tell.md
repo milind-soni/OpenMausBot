@@ -46,6 +46,9 @@ The targeted tests cover:
   the box as the picture crop, the chip named as an area with no whole-screen
   choice, two areas over one element kept apart, the server's records line, and
   the app's message box taking the area's picture as it came.
+- Point at something in the app's menu: offered only while Show and tell
+  runs, built again as it comes and goes, and asking the helper for the
+  crosshair without the keys.
 
 The Electron fixture mounts the production popup in StrictMode, uses the real
 fixture API and fake-engine reply, and verifies Midnight and Daylight at 1440 and
