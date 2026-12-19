@@ -11523,7 +11523,7 @@
   "serverError.secret.localService": "Layanan lokal tidak dapat memasukkan kunci rahasia. Masukkan di OpenMausBot.",
   "serverError.secret.cloudOwnerOnly": "Hanya pemilik Cloud ini yang dapat memasukkan kunci rahasia ini.",
   "serverError.card.cloudOwnerOnly": "Hanya pemilik Cloud ini yang dapat menjawab kartu ini. Percakapan yang dimulai orang lain selalu meminta pemilik terlebih dahulu, apa pun tingkat akses bot.",
-  "serverError.secret.conversationOwnerOnly": "Hanya pemilik percakapan ini yang dapat memasukkan kunci rahasia ini.",
+  "serverError.secret.conversationOwnerOnly": "Hanya pemilik percakapan yang dapat memasukkan rahasia ini. Jika Anda pemiliknya, masuk dengan akun yang Anda gunakan untuk memulai percakapan ini. Jangan pernah menempelkan rahasia di obrolan.",
   "serverError.secret.credentialSavingFromPhone": "info masuk ini sedang disimpan dari ponsel",
   "serverError.secret.credentialDismissed": "permintaan info masuk ini telah ditutup",
   "serverError.secret.credentialSuperseded": "permintaan info masuk ini digantikan oleh permintaan yang lebih baru",
