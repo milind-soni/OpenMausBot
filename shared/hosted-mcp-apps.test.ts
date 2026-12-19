@@ -43,6 +43,9 @@ describe("hosted MCP apps", () => {
     const active = { ...disabled, enabled: true, auth: "signed-in" as const, headerKeys: ["Authorization"] };
     expect(hostedEntry(app, [disabled, active])).toBe(active);
     expect(hostedEntry(app, [disabled])).toBe(disabled);
+    const pending = { ...disabled, name: "pending" };
+    expect(hostedEntry(app, [active, pending], "pending")).toBe(pending);
+    expect(hostedEntry(app, [active, pending], "unrelated")).toBe(active);
   });
 
   type Extra = { enabled: boolean; auth?: "signed-in" | "needs-sign-in"; headerKeys?: string[] };
