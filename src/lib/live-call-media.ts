@@ -357,6 +357,8 @@ async function startFishCall(target: { botId: string; threadId: string; provider
   const call = transport.type === "gemini" ? new FishCall(transport, hooks, deps.startGemini)
     : transport.type === "elevenlabs" ? new FishCall(transport, hooks, deps.startElevenLabs) : new FishCall(transport, hooks, deps.startFish);
   fishCall = call;
+  // A mute made while the session was being set up reaches the call before it opens the microphone.
+  if (state.muted) call.setMuted(true);
   if (transport.type === "gemini" && transport.verbatim) {
     callVoice.start({ botId: target.botId, threadId: target.threadId, ...wish }, {
       speaking: (on) => call.voiceSpeaking(on),
@@ -369,7 +371,6 @@ async function startFishCall(target: { botId: string; threadId: string; provider
   // Started only now: the SDK's start includes the microphone prompt, which may take the person a while.
   await call.start();
   if (mine !== generation) return;
-  if (state.muted) call.setMuted(true);
   if (!fishConnected) {
     connectTimer = setTimeout(() => {
       if (mine === generation) void dropped(t("call.live.droppedNoAudio"));

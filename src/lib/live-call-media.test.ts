@@ -945,4 +945,29 @@ describe("live call microphone choice", () => {
     expect(liveMedia()).toMatchObject({ phase: "failed", notice: t("voice.microphone.missing"), action: "retry" });
     expect(endRequests()).toEqual([call.callId]);
   });
+
+  it("gives a Fish Audio call a mute pressed while its session was being set up, before it opens the microphone", async () => {
+    const session = { transport: "livekit", session_id: "s1", expires_at: "", max_duration_seconds: 900, livekit_url: "wss://lk.example", token: "jwt" };
+    let answer!: () => void;
+    request.mockImplementation(async (path: string) => {
+      if (path === "/api/live/session") {
+        await new Promise<void>((resolve) => { answer = resolve; });
+        return { call, transport: { type: "fish", relayToken: "relay", session } };
+      }
+      return { commands: [], closed: false };
+    });
+    let mutedAtStart: boolean | undefined;
+    const startFish = vi.fn(async (options: { muted?: () => boolean }) => {
+      mutedAtStart = options.muted?.();
+      return { sendUserMessage: () => {}, setMicMuted: async () => {}, end: async () => {} };
+    });
+    configureLiveMedia({ ...fakes(), startFish: startFish as never });
+    const starting = startLiveCall({ botId: "b1", threadId: "t1", provider: "fish" });
+    await vi.waitFor(() => expect(request).toHaveBeenCalledWith("/api/live/session", expect.anything()));
+    setLiveMuted(true);
+    answer();
+    await starting;
+    expect(startFish).toHaveBeenCalledTimes(1);
+    expect(mutedAtStart).toBe(true);
+  });
 });

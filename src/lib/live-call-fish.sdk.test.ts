@@ -8,12 +8,24 @@ import { chooseMicrophone, chosenMicrophoneMissing } from "./microphone";
 const FISH_EVENTS = ["connect", "disconnect", "statusChange", "modeChange", "userTranscript", "agentResponseDelta",
   "agentResponse", "message", "toolCallStarted", "toolCallCompleted", "toolCallFailed", "error"];
 
-const sdk = vi.hoisted(() => ({ publishTrack: vi.fn(async () => ({})), setMicMuted: vi.fn(async () => {}), end: vi.fn(async () => {}) }));
+const sdk = vi.hoisted(() => ({ publishTrack: vi.fn(async (_track: unknown, _options?: unknown) => ({})), setMicMuted: vi.fn(async () => {}), end: vi.fn(async () => {}) }));
 const start = vi.hoisted(() => vi.fn(async (_options: { callbacks?: Record<string, unknown>; microphone?: boolean }) => ({
   sendUserMessage: () => {}, setMicMuted: sdk.setMicMuted, end: sdk.end,
   getRoom: () => ({ localParticipant: { publishTrack: sdk.publishTrack } }),
 })));
 vi.mock("@fishaudio/agent-client", () => ({ AgentSession: { start } }));
+// livekit-client 2.23.0's wrapper: it sets the raw track's `enabled` from its own mute state when it takes the track.
+const livekit = vi.hoisted(() => ({
+  LocalAudioTrack: class {
+    readonly isLocal = true;
+    readonly kind = "audio";
+    isMuted = false;
+    constructor(readonly mediaStreamTrack: { enabled: boolean }) { mediaStreamTrack.enabled = true; }
+    async mute() { this.isMuted = true; this.mediaStreamTrack.enabled = false; return this; }
+    async unmute() { this.isMuted = false; this.mediaStreamTrack.enabled = true; return this; }
+  },
+}));
+vi.mock("livekit-client", () => livekit);
 
 const transport: LiveFishTransport = {
   type: "fish",
@@ -59,7 +71,7 @@ describe("a Fish Audio session on the chosen microphone", () => {
   let getUserMedia: ReturnType<typeof vi.fn>;
   const callbacks = () => ({ onConnect: vi.fn(), onDisconnect: vi.fn(), onModeChange: vi.fn(), onUserTranscript: vi.fn(),
     onAgentResponseDelta: vi.fn(), onNotice: vi.fn(), onError: vi.fn() });
-  const begin = (given = callbacks(), extra: Pick<FishSessionOptions, "signal" | "muted"> = {}) =>
+  const begin = (given = callbacks(), extra: Pick<FishSessionOptions, "signal" | "muted" | "watchMuted"> = {}) =>
     startFishAgentSession({ sessionToken: transport.session, clientTools: {}, clientToolTimeoutMs: 1, callbacks: given, ...extra });
 
   beforeEach(() => {
@@ -69,7 +81,12 @@ describe("a Fish Audio session on the chosen microphone", () => {
     getUserMedia = vi.fn(async () => ({ getAudioTracks: () => [track], getTracks: () => [track] }));
     vi.stubGlobal("navigator", { mediaDevices: { getUserMedia } });
     start.mockClear();
-    sdk.publishTrack.mockClear();
+    sdk.publishTrack.mockReset();
+    // Like LiveKit's publishTrack, a raw track is wrapped first, so the wrapper sets its `enabled`.
+    sdk.publishTrack.mockImplementation(async (given: unknown) => {
+      if (!(given as { isLocal?: boolean }).isLocal) new livekit.LocalAudioTrack(given as FakeTrack);
+      return {};
+    });
     sdk.setMicMuted.mockClear();
     sdk.end.mockClear();
   });
@@ -87,7 +104,8 @@ describe("a Fish Audio session on the chosen microphone", () => {
     await begin();
     expect(getUserMedia).toHaveBeenCalledWith({ audio: expect.objectContaining({ deviceId: { exact: "usb-mic" } }) });
     expect(start.mock.calls[0]![0]).toMatchObject({ microphone: false });
-    expect(sdk.publishTrack).toHaveBeenCalledWith(track, { source: "microphone" });
+    expect(sdk.publishTrack).toHaveBeenCalledWith(expect.objectContaining({ mediaStreamTrack: track, isMuted: false }), { source: "microphone" });
+    expect(track.enabled).toBe(true);
     expect(sdk.setMicMuted).toHaveBeenCalledWith(false);
   });
 
@@ -124,11 +142,52 @@ describe("a Fish Audio session on the chosen microphone", () => {
   it("keeps the chosen microphone silent when the call was muted during startup", async () => {
     chooseMicrophone("usb-mic");
     let enabledWhenPublished: boolean | undefined;
-    sdk.publishTrack.mockImplementationOnce(async () => { enabledWhenPublished = track.enabled; return {}; });
+    const publish = sdk.publishTrack.getMockImplementation()!;
+    sdk.publishTrack.mockImplementationOnce(async (given: unknown) => {
+      await publish(given);
+      enabledWhenPublished = track.enabled;
+      return {};
+    });
     await begin(callbacks(), { muted: () => true });
     expect(enabledWhenPublished).toBe(false);
+    expect(sdk.publishTrack).toHaveBeenCalledWith(expect.objectContaining({ isMuted: true }), { source: "microphone" });
     expect(sdk.setMicMuted).toHaveBeenCalledWith(true);
     expect(sdk.setMicMuted).not.toHaveBeenCalledWith(false);
+  });
+
+  it("silences the chosen microphone at once on a mute made while it is being handed over", async () => {
+    chooseMicrophone("usb-mic");
+    let muted = false;
+    const listeners = new Set<(isMuted: boolean) => void>();
+    let published!: () => void;
+    sdk.publishTrack.mockImplementationOnce(() => new Promise((resolve) => { published = () => resolve({}); }));
+    const starting = begin(callbacks(), { muted: () => muted, watchMuted: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    } });
+    await vi.waitFor(() => expect(sdk.publishTrack).toHaveBeenCalled());
+    muted = true;
+    for (const listener of listeners) listener(true);
+    await vi.waitFor(() => expect(track.enabled).toBe(false));
+    published();
+    await starting;
+    expect(listeners.size).toBe(0);
+    expect(sdk.setMicMuted).toHaveBeenCalledWith(true);
+    expect(sdk.setMicMuted).not.toHaveBeenCalledWith(false);
+  });
+
+  it("does not unmute the session after a hang-up while the microphone is being handed over", async () => {
+    chooseMicrophone("usb-mic");
+    const hangUp = new AbortController();
+    let published!: () => void;
+    sdk.publishTrack.mockImplementationOnce(() => new Promise((resolve) => { published = () => resolve({}); }));
+    const starting = begin(callbacks(), { signal: hangUp.signal });
+    await vi.waitFor(() => expect(sdk.publishTrack).toHaveBeenCalled());
+    hangUp.abort();
+    expect(track.stop).toHaveBeenCalled();
+    published();
+    await starting;
+    expect(sdk.setMicMuted).not.toHaveBeenCalled();
   });
 
   it("releases the chosen microphone at once on a hang-up during startup, and never hands it over", async () => {

@@ -38,6 +38,8 @@ export interface FishSessionOptions<S extends RelaySession = LiveFishSessionToke
   signal?: AbortSignal;
   /** Whether the person has muted the call so far, for a microphone handed over during startup. */
   muted?: () => boolean;
+  /** Follows the person's mute choices while the chosen microphone is being handed over; returns a stop function. */
+  watchMuted?: (listener: (muted: boolean) => void) => () => void;
   callbacks: {
     onConnect(event: { sessionId: string }): void;
     onDisconnect(event: { reason: string }): void;
@@ -52,9 +54,10 @@ export interface FishSessionOptions<S extends RelaySession = LiveFishSessionToke
 export type FishSessionStarter<S extends RelaySession = LiveFishSessionToken> = (options: FishSessionOptions<S>) => Promise<FishAgentSession>;
 
 /** Loaded on the first Fish call only. */
-export const startFishAgentSession: FishSessionStarter = async ({ callbacks, signal, muted, ...options }) => {
+export const startFishAgentSession: FishSessionStarter = async ({ callbacks, signal, muted, watchMuted, ...options }) => {
   const { AgentSession } = await import("@fishaudio/agent-client");
   if (!chosenMicrophone()) return AgentSession.start({ ...options, callbacks: fishCallbacks(callbacks) });
+  const { LocalAudioTrack } = await import("livekit-client");
   // The SDK asks for its microphone only as a preference and, when that one is unplugged mid-call, moves to the
   // computer's default. The call opens exactly the chosen one itself; a track it hands over is muted when it ends,
   // never replaced.
@@ -76,10 +79,17 @@ export const startFishAgentSession: FishSessionStarter = async ({ callbacks, sig
     const room = session?.getRoom();
     if (session && !signal?.aborted) {
       if (!track || !room) throw new Error("Fish Audio session has no microphone to publish");
-      // Silent from the start while muted, so nothing is sent before the mute is applied.
-      track.enabled = !muted?.();
-      await room.localParticipant.publishTrack(track, { source: MICROPHONE_SOURCE });
-      await session.setMicMuted(Boolean(muted?.()));
+      // LiveKit enables a raw track when it wraps it for publishing, so the call publishes its own wrapper, muted
+      // before publishing when the person has muted, and following their choices until publishing finishes.
+      const local = new LocalAudioTrack(track, undefined, true);
+      const unwatch = watchMuted?.((isMuted) => void (isMuted ? local.mute() : local.unmute()).catch(() => undefined));
+      try {
+        if (muted?.()) await local.mute();
+        if (!signal?.aborted) await room.localParticipant.publishTrack(local, { source: MICROPHONE_SOURCE });
+      } finally {
+        unwatch?.();
+      }
+      if (!signal?.aborted) await session.setMicMuted(Boolean(muted?.()));
     }
   } catch (error) {
     release();
@@ -144,6 +154,7 @@ export class FishCall<S extends RelaySession = LiveFishSessionToken> {
   private session: FishAgentSession | null = null;
   private closed = false;
   private muted = false;
+  private readonly muteWatchers = new Set<(muted: boolean) => void>();
   /** The person muted or unmuted before the session joined, so the session gets their latest choice once it does. */
   private mutedBeforeJoin = false;
   private readonly hangUp = new AbortController();
@@ -175,6 +186,10 @@ export class FishCall<S extends RelaySession = LiveFishSessionToken> {
       clientToolTimeoutMs: CLIENT_TOOL_TIMEOUT_MS,
       signal: this.hangUp.signal,
       muted: () => this.muted,
+      watchMuted: (listener) => {
+        this.muteWatchers.add(listener);
+        return () => this.muteWatchers.delete(listener);
+      },
       callbacks: {
         onConnect: () => {
           this.relay({ type: "connected" });
@@ -209,6 +224,7 @@ export class FishCall<S extends RelaySession = LiveFishSessionToken> {
   setMuted(muted: boolean): void {
     this.muted = muted;
     if (!this.session) this.mutedBeforeJoin = true;
+    for (const watcher of this.muteWatchers) watcher(muted);
     void this.session?.setMicMuted(muted).catch(() => undefined);
   }
 
