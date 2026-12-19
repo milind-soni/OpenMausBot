@@ -24,9 +24,18 @@ onlyBuiltDependencies:
 overrides:
   # Mammoth and plist allow an @xmldom/xmldom inside GHSA-x4fp-j954-r2f4 (crafted end tags spin the parser).
   "@xmldom/xmldom": 0.8.15
-  dompurify: 3.4.17
+  # DOMPurify 3.4.x lets a sanitized string turn back into a live template expression when it is reparsed
+  # (GHSA on the SAFE_FOR_TEMPLATES bypass). mermaid allows ^3.3.3, so the patched release is forced here.
+  dompurify: 3.5.1
   fast-uri: 3.1.9
   source-map-js: 1.2.2
+  # node-tar 7.x lets a symlink escape the extraction folder and lets a PAX header forge an entry's path
+  # (which reaches an npm postinstall on Windows). The MCP SDK and electron-builder still ask for 7.x, so the
+  # patched major is forced here; the app only uses tar.t, tar.x, tar.c and Header, which 8.x keeps.
+  tar: 8.1.9
+  # cross-spawn 7.0.x passes a Windows batch file's arguments to cmd.exe in a way that lets them inject a command.
+  # Every dependent asks for ^7.0.x, so the patched release is forced here.
+  cross-spawn: 7.1.2
   # The Claude engine always gives the official Claude Agent SDK the person's own installed `claude`
   # (pathToClaudeCodeExecutable), so the SDK's bundled Claude Code binaries (about 330 MB each) are never installed.
   "@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-darwin-arm64": "-"
