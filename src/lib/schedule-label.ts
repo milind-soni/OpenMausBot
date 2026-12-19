@@ -66,6 +66,7 @@ function intervalRestrictions(schedule: Extract<RoutineSchedule, { type: "interv
 }
 
 export function scheduleLabel(schedule: RoutineSchedule | { type: "once"; at: number } | { type: "daily"; time: string; weekdays: number[] }): string {
+  if (schedule.type === "event") return t("routines.eventSchedule");
   if (schedule.type === "cron") return cronText(schedule);
   if (schedule.type === "limit_reset") return limitResetWhen(schedule);
   if (schedule.type === "once") return `${niceDate(schedule.at)}, ${niceTime(schedule.at)}`;
@@ -84,6 +85,7 @@ export function scheduleLabel(schedule: RoutineSchedule | { type: "once"; at: nu
 }
 
 export function scheduleSentence(schedule: RoutineSchedule): string {
+  if (schedule.type === "event") return t("routines.eventSchedule");
   if (schedule.type === "cron") return cronScheduleLabel(schedule);
   if (schedule.type === "limit_reset") return limitResetWhen(schedule).toLocaleLowerCase();
   if (schedule.type === "interval") {

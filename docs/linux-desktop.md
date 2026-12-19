@@ -310,7 +310,10 @@ Support is experimental, like the plugin itself, which Omarchy leaves off by def
 2. Install Omarchy's Cua packages, `cua-driver-bin` and `cua-hyprland-plugin`, and turn the plugin on as
    [Cua's Omarchy guide](https://cua.ai/docs/cua-sdk/guides/omarchy) describes. In Omarchy's Lua configuration that is
    `hl.config({plugin = {cua = {enabled = true}}})`; in a legacy configuration, `plugin:cua:enabled = true`. Then run
-   `hyprctl reload`.
+   `hyprctl reload`. On Hyprland 0.57 or newer, do not reload if Local control says the installed plugin would crash
+   Hyprland: update `cua-hyprland-plugin` first. An older build still calls `CWindow::getPID()` and uses plugin API 0.1.
+   Hyprland 0.57 resolves that missing symbol while loading the module, and the compositor exits. This computer cannot
+   run without a plugin built for this Hyprland.
 3. Check it: `hyprctl -j cua:status` should report `"state":"input_v3_candidate"`, `"configured":true`, and an input
    transport that is ready.
 4. In OpenMausBot, open **Local control**, choose **Enable local control (Beta)**, wait for **Ready**, then assign a bot
@@ -324,6 +327,11 @@ How OpenMausBot decides:
   two-second limit, and treats anything other than a loaded, configured input build with a ready transport and a
   matching Hyprland ABI as off. It checks again every time local control starts, so a plugin left stale by a Hyprland
   update turns local control off instead of failing halfway.
+- On Hyprland 0.57 or newer, when that status is not active, it reads only the regular file
+  `/usr/lib/cua/hyprland/cua-hyprland-plugin.so` (the path Omarchy installs). If the file still names
+  `CWindow::getPID()`, Local control tells you to update the package and does not ask you to reload. Loading that
+  module exits the compositor before Hyprland can reject plugin API 0.1 against 0.2. A module that does not name the
+  symbol, or a plugin that is already active, is unchanged.
 - It prefers Omarchy's own driver. The plugin is built against the exact system Hyprland and ships beside the
   `cua-driver-bin` package, so that pair matches. OpenMausBot never bundles the plugin, because plugins break on
   Hyprland updates. This is the one exception to "only the bundled driver runs", and it is narrow:
