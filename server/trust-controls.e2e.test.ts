@@ -526,6 +526,35 @@ it("below Full access asks before each file fetch, refuses it where nobody watch
   expect((await cards(finished.threadId)).filter(row => row.card?.outboundRequest)).toEqual([]);
 }, 60_000);
 
+it("shows where to put the Gmail account ID and rejects an entire batch with a disallowed account", async () => {
+  const b = await bot("Scoped Gmail");
+  const token = await mint(b.id, b.threadId);
+  const before = relayed.length;
+  const account = "fixture-account";
+  const setScope = async (mode: "read" | "write") => {
+    const connectorScopes = { apps: { gmail: mode }, accounts: { gmail: [account] } };
+    expect((await api("PATCH", `/api/bots/${b.id}`, { connectorScopes })).status).toBe(200);
+  };
+  const batch = (tools: unknown[]) => relay(token, "COMPOSIO_MULTI_EXECUTE_TOOL", { tools });
+  const label = { tool_slug: "GMAIL_CREATE_LABEL", arguments: { label_name: "Orders" } };
+  const archive = { tool_slug: "GMAIL_BATCH_MODIFY_MESSAGES", arguments: { messageIds: ["m1"], removeLabelIds: ["INBOX"] } };
+  const permitted = [{ ...label, account }, { ...archive, account }];
+  await setScope("write");
+  const misplaced = await batch([{ ...label, arguments: { ...label.arguments, account } }]);
+  expect(misplaced.body.result.isError).toBe(true);
+  expect((await batch([permitted[0], { ...archive, account: "other-account" }])).body.result.isError).toBe(true);
+  await setScope("read");
+  expect((await batch(permitted)).body.result.isError).toBe(true);
+  expect(relayed).toHaveLength(before);
+  await setScope("write");
+  expect((await batch(permitted)).body.result.isError).not.toBe(true);
+  expect(relayed).toHaveLength(before + 1);
+  expect(relayed[before]).toMatchObject({ params: { arguments: { tools: permitted } } });
+  expect(misplaced.body.result.content[0].text).toContain("tools[].account");
+  expect(misplaced.body.result.content[0].text).toContain("tool_slug");
+  expect((await relay(token, "GMAIL_FETCH_EMAILS")).body.result.content[0].text).not.toContain("tools[].account");
+});
+
 it("holds a bot to the connected accounts its scopes name", async () => {
   const b = await bot("Account limits");
   const token = await mint(b.id, b.threadId);

@@ -2021,7 +2021,7 @@
     },
     {
       "name": "trigger_info",
-      "description": "Read this bot's triggers (was list_triggers / list_trigger_events). list: its routines (schedules), app events and webhooks: ids, when they fire, on or paused, next run or last fire, problems, and the computer's authoritative current time and timezone; trigger_id gives one trigger with its last 10 fires, and with include_address a webhook's private address, to paste into the setup of the app that sends to it. Before reporting completion, inspect related monitors and verify enabled=false and nextRunAt=null after stopping them with trigger. events: before a when=app_event trigger, the connected apps you may use, with their accounts and events, and popular apps not connected yet. script: how to write a schedule's script.",
+      "description": "List this bot's routines (schedules), app events and webhooks with ids, timing, status, problems and authoritative time and timezone. Give trigger_id for the last 10 fires. Use include_address only to configure the sending app. Before reporting completion, inspect related monitors and verify enabled=false and nextRunAt=null after stopping them with trigger. Use events before app_event for apps, accounts and events. Use script for the JavaScript API.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -2040,7 +2040,7 @@
           },
           "include_address": {
             "type": "boolean",
-            "description": "list, with a webhook's trigger_id: also its private address. For the bot that owns it, or a Chief of Staff."
+            "description": "Private webhook address by trigger_id. Owner bot or Chief only."
           },
           "for_bot_id": {
             "type": "string",
@@ -2068,7 +2068,7 @@
     },
     {
       "name": "trigger",
-      "description": "Set up or change an automation (a routine): when something happens, a bot does the instructions. Create it in this turn, without asking to confirm, whenever the person describes recurring or event-based work; something to do once, now, is not one, and a later look at this chat is check_back. when=schedule runs on a time rule or cron (trigger_info first for the current time); app_event when a connected app's event happens (trigger_info action=events first; better than a schedule that keeps checking); webhook when another app calls its private address, which you may paste only into that app's setup; limit_reset when an AI's usage limit resets. update, pause, resume and run_now take a trigger_id from trigger_info. Pause a temporary monitor once its goal is met, then read it back; delete_trigger only at the person's request. To the person these are automations: write name and instructions as they would say them.",
+      "description": "Set up or change an automation (a routine) for recurring or event-based work. Create it in this turn, without asking to confirm. For a later look at this chat use check_back. Use schedule for timed runs (trigger_info first for current time) or type=event for code. Prefer app_event to polling (trigger_info action=events first). Paste a webhook's private address only into the sending app's setup. limit_reset follows AI usage resets. update, pause, resume and run_now take a trigger_id from trigger_info. Pause temporary monitors when done and verify. Use delete_trigger only at the person's request. For people, write name and instructions as they would say them.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -2103,7 +2103,7 @@
           },
           "instructions": {
             "type": "string",
-            "description": "Complete steps for each run, which does NOT see this conversation, in the person's plain words (\"draft a reply\"), never \"event data\", \"payload\", \"webhook\" or \"trigger\". Put judgement here, e.g. \"if it is not about an order, stop\". At most 20000 characters."
+            "description": "Self-contained steps and decisions in the person's plain words (\"draft a reply\"), never \"event data\", \"payload\", \"webhook\" or \"trigger\". Runs cannot see this chat. Max 20000 characters."
           },
           "schedule": {
             "type": "object",
@@ -2117,9 +2117,10 @@
                   "weekly",
                   "daily",
                   "interval",
-                  "cron"
+                  "cron",
+                  "event"
                 ],
-                "description": "interval = every N elapsed minutes; cron = a calendar rule."
+                "description": "interval = elapsed minutes, cron = calendar rule, event = on delivery (script required)."
               },
               "expression": {
                 "type": "string",
@@ -2197,7 +2198,7 @@
             "items": {
               "type": "string"
             },
-            "description": "webhook: optional event names to accept, from the caller's event-type header."
+            "description": "Accept these webhook event-type headers."
           },
           "webhook_payload_filter": {
             "type": "object",
@@ -2205,7 +2206,7 @@
             "additionalProperties": {
               "type": "string"
             },
-            "description": "webhook: fields the call's JSON must have, path to text, e.g. {\"action\":\"opened\"}. {} in an update removes it."
+            "description": "Required JSON paths to text, e.g. {\"action\":\"opened\"}. {} clears."
           },
           "filter": {
             "type": "object",
@@ -2226,6 +2227,10 @@
             },
             "description": "app_event: plain words, all must match."
           },
+          "automation_id": {
+            "type": "string",
+            "description": "Route webhook or app_event to your approved event script."
+          },
           "event_config": {
             "type": "object",
             "description": "app_event: config_fields from trigger_info action=events."
@@ -2236,23 +2241,23 @@
               "maus",
               "box"
             ],
-            "description": "Omit normally: maus (default) = the bot's configured computer, INCLUDING a self-hosted VPS; box = its cloud computer."
+            "description": "maus (default) uses configured computer INCLUDING a self-hosted VPS, box uses cloud."
           },
           "timeout_minutes": {
             "type": "integer",
-            "description": "Schedules: optional limit on a run, 5 to 240."
+            "description": "Run limit, 5 to 240."
           },
           "clear_timeout": {
             "type": "boolean",
-            "description": "Update: true removes the limit."
+            "description": "Remove the limit."
           },
           "same_conversation": {
             "type": "boolean",
-            "description": "app_event, webhook or schedule: each run continues the last run's conversation. Default: true for repeating schedules, else false."
+            "description": "Continue the last chat. Defaults on for repeating schedules only."
           },
           "continuity": {
             "type": "boolean",
-            "description": "Schedules: each run gets the last run's report."
+            "description": "Pass the previous report."
           },
           "overlap": {
             "type": "string",
@@ -2268,11 +2273,11 @@
           },
           "script": {
             "type": "string",
-            "description": "Schedules: JavaScript run on each tick with no AI; it wakes the bot with the instructions only when it returns { send: { prompt } }. For checks that usually find nothing. trigger_info action=script gives its API first."
+            "description": "Timed or event JavaScript. Read trigger_info action=script first. Only { send: { prompt } } wakes AI."
           },
           "script_args": {
             "type": "object",
-            "description": "With script: JSON the script reads as args."
+            "description": "JSON passed as args."
           },
           "clear_script": {
             "type": "boolean",
@@ -2288,7 +2293,7 @@
           },
           "account": {
             "type": "string",
-            "description": "app_event: only when the app has several accounts."
+            "description": "Only for multiple accounts."
           },
           "engine": {
             "type": "string",
@@ -2303,7 +2308,7 @@
           },
           "for_bot_id": {
             "type": "string",
-            "description": "Only for ANOTHER bot's trigger in your section, from list_bots; it keeps that bot's permissions."
+            "description": "Another bot in your section from list_bots, with its own permissions."
           }
         },
         "required": [
@@ -2334,7 +2339,7 @@
     },
     {
       "name": "wait_until",
-      "description": "Tell the person in this chat when something happens. No AI runs while you wait. Ends after hours (default 24, 1-168). Never re-check on a timer or wake yourself to poll: wait.",
+      "description": "Notify this chat. No AI runs while you wait. Hours (default 24, 1-168). Never re-check on a timer or wake yourself to poll.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -2355,9 +2360,10 @@
               "process_running",
               "process_gone",
               "bot_idle",
-              "thread_idle"
+              "thread_idle",
+              "thread_settled"
             ],
-            "description": "url_*: the page at url has or lacks text. file_*: path exists, is gone or changes. process_*: process (name or pid) runs or stops. bot_idle: bot (name or id) finishes its work. thread_idle: thread (id from list_threads) has nothing running or queued."
+            "description": "url_* uses url and text, file_* path, process_* name or pid, bot_idle bot id or name. thread_idle: thread (id from list_threads) has nothing running or queued. thread_settled pins another thread’s current request or the request id given. Input waits stay pending."
           },
           "url": {
             "type": "string"
@@ -2374,8 +2380,49 @@
           "bot": {
             "type": "string"
           },
+          "others": {
+            "type": "array",
+            "maxItems": 9,
+            "items": {
+              "type": "object",
+              "properties": {
+                "thread": {
+                  "type": "string"
+                },
+                "request": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "thread"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "match": {
+            "type": "string",
+            "enum": [
+              "all",
+              "any"
+            ]
+          },
           "thread": {
             "type": "string"
+          },
+          "request": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "settled",
+              "succeeded"
+            ],
+            "description": "settled includes failure and cancellation."
+          },
+          "automation_id": {
+            "type": "string",
+            "description": "Deliver wait.fired to your script instead of follow_up."
           },
           "follow_up": {
             "type": "string",
@@ -2393,7 +2440,7 @@
     },
     {
       "name": "list_waits",
-      "description": "Your waits in this chat that have not ended (wait_until): id, label, what it checks, when it was made and when it stops.",
+      "description": "Your waits in this chat that have not ended.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -2408,7 +2455,7 @@
     },
     {
       "name": "cancel_wait",
-      "description": "Stop one of your waits; its id comes from list_waits or wait_until's answer.",
+      "description": "Stop a wait by id from list_waits.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -2419,6 +2466,36 @@
         },
         "required": [
           "id"
+        ]
+      }
+    },
+    {
+      "name": "automation_event",
+      "description": "Run your event script. Reuse id on retry. For future conditions use wait_until.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "automation_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "type": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "data": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "automation_id",
+          "id",
+          "type"
         ]
       }
     },

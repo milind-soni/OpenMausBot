@@ -608,13 +608,19 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     const site = typeof args.site === "string" ? args.site.trim() : "";
     if (!instruction && !site) return { text: "request_sign_in needs instruction: one sentence on the step the person does.", isError: true };
     const reason = typeof args.reason === "string" ? args.reason.trim().slice(0, 240) : "";
-    const r = await api("/api/internal/request-sign-in", {
-      method: "POST",
-      body: JSON.stringify({
-        fromBotId: BOT_ID, fromThreadId: THREAD_ID, ...(instruction ? { instruction } : {}), ...(site ? { site } : {}), ...(reason ? { reason } : {}),
-        ...(typeof args.kind === "string" ? { kind: args.kind } : {}), ...(typeof args.target === "string" ? { target: args.target } : {}),
-      }),
-    });
+    let r: Json;
+    try {
+      r = await api("/api/internal/request-sign-in", {
+        method: "POST",
+        body: JSON.stringify({
+          fromBotId: BOT_ID, fromThreadId: THREAD_ID, ...(instruction ? { instruction } : {}), ...(site ? { site } : {}), ...(reason ? { reason } : {}),
+          ...(typeof args.kind === "string" ? { kind: args.kind } : {}), ...(typeof args.target === "string" ? { target: args.target } : {}),
+        }),
+      });
+    } catch (error) {
+      // A refusal, such as the fill-first guard when a saved login for the site exists, comes back as guidance.
+      return { text: error instanceof Error ? error.message : String(error), isError: true };
+    }
     const where = SIGN_IN_PLACES[String(r.place)] ?? "the place you work";
     if (!instruction) {
       return {
