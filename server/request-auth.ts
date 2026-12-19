@@ -6,6 +6,8 @@ import { isIP } from "node:net";
 import { normalizeClientPlatform, type SessionClientPlatform } from "../shared/session-device.ts";
 import type { SessionEndCode } from "../shared/session-end.ts";
 
+import { parseCookies, platformBearer } from "./request-credentials.ts";
+export { parseCookies } from "./request-credentials.ts";
 import { BOT_PROFILE_PATCH_FIELDS } from "./bot-profile.ts";
 import { LICENSE_PROOF_HEADER } from "./license-proof.ts";
 import type { Scope, SessionRecord, SessionRegistry, TicketPurpose } from "./sessions.ts";
@@ -307,19 +309,6 @@ export function pairingWireFromRequest(req: IncomingMessage, platform?: unknown)
   const userAgent = userAgentHeader(req.headers["user-agent"]);
   const known = normalizeClientPlatform(platform);
   return { source: requestSource(req), userAgent, fallbackLabel: labelFromUserAgent(userAgent), ...(known ? { platform: known } : {}) };
-}
-
-export function parseCookies(header: string | undefined): Map<string, string> {
-  const out = new Map<string, string>();
-  if (!header) return out;
-  for (const part of header.split(";")) {
-    const eq = part.indexOf("=");
-    if (eq < 0) continue;
-    const name = part.slice(0, eq).trim();
-    if (!name) continue;
-    out.set(name, part.slice(eq + 1).trim());
-  }
-  return out;
 }
 
 export function bearerToken(header: string | string[] | undefined): string | undefined {
@@ -849,6 +838,7 @@ export function hasAuthenticatedRequest(
   options: Pick<ResolveOptions, "sessions" | "cookieName" | "loopbackMutationToken" | "companionMutationToken" | "loopbackTrust" | "trustLocalBrowser">,
 ): boolean {
   const bearer = bearerToken(req.headers.authorization);
+  if (platformBearer(bearer)) return false;
   if (bearer?.startsWith("omb_sess_")) {
     const session = options.sessions.authenticate(bearer);
     return Boolean(session && !session.cookieOnly);
@@ -875,6 +865,7 @@ export function resolveRequestAuth(req: IncomingMessage, options: ResolveOptions
 
   // A presented session credential wins over the loopback rule.
   const bearer = bearerToken(req.headers.authorization);
+  if (platformBearer(bearer)) return deny(403, userError("serverError.auth.lacksScope", { scope: "client" }));
   const cookie = parseCookies(headerValue(req.headers.cookie)).get(options.cookieName);
   let purpose: TicketPurpose | null = null;
   if (path === options.streamPath) purpose = "events";
