@@ -341,5 +341,6 @@ it.each(["relay", "Message too large", "preview", "metadata"])("blocks Send when
   expect(refused.status).toBe(502);
   expect(reached.slice(before)).toEqual(["GMAIL_GET_DRAFT"]);
   expect((await draftCard()).emailDraft.sentAt).toBeUndefined();
+  if (failure !== "metadata") expect(refused.body.error).toContain("Nothing was sent. Choose “Open in Gmail”");
   expect(refused.body.errorKey).toBe(failure === "metadata" ? "serverError.emailDraft.sendUnreadable" : "serverError.emailDraft.sendTooLarge");
 });
