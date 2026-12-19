@@ -377,6 +377,12 @@ const BLOCKED: Case[] = [
   ["chrt -o +0 rm -rf ~", "delete-home"],
   ["chrt -o 0 -- rm -rf ~", "delete-home"],
   ["chrt 0 -- rm -rf /", "delete-root"],
+  // chrt reads its priority with strtoimax, which skips leading space and takes a sign
+  ["chrt -o ' 0' rm -rf ~", "delete-home"],
+  ["chrt -o ' -0' rm -rf ~", "delete-home"],
+  ["chrt -o -- -0 rm -rf ~", "delete-home"],
+  ["chrt -o $'\\t0' rm -rf ~", "delete-home"],
+  ["chrt -f $PRIORITY rm -rf /", "delete-root"],
   ["taskset -c 0-3 rm -rf ~", "delete-home"],
   ["taskset 0x1 rm -rf /usr", "delete-system-directory"],
   ["caffeinate -i -t 60 rm -rf ~", "delete-home"],
@@ -567,6 +573,8 @@ const ALLOWED: Array<[command: string, on?: Platform | "posix"]> = [
   // these work on a running process and run nothing
   ["ionice -c3 -p 1234"],
   ["chrt -p 1234"],
+  ["chrt -f $PRIORITY node server.js"],
+  ["chrt -o ' 0' ls /"],
   ["taskset -pc 0 1234"],
   ["stdbuf -oL make build"],
   ["sudo --list rm -rf /"],

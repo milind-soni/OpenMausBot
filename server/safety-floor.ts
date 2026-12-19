@@ -35,6 +35,8 @@ const deleteWindowsSystem = (name: string): FloorVerdict => deleteSystem(`a Wind
 const HOME = "\uE000";
 /** Lexed marker for anything else substituted at run time; a word holding it is unknown. */
 const DYNAMIC = "\uE001";
+/** A number as strtoimax reads it, which is how chrt does: `0`, `+0`, ' -0'. An expansion may be one. */
+const PRIORITY = new RegExp(`^[ \\t\\n\\v\\f\\r]*[-+]?[0-9${DYNAMIC}]+$`);
 const MARKERS = /[\uE000\uE001]/g;
 
 const WINDOWS_VARIABLES: Record<string, string> = {
@@ -473,8 +475,8 @@ function commandIndex(words: string[], unread: () => void): number {
     if (prefix.loneDash && words[index] === "-") index++;
     if (prefix.assigns) while (index < words.length && words[index].includes("=")) index++;
     index += prefix.operands ?? 0;
-    // Older util-linux reads `+0` as a priority too, and `--` may follow it.
-    if (prefix.priority && /^\+?\d+$/.test(words[index] ?? "")) index++;
+    // `--` may follow the priority.
+    if (prefix.priority && PRIORITY.test(words[index] ?? "")) index++;
     if (prefix.priority && words[index] === "--") index++;
   }
   return -1;
