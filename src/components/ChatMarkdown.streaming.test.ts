@@ -287,6 +287,18 @@ describe("a reply's Markdown while it streams", () => {
     check();
   });
 
+  it.each(["z", "ab", "x+1"])("keeps plus bullets visible before a display of %s", async (formula) => {
+    await ensureChatKatex();
+    const list = "$$\nx\n\n+ first item\n+ second item\n\n";
+    const display = "$$\n" + formula + "\n$$";
+    for (let i = 0; i <= display.length; i++) {
+      draw(list + display.slice(0, i), true);
+      expect.soft(Array.from(host.querySelectorAll("li"), (node) => node.textContent)).toEqual(["first item", "second item"]);
+    }
+    expect(host.querySelector(".katex-display annotation")?.textContent?.trim()).toBe(formula);
+    whole(list + display);
+  });
+
   it.each([
     ["\n", "Then"],
     ["\n", "1. result"],
