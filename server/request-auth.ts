@@ -6,6 +6,8 @@ import { isIP } from "node:net";
 import { normalizeClientPlatform, type SessionClientPlatform } from "../shared/session-device.ts";
 import type { SessionEndCode } from "../shared/session-end.ts";
 
+import { parseCookies, platformBearer } from "./request-credentials.ts";
+export { parseCookies } from "./request-credentials.ts";
 import { BOT_PROFILE_PATCH_FIELDS } from "./bot-profile.ts";
 import { LICENSE_PROOF_HEADER } from "./license-proof.ts";
 import type { Scope, SessionRecord, SessionRegistry, TicketPurpose } from "./sessions.ts";
@@ -307,19 +309,6 @@ export function pairingWireFromRequest(req: IncomingMessage, platform?: unknown)
   const userAgent = userAgentHeader(req.headers["user-agent"]);
   const known = normalizeClientPlatform(platform);
   return { source: requestSource(req), userAgent, fallbackLabel: labelFromUserAgent(userAgent), ...(known ? { platform: known } : {}) };
-}
-
-export function parseCookies(header: string | undefined): Map<string, string> {
-  const out = new Map<string, string>();
-  if (!header) return out;
-  for (const part of header.split(";")) {
-    const eq = part.indexOf("=");
-    if (eq < 0) continue;
-    const name = part.slice(0, eq).trim();
-    if (!name) continue;
-    out.set(name, part.slice(eq + 1).trim());
-  }
-  return out;
 }
 
 export function bearerToken(header: string | string[] | undefined): string | undefined {
@@ -689,14 +678,17 @@ export function clientBotPatchViolation(body: unknown, ownMausBot = false, teamM
   return null;
 }
 
-/** What the owner's paired phone may change on a bot, as on their Cloud: its look, whether it is archived, its approval
- * level, backup AIs and MCP servers. Where it runs, its folder, tools and whom it answers to stay on the host. The
- * handler still refuses Custom approval moves and Auto on This computer without the warning confirmed. */
 const PAIRED_DEVICE_BOT_PATCH_FIELDS: ReadonlySet<string> = new Set([
   ...CLIENT_BOT_PATCH_FIELDS, "hidden", "approvalMode", "acknowledgeLocalAuto", "fallback", "mcpServers",
+  "cwd", "browser", "recordBrowserSteps", "xResearch", "composio", "connectorScopes", "computer", "cloudBackend",
+  "visibility", "checkWork", "memoryModel", "cacheKeepWarm", "maxThreads",
 ]);
 export function pairedDeviceBotPatchViolation(body: unknown): string | null {
   if (!body || typeof body !== "object" || Array.isArray(body)) return "body";
+  // Security: This computer hands a bot the desktop's own screen and keyboard, so it is chosen at the desktop only.
+  const { computer, cloudBackend } = body as Record<string, unknown>;
+  if (computer !== undefined && !["cloud", "vm", "browser", "off"].some(choice => choice === computer)) return "computer";
+  if (cloudBackend !== undefined && cloudBackend !== "box" && cloudBackend !== "vps") return "cloudBackend";
   return Object.keys(body).find((key) => !PAIRED_DEVICE_BOT_PATCH_FIELDS.has(key)) ?? null;
 }
 
@@ -744,12 +736,12 @@ export function memberBotCreateViolation(body: Record<string, unknown>): string 
 }
 
 /** Same for a room: name and reading state, never its folder or who answers. */
-const CLIENT_GROUP_PATCH_FIELDS = new Set(["name", "bulletin", "unread", "pinnedMessageId", "section", "turnTimeoutMinutes"]);
-export function clientGroupPatchViolation(body: unknown): string | null {
-  if (!body || typeof body !== "object" || Array.isArray(body)) return "body";
-  for (const key of Object.keys(body)) if (!CLIENT_GROUP_PATCH_FIELDS.has(key)) return key;
-  return null;
-}
+const CLIENT_GROUP_PATCH_FIELDS: ReadonlySet<string> = new Set(["name", "bulletin", "unread", "pinnedMessageId", "section", "turnTimeoutMinutes"]);
+const PAIRED_DEVICE_GROUP_PATCH_FIELDS: ReadonlySet<string> = new Set([...CLIENT_GROUP_PATCH_FIELDS, "memberIds", "defaultResponder", "turnsPerMember", "cwd"]);
+const groupPatchViolation = (body: unknown, fields: ReadonlySet<string>): string | null =>
+  !body || typeof body !== "object" || Array.isArray(body) ? "body" : Object.keys(body).find((key) => !fields.has(key)) ?? null;
+export const clientGroupPatchViolation = (body: unknown) => groupPatchViolation(body, CLIENT_GROUP_PATCH_FIELDS);
+export const pairedDeviceGroupPatchViolation = (body: unknown) => groupPatchViolation(body, PAIRED_DEVICE_GROUP_PATCH_FIELDS);
 
 export interface ResolveOptions {
   sessions: SessionRegistry;
@@ -848,6 +840,7 @@ export function hasAuthenticatedRequest(
   options: Pick<ResolveOptions, "sessions" | "cookieName" | "loopbackMutationToken" | "companionMutationToken" | "loopbackTrust" | "trustLocalBrowser">,
 ): boolean {
   const bearer = bearerToken(req.headers.authorization);
+  if (platformBearer(bearer)) return false;
   if (bearer?.startsWith("omb_sess_")) {
     const session = options.sessions.authenticate(bearer);
     return Boolean(session && !session.cookieOnly);
@@ -874,6 +867,7 @@ export function resolveRequestAuth(req: IncomingMessage, options: ResolveOptions
 
   // A presented session credential wins over the loopback rule.
   const bearer = bearerToken(req.headers.authorization);
+  if (platformBearer(bearer)) return deny(403, userError("serverError.auth.lacksScope", { scope: "client" }));
   const cookie = parseCookies(headerValue(req.headers.cookie)).get(options.cookieName);
   let purpose: TicketPurpose | null = null;
   if (path === options.streamPath) purpose = "events";

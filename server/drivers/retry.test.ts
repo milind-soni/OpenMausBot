@@ -186,6 +186,12 @@ describe("classifyError", () => {
     expect(classifyError({ text })).toEqual({ transient: false, reason: "invalid_request" });
   });
 
+  it("treats invalid_request_error and invalid_encrypted_content as terminal even with no 400 status", () => {
+    expect(classifyError({ text: "invalid_request_error: bad input" })).toEqual({ transient: false, reason: "invalid_request" });
+    expect(classifyError({ text: "The encrypted content for item rs_123 could not be verified. (invalid_encrypted_content)" })).toEqual({ transient: false, reason: "invalid_request" });
+    expect(classifyError({ text: "The encrypted content for item rs_123 could not be decrypted or parsed." })).toEqual({ transient: false, reason: "invalid_request" });
+  });
+
   it("treats a bare nonzero CLI exit as terminal", () => {
     expect(classifyError({ exitCode: 3 })).toEqual({ transient: false, reason: "terminal_exit" });
   });
