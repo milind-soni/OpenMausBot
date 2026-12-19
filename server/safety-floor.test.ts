@@ -382,6 +382,9 @@ const BLOCKED: Case[] = [
   ["echo $(case esac in a) echo;; 'esac') rm -rf ~;; esac)", "delete-home"],
   ['echo $(case esac in a) echo;; "esac") rm -rf ~;; esac)', "delete-home"],
   ["echo $(case esac in a) echo;; \\esac) rm -rf ~;; esac)", "delete-home"],
+  // an `esac` after `|` is one more pattern
+  ["echo $(case esac in a) :;; b|esac) rm -rf ~;; esac)", "delete-home"],
+  ["echo $(case esac in a|esac) rm -rf ~;; esac)", "delete-home"],
   ["x=$(rm -rf /usr)", "delete-system-directory"],
   ["dd if=/dev/zero of=/dev/disk/by-id/ata-X", "overwrite-disk"],
   ["dd if=x of=/dev/vda", "overwrite-disk"],

@@ -189,7 +189,9 @@ function lex(source: string, windows: boolean): Reading {
     let pattern = false;
     // A quoted, escaped or expanded word is never a reserved word: `'esac')` is a pattern.
     let marked = false;
-    const endsCase = () => word === "esac" && !marked && cases > 0
+    // After `|` in a pattern list the next word is one more pattern: `b|esac)`.
+    let alternative = false;
+    const endsCase = () => word === "esac" && !marked && !alternative && cases > 0
       && (command.words.length === 0 || (pattern && command.words[command.words.length - 1] === "in"));
 
     const add = (text: string) => {
@@ -217,6 +219,7 @@ function lex(source: string, windows: boolean): Reading {
       else if (next !== "read") heredocs.push({ end: word, tabs: next === "heredoc-tabs" });
       word = null;
       marked = false;
+      alternative = false;
       next = "argument";
     };
     const cut = (skip: number) => {
@@ -330,6 +333,7 @@ function lex(source: string, windows: boolean): Reading {
       else if (c === ";" || c === "|" || (c === "&" && after !== ">")) {
         bare += c;
         cut(1);
+        if (c === "|" && pattern && depth === 0) alternative = true;
       } else if (c === "(" && word !== null && !/^\s*\)/.test(source.slice(at + 1, at + 40))
         && !(command.words.length === 0 && (KEYWORDS.has(word) || word === "time"))) {
         // Inside a word `( … )` is data (`name=( … )`, `logs/(old|tmp)`), except `name()`, which defines a function,
