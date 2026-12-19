@@ -39,6 +39,7 @@ export const BOT_PROFILE_PATCH_FIELDS = [
   "voicePlaybackRate",
   "speakReplies",
   "replyStyle",
+  "contextCommand",
 ] as const;
 
 export const profilePatchSchema = z.object({
@@ -84,6 +85,10 @@ export const profilePatchSchema = z.object({
   voicePlaybackRate: z.union([z.number().refine((value): value is VoicePlaybackRate => VOICE_PLAYBACK_RATES.includes(value as VoicePlaybackRate)), z.null()]).optional(),
   speakReplies: z.boolean({ error: "speakReplies must be true or false" }).optional(),
   replyStyle: z.enum(REPLY_STYLES, { error: "replyStyle must be default or conversational" }).optional(),
+  contextCommand: z
+    .string({ error: "contextCommand must be a string" })
+    .max(4000, { error: "contextCommand must be at most 4000 characters" })
+    .optional(),
 });
 
 export type BotProfilePatchInput = z.input<typeof profilePatchSchema>;
@@ -109,6 +114,7 @@ export type BotProfilePatch = Partial<
     | "voicePlaybackRate"
     | "speakReplies"
     | "replyStyle"
+    | "contextCommand"
   >
 >;
 

@@ -562,3 +562,18 @@ language of the chat. Unsupported entries are skipped. An outdated note stays
 unchanged when its replacement fails the check. Entries that look like secrets
 are rejected with the existing secret detector. These checks also apply before
 a dream adds a fact to About me. They do not merge notes into summaries.
+
+## Context command (a bot's own context source)
+
+A bot can run its own command before each turn and hand the model extra text.
+Set `contextCommand` on the bot (Settings, Other bot settings) to a shell line.
+Before the engine sends the turn, the command runs with the person's message on
+stdin, in the bot's working folder, and its trimmed stdout (up to 8,000
+characters) goes in front of the message under a short header, the same way
+recall passages do. The command is killed after 5 seconds; an empty output, a
+failing command or a timeout adds nothing and never fails the turn. The output
+is scrubbed of secrets like any other context.
+
+This is how an external memory or knowledge-base tool (for example mee-know,
+`mee-know context "<question>"`) plugs into every engine, without a hook per
+engine.
