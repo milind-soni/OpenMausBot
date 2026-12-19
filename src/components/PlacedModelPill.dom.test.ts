@@ -209,6 +209,23 @@ describe("a My Cloud bot's model button", () => {
     expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ selection: { instanceId: "claude", model: "cloud-opus", effort: "high" } }));
   });
 
+  it("sets a thinking variant on My Cloud's OpenCode model", async () => {
+    const variantEngine = { ...engine("opencodeGo", "opencodeGo", "OpenCode", [{ id: "cloud-deepseek", label: "Cloud DeepSeek",
+      variants: [{ id: "low", label: "Low" }, { id: "high", label: "High" }] }]), capabilities: { modelVariants: true } };
+    fixture.api.mockImplementation(async (path: string) => {
+      if (path === "/api/places/cloud/models") return { instances: [structuredClone(variantEngine)] };
+      throw new Error(`unexpected ${path}`);
+    });
+    render(scout({ modelSelection: { instanceId: "opencodeGo", model: "cloud-deepseek" } }));
+    await settle();
+    await open();
+    flushSync(() => [...menu()!.querySelectorAll<HTMLButtonElement>("[data-variant-pill]")]
+      .find((button) => button.dataset.variantPill === "high")!.click());
+    expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({
+      selection: { instanceId: "opencodeGo", model: "cloud-deepseek", variant: "high" },
+    }));
+  });
+
   it("offers only the same kind of engine under Custom approvals, where another kind needs My Cloud's own confirmation", async () => {
     render(scout({ approvalMode: "custom" } as Partial<Bot>));
     await settle();
