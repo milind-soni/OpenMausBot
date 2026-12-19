@@ -94,6 +94,16 @@ export function createAutomationFolders(deps: Dependencies) {
     }
   }
 
+  function prepareFolderRemoval(person: string) {
+    pending.add(person);
+    try {
+      const marker = file(person) + ".remove";
+      if (!marked(marker, person)) writeFileAtomic(marker, person, { mode: 0o600 });
+    } catch (error) {
+      console.warn("Could not record pending automation folder removal", (error as NodeJS.ErrnoException).code);
+    }
+  }
+
   function forgetPerson(person: string) {
     if (!/^p_[\w-]+$/.test(person)) return;
     const path = file(person);
@@ -103,13 +113,8 @@ export function createAutomationFolders(deps: Dependencies) {
       rmSync(marker, { force: true });
       pending.delete(person);
     } catch (error) {
-      pending.add(person);
       console.warn("Could not remove automation folders", (error as NodeJS.ErrnoException).code);
-      try {
-        if (!marked(marker, person)) writeFileAtomic(marker, person, { mode: 0o600 });
-      } catch (failure) {
-        console.warn("Could not record pending automation folder removal", (failure as NodeJS.ErrnoException).code);
-      }
+      prepareFolderRemoval(person);
     }
   }
 
@@ -121,5 +126,5 @@ export function createAutomationFolders(deps: Dependencies) {
   } catch (error) {
     console.warn("Could not check pending automation folder removals", (error as NodeJS.ErrnoException).code);
   }
-  return { route, forgetPerson };
+  return { route, prepareFolderRemoval, forgetPerson };
 }

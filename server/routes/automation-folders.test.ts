@@ -184,3 +184,11 @@ it("isolates unreadable markers at startup and retries verification on access", 
     warning.mockRestore();
   }
 });
+
+it("removes folders on restart if a departure stopped before connection cleanup", async () => {
+  const dir = workspace();
+  const { call, folders } = fixture(dir);
+  await call(first, move);
+  folders.prepareFolderRemoval(personKey(first.session));
+  expect(await fixture(dir).call(second)).toEqual([200, { folders: {} }]);
+});
