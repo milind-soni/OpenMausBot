@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LiveFishTransport } from "../../shared/wire";
 import { t } from "./i18n";
 import { FishCall, type FishSessionOptions, startFishAgentSession } from "./live-call-fish";
-import { chooseMicrophone } from "./microphone";
+import { chooseMicrophone, chosenMicrophoneMissing } from "./microphone";
 
 // The event names `@fishaudio/agent-client` 1.0.0 accepts as `on<Event>` callbacks; it does not export them at runtime.
 const FISH_EVENTS = ["connect", "disconnect", "statusChange", "modeChange", "userTranscript", "agentResponseDelta",
@@ -92,7 +92,9 @@ describe("a Fish Audio session on the chosen microphone", () => {
   it("does not join while the chosen microphone is missing", async () => {
     chooseMicrophone("usb-mic");
     getUserMedia.mockRejectedValueOnce(Object.assign(new Error("deviceId"), { name: "OverconstrainedError" }));
-    await expect(begin()).rejects.toMatchObject({ name: "OverconstrainedError" });
+    const failure = await begin().catch((error: unknown) => error);
+    expect(failure).toMatchObject({ name: "OverconstrainedError" });
+    expect(chosenMicrophoneMissing(failure)).toBe(true);
     expect(start).not.toHaveBeenCalled();
   });
 

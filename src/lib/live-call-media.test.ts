@@ -7,7 +7,7 @@ import {
 } from "./live-call-media";
 import { ApiError } from "@/state/store";
 import { t } from "./i18n";
-import { chooseMicrophone } from "./microphone";
+import { chooseMicrophone, openMicrophone } from "./microphone";
 
 class FakeTrack { enabled = true; stopped = false; stop() { this.stopped = true; } }
 class FakeChannel {
@@ -938,7 +938,7 @@ describe("live call microphone choice", () => {
       if (path === "/api/live/call/end") return { call: { ...call, status: "ended", endReason: "hung-up" } };
       throw new Error(`unexpected ${path}`);
     });
-    const startFish = vi.fn(async () => { throw Object.assign(new Error("deviceId"), { name: "OverconstrainedError", constraint: "deviceId" }); });
+    const startFish = vi.fn(() => openMicrophone(async () => { throw Object.assign(new Error("deviceId"), { name: "OverconstrainedError", constraint: "deviceId" }); }));
     configureLiveMedia({ ...fakes(), startFish: startFish as never });
     await startLiveCall({ botId: "b1", threadId: "t1", provider: "fish" });
     expect(startFish).toHaveBeenCalledTimes(1);

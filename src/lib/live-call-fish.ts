@@ -3,7 +3,7 @@
 import type { AgentSession as SdkSession, AgentSessionCallbacks } from "@fishaudio/agent-client";
 import type { LiveFishRelayCommand, LiveFishRelayEvent, LiveFishSessionToken } from "../../shared/wire";
 import { t } from "./i18n";
-import { chosenMicrophone, microphoneAudio } from "./microphone";
+import { chosenMicrophone, openMicrophone } from "./microphone";
 
 /** The client tool the Fish agent calls to delegate; set up on the agent as a client tool with `expects_response`. */
 export const FISH_DELEGATE_TOOL = "delegate";
@@ -54,7 +54,7 @@ export const startFishAgentSession: FishSessionStarter = async ({ callbacks, ...
   // The SDK asks for its microphone only as a preference and, when that one is unplugged mid-call, moves to the
   // computer's default. The call opens exactly the chosen one itself; a track it hands over is muted when it ends,
   // never replaced.
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: microphoneAudio() });
+  const stream = await openMicrophone((audio) => navigator.mediaDevices.getUserMedia({ audio }));
   const track = stream.getAudioTracks()[0];
   let session: SdkSession | undefined;
   try {

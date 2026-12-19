@@ -8549,6 +8549,8 @@
   "voice.microphone.default": "Sistem varsayılanı",
   "voice.microphone.unnamed": "Mikrofon {n}",
   "voice.microphone.notConnected": "Seçilen mikrofon (bağlı değil)",
+  "voice.microphone.chosen": "Seçilen mikrofon",
+  "voice.microphone.listFailed": "Bu bilgisayarın mikrofonları listelenemedi.",
   "voice.microphone.showNames": "Mikrofon adlarını göster",
   "voice.microphone.missing": "Seçtiğin mikrofon bağlı değil. Onu bağla ya da Ayarlar'dan başka bir mikrofon seç, sonra tekrar dene.",
   "voice.microphone.lost": "Seçtiğin mikrofonun bağlantısı kesildi, bu yüzden arama seni duymuyor. Onu yeniden bağla ya da Ayarlar'dan başka bir mikrofon seç, sonra aramayı yeniden başlat.",

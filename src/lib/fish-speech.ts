@@ -2,7 +2,7 @@
 // the harness sends each clip to Fish Audio. It speaks the same five-method contract as window.ogb's speech bridge.
 import { api, ApiError } from "@/state/api";
 import { t } from "./i18n";
-import { chosenMicrophoneMissing, microphoneAudio } from "./microphone";
+import { chosenMicrophoneMissing, openMicrophone } from "./microphone";
 import { createScreenWake } from "./screen-wake";
 
 /** `maxMs`: the longest one manual recording runs before it is heard; call turns keep their own cap. */
@@ -199,7 +199,7 @@ export const fishSpeech: SpeechBridge = {
     let stream: MediaStream | undefined;
     let mic: Mic;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: microphoneAudio() });
+      stream = await openMicrophone((audio) => navigator.mediaDevices.getUserMedia({ audio }));
       const context = new AudioContext({ sampleRate: SAMPLE_RATE });
       mic = { stream, context, source: context.createMediaStreamSource(stream), processor: context.createScriptProcessor(FRAME_SAMPLES, 1, 1) };
     } catch (error) {

@@ -9,6 +9,8 @@ export function MicrophoneSetting() {
   const chosen = useChosenMicrophone();
   // Unknown until the first listing answers.
   const [listing, setListing] = useState<MicrophoneList | null>(null);
+  // The newest listing failed; shown only while no listing has answered yet.
+  const [listFailed, setListFailed] = useState(false);
   const [askingNames, setAskingNames] = useState(false);
   const settings = useContext(SettingsLook);
   const latest = useRef(0);
@@ -17,8 +19,12 @@ export function MicrophoneSetting() {
     const ask = ++latest.current;
     // A failed listing says nothing about which microphones are connected, so the last one stays.
     listMicrophones().then((list) => {
-      if (ask === latest.current) setListing(list);
-    }, () => {});
+      if (ask !== latest.current) return;
+      setListing(list);
+      setListFailed(false);
+    }, () => {
+      if (ask === latest.current) setListFailed(true);
+    });
   }, []);
   useEffect(() => {
     refresh();
@@ -38,17 +44,24 @@ export function MicrophoneSetting() {
         refresh();
       });
   };
+  const unavailable = !listing && listFailed;
   const missing = chosen && !microphones.some((microphone) => microphone.id === chosen);
+  const missingLabel = listing ? t("voice.microphone.notConnected") : unavailable ? t("voice.microphone.chosen") : t("home.loading");
   const picker = (
     <Select size="sm" aria-label={t("voice.microphone")} value={chosen} onChange={(event) => chooseMicrophone(event.target.value)}>
       <option value="">{t("voice.microphone.default")}</option>
       {microphones.map((microphone, index) => (
         <option key={microphone.id} value={microphone.id}>{microphone.label || t("voice.microphone.unnamed", { n: index + 1 })}</option>
       ))}
-      {missing && <option value={chosen}>{listing ? t("voice.microphone.notConnected") : t("home.loading")}</option>}
+      {missing && <option value={chosen}>{missingLabel}</option>}
     </Select>
   );
-  const names = unnamed ? (
+  const names = unavailable ? (
+    <span>
+      {t("voice.microphone.listFailed")}{" "}
+      <button type="button" onClick={refresh} className="text-accent hover:underline">{t("chat.retry")}</button>
+    </span>
+  ) : unnamed ? (
     <button type="button" disabled={askingNames} onClick={showNames} className="text-accent hover:underline disabled:opacity-60">
       {t("voice.microphone.showNames")}
     </button>

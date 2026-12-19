@@ -1298,6 +1298,8 @@
   "voice.microphone.default": "System default",
   "voice.microphone.unnamed": "Microphone {n}",
   "voice.microphone.notConnected": "Chosen microphone (not connected)",
+  "voice.microphone.chosen": "Chosen microphone",
+  "voice.microphone.listFailed": "Couldn't list this computer's microphones.",
   "voice.microphone.showNames": "Show microphone names",
   "voice.microphone.missing": "The microphone you chose isn't connected. Connect it, or choose another microphone in Settings, then try again.",
   "voice.microphone.lost": "The microphone you chose was disconnected, so the call can't hear you. Reconnect it, or choose another microphone in Settings, then start the call again.",

@@ -2810,6 +2810,8 @@
   "voice.microphone.default": "Par défaut du système",
   "voice.microphone.unnamed": "Micro {n}",
   "voice.microphone.notConnected": "Micro choisi (non connecté)",
+  "voice.microphone.chosen": "Micro choisi",
+  "voice.microphone.listFailed": "Impossible de lister les micros de cet ordinateur.",
   "voice.microphone.showNames": "Afficher les noms des micros",
   "voice.microphone.missing": "Le micro choisi n'est pas connecté. Branchez-le ou choisissez un autre micro dans Réglages, puis réessayez.",
   "voice.microphone.lost": "Le micro choisi a été déconnecté, l'appel ne vous entend donc plus. Rebranchez-le ou choisissez un autre micro dans Réglages, puis relancez l'appel.",

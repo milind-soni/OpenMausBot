@@ -7,6 +7,8 @@ export const MICROPHONE_KEY = "omb-microphone";
 const AUDIO = { echoCancellation: true, noiseSuppression: true, autoGainControl: true } as const;
 
 let sessionChoice: string | undefined;
+// Failures of requests that asked for a chosen microphone exactly and found it missing.
+const missingRequests = new WeakSet<object>();
 const listeners = new Set<() => void>();
 
 function storage(): Storage | undefined {
@@ -68,16 +70,28 @@ export function useChosenMicrophone(): string {
 
 /** What every page recording asks for: the chosen microphone exactly, so a missing one fails instead of another
  * microphone being heard in its place. */
-export function microphoneAudio(): MediaTrackConstraints {
-  const id = chosenMicrophone();
+export function microphoneAudio(id = chosenMicrophone()): MediaTrackConstraints {
   return id ? { ...AUDIO, deviceId: { exact: id } } : { ...AUDIO };
+}
+
+/** Opens a recording with microphoneAudio(). A failure is judged by the microphone this request asked for, so a choice
+ * changed in another window while it was pending doesn't change what the failure means. */
+export async function openMicrophone(open: (audio: MediaTrackConstraints) => Promise<MediaStream>): Promise<MediaStream> {
+  const id = chosenMicrophone();
+  try {
+    return await open(microphoneAudio(id));
+  } catch (error) {
+    const name = (error as { name?: unknown } | null)?.name;
+    if (id && typeof error === "object" && error !== null && (name === "OverconstrainedError" || name === "NotFoundError")) {
+      missingRequests.add(error);
+    }
+    throw error;
+  }
 }
 
 /** The chosen microphone could not be opened: it is unplugged, or this computer no longer knows it. */
 export function chosenMicrophoneMissing(error: unknown): boolean {
-  if (!chosenMicrophone()) return false;
-  const name = (error as { name?: unknown } | null)?.name;
-  return name === "OverconstrainedError" || name === "NotFoundError";
+  return typeof error === "object" && error !== null && missingRequests.has(error);
 }
 
 export type MicrophoneOption = { id: string; label: string };
@@ -87,8 +101,10 @@ export type MicrophoneList = { microphones: MicrophoneOption[]; namesHidden: boo
  * empty until the page may use the microphone; some browsers then hide the ids too, so namesHidden looks at every
  * microphone the browser reported. */
 export async function listMicrophones(): Promise<MicrophoneList> {
-  const devices = await globalThis.navigator?.mediaDevices?.enumerateDevices?.();
-  const inputs = (devices ?? []).filter((device) => device.kind === "audioinput");
+  const media = globalThis.navigator?.mediaDevices;
+  // No device information at all is not the same as no microphones.
+  if (typeof media?.enumerateDevices !== "function") throw new Error("This browser can't list microphones.");
+  const inputs = (await media.enumerateDevices()).filter((device) => device.kind === "audioinput");
   return {
     microphones: inputs
       .filter((device) => device.deviceId && device.deviceId !== "default" && device.deviceId !== "communications")

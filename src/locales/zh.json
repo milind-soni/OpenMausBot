@@ -1091,6 +1091,8 @@
   "voice.microphone.default": "系统默认",
   "voice.microphone.unnamed": "麦克风 {n}",
   "voice.microphone.notConnected": "所选麦克风（未连接）",
+  "voice.microphone.chosen": "所选麦克风",
+  "voice.microphone.listFailed": "无法列出这台电脑的麦克风。",
   "voice.microphone.showNames": "显示麦克风名称",
   "voice.microphone.missing": "你选的麦克风没有连接。请接上它，或在设置中选择其他麦克风，然后再试一次。",
   "voice.microphone.lost": "你选的麦克风已断开连接，所以通话听不到你。请重新接上，或在设置中选择其他麦克风，然后重新开始通话。",

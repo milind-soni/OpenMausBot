@@ -3454,6 +3454,8 @@
   "voice.microphone.default": "Systemstandard",
   "voice.microphone.unnamed": "Mikrofon {n}",
   "voice.microphone.notConnected": "Gewähltes Mikrofon (nicht verbunden)",
+  "voice.microphone.chosen": "Gewähltes Mikrofon",
+  "voice.microphone.listFailed": "Die Mikrofone dieses Computers konnten nicht aufgelistet werden.",
   "voice.microphone.showNames": "Mikrofonnamen anzeigen",
   "voice.microphone.missing": "Das gewählte Mikrofon ist nicht verbunden. Schließe es an oder wähle in den Einstellungen ein anderes Mikrofon und versuche es dann erneut.",
   "voice.microphone.lost": "Das gewählte Mikrofon wurde getrennt, daher hört dich der Anruf nicht. Schließe es wieder an oder wähle in den Einstellungen ein anderes Mikrofon und starte den Anruf dann neu.",

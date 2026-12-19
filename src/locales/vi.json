@@ -5109,6 +5109,8 @@
   "voice.microphone.default": "Mặc định hệ thống",
   "voice.microphone.unnamed": "Micrô {n}",
   "voice.microphone.notConnected": "Micrô đã chọn (chưa kết nối)",
+  "voice.microphone.chosen": "Micrô đã chọn",
+  "voice.microphone.listFailed": "Không thể liệt kê micrô của máy tính này.",
   "voice.microphone.showNames": "Hiện tên micrô",
   "voice.microphone.missing": "Micrô bạn chọn chưa được kết nối. Hãy cắm vào hoặc chọn micrô khác trong Cài đặt, rồi thử lại.",
   "voice.microphone.lost": "Micrô bạn chọn đã bị ngắt kết nối nên cuộc gọi không nghe được bạn. Hãy cắm lại hoặc chọn micrô khác trong Cài đặt, rồi bắt đầu lại cuộc gọi.",

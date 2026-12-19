@@ -12,7 +12,7 @@ import { callVoice } from "./live-call-voice";
 import { spokenReplyStream } from "./spoken-reply-stream";
 import { listenLiveFrames } from "./live-events";
 import { t } from "./i18n";
-import { chosenMicrophoneMissing, microphoneAudio } from "./microphone";
+import { chosenMicrophoneMissing, openMicrophone } from "./microphone";
 
 export type LiveMediaPhase = "idle" | "starting" | "live" | "ending" | "ended" | "failed";
 
@@ -215,7 +215,7 @@ export async function startLiveCall(target: { botId: string; threadId: string; p
   startCall(target.botId);
   try {
     if (target.provider === "fish" || target.provider === "gemini" || target.provider === "elevenlabs") return await startFishCall(target, mine);
-    const stream = await deps.getUserMedia({ audio: microphoneAudio() });
+    const stream = await openMicrophone((audio) => deps.getUserMedia({ audio }));
     if (mine !== generation) return void stream.getTracks().forEach((track) => track.stop());
     microphone = stream;
     for (const track of stream.getAudioTracks()) track.enabled = !state.muted;

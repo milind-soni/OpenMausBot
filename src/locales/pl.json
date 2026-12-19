@@ -743,6 +743,8 @@
   "voice.microphone.default": "Domyślny systemu",
   "voice.microphone.unnamed": "Mikrofon {n}",
   "voice.microphone.notConnected": "Wybrany mikrofon (niepodłączony)",
+  "voice.microphone.chosen": "Wybrany mikrofon",
+  "voice.microphone.listFailed": "Nie udało się wyświetlić listy mikrofonów tego komputera.",
   "voice.microphone.showNames": "Pokaż nazwy mikrofonów",
   "voice.microphone.missing": "Wybrany mikrofon nie jest podłączony. Podłącz go albo wybierz inny mikrofon w Ustawieniach i spróbuj ponownie.",
   "voice.microphone.lost": "Wybrany mikrofon został odłączony, więc rozmowa cię nie słyszy. Podłącz go ponownie albo wybierz inny mikrofon w Ustawieniach i rozpocznij rozmowę od nowa.",

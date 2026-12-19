@@ -5781,6 +5781,8 @@
   "voice.microphone.default": "Predeterminado del sistema",
   "voice.microphone.unnamed": "Micrófono {n}",
   "voice.microphone.notConnected": "Micrófono elegido (no conectado)",
+  "voice.microphone.chosen": "Micrófono elegido",
+  "voice.microphone.listFailed": "No se pudieron listar los micrófonos de este equipo.",
   "voice.microphone.showNames": "Mostrar nombres de micrófonos",
   "voice.microphone.missing": "El micrófono que elegiste no está conectado. Conéctalo o elige otro micrófono en Ajustes y vuelve a intentarlo.",
   "voice.microphone.lost": "El micrófono que elegiste se desconectó, así que la llamada no te oye. Vuelve a conectarlo o elige otro micrófono en Ajustes y empieza la llamada de nuevo.",
