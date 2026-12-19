@@ -278,8 +278,19 @@ describe("messageFileOutsideWorkspace", () => {
       .mockImplementationOnce(async () => opened()));
     const message = { threadId: "t", messageId: "m" };
     try {
-      await expect(messageFileOutsideWorkspace("C:\\outside\\a.js", message, new AbortController().signal)).resolves.toBe(true);
-      await expect(messageFileOutsideWorkspace("inside/a.js", message, new AbortController().signal)).resolves.toBe(false);
+      await expect(messageFileOutsideWorkspace("C:\\outside\\a.js", message, new AbortController().signal)).resolves.toEqual({ outside: true, canOpenOutside: false });
+      await expect(messageFileOutsideWorkspace("inside/a.js", message, new AbortController().signal)).resolves.toEqual({ outside: false, canOpenOutside: false });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("messageFileOutsideWorkspace on a file the owner may open by itself", () => {
+  it("passes on the route's canOpenOutside", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ code: "outside_workspace", canOpenOutside: true }), { status: 403, headers: { "content-type": "application/json" } })));
+    try {
+      await expect(messageFileOutsideWorkspace("H:\\project\\board.png", { threadId: "t", messageId: "m" }, new AbortController().signal)).resolves.toEqual({ outside: true, canOpenOutside: true });
     } finally {
       vi.unstubAllGlobals();
     }
