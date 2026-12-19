@@ -1,3 +1,4 @@
+import { sameEngineEntry } from "../engine-entry.ts";
 import { agentEndpointAddress, discoverAgentEndpointModels, hasExplicitModel, isGatewayEndpoint } from "../agent-endpoint-models.ts";
 import { codexEndpointSchema, codexEndpointUpdateSchema, newCodexEndpoint, updateCodexEndpoint, withCodexEndpointInfo, isCodexEndpoint } from "../codex-endpoints.ts";
 import { userError, userErrorFields } from "../user-errors.ts";
@@ -18,6 +19,7 @@ import {
   claudeEndpointUpdateSchema,
   newClaudeEndpoint,
   isClaudeEndpoint,
+  refreshClaudeGateway,
   updateClaudeEndpoint,
   withClaudeEndpointInfo,
 } from "../claude-endpoints.ts";
@@ -66,6 +68,7 @@ export interface InstanceRouteDeps {
   providerAuthSessions: Pick<ProviderAuthSessions, "status" | "start" | "revokeOwner" | "signOut" | "complete" | "cancel">;
   hostedModels: boolean;
   providerConfigBusy: BusyFlag;
+  runningEngine?(instanceId: string): boolean;
   providerInstancesChanging: Pick<Set<string>, "add" | "delete">;
   describeInstances(): Promise<unknown>;
   persistProviderInstance(instanceId: string, instances: InstanceConfigMap): Promise<void>;
@@ -147,6 +150,8 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
     const more = threads.length > 5 ? ` and ${threads.length - 5} more` : "";
     return `These conversations are set to this ${action === "removing" ? "account" : "provider"}: ${threads.slice(0, 5).join(", ")}${more}. Pick another model in them first, then try ${action} it again.`;
   };
+  const refreshEndpoint = (entry: InstanceConfigMap[string]) =>
+    isClaudeEndpoint(entry) ? refreshClaudeGateway(entry) : discoverAgentEndpointModels(entry);
   const busyProviderSelections = () => busySelections({ store, threadBusy, botForThread, activeGroupTurnForBot }).map(({ selection }) => selection);
   /** After the app installed its own copy of an engine whose CLI found a copy that does not start: point the engine at the
    * app's copy, as Set CLI would. Not while provider settings are changing or a bot is using the engine. */
@@ -293,7 +298,7 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
       providerConfigBusy.set(true);
       try {
         const { instanceId, instances } = (codex ? newCodexEndpoint : newClaudeEndpoint)(cfg, parsed.data);
-        if (!parsed.data.model) await discoverAgentEndpointModels(instances[instanceId]);
+        if (!parsed.data.model) await refreshEndpoint(instances[instanceId]);
         await persistProviderInstance(instanceId, instances);
         return json(res, 201, { instanceId, instances: await describeInstances() });
       } catch (error) {
@@ -325,7 +330,7 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
         if (addressChanged && fromPairedDevice(req, auth) && !phoneMayName(agentEndpointAddress(instances[instanceId]))) {
           return json(res, 403, { error: PAIRED_DEVICE_REFUSAL.address });
         }
-        if (!parsed.data.model && !hasExplicitModel(previous) && (parsed.data.token !== undefined || addressChanged)) await discoverAgentEndpointModels(instances[instanceId]);
+        if (!parsed.data.model && !hasExplicitModel(previous) && (parsed.data.token !== undefined || addressChanged)) await refreshEndpoint(instances[instanceId]);
         await persistProviderInstance(instanceId, instances);
         return json(res, 200, { instances: await describeInstances() });
       } catch (error) {
@@ -451,13 +456,21 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
         }
         if (action === "refresh-models") {
           const endpoint = persistableInstanceConfigs(cfg)[instanceId];
-          if (endpoint && (isClaudeEndpoint(endpoint) || isCodexEndpoint(endpoint)) && isGatewayEndpoint(endpoint) && !hasExplicitModel(endpoint)) {
+          if (endpoint && (isClaudeEndpoint(endpoint) || isCodexEndpoint(endpoint)) && isGatewayEndpoint(endpoint)
+            && (!hasExplicitModel(endpoint) || (isClaudeEndpoint(endpoint) && url.searchParams.get("discover") === "1"))) {
             if (providerConfigBusy.get()) return json(res, 409, { error: "provider settings are already being updated" });
             providerConfigBusy.set(true);
             try {
               const instances = persistableInstanceConfigs(cfg);
-              await discoverAgentEndpointModels(instances[instanceId]);
-              await persistProviderInstance(instanceId, instances);
+              await refreshEndpoint(instances[instanceId]);
+              if (!sameEngineEntry(endpoint, instances[instanceId])) {
+                if (deps.runningEngine?.(instanceId) || busyProviderSelections().some((selection) => selection.instanceId === instanceId)) {
+                  return json(res, 409, { error: "Wait for bots using this endpoint to finish before changing its settings." });
+                }
+                providerInstancesChanging.add(instanceId);
+                try { await persistProviderInstance(instanceId, instances); }
+                finally { providerInstancesChanging.delete(instanceId); }
+              }
             } finally { providerConfigBusy.set(false); }
           }
           if (!(await registry.refreshModels(instanceId))) return json(res, 404, { error: "unknown instance" });
