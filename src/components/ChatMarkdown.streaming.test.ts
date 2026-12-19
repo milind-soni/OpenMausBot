@@ -292,6 +292,9 @@ describe("a reply's Markdown while it streams", () => {
     ["first item", "second item", "ab"],
     ["first item", "second item", "x+1"],
     ["sign in", "log in", "z"],
+    ["sign in", "sign up", "z"],
+    ["查看 账号", "查看 余额", "z"],
+    ["Go up", "Go in", "z"],
     ["登录 账号", "查看 余额", "z"],
     ["keep it", "send it", "z"],
   ])("keeps + %s and + %s visible before a display of %s", async (first, second, formula) => {
@@ -324,6 +327,19 @@ describe("a reply's Markdown while it streams", () => {
         expect.soft(math, next.slice(0, i)).toBe("a + abc xy + abc uv");
       }
       whole(prefix + next);
+    }
+  });
+
+  it.each(["\n", "\r\n"])("shows a closed sum of different products before x+1 with %j", async (eol) => {
+    await ensureChatKatex();
+    const list = ["$$", "a", "", "+ ab xy", "+ cd uv"].join(eol);
+    for (const gap of [eol, eol + eol]) {
+      draw(list, true);
+      const prefix = list + eol + eol + "$$" + gap;
+      for (const tail of ["x", "x+", "x+1"]) draw(prefix + tail, true);
+      expect.soft(host.querySelector("li")).toBeNull();
+      expect.soft(host.querySelector(".katex-display annotation")?.textContent?.trim().replace(/\s+/g, " ")).toBe("a + ab xy + cd uv");
+      whole(prefix + "x+1");
     }
   });
 
