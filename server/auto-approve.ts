@@ -5,7 +5,7 @@
 
 import { supportsApprovalMode, type ApprovalMode } from "../shared/approval-mode.ts";
 import { failedTurnTool, type FailedTurnTool } from "../shared/failed-turn.ts";
-import { effectiveToolName, isOutboundTool } from "../shared/outbound.ts";
+import { effectiveToolName, isOutboundMcpTool, isOutboundTool } from "../shared/outbound.ts";
 import type { ProviderAdapter, RequestOutcome } from "./contracts.ts";
 
 /** An expired ask must never become a fresh Allow/Deny card. */
@@ -126,9 +126,10 @@ export function autoVerdict(
     /** The tool name the request resolved to against the mountable MCP servers (`providerRequestTool`); decides the
      * ask-a-person guard for a flattened or summary-resolved name whose `_`-separated tail only looks like one. */
     resolvedMcpTool?: string;
-    /** The resolved tool's `mcp__<server>__<tool>` identity; outbound status is decided on it, since the flat report's
-     * own tokens start with the server's second `_`-part, which can pass for a read verb and hide a send. */
-    resolvedMcpName?: string;
+    /** The server the request resolved to; with `resolvedMcpTool`, outbound status is decided on that pair rather
+     * than a rebuilt `mcp__<server>__<tool>` string, whose `__` split would re-derive a false boundary when the
+     * server name itself contains `__` — the flat report's own tokens can pass for a read verb and hide a send. */
+    resolvedMcpServer?: string;
   },
 ): AutoVerdict {
   if (asksAPerson(tool, context?.summary, context?.resolvedMcpTool)) {
@@ -137,7 +138,9 @@ export function autoVerdict(
   // Full's promise is literal, sandbox widening included; entering Full is consent-gated by the bot PATCH endpoint.
   if (mode === "full") return { approve: `approved ${tool} (full access)`, source: "full-access" };
   if (context?.requiresExplicitApproval) return { approve: null, source: "explicit-approval-block" };
-  if (isOutboundTool(context?.resolvedMcpName ?? tool, context?.summary)) return { approve: null, source: "outbound-guard" };
+  if (context?.resolvedMcpServer !== undefined && context?.resolvedMcpTool !== undefined
+    ? isOutboundMcpTool(context.resolvedMcpServer, context.resolvedMcpTool)
+    : isOutboundTool(tool, context?.summary)) return { approve: null, source: "outbound-guard" };
   if (context?.commandAllowed) return { approve: `approved ${tool} (saved command)`, source: "command-allowlist" };
   if (context?.toolAllowed) return { approve: `approved ${tool} (always allowed)`, source: "tool-allowlist" };
   if (context?.ownFilesRead) return { approve: `approved ${tool} (its own files)`, source: "own-files" };

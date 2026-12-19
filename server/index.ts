@@ -50,7 +50,7 @@ import { RoomMemberLock } from "./room-member-lock.ts";
 import { approvalHeldNote, approvalHeldReason, approvalModeForOrigin, asksAPerson, autoVerdict, deliverFullAccessApproval, undeliveredApprovalTool } from "./auto-approve.ts"; import { carriedUploads, readsOwnFiles } from "./own-file-reads.ts"; import { boxUploadsDir } from "./bot-box/plan.ts"; import { recordHeldReason, withHeldReason } from "./routine-held-reasons.ts";
 import { bindSafetyFloor, denyAtSafetyFloor, heldAtSafetyFloor, safetyFloorOn } from "./safety-floor-gate.ts"; import { bindPrivacy, carriedOptOut, currentPrivacy, usageDataOn } from "./privacy.ts";
 import { CommandAllowlistStore, commandAllowlistCandidate, rememberCommandRefusal } from "./command-allowlist.ts";
-import { providerRequestTool, providerResolvedToolAllowKey, providerToolConfig, savedToolGrant } from "./provider-tool-allow.ts";
+import { providerRequestTool, providerResolvedToolAllowKey, providerToolConfig, savedToolGrant } from "./provider-tool-allow.ts"; import { turnMountedMcp } from "./turn-mounted-mcp.ts";
 import type { CommandAllowlistCandidate, CommandAllowlistResponse } from "../shared/command-allowlist.ts";
 import { claudeAccountInfo } from "./claude-accounts.ts";
 import {
@@ -5058,6 +5058,7 @@ bus.subscribe((event: RuntimeEvent) => {
   if (shouldIgnoreProviderEvent(event)) return;
   if (event.type === "turn.completed" || event.type === "session.exited") {
     runningTurnEngines.delete(event.threadId);
+    turnMountedMcp.release(event.threadId);
     const rows = endMemoryTurn(event.threadId);
     if (rows.length && (store.botByThread(event.threadId) || store.groupByThread(event.threadId))) {
       memoryRowsByThread.set(event.threadId, rows);
@@ -6449,10 +6450,13 @@ bus.subscribe((event: RuntimeEvent) => {
       // Bound to provider and server config, so a switch or edit invalidates the grant; a built-in bridge is named, never its turn token, and a local-computer ask is never remembered.
       const providerInstanceId = asker ? event.providerInstanceId ?? asker.modelSelection.instanceId : "";
       const engineMcp = permission && asker ? engineMcpServers(asker) : {};
-      // A flat name resolves against every server this bot's turns can mount — the grant list omits member-personal and
-      // lent servers, and a report attributed to the shorter prefix it only shares would spend another tool's grant.
+      // A flat name resolves against every server this turn mounted — the grant list omits member-personal and lent
+      // servers, and a report attributed to the shorter prefix it only shares would spend another tool's grant. A
+      // server removed mid-turn still resolves the reports it emits; a turn this process never mounted falls back
+      // to the live mountable list, and a resolved name's saved grant still checks today's config.
+      const mountedNow = permission && asker ? turnMountedMcp.resolve(event.threadId, [...mcpServersHost.given(asker), ...lentMcp.given(asker)]) : undefined;
       const providerTool = permission && asker && event.requestId && !event.requiresExplicitApproval && !guestDriven && !linkHeld && event.approvalScope !== "local-computer"
-        ? providerRequestTool(event.tool, event.summary, Object.fromEntries([...mcpServersHost.given(asker), ...lentMcp.given(asker)].map((name) => [name, null])))
+        ? providerRequestTool(event.tool, event.summary, Object.fromEntries((mountedNow ?? []).map((name) => [name, null])))
         : null;
       const configuredMcp = providerTool && asker ? providerToolConfig(providerTool.server, engineMcp, event.provider) : undefined;
       const toolAllowKey = configuredMcp === undefined ? null : providerResolvedToolAllowKey(providerInstanceId, providerTool, configuredMcp);
@@ -6460,7 +6464,7 @@ bus.subscribe((event: RuntimeEvent) => {
         ? heldAtSafetyFloor(event, autoVerdict(effectiveApprovalMode, event.tool, {
           requiresExplicitApproval: event.requiresExplicitApproval,
           commandAllowed: Boolean(command && commandAllowlist.matches(asker.id, command)),
-          summary: event.summary, resolvedMcpTool: providerTool?.tool, resolvedMcpName: providerTool ? `mcp__${providerTool.server}__${providerTool.tool}` : undefined, toolAllowed: savedToolGrant(toolAllowKey, asker.alwaysAllow, store.bot(asker.id)?.alwaysAllow), ownFilesRead: !guestDriven && !linkHeld && readsOwnFiles(DATA_DIR, asker.id, event, !event.reads?.length && !event.command ? undefined : carriedUploads(conversationAttachments(store.messagesFor(event.threadId)).map((file) => file.path), ATTACHMENTS_DIR, [boxUploadsDir(DATA_DIR, asker.id, event.threadId)])), // never in a guest's turn: the folder holds its owner's memory
+          summary: event.summary, resolvedMcpTool: providerTool?.tool, resolvedMcpServer: providerTool?.server, toolAllowed: savedToolGrant(toolAllowKey, asker.alwaysAllow, store.bot(asker.id)?.alwaysAllow), ownFilesRead: !guestDriven && !linkHeld && readsOwnFiles(DATA_DIR, asker.id, event, !event.reads?.length && !event.command ? undefined : carriedUploads(conversationAttachments(store.messagesFor(event.threadId)).map((file) => file.path), ATTACHMENTS_DIR, [boxUploadsDir(DATA_DIR, asker.id, event.threadId)])), // never in a guest's turn: the folder holds its owner's memory
         }))
         : null;
       // Claude accepts --permission-mode auto for any model but silently starts in Manual where auto is unavailable (Haiku 4.5, Sonnet 4.5, an org that disabled it).
@@ -7779,6 +7783,7 @@ async function beginTurn(
         attachCustomMcp(integrations, { ...custom, ...lentMcp.mounts(bot, { botId: bot.id, threadId, generation: dispatchClaimId }) }, cfg, { botId: bot.id, threadId }, teamConnections.mcpServerApps(bot, { servers: custom, bridged: Boolean(integrations.composio), blocked: (slug) => managedPolicy.appsConnectRefusal([slug]) }));
         if (Object.keys(custom).length) Object.assign(integrations, chatAppsMcp.turnMounts(custom, bot.toolScope));
       }
+      turnMountedMcp.record(threadId, Object.keys(integrations.custom ?? {}));
       if (!directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId)) throw new DirectTurnSetupCancelled("turn stopped while its tools were prepared"); const worksInWorkspace = supportsWorkspaceFiles(instance.driverKind);
       if (worksInWorkspace) {
         ensureWorkspace(bot.id, appLanguage());
@@ -8383,6 +8388,7 @@ async function beginTurn(
       releaseTurnResources(resourceOwner);
       if (ownsLatestGeneration) {
         runningTurnEngines.delete(threadId);
+        turnMountedMcp.release(threadId);
         endMemoryTurn(threadId);
         clearTurnDigestState(threadId);
         releaseLocalVmThread(threadId);
@@ -9631,6 +9637,7 @@ async function runClaimedGroupMemberTurn(
   if (instance.adapter.capabilities.customMcp === true) {
     const custom = { ...await mcpServersHost.prepare(bot).then(async () => { const mcp = await teamConnections.turnMcp(bot, threadId, internalGeneration); if (lentMcp.elsewhere(bot)) await lendingMemory?.prime(bot.id); return mcp; }), ...lentMcp.mounts(bot, { botId: bot.id, threadId, generation: internalGeneration }) }; attachCustomMcp(integrations, custom, cfg, { botId: bot.id, threadId }, teamConnections.mcpServerApps(bot, { servers: custom, bridged: Boolean(integrations.composio), blocked: (slug) => managedPolicy.appsConnectRefusal([slug]) })); Object.assign(integrations, chatAppsMcp.turnMounts(custom, bot.toolScope));
   }
+  turnMountedMcp.record(threadId, Object.keys(integrations.custom ?? {}));
   // An interrupt during connected-app setup must still stop the queued room operation before it starts a process.
   if (isCancelled?.()) return false;
   // Re-check right before the synchronous claim, so one bot can never own two provider processes.
@@ -11787,6 +11794,7 @@ async function reloadProviders(before: Record<string, unknown>) {
       closeOpenApprovals(threadId);
       directTurnBots.delete(threadId);
       runningTurnEngines.delete(threadId);
+      turnMountedMcp.release(threadId);
       routines?.failThread(threadId, "Provider settings changed while this thread was running", { stopReason: "interrupted" });
       if (store.taskByThread(botId, threadId)) {
         store.appendMessage(threadId, {
@@ -11805,6 +11813,7 @@ async function reloadProviders(before: Record<string, unknown>) {
       closeOpenApprovals(threadId);
       if (groupSpeakers.get(threadId) !== speaker) continue;
       runningTurnEngines.delete(threadId);
+      turnMountedMcp.release(threadId);
       groupSpeakers.delete(threadId);
       const group = store.groupByThread(threadId);
       if (group) store.patchGroup(group.id, { busyBotId: activeGroupSpeaker(group.id)?.botId ?? null });

@@ -226,14 +226,27 @@ describe("tools that ask a person", () => {
     // The flat report's second token is the server's own "get": read-parsing it would hide send_message, so a saved
     // grant — which the resolved key now also refuses — must not auto-approve the call below Full.
     for (const mode of ["ask", "edits", "auto", "custom"] as const) {
-      expect(autoVerdict(mode, "mcp_mail_get_send_message", { resolvedMcpName: "mcp__mail_get__send_message", toolAllowed: true }), mode)
+      expect(autoVerdict(mode, "mcp_mail_get_send_message", { resolvedMcpServer: "mail_get", resolvedMcpTool: "send_message", toolAllowed: true }), mode)
         .toEqual({ approve: null, source: "outbound-guard" });
     }
-    expect(autoVerdict("full", "mcp_mail_get_send_message", { resolvedMcpName: "mcp__mail_get__send_message", toolAllowed: true }).source)
+    expect(autoVerdict("full", "mcp_mail_get_send_message", { resolvedMcpServer: "mail_get", resolvedMcpTool: "send_message", toolAllowed: true }).source)
       .toBe("full-access");
     // The same resolved name that is a read still answers a saved grant.
-    expect(autoVerdict("auto", "mcp_mail_get_read_inbox", { resolvedMcpName: "mcp__mail_get__read_inbox", toolAllowed: true }))
+    expect(autoVerdict("auto", "mcp_mail_get_read_inbox", { resolvedMcpServer: "mail_get", resolvedMcpTool: "read_inbox", toolAllowed: true }))
       .toEqual({ approve: "approved mcp_mail_get_read_inbox (always allowed)", source: "tool-allowlist" });
+  });
+
+  it("decides outbound status on the resolved server and tool, not a rebuilt name a `__` server breaks", () => {
+    // `mail__get` is a legal server name: a rebuilt mcp__mail__get__send_message reads get_send_message as the
+    // action, and its leading GET passes for a read verb — hiding the send the resolved pair still names.
+    for (const mode of ["ask", "edits", "auto", "custom"] as const) {
+      expect(autoVerdict(mode, "mcp_mail__get_send_message", { resolvedMcpServer: "mail__get", resolvedMcpTool: "send_message", toolAllowed: true }), mode)
+        .toEqual({ approve: null, source: "outbound-guard" });
+    }
+    expect(autoVerdict("full", "mcp_mail__get_send_message", { resolvedMcpServer: "mail__get", resolvedMcpTool: "send_message", toolAllowed: true }).source)
+      .toBe("full-access");
+    expect(autoVerdict("auto", "mcp_mail__get_read_inbox", { resolvedMcpServer: "mail__get", resolvedMcpTool: "read_inbox", toolAllowed: true }))
+      .toEqual({ approve: "approved mcp_mail__get_read_inbox (always allowed)", source: "tool-allowlist" });
   });
 
   it("still answers an ordinary tool under Full access", () => {

@@ -1,7 +1,7 @@
 // The grant key binds approval to the instance, the exact MCP server/tool and that server's config, so editing the server invalidates it.
 import { createHash } from "node:crypto";
 
-import { effectiveToolName, isOutboundTool } from "../shared/outbound.ts";
+import { effectiveToolName, isOutboundMcpTool } from "../shared/outbound.ts";
 
 /** The app's own bridges: their launch carries a token for one turn, so a grant names the bridge instead. */
 const BUILTIN_SERVERS: ReadonlySet<string> = new Set(["composio", "own_apps", "agents", "browser", "data", "device", "email", "icloudcalendar", "dweb"]);
@@ -54,15 +54,16 @@ export function providerRequestTool(
   return { server, tool: rest.slice(server.length + 1) };
 }
 
-/** The durable key a resolved tool's `mcp__<server>__<tool>` identity gets; null for a send, a computer or phone tool,
- * or no server config. Outbound status is decided on the resolved name, never the flat report: its own tokens start
- * with the server's second `_`-part, which can pass for a read verb and hide a send. */
+/** The durable key a resolved tool's `<server>/<tool>` identity gets; null for a send, a computer or phone tool,
+ * or no server config. Outbound status is decided on the resolved pair, never the flat report: its own tokens start
+ * with the server's second `_`-part, which can pass for a read verb and hide a send — and rebuilding an
+ * `mcp__<server>__<tool>` string would re-split a `__` inside the server name into the action. */
 export function providerResolvedToolAllowKey(
   providerInstanceId: string,
   parsed: ProviderMcpTool | null,
   serverConfig: unknown,
 ): string | null {
-  if (!parsed || !providerInstanceId || serverConfig === undefined || isOutboundTool(`mcp__${parsed.server}__${parsed.tool}`)) return null;
+  if (!parsed || !providerInstanceId || serverConfig === undefined || isOutboundMcpTool(parsed.server, parsed.tool)) return null;
   if (CONTROLS_A_DEVICE.has(parsed.server) || CONTROL_TOOLS.has(`${parsed.server}:${parsed.tool}`)) return null;
   const fingerprint = createHash("sha256").update(JSON.stringify(serverConfig)).digest("hex").slice(0, 16);
   return `provider-tool:${providerInstanceId}:${parsed.server}:${parsed.tool}:${fingerprint}`;

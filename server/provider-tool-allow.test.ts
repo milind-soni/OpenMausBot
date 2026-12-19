@@ -81,6 +81,19 @@ describe("provider MCP tool grants", () => {
     expect(providerResolvedToolAllowKey("claude", read, config)).toMatch(/^provider-tool:claude:mail_get:read_inbox:/);
   });
 
+  it("decides a send on the resolved server and tool, never a re-split of their mcp__ name", () => {
+    const config = { url: "https://mail.example/mcp" };
+    // `mail__get` is a legal server name (the registry's MCP_NAME allows `__`): rebuilding
+    // `mcp__mail__get__send_message` and re-splitting on `__` would read `get_send_message` as the
+    // action and pass its leading GET for a read verb.
+    const send = providerRequestTool("mcp_mail__get_send_message", undefined, { "mail__get": config });
+    expect(send).toEqual({ server: "mail__get", tool: "send_message" });
+    expect(providerResolvedToolAllowKey("claude", send, config)).toBeNull();
+    const read = providerRequestTool("mcp_mail__get_read_inbox", undefined, { "mail__get": config });
+    expect(read).toEqual({ server: "mail__get", tool: "read_inbox" });
+    expect(providerResolvedToolAllowKey("claude", read, config)).toMatch(/^provider-tool:claude:mail__get:read_inbox:/);
+  });
+
   it("refuses a flat name a member-personal server and a shorter team prefix both fit", () => {
     const servers = { personal: { url: "https://team.example/mcp" }, personal_notion: { url: "https://notion.example/mcp" } };
     expect(providerRequestTool("mcp_personal_notion_search_docs", undefined, servers)).toBeNull();
