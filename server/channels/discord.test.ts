@@ -30,7 +30,7 @@ beforeEach(async () => {
   fake = await startFakeDiscord({
     [TOKEN_A]: BOT_A,
     [TOKEN_B]: BOT_B,
-  }, { heartbeatIntervalMs: 20 });
+  }, { heartbeatIntervalMs: 250 });
   dir = mkdtempSync(join(tmpdir(), "omb-discord-"));
 });
 
