@@ -11,7 +11,7 @@ import { engineLimitFromUsage, LimitResetClock } from "./limit-resets.ts";
 const at = "2026-12-17T06:00:00.000Z";
 const account: PlanAccount = { id: "personal", name: "Personal", driver: "grok", environment: {} };
 const secret = "usage-fixture-private";
-const credentials = { read: vi.fn(async () => ({ token: secret, accountId: null, expired: false })) };
+const cli = vi.fn(async () => ({ rate_limits_available: true, rate_limits: { five_hour: { utilization: 17 } } }));
 const fetch = vi.fn(async () => { throw new Error("unexpected network read"); });
 // grok-build's own sample for the reply (crates/codegen/xai-grok-shell/src/extensions/billing.rs tests), with the
 // subscription_tier its handler adds beside `config`.
@@ -25,7 +25,7 @@ const BILLING = {
   },
   subscription_tier: "SuperGrok Heavy",
 };
-const read = async (body: unknown) => (await fetchPlanUsage([account], { grok: async () => body, credentials, fetch })).providers;
+const read = async (body: unknown) => (await fetchPlanUsage([account], { grok: async () => body, cli, fetch })).providers;
 
 afterEach(() => {
   clearPlanUsageCache();
@@ -58,7 +58,7 @@ describe("Grok plan usage", () => {
       fiveHour: { available: false, usedPercent: null, remainingPercent: null, resetsAt: null },
     }]);
     expect(engineLimitFromUsage(rows[0]!)).toBeNull();
-    expect(credentials.read).not.toHaveBeenCalled();
+    expect(cli).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
   });
 
@@ -83,10 +83,20 @@ describe("Grok plan usage", () => {
       { config: { creditUsagePercent: Number.NaN, currentPeriod: weekly } }]) {
       expect(await read(body)).toEqual([]);
     }
-    const report = await fetchPlanUsage([account], { grok: async () => { throw new Error(secret); }, credentials, fetch });
+    const report = await fetchPlanUsage([account], { grok: async () => { throw new Error(secret); }, cli, fetch });
     expect(report.providers).toMatchObject([{ ok: false, error: expect.stringContaining("Try again") }]);
     expect(JSON.stringify(report)).not.toContain(secret);
     expect(await read(null)).toMatchObject([{ ok: false }]);
+  });
+
+  it("never launches Grok for a background check or lets it suppress a foreground read", async () => {
+    const grok = vi.fn(async () => BILLING);
+    const input = { accounts: [account], grok, waitForGrok: true };
+    const background = await loadPlanUsage({ ...input, background: true });
+    expect(grok).not.toHaveBeenCalled();
+    expect(background.providers).toEqual([]);
+    expect((await loadPlanUsage(input)).providers[0]?.weekly.usedPercent).toBe(42.5);
+    expect(grok).toHaveBeenCalledTimes(1);
   });
 
   it("returns a Grok-only primary report before queued agents finish", async () => {
@@ -94,7 +104,7 @@ describe("Grok plan usage", () => {
     const pending = new Promise(resolve => { finish = resolve; });
     const accounts = [account, { ...account, id: "two" }];
     const grok = vi.fn(async () => pending);
-    const input = { accounts, grok, credentials, fetch };
+    const input = { accounts, grok, cli, fetch };
     try {
       const first = await loadPlanUsage(input);
       expect(first.grokPending).toBe(true);
@@ -115,14 +125,14 @@ describe("Grok plan usage", () => {
     const grok = vi.fn(async () => { started(); return pending; });
     let current = true;
     const accounts = [account, { ...account, id: "second" }].map(item => ({ ...item, stillCurrent: () => current }));
-    const result = loadPlanUsage({ accounts, grok, credentials, fetch, waitForGrok: true });
+    const result = loadPlanUsage({ accounts, grok, cli, fetch, waitForGrok: true });
     await ready;
     current = false;
     finish(BILLING);
     expect((await result).providers).toEqual([]);
     expect(grok).toHaveBeenCalledTimes(1);
     current = true;
-    await loadPlanUsage({ accounts, grok, credentials, fetch, waitForGrok: true });
+    await loadPlanUsage({ accounts, grok, cli, fetch, waitForGrok: true });
     expect(grok).toHaveBeenCalledTimes(3);
   });
 
@@ -130,11 +140,11 @@ describe("Grok plan usage", () => {
     let finish!: (value: unknown) => void;
     const pending = new Promise((resolve) => { finish = resolve; });
     const grok = vi.fn(async () => pending);
-    const input = { accounts: [account], waitForGrok: true, credentials, fetch, grok };
+    const input = { accounts: [account], waitForGrok: true, cli, fetch, grok };
     const first = loadPlanUsage(input);
     const second = loadPlanUsage({ ...input, refresh: true });
     const mixed = await loadPlanUsage({ ...input, accounts: [account, { ...account, id: "other", driver: "claude" }] });
-    expect(mixed.providers.find(row => row.id === "other")).toBeDefined();
+    expect(mixed.providers.find(row => row.id === "other")?.fiveHour.usedPercent).toBe(17);
     expect(mixed.providers.find(row => row.id === account.id)?.ok).toBe(false);
     finish(BILLING);
     for (const report of await Promise.all([first, second])) expect(report.providers[0]?.weekly.usedPercent).toBe(42.5);
@@ -170,7 +180,7 @@ describe("Grok plan usage", () => {
       `);
       const billing = JSON.stringify(BILLING);
       const accounts = [{ ...account, cli: `"${process.execPath}" "${file}"`, environment: { GROK_HOME: home, XAI_API_KEY: secret } }];
-      const load = async () => (await loadPlanUsage({ accounts, waitForGrok: true, refresh: true, credentials, fetch, timeoutMs: 3_000 })).providers;
+      const load = async () => (await loadPlanUsage({ accounts, waitForGrok: true, refresh: true, cli, fetch, timeoutMs: 3_000 })).providers;
 
       agent(`send({ id: request.id, result: ${billing} });`);
       expect(await load()).toMatchObject([{ ok: false }]);
@@ -212,7 +222,7 @@ describe("Grok plan usage", () => {
         if (answer.includes("-32601")) expect(rows).toEqual([]);
         else expect(rows).toMatchObject([{ ok: false }]);
       }
-      expect(credentials.read).not.toHaveBeenCalled();
+      expect(cli).not.toHaveBeenCalled();
       expect(fetch).not.toHaveBeenCalled();
     } finally {
       rmSync(home, { recursive: true, force: true });

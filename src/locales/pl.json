@@ -1,4 +1,6 @@
 {
+  "native.voice.missing": "Dyktowanie zatrzymane. Włącz tryb zaawansowany w ustawieniach. Następnie w ustawieniach głosu wybierz inny silnik rozpoznawania mowy.",
+  "settings.voice.external": "{engine} (połączony folder)",
   "grokMove.connector.title": "MausBot MCP",
   "chat.draftBlock.title": "Szkic",
   "chat.draftBlock.edited": "Edytowano",
@@ -653,6 +655,8 @@
   "connect.copy": "Kopiuj",
   "connect.copied": "Skopiowano",
   "rail.hide": "Ukryj swoje komputery",
+  "viewHistory.back": "Wstecz",
+  "viewHistory.forward": "Dalej",
   "rail.show": "Pokaż swoje komputery",
   "rail.showSub": "Ikona dla każdego miejsca, w którym mieszkają twoje boty, po lewej stronie aplikacji.",
   "settings.windowFrame.title": "Ramka okna",
@@ -2165,6 +2169,7 @@
   "chat.openProfile": "Otwórz profil agenta",
   "chat.backToMainThread": "Wróć do swojego czatu",
   "chat.openProfileAria": "Otwórz profil: {name}",
+  "chat.markDone": "Oznacz jako ukończone",
   "chat.find": "Szukaj w rozmowie",
   "chat.findShortcut": "Szukaj w rozmowie (⌘F)",
   "chat.stop": "Zatrzymaj",
@@ -8169,6 +8174,7 @@
   "native.placeMove.relay.unchecked": "{place} podaje, że {bot} działa na {other}, czego teraz nie da się sprawdzić. Nic nie zostało przeniesione; spróbuj ponownie, gdy {other} będzie osiągalny.",
   "native.placeMove.unreachableHere": "OpenMausBot na tym komputerze nie odpowiada. Przenoszenie potrwa dalej, gdy odpowie.",
   "officeNetwork.title": "Sieć biurowa",
+  "shortcuts.view-history": "Wróć / przejdź dalej tam, gdzie byłeś",
   "native.sshLaunch.connecting": "Łączenie z {name}…",
   "native.sshLaunch.fellBack": "{reason} Na razie jesteś na tym komputerze. Gdy {name} znów odpowie, aplikacja do niego wróci.",
   "native.sshLaunch.stay": "Zostań na tym komputerze",
@@ -8337,5 +8343,6 @@
   "point.recording.step.pointHere": "Wskazano tutaj",
   "native.point.stopRecording": "Zatrzymaj",
   "point.chip.area": "Obszar",
+  "handoff.captchaWarning": "Jeśli witryna zablokuje dostęp, nie próbuj ponownie. Blokada może też dotyczyć innych urządzeń w tej sieci.",
   "native.menu.pointAt": "Wskaż coś"
 }

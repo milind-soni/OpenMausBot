@@ -113,7 +113,7 @@ export function engineLimitsFor(input: {
     if (!report || input.changed?.has(instance.instanceId)) return [{ ...base, status: "unknown", checkedAt: null, windows: [], why: NOT_CHECKED_WHY }];
     const row = report.providers.find((candidate) => candidate.id === instance.instanceId);
     if (!row) return [{ ...base, status: "unsupported", checkedAt: null, windows: [], why: snapshot.chatgptPlan ? CHATGPT_PLAN_UNSUPPORTED_WHY : UNSUPPORTED_WHY }];
-    const checkedAt = row.checkedAt ?? (row.driver === "grok" && report.grokPending ? null : report.fetchedAt);
+    const checkedAt = row.fetchedAt ?? (row.driver === "grok" && report.grokPending ? null : report.fetchedAt);
     if (!row.ok) return [{ ...base, status: "unknown", checkedAt, windows: [], why: row.error ?? NOT_CHECKED_WHY }];
     const windows = rowWindows(row);
     const plan = row.plan ? { plan: row.plan } : {};

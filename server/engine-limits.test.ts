@@ -107,7 +107,7 @@ describe("usage limits a bot reads", () => {
 
   it("reports failed billing as unknown with retry guidance", () => {
     const instances = [instance("personal", "grokAgent", "Grok")];
-    const failed = row("personal", { driver: "grok", ok: false, error: "Try again later.", checkedAt: AT });
+    const failed = row("personal", { driver: "grok", ok: false, error: "Try again later.", fetchedAt: AT });
     expect(read({ instances, report: report(failed) })).toMatchObject([{ status: "unknown", why: "Try again later.", windows: [] }]);
   });
 

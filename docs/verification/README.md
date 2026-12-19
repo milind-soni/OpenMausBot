@@ -45,6 +45,7 @@ Use only mapped, tested commands:
 
 - [The headless command line](headless-cli.md)
 - [Chat turns](chat-turns.md)
+- [Queued webhooks and Python workers](automation-queues.md)
 - [Browser WebSocket delivery and the SSE fallback](websocket-browser.md)
 - [OpenAI reply readout](openai-readout.md)
 - [Conversation context compaction](context-compaction.md)
@@ -70,6 +71,7 @@ Use only mapped, tested commands:
 - [Native dictation retention and send-to-stop](dictation.md)
 - [Proactive routines and the brief](proactive-routines.md)
 - [Waits: tell me when, with no AI while waiting](waits.md)
+- [Deterministic thread waits and event automations](deterministic-automations.md)
 - [Check-backs: a bot comes back later by itself](check-backs.md)
 - [Hand-off status: who's working on what](handoff-status.md)
 - [A new Cloud's first hour](first-hour.md)
@@ -161,6 +163,9 @@ The [bot contact cards fixture](bot-contact-cards.md) checks the AgentMail,
 AgentPhone, Vapi and Telnyx cards: a pasted key that is refused, replaced and
 deleted on Disconnect, kept in a header and out of every listing, against a
 loopback stand-in for Vapi.
+
+The [Telegram fixtures](telegram.md) exercise private chats, groups, topics, photos,
+voice notes and Team Cloud permissions with simulated Telegram and speech APIs.
 
 The [Postiz fixture](postiz.md) checks the Apps page's Postiz card in the Social
 category: Postiz Cloud's sign-in and an API key for a person's own Postiz, the

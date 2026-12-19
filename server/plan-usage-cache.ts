@@ -12,15 +12,12 @@ export function livePlanAccounts(list: () => PlanAccount[]): PlanAccount[] {
   });
 }
 
-export function createPlanUsageCache(
-  fetchPlanUsage: (accounts: PlanAccount[], deps: PlanUsageDeps) => Promise<PlanUsageReport>,
+export function createGrokUsageCache(
+  loadOtherPlans: (accounts: PlanAccount[], deps: PlanUsageDeps, now: number) => Promise<PlanUsageReport>,
   fetchGrok: (account: PlanAccount, deps: PlanUsageDeps) => Promise<PlanProviderRow | null>,
   grokUnavailable: (account: PlanAccount) => PlanProviderRow,
 ) {
-  let cachedReport: { at: number; key: string; accounts: Set<string>; report: PlanUsageReport } | null = null;
-
   function clear(): void {
-    cachedReport = null;
     grokReads.clear();
   }
 
@@ -52,7 +49,7 @@ export function createPlanUsageCache(
         const row = await fetchGrok(account, deps);
         if (account.stillCurrent && !account.stillCurrent()) return discard();
         read.at = deps.now?.() ?? Date.now();
-        read.row = row && { ...row, checkedAt: new Date(read.at).toISOString() };
+        read.row = row && { ...row, fetchedAt: new Date(read.at).toISOString() };
       } catch {
         discard();
       } finally {
@@ -65,10 +62,11 @@ export function createPlanUsageCache(
 
   async function load(input: { waitForGrok?: boolean; accounts: PlanAccount[]; env?: NodeJS.ProcessEnv; refresh?: boolean }, deps: PlanUsageDeps, now: number): Promise<PlanUsageReport> {
     const accounts = input.accounts.filter(account => account.driver !== "grok");
+    if (deps.background) return loadOtherPlans(accounts, deps, now);
     const reads = input.accounts.filter(account => account.driver === "grok" && !account.noUsage)
       .map(account => ({ account, read: grokRead(account, deps, !!input.refresh, now, input.env ?? process.env) }));
-    if (!reads.length) return loadOtherPlans(accounts, deps, !!input.refresh, now);
-    const report = accounts.length ? await loadOtherPlans(accounts, deps, !!input.refresh, now)
+    if (!reads.length) return loadOtherPlans(accounts, deps, now);
+    const report = accounts.length ? await loadOtherPlans(accounts, deps, now)
       : { fetchedAt: new Date(now).toISOString(), providers: [] };
     if (input.waitForGrok && !accounts.length) await Promise.all(reads.map(({ read }) => read.pending));
     const result: PlanUsageReport = { ...report, providers: [...report.providers] };
@@ -80,28 +78,6 @@ export function createPlanUsageCache(
       } else if (read.row) result.providers.push(read.row);
     }
     return result;
-  }
-
-  async function loadOtherPlans(accounts: PlanAccount[], deps: PlanUsageDeps, refresh: boolean, now: number): Promise<PlanUsageReport> {
-    const key = planUsageCacheKey(accounts);
-    if (!refresh && cachedReport && now - cachedReport.at < PLAN_USAGE_CACHE_MS) {
-      if (cachedReport.key === key) return cachedReport.report;
-      if (accounts.every((account) => cachedReport!.accounts.has(planUsageCacheKey([account])))) return { ...cachedReport.report, providers: cachedReport.report.providers.filter((row) => accounts.some((account) => account.id === row.id)) };
-    }
-    const report = await fetchPlanUsage(accounts, deps);
-    cachedReport = { at: now, key, accounts: new Set(accounts.map((account) => planUsageCacheKey([account]))), report };
-    return report;
-  }
-
-  function planUsageCacheKey(accounts: PlanAccount[]): string {
-    return accounts.map((account) => {
-      const environment = Object.entries(account.environment)
-        .filter((entry): entry is [string, string] => typeof entry[1] === "string")
-        .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
-        .map(([name, value]) => `${name}=${value}`)
-        .join("\n");
-      return [account.id, account.driver, account.name, account.configDir ?? "", account.cli ?? "", environment, account.noUsage ? "no-usage" : "usage"].join("\u0000");
-    }).join("\n");
   }
 
   return { load, clear };
