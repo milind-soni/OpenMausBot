@@ -268,6 +268,18 @@ describe("a model's own limit", () => {
     type: "runtime.error", message: "limit", limit, ...(limitResetsAt ? { limitResetsAt } : {}),
   }) as RuntimeEvent;
 
+  it("offers a routine quota retry only when its thread can start on a backup", () => {
+    const modelSelection = on("claude", "claude-sonnet-5");
+    const bot = { ...KAI, modelSelection };
+    const { instance } = takeover({ chosen: () => [on("codex", "gpt-6")] });
+    expect(instance.routineBackup(bot, "signed-out", { ownSubscription: false, startupRecovery: false })).toBe(true);
+    expect(instance.routineBackup(bot, "model", { ownSubscription: false, startupRecovery: false })).toBe(false);
+    instance.noteRuntimeEvent(bot.id, modelSelection, error("model", NOW + HOUR));
+    expect(instance.routineBackup(bot, "model", { ownSubscription: false, startupRecovery: false })).toBe(true);
+    expect(instance.routineBackup(bot, "model", { ownSubscription: true, startupRecovery: true })).toBe(false);
+    expect(instance.routineBackup({ ...bot, modelSelection: on("codex", "gpt-6") }, "model", { ownSubscription: false, startupRecovery: false })).toBe(false);
+  });
+
   it("starts a no-backup bot's turn on its own model while that model is held, and a bot with a backup on the same AI's default", () => {
     const opus = on("claude", "claude-sonnet-5");
     const none = takeover();
