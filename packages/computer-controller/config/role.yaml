@@ -38,13 +38,36 @@ rules:
     verbs:
       - update
       - patch
-  # Core resources
+  - apiGroups:
+      - mausbot.io
+    resources:
+      - projects
+    verbs:
+      - get
+      - list
+      - watch
+      - patch
+      - update
+  - apiGroups:
+      - mausbot.io
+    resources:
+      - projects/status
+    verbs:
+      - get
+      - patch
+      - update
+  - apiGroups:
+      - mausbot.io
+    resources:
+      - projects/finalizers
+    verbs:
+      - update
+      - patch
   - apiGroups:
       - ""
     resources:
       - pods
       - services
-      - persistentvolumeclaims
     verbs:
       - get
       - list
@@ -53,6 +76,16 @@ rules:
       - update
       - patch
       - delete
+  - apiGroups:
+      - ""
+    resources:
+      - persistentvolumeclaims
+    verbs:
+      - get
+      - list
+      - watch
+      - create
+      - patch
   # Networking
   - apiGroups:
       - networking.k8s.io

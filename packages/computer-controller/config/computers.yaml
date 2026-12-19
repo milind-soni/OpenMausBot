@@ -20,8 +20,7 @@ spec:
       schema:
         openAPIV3Schema:
           type: object
-          required:
-            - spec
+          required: [spec]
           properties:
             apiVersion:
               type: string
@@ -33,58 +32,79 @@ spec:
               type: object
               required:
                 - classRef
-                - owner
+                - projectRef
+                - user
+                - task
+                - worktree
+                - subPath
+                - commonGitSubPath
                 - desiredState
-                - persistence
                 - gatewayTokenHash
               properties:
                 classRef:
                   type: string
                   minLength: 1
-                owner:
-                  type: object
-                  required:
-                    - kind
-                    - id
-                  properties:
-                    kind:
-                      type: string
-                      enum:
-                        - bot
-                    id:
-                      type: string
-                      minLength: 1
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: classRef is immutable
+                projectRef:
+                  type: string
+                  minLength: 1
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: projectRef is immutable
+                user:
+                  type: string
+                  minLength: 1
+                  maxLength: 128
+                  pattern: '^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$'
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: user is immutable
+                task:
+                  type: string
+                  minLength: 1
+                  maxLength: 128
+                  pattern: '^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$'
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: task is immutable
+                worktree:
+                  type: string
+                  minLength: 1
+                  maxLength: 128
+                  pattern: '^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$'
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: worktree is immutable
+                subPath:
+                  type: string
+                  minLength: 1
+                  pattern: '^users/[A-Za-z0-9][A-Za-z0-9._-]*/tasks/[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$'
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: subPath is immutable
+                commonGitSubPath:
+                  type: string
+                  minLength: 1
+                  pattern: '^users/[A-Za-z0-9][A-Za-z0-9._-]*/common-git$'
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: commonGitSubPath is immutable
                 desiredState:
                   type: string
-                  enum:
-                    - Running
-                    - Stopped
-                    - Deleted
-                persistence:
-                  type: object
-                  required:
-                    - claimName
-                  properties:
-                    claimName:
-                      type: string
-                      maxLength: 253
-                      pattern: ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$
+                  enum: [Running, Stopped, Deleted]
                 gatewayTokenHash:
                   type: string
                   minLength: 64
                   maxLength: 64
-                  pattern: ^[0-9a-f]{64}$
+                  pattern: '^[0-9a-f]{64}$'
             status:
               type: object
               properties:
                 phase:
                   type: string
-                  enum:
-                    - Pending
-                    - Ready
-                    - Stopped
-                    - Failed
-                    - Terminating
+                  enum: [Pending, Ready, Stopped, Failed, Terminating]
                   default: Pending
                 observedGeneration:
                   type: integer
@@ -95,28 +115,38 @@ spec:
                   type: string
                 endpoint:
                   type: string
+                lastActivityAt:
+                  type: string
+                  format: date-time
+                identity:
+                  type: object
+                  required: [projectRef, user, task, worktree, subPath, commonGitSubPath]
+                  properties:
+                    projectRef:
+                      type: string
+                    user:
+                      type: string
+                    task:
+                      type: string
+                    worktree:
+                      type: string
+                    subPath:
+                      type: string
+                    commonGitSubPath:
+                      type: string
                 conditions:
                   type: array
                   maxItems: 1
                   items:
                     type: object
-                    required:
-                      - type
-                      - status
-                      - lastTransitionTime
-                      - reason
-                      - message
+                    required: [type, status, lastTransitionTime, reason, message]
                     properties:
                       type:
                         type: string
-                        enum:
-                          - Ready
+                        enum: [Ready]
                       status:
                         type: string
-                        enum:
-                          - 'true'
-                          - 'false'
-                          - Unknown
+                        enum: ['true', 'false', Unknown]
                       observedGeneration:
                         type: integer
                         format: int64
