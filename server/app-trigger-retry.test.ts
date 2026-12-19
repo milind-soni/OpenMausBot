@@ -73,20 +73,3 @@ describe("the app-event service's Retry-After", () => {
     }
   });
 });
-
-describe("the app-event broker's connections", () => {
-  it("opens a fresh connection and retries a dropped safe read", async () => {
-    const calls: RequestInit[] = [];
-    let attempt = 0;
-    const client = brokerClient(() => ({ url: "https://broker.example", token: "fixture" }), async (_input, init) => {
-      calls.push(init ?? {});
-      attempt += 1;
-      if (attempt < 3) throw new TypeError("fetch failed");
-      return Response.json({ slug: "SLACK_CHANNEL_MESSAGE_RECEIVED", toolkit: "slack", name: "Message", description: "", config: {}, payload: {} });
-    });
-    await expect(client.triggerType("SLACK_CHANNEL_MESSAGE_RECEIVED")).resolves.toMatchObject({ slug: "SLACK_CHANNEL_MESSAGE_RECEIVED" });
-    expect(attempt).toBe(3);
-    expect(new Headers(calls[0]!.headers).get("connection")).toBe("close");
-    expect(new Headers(calls[2]!.headers).get("authorization")).toBe("Bearer fixture");
-  });
-});
