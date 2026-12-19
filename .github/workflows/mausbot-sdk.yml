@@ -203,6 +203,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "@mausbot/sdk $version, dist-tag $dist_tag, publish=$publish"
       - name: Check npm does not already have this version
+        id: registry
         env:
           VERSION: ${{ steps.plan.outputs.version }}
           PUBLISH: ${{ steps.plan.outputs.publish }}
@@ -216,6 +217,7 @@ jobs:
                 message="@mausbot/sdk@$VERSION is already on npm. Versions cannot be replaced: raise the version in packages/mausbot-sdk/package.json and tag that."
                 if [[ "$PUBLISH" == "true" ]]; then echo "::error::$message"; exit 1; fi
                 echo "::warning::$message"
+                echo "exists=true" >> "$GITHUB_OUTPUT"
               else
                 echo "@mausbot/sdk@$VERSION is not on npm yet"
               fi
@@ -239,7 +241,9 @@ jobs:
             if (major < 11 || (major === 11 && (minor < 5 || (minor === 5 && patch < 1))))
               throw new Error("npm " + process.argv[1] + " is older than 11.5.1, which trusted publishing needs");
           ' "$(npm --version)"
+      # npm's own dry run refuses a version the registry already has, which a dry run of an unchanged main may be.
       - name: Dry run
+        if: steps.registry.outputs.exists != 'true'
         env:
           TARBALL: ${{ steps.plan.outputs.tarball }}
           DIST_TAG: ${{ steps.plan.outputs.dist_tag }}
