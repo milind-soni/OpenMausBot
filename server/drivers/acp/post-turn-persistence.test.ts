@@ -8,6 +8,7 @@ import { ensureDirs, NATIVE_DIR } from "../../config.ts";
 import type { ProviderInstance } from "../../contracts.ts";
 import { recordEvents, type EventRecorder } from "../../testing/events.ts";
 import { discardNativeLog, flushNativeLog } from "../native.ts";
+import { persistPromptSplitReceipt } from "./post-turn.ts";
 import * as promptSplit from "../prompt-split.ts";
 import { createAcpDriver, type AcpSupport } from "./core.ts";
 
@@ -72,6 +73,15 @@ describe("ACP post-turn persistence errors", () => {
     for (const { scope, key } of receiptKeys.splice(0)) {
       promptSplit.deletePromptSplitReceipt(scope, key);
     }
+  });
+
+  it("reports a failed receipt removal without undoing the completed reply", () => {
+    const threadId = trackThread();
+    vi.spyOn(promptSplit, "removePromptSplitReceipt").mockImplementationOnce(() => { throw new Error("EACCES"); });
+    persistPromptSplitReceipt({ driverKind: "fixture", threadId, source: "fixture", failure: undefined,
+      pendingSplitReceipt: null, continuationSplitKey: "k", usage: { compacted: true, last: null, peak: null } });
+    flushNativeLog(threadId);
+    expect(readFileSync(join(NATIVE_DIR, threadId + ".ndjson"), "utf8")).toContain("EACCES");
   });
 
   it("preserves the completed reply when commitPromptSplitReceipt throws", async () => {

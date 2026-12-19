@@ -1,5 +1,5 @@
 import { appendNative } from "../native.ts";
-import { commitPromptSplitReceipt, deletePromptSplitReceipt, type PendingPromptSplitReceipt } from "../prompt-split.ts";
+import { commitPromptSplitReceipt, removePromptSplitReceipt, type PendingPromptSplitReceipt } from "../prompt-split.ts";
 
 export interface PostTurnSplitReceiptParams {
   driverKind: string;
@@ -24,8 +24,9 @@ export function persistPromptSplitReceipt({
 }: PostTurnSplitReceiptParams): void {
   if (failure) return;
   try {
-    if (pendingSplitReceipt) commitPromptSplitReceipt(driverKind, pendingSplitReceipt, usage);
-    if (continuationSplitKey && usage.compacted) deletePromptSplitReceipt(driverKind, continuationSplitKey);
+    if (pendingSplitReceipt && usage.compacted) removePromptSplitReceipt(driverKind, pendingSplitReceipt.key);
+    else if (pendingSplitReceipt) commitPromptSplitReceipt(driverKind, pendingSplitReceipt, usage);
+    if (continuationSplitKey && usage.compacted) removePromptSplitReceipt(driverKind, continuationSplitKey);
   } catch (error) {
     appendNative(threadId, {
       dir: "out",
