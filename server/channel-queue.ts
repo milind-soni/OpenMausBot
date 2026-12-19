@@ -380,3 +380,26 @@ export function queuedChannelSends(threadId: string): number {
 }
 
 export const _queuedChannelCount = queuedChannelSends;
+
+export function createChannelDrain(ready: () => boolean, run: (watch?: string) => ChannelQueueDrainResult | undefined) {
+  let draining = false, owed = false;
+  return function drain(watch?: string): ChannelQueueDrainResult | undefined {
+    if (!ready()) return;
+    if (draining) { owed = true; return; }
+    draining = true;
+    try { return run(watch); }
+    finally {
+      draining = false;
+      if (owed) { owed = false; drain(); }
+    }
+  };
+}
+
+export function queuedChannelInput(items: ChannelQueueItem[]) {
+  return {
+    head: items[0]!, last: items[items.length - 1]!,
+    text: items.map(item => item.text).join("\n\n"),
+    mentions: items.flatMap(item => item.mentions ?? []),
+    pointed: items.find(item => item.pointed)?.pointed,
+  };
+}
