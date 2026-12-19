@@ -12883,12 +12883,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           const owner = turnResourceOwners.get(threadId), group = store.groupByThread(threadId);
           const audience = group && teamHost.roomBrowserAudience(group.id, threadId, () => true);
           if (owner?.generation === generation && audience && !attachesToChrome(spec.env) && usedBrowserSessions.get(session) === spec) {
-            roomPreviews.register(owner, { botId: bot.id, session, audience, capture: async () => {
-              if (usedBrowserSessions.get(session) !== spec) throw new Error("Browser changed");
-              const frame = await browserRuntime.previewFrame(session, () => browserFrame(spec, session), spec, "room");
-              if (usedBrowserSessions.get(session) !== spec) throw new Error("Browser changed");
-              return frame;
-            } });
+            roomPreviews.register(owner, { botId: bot.id, session, audience, unchanged: () => usedBrowserSessions.get(session) === spec,
+              capture: () => browserRuntime.previewFrame(session, () => browserFrame(spec, session), spec, "room") });
           }
         }
         return json(res, 200, { result });

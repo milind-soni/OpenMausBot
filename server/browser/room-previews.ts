@@ -1,7 +1,8 @@
 import type { TurnOwner } from "../turn-resources.ts";
 
 type Target = { botId: string; audience: `room:${string}`; session: string };
-type Source = Target & { capture(): Promise<{ png: string; format: "jpeg" }> };
+/** `unchanged` says the browser the tool call used is still the one in place; a capture taken across a change is dropped. */
+type Source = Target & { capture(): Promise<{ png: string; format: "jpeg" }>; unchanged?: () => boolean };
 type Current = () => TurnOwner | undefined;
 
 /** A browser tool call supplies the source. Reading a preview never creates a browser or takes a seat. */
@@ -25,12 +26,18 @@ export class RoomPreviews {
     return Boolean(this.#source(current, target));
   }
 
+  async #capture(source: Source) {
+    if (source.unchanged && !source.unchanged()) return null;
+    const frame = await source.capture();
+    return !source.unchanged || source.unchanged() ? frame : null;
+  }
+
   async frame(current: Current, target: Target) {
     const source = this.#source(current, target);
     if (!source) return null;
     let pending = this.#pending.get(source);
     if (!pending) {
-      pending = source.capture().catch(() => null).finally(() => this.#pending.delete(source));
+      pending = this.#capture(source).catch(() => null).finally(() => this.#pending.delete(source));
       this.#pending.set(source, pending);
     }
     const frame = await pending;

@@ -34,6 +34,15 @@ describe("room previews", () => {
     expect(await previews.frame(current, source)).toBeNull();
   });
 
+  it("skips or drops a capture when the tool call's browser changed", async () => {
+    const { previews, turn, source, current } = fixture();
+    let browser = "old", captures = 0;
+    previews.register(turn, { ...source, unchanged: () => browser === "old", capture: async () => { captures++; browser = "new"; return source.capture(); } });
+    expect(await previews.frame(current, source)).toBeNull();
+    expect(await previews.frame(current, source)).toBeNull();
+    expect(captures).toBe(1);
+  });
+
   it("shares one capture between viewers asking at the same time", async () => {
     const { previews, turn, source, current } = fixture();
     let captures = 0;
