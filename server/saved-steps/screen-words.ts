@@ -11,7 +11,7 @@ export const FINAL_ACTIONS: Readonly<Record<string, LanguageWords>> = {
     "post", "publish", "tweet", "share", "reply", "comment", "submit", "confirm", "transfer", "withdraw", "upload", "approve", "uninstall", "reset", "shut down", "restart"] },
   de: { words: ["senden", "absenden", "abschicken", "versenden", "löschen", "entfernen", "verwerfen", "papierkorb entleeren", "in den papierkorb", "nicht sichern",
     "nicht speichern", "kaufen", "kauf", "erwerben", "bestellen", "bestellung aufgeben", "zur kasse", "abonnieren", "abbestellen", "bezahlen", "zahlen", "buchen",
-    "reservieren", "spenden", "=posten", "veröffentlichen", "teilen", "antworten", "kommentieren", "einreichen", "übermitteln", "bestätigen", "überweisen",
+    "reservieren", "spenden", "=posten", "beitrag posten", "kommentar posten", "nachricht posten", "veröffentlichen", "teilen", "antworten", "kommentieren", "einreichen", "übermitteln", "bestätigen", "überweisen",
     "überweisung", "abheben", "hochladen", "genehmigen", "deinstallieren", "zurücksetzen", "ausschalten", "neu starten"] },
   es: { words: ["enviar", "envía", "envia", "reenviar", "eliminar", "elimina", "borrar", "borra", "suprimir", "quitar", "descartar", "vaciar papelera",
     "vaciar la papelera", "trasladar a la papelera", "mover a la papelera", "no guardar", "comprar", "compra", "finalizar compra", "realizar pedido", "hacer pedido",
@@ -83,7 +83,7 @@ export const FINAL_ACTIONS: Readonly<Record<string, LanguageWords>> = {
     "انتشار", "منتشر کن", "منتشر شود", "=پست", "پست کن", "پست کردن", "پاسخ", "ثبت نظر", "ارسال نظر", "ثبت", "تأیید", "تایید", "انتقال", "واریز",
     "برداشت", "بارگذاری", "آپلود", "تصویب", "موافقت", "بازنشانی", "ریست", "خاموش کردن", "خاموش کن", "راه اندازی مجدد", "ری استارت"] },
   nl: { words: ["verzenden", "verzend", "versturen", "verstuur", "opnieuw verzenden", "verwijderen", "verwijder", "definitief verwijderen", "nu wissen", "alles wissen", "definitief wissen", "gegevens wissen",
-    "weggooien", "prullenmand legen", "leeg prullenmand", "naar prullenmand", "verplaats naar prullenmand", "=niet bewaren", "=niet opslaan", "kopen", "=koop",
+    "weggooien", "prullenmand legen", "leeg prullenmand", "naar prullenmand", "verplaats naar prullenmand", "=niet bewaren", "=niet opslaan", "wijzigingen niet opslaan", "wijzigingen niet bewaren", "wissen en opnieuw inloggen", "kopen", "=koop",
     "nu kopen", "afrekenen", "bestellen", "bestel", "nu bestellen", "bestelling plaatsen", "plaats bestelling", "betalen", "betaal", "nu betalen", "=boeken",
     "nu boeken", "reserveren", "reserveer", "doneren", "abonneren", "abonneer", "opzeggen", "publiceren", "publiceer", "=posten", "plaats bericht",
     "bericht plaatsen", "delen", "beantwoorden", "=antwoorden", "plaats reactie", "reactie plaatsen", "indienen", "dien in", "bevestigen", "bevestig", "overmaken", "maak over",
@@ -119,7 +119,7 @@ export const SECRET_FIELDS: Readonly<Record<string, LanguageWords>> = {
   th: { unspaced: true, words: ["รหัสผ่าน", "รหัส PIN", "รหัสพิน", "รหัสลับ", "รหัสความปลอดภัย", "รหัสยืนยัน", "รหัส OTP", "หมายเลขบัตร", "เลขบัตร", "บัตรเครดิต"] },
   fa: { words: ["رمز*", "گذرواژه", "کلمه عبور", "پین", "کد امنیتی", "کد تأیید", "کد تایید", "کد یکبار مصرف", "کد یک بار مصرف", "شماره کارت", "کارت اعتباری",
     "cvv2"] },
-  nl: { words: ["wachtwoord*", "hoofdwachtwoord", "back-upwachtwoord", "appwachtwoord", "app-wachtwoord", "toegangscode", "pincode", "beveiligingscode", "verificatiecode", "eenmalige code", "kaartnummer", "creditcard",
+  nl: { words: ["koppelcode", "wachtwoord*", "hoofdwachtwoord", "back-upwachtwoord", "appwachtwoord", "app-wachtwoord", "toegangscode", "pincode", "beveiligingscode", "verificatiecode", "eenmalige code", "kaartnummer", "creditcard",
     "creditcardnummer", "api-sleutel", "geheime sleutel", "privésleutel", "herstelsleutel", "herstelzin", "burgerservicenummer", "bsn", "inlogcode", "clientgeheim", "geheim", "toegangstoken"] },
 };
 

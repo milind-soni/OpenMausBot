@@ -1,4 +1,6 @@
 {
+  "native.voice.missing": "音声入力を停止しました。設定で詳細モードをオンにしてから、音声設定で別の認識エンジンを選んでください。",
+  "settings.voice.external": "{engine}（リンク済みフォルダ）",
   "connectedWorkspaces.localTitle": "このコンピューターの環境",
   "connectedWorkspaces.missing": "見つかりません",
   "connectedWorkspaces.current": "使用中",
@@ -909,6 +911,8 @@
   "connect.copy": "コピー",
   "connect.copied": "コピーしました",
   "rail.hide": "コンピューターを非表示",
+  "viewHistory.back": "戻る",
+  "viewHistory.forward": "進む",
   "rail.show": "コンピューターを表示",
   "rail.showSub": "アプリの左側に、ボットの居場所ごとのアイコンを表示します。",
   "settings.windowFrame.title": "ウィンドウフレーム",
@@ -9753,6 +9757,7 @@
   "shortcuts.jump-bot": "一覧のボット 1〜9 に移動",
   "shortcuts.switch-bot": "前／次のボットに切り替え",
   "shortcuts.switch-thread": "ボットの次／前のスレッドに切り替え",
+  "shortcuts.view-history": "前にいた場所へ戻る / 進む",
   "shortcuts.find-conversation": "会話内を検索",
   "shortcuts.send-message": "メッセージを送信",
   "shortcuts.new-line": "送信せずに改行",

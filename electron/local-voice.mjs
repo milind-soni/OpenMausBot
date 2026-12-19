@@ -35,7 +35,7 @@ export function sweepVoiceFolders(tmpdir, { alive = running, own = process.pid }
  * computer's own app, at home here. `tmpdir`: where a private folder for recordings is made, named for this process
  * so a later run can sweep it (point-main.mjs sweepPictureFolders).
  */
-export function createLocalVoice({ models, helper, speech, supported, here = () => true, voiceInUse = () => false, tmpdir, log = () => {}, setTimer = setTimeout, clearTimer = clearTimeout, pid = process.pid }) {
+export function createLocalVoice({ models, missingModel = () => {}, helper, speech, supported, here = () => true, voiceInUse = () => false, tmpdir, log = () => {}, setTimer = setTimeout, clearTimer = clearTimeout, pid = process.pid }) {
   let jobs = 0, recordings = 0, sessions = 0, idle = null, folder = null, closed = false;
   const waiting = new Map();
   const dictations = new Map();
@@ -49,6 +49,11 @@ export function createLocalVoice({ models, helper, speech, supported, here = () 
   const ref = () => {
     const model = available() ? models.inUse() : null;
     return model ? { engine: model.engine, model: model.id, folder: model.folder } : null;
+  };
+  const externalProblem = () => {
+    if (!models.state().external) return null;
+    if (closed || !here()) return { code: 1, reason: "desktop-unavailable" };
+    return { code: 2, reason: "missing-local-model" };
   };
   const keepAwhile = () => {
     if (idle) clearTimer(idle);
@@ -90,6 +95,11 @@ export function createLocalVoice({ models, helper, speech, supported, here = () 
     available,
     ref,
     models,
+    missingExternal() {
+      const problem = externalProblem();
+      if (problem?.reason === "missing-local-model") missingModel();
+      return Boolean(problem);
+    },
     newFile,
     hear,
     /** Loads the model in use ahead of the audio it will hear. */
@@ -171,10 +181,18 @@ export function createLocalVoice({ models, helper, speech, supported, here = () 
     },
     /** speech.mjs's own start, stop and finish for a page's mic or the talk shortcut's box, through the model in use
      * when there is one; the session's number when it is the model's. */
-    start(win, options) {
+    start(win, options, inCall = false) {
       const session = this.dictate(win, options);
       if (session) return session;
       newest.delete(win);
+      const info = !inCall && externalProblem();
+      if (info) {
+        this.stop(win);
+        if (typeof win?.transcript === "function") win.end(info);
+        else if (!win.isDestroyed()) pageOf(win).send("speech:end", info);
+        if (info.reason === "missing-local-model") missingModel();
+        return undefined;
+      }
       speech.start(win, options);
       return undefined;
     },
@@ -189,7 +207,10 @@ export function createLocalVoice({ models, helper, speech, supported, here = () 
     /** Settings: whether this Mac can run a local model, which one is in use, and each model's state. */
     state: () => ({ available: supported(), ...models.state() }),
     async act(action, id) {
-      if (!available()) return this.state();
+      if (!available()) {
+        if (!closed && here() && !supported() && action === "use" && id === null && models.state().external) models.use(null);
+        return this.state();
+      }
       if (action === "install") void models.install(id, { use: true }).catch(() => {});
       else if (action === "cancel") await models.cancel(id);
       else if (action === "remove") { await models.remove(id); helper.send("voice-unload"); }

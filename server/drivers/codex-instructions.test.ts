@@ -92,7 +92,7 @@ describe("Codex instruction receipts", () => {
   it("counts the launch block of a resumed thread whose receipt is missing or predates the count", async () => {
     const rules = "x".repeat(50_000);
     const missing = await syncCodexInstructions(randomUUID(), "native", `${rules}!`, "", true, vi.fn().mockResolvedValue({}));
-    expect(missing.resetSession).toBe(true);
+    expect(missing.resetSession).toBe("instruction-overflow");
 
     const key = randomUUID();
     const request = vi.fn().mockResolvedValue({});
@@ -100,14 +100,14 @@ describe("Codex instruction receipts", () => {
     const path = receiptPath(key, "native");
     writeFileSync(path, JSON.parse(readFileSync(path, "utf8")).instructions, { mode: 0o600 });
     const legacy = await syncCodexInstructions(key, "native", `${rules}!`, "", true, request);
-    expect(legacy.resetSession).toBe(true);
+    expect(legacy.resetSession).toBe("instruction-overflow");
     expect(request).not.toHaveBeenCalled();
   });
 
   it("does not acknowledge an update that Codex rejected", async () => {
     const key = randomUUID();
     const rejected = vi.fn().mockRejectedValue(new Error("method not found"));
-    await expect(syncCodexInstructions(key, "native", "rules", "", true, rejected)).rejects.toThrow("method not found");
+    await expect(syncCodexInstructions(key, "native", "rules", "", true, rejected, false, false)).rejects.toThrow("method not found");
     const accepted = vi.fn().mockResolvedValue({});
     await syncCodexInstructions(key, "native", "rules", "", true, accepted);
     await syncCodexInstructions(key, "native", "rules", "", true, accepted);
@@ -127,10 +127,18 @@ describe("Codex instruction receipts", () => {
     expect(log).toHaveBeenCalledWith(expect.objectContaining({ instructions: "inject", injected: "rules".length + sent }));
   });
 
-  it("asks for a Codex update when an older app-server rejects inject_items as an unknown variant", async () => {
+  it("asks for a Codex update when an older app-server rejects inject_items as an unknown variant and no reset is possible", async () => {
     const key = randomUUID();
     const rejected = vi.fn().mockRejectedValue(new Error("Invalid request: unknown variant `thread/inject_items`, expected one of `initialize`, `thread/start`, `thread/resume`"));
-    await expect(syncCodexInstructions(key, "native", "rules", "", true, rejected)).rejects.toThrow("This Codex version cannot update bot instructions in a resumed session. Update Codex and retry");
+    await expect(syncCodexInstructions(key, "native", "rules", "", true, rejected, false, false)).rejects.toThrow("This Codex version cannot update bot instructions in a resumed session. Update Codex and retry");
+  });
+
+  it("moves a resumable thread to a fresh session when an older app-server rejects inject_items", async () => {
+    const key = randomUUID();
+    const rejected = vi.fn().mockRejectedValue(new Error("method not found"));
+    const result = await syncCodexInstructions(key, "native", "rules", "", true, rejected, false, true);
+    expect(result.resetSession).toBe("instruction-unsupported");
+    expect(rejected).toHaveBeenCalledTimes(1);
   });
 
   it("keeps native sessions independent even for one OpenMausBot task", async () => {
@@ -225,7 +233,7 @@ describe("Codex instruction receipts", () => {
     });
     // A tripped sync acknowledges nothing, so the fresh session's own receipt starts from its initial block.
     const tripped = await syncCodexInstructions(key, "native", `${rules}??`, "", true, request);
-    expect(tripped).toEqual({ deliverVolatile: false, hadVolatile: false, deliverRoster: false, hadRoster: false, commitVolatile: null, resetSession: true });
+    expect(tripped).toEqual({ deliverVolatile: false, hadVolatile: false, deliverRoster: false, hadRoster: false, commitVolatile: null, resetSession: "instruction-overflow" });
     expect(request).toHaveBeenCalledTimes(1);
   });
 
@@ -239,7 +247,7 @@ describe("Codex instruction receipts", () => {
     const unchanged = await syncCodexInstructions(key, "native", "rules", "", true, request);
     expect(unchanged.resetSession).toBe(false);
     const edited = await syncCodexInstructions(key, "native", "rules v2", "", true, request);
-    expect(edited).toEqual({ deliverVolatile: false, hadVolatile: false, deliverRoster: false, hadRoster: false, commitVolatile: null, resetSession: true });
+    expect(edited).toEqual({ deliverVolatile: false, hadVolatile: false, deliverRoster: false, hadRoster: false, commitVolatile: null, resetSession: "instruction-overflow" });
     expect(request).not.toHaveBeenCalled();
     expect(JSON.parse(readFileSync(path, "utf8")).injected).toBe(CODEX_INJECTED_CHAR_LIMIT + 1);
   });
@@ -252,7 +260,7 @@ describe("Codex instruction receipts", () => {
     const unchanged = await syncCodexInstructions(key, "native", rules, "", true, request);
     expect(unchanged.resetSession).toBe(false);
     const edited = await syncCodexInstructions(key, "native", `${rules}!`, "", true, request);
-    expect(edited.resetSession).toBe(true);
+    expect(edited.resetSession).toBe("instruction-overflow");
     expect(request).not.toHaveBeenCalled();
     await syncCodexInstructions(key, "fresh", `${rules}!`, "", false, request);
     expect(JSON.parse(readFileSync(receiptPath(key, "fresh"), "utf8")).injected).toBeLessThanOrEqual(rules.length + 1);
@@ -287,7 +295,7 @@ describe("Codex instruction receipts", () => {
     const path = receiptPath(key, "native");
     writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, "utf8")), injected: limit }), { mode: 0o600 });
     const reset = await syncCodexInstructions(key, "native", `${rules}!!`, "", true, request, false, true, { limit, log });
-    expect(reset.resetSession).toBe(true);
+    expect(reset.resetSession).toBe("instruction-overflow");
     expect(log).toHaveBeenLastCalledWith(expect.objectContaining({ instructions: "reset", limit }));
   });
 
@@ -542,7 +550,7 @@ describe("Codex instruction update records", () => {
       const edit = fill(total - start.length - prefix);
       const result = await sync(key, true, block([["soul", edit]]), log);
       expect(start.length + prefix + edit.length).toBe(total);
-      expect(result.resetSession).toBe(action === "reset");
+      expect(result.resetSession).toBe(action === "reset" ? "instruction-overflow" : false);
       expect(log).toHaveBeenCalledWith({ instructions: action, changed: ["soul"], length: total - start.length, injected: start.length, limit: CODEX_INJECTED_CHAR_LIMIT });
     }
   });
@@ -554,7 +562,7 @@ describe("Codex instruction update records", () => {
     await sync(key, false, block([["soul", rules]]), log);
     await sync(key, true, block([["soul", `${rules}!`]]), log);
     const result = await sync(key, true, block([["soul", `${rules}!!`]]), log);
-    expect(result.resetSession).toBe(true);
+    expect(result.resetSession).toBe("instruction-overflow");
     expect(log.mock.lastCall?.[0]).toMatchObject({ instructions: "reset", changed: ["soul"] });
     expect(log.mock.lastCall?.[0].injected + log.mock.lastCall?.[0].length).toBeGreaterThan(CODEX_INJECTED_CHAR_LIMIT);
   });
@@ -617,7 +625,7 @@ describe("Codex section updates", () => {
     await run(near, false, bot("", " Skills: a."));
     await expect(run(near, true, bot(hint, " Skills: a."), lost())).rejects.toThrow("timed out");
     const fresh = await run(near, true, bot("", " Skills: a."));
-    expect(fresh.result.resetSession).toBe(true);
+    expect(fresh.result.resetSession).toBe("instruction-overflow");
   });
 
   it("quotes a section that left the prompt by the label and opening it had, and quotes only the opening of a long one", async () => {
@@ -672,7 +680,7 @@ describe("Codex section updates", () => {
     const moved: Array<[string, string, string]> = [["skills", "Skills index", " Skills: b."], ["persona", "Identity", persona], ["just-do-it", "Full access", hint], ["roster", "Team roster", ""]];
     const prefix = (await replacementLength("")) - "No OpenMausBot bot-specific instructions remain.".length;
     const reordered = await run(key, true, moved);
-    expect(reordered.result.resetSession).toBe(true);
+    expect(reordered.result.resetSession).toBe("instruction-overflow");
     expect(reordered.log).toHaveBeenCalledWith(expect.objectContaining({ instructions: "reset", length: prefix + turn(moved).text.length }));
 
     const native = randomUUID();

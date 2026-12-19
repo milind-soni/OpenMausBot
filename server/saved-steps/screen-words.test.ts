@@ -2,9 +2,10 @@ import { describe, expect, it } from "vitest";
 import { namesFinalAction, namesSecret } from "./screen-words.ts";
 
 describe("screen words", () => {
+  it("recognizes a Dutch pairing code", () => { expect(namesSecret("Koppelcode")).toBe(true); });
   it.each<[string, string[]]>([
     ["en", ["Send", "Send Message", "Delete Forever", "Buy now", "Pay", "Place your order", "Post", "Publish", "Submit", "Transfer", "Don’t Save", "Empty Trash", "Move to Trash", "paperplane.fill"]],
-    ["de", ["Senden", "Löschen", "Jetzt kaufen", "Zahlungspflichtig bestellen", "Bezahlen", "Veröffentlichen", "Absenden", "Überweisen", "Nicht sichern"]],
+    ["de", ["Beitrag posten", "Senden", "Löschen", "Jetzt kaufen", "Zahlungspflichtig bestellen", "Bezahlen", "Veröffentlichen", "Absenden", "Überweisen", "Nicht sichern"]],
     ["es", ["Enviar", "Eliminar", "Comprar ahora", "Pagar", "Realizar pedido", "Publicar", "Transferir", "No guardar"]],
     ["fr", ["Envoyer", "Supprimer", "Acheter", "Payer", "Passer la commande", "Publier", "Soumettre", "S’abonner", "Ne pas enregistrer"]],
     ["it", ["Invia", "Elimina", "Acquista", "Paga", "Effettua l’ordine", "Pubblica", "Bonifico", "Non salvare"]],
@@ -24,7 +25,7 @@ describe("screen words", () => {
     ["zh-tw", ["傳送", "刪除", "購買", "付款", "下單", "發佈", "轉帳", "不要儲存", "清空垃圾桶"]],
     ["fa", ["ارسال", "ارسال پیام", "حذف", "حذف دائمی", "خرید", "پرداخت", "ثبت سفارش", "انتشار", "اشتراک‌گذاری", "انتقال وجه", "ذخیره نکن", "خالی کردن سطل زباله",
       "تأیید", "تأييد", "حذف كن"]],
-    ["nl", ["Verzenden", "Verstuur", "Verwijderen", "Definitief verwijderen", "Nu kopen", "Afrekenen", "Betalen", "Bestelling plaatsen", "Publiceren",
+    ["nl", ["Wijzigingen niet opslaan", "Wissen en opnieuw inloggen", "Verzenden", "Verstuur", "Verwijderen", "Definitief verwijderen", "Nu kopen", "Afrekenen", "Betalen", "Bestelling plaatsen", "Publiceren",
       "Overmaken", "Niet bewaren", "Prullenmand legen", "Bevestigen", "Boeken", "Nu boeken", "Nu wissen", "Koop", "Koop nu", "Posten", "Computer afsluiten",
       "Stuur een nieuwe code", "Herstart", "Deel", "Deel met team…", "Wijzigingen verwerpen", "Toegang intrekken"]],
   ])("name a final action in %s", (_, labels) => {

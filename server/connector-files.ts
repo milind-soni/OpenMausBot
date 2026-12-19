@@ -261,7 +261,7 @@ function uploadServiceOutdatedText(reference: Pick<FileReference, "tool">, name:
 
 export interface PreparedFiles {
   /** The files the call will upload, for its approval card. */
-  files: Array<CardFile & { tool: string; source: unknown }>;
+  files: Array<CardFile & { tool: string; source: unknown; sha256: string }>;
   /** Uploads them and answers the frame that names each by its key; rejects with the text the bot is told. Absent when
    * the call names none: the frame goes out as sent. Run only once the call has passed every check. */
   upload?: () => Promise<unknown>;
@@ -290,7 +290,7 @@ export async function prepareConnectorFiles(frame: unknown, deps: FileStagingDep
     }
     ready.push({ reference, file, name: reference.name ?? file.name, mimetype: reference.mimetype ?? file.mime.split(";")[0]!.trim() });
   }
-  const files = ready.map(({ reference, file, name }) => ({ tool: reference.tool, source: reference.source, name, path: reference.path, bytes: file.bytes.byteLength }));
+  const files = ready.map(({ reference, file, name }) => ({ tool: reference.tool, source: reference.source, name, path: reference.path, bytes: file.bytes.byteLength, sha256: createHash("sha256").update(file.bytes).digest("hex") }));
   const cardCalls = <T extends { arguments?: unknown }>(calls: T[]) => calls.map((call) => {
     const mine = files.filter((one) => one.source !== undefined && one.source === call.arguments).map(({ name, path, bytes }) => ({ name, path, bytes }));
     return mine.length ? { ...call, files: mine } : call;
