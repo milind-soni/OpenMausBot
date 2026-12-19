@@ -6,6 +6,8 @@ export interface ImageCapabilities {
   aspect: readonly string[];
   resolution: readonly string[];
   outputFormat: readonly string[];
+  /** The most reference images it takes; null when the catalog does not say. */
+  maxReferences: number | null;
 }
 
 /** The shapes the fixed-size providers (OpenAI, Gemini, xAI, ModelGo) map; OpenRouter decides its own. */
@@ -33,7 +35,13 @@ export function parseImageCatalog(answer: unknown): Map<string, ImageCapabilitie
     const id = (entry as { id?: unknown } | null)?.id;
     if (typeof id !== "string") continue;
     const parameters = (entry as { supported_parameters?: unknown }).supported_parameters as Record<string, unknown> | undefined;
-    models.set(id, { aspect: values(parameters?.aspect_ratio), resolution: values(parameters?.resolution), outputFormat: values(parameters?.output_format) });
+    const references = parameters?.input_references as { max?: unknown } | undefined;
+    models.set(id, {
+      aspect: values(parameters?.aspect_ratio),
+      resolution: values(parameters?.resolution),
+      outputFormat: values(parameters?.output_format),
+      maxReferences: typeof references?.max === "number" ? references.max : null,
+    });
   }
   return models;
 }
@@ -63,12 +71,15 @@ export function clearImageCatalogCache(): void {
 
 /** Why the model cannot make this image, in words a bot can act on; null when it can. Values are exact.
  * Unknown capabilities (null) refuse nothing: OpenRouter clamps or rejects an unlisted field itself. */
-export function capabilitiesProblem(capabilities: ImageCapabilities | null, asked: { aspect?: string; resolution?: string; outputFormat?: string }): string | null {
+export function capabilitiesProblem(capabilities: ImageCapabilities | null, asked: { aspect?: string; resolution?: string; outputFormat?: string; references?: number }): string | null {
   if (!capabilities) return null;
   const refusal = (name: string, asked: string, allowed: readonly string[], takes: string) =>
     allowed.length ? `This model does not take the ${name} ${asked}. It takes: ${allowed.join(", ")}.` : `This model takes no ${takes}; leave it out.`;
   if (asked.aspect && !capabilities.aspect.includes(asked.aspect)) return refusal("shape", asked.aspect, capabilities.aspect, "shape choice");
   if (asked.resolution && !capabilities.resolution.includes(asked.resolution)) return refusal("resolution", asked.resolution, capabilities.resolution, "resolution choice");
   if (asked.outputFormat && !capabilities.outputFormat.includes(asked.outputFormat)) return refusal("file type", asked.outputFormat, capabilities.outputFormat, "file type choice");
+  if (asked.references !== undefined && capabilities.maxReferences !== null && asked.references > capabilities.maxReferences) {
+    return `This model takes up to ${capabilities.maxReferences} reference images; ${asked.references} were given.`;
+  }
   return null;
 }

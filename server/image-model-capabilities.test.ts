@@ -10,6 +10,7 @@ const answer = {
         aspect_ratio: { type: "enum", values: ["1:1", "3:4"] },
         resolution: { type: "enum", values: ["1K", "4K"] },
         output_format: { type: "enum", values: ["png", "webp"] },
+        input_references: { type: "range", min: 0, max: 10 },
       },
     },
   ],
@@ -17,7 +18,7 @@ const answer = {
 
 describe("image model capabilities", () => {
   it("reads a model's shapes, resolution tiers and file types from the catalog", () => {
-    expect(parseImageCatalog(answer).get("meta/muse-image-2")).toEqual({ aspect: ["1:1", "3:4"], resolution: ["1K", "4K"], outputFormat: ["png", "webp"] });
+    expect(parseImageCatalog(answer).get("meta/muse-image-2")).toEqual({ aspect: ["1:1", "3:4"], resolution: ["1K", "4K"], outputFormat: ["png", "webp"], maxReferences: 10 });
     expect(parseImageCatalog({}).size).toBe(0);
     expect(parseImageCatalog({ data: [{ name: "no id" }] }).size).toBe(0);
   });
@@ -50,11 +51,18 @@ describe("image model capabilities", () => {
   });
 
   it("names what the model does take when it refuses a shape, a resolution or a file type", () => {
-    const capabilities = { aspect: ["1:1", "3:4"], resolution: ["1K", "4K"], outputFormat: ["png"] };
+    const capabilities = { aspect: ["1:1", "3:4"], resolution: ["1K", "4K"], outputFormat: ["png"], maxReferences: 10 };
     expect(capabilitiesProblem(capabilities, { aspect: "3:4", resolution: "4K", outputFormat: "png" })).toBeNull();
     expect(capabilitiesProblem(capabilities, { aspect: "16:9" })).toBe("This model does not take the shape 16:9. It takes: 1:1, 3:4.");
     expect(capabilitiesProblem(capabilities, { resolution: "2K" })).toBe("This model does not take the resolution 2K. It takes: 1K, 4K.");
     expect(capabilitiesProblem(capabilities, { outputFormat: "jpeg" })).toBe("This model does not take the file type jpeg. It takes: png.");
-    expect(capabilitiesProblem({ aspect: [], resolution: [], outputFormat: [] }, { resolution: "1K" })).toBe("This model takes no resolution choice; leave it out.");
+    expect(capabilitiesProblem({ aspect: [], resolution: [], outputFormat: [], maxReferences: null }, { resolution: "1K" })).toBe("This model takes no resolution choice; leave it out.");
+  });
+
+  it("refuses more reference images than the model takes, and says nothing when the most is unknown", () => {
+    const capabilities = { aspect: ["1:1"], resolution: [], outputFormat: [], maxReferences: 5 };
+    expect(capabilitiesProblem(capabilities, { references: 5 })).toBeNull();
+    expect(capabilitiesProblem(capabilities, { references: 6 })).toBe("This model takes up to 5 reference images; 6 were given.");
+    expect(capabilitiesProblem({ ...capabilities, maxReferences: null }, { references: 6 })).toBeNull();
   });
 });

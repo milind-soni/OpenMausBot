@@ -202,9 +202,9 @@ describe("reference images", () => {
   const references = [orb, arena];
   const dataUrl = (image: typeof orb) => `data:${image.mime};base64,${image.bytes.toString("base64")}`;
   const sent = async (cfg: Parameters<typeof generateImage>[0], answer = imageResponse()) => {
-    const fetchMock = vi.fn<typeof fetch>(async () => answer);
+    const fetchMock = vi.fn<typeof fetch>(async () => answer.clone());
     const made = await generateImage(cfg, { prompt: "orb gladiators in the colosseum", aspect: "16:9", references }, { fetchImpl: fetchMock });
-    const [url, init] = fetchMock.mock.calls[0]!;
+    const [url, init] = fetchMock.mock.calls.at(-1)!;
     return { made, url, init: init!, fetchMock };
   };
 

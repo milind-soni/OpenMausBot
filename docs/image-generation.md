@@ -103,7 +103,7 @@ value itself.
 ## Reference images
 
 "Use this orb to make an image of orb gladiators in the colosseum" works when
-you attach the orb: `generate_image` takes `references`, one to four image paths
+you attach the orb: `generate_image` takes `references`, one to ten image paths
 that the new image is made from, such as a logo, a product shot or a character.
 Each path is in the bot's working folder or is an image attached in the same
 conversation, by you or by a bot, such as an image the bot made earlier.

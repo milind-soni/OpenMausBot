@@ -172,12 +172,14 @@ interface ImageOptions {
   aspect: readonly string[];
   resolution: readonly string[];
   outputFormat: readonly string[];
+  /** The most reference images it takes; null: not known here, so the model's own refusal decides. */
+  maxReferences: number | null;
 }
 
 /** The shapes every fixed-size provider maps to a pixel size. */
 const noExtras = { resolution: [], outputFormat: [] } as const;
 /** xAI's documented ratios (docs.x.ai image generation): the Imagine models take these and 1k or 2k. */
-const XAI_OPTIONS: ImageOptions = { aspect: ["1:1", "3:4", "4:3", "9:16", "16:9", "2:3", "3:2", "9:19.5", "19.5:9", "9:20", "20:9", "1:2", "2:1"], resolution: ["1K", "2K"], outputFormat: [] };
+const XAI_OPTIONS: ImageOptions = { aspect: ["1:1", "3:4", "4:3", "9:16", "16:9", "2:3", "3:2", "9:19.5", "19.5:9", "9:20", "20:9", "1:2", "2:1"], resolution: ["1K", "2K"], outputFormat: [], maxReferences: 5 };
 /** Gemini's imageConfig presets (ai.google.dev image generation): 14 ratios; the size is the model's. */
 const GEMINI_ASPECTS: readonly string[] = ["1:1", "1:4", "1:8", "2:3", "3:2", "3:4", "4:1", "4:3", "4:5", "5:4", "8:1", "9:16", "16:9", "21:9"];
 /** Gemini's imageSize is a model's own: 2.5 Flash Image is fixed at 1K, the 3.x models take tiers. */
@@ -196,7 +198,7 @@ const PROVIDERS: Record<ImageProvider, ImageProviderEntry> = {
     url: () => "https://api.openai.com/v1/images/generations",
     editUrl: OPENAI_EDITS_URL,
     body: (request) => ({ size: openaiSize(request.aspect), quality: request.draft ? "low" : "auto", output_format: request.outputFormat ?? "webp" }),
-    options: { aspect: BASE_ASPECTS, ...noExtras, outputFormat: ["png", "jpeg", "webp"] },
+    options: { aspect: BASE_ASPECTS, ...noExtras, outputFormat: ["png", "jpeg", "webp"], maxReferences: 16 },
     references: imageEdits(OPENAI_EDITS_URL),
   },
   xai: {
@@ -217,7 +219,7 @@ const PROVIDERS: Record<ImageProvider, ImageProviderEntry> = {
     // Google's OpenAI-compatible route; the native API has no stable Images shape.
     url: () => "https://generativelanguage.googleapis.com/v1beta/openai/images/generations",
     body: (request) => ({ response_format: "b64_json", size: openaiSize(request.aspect), n: 1 }),
-    options: { aspect: BASE_ASPECTS, ...noExtras },
+    options: { aspect: BASE_ASPECTS, ...noExtras, maxReferences: 14 },
     // The OpenAI-compatible route takes no input images, so references go to the native generateContent.
     references: geminiGenerateContent("https://generativelanguage.googleapis.com/v1beta", (key) => ({ "x-goog-api-key": key })),
   },
@@ -231,7 +233,7 @@ const PROVIDERS: Record<ImageProvider, ImageProviderEntry> = {
       ...(request.resolution && { resolution: request.resolution }),
       ...(request.outputFormat && { output_format: request.outputFormat }),
     }),
-    options: { aspect: BASE_ASPECTS, ...noExtras },
+    options: { aspect: BASE_ASPECTS, ...noExtras, maxReferences: null },
     references: {
       url: () => "https://openrouter.ai/api/v1/images",
       body: (plain, references) => ({ ...plain, input_references: inputReferences(references) }),
@@ -243,7 +245,7 @@ const PROVIDERS: Record<ImageProvider, ImageProviderEntry> = {
     connection: "modelgo",
     url: () => MODELGO_IMAGES_URL,
     body: (request) => ({ response_format: "b64_json", size: openaiSize(request.aspect), n: 1 }),
-    options: { aspect: BASE_ASPECTS, ...noExtras },
+    options: { aspect: BASE_ASPECTS, ...noExtras, maxReferences: null },
     references: underModelgoLimit({ url: () => MODELGO_IMAGES_URL, body: (plain, references) => ({ ...plain, input_references: inputReferences(references) }) }),
     refusal: (status, body, model) => modelgoRefusal(status, body, model, "image"),
   },
@@ -252,7 +254,7 @@ const PROVIDERS: Record<ImageProvider, ImageProviderEntry> = {
     missing: "Connect Higgsfield in Plugins first",
     url: () => "",
     body: () => ({}),
-    options: { aspect: BASE_ASPECTS, ...noExtras },
+    options: { aspect: BASE_ASPECTS, ...noExtras, maxReferences: null },
   },
   custom: {
     name: "Custom",
@@ -260,7 +262,7 @@ const PROVIDERS: Record<ImageProvider, ImageProviderEntry> = {
     ownKey: (cfg) => cfg.imageGen?.customApiKey,
     url: (cfg) => `${customImageUrl(cfg)}/images/generations`,
     body: (request) => ({ response_format: "b64_json", size: openaiSize(request.aspect), n: 1 }),
-    options: { aspect: BASE_ASPECTS, ...noExtras },
+    options: { aspect: BASE_ASPECTS, ...noExtras, maxReferences: null },
   },
 };
 
@@ -270,7 +272,7 @@ const PROVIDERS: Record<ImageProvider, ImageProviderEntry> = {
 const GEMINI_IMAGE_MODELS: ImageProviderEntry = {
   ...PROVIDERS.gemini,
   native: PROVIDERS.gemini.references,
-  optionsFor: (model) => ({ aspect: GEMINI_ASPECTS, resolution: geminiResolutions(model), outputFormat: [] }),
+  optionsFor: (model) => ({ ...PROVIDERS.gemini.options, aspect: GEMINI_ASPECTS, resolution: geminiResolutions(model), outputFormat: [] }),
 };
 const geminiImageModel = (model: string) => model.startsWith("gemini-");
 
@@ -459,12 +461,12 @@ export async function generateImageWith(
   // What the model can be asked for: OpenRouter publishes it, the other providers declare it on their entry.
   // OpenRouter is asked only for something beyond the shapes every model has always taken, and an unreadable
   // catalog refuses nothing: OpenRouter clamps or refuses it itself.
-  const beyondBasics = Boolean(request.resolution || request.outputFormat || (request.aspect && !BASE_ASPECTS.includes(request.aspect)));
+  const beyondBasics = Boolean(request.resolution || request.outputFormat || (request.aspect && !BASE_ASPECTS.includes(request.aspect)) || request.references?.length);
   if (slot.provider === "openrouter" || beyondBasics) {
     const options = slot.provider === "openrouter"
       ? beyondBasics ? await openrouterImageCapabilities(slot.model, fetchImpl, cancel) : null
       : provider.optionsFor?.(slot.model) ?? provider.options;
-    const problem = capabilitiesProblem(options, request);
+    const problem = capabilitiesProblem(options, { aspect: request.aspect, resolution: request.resolution, outputFormat: request.outputFormat, references: request.references?.length });
     if (problem) fail(problem, 400, true);
   }
   const wire = provider.native ?? (references && provider.references);
