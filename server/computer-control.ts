@@ -15,6 +15,7 @@ export interface ControlSnapshot {
 export interface ControlLeaseResult {
   snapshot: ControlSnapshot;
   owned: boolean;
+  observed?: true;
   /** True only when this call changed an unheld record into a held one. */
   acquired: boolean;
 }
@@ -143,7 +144,8 @@ export class ComputerControl {
         else if (observed) observed.add(options.computer);
         else observers.set(controlLeaseId, new Set([options.computer]));
       }
-      return { snapshot: this.snapshot(botId), owned, acquired: false };
+      return { snapshot: this.snapshot(botId), owned, acquired: false,
+        ...(entry.observedComputers?.has(controlLeaseId) && { observed: true as const }) };
     }
     this.hold(botId, entry, controlLeaseId, options.computer);
     if (options.armed) this.beat(botId, controlLeaseId);

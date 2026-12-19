@@ -104,7 +104,9 @@ describe("computer control", () => {
     const { control } = tracked();
     const bot = { id: "b1", computer: "local" };
     control.acquireLease(bot.id, "owner", { computer: "vm" });
-    for (const lease of ["a", "a", "b"]) control.acquireLease(bot.id, lease, { computer: "boat" });
+    for (const lease of ["a", "a", "b"]) {
+      expect(control.acquireLease(bot.id, lease, { computer: "boat" })).toMatchObject({ owned: false, observed: true });
+    }
     expect(control.releaseLease(bot.id, "a").released).toBe(false);
     expect(control.holdsBoat(bot)).toBe(true);
     expect(control.releaseLease(bot.id, "b").released).toBe(false);

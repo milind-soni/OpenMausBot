@@ -142,7 +142,7 @@ export function createBotCloudComputerRoutes(deps: BotCloudComputerRouteDeps): R
         const phoneVm = sharedVm.armed(auth, bot, threadId, controlKey, body.target);
         if (!controlLeaseId) return phoneVm ? json(res, 400, { error: "A phone's take of a Local VM needs a controlLeaseId, so its hold can lapse when the phone goes away" }) : json(res, 200, shown(computerControl.take(controlKey, sharedVm.computerKind(bot, threadId, controlKey, body.target))));
         const result = computerControl.acquireLease(controlKey, controlLeaseId, { armed: phoneVm, computer: sharedVm.computerKind(bot, threadId, controlKey, body.target) });
-        return json(res, 200, { ...shown(result.snapshot), owned: result.owned, acquired: result.acquired });
+        return json(res, 200, { ...shown(result.snapshot), owned: result.owned, acquired: result.acquired, observed: result.observed });
       }
       return json(res, 405, { error: "method not allowed" });
     }
