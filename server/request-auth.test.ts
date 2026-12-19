@@ -16,6 +16,8 @@ import {
   clientBotPatchViolation,
   clientGroupPatchViolation,
   ipcPeer,
+  pairedDeviceBotPatchViolation,
+  pairedDeviceGroupPatchViolation,
   isAllowedOrigin,
   isLoopbackHost,
   isProxied,
@@ -116,6 +118,11 @@ describe("scopes", () => {
       ["GET", "/api/skill-burgers/deploy-prod/runs"],
       ["GET", "/api/skill-burgers/Deploy-Prod"],
     ] as const) expect(requiredScope(method, path), `${method} ${path}`).toBe("admin");
+  });
+
+  it("keeps the hosted apps a phone is offered to admins, as the MCP server list is", () => {
+    expect(requiredScope("GET", "/api/mcp/hosted-apps")).toBe(requiredScope("GET", "/api/mcp/servers"));
+    expect(requiredScope("GET", "/api/mcp/hosted-apps")).toBe("admin");
   });
 
   it("lets a member reach a connection card's authorize, whose handler decides who may sign in, and nothing past it", () => {
@@ -312,6 +319,28 @@ describe("scopes", () => {
     expect(clientGroupPatchViolation({ name: "Ops", unread: false, turnTimeoutMinutes: 30 })).toBeNull();
     expect(clientGroupPatchViolation({ cwd: "/tmp" })).toBe("cwd");
     expect(clientGroupPatchViolation({ memberIds: [] })).toBe("memberIds");
+  });
+
+  it("lets the owner's paired phone set a room's members, responder, turns and folder, never widen its audience", () => {
+    expect(pairedDeviceGroupPatchViolation({ name: "Ops", unread: false, memberIds: ["ada"] })).toBeNull();
+    expect(pairedDeviceGroupPatchViolation({ name: "Ops", cwd: "/", defaultResponder: { kind: "everyone" }, turnsPerMember: 2 })).toBeNull();
+    expect(pairedDeviceGroupPatchViolation({ resetAudience: true })).toBe("resetAudience");
+    expect(pairedDeviceGroupPatchViolation({ audienceFloor: "everyone" })).toBe("audienceFloor");
+    expect(pairedDeviceGroupPatchViolation([])).toBe("body");
+  });
+
+  it("lets the owner's paired phone change a bot's access and settings, never This computer, its tools or chain of command", () => {
+    expect(pairedDeviceBotPatchViolation({
+      cwd: "/tmp", browser: true, recordBrowserSteps: true, xResearch: true, composio: true, connectorScopes: null,
+      computer: "cloud", cloudBackend: "box", visibility: "admins", checkWork: null, memoryModel: null, cacheKeepWarm: null, maxThreads: 2,
+    })).toBeNull();
+    expect(pairedDeviceBotPatchViolation({ computer: null })).toBe("computer");
+    expect(pairedDeviceBotPatchViolation({ cloudBackend: ["vps"] })).toBe("cloudBackend");
+    expect(pairedDeviceBotPatchViolation({ computer: "local" })).toBe("computer");
+    expect(pairedDeviceBotPatchViolation({ browser: true, toolsOff: ["browser"] })).toBe("toolsOff");
+    expect(pairedDeviceBotPatchViolation({ vpsAlias: "gamma" })).toBe("vpsAlias");
+    expect(pairedDeviceBotPatchViolation({ reportsTo: "bot_other" })).toBe("reportsTo");
+    expect(pairedDeviceBotPatchViolation([])).toBe("body");
   });
 
   it("refuses a session without the admin scope a bot's move into or out of a department", () => {

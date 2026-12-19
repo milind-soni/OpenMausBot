@@ -196,6 +196,8 @@ export const VITEST_SUBSETS = {
       "server/workspace-banner.e2e.test.ts",
       "scripts/server-locale-plugin.test.ts",
       "server/server-lines.test.ts",
+      "server/hosted-app-offers.test.ts",
+      "server/routes/mcp-servers.test.ts",
       "server/host/devs-reports.test.ts",
       "server/automation-reports.test.ts",
       "server/incidents.test.ts",

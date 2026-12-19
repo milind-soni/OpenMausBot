@@ -1,7 +1,9 @@
+import { readFileSync, statSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { RESERVED_MCP_NAMES } from "../../shared/mcp-name";
-import { GOOGLE_SERVICES } from "../../shared/google-mcp";
-import { HOSTED_MCP_APPS, hostedConnections, hostedMcpApp, hostedServerName, ownMcpServer, type HostedApp } from "./hosted-mcp-apps";
+import en from "../src/locales/en.json";
+import { RESERVED_MCP_NAMES } from "./mcp-name";
+import { GOOGLE_SERVICES } from "./google-mcp";
+import { HOSTED_MCP_APPS, hostedConnections, hostedEntry, hostedMcpApp, hostedServerName, ownMcpServer, type HostedApp } from "./hosted-mcp-apps";
 
 describe("hosted MCP apps", () => {
   it("has unique ids that are valid server names and unique https endpoints", () => {
@@ -35,6 +37,17 @@ describe("hosted MCP apps", () => {
     });
   });
 
+  it("targets the connected entry when the first matching endpoint is disabled", () => {
+    const app = HOSTED_MCP_APPS.find(app => app.id === "kling-ai")!;
+    const disabled = { type: "http", url: app.url, enabled: false };
+    const active = { ...disabled, enabled: true, auth: "signed-in" as const, headerKeys: ["Authorization"] };
+    expect(hostedEntry(app, [disabled, active])).toBe(active);
+    expect(hostedEntry(app, [disabled])).toBe(disabled);
+    const pending = { ...disabled, name: "pending" };
+    expect(hostedEntry(app, [active, pending], "pending")).toBe(pending);
+    expect(hostedEntry(app, [active, pending], "unrelated")).toBe(active);
+  });
+
   type Extra = { enabled: boolean; auth?: "signed-in" | "needs-sign-in"; headerKeys?: string[] };
   const connectedWith = (app: HostedApp, extra: Extra) => hostedConnections([{ type: "http", url: app.url, ...extra }])[app.id];
 
@@ -66,6 +79,17 @@ describe("hosted MCP apps", () => {
     expect("key" in app).toBe(false);
     expect(RESERVED_MCP_NAMES.has("composio")).toBe(true);
     expect(RESERVED_MCP_NAMES.has(app.id)).toBe(false);
+  });
+
+  it.each(HOSTED_MCP_APPS.map((app) => [app.id, app] as const))("%s names a small PNG logo it ships, English words and an https sign-up", (_id, app) => {
+    if ("logo" in app.icon) {
+      const file = new URL(`../src/assets/${app.icon.logo}/logo.png`, import.meta.url);
+      // Phones get each logo inline with the list (server/hosted-app-offers.ts), so a big one slows every phone's Apps.
+      expect(statSync(file).size).toBeLessThanOrEqual(32 * 1024);
+      expect(readFileSync(file).subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+    }
+    expect(Object.hasOwn(en, app.description) && Object.hasOwn(en, app.notice)).toBe(true);
+    if ("signUp" in app) expect(app.signUp).toMatch(/^https:\/\//);
   });
 
   it("counts each app on its own server", () => {

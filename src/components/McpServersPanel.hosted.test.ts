@@ -3,7 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ADPLUG_SIGN_UP, HINDSIGHT_SIGN_UP, HOSTED_MCP_APPS, PARTNER_APP, POPPY_SIGN_UP, type HostedApp } from "@/lib/hosted-mcp-apps";
+import { ADPLUG_SIGN_UP, HINDSIGHT_SIGN_UP, HOSTED_MCP_APPS, PARTNER_APP, POPPY_SIGN_UP, type HostedApp } from "../../shared/hosted-mcp-apps";
 import { setLocale } from "@/lib/i18n";
 
 const fixture = vi.hoisted(() => ({
@@ -225,7 +225,8 @@ describe.each(HOSTED_MCP_APPS.filter((app) => !("key" in app)))("The $label card
   it("shows its logo, or its glyph and no image when the service publishes no logo we may ship", async () => {
     await mount();
     const icon = card(app).querySelector(".size-10")!;
-    expect(icon.matches("img")).toBe("image" in app.icon);
+    expect(icon.matches("img")).toBe("logo" in app.icon);
+    if ("logo" in app.icon) expect(icon.getAttribute("src")).toContain(`${app.icon.logo}/logo`);
     expect(icon.querySelector("svg") !== null).toBe("glyph" in app.icon);
   });
 });

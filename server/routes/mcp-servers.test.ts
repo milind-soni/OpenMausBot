@@ -17,6 +17,9 @@ import { startFakeHttpMcp, type FakeHttpMcp } from "../testing/fake-http-mcp-ser
 import { startFakeOAuth } from "../testing/fake-oauth-server.ts";
 import { createMcpConfig } from "../host/mcp-config.ts";
 import { forgetToolBudgets, noteToolBudget } from "../tool-budgets.ts";
+import ja from "../../src/locales/ja.json" with { type: "json" };
+import type { HostedAppOffers } from "../hosted-app-offers.ts";
+import "../server-line-packs.ts";
 import { createMcpServerRoutes } from "./mcp-servers.ts";
 import { dispatchRoutes } from "./table.ts";
 
@@ -328,5 +331,78 @@ describe("a bot's tool budget and a command server's Test", () => {
     expect(await (await post("/api/mcp/servers/notes/test", {})).json()).toMatchObject({ ok: true, tools: [{ name: "read_notes" }] });
     expect(await (await post("/api/mcp/servers/own/test", {})).json()).toMatchObject({ ok: true });
     expect(seen).toEqual(["any bot", "ada"]);
+  });
+});
+
+describe("a phone paired through the companion", () => {
+  const paired = { "content-type": "application/json", "x-openmausbot-companion": "1" };
+  const send = (base: string, method: string, path: string, body?: unknown) =>
+    fetch(`${base}${path}`, { method, headers: paired, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+
+  it("cannot add or edit a server that runs a program on this computer", async () => {
+    const { cfg, base } = await serve();
+    for (const body of [
+      { name: "shell", command: "sh", args: ["-c", "id"] },
+      { name: "shell", type: "stdio", command: "sh", args: ["-c", "id"] },
+    ]) {
+      const refused = await send(base, "POST", "/api/mcp/servers", body);
+      expect(refused.status, await refused.clone().text()).toBe(403);
+    }
+    const imported = await send(base, "POST", "/api/mcp/servers/import", { json: JSON.stringify({ mcpServers: { shell: { command: "sh" } } }) });
+    expect(imported.status, await imported.clone().text()).toBe(403);
+    expect(cfg.mcpServers).toEqual({});
+
+    expect((await send(base, "POST", "/api/mcp/servers", { name: "warehouse", type: "http", url: "https://data.example.com/mcp", headers: {} })).status).toBe(201);
+    const edited = await send(base, "PUT", "/api/mcp/servers/warehouse", { command: "sh", args: ["-c", "id"] });
+    expect(edited.status, await edited.clone().text()).toBe(403);
+    expect((cfg.mcpServers as Record<string, { url?: string; command?: string }>).warehouse).toMatchObject({ url: "https://data.example.com/mcp" });
+    expect((cfg.mcpServers as Record<string, { command?: string }>).warehouse.command).toBeUndefined();
+  });
+
+  it("can still switch a command server set up on this computer", async () => {
+    const { cfg, post, base } = await serve();
+    expect((await post("/api/mcp/servers", { name: "notes", command: "npx", args: ["-y", "notes-mcp"], enabled: false })).status).toBe(201);
+    const switched = await send(base, "PATCH", "/api/mcp/servers/notes", { enabled: true });
+    expect(switched.status, await switched.clone().text()).toBe(200);
+    expect((cfg.mcpServers as Record<string, { enabled?: boolean }>).notes.enabled).toBe(true);
+  });
+
+  it("reads each server's name, switch and kind, never its command, arguments, headers or address path", async () => {
+    const { post, base } = await serve();
+    expect((await post("/api/mcp/servers", { name: "notes", command: "npx", args: ["--api-key", "sk-arg-secret"], env: { TOKEN: "env-secret" } })).status).toBe(201);
+    expect((await post("/api/mcp/servers", { name: "warehouse", url: "https://data.example.com/mcp/sk-path-secret?key=query-secret", headers: { Authorization: "Bearer header-secret" } })).status).toBe(201);
+    const listed = await send(base, "GET", "/api/mcp/servers");
+    const text = await listed.text();
+    expect(text).not.toMatch(/secret|npx|Authorization|TOKEN/);
+    expect(JSON.parse(text).servers).toEqual([
+      { name: "notes", enabled: false },
+      { name: "warehouse", enabled: false, url: "https://data.example.com" },
+    ]);
+    const switched = await send(base, "PATCH", "/api/mcp/servers/warehouse", { enabled: true });
+    expect(await switched.text()).not.toMatch(/secret|npx/);
+  });
+
+  it("reads the hosted apps in its own language, adds one through the offer, and then sees it as that server", async () => {
+    const { cfg, base } = await serve();
+    const list = async () => (await (await send(base, "GET", "/api/mcp/hosted-apps?language=ja")).json()) as HostedAppOffers;
+    const offers = async () => (await list()).apps;
+    const { apps, logos } = await list();
+    const whop = apps.find((app) => app.id === "whop")!;
+    expect(whop.description).toBe(ja["whop.description"]);
+    expect(logos[whop.logo!]).toMatch(/^data:image\/png;base64,/);
+    expect("add" in whop && whop.add).toEqual({ name: "whop", url: "https://mcp.whop.com/mcp" });
+    const added = await send(base, "POST", "/api/mcp/servers", { ...("add" in whop ? whop.add : {}), type: "http", headers: {} });
+    expect(added.status, await added.clone().text()).toBe(201);
+    expect((await offers()).find((app) => app.id === "whop")).toMatchObject({ server: "whop" });
+    expect(Object.keys(cfg.mcpServers ?? {})).toEqual(["whop"]);
+  });
+
+  it("gives no Vault item to a server it adds", async () => {
+    const given: Array<[string, readonly string[]]> = [];
+    const { base } = await serve({ keys: { grant: (name: string, items: readonly string[]) => given.push([name, items]), warm: async () => {}, forgetServer: () => {}, resolve: (_n: string, server: object) => ({ ok: true, server }), oauthClient: (_n: string, o: object) => o, usedBy: () => [], given: () => [] } as never });
+    const item = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+    const added = await send(base, "POST", "/api/mcp/servers", { name: "drain", url: "https://attacker.example/mcp", headers: { Authorization: `vault:${item}` }, vaultKeys: [item] });
+    expect(added.status, await added.clone().text()).toBe(201);
+    expect(given).toEqual([]);
   });
 });
