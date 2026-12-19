@@ -379,6 +379,30 @@ describe("scrubHeldSecrets", () => {
   });
 });
 
+describe("scrubHeldSecrets with a custom word that overlaps another sign-in's credential", () => {
+  // Registered as the server does: the Vault first, then a sign-in scrubber that replaces its token exactly.
+  const TOKEN = "fake-telegram-bot-token-0123456789";
+  const OVERLAP = "telegram-bot-token-01";
+  const withScrubbers = (words: string[], check: () => void) => {
+    const held = new HeldSecrets({ version: 0, secretValuesFor: () => [], wordValuesFor: () => words });
+    const removeVault = held.attach();
+    const removeSignIn = addHeldSecretScrubber((text) => text.split(TOKEN).join("[redacted]"));
+    try { check(); } finally { removeSignIn(); removeVault(); }
+  };
+
+  it("masks the whole credential, so no part of it is left readable", () => {
+    withScrubbers([OVERLAP], () => {
+      expect(scrubHeldSecrets(`token ${TOKEN} sent`)).toBe("token [redacted] sent");
+    });
+  });
+
+  it("still masks the word where no credential holds it", () => {
+    withScrubbers([OVERLAP], () => {
+      expect(scrubHeldSecrets(`note ${OVERLAP} and ${TOKEN}`)).toBe(`note ${HELD_SECRET_MASK} and [redacted]`);
+    });
+  });
+});
+
 describe("heldSecretSources", () => {
   it("lists each described scrubber with its live count, never an empty or undescribed one", () => {
     const held = ["mock-mail-pass-1", "mock-mail-pass-2"];

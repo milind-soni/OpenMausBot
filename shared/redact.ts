@@ -253,6 +253,7 @@ export const HELD_SECRET_MASK = "••••••";
 
 type HeldSecretScrubber = (text: string, botId?: string) => string;
 const heldSecretScrubbers = new Set<HeldSecretScrubber>();
+const heldWordScrubbers = new Set<HeldSecretScrubber>();
 const heldSecretDescriptions = new Map<HeldSecretScrubber, { source: MaskedScrubberSource; count(): number }>();
 
 /** Register a scrubber for held secret values; returns its removal. `describe` lists it, by source and count, in the
@@ -261,6 +262,13 @@ export function addHeldSecretScrubber(scrub: HeldSecretScrubber, describe?: { so
   heldSecretScrubbers.add(scrub);
   if (describe) heldSecretDescriptions.set(scrub, describe);
   return () => { heldSecretScrubbers.delete(scrub); heldSecretDescriptions.delete(scrub); };
+}
+
+/** Register a scrubber for words a person chose to mask. It runs after every credential scrubber, so a word that overlaps a
+ * held credential cannot break that credential's exact match and leave the rest readable. Returns its removal. */
+export function addHeldWordScrubber(scrub: HeldSecretScrubber): () => void {
+  heldWordScrubbers.add(scrub);
+  return () => { heldWordScrubbers.delete(scrub); };
 }
 
 /** Each described scrubber that masks something now, with how many values: never the values. */
@@ -280,10 +288,10 @@ export function setHeldSecretMates(mates: (botId: string) => readonly string[]):
 /** Held values in `text`. `botId` is whose text it is, so a value kept to other bots (and not to a bot sharing its
  * browser) stays as it is; without one, every held value is masked. */
 export function scrubHeldSecrets(text: string, botId?: string): string {
-  if (!text || heldSecretScrubbers.size === 0) return text;
+  if (!text || (heldSecretScrubbers.size === 0 && heldWordScrubbers.size === 0)) return text;
   const viewers: Array<string | undefined> = botId ? [...new Set([botId, ...heldSecretMates(botId)])] : [undefined];
   let out = text;
-  for (const scrub of heldSecretScrubbers) for (const viewer of viewers) out = scrub(out, viewer);
+  for (const scrubbers of [heldSecretScrubbers, heldWordScrubbers]) for (const scrub of scrubbers) for (const viewer of viewers) out = scrub(out, viewer);
   return out;
 }
 

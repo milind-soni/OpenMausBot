@@ -739,7 +739,7 @@ const logins = new VaultStore({ dataDir: DATA_DIR, secretChanged: (item) => mcpS
 removeRetiredAppFiles(DATA_DIR); const emailService = createEmailService({ dataDir: DATA_DIR, publicOnly: Boolean(CLOUD_HOME), refusal: CLOUD_TEAM ? "Email isn't on a Team Cloud yet: every bot there would read the same mailbox." : null }); addHeldSecretScrubber((text) => emailService.scrub(text), { source: "email", count: () => emailService.store.secretValues().length });
 const iCloudCalendarService = createICloudCalendarService({ dataDir: DATA_DIR, refusal: CLOUD_TEAM ? "iCloud Calendar isn't on a Team Cloud yet: every bot there would read the same calendars." : null }); addHeldSecretScrubber((text) => iCloudCalendarService.scrub(text), { source: "icloud", count: () => iCloudCalendarService.store.secretValues().length });
 const heldSecrets = new HeldSecrets(logins);
-addHeldSecretScrubber((text, botId) => heldSecrets.scrub(text, botId));
+heldSecrets.attach();
 const onePassword = new OnePasswordLogins({
   token: () => logins.onePasswordToken(),
   grants: () => logins.onePasswordGrants(), itemGrants: () => logins.onePasswordItemGrants(),

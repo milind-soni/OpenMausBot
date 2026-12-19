@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 
-import { HELD_SECRET_MASK } from "../shared/redact.ts";
+import { addHeldSecretScrubber, addHeldWordScrubber, HELD_SECRET_MASK } from "../shared/redact.ts";
 import { LOGIN_FIELD_MAX, LOGIN_HOSTS_MAX, loginMatchesHost, loginPlace, loginSite, loginUsableBy, type BitwardenCredentials, type BitwardenSecretsCredentials, type LoginBots, type LoginPlace, type LoginSummary } from "../shared/logins.ts";
 import { MASKED_ENTRY_NAMES, VAULT_SECRET_NAME_MAX, vaultNameKey, type MaskedEntry, type MaskedEntryNameKey, type MaskedEntrySource, type VaultSecret } from "../shared/vault.ts";
 import { writeFileAtomic } from "./atomic.ts";
@@ -799,7 +799,8 @@ function maskWord(text: string, form: string): string {
   return start ? parts.join("") + text.slice(start) : text;
 }
 
-type MaskForm = { text: string; wholeWord: boolean };
+/** `custom`: the form comes only from a custom word, so it is masked after every credential. */
+type MaskForm = { text: string; wholeWord: boolean; custom: boolean };
 
 // A room or member memory layer belongs to its base bot, so a scoped value follows that bot into the layer.
 const visibleTo = (bots: LoginBots, botId?: string): boolean => !botId || loginUsableBy({ bots }, baseBotId(botId));
@@ -848,7 +849,9 @@ export class HeldSecrets {
       const add = (value: string, custom: boolean) => {
         const wholeWord = custom && value.length < 16 && WORD_CHAR.test(value[0]!) && WORD_CHAR.test(value.at(-1)!);
         for (const text of secretForms(value)) {
-          if (!wholeWord || !all.has(text)) all.set(text, { text, wholeWord });
+          const prior = all.get(text);
+          // The same text from a credential stays a credential, and masks as a substring, whatever a word says.
+          if (!wholeWord || !prior) all.set(text, { text, wholeWord, custom: custom && (prior?.custom ?? true) });
         }
       };
       for (const value of this.stored.secretValuesFor(botId, false)) add(value, false);
@@ -869,12 +872,36 @@ export class HeldSecrets {
     return [...new Set([...values, ...filled])].filter((value) => value.length >= MIN_SECRET);
   }
 
+  /** Both steps, credentials first. Registered with the scrubber registry, the steps run apart: see `attach`. */
   scrub(text: string, botId?: string): string {
-    if (!text) return text;
+    return this.scrubWords(this.scrubCredentials(text, botId), botId);
+  }
+
+  /** Registers the two steps so every credential scrubber runs before the words one. A word that overlaps a credential
+   * another scrubber holds (Telegram's, Boat's) would otherwise mask part of it first, and that scrubber's exact match
+   * would no longer find the rest. Returns its removal. */
+  attach(): () => void {
+    const removeCredentials = addHeldSecretScrubber((text, botId) => this.scrubCredentials(text, botId));
+    const removeWords = addHeldWordScrubber((text, botId) => this.scrubWords(text, botId));
+    return () => { removeCredentials(); removeWords(); };
+  }
+
+  private maskForms(text: string, botId: string | undefined, custom: boolean): string {
     let out = text;
-    for (const { text: form, wholeWord } of this.currentForms(botId)) {
-      if (out.includes(form)) out = wholeWord ? maskWord(out, form) : out.split(form).join(HELD_SECRET_MASK);
+    for (const form of this.currentForms(botId)) {
+      if (form.custom !== custom || !out.includes(form.text)) continue;
+      out = form.wholeWord ? maskWord(out, form.text) : out.split(form.text).join(HELD_SECRET_MASK);
     }
+    return out;
+  }
+
+  scrubWords(text: string, botId?: string): string {
+    return text ? this.maskForms(text, botId, true) : text;
+  }
+
+  scrubCredentials(text: string, botId?: string): string {
+    if (!text) return text;
+    let out = this.maskForms(text, botId, false);
     if (this.codes.size) {
       const now = this.now();
       for (const [code, entry] of this.codes) {
