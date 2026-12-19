@@ -496,7 +496,7 @@ jobs:
       - name: Delete the enterprise folder
         run: rm -rf enterprise
       - run: pnpm typecheck
-      - run: pnpm exec vitest run server/enterprise.test.ts server/brand.test.ts server/license-tenants.test.ts
+      - run: pnpm exec vitest run server/enterprise.test.ts server/brand.test.ts server/license-tenants.test.ts server/license-renewal.test.ts
       # One tenant on a real server with no enterprise layer; the tests that need a licence skip themselves.
       - run: pnpm exec vitest run server/platform.e2e.test.ts
       - name: The server boots and reports the open-source edition

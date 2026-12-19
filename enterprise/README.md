@@ -41,13 +41,14 @@ without a restart; on another server (a checkout, npm) it runs when there
 was a licence at start. A desktop, a Cloud home and a hosted workspace (licensed by its
 operator's environment) read `OMB_LICENSE_KEY` alone, once at start, as before.
 
-Keys may also carry `seats`, `tenants`, `plan`, `sub` (subscription), `server` and `iat`
-(issue time, epoch ms) claims, in the same `omb1` / `v: 1` format: a server
+Keys may also carry `seats`, `tenants`, `plan`, `sub` (subscription), `server`, `iat`
+(issue time, epoch ms), `graceDays` and `refresh` claims, in the same `omb1` / `v: 1` format: a server
 from before them ignores them, and a key without them works on every server.
 An issuer must validate claims with `validateClaims` from
 `enterprise/server/license.ts` before signing: a malformed optional claim makes
 a new server refuse the whole licence. A malformed `tenants` is the exception:
-it reads as absent. `server` is carried, not yet checked.
+it reads as absent, and so does a malformed `graceDays` or `refresh`. `server` is
+carried, not yet checked.
 
 `tenants` is how many tenants the embedded platform may hold
 ([operations](../docs/platform-operations.md#tenants-and-the-licence)); all
@@ -57,6 +58,49 @@ When the licence lapses or allows fewer, the tenants already there keep
 working; only a new tenant is refused, and a tenant whose last installation
 goes gives up its place. A malformed `tenants` is logged once and reported as
 the licence's `notice`.
+
+## Automatic renewal
+
+A licence that carries `refresh` (the SDK plan's do) renews itself: when
+the subscription is paid again, the new licence reaches the server without
+anyone installing a file. Only on a server that reads `license.key` (a
+Docker or Podman server install, a checkout, npm). Never on a desktop, a
+Cloud home or a hosted workspace, never for a licence without `refresh`,
+and never with this folder deleted.
+
+What is sent: the licence in force, as the body of one HTTPS `POST` to the
+address in its own `refresh` claim. Nothing else: no host name, user
+counts, usage or other data. The answer is a newer licence, "nothing newer",
+or a refusal.
+
+When: about once a day; every 4 hours from 3 days before the licence
+expires until 14 days after it; a failed request is retried after 15
+minutes, then 30, and so on, never more often than that. Never more than 8
+requests in 24 hours, restarts included. After those 14 days it stops
+asking until a new licence is installed.
+
+Only HTTPS, only to the host in the licence, only to a public address. It
+does not follow redirects, reads at most 16 KB and gives up after 20
+seconds. A licence that comes back is checked as a file is: the same
+signature check, the same customer and subscription as the licence in
+force, and issued after it. Then it is written to `license.key` and read
+like a pasted file, without a restart. A refusal or a failure never removes
+or shortens the licence in force. Each change of outcome is logged once.
+The state between restarts is in `license.renewal` in the data folder:
+times and outcomes, never a licence.
+
+Turn it off with `OMB_LICENSE_REFRESH=off`. Then install each renewed
+licence by hand, as before. A firewall must allow outbound HTTPS (port 443)
+to the host in the `refresh` claim (`cloud.openmausbot.com` for the SDK
+plan).
+
+**Grace with `graceDays`.** A licence may ask for a shorter grace than 14
+days (`graceDays`, 0 to 14). The server gives it only while automatic
+renewal works: renewal is on, and the issuer answered within the 3 days
+before expiry or since, and the server has not been failing to reach it
+since before expiry. Otherwise the grace is 14 days, so a renewal that
+could not arrive never cuts a paying customer off early. With renewal off
+the grace is always 14 days.
 
 `GET /api/edition` reports the outcome:
 
@@ -71,13 +115,17 @@ Settings: `valid`, `source` (`file`, `env` or `last-good`), `customer`, `plan`, 
 `tenants`, `features`, `expiresAt`, `expiresInDays`, `graceEndsAt`, `graceDaysLeft`
 (once expired: whole days until the features stop, 0 after) and `notice`. It
 never includes the key. `tenantsUsed` is how many tenants have an installation.
+While the licence carries `refresh`, it also has `refreshedAt` (when renewal
+last asked), `refreshResult` (`renewed`, `current`, `refused`, `unreachable`,
+or `off`) and `refreshDetail` (the refusal's reason, or why it failed).
 
 `expiresInDays` is present whenever the key has an expiry; a non-admin
 session's `/api/edition` leaves out `expiresInDays`, `graceEndsAt` and the
 notice. From 30 days
 before it, the server logs a warning at startup and admins see a banner in
 Settings. After the expiry date the features keep working for a 14-day grace
-period, with the notice above and a banner saying until when; then they stop,
+period (or the licence's shorter `graceDays`, see Automatic renewal), with the
+notice above and a banner saying until when; then they stop,
 without a restart. The key format and its signature check do not change: the
 layer simply accepts a key that expired less than the grace period ago.
 

@@ -1,0 +1,175 @@
+// Core's side of automatic licence renewal (license-renewal.ts) with a stand-in layer: where it starts, what it writes, and
+// the grace rule, in every combination. The real layer's asking is enterprise/server/renewal.test.ts.
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { entitled, graceDaysInForce, licenseState, loadEnterpriseLayer } from "./enterprise.ts";
+import { graceDaysAllowed, renewalTurnedOff } from "./license-renewal.ts";
+
+const DAY = 24 * 60 * 60_000;
+const at = (iso: string) => Date.parse(iso);
+const EXPIRES = "2027-02-04";
+const E = at(`${EXPIRES}T00:00:00Z`);
+const REFRESH = "https://cloud.example.test/api/cloud/licence/refresh";
+
+/** What the stand-in layer's renewal reports, and what core handed it. */
+interface Fake { started: number; stopped: number; status: unknown; options?: { licence(): string | null; accept(key: string): Promise<boolean>; saveState(text: string): Promise<void>; loadState(): Promise<string | null> } }
+const fake = (): Fake => (globalThis as unknown as { __renewal: Fake }).__renewal;
+
+const dirs: string[] = [];
+const temp = (prefix: string) => { const dir = mkdtempSync(join(tmpdir(), prefix)); dirs.push(dir); return dir; };
+
+/** A key is `lic:` and the layer's answer as JSON (expiry checked with the grace core passes), and a renewal that reports `__renewal.status`. */
+function fakeLayer(withRenewal = true): string {
+  const dir = temp("omb-renewal-layer-");
+  mkdirSync(join(dir, "server"));
+  writeFileSync(join(dir, "server", "index.js"), `export function register({ licenseKey, graceDays }) {
+    if (!licenseKey.startsWith("lic:")) throw new Error("OMB_LICENSE_KEY signature does not match any OpenMausBot signing key");
+    const claims = JSON.parse(licenseKey.slice(4));
+    if (claims.expiresAt && Date.now() >= Date.parse(claims.expiresAt) + graceDays * 86400000) throw new Error("OMB_LICENSE_KEY expired on " + claims.expiresAt);
+    return claims;
+  }
+  ${withRenewal ? `export function startLicenseRenewal(options) {
+    const state = globalThis.__renewal;
+    state.started++;
+    state.options = options;
+    return { status: () => state.status, stop: () => { state.stopped++; } };
+  }` : ""}`);
+  return dir;
+}
+
+const licence = (extra: Record<string, unknown> = {}) =>
+  `lic:${JSON.stringify({ customer: "Example Ltd", features: ["whitelabel"], expiresAt: EXPIRES, issued: "2027-01-01", plan: "sdk-company", sub: "sub_1", iat: 1, graceDays: 0, refresh: REFRESH, ...extra })}`;
+const answered = (when: number, failingSince: number | null = null) => ({ lastAttemptAt: failingSince ?? when, lastResult: failingSince ? "unreachable" : "current", lastAnsweredAt: when, failingSince, detail: null });
+
+let data: string;
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+  vi.setSystemTime(at("2027-02-01T00:00:00Z"));
+  (globalThis as unknown as { __renewal: Fake }).__renewal = { started: 0, stopped: 0, status: null };
+  data = temp("omb-renewal-data-");
+});
+afterEach(async () => {
+  vi.useRealTimers();
+  await loadEnterpriseLayer({ dir: join(tmpdir(), "omb-enterprise-absent"), licenseKey: undefined });
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+describe("where automatic renewal runs", () => {
+  it("on a server that reads licence files, with the layer's renewal, unless OMB_LICENSE_REFRESH is off", async () => {
+    writeFileSync(join(data, "license.key"), licence());
+    await loadEnterpriseLayer({ dir: fakeLayer(), dataDir: data, env: {} });
+    expect(fake().started).toBe(1);
+    expect(fake().options!.licence()).toBe(licence());
+    // Reloaded: the old one stops first.
+    await loadEnterpriseLayer({ dir: fakeLayer(), dataDir: data, env: { OMB_LICENSE_REFRESH: "off" } });
+    expect(fake()).toMatchObject({ started: 1, stopped: 1 });
+    expect(licenseState()).toMatchObject({ refreshResult: "off", refreshedAt: null });
+    for (const value of ["off", "OFF", "0", "false", " off "]) expect(renewalTurnedOff({ OMB_LICENSE_REFRESH: value }), value).toBe(true);
+    for (const value of [undefined, "", "on", "1"]) expect(renewalTurnedOff({ OMB_LICENSE_REFRESH: value }), String(value)).toBe(false);
+  });
+  it("never on a desktop, a Cloud home or a hosted workspace (no data folder), nor without the enterprise layer, nor with a layer that lacks it", async () => {
+    await loadEnterpriseLayer({ dir: fakeLayer(), licenseKey: licence(), env: {} });
+    expect(fake().started).toBe(0);
+    expect(licenseState()).toMatchObject({ valid: true, refreshResult: "off" });
+    await loadEnterpriseLayer({ dir: join(tmpdir(), "omb-enterprise-absent"), dataDir: data, licenseKey: licence(), env: {} });
+    expect(fake().started).toBe(0);
+    writeFileSync(join(data, "license.key"), licence());
+    await loadEnterpriseLayer({ dir: fakeLayer(false), dataDir: data, env: {} });
+    expect(fake().started).toBe(0);
+  });
+  it("starts on a server install whose first licence arrives after it started", async () => {
+    await loadEnterpriseLayer({ dir: fakeLayer(), dataDir: data, serverInstall: true, env: {} });
+    expect(fake().started).toBe(0);
+    writeFileSync(join(data, "license.key"), licence());
+    const { refreshLicense } = await import("./enterprise.ts");
+    await refreshLicense(() => {});
+    expect(fake().started).toBe(1);
+  });
+});
+
+describe("what renewal hands core", () => {
+  it("writes the renewed licence to license.key as a file would be, and it is in force at once; an earlier one is not", async () => {
+    writeFileSync(join(data, "license.key"), licence());
+    await loadEnterpriseLayer({ dir: fakeLayer(), dataDir: data, env: {} });
+    const renewed = licence({ issued: "2027-02-01", expiresAt: "2027-03-07", iat: 2 });
+    expect(await fake().options!.accept(renewed)).toBe(true);
+    expect(readFileSync(join(data, "license.key"), "utf8").trim()).toBe(renewed);
+    expect(licenseState()).toMatchObject({ valid: true, expiresAt: "2027-03-07", source: "file" });
+    expect(fake().options!.licence()).toBe(renewed);
+    // An earlier licence written the same way is never taken in place of the one in force.
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect(await fake().options!.accept(licence())).toBe(false);
+    expect(licenseState()).toMatchObject({ expiresAt: "2027-03-07" });
+    warn.mockRestore();
+    // Its state file: written and read back in the data folder.
+    await fake().options!.saveState('{"lastAttemptAt":1}');
+    expect(await fake().options!.loadState()).toBe('{"lastAttemptAt":1}');
+  });
+});
+
+describe("the grace rule", () => {
+  const load = async (extra: Record<string, unknown> = {}, env: NodeJS.ProcessEnv = {}) => {
+    writeFileSync(join(data, "license.key"), licence(extra));
+    await loadEnterpriseLayer({ dir: fakeLayer(), dataDir: data, env });
+  };
+  const graceEnds = () => licenseState().graceEndsAt;
+
+  it("a paid licence (graceDays 0) stops at its expiry when the issuer answered in its last 3 days and is not failing since before it", async () => {
+    await load();
+    fake().status = answered(E - 2 * 60 * 60_000);
+    expect(graceDaysInForce()).toBe(0);
+    vi.setSystemTime(E - 1);
+    expect(entitled("whitelabel")).toBe(true);
+    vi.setSystemTime(E + 1);
+    expect(entitled("whitelabel")).toBe(false);
+    expect(licenseState()).toMatchObject({ valid: false, graceEndsAt: EXPIRES, graceDaysLeft: 0, refreshResult: "current" });
+    // A later failure, begun after the expiry, does not bring the 14 days back.
+    fake().status = answered(E - 2 * 60 * 60_000, E + 60_000);
+    expect(entitled("whitelabel")).toBe(false);
+  });
+  it("a trial licence (graceDays 3) stops 3 days after its expiry", async () => {
+    await load({ graceDays: 3 });
+    fake().status = answered(E + 60_000);
+    vi.setSystemTime(E + 3 * DAY - 1);
+    expect(entitled("whitelabel")).toBe(true);
+    vi.setSystemTime(E + 3 * DAY);
+    expect(entitled("whitelabel")).toBe(false);
+    expect(graceEnds()).toBe("2027-02-07");
+  });
+  it("keeps 14 days when the issuer was never heard from, only heard from long before the expiry, or failing since before it", async () => {
+    await load();
+    for (const status of [null, { ...answered(E), lastAnsweredAt: null }, answered(E - 4 * DAY), answered(E - DAY, E - 60_000), { bad: true }]) {
+      fake().status = status;
+      vi.setSystemTime(E + 13 * DAY);
+      expect(entitled("whitelabel"), JSON.stringify(status)).toBe(true);
+      expect(graceEnds()).toBe("2027-02-18");
+      vi.setSystemTime(E + 14 * DAY);
+      expect(entitled("whitelabel")).toBe(false);
+    }
+  });
+  it("keeps 14 days with OMB_LICENSE_REFRESH off, without a `refresh` claim, without `graceDays`, and on a server without a data folder", async () => {
+    vi.setSystemTime(E + 5 * DAY);
+    await load({}, { OMB_LICENSE_REFRESH: "off" });
+    expect(graceDaysInForce()).toBe(14);
+    await load({ refresh: undefined });
+    fake().status = answered(E);
+    expect(graceDaysInForce()).toBe(14);
+    expect(Object.keys(licenseState()).filter((key) => key.startsWith("refresh"))).toEqual([]);
+    await load({ graceDays: undefined });
+    expect(graceDaysInForce()).toBe(14);
+    await loadEnterpriseLayer({ dir: fakeLayer(), licenseKey: licence(), env: {} });
+    expect(graceDaysInForce()).toBe(14);
+    expect(entitled("whitelabel")).toBe(true);
+  });
+  it("never more than 14 days, and a malformed graceDays reads as absent", async () => {
+    await load({ graceDays: 30 });
+    fake().status = answered(E);
+    expect(graceDaysInForce()).toBe(14);
+    await load({ graceDays: -1 });
+    expect(graceDaysInForce()).toBe(14);
+    expect(graceDaysAllowed(null)).toBe(false);
+  });
+});
