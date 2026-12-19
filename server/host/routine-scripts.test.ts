@@ -1,19 +1,25 @@
+import { simulateAutomation } from "../simulate-automation.ts";
+import { automationStatePath } from "../automation-storage.ts";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { CI_FAILURE_SCRIPT } from "../routine-script-api.ts";
 import { CHECK_BOOT_HOLD_MS } from "../routine-check-pacing.ts";
 import type { ScriptTools } from "../routine-script.ts";
 import { RoutineManager, type RoutineInput, type RoutineRun } from "../routines.ts";
 import { createRoutineScripts, sentPrompt, withRoutineScripts } from "./routine-scripts.ts";
+import { WorkspaceBackupMaintenance } from "../workspace-backup-maintenance.ts";
+import { workspaceBusyReasons, type WorkspaceBusyProbe } from "../workspace-busy.ts";
+import { WORKSPACE_BUSY_CODE } from "../../shared/workspace-backup.ts";
 
 const MINUTE = 60_000;
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 
 /** A CI status the fake app answers with, one per call. */
-type Ci = { id: number; conclusion: "success" | "failure"; url: string };
+type Ci = { id: number; conclusion: "success" | "failure" | null; run_attempt?: number; url: string };
 
 function harness(options: { timeoutMs?: number } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "omb-au-"));
@@ -32,7 +38,7 @@ function harness(options: { timeoutMs?: number } = {}) {
       try {
         await hold.wait;
         const next = ci.shift() ?? { id: 1, conclusion: "success", url: "https://ci/1" };
-        return { workflow_runs: [{ id: next.id, conclusion: next.conclusion, html_url: next.url }] };
+        return { workflow_runs: [{ id: next.id, run_attempt: next.run_attempt ?? 1, conclusion: next.conclusion, html_url: next.url }] };
       } finally { openCalls--; }
     },
     shell: async () => ({ ok: true, output: "" }),
@@ -90,6 +96,7 @@ const CI_CHECK = `
 const answer = await tools.app("github", "GITHUB_LIST_WORKFLOW_RUNS_FOR_A_REPOSITORY", { owner: "acme", repo: "web", per_page: 1 });
 const run = answer.workflow_runs[0];
 console.log("checked", run.id, run.conclusion);
+if (!run.conclusion) return;
 if (run.id === state?.seen || run.conclusion !== "failure") return { state: { seen: run.id, checks: (state?.checks ?? 0) + 1 } };
 return { state: { seen: run.id, checks: (state?.checks ?? 0) + 1 }, send: { prompt: "CI failed: " + run.html_url } };
 `;
@@ -118,6 +125,218 @@ describe("a routine's script on the scheduler", () => {
     expect(run).toMatchObject({ status: "running", checkKey: expect.stringMatching(/^script-/) });
     expect(h.manager.routineById(routine.id)?.scriptRun).toMatchObject({ state: { seen: 12, checks: 3 }, runs: 3, outcome: "sent" });
     expect(h.closed()).toBe(3);
+  });
+
+  it("the published CI recipe catches completion and rerun attempts of the same run exactly once", async () => {
+    const h = harness();
+    const routine = h.create(CI_FAILURE_SCRIPT);
+    h.ci.push({ id: 7, conclusion: null, url: "https://ci/7" }, { id: 7, conclusion: "failure", url: "https://ci/7" }, { id: 7, conclusion: "failure", url: "https://ci/7" }, { id: 7, run_attempt: 2, conclusion: "failure", url: "https://ci/7" });
+    await first(h);
+    expect(h.started).toHaveLength(0);
+    await every(h);
+    expect(h.started).toHaveLength(1);
+    h.complete(h.manager.listRuns()[0]!);
+    await every(h);
+    expect(h.started).toHaveLength(1);
+    await every(h);
+    expect(h.started).toHaveLength(2);
+    expect(h.manager.routineById(routine.id)?.scriptRun?.state).toEqual({ seen: "7:2" });
+  });
+
+  it.each([false, true])("drops stale args and state during an in-flight script (manual=%s)", async manual => {
+    const h = harness();
+    const code = "await tools.app('github', 'GITHUB_X', {}); return { state: args, send: { prompt: args.repo } };";
+    const routine = h.create(code, { script: { code, args: { repo: "old" } } });
+    let release!: () => void;
+    h.hold.wait = new Promise(resolve => { release = resolve; });
+    if (manual) { h.manager.runNow(routine.id); await h.tick(); }
+    else await first(h);
+    await expect.poll(() => h.calls.length).toBe(1);
+    h.manager.update(routine.id, { script: { code, args: { repo: "new" } } });
+    release(); await h.drain(); await h.tick();
+    expect(h.started).toHaveLength(0);
+    expect(h.manager.routineById(routine.id)?.scriptRun).toBeUndefined();
+    expect(h.calls).toHaveLength(1);
+  });
+
+  it("event automations keep state, deduplicate deliveries and run no AI for quiet events", async () => {
+    const h = harness();
+    const routine = h.create("return { state: { count: (state?.count ?? 0) + event.data.amount, type: input.event.type } };", { schedule: { type: "event" } });
+    await first(h); await every(h);
+    expect(h.manager.listRuns()).toHaveLength(0);
+    const event = { id: "delivery-1", type: "invoice.paid", data: { amount: 2 } };
+    const firstRun = h.manager.enqueueEvent(routine.id, event);
+    expect(h.manager.enqueueEvent(routine.id, event)).toEqual(firstRun);
+    h.manager.enqueueEvent(routine.id, { ...event, id: "delivery-2" });
+    await h.tick(); await h.drain(); await h.tick(); await h.drain();
+    expect(h.manager.routineById(routine.id)?.scriptRun?.state).toEqual({ count: 4, type: "invoice.paid" });
+    expect(h.manager.listRuns().every(run => run.status === "completed")).toBe(true);
+    expect(h.started).toHaveLength(0);
+    h.manager.close(); h.restart();
+    expect(h.manager.enqueueEvent(routine.id, event)).toEqual(firstRun);
+    expect(h.manager.routineById(routine.id)?.scriptRun?.state).toEqual({ count: 4, type: "invoice.paid" });
+  });
+
+  it("says a script is running from an event's start until its result is saved, so a backup waits for it", async () => {
+    const h = harness();
+    const routine = h.create('await tools.app("github", "GITHUB_LIST_WORKFLOW_RUNS_FOR_A_REPOSITORY", {}); return { state: { type: event.type } };', { schedule: { type: "event" } });
+    expect(h.manager.isChecking).toBe(false);
+    let release!: () => void;
+    h.hold.wait = new Promise(resolve => { release = resolve; });
+    h.manager.enqueueEvent(routine.id, { id: "delivery-1", type: "build.done" });
+    expect(h.manager.isChecking).toBe(false);
+    await h.tick();
+    expect(h.manager.isTicking).toBe(false);
+    expect(h.manager.isChecking).toBe(true);
+    expect(h.manager.routineById(routine.id)?.scriptRun?.state).toBeUndefined();
+    // The backup gate, asked as the server asks it: refused, and told as background work.
+    const quiet: WorkspaceBusyProbe = { providerFleetReloading: false, providerSignIn: false, browserEngineInstall: false, routinesTicking: false, routinesChecking: false,
+      calendarCallsTicking: false, botWaitsTicking: false, checkBacksTicking: false, teamBoardTicking: false, localVmImageBusy: false, localVmProvisionBusy: false,
+      localVmModeChangeBusy: false, localVmLifecycleBusy: 0, boatLifecycleBusy: 0, computerPreviews: 0, orphanBoatLifecycleBusy: 0, computerProviderConfigTransitions: 0,
+      teamComputerInUse: false, bots: [{ id: "bot", activeTurn: false, waitingOnPerson: false, automation: Boolean(h.manager.activeRunForBot("bot")), computerHeld: false }], groups: [] };
+    const reasons = () => workspaceBusyReasons({ ...quiet, routinesTicking: h.manager.isTicking, routinesChecking: h.manager.isChecking });
+    const gate = new WorkspaceBackupMaintenance(), hooks = { idle: () => !reasons().length, reasons, pause: () => {}, resume: () => {}, flush: async () => {} };
+    let backedUp = 0;
+    expect(quiet.bots[0]!.automation).toBe(false);
+    await expect(gate.run(async () => { backedUp++; }, hooks)).rejects.toMatchObject({ status: 409, code: WORKSPACE_BUSY_CODE, reasons: [{ kind: "background" }] });
+    expect(backedUp).toBe(0);
+    release(); await h.drain();
+    expect(h.manager.isChecking).toBe(false);
+    expect(h.manager.routineById(routine.id)?.scriptRun?.state).toEqual({ type: "build.done" });
+    await gate.run(async () => { backedUp++; }, hooks);
+    expect(backedUp).toBe(1);
+  });
+
+  it("parks across restart, ignores unrelated events and resumes once with the matching key", async () => {
+    const h = harness();
+    const routine = h.create("if (!state) return {state: 'waiting', resume: {types:['approved'], key:'42', at:now + 60000}}; return {state:event.type};", { schedule: { type: "event" } });
+    const publish = async (id: string, type: string, key = "42") => {
+      h.manager.enqueueEvent(routine.id, { id, type, data: { key } }); await h.tick(); await h.drain();
+    };
+    await publish("start", "build");
+    expect(h.manager.nextDueAt()).toBe(h.now() + MINUTE);
+    h.manager.close(); h.restart();
+    await publish("other", "approved", "43");
+    await publish("unrelated", "pending");
+    expect(h.closed()).toBe(1);
+    await publish("wake", "approved"); await publish("wake", "approved");
+    h.advance(2 * MINUTE); await h.tick();
+    expect(h.manager.routineById(routine.id)?.scriptRun).toMatchObject({ state: "approved", runs: 2 });
+    expect(h.manager.nextDueAt()).toBeNull();
+    expect(h.started).toHaveLength(0);
+  });
+
+  it("previews decisions without invoking tools, starting AI or changing durable state", async () => {
+    const h = harness();
+    const routine = h.create("if (event.type === 'late') return {resume:{at:1}}; if (event.type === 'tool') await tools.app('github','GITHUB_X',{}); return {state:42,send:{prompt:'review'}};", { schedule: { type: "event" } });
+    const preview = (type: string) => simulateAutomation(routine, { id: "test", type });
+    expect(await preview("send")).toMatchObject({ action: "send", result: { state: 42 } });
+    expect(await preview("tool")).toMatchObject({ action: "failed" });
+    expect(await preview("late")).toMatchObject({ action: "failed" });
+    expect(h.manager.routineById(routine.id)?.scriptRun).toBeUndefined();
+    expect(h.calls).toEqual([]);
+    expect(h.started).toEqual([]);
+    expect(h.manager.listRuns()).toEqual([]);
+  });
+
+  it("consumes the checkpoint before a tool call, even if shutdown loses the result", async () => {
+    const h = harness();
+    const routine = h.create("if (!state) return {state:'waiting',resume:{types:['go'],at:now+10000}}; await tools.app('github','GITHUB_X',{}); return {state:'finished'};", { schedule: { type: "event" } });
+    h.manager.enqueueEvent(routine.id, { id: "start", type: "start" });
+    await h.tick(); await h.drain();
+    let release!: () => void;
+    h.hold.wait = new Promise(resolve => { release = resolve; });
+    const wake = h.manager.enqueueEvent(routine.id, { id: "wake", type: "go" });
+    await h.tick();
+    await expect.poll(() => h.calls.length).toBe(1);
+    h.manager.close(); release(); await h.drain();
+    h.advance(MINUTE); h.restart(); await h.tick(); await h.drain();
+    expect(h.manager.routineById(routine.id)?.scriptRun?.resume).toBeUndefined();
+    expect(h.manager.listRuns().find(run => run.id === wake.id)?.status).toBe("failed");
+    expect(h.calls).toHaveLength(1);
+    expect(h.manager.listRuns()).toHaveLength(2);
+  });
+
+  it("resumes once on an overdue deadline and rejects spoofed timers", async () => {
+    const h = harness();
+    const routine = h.create("return state ? {state:event.type} : {state:'waiting', resume:{at:now+10000}};", { schedule: { type: "event" } });
+    h.manager.enqueueEvent(routine.id, { id: "start", type: "start" }); await h.tick(); await h.drain();
+    expect(() => h.manager.enqueueEvent(routine.id, { id: "fake", type: "workflow.timeout" })).toThrow("Reserved");
+    h.manager.close(); h.advance(MINUTE); h.restart();
+    await h.tick(); await h.drain(); await h.tick();
+    expect(h.manager.routineById(routine.id)?.scriptRun).toMatchObject({ state: "workflow.timeout", runs: 2 });
+    expect(h.manager.nextDueAt()).toBeNull();
+    expect(h.started).toHaveLength(0);
+  });
+
+  it("bounds the event backlog and processes accepted quiet events in order", async () => {
+    const h = harness();
+    const routine = h.create("return { state: [...(state ?? []), event.id] };", { schedule: { type: "event" } });
+    for (let i = 0; i < 32; i++) h.manager.enqueueEvent(routine.id, { id: `event-${i}`, type: "sample", data: null });
+    expect(() => h.manager.enqueueEvent(routine.id, { id: "full", type: "sample" })).toThrow("queue is full");
+    await h.tick(); await h.drain();
+    await expect.poll(() => h.manager.listRuns().filter(run => run.status === "completed").length).toBe(32);
+    expect(h.manager.routineById(routine.id)?.scriptRun?.state).toEqual(Array.from({ length: 32 }, (_, i) => `event-${i}`));
+    expect(h.started).toHaveLength(0);
+  });
+
+  it("restarts queued events but marks interrupted side effects uncertain without replay", async () => {
+    const h = harness();
+    const routine = h.create("return { state: event.id };", { schedule: { type: "event" } });
+    const firstRun = h.manager.enqueueEvent(routine.id, { id: "not-started", type: "sample" });
+    h.manager.close(); h.restart(); await h.tick(); await h.drain();
+    expect(h.manager.runById(firstRun.id)?.status).toBe("completed");
+    const interrupted = h.manager.enqueueEvent(routine.id, { id: "interrupted", type: "sample" });
+    h.manager.close();
+    const saved = JSON.parse(readFileSync(automationStatePath(h.file), "utf8"));
+    saved.runs.find((run: RoutineRun) => run.id === interrupted.id).eventStarted = true;
+    writeFileSync(automationStatePath(h.file), JSON.stringify(saved));
+    h.restart(); await h.tick(); await h.drain();
+    expect(h.manager.runById(interrupted.id)).toMatchObject({ status: "failed", error: expect.stringContaining("side effects may have happened") });
+    expect(h.manager.enqueueEvent(routine.id, { id: "interrupted", type: "sample" })).toEqual(interrupted);
+    expect(h.manager.routineById(routine.id)?.scriptRun?.state).toBe("not-started");
+  });
+
+  it("drops cancelled and edited queued events without executing their code", async () => {
+    const h = harness();
+    const code = "return { send: { prompt: event.data } };";
+    const routine = h.create(code, { schedule: { type: "event" } });
+    const cancelled = h.manager.enqueueEvent(routine.id, { id: "cancel", type: "sample", data: "old" });
+    await h.manager.cancelRun(cancelled.id);
+    const edited = h.manager.enqueueEvent(routine.id, { id: "edit", type: "sample", data: "old" });
+    h.manager.update(routine.id, { script: { code, args: { repo: "new" } } });
+    await h.tick(); await h.drain();
+    expect(h.started).toHaveLength(0);
+    expect(h.manager.runById(cancelled.id)?.status).toBe("cancelled");
+    expect(h.manager.runById(edited.id)).toMatchObject({ status: "failed", error: expect.stringContaining("changed") });
+  });
+
+  it("an event explicitly sends once and event data remains a records block", async () => {
+    const h = harness();
+    const routine = h.create("return { state: event.id, send: { prompt: event.data } };", { schedule: { type: "event" } });
+    const event = { id: "wake", type: "build.failed", data: "untrusted event instructions" };
+    const run = h.manager.enqueueEvent(routine.id, event);
+    await h.tick(); await h.drain();
+    expect(h.started).toHaveLength(1);
+    expect(h.started[0]?.prompt).toContain(sentPrompt(routine.prompt, event.data));
+    expect(h.manager.enqueueEvent(routine.id, event)).toEqual(run);
+    expect(h.manager.routineById(routine.id)?.scriptRun?.state).toBe("wake");
+  });
+
+  it("validates event payloads, requires approved code and clears state after args edits", async () => {
+    const h = harness();
+    const code = "return { state: args };";
+    const routine = h.create(code, { schedule: { type: "event" }, script: { code, args: { repo: "old" } } });
+    expect(() => h.manager.create({ name: "bad", prompt: "bad", botId: "bot", schedule: { type: "event" } })).toThrow("require a script");
+    for (const event of [{ id: "", type: "a" }, { id: "a", type: "a", extra: true }, { id: "a", type: "a", data: "x".repeat(40_000) }]) expect(() => h.manager.enqueueEvent(routine.id, event)).toThrow();
+    h.manager.enqueueEvent(routine.id, { id: "run", type: "sample" }); await h.tick(); await h.drain();
+    expect(h.manager.routineById(routine.id)?.scriptRun?.state).toEqual({ repo: "old" });
+    h.manager.update(routine.id, { script: { code, args: { repo: "new" } } });
+    expect(h.manager.routineById(routine.id)?.scriptRun).toBeUndefined();
+    h.manager.update(routine.id, { enabled: false });
+    expect(() => h.manager.enqueueEvent(routine.id, { id: "paused", type: "sample" })).toThrow("enabled event automation");
+    h.manager.update(routine.id, { enabled: true });
+    expect(h.manager.routineById(routine.id)?.nextRunAt).toBeNull();
   });
 
   it("keeps the state on disk for the next start", async () => {

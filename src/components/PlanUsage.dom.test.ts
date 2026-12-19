@@ -3,14 +3,17 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { setLocale } from "@/lib/i18n";
+import { intlLocale, loadLocale, setLocale } from "@/lib/i18n";
 
 const calls: Array<{ path: string; background: boolean }> = [];
 let used = 32;
+let reset: string | null = null;
 let expired = false;
 let driver = "claude";
 let codexCredits: true | undefined;
 let weeklyLeft: number | null = null;
+let fiveHourReset: string | null = null;
+let models: Array<{ name: string; windows: Array<{ label: string; remainingPercent: number; usedPercent: number; resetsAt: string | null }> }> | undefined;
 let failing = false;
 let cutShort = false;
 let asleep = false;
@@ -32,10 +35,11 @@ vi.mock("@/state/store", async (actual) => ({
     return {
       fetchedAt: new Date().toISOString(),
       providers: [{
-        id: driver, name: driver === "codex" ? "ChatGPT plan" : "Claude", driver, plan: "Pro", ok: !expired, error: expired ? "claude_access_expired" : null, extra: [],
+        id: driver, name: driver === "codex" ? "ChatGPT plan" : driver === "antigravity" ? "Antigravity" : "Claude", driver, plan: driver === "antigravity" ? null : "Pro", ok: !expired, error: expired ? "claude_access_expired" : null, extra: [],
         codexCredits,
-        fiveHour: { available: true, remainingPercent: 100 - used, usedPercent: used, resetsAt: null },
+        fiveHour: { available: true, remainingPercent: 100 - used, usedPercent: used, resetsAt: fiveHourReset ?? reset },
         weekly: { available: weeklyLeft !== null, remainingPercent: weeklyLeft, usedPercent: weeklyLeft === null ? null : 100 - weeklyLeft, resetsAt: null },
+        ...(models ? { models } : {}),
       }],
     };
   }),
@@ -65,7 +69,10 @@ beforeEach(() => {
   setLocale("en");
   calls.length = 0;
   used = 32;
+  reset = null;
   weeklyLeft = null;
+  fiveHourReset = null;
+  models = undefined;
   driver = "claude";
   codexCredits = undefined;
   failing = false;
@@ -196,6 +203,39 @@ it("explains how to retry when Claude access stays expired", async () => {
   expect(host.textContent).toContain("Open Claude Code, then refresh usage again.");
 });
 
+it("pairs both percentages with the local reset date and time", async () => {
+  vi.setSystemTime(new Date("2026-12-17T22:30:00Z"));
+  reset = "2026-12-18T00:15:00Z";
+  used = 0;
+  await mount();
+  expect(host.textContent).toContain("0% used · 100% left");
+  expect(host.textContent).toContain("1h 45m");
+  const stamp = host.querySelector("time");
+  expect(stamp?.dateTime).toBe(reset);
+  expect(stamp?.textContent).toBe(new Date(reset).toLocaleString(intlLocale(), { dateStyle: "medium", timeStyle: "short" }));
+  expect(meter()).toBe("0");
+});
+
+it("formats the reset in the selected app language", async () => {
+  await loadLocale("de");
+  try {
+    reset = new Date(Date.now() + 3_600_000).toISOString();
+    await mount();
+    expect(host.querySelector("time")?.textContent).toBe(new Date(reset).toLocaleString("de", { dateStyle: "medium", timeStyle: "short" }));
+  } finally {
+    setLocale("en");
+  }
+});
+
+it("keeps rounded percentages complementary and ignores malformed reset dates", async () => {
+  used = 32.5;
+  reset = "not a date";
+  await mount();
+  expect(host.textContent).toContain("33% used · 67% left");
+  expect(host.querySelector("time")).toBeNull();
+  expect(meter()).toBe("33");
+});
+
 it("draws weekly allowance outside five-hour allowance and updates both on refresh", async () => {
   weeklyLeft = 20;
   used = 50;
@@ -208,7 +248,7 @@ it("draws weekly allowance outside five-hour allowance and updates both on refre
   expect(Number(weekly?.getAttribute("r"))).toBeGreaterThan(Number(short?.getAttribute("r")));
   expect(weekly?.closest(".text-warning")).toBeTruthy();
   expect(short?.closest(".text-success")).toBeTruthy();
-  expect(host.querySelector('[role="meter"][aria-label="Weekly"]')?.getAttribute("aria-valuetext")).toBe("20% left");
+  expect(host.querySelector('[role="meter"][aria-label="Weekly"]')?.getAttribute("aria-valuetext")).toBe("80% used · 20% left");
 
   weeklyLeft = 100;
   used = 81;
@@ -248,4 +288,100 @@ it("ignores the Codex credit flag on other providers", async () => {
   codexCredits = true;
   await mount();
   expect(host.textContent).not.toContain("Credits available");
+});
+
+it("draws separate rings per Antigravity model group and zeroes 5-hour when weekly is out", async () => {
+  vi.setSystemTime(new Date("2026-12-17T12:00:00Z"));
+  driver = "antigravity";
+  weeklyLeft = 0;
+  used = 0;
+  models = [
+    {
+      name: "Gemini Models",
+      windows: [
+        { label: "Weekly", remainingPercent: 0, usedPercent: 100, resetsAt: "2026-12-20T01:13:50Z" },
+        { label: "5-hour", remainingPercent: 100, usedPercent: 0, resetsAt: null },
+      ],
+    },
+    {
+      name: "Claude and GPT models",
+      windows: [
+        { label: "Weekly", remainingPercent: 35.8, usedPercent: 64.2, resetsAt: "2026-12-21T16:47:12Z" },
+        { label: "5-hour", remainingPercent: 100, usedPercent: 0, resetsAt: null },
+      ],
+    },
+  ];
+  await mount();
+
+  expect(host.querySelectorAll("[data-plan-group] svg")).toHaveLength(2);
+  expect(host.textContent).not.toContain("By model");
+
+  const ring = (group: string, key: "weekly" | "fiveHour") => {
+    const node = host.querySelector(`[data-plan-group="${group}"] [data-plan-ring="${key}"]`);
+    return {
+      tone: node?.classList.contains("text-danger") ? "danger"
+        : node?.classList.contains("text-warning") ? "warning"
+        : node?.classList.contains("text-success") ? "success" : null,
+      arc: node?.querySelector("[stroke-dasharray]")?.getAttribute("stroke-dasharray") ?? null,
+    };
+  };
+  const meterText = (label: string) => host.querySelector(`[role="meter"][aria-label="${label}"]`)?.getAttribute("aria-valuetext");
+
+  expect(ring("Gemini Models", "weekly")).toEqual({ tone: "danger", arc: null });
+  expect(ring("Gemini Models", "fiveHour")).toEqual({ tone: "danger", arc: null });
+  expect(meterText("Gemini Models Weekly")).toBe("100% used · 0% left");
+  expect(meterText("Gemini Models 5-hour")).toBe("100% used · 0% left");
+
+  expect(ring("Claude and GPT models", "weekly")).toEqual({ tone: "warning", arc: "35.8 100" });
+  expect(ring("Claude and GPT models", "fiveHour")).toEqual({ tone: "success", arc: "100 100" });
+  expect(meterText("Claude and GPT models Weekly")).toBe("64% used · 36% left");
+  expect(meterText("Claude and GPT models 5-hour")).toBe("0% used · 100% left");
+});
+
+it("keeps each Antigravity group's 5-hour ring separate when only one group is busy", async () => {
+  vi.setSystemTime(new Date("2026-12-17T12:00:00Z"));
+  driver = "antigravity";
+  weeklyLeft = 57.7;
+  used = 24.5;
+  models = [
+    {
+      name: "Gemini Models",
+      windows: [
+        { label: "Weekly", remainingPercent: 57.7, usedPercent: 42.3, resetsAt: null },
+        { label: "5-hour", remainingPercent: 75.5, usedPercent: 24.5, resetsAt: "2026-12-17T13:20:27Z" },
+      ],
+    },
+    {
+      name: "Claude and GPT models",
+      windows: [
+        { label: "Weekly", remainingPercent: 97.4, usedPercent: 2.6, resetsAt: null },
+        { label: "5-hour", remainingPercent: 100, usedPercent: 0, resetsAt: null },
+      ],
+    },
+  ];
+  await mount();
+
+  const arc = (group: string, key: "weekly" | "fiveHour") =>
+    host.querySelector(`[data-plan-group="${group}"] [data-plan-ring="${key}"] [stroke-dasharray]`)?.getAttribute("stroke-dasharray");
+  expect(arc("Gemini Models", "weekly")).toBe("57.7 100");
+  expect(arc("Gemini Models", "fiveHour")).toBe("75.5 100");
+  expect(arc("Claude and GPT models", "weekly")).toBe("97.4 100");
+  expect(arc("Claude and GPT models", "fiveHour")).toBe("100 100");
+});
+
+it("drops a green 5-hour ring and earlier reset when the weekly allowance is out", async () => {
+  vi.setSystemTime(new Date("2026-12-17T12:00:00Z"));
+  weeklyLeft = 0;
+  used = 20;
+  fiveHourReset = "2026-12-17T15:00:00Z";
+  await mount();
+  const short = host.querySelector('[data-plan-ring="fiveHour"]');
+  expect(short?.classList.contains("text-danger")).toBe(true);
+  expect(short?.querySelector("[stroke-dasharray]")).toBeNull();
+  expect(host.querySelector('[role="meter"][aria-label="5-hour"]')?.getAttribute("aria-valuetext")).toBe("100% used · 0% left");
+  expect(host.textContent).not.toContain("resets in 3h");
+
+  weeklyLeft = 50;
+  await tick(PLAN_USAGE_REFRESH_MS);
+  expect(host.textContent).toContain("resets in 2h 55m");
 });

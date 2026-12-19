@@ -218,14 +218,14 @@ describe("agents proxy tools/list golden", () => {
     expect(wire).toBe(JSON.stringify(golden));
   });
 
-  it("offers the three wait tools right after the trigger tools in every chat, with or without a wait, and none in a room", () => {
+  it("offers the wait and event tools right after the trigger tools in every chat, with or without a wait, and none in a room", () => {
     for (const [name, wire] of Object.entries(wires)) {
       const names = toolsOf(wire).map((tool) => tool.name);
       const at = names.indexOf("delete_trigger");
       expect(at, name).toBeGreaterThan(-1);
-      const waits = PROFILES[name]!.env.OMB_ROOM === "1" ? [] : ["wait_until", "list_waits", "cancel_wait"];
+      const waits = PROFILES[name]!.env.OMB_ROOM === "1" ? [] : ["wait_until", "list_waits", "cancel_wait", "automation_event"];
       expect(names.slice(at + 1, at + 1 + waits.length), name).toEqual(waits);
-      expect(names.filter((tool) => /wait/.test(tool) && tool !== "assignment_status"), name).toEqual(waits);
+      expect(names.filter((tool) => (/wait/.test(tool) || tool === "automation_event") && tool !== "assignment_status"), name).toEqual(waits);
     }
   });
 
@@ -424,7 +424,7 @@ describe("agents proxy tools/list golden", () => {
     const names = (name: string) => toolsOf(wires[name]!).map((tool) => tool.name);
     expect(names("default+no-computer-pick")).toEqual(names("default").filter((tool) => tool !== "select_computer"));
     for (const name of ["default", "non-chief"]) {
-      const expected = names(name).filter((tool) => !["select_computer", "wait_until", "list_waits", "cancel_wait", "check_back", "swarm", "set_main_thread", "chat_folders"].includes(tool))
+      const expected = names(name).filter((tool) => !["select_computer", "wait_until", "list_waits", "cancel_wait", "automation_event", "check_back", "swarm", "set_main_thread", "chat_folders"].includes(tool))
         .flatMap((tool) => tool === "react" ? [tool, ...ROOM_ONLY_TOOLS] : [tool]);
       expect(names(`${name}+room`), name).toEqual(expected);
     }

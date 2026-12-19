@@ -92,6 +92,55 @@ function windows() {
 }
 
 describe("the Chrome launcher", () => {
+  it("uses a separate Mac app for compatible local profiles without switching newer ones", async () => {
+    const machine = mac();
+    const install = vi.fn(async ({ dataDir, pin }: Parameters<typeof installChromeForTesting>[0]) => {
+      const path = chromeForTestingExecutable(dataDir, pin);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, "#!/bin/sh\n", { mode: 0o755 });
+      return path;
+    });
+    const chrome = launcher(machine, { wrapper: false, install, calibrate: async (path) => identity(path === machine.chrome ? "155" : "153") });
+    expect(await chrome.binary()).toMatchObject({ source: "downloaded", product: "Chrome/153.0.1.2" });
+    expect(await chrome.binary("154.0")).toMatchObject({ path: machine.chrome, product: "Chrome/155.0.1.2" });
+    expect((await chrome.binary("153.0.1.2")).source).toBe("downloaded");
+    expect(install).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses installed Chrome when the separate download stalls", async () => {
+    const machine = mac();
+    const install = vi.fn(() => new Promise<string>(() => {}));
+    const chrome = launcher(machine, { wrapper: false, install, readyWaitMs: 200, calibrate: async () => identity("155") });
+    expect((await chrome.binary()).path).toBe(machine.chrome);
+  });
+
+  it("bounds and shares installed Chrome calibration for newer profiles", async () => {
+    const machine = mac();
+    const install = vi.fn(() => new Promise<string>(() => {}));
+    const calibrate = vi.fn(() => new Promise<never>(() => {}));
+    const chrome = launcher(machine, { wrapper: false, install, readyWaitMs: 50, calibrate });
+    await Promise.all([1, 2].map(() => expect(chrome.binary("154.0")).rejects.toThrow("Getting the browser ready")));
+    expect(calibrate).toHaveBeenCalledTimes(1);
+    expect(install).not.toHaveBeenCalled();
+  });
+
+  it("leaves Intel and explicitly selected Mac browsers alone", async () => {
+    const machine = mac();
+    const install = vi.fn(async () => { throw new Error("unexpected download"); });
+    const intel = launcher(machine, { wrapper: false, install, host: { ...machine.host, arch: "x64" } });
+    expect((await intel.binary()).source).toBe("installed");
+    const named = launcher(machine, { wrapper: false, install, host: { ...machine.host, env: { OMB_CHROME_PATH: machine.chrome } } });
+    expect((await named.binary()).source).toBe("named");
+    expect(install).not.toHaveBeenCalled();
+  });
+
+  it("keeps installed Chrome if the separate Mac app cannot be downloaded", async () => {
+    const machine = mac();
+    const install = vi.fn(async () => { throw new Error("offline"); });
+    expect((await launcher(machine, { wrapper: false, install }).binary()).path).toBe(machine.chrome);
+    expect(install).toHaveBeenCalledTimes(1);
+  });
+
   it("gives agent-browser a launcher for the installed Google Chrome, with the identity read from that binary", async () => {
     const machine = mac();
     const calibrate = vi.fn(async () => identity("155"));

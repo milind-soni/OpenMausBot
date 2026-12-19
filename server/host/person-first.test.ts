@@ -51,6 +51,71 @@ function harness(options: { waiting?: () => boolean } = {}) {
 }
 
 describe("the person's message goes first", () => {
+  it("a late receipt cannot stop the next request or replay the first person's words", async () => {
+    const h = harness();
+    h.turnStarted();
+    let owner = "first";
+    const delayed = { ...h.steered(), current: () => owner === "first" };
+    h.turnCompleted();
+    owner = "second";
+    h.turnStarted();
+    h.toolStarted("second");
+    h.first.wait(T, delayed);
+    await h.advance(MIN);
+    expect(h.requeued).toEqual([]);
+    expect(h.stops).toEqual([]);
+    h.first.wait(T, h.steered());
+    await h.advance(0);
+    expect(h.requeued).toHaveLength(1);
+    expect(h.stops).toHaveLength(1);
+  });
+
+  it.each([false, true])("rechecks authority at the deadline even after a tool returned (%s)", async (read) => {
+    const h = harness();
+    let allowed = true;
+    const wait = { ...h.steered(), current: () => allowed };
+    h.turnStarted();
+    h.toolStarted("first");
+    h.first.wait(T, wait);
+    if (read) {
+      h.toolDone("first");
+      h.toolStarted("second");
+    }
+    allowed = false;
+    await h.advance(MIN);
+    expect(h.stops).toEqual([]);
+    expect(h.requeued).toEqual([]);
+  });
+
+  it("does not interrupt a new run if the old one settled just as its wait expired", async () => {
+    const h = harness();
+    h.turnStarted();
+    h.toolStarted("old");
+    await h.advance(MIN);
+    h.first.wait(T, h.steered());
+    h.turnCompleted();
+    h.turnStarted();
+    await h.advance(0);
+    expect(h.stops).toEqual([]);
+    expect(h.requeued).toEqual([]);
+  });
+
+  it("lets a tool that just returned hand the follow-up to the engine", async () => {
+    const h = harness();
+    h.turnStarted();
+    h.toolStarted("old");
+    await h.advance(MIN);
+    h.first.wait(T, h.steered());
+    h.toolDone("old");
+    h.toolStarted("next");
+    await h.advance(0);
+    expect(h.stops).toEqual([]);
+    expect(h.requeued).toEqual([]);
+    await h.advance(MIN);
+    expect(h.stops).toHaveLength(1);
+    expect(h.requeued).toEqual([]);
+  });
+
   it("stops a tool call that has already held them a minute, and runs their message next with what was stopped", async () => {
     const h = harness();
     h.turnStarted();

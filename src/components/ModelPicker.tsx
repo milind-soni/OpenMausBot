@@ -647,7 +647,7 @@ export function ModelPicker({
           </span>
         )}
       </span>
-      <UsageBars engine={selection.instanceId} compact={!contained} />
+      <UsageBars engine={selection.instanceId} model={selection.model} compact={!contained} />
       <ChevronDown
         size={12}
         className={cn(
