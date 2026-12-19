@@ -44,6 +44,19 @@ describe("provider MCP tool grants", () => {
     expect(providerRequestTool("other", "Run mcp_linear_", servers)).toBeNull();
   });
 
+  it("resolves a flattened name the request reports directly, under the same uniqueness rule", () => {
+    const linear = { url: "https://linear.example/mcp" };
+    const servers = { linear, linear_admin: { url: "https://admin.example/mcp" } };
+    expect(providerRequestTool("mcp_linear_list_issues", undefined, servers)).toEqual({ server: "linear", tool: "list_issues" });
+    expect(providerRequestTool("mcp_composio_REDDIT_GET_POST", undefined, {})).toEqual({ server: "composio", tool: "REDDIT_GET_POST" });
+    // The same ambiguity and non-MCP cases the summary path refuses stay refused.
+    expect(providerRequestTool("mcp_linear_admin_delete_issue", undefined, servers)).toBeNull();
+    expect(providerRequestTool("mcp_unknown_list_issues", undefined, servers)).toBeNull();
+    expect(providerRequestTool("mcp_linear_", undefined, servers)).toBeNull();
+    expect(providerRequestTool("Bash", undefined, servers)).toBeNull();
+    expect(providerRequestTool("other", undefined, servers)).toBeNull();
+  });
+
   it("gives a generic ask the key its exact name would, and no key to a send or a device tool", () => {
     const config = { url: "https://linear.example/mcp" };
     const summary = "Run mcp_linear_list_issues";

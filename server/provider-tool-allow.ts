@@ -33,8 +33,9 @@ export function providerMcpTool(name: string): ProviderMcpTool | null {
   return { server: parts[1], tool: parts.slice(2).join("__") };
 }
 
-/** The MCP tool a request names, including a generic ACP ask that names it only in its summary ("Run mcp_<server>_<tool>").
- * A flattened name is resolved only when exactly one of `servers` and the built-in bridges fits it. */
+/** The MCP tool a request names, including a generic ACP ask that names it only in its summary ("Run mcp_<server>_<tool>")
+ * or reports the flattened name directly. A flattened name is resolved only when exactly one of `servers` and the
+ * built-in bridges fits it. */
 export function providerRequestTool(
   name: string,
   summary: string | undefined,
@@ -43,7 +44,7 @@ export function providerRequestTool(
   const parsed = providerMcpTool(name);
   if (parsed) return parsed;
   const flattened = effectiveToolName(name, summary);
-  if (flattened === name || !flattened.startsWith("mcp_")) return null;
+  if (!flattened.startsWith("mcp_")) return null;
   const rest = flattened.slice("mcp_".length);
   const matches = [...new Set([...Object.keys(servers), ...BUILTIN_SERVERS])].filter((candidate) =>
     candidate.length > 0 && rest.length > candidate.length + 1 && rest.startsWith(`${candidate}_`));

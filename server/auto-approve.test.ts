@@ -199,6 +199,14 @@ describe("tools that ask a person", () => {
         .toEqual({ approve: null, source: "no-grant" });
       expect(autoVerdict(mode, "mcp_srv_team_ask_user", { toolAllowed: true }), mode)
         .toEqual({ approve: null, source: "no-grant" });
+      // A direct flat name the server list resolves is decided by that tool's own name, same as a summary-resolved one.
+      expect(autoVerdict(mode, "mcp_srv_team_ask_user", { resolvedMcpTool: "team_ask_user", toolAllowed: true }), mode)
+        .toEqual({ approve: "approved mcp_srv_team_ask_user (always allowed)", source: "tool-allowlist" });
+      expect(autoVerdict(mode, "mcp_srv_ask_user", { resolvedMcpTool: "ask_user", toolAllowed: true }), mode)
+        .toEqual({ approve: null, source: "no-grant" });
+      // A resolved literal name is matched exactly: a tool whose own name looks qualified is not re-read as a wrapped ask.
+      expect(autoVerdict(mode, "mcp__srv__mcp__team__ask_user", { resolvedMcpTool: "mcp__team__ask_user", toolAllowed: true }), mode)
+        .toEqual({ approve: "approved mcp__srv__mcp__team__ask_user (always allowed)", source: "tool-allowlist" });
     }
     expect(autoVerdict("full", "other", { summary: "Run mcp_srv_team_ask_user", resolvedMcpTool: "team_ask_user" }).source).toBe("full-access");
   });

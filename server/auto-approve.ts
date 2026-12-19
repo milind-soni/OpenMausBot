@@ -77,12 +77,13 @@ function bareToolName(tool: string): string {
 /** The name the ask-a-person guard decides on: a generic ACP report (`tool: "other"`) carries the MCP name only in
  * `summary: "Run mcp_…"`, and a flattened `mcp_<server>_<tool>` has no `__` to split at — the server part may itself
  * contain `_`, so a flat name is an ask-a-person tool when one of its `_`-separated tails is. A request the server
- * list already resolved to a configured tool (`resolvedTool`) is decided by that tool's own name instead: its tail
- * may end in an ask suffix without being one, and a saved grant on it must still answer. */
-function asksAPerson(tool: string, summary?: string, resolvedTool?: string): boolean {
+ * list already resolved to a configured tool (`resolvedTool`) is decided by that tool's own literal name instead:
+ * it may end in an ask suffix or itself look like a wrapped `mcp__…` name without being either, and a saved grant
+ * on it must still answer. */
+export function asksAPerson(tool: string, summary?: string, resolvedTool?: string): boolean {
   const resolved = effectiveToolName(tool, summary);
   if (ASKS_A_PERSON.has(bareToolName(resolved))) return true;
-  if (resolvedTool !== undefined) return ASKS_A_PERSON.has(bareToolName(resolvedTool));
+  if (resolvedTool !== undefined) return ASKS_A_PERSON.has(resolvedTool.toLowerCase());
   const flat = resolved.toLowerCase();
   return flat.startsWith("mcp_") && !flat.startsWith("mcp__") &&
     [...ASKS_A_PERSON].some((ask) => flat.endsWith(`_${ask}`));
