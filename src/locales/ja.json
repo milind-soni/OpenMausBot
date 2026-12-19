@@ -1341,6 +1341,8 @@
   "approval.alwaysCode": "{tool} を常に許可すると、このボットはアプリを変更できる別のコードも実行できます。",
   "approval.action.allowSession": "このセッションでは許可",
   "approval.action.alwaysAllowSessionHint": "セッションが終わるまで、プロバイダーはこの操作の確認を求めません",
+  "approval.action.allowTurn": "このリクエストでは許可",
+  "approval.action.allowTurnHint": "現在のターンが終わるまでこのツールを許可します（保存されません）",
   "approval.action.alwaysAllowCommand": "このコマンドを常に許可",
   "approval.action.alwaysAllowCommandHint": "{cwd} で使うこのコマンドを、このボットとプロバイダーについて完全一致で記憶します。同じフォルダーを使う他のスレッドにも適用されます",
   "commandAllowlist.title": "コマンド許可リスト",
