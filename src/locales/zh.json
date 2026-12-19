@@ -1093,7 +1093,7 @@
   "voice.microphone.notConnected": "所选麦克风（未连接）",
   "voice.microphone.showNames": "显示麦克风名称",
   "voice.microphone.missing": "你选的麦克风没有连接。请接上它，或在设置中选择其他麦克风，然后再试一次。",
-  "voice.microphone.fishUnsupported": "Fish Audio 通话暂时不能使用所选的麦克风。请在设置中把麦克风设为系统默认，然后再试一次。",
+  "voice.microphone.lost": "你选的麦克风已断开连接，所以通话听不到你。请重新接上，或在设置中选择其他麦克风，然后重新开始通话。",
   "voice.microphone.helperUnsupported": "这台电脑自带的语音识别只能听默认麦克风。请在设置中把麦克风设为系统默认，然后再试一次。",
   "voice.hearLanguage.auto": "自动检测",
   "voice.everyReply.followsOn": "跟随你的语音设置（开）",

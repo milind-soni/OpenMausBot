@@ -1,7 +1,9 @@
 // A Fish Audio or Gemini Live call: the provider's session holds the microphone and the agent's audio; the harness hears
 // the call only through what this relays to POST /api/live/relay, and the bot's replies come back the same way.
-import type { AgentSessionCallbacks } from "@fishaudio/agent-client";
+import type { AgentSession as SdkSession, AgentSessionCallbacks } from "@fishaudio/agent-client";
 import type { LiveFishRelayCommand, LiveFishRelayEvent, LiveFishSessionToken } from "../../shared/wire";
+import { t } from "./i18n";
+import { chosenMicrophone, microphoneAudio } from "./microphone";
 
 /** The client tool the Fish agent calls to delegate; set up on the agent as a client tool with `expects_response`. */
 export const FISH_DELEGATE_TOOL = "delegate";
@@ -48,8 +50,35 @@ export type FishSessionStarter<S extends RelaySession = LiveFishSessionToken> = 
 /** Loaded on the first Fish call only. */
 export const startFishAgentSession: FishSessionStarter = async ({ callbacks, ...options }) => {
   const { AgentSession } = await import("@fishaudio/agent-client");
-  return AgentSession.start({ ...options, callbacks: fishCallbacks(callbacks) });
+  if (!chosenMicrophone()) return AgentSession.start({ ...options, callbacks: fishCallbacks(callbacks) });
+  // The SDK asks for its microphone only as a preference and, when that one is unplugged mid-call, moves to the
+  // computer's default. The call opens exactly the chosen one itself; a track it hands over is muted when it ends,
+  // never replaced.
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: microphoneAudio() });
+  const track = stream.getAudioTracks()[0];
+  let session: SdkSession | undefined;
+  try {
+    session = await AgentSession.start({ ...options, microphone: false, callbacks: fishCallbacks(callbacks) });
+    const room = session.getRoom();
+    if (!track || !room) throw new Error("Fish Audio session has no microphone to publish");
+    await room.localParticipant.publishTrack(track, { source: MICROPHONE_SOURCE });
+    await session.setMicMuted(false);
+  } catch (error) {
+    for (const each of stream.getTracks()) each.stop();
+    await session?.end().catch(() => undefined);
+    throw error;
+  }
+  track.addEventListener("ended", () => callbacks.onNotice?.(t("voice.microphone.lost")), { once: true });
+  const live = session;
+  return {
+    sendUserMessage: (text, sendOptions) => live.sendUserMessage(text, sendOptions),
+    setMicMuted: (muted) => live.setMicMuted(muted),
+    end: () => live.end().finally(() => track.stop()),
+  };
 };
+
+type FishRoom = NonNullable<ReturnType<SdkSession["getRoom"]>>;
+const MICROPHONE_SOURCE = "microphone" as NonNullable<Parameters<FishRoom["localParticipant"]["publishTrack"]>[1]>["source"];
 
 /** `@fishaudio/agent-client` 1.0.0 rejects the whole session on a callback key that is not one of its events. */
 export function fishCallbacks(callbacks: FishSessionOptions["callbacks"]): Partial<AgentSessionCallbacks> {

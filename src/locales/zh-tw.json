@@ -11495,7 +11495,7 @@
   "voice.microphone.notConnected": "所選麥克風（未連接）",
   "voice.microphone.showNames": "顯示麥克風名稱",
   "voice.microphone.missing": "你選的麥克風沒有連接。請接上它，或在設定中選擇其他麥克風，然後再試一次。",
-  "voice.microphone.fishUnsupported": "Fish Audio 通話暫時無法使用所選的麥克風。請在設定中把麥克風設為系統預設，然後再試一次。",
+  "voice.microphone.lost": "你選的麥克風已中斷連接，所以通話聽不到你。請重新接上，或在設定中選擇其他麥克風，然後重新開始通話。",
   "voice.microphone.helperUnsupported": "這台電腦內建的語音辨識只能聽預設麥克風。請在設定中把麥克風設為系統預設，然後再試一次。",
   "voice.hearLanguage.auto": "自動偵測",
   "voice.liveCall.title": "即時通話語音",

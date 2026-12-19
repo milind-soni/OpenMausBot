@@ -1,13 +1,17 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LiveFishTransport } from "../../shared/wire";
+import { t } from "./i18n";
 import { FishCall, type FishSessionOptions, startFishAgentSession } from "./live-call-fish";
+import { chooseMicrophone } from "./microphone";
 
 // The event names `@fishaudio/agent-client` 1.0.0 accepts as `on<Event>` callbacks; it does not export them at runtime.
 const FISH_EVENTS = ["connect", "disconnect", "statusChange", "modeChange", "userTranscript", "agentResponseDelta",
   "agentResponse", "message", "toolCallStarted", "toolCallCompleted", "toolCallFailed", "error"];
 
-const start = vi.hoisted(() => vi.fn(async (_options: { callbacks?: Record<string, unknown> }) => ({
-  sendUserMessage: () => {}, setMicMuted: async () => {}, end: async () => {},
+const sdk = vi.hoisted(() => ({ publishTrack: vi.fn(async () => ({})), setMicMuted: vi.fn(async () => {}), end: vi.fn(async () => {}) }));
+const start = vi.hoisted(() => vi.fn(async (_options: { callbacks?: Record<string, unknown>; microphone?: boolean }) => ({
+  sendUserMessage: () => {}, setMicMuted: sdk.setMicMuted, end: sdk.end,
+  getRoom: () => ({ localParticipant: { publishTrack: sdk.publishTrack } }),
 })));
 vi.mock("@fishaudio/agent-client", () => ({ AgentSession: { start } }));
 
@@ -39,5 +43,81 @@ describe("starting a Fish Audio Live session", () => {
     const passed = start.mock.calls[0]![0].callbacks!;
     expect(passed).toEqual({ onConnect: callbacks.onConnect, onDisconnect: callbacks.onDisconnect, onModeChange: callbacks.onModeChange,
       onUserTranscript: callbacks.onUserTranscript, onAgentResponseDelta: callbacks.onAgentResponseDelta, onError: callbacks.onError });
+  });
+});
+
+class FakeTrack extends EventTarget {
+  readonly kind = "audio";
+  stop = vi.fn();
+}
+
+describe("a Fish Audio session on the chosen microphone", () => {
+  const saved = new Map<string, string>();
+  let track: FakeTrack;
+  let getUserMedia: ReturnType<typeof vi.fn>;
+  const callbacks = () => ({ onConnect: vi.fn(), onDisconnect: vi.fn(), onModeChange: vi.fn(), onUserTranscript: vi.fn(),
+    onAgentResponseDelta: vi.fn(), onNotice: vi.fn(), onError: vi.fn() });
+  const begin = (given = callbacks()) =>
+    startFishAgentSession({ sessionToken: transport.session, clientTools: {}, clientToolTimeoutMs: 1, callbacks: given });
+
+  beforeEach(() => {
+    saved.clear();
+    vi.stubGlobal("localStorage", { getItem: (key: string) => saved.get(key) ?? null, setItem: (key: string, value: string) => void saved.set(key, value), removeItem: (key: string) => void saved.delete(key) });
+    track = new FakeTrack();
+    getUserMedia = vi.fn(async () => ({ getAudioTracks: () => [track], getTracks: () => [track] }));
+    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia } });
+    start.mockClear();
+    sdk.publishTrack.mockClear();
+    sdk.setMicMuted.mockClear();
+    sdk.end.mockClear();
+  });
+  afterEach(() => { chooseMicrophone(""); vi.unstubAllGlobals(); });
+
+  it("leaves the microphone to the SDK while none is chosen", async () => {
+    await begin();
+    expect(getUserMedia).not.toHaveBeenCalled();
+    expect(start.mock.calls[0]![0]).not.toHaveProperty("microphone");
+    expect(sdk.publishTrack).not.toHaveBeenCalled();
+  });
+
+  it("opens exactly the chosen microphone and hands it to the call", async () => {
+    chooseMicrophone("usb-mic");
+    await begin();
+    expect(getUserMedia).toHaveBeenCalledWith({ audio: expect.objectContaining({ deviceId: { exact: "usb-mic" } }) });
+    expect(start.mock.calls[0]![0]).toMatchObject({ microphone: false });
+    expect(sdk.publishTrack).toHaveBeenCalledWith(track, { source: "microphone" });
+    expect(sdk.setMicMuted).toHaveBeenCalledWith(false);
+  });
+
+  it("does not join while the chosen microphone is missing", async () => {
+    chooseMicrophone("usb-mic");
+    getUserMedia.mockRejectedValueOnce(Object.assign(new Error("deviceId"), { name: "OverconstrainedError" }));
+    await expect(begin()).rejects.toMatchObject({ name: "OverconstrainedError" });
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it("says so when the chosen microphone is unplugged, and opens no other", async () => {
+    chooseMicrophone("usb-mic");
+    const given = callbacks();
+    await begin(given);
+    track.dispatchEvent(new Event("ended"));
+    expect(given.onNotice).toHaveBeenCalledWith(t("voice.microphone.lost"));
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+  });
+
+  it("releases the microphone when the call ends", async () => {
+    chooseMicrophone("usb-mic");
+    const session = await begin();
+    await session.end();
+    expect(sdk.end).toHaveBeenCalledTimes(1);
+    expect(track.stop).toHaveBeenCalled();
+  });
+
+  it("leaves nothing open when the microphone can't be handed over", async () => {
+    chooseMicrophone("usb-mic");
+    sdk.publishTrack.mockRejectedValueOnce(new Error("publish failed"));
+    await expect(begin()).rejects.toThrow("publish failed");
+    expect(sdk.end).toHaveBeenCalledTimes(1);
+    expect(track.stop).toHaveBeenCalled();
   });
 });

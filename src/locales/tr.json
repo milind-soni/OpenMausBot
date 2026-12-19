@@ -8551,7 +8551,7 @@
   "voice.microphone.notConnected": "Seçilen mikrofon (bağlı değil)",
   "voice.microphone.showNames": "Mikrofon adlarını göster",
   "voice.microphone.missing": "Seçtiğin mikrofon bağlı değil. Onu bağla ya da Ayarlar'dan başka bir mikrofon seç, sonra tekrar dene.",
-  "voice.microphone.fishUnsupported": "Fish Audio aramaları henüz seçilen bir mikrofonu kullanamıyor. Ayarlar'da mikrofonu Sistem varsayılanı yap, sonra tekrar dene.",
+  "voice.microphone.lost": "Seçtiğin mikrofonun bağlantısı kesildi, bu yüzden arama seni duymuyor. Onu yeniden bağla ya da Ayarlar'dan başka bir mikrofon seç, sonra aramayı yeniden başlat.",
   "voice.microphone.helperUnsupported": "Bu bilgisayarın kendi konuşma tanıması yalnızca varsayılan mikrofonu duyar. Ayarlar'da mikrofonu Sistem varsayılanı yap, sonra tekrar dene.",
   "voice.hearLanguage.auto": "Otomatik olarak algıla",
   "voice.everyReply.followsOn": "Ses ayarınızı kullanır (açık)",

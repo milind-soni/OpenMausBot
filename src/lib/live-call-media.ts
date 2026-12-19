@@ -12,7 +12,7 @@ import { callVoice } from "./live-call-voice";
 import { spokenReplyStream } from "./spoken-reply-stream";
 import { listenLiveFrames } from "./live-events";
 import { t } from "./i18n";
-import { chosenMicrophone, chosenMicrophoneMissing, microphoneAudio } from "./microphone";
+import { chosenMicrophoneMissing, microphoneAudio } from "./microphone";
 
 export type LiveMediaPhase = "idle" | "starting" | "live" | "ending" | "ended" | "failed";
 
@@ -214,7 +214,6 @@ export async function startLiveCall(target: { botId: string; threadId: string; p
   set({ ...IDLE, phase: "starting", ...where });
   startCall(target.botId);
   try {
-    if (target.provider === "fish" && chosenMicrophone()) throw new LiveUnsupportedError(t("voice.microphone.fishUnsupported"));
     if (target.provider === "fish" || target.provider === "gemini" || target.provider === "elevenlabs") return await startFishCall(target, mine);
     const stream = await deps.getUserMedia({ audio: microphoneAudio() });
     if (mine !== generation) return void stream.getTracks().forEach((track) => track.stop());
@@ -321,8 +320,6 @@ async function startFishCall(target: { botId: string; threadId: string; provider
   set({ callId: result.call.callId });
   const transport = result.transport;
   if (transport.type === "webrtc") throw new Error(t("call.live.dropped"));
-  // The server picks the provider, which can differ from the one this page last saw.
-  if (transport.type === "fish" && chosenMicrophone()) throw new LiveUnsupportedError(t("voice.microphone.fishUnsupported"));
   applyServerCall(result.call);
   if (seen?.callId === result.call.callId) applyServerCall(seen);
   if (mine !== generation) return;

@@ -1077,7 +1077,7 @@
   "voice.microphone.notConnected": "Microfono scelto (non collegato)",
   "voice.microphone.showNames": "Mostra i nomi dei microfoni",
   "voice.microphone.missing": "Il microfono scelto non è collegato. Collegalo o scegli un altro microfono nelle Impostazioni, poi riprova.",
-  "voice.microphone.fishUnsupported": "Le chiamate Fish Audio non possono ancora usare un microfono scelto. Imposta il microfono su Predefinito di sistema nelle Impostazioni, poi riprova.",
+  "voice.microphone.lost": "Il microfono scelto si è scollegato, quindi la chiamata non ti sente. Ricollegalo o scegli un altro microfono nelle Impostazioni, poi riavvia la chiamata.",
   "voice.microphone.helperUnsupported": "Il riconoscimento vocale di questo computer sente solo il suo microfono predefinito. Imposta il microfono su Predefinito di sistema nelle Impostazioni, poi riprova.",
   "voice.hearLanguage.auto": "Rileva automaticamente",
   "voice.everyReply.followsOn": "Segue la tua impostazione Voce (attiva)",

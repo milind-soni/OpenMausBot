@@ -1190,7 +1190,7 @@
   "voice.microphone.notConnected": "Microfone escolhido (não conectado)",
   "voice.microphone.showNames": "Mostrar nomes dos microfones",
   "voice.microphone.missing": "O microfone escolhido não está conectado. Conecte-o ou escolha outro microfone em Configurações e tente de novo.",
-  "voice.microphone.fishUnsupported": "As chamadas do Fish Audio ainda não podem usar um microfone escolhido. Defina o microfone como Padrão do sistema em Configurações e tente de novo.",
+  "voice.microphone.lost": "O microfone escolhido foi desconectado, então a chamada não está ouvindo você. Conecte-o de novo ou escolha outro microfone em Configurações e comece a chamada de novo.",
   "voice.microphone.helperUnsupported": "O reconhecimento de voz deste computador só ouve o microfone padrão. Defina o microfone como Padrão do sistema em Configurações e tente de novo.",
   "voice.hearLanguage.auto": "Detectar automaticamente",
   "voice.everyReply.followsOn": "Segue sua configuração de voz (ligada)",

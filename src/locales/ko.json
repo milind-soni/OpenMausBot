@@ -786,7 +786,7 @@
   "voice.microphone.notConnected": "선택한 마이크(연결 안 됨)",
   "voice.microphone.showNames": "마이크 이름 보기",
   "voice.microphone.missing": "선택한 마이크가 연결되어 있지 않습니다. 연결하거나 설정에서 다른 마이크를 고른 뒤 다시 시도하세요.",
-  "voice.microphone.fishUnsupported": "Fish Audio 통화는 아직 선택한 마이크를 사용할 수 없습니다. 설정에서 마이크를 시스템 기본값으로 바꾼 뒤 다시 시도하세요.",
+  "voice.microphone.lost": "선택한 마이크의 연결이 끊겨 통화에서 내 목소리가 들리지 않습니다. 다시 연결하거나 설정에서 다른 마이크를 고른 뒤 통화를 다시 시작하세요.",
   "voice.microphone.helperUnsupported": "이 컴퓨터의 음성 인식은 기본 마이크만 듣습니다. 설정에서 마이크를 시스템 기본값으로 바꾼 뒤 다시 시도하세요.",
   "voice.playbackRate": "재생 속도",
   "voice.playbackRate.help": "소리 내어 읽기, 음성 메모, 번갈아 말하기에 적용됩니다.",

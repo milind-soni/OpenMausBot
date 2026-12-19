@@ -1068,7 +1068,7 @@
   "voice.microphone.notConnected": "選択したマイク（未接続）",
   "voice.microphone.showNames": "マイク名を表示",
   "voice.microphone.missing": "選択したマイクが接続されていません。接続するか、設定で別のマイクを選んでから、もう一度お試しください。",
-  "voice.microphone.fishUnsupported": "Fish Audio の通話はまだ選択したマイクを使えません。設定でマイクをシステムのデフォルトにしてから、もう一度お試しください。",
+  "voice.microphone.lost": "選択したマイクの接続が切れたため、通話にあなたの声が届きません。もう一度接続するか、設定で別のマイクを選んでから、通話を始め直してください。",
   "voice.microphone.helperUnsupported": "このコンピュータの音声認識はデフォルトのマイクしか聞き取れません。設定でマイクをシステムのデフォルトにしてから、もう一度お試しください。",
   "voice.hearLanguage.auto": "自動検出",
   "voice.everyReply.followsOn": "音声の設定に従います（オン）",

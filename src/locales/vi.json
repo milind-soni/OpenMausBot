@@ -5111,7 +5111,7 @@
   "voice.microphone.notConnected": "Micrô đã chọn (chưa kết nối)",
   "voice.microphone.showNames": "Hiện tên micrô",
   "voice.microphone.missing": "Micrô bạn chọn chưa được kết nối. Hãy cắm vào hoặc chọn micrô khác trong Cài đặt, rồi thử lại.",
-  "voice.microphone.fishUnsupported": "Cuộc gọi Fish Audio chưa dùng được micrô đã chọn. Hãy đặt micrô về Mặc định hệ thống trong Cài đặt, rồi thử lại.",
+  "voice.microphone.lost": "Micrô bạn chọn đã bị ngắt kết nối nên cuộc gọi không nghe được bạn. Hãy cắm lại hoặc chọn micrô khác trong Cài đặt, rồi bắt đầu lại cuộc gọi.",
   "voice.microphone.helperUnsupported": "Nhận dạng giọng nói của máy tính này chỉ nghe micrô mặc định. Hãy đặt micrô về Mặc định hệ thống trong Cài đặt, rồi thử lại.",
   "voice.playbackRate": "Tốc độ phát",
   "voice.playbackRate.help": "Áp dụng cho Đọc to, tin nhắn thoại và Luân phiên.",

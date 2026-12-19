@@ -745,7 +745,7 @@
   "voice.microphone.notConnected": "Wybrany mikrofon (niepodłączony)",
   "voice.microphone.showNames": "Pokaż nazwy mikrofonów",
   "voice.microphone.missing": "Wybrany mikrofon nie jest podłączony. Podłącz go albo wybierz inny mikrofon w Ustawieniach i spróbuj ponownie.",
-  "voice.microphone.fishUnsupported": "Rozmowy Fish Audio nie mogą jeszcze używać wybranego mikrofonu. Ustaw mikrofon na Domyślny systemu w Ustawieniach i spróbuj ponownie.",
+  "voice.microphone.lost": "Wybrany mikrofon został odłączony, więc rozmowa cię nie słyszy. Podłącz go ponownie albo wybierz inny mikrofon w Ustawieniach i rozpocznij rozmowę od nowa.",
   "voice.microphone.helperUnsupported": "Rozpoznawanie mowy tego komputera słyszy tylko jego domyślny mikrofon. Ustaw mikrofon na Domyślny systemu w Ustawieniach i spróbuj ponownie.",
   "voice.playbackRate": "Szybkość odtwarzania",
   "voice.playbackRate.help": "Dotyczy czytania na głos, notatek głosowych i rozmowy po kolei.",
