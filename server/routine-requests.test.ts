@@ -525,7 +525,7 @@ describe("RoutineRequestService", () => {
         routine: {
           ...(routine.sameConversation ? { sameConversation: routine.sameConversation } : {}),
           durationMinutes: routine.durationMinutes,
-          schedule: routine.schedule.type === "once"
+          schedule: routine.schedule.type === "event" ? { type: "event" } : routine.schedule.type === "once"
             ? { at: routine.schedule.at, type: "once" }
             : routine.schedule.type === "interval"
               ? {

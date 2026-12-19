@@ -29,7 +29,7 @@ export const pointAtMenu = () => pointMenu();
  * the same terms as the talk shortcut: `privacySettings(pane)` opens a System Settings pane, `openExternal(url)` a web
  * link in the person's browser, `systemPreferences` is Electron's.
  */
-export function installTalk({ ipcMain, localOnly, localOrHome, BrowserWindow, appleSpeech, windowsSpeech = false, speech, language = () => "", packaged, devUrl, nativeImage, iconPath, openLink, reveal, log, fetch = globalThis.fetch, t = nativeText.englishText.t,
+export function installTalk({ dialog, ipcMain, localOnly, localOrHome, BrowserWindow, appleSpeech, windowsSpeech = false, speech, language = () => "", packaged, devUrl, nativeImage, iconPath, openLink, reveal, log, fetch = globalThis.fetch, t = nativeText.englishText.t,
   privacySettings = () => false, openExternal = () => {}, systemPreferences = null, platform = process.platform, systemVersion = () => process.getSystemVersion?.() ?? "", resourcesPath = process.resourcesPath, pointerHelper = null, userData = null }) {
   const callPresence = createCallPresence();
   let point = null, voice = null;
@@ -47,7 +47,8 @@ export function installTalk({ ipcMain, localOnly, localOrHome, BrowserWindow, ap
     // The app's language setting picks what Windows listens for; a page never names it.
     const { language: _page, ...asked } = options ?? {};
     const chosen = language();
-    return (voice ?? speech).start(win, chosen ? { ...asked, language: chosen } : asked);
+    const request = chosen ? { ...asked, language: chosen } : asked;
+    return voice ? voice.start(win, request, callPresence.has(event.sender)) : speech.start(win, request);
   }));
   ipcMain.handle("speech:stop", localOnly("speech:stop", (event) => {
     if (nativeSpeech) (voice ?? speech).stop(windowOf(event.sender));
@@ -91,11 +92,13 @@ export function installTalk({ ipcMain, localOnly, localOrHome, BrowserWindow, ap
       const helperPath = pointerHelper ?? pointerHelperPath({ packaged, resourcesPath, build: developmentPointerHelper });
       // Development only, with holds simulated: recordings are copies of an audio file and the mic is never opened.
       const mic = !packaged && process.env.OMB_POINT_SIMULATED === "1" && process.env.OMB_POINT_VOICE_FILE ? fileRecorder(process.env.OMB_POINT_VOICE_FILE, speech) : speech;
-      if (platform === "darwin" && pointerSupported(systemVersion()) && userData) {
+      if (platform === "darwin" && userData) {
+        const canLoad = pointerSupported(systemVersion());
         const voiceHelper = createPointerHelper({ spawn, binary: helperPath, args: ["--voice-only"], log,
           onEvent: (event) => voice?.event(event), onStart: () => voice?.helperStarted(), onStop: () => voice?.helperStopped() });
-        voice = createLocalVoice({ models: createVoiceModels({ dir: path.join(userData, "models"), log }), helper: voiceHelper, speech: mic, log, tmpdir: os.tmpdir(), voiceInUse: () => callPresence.active(),
-          supported: () => os.cpus()[0]?.model?.startsWith("Apple") === true, here: () => !remote() && !away() });
+        voice = createLocalVoice({ missingModel: () => dialog.showErrorBox(t("settings.voice.models"), t("native.voice.missing")),
+          models: createVoiceModels({ dir: path.join(userData, "models"), log }), helper: voiceHelper, speech: mic, log, tmpdir: os.tmpdir(), voiceInUse: () => callPresence.active(),
+          supported: () => canLoad && os.cpus()[0]?.model?.startsWith("Apple") === true, here: () => !remote() && !away() });
       }
       if (platform === "darwin" && pointerSupported(systemVersion())) {
         try {

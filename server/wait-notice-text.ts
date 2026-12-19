@@ -20,6 +20,7 @@ export function waitNoticeText(wait: WaitRecord, notice: WaitNotice): ServerText
     if (condition.kind === "bot_idle") return { key: "chat.notice.waitBotGone", params: { ...params, botName: condition.botName } };
     return condition.kind === "thread_idle" ? { key: "chat.notice.waitThreadGone", params: { ...params, title: condition.title } } : undefined;
   }
+  if (condition.kind === "thread_settled") return undefined;
   const key = `chat.notice.waitDone.${FIRED_KEY[condition.kind]}`;
   switch (condition.kind) {
     case "url_contains": case "url_missing": return { key, params: { ...params, url: condition.url, text: condition.text } };
