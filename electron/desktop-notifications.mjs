@@ -170,7 +170,11 @@ export function installDesktopNotifications({
     const replaced = live.get(key);
     live.set(key, shown);
     replaced?.close();
-    shown.on("close", () => { if (live.get(key) === shown) live.delete(key); });
+    shown.on("close", (details) => {
+      // Electron 43 can emit timedOut while the toast is still actionable in Windows Action Center.
+      if (canDeny && platform === "win32" && details?.reason === "timedOut") return;
+      if (live.get(key) === shown) live.delete(key);
+    });
     shown.on("click", () => { if (live.get(key) === shown) live.delete(key); bring(origin, { botId, threadId }); });
     if (canDeny) {
       shown.on("action", (details, legacyIndex) => {

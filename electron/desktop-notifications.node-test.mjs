@@ -70,6 +70,20 @@ test("the only button denies once without opening the thread", async () => {
   }
 });
 
+test("Windows Action Center keeps only the current, undismissed toast actionable after timeout", async () => {
+  const w = world({ platform: "win32" });
+  for (const reason of ["userCanceled", "applicationHidden", "replaced", "active"]) {
+    await w.show(APPROVAL);
+    const toast = w.banners.at(-1);
+    toast.emit("close", { reason: "timedOut" });
+    if (reason === "replaced") await w.show(APPROVAL);
+    else if (reason !== "active") toast.emit("close", { reason });
+    toast.emit("action", { actionIndex: 0 });
+    assert.equal(w.log.filter(Array.isArray).length, reason === "active" ? 1 : 0);
+  }
+  assert.deepEqual(w.log.at(-1), ["deny", CARD]);
+});
+
 test("Linux, ordinary banners and malformed targets only open the thread", async () => {
   for (const [platform, note] of [["linux", APPROVAL], ["darwin", NOTE], ...[{ requestId: "" }, { label: " " }, { threadId: "other" }, { messageId: null }]
     .map((change) => ["darwin", { ...APPROVAL, denial: { ...APPROVAL.denial, ...change } }])]) {
