@@ -107,12 +107,16 @@ describe("a Fish Audio session on the chosen microphone", () => {
     expect(getUserMedia).toHaveBeenCalledTimes(1);
   });
 
-  it("releases the microphone when the call ends", async () => {
+  it("releases the microphone when the call ends, before the session finishes ending", async () => {
     chooseMicrophone("usb-mic");
     const session = await begin();
-    await session.end();
-    expect(sdk.end).toHaveBeenCalledTimes(1);
+    let finishEnding = () => {};
+    sdk.end.mockImplementationOnce(() => new Promise<void>((resolve) => { finishEnding = resolve; }));
+    const ending = session.end();
     expect(track.stop).toHaveBeenCalled();
+    finishEnding();
+    await ending;
+    expect(sdk.end).toHaveBeenCalledTimes(1);
   });
 
   it("leaves nothing open when the microphone can't be handed over", async () => {

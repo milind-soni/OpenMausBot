@@ -73,7 +73,10 @@ export const startFishAgentSession: FishSessionStarter = async ({ callbacks, ...
   return {
     sendUserMessage: (text, sendOptions) => live.sendUserMessage(text, sendOptions),
     setMicMuted: (muted) => live.setMicMuted(muted),
-    end: () => live.end().finally(() => track.stop()),
+    end: () => {
+      track.stop();
+      return live.end();
+    },
   };
 };
 
