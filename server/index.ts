@@ -9074,9 +9074,9 @@ const modelRequests = new ModelRequestService({
   store,
   autoApply: setupAppliesDirectly,
   canPersist: proposalPersistence,
-  validateTarget: chiefPeerTargetRule("default model"),
+  validateTarget: chiefPeerTargetRule("model"),
   validateModel: validateModelProposal,
-  driverCapabilities: driverCapabilitiesFor,
+  driverCapabilities: driverCapabilitiesFor, resetTask: (from, to) => hostedModels?.resetTask(from, to) ?? {},
 });
 const teamSetupTeams = () => [...new Set(["", ...readSections(), ...store.bots.map((bot) => sectionKey(bot.section)), ...store.groups.map((group) => sectionKey(group.section))])];
 const teamSetupRequests = new TeamSetupRequestService({

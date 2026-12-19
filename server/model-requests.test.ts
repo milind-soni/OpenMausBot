@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { ModelRequestService, type ModelRequestStore, type OptionCardLike } from "./model-requests.ts";
 import type { ModelSelection } from "../shared/wire.ts";
-import type { BotRecord } from "./store.ts";
+import type { BotRecord, TaskRecord } from "./store.ts";
 import { appliesNow, type DirectApplyCheck } from "./direct-apply.ts";
 
 interface StoredMessage {
@@ -50,16 +50,46 @@ class MemoryStore implements ModelRequestStore {
     bot.modelSelection = structuredClone(selection);
     return bot;
   }
+
+  taskByThread(botId: string, threadId: string): TaskRecord | undefined {
+    return this.bots.get(botId)?.tasks?.find((task) => task.threadId === threadId);
+  }
+
+  projectBotForTask(botId: string, threadId: string): BotRecord | null {
+    const bot = this.bots.get(botId);
+    const task = this.taskByThread(botId, threadId);
+    if (!bot || !task) return null;
+    return { ...bot, threadId, modelSelection: structuredClone(task.modelSelection ?? bot.modelSelection) };
+  }
+
+  switchTaskModel(botId: string, threadId: string, selection: ModelSelection): TaskRecord | null {
+    const bot = this.bots.get(botId);
+    const task = this.taskByThread(botId, threadId);
+    if (!bot || !task) return null;
+    const sameAsDefault = selection.instanceId === bot.modelSelection.instanceId && selection.model === bot.modelSelection.model
+      && selection.effort === bot.modelSelection.effort && selection.variant === bot.modelSelection.variant;
+    task.modelSelection = sameAsDefault ? undefined : structuredClone(selection);
+    return task;
+  }
 }
 
 function addBot(store: MemoryStore, name: string, selection: ModelSelection = { instanceId: "claude", model: "sonnet" }): BotRecord {
+  const threadId = randomUUID();
   const record = {
-    id: randomUUID(), threadId: randomUUID(), name, title: "", description: "", soul: "",
+    id: randomUUID(), threadId, name, title: "", description: "", soul: "",
     notifications: true, color: "blue", unread: false, resumeCursors: {},
     modelSelection: structuredClone(selection),
+    tasks: [{ threadId, title: "Main", createdAt: 1 }],
   } as unknown as BotRecord;
   store.bots.set(record.id, record);
   return record;
+}
+
+function addThread(bot: BotRecord, title: string, pinned?: ModelSelection, busy = false): TaskRecord {
+  const threadId = randomUUID();
+  const task = { threadId, title, createdAt: 2, busy, ...(pinned ? { modelSelection: structuredClone(pinned) } : {}) } as unknown as TaskRecord;
+  bot.tasks = [...(bot.tasks ?? []), task];
+  return task;
 }
 
 const CAPS: Record<string, { driverKind: string; agentsMcp: boolean }> = {
@@ -272,5 +302,108 @@ describe("a bot's model changes below Full access", () => {
     expect(service.undo({ botId: bot.id, threadId: bot.threadId, requestId: second.requestId }))
       .toMatchObject({ state: "invalid", error: refusal });
     expect(bot.modelSelection).toEqual({ instanceId: "codex", model: "gpt-fixture" });
+  });
+});
+
+describe("a thread's model", () => {
+  it("changes only the named thread, checked against its effective model, leaving the bot default alone", () => {
+    const store = new MemoryStore();
+    const chief = addBot(store, "Clive");
+    const peer = addBot(store, "Ada");
+    const thread = addThread(peer, "Outreach", { instanceId: "codex", model: "gpt-old" });
+    const seen: ModelSelection[] = [];
+    const service = new ModelRequestService({
+      store,
+      validateTarget: () => null,
+      validateModel: (_selection, current) => { seen.push(structuredClone(current.modelSelection)); return null; },
+    });
+    const proposal = service.propose({
+      botId: chief.id, threadId: chief.threadId, targetBotId: peer.id, targetThreadId: thread.threadId,
+      selection: { instanceId: "codex", model: "gpt-new" }, reason: "asked",
+    });
+    expect(seen).toEqual([{ instanceId: "codex", model: "gpt-old" }]);
+    expect(proposal.title).toContain("Ada's model in “Outreach”");
+    expect(proposal.detail).toContain("This thread only.");
+    expect(store.messagesFor(chief.threadId)[0].card?.modelRequest).toMatchObject({
+      targetThreadId: thread.threadId, targetThreadName: "Outreach", beforePinned: true,
+      before: { instanceId: "codex", model: "gpt-old" },
+    });
+    const result = service.resolve({ botId: chief.id, threadId: chief.threadId, requestId: proposal.requestId, behavior: "allow" });
+    expect(result).toMatchObject({ claimed: true, state: "applied", targetBotId: peer.id });
+    expect(thread.modelSelection).toEqual({ instanceId: "codex", model: "gpt-new" });
+    expect(peer.modelSelection).toEqual({ instanceId: "claude", model: "sonnet" });
+    expect(store.applied).toHaveLength(0);
+  });
+
+  it("re-checks Chief authority at confirm and fails closed when the thread's model moved", () => {
+    const store = new MemoryStore();
+    const chief = addBot(store, "Clive");
+    const peer = addBot(store, "Ada");
+    const thread = addThread(peer, "Outreach");
+    let refuse: string | null = null;
+    const service = new ModelRequestService({ store, validateTarget: () => refuse });
+    const proposal = service.propose({
+      botId: chief.id, threadId: chief.threadId, targetBotId: peer.id, targetThreadId: thread.threadId,
+      selection: { instanceId: "codex", model: "gpt-fixture" }, reason: "asked",
+    });
+    refuse = "that bot is not in a team this Chief is allowed to manage";
+    const denied = service.resolve({ botId: chief.id, threadId: chief.threadId, requestId: proposal.requestId, behavior: "allow" });
+    expect(denied).toMatchObject({ claimed: true, state: "invalid", status: 404 });
+    expect(thread.modelSelection).toBeUndefined();
+
+    refuse = null;
+    const second = service.propose({
+      botId: chief.id, threadId: chief.threadId, targetBotId: peer.id, targetThreadId: thread.threadId,
+      selection: { instanceId: "codex", model: "gpt-fixture" }, reason: "asked",
+    });
+    store.switchTaskModel(peer.id, thread.threadId, { instanceId: "claude", model: "opus" });
+    const stale = service.resolve({ botId: chief.id, threadId: chief.threadId, requestId: second.requestId, behavior: "allow" });
+    expect(stale).toMatchObject({ claimed: true, state: "invalid", status: 409 });
+    if (stale.state === "invalid") expect(stale.error).toContain("This thread's model changed");
+    expect(thread.modelSelection).toEqual({ instanceId: "claude", model: "opus" });
+  });
+
+  it("refuses an unknown thread, a no-op against the effective model, and a model change while the thread works", () => {
+    const store = new MemoryStore();
+    const bot = addBot(store, "Scout");
+    const pinned = addThread(bot, "Pinned", { instanceId: "codex", model: "gpt-old" });
+    const busy = addThread(bot, "Busy", undefined, true);
+    const service = new ModelRequestService({ store });
+    expect(() => service.propose({
+      botId: bot.id, threadId: bot.threadId, targetThreadId: "ghost",
+      selection: { instanceId: "codex", model: "gpt-new" }, reason: "asked",
+    })).toThrow("That thread no longer exists on that bot");
+    expect(() => service.propose({
+      botId: bot.id, threadId: bot.threadId, targetThreadId: pinned.threadId,
+      selection: { instanceId: "codex", model: "gpt-old" }, reason: "asked",
+    })).toThrow("Nothing would change");
+    expect(() => service.propose({
+      botId: bot.id, threadId: bot.threadId, targetThreadId: busy.threadId,
+      selection: { instanceId: "codex", model: "gpt-new" }, reason: "asked",
+    })).toThrow("Stop that thread's turn before changing its model");
+    // An effort-only change on the same model may still be proposed while it works, for its next turn.
+    const effortOnly = service.propose({
+      botId: bot.id, threadId: bot.threadId, targetThreadId: busy.threadId,
+      selection: { instanceId: "claude", model: "sonnet", effort: "high" }, reason: "asked",
+    });
+    expect(effortOnly.requestId).toBeTruthy();
+  });
+
+  it("applies on its own and undoes back to following the bot's default", () => {
+    const store = new MemoryStore();
+    const bot = addBot(store, "Scout");
+    const thread = addThread(bot, "Followalong");
+    const service = new ModelRequestService({ store, autoApply: () => "full-access" });
+    const submitted = service.submit({
+      botId: bot.id, threadId: bot.threadId, targetThreadId: thread.threadId,
+      selection: { instanceId: "codex", model: "gpt-fixture" }, reason: "asked",
+    });
+    expect(submitted.state).toBe("applied");
+    expect(thread.modelSelection).toEqual({ instanceId: "codex", model: "gpt-fixture" });
+    expect(store.messagesFor(bot.threadId)[0].card?.modelRequest).toMatchObject({ beforePinned: false });
+    expect(service.undo({ botId: bot.id, threadId: bot.threadId, requestId: submitted.requestId }))
+      .toMatchObject({ state: "undone", targetBotId: bot.id });
+    expect(thread.modelSelection).toBeUndefined();
+    expect(bot.modelSelection).toEqual({ instanceId: "claude", model: "sonnet" });
   });
 });

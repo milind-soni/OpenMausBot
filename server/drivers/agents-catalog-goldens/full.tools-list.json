@@ -2582,7 +2582,7 @@
     },
     {
       "name": "propose_model",
-      "description": "Submit a user-requested switch of this bot's default engine and model. Use the exact instance and model ids the person named, or for a Chief the ids from the team-setup catalog. The result warns about capabilities the switch gains or loses; existing threads keep their current models. It applies at once, with an Undo where possible: read the result before saying it did. It never raises another bot's execution permissions.",
+      "description": "Submit a user-requested switch of this bot's default engine and model, or of one thread's model with for_thread_id. Use the exact instance and model ids the person named, or for a Chief the ids from the team-setup catalog. The result warns about capabilities the switch gains or loses; existing threads keep their current models unless for_thread_id names one. It applies at once, with an Undo where possible: read the result before saying it did. It never raises another bot's execution permissions.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -2612,7 +2612,7 @@
               "instanceId",
               "model"
             ],
-            "description": "The new default selection."
+            "description": "The new selection."
           },
           "reason": {
             "type": "string",
@@ -2621,6 +2621,10 @@
           "for_bot_id": {
             "type": "string",
             "description": "Chief of Staff only: the id of another bot in your section whose default model this changes. Omit to change your own."
+          },
+          "for_thread_id": {
+            "type": "string",
+            "description": "Optional: the id of one thread (from list_threads) of the target bot whose own model this changes instead of its default, e.g. a Chief pinning a teammate's thread. Omit for the bot's default model."
           }
         },
         "required": [

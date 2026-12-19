@@ -4,11 +4,14 @@ import { harnessCapabilityLines, type DriverCapabilities } from "./harness-capab
 import { newId } from "./contracts.ts";
 import { UNDO_STALE, type DirectApply, type DirectApplyCheck } from "./direct-apply.ts";
 import { redactSecretsInText } from "./redact.ts";
-import type { BotRecord } from "./store.ts";
+import type { BotRecord, TaskPatch, TaskRecord } from "./store.ts";
 
 const MAX_REASON = 500;
 const STALE = "This bot's default model changed after this card was prepared. Ask the bot to review it and propose again.";
+const STALE_THREAD = "This thread's model changed after this card was prepared. Ask the bot to review it and propose again.";
 const NO_SUCH_BOT = "That bot no longer exists";
+const NO_SUCH_THREAD = "That thread no longer exists on that bot";
+const THREAD_BUSY = "Stop that thread's turn before changing its model";
 
 export interface OptionCardLike {
   title: string;
@@ -38,6 +41,9 @@ export interface ModelRequestStore {
   ): { id: string };
   patchMessage(threadId: string, messageId: string, patch: { card: OptionCardLike }): { id: string } | null;
   applyModelDefault(id: string, selection: ModelSelection): BotRecord | null;
+  taskByThread(botId: string, threadId: string): TaskRecord | undefined;
+  projectBotForTask(botId: string, threadId: string): BotRecord | null;
+  switchTaskModel(botId: string, threadId: string, selection: ModelSelection, updateBotDefault: boolean, resetApprovalToAsk: boolean, taskPatch?: TaskPatch): TaskRecord | null;
 }
 
 export interface ModelRequestServiceOptions {
@@ -49,6 +55,8 @@ export interface ModelRequestServiceOptions {
   validateTarget?: (proposerBotId: string, targetBotId: string) => string | null;
   validateModel?: (selection: ModelSelection, current: BotRecord) => string | null;
   driverCapabilities?: (instanceId: string) => DriverCapabilities | undefined;
+  /** The patch a thread switch carries when its model changes, as the thread route applies it. */
+  resetTask?: (from: ModelSelection, to: ModelSelection) => TaskPatch;
 }
 
 export class ModelRequestError extends Error {
@@ -111,22 +119,28 @@ function parseSelection(input: unknown): ModelSelection {
 export function modelCardCopy(args: {
   targetName: string;
   crossBot: boolean;
+  targetThreadName?: string;
   before: ModelSelection;
   selection: ModelSelection;
   reason: string;
   capabilityLines: string[];
 }): { title: string; summary: string; detail: string } {
-  const title = args.crossBot
-    ? "Change @" + args.targetName + "'s default AI and model?"
-    : "Change " + args.targetName + "'s default AI and model?";
+  const thread = args.targetThreadName;
+  const title = thread
+    ? (args.crossBot ? "Change @" + args.targetName + "'s model in “" + thread + "”?" : "Change " + args.targetName + "'s model in “" + thread + "”?")
+    : args.crossBot
+      ? "Change @" + args.targetName + "'s default AI and model?"
+      : "Change " + args.targetName + "'s default AI and model?";
   const lines: string[] = args.crossBot
-    ? ["Whose default model: @" + args.targetName, "Why: " + args.reason]
-    : ["Why: " + args.reason];
-  lines.push("Default AI and model: " + JSON.stringify(args.before) + " → " + JSON.stringify(args.selection));
+    ? [thread ? "Whose thread: @" + args.targetName + " · " + thread : "Whose default model: @" + args.targetName, "Why: " + args.reason]
+    : thread ? ["Thread: " + thread, "Why: " + args.reason] : ["Why: " + args.reason];
+  lines.push((thread ? "This thread's AI and model: " : "Default AI and model: ") + JSON.stringify(args.before) + " → " + JSON.stringify(args.selection));
   lines.push(...args.capabilityLines);
-  lines.push("Default models apply to groups and new threads. Every existing thread keeps its current model and permissions.");
+  lines.push(thread
+    ? "This thread only. Its bot's default model, groups and other threads are unchanged."
+    : "Default models apply to groups and new threads. Every existing thread keeps its current model and permissions.");
   lines.push("Nothing runs.");
-  return { title, summary: title + " · default AI and model", detail: lines.join("\n") };
+  return { title, summary: title + (thread ? " · thread AI and model" : " · default AI and model"), detail: lines.join("\n") };
 }
 
 export class ModelRequestService {
@@ -137,6 +151,7 @@ export class ModelRequestService {
   private readonly validateTarget?: ModelRequestServiceOptions["validateTarget"];
   private readonly validateModel?: ModelRequestServiceOptions["validateModel"];
   private readonly driverCapabilities?: ModelRequestServiceOptions["driverCapabilities"];
+  private readonly resetTask?: ModelRequestServiceOptions["resetTask"];
 
   constructor(options: ModelRequestServiceOptions) {
     this.store = options.store;
@@ -146,12 +161,14 @@ export class ModelRequestService {
     this.validateTarget = options.validateTarget;
     this.validateModel = options.validateModel;
     this.driverCapabilities = options.driverCapabilities;
+    this.resetTask = options.resetTask;
   }
 
   propose(args: {
     botId: string;
     threadId: string;
     targetBotId?: string;
+    targetThreadId?: string;
     selection: unknown;
     reason: unknown;
     from?: { botId: string; name: string; color: string };
@@ -180,15 +197,23 @@ export class ModelRequestService {
       const refusal = this.validateTarget(args.botId, targetBotId);
       if (refusal) throw new ModelRequestError(refusal, 403);
     }
-    if (sameSelection(selection, target.modelSelection)) throw new ModelRequestError("Nothing would change");
+    const targetThreadId = args.targetThreadId?.trim() || undefined;
+    const thread = targetThreadId ? this.threadTarget(targetBotId, targetThreadId) : undefined;
+    if (targetThreadId && !thread) throw new ModelRequestError(NO_SUCH_THREAD, 404);
+    // A thread's own proposal is checked against the bot as that thread runs it: its effective model and permissions.
+    const current = thread?.current ?? target;
+    const before = structuredClone(current.modelSelection);
+    if (sameSelection(selection, before)) throw new ModelRequestError("Nothing would change");
+    if (thread?.busy && (selection.instanceId !== before.instanceId || selection.model !== before.model)) {
+      throw new ModelRequestError(THREAD_BUSY, 409);
+    }
     if (this.validateModel) {
-      const refusal = this.validateModel(selection, target);
+      const refusal = this.validateModel(selection, current);
       if (refusal) throw new ModelRequestError(refusal, 400);
     }
 
     const requestId = newId();
     const targetName = redactSecretsInText(target.name);
-    const before = structuredClone(target.modelSelection);
     const capabilityLines = this.driverCapabilities
       ? harnessCapabilityLines(this.driverCapabilities(before.instanceId), this.driverCapabilities(selection.instanceId))
       : [];
@@ -199,12 +224,13 @@ export class ModelRequestService {
       threadId: args.threadId,
       targetBotId,
       targetName,
+      ...(thread ? { targetThreadId: thread.threadId, targetThreadName: thread.name, beforePinned: thread.pinned } : {}),
       createdAt: this.now(),
       reason,
       selection,
       before,
     };
-    const copy = modelCardCopy({ targetName, crossBot, before, selection, reason, capabilityLines });
+    const copy = modelCardCopy({ targetName, crossBot, targetThreadName: thread?.name, before, selection, reason, capabilityLines });
     const grant = submitted ? this.autoApply?.(args.botId, args.threadId, targetBotId) ?? null : null;
     const automatic = grant !== null;
     const persistence = this.canPersist?.(args.botId, args.threadId, !automatic);
@@ -234,6 +260,32 @@ export class ModelRequestService {
     throw new ModelRequestError(result.state === "invalid" ? result.error : "The model change could not be applied", result.state === "invalid" ? result.status : 409);
   }
 
+  private threadTarget(botId: string, threadId: string) {
+    const task = this.store.taskByThread(botId, threadId);
+    const current = this.store.projectBotForTask(botId, threadId);
+    if (!task || !current) return undefined;
+    return { threadId, name: redactSecretsInText(task.title), pinned: task.modelSelection !== undefined, busy: Boolean(task.busy), current };
+  }
+
+  private applySelection(payload: ModelRequestCardData, selection: ModelSelection): boolean {
+    if (!payload.targetThreadId) return Boolean(this.store.applyModelDefault(payload.targetBotId, selection));
+    const from = this.currentBotOf(payload)?.modelSelection ?? payload.before;
+    return Boolean(this.store.switchTaskModel(payload.targetBotId, payload.targetThreadId, selection, false, false, this.resetTask?.(from, selection) ?? {}));
+  }
+
+  /** The bot as the card's target runs it: the target bot, or that bot projected onto its target thread. */
+  private currentBotOf(payload: ModelRequestCardData): BotRecord | undefined {
+    return payload.targetThreadId
+      ? this.store.projectBotForTask(payload.targetBotId, payload.targetThreadId) ?? undefined
+      : this.store.bot(payload.targetBotId) ?? undefined;
+  }
+
+  private busyRefusal(payload: ModelRequestCardData, from: ModelSelection, to: ModelSelection): string | null {
+    if (!payload.targetThreadId) return null;
+    const task = this.store.taskByThread(payload.targetBotId, payload.targetThreadId);
+    return task?.busy && (from.instanceId !== to.instanceId || from.model !== to.model) ? THREAD_BUSY : null;
+  }
+
   private recordAutoApplied(threadId: string, messageId: string): void {
     try {
       const card = this.store.messagesFor(threadId).find((candidate) => candidate.id === messageId)?.card;
@@ -256,14 +308,17 @@ export class ModelRequestService {
       return cannot("This model change belongs to another conversation", 403);
     }
     const target = this.store.bot(payload.targetBotId);
-    if (!target || !sameSelection(target.modelSelection, payload.selection)) {
+    const current = this.currentBotOf(payload);
+    if (!target || !current || !sameSelection(current.modelSelection, payload.selection)) {
       return { claimed: true, state: "invalid", error: UNDO_STALE, status: 409, stale: true };
     }
+    const busy = this.busyRefusal(payload, payload.selection, payload.before);
+    if (busy) return cannot(busy);
     if (this.validateModel) {
-      const refusal = this.validateModel(payload.before, target);
+      const refusal = this.validateModel(payload.before, current);
       if (refusal) return cannot(refusal);
     }
-    if (!this.store.applyModelDefault(target.id, payload.before)) return cannot(NO_SUCH_BOT, 404);
+    if (!this.applySelection(payload, payload.before)) return cannot(payload.targetThreadId ? NO_SUCH_THREAD : NO_SUCH_BOT, 404);
     this.store.patchMessage(args.threadId, message.id, { card: { ...card, undone: true } });
     return { claimed: true, state: "undone", targetBotId: target.id };
   }
@@ -303,21 +358,27 @@ export class ModelRequestService {
         this.store.patchMessage(args.threadId, message.id, { card: { ...card, answered: "deny", held: undefined } });
         return { claimed: true, state: "denied" };
       }
-      if (sameSelection(payload.selection, target.modelSelection)) {
+      const current = this.currentBotOf(payload);
+      if (!current) throw new ModelRequestError(NO_SUCH_THREAD, 404);
+      if (sameSelection(payload.selection, current.modelSelection)) {
         const settled = this.store.patchMessage(args.threadId, message.id, {
           card: { ...card, answered: "allow", held: undefined, modelRequest: { ...payload, appliedAt: payload.appliedAt ?? this.now() } },
         });
         if (!settled) throw new ModelRequestError("This model confirmation card is no longer available", 409);
         return { claimed: true, state: "already_settled", behavior: "allow" };
       }
-      if (!sameSelection(payload.before, target.modelSelection)) {
-        throw new ModelRequestError(STALE, 409);
+      if (!sameSelection(payload.before, current.modelSelection)) {
+        throw new ModelRequestError(payload.targetThreadId ? STALE_THREAD : STALE, 409);
       }
+      const busy = this.busyRefusal(payload, payload.before, payload.selection);
+      if (busy) throw new ModelRequestError(busy, 409);
       if (this.validateModel) {
-        const refusal = this.validateModel(payload.selection, target);
+        const refusal = this.validateModel(payload.selection, current);
         if (refusal) throw new ModelRequestError(refusal, 409);
       }
-      if (!this.store.applyModelDefault(target.id, payload.selection)) throw new ModelRequestError(NO_SUCH_BOT, 404);
+      if (!this.applySelection(payload, payload.selection)) {
+        throw new ModelRequestError(payload.targetThreadId ? NO_SUCH_THREAD : NO_SUCH_BOT, 404);
+      }
 
       const appliedAt = this.now();
       const settled = this.store.patchMessage(args.threadId, message.id, {
@@ -328,10 +389,11 @@ export class ModelRequestService {
     } catch (error) {
       const status = error instanceof ModelRequestError ? error.status : 400;
       const detail = error instanceof Error ? error.message : String(error);
-      const applied = sameSelection(payload.selection, this.store.bot(payload.targetBotId)?.modelSelection ?? payload.before);
+      const applied = sameSelection(payload.selection, this.currentBotOf(payload)?.modelSelection ?? payload.before);
+      const saved = payload.targetThreadId ? "Thread model saved." : "Default model saved.";
       const notice = card.dismissed && card.options.length === 0
-        ? "Default model saved. Recording the operation receipt could not finish; the change will not be applied again."
-        : "Default model saved. Confirm again to finish recording this decision; the change will not be applied again.";
+        ? saved + " Recording the operation receipt could not finish; the change will not be applied again."
+        : saved + " Confirm again to finish recording this decision; the change will not be applied again.";
       try {
         this.store.patchMessage(args.threadId, message.id, {
           card: { ...card, held: applied ? notice : redactSecretsInText(detail).slice(0, 500) },
