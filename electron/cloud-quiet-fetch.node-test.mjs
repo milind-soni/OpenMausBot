@@ -225,7 +225,7 @@ test("the window's screen looking again by itself never wakes a sleeping My Clou
 
     // The person comes back: the window in front wakes it through the Admin and opens it.
     w.seen = true; w.minimized = false; w.focused = true;
-    await w.home.retry();
+    await w.home.retry({ focus: true });
     await settle(8);
     assert.equal(w.wakes, 1, sight);
     assert.equal(w.went.at(-1), CLOUD);
@@ -501,14 +501,18 @@ test("My Cloud's page asks the window whether My Cloud sleeps: a confirmed word,
   s.verifiedAt = c.now - 60_000;
   s.read.refresh = async () => { s.reads++; s.word = asleep; s.verifiedAt = c.now; };
   const reads = s.reads;
+  // The page is answered at most once per 15 s (home-page-power.mjs): each question here comes after that.
+  c.now += 15_000;
+  s.verifiedAt = c.now - 60_000;
   assert.equal(await w.home.sleeping(), true);
   assert.equal(s.reads, reads + 1);
+  assert.deepEqual(s.sent, [], "asking reaches nothing but the Admin");
   // Awake for real.
   s.read.refresh = read;
   s.wake();
   await s.read.refresh();
+  c.now += 15_000;
   assert.equal(await w.home.sleeping(), false);
-  assert.deepEqual(s.sent, [], "asking reaches nothing but the Admin");
 });
 
 test("a press whose session read lands while its wake is still under way shares that wake: one press, one wake", async () => {
@@ -576,4 +580,23 @@ test("the window coming to the front after a failed wake is a new ask: it asks t
   void w.home.retry({ focus: true });
   assert.ok((await w.until(30_000)) !== null);
   assert.equal(w.wakes, 2);
+});
+
+test("after an ask is over, the screen's own looks (as it loads, back online) stay its own: a focused window wakes nothing", async () => {
+  const c = clock();
+  const { s, w } = wiredWindow(c, { focused: false });
+  await w.home.retry();
+  await settle();
+  s.wakeFails = true;
+  w.focused = true;
+  void w.home.retry({ pressed: true });
+  await w.until(5_000);
+  assert.equal(w.wakes, 1);
+  await w.until(60_000);
+  // Past the ask's 30 s: back online, and the screen looks again, with the window still in front.
+  const sent = s.sent.length;
+  for (let i = 0; i < 3; i++) { await w.home.retry(); await settle(8); await c.advance(10_000); }
+  assert.equal(w.wakes, 1, "no new wake without the person");
+  assert.equal(w.home.view().screen, "asleep");
+  assert.equal(s.sent.length, sent, "nothing reaches it");
 });

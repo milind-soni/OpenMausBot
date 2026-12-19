@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createAdminClient } from "../packages/mausbot-sdk/src/index.ts";
 import { readBody, startFleetAgent } from "./fleet-agent.ts";
 import { fleetAvailable, fleetRequest } from "./fleet-client.ts";
 import type { FleetDeps } from "./fleet-cli.ts";
@@ -89,6 +90,32 @@ describe.skipIf(process.platform === "win32")("fleet agent over its socket", () 
     m.files.set(path, saved!);
     expect((await fleetRequest(socketPath, "POST", "/workspaces/acme/providers", { models: [] })).status).toBe(200);
     expect(JSON.parse(m.files.get(path)!).provider[MANAGED_OPENROUTER].models).toEqual({});
+  });
+
+  it("drives an isolated enterprise fleet via the admin SDK without dropping retained data", async () => {
+    const m = machine(root);
+    const layout = fleetLayout(root);
+    m.files.set(layout.registryFile, JSON.stringify({ ...emptyRegistry("example.test"), operator: "ops" }));
+    await boot(m);
+    const { workspaces } = createAdminClient({
+      endpoint: "https://admin.example.test", token: "test-admin",
+      async fetch(input, init) {
+        const path = new URL(String(input)).pathname;
+        expect(path.startsWith("/api/fleet")).toBe(true);
+        const answer = await fleetRequest(socketPath, init!.method!, path.slice(10) || "/workspaces",
+          init!.body ? JSON.parse(String(init!.body)) : undefined);
+        return Response.json(answer.body, { status: answer.status });
+      },
+    });
+    await workspaces.create({ slug: "north", admins: ["owner@example.test"], cap: 30 });
+    await workspaces.membership("north", "sales@example.test", "add");
+    await workspaces.membership("north", "sales@example.test", "remove");
+    await workspaces.suspend("north");
+    expect((await workspaces.list()).workspaces[0]).toMatchObject({ slug: "north", status: "suspended" });
+    await workspaces.resume("north");
+    await workspaces.retire("north");
+    expect((await workspaces.list()).workspaces[0]).toMatchObject({ status: "retained" });
+    expect(m.calls.some(line => line.startsWith("userdel"))).toBe(false);
   });
 
   it("creates, lists with this month's usage, edits users, suspends, deletes, and audits every action", async () => {
