@@ -1,8 +1,9 @@
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { backupFolder, context, dataFolder, manifest, NOW } from "../../testing/doctor-folders.ts";
+import { orphanArchiveRoot, orphanRecoveryRoot } from "../../skill-orphans.ts";
+import { context, dataFolder, manifest, NOW } from "../../testing/doctor-folders.ts";
 import { runDoctor } from "../run.ts";
 import { orphanSkillsCheck } from "./orphan-skills.ts";
 
@@ -97,6 +98,10 @@ describe("orphan-skills check", () => {
       fixable: true,
     });
 
+    const leftoverStaging = join(orphanRecoveryRoot("bot-1", data), "interrupted-skill-abc");
+    mkdirSync(leftoverStaging, { recursive: true });
+    writeFileSync(join(leftoverStaging, "SKILL.md"), SKILL("interrupted-skill"));
+
     const report = runDoctor({
       dataDir: data,
       version: "9.9.9",
@@ -108,16 +113,23 @@ describe("orphan-skills check", () => {
     expect(report.checks[0]).toMatchObject({
       status: "fixed",
       repaired: true,
-      fixed: "Moved 1 into the backup and removed 1 unsafe symlink.",
+      fixed: "Archived 1 into doctor-backups/orphan-skills and removed 1 unsafe symlink and promoted 1 staged recovery folder.",
     });
 
     expect(existsSync(orphanDir)).toBe(false);
     expect(existsSync(badLink)).toBe(false);
+    expect(existsSync(leftoverStaging)).toBe(false);
     expect(existsSync(join(trackedDir, "SKILL.md"))).toBe(true);
     expect(readFileSync(join(external, "important.txt"), "utf8")).toBe("keep me");
 
-    const saved = backupFolder(data)!;
-    expect(readFileSync(join(saved, "workspaces", "bot-1", "skills", "stray-skill", "SKILL.md"), "utf8")).toContain("name: stray-skill");
-    expect(manifest(saved).entries).toHaveLength(2);
+    // Archived orphans live in non-pruned doctor-backups/orphan-skills/<botId>/, not the expiring run folder.
+    const archiveEntries = readdirSync(orphanArchiveRoot("bot-1", data)).sort();
+    expect(archiveEntries.some((entry) => entry.startsWith("stray-skill."))).toBe(true);
+    expect(archiveEntries.some((entry) => entry.startsWith("interrupted-skill-abc.staged."))).toBe(true);
+    const archivedStray = archiveEntries.find((entry) => entry.startsWith("stray-skill."))!;
+    expect(readFileSync(join(orphanArchiveRoot("bot-1", data), archivedStray, "SKILL.md"), "utf8")).toContain("name: stray-skill");
+
+    expect(report.backup).toBeTruthy();
+    expect(manifest(report.backup!).entries).toHaveLength(2);
   });
 });

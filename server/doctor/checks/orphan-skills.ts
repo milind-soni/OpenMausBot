@@ -5,7 +5,14 @@
 // (`mode: "command"`) moves real folders/files into the doctor backup and unlinks unsafe symlinks.
 import { lstatSync } from "node:fs";
 
-import { hasRealSkillsAncestors, listAllOrphanSkillDirs, unlinkSymlinkEntry, type OrphanSkillDir } from "../../skill-orphans.ts";
+import {
+  hasRealSkillsAncestors,
+  listAllOrphanSkillDirs,
+  moveIntoOrphanArchive,
+  sweepOrphanRecoveryStaging,
+  unlinkSymlinkEntry,
+  type OrphanSkillDir,
+} from "../../skill-orphans.ts";
 import type { DoctorCheck } from "../types.ts";
 
 export function orphanSkillsCheck(): DoctorCheck {
@@ -56,20 +63,29 @@ export function orphanSkillsCheck(): DoctorCheck {
             backup.note("orphan-skills", "removed unsafe symlink in skills folder", orphan.path);
             unlinked += 1;
           } else {
-            const action = orphan.unsafe ? "moved stray file out of skills folder" : "moved orphaned skill folder into backup";
-            backup.move("orphan-skills", orphan.path, action);
+            const archivedTo = moveIntoOrphanArchive(orphan.path, orphan.botId, orphan.name, ctx.dataDir);
+            if (!archivedTo) {
+              failed.push(`${orphan.botId}/${orphan.name}`);
+              continue;
+            }
+            const action = orphan.unsafe
+              ? `moved stray file into orphan archive (${archivedTo})`
+              : `moved orphaned skill folder into orphan archive (${archivedTo})`;
+            backup.note("orphan-skills", action, orphan.path);
             moved += 1;
           }
         } catch {
           failed.push(`${orphan.botId}/${orphan.name}`);
         }
       }
+      const swept = sweepOrphanRecoveryStaging(ctx.dataDir);
       if (failed.length > 0) {
         throw new Error(`could not quarantine ${failed.length} orphaned skill folder${failed.length === 1 ? "" : "s"} (${failed.slice(0, 5).join(", ")})`);
       }
       const parts: string[] = [];
-      if (moved) parts.push(`Moved ${moved} into the backup`);
+      if (moved) parts.push(`Archived ${moved} into doctor-backups/orphan-skills`);
       if (unlinked) parts.push(`removed ${unlinked} unsafe symlink${unlinked === 1 ? "" : "s"}`);
+      if (swept) parts.push(`promoted ${swept} staged recovery folder${swept === 1 ? "" : "s"}`);
       return parts.length ? `${parts.join(" and ")}.` : "Nothing left to move.";
     },
   };

@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -9,7 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DATA_DIR } from "./config.ts";
 import {
@@ -19,8 +20,10 @@ import {
   orphanArchiveRoot,
   orphanRecoveryRoot,
   reimportOrphanSkillDir,
+  sanitizeOrphanInstallError,
   verifyIsolatedOrphanDir,
 } from "./skill-orphans.ts";
+import * as skillsModule from "./skills.ts";
 import { installSkill, listSkills } from "./skills.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 import { workspaceDir } from "./workspace.ts";
@@ -38,6 +41,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await removeTempDir(scratch);
   rmSync(workspaceDir(bot), { recursive: true, force: true });
   rmSync(join(DATA_DIR, "skill-state", bot), { recursive: true, force: true });
@@ -221,4 +225,54 @@ describe("orphaned per-bot skill directories", () => {
     const backup = await createWorkspaceBackup(data, { password: "correct horse battery" });
     expect(existsSync(backup.path)).toBe(true);
   });
+
+  it("caps total entries collected during re-import, rolls back on installSkill throw, and sanitizes filesystem paths", () => {
+    // 1. Entry cap > MAX_SCAN_ENTRIES (1,000) aborts cleanly and rolls back.
+    const hugeDir = join(workspaceDir(bot), "skills", "huge-orphan");
+    mkdirSync(join(hugeDir, "references"), { recursive: true });
+    writeFileSync(join(hugeDir, "SKILL.md"), SKILL("huge-orphan"));
+    for (let i = 0; i < 1005; i += 1) {
+      writeFileSync(join(hugeDir, "references", `f-${i}.md`), "x");
+    }
+    const capped = reimportOrphanSkillDir(bot, "huge-orphan");
+    expect(capped).toMatchObject({ error: expect.stringContaining("too many entries") });
+    expect(existsSync(join(hugeDir, "SKILL.md"))).toBe(true);
+    expect(existsSync(orphanRecoveryRoot(bot))).toBe(false);
+
+    // 2. Sanitizer strips host paths and OS codes while keeping safe validation errors.
+    expect(sanitizeOrphanInstallError(`EACCES: permission denied, open '${DATA_DIR}/skill-state/bot/skills.json.tmp'`, "alpha"))
+      .toBe('could not install recovered skill "alpha"');
+    expect(sanitizeOrphanInstallError("frontmatter name is invalid", "alpha")).toBe("frontmatter name is invalid");
+
+    // 3. Thrown exception from installSkill still triggers rollback and returns sanitized message.
+    const throwDir = join(workspaceDir(bot), "skills", "throw-orphan");
+    mkdirSync(throwDir, { recursive: true });
+    writeFileSync(join(throwDir, "SKILL.md"), SKILL("throw-orphan"));
+    vi.spyOn(skillsModule, "installSkill").mockImplementationOnce(() => {
+      throw new Error(`EACCES: permission denied, open '${join(DATA_DIR, "skill-state", bot, "skills.json.tmp")}'`);
+    });
+    const thrown = reimportOrphanSkillDir(bot, "throw-orphan");
+    expect(thrown).toEqual({ error: 'could not install recovered skill "throw-orphan"' });
+    expect(existsSync(join(throwDir, "SKILL.md"))).toBe(true);
+    expect(existsSync(orphanRecoveryRoot(bot))).toBe(false);
+  });
+
+  it.skipIf(process.platform === "win32" || process.geteuid?.() === 0)(
+    "fails closed when skill-state/<bot> denies search permission (EACCES) instead of reporting installed skills as orphans",
+    () => {
+      const data = mkdtempSync(join(scratch, "eacces-data-"));
+      const skillDir = join(data, "workspaces", "bot-locked", "skills", "real-skill");
+      mkdirSync(skillDir, { recursive: true });
+      writeFileSync(join(skillDir, "SKILL.md"), SKILL("real-skill"));
+      const stateDir = join(data, "skill-state", "bot-locked");
+      mkdirSync(stateDir, { recursive: true });
+      writeFileSync(join(stateDir, "skills.json"), JSON.stringify({ "real-skill": { description: "ok", enabled: true, source: "test", sha256: "a".repeat(64), importedAt: "2026-01-01T00:00:00.000Z", warnings: [], skippedFiles: [] } }));
+      chmodSync(stateDir, 0o000);
+      try {
+        expect(listBotOrphanSkillDirs("bot-locked", data)).toEqual([]);
+      } finally {
+        chmodSync(stateDir, 0o700);
+      }
+    },
+  );
 });

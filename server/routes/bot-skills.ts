@@ -197,7 +197,9 @@ export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
     m = path.match(/^\/api\/bots\/([\w-]+)\/skills\/orphans\/([a-z0-9-]+)\/recover$/);
     if (m && method === "POST") {
       if (!store.bot(m[1]!)) return json(res, 404, { error: "no such bot" });
-      if (fromPairedDevice(req, auth)) return json(res, 403, { error: "Recover orphaned skill folders on your computer." });
+      if (auth.kind !== "loopback" || auth.trust === "service" || fromPairedDevice(req, auth)) {
+        return json(res, 403, { error: "Recover orphaned skill folders on your computer." });
+      }
       const parsed = z.strictObject({ action: z.enum(["archive", "reimport-disabled"]) }).safeParse(await readBody(req));
       if (!parsed.success) return json(res, 400, { error: 'action must be "archive" or "reimport-disabled"' });
       if (parsed.data.action === "archive") {
