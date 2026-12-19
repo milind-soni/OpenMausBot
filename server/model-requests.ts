@@ -156,7 +156,10 @@ export class ModelRequestService {
   private readonly driverCapabilities?: ModelRequestServiceOptions["driverCapabilities"];
   private readonly resetTask?: ModelRequestServiceOptions["resetTask"];
 
-  constructor(private readonly options: ModelRequestServiceOptions) {
+  private readonly options: ModelRequestServiceOptions;
+
+  constructor(options: ModelRequestServiceOptions) {
+    this.options = options;
     this.store = options.store;
     this.now = options.now ?? Date.now;
     this.canPersist = options.canPersist;
