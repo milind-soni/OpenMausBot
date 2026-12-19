@@ -8344,5 +8344,6 @@
   "native.point.stopRecording": "Zatrzymaj",
   "point.chip.area": "Obszar",
   "handoff.captchaWarning": "Jeśli witryna zablokuje dostęp, nie próbuj ponownie. Blokada może też dotyczyć innych urządzeń w tej sieci.",
-  "native.menu.pointAt": "Wskaż coś"
+  "native.menu.pointAt": "Wskaż coś",
+  "routines.event.botsOwnRuns": "Każdy z tych botów ({count}) uruchamia ją osobno."
 }

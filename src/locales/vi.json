@@ -7331,5 +7331,6 @@
   "native.point.stopRecording": "Dừng",
   "point.chip.area": "Một vùng",
   "handoff.captchaWarning": "Nếu trang web chặn truy cập, hãy ngừng thử. Các thiết bị khác trên mạng này cũng có thể bị ảnh hưởng.",
-  "native.menu.pointAt": "Chỉ vào thứ gì đó"
+  "native.menu.pointAt": "Chỉ vào thứ gì đó",
+  "routines.event.botsOwnRuns": "Mỗi bot trong {count} bot này tự chạy riêng."
 }

@@ -9095,6 +9095,7 @@
   "routines.event.assignBot": "Assegna un bot",
   "routines.event.addGuests": "Aggiungi ospiti",
   "routines.event.botOwnsRuns": "Questo bot gestisce ogni esecuzione pianificata.",
+  "routines.event.botsOwnRuns": "Ognuno di questi {count} bot la esegue per conto suo.",
   "routines.event.invitedNone": "Nessun bot invitato alla chiamata.",
   "routines.event.invitedOne": "1 bot invitato alla chiamata.",
   "routines.event.invitedMany": "{count} bot invitati alla chiamata.",

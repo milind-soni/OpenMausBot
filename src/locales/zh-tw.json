@@ -8133,6 +8133,7 @@
   "routines.event.assignBot": "指派機器人",
   "routines.event.addGuests": "新增來賓",
   "routines.event.botOwnsRuns": "每次排程執行都由這個機器人負責。",
+  "routines.event.botsOwnRuns": "這 {count} 個機器人會各自執行。",
   "routines.event.invitedNone": "沒有邀請任何機器人加入通話。",
   "routines.event.invitedOne": "已邀請 1 個機器人加入通話。",
   "routines.event.invitedMany": "已邀請 {count} 個機器人加入通話。",

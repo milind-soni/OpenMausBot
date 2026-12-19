@@ -8395,5 +8395,6 @@
   "native.point.stopRecording": "Остановить",
   "point.chip.area": "Область",
   "handoff.captchaWarning": "Если сайт заблокировал доступ, не повторяйте попытку. Блокировка может затронуть и другие устройства в этой сети.",
-  "native.menu.pointAt": "Указать на что-то"
+  "native.menu.pointAt": "Указать на что-то",
+  "routines.event.botsOwnRuns": "Каждый из этих ботов ({count}) выполняет её отдельно."
 }
