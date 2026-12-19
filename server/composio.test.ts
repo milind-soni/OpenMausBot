@@ -982,20 +982,17 @@ describe.sequential("Composio Sessions", () => {
       expect(warn).not.toHaveBeenCalled();
 
       const names = Array.from({ length: 500 }, (_, index) => "GMAIL_TOOL_" + String(index).padStart(3, "0") + "_WITH_" + "A_LONG_DESCRIPTOR_".repeat(6));
-      const oversizedNotice = vi.fn();
       const oversized = await mcpIntegration(cfg, {
         harnessUrl: "http://127.0.0.1:8799",
         commsToken: "secret",
         botId: "bot-1",
         threadId: "thread-1",
         connectorTools: { gmail: { tools: names } },
-        onAllowlistOversized: oversizedNotice,
       });
       expect(oversized?.args[0]).toContain("connector-proxy");
       expect(oversized?.env[CONNECTOR_ALLOWED_TOOLS_ENV]).toBeUndefined();
       expect(warn).toHaveBeenCalledTimes(1);
       expect(String(warn.mock.calls[0])).toContain("exceeds 32768 bytes");
-      expect(oversizedNotice).toHaveBeenCalledOnce();
     } finally {
       warn.mockRestore();
     }
