@@ -13,6 +13,7 @@ export interface InternalProfileModelDeps {
   connectorThread(botId: string, threadId: string): { group?: unknown } | null | undefined;
   validateProfileTarget(proposerBotId: string, targetBotId: string): string | null;
   profileRequests: Pick<ProfileRequestService, "submit">;
+  threadVisible(threadId: string): boolean;
   modelRequests: Pick<ModelRequestService, "submit">;
   appendDecision(row: Omit<DecisionRow, "at">): void;
 }
@@ -129,11 +130,13 @@ export function createInternalProfileModelRoutes(deps: InternalProfileModelDeps)
       const sender = resolveSender(res, json, body.fromBotId, body.fromThreadId);
       if (!sender) return;
       const { from, owner } = sender;
+      const targetThreadId = body.forThreadId?.trim();
+      if (targetThreadId && !deps.threadVisible(targetThreadId)) return json(res, 404, { error: "That thread no longer exists on that bot" });
       const proposed = modelRequests.submit({
         botId: from.id,
         threadId: body.fromThreadId,
         targetBotId: body.forBotId?.trim() || from.id,
-        targetThreadId: body.forThreadId?.trim() || undefined,
+        targetThreadId: targetThreadId || undefined,
         selection: body.modelSelection,
         reason: body.reason,
         from: owner.group ? { botId: from.id, name: from.name, color: from.color } : undefined,

@@ -393,7 +393,9 @@ describe("a thread's model", () => {
     const store = new MemoryStore();
     const bot = addBot(store, "Scout");
     const thread = addThread(bot, "Followalong");
-    const service = new ModelRequestService({ store, autoApply: () => "full-access" });
+    const modelSwitched = vi.fn();
+    let claimed = false;
+    const service = new ModelRequestService({ store, autoApply: () => "full-access", modelSwitched, threadBusy: () => claimed });
     const submitted = service.submit({
       botId: bot.id, threadId: bot.threadId, targetThreadId: thread.threadId,
       selection: { instanceId: "codex", model: "gpt-fixture" }, reason: "asked",
@@ -401,9 +403,14 @@ describe("a thread's model", () => {
     expect(submitted.state).toBe("applied");
     expect(thread.modelSelection).toEqual({ instanceId: "codex", model: "gpt-fixture" });
     expect(store.messagesFor(bot.threadId)[0].card?.modelRequest).toMatchObject({ beforePinned: false });
+    expect(modelSwitched).toHaveBeenCalledOnce();
+    bot.modelSelection = { instanceId: "claude", model: "opus" };
+    claimed = true;
+    expect(service.undo({ botId: bot.id, threadId: bot.threadId, requestId: submitted.requestId })).toMatchObject({ state: "invalid" });
+    claimed = false;
     expect(service.undo({ botId: bot.id, threadId: bot.threadId, requestId: submitted.requestId }))
       .toMatchObject({ state: "undone", targetBotId: bot.id });
     expect(thread.modelSelection).toBeUndefined();
-    expect(bot.modelSelection).toEqual({ instanceId: "claude", model: "sonnet" });
+    expect(modelSwitched).toHaveBeenLastCalledWith(bot.id, thread.threadId, { instanceId: "codex", model: "gpt-fixture" }, bot.modelSelection, false);
   });
 });

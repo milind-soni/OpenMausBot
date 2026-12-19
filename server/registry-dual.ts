@@ -67,6 +67,7 @@ export class DualRegistry extends JsonRegistry {
     this.rows = new RowRegistry(dataDir, { file: (file) => this.fileTexts(file), initialFile: (file) => this.initialFileTexts(file), parsed: (file) => this.parsedFiles[file] }, { version });
     this.verifier = new RowVerifier(this.rows, {
       memory: (file) => (file === "bots" ? this.memory().bots : this.memory().groups) as never,
+      authoritative: (file) => this.rosterAuthoritative(file),
       persistence: (file) => (file === "bots" ? BOT_PERSISTENCE : ROOM_PERSISTENCE) as never,
       pending: (file, ownerId, threadId) => (file === "bots" ? this.botsText : this.roomsText).isNamed(ownerId, threadId),
       latest: (file) => this.latest[file]?.owners,

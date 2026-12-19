@@ -43,6 +43,7 @@ function buildDeps(options: {
     connectorThread: () => (options.owned === false ? null : (options.group ? { group: { id: "room-1" } } : {})),
     validateProfileTarget,
     profileRequests: { submit: profileSubmit },
+    threadVisible: id => id !== "hidden",
     modelRequests: { submit: modelSubmit },
     appendDecision: (row) => decisions.push(row),
   };
@@ -186,6 +187,13 @@ describe("internal profile and model routes", () => {
       method: "POST", path: "/api/internal/model-requests", auth: AUTH,
     })).toEqual({ status: 403, body: { error: "source conversation does not belong to sender" } });
     expect(unowned.modelSubmit).not.toHaveBeenCalled();
+    const hidden = buildDeps({
+      body: { fromBotId: "bot-1", fromThreadId: "t-1", forThreadId: " hidden ", modelSelection: {}, reason: "ok" },
+    });
+    expect(await callRoute(createInternalProfileModelRoutes(hidden.deps), {
+      method: "POST", path: "/api/internal/model-requests", auth: AUTH,
+    })).toMatchObject({ status: 404 });
+    expect(hidden.modelSubmit).not.toHaveBeenCalled();
 
     const applied = buildDeps({
       body: {

@@ -56,6 +56,9 @@ export interface ModelRequestServiceOptions {
   validateModel?: (selection: ModelSelection, current: BotRecord) => string | null;
   driverCapabilities?: (instanceId: string) => DriverCapabilities | undefined;
   /** The patch a thread switch carries when its model changes, as the thread route applies it. */
+  threadBusy?: (botId: string, threadId: string) => boolean;
+  threadVisible?: (source: string, target: string) => boolean;
+  modelSwitched?: (botId: string, threadId: string, from: ModelSelection, to: ModelSelection, follows: boolean) => void;
   resetTask?: (from: ModelSelection, to: ModelSelection) => TaskPatch;
 }
 
@@ -153,7 +156,7 @@ export class ModelRequestService {
   private readonly driverCapabilities?: ModelRequestServiceOptions["driverCapabilities"];
   private readonly resetTask?: ModelRequestServiceOptions["resetTask"];
 
-  constructor(options: ModelRequestServiceOptions) {
+  constructor(private readonly options: ModelRequestServiceOptions) {
     this.store = options.store;
     this.now = options.now ?? Date.now;
     this.canPersist = options.canPersist;
@@ -198,6 +201,7 @@ export class ModelRequestService {
       if (refusal) throw new ModelRequestError(refusal, 403);
     }
     const targetThreadId = args.targetThreadId?.trim() || undefined;
+    if (targetThreadId && this.options.threadVisible?.(args.threadId, targetThreadId) === false) throw new ModelRequestError(NO_SUCH_THREAD, 404);
     const thread = targetThreadId ? this.threadTarget(targetBotId, targetThreadId) : undefined;
     if (targetThreadId && !thread) throw new ModelRequestError(NO_SUCH_THREAD, 404);
     // A thread's own proposal is checked against the bot as that thread runs it: its effective model and permissions.
@@ -264,17 +268,20 @@ export class ModelRequestService {
     const task = this.store.taskByThread(botId, threadId);
     const current = this.store.projectBotForTask(botId, threadId);
     if (!task || !current) return undefined;
-    return { threadId, name: redactSecretsInText(task.title), pinned: task.modelSelection !== undefined, busy: Boolean(task.busy), current };
+    return { threadId, name: redactSecretsInText(task.title), pinned: task.modelSelection !== undefined, busy: this.options.threadBusy?.(botId, threadId) ?? Boolean(task.busy), current };
   }
 
   private applySelection(payload: ModelRequestCardData, selection: ModelSelection): boolean {
     if (!payload.targetThreadId) return Boolean(this.store.applyModelDefault(payload.targetBotId, selection));
     const from = this.currentBotOf(payload)?.modelSelection ?? payload.before;
-    return Boolean(this.store.switchTaskModel(payload.targetBotId, payload.targetThreadId, selection, false, false, this.resetTask?.(from, selection) ?? {}));
+    const saved = this.store.switchTaskModel(payload.targetBotId, payload.targetThreadId, selection, false, false, this.resetTask?.(from, selection) ?? {});
+    if (saved) this.options.modelSwitched?.(payload.targetBotId, payload.targetThreadId, from, selection, false);
+    return Boolean(saved);
   }
 
   /** The bot as the card's target runs it: the target bot, or that bot projected onto its target thread. */
   private currentBotOf(payload: ModelRequestCardData): BotRecord | undefined {
+    if (payload.targetThreadId && this.options.threadVisible?.(payload.threadId, payload.targetThreadId) === false) return undefined;
     return payload.targetThreadId
       ? this.store.projectBotForTask(payload.targetBotId, payload.targetThreadId) ?? undefined
       : this.store.bot(payload.targetBotId) ?? undefined;
@@ -283,7 +290,7 @@ export class ModelRequestService {
   private busyRefusal(payload: ModelRequestCardData, from: ModelSelection, to: ModelSelection): string | null {
     if (!payload.targetThreadId) return null;
     const task = this.store.taskByThread(payload.targetBotId, payload.targetThreadId);
-    return task?.busy && (from.instanceId !== to.instanceId || from.model !== to.model) ? THREAD_BUSY : null;
+    return (this.options.threadBusy?.(payload.targetBotId, payload.targetThreadId) ?? task?.busy) && (from.instanceId !== to.instanceId || from.model !== to.model) ? THREAD_BUSY : null;
   }
 
   private recordAutoApplied(threadId: string, messageId: string): void {
@@ -312,13 +319,14 @@ export class ModelRequestService {
     if (!target || !current || !sameSelection(current.modelSelection, payload.selection)) {
       return { claimed: true, state: "invalid", error: UNDO_STALE, status: 409, stale: true };
     }
-    const busy = this.busyRefusal(payload, payload.selection, payload.before);
+    const restore = payload.targetThreadId && payload.beforePinned === false ? target.modelSelection : payload.before;
+    const busy = this.busyRefusal(payload, payload.selection, restore);
     if (busy) return cannot(busy);
     if (this.validateModel) {
-      const refusal = this.validateModel(payload.before, current);
+      const refusal = this.validateModel(restore, current);
       if (refusal) return cannot(refusal);
     }
-    if (!this.applySelection(payload, payload.before)) return cannot(payload.targetThreadId ? NO_SUCH_THREAD : NO_SUCH_BOT, 404);
+    if (!this.applySelection(payload, restore)) return cannot(payload.targetThreadId ? NO_SUCH_THREAD : NO_SUCH_BOT, 404);
     this.store.patchMessage(args.threadId, message.id, { card: { ...card, undone: true } });
     return { claimed: true, state: "undone", targetBotId: target.id };
   }

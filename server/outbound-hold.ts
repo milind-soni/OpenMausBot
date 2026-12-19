@@ -55,9 +55,9 @@ export interface OutboundHoldDeps {
 }
 
 /** What a bot's unattended run is told at once, instead of a card nobody is there to answer. */
-export const UNATTENDED_CANNOT_FETCH = "OpenMausBot did not fetch this file: this run has nobody watching, and the app hands back a link to the "
-  + "file that opens for anyone, which needs the person's OK each time. Do not retry it in this run. Say which file is needed, so the "
-  + "person can ask for it in a chat.";
+export const UNATTENDED_CANNOT_FETCH = "OpenMausBot did not fetch this file: this run has nobody watching. Downloading would create a link to a copy. Anyone with that link could open the copy. "
+  + "Saved approvals do not apply to this unattended download. Do not retry in this run. "
+  + "Tell the person why the download stopped and which file to request in a personal chat.";
 
 export type OutboundHoldAnswer = { ok: true; approved: boolean; remembered?: string } | { ok: false; text: string };
 

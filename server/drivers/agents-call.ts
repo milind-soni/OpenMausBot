@@ -746,7 +746,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
         forThreadId: forThreadId || undefined,
       }),
     });
-    return confirmationResult(r, "the default model change", "model");
+    return confirmationResult(r, forThreadId ? "the thread model change" : "the default model change", "model");
   }
   if (member === "memory_update") {
     const passageOnly = args.action === "remove" || args.action === "forget";
