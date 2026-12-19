@@ -489,7 +489,7 @@ describe("the model picker in Simple mode", () => {
     expect(atDefault).toContain('data-simple-effort-auto="true" class="px-2 pb-1 text-[12px] leading-4 text-ink-tertiary">Recommended. Effort is picked per message.</p>');
   });
 
-  it("offers ultra and its tooltip hint only on models whose effortLevels include ultra", () => {
+  it("shows Ultra and Persistent with hints only on supporting models", () => {
     const codexEngine: InstanceInfo = {
       ...fixture.instances[0]!,
       instanceId: "codex",
@@ -499,12 +499,18 @@ describe("the model picker in Simple mode", () => {
       models: {
         default: "gpt-5.4",
         options: [
+          { id: "gpt-6.3-astra", label: "GPT-6.3 Astra", effortLevels: ["low", "ultra", "persistent"] },
           { id: "gpt-5.4", label: "GPT-5.4", effortLevels: ["low", "medium", "high", "xhigh", "max", "ultra"] },
           { id: "gpt-5.3", label: "GPT-5.3", effortLevels: ["low", "medium", "high", "xhigh", "max"] },
         ],
       },
     };
     fixture.instances = [codexEngine];
+    const astra = open(bot("persistent", "codex", "gpt-6.3-astra"));
+    const band = region(menu(astra.html), "data-simple-effort-band");
+    expect(band).toMatch(/aria-pressed="true"[^>]*>Persistent<\/button>/);
+    expect(band).toContain("Keeps working on long tasks.");
+    fixture.values = [];
     const withUltra = open(bot("ultra", "codex", "gpt-5.4"));
     expect(thinking(withUltra).levels).toEqual(["low", "medium", "high", "xhigh", "max", "ultra"]);
     const ultraBand = region(menu(withUltra.html), "data-simple-effort-band");

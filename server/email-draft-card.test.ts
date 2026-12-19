@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import type { EmailDraftCardData, EmailDraftEdit } from "../shared/email-draft.ts";
 import type { ConnectorCall } from "../shared/outbound.ts";
+import { RelayResponseTooLarge } from "./composio-relay-body.ts";
 import {
   createDraftGuard, createEmailDraftRoutes, draftCardFrom, DraftRefused, showDraftAnswer, showDraftCard,
   type DraftCardStore, type DraftConnection, type EmailDraftRouteDeps,
@@ -418,6 +419,15 @@ describe("POST /api/email-draft", () => {
     expect(checked[0]!.map((call) => call.slug)).toEqual(["GMAIL_GET_DRAFT", "GMAIL_SEND_DRAFT"]);
     expect(store.rows[0]!.emailDraft).toMatchObject({ ...shownDraft, draftId: "r-123" });
     expect(store.rows[0]!.emailDraft?.sentAt).toBeUndefined();
+  });
+
+  it("does not promise nothing was sent when the send response exceeds the limit", async () => {
+    const { connection, ran } = relayed(() => { throw new RelayResponseTooLarge("Connected-app response exceeded 20 MB"); });
+    const { row, route } = setup({}, connection);
+    const { context, sent } = request({ threadId: "t1", messageId: row.id, ...send });
+    await route(context);
+    expect(ran.map(call => call.slug)).toEqual(["GMAIL_GET_DRAFT", "GMAIL_SEND_DRAFT"]);
+    expect(errorKey(sent)).toBe("serverError.emailDraft.sendUnknown");
   });
 
   it("leaves the card unsent when Gmail refuses the send", async () => {

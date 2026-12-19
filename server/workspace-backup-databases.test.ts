@@ -239,7 +239,7 @@ describe("a bot's Data tables in a full backup", () => {
 
 /** A backup as releases before this one made it (the same format): its SQLite databases copied raw, a WAL beside its
  * bursts database, and no Data tables. */
-function legacyBackup(source: string, out: string): string {
+async function legacyBackup(source: string, out: string): Promise<string> {
   const stage = directory();
   const entries: Array<{ path: string; type: "file" | "directory"; size: number; mode: number; sha256?: string }> = [];
   const walk = (from: string, prefix = "") => {
@@ -268,7 +268,7 @@ function legacyBackup(source: string, out: string): string {
   }));
   const tar = createRequire(import.meta.url)("tar") as typeof import("tar");
   const plain = join(out, "legacy.tar");
-  tar.c({ cwd: stage, portable: true, strict: true, sync: true, file: plain }, ["manifest.json", "data"]);
+  await tar.c({ cwd: stage, portable: true, strict: true, file: plain }, ["manifest.json", "data"]);
   const salt = randomBytes(16), iv = randomBytes(12);
   const header = Buffer.concat([Buffer.from("OMB-WORKSPACE-1\n"), salt, iv]);
   const cipher = createCipheriv("aes-256-gcm", scryptSync(PASSWORD, salt, 32, { N: 131_072, r: 8, p: 1, maxmem: 256 * 1024 ** 2 }), iv);
@@ -305,7 +305,7 @@ describe("backups older releases made", () => {
     mkdirSync(join(source, "bots", "b1"), { recursive: true });
     writeFileSync(join(source, "bots", "b1", "SOUL.md"), "Older soul.");
     writeFileSync(join(source, "notes.md"), "kept");
-    const backup = legacyBackup(source, directory());
+    const backup = await legacyBackup(source, directory());
     const target = directory();
     // The destination's own Data tables and live burst log: the restore replaces them, and keeps them in its safety copy.
     mkdirSync(join(target, "bots", "b1"), { recursive: true });
@@ -327,7 +327,7 @@ describe("backups older releases made", () => {
     writeFileSync(join(source, "bursts.db"), "not a database at all, but long enough to be read as a header by SQLite........");
     writeFileSync(join(source, "bursts.db-wal"), "nor a log");
     writeFileSync(join(source, "notes.md"), "kept");
-    const backup = legacyBackup(source, directory());
+    const backup = await legacyBackup(source, directory());
     const target = directory();
     writeFileSync(join(target, "notes.md"), "here");
     const staged = await stageWorkspaceBackup(target, backup, { password: PASSWORD });

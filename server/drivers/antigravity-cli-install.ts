@@ -201,7 +201,7 @@ async function download(asset: AntigravityCliReleaseAsset, archivePath: string, 
 async function extractOnlyExecutable(archivePath: string, directory: string, name: string): Promise<void> {
   const tar = await import("tar");
   const members: Array<{ path: string; type: string; size: number }> = [];
-  await tar.t({ file: archivePath, strict: true, onReadEntry: (entry) => { members.push({ path: entry.path, type: entry.type, size: entry.size }); } });
+  await tar.t({ file: archivePath, strict: true, onEntry: (entry) => { members.push({ path: entry.path, type: entry.type, size: entry.size }); } });
   if (members.length !== 1 || members[0]!.path !== name || members[0]!.type !== "File") {
     throw new Error("The Antigravity archive must contain one regular executable.");
   }
