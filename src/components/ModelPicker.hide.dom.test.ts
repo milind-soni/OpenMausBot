@@ -173,6 +173,33 @@ describe("hiding models from the picker", () => {
     expect(modelRow("Model 4")).toBeDefined();
   });
 
+  it("still offers the local-models pane when every custom model is hidden, without claiming there are none", async () => {
+    fixture.advanced = true;
+    const codex: InstanceInfo = {
+      instanceId: "codex", driverKind: "codex", displayName: "Codex", access: "subscription",
+      snapshot: { state: "available", version: "1.0.0", authenticated: true },
+      models: {
+        default: "gpt-5.6",
+        options: [
+          { id: "gpt-5.6", label: "GPT-5.6" },
+          { id: "local-1", label: "Local One", custom: true },
+          { id: "local-2", label: "Local Two", custom: true },
+        ],
+      },
+    };
+    fixture.instances = [codex];
+    localStorage.setItem("omb-hidden-models", JSON.stringify(["codex\nlocal-1", "codex\nlocal-2"]));
+    forgetHiddenModelsForTest();
+    render({ ...scout, modelSelection: { instanceId: "codex", model: "gpt-5.6" } });
+    await open();
+    const entry = menu()!.querySelector<HTMLButtonElement>("[data-model-local-entry]")!;
+    expect(entry).not.toBeNull();
+    flushSync(() => entry.click());
+    await settle();
+    expect(menu()!.textContent).not.toContain("No local models found");
+    expect(document.querySelector("[data-hidden-toggle]")?.textContent).toContain("Hidden models (2)");
+  });
+
   it("keeps a disabled row's hide button reachable and moves down from it", async () => {
     fixture.advanced = true;
     fixture.instances = [claudeWith([options[0]!, { ...options[1]!, orgBlocked: true }, options[2]!])];

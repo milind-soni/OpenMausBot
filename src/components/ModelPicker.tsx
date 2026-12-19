@@ -832,7 +832,7 @@ export function ModelPicker({
                         {pinned.map(renderRow)}
                         {pinned.length > 0 && rest.length > 0 && <div role="separator" className={MENU_SEPARATOR} />}
                         {rest.map(renderRow)}
-                        {custom.length === 0 && (lookingForLocal ? lookingForLocalStatus : (
+                        {custom.length === 0 && (lookingForLocal ? lookingForLocalStatus : hiddenCustom.length === 0 && (
                           <div className="px-3 py-6 text-center">
                             <div className="text-[13px] leading-[18px] text-ink">{t("model.noLocal")}</div>
                             <div className="mt-1 text-[12px] leading-4 text-ink-tertiary">{t("model.noLocalHint")}</div>
@@ -860,7 +860,7 @@ export function ModelPicker({
                 />
               )}
 
-              {pane === "main" && offersLocalModels(railInstance, custom.length) && (
+              {pane === "main" && offersLocalModels(railInstance, custom.length + hiddenCustom.length) && (
                 <button
                   type="button"
                   data-model-local-entry
