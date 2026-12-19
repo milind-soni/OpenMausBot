@@ -20,7 +20,7 @@ vi.mock("./attachments.ts", async (original) => {
 
 import { BotApiManager } from "./bot-api.ts";
 import { ATTACHMENTS_DIR, deleteAttachment, saveImageUpload } from "./attachments.ts";
-import { BOT_API_DEFAULT_WAIT_MS, createBotApiHost, type BotApiHostDeps, type BotApiTurnOptions } from "./bot-api-host.ts";
+import { BOT_API_DEFAULT_WAIT_MS, createBotApiHost, platformAdminReachable, type BotApiHostDeps, type BotApiTurnOptions } from "./bot-api-host.ts";
 import type { RequestAuth } from "./request-auth.ts";
 import type { Message } from "./store.ts";
 import { assertWithinBudget, resetSpendCacheForTests } from "./spend.ts";
@@ -796,5 +796,21 @@ describe("Retry in the app on a line a caller sent", () => {
     expect(h.fake.store.activeLeaf(threadId)).toBe(leaf);
     expect(h.fake.bots.get("b1")!.tasks[0]!).not.toHaveProperty("rewound", true);
     expect(await h.call("b1", key, undefined, { method: "GET", query: `?thread=${threadId}` })).toEqual({ status: 200, body: { reply: "", thread: threadId } });
+  });
+});
+
+describe("the embedded platform's admin route", () => {
+  type Probe = Parameters<typeof platformAdminReachable>[0];
+  const request = (headers: Record<string, string>, socket: { remoteAddress?: string } = { remoteAddress: "127.0.0.1" }) => ({ headers, socket }) as unknown as Probe;
+
+  it("answers this machine directly and refuses a proxied, socket or network request unless it arrives on the named admin origin", () => {
+    expect(platformAdminReachable(request({ host: "127.0.0.1:8787" }), undefined)).toBe(true);
+    const edge = request({ host: "maus.example.test", "x-forwarded-for": "203.0.113.9", "x-forwarded-proto": "https" });
+    expect(platformAdminReachable(edge, undefined)).toBe(false);
+    expect(platformAdminReachable(edge, "https://admin.example.test")).toBe(false);
+    expect(platformAdminReachable(edge, "https://maus.example.test")).toBe(true);
+    expect(platformAdminReachable(edge, "not an origin")).toBe(false);
+    expect(platformAdminReachable(request({ host: "127.0.0.1:8787" }, { remoteAddress: "192.0.2.4" }), undefined)).toBe(false);
+    expect(platformAdminReachable(request({ host: "localhost" }, {}), undefined)).toBe(false);
   });
 });

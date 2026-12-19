@@ -26,11 +26,6 @@ const GENERATED = new Set(["node_modules", "__pycache__", "venv"]);
 const SECRET_NAME = /^(?:.+\.(?:env|pem|key|p12|pfx|keystore|jks|kdbx|ppk|gpg|asc|crt|cer|der)|env(?:\..*)?|id_(?:rsa|dsa|ecdsa|ed25519)(?:\.pub)?|credentials?(?:\..*)?|secrets?(?:\..*)?|.+[-_.]secrets?\.[a-z]+|tokens?\.(?:json|txt|ya?ml)|auth\.json|service[-_]?account.*\.json|netrc|npmrc|pypirc)$/i;
 const encoder = new TextEncoder();
 const bytesOf = (text: string) => encoder.encode(text).length;
-const unsafeCharacter = (char: string) => char < " " || char === "\u007f" || '<>:"|?*\\'.includes(char);
-const WINDOWS_DEVICE = /^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(?:\..*)?$/i;
-const unsafeSegment = (part: string) => !part || part === "." || part === ".." || [...part].some(unsafeCharacter) || /[. ]$/.test(part) ||
-  WINDOWS_DEVICE.test(part) || bytesOf(part) > SKILL_FILE_SEGMENT_BYTES;
-
 /** Why `path` can't be a file beside SKILL.md, by its name alone; null when it can. At least as strict as the rule a
  * skill folder is stored by, so whatever passes here is stored whole when it is added. */
 export function skillFilePathProblem(path: string): SkillFileRefusal | null {

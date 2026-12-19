@@ -12,7 +12,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { unsafeFileNameProblem, unsafeStoredFileNameProblem } from "../../electron/skill-folder-plan.mjs";
 import { skillFolderDigest } from "../../server/skill-folder.ts";

@@ -1,5 +1,5 @@
 import type { CalendarCall, CalendarCallInput, CalendarCallManager, CalendarCallPatch } from "../calendar-calls.ts";
-import type { RequestAuth } from "../request-auth.ts";
+import { fromPairedDevice, type RequestAuth } from "../request-auth.ts";
 import type { GroupRecord } from "../store.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
@@ -14,14 +14,24 @@ export interface CalendarCallRouteDeps {
   messages(threadId: string): unknown[];
 }
 
+const ATTACHMENTS_ON_COMPUTER = "a call's attachments are added on your computer";
+
+/** Security: a call's attachment names a file on the host, which a paired phone never chooses; it may clear them. */
+function pairedDeviceAttachments(body: unknown): boolean {
+  const attachments = (body as { attachments?: unknown } | null)?.attachments;
+  return Array.isArray(attachments) ? attachments.length > 0 : attachments !== undefined;
+}
+
 export function createCalendarCallRoutes(deps: CalendarCallRouteDeps): RouteHandler {
   return async ({ req, res, path, method, auth, json, readBody }) => {
+    const attachmentsRefused = (body: unknown) => fromPairedDevice(req, auth) && pairedDeviceAttachments(body);
     if (path === "/api/calendar-calls" && method === "GET") {
       return json(res, 200, { calls: deps.calls.list() });
     }
     if (path === "/api/calendar-calls" && method === "POST") {
       try {
         const body = await readBody(req);
+        if (attachmentsRefused(body)) return json(res, 403, { error: ATTACHMENTS_ON_COMPUTER });
         const conflict = deps.audienceConflict(body);
         if (conflict) return json(res, 400, { error: conflict });
         return json(res, 201, { call: deps.calls.create(body as CalendarCallInput) });
@@ -44,6 +54,7 @@ export function createCalendarCallRoutes(deps: CalendarCallRouteDeps): RouteHand
       if (!deps.calls.get(calendarCallMatch[1]!)) return json(res, 404, { error: "no such scheduled call" });
       try {
         const body = await readBody(req);
+        if (attachmentsRefused(body)) return json(res, 403, { error: ATTACHMENTS_ON_COMPUTER });
         const conflict = deps.audienceConflict(body);
         if (conflict) return json(res, 400, { error: conflict });
         return json(res, 200, { call: deps.calls.update(calendarCallMatch[1]!, body as CalendarCallPatch) });
