@@ -12006,7 +12006,10 @@ ROUTES.push(createChannelRoutes({
   rejectDeletedThreadSkillStages,
 }));
 const taskRoutes = createTaskRoutes({
-  store, sideConversations, threadRead: teamMessages.seen, modelSwitched: noTerminal.modelSwitched,
+  store, sideConversations,
+  mayEditFolders: (auth, id) => (auth.kind !== "session" || sessions.isLive(auth.session.id)) &&
+    (ownerOrAdmin(auth) || (Boolean(CLOUD_TEAM) && levelOf(auth, id) === "edit")),
+  threadRead: teamMessages.seen, modelSwitched: noTerminal.modelSwitched,
   cloudHome: Boolean(CLOUD_HOME),
   desktopManaged: DESKTOP_MANAGED,
   hostedWorkspace: HOSTED_WORKSPACE,
