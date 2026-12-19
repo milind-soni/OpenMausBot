@@ -165,6 +165,25 @@ to your linked social accounts and change Facebook and Instagram ads, which
 spends your ad budget, so choose which bots get it under **Bot access**. See
 [Poppy's MCP page](https://getpoppy.ai/mcp).
 
+### Kling AI
+
+In Plugins, find **Kling AI (Global)** (`https://kling.ai/mcp/plugin`) or
+**Kling AI (China)** (`https://klingai.com/mcp/plugin`, 可灵) and click
+**Connect**. Each card uses Kling AI's official Streamable HTTP remote MCP
+endpoint and opens Kling AI's browser sign-in (OAuth 2.1 with PKCE S256 and
+Dynamic Client Registration; no API key is needed). After sign-in and tool
+discovery it enables the connection, and **Disconnect** and **Bot access** work
+as they do for Whop.
+
+A bot that can use Kling AI can start video, image, and audio generations
+(including **Kling 4.5 Preview** / **可灵 4.5 Preview**, Elements, and motion
+control) that spend credits on your Kling AI account, so choose which bots get it
+under **Bot access**. See the [Kling AI MCP guide](https://kling.ai/app/mcp/guide)
+(Global) or [可灵 MCP 指南](https://klingai.com/app/mcp/guide) (China). Existing
+custom entries at these exact HTTP endpoints are recognized rather than
+replaced; entries configured with custom API headers or a non-matching path stay
+available in **Plugins → MCP servers**.
+
 ### Servers that ask you to sign in
 
 Some URL servers take no token; they want you to sign in with your browser
