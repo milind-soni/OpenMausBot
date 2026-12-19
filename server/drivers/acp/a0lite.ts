@@ -68,7 +68,7 @@ export function probeA0Lite(cli: string, env: Record<string, string | undefined>
             ? [`${label} isn't executable. Check its file permissions, then check again.`, { code: "cli-not-executable-recheck", params: { cli } }]
             : failure.killed && failure.code == null
               ? [`${label} version check timed out after 8 seconds. Check it in a terminal on the server, then try again.`, { code: "cli-version-timeout", params: { cli, seconds: 8 } }]
-              : [`${label} version check failed. Run \`${cli} info\` on the server to diagnose the installation, then check again.`, { code: "cli-version-check-failed", params: { cli } }];
+              : [`${label} version check failed. Run \`${cli} info\` on the server to diagnose the installation, then check again.`, { code: "cli-version-check-failed", params: { cli, command: "info" } }];
         resolve({ state: "unavailable", reason, reasonCode, ...inconclusiveMark(error) });
         return;
       }
@@ -77,7 +77,7 @@ export function probeA0Lite(cli: string, env: Record<string, string | undefined>
         resolve({
           state: "unavailable",
           reason: `${label} is not ${DISPLAY_NAME}'s CLI: \`${cli} info\` did not name an A0 Lite version.`,
-          reasonCode: { code: "cli-not-engine", params: { cli, engineName: DISPLAY_NAME } },
+          reasonCode: { code: "cli-not-engine", params: { cli, command: "info", engineName: DISPLAY_NAME } },
           notEngineCli: true,
         });
         return;

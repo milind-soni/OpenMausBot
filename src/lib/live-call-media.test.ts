@@ -6,6 +6,8 @@ import {
   liveMedia, onLiveStreamConnected, onServerCall, resetLiveMedia, setLiveMuted, startLiveCall, subscribeLiveMedia, takeLiveCallAction,
 } from "./live-call-media";
 import { ApiError } from "@/state/store";
+import { t } from "./i18n";
+import { chooseMicrophone } from "./microphone";
 
 class FakeTrack { enabled = true; stopped = false; stop() { this.stopped = true; } }
 class FakeChannel {
@@ -892,5 +894,64 @@ describe("a blocked microphone", () => {
     answer("refused");
     await starting;
     expect(liveMedia()).toMatchObject({ phase: "idle", notice: null, action: null });
+  });
+});
+
+describe("live call microphone choice", () => {
+  const saved = new Map<string, string>();
+  beforeEach(() => {
+    saved.clear();
+    vi.stubGlobal("localStorage", { getItem: (key: string) => saved.get(key) ?? null, setItem: (key: string, value: string) => void saved.set(key, value), removeItem: (key: string) => void saved.delete(key) });
+  });
+  afterEach(() => chooseMicrophone(""));
+
+  it("opens the computer's default microphone while none is chosen", async () => {
+    const getUserMedia = vi.fn(fakes().getUserMedia);
+    configureLiveMedia({ ...fakes(), getUserMedia });
+    await startLiveCall({ botId: "b1", threadId: "t1" });
+    expect(getUserMedia).toHaveBeenCalledWith({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+  });
+
+  it("opens exactly the chosen microphone", async () => {
+    chooseMicrophone("usb-mic");
+    const getUserMedia = vi.fn(fakes().getUserMedia);
+    configureLiveMedia({ ...fakes(), getUserMedia });
+    await startLiveCall({ botId: "b1", threadId: "t1" });
+    expect(getUserMedia).toHaveBeenCalledWith({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, deviceId: { exact: "usb-mic" } } });
+  });
+
+  it("says the chosen microphone is not connected instead of using another one", async () => {
+    chooseMicrophone("usb-mic");
+    configureLiveMedia({ ...fakes(), getUserMedia: async () => { throw Object.assign(new Error("deviceId"), { name: "OverconstrainedError", constraint: "deviceId" }); } });
+    await startLiveCall({ botId: "b1", threadId: "t1" });
+    expect(liveMedia().phase).toBe("failed");
+    expect(liveMedia().notice).toBe(t("voice.microphone.missing"));
+    expect(liveMedia().action).toBe("retry");
+    expect(request).not.toHaveBeenCalledWith("/api/live/session", expect.anything());
+  });
+
+  it("stops a Fish Audio call before it starts while a microphone is chosen", async () => {
+    chooseMicrophone("usb-mic");
+    await startLiveCall({ botId: "b1", threadId: "t1", provider: "fish" });
+    expect(liveMedia().phase).toBe("failed");
+    expect(liveMedia().notice).toBe(t("voice.microphone.fishUnsupported"));
+    expect(liveMedia().action).toBeNull();
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("stops a Fish Audio call the server starts in place of another provider while a microphone is chosen", async () => {
+    chooseMicrophone("usb-mic");
+    const startFish = vi.fn();
+    request.mockImplementation(async (path: string) => {
+      if (path === "/api/live/session") return { call, transport: { type: "fish", relayToken: "relay-token", session: { transport: "livekit", session_id: "s1", expires_at: "", max_duration_seconds: 900, livekit_url: "wss://lk.example", token: "jwt" } } };
+      if (path === "/api/live/call/end") return { call: { ...call, status: "ended", endReason: "hung-up" } };
+      throw new Error(`unexpected ${path}`);
+    });
+    configureLiveMedia({ ...fakes(), startFish: startFish as never });
+    await startLiveCall({ botId: "b1", threadId: "t1", provider: "elevenlabs" });
+    expect(startFish).not.toHaveBeenCalled();
+    expect(liveMedia().phase).toBe("failed");
+    expect(liveMedia().notice).toBe(t("voice.microphone.fishUnsupported"));
+    expect(endRequests()).toEqual(["c1"]);
   });
 });

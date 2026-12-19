@@ -1,6 +1,7 @@
 // Settings → engines "Test": run a CLI's `--version` (A0 Lite's `info`) with only PATH, never inherited credentials.
 import { relative } from "node:path";
 
+import { BOX_ENV_OWN_ENGINE_ONLY } from "./bot-box/env.ts";
 import { botBox } from "./bot-box/box.ts";
 import { DATA_DIR, PROVIDER_CREDENTIAL_ENV, stripCredentialEnv, stripWorkspaceCredentialEnv } from "./config.ts";
 import { clientInstall } from "./contracts.ts";
@@ -87,8 +88,8 @@ function runVersion(
           let message: string;
           let messageCode: EngineCliReason | undefined;
           if (exceededBuffer) {
-            message = `\`${cli}\` produced more than ${CLI_TEST_MAX_OUTPUT_KIB} KiB of output during its version check. Run it with --version on the server, then try again.`;
-            messageCode = { code: "cli-test-output-limit", params: { cli, kilobytes: CLI_TEST_MAX_OUTPUT_KIB } };
+            message = `\`${cli}\` produced more than ${CLI_TEST_MAX_OUTPUT_KIB} KiB of output during its version check. Run it with ${args[0]} on the server, then try again.`;
+            messageCode = { code: "cli-test-output-limit", params: { cli, kilobytes: CLI_TEST_MAX_OUTPUT_KIB, ...(read ? { command: "info" as const } : {}) } };
           } else if (spawnFailure) {
             message = spawnFailure.message;
             messageCode = e.code === "ENOENT" ? { code: "cli-not-installed-recheck", params: { cli } }
@@ -106,7 +107,7 @@ function runVersion(
           return;
         }
         const version = read ? read(stdout) : stdout.trim().split("\n")[0];
-        if (version === null) return resolve({ ok: false, message: notThisCli(cli, driver?.metadata.displayName ?? cli), messageCode: notThisCliCode(cli, driver?.metadata.displayName ?? cli) });
+        if (version === null) return resolve({ ok: false, message: `${cli} info did not report a ${driver?.metadata.displayName ?? cli} version.`, messageCode: { code: "cli-not-engine", params: { cli, command: "info", engineName: driver?.metadata.displayName ?? cli } } });
         // An install command pasted as the path runs curl, which answers --version too: that is not this engine.
         const expected = driver?.metadata.cliVersion;
         if (expected && !expected.test(version)) return resolve({ ok: false, message: notThisCli(cli, driver.metadata.displayName), messageCode: notThisCliCode(cli, driver.metadata.displayName) });
@@ -120,7 +121,7 @@ function runVersion(
 export function cliProbeEnvironment(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env, PATH: augmentedPath() };
   stripWorkspaceCredentialEnv(env);
-  stripCredentialEnv(env, PROVIDER_CREDENTIAL_ENV);
+  stripCredentialEnv(env, [...PROVIDER_CREDENTIAL_ENV, ...BOX_ENV_OWN_ENGINE_ONLY]);
   return env;
 }
 

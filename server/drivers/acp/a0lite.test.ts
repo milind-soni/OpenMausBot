@@ -109,7 +109,7 @@ describe("A0 Lite ACP driver", () => {
       process.env.FAKE_ACP_INFO = INFO;
       expect(await testCliBinary(FAKE_CLI, A0LiteAgentDriver, () => null)).toEqual({ ok: true, version: "0.16.0" });
       process.env.FAKE_ACP_INFO = "some-other-tool 1.0.0";
-      expect(await testCliBinary(FAKE_CLI, A0LiteAgentDriver, () => null)).toMatchObject({ ok: false, messageCode: { code: "cli-not-engine" } });
+      expect(await testCliBinary(FAKE_CLI, A0LiteAgentDriver, () => null)).toMatchObject({ ok: false, message: expect.stringContaining(" info"), messageCode: { code: "cli-not-engine", params: { command: "info" } } });
     } finally {
       if (saved === undefined) delete process.env.FAKE_ACP_INFO; else process.env.FAKE_ACP_INFO = saved;
     }

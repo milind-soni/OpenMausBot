@@ -21,6 +21,7 @@ export type EngineCliReasonCode = (typeof ENGINE_CLI_REASON_CODES)[number];
 
 export interface EngineCliReasonParams {
   cli?: string;
+  command?: "info";
   engineName?: string;
   seconds?: number;
   kilobytes?: number;
