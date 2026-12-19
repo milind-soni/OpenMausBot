@@ -74,7 +74,7 @@ describe("other OpenAI-compatible servers", () => {
 
 describe("adding another OpenAI-compatible server", () => {
   const KEY = "sk-ZZtestSECRET0123456789";
-  type Props = { children?: ReactNode; servers?: unknown; type?: string; onChange?: (event: { target: { value?: string; checked?: boolean } }) => void; onClick?: () => void; "aria-label"?: string };
+  type Props = { children?: ReactNode; servers?: unknown; type?: string; value?: unknown; onChange?: (event: { target: { value?: string; checked?: boolean } }) => void; onClick?: () => void; "aria-label"?: string };
   const nodes = (tree: ReactNode): Array<ReactElement<Props>> =>
     Children.toArray(tree).flatMap((child) => isValidElement<Props>(child) ? [child, ...nodes(child.props.children)] : []);
   const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
@@ -142,6 +142,27 @@ describe("adding another OpenAI-compatible server", () => {
     await flush();
     expect(fixture.api).toHaveBeenCalledExactlyOnceWith("/api/instances/openai-compat", expect.objectContaining({ method: "POST" }));
     expect(JSON.parse(fixture.api.mock.calls[0][1].body)).toEqual({ displayName: "Google Gemini", url: "https://generativelanguage.googleapis.com/v1beta/openai", key: "gemini-fixture" });
+  });
+
+  it("fills in NVIDIA NIM, so only the nvapi- key is left to paste", async () => {
+    fixture.values = [];
+    fixture.api.mockReset();
+    fixture.api.mockResolvedValueOnce({ instances: [] });
+    const button = (text: string) => form().find((node) => node.type === "button" && JSON.stringify(node.props.children ?? "").includes(text))!;
+    const text = () => JSON.stringify(form().map((node) => node.props.children ?? ""));
+    expect(text()).not.toContain("build.nvidia.com");
+    const keyInput = () => form().find((node) => node.props["aria-label"] === "API key")!;
+    // A key typed for another host is cleared when the preset changes the host.
+    keyInput().props.onChange!({ target: { value: "key-for-another-host" } });
+    button("Fill in NVIDIA NIM").props.onClick!();
+    expect(keyInput().props.value).toBe("");
+    expect(text()).toContain("build.nvidia.com");
+    expect(text()).not.toContain("aistudio.google.com");
+    form().find((node) => node.props["aria-label"] === "API key")!.props.onChange!({ target: { value: "nvapi-fixture" } });
+    button("Add server").props.onClick!();
+    await flush();
+    expect(fixture.api).toHaveBeenCalledExactlyOnceWith("/api/instances/openai-compat", expect.objectContaining({ method: "POST" }));
+    expect(JSON.parse(fixture.api.mock.calls[0][1].body)).toEqual({ displayName: "NVIDIA NIM", url: "https://integrate.api.nvidia.com/v1", key: "nvapi-fixture" });
   });
 });
 

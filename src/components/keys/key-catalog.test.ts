@@ -116,6 +116,8 @@ describe("searching the keys", () => {
     expect(found("openai")).toEqual(expect.arrayContaining(["openai", "liveCalls", "liveKey", "imageOpenai"]));
     expect(found("gmail")).toEqual(["composio"]);
     expect(found("gemini")).toEqual(["openaiCompat", "geminiTts", "imageGemini"]);
+    // The global key is checked against OpenRouter when no base URL is saved, so an NVIDIA search must not open it.
+    expect(found("NVIDIA NIM")).toEqual([]);
     expect(found("no such key anywhere")).toEqual([]);
   });
 
