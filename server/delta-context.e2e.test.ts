@@ -134,7 +134,7 @@ async function fixture(test: (f: any) => Promise<void>, options: { env?: NodeJS.
     const save = () => writeFileSync(planPath, JSON.stringify(plan));
     save();
     const thread = chief.activeTaskId;
-    const send = async (text: string, threadId = thread) => { save(); return api(`/api/bots/${chief.id}/messages`, { text, threadId }); };
+    const send = async (text: string, threadId = thread, followUp?: "steer") => { save(); return api(`/api/bots/${chief.id}/messages`, { text, threadId, followUp }); };
     const wait = async (threadId = thread) =>
       expect((await cli("wait", "--bot", chief.id, "--task", threadId, "--timeout", "40")).status).toBe("settled");
     const turns = (botId = chief.id) => jsonl(`${planPath}.evidence.jsonl`).filter((turn: any) => turn.botId === botId);
@@ -306,7 +306,7 @@ it("offers a message steered into a running turn to the next turn once, marked a
   f.plan[f.chief.id] = { reply: "Working", readyFile: f.gate("turn-ready"), gateFile: f.gate("turn") };
   await f.send("Start on the report.");
   await expect.poll(() => existsSync(f.gate("turn-ready")), { timeout: 15_000 }).toBe(true);
-  expect((await f.send("STEERED_MID_TURN also cover costs")).steered).toBe(true);
+  expect((await f.send("STEERED_MID_TURN also cover costs", undefined, "steer")).steered).toBe(true);
   f.open(f.gate("turn"));
   await f.wait();
 
@@ -1003,7 +1003,7 @@ it("does not offer a message or steer the person stopped before any reply again"
   await f.wait();
   await f.send("STOPPED_ASK please drop the staging database");
   await expect.poll(() => existsSync(f.gate("slow-ready")), { timeout: 15_000 }).toBe(true);
-  expect((await f.send("STOPPED_STEER and the backups")).steered).toBe(true);
+  expect((await f.send("STOPPED_STEER and the backups", undefined, "steer")).steered).toBe(true);
   await f.api(`/api/bots/${f.chief.id}/interrupt`, { threadId: f.thread });
   await f.idle();
   f.open(f.gate("slow"));
@@ -1038,7 +1038,7 @@ it("offers a steered message again when the turn fails before the provider used 
   await f.wait();
   await f.send("Start on the report.");
   await expect.poll(async () => (await f.messages()).some((m: any) => m.role === "bot" && m.text === "Looking into it"), { timeout: 15_000 }).toBe(true);
-  expect((await f.send("UNUSED_STEER also cover costs")).steered).toBe(true);
+  expect((await f.send("UNUSED_STEER also cover costs", undefined, "steer")).steered).toBe(true);
   f.open(f.gate("turn"));
   await f.idle();
   await f.send("Is it done?");
@@ -1054,7 +1054,7 @@ it("does not offer a steered message again after the person stops the turn it we
   await f.wait();
   await f.send("Start on the report.");
   await expect.poll(async () => (await f.messages()).some((m: any) => m.role === "bot" && m.text === "Looking into it"), { timeout: 15_000 }).toBe(true);
-  expect((await f.send("STOPPED_TURN_STEER also cover costs")).steered).toBe(true);
+  expect((await f.send("STOPPED_TURN_STEER also cover costs", undefined, "steer")).steered).toBe(true);
   await f.api(`/api/bots/${f.chief.id}/interrupt`, { threadId: f.thread });
   await f.idle();
   f.open(f.gate("turn"));
@@ -1208,7 +1208,7 @@ it("offers a steer written into a resume the provider then rejected on the next 
   f.plan[f.chief.id] = { reply: "Four." };
   await f.send("QUESTION_ONE what is 2+2?");
   await expect.poll(() => f.launches().length, { timeout: 15_000 }).toBe(2);
-  expect((await f.send("LOST_STEER_MARK and also mention the backups")).steered).toBe(true);
+  expect((await f.send("LOST_STEER_MARK and also mention the backups", undefined, "steer")).steered).toBe(true);
   f.open(f.gate("resume-hold"));
   await f.wait();
   await f.setMode();
@@ -1231,7 +1231,7 @@ it("offers a steered message again when only output of the model call already ru
   await f.wait();
   await f.send("Start on the report.");
   await expect.poll(async () => (await f.messages()).some((m: any) => m.role === "bot" && m.text === "Looking into it"), { timeout: 15_000 }).toBe(true);
-  expect((await f.send("BUFFERED_STEER also cover costs")).steered).toBe(true);
+  expect((await f.send("BUFFERED_STEER also cover costs", undefined, "steer")).steered).toBe(true);
   f.open(f.gate("turn"));
   await expect.poll(async () => (await f.messages()).some((m: any) => m.role === "bot" && m.text === "Still answering the first question"), { timeout: 15_000 }).toBe(true);
   await f.idle();

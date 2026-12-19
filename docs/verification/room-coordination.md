@@ -472,6 +472,20 @@ hands work on; the run's root names the run as its requester
 Thread checks also cover self-owned jobs, queued provenance and the transition
 from a completed routine back to a normal user conversation.
 
+The direct-chat fixture also holds one independent Chief job while another
+finishes. The Chief reviews the first result while the second is still
+running, then reviews and returns the second without repeating the first.
+The jobs use separate new-thread calls; no additional setting is needed.
+Work sent in a single fan-out keeps its
+joined review.
+
+A second isolated direct-chat fixture sends twenty messages while the Chief
+turn is busy. It checks that all twenty reach the Chief in order, an independent
+job overlaps the one already running, each amendment reaches only its intended
+assignment, an ordinary answer and one clarification return in the same chat,
+and a rejected draft is withheld until corrected. The scripted fixture tests
+delivery and routing contracts, not any model's natural-language accuracy.
+
 ## Real-model and UI checks
 
 Use an isolated home and data directory, never the running app. Create Maya,

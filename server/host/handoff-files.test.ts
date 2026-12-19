@@ -393,6 +393,45 @@ describe("returning", () => {
     expect((await files.forTurn(parent, true, "resume")).text).toBe(resumed.text);
   });
 
+  it("only carries attachments for the results selected for this review", async () => {
+    const { files, parent, child } = assigned(setup());
+    const other = node("a2", "cy", "t-cy", { parentId: "root" });
+    for (const [job, name] of [[child, "first.csv"], [other, "second.csv"]] as const) {
+      const { attachment: file, saved } = await attachment(name);
+      expect(files.attached(job.id, file, saved.bytes)).toBe(true);
+      job.status = "completed";
+    }
+    const first = (await files.forTurn(parent, true, "resume", [child.id])).text;
+    expect(first).toContain("first.csv");
+    expect(first).not.toContain("second.csv");
+    const second = (await files.forTurn(parent, true, "resume", [other.id])).text;
+    expect(second).toContain("second.csv");
+    expect(second).not.toContain("first.csv");
+  });
+
+  it("redelivers only the selected result's files after a review hits a cap", async () => {
+    const { files, parent, child } = assigned(setup());
+    const other = node("a2", "cy", "t-cy", { parentId: "root" });
+    for (const [job, name] of [[child, "reviewed.csv"], [other, "unrelated.csv"]] as const) {
+      const { attachment: file, saved } = await attachment(name);
+      expect(files.attached(job.id, file, saved.bytes)).toBe(true);
+      job.status = "completed";
+    }
+    const seen: string[] = [];
+    const wrapped = files.around(async (_node, _resumed, _signal, turn) => {
+      seen.push(turn.text);
+      return turn.turn === "resume" ? { ok: true, text: "", cap: { note: "Continue" } } : { ok: true, text: "Checked" };
+    });
+    const composed = { text: "report", note: "report", restartNote: "", returnedReportIds: [child.id] };
+    await wrapped(parent as never, true, new AbortController().signal, { ...composed, turn: "resume" });
+    await wrapped(parent as never, false, new AbortController().signal, { ...composed, turn: "continued" });
+    expect(seen).toHaveLength(2);
+    for (const text of seen) {
+      expect(text).toContain("reviewed.csv");
+      expect(text).not.toContain("unrelated.csv");
+    }
+  });
+
   it("starts a turn that has no files at once, as it would without this module", async () => {
     const { files, parent, child } = assigned(setup());
     const order: string[] = [];

@@ -152,7 +152,8 @@ export function Composer({
   const simpleDock = !advanced && !singleRow;
   // Advanced mode on a wider screen: the field on its own line, with one quiet footer row of tools under it.
   const stacked = advanced && !singleRow;
-  const sendKey = useSendKey(); const followUpDefault = useFollowUpDefault();
+  const sendKey = useSendKey(); const savedFollowUp = useFollowUpDefault();
+  const followUpDefault = !group && bot?.chiefOfStaff ? "queue" : savedFollowUp;
   const sendLabel = sendKeyLabel(sendKey); const devsEmail = useDevsEmailAsk();
   const remoteClient = window.ogb?.remoteClient?.active === true;
   const threadId = group?.threadId ?? bot?.threadId ?? "";

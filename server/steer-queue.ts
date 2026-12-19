@@ -188,10 +188,14 @@ export function hasQueuedSteeredMessages(botId: string, threadId: string): boole
   return entry?.botId === botId && entry.items.length > 0;
 }
 
+function isQueuedPersonMessage(item: QueueEntry["items"][number]): boolean {
+  return !item.peerAsk && !item.unattended && !item.relay && !item.fromApp;
+}
+
 /** A message the person typed waits to run next, not a teammate's ask, an incident report, a relay or unattended work. */
 export function hasQueuedPersonMessage(botId: string, threadId: string): boolean {
   const entry = queues.get(threadId);
-  return entry?.botId === botId && entry.items.some((item) => !item.peerAsk && !item.unattended && !item.relay && !item.fromApp);
+  return entry?.botId === botId && entry.items.some(isQueuedPersonMessage);
 }
 
 export function isSteeredMessageQueued(botId: string, threadId: string, queueId: string): boolean {
@@ -212,6 +216,7 @@ export function drainSteeredMessages(
     head: SteerQueueHead,
   ) => void | Promise<void>,
   isBlocked?: (botId: string, threadId: string, head: SteerQueueHead) => boolean,
+  chiefChat?: (bot: BotRecord, threadId: string) => boolean,
 ): void {
   // deleting only the entry being visited is safe under Map iteration
   for (const [threadId, entry] of queues) {
@@ -227,7 +232,13 @@ export function drainSteeredMessages(
     if (bot.busy || isBlocked?.(entry.botId, threadId, entry.items[0])) continue;
     // isBlocked can re-enter this drain; if a nested drain took this entry, it is stale.
     if (queues.get(threadId) !== entry) continue;
-    const group = drainCoalesceHead(entry.items, coalesceIdentity, (item) => item.queuedAt);
+    const chiefInbox = chiefChat?.(bot, threadId);
+    const isPlain = (item: QueueEntry["items"][number]) => isQueuedPersonMessage(item) && !item.via &&
+      (item.trigger?.kind === "user" || item.trigger?.kind === "owner");
+    const classify = chiefInbox && isPlain(entry.items[0]!);
+    const identity = (item: QueueEntry["items"][number]) => chiefInbox
+      ? `${coalesceIdentity(item)}:${isPlain(item) ? "plain" : "other"}` : coalesceIdentity(item);
+    const group = drainCoalesceHead(entry.items, identity, (item) => item.queuedAt, classify ? 20 : undefined);
     const ids = group.map((item) => item.messageId);
     settleChatFollowups(ids, "dispatching");
     const rest = entry.items.slice(group.length);
@@ -259,7 +270,8 @@ export function drainSteeredMessages(
     const last = appended.at(-1);
     if (!last) continue;
     // A blank line keeps each message its own Markdown block; otherwise a trailing attachment tag merges into the next and stops being an image.
-    const prompt = group.map((item) => item.prompt).join("\n\n");
+    const prompt = group.map((item, index) => classify && group.length > 1
+      ? `Message ${index + 1} of ${group.length}:\n\n${item.prompt}` : item.prompt).join("\n\n");
     const mentions = group.flatMap((item) => item.mentions ?? []);
     let running: void | Promise<void>;
     try {

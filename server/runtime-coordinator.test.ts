@@ -93,10 +93,10 @@ const begun = (w: World, source: RoomAddress, generation: string, sourceText = "
 };
 
 const send = (w: World, source: RoomAddress, generation: string, parentId: string | undefined, target: RoomAddress, text: string,
-  opts: { rework?: boolean; batchKey?: string; fanOut?: string; sourceText?: string } = {}) => {
+  opts: { rework?: boolean; batchKey?: string; fanOut?: string; sourceText?: string; thread?: "new" } = {}) => {
   if (!parentId) begun(w, source, generation, opts.sourceText);
   return w.coordinator.enqueue(source, generation, parentId, target, text, { rework: opts.rework ?? false,
-    requestBatchKey: opts.batchKey, ...(opts.fanOut ? { fanOut: opts.fanOut } : {}) });
+    requestBatchKey: opts.batchKey, ...(opts.thread ? { thread: opts.thread } : {}), ...(opts.fanOut ? { fanOut: opts.fanOut } : {}) });
 };
 
 const ended = (w: World, generation: string, ok = true) =>
@@ -688,6 +688,37 @@ describe("RuntimeCoordinator: one answer to the same request from two teammates"
     await vi.waitFor(() => expect(w.coordinator.node(id)?.status).toBe("completed"), { timeout: 5_000, interval: 50 });
     return w.coordinator.node(id)!;
   };
+
+  it("continues an amended joiner without waiting for the previously shared answer", async () => {
+    const w = world(hold);
+    const joined = sharing(w);
+    try {
+      const first = send(w, chief, "join-original", undefined, builder, ASK).node;
+      const second = send(w, lead, "join-amended", undefined, builderForLead, ASKED_AGAIN).node;
+      w.coordinator.tick(); await flush();
+      expect(joined).toEqual([{ node: second.id, first: first.id }]);
+      expect(w.coordinator.amendAssignment(second.id, "Assume the move also includes the archive")).toBe(true);
+      await vi.waitFor(() => {
+        w.coordinator.tick();
+        expect(w.host.runs.find(run => run.node.id === second.id)?.text).toContain("Assume the move also includes the archive");
+      }, { timeout: 5_000 });
+      expect(w.coordinator.node(first.id)?.status).toBe("running");
+    } finally { w.coordinator.close(); }
+  });
+
+  it("does not share a result with another requester after a live update could have reached the first", async () => {
+    const w = world(hold);
+    const joined = sharing(w);
+    try {
+      const first = send(w, chief, "amend-first", undefined, builder, ASK).node;
+      w.coordinator.tick(); await flush();
+      expect(w.coordinator.isolateAmendment(first.id)).toBe(true);
+      const second = send(w, lead, "amend-second", undefined, builderForLead, ASKED_AGAIN).node;
+      w.coordinator.tick(); await flush();
+      expect(joined).toEqual([]);
+      expect(w.host.runs.filter(run => run.node.botId === builder.botId).map(run => run.node.id)).toEqual([first.id, second.id]);
+    } finally { w.coordinator.close(); }
+  });
 
   it("gives the second teammate the first one's answer while the bot works on it: one turn, one answer, both resumed", async () => {
     const w = world(hold);
@@ -2186,6 +2217,23 @@ describe("RuntimeCoordinator: outward restart policy, answerNode, continuation o
     expect(w.coordinator.node("gen-2")).toMatchObject({ status: "completed", executions: 2 });
   });
 
+  it("signals cleanup on a failed own-turn continuation without reporting or releasing during the wait", async () => {
+    const w = world(() => ({ ok: false, text: "Provider setup failed before completion" }));
+    const terminalRoots = new Set<string>();
+    w.host.changed = (_groups, _threads, ids) => { for (const id of ids) terminalRoots.add(id); };
+    beginRoot(w, "gen-1");
+    w.coordinator.endTurn("gen-1", { ok: true, text: "half", cap: { note: "Step cap." } });
+    expect(w.coordinator.node("gen-1")?.status).toBe("queued");
+    expect(terminalRoots.size).toBe(0);
+    w.coordinator.tick();
+    expect(w.coordinator.node("gen-1")?.status).toBe("running");
+    expect(terminalRoots.size).toBe(0);
+    await flush();
+    expect(w.coordinator.node("gen-1")?.status).toBe("failed");
+    expect(w.host.reports).toEqual([]);
+    expect([...terminalRoots]).toEqual(["gen-1"]);
+  });
+
   it("the view carries a queued continuation (note, handoff path, count) and drops it once the turn is dispatched", async () => {
     expect(view(row({ continuation: { note: "Cap.", handoffPath: "/h/1.md", count: 2 } })).continuation).toEqual({ note: "Cap.", handoffPath: "/h/1.md", count: 2 });
     expect("continuation" in view(base)).toBe(false);
@@ -2666,4 +2714,124 @@ describe("a teammate that cannot start", () => {
       result: `5 hand-offs in a row failed, so this request was stopped. The last one: ${CANNOT_START}` });
     expect(w.host.reports.filter(report => report.child.id === "gen-1")).toHaveLength(1);
   });
+});
+
+describe("independent background reviews", () => {
+  it("reviews each finished direct job once, carrying that report through a continuation", async () => {
+    const w = world(() => "hold");
+    w.host.chiefs.add(chief.threadId);
+    try {
+      const first = send(w, chief, "independent", undefined, builder, "Make catalog", { thread: "new" }).node;
+      const second = send(w, chief, "independent", undefined, tester, "Check inventory", { thread: "new" }).node;
+      ended(w, "independent");
+      w.coordinator.tick();
+      await flush();
+      await w.host.release(first.id, { ok: true, text: "Catalog result" });
+      w.coordinator.tick();
+      await flush();
+      const reviews = () => w.host.runs.filter(run => run.node.id === "independent");
+      expect(reviews()).toHaveLength(1);
+      expect(reviews()[0]!.text).toContain("Other results will arrive separately");
+      expect(reviews()[0]!.text).toContain("Catalog result");
+      expect(reviews()[0]!.composed.returnedReportIds).toEqual([first.id]);
+      await w.host.release(second.id, { ok: true, text: "Inventory result" });
+      await w.host.release("independent", { ok: true, text: "", cap: { note: "Continue checking the catalog" } });
+      w.coordinator.tick();
+      await flush();
+      expect(reviews()).toHaveLength(2);
+      expect(reviews()[1]!.text).toContain("Catalog result");
+      expect(reviews()[1]!.text).not.toContain("Inventory result");
+      expect(reviews()[1]!.composed.returnedReportIds).toEqual([first.id]);
+      await w.host.release("independent", { ok: true, text: "Catalog verified" });
+      w.coordinator.tick();
+      await flush();
+      expect(reviews()).toHaveLength(3);
+      expect(reviews()[2]!.text).toContain("Inventory result");
+      expect(reviews()[2]!.text).not.toContain("Catalog result");
+      expect(reviews()[2]!.composed.returnedReportIds).toEqual([second.id]);
+      await w.host.release("independent", { ok: true, text: "Inventory verified" });
+      w.coordinator.tick();
+      expect(w.coordinator.node("independent")?.status).toBe("completed");
+      expect(reviews()).toHaveLength(3);
+    } finally { w.coordinator.close(); }
+  });
+
+  it.each([true, false])("retains a joined review (Chief fan-out: %s)", async (isChief) => {
+    const w = world(() => "hold");
+    if (isChief) w.host.chiefs.add(chief.threadId);
+    try {
+      const options = isChief ? { fanOut: "one-call", thread: "new" as const } : { thread: "new" as const };
+      const first = send(w, chief, "joint", undefined, builder, "First part", options).node;
+      const second = send(w, chief, "joint", undefined, tester, "Second part", options).node;
+      ended(w, "joint");
+      w.coordinator.tick();
+      await flush();
+      await w.host.release(first.id, { ok: true, text: "First result" });
+      w.coordinator.tick();
+      expect(w.host.runs.filter(run => run.node.id === "joint")).toHaveLength(0);
+      await w.host.release(second.id, { ok: true, text: "Second result" });
+      w.coordinator.tick();
+      await flush();
+      const review = w.host.runs.find(run => run.node.id === "joint");
+      expect(review?.text).toContain("First result");
+      expect(review?.text).toContain("Second result");
+      expect(review?.composed.returnedReportIds).toBeUndefined();
+      await w.host.release("joint", { ok: true, text: "Verified both parts" });
+    } finally { w.coordinator.close(); }
+  });
+});
+
+it("continues the same assignment after it could not receive a live amendment", async () => {
+  const w = world(node => node.botId === builder.botId ? "hold" : undefined);
+  try {
+    const { node: child } = send(w, chief, "amend-running", undefined, builder, "Build catalog");
+    ended(w, "amend-running");
+    w.coordinator.tick();
+    await flush();
+    expect(w.coordinator.amendAssignment(child.id, "Include returns")).toBe(true);
+    await w.host.release(child.id, { ok: true, text: "Unamended answer", evidence: { okToolCalls: 0 } });
+    expect(w.coordinator.node(child.id)?.status).toBe("queued");
+    expect(w.coordinator.amendAssignment(child.id, "Exclude returns instead")).toBe(true);
+    w.coordinator.tick();
+    await flush();
+    const turns = w.host.runs.filter(run => run.node.id === child.id);
+    expect(turns).toHaveLength(2);
+    expect(turns[1]?.composed.turn).toBe("continued");
+    expect(turns[1]?.text).toMatch(/"Include returns"\n"Exclude returns instead"/);
+    expect(turns[1]?.text.match(/"Include returns"/g)).toHaveLength(1);
+    expect(w.host.reports.some(report => report.child.id === child.id)).toBe(false);
+    expect(w.coordinator.amendAssignment(child.id, "Keep a count of exclusions")).toBe(true);
+    await w.host.release(child.id, { ok: true, text: "Interim", evidence: { okToolCalls: 0 } });
+    w.coordinator.tick();
+    await flush();
+    expect(w.host.runs.filter(run => run.node.id === child.id).at(-1)?.text).toContain("Keep a count of exclusions");
+    await w.host.release(child.id, { ok: true, text: "Counted exclusions" });
+    w.coordinator.tick();
+    await flush();
+    expect(w.host.reports.filter(report => report.child.id === child.id).map(report => report.child.result)).toEqual(["Counted exclusions"]);
+  } finally { w.coordinator.close(); }
+});
+
+it("resumes the selected review after a restart instead of losing it behind unrelated work", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "runtime-chief-review-"));
+  try {
+    const before = world(() => "hold", {}, dir);
+    before.host.chiefs.add(chief.threadId);
+    const first = send(before, chief, "restart-review", undefined, builder, "Build catalog", { thread: "new" }).node;
+    send(before, chief, "restart-review", undefined, tester, "Check inventory", { thread: "new" });
+    ended(before, "restart-review");
+    before.coordinator.tick(); await flush();
+    await before.host.release(first.id, { ok: true, text: "CATALOG_PENDING_REVIEW" });
+    before.coordinator.tick(); await flush();
+    expect(before.host.runs.find(turn => turn.node.id === "restart-review")?.composed.returnedReportIds).toEqual([first.id]);
+    send(before, chief, "restart-review", undefined, { botId: "scout", threadId: "scout-work" }, "Unrelated forecast", { thread: "new" });
+    before.coordinator.close();
+    const after = world(() => "hold", {}, dir);
+    try {
+      after.coordinator.tick(); await flush();
+      const review = after.host.runs.find(turn => turn.node.id === "restart-review");
+      expect(review?.composed.returnedReportIds).toEqual([first.id]);
+      expect(review?.text).toContain("CATALOG_PENDING_REVIEW");
+    } finally { after.coordinator.close(); }
+  } finally { await removeTempDir(dir); }
 });
