@@ -16,7 +16,7 @@ import {
   type LegacyPodSpec,
   type LegacyPvcSpec,
 } from './legacy-reconciler.js';
-import { POD_SPEC_DIGEST_ANNOTATION, PROJECT_FINALIZER, type ProjectStatus } from './types.js';
+import { POD_SPEC_DIGEST_ANNOTATION, PROJECT_FINALIZER, PROJECT_WORKSPACE_ROOT, type ProjectStatus } from './types.js';
 
 export class LiveK8sClient implements K8sClient, LegacyK8sClient, ProjectK8sClient {
   private core: k8s.CoreV1Api;
@@ -164,6 +164,11 @@ export class LiveK8sClient implements K8sClient, LegacyK8sClient, ProjectK8sClie
                 name: 'project',
                 mountPath: spec.worktreeMountPath,
                 subPath: spec.worktreeSubPath,
+              },
+              {
+                name: 'project',
+                mountPath: `${PROJECT_WORKSPACE_ROOT}/${spec.commonGitSubPath}`,
+                subPath: spec.commonGitSubPath,
               },
             ],
           }],

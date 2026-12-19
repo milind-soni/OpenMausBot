@@ -15,9 +15,10 @@ Project `ComputerClass` resources supply the digest-pinned development image, re
 Each Computer identity contains `projectRef`, `user`, `task`, `worktree`, `subPath`, and `commonGitSubPath`. CRD validation and pure controller validation make these fields immutable and require deterministic paths:
 
 - common Git: `users/<user>/common-git`, mounted at `/home/cua/.mausbot/git`;
-- task worktree: `users/<user>/tasks/<task>/<worktree>`, mounted at `/home/cua/workspace`.
+- task worktree: `users/<user>/tasks/<task>/<worktree>`, mounted at `/home/cua/workspace`;
+- the same common Git directory, mounted at `/var/lib/openmausbot/project/users/<user>/common-git` so the API-written absolute `.git` link resolves.
 
-Both mounts use the Project claim with a non-empty relative `subPath`. The whole Project PVC is never mounted. Keeping the per-user common Git directory beside the task worktree preserves linked-worktree `.git` metadata across Pod recreation without exposing another user's paths.
+All three mounts use the Project claim with a non-empty relative `subPath`. The whole Project PVC is never mounted. Keeping the per-user common Git directory beside the task worktree preserves linked-worktree `.git` metadata across Pod recreation without exposing another user's paths.
 
 Only the oldest running Computer for a Project/user/task/worktree identity may run. Later writers fail with `WriterConflict` and their own Pod/Service are removed. Foreign, unowned, multiply-controlled, or otherwise ambiguous children fail closed and are quarantined rather than adopted or deleted.
 

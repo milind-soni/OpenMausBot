@@ -17,6 +17,7 @@ export const POD_SPEC_DIGEST_ANNOTATION = 'mausbot.io/pod-spec-digest';
 export const AUTHENTICATED_ACTIVITY_ANNOTATION = 'mausbot.io/authenticated-activity-at';
 
 export const COMMON_GIT_MOUNT_PATH = '/home/cua/.mausbot/git';
+export const PROJECT_WORKSPACE_ROOT = '/var/lib/openmausbot/project';
 export const WORKTREE_MOUNT_PATH = '/home/cua/workspace';
 export const IDLE_TIMEOUT_MS = 60 * 60 * 1000;
 

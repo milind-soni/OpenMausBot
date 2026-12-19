@@ -53,7 +53,7 @@ async function applyComputer(client: FakeK8sClient, actions: Action[]): Promise<
 }
 
 describe('Computer Pod and Service lifecycle', () => {
-  it('creates only Pod and Service with two scoped Project subPath mounts', () => {
+  it('creates only Pod and Service with scoped Project subPath mounts', () => {
     const result = reconcile(makeObservedState());
     expect(result.actions.map((action) => action.kind)).toEqual(['create-service', 'create-pod', 'patch-status']);
     const pod = podSpecFor();

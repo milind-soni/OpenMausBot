@@ -1,6 +1,6 @@
 import { spawn, execFileSync } from "node:child_process";
 import { createServer, type Server } from "node:http";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -172,6 +172,44 @@ describe("per-user Forgejo workspaces over mocked smart HTTP", () => {
     for (const file of files.filter(entry => entry.isFile())) {
       expect(readFileSync(join(file.parentPath, file.name), "utf8")).not.toContain(userToken);
     }
+  });
+
+  it("resolves the API linked-worktree path after common Git is unmounted and recreated with dirty and unpushed state", async () => {
+    const client = createForgejoClient({ origin, serviceToken });
+    const workspaces = createForgejoWorkspaces({ root: join(scratch, "workspaces"), client });
+    const workspace = await workspaces.open({ userId: "alice", taskId: "task-two", credential: userToken });
+    writeFileSync(join(workspace.worktree, "unpushed.txt"), "local commit survives recreation\n");
+    const unpushed = await workspaces.commit(workspace, userToken, "Unpushed controller recreation commit");
+    writeFileSync(join(workspace.worktree, "dirty.txt"), "dirty state survives recreation\n");
+
+    expect(readFileSync(join(workspace.worktree, ".git"), "utf8").trim()).toBe(`gitdir: ${workspace.commonRepository}/.git/worktrees/task-two`);
+    const offline = `${workspace.commonRepository}.offline`;
+    renameSync(workspace.commonRepository, offline);
+    try {
+      expect(() => git(workspace.worktree, "status", "--short")).toThrow(/not a git repository/);
+    } finally {
+      renameSync(offline, workspace.commonRepository);
+    }
+
+    expect(git(workspace.worktree, "rev-parse", "HEAD").trim()).toBe(unpushed);
+    expect(git(workspace.worktree, "status", "--short")).toContain("dirty.txt");
+    expect(readFileSync(join(workspace.worktree, "unpushed.txt"), "utf8")).toBe("local commit survives recreation\n");
+    expect(readFileSync(join(workspace.worktree, "dirty.txt"), "utf8")).toBe("dirty state survives recreation\n");
+  });
+
+  it.runIf(process.platform !== "win32" && (process.getuid?.() === 0 || process.getuid?.() === 1000))("allows Git as EFS UID/GID 1000 with global config disabled", async () => {
+    if (process.getuid?.() === 0) execFileSync("chown", ["-R", "1000:1000", scratch]);
+    const client = createForgejoClient({ origin, serviceToken });
+    const workspaces = createForgejoWorkspaces({ root: join(scratch, "workspaces"), client });
+    const workspace = await workspaces.bootstrap({ userId: "alice", taskId: "efs-identity", credential: userToken });
+    if (process.getuid?.() === 0) execFileSync("chown", ["-R", "1000:1000", scratch]);
+    const result = await execFileInGroupAsync("git", ["-C", workspace.commonRepository, "status", "--short"], {
+      uid: 1000,
+      gid: 1000,
+      env: { PATH: process.env.PATH ?? "", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" },
+    });
+    expect(result.stdout).toBe("");
+    expect(result.stderr).not.toContain("safe.directory");
   });
 
   it("preserves a local commit on non-fast-forward and permission failures and never force-pushes", async () => {

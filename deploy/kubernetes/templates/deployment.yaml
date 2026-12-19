@@ -67,6 +67,11 @@ spec:
         - name: {{ include "openmausbot.harnessContainerName" . }}
           image: "{{ include "openmausbot.imageRef" . }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- if .Values.projectWorkspaces.enabled }}
+          securityContext:
+            runAsUser: 1000
+            runAsGroup: 1000
+          {{- end }}
           env:
             - name: OMB_PORT
               value: "8799"

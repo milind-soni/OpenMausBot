@@ -587,6 +587,8 @@ assert(projectEnv.OMB_FORGEJO_WORKSPACE_ROOT === "/var/lib/openmausbot/project",
 assert(projectHarness.env.find((e) => e.name === "OMB_FORGEJO_SERVICE_TOKEN").valueFrom.secretKeyRef.name === "forgejo-admin", "Forgejo administration token comes from an external Secret");
 assert(projectDeploy.spec.template.spec.volumes.find((v) => v.name === "project-workspace").persistentVolumeClaim.claimName === "project-alpha", "API mounts the existing Project RWX claim");
 assert(projectHarness.volumeMounts.some((v) => v.name === "project-workspace" && v.mountPath === "/var/lib/openmausbot/project"), "Harness mounts the Project workspace");
+assert(projectHarness.securityContext?.runAsUser === 1000, "Project harness runs as the EFS UID");
+assert(projectHarness.securityContext?.runAsGroup === 1000, "Project harness runs as the EFS GID");
 assert(!projectDeploy.spec.template.spec.containers.find((c) => c.name === "caddy").volumeMounts.some((v) => v.name === "project-workspace"), "Caddy cannot read Project workspaces");
 
 console.log("--- WonderWork broker enabled render invariants ---");
@@ -851,6 +853,11 @@ assert(resources.some((r) => r.endsWith("legacy_role.yaml")), "includes isolated
 assert(resources.some((r) => r.endsWith("legacy_role_binding.yaml")), "includes isolated legacy RoleBinding");
 assert(resources.some((r) => r.endsWith("legacy_deployment.yaml")), "includes isolated legacy Deployment");
 assert(resources.some((r) => r.endsWith("deployment.yaml")), "includes deployment.yaml");
+const legacyServiceAccount = yaml.parse(readFileSync(resolve(chartDir, "../../packages/computer-controller/config/legacy_service_account.yaml"), "utf8"));
+const legacyDeployment = yaml.parse(readFileSync(resolve(chartDir, "../../packages/computer-controller/config/legacy_deployment.yaml"), "utf8"));
+assert(legacyServiceAccount.automountServiceAccountToken === true, "legacy ServiceAccount automounts its startup token");
+assert(legacyDeployment.spec.template.spec.automountServiceAccountToken === true, "legacy Deployment automounts its startup token");
+assert(legacyDeployment.spec.template.spec.serviceAccountName === "legacy-computer-controller", "legacy Deployment uses its isolated RBAC identity");
 assert(!resources.some((r) => r.includes("computerclasses")), "does NOT include CRDs");
 assert(!resources.some((r) => r.includes("computers")), "does NOT include Computer CRDs");
 

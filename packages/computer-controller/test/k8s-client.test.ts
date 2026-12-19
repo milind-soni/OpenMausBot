@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { LiveK8sClient } from '../src/k8s-client.js';
 import type { PodSpec } from '../src/reconciler.js';
 import type { ProjectPvcSpec } from '../src/project-reconciler.js';
-import { COMMON_GIT_MOUNT_PATH, WORKTREE_MOUNT_PATH } from '../src/types.js';
+import { COMMON_GIT_MOUNT_PATH, PROJECT_WORKSPACE_ROOT, WORKTREE_MOUNT_PATH } from '../src/types.js';
 
 function fixture() {
   const core = {
@@ -76,7 +76,7 @@ describe('LiveK8sClient Project and Pod mapping', () => {
     expect(patch[0].value).toEqual([{ uid: 'other' }]);
   });
 
-  it('mounts only the two scoped subPaths and records the Pod digest', async () => {
+  it('mounts only the same-user scoped subPaths and records the Pod digest', async () => {
     const { core, client } = fixture();
     await client.createPod(pod);
     const body = core.createNamespacedPod.mock.calls[0][0].body as any;
@@ -85,7 +85,10 @@ describe('LiveK8sClient Project and Pod mapping', () => {
     expect(body.spec.containers[0].volumeMounts).toEqual([
       { name: 'project', mountPath: COMMON_GIT_MOUNT_PATH, subPath: pod.commonGitSubPath },
       { name: 'project', mountPath: WORKTREE_MOUNT_PATH, subPath: pod.worktreeSubPath },
+      { name: 'project', mountPath: `${PROJECT_WORKSPACE_ROOT}/${pod.commonGitSubPath}`, subPath: pod.commonGitSubPath },
     ]);
+    expect(body.spec.containers[0].volumeMounts).toHaveLength(3);
+    expect(body.spec.containers[0].volumeMounts.every((mount: { mountPath: string }) => !mount.mountPath.includes('user-two'))).toBe(true);
     expect(body.spec.containers[0].volumeMounts.every((mount: { subPath?: string }) => mount.subPath)).toBe(true);
     expect(body.spec.automountServiceAccountToken).toBe(true);
     expect(body.spec.serviceAccountName).toBe('computer-activity-computer-uid-1');
