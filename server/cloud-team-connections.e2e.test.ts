@@ -26,8 +26,7 @@ const TEAM_KEY = "team-mail-key-9034";
 // Each turn reads its scripted calls again: a conversation's engine stays warm across turns, as in production.
 const ENGINE = `process.env.FAKE_CLAUDE_DUMP = process.env.FAKE_CLAUDE_FIXTURE_DIR + "/dump.json";
 process.env.FAKE_CLAUDE_TOOL_CALLS_FILE = process.env.FAKE_CLAUDE_FIXTURE_DIR + "/tool-calls.json";
-process.env.FAKE_CLAUDE_MARKER_REPLIES = process.env.FAKE_CLAUDE_FIXTURE_DIR + "/marker-replies.json";
-process.env.FAKE_CLAUDE_LAUNCHES = process.env.FAKE_CLAUDE_FIXTURE_DIR + "/launches.jsonl";`;
+process.env.FAKE_CLAUDE_MARKER_REPLIES = process.env.FAKE_CLAUDE_FIXTURE_DIR + "/marker-replies.json";`;
 const LINK = "https://cloud.example.test/cloud/team/team-acme-1";
 
 let fx: CloudSendFixture, team: CloudTeamFixture, broker: BrokerFake, mail: FakeHttpMcp, notes: FakeHttpMcp, oauth: FakeOAuth;
@@ -38,7 +37,7 @@ let teamUser = "", adaUser = "", adaThread = "", cleoThread = "", roomId = "", r
 beforeAll(async () => {
   broker = await startBrokerFake();
   mail = await startFakeHttpMcp({ tools: [{ name: "read_inbox" }] });
-  oauth = await startFakeOAuth({ expiresIn: 1 });
+  oauth = await startFakeOAuth();
   notes = await startFakeHttpMcp({ tools: [{ name: "read_notes" }], acceptBearer: oauth.isValid, wwwAuthenticate: oauth.challenge });
   fx = await launchCloudSendFixture({ onePasswordToken: TOKEN, broker, team: { id: "team-acme-1", name: "Acme", engine: ENGINE, env: { OMB_BOT_BOX: "0" } } });
   team = fx.team!;
@@ -100,19 +99,6 @@ async function turn(token: string, threadId: string, text: string, options: { ro
   return { ...seen, servers: Object.keys(seen.mcpConfig?.mcpServers ?? {}), config: JSON.stringify(seen.mcpConfig ?? {}), thread: JSON.stringify((await messages(token, threadId)).body) };
 }
 const gmailCallsBy = (user: string) => broker.mcpCalls.filter((call) => call.method === "tools/call" && call.user === user).length;
-const claudeLaunches = () => {
-  const file = join(team.home, "launches.jsonl");
-  return existsSync(file)
-    ? readFileSync(file, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as { pid: number; argv: string[] }).filter((launch) => launch.argv.includes("--input-format")).length
-    : 0;
-};
-async function initializeRemote(url: string) {
-  const response = await fetch(url, {
-    method: "POST", headers: { "content-type": "application/json", accept: "application/json" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: "test-init", method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } } }),
-  });
-  expect(response.status).toBe(200);
-}
 
 it("keeps every connection the team's until an admin says otherwise", async () => {
   const before = gmailCallsBy(teamUser);
@@ -376,30 +362,11 @@ it("signs Cleo in to a notes server of her own, and only her chat gets her token
   expect(page).toBe("200 Signed in. You can close this tab and return to OpenMausBot.");
   expect((await team.as(cleo, "GET", "/api/team/my-connections")).body.mcp).toEqual(expect.arrayContaining([expect.objectContaining({ name: "notes", connected: true, how: "sign-in" })]));
   const cleos = await turn(cleo, cleoThread, "Read my notes.");
-  const notesMount = cleos.mcpConfig.mcpServers.notes as { type: string; url: string; headers: Record<string, string> };
-  expect(notesMount.type).toBe("http");
-  expect(notesMount.headers).toEqual({});
-  expect(notesMount.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/api\/internal\/turn-mcp\/omb_tm_[a-f0-9]{48}\/mcp-notes$/);
-  await initializeRemote(notesMount.url);
-  const firstAuth = notes.seenHeaders.at(-1)?.authorization;
-  expect(oauth.isValid(firstAuth)).toBe(true);
-
-  // A bearer refreshed between turns updates the broker's grant in place: the same URL keeps Cleo's Claude process warm.
-  const launches = claudeLaunches(), refreshed = oauth.counts.refresh;
-  const again = await turn(cleo, cleoThread, "Read my notes again.");
-  expect(oauth.counts.refresh).toBeGreaterThan(refreshed);
-  expect(claudeLaunches(), "the bearer refresh does not cold-start Claude").toBe(launches);
-  const againMount = again.mcpConfig.mcpServers.notes as { url: string; headers: Record<string, string> };
-  expect(againMount.url).toBe(notesMount.url);
-  expect(againMount.headers).toEqual({});
-  await initializeRemote(againMount.url);
-  const secondAuth = notes.seenHeaders.at(-1)?.authorization;
-  expect(oauth.isValid(secondAuth)).toBe(true);
-  expect(secondAuth).not.toBe(firstAuth);
-
+  const token = /Bearer ([\w.-]+)/.exec(JSON.stringify((cleos.mcpConfig.mcpServers as Record<string, unknown>).notes))?.[1];
+  expect(oauth.isValid(`Bearer ${token}`)).toBe(true);
   const adas = await turn(ada, adaThread, "Read the notes.");
   expect(adas.servers).not.toContain("notes");
-  expect(adas.config).not.toContain(notesMount.url);
+  expect(adas.config).not.toContain(token!);
   expect((await team.signed("GET", "/api/cloud/team/admin")).body.people.mcp.notes).toEqual([CLEO.email]);
 }, hostTimeout(120_000));
 

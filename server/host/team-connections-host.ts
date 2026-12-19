@@ -20,7 +20,6 @@ import { advertisedGrants } from "../connector-advertisement.ts";
 import { appSandboxAllowed, serviceSlugFor, serviceSlugForCandidates } from "../connector-verdict.ts";
 import { teamTierFor, tierAllowsApp, tierAllowsModel, type TeamTier } from "../team-tiers.ts";
 import { type McpOAuthManager, type McpRefreshOutcome, type McpSignInPhase, withMcpSignIn, withoutPendingSignIn } from "../mcp-oauth.ts";
-import { markOAuthServers } from "../mcp-oauth-mark.ts";
 import { sendsCredentials } from "../mcp-probe.ts";
 import { isRemoteMcpServer, parseStoredMcpServer, type McpOAuthClientConfig, type StoredMcpServer, type StoredRemoteMcpServer } from "../mcp-registry.ts";
 import { knownMcpServerApp, type McpServerApp } from "../mcp-server-app.ts";
@@ -259,15 +258,15 @@ export function createTeamConnectionsHost(deps: TeamConnectionsHostDeps) {
     });
   };
 
-  const personSpec = async (person: string, name: string, spec: Extract<McpServerSpec, { url: string }>): Promise<{ spec: McpServerSpec; oauth: boolean } | null> => {
+  const personSpec = async (person: string, name: string, spec: Extract<McpServerSpec, { url: string }>): Promise<McpServerSpec | null> => {
     const manager = people.oauth(person);
     if (manager.authState(name, spec.url) === "signed-in") {
       const token = await manager.accessToken(name, spec.url);
-      if (token) return { spec: { ...spec, headers: { Authorization: `Bearer ${token}` } }, oauth: true };
+      if (token) return { ...spec, headers: { Authorization: `Bearer ${token}` } };
     }
     const key = people.key(person, name, spec.url);
     // The team's own headers never ride along: only this person's.
-    return key ? { spec: { ...spec, headers: { [key.header]: key.value } }, oauth: false } : null;
+    return key ? { ...spec, headers: { [key.header]: key.value } } : null;
   };
 
   return {
@@ -453,26 +452,16 @@ export function createTeamConnectionsHost(deps: TeamConnectionsHostDeps) {
      * member, the `person` servers they connected, with their own key or sign-in. What isn't mounted, prompt() says. */
     async turnMcp(bot: McpBot, threadId: string, generation: string): Promise<Record<string, McpServerSpec>> {
       const all = deps.botMcp(bot), names = personMcp();
-      const shared = without(all, names);
-      const oauthManaged = new Set<string>();
-      for (const [name, spec] of Object.entries(shared)) {
-        if ("url" in spec && deps.mcpOAuth.authState(name, spec.url) === "signed-in") oauthManaged.add(name);
-      }
-      const out = await withMcpSignIn(shared, deps.mcpOAuth);
-      for (const name of oauthManaged) if (!Object.hasOwn(out, name)) oauthManaged.delete(name);
+      const out = await withMcpSignIn(without(all, names), deps.mcpOAuth);
       const person = names.length ? turnPerson(threadId, generation) : null;
-      if (person) {
-        for (const name of names) {
-          const spec = all[name];
-          if (!spec || !("url" in spec)) continue;
-          const own = await personSpec(person, name, spec);
-          if (own) {
-            out[name] = own.spec;
-            if (own.oauth) oauthManaged.add(name);
-          }
-        }
+      if (!person) return out;
+      for (const name of names) {
+        const spec = all[name];
+        if (!spec || !("url" in spec)) continue;
+        const own = await personSpec(person, name, spec);
+        if (own) out[name] = own;
       }
-      return markOAuthServers(out, oauthManaged);
+      return out;
     },
 
     /** The bot's servers with no conversation in view (the setup preview, approval keys, chat apps): the team's only. */

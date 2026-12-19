@@ -242,8 +242,7 @@ export async function mcpIntegration(
     console.warn(
       `[composio] connector allowlist for bot ${context.botId} exceeds ${CONNECTOR_ALLOWED_TOOLS_MAX_BYTES} bytes;`
       + " tools/list stays unfiltered and grants are enforced per call",
-    );
-    context.onAllowlistOversized?.();
+    ); context.onAllowlistOversized?.();
   }
   const serviceSlugs = context.connectorTools === undefined
     ? undefined
