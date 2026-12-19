@@ -5,7 +5,6 @@ import { Pause, Play, Plus, Search, Zap } from "lucide-react";
 import { automationsFrom, automationSentence, automationStatus, capital, orderAutomations, runLine, statusLine, statusWord, type Automation } from "@/lib/automations";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import { routineRunTime } from "@/lib/routine-display";
 import { isRoutineProblemRun, type RoutineRun, type RoutineRunStatusFilter } from "@/lib/routines";
 import { saveWebhookCredential, webhookCredentialStore } from "@/lib/webhook-credentials";
 import { botInDepartment, filterableDepartments, GENERAL_DEPARTMENT } from "@/lib/department-filter";
@@ -98,8 +97,10 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
   const openHistoryRun = (run: RoutineRun) => {
     const automation = all.find((candidate) => candidate.id === run.routineId);
     if (!automation) return;
-    if (run.threadId) actions.openRun(automation, run);
-    else { setPinnedRunId(run.id); setOpenId(automation.id); }
+    if (run.threadId) {
+      if (isRoutineProblemRun(run) && !run.seenAt) dispatch({ type: "markRoutineRunSeen", runId: run.id });
+      actions.openRun(automation, run);
+    } else { setPinnedRunId(run.id); setOpenId(automation.id); }
   };
   const setAll = usePauseAll(view === "list" && !history ? listed : [], all, JSON.stringify([activeDepartment, showFilter ? botFilter : "all", query]), actions);
 
@@ -149,7 +150,7 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
             <div className="mx-auto w-full max-w-5xl px-4 pt-4 sm:px-6 sm:pt-6">
               <button type="button" onClick={() => dispatch({ type: "showRoutines", view: "list", botId: focus?.botId })} className="text-[12px] text-accent hover:underline">{t("automations.title")}</button>
             </div>
-            <RoutineLogs key={focus?.nonce} runs={state.routineRunsSince == null ? state.routineRuns : state.routineRuns.filter((run) => routineRunTime(run) >= state.routineRunsSince!)} bots={bots} loading={state.routinesLoadState === "loading" && state.routineRuns.length === 0} error={state.routinesLoadState === "error"}
+            <RoutineLogs key={focus?.nonce} runs={state.routineRunsSince == null ? state.routineRuns : state.routineRuns.filter((run) => run.scheduledFor >= state.routineRunsSince!)} bots={bots} loading={state.routinesLoadState === "loading" && state.routineRuns.length === 0} error={state.routinesLoadState === "error"}
               routineId={focus?.routineId} botId={focus?.botId} since={state.routineRunsSince} canOpen={(run) => all.some((candidate) => candidate.id === run.routineId)} status={historyStatus} onStatusChange={setHistoryStatus} onClearRoutine={() => dispatch({ type: "showRoutines", section: "history", botId: focus?.botId })} onClearBot={() => dispatch({ type: "showRoutines", section: "history" })} onOpen={openHistoryRun} />
           </div>
         ) : view === "calendar" ? <AutomationsCalendar botFilter={botFilter} department={activeDepartment} selectedAutomationId={openId} onOpenAutomation={setOpenId} onOpenRoom={onOpenRoom} /> : (

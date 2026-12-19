@@ -229,7 +229,6 @@ export class BrowserService {
 
   async #open(profile: ProfileState, epoch: number): Promise<Running> {
     const fresh = profile.fresh;
-    profile.fresh = false;
     rmSync(profile.downloadDir, { recursive: true, force: true });
     mkdirSync(profile.downloadDir, { recursive: true, mode: 0o700 });
     const backend = this.#options.backend(profile.key);
@@ -322,6 +321,7 @@ export class BrowserService {
       await Promise.resolve(this.#options.releaseEgress?.(profile.key, { forget: profile.temporary })).catch(() => undefined);
       throw error;
     }
+    profile.fresh = false;
     profile.run = run;
     profile.lastUsed = Date.now();
     void opened.exited.then(() => this.#exited(profile, run));

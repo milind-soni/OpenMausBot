@@ -58,6 +58,8 @@ it("Remove from list shows only where the Admin says so and the app can; a Cloud
   expect(offline.retry.mock.calls.length).toBe(looks + 1);
   // Only the press says so: the looks (opening, focus, back online) never clear the wait for the next sign-in code.
   expect(offline.retry.mock.calls.map((call: unknown[]) => call[0] === true)).toEqual([...Array(looks).fill(false), true]);
+  // The window coming to the front says so (a new ask of the person's); the look as it opens and back online do not.
+  expect(offline.retry.mock.calls.slice(0, looks).map((call: unknown[]) => call[0] ?? null)).toEqual([null, "focus", null]);
 });
 
 it("a checkout that wasn't finished continues where this app keeps its page, else on the Cloud page", async () => {
@@ -114,4 +116,17 @@ it("the person's own server their bots moved to doesn't answer: Use this compute
   await act(async () => root?.unmount());
   await mount({ ...bridgeOf({ screen: "offline", name: "Acme" }), useHere });
   expect(host.querySelector("[data-home-use-here]"), "a Cloud that didn't answer: Try again only").toBeNull();
+});
+
+it("My Cloud left asleep: no promise of how fast it wakes, and Wake it now asks main as a press, which wakes it", async () => {
+  const asleep = bridgeOf({ screen: "asleep" });
+  await mount(asleep);
+  expect(host.querySelector("[role='status']")?.textContent).toBe("My Cloud");
+  expect(host.textContent).toContain("Asleep or off");
+  expect(host.textContent).not.toContain("about a second");
+  expect(host.querySelector("[role='status'] span"), "nothing spins: it waits for the person").toBeNull();
+  const looks = asleep.retry.mock.calls.length;
+  await click("[data-home-action='wake']");
+  expect(host.querySelector("[data-home-action='wake']")?.textContent).toBe("Wake it now");
+  expect(asleep.retry.mock.calls.slice(looks)).toEqual([[true]]);
 });
