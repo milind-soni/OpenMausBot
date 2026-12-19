@@ -5030,11 +5030,11 @@ bus.subscribe((event: RuntimeEvent) => {
           : redactSecretsInText(buffered, store.botByThread(event.threadId)?.id);
       });
       const text = event.ok ? reply || event.stopReason || "The bot finished without a text reply"
-        : stoppedTurnText(event.threadId, event.turnId, undefined, event.stopReason);
-      const summary = handoffReply(text), stop = event.ok ? undefined : turnStops.read(event.threadId, event.turnId), handoffPath = stop?.handoffPath, failure = stop?.cause ?? stop?.error;
-      const outcome: DirectTurnOutcome = { ok: event.ok, turnId: event.turnId, ...summary, text: unansweredApprovals.annotate(event.threadId, event.turnId, summary.text, event.ok), ...approvalAsk(store.botByThread(event.threadId)?.id, event.threadId, event.turnId),
+        : stoppedTurnText(event.threadId, finishedTurnId, undefined, event.stopReason);
+      const summary = handoffReply(text), stop = event.ok ? undefined : turnStops.read(event.threadId, finishedTurnId), handoffPath = stop?.handoffPath, failure = stop?.cause ?? stop?.error;
+      const outcome: DirectTurnOutcome = { ok: event.ok, turnId: finishedTurnId, ...summary, text: unansweredApprovals.annotate(event.threadId, finishedTurnId, summary.text, event.ok), ...approvalAsk(store.botByThread(event.threadId)?.id, event.threadId, finishedTurnId),
         ...(handoffPath ? { cap: { note: STEP_CAP_NOTE, handoffPath } } : {}), ...(event.ok ? {} : { failure: { text: failure ?? "", stopReason: event.stopReason, ...continueAfterLimit.usageLimitStop(event.threadId, stop?.flags) } }) };
-      const owner = directFollowupTurns.complete(event.threadId, event.turnId, outcome);
+      const owner = directFollowupTurns.complete(event.threadId, finishedTurnId, outcome);
       if (owner) {
         settleDirectCoordination(owner.generation, withLimitNote(outcome, peerLimitResend.ended(event, owner.generation, Boolean(handoffPath))));
         settleDirectFollowup(owner.generation);
