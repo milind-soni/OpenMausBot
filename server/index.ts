@@ -8651,7 +8651,7 @@ routines = new RoutineManager({
     port: PORT, begin: (threadId) => beginInternalCapabilityGeneration(threadId), revoke: revokeInternalCapabilityGeneration, release: releaseTurnResources,
     mint: mintInternalCapability, browserIntegration, bot: (id) => store.bot(id), workspaceDir, team: CLOUD_TEAM !== null, toolkits: async () => Object.keys(await composio.connectedServices(cfg)),
   }),
-  limitBackup: (botId, scope) => { const bot = store.bot(botId); return quotaSwitchEnabled() ? Boolean(bot && limitTakeover.backups(botId, bot.modelSelection, scope, approvalModeFor(bot)).length) : Boolean(bot && startupBackups(bot, cfg.automaticRecovery).length); },
+  limitBackup: (botId, scope, threadId) => { const bot = threadId && scope !== "signed-out" ? store.projectBotForTask(botId, threadId) : store.bot(botId); return quotaSwitchEnabled() ? Boolean(bot && limitTakeover.backups(botId, bot.modelSelection, scope, approvalModeFor(bot)).length) : Boolean(bot && startupBackups(bot, cfg.automaticRecovery).length); },
   launchId: DESKTOP_MANAGED && /^[\w-]{1,100}$/.test(process.env.OMB_DESKTOP_LAUNCH_ID ?? "")
     ? process.env.OMB_DESKTOP_LAUNCH_ID : undefined,
   skipStartupRuns: (startedFromSleep = Boolean(CLOUD_HOME) && wokeFromSleep(DATA_DIR)), prepareRun: (run, signal) => runComputers.prepare(run, signal), preparing: RUN_COMPUTER_LINES.waking, // a Cloud home waking from a sleep it was stopped for
