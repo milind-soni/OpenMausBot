@@ -792,6 +792,7 @@ describe("resolveRequestAuth", () => {
     expect(as("/api/auth/extension-login/renew", "POST").auth, "its own renewal").not.toBeNull();
     expect(as("/api/browser/extension-link/ticket", "POST").auth, "its browser link, whose handler decides").not.toBeNull();
     for (const [path, method] of [["/api/auth/pairing", "POST"], ["/api/config", "PUT"], ["/api/auth/sessions", "GET"], ["/api/team/phone-pairing", "POST"], ["/api/shared-computers/connect", "POST"], ["/api/phones/self", "PUT"],
+      ["/api/bots/b1/projects", "POST"], ["/api/bots/b1/projects/p", "PATCH"], ["/api/bots/b1/projects/p", "DELETE"],
       ["/api/bots/b1/bot-api", "POST"], ["/api/bots/b1/bot-api", "GET"], ["/api/bots/b1/bot-api/new-key", "POST"], ["/api/team-move-in", "POST"]] as const) {
       expect(as(path, method), `${method} ${path}`).toMatchObject({ auth: null, status: 403 });
     }
