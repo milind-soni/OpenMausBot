@@ -16,7 +16,7 @@ import { userErrorFields, userErrorThrown } from "./user-errors.ts";
 import { WORKSPACE_BACKUP_CLIENT_KEYS } from "../shared/workspace-backup-client.ts";
 import { INSTRUCTION_FILE, restoreWorkspacePaths, validRelative } from "./workspace-backup-paths.ts";
 import { cjkSearchText } from "./cjk-search.ts";
-import { setAsideRegistryCopy, setAsideRequestFor, threadRowsFile, LINK_STATE_FILES, linkStateFile, backupScopeExcluded, browserProfileFolder, bytecodeCache, canOmitRuntimeLink, canOmitSpecialFile, carriedTwice, coreOnlyKeptDir, dataEngineSpillPath, dataRelativePath, dataRelativePaths, examplePaths, ephemeralWorkspaceTokenPath, excludedSymlinkTargetPath, excludedVmHomeRuntimePath, excludedWorkspaceAuthPath, installedDependencyFolder, legacyMailboxCredentialPath, legacyVmAppProfilePath, managedTaskSkillLink, pathUnder, portableWorkspaceConfig, preserveDestinationVmHomeDirs, redownloadedOrgLibraryPath, restoredWorkspaceConfig, topLevelLinksOut, type FollowedTopLevelLink } from "./workspace-backup-policy.ts";
+import { setAsideRegistryCopy, setAsideRequestFor, threadRowsFile, LINK_STATE_FILES, linkStateFile, backupScopeExcluded, browserProfileFolder, bytecodeCache, canOmitRuntimeLink, canOmitSpecialFile, carriedTwice, coreOnlyKeptDir, dataEngineSpillPath, dataRelativePath, dataRelativePaths, examplePaths, ephemeralWorkspaceTokenPath, excludedSymlinkTargetPath, excludedVmHomeRuntimePath, excludedWalkPath, excludedWorkspaceAuthPath, installedDependencyFolder, legacyMailboxCredentialPath, legacyVmAppProfilePath, managedTaskSkillLink, pathUnder, portableWorkspaceConfig, preserveDestinationVmHomeDirs, redownloadedOrgLibraryPath, restoredWorkspaceConfig, topLevelLinksOut, type FollowedTopLevelLink } from "./workspace-backup-policy.ts";
 import { omittedAsTeamPrivate, routinesWithoutTeamPrivate, stripTeamPrivate, TEAM_PRIVATE_NOTE, teamPrivateAttachments, teamPrivateThreads, withoutTeamPrivate } from "./workspace-backup-team-private.ts";
 import { flushLaterSaves } from "./save-batch.ts"; import { materializedRegistryRecords, readRegistryFolder, type RegistryPart } from "./registry-folder.ts";
 import { DATA_TABLES, foldLegacySidecars, LEGACY_SIDECARS, LIVE_DATABASE_SIDECARS, SNAPSHOT_DATABASES, snapshotDatabases, tooLargeError } from "./workspace-backup-databases.ts";
@@ -174,7 +174,7 @@ function privateMetadata(manifest: Manifest): WorkspaceBackupPrivateMetadata {
   return { summary: manifest.summary, clientState: manifest.clientState };
 }
 const HOME_FIELDS = new Set(["HOME", "USERPROFILE", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "LOCALAPPDATA"]);
-function assertLocalAuthOutsideSnapshot(dataDir: string, followed: readonly FollowedTopLevelLink[] = []): void {
+function assertLocalAuthOutsideSnapshot(dataDir: string, followed: readonly FollowedTopLevelLink[] = [], coreOnly = false): void {
   const configPath = join(dataDir, "config.json");
   const config = existsSync(configPath) ? privateJson(configPath) : {};
   const instances = record(config) && record(config.instances) ? config.instances : {};
@@ -186,7 +186,7 @@ function assertLocalAuthOutsideSnapshot(dataDir: string, followed: readonly Foll
     const resolved = resolve(expanded);
     const exists = entryExists(resolved);
     // A followed link into a provider's own login folder carries its sign-in; one into a home folder need not.
-    const carried = (found: string, path = found.replaceAll("\\", "/")) => !path || !(excluded(path.split("/")[0]) || excludedWorkspaceAuthPath(path));
+    const carried = (found: string, path = found.replaceAll("\\", "/")) => !path || !(excluded(path.split("/")[0]) || excludedWorkspaceAuthPath(path) || backupScopeExcluded(path, coreOnly));
     if (dataRelativePaths(exists ? realpathSync(dataDir) : resolve(dataDir), followed, exists ? realpathSync(resolved) : resolved, !HOME_FIELDS.has(field)).some((found) => carried(found))) throw new Error(`Provider authentication storage (${field}) is inside backed-up workspace files. Move that login storage into the excluded providers folder or outside this workspace before backing up or restoring.`);
   };
   const environments = [process.env, ...Object.values(instances).filter(record).map((instance) => ({ ...process.env, ...(record(instance.environment) ? instance.environment : {}) }))];
@@ -317,7 +317,7 @@ export async function createWorkspaceBackup(dataDir: string, options: CreateWork
 export async function createWorkspaceBackupSnapshot(dataDir: string, options: CreateWorkspaceBackupOptions, jobId?: string): Promise<CreatedWorkspaceBackup> {
   if (Object.hasOwn(options, "credentials")) throw new Error("Workspace backups do not transfer credentials.");
   const linksOut = topLevelLinksOut(realpathSync(dataDir)), walked = linksOut.filter((link) => !excluded(link.name) && !LEGACY_SIDECARS.has(link.name));
-  assertLocalAuthOutsideSnapshot(dataDir, linksOut);
+  assertLocalAuthOutsideSnapshot(dataDir, linksOut, options.coreOnly);
   const salt = randomBytes(16);
   const key = await passwordKey(options.password, salt);
   const job = newJob(dataDir, jobId);
@@ -342,15 +342,15 @@ export async function createWorkspaceBackupSnapshot(dataDir: string, options: Cr
       stripTeamPrivate({ messages: join(snapshot, SNAPSHOT_DATABASES["messages.db"]!), runtime: join(snapshot, SNAPSHOT_DATABASES["runtime.db"]!) }, privacy);
       warnings.push(TEAM_PRIVATE_NOTE);
     }
-    const walk = (directory: string, prefix = "", chain: string[] = [root]) => {
+    const walk = (directory: string, prefix = "", chain: string[] = [root], sourcePrefix = prefix) => {
       for (const name of readdirSync(directory).sort()) {
         if (!prefix && (excluded(name) || LEGACY_SIDECARS.has(name))) continue;
-        const path = prefix ? `${prefix}/${name}` : name;
-        if (excludedWorkspaceAuthPath(path) || excludedVmHomeRuntimePath(path) || backupScopeExcluded(path, options.coreOnly) || ephemeralWorkspaceTokenPath(path) || redownloadedOrgLibraryPath(path) || dataEngineSpillPath(path)) continue;
+        const path = prefix ? `${prefix}/${name}` : name, sourcePath = sourcePrefix ? `${sourcePrefix}/${name}` : name;
+        if (excludedWalkPath(path, options.coreOnly) || (sourcePath !== path && excludedWalkPath(sourcePath, options.coreOnly))) continue;
         if (privacy && omittedAsTeamPrivate(path, privacy)) continue;
         // Reject noncanonical spellings: a case-sensitive host must not export auth paths active on Windows/Mac.
-        if (forbiddenArchivePath(path)) throw new Error("A workspace filename conflicts with a protected authentication or runtime path.");
-        let source = join(directory, name);
+        if (forbiddenArchivePath(path) || (sourcePath !== path && forbiddenArchivePath(sourcePath))) throw new Error("A workspace filename conflicts with a protected authentication or runtime path.");
+        let source = join(directory, name), nextSourcePrefix = sourcePath;
         let stat = lstatSync(source);
         if (installedDependencyFolder(source, name, stat)) {
           skippedDependencies++;
@@ -392,9 +392,8 @@ export async function createWorkspaceBackupSnapshot(dataDir: string, options: Cr
               continue;
             }
             const workspace = /^(?:workspaces|vm-homes)\/[^/]+\/|^vm-home\//.exec(path)?.[0];
-            if (!workspace || !portableRel.startsWith(workspace)) {
-              throw new Error(`Cannot back up user-created symbolic link; replace it with regular files first: ${path}`);
-            }
+            if (!workspace || !portableRel.startsWith(workspace)) throw new Error(`Cannot back up user-created symbolic link; replace it with regular files first: ${path}`);
+            nextSourcePrefix = portableRel;
           }
           if (chain.some((folder) => pathUnder(target, folder) !== undefined)) {
             throw userErrorThrown("serverError.backup.recursiveLink", { path });
@@ -414,7 +413,7 @@ export async function createWorkspaceBackupSnapshot(dataDir: string, options: Cr
         if (stat.isDirectory()) {
           folder(destination);
           entries.push({ path, type: "directory", size: 0, mode: 0o700 });
-          walk(source, path, [...chain, source]);
+          walk(source, path, [...chain, source], nextSourcePrefix);
         } else if (stat.isFile()) {
           // Said before a copy that could take minutes: Data tables are the files a workspace grows past the limit with.
           if (DATA_TABLES.test(path) && bytes + stat.size > MAX_WORKSPACE_BACKUP_BYTES) throw tooLargeError(bytes + stat.size, dataBytes + stat.size);
@@ -447,8 +446,8 @@ export async function createWorkspaceBackupSnapshot(dataDir: string, options: Cr
     if (leftProfiles.length) warnings.push(`${leftProfiles.length} browser profile folder(s) in bot folders were left out with their sign-ins, cookies and caches; sign in again after restoring: ${examplePaths(leftProfiles)}.`);
     if (leftLinks.length) warnings.push(`${leftLinks.length} symbolic link(s) in bot folders were left out because they point to nothing or outside this backup: ${examplePaths(leftLinks)}.`);
     if (skippedWorkLinks) warnings.push(`${skippedWorkLinks} symbolic link(s) in conversation work folders were omitted; what they point to is outside this backup.`);
-    if (leftSpecialFiles.length) warnings.push(`${leftSpecialFiles.length} live socket or FIFO file(s) in workspace or VM folders were omitted: ${examplePaths(leftSpecialFiles)}.`);
-    if (options.coreOnly) warnings.push("Core-only backup: conversation work folders and local VM home folders were excluded and are kept in place on restore.");
+    if (leftSpecialFiles.length) warnings.push(`${leftSpecialFiles.length} live socket or FIFO file(s) in workspace or private desktop folders were omitted: ${examplePaths(leftSpecialFiles)}.`);
+    if (options.coreOnly) warnings.push("Core-only backup: conversation work folders and private desktop home folders were excluded and are kept in place on restore.");
     const summary: WorkspaceBackupSummary = {
       format: "openmaus.workspace-backup", version: 1, id: job.id, createdAt: new Date().toISOString(),
       appVersion: options.appVersion ?? "unknown", files: entries.filter((entry) => entry.type === "file").length,

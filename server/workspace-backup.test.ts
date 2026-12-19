@@ -1381,4 +1381,43 @@ describe("encrypted full workspace backups", () => {
     ]));
     await expect(stageWorkspaceBackup(directory(), forgedArchive, { password: PASSWORD })).rejects.toThrow(/Unsafe/);
   });
+
+  it("applies source-relative exclusions through VM-home directory links and skips core-only roots in provider-auth preflight and mixed-case dirs", async () => {
+    // 1. Directory link inside vm-homes pointing to ../.local must still exclude .local/share/Trash descendants.
+    const linkedSource = directory();
+    const vmBot = join(linkedSource, "vm-homes", "bot-vm");
+    mkdirSync(join(vmBot, ".local", "share", "Trash", "files"), { recursive: true });
+    mkdirSync(join(vmBot, ".local", "bin"), { recursive: true });
+    mkdirSync(join(vmBot, "notes"), { recursive: true });
+    writeFileSync(join(vmBot, ".local", "share", "Trash", "files", "discarded.txt"), "discarded trash");
+    writeFileSync(join(vmBot, ".local", "bin", "tool.sh"), "#!/bin/sh\necho ok\n");
+    symlinkSync(join(vmBot, ".local"), join(vmBot, "notes", "local-copy"), process.platform === "win32" ? "junction" : "dir");
+
+    const fullExport = await createWorkspaceBackup(linkedSource, { password: PASSWORD });
+    const fullTarget = directory();
+    const fullStaged = await stageWorkspaceBackup(fullTarget, fullExport.path, { password: PASSWORD });
+    const fullData = join(fullTarget, ".backups", fullStaged.id, "staged", "data");
+    expect(readFileSync(join(fullData, "vm-homes", "bot-vm", "notes", "local-copy", "bin", "tool.sh"), "utf8")).toContain("echo ok");
+    expect(existsSync(join(fullData, "vm-homes", "bot-vm", "notes", "local-copy", "share", "Trash"))).toBe(false);
+
+    // 2. Core-only export skips provider-storage preflight for paths inside excluded vm-homes/ and excludes mixed-case VM-Homes/.
+    const coreSource = directory();
+    mkdirSync(join(coreSource, "VM-Homes", "bot-vm"), { recursive: true });
+    writeFileSync(join(coreSource, "VM-Homes", "bot-vm", "notes.txt"), "mixed case vm home");
+    mkdirSync(join(coreSource, "vm-homes", "bot-vm", "provider-auth"), { recursive: true });
+    writeFileSync(join(coreSource, "vm-homes", "bot-vm", "provider-auth", "creds.json"), '{"token":"local"}');
+    json(join(coreSource, "config.json"), {
+      instances: {
+        claude: { driver: "claudeAgent", config: { configDir: join(coreSource, "vm-homes", "bot-vm", "provider-auth") } },
+      },
+    });
+    await expect(createWorkspaceBackup(coreSource, { password: PASSWORD })).rejects.toThrow(/Provider authentication storage/);
+    const coreExport = await createWorkspaceBackup(coreSource, { password: PASSWORD, coreOnly: true });
+    expect(coreExport.summary.scope).toBe("core-only");
+    const coreTarget = directory();
+    const coreStaged = await stageWorkspaceBackup(coreTarget, coreExport.path, { password: PASSWORD });
+    const coreData = join(coreTarget, ".backups", coreStaged.id, "staged", "data");
+    expect(existsSync(join(coreData, "VM-Homes"))).toBe(false);
+    expect(existsSync(join(coreData, "vm-homes"))).toBe(false);
+  });
 });

@@ -127,9 +127,16 @@ export function canOmitSpecialFile(path: string, stat: Stats): boolean {
   return (stat.isSocket() || stat.isFIFO()) && /^(?:workspaces|vm-home|vm-homes|task-workspaces)\//.test(path);
 }
 
-/** Opt-in core-only backup scope: omits per-thread task workspaces and local VM home folders. */
+/** Opt-in core-only backup scope: omits per-thread task workspaces and private desktop home folders. */
 export function backupScopeExcluded(path: string, coreOnly?: boolean): boolean {
-  return Boolean(coreOnly) && /^(?:task-workspaces|vm-home|vm-homes)(?:\/|$)/.test(path);
+  return Boolean(coreOnly) && /^(?:task-workspaces|vm-home|vm-homes)(?:\/|$)/i.test(path);
+}
+
+/** True when a walk path (archive-relative or physical source-relative) is excluded from export. */
+export function excludedWalkPath(path: string, coreOnly?: boolean): boolean {
+  return excludedWorkspaceAuthPath(path) || excludedVmHomeRuntimePath(path) ||
+    backupScopeExcluded(path, coreOnly) || ephemeralWorkspaceTokenPath(path) ||
+    redownloadedOrgLibraryPath(path) || dataEngineSpillPath(path);
 }
 
 /** Top-level directories preserved in place when restoring a core-only backup onto an existing installation. */

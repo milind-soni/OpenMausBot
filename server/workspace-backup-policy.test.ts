@@ -163,7 +163,7 @@ describe("workspace backup data boundary", () => {
     for (const path of ["workspaces/bot/link", "vm-home/link", "vm-homes/abc/link"]) expect(canOmitRuntimeLink(path)).toBe(true);
     for (const path of ["attachments/link", "files/link", "bots.json"]) expect(canOmitRuntimeLink(path)).toBe(false);
 
-    for (const path of ["task-workspaces", "task-workspaces/b/t/file.txt", "vm-home/a", "vm-homes/abc/notes"]) {
+    for (const path of ["task-workspaces", "task-workspaces/b/t/file.txt", "Task-Workspaces/b/file.txt", "vm-home/a", "vm-homes/abc/notes", "VM-Homes/notes.txt"]) {
       expect(backupScopeExcluded(path, true)).toBe(true);
       expect(backupScopeExcluded(path, false)).toBe(false);
     }

@@ -731,6 +731,6 @@ describe("Settings full backups: export when they finish", () => {
       summary: { ...summary, scope: "core-only" },
     }));
     expect(corePreview).toContain('data-backup-scope="core-only"');
-    expect(corePreview).toContain("keeps existing conversation work folders and local VM homes in place");
+    expect(corePreview).toContain("keeps existing conversation work folders and private desktop home folders in place");
   });
 });
