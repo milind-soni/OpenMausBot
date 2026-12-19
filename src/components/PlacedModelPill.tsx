@@ -143,11 +143,13 @@ function PlacedModelPicker({ bot, where, engines, quiet }: { bot: Bot; where: Wh
   const variantOptions = active?.capabilities?.modelVariants
     ? active.models.options.find((option) => option.id === selection.model)?.variants ?? []
     : [];
+  const missingVariant = selection.variant !== undefined && !variantOptions.some((option) => option.id === selection.variant);
+  const showVariants = Boolean(active?.capabilities?.modelVariants) && (variantOptions.length > 0 || selection.variant !== undefined);
   const writeVariant = (variant: string | undefined) => {
     const { effort: _effort, variant: _variant, ...model } = selection;
     write(variant !== undefined ? { ...model, variant } : model);
   };
-  const thinking: SimpleThinking | null = variantOptions.length ? {
+  const thinking: SimpleThinking | null = showVariants ? {
     variants: variantOptions.map((option) => ({ id: option.id, label: variantLabel(option, active?.driverKind) })),
     current: selection.variant,
     hint: selection.variant === undefined ? t("model.variant.none")
@@ -240,12 +242,13 @@ function PlacedModelPicker({ bot, where, engines, quiet }: { bot: Bot; where: Wh
               </Select>
             </label>
           )}
-          {variantOptions.length > 0 && (
+          {showVariants && (
             <label className="flex shrink-0 items-center justify-between gap-3 border-t-[0.5px] border-ink/10 px-3.5 py-[5px]">
               <span className="text-[13px] leading-[18px] text-ink">{t("model.simple.reasoning")}</span>
               <Select size="sm" variant="quiet" className="max-w-[65%]" aria-label={t("model.variant.label")} value={selection.variant ?? ""}
                 onChange={(event) => writeVariant(variantOptions.find((option) => option.id === event.target.value)?.id)}>
                 <option value="">{t("model.variant.session")}</option>
+                {missingVariant && <option value={selection.variant} disabled>{selection.variant}</option>}
                 {variantOptions.map((option) => <option key={option.id} value={option.id}>{variantLabel(option, active?.driverKind)}</option>)}
               </Select>
             </label>
