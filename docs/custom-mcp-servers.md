@@ -175,10 +175,9 @@ Dynamic Client Registration; no API key is needed). After sign-in and tool
 discovery it enables the connection, and **Disconnect** and **Bot access** work
 as they do for Whop.
 
-A bot that can use Kling AI can start video, image, and audio generations
-(including **Kling 4.5 Preview** / **可灵 4.5 Preview**, Elements, and motion
-control) that spend credits on your Kling AI account, so choose which bots get it
-under **Bot access**. See the [Kling AI MCP guide](https://kling.ai/app/mcp/guide)
+A bot that can use Kling AI can start video, image and audio generations
+(including Elements and motion control) that spend credits on your Kling AI
+account, so choose which bots get it under **Bot access**. See the [Kling AI MCP guide](https://kling.ai/app/mcp/guide)
 (Global) or [可灵 MCP 指南](https://klingai.com/app/mcp/guide) (China). Existing
 custom entries at these exact HTTP endpoints are recognized on their
 corresponding Kling AI card rather than duplicated; alternative paths stay in
