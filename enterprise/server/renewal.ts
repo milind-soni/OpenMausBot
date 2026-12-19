@@ -178,7 +178,7 @@ export function startLicenseRenewal(options: RenewalOptions): LicenseRenewal {
       if (reply.answer.status === "refused") detail = reply.answer.reason;
     } else { result = "unreachable"; detail = reply.why; }
     state.lastResult = result;
-    state.detail = detail;
+    state.detail = detail === null ? null : detail.slice(0, 300);
     if (result === "unreachable") {
       failures++;
       state.failingSince ??= at;

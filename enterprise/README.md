@@ -95,12 +95,12 @@ to the host in the `refresh` claim (`cloud.openmausbot.com` for the SDK
 plan).
 
 **Grace with `graceDays`.** A licence may ask for a shorter grace than 14
-days (`graceDays`, 0 to 14). The server gives it only while automatic
-renewal works: renewal is on, and the issuer answered within the 3 days
-before expiry or since, and the server has not been failing to reach it
-since before expiry. Otherwise the grace is 14 days, so a renewal that
-could not arrive never cuts a paying customer off early. With renewal off
-the grace is always 14 days.
+days (`graceDays`, 0 to 14). The server gives it only once automatic
+renewal has asked after the licence expired and the issuer answered (so
+there is no renewal to fetch). Until then (an outage on either side, a
+server that was switched off, the first seconds after a restart) the grace
+is 14 days, so a renewal that could not arrive never cuts a paying customer
+off early. With renewal off the grace is always 14 days.
 
 `GET /api/edition` reports the outcome:
 

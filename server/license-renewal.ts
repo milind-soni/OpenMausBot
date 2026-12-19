@@ -17,18 +17,14 @@ export type StartRenewal = (options: {
 }) => { status(): unknown; stop(): void };
 
 /** The layer's status, validated because it is external code; anything else reads as "never heard back". */
-const statusSchema = z.object({
+export const renewalStatusSchema = z.object({
   lastAttemptAt: z.number().nullable(),
   lastResult: z.enum(["renewed", "current", "refused", "unreachable"]).nullable(),
   lastAnsweredAt: z.number().nullable(),
   failingSince: z.number().nullable(),
   detail: z.string().max(300).nullable(),
 });
-type RenewalStatus = z.infer<typeof statusSchema>;
-
-const DAY_MS = 24 * 60 * 60_000;
-/** A licence's own shorter grace applies only if the issuer was heard from within this long before its expiry, or since. */
-export const RENEWAL_CONFIRM_DAYS = 3;
+type RenewalStatus = z.infer<typeof renewalStatusSchema>;
 
 let running: ReturnType<StartRenewal> | null = null;
 let off = false;
@@ -69,23 +65,21 @@ export function stopRenewal(): void {
 function status(): RenewalStatus | null {
   if (!running) return null;
   try {
-    const parsed = statusSchema.safeParse(running.status());
+    const parsed = renewalStatusSchema.safeParse(running.status());
     return parsed.success ? parsed.data : null;
   } catch { return null; }
 }
 
 /**
- * Whether a licence expiring at `expiresAt` may use its own shorter `graceDays`: only where automatic renewal runs, the issuer
- * answered (renewed, nothing newer, or refused) no earlier than RENEWAL_CONFIRM_DAYS before that expiry, and it has not been
- * unreachable since before the expiry. Anywhere else (renewal off or not running here, never heard back, an outage on
- * either side that began before the expiry) the grace stays 14 days, so a paying customer is never cut off early because a
- * renewal could not arrive.
+ * Whether a licence expiring at `expiresAt` may use its own shorter `graceDays`: only where automatic renewal runs and the
+ * issuer has answered (renewed, nothing newer, or refused) at or after that expiry, so the server knows there is no renewal
+ * for it. Anywhere else (renewal off or not running here, not heard back since the expiry: an outage on either side, a server
+ * that was switched off, the first moments after a restart) the grace stays 14 days, so a paying customer is never cut off
+ * early because a renewal could not arrive. A non-payer gains at most one request interval (4 hours) after the expiry.
  */
 export function graceDaysAllowed(expiresAt: number | null): boolean {
   const known = status();
-  if (!known || expiresAt === null || known.lastAnsweredAt === null) return false;
-  if (known.lastAnsweredAt < expiresAt - RENEWAL_CONFIRM_DAYS * DAY_MS) return false;
-  return known.failingSince === null || known.failingSince >= expiresAt;
+  return Boolean(known && expiresAt !== null && known.lastAnsweredAt !== null && known.lastAnsweredAt >= expiresAt);
 }
 
 /** For /api/license while the licence in force carries `refresh`: when renewal last asked, and what came of it. */

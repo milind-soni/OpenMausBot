@@ -117,17 +117,20 @@ describe("the grace rule", () => {
   };
   const graceEnds = () => licenseState().graceEndsAt;
 
-  it("a paid licence (graceDays 0) stops at its expiry when the issuer answered in its last 3 days and is not failing since before it", async () => {
+  it("a paid licence (graceDays 0) stops once the issuer, asked after its expiry, has nothing newer; a later failure does not bring the 14 days back", async () => {
     await load();
+    // Heard back 2 hours before the expiry: still 14 days until it is asked again after the expiry.
     fake().status = answered(E - 2 * 60 * 60_000);
-    expect(graceDaysInForce()).toBe(0);
-    vi.setSystemTime(E - 1);
-    expect(entitled("whitelabel")).toBe(true);
     vi.setSystemTime(E + 1);
+    expect(graceDaysInForce()).toBe(14);
+    expect(entitled("whitelabel")).toBe(true);
+    // Asked after the expiry: nothing newer. The features stop (the expiry was the end of its grace).
+    fake().status = answered(E + 4 * 60 * 60_000);
+    vi.setSystemTime(E + 4 * 60 * 60_000 + 1);
+    expect(graceDaysInForce()).toBe(0);
     expect(entitled("whitelabel")).toBe(false);
     expect(licenseState()).toMatchObject({ valid: false, graceEndsAt: EXPIRES, graceDaysLeft: 0, refreshResult: "current" });
-    // A later failure, begun after the expiry, does not bring the 14 days back.
-    fake().status = answered(E - 2 * 60 * 60_000, E + 60_000);
+    fake().status = answered(E + 4 * 60 * 60_000, E + 5 * 60 * 60_000);
     expect(entitled("whitelabel")).toBe(false);
   });
   it("a trial licence (graceDays 3) stops 3 days after its expiry", async () => {
@@ -139,10 +142,14 @@ describe("the grace rule", () => {
     expect(entitled("whitelabel")).toBe(false);
     expect(graceEnds()).toBe("2027-02-07");
   });
-  it("keeps 14 days when the issuer was never heard from, only heard from long before the expiry, or failing since before it", async () => {
+  it("keeps 14 days when the issuer has not answered since the expiry: never heard from, an outage since before it, or a server switched off over it", async () => {
     await load();
-    for (const status of [null, { ...answered(E), lastAnsweredAt: null }, answered(E - 4 * DAY), answered(E - DAY, E - 60_000), { bad: true }]) {
+    for (const status of [null, { ...answered(E), lastAnsweredAt: null }, answered(E - 4 * DAY), answered(E - DAY, E - 60_000), { bad: true },
+      // Heard back an hour before the expiry, switched off, back a week later, and its first request fails.
+      answered(E - 60 * 60_000), answered(E - 60 * 60_000, E + 7 * DAY)]) {
       fake().status = status;
+      vi.setSystemTime(E + 7 * DAY);
+      expect(entitled("whitelabel"), JSON.stringify(status)).toBe(true);
       vi.setSystemTime(E + 13 * DAY);
       expect(entitled("whitelabel"), JSON.stringify(status)).toBe(true);
       expect(graceEnds()).toBe("2027-02-18");

@@ -7,6 +7,7 @@ import {
   type RenewalOptions,
 } from "./renewal.ts";
 import type { RenewalReply } from "./renewal-fetch.ts";
+import { renewalStatusSchema } from "../../server/license-renewal.ts";
 
 const HOUR = 60 * 60_000;
 const DAY = 24 * HOUR;
@@ -179,6 +180,18 @@ describe("a renewal", () => {
     expect(h.sent).toHaveLength(4);
     expect(h.renewal.status()).toMatchObject({ lastResult: "unreachable", failingSince: at("2027-01-10T12:00:00Z"), lastAnsweredAt: null });
     expect(h.lines).toEqual(["licence renewal: could not renew from cloud.example.test: the connection failed (ECONNREFUSED); the licence in force keeps working, and the server tries again"]);
+    h.renewal.stop();
+  });
+
+  it("reports a status core reads as it is (server/license-renewal.ts), a long reason included", async () => {
+    vi.useFakeTimers();
+    const sign = signer();
+    const h = harness({ licence: sign.issue(), x: sign.x, now: at("2027-01-10T12:00:00Z"), replies: [{ kind: "unreachable", why: "x".repeat(5_000) }] });
+    expect(renewalStatusSchema.safeParse(h.renewal.status()).success).toBe(true);
+    await h.renewal.tick();
+    const parsed = renewalStatusSchema.safeParse(h.renewal.status());
+    expect(parsed.success).toBe(true);
+    expect(parsed.data).toMatchObject({ lastResult: "unreachable", failingSince: at("2027-01-10T12:00:00Z") });
     h.renewal.stop();
   });
 
