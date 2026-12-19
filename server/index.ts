@@ -87,7 +87,7 @@ import { createQueuedNotes, createWaitWords } from "./host/wait-words.ts";
 import { applyToolItemUpdate, createToolTurnMessages, startToolActivity } from "./host/tool-turn-messages.ts";
 import { landTurnFiles, parkedFilesKey, settleParkedFiles, takeParkedFiles, type ParkedTurnAttachment } from "./host/turn-attachments.ts";
 import { createReplyVoiceNotes } from "./host/reply-voice-notes.ts";
-import { matchesLiveDenial, runtimeRequestCardFields } from "./request-card.ts";
+import { liveDenialMessage, runtimeRequestCardFields } from "./request-card.ts";
 import { TurnAllowStore, turnAllowKeyForRequest } from "./turn-allow.ts";
 import { priorDirectSend, recordDirectSteer, sendDirectSteer, settleRecordedSteers, type DirectApp, type DirectSendInput, type DirectSendReceipt } from "./direct-send.ts";
 import { finishedWithoutSummaryLine, ROOM_SUMMARY_REASK, roomTurnNarrationIds, roomTurnReply } from "./room-reply.ts";
@@ -4752,9 +4752,11 @@ async function answerRequest(
 ): Promise<RequestOutcome> {
   // Snapshot the card BEFORE delivering: delivery synchronously consumes the askMessageByRequest entry.
   const thread = store.messagesFor(threadId); const cardMessageId = askMessageByRequest.get(`${threadId}:${requestId}`);
-  const cardMessage = cardMessageId ? thread.find((m) => m.id === cardMessageId) : thread.find((m) => m.card?.requestId === requestId);
+  const cardMessage = notificationMessageId !== undefined
+    ? liveDenialMessage(thread, cardMessageId, requestId, notificationMessageId, behavior)
+    : cardMessageId ? thread.find((m) => m.id === cardMessageId) : thread.find((m) => m.card?.requestId === requestId);
+  if (notificationMessageId !== undefined && !cardMessage) return "unavailable";
   const card = cardMessage?.card;
-  if (notificationMessageId !== undefined && !matchesLiveDenial(card, cardMessageId, requestId, notificationMessageId, behavior)) return "unavailable";
   const pendingTurnAllow = turnAllows.consumePending(threadId, requestId);
   const remembered = rememberCommand ? pendingCommandRules.get(`${threadId}:${requestId}`) : undefined;
   // The live turn owns this question, as it owns Stop and steer.

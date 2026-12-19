@@ -126,6 +126,15 @@ describe("independent bot tasks through the isolated control surface", () => {
       await expect.poll(() => answers).toMatchObject([{ id: "banner-request", behavior: "deny" }]);
       expect((await respond()).body.outcome).toBe("unavailable");
       expect(answers).toHaveLength(1);
+
+      const replacement = await permission(models[0], tap.requestId, { command: "pwd" });
+      const next = await stream.until((frame) => frame.kind === "notify" && frame.notification.denial?.requestId === tap.requestId
+        && frame.notification.denial.messageId !== tap.notificationMessageId, 10_000);
+      expect((await respond()).body.outcome).toBe("unavailable");
+      expect(replacement).toHaveLength(0);
+      const fresh = { ...tap, notificationMessageId: next.notification.denial.messageId };
+      expect((await api("POST", `/api/threads/${threadId}/respond`, fresh)).body.outcome).toBe("rejected");
+      await expect.poll(() => replacement).toMatchObject([{ id: tap.requestId, behavior: "deny" }]);
     } finally {
       stream.close();
     }

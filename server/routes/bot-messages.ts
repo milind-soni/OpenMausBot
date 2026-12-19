@@ -716,8 +716,9 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
     if (m && method === "POST") {
       const body = await readBody(req);
       const selected = requestedTaskBot(m[1], body.threadId);
-      const answering = body.notificationMessageId === undefined ? answeredIn(selected.threadId, String(body.requestId)) : selected.threadId;
-      if (body.notificationMessageId !== undefined || (answering !== selected.threadId && !store.taskByThread(selected.id, answering))) {
+      if (body.notificationMessageId !== undefined) return route({ ...ctx, path: `/api/threads/${selected.threadId}/respond`, readBody: async () => body });
+      const answering = answeredIn(selected.threadId, String(body.requestId));
+      if (answering !== selected.threadId && !store.taskByThread(selected.id, answering)) {
         return route({ ...ctx, path: `/api/threads/${selected.threadId}/respond`, readBody: async () => body });
       }
       const bot = botForThread(selected.id, answering)!;

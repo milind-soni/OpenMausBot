@@ -1,5 +1,5 @@
 import type { RequestOutcome } from "./contracts.ts";
-import type { BotRecord, Store } from "./store.ts";
+import type { BotRecord, Message, Store } from "./store.ts";
 import type { RuntimeEvent } from "../shared/runtime-events.ts";
 import type { OptionCardData } from "../shared/wire.ts";
 
@@ -36,15 +36,18 @@ export function runtimeRequestCardFields(event: RequestOpened, context: RequestC
   };
 }
 
-export function matchesLiveDenial(
-  card: OptionCardData | undefined, liveId: string | undefined, requestId: string, messageId: string, behavior: string,
-): boolean {
-  return behavior === "deny" && !!liveId && liveId === messageId && card?.requestType === "permission"
+export function liveDenialMessage(
+  thread: readonly Message[], liveId: string | undefined, requestId: string, messageId: string, behavior: string,
+): Message | undefined {
+  if (behavior !== "deny" || !liveId || liveId !== messageId) return;
+  const message = thread.find((m) => m.id === liveId);
+  const card = message?.card;
+  return card?.requestType === "permission"
     && card.requestId === requestId && !card.answered && !card.dismissed && !card.expired && !card.stopped
     && !card.accessRequest && !card.skillRequest && !card.skillBatch && !card.questionRequest && !card.routineRequest
     && !card.profileRequest && !card.modelRequest && !card.teamSetupRequest && !card.mcpRequest && !card.waitRequest
     && !card.webhookRequest && !card.appTriggerRequest && !card.appSettingRequest && !card.teamMemoryRequest
-    && !card.outboundRequest && !card.outsideWrite && !card.computerAsk && !card.quotaSwitch;
+    && !card.outboundRequest && !card.outsideWrite && !card.computerAsk && !card.quotaSwitch ? message : undefined;
 }
 
 export interface RequestAnswers {
@@ -56,14 +59,14 @@ export interface RequestAnswers {
 }
 
 export async function denyNotification(
-  deps: RequestAnswers & { store: Store; botForThread(botId: string, threadId: string): BotRecord | null },
+  deps: RequestAnswers & { store: Pick<Store, "messagesFor" | "bot" | "botByThread">; botForThread(botId: string, threadId: string): BotRecord | null },
   threadId: string, requestId: string, behavior: string, messageId: string,
 ): Promise<RequestOutcome> {
   const liveId = deps.liveRequestMessage(threadId, requestId);
-  const message = deps.store.messagesFor(threadId).find((m) => m.id === messageId);
-  if (!matchesLiveDenial(message?.card, liveId, requestId, messageId, behavior)) return "unavailable";
-  const owner = message?.from ? deps.store.bot(message.from.botId) : deps.store.botByThread(threadId);
+  const message = liveDenialMessage(deps.store.messagesFor(threadId), liveId, requestId, messageId, behavior);
+  if (!message) return "unavailable";
+  const owner = message.from ? deps.store.bot(message.from.botId) : deps.store.botByThread(threadId);
   const instanceId = owner ? deps.botForThread(owner.id, threadId)?.modelSelection.instanceId : undefined;
   return deps.answerRequest(threadId, instanceId ?? "", requestId, "deny", "Denied by the user.",
-    owner && { id: owner.id, name: owner.name }, false, false, false, messageId);
+    owner ? { id: owner.id, name: owner.name } : undefined, false, false, false, messageId);
 }
