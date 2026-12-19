@@ -1957,6 +1957,20 @@ describe("credential env preference", () => {
     expect(loadConfig().instances).toEqual(existing.instances);
   });
 
+  it("keeps persistent on the global model across template edits until a different effort is chosen", () => {
+    const modelSelection = { instanceId: "codex", model: "astra" };
+    const defaults = { profile: { modelSelection }, memory: {}, skills: [], routines: [] };
+    saveConfig({ newBotDefaults: defaults });
+    const persistent = { ...modelSelection, effort: "persistent" as const };
+    saveConfig({ defaultModelSelection: persistent });
+    expect(loadConfig().newBotDefaults).toEqual(defaults);
+    saveConfig({ newBotDefaults: { ...defaults, profile: { modelSelection, name: "Scout" } } });
+    expect(loadConfig().defaultModelSelection).toEqual(persistent);
+    const high = { ...modelSelection, effort: "high" as const };
+    saveConfig({ newBotDefaults: { ...defaults, profile: { modelSelection: high } } });
+    expect(loadConfig().defaultModelSelection).toEqual(high);
+  });
+
   it("rejects oversized default model changes before writing the template", () => {
     saveConfig({ newBotDefaults: { profile: { modelSelection: { instanceId: "codex", model: "valid" } }, memory: {}, skills: [], routines: [] } });
     const path = join(DATA_DIR, "config.json");

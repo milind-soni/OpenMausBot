@@ -39,3 +39,7 @@ export interface NewBotDefaults {
   skills: BotSkillTemplate[];
   routines: BotRoutineTemplate[];
 }
+
+export function templateModel(selection: NonNullable<WireBot["modelSelection"]>) {
+  return selection.effort === "persistent" ? { instanceId: selection.instanceId, model: selection.model } : selection;
+}

@@ -16,6 +16,7 @@ import { configBackupRefusal, configSaveRefusal, readConfigFile, writeConfigBack
 import { defaultBotThreads, MAX_CONCURRENT_BOT_THREADS } from "./bot-thread-limits.ts";
 import { anthropicKeyEnv } from "./anthropic-key-env.ts";
 import { withoutComputerEngine } from "./computer-engine-removal.ts";
+import { templateModel } from "../shared/new-bot-defaults.ts";
 import { newBotDefaultsSchema, type NewBotDefaults } from "./new-bot-defaults.ts";
 import { replaySettings } from "./replay-settings.ts";
 import { EFFORT_LEVELS, GLOBAL_EFFORT_LEVELS, type EffortLevel } from "../shared/wire.ts";
@@ -879,14 +880,18 @@ export function saveConfig(
       const previousDefaults = newBotDefaultsSchema.parse(disk.newBotDefaults);
       disk.newBotDefaults = newBotDefaultsSchema.parse({
         ...previousDefaults,
-        profile: { ...previousDefaults.profile, modelSelection: checkedPatch.defaultModelSelection },
+        profile: { ...previousDefaults.profile, modelSelection: templateModel(checkedPatch.defaultModelSelection) },
       });
     }
   }
   if (checkedPatch.newBotDefaults !== undefined) {
     disk.newBotDefaults = checkedPatch.newBotDefaults;
     if (checkedPatch.newBotDefaults.profile.modelSelection) {
-      disk.defaultModelSelection = checkedPatch.newBotDefaults.profile.modelSelection;
+      const selection = checkedPatch.newBotDefaults.profile.modelSelection;
+      const global = defaultModelSelectionSchema.safeParse(disk.defaultModelSelection);
+      if (global.data?.effort !== "persistent" || !isDeepStrictEqual(templateModel(global.data), selection)) {
+        disk.defaultModelSelection = selection;
+      }
     } else {
       delete disk.defaultModelSelection;
     }
