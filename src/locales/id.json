@@ -1491,6 +1491,8 @@
   "approval.alwaysCode": "Jika {tool} selalu diizinkan, bot ini juga bisa menjalankan kode lain yang dapat mengubah aplikasi Anda.",
   "approval.action.allowSession": "Izinkan untuk sesi ini",
   "approval.action.alwaysAllowSessionHint": "Penyedia tidak akan menanyakan tindakan ini lagi hingga sesi berakhir",
+  "approval.action.allowTurn": "Izinkan untuk permintaan ini",
+  "approval.action.allowTurnHint": "Izinkan alat ini sampai giliran saat ini selesai; tidak ada yang disimpan",
   "approval.action.alwaysAllowCommand": "Selalu izinkan perintah ini",
   "approval.action.alwaysAllowCommandHint": "Ingat perintah ini secara persis untuk bot dan penyedia ini di {cwd}, termasuk percakapan lain yang menggunakan folder tersebut",
   "commandAllowlist.title": "Daftar perintah yang diizinkan",

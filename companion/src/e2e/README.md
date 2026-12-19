@@ -75,7 +75,7 @@ reveals nothing about `psk`: the two are separate HMAC outputs under different l
 - **Direct routes** come from the existing `endpoints` and `hosts` parameters. The phone turns each `lan`, `bonjour` or `tailnet` URL
   `http://H:P` into `ws://H:P/v1/e2e`. A `hosted` URL is never used for E2E.
 - **Pair response.** `POST /api/pair` returns 200 with `{token, device, serverName, hosts?, endpoints?}` plus `"e2e": {…same object…}`.
-- **Endpoint list.** `GET /api/companion/endpoints` returns `{serverName, hosts?, endpoints[]}` plus `"e2e": {…}`. The response is built for
+- **Endpoint list.** `GET /api/companion/endpoints` returns `{serverName, hosts?, endpoints[], version?, capabilities}` plus `"e2e": {…}`. The response is built for
   the device that asks: a restricted device's `e2e` says `"routes":"local"`.
 - **Endpoint event.** When a device's routes change, the sidecar writes the same body plus `"kind":"companion.endpoints"` as one event
   (`data:` only, no `id:` and no `seq`, never replayed) on every `/api/events` stream that device holds, so the phone hears it inside its

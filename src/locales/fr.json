@@ -5081,5 +5081,7 @@
   "point.chip.area": "Une zone",
   "handoff.captchaWarning": "Si le site bloque l’accès, ne réessayez pas. D’autres appareils sur ce réseau pourraient aussi être touchés.",
   "native.menu.pointAt": "Pointer quelque chose",
-  "routines.event.botsOwnRuns": "Chacun de ces {count} bots l’exécute de son côté."
+  "routines.event.botsOwnRuns": "Chacun de ces {count} bots l’exécute de son côté.",
+  "approval.action.allowTurn": "Autoriser pour cette demande",
+  "approval.action.allowTurnHint": "Autorise cet outil jusqu’à la fin du tour en cours ; rien n’est enregistré"
 }

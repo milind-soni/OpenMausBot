@@ -667,6 +667,8 @@
   "approval.alwaysCode": "Nếu bạn luôn cho phép {tool}, bot này cũng có thể chạy mã khác có khả năng thay đổi ứng dụng của bạn.",
   "approval.action.allowSession": "Cho phép trong phiên này",
   "approval.action.alwaysAllowSessionHint": "Nhà cung cấp sẽ ngừng hỏi về hành động này cho đến khi phiên kết thúc",
+  "approval.action.allowTurn": "Cho phép cho yêu cầu này",
+  "approval.action.allowTurnHint": "Cho phép công cụ này cho đến khi lượt hiện tại kết thúc; không lưu gì cả",
   "approval.action.alwaysAllowCommand": "Luôn cho phép lệnh này",
   "approval.action.alwaysAllowCommandHint": "Ghi nhớ đúng lệnh này cho bot và nhà cung cấp này trong {cwd}, bao gồm các luồng khác dùng thư mục đó",
   "commandAllowlist.title": "Danh sách lệnh cho phép",

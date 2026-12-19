@@ -520,6 +520,8 @@
   "approval.alwaysCode": "Якщо завжди дозволяти {tool}, бот зможе запускати й інший код, що може змінювати ваші застосунки.",
   "approval.action.allowSession": "Дозволити в цій сесії",
   "approval.action.alwaysAllowSessionHint": "Провайдер перестане питати про цю дію до завершення сесії",
+  "approval.action.allowTurn": "Дозволити для цього запиту",
+  "approval.action.allowTurnHint": "Дозволити цей інструмент до завершення поточного ходу; нічого не зберігається",
   "approval.action.update": "Оновити",
   "approval.action.enable": "Увімкнути",
   "approval.action.confirm": "Підтвердити",

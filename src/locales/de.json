@@ -5606,5 +5606,8 @@
   "point.chip.area": "Ein Bereich",
   "handoff.captchaWarning": "Wenn die Website den Zugriff sperrt, versuche es nicht erneut. Auch andere Geräte in diesem Netzwerk können betroffen sein.",
   "native.menu.pointAt": "Auf etwas zeigen",
-  "routines.event.botsOwnRuns": "Jeder dieser {count} Bots führt sie eigenständig aus."
+  "routines.event.botsOwnRuns": "Jeder dieser {count} Bots führt sie eigenständig aus.",
+  "approval.action.allowTurn": "Für diese Anfrage erlauben",
+  "approval.action.allowTurnHint": "Dieses Werkzeug bis zum Ende des aktuellen Durchlaufs erlauben; es wird nichts gespeichert",
+  "server.approvals.turnAllowGrant": "die Berechtigung für diese Anfrage"
 }

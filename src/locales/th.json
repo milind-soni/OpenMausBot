@@ -1327,6 +1327,8 @@
   "approval.alwaysCode": "หากอนุญาต {tool} เสมอ บอตนี้จะเรียกใช้โค้ดอื่นที่อาจเปลี่ยนแปลงแอปของคุณได้ด้วย",
   "approval.action.allowSession": "อนุญาตสำหรับเซสชันนี้",
   "approval.action.alwaysAllowSessionHint": "ผู้ให้บริการจะไม่ถามเกี่ยวกับการดำเนินการนี้จนกว่าเซสชันจะจบ",
+  "approval.action.allowTurn": "อนุญาตสำหรับคำขอนี้",
+  "approval.action.allowTurnHint": "อนุญาตเครื่องมือนี้จนกว่าเทิร์นปัจจุบันจะเสร็จสิ้น โดยไม่มีการบันทึก",
   "approval.action.alwaysAllowCommand": "อนุญาตคำสั่งนี้เสมอ",
   "approval.action.alwaysAllowCommandHint": "จดจำคำสั่งนี้สำหรับบอทและผู้ให้บริการนี้ใน {cwd} รวมถึงเธรดอื่นที่ใช้โฟลเดอร์นั้น",
   "commandAllowlist.title": "รายการอนุญาตคำสั่ง",
