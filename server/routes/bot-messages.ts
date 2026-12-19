@@ -33,6 +33,7 @@ import type { RoutineManager } from "../routines.ts";
 import { acceptedSendMatch, parseSendId } from "../send-idempotency.ts";
 import { pendingDirectSend, settleRecordedSteers, type DirectSendInput, type DirectSendReceipt } from "../direct-send.ts";
 import { cancelSteeredMessage, holdSteeredQueue, queuedSteerSender, restoreHeldSteeredQueue, settleHeldSteeredQueue } from "../steer-queue.ts";
+import { handleBotQueueReorder } from "./bot-queue-reorder.ts";
 import { routeRunOwners, type Actor, type RouteRunOwners } from "../host/run-owner.ts";
 import type { BotRecord, GroupRecord, Message, Store } from "../store.ts";
 import { extractSteerImages } from "../turn-images.ts";
@@ -458,6 +459,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       }
     }
 
+    if (method === "PATCH" && (m = path.match(/^\/api\/bots\/([\w-]+)\/queue\/reorder$/))) return handleBotQueueReorder({ res, json, botId: m[1], body: await readBody(req), requirePinnedClientThread, requestedTaskBot, removeRefusal: (t, s) => owners.removeRefusal(auth, t, s) });
     m = path.match(/^\/api\/bots\/([\w-]+)\/queue\/([\w-]+)$/);
     if (m && method === "DELETE") {
       const body = await readBody(req);

@@ -16,7 +16,7 @@ import { createRunOwners } from "../host/run-owner.ts";
 import { promptWithReply } from "../replies.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { acceptedSendMatch, sendFingerprint, SendSequencer } from "../send-idempotency.ts";
-import { _queuedCount, drainSteeredMessages, queuedSteeredMessage, queueSteeredMessage } from "../steer-queue.ts";
+import { _queuedCount, cancelSteeredMessage, drainSteeredMessages, queuedSteeredMessage, queuedSteerSnapshot, queueSteeredMessage } from "../steer-queue.ts";
 import { Store, type Message } from "../store.ts";
 import { sendingSession } from "../sending-sessions.ts";
 import { ownWindowLine } from "../own-window-sends.ts";
@@ -169,6 +169,10 @@ async function fixture(over: Partial<Record<keyof BotMessageRouteDeps, unknown>>
     const response = await fetch(`${base}/api/bots/${bot.id}/queue/${queueId}`, { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ threadId }) });
     return { status: response.status, body: await response.json() as Record<string, any> };
   };
+  const reorderQueued = async (body: unknown) => {
+    const response = await fetch(`${base}/api/bots/${bot.id}/queue/reorder`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    return { status: response.status, body: await response.json() as Record<string, any> };
+  };
   const steerQueued = async (queueId: string) => {
     const response = await fetch(`${base}/api/bots/${bot.id}/queue/${queueId}/steer`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ threadId }) });
     return { status: response.status, body: await response.json() };
@@ -192,8 +196,40 @@ async function fixture(over: Partial<Record<keyof BotMessageRouteDeps, unknown>>
     const response = await fetch(`${base}/api/bots/${bot.id}/turns/${turnId}/put-back-files`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     return { status: response.status, body: await response.json() as Record<string, any> };
   };
-  return { store, bot, threadId, state, post, respond, edit, cancelQueued, steerQueued, context, reviewSkills, putBackFiles, show, row, sent, patches: vi.spyOn(store, "patchMessage") };
+  return { store, bot, threadId, state, post, respond, edit, cancelQueued, reorderQueued, steerQueued, context, reviewSkills, putBackFiles, show, row, sent, patches: vi.spyOn(store, "patchMessage") };
 }
+
+describe("reordering the bot queue", () => {
+  it("reorders queued messages and validates input, ownership, and missing ids", async () => {
+    let refusal: string | null = null;
+    const f = await fixture({
+      runOwners: { removeRefusal: () => refusal },
+    });
+    const first = queueSteeredMessage(f.bot.id, f.threadId, "first");
+    const second = queueSteeredMessage(f.bot.id, f.threadId, "second");
+    try {
+      expect(await f.reorderQueued({ threadId: f.threadId, queueIds: [] })).toMatchObject({ status: 400 });
+      expect(await f.reorderQueued({ threadId: f.threadId, queueIds: [first.id, first.id] })).toMatchObject({ status: 400 });
+      expect(await f.reorderQueued({ threadId: f.threadId, queueIds: ["missing"] })).toMatchObject({ status: 404 });
+
+      refusal = "someone else queued this";
+      expect(await f.reorderQueued({ threadId: f.threadId, queueIds: [second.id, first.id] })).toMatchObject({
+        status: 403,
+        body: { code: "queued_not_yours" },
+      });
+
+      refusal = null;
+      expect(await f.reorderQueued({ threadId: f.threadId, queueIds: [second.id, first.id] })).toEqual({
+        status: 200,
+        body: { ok: true, threadId: f.threadId },
+      });
+      expect(queuedSteerSnapshot(() => true)[f.threadId]?.map((item) => item.text)).toEqual(["second", "first"]);
+    } finally {
+      cancelSteeredMessage(f.bot.id, first.id, f.threadId);
+      cancelSteeredMessage(f.bot.id, second.id, f.threadId);
+    }
+  });
+});
 
 describe("steering the held bot queue", () => {
   async function running() {
