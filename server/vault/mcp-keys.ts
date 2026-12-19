@@ -50,6 +50,9 @@ export function createMcpKeys(deps: McpKeysDeps) {
   const now = deps.now ?? Date.now;
   const linked = new Map<string, { value: string; at: number }>();
   const lastMarked = new Map<string, number>();
+  const readToken = new Map<string, number>();
+  const inFlight = new Map<string, Promise<void>>();
+  let nextRead = 0;
 
   function valueOf(server: string, item: string, botId: string | undefined): string | McpKeyOff {
     if (!deps.store.mcpServerKeys(server).includes(item)) return REMOVED;
@@ -122,11 +125,33 @@ export function createMcpKeys(deps: McpKeysDeps) {
     await deps.linked.fresh().catch(() => {});
     for (const item of items) {
       if (now() - (linked.get(item)?.at ?? -Infinity) < LINKED_FRESH_MS) continue;
-      try {
-        const found = deps.linked.byId(item);
-        if (found) linked.set(item, { value: await found.read(), at: now() });
-        else linked.delete(item);
-      } catch { linked.delete(item); }
+      const token = ++nextRead;
+      readToken.set(item, token);
+      let settled = false;
+      let work!: Promise<void>;
+      work = (async () => {
+        try {
+          const found = deps.linked.byId(item);
+          if (found) {
+            const value = await found.read();
+            if (readToken.get(item) === token) linked.set(item, { value, at: now() });
+          } else if (readToken.get(item) === token) {
+            linked.delete(item);
+          }
+        } catch {
+          if (readToken.get(item) === token) linked.delete(item);
+        } finally {
+          settled = true;
+          if (inFlight.get(item) === work) inFlight.delete(item);
+        }
+      })();
+      if (!settled) inFlight.set(item, work);
+      await work;
+      while (readToken.get(item) !== token) {
+        const current = inFlight.get(item);
+        if (!current) break;
+        await current;
+      }
     }
   }
 

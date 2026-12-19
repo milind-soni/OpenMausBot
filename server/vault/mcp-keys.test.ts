@@ -115,4 +115,69 @@ describe("a Vault key behind a vault: pointer in an MCP server", () => {
     expect(holdsVaultPointer({ headers: { a: { secretRef: "secret-ref:ab" } } })).toBe(false);
     expect(holdsVaultPointer("vault:not-an-id")).toBe(false);
   });
+
+  it("does not let a stale rejected warm read clear a newer cached linked value", async () => {
+    let rejectOlder!: (err: Error) => void;
+    let olderStarted!: () => void;
+    const onOlderStart = new Promise<void>((resolve) => { olderStarted = resolve; });
+    let calls = 0;
+    const read = vi.fn(async () => {
+      calls += 1;
+      if (calls === 1) {
+        olderStarted();
+        return new Promise<string>((_resolve, reject) => { rejectOlder = reject; });
+      }
+      return "fresh-value";
+    });
+    const { store, keys } = setup({ fresh: async () => {}, byId: (id) => (id === LINKED ? { bots: "all", read } : null) });
+    store.grantMcpKeys("notion", [LINKED]);
+    const server = stdio({ NOTION: vaultPointer(LINKED) });
+
+    const olderWarm = keys.warm("notion", server);
+    await onOlderStart;
+    await keys.warm("notion", server);
+    expect(keys.resolve("notion", server, "ledger")).toEqual({ ok: true, server: { ...server, env: { NOTION: "fresh-value" } } });
+
+    rejectOlder(new Error("stale failure"));
+    await olderWarm;
+    expect(keys.resolve("notion", server, "ledger")).toEqual({ ok: true, server: { ...server, env: { NOTION: "fresh-value" } } });
+  });
+
+  it("waits for a superseding warm read before returning from an older superseded warm", async () => {
+    let resolveFirst!: (value: string) => void;
+    let resolveSecond!: (value: string) => void;
+    let firstStarted!: () => void;
+    let secondStarted!: () => void;
+    const onFirst = new Promise<void>((resolve) => { firstStarted = resolve; });
+    const onSecond = new Promise<void>((resolve) => { secondStarted = resolve; });
+    let calls = 0;
+    const read = vi.fn(async () => {
+      calls += 1;
+      if (calls === 1) {
+        firstStarted();
+        return new Promise<string>((resolve) => { resolveFirst = resolve; });
+      }
+      secondStarted();
+      return new Promise<string>((resolve) => { resolveSecond = resolve; });
+    });
+    const { store, keys } = setup({ fresh: async () => {}, byId: (id) => (id === LINKED ? { bots: "all", read } : null) });
+    store.grantMcpKeys("notion", [LINKED]);
+    const server = stdio({ NOTION: vaultPointer(LINKED) });
+
+    let firstFinished = false;
+    const warmA = keys.warm("notion", server).then(() => { firstFinished = true; });
+    await onFirst;
+    const warmB = keys.warm("notion", server);
+    await onSecond;
+
+    resolveFirst("stale-value");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(firstFinished).toBe(false);
+
+    resolveSecond("current-value");
+    await Promise.all([warmA, warmB]);
+    expect(firstFinished).toBe(true);
+    expect(keys.resolve("notion", server, "ledger")).toEqual({ ok: true, server: { ...server, env: { NOTION: "current-value" } } });
+  });
 });

@@ -70,6 +70,14 @@ export interface OnePasswordStatus {
   error?: string;
 }
 
+/** Why a connected Bitwarden account lists 0 logins and secrets: counts only, never item names or values. */
+export interface BitwardenEmptySummary {
+  /** Active items returned by Bitwarden before OpenMausBot filters them. */
+  total: number;
+  /** Login items skipped because they had no password (including hidden-password collections). */
+  hiddenPasswords: number;
+}
+
 /** Why a pasted 1Password key was not accepted, as a fixed class the app words in the person's language. */
 export type OnePasswordKeyProblem = "empty" | "wrong-kind" | "incomplete" | "refused" | "no-vaults" | "rate-limited" | "cant-connect" | "unavailable" | "unreadable";
 
@@ -90,6 +98,10 @@ export interface BitwardenStatus {
   account?: string;
   /** How many logins and secrets it lists. */
   items?: number;
+  /** True while the first cold vault load is still running. */
+  loading?: boolean;
+  /** Set once loaded when connected with 0 listed items and no error. */
+  empty?: BitwardenEmptySummary;
   error?: string;
 }
 

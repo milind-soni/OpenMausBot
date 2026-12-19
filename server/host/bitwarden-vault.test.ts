@@ -49,7 +49,7 @@ describe("Bitwarden through its command line tool", () => {
     const { vault, fake } = setup();
     expect(await vault.refresh(CREDENTIALS)).toEqual({ connected: true, server: "vault.bitwarden.com", account: "bot@acme.test", items: 5 });
     expect(fake.calls).toEqual(["status", "config server https://vault.bitwarden.com", "login --apikey", "unlock --passwordenv BW_PASSWORD --raw", "status [session]",
-      "sync [session]", "list items [session]"]);
+      "sync --force [session]", "list items [session]"]);
     expect(fake.secretsInArgs, "a secret in an argument").toEqual([]);
     const text = JSON.stringify(vault.items());
     for (const value of [GITHUB_PASSWORD, STRIPE_KEY, NOTE, OAUTH_SECRET, "JBSWY3DPEHPK3PXP", CREDENTIALS.password]) expect(text).not.toContain(value);
@@ -358,5 +358,458 @@ describe("Bitwarden through its command line tool", () => {
     expect(forgotten()).toBe(1);
     expect(vault.status()).toEqual({ connected: false });
     expect(vault.items()).toEqual([]);
+  });
+
+  it("skips trashed items before MAX_ITEMS, honors explicit Host host:port URIs, keeps default host:port unplaced, and preserves source order for equal-named secrets", async () => {
+    const trashedFiller: Array<FakeBwItem & { deletedDate?: string | null }> = Array.from({ length: 1005 }, (_, i) => ({
+      id: `i-trash-${i}`, name: `Trash ${i}`, type: 1 as const, deletedDate: "2026-11-20T00:00:00Z", login: { uris: [{ uri: "https://deleted.example.test" }], password: "fake-deleted-password" },
+    }));
+    const items: Array<FakeBwItem & { deletedDate?: string | null }> = [
+      ...trashedFiller,
+      { id: "i-port", name: "App", type: 1, login: { uris: [null as unknown as { uri: string }, { uri: "app.example.com:8443/login", match: 1 }], username: "port-user", password: "fake-port-password" } },
+      { id: "i-default-port", name: "Default Port", type: 1, login: { uris: [{ uri: "app.example.com:8443/login" }], username: "default-port-user", password: "fake-default-port-password" } },
+      { id: "i-shared-first", name: "Shared Name", type: 1, login: { password: "first-login-secret" } },
+      { id: "i-shared-note", name: "Shared Name", type: 2, notes: "second-note-secret" },
+    ];
+    const fake = fakeBw({ ...CREDENTIALS, email: "bot@acme.test", items });
+    const vault = new BitwardenLogins({ credentials: () => CREDENTIALS, run: fake.run });
+    expect(await vault.refresh(CREDENTIALS)).toEqual({ connected: true, server: "vault.bitwarden.com", account: "bot@acme.test", items: 4 });
+    expect(linkedSites(vault, "pepper")).toEqual([{ site: "example.com", hosts: ["app.example.com"], exactHost: true, username: "port-user" }]);
+    expect(usernamesOn(vault, "https://app.example.com:8443/login")).toEqual(["port-user"]);
+    expect(usernamesOn(vault, "https://other.example.com:8443/")).toEqual([]);
+    expect(usernamesOn(vault, "https://app.example.com:9000/")).toEqual([]);
+    expect(linkedSites(vault, "pepper").some((site) => site.username === "default-port-user")).toBe(false);
+    expect(usernamesOn(vault, "https://other.example.com/")).toEqual([]);
+    expect(linkedSecrets(vault).map((secret) => secret.name)).toContain("Default Port");
+    expect(await readLinkedSecret(findLinkedSecret([vault], "Shared Name", "pepper")!)).toBe("first-login-secret");
+  });
+
+  it("explains why a connected vault lists 0 items, and never silently turns malformed CLI output into 0 items", async () => {
+    const cases: Array<{ items: Array<FakeBwItem & { type?: number }>; expected: { total: number; hiddenPasswords: number } }> = [
+      { items: [], expected: { total: 0, hiddenPasswords: 0 } },
+      { items: [{ id: "i-hidden", name: "Hidden", type: 1, login: { uris: [{ uri: "https://example.com" }], username: "u", password: null } }],
+        expected: { total: 1, hiddenPasswords: 1 } },
+      { items: [{ id: "i-empty-note", name: "Empty note", type: 2, notes: "" }],
+        expected: { total: 1, hiddenPasswords: 0 } },
+    ];
+    for (const { items, expected } of cases) {
+      const fake = fakeBw({ ...CREDENTIALS, email: "bot@acme.test", items: items as FakeBwItem[] });
+      const vault = new BitwardenLogins({ credentials: () => CREDENTIALS, run: fake.run });
+      expect(await vault.refresh(CREDENTIALS)).toEqual({ connected: true, server: "vault.bitwarden.com", account: "bot@acme.test", items: 0, empty: expected });
+    }
+
+    let allowSession = false;
+    const broken = new BitwardenLogins({
+      credentials: () => CREDENTIALS,
+      run: async (args, env) => {
+        if (args[0] === "status") {
+          const unlocked = allowSession && Boolean(env?.BW_SESSION);
+          return { code: 0, stdout: JSON.stringify({ status: unlocked ? "unlocked" : "locked", userEmail: "bot@acme.test" }), stderr: "", timedOut: false };
+        }
+        if (args[0] === "unlock") return { code: 0, stdout: "fake-session", stderr: "", timedOut: false };
+        if (args[0] === "sync") return { code: 0, stdout: "Syncing complete.", stderr: "", timedOut: false };
+        if (args[0] === "list") return { code: 0, stdout: JSON.stringify({ unexpected: true }), stderr: "", timedOut: false };
+        return { code: 0, stdout: "", stderr: "", timedOut: false };
+      },
+    });
+    await expect(broken.refresh(CREDENTIALS)).rejects.toThrow("Bitwarden stayed locked");
+    allowSession = true;
+    await expect(broken.refresh(CREDENTIALS)).rejects.toThrow("Bitwarden could not be read");
+    expect((await broken.refresh()).error).toContain("Bitwarden could not be read");
+
+    let listAttempts = 0;
+    const silentRelock = new BitwardenLogins({
+      credentials: () => CREDENTIALS,
+      run: async (args) => {
+        if (args[0] === "status") return { code: 0, stdout: JSON.stringify({ status: "unlocked", userEmail: "bot@acme.test" }), stderr: "", timedOut: false };
+        if (args[0] === "unlock") return { code: 0, stdout: `fake-session-${listAttempts}`, stderr: "", timedOut: false };
+        if (args[0] === "sync") return { code: 0, stdout: "Syncing complete.", stderr: "", timedOut: false };
+        if (args[0] === "list") {
+          listAttempts++;
+          if (listAttempts === 1) return { code: 0, stdout: "", stderr: "? Master password: [input is hidden]\n", timedOut: false };
+          return { code: 0, stdout: JSON.stringify(ITEMS), stderr: "", timedOut: false };
+        }
+        return { code: 0, stdout: "", stderr: "", timedOut: false };
+      },
+    });
+    expect(await silentRelock.refresh()).toEqual({ connected: true, server: "vault.bitwarden.com", account: "bot@acme.test", items: 5 });
+    expect(listAttempts).toBe(2);
+
+    let releaseList!: () => void;
+    let onList!: () => void;
+    const listStarted = new Promise<void>((resolve) => { onList = resolve; });
+    const gate = new Promise<void>((resolve) => { releaseList = resolve; });
+    let savedConn: typeof CREDENTIALS | null = CREDENTIALS;
+    const racing = new BitwardenLogins({
+      credentials: () => savedConn,
+      run: async (args) => {
+        if (args[0] === "status") return { code: 0, stdout: JSON.stringify({ status: "unlocked", userEmail: "bot@acme.test" }), stderr: "", timedOut: false };
+        if (args[0] === "unlock") return { code: 0, stdout: "fake-session", stderr: "", timedOut: false };
+        if (args[0] === "sync") return { code: 0, stdout: "Syncing complete.", stderr: "", timedOut: false };
+        if (args[0] === "list") { onList(); await gate; return { code: 0, stdout: JSON.stringify(ITEMS), stderr: "", timedOut: false }; }
+        return { code: 0, stdout: "", stderr: "", timedOut: false };
+      },
+    });
+    const pending = racing.refresh();
+    await listStarted;
+    savedConn = null;
+    await racing.disconnect();
+    releaseList();
+    await pending;
+    expect(racing.items()).toEqual([]);
+    expect(racing.status()).toEqual({ connected: false });
+    savedConn = CREDENTIALS;
+    expect(racing.items()).toEqual([]);
+
+    let unlockCalls = 0;
+    let statusUnlocked = false;
+    const unpoisoned = new BitwardenLogins({
+      credentials: () => CREDENTIALS,
+      run: async (args) => {
+        if (args[0] === "status") return { code: 0, stdout: JSON.stringify({ status: statusUnlocked ? "unlocked" : "locked", userEmail: "bot@acme.test" }), stderr: "", timedOut: false };
+        if (args[0] === "unlock") { unlockCalls++; return { code: 0, stdout: `fake-session-${unlockCalls}`, stderr: "", timedOut: false }; }
+        if (args[0] === "sync") return { code: 0, stdout: "Syncing complete.", stderr: "", timedOut: false };
+        if (args[0] === "list") return { code: 0, stdout: JSON.stringify(ITEMS), stderr: "", timedOut: false };
+        return { code: 0, stdout: "", stderr: "", timedOut: false };
+      },
+    });
+    expect((await unpoisoned.refresh()).error).toContain("Bitwarden stayed locked");
+    expect(unlockCalls).toBe(1);
+    statusUnlocked = true;
+    expect(await unpoisoned.refresh()).toEqual({ connected: true, server: "vault.bitwarden.com", account: "bot@acme.test", items: 5 });
+    expect(unlockCalls).toBe(2);
+
+    let releaseSync!: () => void;
+    let onSync!: () => void;
+    const syncStarted = new Promise<void>((resolve) => { onSync = resolve; });
+    const syncGate = new Promise<void>((resolve) => { releaseSync = resolve; });
+    const postSyncCalls: string[] = [];
+    let syncSaved: typeof CREDENTIALS | null = CREDENTIALS;
+    const syncRacing = new BitwardenLogins({
+      credentials: () => syncSaved,
+      run: async (args) => {
+        if (args[0] === "status") return { code: 0, stdout: JSON.stringify({ status: "unlocked", userEmail: "bot@acme.test" }), stderr: "", timedOut: false };
+        if (args[0] === "unlock") { postSyncCalls.push("unlock"); return { code: 0, stdout: "fake-session", stderr: "", timedOut: false }; }
+        if (args[0] === "sync") { onSync(); await syncGate; return { code: 0, stdout: "Syncing complete.", stderr: "", timedOut: false }; }
+        if (args[0] === "list") { postSyncCalls.push("list"); return { code: 0, stdout: JSON.stringify(ITEMS), stderr: "", timedOut: false }; }
+        return { code: 0, stdout: "", stderr: "", timedOut: false };
+      },
+    });
+    const pendingSync = syncRacing.refresh();
+    await syncStarted;
+    syncSaved = null;
+    await syncRacing.disconnect();
+    postSyncCalls.length = 0;
+    releaseSync();
+    await pendingSync;
+    expect(postSyncCalls).toEqual([]);
+    expect(syncRacing.items()).toEqual([]);
+    expect(syncRacing.status()).toEqual({ connected: false });
+
+    let releaseCandList!: () => void;
+    let blockCandList = true;
+    let onCandList!: () => void;
+    const candStarted = new Promise<void>((resolve) => { onCandList = resolve; });
+    const candGate = new Promise<void>((resolve) => { releaseCandList = resolve; });
+    let candCreds: typeof CREDENTIALS | null = CREDENTIALS;
+    const candVault = new BitwardenLogins({
+      credentials: () => candCreds,
+      run: async (args) => {
+        if (args[0] === "status") return { code: 0, stdout: JSON.stringify({ status: "unlocked", userEmail: "bot@acme.test" }), stderr: "", timedOut: false };
+        if (args[0] === "unlock") return { code: 0, stdout: "fake-session", stderr: "", timedOut: false };
+        if (args[0] === "sync") return { code: 0, stdout: "Syncing complete.", stderr: "", timedOut: false };
+        if (args[0] === "list") {
+          if (blockCandList) { blockCandList = false; onCandList(); await candGate; }
+          return { code: 0, stdout: JSON.stringify(ITEMS), stderr: "", timedOut: false };
+        }
+        return { code: 0, stdout: "", stderr: "", timedOut: false };
+      },
+    });
+    const pendingCand = candVault.refresh(CREDENTIALS);
+    await candStarted;
+    candCreds = null;
+    await candVault.disconnect();
+    releaseCandList();
+    await expect(pendingCand).rejects.toThrow("Bitwarden could not be read");
+    expect(candVault.items()).toEqual([]);
+    expect(candVault.status()).toEqual({ connected: false });
+
+    let releaseFirst!: () => void;
+    let firstList = true;
+    let onFirstList!: () => void;
+    const firstStarted = new Promise<void>((resolve) => { onFirstList = resolve; });
+    const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve; });
+    const otherCreds = { ...CREDENTIALS, clientId: "user.other" };
+    candCreds = otherCreds;
+    const replaceVault = new BitwardenLogins({
+      credentials: () => candCreds,
+      run: async (args) => {
+        if (args[0] === "status") return { code: 0, stdout: JSON.stringify({ status: "unlocked", userEmail: "other@acme.test" }), stderr: "", timedOut: false };
+        if (args[0] === "unlock") return { code: 0, stdout: "fake-session-2", stderr: "", timedOut: false };
+        if (args[0] === "sync") return { code: 0, stdout: "Syncing complete.", stderr: "", timedOut: false };
+        if (args[0] === "list") {
+          if (firstList) { firstList = false; onFirstList(); await firstGate; }
+          return { code: 0, stdout: JSON.stringify(ITEMS), stderr: "", timedOut: false };
+        }
+        return { code: 0, stdout: "", stderr: "", timedOut: false };
+      },
+    });
+    const pendingOld = replaceVault.refresh(CREDENTIALS);
+    await firstStarted;
+    expect(await replaceVault.refresh(otherCreds)).toEqual({ connected: true, server: "vault.bitwarden.com", account: "other@acme.test", items: 5 });
+    releaseFirst();
+    await expect(pendingOld).rejects.toThrow("Bitwarden could not be read");
+    expect(replaceVault.status()).toEqual({ connected: true, server: "vault.bitwarden.com", account: "other@acme.test", items: 5 });
+
+    const candidate = { ...CREDENTIALS, clientId: "user.bad-candidate", password: "bad-candidate-password" };
+    let releaseCandUnlock!: () => void;
+    let onCandUnlock!: () => void;
+    const candUnlockStarted = new Promise<void>((resolve) => { onCandUnlock = resolve; });
+    const candUnlockGate = new Promise<void>((resolve) => { releaseCandUnlock = resolve; });
+    let activeCli = "bot";
+    let overlapCalls = 0;
+    const isolated = new BitwardenLogins({
+      credentials: () => CREDENTIALS,
+      run: async (args, env) => {
+        if (args[0] === "logout") { activeCli = "none"; return { code: 0, stdout: "", stderr: "", timedOut: false }; }
+        if (args[0] === "login") { activeCli = env?.BW_CLIENTID === candidate.clientId ? "candidate" : "bot"; return { code: 0, stdout: "", stderr: "", timedOut: false }; }
+        if (args[0] === "status") {
+          const email = activeCli === "candidate" ? "candidate@acme.test" : "bot@acme.test";
+          return { code: 0, stdout: JSON.stringify({ status: activeCli === "none" ? "unauthenticated" : "unlocked", userEmail: email }), stderr: "", timedOut: false };
+        }
+        if (args[0] === "unlock") {
+          if (env?.BW_PASSWORD === candidate.password) { onCandUnlock(); await candUnlockGate; return { code: 0, stdout: "fake-cand-session", stderr: "", timedOut: false }; }
+          return { code: 0, stdout: "fake-bot-session", stderr: "", timedOut: false };
+        }
+        if (args[0] === "sync") return { code: 0, stdout: "Syncing complete.", stderr: "", timedOut: false };
+        if (args[0] === "list") {
+          if (env?.BW_SESSION === "fake-cand-session") return { code: 0, stdout: JSON.stringify({ unexpected: true }), stderr: "", timedOut: false };
+          if (activeCli === "candidate") overlapCalls++;
+          return { code: 0, stdout: JSON.stringify(ITEMS), stderr: "", timedOut: false };
+        }
+        return { code: 0, stdout: "", stderr: "", timedOut: false };
+      },
+    });
+    expect(await isolated.refresh()).toEqual({ connected: true, server: "vault.bitwarden.com", account: "bot@acme.test", items: 5 });
+    const loginId = isolated.items().find((entry) => entry.kind === "login")!.id;
+    const failingCandidate = isolated.refresh(candidate);
+    await candUnlockStarted;
+    expect(await isolated.refresh()).toEqual({ connected: true, server: "vault.bitwarden.com", account: "bot@acme.test", items: 5 });
+    await expect(isolated.read(loginId)).rejects.toThrow("Bitwarden could not be read");
+    expect(overlapCalls).toBe(0);
+    releaseCandUnlock();
+    await expect(failingCandidate).rejects.toThrow("Bitwarden could not be read");
+    expect(isolated.status()).toEqual({ connected: true, server: "vault.bitwarden.com", account: "bot@acme.test", items: 5 });
+    expect(await isolated.refresh()).toEqual({ connected: true, server: "vault.bitwarden.com", account: "bot@acme.test", items: 5 });
+  });
+
+  it("keeps an in-flight first connect alive across a concurrent !credentials refresh", async () => {
+    let savedFirst: typeof CREDENTIALS | null = null;
+    let releaseFirstList!: () => void;
+    let onFirstList!: () => void;
+    const firstListStarted = new Promise<void>((resolve) => { onFirstList = resolve; });
+    const firstListGate = new Promise<void>((resolve) => { releaseFirstList = resolve; });
+    const firstVault = new BitwardenLogins({
+      credentials: () => savedFirst,
+      run: async (args) => {
+        if (args[0] === "status") return { code: 0, stdout: JSON.stringify({ status: "unlocked", userEmail: "bot@acme.test" }), stderr: "", timedOut: false };
+        if (args[0] === "unlock") return { code: 0, stdout: "fake-first-session", stderr: "", timedOut: false };
+        if (args[0] === "sync") return { code: 0, stdout: "Syncing complete.", stderr: "", timedOut: false };
+        if (args[0] === "list") { onFirstList(); await firstListGate; return { code: 0, stdout: JSON.stringify(ITEMS), stderr: "", timedOut: false }; }
+        return { code: 0, stdout: "", stderr: "", timedOut: false };
+      },
+    });
+    const firstConnect = firstVault.refresh(CREDENTIALS);
+    await firstListStarted;
+    expect(await firstVault.refresh()).toEqual({ connected: false });
+    savedFirst = CREDENTIALS;
+    releaseFirstList();
+    expect(await firstConnect).toEqual({ connected: true, server: "vault.bitwarden.com", account: "bot@acme.test", items: 5 });
+  });
+
+  it("rejects a candidate connect started during a pending disconnect before running CLI work", async () => {
+    let releaseLogout!: () => void;
+    let onLogout!: () => void;
+    const logoutStarted = new Promise<void>((resolve) => { onLogout = resolve; });
+    const logoutGate = new Promise<void>((resolve) => { releaseLogout = resolve; });
+    const callsAfterLogout: string[] = [];
+    let gateLogout = false;
+    let loggedOut = false;
+    const discVault = new BitwardenLogins({
+      credentials: () => CREDENTIALS,
+      run: async (args) => {
+        if (loggedOut) callsAfterLogout.push(args[0]!);
+        if (args[0] === "logout") {
+          if (gateLogout) { loggedOut = true; onLogout(); await logoutGate; }
+          return { code: 0, stdout: "", stderr: "", timedOut: false };
+        }
+        if (args[0] === "status") return { code: 0, stdout: JSON.stringify({ status: "unlocked", userEmail: "bot@acme.test" }), stderr: "", timedOut: false };
+        if (args[0] === "unlock") return { code: 0, stdout: "fake-session", stderr: "", timedOut: false };
+        if (args[0] === "sync") return { code: 0, stdout: "Syncing complete.", stderr: "", timedOut: false };
+        if (args[0] === "list") return { code: 0, stdout: JSON.stringify(ITEMS), stderr: "", timedOut: false };
+        return { code: 0, stdout: "", stderr: "", timedOut: false };
+      },
+    });
+    await discVault.refresh(CREDENTIALS);
+    gateLogout = true;
+    const pendingDisc = discVault.disconnect();
+    await logoutStarted;
+    await expect(discVault.refresh(CREDENTIALS)).rejects.toThrow("Bitwarden could not be read");
+    expect(callsAfterLogout).toEqual([]);
+    releaseLogout();
+    await pendingDisc;
+  });
+
+  it("preserves a newer valid session when a stale failed reconnect finishes later", async () => {
+    let listNum = 0;
+    let unlocks = 0;
+    let releaseStaleFail!: () => void;
+    let onStaleList!: () => void;
+    const staleListStarted = new Promise<void>((resolve) => { onStaleList = resolve; });
+    const staleFailGate = new Promise<void>((resolve) => { releaseStaleFail = resolve; });
+    const staleCatchVault = new BitwardenLogins({
+      credentials: () => CREDENTIALS,
+      run: async (args) => {
+        if (args[0] === "logout") return { code: 0, stdout: "", stderr: "", timedOut: false };
+        if (args[0] === "status") return { code: 0, stdout: JSON.stringify({ status: "unlocked", userEmail: "bot@acme.test" }), stderr: "", timedOut: false };
+        if (args[0] === "unlock") { unlocks++; return { code: 0, stdout: `sess-${unlocks}`, stderr: "", timedOut: false }; }
+        if (args[0] === "sync") return { code: 0, stdout: "Syncing complete.", stderr: "", timedOut: false };
+        if (args[0] === "list") {
+          listNum++;
+          if (listNum === 1) { onStaleList(); await staleFailGate; return { code: 1, stdout: "", stderr: "transient fail", timedOut: false }; }
+          return { code: 0, stdout: JSON.stringify(ITEMS), stderr: "", timedOut: false };
+        }
+        return { code: 0, stdout: "", stderr: "", timedOut: false };
+      },
+    });
+    const staleAttempt = staleCatchVault.refresh(CREDENTIALS);
+    await staleListStarted;
+    expect(await staleCatchVault.refresh(CREDENTIALS)).toEqual({ connected: true, server: "vault.bitwarden.com", account: "bot@acme.test", items: 5 });
+    releaseStaleFail();
+    await expect(staleAttempt).rejects.toThrow("Bitwarden could not be read");
+    expect(await staleCatchVault.refresh()).toEqual({ connected: true, server: "vault.bitwarden.com", account: "bot@acme.test", items: 5 });
+    expect(unlocks).toBe(2);
+  });
+
+  it("rejects malformed list array records as unreadable instead of empty", async () => {
+    const malformed = new BitwardenLogins({
+      credentials: () => CREDENTIALS,
+      run: async (args) => {
+        if (args[0] === "status") return { code: 0, stdout: JSON.stringify({ status: "unlocked", userEmail: "bot@acme.test" }), stderr: "", timedOut: false };
+        if (args[0] === "unlock") return { code: 0, stdout: "fake-session", stderr: "", timedOut: false };
+        if (args[0] === "sync") return { code: 0, stdout: "Syncing complete.", stderr: "", timedOut: false };
+        if (args[0] === "list") return { code: 0, stdout: JSON.stringify([null, {}]), stderr: "", timedOut: false };
+        return { code: 0, stdout: "", stderr: "", timedOut: false };
+      },
+    });
+    await expect(malformed.refresh(CREDENTIALS)).rejects.toThrow("Bitwarden could not be read");
+    expect((await malformed.refresh()).error).toContain("Bitwarden could not be read");
+  });
+
+  it("waits for an in-flight initial login to settle before logout and forgetAppData on disconnect", async () => {
+    let releaseLogin!: () => void;
+    let onLogin!: () => void;
+    const loginStarted = new Promise<void>((resolve) => { onLogin = resolve; });
+    const loginGate = new Promise<void>((resolve) => { releaseLogin = resolve; });
+    let loginDiscCreds: typeof CREDENTIALS | null = CREDENTIALS;
+    let loginForgotten = 0;
+    const loginCalls: string[] = [];
+    const loginVault = new BitwardenLogins({
+      credentials: () => loginDiscCreds,
+      forgetAppData: () => { loginForgotten++; },
+      run: async (args) => {
+        const cmd = args[0] === "login" ? "login --apikey" : args[0]!;
+        loginCalls.push(cmd);
+        if (args[0] === "status") return { code: 0, stdout: JSON.stringify({ status: "unauthenticated" }), stderr: "", timedOut: false };
+        if (args[0] === "login") {
+          onLogin();
+          await loginGate;
+          return { code: 0, stdout: "", stderr: "", timedOut: false };
+        }
+        return { code: 0, stdout: "", stderr: "", timedOut: false };
+      },
+    });
+    const initialConnect = loginVault.refresh(CREDENTIALS);
+    await loginStarted;
+    loginDiscCreds = null;
+    const pendingLoginDisc = loginVault.disconnect();
+    await Promise.resolve();
+    expect(loginForgotten).toBe(0);
+    expect(loginCalls).not.toContain("logout");
+    releaseLogin();
+    await expect(initialConnect).rejects.toThrow("Bitwarden could not be read");
+    await pendingLoginDisc;
+    expect(loginCalls).toContain("logout");
+    expect(loginForgotten).toBe(1);
+    expect(loginVault.status()).toEqual({ connected: false });
+  });
+
+  it("clears the previous account email when a candidate connect cannot confirm userEmail", async () => {
+    let failNextSessionStatus = false;
+    const nextCreds = { ...CREDENTIALS, clientId: "user.next-account" };
+    let currentSavedCreds = CREDENTIALS;
+    const switchVault = new BitwardenLogins({
+      credentials: () => currentSavedCreds,
+      run: async (args, env) => {
+        if (args[0] === "status") {
+          if (failNextSessionStatus && env?.BW_SESSION) return { code: 1, stdout: "", stderr: "timed out", timedOut: true };
+          return { code: 0, stdout: JSON.stringify({ status: "unlocked", userEmail: "first@acme.test" }), stderr: "", timedOut: false };
+        }
+        if (args[0] === "unlock") return { code: 0, stdout: "fake-switch-session", stderr: "", timedOut: false };
+        if (args[0] === "sync") return { code: 0, stdout: "Syncing complete.", stderr: "", timedOut: false };
+        if (args[0] === "list") return { code: 0, stdout: JSON.stringify(ITEMS), stderr: "", timedOut: false };
+        return { code: 0, stdout: "", stderr: "", timedOut: false };
+      },
+    });
+    expect(await switchVault.refresh(CREDENTIALS)).toEqual({ connected: true, server: "vault.bitwarden.com", account: "first@acme.test", items: 5 });
+    failNextSessionStatus = true;
+    currentSavedCreds = nextCreds;
+    const switched = await switchVault.refresh(nextCreds);
+    expect(switched).toEqual({ connected: true, server: "vault.bitwarden.com", items: 5 });
+    expect(switched.account).toBeUndefined();
+  });
+
+  it("reports loading during a cold vault refresh and delivers the empty summary once finished", async () => {
+    let releaseList!: () => void;
+    let onList!: () => void;
+    const listStarted = new Promise<void>((resolve) => { onList = resolve; });
+    const listGate = new Promise<void>((resolve) => { releaseList = resolve; });
+    const coldVault = new BitwardenLogins({
+      credentials: () => CREDENTIALS,
+      run: async (args) => {
+        if (args[0] === "status") return { code: 0, stdout: JSON.stringify({ status: "unlocked", userEmail: "bot@acme.test" }), stderr: "", timedOut: false };
+        if (args[0] === "unlock") return { code: 0, stdout: "cold-session", stderr: "", timedOut: false };
+        if (args[0] === "sync") return { code: 0, stdout: "Syncing complete.", stderr: "", timedOut: false };
+        if (args[0] === "list") { onList(); await listGate; return { code: 0, stdout: JSON.stringify([]), stderr: "", timedOut: false }; }
+        return { code: 0, stdout: "", stderr: "", timedOut: false };
+      },
+    });
+    const pending = coldVault.fresh();
+    await listStarted;
+    expect(coldVault.status()).toEqual({ connected: true, server: "vault.bitwarden.com", items: 0, loading: true });
+    releaseList();
+    await pending;
+    expect(coldVault.status()).toEqual({ connected: true, server: "vault.bitwarden.com", account: "bot@acme.test", items: 0, empty: { total: 0, hiddenPasswords: 0 } });
+  });
+
+  it("rejects ambiguous bw://<name> references when the duplicate falls past MAX_ITEMS and blocks trashed ID name fallback", async () => {
+    const filler: Array<FakeBwItem & { deletedDate?: string | null }> = [
+      { id: "i-trashed", name: "Trashed", type: 1, deletedDate: "2026-11-20T00:00:00Z", login: { password: "trashed-password" } },
+      { id: "i-collision", name: "i-trashed", type: 1, login: { uris: [{ uri: "https://collision.example.test" }], password: "wrong-item-password" } },
+      ...Array.from({ length: 998 }, (_, i) => ({
+        id: `i-keep-${i}`, name: `Keep ${i}`, type: 1 as const, login: { uris: [{ uri: `https://keep-${i}.example.test` }], password: "keep-password" },
+      })),
+    ];
+    const items: Array<FakeBwItem & { deletedDate?: string | null }> = [
+      ...filler,
+      { id: "i-deploy-first", name: "Deploy", type: 1, login: { uris: [{ uri: "https://deploy-1.example.test" }], password: "first-deploy-password" } },
+      { id: "i-deploy-second", name: "Deploy", type: 1, login: { uris: [{ uri: "https://deploy-2.example.test" }], password: "second-deploy-password" } },
+    ];
+    const fake = fakeBw({ ...CREDENTIALS, email: "bot@acme.test", items });
+    const vault = new BitwardenLogins({ credentials: () => CREDENTIALS, run: fake.run });
+    await vault.refresh(CREDENTIALS);
+    expect(findLinkedSecret([vault], "bw://i-trashed/password", "pepper")).toBeNull();
+    expect(findLinkedSecret([vault], "bw://Deploy/password", "pepper")).toBeNull();
+    expect(await readLinkedSecret(findLinkedSecret([vault], "bw://i-deploy-first/password", "pepper")!)).toBe("first-deploy-password");
   });
 });
