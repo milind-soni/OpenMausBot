@@ -126,7 +126,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
       PATH: process.env.PATH,
       ...(process.env.PATHEXT ? { PATHEXT: process.env.PATHEXT } : {}),
       ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
-      HOME: home, USERPROFILE: home, OMB_DATA_DIR: dataDir,
+      HOME: home, USERPROFILE: home, OMB_DATA_DIR: dataDir, OMB_BUG_REPORT_URL: "http://127.0.0.1:9/devs-sink",
       OMB_PORT: String(port), OMB_WEBHOOK_PORT: String(port + 1), OMB_SSE_HEARTBEAT_MS: "50",
     },
     stdio: ["ignore", "pipe", "pipe"],
@@ -219,19 +219,29 @@ describe("Claude account HTTP API", () => {
     expect((await api("DELETE", `/api/instances/${id}`)).status).toBe(200);
   });
 
-  it("keeps a busy Claude gateway running until an idle refresh can replace it", async () => {
+  it.each(["primary", "image"])("keeps a busy Claude gateway running until an idle refresh can replace it (%s)", async (route) => {
     const created = await api("POST", "/api/instances/claude-endpoint", {
       displayName: "Busy fixture", baseUrl: "https://catalog-fixture.example/v1", token: "fixture-key", model: "private-default",
     });
     expect(created.status).toBe(201);
     const id = created.body.instanceId;
     const dir = saved().instances[id].config.configDir;
-    const running = await addBotOn(id, "private-default");
+    const running = route === "image" ? await addBot((await addAccount("Text fixture")).id) : await addBotOn(id, "private-default");
+    let text = "stay busy";
+    if (route === "image") {
+      const imageModelSelection = { instanceId: id, model: "private-default" };
+      expect((await api("PATCH", `/api/bots/${running.id}`, { imageModelSelection })).status).toBe(200);
+      const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+      const uploaded = await fetch(`${base}/api/attachments`, { method: "POST", headers: { "content-type": "image/png" }, body: new Uint8Array(png) });
+      expect(uploaded.status).toBe(201);
+      const { path: imagePath } = await uploaded.json() as { path: string };
+      text += `\n\n<attached-image path="${imagePath}" name="tiny.png" />`;
+    }
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, "hang"), "fixture only");
     const path = `/api/instances/${id}/refresh-models?discover=1`;
     try {
-      expect((await api("POST", `/api/bots/${running.id}/messages`, { text: "stay busy" })).status).toBe(202);
+      expect((await api("POST", `/api/bots/${running.id}/messages`, { text })).status).toBe(202);
       await expect.poll(() => existsSync(join(dir, "spawn.json")), { timeout: 10_000 }).toBe(true);
       const pid = JSON.parse(readFileSync(join(dir, "spawn.json"), "utf8")).pid;
       expect((await api("POST", path, {})).status).toBe(409);

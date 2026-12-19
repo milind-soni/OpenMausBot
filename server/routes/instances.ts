@@ -68,6 +68,7 @@ export interface InstanceRouteDeps {
   providerAuthSessions: Pick<ProviderAuthSessions, "status" | "start" | "revokeOwner" | "signOut" | "complete" | "cancel">;
   hostedModels: boolean;
   providerConfigBusy: BusyFlag;
+  runningEngine?(instanceId: string): boolean;
   providerInstancesChanging: Pick<Set<string>, "add" | "delete">;
   describeInstances(): Promise<unknown>;
   persistProviderInstance(instanceId: string, instances: InstanceConfigMap): Promise<void>;
@@ -463,7 +464,7 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
               const instances = persistableInstanceConfigs(cfg);
               await refreshEndpoint(instances[instanceId]);
               if (!sameEngineEntry(endpoint, instances[instanceId])) {
-                if (busyProviderSelections().some((selection) => selection.instanceId === instanceId)) {
+                if (deps.runningEngine?.(instanceId) || busyProviderSelections().some((selection) => selection.instanceId === instanceId)) {
                   return json(res, 409, { error: "Wait for bots using this endpoint to finish before changing its settings." });
                 }
                 providerInstancesChanging.add(instanceId);
