@@ -29,9 +29,8 @@ overrides:
   dompurify: 3.5.1
   fast-uri: 3.1.9
   source-map-js: 1.2.2
-  # node-tar 7.x lets a symlink escape the extraction folder and lets a PAX header forge an entry's path
-  # (which reaches an npm postinstall on Windows). The MCP SDK and electron-builder still ask for 7.x, so the
-  # patched major is forced here; the app only uses tar.t, tar.x, tar.c and Header, which 8.x keeps.
+  # tar 8 returns a Promise from extract. node-gyp 12 expects a writable stream instead.
+  "@electron/rebuild>node-gyp": 13.2.0
   tar: 8.1.9
   # cross-spawn 7.0.x passes a Windows batch file's arguments to cmd.exe in a way that lets them inject a command.
   # Every dependent asks for ^7.0.x, so the patched release is forced here.
