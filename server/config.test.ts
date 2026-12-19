@@ -1023,7 +1023,7 @@ describe("saving the newer sections", () => {
       newBots: { effort: "high" },
       mistral: { key: "mistral-fixture" }, minimax: { key: "minimax-fixture" },
       cerebras: { key: "cerebras-fixture" }, treg: { key: "treg-fixture" },
-      postiz: { key: "postiz-fixture" }, groq: { key: "groq-fixture" },
+      postiz: { key: "postiz-fixture" }, hindsight: { key: "hindsight-fixture" }, groq: { key: "groq-fixture" },
       greenference: { key: "greenference-fixture" }, modelgo: { key: "modelgo-fixture" },
       meta: { key: "meta-fixture" }, deepseek: { key: "deepseek-fixture" },
       xai: { key: "xai-fixture" }, anthropic: { key: "anthropic-fixture" },
@@ -2051,6 +2051,20 @@ describe("credential env preference", () => {
     expect(loadConfig().defaultModelSelection).toEqual(replacement);
     expect(loadConfig().profile).toEqual({ name: "Ada", email: "ada@example.com" });
     expect(loadConfig().instances).toEqual(existing.instances);
+  });
+
+  it("keeps persistent on the global model across template edits until a different effort is chosen", () => {
+    const modelSelection = { instanceId: "codex", model: "astra" };
+    const defaults = { profile: { modelSelection }, memory: {}, skills: [], routines: [] };
+    saveConfig({ newBotDefaults: defaults });
+    const persistent = { ...modelSelection, effort: "persistent" as const };
+    saveConfig({ defaultModelSelection: persistent });
+    expect(loadConfig().newBotDefaults).toEqual(defaults);
+    saveConfig({ newBotDefaults: { ...defaults, profile: { modelSelection, name: "Scout" } } });
+    expect(loadConfig().defaultModelSelection).toEqual(persistent);
+    const high = { ...modelSelection, effort: "high" as const };
+    saveConfig({ newBotDefaults: { ...defaults, profile: { modelSelection: high } } });
+    expect(loadConfig().defaultModelSelection).toEqual(high);
   });
 
   it("rejects oversized default model changes before writing the template", () => {

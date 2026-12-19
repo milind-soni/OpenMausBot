@@ -34,7 +34,7 @@ import { returnMenuFocus, useMenuPress } from "./menu-press";
 import { MENU_LABEL, MENU_ROW, MENU_TRAILING } from "./menu-recipe";
 import { modelMenuKey, modelMenuPointerMove } from "./model-menu-keys";
 import { effortLabel, SIMPLE_POPOVER_WIDTH } from "./ModelPicker";
-import { variantLabel } from "./model-picker-reasoning";
+import { variantLabel, useRefocusAfterPick, variantChoices, variantPills } from "./model-picker-reasoning";
 import { ClaudeAccountSelect, FollowBotModelRow, ModelEngineRail, ModelRow, ModelSearch } from "./ModelPickerFull";
 import { SimpleModelTrigger } from "./ModelPickerTrigger";
 import { InstanceProviderMark } from "./ProviderIcons";
@@ -140,22 +140,23 @@ function PlacedModelPicker({ bot, where, engines, quiet }: { bot: Bot; where: Wh
     const { effort: _effort, ...model } = selection;
     write(effort ? { ...model, effort } : model);
   };
-  const variantOptions = active?.capabilities?.modelVariants
-    ? active.models.options.find((option) => option.id === selection.model)?.variants ?? []
-    : [];
+  const sessions = useStoreSelector(state => state.modelVariantSessions);
+  const session = sessions?.[bot.threadId];
+  const reported = session?.instanceId === bot.modelSelection.instanceId ? { ...session, instanceId: selection.instanceId } : session;
+  const source = { instances: [...engines], modelVariantSessions: reported ? { [bot.threadId]: reported } : {} };
+  const variantOptions = variantChoices(source, selection, bot.threadId)?.options ?? [];
   const missingVariant = selection.variant !== undefined && !variantOptions.some((option) => option.id === selection.variant);
-  const showVariants = Boolean(active?.capabilities?.modelVariants) && (variantOptions.length > 0 || selection.variant !== undefined);
+  const pills = variantPills(source, selection, bot.threadId);
+  const showVariants = Boolean(pills);
+  const refocus = useRefocusAfterPick(menuRef, shown, selection, query);
   const writeVariant = (variant: string | undefined) => {
+    if (variant !== undefined && !variantOptions.some(option => option.id === variant)) return;
+    refocus();
     const { effort: _effort, variant: _variant, ...model } = selection;
     write(variant !== undefined ? { ...model, variant } : model);
   };
-  const thinking: SimpleThinking | null = showVariants ? {
-    variants: variantOptions.map((option) => ({ id: option.id, label: variantLabel(option, active?.driverKind) })),
-    current: selection.variant,
-    hint: selection.variant === undefined ? t("model.variant.none")
-      : !variantOptions.some((option) => option.id === selection.variant) ? t("model.variant.unverifiedChoice", { variant: selection.variant })
-      : undefined,
-    onPick: writeVariant, onReset: () => writeVariant(undefined),
+  const thinking: SimpleThinking | null = pills ? {
+    ...pills, onPick: writeVariant, onReset: () => writeVariant(undefined),
   } : levels.length > 0 ? { levels, current: selection.effort, onPick: writeEffort, onReset: () => writeEffort(undefined) } : null;
 
   const name = modelName(active, selection.model, selection.variant);
@@ -245,8 +246,8 @@ function PlacedModelPicker({ bot, where, engines, quiet }: { bot: Bot; where: Wh
           {showVariants && (
             <label className="flex shrink-0 items-center justify-between gap-3 border-t-[0.5px] border-ink/10 px-3.5 py-[5px]">
               <span className="text-[13px] leading-[18px] text-ink">{t("model.simple.reasoning")}</span>
-              <Select size="sm" variant="quiet" className="max-w-[65%]" aria-label={t("model.variant.label")} value={selection.variant ?? ""}
-                onChange={(event) => writeVariant(variantOptions.find((option) => option.id === event.target.value)?.id)}>
+              <Select key={JSON.stringify(variantOptions.map(option => option.id))} size="sm" variant="quiet" className="max-w-[65%]" aria-label={t("model.variant.label")} value={selection.variant ?? ""}
+                onChange={(event) => writeVariant(event.target.value || undefined)}>
                 <option value="">{t("model.variant.session")}</option>
                 {missingVariant && <option value={selection.variant} disabled>{selection.variant}</option>}
                 {variantOptions.map((option) => <option key={option.id} value={option.id}>{variantLabel(option, active?.driverKind)}</option>)}

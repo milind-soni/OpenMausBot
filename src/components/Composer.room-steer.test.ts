@@ -51,6 +51,7 @@ const render = (group: Group) => {
   flushSync(() => root.render(createElement(Composer, { group, members: [head, member] })));
 };
 const dispatched = () => fixture.dispatch.mock.calls.map(([action]) => (action as { type: string }).type);
+const dispatchedActions = () => fixture.dispatch.mock.calls.map(([action]) => action as Record<string, unknown>);
 
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
@@ -74,6 +75,7 @@ describe("a queued message in a working room", () => {
     expect(container.textContent).not.toContain("Stop and send");
     flushSync(() => steer!.click());
     expect(dispatched()).toContain("steerGroupQueued");
+    expect(dispatchedActions().find((action) => action.type === "steerGroupQueued")).toMatchObject({ force: true });
     expect(dispatched()).not.toContain("interruptGroup");
   });
 
