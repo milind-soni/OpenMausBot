@@ -301,7 +301,7 @@ export function hostedServerName(app: HostedMcpApp, servers: ReadonlyArray<{ nam
 
 export const HOSTED_KEY_HEADER = "Authorization";
 
-type HostedEntry = ServerAddress & { enabled: boolean; auth?: "signed-in" | "needs-sign-in"; headerKeys?: readonly string[] };
+type HostedEntry = ServerAddress & { name?: string; enabled: boolean; auth?: "signed-in" | "needs-sign-in"; headerKeys?: readonly string[] };
 
 function activeEntry(app: HostedApp, server: HostedEntry): boolean {
   return server.enabled && ("key" in app
@@ -309,9 +309,10 @@ function activeEntry(app: HostedApp, server: HostedEntry): boolean {
     : server.auth === "signed-in");
 }
 
-export function hostedEntry<T extends HostedEntry>(app: HostedApp, servers: readonly T[]): T | undefined {
+export function hostedEntry<T extends HostedEntry>(app: HostedApp, servers: readonly T[], signingIn?: string | null): T | undefined {
   const matches = servers.filter(server => hostedMcpApp(server) === app);
-  return matches.find(server => activeEntry(app, server)) ?? matches[0];
+  const pending = signingIn ? matches.find(server => server.name === signingIn) : undefined;
+  return pending ?? matches.find(server => activeEntry(app, server)) ?? matches[0];
 }
 
 /** The one rule for "connected", shared by the cards, the Connected filter and the count: the server is on and signed

@@ -560,7 +560,7 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
 
   /** `suggested`: the partner's second copy, in the Suggested section, which leaves `data-app-tile` to the list's. */
   function renderHostedCard(app: HostedApp, suggested = false) {
-    const server = hostedEntry(app, servers ?? []);
+    const server = hostedEntry(app, servers ?? [], signingIn);
     const connected = Boolean(connections?.[app.id]);
     const result = server && probe[server.name];
     const failed = error || (cardFailure?.id === app.id ? cardFailure.message : null) || (result && !result.ok ? result.error : null);
