@@ -20,8 +20,7 @@ spec:
       schema:
         openAPIV3Schema:
           type: object
-          required:
-            - spec
+          required: [spec]
           properties:
             apiVersion:
               type: string
@@ -31,14 +30,12 @@ spec:
               type: object
             spec:
               type: object
-              required:
-                - image
-                - resources
-                - persistence
+              required: [image, resources]
               properties:
                 image:
                   type: string
                   minLength: 1
+                  pattern: '^[^@]+@sha256:[0-9a-f]{64}$'
                 resources:
                   type: object
                   properties:
@@ -52,63 +49,6 @@ spec:
                         type: string
                 runtimeClassName:
                   type: string
-                persistence:
-                  type: object
-                  required:
-                    - size
-                  properties:
-                    mode:
-                      type: string
-                      enum:
-                        - PVC
-                        - S3
-                      default: PVC
-                    size:
-                      type: string
-                      minLength: 1
-                    storageClassName:
-                      type: string
-                    reclaimPolicy:
-                      type: string
-                      enum:
-                        - Retain
-                        - Delete
-                      default: Retain
-                    s3:
-                      type: object
-                      required:
-                        - bucket
-                        - prefix
-                        - region
-                        - serviceAccountName
-                      properties:
-                        bucket:
-                          type: string
-                          minLength: 1
-                        prefix:
-                          type: string
-                          minLength: 1
-                        region:
-                          type: string
-                          minLength: 1
-                        serviceAccountName:
-                          type: string
-                          minLength: 1
-                        syncIntervalSeconds:
-                          type: integer
-                          minimum: 10
-                          maximum: 3600
-                          default: 300
-                        snapshotRetention:
-                          type: integer
-                          minimum: 1
-                          maximum: 365
-                          default: 3
-                        maxArchiveBytes:
-                          type: integer
-                          minimum: 1048576
-                          maximum: 10737418240
-                          default: 1073741824
             status:
               type: object
               x-kubernetes-preserve-unknown-fields: true

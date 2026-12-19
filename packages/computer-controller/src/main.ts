@@ -1,6 +1,7 @@
 import * as k8s from '@kubernetes/client-node';
 import { Controller } from './controller.js';
 import { LiveK8sClient } from './k8s-client.js';
+import { ProjectController } from './project-controller.js';
 
 function resolveNamespace(): string {
   const raw = process.env.POD_NAMESPACE;
@@ -23,15 +24,21 @@ async function main(): Promise<void> {
     namespace: NAMESPACE,
     resyncIntervalMs: RESYNC_INTERVAL_MS,
   });
+  const projectController = new ProjectController(kc, client, {
+    namespace: NAMESPACE,
+    resyncIntervalMs: RESYNC_INTERVAL_MS,
+    onChange: () => controller.resyncAll(),
+  });
 
   console.log(`[computer-controller] starting (namespace=${NAMESPACE}, resync=${RESYNC_INTERVAL_MS}ms)`);
+  await projectController.start();
   await controller.start();
   console.log('[computer-controller] started');
 
   await new Promise<void>((resolve) => {
     const shutdown = async (): Promise<void> => {
       console.log('[computer-controller] shutting down...');
-      await controller.stop();
+      await Promise.all([controller.stop(), projectController.stop()]);
       console.log('[computer-controller] stopped');
       resolve();
     };
