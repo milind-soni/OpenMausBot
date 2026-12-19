@@ -3,7 +3,7 @@
 // saved value stays on its computer, unless the person sends it to their own Cloud with Also use on My Cloud
 // (login-handoff.ts).
 import { randomBytes, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 
@@ -282,6 +282,7 @@ export class VaultStore {
   private readonly keyFile: string;
   private readonly now: () => number;
   private readonly secretChanged: (id: string) => void;
+  private readonly writeFile: typeof writeFileAtomic;
   private cache: StoreFile | null = null;
   private unreadableWarned = false;
   /** The file that exists but could not be opened, so a save refuses rather than writing over it. */
@@ -289,12 +290,13 @@ export class VaultStore {
   version = 0;
 
   /** `secretChanged`: a saved secret's value or who may use it changed, or it is gone. */
-  constructor(options: { dataDir: string; now?: () => number; secretChanged?: (id: string) => void }) {
+  constructor(options: { dataDir: string; now?: () => number; secretChanged?: (id: string) => void; writeFile?: typeof writeFileAtomic }) {
     this.file = join(options.dataDir, LOGINS_FILE);
     this.memberFile = join(options.dataDir, MEMBER_SECRETS_FILE);
     this.keyFile = join(options.dataDir, LOGINS_KEY_FILE);
     this.now = options.now ?? Date.now;
     this.secretChanged = options.secretChanged ?? (() => {});
+    this.writeFile = options.writeFile ?? writeFileAtomic;
   }
 
   private key(create: boolean): string | null {
@@ -363,10 +365,30 @@ export class VaultStore {
     const ownParsed = memberSecretsSchema.parse({ version: 1, secrets: members });
     const key = this.key(true)!;
     mkdirSync(join(this.file, ".."), { recursive: true });
-    writeFileAtomic(this.file, encryptBrowserState(JSON.stringify(parsed), key), { mode: 0o600 });
-    if (members.length || existsSync(this.memberFile)) writeFileAtomic(this.memberFile, encryptBrowserState(JSON.stringify(ownParsed), key), { mode: 0o600 });
+    const teamBefore = existsSync(this.file) ? readFileSync(this.file) : null;
+    this.writeFile(this.file, encryptBrowserState(JSON.stringify(parsed), key), { mode: 0o600 });
+    if (members.length || existsSync(this.memberFile)) {
+      try {
+        this.writeFile(this.memberFile, encryptBrowserState(JSON.stringify(ownParsed), key), { mode: 0o600 });
+      } catch (error) {
+        this.undoTeamWrite(teamBefore);
+        throw error;
+      }
+    }
     this.cache = { ...parsed, logins: parsed.logins.map(fromDisk), ...(ownParsed.secrets.length ? { secrets: [...parsed.secrets ?? [], ...ownParsed.secrets] } : {}) };
     this.version++;
+  }
+
+  /** The two files are one save: when the second fails, the first goes back, so a restart applies exactly what the live
+   * cache holds (a policy change a person was told failed is not applied later). If it cannot go back, the cache is dropped
+   * and read again, so what runs is what is on disk. */
+  private undoTeamWrite(before: Buffer | null): void {
+    try {
+      if (before) this.writeFile(this.file, before, { mode: 0o600 });
+      else unlinkSync(this.file);
+    } catch {
+      this.cache = null;
+    }
   }
 
   list(): LoginSummary[] {

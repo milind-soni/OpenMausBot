@@ -6,6 +6,7 @@ import { z } from "zod";
 
 import { loginPlace } from "../shared/logins.ts";
 import { addHeldSecretScrubber, HELD_SECRET_MASK, redactSecretsInText } from "../shared/redact.ts";
+import { writeFileAtomic } from "./atomic.ts";
 import { decryptBrowserState, encryptBrowserState } from "./browser-sites.ts";
 import { HeldSecrets, LOGINS_FILE, LOGINS_KEY_FILE, MEMBER_SECRETS_FILE, TEAM_READER, VaultStore, secretForms } from "./vault-store.ts";
 import { redactBotAuthored } from "./message-redaction.ts";
@@ -836,5 +837,49 @@ describe("masked words", () => {
       { id: own.id, source: "vault-secret", name: "Fake member secret", bots: "all", length: "fake-member-entry-secret".length, removable: true },
     ]);
     expect(everyRow.length + memberRows.length).toBe(store.secretValuesFor().length);
+  });
+});
+
+describe("a save that spans the team file and a member's file", () => {
+  const MEMBER = "p_mem0000000000000000000";
+  /** A disk whose member file refuses the next write: the team file is written first, so it has already changed. */
+  const failingMemberDisk = () => {
+    const state = { failMemberWrite: false };
+    const writeFile: typeof writeFileAtomic = (path, data, options) => {
+      if (state.failMemberWrite && String(path).endsWith(MEMBER_SECRETS_FILE)) throw new Error("disk full");
+      writeFileAtomic(path, data, options);
+    };
+    return { state, writeFile };
+  };
+
+  it("keeps the word masked, live and after a restart, when the member file cannot be written", () => {
+    const { state, writeFile } = failingMemberDisk();
+    const store = new VaultStore({ dataDir: dir, writeFile });
+    store.saveSecret({ name: "Fake member secret", value: "fake-member-entry-secret", source: "card", bots: "all", person: MEMBER });
+    const word = store.addMaskedWord({ value: "mock-codename", bots: "all" });
+    state.failMemberWrite = true;
+    expect(() => store.removeMaskedWord(word.id)).toThrow("disk full");
+    expect(store.wordValuesFor()).toEqual(["mock-codename"]);
+    expect(new VaultStore({ dataDir: dir }).wordValuesFor()).toEqual(["mock-codename"]);
+    state.failMemberWrite = false;
+    expect(store.removeMaskedWord(word.id)).toBe(true);
+    expect(new VaultStore({ dataDir: dir }).wordValuesFor()).toEqual([]);
+  });
+
+  it("reads the disk again when the first file cannot be put back", () => {
+    const { state, writeFile } = failingMemberDisk();
+    let teamWrites = 0;
+    const store = new VaultStore({
+      dataDir: dir,
+      writeFile: (path, data, options) => {
+        if (state.failMemberWrite && String(path).endsWith(LOGINS_FILE) && ++teamWrites > 1) throw new Error("disk gone");
+        writeFile(path, data, options);
+      },
+    });
+    store.saveSecret({ name: "Fake member secret", value: "fake-member-entry-secret", source: "card", bots: "all", person: MEMBER });
+    const word = store.addMaskedWord({ value: "mock-codename", bots: "all" });
+    state.failMemberWrite = true;
+    expect(() => store.removeMaskedWord(word.id)).toThrow("disk full");
+    expect(store.wordValuesFor()).toEqual(new VaultStore({ dataDir: dir }).wordValuesFor());
   });
 });
