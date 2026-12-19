@@ -26,7 +26,8 @@ const move = { key: "schedule:a", folder: "Publishing", previous: "" };
 function fixture(dir = workspace(), own = false) {
   const hidden = new Set<string>();
   const bot = (id: string) => !hidden.has(id);
-  const folders = createAutomationFolders({
+  const isLive = vi.fn(() => true);
+  const folders = createAutomationFolders({ isLive,
     dataDir: dir, actorKey: auth => personKey(auth.session), ownServer: () => own ? { admin: first.session.email! } : null,
     visible: () => ({ everything: false, bot, routineShown: () => true }) as unknown as VisibleSet,
     sources: () => ({
@@ -41,8 +42,16 @@ function fixture(dir = workspace(), own = false) {
     } as unknown as RouteContext);
     return json.mock.calls[0]?.slice(1);
   };
-  return { folders, call, hidden };
+  return { folders, call, hidden, isLive };
 }
+
+it("rejects a move if the session ends during the body read", async () => {
+  const dir = workspace();
+  const { call, isLive } = fixture(dir);
+  isLive.mockReturnValueOnce(true).mockReturnValue(false);
+  expect(await call(first, move)).toEqual([403, {}]);
+  expect(await fixture(dir).call(first)).toEqual([200, { folders: {} }]);
+});
 
 it("syncs private folders across devices and restarts without sharing with other people or workspaces", async () => {
   const dir = workspace();

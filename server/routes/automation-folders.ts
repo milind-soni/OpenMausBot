@@ -10,6 +10,7 @@ import { PASS, type RouteHandler } from "./pass.ts";
 type Item = { id: string; botId: string };
 interface Dependencies {
   dataDir: string;
+  isLive(id: string): boolean;
   actorKey(auth: Extract<RequestAuth, { kind: "session" }>): string;
   ownServer(): OwnServer;
   visible(auth: RequestAuth): VisibleSet;
@@ -30,7 +31,7 @@ export function createAutomationFolders(deps: Dependencies) {
     const own = deps.ownServer();
     const owner = () => own?.admin ? personKey({ id: "", email: own.admin }) : "local-owner";
     if (auth.kind === "loopback") return auth.desktopViewer && !auth.trust && own ? owner() : null;
-    if (auth.session.token || auth.via === "ticket") return null;
+    if (!deps.isLive(auth.session.id) || auth.session.token || auth.via === "ticket") return null;
     if (own && auth.scopes.includes("admin") && !auth.session.email && !auth.session.teamRole && !auth.session.owner) return owner();
     return deps.actorKey(auth);
   }
