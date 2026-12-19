@@ -1,5 +1,7 @@
 {
   "routines.eventSchedule": "On event",
+  "botPanel.jobs.title": "Unfinished jobs",
+  "botPanel.jobs.prompt": "Continue where you left off.",
   "connectedWorkspaces.localTitle": "Environments on this computer",
   "connectedWorkspaces.missing": "missing",
   "connectedWorkspaces.current": "Current",

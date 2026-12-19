@@ -1,6 +1,8 @@
 {
   "native.voice.missing": "Đã dừng đọc chính tả. Bật chế độ nâng cao trong Cài đặt. Sau đó mở cài đặt giọng nói để chọn bộ nhận dạng khác.",
   "settings.voice.external": "{engine} (thư mục đã liên kết)",
+  "botPanel.jobs.title": "Việc chưa xong",
+  "botPanel.jobs.prompt": "Tiếp tục từ chỗ bạn đã dừng.",
   "grokMove.connector.title": "MausBot MCP",
   "chat.draftBlock.title": "Bản nháp",
   "chat.draftBlock.edited": "Đã sửa",
