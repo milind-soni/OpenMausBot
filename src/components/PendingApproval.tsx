@@ -243,7 +243,7 @@ export const PendingApprovalPanel = memo(function PendingApprovalPanel({
           <Send size={13} aria-hidden="true" className="shrink-0" />
           <span className="min-w-0 break-words" title={appTool ? undefined : heldNote}>{appTool
             ? t(outbound.opaque ? "approval.alwaysCode" : "approval.alwaysFile", { tool: appTool })
-            : t("approval.compact.maySend")}</span>
+            : t(pending.heldCode === "approval.held.fileLink" ? "approval.fileOnce" : "approval.compact.maySend")}</span>
         </p>
       ) : (
         <p className="mt-2 flex items-start gap-1.5 text-[13px] leading-[18px] text-warning">

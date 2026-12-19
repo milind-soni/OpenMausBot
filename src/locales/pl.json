@@ -979,6 +979,7 @@
   "approval.action.alwaysAllow": "Zawsze zezwalaj",
   "approval.action.alwaysAllowForBot": "Zawsze zezwalaj temu botowi",
   "approval.alwaysFile": "Stała zgoda na {tool} pozwoli botowi uzyskać publiczne linki także do innych plików.",
+  "approval.fileOnce": "Każdy, kto ma link, może otworzyć plik. Można zapamiętać tylko prośby używające jednego narzędzia pobierania w prywatnym czacie poza procedurą.",
   "approval.alwaysCode": "Stała zgoda na {tool} pozwoli botowi uruchamiać także inny kod, który może zmieniać Twoje aplikacje.",
   "approval.action.allowSession": "Zezwól w tej sesji",
   "approval.action.alwaysAllowSessionHint": "Dostawca przestaje pytać o tę akcję do końca sesji",

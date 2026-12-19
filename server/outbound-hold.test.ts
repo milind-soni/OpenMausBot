@@ -475,6 +475,7 @@ describe("Full access with no sending rule of its own", () => {
         expect(held.notified).toEqual([]);
       }
     }
+    expect(UNATTENDED_CANNOT_FETCH).toContain("Saved approvals");
     expect(UNATTENDED_CANNOT_FETCH).not.toMatch(/\bsend/i);
 
     // A send in the same unattended run still follows the bot's sending rule: it does not fetch a file or run code.
