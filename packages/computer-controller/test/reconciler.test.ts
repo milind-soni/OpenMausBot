@@ -65,6 +65,21 @@ describe('Computer Pod and Service lifecycle', () => {
     expect(pod.digest).toMatch(/^[0-9a-f]{64}$/);
   });
 
+  it('creates a per-Computer activity identity scoped to its status resource', () => {
+    const result = reconcile(makeObservedState({ activityIdentity: { exists: false } }));
+    expect(result.actions.map((action) => action.kind)).toEqual(['create-activity-identity', 'create-service', 'create-pod', 'patch-status']);
+    const identity = result.actions.find((action) => action.kind === 'create-activity-identity');
+    expect(identity).toMatchObject({
+      identity: {
+        serviceAccountName: 'computer-activity-computer-uid-1',
+        roleName: 'computer-activity-computer-uid-1',
+        roleBindingName: 'computer-activity-computer-uid-1',
+        computerName: 'computer-one',
+      },
+    });
+    expect(podSpecFor(makeObservedState({ activityIdentity: { exists: false } })).activityServiceAccountName).toBe('computer-activity-computer-uid-1');
+  });
+
   it('stops only the Pod and retains Service and Project storage', () => {
     const computer = makeComputer({ spec: { ...makeComputer().spec!, desiredState: 'Stopped' } });
     const result = reconcile(makeObservedState({ computer, pod: ownedPod(), service: ownedService() }));

@@ -265,13 +265,13 @@ the harness service account. Separate legacy and Project paths preserve bot
 Computer create/stop/update and computer-controller finalizer reconciliation;
 unlabelled Project-shaped objects are denied. Project identity fields and
 legacy persistence are immutable. The API Role has no Pod, PVC, Secret, or exec
-rights. The combined controller dispatches legacy bot Computers to the retained PVC/S3
-reconciler and Project Computers to the Project reconciler. Project Computers
-never mutate Project storage, and the controller Role has no PVC delete
-permission. Authenticated Project creation and gateway requests write
-`status.lastActivityAt`; only the controller performs the 60-minute idle stop.
-Project Pods use a dedicated service account that can patch only Computer
-status. Entra group overage claims
+rights. Separate Project and legacy Deployments dispatch to their respective
+reconcilers. Only the isolated legacy Role can delete a legacy Delete-policy
+PVC; the Project Role has no PVC delete permission. Authenticated Project
+creation and gateway requests write `status.lastActivityAt`; only the Project
+controller performs the 60-minute idle stop. Each Project Pod uses its own
+service account bound with `resourceNames` to only that Computer's status.
+Entra group overage claims
 are not resolved through Microsoft Graph, so a session
 without the Project's group ID cannot create a Computer; sign in again after
 membership changes.

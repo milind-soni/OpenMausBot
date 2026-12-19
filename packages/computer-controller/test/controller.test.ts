@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { isProjectComputer, readPodOrAbsent, readProjectPvcOrAbsent } from '../src/controller.js';
+import { controllerHandlesComputer, isProjectComputer, readPodOrAbsent, readProjectPvcOrAbsent } from '../src/controller.js';
 
 it('keeps legacy bot Computers on the legacy reconciler when Project support is enabled', () => {
   expect(isProjectComputer({
@@ -12,6 +12,12 @@ it('keeps legacy bot Computers on the legacy reconciler when Project support is 
     },
   })).toBe(false);
   expect(isProjectComputer({ metadata: { labels: { 'mausbot.io/project-workspace': 'true' } } })).toBe(true);
+  const legacy = {};
+  const project = { metadata: { labels: { 'mausbot.io/project-workspace': 'true' } } };
+  expect(controllerHandlesComputer('project', legacy)).toBe(false);
+  expect(controllerHandlesComputer('legacy', legacy)).toBe(true);
+  expect(controllerHandlesComputer('project', project)).toBe(true);
+  expect(controllerHandlesComputer('legacy', project)).toBe(false);
 });
 
 it('reads Pod digest and complete owner references for fail-closed reconciliation', async () => {

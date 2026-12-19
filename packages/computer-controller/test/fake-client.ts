@@ -1,4 +1,4 @@
-import type { K8sClient, PodSpec, ServiceSpec } from '../src/reconciler.js';
+import type { ActivityIdentitySpec, K8sClient, PodSpec, ServiceSpec } from '../src/reconciler.js';
 import type { ProjectK8sClient, ProjectOwnerRefSpec, ProjectPvcSpec } from '../src/project-reconciler.js';
 import type { ProjectStatus } from '../src/types.js';
 import type { LegacyK8sClient, LegacyPodSpec, LegacyPvcSpec } from '../src/legacy-reconciler.js';
@@ -25,6 +25,7 @@ export class FakeK8sClient implements K8sClient, LegacyK8sClient, ProjectK8sClie
   projectStatuses: unknown[] = [];
   finalizers = new Map<string, string[]>();
   stoppedComputers: string[] = [];
+  activityIdentities: ActivityIdentitySpec[] = [];
   calls: CallRecord[] = [];
 
   private key(namespace: string, name: string): string {
@@ -45,6 +46,11 @@ export class FakeK8sClient implements K8sClient, LegacyK8sClient, ProjectK8sClie
     this.calls.push({ kind: 'detach-pvc-owner-ref', name });
     const pvc = this.pvcs.get(this.key(namespace, name));
     if (pvc?.ownerRef?.uid === ownerRef.uid) pvc.ownerRef = undefined;
+  }
+
+  async createActivityIdentity(spec: ActivityIdentitySpec): Promise<void> {
+    this.calls.push({ kind: 'create-activity-identity', name: spec.serviceAccountName });
+    this.activityIdentities.push(structuredClone(spec));
   }
 
   async createService(spec: ServiceSpec): Promise<void> {

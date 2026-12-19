@@ -581,7 +581,7 @@ const projectEnv = Object.fromEntries(projectHarness.env.map((e) => [e.name, e.v
 assert(projectEnv.OMB_PROJECT_WORKSPACES_ENABLED === "true", "Project workspace API is enabled");
 assert(projectEnv.OMB_PROJECT_API_SERVICE_ACCOUNT.endsWith("-computer-provider"), "Admission pins the API service account");
 assert(projectEnv.OMB_PROJECT_CONTROLLER_SERVICE_ACCOUNT === "system:serviceaccount:default:computer-controller", "Admission pins the combined Project reconciliation controller");
-assert(projectEnv.OMB_LEGACY_CONTROLLER_SERVICE_ACCOUNT === "system:serviceaccount:default:computer-controller", "Admission authorizes legacy reconciliation separately");
+assert(projectEnv.OMB_LEGACY_CONTROLLER_SERVICE_ACCOUNT === "system:serviceaccount:default:legacy-computer-controller", "Admission pins the isolated legacy controller");
 assert(projectEnv.OMB_FORGEJO_ORIGIN === "https://forgejo.example.com", "Forgejo origin is explicit");
 assert(projectEnv.OMB_FORGEJO_WORKSPACE_ROOT === "/var/lib/openmausbot/project", "Forgejo uses the Project volume mount");
 assert(projectHarness.env.find((e) => e.name === "OMB_FORGEJO_SERVICE_TOKEN").valueFrom.secretKeyRef.name === "forgejo-admin", "Forgejo administration token comes from an external Secret");
@@ -842,13 +842,14 @@ assert(kustomization.kind === "Kustomization", "kustomization kind");
 assert(kustomization.namespace === "omb-computer-fixture", "kustomization namespace = omb-computer-fixture");
 
 const resources = kustomization.resources || [];
-assert(resources.length === 7, "kustomization has exactly 7 resources");
+assert(resources.length === 8, "kustomization has exactly 8 resources");
 assert(resources.some((r) => r.endsWith("service_account.yaml")), "includes service_account.yaml");
 assert(resources.some((r) => r.endsWith("role.yaml")), "includes role.yaml");
 assert(resources.some((r) => r.endsWith("role_binding.yaml")), "includes role_binding.yaml");
-assert(resources.some((r) => r.endsWith("project_activity_service_account.yaml")), "includes Project activity service account");
-assert(resources.some((r) => r.endsWith("project_activity_role.yaml")), "includes Project activity Role");
-assert(resources.some((r) => r.endsWith("project_activity_role_binding.yaml")), "includes Project activity RoleBinding");
+assert(resources.some((r) => r.endsWith("legacy_service_account.yaml")), "includes isolated legacy service account");
+assert(resources.some((r) => r.endsWith("legacy_role.yaml")), "includes isolated legacy Role");
+assert(resources.some((r) => r.endsWith("legacy_role_binding.yaml")), "includes isolated legacy RoleBinding");
+assert(resources.some((r) => r.endsWith("legacy_deployment.yaml")), "includes isolated legacy Deployment");
 assert(resources.some((r) => r.endsWith("deployment.yaml")), "includes deployment.yaml");
 assert(!resources.some((r) => r.includes("computerclasses")), "does NOT include CRDs");
 assert(!resources.some((r) => r.includes("computers")), "does NOT include Computer CRDs");

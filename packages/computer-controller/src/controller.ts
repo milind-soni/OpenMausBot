@@ -27,6 +27,7 @@ export type ControllerClient = K8sClient & LegacyK8sClient;
 export interface ControllerOptions {
   namespace: string;
   resyncIntervalMs: number;
+  mode?: 'project' | 'legacy';
 }
 
 export class Controller {
@@ -34,6 +35,7 @@ export class Controller {
   private client: ControllerClient;
   private namespace: string;
   private resyncIntervalMs: number;
+  private mode: 'project' | 'legacy';
   private computerInformer?: k8s.Informer<Computer> & k8s.ObjectCache<Computer>;
   private classInformer?: k8s.Informer<ComputerClass> & k8s.ObjectCache<ComputerClass>;
   private queue = new Map<string, (() => void)[]>();
@@ -46,6 +48,7 @@ export class Controller {
     this.client = client;
     this.namespace = opts.namespace;
     this.resyncIntervalMs = opts.resyncIntervalMs;
+    this.mode = opts.mode ?? 'project';
   }
 
   async start(): Promise<void> {
@@ -123,6 +126,7 @@ export class Controller {
     const [namespace, name] = key.split('/');
     const computer = this.computerInformer?.get(name, namespace) as Computer | undefined;
     if (!computer) return;
+    if (!controllerHandlesComputer(this.mode, computer)) return;
     const classRef = computer.spec?.classRef ?? '';
     const computerClass = this.classInformer?.get(classRef, namespace) as ComputerClass | undefined;
     const customObjects = this.kc.makeApiClient(k8s.CustomObjectsApi);
@@ -131,14 +135,18 @@ export class Controller {
       ? await readProjectOrAbsent(customObjects, computer.spec?.projectRef ?? '', namespace)
       : null;
     const core = this.kc.makeApiClient(k8s.CoreV1Api);
+    const rbac = this.kc.makeApiClient(k8s.RbacAuthorizationV1Api);
     const uid = computer.metadata?.uid ?? '';
     const childName = `computer-${uid}`;
-    const [pod, service, projectPvc, legacyPvc] = await Promise.all([
+    const [pod, service, projectPvc, legacyPvc, activityIdentity] = await Promise.all([
       readPodOrAbsent(core, childName, namespace),
       readServiceOrAbsent(core, childName, namespace),
       project ? readProjectPvcOrAbsent(core, projectPvcName(project), namespace) : Promise.resolve({ exists: false }),
       !projectComputer && computer.spec?.persistence?.claimName
         ? readLegacyPvcOrAbsent(core, computer.spec.persistence.claimName, namespace, uid)
+        : Promise.resolve({ exists: false }),
+      projectComputer
+        ? readActivityIdentity(core, rbac, `computer-activity-${uid}`, namespace)
         : Promise.resolve({ exists: false }),
     ]);
     const result = projectComputer
@@ -147,6 +155,7 @@ export class Controller {
         computerClass: computerClass ?? null,
         project,
         projectPvc,
+        activityIdentity,
         peers: this.computerInformer?.list(namespace) ?? [],
         pod,
         service,
@@ -165,6 +174,7 @@ export class Controller {
     const name = computer.metadata?.name ?? '';
     const childName = `computer-${uid}`;
     switch (action.kind) {
+      case 'create-activity-identity': await this.client.createActivityIdentity(action.identity); break;
       case 'create-service': await this.client.createService(action.service); break;
       case 'create-pod': await this.client.createPod(action.pod); break;
       case 'delete-pod': await this.client.deletePod(childName, namespace); break;
@@ -246,6 +256,25 @@ export async function readPodOrAbsent(core: k8s.CoreV1Api, name: string, namespa
   }
 }
 
+async function readActivityIdentity(
+  core: k8s.CoreV1Api,
+  rbac: k8s.RbacAuthorizationV1Api,
+  name: string,
+  namespace: string,
+): Promise<{ exists: boolean }> {
+  try {
+    await Promise.all([
+      core.readNamespacedServiceAccount({ name, namespace }),
+      rbac.readNamespacedRole({ name, namespace }),
+      rbac.readNamespacedRoleBinding({ name, namespace }),
+    ]);
+    return { exists: true };
+  } catch (err: unknown) {
+    if (is404Error(err)) return { exists: false };
+    throw err;
+  }
+}
+
 function s3Env(pod: k8s.V1Pod, name: string): string | undefined {
   return pod.spec?.containers[0]?.env?.find((value) => value.name === name)?.value;
 }
@@ -253,6 +282,10 @@ function s3Env(pod: k8s.V1Pod, name: string): string | undefined {
 function numberS3Env(pod: k8s.V1Pod, name: string): number | undefined {
   const value = s3Env(pod, name);
   return value === undefined ? undefined : Number(value);
+}
+
+export function controllerHandlesComputer(mode: 'project' | 'legacy', computer: Computer): boolean {
+  return mode === 'project' ? isProjectComputer(computer) : !isProjectComputer(computer);
 }
 
 export function isProjectComputer(computer: Computer): boolean {

@@ -25,6 +25,7 @@ import { projectPvcName, type ObservedProjectPvc } from './project-reconciler.js
 import { computerIdentity, sameIdentity, validateComputerSpec } from './validation.js';
 
 export interface K8sClient {
+  createActivityIdentity(spec: ActivityIdentitySpec): Promise<void>;
   createService(spec: ServiceSpec): Promise<void>;
   createPod(spec: PodSpec): Promise<void>;
   deletePod(name: string, namespace: string): Promise<void>;
@@ -36,6 +37,7 @@ export interface K8sClient {
 }
 
 export type Action =
+  | { kind: 'create-activity-identity'; identity: ActivityIdentitySpec }
   | { kind: 'create-service'; service: ServiceSpec }
   | { kind: 'create-pod'; pod: PodSpec }
   | { kind: 'delete-pod' }
@@ -44,6 +46,15 @@ export type Action =
   | { kind: 'patch-status'; status: ComputerStatus }
   | { kind: 'add-finalizer' }
   | { kind: 'remove-finalizer' };
+
+export interface ActivityIdentitySpec {
+  serviceAccountName: string;
+  roleName: string;
+  roleBindingName: string;
+  computerName: string;
+  namespace: string;
+  ownerRef: OwnerRefSpec;
+}
 
 export interface ServiceSpec {
   name: string;
@@ -68,6 +79,7 @@ export interface PodSpec {
   labels: Record<string, string>;
   ownerRef: OwnerRefSpec;
   gatewayTokenHash: string;
+  activityServiceAccountName: string;
 }
 
 export interface OwnerRefSpec {
@@ -98,6 +110,7 @@ export interface ObservedState {
   computerClass: ComputerClass | null;
   project: Project | null;
   projectPvc: ObservedProjectPvc;
+  activityIdentity?: { exists: boolean };
   peers: readonly Computer[];
   pod: ObservedChildPod;
   service: ObservedChildService;
@@ -166,6 +179,10 @@ function commonLabels(uid: string): Record<string, string> {
     [PART_OF_LABEL]: PART_OF_VALUE,
     [COMPUTER_UID_LABEL]: uid,
   };
+}
+
+function activityIdentityName(uid: string): string {
+  return `computer-activity-${uid}`;
 }
 
 function ownerRef(computer: Computer): OwnerRefSpec {
@@ -245,6 +262,7 @@ function desiredPodSpec(computer: Computer, computerClass: ComputerClass, projec
     labels: commonLabels(uid),
     ownerRef: ownerRef(computer),
     gatewayTokenHash: spec.gatewayTokenHash,
+    activityServiceAccountName: activityIdentityName(uid),
   } as const;
   const digestInput = {
     image: base.image,
@@ -257,6 +275,7 @@ function desiredPodSpec(computer: Computer, computerClass: ComputerClass, projec
     worktreeMountPath: base.worktreeMountPath,
     gatewayTokenHash: base.gatewayTokenHash,
     activityReporter: true,
+    activityServiceAccountName: base.activityServiceAccountName,
   };
   return {
     ...base,
@@ -426,6 +445,19 @@ export function reconcile(state: ObservedState): ReconcileResult {
 
   const name = childName(uid);
   const labels = commonLabels(uid);
+  if (state.activityIdentity && !state.activityIdentity.exists) {
+    actions.push({
+      kind: 'create-activity-identity',
+      identity: {
+        serviceAccountName: activityIdentityName(uid),
+        roleName: activityIdentityName(uid),
+        roleBindingName: activityIdentityName(uid),
+        computerName: computer.metadata?.name ?? '',
+        namespace,
+        ownerRef: ownerRef(computer),
+      },
+    });
+  }
   if (!state.service.exists) {
     actions.push({
       kind: 'create-service',

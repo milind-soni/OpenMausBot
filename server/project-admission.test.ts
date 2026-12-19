@@ -8,7 +8,7 @@ const OPTIONS = {
   classRef: "project-fixed",
   apiServiceAccount: "system:serviceaccount:mausbot:mausbot-computer-provider",
   controllerServiceAccount: "system:serviceaccount:mausbot:project-controller",
-  legacyControllerServiceAccount: "system:serviceaccount:mausbot:computer-controller",
+  legacyControllerServiceAccount: "system:serviceaccount:mausbot:legacy-computer-controller",
 };
 const USER = "p_aaaaaaaaaaaaaaaaaaaaaa";
 

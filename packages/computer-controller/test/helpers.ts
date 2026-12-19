@@ -121,6 +121,7 @@ export function makeObservedState(overrides?: Partial<ObservedState>): ObservedS
     computerClass: makeClass(),
     project: makeProject(),
     projectPvc: boundProjectPvc(),
+    activityIdentity: { exists: true },
     peers: [],
     pod: { exists: false },
     service: { exists: false },

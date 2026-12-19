@@ -11,6 +11,7 @@ function fixture() {
     patchNamespacedPersistentVolumeClaim: vi.fn(async (_arg: any) => ({})),
     createNamespacedPod: vi.fn(async (_arg: any) => ({})),
     createNamespacedService: vi.fn(async () => ({})),
+    createNamespacedServiceAccount: vi.fn(async (_arg: any) => ({})),
     deleteNamespacedPod: vi.fn(async () => ({})),
     deleteNamespacedService: vi.fn(async () => ({})),
   };
@@ -19,9 +20,13 @@ function fixture() {
     patchNamespacedCustomObject: vi.fn(async (_arg: any) => ({})),
     patchNamespacedCustomObjectStatus: vi.fn(async () => ({})),
   };
+  const rbac = {
+    createNamespacedRole: vi.fn(async (_arg: any) => ({})),
+    createNamespacedRoleBinding: vi.fn(async (_arg: any) => ({})),
+  };
   let calls = 0;
-  const kc = { makeApiClient: vi.fn(() => (++calls === 1 ? core : custom)) };
-  return { core, custom, client: new LiveK8sClient(kc as never, 'test-ns') };
+  const kc = { makeApiClient: vi.fn(() => (++calls === 1 ? core : calls === 2 ? custom : rbac)) };
+  return { core, custom, rbac, client: new LiveK8sClient(kc as never, 'test-ns') };
 }
 
 const projectPvc: ProjectPvcSpec = {
@@ -51,6 +56,7 @@ const pod: PodSpec = {
     apiVersion: 'mausbot.io/v1alpha1', kind: 'Computer', name: 'computer-one', uid: 'computer-uid-1', controller: true, blockOwnerDeletion: true,
   },
   gatewayTokenHash: 'abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789',
+  activityServiceAccountName: 'computer-activity-computer-uid-1',
 };
 
 describe('LiveK8sClient Project and Pod mapping', () => {
@@ -82,11 +88,34 @@ describe('LiveK8sClient Project and Pod mapping', () => {
     ]);
     expect(body.spec.containers[0].volumeMounts.every((mount: { subPath?: string }) => mount.subPath)).toBe(true);
     expect(body.spec.automountServiceAccountToken).toBe(true);
-    expect(body.spec.serviceAccountName).toBe('project-computer-activity');
+    expect(body.spec.serviceAccountName).toBe('computer-activity-computer-uid-1');
     expect(body.spec.containers[0].env).toEqual(expect.arrayContaining([
       { name: 'OMB_PROJECT_COMPUTER_NAME', value: 'computer-one' },
       { name: 'OMB_PROJECT_COMPUTER_NAMESPACE', value: 'test-ns' },
     ]));
+  });
+
+  it('binds each activity ServiceAccount to only its own Computer status', async () => {
+    const { core, rbac, client } = fixture();
+    await client.createActivityIdentity({
+      serviceAccountName: 'computer-activity-uid',
+      roleName: 'computer-activity-uid',
+      roleBindingName: 'computer-activity-uid',
+      computerName: 'computer-one',
+      namespace: 'test-ns',
+      ownerRef: pod.ownerRef,
+    });
+    expect(core.createNamespacedServiceAccount.mock.calls[0][0].body.metadata.name).toBe('computer-activity-uid');
+    expect(rbac.createNamespacedRole.mock.calls[0][0].body.rules).toEqual([{
+      apiGroups: ['mausbot.io'], resources: ['computers/status'], resourceNames: ['computer-one'], verbs: ['patch'],
+    }]);
+    expect(rbac.createNamespacedRoleBinding.mock.calls[0][0].body.subjects).toEqual([
+      { kind: 'ServiceAccount', name: 'computer-activity-uid', namespace: 'test-ns' },
+    ]);
+    const rules = rbac.createNamespacedRole.mock.calls[0][0].body.rules as Array<{ resources: string[]; verbs: string[]; resourceNames?: string[] }>;
+    const allows = (name: string) => rules.some(rule => rule.resources.includes('computers/status') && rule.verbs.includes('patch') && rule.resourceNames?.includes(name));
+    expect(allows('computer-one')).toBe(true);
+    expect(allows('computer-two-second-user')).toBe(false);
   });
 
   it('uses separate Project and Computer finalizers and idle stop patches', async () => {

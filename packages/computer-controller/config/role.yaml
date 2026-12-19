@@ -86,6 +86,21 @@ rules:
       - watch
       - create
       - patch
+  - apiGroups:
+      - ""
+    resources:
+      - serviceaccounts
+    verbs:
+      - get
+      - create
+  - apiGroups:
+      - rbac.authorization.k8s.io
+    resources:
+      - roles
+      - rolebindings
+    verbs:
+      - get
+      - create
   # Networking
   - apiGroups:
       - networking.k8s.io

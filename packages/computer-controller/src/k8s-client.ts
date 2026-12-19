@@ -1,5 +1,6 @@
 import * as k8s from '@kubernetes/client-node';
 import {
+  type ActivityIdentitySpec,
   type K8sClient,
   type OwnerRefSpec,
   type PodSpec,
@@ -20,10 +21,49 @@ import { POD_SPEC_DIGEST_ANNOTATION, PROJECT_FINALIZER, type ProjectStatus } fro
 export class LiveK8sClient implements K8sClient, LegacyK8sClient, ProjectK8sClient {
   private core: k8s.CoreV1Api;
   private customObjects: k8s.CustomObjectsApi;
+  private rbac: k8s.RbacAuthorizationV1Api;
 
   constructor(kc: k8s.KubeConfig, _namespace: string) {
     this.core = kc.makeApiClient(k8s.CoreV1Api);
     this.customObjects = kc.makeApiClient(k8s.CustomObjectsApi);
+    this.rbac = kc.makeApiClient(k8s.RbacAuthorizationV1Api);
+  }
+
+  async createActivityIdentity(spec: ActivityIdentitySpec): Promise<void> {
+    const metadata = {
+      name: spec.serviceAccountName,
+      namespace: spec.namespace,
+      labels: { 'mausbot.io/computer-activity': spec.computerName },
+      ownerReferences: [toOwnerRef(spec.ownerRef)],
+    };
+    await ignoreConflict(this.core.createNamespacedServiceAccount({
+      namespace: spec.namespace,
+      body: { apiVersion: 'v1', kind: 'ServiceAccount', metadata, automountServiceAccountToken: false },
+    }));
+    await ignoreConflict(this.rbac.createNamespacedRole({
+      namespace: spec.namespace,
+      body: {
+        apiVersion: 'rbac.authorization.k8s.io/v1',
+        kind: 'Role',
+        metadata: { ...metadata, name: spec.roleName },
+        rules: [{
+          apiGroups: ['mausbot.io'],
+          resources: ['computers/status'],
+          resourceNames: [spec.computerName],
+          verbs: ['patch'],
+        }],
+      },
+    }));
+    await ignoreConflict(this.rbac.createNamespacedRoleBinding({
+      namespace: spec.namespace,
+      body: {
+        apiVersion: 'rbac.authorization.k8s.io/v1',
+        kind: 'RoleBinding',
+        metadata: { ...metadata, name: spec.roleBindingName },
+        subjects: [{ kind: 'ServiceAccount', name: spec.serviceAccountName, namespace: spec.namespace }],
+        roleRef: { apiGroup: 'rbac.authorization.k8s.io', kind: 'Role', name: spec.roleName },
+      },
+    }));
   }
 
   async createProjectPvc(spec: ProjectPvcSpec): Promise<void> {
@@ -99,7 +139,7 @@ export class LiveK8sClient implements K8sClient, LegacyK8sClient, ProjectK8sClie
         },
         spec: {
           restartPolicy: 'Always',
-          serviceAccountName: 'project-computer-activity',
+          serviceAccountName: spec.activityServiceAccountName,
           automountServiceAccountToken: true,
           containers: [{
             name: 'desktop',
@@ -317,6 +357,15 @@ export class LiveK8sClient implements K8sClient, LegacyK8sClient, ProjectK8sClie
       group: 'mausbot.io', version: 'v1alpha1', namespace, plural, name,
       body: [{ op: 'add', path: '/metadata/finalizers', value: filtered }],
     });
+  }
+}
+
+async function ignoreConflict(operation: Promise<unknown>): Promise<void> {
+  try {
+    await operation;
+  } catch (error) {
+    const value = error as { code?: number; statusCode?: number };
+    if ((value.code ?? value.statusCode) !== 409) throw error;
   }
 }
 
