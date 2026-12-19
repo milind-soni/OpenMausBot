@@ -342,6 +342,9 @@ export interface WireBot extends DefaultBotFields, BotAccessFields {
   xResearch?: boolean; /** Team Cloud: an admin let it change the team's shared files from any chat. Absent: it reads them only. */ teamFilesEdit?: boolean;
   /** Whether this bot uses native memory. Absent/true = enabled. */
   memoryEnabled?: boolean;
+  /** Optional shell command run before each turn with the person's message on stdin; its
+   * trimmed stdout is added in front of the message (empty or failed = nothing added). */
+  contextCommand?: string;
   /** Built-in tool groups turned off for this bot (shared/tool-groups.ts). Absent or empty: all on. */
   toolsOff?: ToolGroup[];
   /** Queue direct-chat messages behind outstanding delegated work. */
