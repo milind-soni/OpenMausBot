@@ -23,13 +23,16 @@ class FakeSocket extends EventTarget {
   readyState = 0;
   binaryType = "";
   readonly sent: Array<Record<string, unknown>> = [];
+  /** How often the panel asked for the extension list, which it does whenever it holds the browser. */
+  listed = 0;
   constructor(readonly url: string) {
     super();
     FakeSocket.instances.push(this);
   }
   send(value: string) {
     const message = JSON.parse(value) as Record<string, unknown>;
-    if (message.type !== "ack") this.sent.push(message);
+    if (message.type === "extensions") this.listed += 1;
+    else if (message.type !== "ack") this.sent.push(message);
   }
   close() { this.readyState = 3; }
   open() { this.readyState = 1; this.dispatchEvent(new Event("open")); }
@@ -398,6 +401,31 @@ describe("what the person does in the panel", () => {
     expect(socket.sent).toContainEqual({ type: "zoom", factor: 1.1 });
     await act(async () => socket.message({ type: "viewport", width: 1455, height: 909, zoom: 1.1, setting: { mode: "fill" } }));
     expect(host.textContent).toContain("110%");
+  });
+
+  it("asks for the extensions once it holds the browser, shows the pinned ones' icons, and opens a popup from its icon", async () => {
+    const socket = await streaming("agent");
+    expect(socket.listed).toBe(0);
+    await act(async () => socket.control("you"));
+    await flush();
+    expect(socket.listed).toBe(1);
+    const id = "a".repeat(32);
+    await act(async () => socket.message({ type: "extensions", extensions: [{ id, name: "Vault", pinned: true }, { id: "b".repeat(32), name: "Notes" }] }));
+    expect(host.querySelector('[aria-label="Pinned extensions"]')!.textContent).toBe("V");
+    await act(async () => button("Vault").click());
+    expect(socket.sent.at(-1)).toEqual({ type: "openExtension", id, popup: true });
+    await act(async () => button("Pin Notes to the toolbar").click());
+    expect(socket.sent.at(-1)).toEqual({ type: "pinExtension", id: "b".repeat(32), pinned: true });
+    await act(async () => button("Unpin Vault from the toolbar").click());
+    expect(socket.sent.at(-1)).toEqual({ type: "pinExtension", id, pinned: false });
+  });
+
+  it("hides the pinned extensions' icons once another holds the browser", async () => {
+    const socket = await streaming("you");
+    await act(async () => socket.message({ type: "extensions", extensions: [{ id: "a".repeat(32), name: "Vault", pinned: true }] }));
+    expect(host.querySelector('[aria-label="Pinned extensions"]')).not.toBeNull();
+    await act(async () => socket.control("agent"));
+    expect(host.querySelector('[aria-label="Pinned extensions"]')).toBeNull();
   });
 
   it("takes the browser for a sign-in and opens its page on a blank tab", async () => {

@@ -111,7 +111,7 @@ export class ProfileControl<T extends ControlledTab = ControlledTab> {
 
   /** A tab that opens while a person holds the browser is theirs too. */
   adopt(tab: ControlledTab): void {
-    if (this.owner !== null) void tab.control.take(this.owner).catch(() => undefined);
+    if (this.owner !== null && !this.releasing && !this.closing) void tab.control.take(this.owner).catch(() => undefined);
   }
 
   /**

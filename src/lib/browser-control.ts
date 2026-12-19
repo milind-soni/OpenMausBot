@@ -28,7 +28,8 @@ const TAKE_TIMEOUT_MS = 20_000;
 const FLUSH_BATCH = 16;
 const MODIFIER_KEYS = new Set(["Alt", "Control", "Meta", "Shift"]);
 const DISCRETE_KEYS = new Set(["Backspace", "Enter", "Tab", "Escape", "Delete", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"]);
-const COMMANDS = new Set<PreviewStreamInput["type"]>(["navigate", "history", "reload", "tabSelect", "tabNew", "tabClose"]);
+// Opening or pinning an extension is a toolbar action too, so it renews the hold like any other.
+const COMMANDS = new Set<PreviewStreamInput["type"]>(["navigate", "history", "reload", "tabSelect", "tabNew", "tabClose", "openExtension", "pinExtension"]);
 const ABSOLUTE_COMMANDS = new Set<PreviewStreamInput["type"]>(["navigate", "tabNew"]);
 
 /** Whether an input begins something a person means: a press, a typed key, text, a scroll or a toolbar action. */
