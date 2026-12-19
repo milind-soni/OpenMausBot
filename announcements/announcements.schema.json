@@ -65,7 +65,9 @@
                     "it",
                     "ko",
                     "th",
-                    "fa"
+                    "fa",
+                    "nl",
+                    "ar"
                   ]
                 },
                 "additionalProperties": {
@@ -106,7 +108,9 @@
                     "it",
                     "ko",
                     "th",
-                    "fa"
+                    "fa",
+                    "nl",
+                    "ar"
                   ]
                 },
                 "additionalProperties": {
@@ -147,7 +151,9 @@
                     "it",
                     "ko",
                     "th",
-                    "fa"
+                    "fa",
+                    "nl",
+                    "ar"
                   ]
                 },
                 "additionalProperties": {
@@ -197,7 +203,9 @@
                             "it",
                             "ko",
                             "th",
-                            "fa"
+                            "fa",
+                            "nl",
+                            "ar"
                           ]
                         },
                         "additionalProperties": {
@@ -272,7 +280,9 @@
                         "it",
                         "ko",
                         "th",
-                        "fa"
+                        "fa",
+                        "nl",
+                        "ar"
                       ]
                     },
                     "additionalProperties": {
@@ -359,7 +369,9 @@
                         "it",
                         "ko",
                         "th",
-                        "fa"
+                        "fa",
+                        "nl",
+                        "ar"
                       ]
                     },
                     "additionalProperties": {
@@ -484,7 +496,7 @@
               },
               "languages": {
                 "minItems": 1,
-                "maxItems": 19,
+                "maxItems": 21,
                 "type": "array",
                 "items": {
                   "type": "string",
@@ -507,7 +519,9 @@
                     "it",
                     "ko",
                     "th",
-                    "fa"
+                    "fa",
+                    "nl",
+                    "ar"
                   ]
                 }
               },

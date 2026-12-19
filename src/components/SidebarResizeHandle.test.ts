@@ -65,6 +65,23 @@ describe("a drag of the sidebar's edge", () => {
     expect(nextEdgeDrag(opened, 320, 320)).toEqual({ avatars: false, following: true });
   });
 
+  it("widens a right-hand sidebar by dragging left or pressing ArrowLeft", async () => {
+    localStorage.setItem(SIDEBAR_WIDTH_KEY, "320");
+    const previous = document.documentElement.dir;
+    document.documentElement.dir = "rtl";
+    try {
+      await mount();
+      await pointer("pointerdown", 0);
+      await pointer("pointermove", -20);
+      await pointer("pointerup", -20);
+      expect(width()).toBe("340px");
+      await key("ArrowLeft");
+      expect(width()).toBe("356px");
+      await key("ArrowRight");
+      expect(width()).toBe("340px");
+    } finally { document.documentElement.dir = previous; }
+  });
+
   it("narrower than the threshold, becomes the column of avatars, and the sidebar keeps the width it had for when it opens", async () => {
     localStorage.setItem(SIDEBAR_WIDTH_KEY, "320");
     await mount();
