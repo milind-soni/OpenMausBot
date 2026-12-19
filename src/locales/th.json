@@ -10767,7 +10767,7 @@
   "serverError.secret.localService": "บริการในเครื่องป้อนข้อมูลลับไม่ได้ ให้ป้อนข้อมูลใน OpenMausBot",
   "serverError.secret.cloudOwnerOnly": "มีเพียงเจ้าของคลาวด์นี้เท่านั้นที่ป้อนข้อมูลลับนี้ได้",
   "serverError.card.cloudOwnerOnly": "มีเพียงเจ้าของคลาวด์นี้เท่านั้นที่ตอบการ์ดนี้ได้ แชตที่คนอื่นเริ่มจะถามเจ้าของก่อนเสมอ ไม่ว่าระดับสิทธิ์ของบอทจะเป็นอย่างไร",
-  "serverError.secret.conversationOwnerOnly": "มีเพียงเจ้าของบทสนทนานี้เท่านั้นที่ป้อนข้อมูลลับได้",
+  "serverError.secret.conversationOwnerOnly": "บัญชีนี้ไม่สามารถป้อนข้อมูลลับนี้ได้ โปรดลงชื่อเข้าใช้ด้วยบัญชีที่ได้รับคำขอ อย่าวางข้อมูลลับในแชตเด็ดขาด",
   "serverError.secret.credentialSavingFromPhone": "ขณะนี้กำลังบันทึกข้อมูลรับรองนี้จากโทรศัพท์",
   "serverError.secret.credentialDismissed": "ปิดคำขอข้อมูลรับรองนี้แล้ว",
   "serverError.secret.credentialSuperseded": "คำขอข้อมูลรับรองนี้ถูกแทนที่ด้วยคำขอใหม่กว่า",
