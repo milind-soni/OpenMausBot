@@ -413,4 +413,21 @@ describe("a thread's model", () => {
     expect(thread.modelSelection).toBeUndefined();
     expect(modelSwitched).toHaveBeenLastCalledWith(bot.id, thread.threadId, { instanceId: "codex", model: "gpt-fixture" }, bot.modelSelection, false);
   });
+
+  it("still applies and undoes a thread switch when the switch notice fails", () => {
+    const store = new MemoryStore();
+    const bot = addBot(store, "Scout");
+    const thread = addThread(bot, "Followalong");
+    const modelSwitched = vi.fn(() => { throw new Error("notice write failed"); });
+    const service = new ModelRequestService({ store, autoApply: () => "full-access", modelSwitched });
+    const submitted = service.submit({
+      botId: bot.id, threadId: bot.threadId, targetThreadId: thread.threadId,
+      selection: { instanceId: "codex", model: "gpt-fixture" }, reason: "asked",
+    });
+    expect(submitted.state).toBe("applied");
+    expect(thread.modelSelection).toEqual({ instanceId: "codex", model: "gpt-fixture" });
+    expect(service.undo({ botId: bot.id, threadId: bot.threadId, requestId: submitted.requestId }))
+      .toMatchObject({ state: "undone", targetBotId: bot.id });
+    expect(thread.modelSelection).toBeUndefined();
+  });
 });

@@ -278,7 +278,11 @@ export class ModelRequestService {
     if (!payload.targetThreadId) return Boolean(this.store.applyModelDefault(payload.targetBotId, selection));
     const from = this.currentBotOf(payload)?.modelSelection ?? payload.before;
     const saved = this.store.switchTaskModel(payload.targetBotId, payload.targetThreadId, selection, false, false, this.resetTask?.(from, selection) ?? {});
-    if (saved) this.options.modelSwitched?.(payload.targetBotId, payload.targetThreadId, from, selection, false);
+    if (saved) {
+      try {
+        this.options.modelSwitched?.(payload.targetBotId, payload.targetThreadId, from, selection, false);
+      } catch {}
+    }
     return Boolean(saved);
   }
 
