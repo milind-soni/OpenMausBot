@@ -75,6 +75,7 @@ Use only mapped, tested commands:
 - [Native dictation retention and send-to-stop](dictation.md)
 - [Proactive routines and the brief](proactive-routines.md)
 - [Waits: tell me when, with no AI while waiting](waits.md)
+- [Deterministic thread waits and event automations](deterministic-automations.md)
 - [Check-backs: a bot comes back later by itself](check-backs.md)
 - [Hand-off status: who's working on what](handoff-status.md)
 - [A new Cloud's first hour](first-hour.md)
