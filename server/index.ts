@@ -6449,16 +6449,18 @@ bus.subscribe((event: RuntimeEvent) => {
       // Bound to provider and server config, so a switch or edit invalidates the grant; a built-in bridge is named, never its turn token, and a local-computer ask is never remembered.
       const providerInstanceId = asker ? event.providerInstanceId ?? asker.modelSelection.instanceId : "";
       const engineMcp = permission && asker ? engineMcpServers(asker) : {};
+      // A flat name resolves against every server this bot's turns can mount — the grant list omits member-personal and
+      // lent servers, and a report attributed to the shorter prefix it only shares would spend another tool's grant.
       const providerTool = permission && asker && event.requestId && !event.requiresExplicitApproval && !guestDriven && !linkHeld && event.approvalScope !== "local-computer"
-        ? providerRequestTool(event.tool, event.summary, engineMcp)
+        ? providerRequestTool(event.tool, event.summary, Object.fromEntries([...mcpServersHost.given(asker), ...lentMcp.given(asker)].map((name) => [name, null])))
         : null;
       const configuredMcp = providerTool && asker ? providerToolConfig(providerTool.server, engineMcp, event.provider) : undefined;
-      const toolAllowKey = configuredMcp === undefined ? null : providerResolvedToolAllowKey(providerInstanceId, providerTool, event.tool, configuredMcp, event.summary);
+      const toolAllowKey = configuredMcp === undefined ? null : providerResolvedToolAllowKey(providerInstanceId, providerTool, configuredMcp);
       const verdict = permission && asker && event.requestId
         ? heldAtSafetyFloor(event, autoVerdict(effectiveApprovalMode, event.tool, {
           requiresExplicitApproval: event.requiresExplicitApproval,
           commandAllowed: Boolean(command && commandAllowlist.matches(asker.id, command)),
-          summary: event.summary, resolvedMcpTool: providerTool?.tool, toolAllowed: savedToolGrant(toolAllowKey, asker.alwaysAllow, store.bot(asker.id)?.alwaysAllow), ownFilesRead: !guestDriven && !linkHeld && readsOwnFiles(DATA_DIR, asker.id, event, !event.reads?.length && !event.command ? undefined : carriedUploads(conversationAttachments(store.messagesFor(event.threadId)).map((file) => file.path), ATTACHMENTS_DIR, [boxUploadsDir(DATA_DIR, asker.id, event.threadId)])), // never in a guest's turn: the folder holds its owner's memory
+          summary: event.summary, resolvedMcpTool: providerTool?.tool, resolvedMcpName: providerTool ? `mcp__${providerTool.server}__${providerTool.tool}` : undefined, toolAllowed: savedToolGrant(toolAllowKey, asker.alwaysAllow, store.bot(asker.id)?.alwaysAllow), ownFilesRead: !guestDriven && !linkHeld && readsOwnFiles(DATA_DIR, asker.id, event, !event.reads?.length && !event.command ? undefined : carriedUploads(conversationAttachments(store.messagesFor(event.threadId)).map((file) => file.path), ATTACHMENTS_DIR, [boxUploadsDir(DATA_DIR, asker.id, event.threadId)])), // never in a guest's turn: the folder holds its owner's memory
         }))
         : null;
       // Claude accepts --permission-mode auto for any model but silently starts in Manual where auto is unavailable (Haiku 4.5, Sonnet 4.5, an org that disabled it).

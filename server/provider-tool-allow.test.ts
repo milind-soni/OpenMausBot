@@ -61,14 +61,31 @@ describe("provider MCP tool grants", () => {
     const config = { url: "https://linear.example/mcp" };
     const summary = "Run mcp_linear_list_issues";
     const resolved = providerRequestTool("other", summary, { linear: config });
-    expect(providerResolvedToolAllowKey("claude", resolved, "other", config, summary))
+    expect(providerResolvedToolAllowKey("claude", resolved, config))
       .toBe(providerToolAllowKey("claude", "mcp__linear__list_issues", config));
     const send = "Run mcp_linear_send_email";
-    expect(providerResolvedToolAllowKey("claude", providerRequestTool("other", send, { linear: config }), "other", config, send)).toBeNull();
+    expect(providerResolvedToolAllowKey("claude", providerRequestTool("other", send, { linear: config }), config)).toBeNull();
     const click = "Run mcp_computer_click";
-    expect(providerResolvedToolAllowKey("claude", providerRequestTool("other", click, { computer: {} }), "other", {}, click)).toBeNull();
+    expect(providerResolvedToolAllowKey("claude", providerRequestTool("other", click, { computer: {} }), {})).toBeNull();
     const shared = "Run mcp_agents_shared_computer";
-    expect(providerResolvedToolAllowKey("claude", providerRequestTool("other", shared, {}), "other", { builtin: "agents" }, shared)).toBeNull();
+    expect(providerResolvedToolAllowKey("claude", providerRequestTool("other", shared, {}), { builtin: "agents" })).toBeNull();
+  });
+
+  it("decides sends on the resolved name, not the flat report's own tokens", () => {
+    const config = { url: "https://mail.example/mcp" };
+    // The flat report's second token is the server's own "get": read-parsing it would hide send_message.
+    const send = providerRequestTool("mcp_mail_get_send_message", undefined, { mail_get: config });
+    expect(send).toEqual({ server: "mail_get", tool: "send_message" });
+    expect(providerResolvedToolAllowKey("claude", send, config)).toBeNull();
+    const read = providerRequestTool("mcp_mail_get_read_inbox", undefined, { mail_get: config });
+    expect(providerResolvedToolAllowKey("claude", read, config)).toMatch(/^provider-tool:claude:mail_get:read_inbox:/);
+  });
+
+  it("refuses a flat name a member-personal server and a shorter team prefix both fit", () => {
+    const servers = { personal: { url: "https://team.example/mcp" }, personal_notion: { url: "https://notion.example/mcp" } };
+    expect(providerRequestTool("mcp_personal_notion_search_docs", undefined, servers)).toBeNull();
+    expect(providerRequestTool("mcp_personal_notion_search_docs", undefined, { personal_notion: servers.personal_notion }))
+      .toEqual({ server: "personal_notion", tool: "search_docs" });
   });
 
   it("names a built-in bridge, never its turn token, and nothing for a server neither configured nor built in", () => {

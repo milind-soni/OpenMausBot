@@ -123,9 +123,12 @@ export function autoVerdict(
     ownFilesRead?: boolean;
     /** Optional prompt summary used to resolve generic ACP tool placeholders such as `tool: "other"`. */
     summary?: string;
-    /** The tool name the request resolved to against the configured MCP servers (`providerRequestTool`); decides the
+    /** The tool name the request resolved to against the mountable MCP servers (`providerRequestTool`); decides the
      * ask-a-person guard for a flattened or summary-resolved name whose `_`-separated tail only looks like one. */
     resolvedMcpTool?: string;
+    /** The resolved tool's `mcp__<server>__<tool>` identity; outbound status is decided on it, since the flat report's
+     * own tokens start with the server's second `_`-part, which can pass for a read verb and hide a send. */
+    resolvedMcpName?: string;
   },
 ): AutoVerdict {
   if (asksAPerson(tool, context?.summary, context?.resolvedMcpTool)) {
@@ -134,7 +137,7 @@ export function autoVerdict(
   // Full's promise is literal, sandbox widening included; entering Full is consent-gated by the bot PATCH endpoint.
   if (mode === "full") return { approve: `approved ${tool} (full access)`, source: "full-access" };
   if (context?.requiresExplicitApproval) return { approve: null, source: "explicit-approval-block" };
-  if (isOutboundTool(tool, context?.summary)) return { approve: null, source: "outbound-guard" };
+  if (isOutboundTool(context?.resolvedMcpName ?? tool, context?.summary)) return { approve: null, source: "outbound-guard" };
   if (context?.commandAllowed) return { approve: `approved ${tool} (saved command)`, source: "command-allowlist" };
   if (context?.toolAllowed) return { approve: `approved ${tool} (always allowed)`, source: "tool-allowlist" };
   if (context?.ownFilesRead) return { approve: `approved ${tool} (its own files)`, source: "own-files" };

@@ -222,6 +222,20 @@ describe("tools that ask a person", () => {
     }
   });
 
+  it("decides outbound status on the resolved identity, not the flat report's own tokens", () => {
+    // The flat report's second token is the server's own "get": read-parsing it would hide send_message, so a saved
+    // grant — which the resolved key now also refuses — must not auto-approve the call below Full.
+    for (const mode of ["ask", "edits", "auto", "custom"] as const) {
+      expect(autoVerdict(mode, "mcp_mail_get_send_message", { resolvedMcpName: "mcp__mail_get__send_message", toolAllowed: true }), mode)
+        .toEqual({ approve: null, source: "outbound-guard" });
+    }
+    expect(autoVerdict("full", "mcp_mail_get_send_message", { resolvedMcpName: "mcp__mail_get__send_message", toolAllowed: true }).source)
+      .toBe("full-access");
+    // The same resolved name that is a read still answers a saved grant.
+    expect(autoVerdict("auto", "mcp_mail_get_read_inbox", { resolvedMcpName: "mcp__mail_get__read_inbox", toolAllowed: true }))
+      .toEqual({ approve: "approved mcp_mail_get_read_inbox (always allowed)", source: "tool-allowlist" });
+  });
+
   it("still answers an ordinary tool under Full access", () => {
     expect(autoVerdict("full", "Read").approve).toBeTruthy();
   });
