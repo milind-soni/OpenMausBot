@@ -301,15 +301,27 @@ export function hostedServerName(app: HostedMcpApp, servers: ReadonlyArray<{ nam
 
 export const HOSTED_KEY_HEADER = "Authorization";
 
+type HostedEntry = ServerAddress & { enabled: boolean; auth?: "signed-in" | "needs-sign-in"; headerKeys?: readonly string[] };
+
+function activeEntry(app: HostedApp, server: HostedEntry): boolean {
+  return server.enabled && ("key" in app
+    ? server.headerKeys?.some(name => name.toLowerCase() === HOSTED_KEY_HEADER.toLowerCase()) === true
+    : server.auth === "signed-in");
+}
+
+export function hostedEntry<T extends HostedEntry>(app: HostedApp, servers: readonly T[]): T | undefined {
+  const matches = servers.filter(server => hostedMcpApp(server) === app);
+  return matches.find(server => activeEntry(app, server)) ?? matches[0];
+}
+
 /** The one rule for "connected", shared by the cards, the Connected filter and the count: the server is on and signed
  * in, or for a key app, on and holding its key. */
 export function hostedConnections(
-  servers: ReadonlyArray<ServerAddress & { enabled: boolean; auth?: "signed-in" | "needs-sign-in"; headerKeys?: readonly string[] }>,
+  servers: readonly HostedEntry[],
 ): HostedConnections {
-  const holdsKey = (server: (typeof servers)[number]) => server.headerKeys?.some((name) => name.toLowerCase() === HOSTED_KEY_HEADER.toLowerCase()) === true;
   return Object.fromEntries(HOSTED_MCP_APPS.map((app) => [
     app.id,
-    servers.some((server) => hostedMcpApp(server) === app && server.enabled && ("key" in app ? holdsKey(server) : server.auth === "signed-in")),
+    servers.some((server) => hostedMcpApp(server) === app && activeEntry(app, server)),
   ])) as HostedConnections;
 }
 
