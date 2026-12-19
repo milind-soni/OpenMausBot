@@ -1,12 +1,14 @@
-OpenMausBot Windows vendor revision 0.36.0-omb.2.
+OpenMausBot Windows vendor revision 0.36.0-omb.3.
 Base: vercel-labs/agent-browser eb05921bad874cd2a1b4fa5d1149f1ed26576cae.
 Carries the Windows handle-inheritance fix from upstream PR1781,
 commit 81a98c349d04195396ffae6898bd375ad64280de, and CREATE_NO_WINDOW
 for Chrome children with a native Windows regression test.
+Windows daemon connections require the published session port (see upstream PR2136),
+and a restart waits for the old daemon process to exit.
 The MCP output-reader rewrite is not included.
 
 diff --git a/cli/Cargo.lock b/cli/Cargo.lock
-index c33ca2a..69a189d 100644
+index c33ca2a..12612be 100644
 --- a/cli/Cargo.lock
 +++ b/cli/Cargo.lock
 @@ -45,7 +45,7 @@ dependencies = [
@@ -14,12 +16,12 @@ index c33ca2a..69a189d 100644
  [[package]]
  name = "agent-browser"
 -version = "0.36.0"
-+version = "0.36.0-omb.2"
++version = "0.36.0-omb.3"
  dependencies = [
   "aes-gcm",
   "async-trait",
 diff --git a/cli/Cargo.toml b/cli/Cargo.toml
-index 2e151ed..112cb80 100644
+index 2e151ed..a51dd96 100644
 --- a/cli/Cargo.toml
 +++ b/cli/Cargo.toml
 @@ -1,6 +1,7 @@
@@ -27,23 +29,109 @@ index 2e151ed..112cb80 100644
  [package]
  name = "agent-browser"
 -version = "0.36.0"
-+version = "0.36.0-omb.2"
++version = "0.36.0-omb.3"
  edition = "2021"
  description = "Fast browser automation CLI for AI agents"
  license = "Apache-2.0"
 diff --git a/cli/src/connection.rs b/cli/src/connection.rs
-index ca78c7f..d58f972 100644
+index ca78c7f..bbd705b 100644
 --- a/cli/src/connection.rs
 +++ b/cli/src/connection.rs
 @@ -1,3 +1,4 @@
-+// Modified by OpenMausBot: Windows stdio inheritance fix from upstream PR1781.
++// Modified by OpenMausBot: Windows stdio inheritance (PR1781) and daemon port discovery.
  use crate::validation::sanitize_session_component;
  use serde::{Deserialize, Serialize};
  use serde_json::{json, Value};
-@@ -789,6 +790,29 @@ fn stop_existing_daemon_for_restart(session: &str) {
+@@ -389,16 +390,15 @@ pub fn get_port_for_session(session: &str) -> u16 {
+     49152 + ((hash.unsigned_abs() as u32 % 16383) as u16)
+ }
+
+-/// Read the actual daemon port from the `.port` file written by the daemon.
+-/// Falls back to the hash-derived port if the file does not exist or is
+-/// unreadable (e.g. daemon has not started yet).
++// The derived port is only a bind preference. Another program can own
++// it while the daemon starts on a different port and publishes its choice.
+ #[cfg(windows)]
+-pub fn resolve_port(session: &str) -> u16 {
+-    let port_path = get_port_path(session);
+-    fs::read_to_string(&port_path)
++pub fn resolve_port(session: &str) -> Result<u16, String> {
++    fs::read_to_string(get_port_path(session))
+         .ok()
+         .and_then(|s| s.trim().parse::<u16>().ok())
+-        .unwrap_or_else(|| get_port_for_session(session))
++        .filter(|&port| port != 0)
++        .ok_or_else(|| "Failed to connect: daemon port unavailable".to_string())
+ }
+
+ pub fn daemon_ready(session: &str) -> bool {
+@@ -409,7 +409,9 @@ pub fn daemon_ready(session: &str) -> bool {
+     }
+     #[cfg(windows)]
+     {
+-        let port = resolve_port(session);
++        let Ok(port) = resolve_port(session) else {
++            return false;
++        };
+         TcpStream::connect_timeout(
+             &format!("127.0.0.1:{}", port).parse().unwrap(),
+             Duration::from_millis(50),
+@@ -625,11 +627,14 @@ fn write_daemon_config(session: &str, opts: &DaemonOptions) {
+     let _ = fs::write(get_config_path(session), daemon_config_fingerprint(opts));
+ }
+
+-fn daemon_pid_matches(session: &str, expected_pid: u32) -> bool {
++fn read_daemon_pid(session: &str) -> Option<u32> {
+     fs::read_to_string(get_pid_path(session))
+         .ok()
+         .and_then(|pid| pid.trim().parse::<u32>().ok())
+-        == Some(expected_pid)
++}
++
++fn daemon_pid_matches(session: &str, expected_pid: u32) -> bool {
++    read_daemon_pid(session) == Some(expected_pid)
+ }
+
+ fn ready_spawned_daemon_result(
+@@ -760,15 +765,19 @@ fn kill_stale_daemon(session: &str) {
+     cleanup_stale_files(session);
+ }
+
+-fn wait_for_daemon_exit(session: &str, timeout: Duration) -> bool {
++// The old daemon removes its session files after it stops listening, so
++// wait for its process to exit too; otherwise that cleanup can delete the
++// files of the daemon started next.
++fn wait_for_daemon_exit(session: &str, pid: Option<u32>, timeout: Duration) -> bool {
++    let exited = || !daemon_ready(session) && !pid.is_some_and(is_pid_alive);
+     let start = Instant::now();
+     while start.elapsed() < timeout {
+-        if !daemon_ready(session) {
++        if exited() {
+             return true;
+         }
+         thread::sleep(Duration::from_millis(100));
+     }
+-    !daemon_ready(session)
++    exited()
+ }
+
+ fn request_graceful_daemon_shutdown(session: &str) -> bool {
+@@ -776,9 +785,10 @@ fn request_graceful_daemon_shutdown(session: &str) -> bool {
+         "id": "restart-close",
+         "action": INTERNAL_DAEMON_SHUTDOWN_ACTION
+     });
++    let pid = read_daemon_pid(session);
+
+     match send_command(close_cmd, session) {
+-        Ok(resp) if resp.success => wait_for_daemon_exit(session, Duration::from_secs(5)),
++        Ok(resp) if resp.success => wait_for_daemon_exit(session, pid, Duration::from_secs(5)),
+         _ => false,
      }
  }
- 
+@@ -789,6 +799,29 @@ fn stop_existing_daemon_for_restart(session: &str) {
+     }
+ }
+
 +/// On Windows a spawned child inherits every inheritable handle we hold. Our
 +/// stdout/stderr may be pipes that a parent reads to EOF (the MCP server's
 +/// `run_cli`, or a PowerShell capture). The detached daemon we are about to
@@ -69,16 +157,94 @@ index ca78c7f..d58f972 100644
 +
  pub fn ensure_daemon(session: &str, opts: &DaemonOptions) -> Result<DaemonResult, String> {
      let mut restarted = false;
- 
-@@ -898,6 +922,8 @@ pub fn ensure_daemon(session: &str, opts: &DaemonOptions) -> Result<DaemonResult
+
+@@ -898,6 +931,8 @@ pub fn ensure_daemon(session: &str, opts: &DaemonOptions) -> Result<DaemonResult
      {
          use std::os::windows::process::CommandExt;
- 
+
 +        prevent_stdio_handle_inheritance();
 +
          let mut cmd = Command::new(&exe_path);
          cmd.env("AGENT_BROWSER_DAEMON", "1");
          apply_daemon_env(&mut cmd, session, opts);
+@@ -988,7 +1023,10 @@ pub fn ensure_daemon(session: &str, opts: &DaemonOptions) -> Result<DaemonResult
+         get_socket_dir().join(format!("{}.sock", session)).display()
+     );
+     #[cfg(windows)]
+-    let endpoint_info = format!("port: 127.0.0.1:{}", resolve_port(session));
++    let endpoint_info = match resolve_port(session) {
++        Ok(port) => format!("port: 127.0.0.1:{}", port),
++        Err(message) => message,
++    };
+
+     Err(format!("Daemon failed to start ({})", endpoint_info))
+ }
+@@ -1003,7 +1041,7 @@ fn connect(session: &str) -> Result<Connection, String> {
+     }
+     #[cfg(windows)]
+     {
+-        let port = resolve_port(session);
++        let port = resolve_port(session)?;
+         TcpStream::connect(format!("127.0.0.1:{}", port))
+             .map(Connection::Tcp)
+             .map_err(|e| format!("Failed to connect: {}", e))
+@@ -1511,6 +1549,56 @@ mod tests {
+         assert!(!is_transient_error("Daemon not found"));
+     }
+
++    #[cfg(windows)]
++    #[test]
++    fn daemon_requires_published_port() {
++        let guard = EnvGuard::new(&["AGENT_BROWSER_SOCKET_DIR", "AGENT_BROWSER_NAMESPACE"]);
++        let dir = tempfile::tempdir().unwrap();
++        guard.set("AGENT_BROWSER_SOCKET_DIR", dir.path().to_str().unwrap());
++        guard.remove("AGENT_BROWSER_NAMESPACE");
++
++        // Windows can reserve whole port ranges. Hold a free derived port
++        // open as an unrelated program before the daemon starts.
++        let (session, other) = (0..4096)
++            .find_map(|i| {
++                let name = format!("occupied-{i}");
++                std::net::TcpListener::bind(("127.0.0.1", get_port_for_session(&name)))
++                    .ok()
++                    .map(|listener| (name, listener))
++            })
++            .expect("free derived port");
++        let file = get_port_path(&session);
++        assert!(!daemon_ready(&session));
++        assert!(connect(&session).is_err());
++        for invalid in ["", " ", "0", "not a port", "65536"] {
++            fs::write(&file, invalid).unwrap();
++            assert!(!daemon_ready(&session));
++            assert!(connect(&session).is_err());
++        }
++
++        let daemon = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
++        fs::write(&file, daemon.local_addr().unwrap().port().to_string()).unwrap();
++        assert!(daemon_ready(&session));
++        match connect(&session).unwrap() {
++            Connection::Tcp(stream) => assert_eq!(stream.peer_addr().unwrap(), daemon.local_addr().unwrap()),
++        }
++        fs::remove_file(&file).unwrap();
++        assert!(!daemon_ready(&session));
++
++        let preferred = other.local_addr().unwrap();
++        fs::write(&file, preferred.port().to_string()).unwrap();
++        assert!(daemon_ready(&session));
++        match connect(&session).unwrap() {
++            Connection::Tcp(stream) => assert_eq!(stream.peer_addr().unwrap(), preferred),
++        }
++
++        // A restart must also wait for the old daemon process to exit.
++        fs::remove_file(&file).unwrap();
++        let wait = Duration::from_millis(200);
++        assert!(!wait_for_daemon_exit(&session, Some(std::process::id()), wait));
++        assert!(wait_for_daemon_exit(&session, None, wait));
++    }
++
+     #[test]
+     #[cfg(windows)]
+     fn test_get_port_for_session() {
 diff --git a/cli/src/main.rs b/cli/src/main.rs
 index 2a0d82f..80fdce2 100644
 --- a/cli/src/main.rs
@@ -162,3 +328,40 @@ index 864e8c6..0cd569d 100644
      use super::*;
      use crate::test_utils::EnvGuard;
  
+diff --git a/cli/src/native/daemon.rs b/cli/src/native/daemon.rs
+index 28689d2..2815620 100644
+--- a/cli/src/native/daemon.rs
++++ b/cli/src/native/daemon.rs
+@@ -1,3 +1,4 @@
++// Modified by OpenMausBot: Windows daemon port publication.
+ use serde_json::Value;
+ use std::env;
+ use std::fs;
+@@ -386,7 +387,8 @@ async fn run_socket_server(
+
+     let socket_dir = socket_path.parent().unwrap_or(std::path::Path::new("."));
+     let port_path = socket_dir.join(format!("{}.port", session));
+-    let _ = fs::write(&port_path, actual_port.to_string());
++    fs::write(&port_path, actual_port.to_string())
++        .map_err(|e| format!("Failed to publish daemon port: {}", e))?;
+
+     let stream_file: Option<PathBuf> = if stream_server.is_some() {
+         Some(socket_dir.join(format!("{}.stream", session)))
+diff --git a/cli/src/native/stream/http.rs b/cli/src/native/stream/http.rs
+index 394677d..1eb6d14 100644
+--- a/cli/src/native/stream/http.rs
++++ b/cli/src/native/stream/http.rs
+@@ -1,3 +1,4 @@
++// Modified by OpenMausBot: Windows daemon port discovery.
+ use rust_embed::Embed;
+ use serde_json::{json, Value};
+ use std::sync::Arc;
+@@ -418,7 +419,7 @@ pub(super) async fn relay_command_to_daemon(
+
+     #[cfg(windows)]
+     let stream = {
+-        let port = resolve_port(session_name);
++        let port = resolve_port(session_name)?;
+         tokio::net::TcpStream::connect(format!("127.0.0.1:{}", port))
+             .await
+             .map_err(|e| format!("Failed to connect to daemon: {}", e))?
