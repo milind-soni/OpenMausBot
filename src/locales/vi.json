@@ -1,5 +1,5 @@
 {
-  "serverError.secret.conversationOwnerOnly": "Chỉ chủ cuộc trò chuyện mới có thể nhập thông tin bí mật này. Nếu đó là bạn, hãy đăng nhập bằng tài khoản bạn dùng để bắt đầu cuộc trò chuyện. Đừng bao giờ dán thông tin bí mật vào cuộc trò chuyện.",
+  "serverError.secret.conversationOwnerOnly": "Tài khoản này không thể nhập thông tin bí mật này. Hãy đăng nhập bằng tài khoản nhận được yêu cầu. Đừng bao giờ dán thông tin bí mật vào cuộc trò chuyện.",
   "native.voice.missing": "Đã dừng đọc chính tả. Bật chế độ nâng cao trong Cài đặt. Sau đó mở cài đặt giọng nói để chọn bộ nhận dạng khác.",
   "settings.voice.external": "{engine} (thư mục đã liên kết)",
   "grokMove.connector.title": "MausBot MCP",

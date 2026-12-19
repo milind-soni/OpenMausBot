@@ -10,7 +10,7 @@ import type { RouteContext } from "./table.ts";
 const session = (scopes: Array<"admin" | "client">): RequestAuth => ({
   kind: "session", via: "bearer", scopes, session: { id: "s1", email: "ada@example.test" } as SessionRecord,
 });
-const OWNER_GUIDANCE = "Only the conversation owner can enter this secret. If that’s you, sign in with the account you used to start this conversation. Never paste secrets into chat.";
+const OWNER_GUIDANCE = "This account can’t enter this secret. Sign in with the account the request is for. Never paste secrets into chat.";
 const ADMIN = session(["admin", "client"]);
 const MEMBER = session(["client"]);
 const team = (owner: string | null, person: string | null): SecretAnswerContext => ({ personalCloud: false, shared: true, owner, person });

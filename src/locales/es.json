@@ -1,5 +1,5 @@
 {
-  "serverError.secret.conversationOwnerOnly": "Solo la persona propietaria de la conversación puede introducir este secreto. Si eres tú, inicia sesión con la cuenta que usaste al empezar la conversación. Nunca pegues secretos en el chat.",
+  "serverError.secret.conversationOwnerOnly": "Esta cuenta no puede introducir este secreto. Inicia sesión con la cuenta a la que va dirigida la solicitud. Nunca pegues secretos en el chat.",
   "native.voice.missing": "Dictado detenido. Activa el modo avanzado en Ajustes. Luego abre Voz para elegir otro motor de reconocimiento.",
   "settings.voice.external": "{engine} (carpeta vinculada)",
   "grokMove.connector.title": "MausBot MCP",

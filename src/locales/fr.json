@@ -1,5 +1,5 @@
 {
-  "serverError.secret.conversationOwnerOnly": "Seul le propriétaire de la conversation peut saisir ce secret. Si c’est vous, connectez-vous avec le compte utilisé pour démarrer la conversation. Ne collez jamais de secrets dans le chat.",
+  "serverError.secret.conversationOwnerOnly": "Ce compte ne peut pas saisir ce secret. Connectez-vous avec le compte destinataire de la demande. Ne collez jamais de secrets dans le chat.",
   "native.voice.missing": "Dictée arrêtée. Activez le mode avancé dans les réglages. Puis ouvrez Voix pour choisir un autre moteur de reconnaissance.",
   "settings.voice.external": "{engine} (dossier lié)",
   "grokMove.connector.title": "MausBot MCP",

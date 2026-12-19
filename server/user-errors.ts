@@ -280,7 +280,7 @@ export const USER_ERROR = {
   "serverError.secret.localService": "A local service cannot enter a secret. Enter it in OpenMausBot.",
   "serverError.secret.cloudOwnerOnly": "Only the owner of this Cloud can enter this secret.",
   "serverError.card.cloudOwnerOnly": "Only the owner of this Cloud can answer this card. Chats started by other people always ask the owner first, whatever the bot's access level.",
-  "serverError.secret.conversationOwnerOnly": "Only the conversation owner can enter this secret. If that’s you, sign in with the account you used to start this conversation. Never paste secrets into chat.",
+  "serverError.secret.conversationOwnerOnly": "This account can’t enter this secret. Sign in with the account the request is for. Never paste secrets into chat.",
   "serverError.secret.credentialSavingFromPhone": "this credential is currently being saved from a phone",
   "serverError.secret.credentialDismissed": "this credential request was dismissed",
   "serverError.secret.credentialSuperseded": "this credential request was superseded by a newer one",

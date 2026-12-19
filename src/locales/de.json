@@ -1,5 +1,5 @@
 {
-  "serverError.secret.conversationOwnerOnly": "Nur der Inhaber der Unterhaltung kann dieses Geheimnis eingeben. Wenn du das bist, melde dich mit dem Konto an, mit dem du die Unterhaltung begonnen hast. Füge niemals Geheimnisse in den Chat ein.",
+  "serverError.secret.conversationOwnerOnly": "Dieses Konto darf dieses Geheimnis nicht eingeben. Melde dich mit dem Konto an, an das die Anfrage gerichtet ist. Füge niemals Geheimnisse in den Chat ein.",
   "native.voice.missing": "Diktat gestoppt. Aktiviere in den Einstellungen den erweiterten Modus. Wähle dann in den Spracheinstellungen eine andere Erkennung.",
   "settings.voice.external": "{engine} (verknüpfter Ordner)",
   "grokMove.connector.title": "MausBot MCP",

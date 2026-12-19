@@ -11046,7 +11046,7 @@
   "serverError.secret.localService": "ローカルサービスからはシークレットを入力できません。OpenMausBot で入力してください。",
   "serverError.secret.cloudOwnerOnly": "このシークレットを入力できるのは、この Cloud のオーナーのみです。",
   "serverError.card.cloudOwnerOnly": "このカードに回答できるのは、この Cloud のオーナーのみです。ほかの人が始めたチャットでは、ボットのアクセスレベルにかかわらず、必ず先にオーナーに確認します。",
-  "serverError.secret.conversationOwnerOnly": "このシークレットを入力できるのは会話の所有者だけです。ご本人の場合は、この会話を始めたときのアカウントでサインインしてください。シークレットは絶対にチャットに貼り付けないでください。",
+  "serverError.secret.conversationOwnerOnly": "このアカウントではこの機密情報を入力できません。リクエストの宛先のアカウントでサインインしてください。機密情報はチャットに貼り付けないでください。",
   "serverError.secret.credentialSavingFromPhone": "この認証情報は現在スマートフォンから保存中です",
   "serverError.secret.credentialDismissed": "この認証情報のリクエストは閉じられました",
   "serverError.secret.credentialSuperseded": "この認証情報のリクエストは新しいリクエストに置き換えられました",

@@ -10716,7 +10716,7 @@
   "serverError.secret.localService": "Un servizio locale non può inserire un segreto. Inseriscilo in OpenMausBot.",
   "serverError.secret.cloudOwnerOnly": "Solo il proprietario di questo Cloud può inserire questo segreto.",
   "serverError.card.cloudOwnerOnly": "Solo il proprietario di questo Cloud può rispondere a questa scheda. Le chat iniziate da altre persone chiedono sempre prima al proprietario, qualunque sia il livello di accesso del bot.",
-  "serverError.secret.conversationOwnerOnly": "Solo il proprietario della conversazione può inserire questo segreto. Se sei tu, accedi con l’account usato per iniziare la conversazione. Non incollare mai segreti nella chat.",
+  "serverError.secret.conversationOwnerOnly": "Questo account non può inserire questo segreto. Accedi con l’account a cui è rivolta la richiesta. Non incollare mai segreti nella chat.",
   "serverError.secret.credentialSavingFromPhone": "questa credenziale è attualmente in fase di salvataggio da un telefono",
   "serverError.secret.credentialDismissed": "questa richiesta di credenziali è stata respinta",
   "serverError.secret.credentialSuperseded": "questa richiesta di credenziali è stata sostituita da una nuova",
