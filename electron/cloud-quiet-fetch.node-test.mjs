@@ -225,7 +225,7 @@ test("the window's screen looking again by itself never wakes a sleeping My Clou
 
     // The person comes back: the window in front wakes it through the Admin and opens it.
     w.seen = true; w.minimized = false; w.focused = true;
-    await w.home.retry();
+    await w.home.retry({ focus: true });
     await settle(8);
     assert.equal(w.wakes, 1, sight);
     assert.equal(w.went.at(-1), CLOUD);
@@ -580,4 +580,23 @@ test("the window coming to the front after a failed wake is a new ask: it asks t
   void w.home.retry({ focus: true });
   assert.ok((await w.until(30_000)) !== null);
   assert.equal(w.wakes, 2);
+});
+
+test("after an ask is over, the screen's own looks (as it loads, back online) stay its own: a focused window wakes nothing", async () => {
+  const c = clock();
+  const { s, w } = wiredWindow(c, { focused: false });
+  await w.home.retry();
+  await settle();
+  s.wakeFails = true;
+  w.focused = true;
+  void w.home.retry({ pressed: true });
+  await w.until(5_000);
+  assert.equal(w.wakes, 1);
+  await w.until(60_000);
+  // Past the ask's 30 s: back online, and the screen looks again, with the window still in front.
+  const sent = s.sent.length;
+  for (let i = 0; i < 3; i++) { await w.home.retry(); await settle(8); await c.advance(10_000); }
+  assert.equal(w.wakes, 1, "no new wake without the person");
+  assert.equal(w.home.view().screen, "asleep");
+  assert.equal(s.sent.length, sent, "nothing reaches it");
 });

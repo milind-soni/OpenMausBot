@@ -828,8 +828,9 @@ export function createHomeWindow(deps) {
     async retry({ pressed = false, focus = false } = {}) {
       // The screen is drawn at once; a session read that was due draws it again when it lands, however long it takes.
       if (pressed) { waits.pressed(); const reading = account()?.freshen?.(); if (reading) void Promise.resolve(reading).then(() => show({ again: true }), () => {}).catch(() => {}); }
-      // The window coming to the front is a new ask; the screen's look as it loads, or back online, goes on with one still running.
-      return show({ background: !pressed && !focused(), again: !pressed && !focus && personal() });
+      // A press, or the window coming to the front, is a new ask. The screen's look as it loads, or back online, is a repeat: the
+      // person's while an ask still runs, else in the background.
+      return pressed || focus ? show({ background: !pressed && !focused() }) : show({ background: !personal(), again: true });
     },
     /** The screen's one button: this device's MausBot Cloud sign-in, again, and always something the person sees. A sign-in
      * open in the browser and still good opens again; one that expired or never got that far starts afresh. One with an
