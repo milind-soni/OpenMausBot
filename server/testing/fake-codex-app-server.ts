@@ -69,7 +69,7 @@
 //   FAKE_CODEX_LUNA  "1": model/list also offers gpt-6-luna
 //   FAKE_CODEX_TIERS  "1": model/list rows list a Fast service tier, as codex-cli 0.167.2 does; gpt-page-two
 //     already runs on it by default. Set FAKE_CODEX_ULTRAFAST="1" alongside it to also include Ultrafast.
-//   FAKE_CODEX_EFFORTS  "1": model/list rows declare supportedReasoningEfforts (gpt-fake-default includes "ultra", gpt-page-two stops at "max")
+//   FAKE_CODEX_EFFORTS  "1": model/list rows declare supportedReasoningEfforts (gpt-fake-default includes "ultra" and "persistent", gpt-page-two stops at "max")
 //   FAKE_CODEX_UPDATED_FILE  while this file exists, the CLI was updated in place: --version answers codex-cli 0.162.1
 //     and model/list also offers gpt-6.1-sol
 //   FAKE_CODEX_MCP_START  "1": on thread/start, start each `-c mcp_servers.*` mount as codex-cli 0.160.1 does
@@ -744,7 +744,7 @@ process.stdin.on("data", (chunk) => {
                   : []),
                 { id: "gpt-fake-default", displayName: "GPT Fake Default", hidden: false, isDefault: !hasAstra,
                   ...(tiers ? { serviceTiers: FAST_TIERS, defaultServiceTier: null } : {}),
-                  ...(efforts ? { supportedReasoningEfforts: ["low", "medium", "high", "xhigh", "max", "ultra"] } : {}) },
+                  ...(efforts ? { supportedReasoningEfforts: ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"] } : {}) },
                 ...(process.env.FAKE_CODEX_LUNA === "1"
                   ? [{ id: "gpt-6-luna", displayName: "GPT-6 Luna", hidden: false, isDefault: false }]
                   : []),
