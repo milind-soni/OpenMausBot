@@ -26,7 +26,7 @@ describe("screen words", () => {
     ["fa", ["ارسال", "ارسال پیام", "حذف", "حذف دائمی", "خرید", "پرداخت", "ثبت سفارش", "انتشار", "اشتراک‌گذاری", "انتقال وجه", "ذخیره نکن", "خالی کردن سطل زباله",
       "تأیید", "تأييد", "حذف كن"]],
     ["nl", ["Wijzigingen niet opslaan", "Wissen en opnieuw inloggen", "Verzenden", "Verstuur", "Verwijderen", "Definitief verwijderen", "Nu kopen", "Afrekenen", "Betalen", "Bestelling plaatsen", "Publiceren",
-      "Overmaken", "Niet bewaren", "Prullenmand legen", "Bevestigen", "Boeken", "Nu boeken", "Nu wissen", "Koop", "Koop nu", "Posten", "Computer afsluiten",
+      "Overmaken", "Niet bewaren", "Prullenmand legen", "Bevestigen", "Boeken", "Nu boeken", "Nu wissen", "Koop", "Koop nu", "Posten", "Posten…", "Posten...", "Posten!", "Computer afsluiten",
       "Stuur een nieuwe code", "Herstart", "Deel", "Deel met team…", "Wijzigingen verwerpen", "Toegang intrekken"]],
   ])("name a final action in %s", (_, labels) => {
     for (const label of labels) expect(namesFinalAction(label), label).toBe(true);
@@ -35,7 +35,7 @@ describe("screen words", () => {
   it("leave everyday labels alone, in many languages", () => {
     for (const label of ["Inbox", "Sent", "Sender", "Deleted Items", "Drafts", "Open", "Save", "Cancel", "OK", "Settings", "PayPal", "Gesendet", "Speichern",
       "Envoyés", "Enregistrer", "Enviados", "Guardar", "Inviati", "Salva", "Wysłane", "Отправленные", "Сохранить", "Надіслані", "Gönderilenler", "Kaydet",
-      "Lưu", "Đăng nhập", "सहेजें", "保存", "受信", "收件箱", "收件匣", "받은 편지함", "보낸 편지함", "저장", "취소", "확인", "열기", "설정", "ذخیره", "لغو", "تنظیمات", "صندوق ورودی", "باز کردن", "Opslaan", "Annuleren", "Instellingen", "Verzonden", "Concepten", "Openen", "Prullenmand", "Plaats", "Mijn boeken", "Boeken lezen", "Wissen und Lernen", "Huizen te koop", "Veelgestelde antwoorden", "OpenMausBot afsluiten", "Wi-Fi uitschakelen", "Openstaande posten", "Wissen", "Wis filter", "Kan de taal niet bewaren.", "Een deel van de pagina", "Reageren",
+      "Lưu", "Đăng nhập", "सहेजें", "保存", "受信", "收件箱", "收件匣", "받은 편지함", "보낸 편지함", "저장", "취소", "확인", "열기", "설정", "ذخیره", "لغو", "تنظیمات", "صندوق ورودی", "باز کردن", "Opslaan", "Annuleren", "Instellingen", "Verzonden", "Concepten", "Openen", "Prullenmand", "Plaats", "Mijn boeken", "Boeken lezen", "Wissen und Lernen", "Huizen te koop", "Veelgestelde antwoorden", "OpenMausBot afsluiten", "Wi-Fi uitschakelen", "Openstaande posten", "Openstaande posten...", "Wissen", "Wis filter", "Kan de taal niet bewaren.", "Een deel van de pagina", "Reageren",
       "Terkirim", "Dihapus", "Kotak masuk", "Simpan", "Batal", "Pengaturan", "Draf", "Belinda", "Pesan baru", "Pesan masuk", "Sampah",
       "Riwayat pembelian", "Lihat pesanan", "Riwayat pemesanan", "Tarik untuk memperbarui", "", undefined]) {
       expect(namesFinalAction(label), String(label)).toBe(false);

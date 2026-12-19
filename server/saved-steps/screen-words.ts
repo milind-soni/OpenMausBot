@@ -156,7 +156,7 @@ function matcher(table: Readonly<Record<string, LanguageWords>>): (text: string 
   return (text) => {
     if (!text) return false;
     const folded = fold(text);
-    return exact.has(folded) || pattern.test(folded);
+    return exact.has(folded.replace(/[.!?…؟。]+$/u, "").trimEnd()) || pattern.test(folded);
   };
 }
 
