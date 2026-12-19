@@ -4,6 +4,8 @@ import type { LocaleKey } from "@/locales";
 import type { ConfigStatus } from "@/state/store";
 import { desktopCapabilitiesNow } from "./desktop";
 import { fishSpeech, type SpeechBridge } from "./fish-speech";
+import { t } from "./i18n";
+import { chosenMicrophone } from "./microphone";
 
 const deepseekSpeech: SpeechBridge = {
   ...fishSpeech,
@@ -37,13 +39,36 @@ function serverHears(capabilities: DesktopCapabilities, config: ConfigStatus | n
     || (capabilities.dictation.available && (deepseekHears(config) || scribeChosen(config)));
 }
 
+type End = Parameters<Parameters<SpeechBridge["onSpeechEnd"]>[0]>[0];
+const helperEndListeners = new Set<(info: End) => void>();
+
+/** The desktop app's helper hears only the computer's default microphone, so with another one chosen it stops before
+ * listening rather than hear a different microphone. */
+const helperWithoutChosenMic: SpeechBridge = {
+  async speechStart() {
+    const info: End = { code: 1, reason: "microphone-choice", message: t("voice.microphone.helperUnsupported") };
+    for (const listener of Array.from(helperEndListeners)) listener(info);
+  },
+  async speechStop() {},
+  async speechFinish() {},
+  onSpeechTranscript: () => () => {},
+  onSpeechEnd: (listener) => {
+    helperEndListeners.add(listener);
+    return () => {
+      helperEndListeners.delete(listener);
+    };
+  },
+};
+
 /** The speech bridge this computer listens through: the page's own recorder (heard by the harness through DeepSeek,
  * Fish Audio or ElevenLabs), or the desktop app's helper. */
 export function speechBridge(config: ConfigStatus | null | undefined): SpeechBridge | Window["ogb"] {
   const capabilities = desktopCapabilitiesNow();
   if (capabilities.dictation.available && scribeChosen(config)) return fishSpeech;
   if (capabilities.dictation.available && deepseekHears(config)) return deepseekSpeech;
-  return pageRecords(capabilities, config) ? fishSpeech : globalThis.window?.ogb;
+  if (pageRecords(capabilities, config)) return fishSpeech;
+  const helper = globalThis.window?.ogb;
+  return helper?.speechStart && chosenMicrophone() ? helperWithoutChosenMic : helper;
 }
 
 /** The page's recorder hears a clip only at its end, so stopping the mic must finish it. */
