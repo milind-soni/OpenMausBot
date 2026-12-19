@@ -128,6 +128,13 @@ describe("encrypted full workspace backups", () => {
     for (const suffix of ["", "-wal", "-shm", "-journal"]) expect(omittedFromWorkspaceBackup("team-direct/messages.sqlite" + suffix)).toBe(true);
   });
   it("leaves waits out of backups and Cloud sends", () => expect(omittedFromWorkspaceBackup("waits.json")).toBe(true));
+
+  it("leaves the record of who uploaded each file out of backups: it names private conversations' uploads and does not fit restored files", () => {
+    expect(omittedFromWorkspaceBackup("upload-senders.json")).toBe(true);
+    // The temporary copy an interrupted save leaves behind (atomic.ts), and nothing else that merely starts the same way.
+    expect(omittedFromWorkspaceBackup("upload-senders.json.4242.123e4567-e89b-42d3-a456-426614174000.tmp")).toBe(true);
+    expect(omittedFromWorkspaceBackup("upload-senders.json.notes")).toBe(false);
+  });
   it("leaves the Grok Bot connector's key out of backups and Cloud sends", () => expect(omittedFromWorkspaceBackup("grok-connector-key")).toBe(true));
 
   it("carries no waits, and a restore ends the waits already here, keeping them in the safety copy", async () => {
