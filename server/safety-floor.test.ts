@@ -382,9 +382,15 @@ const BLOCKED: Case[] = [
   ["echo $(case esac in a) echo;; 'esac') rm -rf ~;; esac)", "delete-home"],
   ['echo $(case esac in a) echo;; "esac") rm -rf ~;; esac)', "delete-home"],
   ["echo $(case esac in a) echo;; \\esac) rm -rf ~;; esac)", "delete-home"],
-  // an `esac` after `|` is one more pattern
+  // an `esac` after `(` or `|` is a pattern
+  ["echo $(case esac in (esac) rm -rf ~;; esac)", "delete-home"],
+  ["echo $(case esac in a) :;; (esac|b) rm -rf ~;; esac)", "delete-home"],
   ["echo $(case esac in a) :;; b|esac) rm -rf ~;; esac)", "delete-home"],
   ["echo $(case esac in a|esac) rm -rf ~;; esac)", "delete-home"],
+  // a case in a subshell closes its patterns at its own depth
+  ["echo $( (case x in x) coproc (rm -rf /);; esac) )", "delete-root"],
+  ["(case x in x) coproc (rm -rf /);; esac)", "delete-root"],
+  ["echo $( (case x in x) (case y in y) coproc (rm -rf /);; esac);; esac) )", "delete-root"],
   ["x=$(rm -rf /usr)", "delete-system-directory"],
   ["dd if=/dev/zero of=/dev/disk/by-id/ata-X", "overwrite-disk"],
   ["dd if=x of=/dev/vda", "overwrite-disk"],
@@ -610,6 +616,12 @@ const ALLOWED: Array<[command: string, on?: Platform | "posix"]> = [
   // a case with no patterns ends at its esac
   ["echo $(case x in esac; echo a); echo b"],
   ["echo $(case x in esac)"],
+  // an `esac` against the `)` of its subshell ends the case first
+  ["(case x in x) echo a;; esac); (echo b)"],
+  ["echo $( (case x in x) echo a;; esac); (echo b) )"],
+  // a quoted `case` is a command name
+  ["echo $(time 'case' x in y)"],
+  ['echo $("case" x in y); echo b'],
   // review round 3: PowerShell that deletes nothing on the list
   ["pwsh -c 'Remove-Item -Recurse -Force ./build'"],
   ["pwsh -c 'Get-ChildItem /'"],
