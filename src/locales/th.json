@@ -1324,6 +1324,7 @@
   "approval.action.alwaysAllow": "อนุญาตเสมอ",
   "approval.action.alwaysAllowForBot": "อนุญาตบอตนี้เสมอ",
   "approval.alwaysFile": "หากอนุญาต {tool} เสมอ บอตนี้จะรับลิงก์สาธารณะไปยังไฟล์อื่นได้ด้วย",
+  "approval.fileOnce": "ทุกคนที่มีลิงก์เปิดไฟล์ได้ ระบบจำได้เฉพาะคำขอที่ใช้เครื่องมือดาวน์โหลดชนิดเดียวในแชตส่วนตัวนอก Routine",
   "approval.alwaysCode": "หากอนุญาต {tool} เสมอ บอตนี้จะเรียกใช้โค้ดอื่นที่อาจเปลี่ยนแปลงแอปของคุณได้ด้วย",
   "approval.action.allowSession": "อนุญาตสำหรับเซสชันนี้",
   "approval.action.alwaysAllowSessionHint": "ผู้ให้บริการจะไม่ถามเกี่ยวกับการดำเนินการนี้จนกว่าเซสชันจะจบ",
