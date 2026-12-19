@@ -127,7 +127,67 @@ it("revalidates a prepared task before landing but leaves ordinary retries alone
   expect((await post({ sendId, replacementModelSelection: selection })).status).toBe(409);
   expect((await post({ sendId, replacementModelSelection: selection })).status).toBe(409);
   valid = true;
-  expect((await post({ sendId })).status).toBe(200);
+  const landed = await post({ sendId });
+  expect(landed.status).toBe(200);
+  expect(await landed.json()).not.toHaveProperty("replacementApplied");
+  expect(store.bot(bot.id)?.threadId).toBe(threadId);
   valid = false;
   expect((await post({ sendId })).status).toBe(200);
+});
+
+it("replays the creation-time replacement acknowledgment without changing the task or active thread", async () => {
+  const store = new Store(() => selection);
+  const bot = store.createBot({ name: "Retry fixture" }, { seedMessages: false });
+  const stale = { ...selection, variant: "removed" };
+  const replacement = { ...selection, variant: "high" };
+  let valid = false;
+  const base = await serve(store, {
+    newThreadStart: () => ({ modelSelection: stale }),
+    checkedModelSelection: (raw) => valid || (raw as ModelSelection).variant === "high"
+      ? { ok: true, selection: raw as ModelSelection } : { ok: false, status: 400, error: "Saved choice is no longer valid" },
+  });
+  const post = (body: object) => fetch(`${base}/api/bots/${bot.id}/tasks`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  });
+  const body = { sendId: "replacement-retry", replacementModelSelection: replacement };
+  const created = await post(body);
+  expect(created.status).toBe(201);
+  const original = store.tasks(bot.id).find((task) => task.creationKey)!;
+  expect(store.taskByThread(bot.id, original.threadId)?.modelSelection).toEqual(replacement);
+
+  const other = store.createTask(bot.id, "Intervening thread")!;
+  store.patchTask(bot.id, original.threadId, { modelSelection: { ...selection, model: "intervening" } });
+  const taskBeforeRetry = structuredClone(store.taskByThread(bot.id, original.threadId));
+  const activeBeforeRetry = store.bot(bot.id)!.threadId;
+  valid = true;
+
+  const restarted = new Store(() => selection);
+  expect(restarted.taskByThread(bot.id, original.threadId)?.replacementApplied).toBe(true);
+  const retryBase = await serve(restarted, {
+    newThreadStart: () => ({ modelSelection: stale }),
+    checkedModelSelection: (raw) => ({ ok: true, selection: raw as ModelSelection }),
+  });
+  const retried = await fetch(`${retryBase}/api/bots/${bot.id}/tasks`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  });
+  expect(retried.status).toBe(200);
+  expect(await retried.json()).toMatchObject({ replacementApplied: true, task: { threadId: original.threadId } });
+  expect(restarted.taskByThread(bot.id, original.threadId)).toEqual(taskBeforeRetry);
+  expect(restarted.bot(bot.id)!.threadId).toBe(activeBeforeRetry);
+  expect(restarted.bot(bot.id)!.threadId).toBe(other.threadId);
+  expect(restarted.bot(bot.id)!.modelSelection).toEqual(selection);
+});
+
+it("does not mark an ordinary idempotent creation retry as a replacement", async () => {
+  const store = new Store(() => selection);
+  const bot = store.createBot({ name: "Ordinary retry fixture" }, { seedMessages: false });
+  const base = await serve(store);
+  const post = (body: object) => fetch(`${base}/api/bots/${bot.id}/tasks`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  });
+  const created = await post({ sendId: "ordinary-retry-01" });
+  expect(created.status).toBe(201);
+  const retried = await post({ sendId: "ordinary-retry-01" });
+  expect(retried.status).toBe(200);
+  expect(await retried.json()).not.toHaveProperty("replacementApplied");
 });

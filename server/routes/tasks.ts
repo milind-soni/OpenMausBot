@@ -274,7 +274,7 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
       if (existing) {
         // The blank chat that made it ahead now sends into it: it opens as the new conversation.
         const landed = body.select !== false && deps.prepared?.threads.land(existing.threadId) ? store.switchTask(bot.id, existing.threadId) : null;
-        return json(res, 200, { bot: publicBot(landed ?? bot), task: wireTask(existing, bot.modelSelection) } satisfies TaskResponse);
+        return json(res, 200, { ...(existing.replacementApplied ? { replacementApplied: true as const } : {}), bot: publicBot(landed ?? bot), task: wireTask(existing, bot.modelSelection) } satisfies TaskResponse);
       }
       let cwd: string | undefined;
       if (body.cwd !== undefined) {
@@ -293,7 +293,7 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
       const level = replacement || (startsOn && start.approvalMode === "ask") ? "ask" : body.approvalMode;
       // Who opened it decides who may answer its cards on a shared workspace, and on a team who sees it at all.
       const task = store.createTask(bot.id, typeof body.title === "string" ? body.title : undefined, body.select !== false, body.projectId, undefined, level, startsOn, cwd,
-        (created) => { if (body.prepare === true) deps.prepared?.threads.add(bot.id, created.threadId); if (auth.kind === "session") threadStarters.set(created.threadId, actorKey(auth)); }, key);
+        (created) => { if (body.prepare === true) deps.prepared?.threads.add(bot.id, created.threadId); if (auth.kind === "session") threadStarters.set(created.threadId, actorKey(auth)); }, key, Boolean(replacement));
       if (!task) return json(res, 500, { error: "couldn't create that task" });
       if (body.quiet === true) store.patchTask(bot.id, task.threadId, { quiet: true });
       madeThread(bot.id, task.threadId);

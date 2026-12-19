@@ -373,6 +373,23 @@ describe("a new conversation opens blank and is made by its first send", () => {
     expect(failed).not.toHaveBeenCalled();
   });
 
+  it("does not replay a replacement already applied when the create response is lost", async () => {
+    createAnswer = Promise.reject(new TypeError("connection lost"));
+    openBlank();
+    const replacement = { instanceId: "fake", model: "accepted" };
+    flushSync(() => dispatch({ type: "setModel", botId: "bot", threadId: DRAFT, selection: replacement }));
+    send("Recover creation");
+    await vi.waitFor(() => expect(state.newChat?.pending?.failed).toBeTruthy());
+
+    createAnswer = Promise.resolve(json({ bot: bot("made", ["a", "made"]), replacementApplied: true }));
+    flushSync(() => dispatch({ type: "retryNewChat", botId: "bot" }));
+    await vi.waitFor(() => expect(sends).toHaveLength(1));
+
+    expect(creates).toHaveLength(2);
+    expect(creates[1]).toMatchObject({ sendId: creates[0]!.sendId, replacementModelSelection: replacement });
+    expect(taskPatches).toEqual([]);
+  });
+
   it("gives the first message back when the bot limit refuses its conversation, as before", async () => {
     createAnswer = Promise.resolve(json({ error: "no room", code: BOT_LIMIT_CODE }, 409));
     const failed = vi.fn();
