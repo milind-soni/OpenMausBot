@@ -35,6 +35,37 @@ function harness(handlers: Partial<StepExecutors> = {}) {
 }
 
 describe("running a Skill Burger", () => {
+  it("resumes with the selected file target snapshot after the saved defaults change", async () => {
+    const h = harness();
+    const states = createRunStates(mkdtempSync(join(tmpdir(), "burger-file-snapshot-")));
+    h.deps.save = (state) => states.save(state);
+    const workflow = wf([
+      { id: "s1", kind: "ai", deterministic: false, label: "Confirm", prompt: "Confirm the report." },
+      { id: "s2", kind: "file", label: "Write", path: "report.txt", content: "report" },
+    ], { file: { default: "report.txt" } });
+    const result = await startRun({ name: "snapshot", botId: "bot-1", threadId: "t1", sha256: "saved", workflow, fileTargets: { s2: [{ $arg: "file" }] }, args: { file: "selected report.txt" } }, h.deps);
+    expect(result).toMatchObject({ ok: true, status: "needs_input" });
+    const state = states.take(result.run, "bot-1")!;
+    expect(state.workflow.steps[1]).toMatchObject({ path: "selected report.txt" });
+    workflow.args.file!.default = "changed.txt";
+    state.args.file = "another.txt";
+    expect(await resumeRun(state, "confirmed", h.deps)).toMatchObject({ ok: true, status: "ok" });
+    expect(h.calls).toMatchObject([{ kind: "file", input: { path: "selected report.txt" } }]);
+  });
+
+  it.each(["skip", "write"])("checks a selected target only when its conditional step executes (%s)", async (choice) => {
+    const h = harness();
+    const workflow = wf([
+      { id: "s1", kind: "decide", label: "Choose", cases: ["skip", "write"], prompt: "Choose whether to write." },
+      { id: "s2", kind: "file", label: "Write", path: "report.txt", content: "report", when: onCase("s1", "write") },
+      { id: "s3", kind: "shell", label: "Keep the files", run: "true", when: onCase("s1", "skip") },
+    ], { file: { default: "report.txt" } });
+    expect(await startRun({ name: "conditional", botId: "bot-1", threadId: "t1", sha256: "saved", workflow, fileTargets: { s2: [{ $arg: "file" }] }, args: { file: "" } }, h.deps)).toMatchObject({ ok: true, status: "needs_input" });
+    const result = await resumeRun(h.saved[0]!, choice, h.deps);
+    expect(result).toMatchObject(choice === "skip" ? { ok: true, status: "ok" } : { ok: false, error: { type: "step_failed", step: "s2", message: expect.stringContaining("between 1 and 1000") } });
+    expect(h.calls.map((call) => call.kind)).toEqual(choice === "skip" ? ["shell"] : []);
+  });
+
   it("runs each step where it ran, pipes values forward and fills args, with OMB_ARG_ env for commands", async () => {
     const h = harness({
       app: async (input) => {

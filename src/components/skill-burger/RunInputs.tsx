@@ -23,7 +23,7 @@ export function RunWithInputs({ skill, onRun, className, iconOnly, panelAction }
     if (!skill.args.length) { onRun({}); return; }
     if (values) { setValues(null); return; }
     let saved: Workflow["args"] = {};
-    try { saved = ((await readBurgerWorkflow(skill)) as Workflow | null)?.args ?? {}; } catch { /* run with empty fields */ }
+    try { saved = (await readBurgerWorkflow(skill)).workflow.args; } catch { /* run with empty fields */ }
     setValues(Object.fromEntries(skill.args.map((name) => [name, typeof saved[name]?.default === "string" ? saved[name]!.default as string : saved[name]?.default === undefined ? "" : JSON.stringify(saved[name]!.default)])));
   };
   const submit = (event: FormEvent) => {
