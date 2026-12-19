@@ -144,6 +144,8 @@ export class FishCall<S extends RelaySession = LiveFishSessionToken> {
   private session: FishAgentSession | null = null;
   private closed = false;
   private muted = false;
+  /** The person muted or unmuted before the session joined, so the session gets their latest choice once it does. */
+  private mutedBeforeJoin = false;
   private readonly hangUp = new AbortController();
   private outbox: LiveFishRelayEvent[] = [];
   /** How many events the relay has taken; a retried batch carries its first one's number, so none is applied twice. */
@@ -195,6 +197,7 @@ export class FishCall<S extends RelaySession = LiveFishSessionToken> {
       return;
     }
     this.session = session;
+    if (this.mutedBeforeJoin) void session.setMicMuted(this.muted).catch(() => undefined);
     void this.pollLoop();
   }
 
@@ -205,6 +208,7 @@ export class FishCall<S extends RelaySession = LiveFishSessionToken> {
 
   setMuted(muted: boolean): void {
     this.muted = muted;
+    if (!this.session) this.mutedBeforeJoin = true;
     void this.session?.setMicMuted(muted).catch(() => undefined);
   }
 
