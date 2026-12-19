@@ -40,6 +40,7 @@ let creates: Array<{ projectId?: string; sendId?: string; prepare?: boolean; sel
 let discards: string[];
 let sends: Array<{ threadId?: string; text: string }>;
 let taskPatches: string[];
+let taskPatchBodies: object[];
 let createAnswer: Promise<Response> | null;
 let rejectMessage: boolean;
 let switchAnswer: Promise<Response> | null;
@@ -54,6 +55,7 @@ beforeEach(async () => {
   discards = [];
   sends = [];
   taskPatches = [];
+  taskPatchBodies = [];
   createAnswer = null;
   rejectMessage = false;
   switchAnswer = null;
@@ -84,6 +86,7 @@ beforeEach(async () => {
     }
     if (/^\/api\/bots\/bot\/tasks\/[^/]+$/.test(path) && init?.method === "PATCH") {
       taskPatches.push(path);
+      taskPatchBodies.push(JSON.parse(String(init.body)));
       if (patchAnswer) return patchAnswer;
     }
     if (path === "/api/bots/bot/tasks/a") return json({ bot: bot("a", ["a"]) });
@@ -260,6 +263,31 @@ describe("a new conversation opens blank and is made by its first send", () => {
     await vi.waitFor(() => expect(sends).toHaveLength(1));
 
     expect(pepper().tasks?.find((task) => task.threadId === "made")?.modelSelection).toEqual(picked);
+  });
+
+  it("keeps a confirmed Ask reset when a later effort pick supersedes the held model action", async () => {
+    const codex = { instanceId: "codex", model: "gpt-5.6", effort: "high" } as const;
+    const final = { ...codex, effort: "low" } as const;
+    openBlank();
+    flushSync(() => dispatch({ type: "setModel", botId: "bot", threadId: DRAFT, selection: codex, resetApprovalToAsk: true }));
+    flushSync(() => dispatch({ type: "setModel", botId: "bot", threadId: DRAFT, selection: final }));
+    send("Use Codex");
+    await vi.waitFor(() => expect(sends).toHaveLength(1));
+
+    expect(taskPatchBodies).toContainEqual({ modelSelection: final, resetApprovalToAsk: true });
+    expect(pepper().tasks?.find((task) => task.threadId === "made")?.modelSelection).toEqual(final);
+  });
+
+  it("does not carry a confirmed Ask reset across a later switch to a different model", async () => {
+    const confirmed = { instanceId: "codex", model: "gpt-5.6", effort: "high" } as const;
+    const final = { instanceId: "claude", model: "claude-sonnet-5" };
+    openBlank();
+    flushSync(() => dispatch({ type: "setModel", botId: "bot", threadId: DRAFT, selection: confirmed, resetApprovalToAsk: true }));
+    flushSync(() => dispatch({ type: "setModel", botId: "bot", threadId: DRAFT, selection: final }));
+    send("Use Claude");
+    await vi.waitFor(() => expect(sends).toHaveLength(1));
+
+    expect(taskPatchBodies).toContainEqual({ modelSelection: final });
   });
 
   it("applies a model picked during creation even when the person left before it was made", async () => {

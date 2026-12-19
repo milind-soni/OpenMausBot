@@ -126,8 +126,17 @@ export function createNewChat(effects: Effects) {
       if (now?.session === open.session && now.botId === open.botId) effects.dispatch({ type: "taskSwitched", bot });
       const held = heldWhileMaking.get(open.session) ?? open.held;
       const lastModel = held.findLastIndex(heldModel);
+      const reset = held.findLastIndex((action) => action.type === "setModel" ? action.resetApprovalToAsk : action.patch.resetApprovalToAsk);
+      const resetSelection = reset >= 0 ? heldModel(held[reset]!) : undefined;
+      const finalSelection = lastModel >= 0 ? heldModel(held[lastModel]!) : undefined;
+      const carryReset = resetSelection && finalSelection && resetSelection.instanceId === finalSelection.instanceId &&
+        resetSelection.model === finalSelection.model && held.slice(reset + 1).every((action) => {
+          const selection = heldModel(action);
+          return !selection || (selection.instanceId === resetSelection.instanceId && selection.model === resetSelection.model);
+        });
       held.forEach((action, index) => {
-        if (!heldModel(action) || (index === lastModel && !(replacementApplied && action === submitted))) effects.dispatch({ ...action, threadId: bot.threadId });
+        if (!heldModel(action) || (index === lastModel && !(replacementApplied && action === submitted))) effects.dispatch({ ...action, threadId: bot.threadId,
+          ...(carryReset && index === lastModel ? action.type === "setModel" ? { resetApprovalToAsk: true } : { patch: { ...action.patch, resetApprovalToAsk: true } } : {}) });
         else if (action.type === "updateTask") {
           const { modelSelection: _superseded, resetApprovalToAsk: _reset, ...patch } = action.patch;
           if (Object.keys(patch).length) effects.dispatch({ ...action, patch, threadId: bot.threadId });
