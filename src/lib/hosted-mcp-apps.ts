@@ -186,7 +186,7 @@ export const HOSTED_MCP_APPS = [
     icon: { image: klingAiLogo },
     description: "klingAiCn.description",
     notice: "klingAiCn.notice",
-    keywords: "kling klingai kling-ai-cn china kling 4.5 可灵 4.5 preview ai image video audio generate generation picture clip film omni motion control",
+    keywords: "kling klingai kling-ai-cn china kling 4.5 preview 可灵 4.5 preview ai image video audio generate generation picture clip film omni motion control",
   },
   {
     id: "composio-connect",

@@ -180,9 +180,9 @@ A bot that can use Kling AI can start video, image, and audio generations
 control) that spend credits on your Kling AI account, so choose which bots get it
 under **Bot access**. See the [Kling AI MCP guide](https://kling.ai/app/mcp/guide)
 (Global) or [可灵 MCP 指南](https://klingai.com/app/mcp/guide) (China). Existing
-custom entries at these exact HTTP endpoints are recognized rather than
-replaced; entries configured with custom API headers or a non-matching path stay
-available in **Plugins → MCP servers**.
+custom entries at these exact HTTP endpoints are recognized on their
+corresponding Kling AI card rather than duplicated; alternative paths stay in
+**Plugins → MCP servers**.
 
 ### Servers that ask you to sign in
 
