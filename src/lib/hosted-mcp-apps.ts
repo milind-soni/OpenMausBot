@@ -1,4 +1,4 @@
-import { Blocks, Clapperboard, CreditCard, Mail, PhoneCall, RadioTower, Smartphone, type LucideIcon } from "lucide-react";
+import { Blocks, Clapperboard, CreditCard, Mail, NotebookText, PhoneCall, RadioTower, Share2, Smartphone, WandSparkles, type LucideIcon } from "lucide-react";
 
 import adplugLogo from "@/assets/adplug/logo.png";
 import bubblavLogo from "@/assets/bubblav/logo.png";
@@ -245,6 +245,34 @@ export const HOSTED_MCP_APPS = [
     description: "adplugHubspot.description",
     notice: "adplugHubspot.notice",
     keywords: "hubspot crm contacts companies deals pipelines lifecycle stages lists segments workflows marketing emails reports leads sales revenue portals agency clients",
+  },
+  {
+    id: "notion",
+    label: "Notion",
+    url: "https://mcp.notion.com/mcp",
+    icon: { glyph: NotebookText },
+    description: "notion.description",
+    notice: "notion.notice",
+    keywords: "notion pages databases docs documents wiki notes comments knowledge base productivity mcp",
+  },
+  {
+    id: "lovable",
+    label: "Lovable",
+    url: "https://mcp.lovable.dev",
+    icon: { glyph: WandSparkles },
+    description: "lovable.description",
+    notice: "lovable.notice",
+    keywords: "lovable ai app builder apps websites full-stack fullstack code build publish deploy projects prototypes mcp",
+  },
+  {
+    id: "zernio",
+    label: "Zernio",
+    url: "https://mcp.zernio.com/v2/mcp",
+    icon: { glyph: Share2 },
+    category: "social",
+    description: "zernio.description",
+    notice: "zernio.notice",
+    keywords: "zernio social media posts scheduling publish dm dms inbox comments ads campaigns analytics whatsapp instagram linkedin x twitter facebook tiktok threads bluesky youtube pinterest mcp",
   },
 ] as const satisfies readonly HostedMcpApp[];
 
