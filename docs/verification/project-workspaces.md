@@ -40,9 +40,22 @@ combined controller cannot delete Project claims.
 
 The controller and Forgejo suites add fake-client kill/recreate preservation,
 real loopback Git worktrees, restore-verified dirty/unpushed archives including
-`.git`, cleanup quarantine, and Retain-only Project storage. The fake-Entra
-suite starts only its own loopback provider and temporary data directories.
-These checks do not prove Kubernetes webhook reachability, Entra group-overage
-behavior, real RWX/EFS mounts, linked-worktree paths inside a recreated Pod,
-Forgejo TLS/version compatibility, or a real idle Pod stop; those require an
-authorized isolated cluster fixture.
+`.git`, cleanup quarantine, and Retain-only Project storage. The Project API
+bootstraps a worktree at Computer creation, exposes commit/non-force-push at
+`POST /api/projects/<project>/computers/<task>/git`, and cleans up at
+`POST /api/projects/<project>/computers/cleanup` after every owned Computer is
+stopped and reconciled. Creation and Git operations require the caller's
+Forgejo PAT in `X-OMB-Forgejo-Credential`; the API verifies its Forgejo identity
+for each operation, uses it only in a transient askpass environment, and never
+persists it or falls back to the repository-administration service token. The
+Forgejo login must equal the API's stable Entra person key (`p_…`), which also
+names the per-user repository and branch namespace.
+
+Cleanup shares the per-user operation queue with Git writers. Its sibling
+quarantine must be on the same filesystem, and interruption tests cover archive
+creation, original rename, restore verification, and both deletion windows.
+The fake-Entra suite starts only its own loopback provider and temporary data
+directories. These checks do not prove Kubernetes webhook reachability, Entra
+group-overage behavior, real RWX/EFS mounts, linked-worktree paths inside a
+recreated Pod, Forgejo TLS/version compatibility, or a real idle Pod stop;
+those require an authorized isolated cluster fixture.

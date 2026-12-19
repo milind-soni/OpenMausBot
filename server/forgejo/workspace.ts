@@ -1,8 +1,9 @@
-import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileInGroupAsync } from "../group-exec.ts";
-import { shellQuote } from "../github/git-env.ts";
 import { ForgejoError, type ForgejoClient, type ForgejoRepository } from "./client.ts";
+import { WorkspaceOperationQueue } from "./operations.ts";
 
 export type WorkspaceIdentity = {
   userId: string;
@@ -31,6 +32,7 @@ export type ForgejoWorkspaceOptions = {
   root: string;
   client: ForgejoClient;
   timeoutMs?: number;
+  operations?: WorkspaceOperationQueue;
 };
 
 const identifier = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
@@ -41,16 +43,18 @@ function validIdentity(identity: Pick<WorkspaceIdentity, "userId" | "taskId">): 
   }
 }
 
+function validCredential(credential: string): void {
+  if (!credential) throw new ForgejoError("missing-credentials", "A per-user Forgejo credential is required.");
+}
+
 function scrubEnvironment(): NodeJS.ProcessEnv {
-  const kept = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(GIT_|SSH_ASKPASS$|PAGER$|LESS$|EDITOR$|VISUAL$|XDG_CONFIG_HOME$)/i.test(key)));
+  const kept = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(GIT_|SSH_ASKPASS$|PAGER$|LESS$|EDITOR$|VISUAL$|XDG_CONFIG_HOME$|OMB_FORGEJO_)/i.test(key)));
   return {
     ...kept,
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_ATTR_NOSYSTEM: "1",
     GIT_TERMINAL_PROMPT: "0",
-    GIT_ASKPASS: "/bin/false",
-    SSH_ASKPASS: "/bin/false",
     GIT_PAGER: "cat",
     GIT_TRACE: "0",
     GIT_TRACE_PACKET: "0",
@@ -74,34 +78,12 @@ function gitFailure(error: unknown, hasCredential: boolean): ForgejoError {
   return new ForgejoError("request-failed", `Git operation failed: ${safe.trim().split("\n").at(-1)?.slice(0, 300) || "unknown error"}`);
 }
 
-/** Per-user store: the helper path is durable, the PAT is only in its mode-0600 credential file. */
-function installCredentialHelper(root: string, userId: string, credential: string): string {
-  if (!credential) throw new ForgejoError("missing-credentials", "A per-user Forgejo credential is required.");
-  const directory = join(root, "credentials", userId);
-  mkdirSync(directory, { recursive: true, mode: 0o700 });
-  chmodSync(directory, 0o700);
-  const file = join(directory, "credential");
-  writeFileSync(file, `${userId}\n${credential}\n`, { mode: 0o600 });
-  chmodSync(file, 0o600);
-  const helper = join(directory, "helper.sh");
-  const script = `#!/bin/sh\ncase "\${1-}" in\n  get)\n    {\n      IFS= read -r username\n      IFS= read -r password\n      printf 'username=%s\\npassword=%s\\n' "$username" "$password"\n    } < ${shellQuote(file)}\n    ;;\nesac\n`;
-  writeFileSync(helper, script, { mode: 0o700 });
-  chmodSync(helper, 0o700);
-  return helper;
-}
-
 export function createForgejoWorkspaces(options: ForgejoWorkspaceOptions) {
   const root = options.root;
   const timeoutMs = options.timeoutMs ?? 60_000;
-  const queues = new Map<string, Promise<unknown>>();
+  const operations = options.operations ?? new WorkspaceOperationQueue();
 
-  function helperFor(userId: string): string {
-    const helper = join(root, "credentials", userId, "helper.sh");
-    if (!existsSync(join(root, "credentials", userId, "credential"))) throw new ForgejoError("missing-credentials", "A per-user Forgejo credential is required.");
-    return helper;
-  }
-
-  async function git(cwd: string | undefined, args: string[], helper?: string): Promise<string> {
+  async function git(cwd: string | undefined, args: string[], identity?: Pick<WorkspaceIdentity, "userId" | "credential">): Promise<string> {
     const settings = [
       "core.hooksPath=/dev/null",
       "core.fsmonitor=false",
@@ -109,17 +91,29 @@ export function createForgejoWorkspaces(options: ForgejoWorkspaceOptions) {
       "protocol.file.allow=never",
       "credential.interactive=never",
       "credential.helper=",
-      ...(helper ? [`credential.helper=!${shellQuote(helper)}`] : []),
     ];
+    const temporary = identity ? mkdtempSync(join(tmpdir(), "omb-forgejo-askpass-")) : undefined;
     try {
+      const env = scrubEnvironment();
+      if (identity && temporary) {
+        validCredential(identity.credential);
+        const askpass = join(temporary, "askpass.sh");
+        writeFileSync(askpass, "#!/bin/sh\ncase \"$1\" in\n  *Username*) printf '%s\\n' \"$OMB_FORGEJO_USERNAME\" ;;\n  *Password*) printf '%s\\n' \"$OMB_FORGEJO_PASSWORD\" ;;\nesac\n", { mode: 0o700 });
+        env.GIT_ASKPASS = askpass;
+        env.SSH_ASKPASS = "/bin/false";
+        env.OMB_FORGEJO_USERNAME = identity.userId;
+        env.OMB_FORGEJO_PASSWORD = identity.credential;
+      }
       const result = await execFileInGroupAsync("git", [
         ...settings.flatMap((setting) => ["-c", setting]),
         ...(cwd ? ["-C", cwd] : []),
         ...args,
-      ], { env: scrubEnvironment(), timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, encoding: "utf8" });
+      ], { env, timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, encoding: "utf8" });
       return result.stdout;
     } catch (error) {
-      throw gitFailure(error, Boolean(helper));
+      throw gitFailure(error, Boolean(identity));
+    } finally {
+      if (temporary) rmSync(temporary, { recursive: true, force: true });
     }
   }
 
@@ -141,82 +135,127 @@ export function createForgejoWorkspaces(options: ForgejoWorkspaceOptions) {
     }
   }
 
-  async function checkOrigin(workspace: ProjectWorkspace, helper: string): Promise<void> {
+  async function checkOrigin(workspace: ProjectWorkspace, identity: Pick<WorkspaceIdentity, "userId" | "credential">): Promise<void> {
     checkWorkspace(workspace);
     const expected = `${options.client.origin}/${workspace.userId}/project-workspace.git`;
-    const actual = (await git(workspace.commonRepository, ["remote", "get-url", "origin"], helper)).trim();
+    const actual = (await git(workspace.commonRepository, ["remote", "get-url", "origin"], identity)).trim();
     if (actual !== expected) throw new ForgejoError("unauthorized-client", "The repository origin is outside the Forgejo allowlist; it was left unchanged.");
   }
 
-  async function bootstrap(identity: WorkspaceIdentity): Promise<ProjectWorkspace> {
+  async function open(identity: WorkspaceIdentity): Promise<ProjectWorkspace> {
     validIdentity(identity);
+    validCredential(identity.credential);
     await options.client.checkVersion();
     await options.client.verifyUser(identity.userId, identity.credential);
     const repository = await options.client.ensureRepository(identity.userId, "project-workspace");
     const location = paths(identity);
-    const helper = installCredentialHelper(root, identity.userId, identity.credential);
-    mkdirSync(join(location.userRoot, "tasks"), { recursive: true, mode: 0o700 });
-    if (existsSync(location.worktree)) throw new ForgejoError("request-failed", "The task worktree already exists; it was left unchanged.");
-    if (!existsSync(location.common)) {
-      await git(undefined, ["clone", "--", repository.cloneUrl, location.common], helper);
+    if (!existsSync(location.common) || !existsSync(location.worktree)) {
+      throw new ForgejoError("not-found", "The task worktree is missing; local state was left unchanged.");
     }
-    const actualOrigin = (await git(location.common, ["remote", "get-url", "origin"], helper)).trim();
-    if (actualOrigin !== repository.cloneUrl) throw new ForgejoError("unauthorized-client", "The common repository has a conflicting origin; it was left unchanged.");
-    await git(location.common, ["fetch", "--prune", "origin"], helper);
-    const branchExists = await git(location.common, ["ls-remote", "--heads", "origin", `refs/heads/${location.branch}`], helper);
+    const workspace = { userId: identity.userId, taskId: identity.taskId, branch: location.branch, commonRepository: location.common, worktree: location.worktree, repository };
+    await checkOrigin(workspace, identity);
+    const branch = (await git(location.worktree, ["branch", "--show-current"], identity)).trim();
+    if (branch !== location.branch) throw new ForgejoError("unauthorized-client", "The task worktree is on a conflicting branch; it was left unchanged.");
+    return workspace;
+  }
+
+  async function bootstrap(identity: WorkspaceIdentity): Promise<ProjectWorkspace> {
+    validIdentity(identity);
+    validCredential(identity.credential);
+    await options.client.checkVersion();
+    await options.client.verifyUser(identity.userId, identity.credential);
+    const repository = await options.client.ensureRepository(identity.userId, "project-workspace");
+    const location = paths(identity);
+    if (existsSync(location.worktree)) return open(identity);
+    mkdirSync(join(location.userRoot, "tasks"), { recursive: true, mode: 0o700 });
+    if (!existsSync(location.common)) {
+      await git(undefined, ["clone", "--", repository.cloneUrl, location.common], identity);
+    }
+    const workspace = { userId: identity.userId, taskId: identity.taskId, branch: location.branch, commonRepository: location.common, worktree: location.worktree, repository };
+    await checkOrigin(workspace, identity);
+    await git(location.common, ["fetch", "--prune", "origin"], identity);
+    const branchExists = await git(location.common, ["ls-remote", "--heads", "origin", `refs/heads/${location.branch}`], identity);
     if (branchExists.trim()) throw new ForgejoError("request-failed", "The task branch already exists; choose a new task identifier.");
-    await git(location.common, ["worktree", "add", "-b", location.branch, location.worktree, `origin/${repository.defaultBranch}`], helper);
-    return { userId: identity.userId, taskId: identity.taskId, branch: location.branch, commonRepository: location.common, worktree: location.worktree, repository };
+    await git(location.common, ["worktree", "add", "-b", location.branch, location.worktree, `origin/${repository.defaultBranch}`], identity);
+    return workspace;
+  }
+
+  async function commit(workspace: ProjectWorkspace, identity: Pick<WorkspaceIdentity, "userId" | "credential">, message: string, author?: { name: string; email: string }): Promise<string> {
+    if (!message.trim() || /[\0\r\n]/.test(message)) throw new ForgejoError("request-failed", "A single-line commit message is required.");
+    checkWorkspace(workspace);
+    await git(workspace.worktree, ["add", "--all"], identity);
+    await git(workspace.worktree, [
+      "-c", `user.name=${author?.name ?? workspace.userId}`,
+      "-c", `user.email=${author?.email ?? `${workspace.userId}@users.invalid`}`,
+      "-c", "commit.gpgsign=false",
+      "commit", "-m", message,
+    ], identity);
+    return (await git(workspace.worktree, ["rev-parse", "HEAD"], identity)).trim();
+  }
+
+  async function push(workspace: ProjectWorkspace, identity: Pick<WorkspaceIdentity, "userId" | "credential">): Promise<void> {
+    await checkOrigin(workspace, identity);
+    await git(workspace.worktree, ["push", "origin", `HEAD:refs/heads/${workspace.branch}`], identity);
+  }
+
+  function serialized<T>(identity: Pick<WorkspaceIdentity, "userId" | "taskId">, operation: () => Promise<T>): Promise<T> {
+    validIdentity(identity);
+    return operations.run(join(root, "users", identity.userId), operation);
   }
 
   return {
     bootstrap(identity: WorkspaceIdentity): Promise<ProjectWorkspace> {
-      validIdentity(identity);
-      const key = join(root, "users", identity.userId);
-      const previous = queues.get(key) ?? Promise.resolve();
-      const next = previous.catch(() => {}).then(() => bootstrap(identity));
-      queues.set(key, next);
-      return next.finally(() => { if (queues.get(key) === next) queues.delete(key); });
+      return serialized(identity, () => bootstrap(identity));
     },
 
-    async commit(workspace: ProjectWorkspace, message: string, author?: { name: string; email: string }): Promise<string> {
-      if (!message.trim() || /[\0\r\n]/.test(message)) throw new ForgejoError("request-failed", "A single-line commit message is required.");
-      checkWorkspace(workspace);
-      const helper = helperFor(workspace.userId);
-      await git(workspace.worktree, ["add", "--all"], helper);
-      await git(workspace.worktree, [
-        "-c", `user.name=${author?.name ?? workspace.userId}`,
-        "-c", `user.email=${author?.email ?? `${workspace.userId}@users.invalid`}`,
-        "-c", "commit.gpgsign=false",
-        "commit", "-m", message,
-      ], helper);
-      return (await git(workspace.worktree, ["rev-parse", "HEAD"], helper)).trim();
+    open(identity: WorkspaceIdentity): Promise<ProjectWorkspace> {
+      return serialized(identity, () => open(identity));
     },
 
-    async push(workspace: ProjectWorkspace): Promise<void> {
-      const helper = helperFor(workspace.userId);
-      await checkOrigin(workspace, helper);
-      await git(workspace.worktree, ["push", "origin", `HEAD:refs/heads/${workspace.branch}`], helper);
+    commit(workspace: ProjectWorkspace, credential: string, message: string, author?: { name: string; email: string }): Promise<string> {
+      return serialized(workspace, async () => {
+        const opened = await open({ ...workspace, credential });
+        return commit(opened, { userId: workspace.userId, credential }, message, author);
+      });
     },
 
-    async remoteBranch(workspace: ProjectWorkspace): Promise<{ sha: string; branch: string } | null> {
-      const helper = helperFor(workspace.userId);
-      await checkOrigin(workspace, helper);
-      const output = await git(workspace.commonRepository, ["ls-remote", "--heads", "origin", `refs/heads/${workspace.branch}`], helper);
-      const match = /^([0-9a-f]{40,64})\s+refs\/heads\/(\S+)$/m.exec(output);
-      return match ? { sha: match[1]!, branch: match[2]! } : null;
+    push(workspace: ProjectWorkspace, credential: string): Promise<void> {
+      return serialized(workspace, async () => {
+        const opened = await open({ ...workspace, credential });
+        return push(opened, { userId: workspace.userId, credential });
+      });
     },
 
-    async history(workspace: ProjectWorkspace, limit = 50): Promise<RemoteCommit[]> {
+    commitAndPush(identity: WorkspaceIdentity, message: string, author?: { name: string; email: string }): Promise<string> {
+      return serialized(identity, async () => {
+        const workspace = await open(identity);
+        const sha = await commit(workspace, identity, message, author);
+        await push(workspace, identity);
+        return sha;
+      });
+    },
+
+    remoteBranch(workspace: ProjectWorkspace, credential: string): Promise<{ sha: string; branch: string } | null> {
+      return serialized(workspace, async () => {
+        const opened = await open({ ...workspace, credential });
+        const output = await git(opened.commonRepository, ["ls-remote", "--heads", "origin", `refs/heads/${opened.branch}`], { userId: workspace.userId, credential });
+        const match = /^([0-9a-f]{40,64})\s+refs\/heads\/(\S+)$/m.exec(output);
+        return match ? { sha: match[1]!, branch: match[2]! } : null;
+      });
+    },
+
+    history(workspace: ProjectWorkspace, credential: string, limit = 50): Promise<RemoteCommit[]> {
       if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw new ForgejoError("request-failed", "History limit must be between 1 and 200.");
-      const helper = helperFor(workspace.userId);
-      await checkOrigin(workspace, helper);
-      await git(workspace.commonRepository, ["fetch", "origin", workspace.branch], helper);
-      const output = await git(workspace.commonRepository, ["log", `-${limit}`, "--format=%H%x09%an%x09%ae%x09%aI%x09%s", `origin/${workspace.branch}`], helper);
-      return output.trim().split("\n").filter(Boolean).map((line) => {
-        const [sha, authorName, authorEmail, authoredAt, ...subject] = line.split("\t");
-        if (!sha || !authorName || !authorEmail || !authoredAt) throw new ForgejoError("malformed-response", "Git returned malformed history.");
-        return { sha, authorName, authorEmail, authoredAt, subject: subject.join("\t") };
+      return serialized(workspace, async () => {
+        const opened = await open({ ...workspace, credential });
+        const identity = { userId: workspace.userId, credential };
+        await git(opened.commonRepository, ["fetch", "origin", opened.branch], identity);
+        const output = await git(opened.commonRepository, ["log", `-${limit}`, "--format=%H%x09%an%x09%ae%x09%aI%x09%s", `origin/${opened.branch}`], identity);
+        return output.trim().split("\n").filter(Boolean).map((line) => {
+          const [sha, authorName, authorEmail, authoredAt, ...subject] = line.split("\t");
+          if (!sha || !authorName || !authorEmail || !authoredAt) throw new ForgejoError("malformed-response", "Git returned malformed history.");
+          return { sha, authorName, authorEmail, authoredAt, subject: subject.join("\t") };
+        });
       });
     },
   };

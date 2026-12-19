@@ -114,6 +114,18 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- if not .Values.entraOidc.enabled -}}
 {{- fail "entraOidc.enabled=true is required when projectWorkspaces.enabled is true" -}}
 {{- end -}}
+{{- if not .Values.projectWorkspaces.forgejo.origin -}}
+{{- fail "projectWorkspaces.forgejo.origin is required when projectWorkspaces.enabled is true" -}}
+{{- end -}}
+{{- if not .Values.projectWorkspaces.forgejo.serviceSecretName -}}
+{{- fail "projectWorkspaces.forgejo.serviceSecretName is required when projectWorkspaces.enabled is true" -}}
+{{- end -}}
+{{- if not .Values.projectWorkspaces.forgejo.serviceSecretKey -}}
+{{- fail "projectWorkspaces.forgejo.serviceSecretKey is required when projectWorkspaces.enabled is true" -}}
+{{- end -}}
+{{- if not .Values.projectWorkspaces.forgejo.workspaceClaimName -}}
+{{- fail "projectWorkspaces.forgejo.workspaceClaimName is required when projectWorkspaces.enabled is true" -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 

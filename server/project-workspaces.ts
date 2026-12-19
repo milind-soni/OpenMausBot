@@ -1,5 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import * as k8s from "@kubernetes/client-node";
+import type { ProjectForgejoLifecycle } from "./project-forgejo.ts";
+import type { CleanupResult } from "./forgejo/preservation.ts";
 
 export const PROJECT_API_VERSION = "mausbot.io/v1alpha1";
 export const PROJECT_IDLE_TIMEOUT_MINUTES = 60;
@@ -66,6 +68,7 @@ export interface ProjectWorkspaceStore {
   createComputer(computer: ProjectComputer): Promise<void>;
   recordActivity(name: string, activityAt: string): Promise<void>;
   setDesiredState(name: string, desiredState: "Running" | "Stopped"): Promise<void>;
+  deleteComputer(name: string): Promise<void>;
 }
 
 export interface ProjectCaller {
@@ -160,6 +163,7 @@ interface ProjectWorkspaceServiceOptions {
   classRef: string;
   now?: () => number;
   gatewayTokenHash?: (name: string) => Promise<string>;
+  forgejo?: ProjectForgejoLifecycle;
 }
 
 export class ProjectWorkspaceService {
@@ -197,7 +201,7 @@ export class ProjectWorkspaceService {
     return project;
   }
 
-  async create(caller: ProjectCaller, projectRef: string, input: { task: string }): Promise<{ status: number; computer: ProjectComputer }> {
+  async create(caller: ProjectCaller, projectRef: string, input: { task: string }, credential?: string): Promise<{ status: number; computer: ProjectComputer }> {
     if (!DNS_LABEL.test(projectRef) || !TASK.test(input.task)) throw new ProjectWorkspaceError(400, "Project and task must be lowercase DNS labels");
     await this.authorize(caller, projectRef);
     return this.serialized(projectRef, async () => {
@@ -217,6 +221,9 @@ export class ProjectWorkspaceService {
       if (owned.length >= PROJECT_TOTAL_LIMIT) throw new ProjectWorkspaceError(409, "Project workspace limit reached: at most three Computers per user");
       if (owned.some(computer => computer.spec?.desiredState === "Running")) {
         throw new ProjectWorkspaceError(409, "Stop your running Project Computer before creating another");
+      }
+      if (this.options.forgejo) {
+        await this.options.forgejo.bootstrap({ userId: caller.person, taskId: input.task, credential: credential ?? "" });
       }
       const gatewayTokenHash = this.options.gatewayTokenHash
         ? await this.options.gatewayTokenHash(name)
@@ -246,6 +253,39 @@ export class ProjectWorkspaceService {
     });
   }
 
+  async commitAndPush(caller: ProjectCaller, projectRef: string, task: string, input: {
+    message: string;
+    author?: { name: string; email: string };
+  }, credential?: string): Promise<{ sha: string }> {
+    if (!DNS_LABEL.test(projectRef) || !TASK.test(task)) throw new ProjectWorkspaceError(400, "Project and task must be lowercase DNS labels");
+    if (!this.options.forgejo) throw new ProjectWorkspaceError(503, "Forgejo workspaces are not configured");
+    await this.authorize(caller, projectRef);
+    return this.serialized(projectRef, async () => {
+      await this.authorize(caller, projectRef);
+      const computer = (await this.options.store.listComputers()).find(candidate => candidate.metadata?.name === projectComputerName(projectRef, task));
+      if (!computer || computer.spec?.user !== caller.person) throw new ProjectWorkspaceError(404, "No such Project Computer");
+      if (computer.spec.desiredState !== "Running") throw new ProjectWorkspaceError(409, "Start the Project Computer before committing and pushing");
+      const sha = await this.options.forgejo!.commitAndPush({ userId: caller.person, taskId: task, credential: credential ?? "" }, input.message, input.author);
+      return { sha };
+    });
+  }
+
+  async cleanup(caller: ProjectCaller, projectRef: string): Promise<{ cleanup: CleanupResult; deletedComputers: number }> {
+    if (!DNS_LABEL.test(projectRef)) throw new ProjectWorkspaceError(400, "Project must be a lowercase DNS label");
+    if (!this.options.forgejo) throw new ProjectWorkspaceError(503, "Forgejo workspaces are not configured");
+    await this.authorize(caller, projectRef);
+    return this.serialized(projectRef, async () => {
+      await this.authorize(caller, projectRef);
+      const owned = (await this.options.store.listComputers()).filter(computer => computer.spec?.projectRef === projectRef && computer.spec.user === caller.person);
+      if (owned.some(computer => computer.spec?.desiredState !== "Stopped" || computer.status?.phase !== "Stopped")) {
+        throw new ProjectWorkspaceError(409, "Stop every Project Computer and wait for reconciliation before cleanup");
+      }
+      const result = await this.options.forgejo!.cleanup(caller.person);
+      if (result.state === "quarantined") return { cleanup: result, deletedComputers: 0 };
+      for (const computer of owned) await this.options.store.deleteComputer(computer.metadata!.name!);
+      return { cleanup: result, deletedComputers: owned.length };
+    });
+  }
 
 }
 
@@ -297,6 +337,10 @@ export class KubernetesProjectWorkspaceStore implements ProjectWorkspaceStore {
       group: "mausbot.io", version: "v1alpha1", namespace: this.namespace, plural: "computers", name,
       body: [{ op: "replace", path: "/spec/desiredState", value: desiredState }],
     });
+  }
+
+  async deleteComputer(name: string): Promise<void> {
+    await this.api.deleteNamespacedCustomObject({ group: "mausbot.io", version: "v1alpha1", namespace: this.namespace, plural: "computers", name });
   }
 }
 

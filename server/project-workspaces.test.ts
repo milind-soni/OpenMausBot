@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { validateComputerSpec } from "../packages/computer-controller/src/validation.ts";
+import type { CleanupResult } from "./forgejo/preservation.ts";
 import {
   PROJECT_IDLE_TIMEOUT_MINUTES,
   ProjectWorkspaceService,
@@ -37,6 +38,9 @@ class FakeStore implements ProjectWorkspaceStore {
   async setDesiredState(name: string, desiredState: "Running" | "Stopped") {
     const computer = this.computers.find(candidate => candidate.metadata?.name === name);
     if (computer) computer.spec!.desiredState = desiredState;
+  }
+  async deleteComputer(name: string) {
+    this.computers = this.computers.filter(computer => computer.metadata?.name !== name);
   }
 }
 
@@ -129,6 +133,52 @@ describe("Project workspace API policy", () => {
     expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
     expect(results.filter(result => result.status === "rejected")).toHaveLength(1);
     expect(store.computers).toHaveLength(3);
+  });
+
+  it("bootstraps Forgejo before creating a Computer with the operation credential", async () => {
+    const store = new FakeStore();
+    const bootstrap = vi.fn(async () => undefined);
+    const api = new ProjectWorkspaceService({
+      store, classRef: "project-fixed",
+      forgejo: { bootstrap, commitAndPush: vi.fn(), cleanup: vi.fn() },
+    });
+    await api.create(caller, "alpha", { task: "git" }, "alice-operation-pat");
+    expect(bootstrap).toHaveBeenCalledWith({ userId: USER, taskId: "git", credential: "alice-operation-pat" });
+    expect(store.computers).toHaveLength(1);
+    expect(JSON.stringify(store.computers)).not.toContain("alice-operation-pat");
+  });
+
+  it("commits and non-force-pushes only the caller's running Project worktree", async () => {
+    const store = new FakeStore();
+    const commitAndPush = vi.fn(async () => "a".repeat(40));
+    const api = new ProjectWorkspaceService({
+      store, classRef: "project-fixed",
+      forgejo: { bootstrap: vi.fn(), commitAndPush, cleanup: vi.fn() },
+    });
+    await api.create(caller, "alpha", { task: "git" }, "first-pat");
+    await expect(api.commitAndPush(caller, "alpha", "git", { message: "Complete" }, "rotated-pat")).resolves.toEqual({ sha: "a".repeat(40) });
+    expect(commitAndPush).toHaveBeenCalledWith({ userId: USER, taskId: "git", credential: "rotated-pat" }, "Complete", undefined);
+    await expect(api.commitAndPush({ ...caller, person: OTHER }, "alpha", "git", { message: "Steal" }, "other-pat")).rejects.toMatchObject({ status: 404 });
+    expect(commitAndPush).toHaveBeenCalledOnce();
+  });
+
+  it("cleans up only after all writers stop and retains records for quarantine", async () => {
+    const store = new FakeStore();
+    const cleanup = vi.fn<() => Promise<CleanupResult>>(async () => ({ state: "quarantined", reason: "unknown repository" }));
+    const api = new ProjectWorkspaceService({
+      store, classRef: "project-fixed",
+      forgejo: { bootstrap: vi.fn(), commitAndPush: vi.fn(), cleanup },
+    });
+    await api.create(caller, "alpha", { task: "git" }, "pat");
+    await expect(api.cleanup(caller, "alpha")).rejects.toMatchObject({ status: 409 });
+    await store.setDesiredState(projectComputerName("alpha", "git"), "Stopped");
+    await expect(api.cleanup(caller, "alpha")).rejects.toMatchObject({ status: 409 });
+    store.computers[0]!.status = { phase: "Stopped" };
+    await expect(api.cleanup(caller, "alpha")).resolves.toMatchObject({ deletedComputers: 0 });
+    expect(store.computers).toHaveLength(1);
+    cleanup.mockResolvedValue({ state: "deleted-disposable" });
+    await expect(api.cleanup(caller, "alpha")).resolves.toMatchObject({ deletedComputers: 1 });
+    expect(store.computers).toHaveLength(0);
   });
 
   it("records authenticated creation and idempotent use as real activity", async () => {

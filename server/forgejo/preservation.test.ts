@@ -1,10 +1,11 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { cleanupWorkspace } from "./preservation.ts";
+import { cleanupWorkspace, type PreservationStage } from "./preservation.ts";
+import { WorkspaceOperationQueue } from "./operations.ts";
 
 let scratch: string;
 
@@ -73,6 +74,15 @@ describe("preservation-aware workspace cleanup", () => {
     expect((await readdir(join(scratch, "quarantine"))).length).toBe(2);
   });
 
+  it("quarantines a corrupt Git repository without deleting its worktree", async () => {
+    const item = await workspace("corrupt-repository");
+    await writeFile(join(item.worktree, "dirty.txt"), "preserve corrupt repository\n");
+    await writeFile(join(item.repositoryPath, ".git", "HEAD"), "not a valid head\n");
+    const result = await cleanupWorkspace({ ...item, quarantineDir: join(scratch, "q-corrupt-repository") });
+    if (result.state !== "quarantined") throw new Error("Expected quarantine.");
+    expect(await readFile(join(result.path!, "worktrees", "task", "dirty.txt"), "utf8")).toBe("preserve corrupt repository\n");
+  });
+
   it("quarantines unknown, missing, and conflicting resources", async () => {
     const unknown = join(scratch, "unknown");
     await mkdir(unknown);
@@ -90,6 +100,61 @@ describe("preservation-aware workspace cleanup", () => {
     expect(third).toMatchObject({ state: "quarantined", reason: "conflicting repository path" });
     if (third.state !== "quarantined") throw new Error("Expected quarantine.");
     expect(existsSync(join(third.path!, "common", ".git"))).toBe(true);
+  });
+
+  it.each<PreservationStage>(["archived", "original-moved", "restored", "restored-deleted", "original-deleted"])("recovers or preserves the backup after interruption at %s", async stage => {
+    const item = await workspace(`crash-${stage}`);
+    await writeFile(join(item.worktree, "dirty.txt"), `preserved through ${stage}\n`);
+    const quarantineDir = join(scratch, `q-${stage}`);
+    await expect(cleanupWorkspace({ ...item, quarantineDir, interruptAfter: stage })).rejects.toThrow("Preservation interrupted");
+    const archive = join(scratch, `.crash-${stage}.preserved.tar`);
+    expect(existsSync(archive)).toBe(true);
+    const recovered = await cleanupWorkspace({ ...item, quarantineDir });
+    if (stage !== "original-deleted") expect(recovered).toMatchObject({ state: "deleted-archived" });
+    else expect(recovered).toMatchObject({ state: "quarantined" });
+    expect(existsSync(archive)).toBe(true);
+    const tar = await import("tar");
+    await tar.x({ cwd: scratch, file: archive, strict: true, preservePaths: false });
+    expect(await readFile(join(item.worktree, "dirty.txt"), "utf8")).toBe(`preserved through ${stage}\n`);
+    git(item.repositoryPath, "fsck", "--no-dangling");
+  });
+
+  it("serializes cleanup behind an active writer and archives the completed write", async () => {
+    const item = await workspace("serialized");
+    await writeFile(join(item.worktree, "dirty.txt"), "before writer\n");
+    const operations = new WorkspaceOperationQueue();
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const writer = operations.run(item.root, async () => {
+      await new Promise(resolve => setTimeout(resolve, 20));
+      await gate;
+      await writeFile(join(item.worktree, "dirty.txt"), "completed writer\n");
+    });
+    const cleaned = cleanupWorkspace({ ...item, quarantineDir: join(scratch, "q-serialized"), operations });
+    await new Promise(resolve => setTimeout(resolve, 40));
+    expect(existsSync(item.root)).toBe(true);
+    release();
+    await writer;
+    const result = await cleaned;
+    if (result.state !== "deleted-archived") throw new Error("Expected a verified archive.");
+    const tar = await import("tar");
+    await tar.x({ cwd: scratch, file: result.archive, strict: true, preservePaths: false });
+    expect(await readFile(join(item.worktree, "dirty.txt"), "utf8")).toBe("completed writer\n");
+  });
+
+  it("refuses a cross-filesystem quarantine without moving or deleting the original", async () => {
+    const item = await workspace("cross-device");
+    await writeFile(join(item.worktree, "dirty.txt"), "must remain\n");
+    const quarantineDir = await mkdtemp(join("/dev/shm", "omb-quarantine-"));
+    try {
+      if ((await stat(scratch)).dev === (await stat(quarantineDir)).dev) return;
+      const result = await cleanupWorkspace({ ...item, quarantineDir });
+      expect(result).toMatchObject({ state: "quarantined", reason: expect.stringContaining("same filesystem") });
+      expect(result.state === "quarantined" && result.path).toBeUndefined();
+      expect(await readFile(join(item.worktree, "dirty.txt"), "utf8")).toBe("must remain\n");
+    } finally {
+      await rm(quarantineDir, { recursive: true, force: true });
+    }
   });
 });
 

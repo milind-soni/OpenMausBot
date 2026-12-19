@@ -1,6 +1,6 @@
 import { spawn, execFileSync } from "node:child_process";
 import { createServer, type Server } from "node:http";
-import { existsSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -159,12 +159,19 @@ describe("per-user Forgejo workspaces over mocked smart HTTP", () => {
     expect(existsSync(join(bobFirst.worktree, "task.txt"))).toBe(false);
 
     writeFileSync(join(first.worktree, "task.txt"), "local edit\n");
-    const commit = await workspaces.commit(first, "Complete task one", { name: "Alice", email: "alice@example.invalid" });
-    await workspaces.push(first);
-    expect(await workspaces.remoteBranch(first)).toEqual({ sha: commit, branch: first.branch });
-    expect((await workspaces.history(first))[0]).toMatchObject({ sha: commit, authorName: "Alice", subject: "Complete task one" });
+    const commit = await workspaces.commit(first, userToken, "Complete task one", { name: "Alice", email: "alice@example.invalid" });
+    await workspaces.push(first, userToken);
+    expect(await workspaces.remoteBranch(first, userToken)).toEqual({ sha: commit, branch: first.branch });
+    expect((await workspaces.history(first, userToken))[0]).toMatchObject({ sha: commit, authorName: "Alice", subject: "Complete task one" });
+    writeFileSync(join(second.worktree, "task-two.txt"), "integrated lifecycle\n");
+    const secondCommit = await workspaces.commitAndPush({ userId: "alice", taskId: "task-two", credential: userToken }, "Complete task two");
+    expect(await workspaces.remoteBranch(second, userToken)).toEqual({ sha: secondCommit, branch: second.branch });
     expect(JSON.stringify(first)).not.toContain(userToken);
-    expect(readFileSync(join(scratch, "workspaces", "credentials", "alice", "helper.sh"), "utf8")).not.toContain(userToken);
+    expect(existsSync(join(scratch, "workspaces", "credentials"))).toBe(false);
+    const files = readdirSync(join(scratch, "workspaces"), { recursive: true, withFileTypes: true });
+    for (const file of files.filter(entry => entry.isFile())) {
+      expect(readFileSync(join(file.parentPath, file.name), "utf8")).not.toContain(userToken);
+    }
   });
 
   it("preserves a local commit on non-fast-forward and permission failures and never force-pushes", async () => {
@@ -188,19 +195,19 @@ describe("per-user Forgejo workspaces over mocked smart HTTP", () => {
     const remoteSha = git(other, "rev-parse", "HEAD").trim();
 
     writeFileSync(join(workspace.worktree, "local.txt"), "must survive\n");
-    const localSha = await workspaces.commit(workspace, "Local unpushed work");
-    await expect(workspaces.push(workspace)).rejects.toMatchObject({ code: "non-fast-forward" });
+    const localSha = await workspaces.commit(workspace, userToken, "Local unpushed work");
+    await expect(workspaces.push(workspace, userToken)).rejects.toMatchObject({ code: "non-fast-forward" });
     expect(git(workspace.worktree, "rev-parse", "HEAD").trim()).toBe(localSha);
     expect(readFileSync(join(workspace.worktree, "local.txt"), "utf8")).toBe("must survive\n");
-    expect((await workspaces.remoteBranch(workspace))?.sha).toBe(remoteSha);
+    expect((await workspaces.remoteBranch(workspace, userToken))?.sha).toBe(remoteSha);
 
     denyPush = true;
-    try { await expect(workspaces.push(workspace)).rejects.toMatchObject({ code: "permission-denied" }); } finally { denyPush = false; }
+    try { await expect(workspaces.push(workspace, userToken)).rejects.toMatchObject({ code: "permission-denied" }); } finally { denyPush = false; }
     expect(git(workspace.worktree, "rev-parse", "HEAD").trim()).toBe(localSha);
-    expect((await workspaces.remoteBranch(workspace))?.sha).toBe(remoteSha);
+    expect((await workspaces.remoteBranch(workspace, userToken))?.sha).toBe(remoteSha);
 
     git(workspace.commonRepository, "remote", "set-url", "origin", "https://evil.invalid/alice/project-workspace.git");
-    await expect(workspaces.push(workspace)).rejects.toMatchObject({ code: "unauthorized-client" });
+    await expect(workspaces.push(workspace, userToken)).rejects.toMatchObject({ code: "unauthorized-client" });
     expect(git(workspace.worktree, "rev-parse", "HEAD").trim()).toBe(localSha);
     git(workspace.commonRepository, "remote", "set-url", "origin", workspace.repository.cloneUrl);
   });
@@ -209,6 +216,7 @@ describe("per-user Forgejo workspaces over mocked smart HTTP", () => {
     const workspaces = createForgejoWorkspaces({ root: join(scratch, "workspaces"), client: createForgejoClient({ origin, serviceToken }) });
     await expect(workspaces.bootstrap({ userId: "alice", taskId: "missing", credential: "" })).rejects.toMatchObject({ code: "missing-credentials" });
     await expect(workspaces.bootstrap({ userId: "alice", taskId: "revoked", credential: "revoked-synthetic-pat" })).rejects.toMatchObject({ code: "credentials-revoked" });
+    await expect(workspaces.bootstrap({ userId: "alice", taskId: "service-fallback", credential: serviceToken })).rejects.toMatchObject({ code: "credentials-revoked" });
 
     const workspace: ProjectWorkspace = {
       userId: "alice", taskId: "task-one", branch: "users/alice/tasks/task-one",
@@ -216,12 +224,9 @@ describe("per-user Forgejo workspaces over mocked smart HTTP", () => {
       worktree: join(scratch, "workspaces", "users", "alice", "tasks", "task-one", "task-one"),
       repository: { owner: "alice", name: "project-workspace", defaultBranch: "main", cloneUrl: `${origin}/alice/project-workspace.git` },
     };
-    const credential = join(scratch, "workspaces", "credentials", "alice", "credential");
-    writeFileSync(credential, "alice\nrevoked-synthetic-pat\n", { mode: 0o600 });
-    await expect(workspaces.remoteBranch(workspace)).rejects.toMatchObject({ code: "credentials-revoked" });
-    unlinkSync(credential);
-    await expect(workspaces.remoteBranch(workspace)).rejects.toMatchObject({ code: "missing-credentials" });
-    writeFileSync(credential, `alice\n${userToken}\n`, { mode: 0o600 });
+    await expect(workspaces.remoteBranch(workspace, "revoked-synthetic-pat")).rejects.toMatchObject({ code: "credentials-revoked" });
+    await expect(workspaces.remoteBranch(workspace, "")).rejects.toMatchObject({ code: "missing-credentials" });
+    expect(existsSync(join(scratch, "workspaces", "credentials"))).toBe(false);
   });
 
   it("times out a Git operation without damaging the worktree", async () => {
@@ -233,7 +238,7 @@ describe("per-user Forgejo workspaces over mocked smart HTTP", () => {
       repository: { owner: "alice", name: "project-workspace", defaultBranch: "main", cloneUrl: `${origin}/alice/project-workspace.git` },
     };
     gitDelay = 250;
-    try { await expect(workspaces.remoteBranch(workspace)).rejects.toMatchObject({ code: "timeout" }); } finally { gitDelay = 0; }
+    try { await expect(workspaces.remoteBranch(workspace, userToken)).rejects.toMatchObject({ code: "timeout" }); } finally { gitDelay = 0; }
     expect(readFileSync(join(workspace.worktree, "local.txt"), "utf8")).toBe("must survive\n");
   });
 });

@@ -555,6 +555,10 @@ const projectOut = helm([
   "--set", "computerProvider.enabled=true",
   "--set", "computerProvider.className=linux-desktop-standard",
   "--set", "projectWorkspaces.enabled=true",
+  "--set", "projectWorkspaces.forgejo.origin=https://forgejo.example.com",
+  "--set", "projectWorkspaces.forgejo.serviceSecretName=forgejo-admin",
+  "--set", "projectWorkspaces.forgejo.serviceSecretKey=token",
+  "--set", "projectWorkspaces.forgejo.workspaceClaimName=project-alpha",
   "--set", "entraOidc.enabled=true",
   "--set", "entraOidc.issuer=https://login.microsoftonline.com/test-tenant/v2.0",
   "--set", "entraOidc.tenantId=test-tenant",
@@ -578,6 +582,12 @@ assert(projectEnv.OMB_PROJECT_WORKSPACES_ENABLED === "true", "Project workspace 
 assert(projectEnv.OMB_PROJECT_API_SERVICE_ACCOUNT.endsWith("-computer-provider"), "Admission pins the API service account");
 assert(projectEnv.OMB_PROJECT_CONTROLLER_SERVICE_ACCOUNT === "system:serviceaccount:default:computer-controller", "Admission pins the combined Project reconciliation controller");
 assert(projectEnv.OMB_LEGACY_CONTROLLER_SERVICE_ACCOUNT === "system:serviceaccount:default:computer-controller", "Admission authorizes legacy reconciliation separately");
+assert(projectEnv.OMB_FORGEJO_ORIGIN === "https://forgejo.example.com", "Forgejo origin is explicit");
+assert(projectEnv.OMB_FORGEJO_WORKSPACE_ROOT === "/var/lib/openmausbot/project", "Forgejo uses the Project volume mount");
+assert(projectHarness.env.find((e) => e.name === "OMB_FORGEJO_SERVICE_TOKEN").valueFrom.secretKeyRef.name === "forgejo-admin", "Forgejo administration token comes from an external Secret");
+assert(projectDeploy.spec.template.spec.volumes.find((v) => v.name === "project-workspace").persistentVolumeClaim.claimName === "project-alpha", "API mounts the existing Project RWX claim");
+assert(projectHarness.volumeMounts.some((v) => v.name === "project-workspace" && v.mountPath === "/var/lib/openmausbot/project"), "Harness mounts the Project workspace");
+assert(!projectDeploy.spec.template.spec.containers.find((c) => c.name === "caddy").volumeMounts.some((v) => v.name === "project-workspace"), "Caddy cannot read Project workspaces");
 
 console.log("--- WonderWork broker enabled render invariants ---");
 const wonderworkArgs = [

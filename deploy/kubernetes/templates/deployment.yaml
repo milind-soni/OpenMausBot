@@ -45,6 +45,11 @@ spec:
           configMap:
             name: {{ include "openmausbot.fullname" . }}-caddy
             defaultMode: 0444
+        {{- if .Values.projectWorkspaces.enabled }}
+        - name: project-workspace
+          persistentVolumeClaim:
+            claimName: {{ .Values.projectWorkspaces.forgejo.workspaceClaimName }}
+        {{- end }}
         {{- if .Values.entraOidc.enabled }}
         - name: entra-oidc-client
           secret:
@@ -125,6 +130,15 @@ spec:
               value: {{ printf "system:serviceaccount:%s:computer-controller" .Release.Namespace | quote }}
             - name: OMB_LEGACY_CONTROLLER_SERVICE_ACCOUNT
               value: {{ printf "system:serviceaccount:%s:computer-controller" .Release.Namespace | quote }}
+            - name: OMB_FORGEJO_ORIGIN
+              value: {{ .Values.projectWorkspaces.forgejo.origin | quote }}
+            - name: OMB_FORGEJO_SERVICE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.projectWorkspaces.forgejo.serviceSecretName }}
+                  key: {{ .Values.projectWorkspaces.forgejo.serviceSecretKey }}
+            - name: OMB_FORGEJO_WORKSPACE_ROOT
+              value: /var/lib/openmausbot/project
             {{- end }}
           ports:
             - containerPort: 8799
@@ -138,6 +152,10 @@ spec:
               mountPath: /data
             - name: edge
               mountPath: /run/openmausbot
+            {{- if .Values.projectWorkspaces.enabled }}
+            - name: project-workspace
+              mountPath: /var/lib/openmausbot/project
+            {{- end }}
             {{- if .Values.entraOidc.enabled }}
             - name: entra-oidc-client
               mountPath: /var/run/secrets/openmausbot/entra
