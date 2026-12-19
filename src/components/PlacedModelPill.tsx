@@ -7,7 +7,7 @@
 //
 // While the place has no models to offer (asleep, out of reach, an app from before this) the button is the plain pill:
 // the model's name, and where it is changed.
-import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { approvalModeFor, modelSwitchNeedsAsk } from "../../shared/approval-mode";
@@ -149,6 +149,10 @@ function PlacedModelPicker({ bot, where, engines, quiet }: { bot: Bot; where: Wh
   const pills = variantPills(source, selection, bot.threadId);
   const showVariants = Boolean(pills);
   const refocus = useRefocusAfterPick(menuRef, shown, selection, query);
+  const variantKey = JSON.stringify(variantOptions.map((option) => option.id));
+  useEffect(() => {
+    if (shown && menuRef.current && document.activeElement === document.body) menuRef.current.focus({ preventScroll: true });
+  }, [variantKey, shown]);
   const writeVariant = (variant: string | undefined) => {
     if (variant !== undefined && !variantOptions.some(option => option.id === variant)) return;
     refocus();
