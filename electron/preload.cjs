@@ -844,14 +844,14 @@ const bridge = {
     onState: hear("home:state-changed"),
     // `pressed`: Try again's own press (only this computer's screen may ask), never its looks as it opens, comes online or
     // comes to the front.
-    retry: pressed => ipcRenderer.invoke("home:retry", pressed === true),
+    retry: pressed => ipcRenderer.invoke("home:retry", pressed === true || (pressed === "focus" ? "focus" : false)),
     remove: () => ipcRenderer.invoke("home:remove"), useHere: () => ipcRenderer.invoke("home:use-here"),
     signIn: () => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("home:sign-in") : Promise.reject(new Error("Choose Sign in to sign in again.")),
     repair: () => ipcRenderer.invoke("home:repair"),
     updating: onHomePage && mainConfirms("home:updating"),
     // My Cloud's own page. `operation`: while its live stream is down, what the Admin says has it down (an update, resize, move...), or null.
-    operation: onHomePage ? () => ipcRenderer.invoke("home:operation") : undefined, shareFolder: onHomePage ? () => (navigator.userActivation?.isActive === true ? ipcRenderer.invoke("files:share-from-cloud") : Promise.reject(new Error("Choose Share a folder to share one."))) : undefined, // on a click only: main's picker and question, then the folder's name (cloud-sync-main.mjs)
+    operation: onHomePage ? () => ipcRenderer.invoke("home:operation") : undefined, power: onHomePage ? (recent) => ipcRenderer.invoke("home:power", recent === true) : undefined, shareFolder: onHomePage ? () => (navigator.userActivation?.isActive === true ? ipcRenderer.invoke("files:share-from-cloud") : Promise.reject(new Error("Choose Share a folder to share one."))) : undefined, // on a click only: main's picker and question, then the folder's name (cloud-sync-main.mjs)
   },
   updatesConsent: {
     state: () => ipcRenderer.invoke("updates-consent:state"),

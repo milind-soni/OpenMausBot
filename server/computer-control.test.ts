@@ -76,6 +76,20 @@ describe("computer control", () => {
     expect(changes.map((change) => change.snapshot.held)).toEqual([true]);
   });
 
+  it("uses the held target before the bot default and clears it on release", () => {
+    const { control } = tracked();
+    const bot = { id: "b1", computer: "cloud" };
+    control.take(bot.id, "vm");
+    expect(control.holdsBoat(bot)).toBe(false);
+    control.take(bot.id, "boat");
+    expect(control.holdsBoat({ ...bot, computer: "local" })).toBe(true);
+    control.release(bot.id);
+    expect(control.holdsBoat(bot)).toBe(false);
+    control.take(bot.id);
+    expect(control.holdsBoat(bot)).toBe(true);
+    expect(control.holdsBoat({ ...bot, cloudBackend: "vps" })).toBe(false);
+  });
+
   it("records the machine kind of a take another lease already holds", () => {
     const { control } = tracked();
     control.acquireLease("b1", "lease-a", { computer: "boat" });

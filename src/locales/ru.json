@@ -1,4 +1,6 @@
 {
+  "native.voice.missing": "Диктовка остановлена. Включите расширенный режим в настройках. Затем в настройках голоса выберите другой движок распознавания.",
+  "settings.voice.external": "{engine} (связанная папка)",
   "grokMove.connector.title": "MausBot MCP",
   "chat.draftBlock.title": "Черновик",
   "chat.draftBlock.edited": "Изменено",

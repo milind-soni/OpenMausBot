@@ -108,6 +108,11 @@ export class ComputerControl {
     return this.changed(botId);
   }
 
+  holdsBoat(bot: { id: string; computer?: string | null; cloudBackend?: string | null }): boolean {
+    return this.heldComputer(bot.id)?.includes("boat") ??
+      (bot.computer === "cloud" && bot.cloudBackend !== "vps" && this.snapshot(bot.id).held);
+  }
+
   /** The machine kinds recorded with this key's active hold, if any: `undefined` while unheld or unrecorded. */
   heldComputer(botId: string): string[] | undefined {
     const entry = this.entries.get(botId);
