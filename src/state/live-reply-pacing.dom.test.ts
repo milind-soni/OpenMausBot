@@ -4,10 +4,19 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { RuntimeEvent } from "../../shared/runtime-events";
-import { noteLiveReplyEvent, resetLiveReplies, stopLiveReply, useLiveRow } from "./live-reply";
+import { hasLiveReply, noteLiveReplyEvent, resetLiveReplies, stopLiveReply, useLiveRow, useLiveTranscriptLayout } from "./live-reply";
 import type { Message } from "@/state/store";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const redacted = vi.hoisted(() => [] as string[]);
+vi.mock("../../shared/redact", async (original) => {
+  const actual = await original<typeof import("../../shared/redact")>();
+  return { ...actual, redactSecretsInText: (text: string) => {
+    redacted.push(text);
+    return actual.redactSecretsInText(text);
+  } };
+});
 
 let seq = 0;
 let frames = new Map<number, FrameRequestCallback>();
@@ -21,6 +30,7 @@ beforeEach(() => {
   nextFrame = 1;
   clock = 0;
   renders = {};
+  redacted.length = 0;
   vi.spyOn(performance, "now").mockImplementation(() => clock);
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
     frames.set(nextFrame, callback);
@@ -221,5 +231,52 @@ describe("a live row drawing a streamed reply", () => {
     } finally {
       delete document.documentElement.dataset.reducedMotion;
     }
+  });
+
+  it("draws again only the row whose words a frame changes", () => {
+    complete("First part, finished. ", "i1");
+    mountRows([{ id: live("i1"), label: "finished" }, { id: live("i2"), label: "bursting" }]);
+    const finishedAt = renders.finished!.length;
+    delta(words(80), "i2");
+    const burstAt = renders.bursting!.length;
+    drain();
+    expect(last("bursting")).toBe(words(80));
+    expect(renders.bursting!.length - burstAt, "the burst is spread over frames").toBeGreaterThan(2);
+    expect(renders.finished!.length, "the finished row is not drawn for the other row's frames").toBe(finishedAt);
+  });
+
+  it("keeps the transcript layout while a burst is drawn over frames", () => {
+    delta("Start ");
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    roots.push(root);
+    const saved: Message[] = [], transcript: Message[] = [];
+    let layouts = 0;
+    function Layout() {
+      useLiveTranscriptLayout("t", saved, transcript);
+      layouts += 1;
+      return createElement(Row, { id: live(), threadId: "t", label: "live" });
+    }
+    act(() => root.render(createElement(Layout)));
+    const before = layouts;
+    delta(words(80));
+    drain();
+    expect(last("live")).toBe(`Start ${words(80)}`);
+    expect(layouts, "a word changes no row's place").toBe(before);
+  });
+
+  it("checks for a streamed reply without masking its words again on every frame", () => {
+    delta("Start ");
+    mountRows([{ id: live(), label: "live" }]);
+    const full = `Start ${words(200)}`;
+    delta(words(200));
+    for (let i = 0; i < 300 && frames.size; i++) {
+      expect(hasLiveReply("t")).toBe(true);
+      frame();
+      expect(hasLiveReply("t")).toBe(true);
+    }
+    expect(last("live")).toBe(full);
+    expect(redacted.filter((text) => text === full).length).toBeLessThanOrEqual(2);
   });
 });

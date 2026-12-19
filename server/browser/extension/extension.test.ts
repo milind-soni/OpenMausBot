@@ -7,7 +7,7 @@ import { loginMatchesHost, loginOriginCheck, loginPlace } from "../../../shared/
 import { CODE_FROM_INBOX, CODE_MISS, FROM_MAILBOX, type EmailCodeAnswer, type FillCandidate, type FillLoginInput } from "../../login-fill.ts";
 import { BotTabs, executeExtensionTool, LINK_CANCELLED, LINK_LOST, LINK_TIMEOUT, outcomeText } from "./dispatch.ts";
 import { ExtensionEngine, extensionSpec, extensionTarget, LOGINS_NOT_SENT } from "./engine.ts";
-import { fillLoginInChrome } from "./fill-login.ts";
+import { CODE_FROM_PERSON, fillLoginInChrome } from "./fill-login.ts";
 import type { Grant, LiveLink } from "./links.ts";
 import { linkUrlRefusal } from "./url-check.ts";
 import { opBudget, OpClient } from "./ops.ts";
@@ -279,10 +279,12 @@ describe("fill_login in the person's Chrome", () => {
       link, botId: "b1", threadId: "t1", tab: () => grant, remember: () => undefined,
       emailCode: async (): Promise<EmailCodeAnswer> => ({ kind: "miss", why: "not-found" }),
     });
-    expect(sent.find((frame) => frame.t === "otp-supplied")).toMatchObject({ otp: null, miss: `${CODE_MISS["not-found"]} ${CODE_FROM_INBOX}` });
+    expect(sent.find((frame) => frame.t === "otp-supplied")).toMatchObject({ otp: null, miss: `${CODE_MISS["not-found"]} ${CODE_FROM_PERSON}` });
     expect(outcome.ok).toBe(true);
     expect(outcome.text).toContain("The page now asks for a one-time code");
     expect(outcome.text).toContain(CODE_MISS["not-found"]);
+    expect(outcome.text, "MausBot refuses a code the bot types in the person's Chrome").not.toContain(CODE_FROM_INBOX);
+    expect(outcome.text.endsWith(CODE_FROM_PERSON)).toBe(true);
   });
 
   it("asks for no emailed code without a mailbox, and offers one when the page wants it", async () => {
@@ -292,6 +294,8 @@ describe("fill_login in the person's Chrome", () => {
     expect(fill.args).not.toHaveProperty("emailedOtp");
     expect(outcome.ok).toBe(false);
     expect(outcome.text).toContain("asks for a one-time code");
+    expect(outcome.text, "MausBot refuses a code the bot types in the person's Chrome").not.toContain(CODE_FROM_INBOX);
+    expect(outcome.text.endsWith(CODE_FROM_PERSON)).toBe(true);
   });
 
   it("refuses before any op on a tab the person holds, or with no tab", async () => {
