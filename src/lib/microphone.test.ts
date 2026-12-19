@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MICROPHONE_KEY, chooseMicrophone, chosenMicrophone, chosenMicrophoneMissing, listMicrophones, microphoneAudio } from "./microphone";
+import { MICROPHONE_KEY, chooseMicrophone, chosenMicrophone, chosenMicrophoneMissing, listMicrophones, microphoneAudio, openMicrophone } from "./microphone";
 
 const saved = new Map<string, string>();
 const fakeStorage = {
@@ -33,15 +33,39 @@ describe("microphone choice", () => {
     expect(microphoneAudio()).not.toHaveProperty("deviceId");
   });
 
-  it("names a missing chosen microphone only while one is chosen", () => {
-    const overconstrained = { name: "OverconstrainedError" };
-    const notFound = new DOMException("gone", "NotFoundError");
-    expect(chosenMicrophoneMissing(overconstrained)).toBe(false);
-    expect(chosenMicrophoneMissing(notFound)).toBe(false);
+  it("names a missing chosen microphone only when the request asked for one", async () => {
+    const failWith = (error: unknown) => openMicrophone(async () => { throw error; }).catch((caught: unknown) => caught);
+    expect(chosenMicrophoneMissing(await failWith({ name: "OverconstrainedError" }))).toBe(false);
+    expect(chosenMicrophoneMissing(await failWith(new DOMException("gone", "NotFoundError")))).toBe(false);
     chooseMicrophone("usb-mic");
-    expect(chosenMicrophoneMissing(overconstrained)).toBe(true);
-    expect(chosenMicrophoneMissing(notFound)).toBe(true);
-    expect(chosenMicrophoneMissing(new DOMException("no", "NotAllowedError"))).toBe(false);
+    expect(chosenMicrophoneMissing(await failWith({ name: "OverconstrainedError" }))).toBe(true);
+    expect(chosenMicrophoneMissing(await failWith(new DOMException("gone", "NotFoundError")))).toBe(true);
+    expect(chosenMicrophoneMissing(await failWith(new DOMException("no", "NotAllowedError")))).toBe(false);
+    expect(chosenMicrophoneMissing({ name: "OverconstrainedError" })).toBe(false);
+  });
+
+  it("judges a failure by the microphone its request asked for, not a choice made meanwhile", async () => {
+    chooseMicrophone("usb-mic");
+    const asked: MediaTrackConstraints[] = [];
+    const cleared = await openMicrophone(async (audio) => {
+      asked.push(audio);
+      chooseMicrophone("");
+      throw new DOMException("gone", "OverconstrainedError");
+    }).catch((caught: unknown) => caught);
+    expect(asked[0]).toHaveProperty("deviceId", { exact: "usb-mic" });
+    expect(chosenMicrophoneMissing(cleared)).toBe(true);
+    const chosenLater = await openMicrophone(async () => {
+      chooseMicrophone("usb-mic");
+      throw new DOMException("none", "NotFoundError");
+    }).catch((caught: unknown) => caught);
+    expect(chosenMicrophoneMissing(chosenLater)).toBe(false);
+  });
+
+  it("fails the listing when the browser gives no device information", async () => {
+    vi.stubGlobal("navigator", {});
+    await expect(listMicrophones()).rejects.toThrow();
+    vi.stubGlobal("navigator", { mediaDevices: {} });
+    await expect(listMicrophones()).rejects.toThrow();
   });
 
   it("lists real microphones without the browser's default aliases or other devices", async () => {

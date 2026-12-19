@@ -1075,6 +1075,8 @@
   "voice.microphone.default": "Predefinito di sistema",
   "voice.microphone.unnamed": "Microfono {n}",
   "voice.microphone.notConnected": "Microfono scelto (non collegato)",
+  "voice.microphone.chosen": "Microfono scelto",
+  "voice.microphone.listFailed": "Impossibile elencare i microfoni di questo computer.",
   "voice.microphone.showNames": "Mostra i nomi dei microfoni",
   "voice.microphone.missing": "Il microfono scelto non è collegato. Collegalo o scegli un altro microfono nelle Impostazioni, poi riprova.",
   "voice.microphone.fishUnsupported": "Le chiamate Fish Audio non possono ancora usare un microfono scelto. Imposta il microfono su Predefinito di sistema nelle Impostazioni, poi riprova.",

@@ -2806,6 +2806,8 @@
   "voice.microphone.default": "सिस्टम डिफ़ॉल्ट",
   "voice.microphone.unnamed": "माइक्रोफ़ोन {n}",
   "voice.microphone.notConnected": "चुना गया माइक्रोफ़ोन (जुड़ा नहीं)",
+  "voice.microphone.chosen": "चुना गया माइक्रोफ़ोन",
+  "voice.microphone.listFailed": "इस कंप्यूटर के माइक्रोफ़ोन की सूची नहीं मिल सकी।",
   "voice.microphone.showNames": "माइक्रोफ़ोन के नाम दिखाएँ",
   "voice.microphone.missing": "आपका चुना माइक्रोफ़ोन जुड़ा नहीं है। उसे जोड़ें, या सेटिंग्स में दूसरा माइक्रोफ़ोन चुनें, फिर दोबारा कोशिश करें।",
   "voice.microphone.fishUnsupported": "Fish Audio कॉल अभी चुना गया माइक्रोफ़ोन इस्तेमाल नहीं कर सकते। सेटिंग्स में माइक्रोफ़ोन को सिस्टम डिफ़ॉल्ट पर रखें, फिर दोबारा कोशिश करें।",

@@ -106,6 +106,23 @@ describe("the microphone setting", () => {
     expect(picker().selectedOptions[0]?.textContent).not.toBe(t("voice.microphone.notConnected"));
   });
 
+  it("says the microphone list is unavailable when the first listing fails, and lists again on retry", async () => {
+    chooseMicrophone("usb-mic");
+    const enumerateDevices = vi.fn((): Promise<Device[]> => Promise.reject(new Error("busy")));
+    Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { enumerateDevices, getUserMedia, addEventListener: vi.fn(), removeEventListener: vi.fn() } });
+    await show();
+    expect(picker().value).toBe("usb-mic");
+    expect(picker().selectedOptions[0]?.textContent).toBe(t("voice.microphone.chosen"));
+    expect(host.textContent).toContain(t("voice.microphone.listFailed"));
+    const retry = Array.from(host.querySelectorAll("button")).find((element) => element.textContent === t("chat.retry"));
+    expect(retry).toBeDefined();
+    enumerateDevices.mockImplementation(async () => devices);
+    await act(async () => retry!.click());
+    expect(picker().selectedOptions[0]?.textContent).toBe("USB Microphone");
+    expect(host.textContent).not.toContain(t("voice.microphone.listFailed"));
+    expect(chosenMicrophone()).toBe("usb-mic");
+  });
+
   it("asks for the microphone names when the browser hides them, then closes the microphone", async () => {
     devices = devices.map((device) => ({ ...device, label: "" }));
     await show();
