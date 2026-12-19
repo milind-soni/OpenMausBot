@@ -11,6 +11,7 @@ import { useBotSettingsDerived } from "./bot-settings/useBotSettingsDerived";
 import { OverviewSection } from "./bot-settings/OverviewSection";
 import { IdentitySection } from "./bot-settings/IdentitySection";
 import { SlackSection } from "./bot-settings/SlackSection";
+import { ChatChannelsSection } from "./bot-settings/ChatChannelsSection";
 import { useSlackManagementUrl } from "./bot-settings/useSlackManagement";
 import { SoulSection } from "./bot-settings/SoulSection";
 import { SkillsSection } from "./bot-settings/SkillsSection";
@@ -77,6 +78,7 @@ export function BotSettingsDialog({ bot, overlay = false }: {
   const placed = isPlaceId(bot.id);
   const sections = BOT_SECTIONS
     .filter((entry) => entry.id !== "slack" || slackUrl !== null)
+    .filter((entry) => entry.id !== "channels" || ownerOrAdmin === true)
     .filter((entry) => entry.id !== "visibility" || (!window.ogb && ownerOrAdmin === true && !teamName))
     .filter((entry) => entry.id !== "vault" || (showsVault && !placed))
     // A bot of another place: its voices and call service are its place's settings for every bot, on its own page.
@@ -165,6 +167,8 @@ export function BotSettingsDialog({ bot, overlay = false }: {
         return <SoulSection bot={bot} patch={derived.patch} />;
       case "slack":
         return slackUrl ? <SlackSection managementUrl={slackUrl} /> : null;
+      case "channels":
+        return <ChatChannelsSection bot={bot} />;
       case "skills":
         return <SkillsSection key={bot.id} bot={bot} />;
       case "memory":
