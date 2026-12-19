@@ -547,7 +547,7 @@ export function createProxyHandler(options: ProxyOptions) {
       readJson(req, 2 * 1024 * 1024).then(
         async (body) => {
           const fields = Object.keys(body), payload = JSON.stringify(body);
-          if (fields.length && fields.every(field => ["profile", "privacy", "features", "imageGen", "videoGen"].includes(field))) {
+          if (fields.length && fields.every(field => ["profile", "privacy", "features", "imageGen", "videoGen", "hindsight"].includes(field))) {
             return handle(req, res, listener, payload);
           }
           if (Buffer.byteLength(payload) > 8 * 1024) return sendJson(res, 400, { error: "body too large" });

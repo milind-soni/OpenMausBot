@@ -150,3 +150,27 @@ describe.each([["through the desktop app", viaDesktop], ["through the standalone
     expect(await put(phone, body, "PATCH")).toEqual({ status: 403, body: { error: SENTENCE } });
   });
 });
+
+describe.each([["through the desktop app", viaDesktop], ["through the standalone companion", standalone]])("Hindsight writes from a paired phone %s", (_name, phone) => {
+  it.each<Record<string, unknown>>([
+    { hindsight: { enabled: true } },
+    { hindsight: { enabled: false } },
+    { hindsight: { key: "hsk_k" } },
+    { hindsight: { key: "" } },
+    { hindsight: { enabled: true, key: "hsk_k" } },
+  ])("lets the switch and key past the guard: %j", async (body) => {
+    expect((await put(phone, body, "PATCH"))?.status).toBe(409);
+  });
+
+  it.each<Record<string, unknown>>([
+    { hindsight: {} },
+    { hindsight: { enabled: "yes" } },
+    { hindsight: { key: 5 } },
+    { hindsight: { enabled: true, url: "https://evil.test" } },
+    { hindsight: true },
+    { hindsight: { enabled: true }, signIn: { admins: [] } },
+    { hindsight: { enabled: true }, mistral: { key: "k" } },
+  ])("refuses any other Hindsight change: %j", async (body) => {
+    expect(await put(phone, body, "PATCH")).toEqual({ status: 403, body: { error: SENTENCE } });
+  });
+});
