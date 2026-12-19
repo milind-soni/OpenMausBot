@@ -7684,5 +7684,6 @@
   "native.menu.pointAt": "Señalar algo",
   "hindsightOffer.title": "Dale a tus bots memoria a largo plazo",
   "hindsightOffer.body": "Hindsight, nuestro socio, recuerda lo importante de cada chat para que tus bots sigan donde lo dejaste.",
-  "hindsightOffer.setUp": "Configurar"
+  "hindsightOffer.setUp": "Configurar",
+  "apps.section.partners": "Socios"
 }

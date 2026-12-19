@@ -5107,5 +5107,6 @@
   "hindsightOffer.setUp": "Configurer",
   "hostedMcp.partner": "Partenaire",
   "approval.action.allowTurn": "Autoriser pour cette demande",
-  "approval.action.allowTurnHint": "Autorise cet outil jusqu’à la fin du tour en cours ; rien n’est enregistré"
+  "approval.action.allowTurnHint": "Autorise cet outil jusqu’à la fin du tour en cours ; rien n’est enregistré",
+  "apps.section.partners": "Partenaires"
 }

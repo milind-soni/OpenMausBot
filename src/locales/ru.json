@@ -8421,5 +8421,6 @@
   "native.menu.pointAt": "Указать на что-то",
   "hindsightOffer.title": "Дайте ботам долговременную память",
   "hindsightOffer.body": "Hindsight, наш партнёр, запоминает важное из каждого чата, чтобы боты продолжали с того места, где вы остановились.",
-  "hindsightOffer.setUp": "Настроить"
+  "hindsightOffer.setUp": "Настроить",
+  "apps.section.partners": "Партнёры"
 }

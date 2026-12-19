@@ -107,8 +107,8 @@ export interface HostedCardsProps {
   onServers?(servers: McpServerListing[]): void;
   /** Set in the Connected view: which of the person's own switched-on servers show as tiles beside the apps. */
   ownServers?: { shown(server: McpServerListing): boolean; manage(): void };
-  /** Where each partner's card shows a second time, in the Suggested section: the same card, sign-in and state. */
-  suggested?: Partial<Record<HostedMcpAppId, HTMLElement | null>>;
+  /** Where each partner's card shows a second time, in the Partners section on top: the same card, sign-in and state. */
+  partners?: Partial<Record<HostedMcpAppId, HTMLElement | null>>;
 }
 
 /** `hostedCards`: render the one-click card of each hosted MCP app (one instance, one server load, one sign-in at a time)
@@ -558,15 +558,15 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
     );
   }
 
-  /** `suggested`: the partner's second copy, in the Suggested section, which leaves `data-app-tile` to the list's. */
-  function renderHostedCard(app: HostedApp, suggested = false) {
+  /** `partner`: the partner's second copy, in the Partners section, which leaves `data-app-tile` to the list's. */
+  function renderHostedCard(app: HostedApp, partner = false) {
     const server = hostedEntry(app, servers ?? [], signingIn);
     const connected = Boolean(connections?.[app.id]);
     const result = server && probe[server.name];
     const failed = error || (cardFailure?.id === app.id ? cardFailure.message : null) || (result && !result.ok ? result.error : null);
     const pending = busy !== null || signingIn !== null;
     const mine = busy === `hosted:${app.id}` || (server !== undefined && (signingIn === server.name || busy === `signout:${server.name}`));
-    return <div data-app-tile={suggested ? undefined : app.id} data-suggested-app={suggested ? app.id : undefined} className="flex min-w-0 flex-col rounded-xl px-2 py-2 transition-colors hover:bg-raised/40">
+    return <div data-app-tile={partner ? undefined : app.id} data-partner-app={partner ? app.id : undefined} className="flex min-w-0 flex-col rounded-xl px-2 py-2 transition-colors hover:bg-raised/40">
       <div className="flex items-center gap-3">
         <HostedMcpIcon app={app} />
         <div className="min-w-0 flex-1">
@@ -659,7 +659,7 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
     return <>
       {HOSTED_MCP_APPS.map((app) => <div key={app.id} className={hostedCards.shown(app.id) ? "contents" : "hidden"}>{renderHostedCard(app)}</div>)}
       {PARTNER_APPS.map((app) => {
-        const slot = hostedCards.suggested?.[app.id];
+        const slot = hostedCards.partners?.[app.id];
         return slot ? createPortal(renderHostedCard(app, true), slot, app.id) : null;
       })}
       {own && servers?.filter((server) => server.enabled && ownMcpServer(server) && own.shown(server)).map((server) => renderOwnServer(server, own.manage))}

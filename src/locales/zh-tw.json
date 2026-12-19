@@ -12006,6 +12006,7 @@
   "apps.botsCanUse": "你的機器人現在可以使用 {app} 了。",
   "apps.noBotsUse": "尚無機器人使用 {app}。",
   "apps.mcp.manage": "管理",
+  "apps.section.partners": "合作夥伴",
   "apps.section.suggested": "為你推薦",
   "apps.suggested.show": "顯示推薦",
   "apps.suggested.picking": "挑選中…",

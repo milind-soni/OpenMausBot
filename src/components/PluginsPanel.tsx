@@ -33,7 +33,7 @@ import { composioAppName } from "./keys/ComposioUsers";
 import { HOSTED_MCP_APPS, mcpServerConnected, ownMcpServer, PARTNER_APPS, type HostedApp, type HostedConnections, type HostedMcpAppId } from "@/lib/hosted-mcp-apps";
 import { isRemoteMcpListing, type McpServerListing } from "./mcp-draft";
 import { useSuggestedApps } from "@/lib/app-suggestions";
-import { matchesCatalogSearch, SUGGESTED_SECTION_SIZE } from "../../shared/app-suggestions";
+import { matchesCatalogSearch } from "../../shared/app-suggestions";
 import { TelegramConnection, useTelegram } from "./TelegramConnection";
 import { EmailCard } from "./EmailCard";
 import { ICloudCalendarCard } from "./ICloudCalendarCard";
@@ -330,10 +330,10 @@ export function PluginsPanel({ paged = false }: { paged?: boolean } = {}) {
   const { suggestions, picking, pick } = useSuggestedApps(cards !== null && configured && inventoryPhase === "ready", `${cardsRefresh}:${Object.keys(status).filter((slug) => status[slug]?.connected).sort().join()}`);
   const [disconnecting, setDisconnecting] = useState<{ slug: string; label: string; account: ConnectorAccount } | null>(null); disconnectingRef.current = disconnecting;
   const [whom, setWhom] = useState<ConnectWhom>("me");
-  // After the older state, which tests seed by call order. Where each partner's card goes in Suggested.
-  const [suggestedSlots, setSuggestedSlots] = useState<Partial<Record<HostedMcpAppId, HTMLElement | null>>>({});
-  const suggestedSlotRefs = useMemo(() => Object.fromEntries(PARTNER_APPS.map((app) => [app.id, (slot: HTMLElement | null) =>
-    setSuggestedSlots((slots) => (slots[app.id] ?? null) === slot ? slots : { ...slots, [app.id]: slot })])) as Partial<Record<HostedMcpAppId, (slot: HTMLElement | null) => void>>, []);
+  // After the older state, which tests seed by call order. Where each partner's card goes in the Partners section.
+  const [partnerSlots, setPartnerSlots] = useState<Partial<Record<HostedMcpAppId, HTMLElement | null>>>({});
+  const partnerSlotRefs = useMemo(() => Object.fromEntries(PARTNER_APPS.map((app) => [app.id, (slot: HTMLElement | null) =>
+    setPartnerSlots((slots) => (slots[app.id] ?? null) === slot ? slots : { ...slots, [app.id]: slot })])) as Partial<Record<HostedMcpAppId, (slot: HTMLElement | null) => void>>, []);
   // Last of the state, so tests that seed state by call order keep their indices.
   const [icloudConnected, setICloudConnected] = useState<boolean | null>(null);
 
@@ -713,6 +713,7 @@ export function PluginsPanel({ paged = false }: { paged?: boolean } = {}) {
 
           {filter !== "mcp" && (
             <div data-apps-grid className="@container flex flex-col gap-7 pt-1">
+              {renderPartners()}
               {showTelegram && telegram.status && (
                 <AppsSection id="apps-section-messaging" title={t("telegram.section")}>
                   <TelegramConnection status={telegram.status} update={telegram.update} openUrl={openConnectUrl} />
@@ -799,7 +800,7 @@ export function PluginsPanel({ paged = false }: { paged?: boolean } = {}) {
                   </>
                 )}
               >
-                <McpServersPanel hostedCards={{ shown: hostedHere, suggested: suggestedSlots, onConnections: setHostedConnected, onServers: setMcpServers, ...(filter === "connected" ? { ownServers: { shown: ownServerShown, manage: () => chooseFilter("mcp") } } : {}) }} refreshKey={cardsRefresh} />
+                <McpServersPanel hostedCards={{ shown: hostedHere, partners: partnerSlots, onConnections: setHostedConnected, onServers: setMcpServers, ...(filter === "connected" ? { ownServers: { shown: ownServerShown, manage: () => chooseFilter("mcp") } } : {}) }} refreshKey={cardsRefresh} />
                 <div data-native-card="github" className={githubHere && !githubSectioned ? "contents" : "hidden"}><GithubAppCard refreshKey={cardsRefresh} /></div>
                 <div data-native-card="x" className={showX && !inCategoryView ? "contents" : "hidden"}><XCard refreshKey={cardsRefresh} onConnection={setXConnected} /></div>
                 <div data-native-card="google" className={showGoogle && !inCategoryView ? "contents" : "hidden"}><GoogleCard refreshKey={cardsRefresh} onConnection={setGoogleConnected} onOpenEmail={() => { chooseFilter("all"); setSearch("email"); }} /></div>
@@ -840,10 +841,19 @@ export function PluginsPanel({ paged = false }: { paged?: boolean } = {}) {
     </div>
   );
 
+  /** The partners' cards lead the page, each sign-in shared with its card in the list. */
+  function renderPartners() {
+    const partners = PARTNER_APPS.filter((app) => shownHosted.has(app.id));
+    if (!sectioned || partners.length === 0) return null;
+    return (
+      <AppsSection id="apps-section-partners" title={t("apps.section.partners")}>
+        {partners.map((app) => <div key={app.id} ref={partnerSlotRefs[app.id]} data-partner-slot={app.id} className="contents" />)}
+      </AppsSection>
+    );
+  }
+
   function renderSuggested() {
-    /** The partners' cards go first, each sign-in shared with its card in the list. */
-    const partners = PARTNER_APPS.filter((app) => shownHosted.has(app.id) && hostedConnected?.[app.id] !== true);
-    const shown = suggestions.cards.filter((card) => !isConnected(card.slug)).slice(0, partners.length ? Math.max(0, SUGGESTED_SECTION_SIZE - partners.length) : undefined);
+    const shown = suggestions.cards.filter((card) => !isConnected(card.slug));
     if (!sectioned || shown.length === 0) return null;
     const action = suggestions.pick === "available"
       ? { label: t(picking ? "apps.suggested.picking" : "apps.suggested.show"), onClick: pick }
@@ -852,7 +862,6 @@ export function PluginsPanel({ paged = false }: { paged?: boolean } = {}) {
         : undefined;
     return (
       <AppsSection id="apps-section-suggested" title={t("apps.section.suggested")} note={suggestions.pick === "picked" ? t("apps.suggested.picked") : undefined} viewAll={action}>
-        {partners.map((app) => <div key={app.id} ref={suggestedSlotRefs[app.id]} data-suggested-partner={app.id} className="contents" />)}
         {shown.map((card) => renderTile(card))}
       </AppsSection>
     );

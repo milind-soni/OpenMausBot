@@ -8370,5 +8370,6 @@
   "native.menu.pointAt": "Wskaż coś",
   "hindsightOffer.title": "Daj swoim botom pamięć długotrwałą",
   "hindsightOffer.body": "Hindsight, nasz partner, zapamiętuje to, co ważne z każdego czatu, więc Twoje boty zaczynają tam, gdzie skończyłeś.",
-  "hindsightOffer.setUp": "Skonfiguruj"
+  "hindsightOffer.setUp": "Skonfiguruj",
+  "apps.section.partners": "Partnerzy"
 }

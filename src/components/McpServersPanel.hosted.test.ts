@@ -416,11 +416,11 @@ describe("AdPlug, a partner", () => {
   const adplug = HOSTED_MCP_APPS.filter((app) => app.id.startsWith("adplug"));
   const signUp = (app: HostedApp) => [...card(app).querySelectorAll("button")].find((element) => element.textContent === "No account? Sign up");
 
-  it("leads the table with Poppy and Hindsight next, and only the partners' cards say Partner", async () => {
-    expect(HOSTED_MCP_APPS.slice(0, 3).map((app) => app.id)).toEqual(["adplug", "poppy", "hindsight"]);
-    expect(PARTNER_APPS.map((app) => app.id)).toEqual(["adplug", "poppy", "hindsight"]);
+  it("leads the table as Hindsight, AdPlug, Poppy, and only the partners' cards say Partner", async () => {
+    expect(HOSTED_MCP_APPS.slice(0, 3).map((app) => app.id)).toEqual(["hindsight", "adplug", "poppy"]);
+    expect(PARTNER_APPS.map((app) => app.id)).toEqual(["hindsight", "adplug", "poppy"]);
     await mount();
-    expect([...host.querySelectorAll("[data-partner-label]")].map((label) => [label.closest("[data-app-tile]")!.getAttribute("data-app-tile"), label.textContent])).toEqual([["adplug", "Partner"], ["poppy", "Partner"], ["hindsight", "Partner"]]);
+    expect([...host.querySelectorAll("[data-partner-label]")].map((label) => [label.closest("[data-app-tile]")!.getAttribute("data-app-tile"), label.textContent])).toEqual([["hindsight", "Partner"], ["adplug", "Partner"], ["poppy", "Partner"]]);
   });
 
   it("links every AdPlug card, Poppy's and Hindsight's to its tracked sign-up page until it connects, and no other card", async () => {
@@ -439,19 +439,19 @@ describe("AdPlug, a partner", () => {
     expect(new URL(ADPLUG_SIGN_UP).searchParams.get("utm_content")).toBe("apps");
   });
 
-  it("shows each partner's card a second time in its own Suggested slot, the same card, and connects from there", async () => {
+  it("shows each partner's card a second time in its own Partners slot, the same card, and connects from there", async () => {
     const slot = document.createElement("div");
     const hindsightSlot = document.createElement("div");
     document.body.append(slot, hindsightSlot);
     host = document.createElement("div");
     document.body.append(host);
     root = createRoot(host);
-    await act(async () => root.render(createElement(() => McpServersPanel({ hostedCards: { shown, onConnections: () => {}, suggested: { adplug: slot, hindsight: hindsightSlot } } }))));
+    await act(async () => root.render(createElement(() => McpServersPanel({ hostedCards: { shown, onConnections: () => {}, partners: { adplug: slot, hindsight: hindsightSlot } } }))));
     await settle();
     expect(slot.querySelector("[data-app-tile]")).toBeNull();
-    expect(slot.querySelector('[data-suggested-app="adplug"]')?.textContent).toContain("AdPlug Ads");
+    expect(slot.querySelector('[data-partner-app="adplug"]')?.textContent).toContain("AdPlug Ads");
     expect(host.querySelectorAll('[data-app-tile="adplug"]')).toHaveLength(1);
-    expect(hindsightSlot.querySelector('[data-suggested-app="hindsight"]')?.textContent).toContain("Hindsight");
+    expect(hindsightSlot.querySelector('[data-partner-app="hindsight"]')?.textContent).toContain("Hindsight");
     await act(async () => [...slot.querySelectorAll("button")].find((element) => element.textContent?.trim() === "Connect")!.click());
     await settle();
     expect(added()).toEqual([expect.objectContaining({ name: "adplug", url: adplug[0]!.url })]);

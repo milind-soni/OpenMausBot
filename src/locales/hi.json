@@ -4964,5 +4964,6 @@
   "hindsightOffer.setUp": "सेट अप करें",
   "hostedMcp.partner": "पार्टनर",
   "approval.action.allowTurn": "इस अनुरोध के लिए अनुमति दें",
-  "approval.action.allowTurnHint": "मौजूदा टर्न पूरा होने तक इस टूल को अनुमति दें; कुछ भी सेव नहीं होगा"
+  "approval.action.allowTurnHint": "मौजूदा टर्न पूरा होने तक इस टूल को अनुमति दें; कुछ भी सेव नहीं होगा",
+  "apps.section.partners": "पार्टनर"
 }

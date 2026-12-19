@@ -5377,5 +5377,6 @@
   "hindsightOffer.title": "Дайте ботам довготривалу пам'ять",
   "hindsightOffer.body": "Hindsight, наш партнер, запам'ятовує важливе з кожного чату, щоб боти продовжували з того місця, де ви зупинилися.",
   "hindsightOffer.setUp": "Налаштувати",
-  "hostedMcp.partner": "Партнер"
+  "hostedMcp.partner": "Партнер",
+  "apps.section.partners": "Партнери"
 }

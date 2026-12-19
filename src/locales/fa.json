@@ -2850,5 +2850,6 @@
   "keys.purpose.hindsight": "کلید API شما در Hindsight Cloud",
   "hindsightOffer.title": "به بات‌هایتان حافظهٔ بلندمدت بدهید",
   "hindsightOffer.body": "Hindsight، شریک ما، چیزهای مهم هر گفتگو را به خاطر می‌سپارد تا بات‌هایتان از همان جایی ادامه دهند که رها کرده بودید.",
-  "hindsightOffer.setUp": "راه‌اندازی"
+  "hindsightOffer.setUp": "راه‌اندازی",
+  "apps.section.partners": "شرکا"
 }

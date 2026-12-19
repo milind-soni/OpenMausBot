@@ -615,7 +615,7 @@ describe("Apps pop-up", () => {
     const { html, nodes: tree } = render();
     const headings = [...html.matchAll(/<h3 id="[^"]*"[^>]*>([^<]*)/g)].map((match) => match[1]);
     // Postiz's own card lives in Social, so Social counts it beside the catalog's one social app.
-    expect(headings).toEqual(["Connected", "Productivity", "Communication", "Social", "All apps"]);
+    expect(headings).toEqual(["Partners", "Connected", "Productivity", "Communication", "Social", "All apps"]);
     // AdPlug's cards live in Marketing, which this catalog has no app in: it stays inline all the same, and Design moves to More.
     expect(tree.filter((node) => node.props["data-apps-category"]).map((node) => node.props["data-apps-category"])).toEqual(["Productivity", "Communication", "Social", "Analytics", "marketing"]);
     expect(html).toContain('aria-label="More categories"');
@@ -667,7 +667,7 @@ describe("Apps pop-up", () => {
   it("shows Suggested for you after Connected, the same tiles, with the on-demand button", () => {
     fixture.overrides.set(SUGGESTIONS, { cards: [card("notion"), card("gmail")], pick: "available" });
     const { html, nodes: tree } = render();
-    expect(headings(html).slice(0, 2)).toEqual(["Connected", "Suggested for you"]);
+    expect(headings(html).slice(0, 3)).toEqual(["Partners", "Connected", "Suggested for you"]);
     expect(html).toContain('data-apps-section="apps-section-suggested"');
     expect(html.match(/data-app-tile="notion"/g)!.length).toBeGreaterThanOrEqual(2);
     expect(suggestedAction(tree)!.label).toBe("Show suggested");
@@ -676,21 +676,21 @@ describe("Apps pop-up", () => {
     expect(vi.mocked(api).mock.calls).toEqual([["/api/connectors/suggestions/pick", { method: "POST" }]]);
   });
 
-  it("offers the partners' cards first in Suggested, above every suggestion, in place of the last ones, each until it connects", () => {
+  it("puts the partners on top, Hindsight, AdPlug, Poppy, above Messaging, connected or not, and leaves Suggested to the suggestions", () => {
     fixture.overrides.set(SUGGESTIONS, { cards: ["notion", "gmail", "linear", "jira", "asana", "trello"].map(card), pick: "available" });
-    const suggested = (html: string) => html.slice(html.indexOf('data-apps-section="apps-section-suggested"'), html.indexOf('id="apps-grid-title"'));
+    const partners = (html: string) => html.match(/data-partner-slot="[^"]*"/g);
     let { html } = render();
-    expect(suggested(html).match(/data-app-tile="[^"]*"|data-suggested-partner="[^"]*"/g)).toEqual([
-      'data-suggested-partner="adplug"', 'data-suggested-partner="hindsight"', 'data-app-tile="notion"', 'data-app-tile="gmail"', 'data-app-tile="linear"', 'data-app-tile="jira"',
-    ]);
-    fixture.overrides.set(HOSTED_CONNECTED, { ...Object.fromEntries(HOSTED_MCP_APPS.map((app) => [app.id, false])), adplug: true });
+    expect(html.indexOf('data-apps-section="apps-section-partners"')).toBeGreaterThan(-1);
+    expect(html.indexOf('data-apps-section="apps-section-partners"')).toBeLessThan(html.indexOf('data-apps-section="apps-section-suggested"'));
+    if (html.includes('data-apps-section="apps-section-messaging"')) expect(html.indexOf('data-apps-section="apps-section-partners"')).toBeLessThan(html.indexOf('data-apps-section="apps-section-messaging"'));
+    expect(partners(html)).toEqual(['data-partner-slot="hindsight"', 'data-partner-slot="adplug"', 'data-partner-slot="poppy"']);
+    const suggested = html.slice(html.indexOf('data-apps-section="apps-section-suggested"'), html.indexOf('id="apps-grid-title"'));
+    expect(suggested.match(/data-app-tile="[^"]*"/g)).toEqual(["notion", "gmail", "linear", "jira", "asana", "trello"].map((slug) => `data-app-tile="${slug}"`));
+    fixture.overrides.set(HOSTED_CONNECTED, Object.fromEntries(HOSTED_MCP_APPS.map((app) => [app.id, true])));
     ({ html } = render());
-    expect(suggested(html).match(/data-suggested-partner="[^"]*"/g)).toEqual(['data-suggested-partner="hindsight"']);
-    expect(suggested(html)).toContain('data-app-tile="asana"');
-    fixture.overrides.set(HOSTED_CONNECTED, { ...Object.fromEntries(HOSTED_MCP_APPS.map((app) => [app.id, false])), adplug: true, hindsight: true });
-    ({ html } = render());
-    expect(html).not.toContain("data-suggested-partner");
-    expect(suggested(html)).toContain('data-app-tile="trello"');
+    expect(partners(html)).toEqual(['data-partner-slot="hindsight"', 'data-partner-slot="adplug"', 'data-partner-slot="poppy"']);
+    fixture.overrides.set(SEARCH, "notion");
+    expect(render().html).not.toContain("apps-section-partners");
   });
 
   it("lists AdPlug's and Poppy's cards under the catalog's own Marketing category, and only there among the categories", () => {
@@ -710,7 +710,7 @@ describe("Apps pop-up", () => {
     fixture.overrides.set(SUGGESTIONS, { cards: [card("slack")], pick: "available" });
     expect(headings(render().html)).not.toContain("Suggested for you");
     fixture.overrides.set(STATUS, {});
-    expect(headings(render().html)[0]).toBe("Suggested for you");
+    expect(headings(render().html).slice(0, 2)).toEqual(["Partners", "Suggested for you"]);
   });
 
   it("points to Settings for a key when no decision model is available, and hides the button after a pick", () => {
