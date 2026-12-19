@@ -7658,5 +7658,6 @@
   "native.point.stopRecording": "Detener",
   "point.chip.area": "Un área",
   "handoff.captchaWarning": "Si el sitio bloquea el acceso, deja de intentarlo. Otros dispositivos de esta red también podrían verse afectados.",
-  "native.menu.pointAt": "Señalar algo"
+  "native.menu.pointAt": "Señalar algo",
+  "routines.event.botsOwnRuns": "Cada uno de estos {count} bots la ejecuta por su cuenta."
 }

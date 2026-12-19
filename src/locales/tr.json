@@ -10681,6 +10681,7 @@
   "routines.event.assignBot": "Bir bot atayın",
   "routines.event.addGuests": "Misafir ekle",
   "routines.event.botOwnsRuns": "Bu bot, planlanan her çalıştırmanın sahibidir.",
+  "routines.event.botsOwnRuns": "Bu {count} botun her biri bunu kendi başına çalıştırır.",
   "routines.event.invitedNone": "Görüşmeye hiçbir bot davet edilmedi.",
   "routines.event.invitedOne": "Görüşmeye 1 bot davet edildi.",
   "routines.event.invitedMany": "{count} botlar çağrıya davet edildi.",
