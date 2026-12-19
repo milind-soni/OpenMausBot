@@ -467,6 +467,16 @@ describe("plan usage fetcher", () => {
     ]);
   });
 
+  it("rereads an OpenCode login after the selected executable changes", async () => {
+    const cli = vi.fn(async () => null);
+    for (const path of ["first", "first", "second"]) {
+      const accounts = planAccountsFromInstances({ open: { driver: "opencodeGo", config: { cli: path } } });
+      await loadPlanUsage({ accounts, cli, now: NOW, env: {} });
+    }
+    expect(cli).toHaveBeenCalledTimes(2);
+    expect(cli).toHaveBeenLastCalledWith(expect.objectContaining({ cli: "second" }));
+  });
+
   it("lists an OpenCode instance under the key its environment carries", () => {
     expect(planAccountsFromInstances({
       open: { driver: "opencodeGo", environment: { OPENCODE_API_KEY: SECRET } },

@@ -164,7 +164,7 @@ export function planAccountsFromInstances(instances: InstanceConfigMap, env: Nod
       driver,
       environment: { ...entry.environment, ...(ownCodexHome ? { CODEX_HOME: chatgptAccountHome(id) } : {}) },
       ...(configDir ? { configDir } : {}),
-      ...(driver === "antigravity" && typeof config?.cli === "string" ? { cli: config.cli } : {}),
+      ...((driver === "antigravity" || driver === "opencode") && typeof config?.cli === "string" ? { cli: config.cli } : {}),
       // A browser-signed ChatGPT plan has no Codex login of its own: the shared one's limit would be another account's.
       ...((config?.authMode === "chatgpt-plan" && !ownCodexHome) || (driver === "claude" && (config?.usageMeter === false || config?.requireApiKey === true)) ? { noUsage: true as const } : {}),
     });
