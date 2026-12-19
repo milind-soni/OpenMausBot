@@ -124,7 +124,7 @@ function modelSelection(ctx: VerbContext): { instanceId: string; model: string }
   const model = flag(ctx.flags, "model")?.trim();
   if (!model) return undefined;
   const slash = model.indexOf("/");
-  if (slash <= 0 || slash === model.length - 1) throw usageError("--model must be INSTANCE/MODEL, such as openai/gpt-5.5", "openmausbot models lists them");
+  if (slash <= 0 || slash === model.length - 1) throw usageError("--model must be INSTANCE/MODEL, such as openai/gpt-5", "openmausbot models lists them");
   return { instanceId: model.slice(0, slash), model: model.slice(slash + 1) };
 }
 
