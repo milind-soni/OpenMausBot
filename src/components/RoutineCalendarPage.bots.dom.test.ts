@@ -12,6 +12,8 @@ vi.mock("@/state/store", async (importOriginal) => {
   return { ...original, api: fixture.api, useStore: () => ({ state: { ...original.initialState, ...fixture.state }, dispatch: fixture.dispatch }) };
 });
 vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
+// The model list fetches engines; these tests only need the routine's choice.
+vi.mock("./ModelPicker", () => ({ ModelPicker: () => null, EffortRow: () => null }));
 
 const { EventEditor } = await import("./RoutineCalendarPage");
 
@@ -78,6 +80,28 @@ describe("an automation that runs for several bots, in its editor", () => {
     click(botButton("Bea"));
     expect(picked()).toEqual(["atlas"]);
     expect((await save()).botIds).toEqual([]);
+  });
+
+  it("offers the model choice as soon as the routine is down to one bot, but not in a locked editor that keeps two", async () => {
+    const modelPicker = () => host.querySelector("[data-routine-model]");
+    const openAll = () => click([...host.querySelectorAll("button")].find((button) => button.textContent?.trim() === "More options")!);
+    open(routine, "atlas");
+    openAll();
+    expect(modelPicker()).toBeNull();
+    flushSync(() => root.unmount());
+    root = createRoot(host);
+    open(routine);
+    openAll();
+    expect(modelPicker()).toBeNull();
+    click(botButton("Bea"));
+    const choice = modelPicker()!.querySelector("select")!;
+    flushSync(() => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(choice, "specific");
+      choice.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const body = await save();
+    expect(body.botIds).toEqual([]);
+    expect(body.modelSelection).toEqual({ instanceId: "claude", model: "fake" });
   });
 
   it("keeps every bot when saved from one bot's settings, where the picker is locked", async () => {

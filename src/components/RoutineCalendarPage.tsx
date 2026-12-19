@@ -336,7 +336,7 @@ export function EventEditor({
   const [attachmentPendingCount, setAttachmentPendingCount] = useState(0);
   const attachmentPending = attachmentPendingCount > 0;
   const fileInput = useRef<HTMLInputElement>(null);
-  const modelEditable = !creatingBot && !existingRoutine?.botIds?.length && chosenBots.length < 2;
+  const modelEditable = !creatingBot && keptBots.length < 2;
   const modelAllowed = kind === "routine" && routineTarget === "bot" && recurrence !== "limit_reset" && modelEditable;
   const convertingType = existingRoutine?.target === "bot" && existingRoutine.schedule.type !== "limit_reset" && (routineTarget !== "bot" || recurrence === "limit_reset");
   // Hiding the field does not mean the person chose default. Only a change to an incompatible routine type clears it.
