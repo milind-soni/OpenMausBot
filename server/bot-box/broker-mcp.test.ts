@@ -27,7 +27,7 @@ describe("remote MCP servers through the broker", () => {
   const broker = async (): Promise<BoxBroker> => {
     dir = mkdtempSync(join(tmpdir(), "omb-bmcp-"));
     credentials = await openCredentialBroker({ socketPath: join(dir, "b.sock") });
-    return { port: BOX_BROKER_PORT, mintForThread: credentials.mintForThread, touchThread: credentials.touchThread, revoke: credentials.revoke, revokeThread: credentials.revokeThread, lookup: credentials.lookup };
+    return { port: BOX_BROKER_PORT, mintForThread: credentials.mintForThread, touchThread: credentials.touchThread, updateThreadGrants: credentials.updateThreadGrants, revoke: credentials.revoke, revokeThread: credentials.revokeThread, lookup: credentials.lookup };
   };
 
   withBroker("moves a URL server's headers to the broker and leaves stdio servers alone", async () => {
@@ -43,14 +43,17 @@ describe("remote MCP servers through the broker", () => {
     expect(credentials.lookup(match![1]!, "mcp-files").ok).toBe(false);
   });
 
-  withBroker("the same conversation keeps its token across turns; another conversation or changed headers get a new one", async () => {
+  withBroker("the same conversation keeps its token across turns and header refreshes; another conversation or changed servers get a new one", async () => {
     const b = await broker();
     const url = (servers: Record<string, unknown>) => (servers.notion as { url: string }).url;
+    const token = (servers: Record<string, unknown>) => /\/b\/([^/]+)\//.exec(url(servers))![1]!;
     const first = url(brokerRemoteMcp(custom, { botId: "b1", threadId: "t1" }, b));
     expect(url(brokerRemoteMcp(custom, { botId: "b1", threadId: "t1" }, b))).toBe(first);
     expect(url(brokerRemoteMcp(custom, { botId: "b1", threadId: "t2" }, b))).not.toBe(first);
     const changed = { ...custom, notion: { ...custom.notion, headers: { authorization: "Bearer rotated" } } };
-    expect(url(brokerRemoteMcp(changed, { botId: "b1", threadId: "t1" }, b))).not.toBe(first);
+    expect(url(brokerRemoteMcp(changed, { botId: "b1", threadId: "t1" }, b)), "a refreshed bearer updates in place").toBe(first);
+    expect(credentials.lookup(token(brokerRemoteMcp(changed, { botId: "b1", threadId: "t1" }, b)), "mcp-notion"))
+      .toMatchObject({ ok: true, grant: { headers: { authorization: "Bearer rotated" } } });
     credentials.revokeThread("t1");
     expect(url(brokerRemoteMcp(changed, { botId: "b1", threadId: "t1" }, b))).not.toBe(first);
     expect(credentials.stats().tokens).toBe(2);
@@ -62,10 +65,10 @@ describe("remote MCP servers through the broker", () => {
     const first = token(brokerRemoteMcp(custom, { botId: "b1", threadId: "t1" }, b));
     const changed = { ...custom, notion: { ...custom.notion, headers: { authorization: "Bearer rotated" } } };
     const second = token(brokerRemoteMcp(changed, { botId: "b1", threadId: "t1" }, b));
-    // The next turn slides the conversation's tokens; the old one must not come back with it.
+    expect(second, "a header refresh keeps the conversation's token").toBe(first);
+    // The next turn slides the conversation's token; a removed server's grant goes with it.
     brokerRemoteMcp(changed, { botId: "b1", threadId: "t1" }, b);
-    expect(credentials.lookup(first, "mcp-notion")).toMatchObject({ ok: false, error: "unknown_token" });
-    expect(credentials.lookup(second, "mcp-notion").ok).toBe(true);
+    expect(credentials.lookup(first, "mcp-notion")).toMatchObject({ ok: true, grant: { headers: { authorization: "Bearer rotated" } } });
     brokerRemoteMcp({ files: custom.files }, { botId: "b1", threadId: "t1" }, b);
     expect(credentials.lookup(second, "mcp-notion")).toMatchObject({ ok: false, error: "unknown_token" });
     expect(credentials.stats().tokens).toBe(0);
