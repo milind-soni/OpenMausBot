@@ -5,9 +5,9 @@
 // its name back and stays the bot's: nothing is lost either way.
 //
 // The Cloud's relay counted a stopped computer against the plan's computers at once until it was deleted, so on a plan at
-// its limit the new one was refused (`at_once`) and the old one put back. Once renamed, the old one (unless broken: the
-// relay frees that by itself) is now also set aside at the relay (relayAside), which frees its place until it is deleted,
-// woken or taken back; given its name back, it is taken back there too.
+// its limit the new one was refused (`at_once`) and the old one put back. Once renamed, the old one is now also set aside at
+// the relay (relayAside), which frees its place until it is deleted, woken or taken back; given its name back, it is taken
+// back there too.
 //
 // The person can take a set-aside computer back (takeBackBoat): it gets the bot's name again, and the bot's computer until
 // then is stopped, renamed and set aside in its place, also at the relay (`POST /boxes/{id}/set-aside`, relayAside), which
@@ -117,8 +117,8 @@ async function renameRetried(cfg: AppConfig, boxId: string, name: string): Promi
   return false;
 }
 
-/** Stop, rename, set aside at the relay (not a `dead` one), then make the new computer. Never sends a DELETE for `target`. */
-export async function setAsideBoat(cfg: AppConfig, owner: string, target: { boxId: string; name: string; dead?: boolean }, setAsideName: string, deps: SetAsideDeps): Promise<SetAsideOutcome> {
+/** Stop, rename, set aside at the relay, then make the new computer. Never sends a DELETE for `target`. */
+export async function setAsideBoat(cfg: AppConfig, owner: string, target: { boxId: string; name: string }, setAsideName: string, deps: SetAsideDeps): Promise<SetAsideOutcome> {
   const provision = deps.provision ?? (async (config: AppConfig, bot: string) => ({ boxId: String((await boat.provisionBoat(config, bot, "")).boxId) }));
   const aside = deps.aside ?? ((config: AppConfig, boxId: string, on: boolean) => relayAside(config, boxId, on, deps.log));
   if (!(await stopAndWait(cfg, target.boxId))) return { kind: "stop-refused" };
@@ -128,7 +128,7 @@ export async function setAsideBoat(cfg: AppConfig, owner: string, target: { boxI
   if (!(await rename(cfg, target.boxId, setAsideName))) return { kind: "rename-failed" };
   boat.forgetBoatId(target.boxId);
   // Before the create: on a plan at its limit, its freed place is the new computer's.
-  const relay: RelayAside = target.dead ? "skipped" : await aside(cfg, target.boxId, true);
+  const relay = await aside(cfg, target.boxId, true);
   try {
     const made = await provision(cfg, owner);
     return { kind: "set-aside", newBoxId: made.boxId, name: setAsideName, relay };

@@ -38,6 +38,8 @@ let createFailures = 0;
 const asideAt = new Set<string>();
 /** The relay holds every app's automatic replacements (`replace: "hold"` on computer reads). */
 let replaceHold = false;
+/** A relay from before the set-aside route: it answers 403 `not_available` and keeps counting the computer. */
+let oldRelay = false;
 /** Only the person's Replace computer, and a broken computer the provider will not stop, may send a DELETE. */
 let deletesAllowed = false;
 const teamOwners = new Set<string>();
@@ -122,6 +124,7 @@ beforeAll(async () => {
       }
       if (action === "desktop") return send(res, 200, { desktopUrl: "https://desktop.test/view" });
       // The relay frees a set-aside computer's place at once (POST), or counts it again (DELETE).
+      if (action === "set-aside" && oldRelay) return send(res, 403, { ok: false, code: "not_available", message: "This cloud computer action is not included." });
       if (action === "set-aside") { if (method === "POST") asideAt.add(box.id); else asideAt.delete(box.id); return send(res, 200, { ok: true, aside: method === "POST" }); }
       return send(res, 404, { ok: false });
     });
@@ -183,7 +186,7 @@ beforeEach(async () => {
   boxes = []; requests = []; commandStatus = new Map(); boxReadStatus = new Map(); listStatus = 200; deleteCompletes = true; resumeAnswers = new Set();
   pendingDeletes.clear();
   deleteDelayMs = 0; autoOn = true; deleteSpans.length = 0; teamOwners.clear(); watched.clear(); stopRefused = new Set(); deletesAllowed = false;
-  renameRefused = new Set(); keyedCreates.clear(); createFailures = 0; working.clear(); asideAt.clear(); replaceHold = false;
+  renameRefused = new Set(); keyedCreates.clear(); createFailures = 0; working.clear(); asideAt.clear(); replaceHold = false; oldRelay = false;
   at += 24 * 60 * 60_000;
   file = join(mkdtempSync(join(tmpdir(), "omb-repl-")), "boat-replacements.json");
   await load();
@@ -995,6 +998,8 @@ describe("a cloud computer that never wakes", () => {
 
 describe("a start the Admin refuses for computers at once", () => {
   it("names the set-aside computer that holds a place, and where the person deletes it", async () => {
+    // A relay from before the set-aside route still counts it.
+    oldRelay = true;
     const refusal = boat.boatRefusal(429, "boat create", { ok: false, code: "limit_reached", reason: "at_once", limit: 1, used: 1 }, true);
     const { botId, box } = await botWith("error");
     await boat.findBoat(cfg, botId);
@@ -1004,6 +1009,17 @@ describe("a start the Admin refuses for computers at once", () => {
     expect(setAside(box.id)).toBe(true);
     expect(recovery.claimSentence("another-bot", refusal)).toMatch(/set aside, with their files, until \d{4}-\d{2}-\d{2}.*Settings → Desktops & browser → Desktops/);
     expect(recovery.claimSentence("another-bot", new Error("something else"))).toBeUndefined();
+  });
+
+  it("does not name one the relay freed: deleting it would free no place", async () => {
+    const refusal = boat.boatRefusal(429, "boat create", { ok: false, code: "limit_reached", reason: "at_once", limit: 1, used: 1 }, true);
+    const { botId, box } = await botWith("error");
+    await boat.findBoat(cfg, botId);
+    await deadTwice(botId);
+    await expect(boat.provisionBoat(cfg, botId, "Bot")).rejects.toMatchObject({ code: journal.BOAT_DELETION_FINISHED });
+    expect(setAside(box.id)).toBe(true);
+    expect(asideAt.has(box.id)).toBe(true);
+    expect(recovery.claimSentence("another-bot", refusal)).toBeUndefined();
   });
 });
 

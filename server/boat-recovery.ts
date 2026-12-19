@@ -425,19 +425,21 @@ export function createBoatRecovery(deps: BoatRecoveryDeps) {
     if (limit) return limit;
     // A wake's is named as a take-back's (with the time): two set aside from one bot the same day never share a name.
     const at = now(), name = await setAsideBoatName(owner, at, { time: opts.wake === true }), until = at + DEAD_COMPUTER.setAsideKeepMs;
-    // Set aside at the relay too (not a broken one): recorded first, so a crash before the relay heard it is caught up hourly.
+    // Set aside at the relay too: recorded first, so a crash before the relay heard it is caught up hourly. A broken one is
+    // recorded only once the relay took it (the relay frees one dead long enough by itself, and may refuse it meanwhile).
     const relayed = !opts.dead && boat.boatAccount(cfg)?.included === true;
     write([...entries.filter((entry) => entry.boxId !== target.boxId), { owner, boxId: target.boxId, at, setAside: { name, until },
       ...(opts.wake ? { wake: true as const } : {}), ...(relayed ? { relayAside: true as const } : {}) }]);
     opts.onReplacing?.();
     set(owner, target.boxId, "replacing");
     deps.log(`cloud computer ${owner}: setting ${target.boxId} aside as ${name}${opts.dead ? " (the provider reports it broken)" : ""}`);
-    const result = await setAsideBoat(cfg, owner, { ...target, dead: opts.dead === true }, name, { log: deps.log, provision: deps.provision, aside: deps.aside });
+    const result = await setAsideBoat(cfg, owner, target, name, { log: deps.log, provision: deps.provision, aside: deps.aside });
     if (result.kind === "set-aside") {
       retired.add(target.boxId);
       health.forget(target.boxId);
       // A relay from before the route counts it as before: nothing to catch up.
-      update(target.boxId, { setAside: { name, until, newBoxId: result.newBoxId }, toldPerson: true, ...(result.relay === "unsupported" ? { relayAside: undefined } : {}) });
+      update(target.boxId, { setAside: { name, until, newBoxId: result.newBoxId }, toldPerson: true,
+        ...(result.relay === "unsupported" ? { relayAside: undefined } : result.relay === "done" ? { relayAside: true as const } : {}) });
       set(owner, target.boxId, "replaced");
       deps.tell(owner, "setAside", { date: dateOf(until) });
       deps.created?.(owner);
@@ -838,7 +840,10 @@ export function createBoatRecovery(deps: BoatRecoveryDeps) {
       const owed = entries.filter((entry) => entry.owner === owner && entry.boxId !== boxId && !entry.toldBot && !entry.undone);
       if (!owed.length) return null;
       write(entries.map((entry) => owed.includes(entry) ? { ...entry, toldBot: true as const, toldPerson: true as const } : entry));
-      if (owed.some((entry) => !entry.toldPerson && !entry.manual)) deps.tell(owner, "replaced");
+      // Not told yet (a restart cut the replacement short): one set aside is kept, so the person hears that, never "gone".
+      const untold = owed.filter((entry) => !entry.toldPerson && !entry.manual), keptAside = [...untold].reverse().find((entry) => entry.setAside);
+      if (keptAside?.setAside) deps.tell(owner, "setAside", { date: dateOf(keptAside.setAside.until) });
+      else if (untold.length) deps.tell(owner, "replaced");
       const swapped = [...owed].reverse().find((entry) => entry.swapped && entry.setAside);
       if (swapped?.setAside) return cloudComputerSwappedNotice(dateOf(swapped.setAside.until));
       const setAside = [...owed].reverse().find((entry) => entry.setAside);

@@ -142,7 +142,7 @@ let at = Date.UTC(2026, 11, 18, 12);
 
 beforeEach(async () => {
   boxes = []; requests = []; aside = new Set(); planLimit = 1; oldRelay = false; refuseRename = new Set(); refuseAside = new Set(); slowStop = 0; stopReads = new Map(); answerRenameFailed = new Set();
-  logs = []; forgotten = []; sweepDeletes = false; failDelete = false; holdRename = new Set(); heldRenames = []; refuseStop = new Set(); provisionGate = Promise.resolve();
+  logs = []; forgotten = []; sweepDeletes = false; failDelete = false; holdRename = new Set(); heldRenames = []; refuseStop = new Set(); provisionGate = Promise.resolve(); toldLines = [];
   dir = mkdtempSync(join(tmpdir(), "omb-take-back-"));
   file = join(dir, "boat-replacements.json");
   vi.resetModules();
@@ -150,7 +150,7 @@ beforeEach(async () => {
   setAsideName = (await import("./boat-set-aside.ts")).setAsideBoatName;
   words = await import("../shared/cloud-computer-recovery.ts");
   const { createBoatRecovery } = await import("./boat-recovery.ts");
-  makeRecovery = () => createBoatRecovery({ cfg: () => cfg, tell: () => {}, log: (line) => logs.push(line), file, now: () => at, forgetWakes: (boxId) => forgotten.push(boxId),
+  makeRecovery = () => createBoatRecovery({ cfg: () => cfg, tell: (owner, line, vars) => { toldLines.push([owner, line, vars]); }, log: (line) => logs.push(line), file, now: () => at, forgetWakes: (boxId) => forgotten.push(boxId),
     // A replacement's new computer (the stand-in relay makes none): ready, under the bot's name, half a minute on.
     provision: async (_cfg, owner) => {
       await provisionGate;
@@ -170,6 +170,8 @@ function restartWith(records: unknown[]) {
 }
 /** A replacement's new computer is made once this resolves. */
 let provisionGate: Promise<unknown> = Promise.resolve();
+/** What the person was told. */
+let toldLines: unknown[][] = [];
 /** The 7-day sweep may delete in this test; nothing else ever may. */
 let sweepDeletes = false;
 /** The provider turns a deletion away. */
@@ -563,6 +565,8 @@ describe("a computer replaced for not waking, beside the person's take-back", ()
   const WHY = "the Cloud's relay says it cannot wake as it is (resume_failed)";
   const HOUR = 60 * 60_000;
   const records = () => JSON.parse(readFileSync(file, "utf8")) as Array<Record<string, any>>;
+  /** The day a computer set aside at `from` is kept until, as the bot and the person read it. */
+  const keptUntil = (from: number) => new Date(from + 7 * DAY).toISOString().slice(0, 10);
 
   it("set aside after a take-back that came first: it finds the computer no longer the bot's and changes nothing", async () => {
     const { botId, name, old, current } = await setAsideFor({ daysAgo: 2, current: "archived" });
@@ -615,7 +619,7 @@ describe("a computer replaced for not waking, beside the person's take-back", ()
     await expect(recovery.neverWakes(botId, current!.id, { why: WHY })).resolves.toEqual({ kind: "kept", why: "this bot's computer was already replaced for not waking in the last 6 hours" });
     // The bot is told of the swap, not of a replacement it already heard of.
     expect((await boat.findBoat(cfg, botId))?.id).toBe(current!.id);
-    expect(recovery.notice(current!.id)).toBe(words.cloudComputerSwappedNotice("2026-12-25"));
+    expect(recovery.notice(current!.id)).toBe(words.cloudComputerSwappedNotice(keptUntil(at)));
   });
 
   it("is never deleted when the provider will not stop it, and is not tried again for half an hour", async () => {
@@ -632,16 +636,6 @@ describe("a computer replaced for not waking, beside the person's take-back", ()
     await recovery.neverWakes(botId, current!.id, { why: WHY });
     const refusal = boat.boatRefusal(429, "boat create", { ok: false, code: "limit_reached", reason: "at_once", limit: 1, used: 1 }, true);
     expect(recovery.claimSentence("another-bot", refusal)).toBeUndefined();
-  });
-
-  it("a broken computer set aside by itself is not sent to the relay, which frees it by itself", async () => {
-    const { setAsideBoat } = await import("./boat-set-aside.ts");
-    const { botId, current } = await setAsideFor({ current: "archived" });
-    const told: string[] = [];
-    const outcome = await setAsideBoat(cfg, botId, { boxId: current!.id, name: current!.name, dead: true }, await setAsideName(botId, at), {
-      log: () => {}, provision: async () => ({ boxId: "bx_new" }), aside: async (_cfg, boxId) => { told.push(boxId); return "done"; } });
-    expect(outcome).toMatchObject({ kind: "set-aside", relay: "skipped" });
-    expect(told).toEqual([]);
   });
 
   it("waits in the bot's lane for the sweep, which then deletes only the set-aside computer whose time is up, never the one being set aside", async () => {
@@ -676,6 +670,7 @@ describe("a computer replaced for not waking, beside the person's take-back", ()
     void recovery.neverWakes(botId, current!.id, { why: WHY }).catch(() => undefined);
     await waitFor(() => requests.some((request) => request.method === "POST" && request.path === `/boxes/${current!.id}/set-aside`));
     restartWith(records());
+    const setAt = at;
     expect(current!.name).toBe(await setAsideName(botId, at, { time: true }));
     expect(recovery.asideUntil(current!.id, current!.name)).toBe(at + 7 * DAY);
     const listed = await boat.listManagedBoats(cfg, owners);
@@ -686,7 +681,15 @@ describe("a computer replaced for not waking, beside the person's take-back", ()
     expect(aside.has(current!.id)).toBe(true);
     await recovery.sweep();
     expect(deletes()).toEqual([]);
-    await expect(recovery.takeBack(botId, current!.id)).resolves.toEqual({ ok: true, previous: null });
+    // The bot's next computer is made on its next use; on its first call there, the person hears the old one is kept, with
+    // its date, never that its files are gone, and the bot hears the same.
+    expect(toldLines).toEqual([]);
+    const next = { id: newId(), name, state: "ready" };
+    boxes.push(next);
+    expect((await boat.findBoat(cfg, botId))?.id).toBe(next.id);
+    expect(recovery.notice(next.id)).toBe(words.cloudComputerSetAsideNotice(keptUntil(setAt)));
+    expect(toldLines).toEqual([[botId, "setAside", { date: keptUntil(setAt) }]]);
+    await expect(recovery.takeBack(botId, current!.id)).resolves.toEqual({ ok: true, previous: next.id });
     expect(current!.name).toBe(name);
   });
 
