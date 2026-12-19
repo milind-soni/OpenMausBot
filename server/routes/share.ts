@@ -182,9 +182,9 @@ export function createShareRoutes(deps: ShareRouteDeps): RouteHandler {
     const record = host.record(id);
     return Boolean(record) && (record!.botId === undefined || deps.bots(auth).some((bot) => bot.id === record!.botId));
   };
-  const readers = (auth: RequestAuth): ImportReaders => ({
+  const readers = (auth: RequestAuth, paired: boolean): ImportReaders => ({
     localFolders: deps.localFolders, fetchTemplate: deps.fetchTemplate, library: deps.library?.templates ?? null,
-    ...(deps.github ? { github: () => deps.github!(deps.personOf?.(auth) ?? null) } : {}),
+    ...(!paired && deps.github ? { github: () => deps.github!(deps.personOf?.(auth) ?? null) } : {}),
   });
   return async ({ req, res, url, path, method, auth, json, readBody }) => {
     if (method === "GET" && path === "/api/share/library") {
@@ -228,7 +228,7 @@ export function createShareRoutes(deps: ShareRouteDeps): RouteHandler {
       // Security: a paired phone adds a library template or a GitHub link, never a folder of this computer or files it sends.
       if (fromPairedDevice(req, auth) && ("path" in source || "files" in source)) return json(res, 403, { error: "Choose a folder on your computer." });
       try {
-        const folder = await readImport(source, readers(auth));
+        const folder = await readImport(source, readers(auth, fromPairedDevice(req, auth)));
         if (url.searchParams.get("preview") === "1") return json(res, 200, { details: host.preview(folder) });
         return json(res, 201, addTemplate(folder, await deps.importDeps(auth), deps));
       } catch (error) {

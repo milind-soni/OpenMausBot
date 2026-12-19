@@ -42,6 +42,12 @@ export const ADPLUG_SIGN_UP = adplugSignUp("apps");
 /** Linked from AdPlug's one-time partner card. */
 export const ADPLUG_OFFER_SIGN_UP = adplugSignUp("popup");
 
+/** Poppy's tracked sign-up page for this partnership. */
+export const POPPY_SIGN_UP = "https://getpoppy.ai/?utm_source=MausBot&utm_medium=app&utm_campaign=partnership&utm_content=apps";
+
+/** Hindsight's tracked sign-up page for this partnership. */
+export const HINDSIGHT_SIGN_UP = "https://hindsight.ai/?utm_source=MausBot&utm_medium=app&utm_campaign=partnership&utm_content=apps";
+
 /** The hosted MCP apps with a one-click card in Plugins. Adding one is adding a row: its card, Connect, Disconnect and
  * Bot access, its row in the MCP list, search, the Connected filter and the count all derive from this table. */
 export const HOSTED_MCP_APPS = [
@@ -58,6 +64,33 @@ export const HOSTED_MCP_APPS = [
     description: "adplug.description",
     notice: "adplug.notice",
     keywords: "ppc paid ads advertising ad accounts google ads adwords meta ads facebook ads instagram ads linkedin ads microsoft ads microsoft advertising bing ads reddit ads paid search paid social sem campaigns ad spend budgets roas cpa cpc ctr conversions search terms keywords negative keywords audiences reports agency marketing mcp",
+  },
+  // Poppy is a partner too, so its card follows AdPlug's; AdPlug's keeps the Suggested slot. Poppy's logo is used under
+  // the partnership (src/assets/poppy/README.md).
+  {
+    id: "poppy",
+    label: "Poppy",
+    partner: true,
+    url: "https://api.getpoppy.ai/api/mcp",
+    icon: { logo: "poppy" },
+    category: "marketing",
+    signUp: POPPY_SIGN_UP,
+    description: "poppy.description",
+    notice: "poppy.notice",
+    keywords: "poppy viral content social media posts instagram tiktok youtube linkedin facebook x twitter reels shorts scripts captions carousels schedule publish creator marketing trends outliers analytics ads",
+  },
+  // Hindsight is our memory partner, so its card follows Poppy's. Its logo is supplied by Hindsight for this
+  // integration (src/assets/hindsight/README.md).
+  {
+    id: "hindsight",
+    label: "Hindsight",
+    partner: true,
+    url: "https://api.hindsight.ai/mcp",
+    icon: { logo: "hindsight" },
+    signUp: HINDSIGHT_SIGN_UP,
+    description: "hindsight.description",
+    notice: "hindsight.notice",
+    keywords: "hindsight memory remember recall retain reflect notes knowledge long-term bank banks",
   },
   {
     id: "whop",
@@ -135,6 +168,24 @@ export const HOSTED_MCP_APPS = [
     description: "higgsfield.description",
     notice: "higgsfield.notice",
     keywords: "higgsfield ai image video generate generation picture clip film soul kling seedance",
+  },
+  {
+    id: "kling-ai",
+    label: "Kling AI (Global)",
+    url: "https://kling.ai/mcp/plugin",
+    icon: { logo: "kling-ai" },
+    description: "klingAi.description",
+    notice: "klingAi.notice",
+    keywords: "kling klingai kling-ai kling 4.5 preview ai image video audio generate generation picture clip film omni motion control",
+  },
+  {
+    id: "kling-ai-cn",
+    label: "Kling AI (China)",
+    url: "https://klingai.com/mcp/plugin",
+    icon: { logo: "kling-ai" },
+    description: "klingAiCn.description",
+    notice: "klingAiCn.notice",
+    keywords: "kling klingai kling-ai-cn china kling 4.5 preview 可灵 4.5 preview ai image video audio generate generation picture clip film omni motion control",
   },
   {
     id: "composio-connect",
@@ -254,15 +305,27 @@ export function hostedServerName(app: HostedMcpApp, servers: ReadonlyArray<{ nam
 
 export const HOSTED_KEY_HEADER = "Authorization";
 
+type HostedEntry = ServerAddress & { enabled: boolean; auth?: "signed-in" | "needs-sign-in"; headerKeys?: readonly string[] };
+
+function activeEntry(app: HostedApp, server: HostedEntry): boolean {
+  return server.enabled && ("key" in app
+    ? server.headerKeys?.some(name => name.toLowerCase() === HOSTED_KEY_HEADER.toLowerCase()) === true
+    : server.auth === "signed-in");
+}
+
+export function hostedEntry<T extends HostedEntry>(app: HostedApp, servers: readonly T[]): T | undefined {
+  const matches = servers.filter(server => hostedMcpApp(server) === app);
+  return matches.find(server => activeEntry(app, server)) ?? matches[0];
+}
+
 /** The one rule for "connected", shared by the cards, the Connected filter and the count: the server is on and signed
  * in, or for a key app, on and holding its key. */
 export function hostedConnections(
-  servers: ReadonlyArray<ServerAddress & { enabled: boolean; auth?: "signed-in" | "needs-sign-in"; headerKeys?: readonly string[] }>,
+  servers: readonly HostedEntry[],
 ): HostedConnections {
-  const holdsKey = (server: (typeof servers)[number]) => server.headerKeys?.some((name) => name.toLowerCase() === HOSTED_KEY_HEADER.toLowerCase()) === true;
   return Object.fromEntries(HOSTED_MCP_APPS.map((app) => [
     app.id,
-    servers.some((server) => hostedMcpApp(server) === app && server.enabled && ("key" in app ? holdsKey(server) : server.auth === "signed-in")),
+    servers.some((server) => hostedMcpApp(server) === app && activeEntry(app, server)),
   ])) as HostedConnections;
 }
 

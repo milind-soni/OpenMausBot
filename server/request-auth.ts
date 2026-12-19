@@ -545,6 +545,7 @@ export const CLIENT_ALLOW: ReadonlyArray<{
   // a Team Cloud's member moving a bot of their own in: it answers with a sign-in for that one bot
   { methods: ["POST"], path: /^\/api\/team-move-in$/ },
   // a Team Cloud member's own connections: only the session's own person, never a value back
+  { methods: ["GET", "POST", "DELETE"], path: /^\/api\/telegram$/ },
   { methods: ["GET"], path: /^\/api\/team\/my-connections$/ },
   { methods: ["POST"], path: /^\/api\/team\/my-connections\/(?:apps\/[\w-]{1,64}\/connect|mcp\/[a-z][a-z0-9_-]{0,31}\/sign-in)$/ },
   { methods: ["PUT"], path: /^\/api\/team\/my-connections\/mcp\/[a-z][a-z0-9_-]{0,31}\/key$/ },
@@ -686,11 +687,6 @@ export function clientBotPatchViolation(body: unknown, ownMausBot = false, teamM
   return null;
 }
 
-/** What the owner's paired phone may change on a bot, as on their Cloud: its look, whether it is archived, its approval
- * level, backup AIs, MCP servers, what it may use, where it works (never This computer) and in which folder, who sees it,
- * its checker, memory model and thread limits. Its tools and whom it answers to stay on the host. The handler still checks
- * each field, and refuses Custom approval moves and Auto on This computer without the warning confirmed. Phones offer
- * these fields only where the companion says `capabilities.botSettings` (companion/src/proxy.ts): bump it to widen them. */
 const PAIRED_DEVICE_BOT_PATCH_FIELDS: ReadonlySet<string> = new Set([
   ...CLIENT_BOT_PATCH_FIELDS, "hidden", "approvalMode", "acknowledgeLocalAuto", "fallback", "mcpServers",
   "cwd", "browser", "recordBrowserSteps", "xResearch", "composio", "connectorScopes", "computer", "cloudBackend",
@@ -699,7 +695,9 @@ const PAIRED_DEVICE_BOT_PATCH_FIELDS: ReadonlySet<string> = new Set([
 export function pairedDeviceBotPatchViolation(body: unknown): string | null {
   if (!body || typeof body !== "object" || Array.isArray(body)) return "body";
   // Security: This computer hands a bot the desktop's own screen and keyboard, so it is chosen at the desktop only.
-  if ((body as Record<string, unknown>).computer === "local") return "computer";
+  const { computer, cloudBackend } = body as Record<string, unknown>;
+  if (computer !== undefined && !["cloud", "vm", "browser", "off"].some(choice => choice === computer)) return "computer";
+  if (cloudBackend !== undefined && cloudBackend !== "box" && cloudBackend !== "vps") return "cloudBackend";
   return Object.keys(body).find((key) => !PAIRED_DEVICE_BOT_PATCH_FIELDS.has(key)) ?? null;
 }
 
@@ -748,9 +746,6 @@ export function memberBotCreateViolation(body: Record<string, unknown>): string 
 
 /** Same for a room: name and reading state, never its folder or who answers. */
 const CLIENT_GROUP_PATCH_FIELDS: ReadonlySet<string> = new Set(["name", "bulletin", "unread", "pinnedMessageId", "section", "turnTimeoutMinutes"]);
-/** The owner's paired phone also sets a room's members, who answers, each one's turns and its working folder, as the
- * desktop's room panel does; the handler checks each (the folder must exist, the responder must be a member). Widening
- * the audience floor stays on the host. Phones offer these where the companion says `capabilities.ownerSettings`. */
 const PAIRED_DEVICE_GROUP_PATCH_FIELDS: ReadonlySet<string> = new Set([...CLIENT_GROUP_PATCH_FIELDS, "memberIds", "defaultResponder", "turnsPerMember", "cwd"]);
 const groupPatchViolation = (body: unknown, fields: ReadonlySet<string>): string | null =>
   !body || typeof body !== "object" || Array.isArray(body) ? "body" : Object.keys(body).find((key) => !fields.has(key)) ?? null;
@@ -807,6 +802,7 @@ const DESKTOP_OWNER_HEADER = "x-openmausbot-desktop-owner";
 
 function mutatingPublicRoute(method: string, path: string): boolean {
   const upper = method.toUpperCase();
+  if (path === "/api/automation-queues" || path.startsWith("/api/automation-queues/")) return true;
   // A legacy GET that syncs upstream state and can resume a paused turn: classify by effect, not verb.
   if (
     upper === "GET" &&
@@ -817,7 +813,7 @@ function mutatingPublicRoute(method: string, path: string): boolean {
   // Hand out a stored secret to a loopback reader: a webhook's address, a Local VM's viewer password, the keys an MCP
   // server's URL or arguments hold.
   if (upper === "GET" && (/^\/api\/webhooks\/[\w-]+\/address$/.test(path) || /^\/api\/(?:bots\/[\w-]+\/)?local-computer$/.test(path) ||
-    path === "/api/mcp/servers")) return true;
+    path === "/api/telegram" || path === "/api/mcp/servers")) return true;
   // Hands out what a Grok Bot wrote about the person, from their Downloads folder.
   if (upper === "GET" && path === "/api/setup-import/grok") return true;
   // Tells how many chats answer and asks npm for engine and AI app versions: Update all's and Settings', never a local program's.

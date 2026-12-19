@@ -16,6 +16,7 @@ export interface RoutineRequestIntervalWindow {
 }
 
 export type RoutineRequestSchedule =
+  | { type: "event" }
   | { type: "once"; at: number }
   /** The time is the engine's, derived when the routine is saved. */
   | { type: "limit_reset"; engine: string; repeat: LimitResetRepeat }

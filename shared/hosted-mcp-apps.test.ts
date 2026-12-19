@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import en from "../src/locales/en.json";
 import { RESERVED_MCP_NAMES } from "./mcp-name";
 import { GOOGLE_SERVICES } from "./google-mcp";
-import { HOSTED_MCP_APPS, hostedConnections, hostedMcpApp, hostedServerName, ownMcpServer, type HostedApp } from "./hosted-mcp-apps";
+import { HOSTED_MCP_APPS, hostedConnections, hostedEntry, hostedMcpApp, hostedServerName, ownMcpServer, type HostedApp } from "./hosted-mcp-apps";
 
 describe("hosted MCP apps", () => {
   it("has unique ids that are valid server names and unique https endpoints", () => {
@@ -35,6 +35,14 @@ describe("hosted MCP apps", () => {
       expect(hostedServerName(app, [{ name: app.id }, { name: `${app.id}-2` }])).toBe(`${app.id}-3`);
       expect(hostedServerName(app, [{ name: `${app.id}-2` }])).toBe(app.id);
     });
+  });
+
+  it("targets the connected entry when the first matching endpoint is disabled", () => {
+    const app = HOSTED_MCP_APPS.find(app => app.id === "kling-ai")!;
+    const disabled = { type: "http", url: app.url, enabled: false };
+    const active = { ...disabled, enabled: true, auth: "signed-in" as const, headerKeys: ["Authorization"] };
+    expect(hostedEntry(app, [disabled, active])).toBe(active);
+    expect(hostedEntry(app, [disabled])).toBe(disabled);
   });
 
   type Extra = { enabled: boolean; auth?: "signed-in" | "needs-sign-in"; headerKeys?: string[] };

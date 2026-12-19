@@ -221,6 +221,11 @@ copyFileSync(join(server, "model-catalog", "models-dev.snapshot.json"), catalogS
 // The starter apps' pages (server/local-apps/starters.ts), read from local-apps/starters/ beside the bundle.
 cpSync(join(server, "local-apps", "starters"), join(outdir, "local-apps", "starters"), { recursive: true });
 
+// Qwen loads this with NODE_OPTIONS=--require before its own code (server/drivers/acp/stdio-write-guard.ts).
+// Copied, not bundled: Node's --require loads CommonJS, and the path has to exist inside the bot box.
+const stdioGuard = join(outdir, "drivers", "acp", "stdio-write-guard.cjs");
+mkdirSync(dirname(stdioGuard), { recursive: true });
+copyFileSync(join(server, "drivers", "acp", "stdio-write-guard.cjs"), stdioGuard);
 // The hosted apps' logos phones are sent (server/hosted-app-offers.ts), read from hosted-app-logos/ beside the bundle.
 mkdirSync(join(outdir, "hosted-app-logos"), { recursive: true });
 for (const logo of new Set(HOSTED_MCP_APPS.flatMap((app) => ("logo" in app.icon ? [app.icon.logo] : [])))) {
