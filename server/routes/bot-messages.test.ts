@@ -1297,6 +1297,24 @@ describe("POST /api/bots/:id/messages with tagged apps", () => {
   });
 });
 
+describe("POST /api/bots/:id/messages letting tagged teammates answer", () => {
+  it("hands tagAnswers to the turn only when the person allowed it", async () => {
+    const { threadId, state, post } = await fixture();
+    expect((await post({ threadId, text: "@Pepper how far along are the notes?", sendId: SEND, tagAnswers: true })).status).toBe(202);
+    expect(state.accepted.at(-1)?.tagAnswers).toBe(true);
+    expect((await post({ threadId, text: "@Pepper and the slides?", sendId: "send-tag-answers-off-0001", tagAnswers: false })).status).toBe(202);
+    expect(state.accepted.at(-1)).not.toHaveProperty("tagAnswers");
+  });
+
+  it.each([["a string", "true"], ["a number", 1], ["a list", [true]]])("refuses %s", async (_case, tagAnswers) => {
+    const { threadId, state, post } = await fixture();
+    const refused = await post({ threadId, text: "@Pepper hi", sendId: SEND, tagAnswers });
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toBe("tagAnswers must be true or false");
+    expect(state.accepted).toEqual([]);
+  });
+});
+
 describe("putting a turn's files back", () => {
   const digestOf = (store: Store, threadId: string, botId: string, turnId: string, files: Record<string, unknown>) => store.appendMessage(threadId, {
     role: "bot", kind: "digest", turnId, text: "digest",

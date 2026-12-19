@@ -262,6 +262,9 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       if (mentions === null) return json(res, 400, { error: "mentions must be a list of up to 20 bot ids" });
       const apps = parseAppMentions(body.apps);
       if (apps === null) return json(res, 400, { error: `apps must be a list of up to ${APP_MENTIONS_MAX} app slugs` });
+      // `tagAnswers: true` (advertised by /api/health as capabilities.tagAnswers): the person let the teammates this line
+      // tags, or the teammate it replies to, answer in this one-to-one chat themselves. Absent keeps the bot's own judgement.
+      if (body.tagAnswers !== undefined && body.tagAnswers !== null && typeof body.tagAnswers !== "boolean") return json(res, 400, { error: "tagAnswers must be true or false" });
       if (followUp && (guarded || pressed || fromAnApp)) return json(res, 400, { error: "only a typed message can choose how it meets the running turn" });
       // A distinct route, so an older server answers 404 instead of ignoring the safety preconditions.
       const guardedBody = guarded ? guardedSendSchema.safeParse(body) : null;
@@ -440,6 +443,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
           personPresent, admin: owners.admin(auth), ...(press ? { followUp: "queue" as const } : followUp ? { followUp } : {}),
           ...(mentions?.length && !press && !appSent ? { mentions } : {}),
           ...(apps?.length && !press && !appSent ? { apps } : {}),
+          ...(body.tagAnswers === true && !press && !appSent ? { tagAnswers: true as const } : {}),
         }, guardedStart);
         ownWindowSettled?.(true);
         press?.settle("queueId" in receipt ? receipt.queueId : undefined);
