@@ -506,6 +506,14 @@ describe("hidden models", () => {
     expect(found.hidden.map((entry) => entry.row.label)).toContain("Haiku 5");
   });
 
+  it("filters the hidden rows by the search query", () => {
+    const hidden = new Set([hiddenModelKey("claude", "haiku-5"), hiddenModelKey("claude", "opus-5-5")]);
+    const padded = claude({}, [...claudeModels, ...Array.from({ length: 8 }, (_, index) => ({ id: `extra-${index}`, label: `Extra ${index}` }))]);
+    const found = menu([padded], { hidden, query: "haiku" });
+    expect(found.hidden.map((entry) => entry.row.label)).toEqual(["Haiku 5"]);
+    expect(menu([padded], { hidden, query: "sonnet" }).hidden).toEqual([]);
+  });
+
   it("keeps the selected model visible even when it is hidden, without listing it as hidden", () => {
     const built = menu([claude()], { hidden: new Set([hiddenModelKey("claude", "sonnet-5")]) });
     expect(built.hidden.map((entry) => entry.row.label)).not.toContain("Sonnet 5");

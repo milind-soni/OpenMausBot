@@ -217,6 +217,31 @@ describe("hiding models from the picker", () => {
     expect(modelRow("Model 1")).toBeDefined();
   });
 
+  it("shows the no-match state instead of a blank list for a hidden-only custom catalog under a query", async () => {
+    fixture.advanced = true;
+    const custom = Array.from({ length: 7 }, (_, index) => ({ id: `local-${index}`, label: `Local ${index}`, custom: true }));
+    const codex: InstanceInfo = {
+      instanceId: "codex", driverKind: "codex", displayName: "Codex", access: "subscription",
+      snapshot: { state: "available", version: "1.0.0", authenticated: true },
+      models: { default: "gpt-5.6", options: [{ id: "gpt-5.6", label: "GPT-5.6" }, ...custom] },
+    };
+    fixture.instances = [codex];
+    const bot = { ...scout, modelSelection: { instanceId: "codex", model: "gpt-5.6" } };
+    render(bot);
+    await open();
+    flushSync(() => menu()!.querySelector<HTMLButtonElement>("[data-model-local-entry]")!.click());
+    await settle();
+    typeInto(menu()!.querySelector<HTMLInputElement>("[data-menu-search]")!, "zzzz");
+    localStorage.setItem("omb-hidden-models", JSON.stringify(custom.map((option) => `codex\n${option.id}`)));
+    forgetHiddenModelsForTest();
+    render(bot);
+    await settle();
+    expect(menu()!.textContent).toContain("Nothing matches");
+    expect(menu()!.textContent).not.toContain("No local models found");
+    typeInto(menu()!.querySelector<HTMLInputElement>("[data-menu-search]")!, "");
+    expect(document.querySelector("[data-hidden-toggle]")?.textContent).toContain("Hidden models (7)");
+  });
+
   it("keeps a disabled row's hide button reachable and moves down from it", async () => {
     fixture.advanced = true;
     fixture.instances = [claudeWith([options[0]!, { ...options[1]!, orgBlocked: true }, options[2]!])];

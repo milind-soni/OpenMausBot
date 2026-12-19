@@ -254,7 +254,7 @@ export function simpleModelMenu(input: SimpleMenuInput): SimpleMenu {
         blocked: option.orgBlocked === true || option.needsCliUpdate !== undefined,
       };
     };
-    for (const option of hiddenOptions) {
+    for (const option of query ? filterCustomModels(hiddenOptions, query) : hiddenOptions) {
       const built = row(option);
       if (built.blocked) continue;
       const rowWithProvider = built.route || listed.length < 2 ? built : { ...built, route: label };

@@ -515,6 +515,7 @@ export function ModelPicker({
     ? favoritesFirst(filteredOfficial, modelInstanceId, starred)
     : showAll ? favoritesFirst(official, modelInstanceId, starred) : compactOfficial;
   const filteredCustom = filterCustomModels(custom, query);
+  const filteredHiddenCustom = filterCustomModels(hiddenCustom, query);
   const { favorites: customFavorites, rest: customUnstarred } = splitFavorites(filteredCustom, modelInstanceId, starred);
   const { pinned, rest } = partitionCustomModels(customUnstarred);
   const blocked = railInstance
@@ -838,14 +839,15 @@ export function ModelPicker({
                             <div className="mt-1 text-[12px] leading-4 text-ink-tertiary">{t("model.noLocalHint")}</div>
                           </div>
                         ))}
-                        {custom.length > 0 && filteredCustom.length === 0 && (query || hiddenCustom.length === 0) && (
+                        {((custom.length > 0 && filteredCustom.length === 0 && (query || hiddenCustom.length === 0))
+                          || (query && custom.length === 0 && filteredHiddenCustom.length === 0)) && (
                           <div className="px-2 py-5 text-center text-[13px] leading-[18px] text-ink-secondary">
                             {t("model.noMatch", { query: query.trim() })}
                           </div>
                         )}
                       </>
                     )}
-                    <HiddenModelRows options={filterCustomModels(pane === "main" ? hiddenOfficial : hiddenCustom, query)} render={renderRow} />
+                    <HiddenModelRows options={pane === "main" ? filterCustomModels(hiddenOfficial, query) : filteredHiddenCustom} render={renderRow} />
                   </div>
                 </>
               )}
