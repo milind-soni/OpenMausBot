@@ -95,6 +95,35 @@ it("validates the inherited model and acknowledges a thread-only replacement", a
   expect(store.bot(bot.id)?.modelSelection).toEqual(selection);
 });
 
+it("allows task creation when a legacy bot has no inherited model selection", async () => {
+  const store = new Store(() => selection);
+  const bot = store.createBot({ name: "Model-less legacy fixture" }, { seedMessages: false });
+  (bot as { modelSelection?: ModelSelection }).modelSelection = { instanceId: "", model: "" };
+  const base = await serve(store, {
+    checkedModelSelection: () => ({ ok: false, status: 400, error: "No saved model selection" }),
+  });
+  const response = await fetch(`${base}/api/bots/${bot.id}/tasks`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+
+  expect(response.status).toBe(201);
+});
+
+it("rejects a partial inherited selection that would lose its variant", async () => {
+  const store = new Store(() => selection);
+  const bot = store.createBot({ name: "Partial selection fixture" }, { seedMessages: false });
+  const partial = { instanceId: "claude", variant: "high" } as ModelSelection;
+  const before = store.tasks(bot.id).length;
+  const base = await serve(store, {
+    newThreadStart: () => ({ modelSelection: partial }),
+    checkedModelSelection: (raw) => (raw as ModelSelection).model
+      ? { ok: true, selection: raw as ModelSelection }
+      : { ok: false, status: 400, error: "modelSelection.model is required" },
+  });
+  const response = await fetch(`${base}/api/bots/${bot.id}/tasks`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+
+  expect(response.status).toBe(400);
+  expect(store.tasks(bot.id)).toHaveLength(before);
+});
+
 it("revalidates a prepared task before landing but leaves ordinary retries alone", async () => {
   const store = new Store(() => selection);
   const bot = store.createBot({ name: "Prepared fixture" }, { seedMessages: false });

@@ -247,7 +247,9 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
       }
       let replacement: ModelSelection | undefined;
       const validateStart = (selection: ModelSelection | undefined) => {
-        const checked = checkedModelSelection(selection ?? bot.modelSelection);
+        const inherited = selection === undefined ? bot.modelSelection : selection;
+        const hasSelection = inherited?.instanceId || inherited?.model || inherited?.variant !== undefined || inherited?.effort !== undefined;
+        const checked = hasSelection ? checkedModelSelection(inherited) : undefined;
         if (!checked || checked.ok || body.replacementModelSelection === undefined || body.prepare === true) return checked;
         if (bot.approvalGrant) return { ok: false as const, status: 409, error: "the bot's approval mode is still being confirmed" };
         const picked = checkedModelSelection(body.replacementModelSelection);
