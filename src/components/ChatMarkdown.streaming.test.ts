@@ -287,15 +287,25 @@ describe("a reply's Markdown while it streams", () => {
     check();
   });
 
-  it.each(["Then", "1. result"])("shows a closed sum once the next line reads %s", async (next) => {
+  it.each([
+    ["\n", "Then"],
+    ["\n", "1. result"],
+    ["\n", "x+1"],
+    ["\r\n", "x+1"],
+  ])("shows a closed sum as the next line streams with %j before %s", async (eol, next) => {
     await ensureChatKatex();
-    const list = "$$\na\n\n+ abc xy\n+ abc uv";
-    draw(list, true);
-    expect(host.querySelectorAll("li")).toHaveLength(2);
-    const text = list + "\n\n$$\n" + next;
-    draw(text, true);
-    expect(host.querySelector(".katex-display annotation")?.textContent?.trim().replace(/\s+/g, " ")).toBe("a + abc xy + abc uv");
-    whole(text);
+    const list = ["$$", "a", "", "+ abc xy", "+ abc uv"].join(eol);
+    for (const gap of [eol, eol + eol]) {
+      draw(list, true);
+      expect(host.querySelectorAll("li")).toHaveLength(2);
+      const prefix = list + eol + eol + "$$" + gap;
+      for (let i = 1; i <= next.length; i++) {
+        draw(prefix + next.slice(0, i), true);
+        const math = host.querySelector(".katex-display annotation")?.textContent?.trim().replace(/\s+/g, " ");
+        expect.soft(math, next.slice(0, i)).toBe("a + abc xy + abc uv");
+      }
+      whole(prefix + next);
+    }
   });
 
   it.each([
@@ -401,11 +411,14 @@ describe("a reply's Markdown while it streams", () => {
   it.each([
     ["\n", "z"],
     ["\r\n", "z"],
+    ["\n", "ab"],
+    ["\r\n", "ab"],
     ["\n", "x+1"],
+    ["\n", "x+1", "```diff\n+ earlier change\n```\n\n"],
     ["\r\n", "\\frac{1}{2}"],
-  ])("keeps the visible list across a split blank line with %j before %s", async (eol, formula) => {
+  ])("keeps the visible list across a split blank line with %j before %s (%#)", async (eol, formula, intro = "") => {
     await ensureChatKatex();
-    const list = ["$$", "x", "", "- first item", "- second item"].join(eol);
+    const list = intro + ["$$", "x", "", "- first item", "- second item"].join(eol);
     const gap = eol + eol;
     const display = ["$$", formula, "$$"].join(eol);
     const items = () => Array.from(host.querySelectorAll("li"), (node) => node.textContent);
