@@ -53,6 +53,23 @@ describe("microphone choice", () => {
       { kind: "audiooutput", deviceId: "speakers", label: "Speakers" },
       { kind: "videoinput", deviceId: "cam", label: "Camera" },
     ] } });
-    await expect(listMicrophones()).resolves.toEqual([{ id: "built-in", label: "Built-in Microphone" }, { id: "usb-mic", label: "" }]);
+    await expect(listMicrophones()).resolves.toEqual({ microphones: [{ id: "built-in", label: "Built-in Microphone" }, { id: "usb-mic", label: "" }], namesHidden: true });
+  });
+
+  it("says the names are hidden when the browser hides the microphone ids too", async () => {
+    vi.stubGlobal("navigator", { mediaDevices: { enumerateDevices: async () => [{ kind: "audioinput", deviceId: "", label: "" }] } });
+    await expect(listMicrophones()).resolves.toEqual({ microphones: [], namesHidden: true });
+  });
+
+  it("follows a choice another window stored after this one chose", () => {
+    chooseMicrophone("usb-mic");
+    saved.set(MICROPHONE_KEY, "built-in");
+    expect(chosenMicrophone()).toBe("built-in");
+  });
+
+  it("keeps the choice for this session when the computer can't store it", () => {
+    vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => { throw new Error("full"); }, removeItem: () => {} });
+    chooseMicrophone("usb-mic");
+    expect(chosenMicrophone()).toBe("usb-mic");
   });
 });

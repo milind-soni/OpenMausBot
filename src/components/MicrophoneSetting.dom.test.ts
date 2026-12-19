@@ -81,6 +81,31 @@ describe("the microphone setting", () => {
     expect(picker().selectedOptions[0]?.textContent).toBe(t("voice.microphone.notConnected"));
   });
 
+  it("offers the microphone names when the browser hides the microphone ids too", async () => {
+    devices = devices.map((device) => ({ ...device, deviceId: "", label: "" }));
+    await show();
+    expect(optionTexts()).toEqual([t("voice.microphone.default")]);
+    expect(host.textContent).toContain(t("voice.microphone.showNames"));
+  });
+
+  it("does not call the chosen microphone disconnected before the list arrives or when listing fails", async () => {
+    chooseMicrophone("usb-mic");
+    let answer: (list: Device[]) => void = () => {};
+    const enumerateDevices = vi.fn(() => new Promise<Device[]>((resolve) => { answer = resolve; }));
+    Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { enumerateDevices, getUserMedia, addEventListener: vi.fn(), removeEventListener: vi.fn() } });
+    await show();
+    expect(picker().value).toBe("usb-mic");
+    expect(picker().selectedOptions[0]?.textContent).not.toBe(t("voice.microphone.notConnected"));
+    await act(async () => answer(devices));
+    expect(picker().selectedOptions[0]?.textContent).toBe("USB Microphone");
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    enumerateDevices.mockImplementation(() => Promise.reject(new Error("busy")));
+    await show();
+    expect(picker().value).toBe("usb-mic");
+    expect(picker().selectedOptions[0]?.textContent).not.toBe(t("voice.microphone.notConnected"));
+  });
+
   it("asks for the microphone names when the browser hides them, then closes the microphone", async () => {
     devices = devices.map((device) => ({ ...device, label: "" }));
     await show();

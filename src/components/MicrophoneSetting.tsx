@@ -1,23 +1,24 @@
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { t } from "@/lib/i18n";
-import { chooseMicrophone, listMicrophones, useChosenMicrophone, type MicrophoneOption } from "@/lib/microphone";
+import { chooseMicrophone, listMicrophones, useChosenMicrophone, type MicrophoneList } from "@/lib/microphone";
 import { Select } from "./Select";
 import { SettingRow, SettingsLook } from "./SettingsPrimitives";
 
 /** The microphone page recordings on this computer listen through: calls and dictation. Starts at System default. */
 export function MicrophoneSetting() {
   const chosen = useChosenMicrophone();
-  const [microphones, setMicrophones] = useState<MicrophoneOption[]>([]);
+  // Unknown until the first listing answers.
+  const [listing, setListing] = useState<MicrophoneList | null>(null);
   const [askingNames, setAskingNames] = useState(false);
   const settings = useContext(SettingsLook);
   const latest = useRef(0);
   // Only the newest listing is shown: an older one that answers late could name a microphone since unplugged.
   const refresh = useCallback(() => {
     const ask = ++latest.current;
-    const show = (list: MicrophoneOption[]) => {
-      if (ask === latest.current) setMicrophones(list);
-    };
-    listMicrophones().then(show, () => show([]));
+    // A failed listing says nothing about which microphones are connected, so the last one stays.
+    listMicrophones().then((list) => {
+      if (ask === latest.current) setListing(list);
+    }, () => {});
   }, []);
   useEffect(() => {
     refresh();
@@ -25,7 +26,8 @@ export function MicrophoneSetting() {
     devices?.addEventListener?.("devicechange", refresh);
     return () => devices?.removeEventListener?.("devicechange", refresh);
   }, [refresh]);
-  const unnamed = microphones.some((microphone) => !microphone.label);
+  const microphones = listing?.microphones ?? [];
+  const unnamed = listing?.namesHidden ?? false;
   // Browsers name microphones only once the page may use one; the stream is closed at once.
   const showNames = () => {
     setAskingNames(true);
@@ -43,7 +45,7 @@ export function MicrophoneSetting() {
       {microphones.map((microphone, index) => (
         <option key={microphone.id} value={microphone.id}>{microphone.label || t("voice.microphone.unnamed", { n: index + 1 })}</option>
       ))}
-      {missing && <option value={chosen}>{t("voice.microphone.notConnected")}</option>}
+      {missing && <option value={chosen}>{listing ? t("voice.microphone.notConnected") : t("home.loading")}</option>}
     </Select>
   );
   const names = unnamed ? (

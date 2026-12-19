@@ -938,4 +938,20 @@ describe("live call microphone choice", () => {
     expect(liveMedia().action).toBeNull();
     expect(request).not.toHaveBeenCalled();
   });
+
+  it("stops a Fish Audio call the server starts in place of another provider while a microphone is chosen", async () => {
+    chooseMicrophone("usb-mic");
+    const startFish = vi.fn();
+    request.mockImplementation(async (path: string) => {
+      if (path === "/api/live/session") return { call, transport: { type: "fish", relayToken: "relay-token", session: { transport: "livekit", session_id: "s1", expires_at: "", max_duration_seconds: 900, livekit_url: "wss://lk.example", token: "jwt" } } };
+      if (path === "/api/live/call/end") return { call: { ...call, status: "ended", endReason: "hung-up" } };
+      throw new Error(`unexpected ${path}`);
+    });
+    configureLiveMedia({ ...fakes(), startFish: startFish as never });
+    await startLiveCall({ botId: "b1", threadId: "t1", provider: "elevenlabs" });
+    expect(startFish).not.toHaveBeenCalled();
+    expect(liveMedia().phase).toBe("failed");
+    expect(liveMedia().notice).toBe(t("voice.microphone.fishUnsupported"));
+    expect(endRequests()).toEqual(["c1"]);
+  });
 });

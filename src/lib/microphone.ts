@@ -48,10 +48,15 @@ function subscribe(listener: () => void): () => void {
 
 /** "" goes back to the computer's default microphone. */
 export function chooseMicrophone(id: string): void {
+  // Held here only while this computer can't store it, so a later choice made in another window still counts here.
   sessionChoice = id;
   try {
-    if (id) storage()?.setItem(MICROPHONE_KEY, id);
-    else storage()?.removeItem(MICROPHONE_KEY);
+    const saved = storage();
+    if (saved) {
+      if (id) saved.setItem(MICROPHONE_KEY, id);
+      else saved.removeItem(MICROPHONE_KEY);
+      sessionChoice = undefined;
+    }
   } catch {
   }
   notify();
@@ -76,13 +81,18 @@ export function chosenMicrophoneMissing(error: unknown): boolean {
 }
 
 export type MicrophoneOption = { id: string; label: string };
+export type MicrophoneList = { microphones: MicrophoneOption[]; namesHidden: boolean };
 
 /** The microphones this computer has, without the browser's own "default" and "communications" aliases. Names stay
- * empty until the page may use the microphone. */
-export async function listMicrophones(): Promise<MicrophoneOption[]> {
+ * empty until the page may use the microphone; some browsers then hide the ids too, so namesHidden looks at every
+ * microphone the browser reported. */
+export async function listMicrophones(): Promise<MicrophoneList> {
   const devices = await globalThis.navigator?.mediaDevices?.enumerateDevices?.();
-  if (!devices) return [];
-  return devices
-    .filter((device) => device.kind === "audioinput" && device.deviceId && device.deviceId !== "default" && device.deviceId !== "communications")
-    .map((device) => ({ id: device.deviceId, label: device.label }));
+  const inputs = (devices ?? []).filter((device) => device.kind === "audioinput");
+  return {
+    microphones: inputs
+      .filter((device) => device.deviceId && device.deviceId !== "default" && device.deviceId !== "communications")
+      .map((device) => ({ id: device.deviceId, label: device.label })),
+    namesHidden: inputs.some((device) => !device.label),
+  };
 }
