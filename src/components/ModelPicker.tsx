@@ -845,7 +845,7 @@ export function ModelPicker({
                         )}
                       </>
                     )}
-                    <HiddenModelRows options={pane === "main" ? hiddenOfficial : hiddenCustom} render={renderRow} />
+                    <HiddenModelRows options={filterCustomModels(pane === "main" ? hiddenOfficial : hiddenCustom, query)} render={renderRow} />
                   </div>
                 </>
               )}

@@ -200,6 +200,23 @@ describe("hiding models from the picker", () => {
     expect(document.querySelector("[data-hidden-toggle]")?.textContent).toContain("Hidden models (2)");
   });
 
+  it("filters the hidden-models section by the search query", async () => {
+    const many: Option[] = Array.from({ length: 7 }, (_, index) => ({ id: `model-${index}`, label: `Model ${index}` }));
+    fixture.advanced = true;
+    fixture.instances = [{ ...claude, models: { default: "model-0", options: many } }];
+    render({ ...scout, modelSelection: { instanceId: "claude", model: "model-0" } });
+    await open();
+    flushSync(() => hide("claude", "model-1")!.click());
+    await settle();
+    typeInto(menu()!.querySelector<HTMLInputElement>("[data-menu-search]")!, "model-2");
+    expect(document.querySelector("[data-hidden-toggle]")).toBeNull();
+    typeInto(menu()!.querySelector<HTMLInputElement>("[data-menu-search]")!, "model-1");
+    const toggle = document.querySelector<HTMLButtonElement>("[data-hidden-toggle]")!;
+    expect(toggle.textContent).toContain("Hidden models (1)");
+    flushSync(() => toggle.click());
+    expect(modelRow("Model 1")).toBeDefined();
+  });
+
   it("keeps a disabled row's hide button reachable and moves down from it", async () => {
     fixture.advanced = true;
     fixture.instances = [claudeWith([options[0]!, { ...options[1]!, orgBlocked: true }, options[2]!])];

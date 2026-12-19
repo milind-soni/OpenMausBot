@@ -210,7 +210,7 @@ function PlacedModelPicker({ bot, where, engines, quiet }: { bot: Bot; where: Wh
             {listed.map((option) => <ModelRow key={option.id} option={option} current={option.id === currentId} defaultId={rail.models.default} instanceId={rail.instanceId}
               onPick={() => pick(rail, option.nativeModel ?? option.id, option.variant)} />)}
             {listed.length === 0 && (query || split.hidden.length === 0) && <div className="px-2 py-5 text-center text-[13px] leading-[18px] text-ink-secondary">{t("model.noMatch", { query: query.trim() })}</div>}
-            <HiddenModelRows options={split.hidden} render={(option) => <ModelRow key={option.id} option={option} current={false} defaultId={rail.models.default} instanceId={rail.instanceId}
+            <HiddenModelRows options={filterCustomModels(split.hidden, query)} render={(option) => <ModelRow key={option.id} option={option} current={false} defaultId={rail.models.default} instanceId={rail.instanceId}
               onPick={() => pick(rail, option.nativeModel ?? option.id, option.variant)} />} />
             {/* One button for both ways, so it keeps the keyboard focus when pressed. */}
             {!query && split.visible.length > suggested.length && (
