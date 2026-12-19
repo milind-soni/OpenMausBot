@@ -7,6 +7,9 @@ import { chmodSync, closeSync, lstatSync, mkdirSync, openSync, readdirSync, read
 import { dirname, join, posix, sep, win32 } from "node:path";
 import { writeFileAtomic } from "./atomic.ts";
 import { clashPath, cloudReserveBytes, validWirePath } from "../electron/cloud-sync-rules.mjs";
+
+/** What My Cloud keeps free for itself, for other servers' writes that must leave it free too (app-file-space.ts). */
+export { cloudReserveBytes };
 import { SyncPathError, insideFolder } from "./cloud-sync-paths.ts";
 import { CloudSyncStore, sha256File, walk, type SyncFile, type SyncFolder } from "./cloud-sync-store.ts";
 

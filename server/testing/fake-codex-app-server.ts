@@ -312,6 +312,7 @@ let compactions = 0;
 const compactedUsage = { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 };
 let compactingTurn: string | null = null;
 const startedThreadId = () => {
+  resumedThread = null;
   threadsStarted += 1;
   if (process.env.FAKE_CODEX_THREAD_IDS === "distinct") nativeThreadId = `codex-thread-${process.pid}-${threadsStarted}`;
   return nativeThreadId;

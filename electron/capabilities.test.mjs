@@ -67,6 +67,19 @@ describe("desktop capabilities", () => {
     expect(localComputer).toMatchObject({ available: false, enabled: false, status: "unavailable" });
   });
 
+  it("keeps an unavailable Linux diagnostic local and redacts it on remote pages", () => {
+    const localConnection = { schemaVersion: 1, mode: "unavailable", platform: "linux", enabled: false, status: "unavailable",
+      reasonCode: "linux-hyprland-plugin-required", message: "Install and enable cua-hyprland-plugin, then reload Hyprland.",
+      compositor: "hyprland", ownerPid: process.pid };
+    expect(desktopCapabilities({ platform: "linux", localConnection }).localComputer).toMatchObject({
+      available: false, enabled: false, status: "unavailable", reasonCode: "linux-hyprland-plugin-required",
+      message: "Install and enable cua-hyprland-plugin, then reload Hyprland.",
+    });
+    expect(desktopCapabilities({ platform: "linux", localConnection, remote: true }).localComputer).toMatchObject({
+      available: false, enabled: false, status: "unavailable", reasonCode: "remote-server", message: "", compositor: "",
+    });
+  });
+
   it.each(["unavailable", null, {}])("rejects a complete connection with contradictory status %s", (status) => {
     const localComputer = desktopCapabilities({
       platform: "darwin",

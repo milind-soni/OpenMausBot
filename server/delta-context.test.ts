@@ -470,8 +470,8 @@ describe("Handoffs", () => {
 
   it("remembers the model a session ran on across starts and resumes", () => {
     const f = setup(ids(4));
-    f.start({ model: "gpt-5.5", carried: ["m0"], started: { sent: ["m0"] } });
-    f.event({ type: "session.started", sessionId: "s" });
+    f.start({ model: "refused", carried: ["m0"], started: { sent: ["m0"] } });
+    f.event({ type: "session.started", sessionId: "s", selectedModel: "gpt-5.5" });
     f.event(output);
     f.event({ type: "turn.completed", ok: true });
     expect(f.records.get("claude")).toEqual({ session: "s", config: "c", model: "gpt-5.5", through: "m0", ids: [] });

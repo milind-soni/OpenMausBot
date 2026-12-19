@@ -43,6 +43,8 @@ export type RuntimeEvent = RuntimeEventBase &
   (
     | {
         type: "session.started"; sessionId: string | null; model?: string | null;
+        /** Selected catalog ID after any account fallback, including tier qualifiers. */
+        selectedModel?: string;
         /** the provider refused the turn's resumeCursor and this new session
          * was started from the turn's recoveryText */
         rebuilt?: boolean;

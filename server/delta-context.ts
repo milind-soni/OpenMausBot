@@ -310,7 +310,9 @@ export class Handoffs {
     if (!pending?.dispatched || event.providerInstanceId !== pending.instanceId) return;
     if (pending.turnId && event.turnId && event.turnId !== pending.turnId) return;
     if (event.type === "session.started") {
-      if (!event.sessionId || event.sessionId === pending.session || pending.accepted) return;
+      if (!event.sessionId || pending.accepted) return;
+      if (event.selectedModel) pending.model = event.selectedModel;
+      if (event.sessionId === pending.session) return;
       pending.session = event.sessionId;
       pending.replaced = event.sessionId !== pending.resumeCursor;
       pending.rebuilt = event.rebuilt === true;

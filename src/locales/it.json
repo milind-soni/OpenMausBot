@@ -1,4 +1,6 @@
 {
+  "native.voice.missing": "Dettatura interrotta. Attiva la modalità avanzata nelle impostazioni. Poi apri Voce per scegliere un altro motore di riconoscimento.",
+  "settings.voice.external": "{engine} (cartella collegata)",
   "chat.draftBlock.title": "Bozza",
   "chat.draftBlock.edited": "Modificata",
   "chat.draftBlock.copy": "Copia",
@@ -922,6 +924,8 @@
   "connect.copy": "Copia",
   "connect.copied": "Copiato",
   "rail.hide": "Nascondi i tuoi computer",
+  "viewHistory.back": "Indietro",
+  "viewHistory.forward": "Avanti",
   "rail.show": "Mostra i tuoi computer",
   "rail.showSub": "Un'icona per ogni posto in cui vivono i tuoi bot, a sinistra nell'app.",
   "settings.windowFrame.title": "Cornice della finestra",
@@ -9481,6 +9485,7 @@
   "shortcuts.jump-bot": "Vai al bot 1–9 nell'elenco",
   "shortcuts.switch-bot": "Passa al bot precedente / successivo",
   "shortcuts.switch-thread": "Passa alla conversazione successiva / precedente del bot",
+  "shortcuts.view-history": "Torna indietro / vai avanti dove eri",
   "shortcuts.find-conversation": "Trova in conversazione",
   "shortcuts.send-message": "Invia messaggio",
   "shortcuts.new-line": "Inserisci una nuova riga senza inviare",
