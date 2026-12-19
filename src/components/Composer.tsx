@@ -443,7 +443,8 @@ export function Composer({
     setSteering(true);
     const settle = () => setSteering(false);
     if (group) {
-      if (roomSteers) dispatch({ type: "steerGroupQueued", groupId: group.id, threadId, queueId: queueHeadId, onError: settle, onSettled: settle });
+      // The Steer chip is a person's explicit override: force the queue head into the current speaker's turn.
+      if (roomSteers) dispatch({ type: "steerGroupQueued", groupId: group.id, threadId, queueId: queueHeadId, force: true, onError: settle, onSettled: settle });
       else settle();
     } else if (bot && canSteer && !queuedImagesNeedStop) {
       dispatch({ type: "steerQueued", botId: bot.id, threadId, queueId: queueHeadId, onError: settle, onSettled: settle });
