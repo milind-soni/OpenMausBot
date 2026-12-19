@@ -14,7 +14,7 @@ type Hold = { url: string; until: number; clears: boolean; tab: string | null; w
 
 export const SECRET_ON_PAGE = "A saved password was just filled on this page, so agent_browser_eval is refused here for now. Submit the form or open another page first; to read this page, use agent_browser_snapshot or agent_browser_get_text.";
 const CLEAR_RETRY_MS = 1_000;
-/** About half a minute of retries for an embedded clear; then the hold goes by the tab's address, as a page's own does. */
+/** About half a minute of retries for a clear that could not run; then the hold goes by the tab's address and stays. */
 const CLEAR_RETRIES = 30;
 
 /** Per browser session, the page a fill left a secret on. `runClear` runs a clear in the browser's lane and says whether
@@ -43,12 +43,13 @@ export class SecretHolds {
       const ran = await this.runClear(session, clear).catch(() => false);
       if (this.holds.get(session) !== hold) return;
       if (ran) this.holds.delete(session);
-      else if (hold.wholeTab && retries < CLEAR_RETRIES) this.scheduleClear(session, hold, clear, CLEAR_RETRY_MS, retries + 1);
-      else if (hold.wholeTab) {
-        // Stop reaching into the browser every second: like a clear on the page itself that could not run, the hold now
-        // stays until the tab moves off the page the secret was filled on.
+      else if (retries < CLEAR_RETRIES) this.scheduleClear(session, hold, clear, CLEAR_RETRY_MS, retries + 1);
+      else {
+        // Stop reaching into the browser every second. The hold stays, now only for the page the secret was filled on:
+        // the password may still be there, so room pictures stay refused until a new hold or the browser closes.
+        const where = hold.wholeTab ? "an embedded login" : "a login form";
         hold.wholeTab = false;
-        console.warn(`browser ${session}: could not clear a password filled in an embedded login after ${CLEAR_RETRIES} retries; holding its page until the tab moves`);
+        console.warn(`browser ${session}: could not clear a password filled in ${where} after ${CLEAR_RETRIES} retries; holding its page`);
       }
     }, delay);
     hold.timer.unref();

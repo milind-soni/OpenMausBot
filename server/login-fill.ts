@@ -613,12 +613,13 @@ class LoginRun {
       await this.inDocument(frame, UNMARK, this.nonce);
       this.embeddedSecrets.delete(frame);
     }
+    let topCleared = true;
     if (!this.frame || this.secretUrl) {
-      await this.inDocument(undefined, CLEAR_SECRETS, this.nonce);
-      await this.inDocument(undefined, UNMARK, this.nonce);
+      topCleared = await this.inDocument(undefined, CLEAR_SECRETS, this.nonce) !== null;
+      if (topCleared) await this.inDocument(undefined, UNMARK, this.nonce);
     }
     if (this.frame && !this.embeddedSecrets.has(this.frame)) await this.page(UNMARK, this.nonce);
-    return this.embeddedSecrets.size === 0;
+    return topCleared && this.embeddedSecrets.size === 0;
   }
 
   private async finish(ok: boolean, text: string): Promise<FillLoginOutcome> {

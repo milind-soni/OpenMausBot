@@ -463,6 +463,19 @@ describe("a login the site refuses is cleared from the page", () => {
     expect(page.window.document.querySelectorAll("[data-omb-login]")).toHaveLength(0);
   });
 
+  it("does not say the password was cleared when clearing it failed", async () => {
+    const { page, fill } = setup("https://example.com/login", LOGIN_FORM, [{ host: "example.com", username: "alice@example.com" }]);
+    page.answer = () => ({ error: "Incorrect password." });
+    const engine = page.engine.bind(page);
+    page.engine = async (args) => {
+      if (args[0] === "eval" && args[1]!.includes("let cleared = 0")) throw new Error("browser busy");
+      return engine(args);
+    };
+    const outcome = await fill();
+    expect(outcome.ok).toBe(false);
+    expect(outcome.text).not.toContain("cleared from the page");
+  });
+
   it("never submits twice when the site answers with its login form again", async () => {
     const { page, fill } = setup("https://example.com/login", LOGIN_FORM, [{ host: "example.com", username: "alice@example.com" }]);
     page.answer = () => ({ navigate: { url: "https://example.com/login", html: `<div role="alert">Wrong email or password</div>${LOGIN_FORM}` } });
@@ -528,6 +541,18 @@ describe("filling without submitting", () => {
     await outcome.held!.clear!();
     expect(page.field("#password").value).toBe("");
     expect(page.window.document.querySelectorAll("[data-omb-login]")).toHaveLength(0);
+  });
+
+  it("keeps the hold when the page cannot be cleared, instead of reporting it cleared", async () => {
+    const { page, fill } = setup("https://example.com/login", LOGIN_FORM, [{ host: "example.com", username: "alice" }], { submit: false });
+    const outcome = await fill();
+    const engine = page.engine.bind(page);
+    page.engine = async (args) => {
+      if (args[0] === "eval" && args[1]!.includes("let cleared = 0")) throw new Error("browser busy");
+      return engine(args);
+    };
+    await expect(outcome.held!.clear!()).rejects.toThrow("Could not clear");
+    expect(page.field("#password").value).toBe(PASSWORD);
   });
 
   it("leaves it to the bot when Enter sends nothing and the page has no sign-in button", async () => {

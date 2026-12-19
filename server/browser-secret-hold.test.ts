@@ -81,6 +81,34 @@ describe("a secret held on a page", () => {
     warn.mockRestore();
   });
 
+  it("retries a clear on the page itself while the browser is busy, then keeps the hold and its room refusal", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const runClear = vi.fn(async () => false);
+    const holds = new SecretHolds(runClear);
+    holds.hold("s", { url: "https://example.com/login", ms: 60_000, clear: async () => undefined });
+    await vi.advanceTimersByTimeAsync(60_000 + 30_000);
+    expect(runClear).toHaveBeenCalledTimes(31);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(runClear).toHaveBeenCalledTimes(31);
+    expect(warn).toHaveBeenCalledOnce();
+    await expect(holds.roomFrame("s", async () => "frame")).rejects.toThrow("A filled secret may still be on the page.");
+    expect(await holds.refuses("s", at("https://example.com/login"))).toBe(true);
+    warn.mockRestore();
+  });
+
+  it("releases a hold on the page itself once a retried clear runs", async () => {
+    let ready = false;
+    const clear = vi.fn(async () => undefined);
+    const holds = new SecretHolds(async (_session, run) => { if (!ready) return false; await run(); return true; });
+    holds.hold("s", { url: "https://example.com/login", ms: 60_000, clear });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(clear).not.toHaveBeenCalled();
+    ready = true;
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(clear).toHaveBeenCalledOnce();
+    await expect(holds.roomFrame("s", async () => "frame")).resolves.toBe("frame");
+  });
+
   it("clears a form left for the bot when the hold ends, and keeps refusing until the clear has run", async () => {
     let ran = false;
     const runClear = vi.fn(async (_session: string, clear: () => Promise<void>) => { if (!ran) return false; await clear(); return true; });
