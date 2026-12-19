@@ -107,10 +107,12 @@ export function renderHindsightMemories(results: unknown): string {
   return lines.length ? [RECALL_OPEN, ...lines, RECALL_CLOSE].join("\n") : "";
 }
 
-/** The bot's memories for this message; "" when there are none, the bank is new, or Hindsight is slow or failing. */
-export async function recallHindsight(key: string, botId: string, message: string, fetchImpl: Fetch = fetch): Promise<string> {
+/** The bot's memories for this message; "" while Hindsight is off or the bot's memory is, when there are none, the bank is new,
+ * or Hindsight is slow or failing. */
+export async function recallHindsight(key: string | null, bot: { id: string; memoryEnabled?: boolean }, message: string, fetchImpl: Fetch = fetch): Promise<string> {
   const query = message.trim().slice(0, QUERY_MAX_CHARS);
-  if (query.length < QUERY_MIN_CHARS) return "";
+  if (!key || bot.memoryEnabled === false || query.length < QUERY_MIN_CHARS) return "";
+  const botId = bot.id;
   try {
     const response = await call(key, `/v1/default/banks/${encodeURIComponent(bankFor(botId))}/memories/recall`,
       { method: "POST", body: { query, budget: "low", max_tokens: RECALL_TOKENS } }, RECALL_MS, fetchImpl);
@@ -133,9 +135,9 @@ export function exchangeContent(turn: Pick<CaptureTurn, "person" | "bot" | "room
   return `${asked.slice(0, RETAIN_MAX_CHARS / 2)}\n${botName}: ${turn.bot}`.slice(0, RETAIN_MAX_CHARS);
 }
 
-/** Keeps the exchange in the bot's bank, queued on Hindsight's side. Never throws. */
-export async function retainHindsight(key: string, bot: { id: string; name: string }, turn: Pick<CaptureTurn, "person" | "bot" | "room">, at: Date, fetchImpl: Fetch = fetch): Promise<void> {
-  if (!turn.bot.trim() || !(turn.person.trim() || turn.room?.length)) return;
+/** Keeps the exchange in the bot's bank, queued on Hindsight's side; nothing while Hindsight is off or the bot's memory is. Never throws. */
+export async function retainHindsight(key: string | null, bot: { id: string; name: string; memoryEnabled?: boolean }, turn: Pick<CaptureTurn, "person" | "bot" | "room">, at: Date, fetchImpl: Fetch = fetch): Promise<void> {
+  if (!key || bot.memoryEnabled === false || !turn.bot.trim() || !(turn.person.trim() || turn.room?.length)) return;
   const item = { content: exchangeContent(turn, bot.name), context: `MausBot conversation with ${bot.name}`, timestamp: at.toISOString() };
   try {
     const response = await call(key, `/v1/default/banks/${encodeURIComponent(bankFor(bot.id))}/memories`, { method: "POST", body: { items: [item], async: true } }, RETAIN_MS, fetchImpl);

@@ -40,7 +40,7 @@ describe("on, keyed, refused", () => {
   });
 
   it("stops using a key Hindsight answered 401 to, and says so in its status", async () => {
-    await recallHindsight(KEY, "iris", "what did we decide about the launch?", answer(401));
+    await recallHindsight(KEY, { id: "iris" }, "what did we decide about the launch?", answer(401));
     expect(activeHindsightKey({ enabled: true, key: KEY })).toBeNull();
     expect(hindsightStatus({ enabled: true, key: KEY })).toEqual({ enabled: true, rejected: true });
     expect(await checkHindsightKey(KEY, answer(200, { banks: [] }))).toEqual({ ok: true });
@@ -73,7 +73,7 @@ describe("recall", () => {
       { id: "1", text: "Omkar prefers launch posts\nwith a hook first.", type: "world", mentioned_at: "2026-12-01T10:00:00Z" },
       { id: "2", text: "  " },
     ] });
-    const text = await recallHindsight(KEY, "iris", "write the launch post for Friday", fetchImpl);
+    const text = await recallHindsight(KEY, { id: "iris" }, "write the launch post for Friday", fetchImpl);
     const { url, body } = sent(fetchImpl);
     expect(url).toBe("https://api.hindsight.ai/v1/default/banks/mausbot-iris/memories/recall");
     expect(body).toEqual({ query: "write the launch post for Friday", budget: "low", max_tokens: 1024 });
@@ -83,9 +83,9 @@ describe("recall", () => {
   });
 
   it("is empty for a new bank (404), a short message, or no results", async () => {
-    expect(await recallHindsight(KEY, "iris", "what do you remember?", answer(404))).toBe("");
+    expect(await recallHindsight(KEY, { id: "iris" }, "what do you remember?", answer(404))).toBe("");
     const unused = answer(200);
-    expect(await recallHindsight(KEY, "iris", "hi", unused)).toBe("");
+    expect(await recallHindsight(KEY, { id: "iris" }, "hi", unused)).toBe("");
     expect(unused).not.toHaveBeenCalled();
     expect(renderHindsightMemories([])).toBe("");
     expect(renderHindsightMemories(undefined)).toBe("");
@@ -94,8 +94,8 @@ describe("recall", () => {
   it("skips quietly when Hindsight is slow or failing, with the key never in the log", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const slow = vi.fn<typeof fetch>().mockRejectedValue(new DOMException(`timed out for Bearer ${KEY}`, "TimeoutError"));
-    expect(await recallHindsight(KEY, "iris", "what did we decide about pricing?", slow)).toBe("");
-    expect(await recallHindsight(KEY, "iris", "what did we decide about pricing?", answer(500))).toBe("");
+    expect(await recallHindsight(KEY, { id: "iris" }, "what did we decide about pricing?", slow)).toBe("");
+    expect(await recallHindsight(KEY, { id: "iris" }, "what did we decide about pricing?", answer(500))).toBe("");
     expect(warn).toHaveBeenCalledTimes(2);
     expect(warn.mock.calls.flat().join(" ")).not.toContain(KEY);
   });
