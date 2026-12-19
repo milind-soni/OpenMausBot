@@ -1,4 +1,4 @@
-import { readFileSync, rmSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { writeFileAtomic } from "../atomic.ts";
@@ -66,6 +66,10 @@ export function createAutomationFolders(deps: Dependencies) {
       ...apps.filter(row => visible.bot(row.botId)).map(row => "app:" + row.id),
     ]);
     const pathForOwner = file(who);
+    if (pending.has(who) || marked(pathForOwner + ".remove", who)) {
+      forgetPerson(who);
+      if (pending.has(who)) return json(res, 503, {});
+    }
     const folders = read(pathForOwner);
     if (update) {
       const { key, previous, folder } = update.data;
@@ -77,12 +81,38 @@ export function createAutomationFolders(deps: Dependencies) {
     }
     return json(res, 200, { folders: Object.fromEntries(Object.entries(folders).filter(([id]) => allowed.has(id))) });
   };
+  const pending = new Set<string>();
+  function marked(marker: string, person: string) {
+    const stat = lstatSync(marker, { throwIfNoEntry: false });
+    return stat?.isFile() && stat.size === person.length && readFileSync(marker, "utf8") === person;
+  }
+
   function forgetPerson(person: string) {
+    if (!/^p_[\w-]+$/.test(person)) return;
+    const path = file(person);
+    const marker = path + ".remove";
     try {
-      rmSync(file(person), { force: true });
-    } catch {
-      console.warn("Could not remove automation folders");
+      rmSync(path, { force: true });
+      rmSync(marker, { force: true });
+      pending.delete(person);
+    } catch (error) {
+      pending.add(person);
+      console.warn("Could not remove automation folders", (error as NodeJS.ErrnoException).code);
+      try {
+        if (!marked(marker, person)) writeFileAtomic(marker, person, { mode: 0o600 });
+      } catch (failure) {
+        console.warn("Could not record pending automation folder removal", (failure as NodeJS.ErrnoException).code);
+      }
     }
+  }
+
+  try {
+    for (const entry of readdirSync(deps.dataDir)) {
+      const match = /^automation-folders-(p_[\w-]+)\.json\.remove$/.exec(entry);
+      if (match && marked(join(deps.dataDir, entry), match[1]!)) forgetPerson(match[1]!);
+    }
+  } catch (error) {
+    console.warn("Could not check pending automation folder removals", (error as NodeJS.ErrnoException).code);
   }
   return { route, forgetPerson };
 }

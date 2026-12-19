@@ -100,7 +100,7 @@ it("reports a folder removal failure without interrupting other member cleanup",
   const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
   try {
     folders.forgetPerson("p_member");
-    expect(warning).toHaveBeenCalledExactlyOnceWith("Could not remove automation folders");
+    expect(warning).toHaveBeenCalledExactlyOnceWith("Could not remove automation folders", expect.stringMatching(/^E[A-Z_]+$/));
     rmSync(path, { recursive: true });
     writeFileSync(path, "{}");
     folders.forgetPerson("p_member");
@@ -109,4 +109,36 @@ it("reports a folder removal failure without interrupting other member cleanup",
   } finally {
     warning.mockRestore();
   }
+});
+
+it("finishes a failed leave on startup without deleting new folders after rejoining", async () => {
+  const dir = workspace();
+  const who = personKey(first.session);
+  const path = join(dir, "automation-folders-" + who + ".json");
+  const { folders, call } = fixture(dir);
+  const other = session("other", "other@example.test");
+  await call(other, move);
+  mkdirSync(path);
+  const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    folders.forgetPerson(who);
+    expect((await call(first))[0]).toBe(503);
+    expect((await call(first, move))[0]).toBe(503);
+    expect(await call(other)).toEqual([200, { folders: { "schedule:a": move.folder } }]);
+    rmSync(path, { recursive: true });
+    writeFileSync(path, JSON.stringify({ "schedule:a": "Old" }));
+    const restarted = fixture(dir);
+    expect(existsSync(path)).toBe(false);
+    expect((await restarted.call(first, move))[0]).toBe(200);
+    expect(await fixture(dir).call(second)).toEqual([200, { folders: { "schedule:a": move.folder } }]);
+  } finally {
+    warning.mockRestore();
+  }
+});
+
+it("ignores an invalid removal marker and keeps the owner's folders", async () => {
+  const dir = workspace();
+  await fixture(dir).call(first, move);
+  writeFileSync(join(dir, "automation-folders-" + personKey(first.session) + ".json.remove"), "unrelated");
+  expect(await fixture(dir).call(first)).toEqual([200, { folders: { "schedule:a": move.folder } }]);
 });
