@@ -150,6 +150,15 @@ const VERBS: Record<string, { options: ParseArgsOptionsConfig; positionals: numb
   },
   mcp: { options: {}, positionals: 0 },
   "token create": { options: { out: { type: "string" }, scope: { type: "string" }, expires: { type: "string" }, force: { type: "boolean" } }, positionals: 1 },
+  "platform provision": {
+    options: { tenant: { type: "string" }, out: { type: "string" }, force: { type: "boolean" }, name: { type: "string" }, title: { type: "string" },
+      instructions: { type: "string" }, model: { type: "string" } },
+    positionals: 1,
+  },
+  "platform install": { options: { tenant: { type: "string" }, out: { type: "string" }, force: { type: "boolean" } }, positionals: 1 },
+  "platform rotate": { options: { tenant: { type: "string" }, out: { type: "string" }, force: { type: "boolean" } }, positionals: 1 },
+  "platform recover": { options: { tenant: { type: "string" }, out: { type: "string" }, force: { type: "boolean" } }, positionals: 1 },
+  "platform disable": { options: { tenant: { type: "string" } }, positionals: 1 },
   "token list": { options: {}, positionals: 0 },
   "token revoke": { options: {}, positionals: 1 },
 };
@@ -159,6 +168,7 @@ export const HEADLESS_VERBS: ReadonlySet<string> = new Set(Object.keys(VERBS).ma
 /** Verbs that change something; control-omb refuses them on a discovered server. */
 export const MUTATING_VERBS: ReadonlySet<string> = new Set([
   "send", "send-channel", "run", "interrupt", "new-bot", "new-channel", "set-model", "edit", "team apply", "engine set", "token create", "token revoke",
+  "platform provision", "platform install", "platform rotate", "platform recover", "platform disable",
   "bots delete", "bots pause", "bots resume", "bots stop", "stop", "threads clear", "threads delete", "threads archive", "threads unarchive", "computers start", "computers sleep",
 ]);
 
@@ -171,6 +181,7 @@ export interface ParsedCommand {
 }
 
 const SUBCOMMANDS = new Map([["team", ["apply", "export"]], ["engine", ["set", "list"]], ["token", ["create", "list", "revoke"]],
+  ["platform", ["provision", "install", "rotate", "recover", "disable"]],
   ["threads", ["list", "clear", "delete", "archive", "unarchive"]], ["computers", ["list", "start", "sleep"]]]);
 /** `bots` alone still lists them, as it always has. */
 const OPTIONAL_SUBCOMMANDS = new Map([["bots", ["list", "get", "delete", "pause", "resume", "stop"]]]);

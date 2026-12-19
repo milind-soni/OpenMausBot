@@ -25,12 +25,37 @@ type SignIn = { flowId: string; phase: string; authorizationUrl: string | null; 
 type NativeAccess = { apps: Record<string, "read" | "write">; accounts?: Record<string, string[]>; mcpServers: string[] };
 type Request = <T>(path: string, method?: string, data?: object, signal?: AbortSignal) => Promise<T>;
 
+/** `code` is the server's machine-readable reason, such as `admin_origin_required`, when it sent one. */
 export class AdminError extends Error {
   readonly status: number;
-  constructor(status: number) {
-    super("MausBot management request failed (" + status + ")");
+  readonly code?: string;
+  constructor(status: number, message = "MausBot management request failed (" + status + ")", code?: string) {
+    super(message);
+    this.name = "AdminError";
     this.status = status;
+    if (code) this.code = code;
   }
+}
+
+const PLATFORM_ROUTE = /\/bot-api\/platform$/;
+const ADMIN_ORIGIN = "this server takes tenant installation calls only on its own machine or on the private admin origin " +
+  "named by OMB_PLATFORM_ADMIN_ORIGIN. On the server, run: openmausbot platform (docs/platform-operators.md)";
+
+/** What the server said, as far as it is safe to repeat: a JSON `error` code or one short line, never another body. */
+async function refusal(response: Response, path: string): Promise<AdminError> {
+  const text = await response.text().catch(() => "");
+  let body: { error?: unknown; message?: unknown } = {};
+  try { body = JSON.parse(text) ?? {}; } catch { /* not JSON: the status alone */ }
+  const { error, message } = body;
+  const line = (value: unknown) => typeof value === "string" && value.length <= 300 && ![...value].some((c) => c < " ") ? value : undefined;
+  const code = typeof error === "string" && /^[a-z][a-z_]{0,63}$/.test(error) ? error : undefined;
+  const words = (code: string | undefined, detail: string | undefined) =>
+    "MausBot management request failed (" + response.status + (code ? ", " + code : "") + ")" + (detail ? ": " + detail : "");
+  // The installer's edge answers this route with a bare 404 before the server can say why.
+  if (code === "admin_origin_required" || (response.status === 404 && !text.trim() && PLATFORM_ROUTE.test(path))) {
+    return new AdminError(response.status, words("admin_origin_required", ADMIN_ORIGIN), "admin_origin_required");
+  }
+  return new AdminError(response.status, words(code, line(message) ?? (code ? undefined : line(error))), code);
 }
 
 function part(id: string) {
@@ -62,7 +87,7 @@ function management(connection: AdminConnection): Request {
       headers, method, body: data === undefined ? undefined : JSON.stringify(data),
       redirect: "error", credentials: "omit", cache: "no-store", signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
     });
-    if (!response.ok) throw new AdminError(response.status);
+    if (!response.ok) throw await refusal(response, path);
     return response.json() as Promise<T>;
   };
 }
@@ -107,16 +132,31 @@ function botAdmin(call: Request) {
     const path = botPath(id) + "/bot-api";
     if (tenant.length > 96) throw new TypeError("Invalid tenant");
     const status = await call<{ enabled: boolean; actsAsOwner: boolean; canTakeCalls: boolean; included: boolean }>(path);
-    if (status.actsAsOwner || !status.canTakeCalls || !status.included) throw new Error("A confined, eligible bot is required");
-    if (!status.enabled) await call(path, "POST", { enabled: true });
-    return configure(id, tenant, "enable");
+    if (!status.included) throw new Error("This server's plan does not include the Bot API, which the platform needs");
+    if (status.actsAsOwner) throw new Error("This bot's Bot API key acts as its owner: turn Acts as me off before installing it");
+    if (!status.canTakeCalls) throw new Error("This bot's AI can't take platform calls. Choose another AI for this bot (Claude, Codex or an API-key AI)");
+    // A refused installation leaves the Bot API as it found it, so the call can be made again.
+    if (status.enabled) return configure(id, tenant, "enable");
+    await call(path, "POST", { enabled: true });
+    try {
+      return await configure(id, tenant, "enable");
+    } catch (error) {
+      await call(path, "POST", { enabled: false }).catch(() => undefined);
+      throw error;
+    }
   }
   return {
     create, install,
+    /** Creates the bot and installs it for the tenant, or, when the installation is refused, removes the bot again. */
     async provision(input: BotProfile & { id: string; tenant: string }) {
       if (!input.id || !/^[\w-]{8,128}$/.test(input.id) || !/^[\w-]{1,96}$/.test(part(input.tenant))) throw new TypeError("Invalid bot or tenant ID");
       const bot = await create({ ...input, computer: "off" });
-      return { bot, installation: await install(bot.id, input.tenant) };
+      try {
+        return { bot, installation: await install(bot.id, input.tenant) };
+      } catch (error) {
+        await call(botPath(bot.id), "DELETE").catch(() => undefined);
+        throw error;
+      }
     },
     async list() { return (await call<{ bots: BotSummary[] }>("/bots?messages=0")).bots.map(summary); },
     async update(id: string, patch: Partial<BotProfile>) {

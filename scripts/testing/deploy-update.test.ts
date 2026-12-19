@@ -536,6 +536,28 @@ describe.skipIf(!posix)("deploy/update.sh", () => {
     expect(readFileSync(file, "utf8")).toBe(old);
   });
 
+  it("keeps the platform's private admin origin, its files and settings, through an update and a rollback", () => {
+    const box = install();
+    const admin = {
+      "compose.yaml": "# Written by MausBot's installer (deploy/install.sh)\nservices:\n  caddy:\n    image: caddy:2\n",
+      // Edited by hand, with the installer's platform rule kept.
+      Caddyfile: "{$DOMAIN} {\n\tencode gzip\n\theader X-Frame-Options DENY\n\t@platform_admin path_regexp ^/api/bots/[^/]+/bot-api/platform/?$\n" +
+        "\thandle @platform_admin {\n\t\trespond 404\n\t}\n\thandle {\n\t\treverse_proxy unix//run/openmausbot/http.sock\n\t}\n}\n",
+      "compose.admin.yaml": "services:\n  caddy:\n    ports:\n      - \"127.0.0.1:8798:8798\"\n",
+      "admin.caddy": "import /etc/caddy/Caddyfile\n\nhttp://:8798 {\n\treverse_proxy unix//run/openmausbot/http.sock\n}\n",
+    };
+    for (const [file, text] of Object.entries(admin)) writeFileSync(join(box.deploy, file), text);
+    const settings = "OMB_PLATFORM_ADMIN_ORIGIN=http://127.0.0.1:8798\nCOMPOSE_FILE=compose.yaml:compose.admin.yaml\n";
+    writeFileSync(join(box.deploy, ".env"), ENV + settings);
+    const result = box.run([]);
+    expect(result.status, result.stdout).toBe(0);
+    for (const [file, text] of Object.entries(admin)) expect(readFileSync(join(box.deploy, file), "utf8"), file).toBe(text);
+    expect(box.env()).toContain(settings);
+    expect(box.run(["--rollback", "--yes"]).status).toBe(0);
+    for (const [file, text] of Object.entries(admin)) expect(readFileSync(join(box.deploy, file), "utf8"), file).toBe(text);
+    expect(box.env()).toContain(settings);
+  });
+
   it("moves an install the installer made with Caddy in the server's network to the current files, and back on rollback", () => {
     const box = install();
     const oldCompose = `# Written by MausBot's installer (deploy/install.sh), and written again each time it runs.

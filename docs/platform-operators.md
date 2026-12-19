@@ -22,11 +22,25 @@ const sales = createPlatformClient({
 })
 ```
 
-Use the server's HTTPS origin without a path and a dedicated expiring admin token from the [headless CLI](headless-cli.md). For example, on the server run `openmausbot token create "SDK operator" --scope admin --expires 90d --out operator-token` and move the token into your secret manager. Only a trusted local fixture should use `local: true` on loopback. Platform keys cannot manage the server. `install`, `provision`, `rotate`, `recover` and `disable` work only on the server's own machine or on the origin named by `OMB_PLATFORM_ADMIN_ORIGIN`; the other calls answer wherever the main server is reachable, guarded only by the admin token ([details](platform.md#onboard-a-tenant)).
+Use the server's HTTPS origin without a path and a dedicated expiring admin token from the [headless CLI](headless-cli.md). For example, on the server run `openmausbot token create "SDK operator" --scope admin --expires 90d --out operator-token` and move the token into your secret manager. Only a trusted local fixture should use `local: true` on loopback. Platform keys cannot manage the server. `install`, `provision`, `rotate`, `recover` and `disable` work only on the server's own machine or on the origin named by `OMB_PLATFORM_ADMIN_ORIGIN` ([below](#on-the-server-itself)); elsewhere they throw an `AdminError` whose `code` is `admin_origin_required`. The other calls answer wherever the main server is reachable, guarded only by the admin token ([details](platform.md#onboard-a-tenant)). An `AdminError` carries the server's reason in `code` when it sent one.
 
 Provisioning creates an admin-visible bot with computers and connectors off, enables confined Bot API access and binds a tenant. Save `bot.id`, `installation.id` and the endpoint in your directory. Store the one-time backend, worker and monitor keys separately. Send only the display fields to the UI. Issue a [short record session](platform.md#add-chat-to-a-record) when a user opens the bot.
 
-Creation and installation are separate writes. If interrupted, reconcile the stable ID using `admin.bots.list()` and private Bot API settings. Call `install(id, tenant)` only for a verified unbound bot. Rotate lost credentials explicitly. `update(id, patch)` edits the profile. `disable` deletes platform history and `remove` deletes a bot after API access is off. Removing the teammate who provisioned an installation does not delete it: it is put on hold until `recover`.
+Creation and installation are separate writes. When the server refuses the installation, `provision` removes the bot again and `install` leaves the Bot API as it found it, so the same call can be made again. If interrupted, reconcile the stable ID using `admin.bots.list()` and private Bot API settings. Call `install(id, tenant)` only for a verified unbound bot. Rotate lost credentials explicitly. `update(id, patch)` edits the profile. `disable` deletes platform history and `remove` deletes a bot after API access is off. Removing the teammate who provisioned an installation does not delete it: it is put on hold until `recover`.
+
+## On the server itself
+
+On a server made by the installer, MausBot runs in a container, so its own machine is inside that container. Run the installation calls there with the command the installer puts beside its settings:
+
+```sh
+sudo /opt/openmausbot/openmausbot platform provision north-sales --tenant north --name Piper --model openai/gpt-5.5 --out north-sales.json
+```
+
+`--out` names a new file on the server that only root can read. It holds the `endpoint`, `tenant`, `key`, `workerKey` and `monitorKey` for your secret manager. `platform install`, `rotate`, `recover` and `disable` take a bot ID and `--tenant` the same way (`sudo /opt/openmausbot/openmausbot help platform provision`). On a server started with `openmausbot serve`, run `openmausbot platform …` as the user that runs it; on the Podman service, `podman exec -i openmausbot openmausbot platform … > north-sales.json`. Both listen on the machine's own loopback, so there the SDK can also use `http://127.0.0.1:8799` with an admin token, from the machine itself or through an SSH tunnel.
+
+The bot's AI must take platform calls: Claude, Codex or an API-key AI. An image made by the installer has none set up. Give it a key with `sudo /opt/openmausbot/openmausbot engine set openai --key-file /dev/stdin < key.txt` (or another kind from `help engine set`), or install and sign in the Claude or Codex engine from the app. A bot on an engine that cannot take platform calls is refused before it is created; one on an engine that is not set up yet is installed with a warning, and its calls fail until the engine is ready.
+
+To make these calls from your provisioning service with the SDK instead, add `OMB_PLATFORM_ADMIN_ORIGIN=http://127.0.0.1:8798` to `/opt/openmausbot/.env` and run the installer again. The server then answers that origin on port 8798 of the server's loopback only, never on its public address. Use `http://127.0.0.1:8798` as the admin client's `endpoint` on the server, or from another machine through an SSH tunnel (`ssh -N -L 8798:127.0.0.1:8798 you@server`), with an admin token. The setting is kept across `update.sh` and later installer runs. To turn it off, delete the line and run the installer again.
 
 ## Connect tools
 

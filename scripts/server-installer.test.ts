@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -225,7 +225,7 @@ describe.skipIf(!posix)("deploy/install.sh", () => {
     ["no os-release", { osRelease: null }, /operating system can't be identified/],
     ["an ARM processor", { env: { FAKE_ARCH: "aarch64" } }, /^This server's processor is aarch64\..*pick an x86-64 server\.$/],
     ["one core", { env: { FAKE_CPUS: "1" } }, /^This server has 1 processor core\. MausBot needs at least 2/],
-    ["2 GB of memory", { memoryKb: 2_000_000 }, /^This server has 1\.9 GB of memory\. MausBot needs at least 4 GB/],
+    ["2 GB of memory", { memoryKb: 2_000_000 }, /^This server has 1\.9 GB of memory\. MausBot needs a 4 GB server, which shows at least 3\.5 GB here/],
     ["a full disk", { env: { FAKE_FREE_GB: "5" } }, /^This server has only 5 GB free at .*MausBot needs at least 20 GB/],
     ["no curl", { without: ["curl"] }, /^curl isn't installed\. Run: sudo apt-get install -y curl/],
     ["no Docker", { without: ["docker"] }, /^Docker isn't installed\. Run this again with --install-docker/],
@@ -522,13 +522,103 @@ describe.skipIf(!posix)("deploy/install.sh", () => {
     expect(noCertificate.all).not.toContain("MausBot is running at");
   });
 
+  it("passes a 4 GB server, which shows about 3.7 GB, and refuses one that shows less than 3.5 GB", () => {
+    expect(run(["--check", "--domain", "maus.example.com"], { memoryKb: 3_880_000 }).fixes).toEqual([]);
+    expect(run(["--check", "--domain", "maus.example.com"], { memoryKb: 3_500_000 }).fixes).toEqual([
+      "This server has 3.3 GB of memory. MausBot needs a 4 GB server, which shows at least 3.5 GB here: pick a bigger server.",
+    ]);
+  });
+
+  it("answers the platform's admin origin on the server's loopback only when asked, keeps it on a re-run, and takes it away", () => {
+    const first = run(["--domain", "maus.example.com"], { env: { OMB_PLATFORM_ADMIN_ORIGIN: "http://127.0.0.1:8798" } });
+    expect(first.status, first.all).toBe(0);
+    const env = join(first.install, ".env");
+    const settings = () => readFileSync(env, "utf8").split("\n").filter((line) => /^[A-Z_]+=/.test(line));
+    expect(settings()).toEqual(["DOMAIN=maus.example.com", "OMB_IMAGE=ghcr.io/milind-soni/openmausbot:v0.1.151",
+      "OMB_PLATFORM_ADMIN_ORIGIN=http://127.0.0.1:8798", "COMPOSE_FILE=compose.yaml:compose.box.yaml:compose.admin.yaml"]);
+    const overlay = readFileSync(join(first.install, "compose.admin.yaml"), "utf8");
+    expect(overlay).toContain("      OMB_PLATFORM_ADMIN_ORIGIN: http://127.0.0.1:8798\n");
+    expect(overlay).toContain('      - "127.0.0.1:8798:8798"\n');
+    expect(overlay).toContain('command: ["caddy", "run", "--config", "/etc/caddy/admin.caddy", "--adapter", "caddyfile"]');
+    expect(readFileSync(join(first.install, "admin.caddy"), "utf8")).toContain("import /etc/caddy/Caddyfile\n\nhttp://:8798 {\n\treverse_proxy unix//run/openmausbot/http.sock {");
+    expect(first.stdout).toContain("The platform's admin origin answers on this server only: http://127.0.0.1:8798");
+    // The public site and the server's own Compose file are as they are without it.
+    const plain = run(["--domain", "maus.example.com"]);
+    for (const file of ["compose.yaml", "Caddyfile"]) expect(readFileSync(join(first.install, file), "utf8"), file).toBe(readFileSync(join(plain.install, file), "utf8"));
+    expect(existsSync(join(plain.install, "compose.admin.yaml"))).toBe(false);
+    expect(readFileSync(join(plain.install, ".env"), "utf8")).not.toContain("PLATFORM_ADMIN");
+
+    // Run again over a Caddyfile edited by hand: the installer writes its own again, as always, and admin.caddy takes it in.
+    const caddyfile = join(first.install, "Caddyfile");
+    const written = readFileSync(caddyfile, "utf8");
+    writeFileSync(caddyfile, "{$DOMAIN} {\n\treverse_proxy unix//run/openmausbot/http.sock\n}\n");
+    const again = run([], {}, { dir: first.dir });
+    expect(again.status, again.all).toBe(0);
+    expect(readFileSync(caddyfile, "utf8")).toBe(written);
+    expect(readFileSync(join(first.install, "compose.admin.yaml"), "utf8")).toBe(overlay);
+    expect(settings()).toContain("OMB_PLATFORM_ADMIN_ORIGIN=http://127.0.0.1:8798");
+    expect(settings()).toContain("COMPOSE_FILE=compose.yaml:compose.box.yaml:compose.admin.yaml");
+
+    writeFileSync(env, readFileSync(env, "utf8").replace(/^OMB_PLATFORM_ADMIN_ORIGIN=.*\n/m, ""));
+    const off = run([], {}, { dir: first.dir });
+    expect(off.status, off.all).toBe(0);
+    expect(settings()).toContain("COMPOSE_FILE=compose.yaml:compose.box.yaml");
+    for (const file of ["compose.admin.yaml", "admin.caddy"]) expect(existsSync(join(first.install, file)), file).toBe(false);
+  });
+
+  it.each(["https://omb-admin.internal", "http://0.0.0.0:8798", "http://127.0.0.1:80", "http://127.0.0.1:8798/path", "http://localhost:8798"])(
+    "refuses an admin origin it cannot keep on the server's loopback (%s), before changing anything", (origin) => {
+      const result = run(["--domain", "maus.example.com"], { env: { OMB_PLATFORM_ADMIN_ORIGIN: origin } });
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain("OMB_PLATFORM_ADMIN_ORIGIN must be http://127.0.0.1:PORT here, with a port from 1024 to 65535");
+      expect(existsSync(result.install)).toBe(false);
+    });
+
+  it("places the openmausbot command, which runs in the server's container and brings platform keys out to a file only its owner reads", () => {
+    const installed = run(["--domain", "maus.example.com"]);
+    expect(installed.stdout).toContain(`The openmausbot command on this server, in its container: sudo ${installed.install}/openmausbot help`);
+    const bin = join(installed.dir, "wrapper-bin");
+    mkdirSync(bin);
+    const log = join(installed.dir, "wrapper.log");
+    writeFileSync(join(bin, "docker"), `#!/bin/sh\necho "$PWD | docker $*" >> "${log}"\n[ -z "\${FAKE_FAIL:-}" ] || exit 6\ncase "$*" in *"--out -"*|*"--out=-"*) echo '{"key":"omp_k"}' ;; esac\n`);
+    chmodSync(join(bin, "docker"), 0o755);
+    for (const tool of ["dirname", "mv", "rm", "sh"]) {
+      const found = ["/usr/bin", "/bin"].map((folder) => join(folder, tool)).find((path) => existsSync(path));
+      if (found) symlinkSync(found, join(bin, tool));
+    }
+    const work = join(installed.dir, "work");
+    mkdirSync(work);
+    const command = join(installed.install, "openmausbot");
+    const wrapper = (args: string[], env: Record<string, string> = {}) => spawnSync("/bin/sh", [command, ...args], { cwd: work, encoding: "utf8", env: { PATH: bin, ...env } });
+    const calls = () => readFileSync(log, "utf8").trim().split("\n");
+
+    expect(wrapper(["status"]).status).toBe(0);
+    expect(calls().at(-1)).toBe(`${installed.install} | docker compose exec -T omb openmausbot status`);
+    const made = wrapper(["platform", "provision", "north-sales", "--tenant", "north", "--name", "Piper", "--out", "north.json"]);
+    expect(made.status, made.stderr).toBe(0);
+    expect(made.stdout).toBe("");
+    expect(made.stderr).toBe(`They are in ${join(realpathSync(work), "north.json")}, which only its owner can read.\n`);
+    expect(calls().at(-1)).toBe(`${installed.install} | docker compose exec -T omb openmausbot platform provision north-sales --tenant north --name Piper --out -`);
+    expect(readFileSync(join(work, "north.json"), "utf8")).toBe('{"key":"omp_k"}\n');
+    expect(statSync(join(work, "north.json")).mode & 0o777).toBe(0o600);
+    const taken = wrapper(["platform", "rotate", "north-sales", "--tenant", "north", "--out=north.json"]);
+    expect(taken.status).toBe(2);
+    expect(taken.stderr).toContain("north.json already exists");
+    expect(wrapper(["platform", "rotate", "north-sales", "--tenant", "north", "--out=north.json", "--force"]).status).toBe(0);
+    expect(calls().at(-1)).toContain("platform rotate north-sales --tenant north --out=- --force");
+    const failed = wrapper(["platform", "rotate", "north-sales", "--tenant", "north", "--out", "lost.json"], { FAKE_FAIL: "1" });
+    expect(failed.status).toBe(6);
+    expect(existsSync(join(work, "lost.json"))).toBe(false);
+    expect(existsSync(join(work, "lost.json.partial"))).toBe(false);
+  });
+
   it("gives what it makes fixed modes whatever the umask it is started with, and closes a folder others could change", () => {
     const mode = (path: string) => statSync(path).mode & 0o777;
     const first = run(["--domain", "maus.example.com"], { umask: "000" });
     expect(first.status, first.all).toBe(0);
     const expected: Record<string, number> = {
       "": 0o755, "compose.yaml": 0o644, Caddyfile: 0o644, ".env": 0o600, data: 0o700, "update.sh": 0o755,
-      caddy: 0o755, "caddy/data": 0o755, "caddy/config": 0o755,
+      caddy: 0o755, "caddy/data": 0o755, "caddy/config": 0o755, openmausbot: 0o755,
     };
     for (const [path, want] of Object.entries(expected)) expect(mode(join(first.install, path)).toString(8), path || "the install's folder").toBe(want.toString(8));
     chmodSync(first.install, 0o777);
@@ -561,8 +651,10 @@ describe.skipIf(!posix)("deploy/install.sh", () => {
     writeFileSync(join(installed.install, "data", "messages.db"), "chats");
     const result = run(["--uninstall"], { env: { FAKE_CONNECTOR: "c9" } }, { dir: installed.dir });
     expect(result.status).toBe(0);
+    // The sockets' in-memory volume goes too, by its exact name; nothing else is removed.
     expect(result.docker).toEqual([
       "docker compose down --remove-orphans",
+      "docker volume rm openmausbot_edge",
       "docker ps -aq --filter name=mausbot-connector",
     ]);
     expect(result.stdout).toContain(`Your data is kept in ${result.install}/data, your settings in ${result.install}/.env and the HTTPS certificates in ${result.install}/caddy.`);
