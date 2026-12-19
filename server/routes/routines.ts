@@ -8,6 +8,7 @@ import { simulateAutomation } from "../simulate-automation.ts";
 import { routineRunLimits } from "../routine-run-limits.ts";
 import { routineHistoryFor, routineRunsFor } from "../routine-run-window.ts";
 import type { Routine, RoutineManager } from "../routines.ts";
+import type { RoutineCosts } from "../../shared/routine-cost.ts";
 import { PASS, type RouteContext, type RouteHandler } from "./table.ts";
 
 interface RoutineAuthors {
@@ -50,6 +51,8 @@ export interface RoutineRouteDeps {
   phonesRoutineEdited(auth: RequestAuth, routine: Routine, ownerPrompt: boolean): void;
   moveFrozen(): boolean;
   recordOwnerStartedRun(runId: string): void;
+  /** What these routines' runs cost lately, as this viewer may read the usage ledger. */
+  routineCosts?(auth: RequestAuth, routines: readonly Routine[]): RoutineCosts;
 }
 
 export function createRoutineRoutes(deps: RoutineRouteDeps): RouteHandler {
@@ -57,11 +60,13 @@ export function createRoutineRoutes(deps: RoutineRouteDeps): RouteHandler {
     const visible = deps.visibleFor(auth);
     const routines = deps.routines();
     if (path === "/api/routines" && method === "GET") {
+      const listed = routines.listRoutines().filter((routine) => routineVisible(routine, visible));
       return json(res, 200, {
-        routines: routines.listRoutines().filter((routine) => routineVisible(routine, visible)).map((routine) => routineForViewer(routine, visible)),
+        routines: listed.map((routine) => routineForViewer(routine, visible)),
         runs: routineRunsFor((from, to) => routines.listRuns(from, to), url.searchParams).filter((run) => routineRunVisible(run, visible)),
         ...routineHistoryFor(routines, url.searchParams, (routine) => routineVisible(routine, visible)),
         runLimits: routineRunLimits(),
+        ...(deps.routineCosts ? { costs: deps.routineCosts(auth, listed) } : {}),
       });
     }
     const routineBodyRefusal = (body: unknown, existing?: Routine): { status: number; error: string } | null => {
