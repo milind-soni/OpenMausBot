@@ -30,8 +30,14 @@ spec:
               type: object
             spec:
               type: object
-              required: [storage]
+              required: [entraGroupId, storage, persistence]
               properties:
+                entraGroupId:
+                  type: string
+                  pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: entraGroupId is immutable
                 storage:
                   type: object
                   required: [size, storageClassName]
@@ -48,13 +54,17 @@ spec:
                       x-kubernetes-validations:
                         - rule: self == oldSelf
                           message: storageClassName is immutable
-                reclaimPolicy:
-                  type: string
-                  enum: [Retain]
-                  default: Retain
-                  x-kubernetes-validations:
-                    - rule: self == oldSelf
-                      message: reclaimPolicy is immutable
+                persistence:
+                  type: object
+                  required: [reclaimPolicy]
+                  properties:
+                    reclaimPolicy:
+                      type: string
+                      enum: [Retain]
+                      default: Retain
+                      x-kubernetes-validations:
+                        - rule: self == oldSelf
+                          message: reclaimPolicy is immutable
             status:
               type: object
               properties:

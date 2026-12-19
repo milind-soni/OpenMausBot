@@ -14,12 +14,12 @@ export function worktreeSubPath(user: string, task: string, worktree: string): s
 
 export function computerIdentity(spec: ComputerSpec): ComputerIdentity {
   return {
-    projectRef: spec.projectRef,
-    user: spec.user,
-    task: spec.task,
-    worktree: spec.worktree,
-    subPath: spec.subPath,
-    commonGitSubPath: spec.commonGitSubPath,
+    projectRef: spec.projectRef ?? '',
+    user: spec.user ?? '',
+    task: spec.task ?? '',
+    worktree: spec.worktree ?? '',
+    subPath: spec.subPath ?? '',
+    commonGitSubPath: spec.commonGitSubPath ?? '',
   };
 }
 
@@ -40,15 +40,15 @@ export function validateComputerSpec(spec: ComputerSpec | undefined): string[] {
   if (!spec) return ['spec is required'];
   const errors: string[] = [];
   if (!DNS_NAME.test(spec.classRef)) errors.push('spec.classRef must be a DNS name');
-  if (!DNS_NAME.test(spec.projectRef)) errors.push('spec.projectRef must be a DNS name');
+  if (!DNS_NAME.test(spec.projectRef ?? '')) errors.push('spec.projectRef must be a DNS name');
   for (const field of ['user', 'task', 'worktree'] as const) {
-    if (!validSegment(spec[field])) errors.push(`spec.${field} must be one safe path segment`);
+    if (!validSegment(spec[field] ?? '')) errors.push(`spec.${field} must be one safe path segment`);
   }
   if (!TOKEN_HASH.test(spec.gatewayTokenHash)) errors.push('spec.gatewayTokenHash must be 64 lowercase hex characters');
-  if (spec.commonGitSubPath !== commonGitSubPath(spec.user)) {
+  if (spec.commonGitSubPath !== commonGitSubPath(spec.user ?? '')) {
     errors.push('spec.commonGitSubPath must be the deterministic per-user common-Git path');
   }
-  if (spec.subPath !== worktreeSubPath(spec.user, spec.task, spec.worktree)) {
+  if (spec.subPath !== worktreeSubPath(spec.user ?? '', spec.task ?? '', spec.worktree ?? '')) {
     errors.push('spec.subPath must be the deterministic per-task worktree path');
   }
   return errors;
@@ -70,6 +70,7 @@ export function validateProjectUpdate(before: Project, after: Project): string[]
   if (before.spec.storage.storageClassName !== after.spec.storage.storageClassName) {
     errors.push('spec.storage.storageClassName is immutable');
   }
-  if (before.spec.reclaimPolicy !== after.spec.reclaimPolicy) errors.push('spec.reclaimPolicy is immutable');
+  if (before.spec.entraGroupId !== after.spec.entraGroupId) errors.push('spec.entraGroupId is immutable');
+  if (before.spec.persistence.reclaimPolicy !== after.spec.persistence.reclaimPolicy) errors.push('spec.persistence.reclaimPolicy is immutable');
   return errors;
 }

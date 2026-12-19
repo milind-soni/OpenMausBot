@@ -47,8 +47,9 @@ export function makeProject(overrides?: Partial<Project>): Project {
       finalizers: [PROJECT_FINALIZER],
     },
     spec: {
+      entraGroupId: '00000000-0000-4000-8000-000000000001',
       storage: { size: '50Gi', storageClassName: 'efs-shared-system-team' },
-      reclaimPolicy: 'Retain',
+      persistence: { reclaimPolicy: 'Retain' },
     },
     ...overrides,
   };

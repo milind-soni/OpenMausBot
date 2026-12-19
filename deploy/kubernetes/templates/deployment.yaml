@@ -1,5 +1,6 @@
 {{- include "openmausbot.validateValues" . }}
 {{- include "openmausbot.validateComputerProvider" . }}
+{{- include "openmausbot.validateProjectWorkspaces" . }}
 {{- include "openmausbot.validateEntraOidc" . }}
 {{- include "openmausbot.validateWonderworkBroker" . }}
 apiVersion: apps/v1
@@ -114,6 +115,16 @@ spec:
               value: {{ .Release.Namespace | quote }}
             - name: OMB_COMPUTER_CLASS
               value: {{ .Values.computerProvider.className | quote }}
+            {{- end }}
+            {{- if .Values.projectWorkspaces.enabled }}
+            - name: OMB_PROJECT_WORKSPACES_ENABLED
+              value: "true"
+            - name: OMB_PROJECT_API_SERVICE_ACCOUNT
+              value: {{ printf "system:serviceaccount:%s:%s-computer-provider" .Release.Namespace (include "openmausbot.fullname" .) | quote }}
+            - name: OMB_PROJECT_CONTROLLER_SERVICE_ACCOUNT
+              value: {{ printf "system:serviceaccount:%s:project-controller" .Release.Namespace | quote }}
+            - name: OMB_LEGACY_CONTROLLER_SERVICE_ACCOUNT
+              value: {{ printf "system:serviceaccount:%s:computer-controller" .Release.Namespace | quote }}
             {{- end }}
           ports:
             - containerPort: 8799

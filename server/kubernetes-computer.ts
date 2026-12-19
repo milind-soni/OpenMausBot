@@ -59,7 +59,7 @@ function isValidToken(token: string): boolean {
 /** Per-target promise queue so concurrent calls for the same bot serialize token creation. */
 const tokenQueues = new Map<string, Promise<string>>();
 
-export async function resolveGatewayToken(target: LocalVmTarget): Promise<string> {
+export async function resolveGatewayToken(target: Pick<LocalVmTarget, "label">): Promise<string> {
   const label = target.label;
   const filePath = tokenFilePath(label);
 

@@ -32,24 +32,30 @@ spec:
               type: object
               required:
                 - classRef
-                - projectRef
-                - user
-                - task
-                - worktree
-                - subPath
-                - commonGitSubPath
                 - desiredState
                 - gatewayTokenHash
               properties:
                 classRef:
                   type: string
                   minLength: 1
-                  x-kubernetes-validations:
-                    - rule: self == oldSelf
-                      message: classRef is immutable
+                owner:
+                  type: object
+                  required:
+                    - kind
+                    - id
+                  properties:
+                    kind:
+                      type: string
+                      enum:
+                        - bot
+                        - user
+                    id:
+                      type: string
+                      minLength: 1
                 projectRef:
                   type: string
                   minLength: 1
+                  maxLength: 63
                   x-kubernetes-validations:
                     - rule: self == oldSelf
                       message: projectRef is immutable
@@ -80,6 +86,7 @@ spec:
                 subPath:
                   type: string
                   minLength: 1
+                  maxLength: 512
                   pattern: '^users/[A-Za-z0-9][A-Za-z0-9._-]*/tasks/[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$'
                   x-kubernetes-validations:
                     - rule: self == oldSelf
@@ -91,9 +98,33 @@ spec:
                   x-kubernetes-validations:
                     - rule: self == oldSelf
                       message: commonGitSubPath is immutable
+                idleTimeoutMinutes:
+                  type: integer
+                  enum:
+                    - 60
                 desiredState:
                   type: string
-                  enum: [Running, Stopped, Deleted]
+                  enum:
+                    - Running
+                    - Stopped
+                    - Deleted
+                persistence:
+                  type: object
+                  required:
+                    - claimName
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: persistence is immutable
+                  properties:
+                    reclaimPolicy:
+                      type: string
+                      enum:
+                        - Retain
+                        - Delete
+                    claimName:
+                      type: string
+                      maxLength: 253
+                      pattern: ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$
                 gatewayTokenHash:
                   type: string
                   minLength: 64

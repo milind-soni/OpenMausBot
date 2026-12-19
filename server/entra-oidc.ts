@@ -129,9 +129,13 @@ export class EntraOidc {
     const recognized = claims.roles.filter(role => role === ENTRA_ADMIN_ROLE || role === ENTRA_MEMBER_ROLE);
     if (recognized.length !== 1) throw new EntraOidcError("validation");
     const profile = [claims.email, claims.preferred_username].find(value => typeof value === "string" && EMAIL.test(value) && value.length <= 320);
+    const groups = Array.isArray(claims.groups) && claims.groups.length <= 200
+      ? [...new Set(claims.groups.filter((group): group is string => typeof group === "string" && UUID.test(group)).map(group => group.toLowerCase()))]
+      : undefined;
     return { user: {
       issuer: this.config.issuer, tid: this.config.tenantId, oid: claims.oid.toLowerCase(),
       ...(typeof profile === "string" ? { email: profile.trim().toLowerCase() } : {}),
+      ...(groups ? { groups } : {}),
       role: recognized[0] === ENTRA_ADMIN_ROLE ? "admin" : "member",
     } };
   }

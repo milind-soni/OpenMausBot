@@ -106,6 +106,17 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 {{- end -}}
 
+{{- define "openmausbot.validateProjectWorkspaces" -}}
+{{- if .Values.projectWorkspaces.enabled -}}
+{{- if not .Values.computerProvider.enabled -}}
+{{- fail "computerProvider.enabled=true is required when projectWorkspaces.enabled is true" -}}
+{{- end -}}
+{{- if not .Values.entraOidc.enabled -}}
+{{- fail "entraOidc.enabled=true is required when projectWorkspaces.enabled is true" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
 {{- define "openmausbot.validateComputerProvider" -}}
 {{- if .Values.computerProvider.enabled -}}
 {{- if not .Values.computerProvider.className -}}

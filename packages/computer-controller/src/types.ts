@@ -48,9 +48,24 @@ export interface ComputerIdentity {
   commonGitSubPath: string;
 }
 
-export interface ComputerSpec extends ComputerIdentity {
+export interface ComputerSpec {
   classRef: string;
+  owner?: {
+    kind: 'bot' | 'user';
+    id: string;
+  };
+  projectRef?: string;
+  user?: string;
+  task?: string;
+  worktree?: string;
+  subPath?: string;
+  commonGitSubPath?: string;
+  idleTimeoutMinutes?: 60;
   desiredState: DesiredState;
+  persistence?: {
+    claimName: string;
+    reclaimPolicy?: 'Retain' | 'Delete';
+  };
   /** SHA-256 of the high-entropy bearer token, exactly 64 lowercase hex chars. */
   gatewayTokenHash: string;
 }
@@ -95,11 +110,14 @@ export interface Computer {
 }
 
 export interface ProjectSpec {
+  entraGroupId: string;
   storage: {
     size: string;
     storageClassName: string;
   };
-  reclaimPolicy: 'Retain';
+  persistence: {
+    reclaimPolicy: 'Retain';
+  };
 }
 
 export interface ProjectCondition {

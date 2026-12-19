@@ -78,6 +78,7 @@ const sessionSchema = z.object({
   issuer: z.string().max(2_048).optional(),
   tenantId: z.string().uuid().optional(),
   objectId: z.string().uuid().optional(),
+  entraGroups: z.array(z.string().uuid()).max(200).optional(),
   /** `portal`: set only by the internal verified-portal issuance path. `team`: the Admin's signed member claim on a
    * Team Cloud. Never by email or pairing input. */
   membershipAuthority: z.enum(["portal", "team"]).optional(),
@@ -565,7 +566,7 @@ export class SessionRegistry {
     return this.issueAccount(input);
   }
 
-  issueEntra(input: { label: string; issuer: string; tenantId: string; objectId: string; email?: string; role: "admin" | "member"; authMethod?: "entra-oidc" | "owner-recovery" }): { token: string; session: PublicSession } {
+  issueEntra(input: { label: string; issuer: string; tenantId: string; objectId: string; email?: string; groups?: string[]; role: "admin" | "member"; authMethod?: "entra-oidc" | "owner-recovery" }): { token: string; session: PublicSession } {
     this.refusePersonal(input.role === "admin" ? ["admin", "client"] : ["client"]);
     this.prune();
     const now = this.now();
@@ -576,6 +577,7 @@ export class SessionRegistry {
       createdAt: now, lastSeenAt: now, expiresAt: now + ENTRA_SESSION_TTL_MS,
       cookieOnly: true, authMethod: input.authMethod ?? "entra-oidc",
       issuer: input.issuer, tenantId: input.tenantId, objectId: input.objectId, ...(input.email ? { email: input.email } : {}),
+      ...(input.groups ? { entraGroups: input.groups.map(group => group.toLowerCase()) } : {}),
     };
     this.sessions.push(record);
     this.lastSeenWrites.set(record.id, now);

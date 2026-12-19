@@ -490,7 +490,10 @@ assert(role, "Role found");
 assert(role.metadata.name.endsWith("-computer-provider"), "Role name suffix");
 
 const roleRules = role.rules;
-assert(roleRules.length === 2, "Role has exactly 2 rule entries");
+assert(roleRules.length === 3, "Role has exactly 3 rule entries");
+const projectsRule = roleRules.find((r) => r.resources?.includes("projects"));
+assert(projectsRule, "Role has rule for projects");
+assert(projectsRule.verbs.length === 1 && projectsRule.verbs[0] === "get", "projects is read-only");
 
 const computerClassesRule = roleRules.find((r) => r.resources?.includes("computerclasses"));
 assert(computerClassesRule, "Role has rule for computerclasses");
@@ -521,6 +524,7 @@ assert(!roleRules.some((r) => r.resources?.includes("computers/status")), "no co
 assert(!roleRules.some((r) => r.resources?.includes("pods")), "no pods in Role");
 assert(!roleRules.some((r) => r.resources?.includes("secrets")), "no secrets in Role");
 assert(!roleRules.some((r) => r.resources?.includes("pods/exec")), "no pods/exec in Role");
+assert(!roleRules.some((r) => r.resources?.includes("persistentvolumeclaims")), "no PVCs in API Role");
 assert(!roleRules.some((r) => r.apiGroups?.includes("")), "no core apiGroup in Role");
 
 const rb = enabledDocs.find((d) => d.kind === "RoleBinding");
@@ -541,6 +545,39 @@ const enabledEnv = Object.fromEntries((enabledHarness.env || []).map((e) => [e.n
 assert(enabledEnv.OMB_COMPUTER_PROVIDER === "kubernetes", "OMB_COMPUTER_PROVIDER = kubernetes");
 assert(enabledEnv.OMB_COMPUTER_NAMESPACE === "default", "OMB_COMPUTER_NAMESPACE = default (test release namespace)");
 assert(enabledEnv.OMB_COMPUTER_CLASS === "linux-desktop-standard", "OMB_COMPUTER_CLASS set from className");
+
+console.log("--- Project workspace admission render invariants ---");
+const projectOut = helm([
+  "template", "test-omb", chartDir,
+  "--include-crds",
+  "--namespace", "default",
+  "--set", "publicURL=https://maus.example.com",
+  "--set", "computerProvider.enabled=true",
+  "--set", "computerProvider.className=linux-desktop-standard",
+  "--set", "projectWorkspaces.enabled=true",
+  "--set", "entraOidc.enabled=true",
+  "--set", "entraOidc.issuer=https://login.microsoftonline.com/test-tenant/v2.0",
+  "--set", "entraOidc.tenantId=test-tenant",
+  "--set", "entraOidc.clientId=test-client",
+  "--set", "entraOidc.clientSecretName=entra-client",
+  "--set", "emailOtp.enabled=false",
+]);
+assert(typeof projectOut === "string", "Project workspace render succeeds");
+if (typeof projectOut !== "string") process.exit(1);
+const projectDocs = parseManifests(projectOut);
+const admission = projectDocs.find((d) => d.kind === "ValidatingWebhookConfiguration");
+assert(admission, "Project Computer validating webhook exists");
+assert(admission.webhooks[0].failurePolicy === "Fail", "Project admission fails closed");
+assert(admission.webhooks[0].clientConfig.url === "https://maus.example.com/api/project-admission/computers", "Project admission uses the public HTTPS API");
+assert(admission.webhooks[0].rules[0].operations.join(",") === "CREATE,UPDATE", "Project admission covers create and update");
+assert(projectDocs.some((d) => d.kind === "CustomResourceDefinition" && d.metadata.name === "projects.mausbot.io"), "Project CRD is installed");
+const projectDeploy = projectDocs.find((d) => d.kind === "Deployment");
+const projectHarness = projectDeploy.spec.template.spec.containers.find((c) => c.name === "harness");
+const projectEnv = Object.fromEntries(projectHarness.env.map((e) => [e.name, e.value]));
+assert(projectEnv.OMB_PROJECT_WORKSPACES_ENABLED === "true", "Project workspace API is enabled");
+assert(projectEnv.OMB_PROJECT_API_SERVICE_ACCOUNT.endsWith("-computer-provider"), "Admission pins the API service account");
+assert(projectEnv.OMB_PROJECT_CONTROLLER_SERVICE_ACCOUNT === "system:serviceaccount:default:project-controller", "Admission pins Project reconciliation");
+assert(projectEnv.OMB_LEGACY_CONTROLLER_SERVICE_ACCOUNT === "system:serviceaccount:default:computer-controller", "Admission authorizes legacy reconciliation separately");
 
 console.log("--- WonderWork broker enabled render invariants ---");
 const wonderworkArgs = [

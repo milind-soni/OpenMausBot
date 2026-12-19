@@ -159,7 +159,7 @@ export function reconcileProject(state: ObservedProjectState): { actions: Projec
 
   if (!hasFinalizer(project)) actions.push({ kind: 'add-finalizer' });
 
-  if (!project.spec?.storage.size || !project.spec.storage.storageClassName || project.spec.reclaimPolicy !== 'Retain') {
+  if (!project.spec?.storage.size || !project.spec.storage.storageClassName || project.spec.persistence.reclaimPolicy !== 'Retain') {
     actions.push({
       kind: 'patch-status',
       status: status(project, 'Failed', 'InvalidSpec', 'Project requires storage size, storageClassName and reclaimPolicy Retain'),

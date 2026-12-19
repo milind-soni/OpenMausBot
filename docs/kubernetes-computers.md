@@ -231,6 +231,43 @@ The harness owns the following concerns for each computer:
 - **Token generation and storage** -- Raw 32-byte base64url tokens in
   `/data/computer-gateway-tokens/`.
 
+## Project workspaces
+
+Set `projectWorkspaces.enabled=true` together with Entra OIDC and the
+Kubernetes computer provider. A Project binds one Entra group and retains its
+storage:
+
+```yaml
+apiVersion: mausbot.io/v1alpha1
+kind: Project
+metadata:
+  name: alpha
+spec:
+  entraGroupId: 11111111-1111-4111-8111-111111111111
+  persistence:
+    reclaimPolicy: Retain
+```
+
+An Entra member of that group creates a task Computer with
+`POST /api/projects/alpha/computers` and body `{"task":"fix-login"}`. The
+API accepts no image, class, owner, project, or path override. It derives the
+stable person key, Computer and PVC names, worktree and subPath, and fixes the
+class, one-running/three-total quotas, 60-minute idle stop, and Retain policy.
+Repeating the same task returns the existing Computer; another person cannot
+take over its task.
+
+The validating webhook fails closed and accepts Computer creation only from
+the harness service account. Separate legacy and Project paths preserve bot
+Computer create/stop/update and computer-controller finalizer reconciliation;
+unlabelled Project-shaped objects are denied. Project identity fields and
+persistence are immutable. The API Role has no Pod, PVC, Secret, or exec
+rights. The deployed legacy controller retains its exercised PVC rights until
+a separate Project reconciler is deployed; the Project Role is already
+isolated for that handoff. Entra
+group overage claims are not resolved through Microsoft Graph, so a session
+without the Project's group ID cannot create a Computer; sign in again after
+membership changes.
+
 ## Limitations
 
 - **No agent extraction or distributed storage.** The provider does not

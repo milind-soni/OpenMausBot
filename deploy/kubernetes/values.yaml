@@ -87,6 +87,10 @@ ingress:
     secretName: ""
   annotations: {}
 
+projectWorkspaces:
+  # -- Enable Entra-authorized Project workspace creation and fail-closed Computer admission.
+  enabled: false
+
 computerProvider:
   # -- Enable the Kubernetes computer provider. When true, the harness gets
   # RBAC permissions to manage ComputerClass and Computer resources, and

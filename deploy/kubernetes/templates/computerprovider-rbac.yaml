@@ -25,6 +25,9 @@ rules:
     resources: ["computerclasses"]
     verbs: ["get", "list", "watch"]
   - apiGroups: ["mausbot.io"]
+    resources: ["projects"]
+    verbs: ["get"]
+  - apiGroups: ["mausbot.io"]
     resources: ["computers"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
 ---
