@@ -16,9 +16,10 @@ import { configBackupRefusal, configSaveRefusal, readConfigFile, writeConfigBack
 import { defaultBotThreads, MAX_CONCURRENT_BOT_THREADS } from "./bot-thread-limits.ts";
 import { anthropicKeyEnv } from "./anthropic-key-env.ts";
 import { withoutComputerEngine } from "./computer-engine-removal.ts";
-import { newBotDefaultsSchema, type NewBotDefaults } from "./new-bot-defaults.ts";
+import { templateModel } from "../shared/new-bot-defaults.ts";
+import { withTemplateModel, newBotDefaultsSchema, type NewBotDefaults } from "./new-bot-defaults.ts";
 import { replaySettings } from "./replay-settings.ts";
-import { EFFORT_LEVELS, type EffortLevel } from "../shared/wire.ts";
+import { EFFORT_LEVELS, GLOBAL_EFFORT_LEVELS, type EffortLevel } from "../shared/wire.ts";
 import { isModelVariant, type InstanceConfigMap, type McpServerSpec, type ModelSelection } from "./contracts.ts";
 import { API_KEY_FLEET, DEFAULT_FLEET, OPENAI_API_INSTANCE, OPENROUTER_API_INSTANCE, CLAUDE_API_INSTANCE, PRODUCT_FLEET_ADDITIONS, withChatGptPlanDefaults } from "./instance-fleets.ts";
 export { CLAUDE_API_INSTANCE, OPENAI_API_INSTANCE, OPENROUTER_API_INSTANCE, XAI_API_INSTANCE } from "./instance-fleets.ts";
@@ -261,7 +262,7 @@ const threadsConfigSchema = z.object({
 }).strict();
 const newBotsConfigSchema = z.object({
   /** Effort for a new bot whose model selection names none. */
-  effort: z.enum(EFFORT_LEVELS).optional(),
+  effort: z.enum(GLOBAL_EFFORT_LEVELS).optional(),
 }).strict();
 const newBotsPatchSchema = z.object({
   effort: newBotsConfigSchema.shape.effort.nullable(),
@@ -875,18 +876,16 @@ export function saveConfig(
   if (checkedPatch.cacheKeepWarm !== undefined) disk.cacheKeepWarm = checkedPatch.cacheKeepWarm; if (checkedPatch.usageCaps !== undefined) disk.usageCaps = checkedPatch.usageCaps;
   if (checkedPatch.defaultModelSelection !== undefined) {
     disk.defaultModelSelection = checkedPatch.defaultModelSelection;
-    if (disk.newBotDefaults) {
-      const previousDefaults = newBotDefaultsSchema.parse(disk.newBotDefaults);
-      disk.newBotDefaults = newBotDefaultsSchema.parse({
-        ...previousDefaults,
-        profile: { ...previousDefaults.profile, modelSelection: checkedPatch.defaultModelSelection },
-      });
-    }
+    if (disk.newBotDefaults) disk.newBotDefaults = withTemplateModel(disk.newBotDefaults, checkedPatch.defaultModelSelection);
   }
   if (checkedPatch.newBotDefaults !== undefined) {
     disk.newBotDefaults = checkedPatch.newBotDefaults;
     if (checkedPatch.newBotDefaults.profile.modelSelection) {
-      disk.defaultModelSelection = checkedPatch.newBotDefaults.profile.modelSelection;
+      const selection = checkedPatch.newBotDefaults.profile.modelSelection;
+      const global = defaultModelSelectionSchema.safeParse(disk.defaultModelSelection);
+      if (global.data?.effort !== "persistent" || !isDeepStrictEqual(templateModel(global.data), selection)) {
+        disk.defaultModelSelection = selection;
+      }
     } else {
       delete disk.defaultModelSelection;
     }
