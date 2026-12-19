@@ -275,7 +275,7 @@ export async function relayMcp(
   cfg: AppConfig,
   payload: JsonValue,
   transportSessionId?: string,
-  beforeSend?: () => void | JsonValue | Promise<void | JsonValue>, signal?: AbortSignal, as?: BrokerAccess, approved: boolean | (() => boolean) = false, // approved: the person allowed this very call, on a card or by Full access on their own key; read right after beforeSend (appSandboxRelayRefusal, withheldFileLinks)
+  beforeSend?: () => void | JsonValue | Promise<void | JsonValue>, signal?: AbortSignal, as?: BrokerAccess, approved: boolean | (() => boolean) = false, saveFiles?: (raw: Uint8Array) => Promise<Uint8Array>, // approved: the person allowed this very call, on a card or by Full access on their own key; read right after beforeSend (appSandboxRelayRefusal, withheldFileLinks). saveFiles: the server saves the files the answer links to and answers paths instead (app-file-save.ts)
 ): Promise<{ status: number; bytes: Uint8Array; contentType: string; transportSessionId?: string }> {
   const apiKey = as ? null : projectApiKey(cfg);
   let url: string;
@@ -324,7 +324,7 @@ export async function relayMcp(
   const toolkit = toolCall ? noManagedAuthToolkit(new TextDecoder().decode(raw)) : null;
   const bytes = toolkit
     ? await withNoManagedAuthNote(raw, contentType, toolkit, apiKey ? () => sessionForToolkit(cfg, toolkit, { fresh: true }) : null)
-    : toolCall && !allowed ? withheldFileLinks(raw) : raw;
+    : toolCall && saveFiles ? await saveFiles(raw) : toolCall && !allowed ? withheldFileLinks(raw) : raw;
   return { status: response.status, bytes, contentType, transportSessionId: nextTransportSessionId };
 }
 

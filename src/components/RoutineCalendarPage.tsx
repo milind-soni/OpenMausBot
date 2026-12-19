@@ -136,7 +136,7 @@ function endOfLocalDate(dateInput: string): number {
   return date.getTime();
 }
 function recurrenceFor(schedule: RoutineSchedule | CalendarCall["schedule"], at: number): RecurrenceChoice {
-  if (schedule.type === "once") return "none";
+  if (schedule.type === "event" || schedule.type === "once") return "none";
   if (schedule.type === "limit_reset") return "limit_reset";
   if (schedule.type === "interval") return "interval";
   if (schedule.type === "cron") return cronChoiceFor(schedule);

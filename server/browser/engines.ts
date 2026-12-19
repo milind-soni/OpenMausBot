@@ -111,8 +111,8 @@ export class ChromeEngine {
       dataDir: options.dataDir,
       host: options.host,
       platform,
-      binary: async () => {
-        const binary = await this.launcher.binary();
+      binary: async (profileVersion) => {
+        const binary = await this.launcher.binary(profileVersion);
         return { path: binary.path, identity: { ...binary.identity, product: binary.product } };
       },
       screen: () => (screen ??= displayScreen(options.host, { platform, env })),
