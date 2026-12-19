@@ -15,10 +15,11 @@ describe("Project workspace RBAC", () => {
     expect(api).not.toContain("pods/exec");
   });
 
-  it("moves PVC rights exclusively to Project reconciliation", () => {
+  it("retains exercised legacy PVC rights while Project reconciliation has its own Role", () => {
     const computer = role("packages/computer-controller/config/role.yaml");
     const project = role("packages/computer-controller/config/project_role.yaml");
-    expect(computer.rules.flatMap(rule => rule.resources)).not.toContain("persistentvolumeclaims");
+    const legacyPvc = computer.rules.find(rule => rule.resources.includes("persistentvolumeclaims"));
+    expect(legacyPvc?.verbs).toEqual(expect.arrayContaining(["get", "create", "patch", "delete"]));
     expect(project.rules.filter(rule => rule.resources.includes("persistentvolumeclaims"))).toHaveLength(1);
     expect(project.rules.flatMap(rule => rule.resources)).not.toContain("secrets");
     expect(project.rules.flatMap(rule => rule.resources)).not.toContain("pods/exec");

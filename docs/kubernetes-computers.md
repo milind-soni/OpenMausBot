@@ -257,9 +257,13 @@ Repeating the same task returns the existing Computer; another person cannot
 take over its task.
 
 The validating webhook fails closed and accepts Computer creation only from
-the harness service account. Project identity fields and persistence are
-immutable. The API Role has no Pod, PVC, Secret, or exec rights; PVC rights
-belong only to the separate Project reconciliation service account. Entra
+the harness service account. Separate legacy and Project paths preserve bot
+Computer create/stop/update and computer-controller finalizer reconciliation;
+unlabelled Project-shaped objects are denied. Project identity fields and
+persistence are immutable. The API Role has no Pod, PVC, Secret, or exec
+rights. The deployed legacy controller retains its exercised PVC rights until
+a separate Project reconciler is deployed; the Project Role is already
+isolated for that handoff. Entra
 group overage claims are not resolved through Microsoft Graph, so a session
 without the Project's group ID cannot create a Computer; sign in again after
 membership changes.

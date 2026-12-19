@@ -5,6 +5,7 @@ export const PROJECT_API_VERSION = "mausbot.io/v1alpha1";
 export const PROJECT_IDLE_TIMEOUT_MINUTES = 60;
 export const PROJECT_RUNNING_LIMIT = 1;
 export const PROJECT_TOTAL_LIMIT = 3;
+export const PROJECT_COMPUTER_LABEL = "mausbot.io/project-workspace";
 
 const DNS_LABEL = /^[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?$/;
 const TASK = /^[a-z0-9](?:[-a-z0-9]{0,62}[a-z0-9])?$/;
@@ -41,8 +42,16 @@ export interface ProjectComputer {
     namespace?: string;
     creationTimestamp?: string;
     resourceVersion?: string;
+    labels?: Record<string, string>;
+    finalizers?: string[];
   };
-  spec?: Partial<ProjectComputerSpec> & { image?: unknown; class?: unknown; path?: unknown };
+  spec?: Omit<Partial<ProjectComputerSpec>, "owner" | "persistence"> & {
+    owner?: { kind: "bot" | "user"; id: string };
+    persistence?: { claimName: string; reclaimPolicy?: "Retain" };
+    image?: unknown;
+    class?: unknown;
+    path?: unknown;
+  };
   status?: { phase?: string; lastActivityAt?: string };
 }
 
@@ -119,6 +128,7 @@ export function projectComputerProblem(computer: ProjectComputer, classRef: stri
   const name = computer.metadata?.name;
   const spec = computer.spec;
   if (!name || !DNS_LABEL.test(name) || !spec) return "metadata.name and spec are required";
+  if (computer.metadata?.labels?.[PROJECT_COMPUTER_LABEL] !== "true") return "Project Computers must carry the explicit Project label";
   const allowed = new Set(["classRef", "owner", "projectRef", "user", "task", "worktree", "subPath", "desiredState", "idleTimeoutMinutes", "persistence", "gatewayTokenHash"]);
   const unknown = Object.keys(spec).find(key => !allowed.has(key));
   if (unknown) return `spec.${unknown} is controlled by the MausBot API`;
@@ -210,7 +220,7 @@ export class ProjectWorkspaceService {
       const computer: ProjectComputer = {
         apiVersion: PROJECT_API_VERSION,
         kind: "Computer",
-        metadata: { name },
+        metadata: { name, labels: { [PROJECT_COMPUTER_LABEL]: "true" } },
         spec: expectedProjectComputerSpec({
           classRef: this.options.classRef,
           projectRef,

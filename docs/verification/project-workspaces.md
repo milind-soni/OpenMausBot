@@ -31,10 +31,13 @@ node deploy/kubernetes/verify.mjs
 
 The focused tests cover wrong Project and user, non-Entra callers, fixed
 class/name/path derivation, rejected image/class/path input, duplicate writers,
-direct Kubernetes creation, concurrent one-running and three-total limits,
-idempotent retries, immutable updates, and idle stop without deletion. RBAC
-tests and Helm rendering check that the API has no Pod, PVC, Secret, or exec
-rights and that only Project reconciliation has PVC rights.
+direct Kubernetes creation, legacy bot create/stop/update/finalizer
+reconciliation with Project admission enabled, concurrent one-running and
+three-total limits, idempotent retries, immutable updates, and idle stop
+without deletion. RBAC tests and Helm rendering check that the API has no Pod,
+PVC, Secret, or exec rights. A Role-backed fake also drives the deployed
+legacy controller's PVC get, create, adoption, and Delete reclamation paths,
+and proves that removing a required verb denies the operation.
 
 The fake-Entra suite starts only its own loopback provider and temporary data
 directories. These checks do not prove Kubernetes webhook reachability, Entra

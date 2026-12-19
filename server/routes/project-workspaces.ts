@@ -53,7 +53,7 @@ export function createProjectWorkspaceRoutes(deps?: { service: ProjectWorkspaceS
       if (!projectWorkspacesEnabled()) return context.json(context.res, 404, { error: "Not found" });
       const options = projectAdmissionOptionsFromEnv();
       const body = await context.readBody(context.req);
-      return context.json(context.res, 200, admissionResponse(body, options ?? { classRef: "", apiServiceAccount: "", controllerServiceAccount: "" }));
+      return context.json(context.res, 200, admissionResponse(body, options ?? { classRef: "", apiServiceAccount: "", controllerServiceAccount: "", legacyControllerServiceAccount: "" }));
     }
     const match = context.path.match(/^\/api\/projects\/([a-z0-9-]+)\/computers$/);
     if (!match) return PASS;

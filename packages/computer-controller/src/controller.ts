@@ -460,7 +460,7 @@ async function readServiceOrAbsent(
   }
 }
 
-async function readPvcOrAbsent(
+export async function readPvcOrAbsent(
   core: k8s.CoreV1Api,
   name: string,
   namespace: string,
