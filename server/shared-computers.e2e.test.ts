@@ -7,6 +7,7 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { launchVerificationServer, type VerificationServer } from "../scripts/control-omb.ts";
 import { createComputerSharing, type SharedFolder } from "../electron/computer-sharing.mjs";
 import { sessionCookieName } from "./request-auth.ts";
+import { hostTimeout } from "./testing/host-timeout.ts";
 
 let fixture: VerificationServer;
 let connector: ReturnType<typeof createComputerSharing>;
@@ -71,7 +72,7 @@ beforeAll(async () => {
   proxy = await agentProxyFor(bot.id, pairing.token, "Inspect the folder shared by my desktop; do not use files on the server.");
   createInterface({ input: proxy.stdout! }).on("line", line => { const msg = JSON.parse(line); waiting.get(msg.id)?.(msg); waiting.delete(msg.id); });
   await rpc("initialize", { protocolVersion: "2024-11-05" });
-}, 30_000);
+}, hostTimeout(90_000));
 
 /** The fake model hangs, so the turn and its agents capability stay live. */
 async function agentProxyFor(botId: string, token: string, text: string): Promise<ChildProcess> {

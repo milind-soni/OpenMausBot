@@ -65,6 +65,9 @@ app.whenReady().then(async () => {
     HOME: home, USERPROFILE: home, OMB_DATA_DIR: home, PATH: "",
     ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
     OMB_PORT: String(harnessPort), OMB_WEBHOOK_PORT: String(webhookPort),
+    // We picked these ports: a child that relocates would have the smoke's
+    // checks answered by a foreign server, so it must fail instead.
+    OMB_PORT_PINNED: "1",
     OMB_COMPANION_PORT: String(phonePort), OMB_CONTROL_PORT: String(controlPort),
     FAKE_CLAUDE_MODE: "happy",
   };

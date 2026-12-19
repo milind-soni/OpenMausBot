@@ -485,7 +485,7 @@ describe("where the Google card is offered", () => {
     await setup();
     await connect(["gmail", "calendar"]);
     const host = createTeamConnectionsHost({
-      team: null, dataDir: dir, cfg: () => cfg as never, adminOrigin: "https://cloud.example.test", harnessUrl: "http://127.0.0.1:1",
+      team: null, dataDir: dir, cfg: () => cfg as never, adminOrigin: "https://cloud.example.test", harnessUrl: () => "http://127.0.0.1:1",
       audienceOf: () => "team", requester: () => null, mint: () => "tok", mcpOAuth: manager,
       botMcp: () => Object.fromEntries(Object.entries(cfg.mcpServers).map(([name, raw]) => [name, { type: "http" as const, url: (raw as { url: string }).url, headers: {} }])),
       isOwnerLive: () => true, brokerUrl: () => null, composio: { configured: () => false } as never,

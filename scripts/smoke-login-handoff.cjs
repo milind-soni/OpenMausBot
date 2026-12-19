@@ -51,6 +51,9 @@ app.whenReady().then(async () => {
   } }));
   harness = utilityProcess.fork(join(root, "dist-server/index.js"), [], { cwd: root, stdio: "pipe", env: {
     HOME: home, USERPROFILE: home, OMB_DATA_DIR: home, PATH: "", OMB_PORT: String(port), OMB_WEBHOOK_PORT: String(webhookPort),
+    // We picked these ports: a child that relocates would have the smoke's
+    // checks answered by a foreign server, so it must fail instead.
+    OMB_PORT_PINNED: "1",
     OMB_DESKTOP_PARENT: "1", ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
   } });
   harness.stdout.on("data", (chunk) => { logs += chunk; });
