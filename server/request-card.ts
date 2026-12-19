@@ -1,10 +1,10 @@
-import { isPersistentQuestionCard } from "../shared/ask-question.ts";
-import type { Store } from "./store.ts";
+import type { RequestOutcome } from "./contracts.ts";
+import type { BotRecord, Store } from "./store.ts";
 import type { RuntimeEvent } from "../shared/runtime-events.ts";
 import type { OptionCardData } from "../shared/wire.ts";
 
 type RequestOpened = Extract<RuntimeEvent, { type: "request.opened" }>;
-type RequestCardContext = Pick<OptionCardData, "commandAllowlist" | "allowKey" | "held" | "heldCode"> & {
+type RequestCardContext = Pick<OptionCardData, "commandAllowlist" | "allowKey" | "allowTurn" | "held" | "heldCode"> & {
   permission: boolean;
   guestDriven: boolean;
 };
@@ -27,8 +27,9 @@ export function runtimeRequestCardFields(event: RequestOpened, context: RequestC
       : undefined,
     commandAllowlist: context.commandAllowlist,
     allowKey: context.allowKey,
-    // A guest's turn cannot leave a session grant behind.
+    // A guest's turn cannot leave a session or turn grant behind.
     allowSession: permission && event.allowSession && !event.requiresExplicitApproval && !guestDriven ? true : undefined,
+    allowTurn: permission && context.allowTurn && !event.requiresExplicitApproval && !guestDriven ? true : undefined,
     held: context.held,
     heldCode: context.heldCode,
     approvalScope: event.approvalScope,
@@ -46,23 +47,23 @@ export function matchesLiveDenial(
     && !card.outboundRequest && !card.outsideWrite && !card.computerAsk && !card.quotaSwitch;
 }
 
-export function closeUnavailableRequest(
-  store: Store, askMessageByRequest: Map<string, string>, threadId: string, requestId: string, notificationMessageId?: string,
-) {
-  const messageId = askMessageByRequest.get(`${threadId}:${requestId}`);
-  if (notificationMessageId !== undefined && messageId !== notificationMessageId) return;
-  const thread = store.messagesFor(threadId);
-  const existing = messageId
-    ? thread.find((m) => m.id === messageId)
-    : thread.find((m) => m.card?.requestId === requestId);
-  const persistentQuestion = isPersistentQuestionCard(existing?.card);
-  if (existing?.card && !existing.card.answered && !persistentQuestion) {
-    store.patchMessage(threadId, existing.id, { card: { ...existing.card, answered: "unavailable", dismissed: true } });
-  }
-  if (messageId) askMessageByRequest.delete(`${threadId}:${requestId}`);
-  if (!persistentQuestion && !existing?.card?.answered) store.appendMessage(threadId, {
-    role: "bot",
-    kind: "activity",
-    tool: { name: "Couldn't deliver that answer — the request is no longer open, so the action was not run", ok: false },
-  });
+export interface RequestAnswers {
+  liveRequestMessage(threadId: string, requestId: string): string | undefined;
+  answerRequest(
+    threadId: string, instanceId: string, requestId: string, behavior: "allow" | "deny" | "answer", message?: string,
+    decidedFor?: { id: string; name: string }, always?: boolean, rememberCommand?: boolean, allowTurn?: boolean, notificationMessageId?: string,
+  ): Promise<RequestOutcome>;
+}
+
+export async function denyNotification(
+  deps: RequestAnswers & { store: Store; botForThread(botId: string, threadId: string): BotRecord | null },
+  threadId: string, requestId: string, behavior: string, messageId: string,
+): Promise<RequestOutcome> {
+  const liveId = deps.liveRequestMessage(threadId, requestId);
+  const message = deps.store.messagesFor(threadId).find((m) => m.id === messageId);
+  if (!matchesLiveDenial(message?.card, liveId, requestId, messageId, behavior)) return "unavailable";
+  const owner = message?.from ? deps.store.bot(message.from.botId) : deps.store.botByThread(threadId);
+  const instanceId = owner ? deps.botForThread(owner.id, threadId)?.modelSelection.instanceId : undefined;
+  return deps.answerRequest(threadId, instanceId ?? "", requestId, "deny", "Denied by the user.",
+    owner && { id: owner.id, name: owner.name }, false, false, false, messageId);
 }
