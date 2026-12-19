@@ -1,0 +1,43 @@
+# Project workspace API, admission and RBAC
+
+This slice uses in-memory Kubernetes fakes and rendered manifests only. It does
+not contact a live cluster, create PVCs, read credentials, or change a running
+deployment.
+
+Run from the repository root:
+
+```sh
+pnpm exec vitest run \
+  server/project-workspaces.test.ts \
+  server/project-admission.test.ts \
+  server/routes/project-workspaces.test.ts \
+  server/project-rbac.test.ts \
+  server/entra-sessions.test.ts \
+  server/person-key.test.ts \
+  server/entra-oidc.test.ts \
+  server/entra-oidc-config.test.ts \
+  server/routes/entra-sign-in.test.ts \
+  server/request-auth.test.ts \
+  server/kubernetes-computer.test.ts
+pnpm exec vitest run \
+  server/entra-sign-in.e2e.test.ts \
+  server/computer-idle.test.ts \
+  server/routes/computers.test.ts
+pnpm --filter @openmausbot/computer-controller test
+pnpm --filter @openmausbot/computer-controller check
+pnpm typecheck
+node deploy/kubernetes/verify.mjs
+```
+
+The focused tests cover wrong Project and user, non-Entra callers, fixed
+class/name/path derivation, rejected image/class/path input, duplicate writers,
+direct Kubernetes creation, concurrent one-running and three-total limits,
+idempotent retries, immutable updates, and idle stop without deletion. RBAC
+tests and Helm rendering check that the API has no Pod, PVC, Secret, or exec
+rights and that only Project reconciliation has PVC rights.
+
+The fake-Entra suite starts only its own loopback provider and temporary data
+directories. These checks do not prove Kubernetes webhook reachability, Entra
+group-overage behavior, controller reconciliation, Forgejo integration, or a
+real idle Pod stop; those require their separate slices and an authorized
+isolated cluster fixture.

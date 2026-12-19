@@ -70,6 +70,7 @@ helm install my-omb ./deploy/kubernetes \
 | `commonLabels` | `{}` | Labels added to every rendered resource. Merged with the standard `openmausbot.labels` helper. Existing labels are preserved |
 | `commonAnnotations` | `{}` | Annotations added to every rendered resource. Existing annotations are preserved. For Ingress, merged with `ingress.annotations`; ingress-specific values win |
 | `ingress.annotations` | `{}` | Additional Ingress annotations. Merged with `commonAnnotations`; these values take precedence |
+| `projectWorkspaces.enabled` | `false` | Enable Entra-authorized Project workspaces and fail-closed Computer admission; requires Entra OIDC and `computerProvider.enabled=true` |
 | `computerProvider.enabled` | `false` | Enable the Kubernetes computer provider. When true, the harness gets RBAC permissions and environment variables for managing ComputerClass and Computer resources |
 | `computerProvider.className` | `""` | Name of the ComputerClass to use (required when enabled) |
 | `caddy.image.repository` | `caddy` | Caddy image repository |

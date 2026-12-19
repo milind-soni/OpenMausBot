@@ -289,12 +289,12 @@ describe("flow replay and ID-token validation", () => {
     }
   });
 
-  it("authenticates any exact oid and treats email, UPN, name and groups as profile-only", async () => {
+  it("authenticates any exact oid, keeps verified group ids separate from roles and treats other profile claims as display-only", async () => {
     const h = await harness();
     const { started, authorization } = await h.begin();
-    h.setIdToken(await new SignJWT({ tid: TEST_TENANT, oid: "55555555-5555-4555-8555-555555555555", nonce: authorization.searchParams.get("nonce"), email: "new@example.com", preferred_username: "upn@example.com", name: "New Person", groups: ["OpenMausBot.Admin"], roles: ["OpenMausBot.Member"] })
+    h.setIdToken(await new SignJWT({ tid: TEST_TENANT, oid: "55555555-5555-4555-8555-555555555555", nonce: authorization.searchParams.get("nonce"), email: "new@example.com", preferred_username: "upn@example.com", name: "New Person", groups: ["OpenMausBot.Admin", "11111111-1111-4111-8111-111111111111"], roles: ["OpenMausBot.Member"] })
       .setProtectedHeader({ alg: "RS256", kid: h.signing.jwk.kid }).setIssuer(TEST_ISSUER).setAudience(TEST_CLIENT).setIssuedAt().setNotBefore(Math.floor(Date.now() / 1000)).setExpirationTime("5m").sign(h.signing.privateKey));
-    await expect(h.oidc.callback(new URL(`${h.config.callbackUrl}?code=code&state=${authorization.searchParams.get("state")}`), started.flowCookie, "test-source")).resolves.toMatchObject({ user: { oid: "55555555-5555-4555-8555-555555555555", email: "new@example.com", role: "member" } });
+    await expect(h.oidc.callback(new URL(`${h.config.callbackUrl}?code=code&state=${authorization.searchParams.get("state")}`), started.flowCookie, "test-source")).resolves.toMatchObject({ user: { oid: "55555555-5555-4555-8555-555555555555", email: "new@example.com", role: "member", groups: ["11111111-1111-4111-8111-111111111111"] } });
   });
 
   it.each([

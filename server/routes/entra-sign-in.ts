@@ -78,6 +78,7 @@ export async function entraSignInRoute(deps: EntraSignInRouteDeps, req: Incoming
       tenantId: result.user.tid,
       objectId: result.user.oid,
       email: result.user.email,
+      groups: result.user.groups,
       role: result.user.role,
     });
     appendAdminAction(deps.dataDir, {

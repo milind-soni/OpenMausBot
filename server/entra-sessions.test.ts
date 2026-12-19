@@ -51,6 +51,14 @@ describe("fixed local Entra sessions", () => {
     expect(h.sessions.authenticate(admin.token)).toMatchObject({ scopes: ["admin", "client"], email: "renamed@example.com" });
   });
 
+  it("retains verified Entra group ids for Project authorization without exposing them in the public session", () => {
+    const h = fixture();
+    const group = "11111111-1111-4111-8111-111111111111";
+    const issued = h.sessions.issueEntra({ ...h.identity, label: "Project", role: "member", groups: [group.toUpperCase()] });
+    expect(h.sessions.authenticate(issued.token)?.entraGroups).toEqual([group]);
+    expect(issued.session).not.toHaveProperty("entraGroups");
+  });
+
   it("keys Entra and recovery person data by issuer, tenant and object id across email and UPN changes", () => {
     const h = fixture();
     const first = h.sessions.issueEntra({ ...h.identity, label: "First", role: "member" });

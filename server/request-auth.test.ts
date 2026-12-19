@@ -294,6 +294,12 @@ describe("resolveRequestAuth", () => {
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
+  it("admits only the read-only Kubernetes admission endpoint without a workspace session", () => {
+    expect(resolve({ host: "maus.example.com", "x-forwarded-for": "10.0.0.1" }, "/api/project-admission/computers", "POST").auth)
+      .toEqual({ kind: "loopback", scopes: ["client"], trust: "service" });
+    expect(resolve({ host: "maus.example.com", "x-forwarded-for": "10.0.0.1" }, "/api/project-admission/computers", "GET").auth).toBeNull();
+  });
+
   it("keeps an owner-only page to the owner's own admin session: an anonymous or client-only request is refused", () => {
     const path = `/api/published-pages/${"a".repeat(32)}/`;
     expect(requiredScope("GET", path)).toBe("admin");

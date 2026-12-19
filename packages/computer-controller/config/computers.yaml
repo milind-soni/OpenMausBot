@@ -51,9 +51,49 @@ spec:
                       type: string
                       enum:
                         - bot
+                        - user
                     id:
                       type: string
                       minLength: 1
+                projectRef:
+                  type: string
+                  minLength: 1
+                  maxLength: 63
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: projectRef is immutable
+                user:
+                  type: string
+                  minLength: 25
+                  maxLength: 25
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: user is immutable
+                task:
+                  type: string
+                  minLength: 1
+                  maxLength: 64
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: task is immutable
+                worktree:
+                  type: string
+                  minLength: 1
+                  maxLength: 256
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: worktree is immutable
+                subPath:
+                  type: string
+                  minLength: 1
+                  maxLength: 256
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: subPath is immutable
+                idleTimeoutMinutes:
+                  type: integer
+                  enum:
+                    - 60
                 desiredState:
                   type: string
                   enum:
@@ -64,7 +104,14 @@ spec:
                   type: object
                   required:
                     - claimName
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: persistence is immutable
                   properties:
+                    reclaimPolicy:
+                      type: string
+                      enum:
+                        - Retain
                     claimName:
                       type: string
                       maxLength: 253
@@ -95,6 +142,9 @@ spec:
                   type: string
                 endpoint:
                   type: string
+                lastActivityAt:
+                  type: string
+                  format: date-time
                 conditions:
                   type: array
                   maxItems: 1
