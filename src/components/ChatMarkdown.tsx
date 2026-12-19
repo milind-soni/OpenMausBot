@@ -40,6 +40,24 @@ import { useRevealOriginalMenu } from "./RevealOriginalMenu"; import { isPlaceId
 
 const mermaidCache = new Map<string, string>();
 const MERMAID_CACHE_MAX = 50;
+/** The characters of SVG all cached diagrams may hold. A diagram's SVG can be far larger than the code that made it,
+ * the way Shiki's HTML is, so a count alone does not bound the memory. */
+export const MERMAID_CACHE_MAX_CHARS = 4 * 1024 * 1024;
+
+/** Keeps a diagram in the cache within both bounds: the count and the characters. The total is summed over the cache
+ * on each store, so there is no running counter that could drift. */
+function rememberDiagram(key: string, svg: string) {
+  if (svg.length > MERMAID_CACHE_MAX_CHARS) return;
+  mermaidCache.set(key, svg);
+  let chars = 0;
+  for (const cached of mermaidCache.values()) chars += cached.length;
+  for (const [oldest, oldestSvg] of mermaidCache) {
+    if (mermaidCache.size <= MERMAID_CACHE_MAX && chars <= MERMAID_CACHE_MAX_CHARS) break;
+    mermaidCache.delete(oldest);
+    chars -= oldestSvg.length;
+  }
+}
+
 // mermaid.render() needs an id no earlier call used, failed calls included (they can leave an orphan element).
 let mermaidRenderId = 0;
 const mermaidKey = (scheme: "dark" | "light", code: string) => `${scheme}:${codeHash(code)}`;
@@ -274,11 +292,7 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
       })
       .then((out) => {
         if (!alive) return;
-        if (mermaidCache.size >= MERMAID_CACHE_MAX) {
-          const first = mermaidCache.keys().next().value;
-          if (first) mermaidCache.delete(first);
-        }
-        mermaidCache.set(key, out.svg);
+        rememberDiagram(key, out.svg);
         setSvg(out.svg);
         setSvgCode(code);
         setError(null);
