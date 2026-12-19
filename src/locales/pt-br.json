@@ -1,4 +1,6 @@
 {
+  "native.voice.missing": "Ditado interrompido. Ative o modo avançado nas configurações. Depois abra Voz para escolher outro mecanismo de reconhecimento.",
+  "settings.voice.external": "{engine} (pasta vinculada)",
   "chat.draftBlock.title": "Rascunho",
   "chat.draftBlock.edited": "Editado",
   "chat.draftBlock.copy": "Copiar",
