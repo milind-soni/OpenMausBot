@@ -90,7 +90,8 @@ export function VaultSettings({ botId, revision, onChange }: { botId?: string; r
   const [deleting, setDeleting] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [keysOff, setKeysOff] = useState<string[]>([]);
-  const [stillMaskedId, setStillMaskedId] = useState<string | null>(null);
+  // `refreshed` is false until a list fetched after the save arrives: until then the save's own answer is all there is to go on.
+  const [stillMasked, setStillMasked] = useState<{ id: string; refreshed: boolean } | null>(null);
 
   const generation = useRef(0);
   const load = async (changed = true) => {
@@ -104,6 +105,7 @@ export function VaultSettings({ botId, revision, onChange }: { botId?: string; r
       setOnePassword(answer.onePassword ?? { connected: false });
       setBitwarden(answer.bitwarden ?? null);
       setBitwardenSecrets(answer.bitwardenSecrets ?? null);
+      setStillMasked(note => note && { ...note, refreshed: true });
       setError(null);
     }
     catch (cause) { if (request === generation.current) setError(cause instanceof Error && cause.message ? cause.message : t("settings.vault.loadError")); }
@@ -124,7 +126,7 @@ export function VaultSettings({ botId, revision, onChange }: { botId?: string; r
     setAdding(null);
     setDeleting(null);
     setRemoveTotp(false);
-    setStillMaskedId(null);
+    setStillMasked(null);
     if (login) { setEditBots(login.bots); setEditExact(login.exactHost); setEditSite(login.hosts[0] ?? login.site); }
     setEditing(id);
   };
@@ -132,7 +134,7 @@ export function VaultSettings({ botId, revision, onChange }: { botId?: string; r
     setMenu(false);
     setEditing(null);
     setDeleting(null);
-    setStillMaskedId(null);
+    setStillMasked(null);
     setAdding(kind);
   };
   const remove = async (id: string, kind: "login" | "secret") => {
@@ -296,7 +298,7 @@ export function VaultSettings({ botId, revision, onChange }: { botId?: string; r
             </div>
           )}
           {adding === "secret" && <div className="p-4"><SecretFormWithLogin bots={bots} fixedBots={scopedBots} onCancel={() => setAdding(null)}
-            onSaved={async (saved) => { setAdding(null); setStillMaskedId(saved.stillMaskedId); await load(); }} /></div>}
+            onSaved={async (saved) => { setAdding(null); setStillMasked(saved.stillMaskedId === null ? null : { id: saved.stillMaskedId, refreshed: false }); await load(); }} /></div>}
           {adding === "env" && <div className="p-4"><EnvImportForm bots={bots} fixedBots={scopedBots} onCancel={() => setAdding(null)} onSaved={load} /></div>}
           {logins === null && !error && <SettingsEmptyRow>{t("settings.vault.loading")}</SettingsEmptyRow>}
           {empty && !adding && <SettingsEmptyRow>{t(botId ? "botSettings.vault.empty" : member ? "settings.vault.memberEmpty" : "settings.vault.emptyShort")}</SettingsEmptyRow>}
@@ -307,7 +309,7 @@ export function VaultSettings({ botId, revision, onChange }: { botId?: string; r
             </ul>
           )}
         </SettingsRows>
-        {secrets.some(row => row.source !== "linked" && row.id === stillMaskedId && row.masked !== false) && <p role="status" className="px-4 text-[12px] leading-4 text-warning" data-vault-still-masked>{t("settings.vault.secret.stillMasked")}</p>}
+        {stillMasked && (!stillMasked.refreshed || secrets.some(row => row.source !== "linked" && row.id === stillMasked.id && row.masked !== false)) && <p role="status" className="px-4 text-[12px] leading-4 text-warning" data-vault-still-masked>{t("settings.vault.secret.stillMasked")}</p>}
         {keysOff.length > 0 && <p role="status" className="px-4 text-[12px] leading-4 text-warning" data-vault-keys-off>{t("settings.vault.secret.keyOff", { servers: keysOff.join(", ") })}</p>}
         {error && <p role="alert" className="px-4 text-[12px] leading-4 text-danger">{error}</p>}
       </SettingsGroup>

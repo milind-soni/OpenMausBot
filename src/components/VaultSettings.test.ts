@@ -720,6 +720,25 @@ describe("Settings → Vault: masking in chat", () => {
     expect(toggle().getAttribute("aria-checked")).toBe("true");
   });
 
+  it("keeps the still-masked note from the save when the refresh fails", async () => {
+    fixture.api.mockResolvedValueOnce(listed([])).mockResolvedValueOnce({ secret: SAVED }).mockRejectedValueOnce(new ApiError("Could not load.", 500, { error: "Could not load." }));
+    await render();
+    await addNew("dum1");
+    await click("Save as not secret");
+    await flush();
+    expect(host.querySelector("[data-vault-still-masked]")).not.toBeNull();
+  });
+
+  it("hides the note when the refreshed list shows the secret plain", async () => {
+    fixture.api.mockResolvedValueOnce(listed([])).mockResolvedValueOnce({ secret: SAVED }).mockResolvedValueOnce(listed([PLAIN]));
+    await render();
+    await addNew("dum1");
+    await click("Save as not secret");
+    await flush();
+    expect(toggle().getAttribute("aria-checked")).toBe("false");
+    expect(host.querySelector("[data-vault-still-masked]")).toBeNull();
+  });
+
   it("drops the still-masked note once the fetched secret is no longer masked", async () => {
     fixture.api.mockResolvedValueOnce(listed([])).mockResolvedValueOnce({ secret: SAVED }).mockResolvedValueOnce(listed())
       .mockResolvedValueOnce({ secret: PLAIN }).mockResolvedValueOnce(listed([PLAIN]));
