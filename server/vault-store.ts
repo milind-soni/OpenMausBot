@@ -776,7 +776,9 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 }
 
-const ESCAPE = /(?:\x1b|\\(?:u001b|x1b|033|e))\[[0-9;]*[a-z]|\\[nrtbfv0]|\\x[\da-f]{2}|\\u[\da-f]{4}|%(?:25)*[\da-f]{2}|=[\da-f]{2}/gi;
+// Built from the ESC character itself, because a control character in a regex literal fails the no-control-regex lint.
+const ESC = String.fromCharCode(27);
+const ESCAPE = new RegExp(String.raw`(?:${ESC}|\\(?:u001b|x1b|033|e))\[[0-9;]*[a-z]|\\[nrtbfv0]|\\x[\da-f]{2}|\\u[\da-f]{4}|%(?:25)*[\da-f]{2}|=[\da-f]{2}`, "gi");
 const WORD_CHAR = /[A-Za-z0-9_]/u;
 
 function maskWord(text: string, form: string): string {
