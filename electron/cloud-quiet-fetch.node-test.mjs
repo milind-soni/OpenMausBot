@@ -248,7 +248,6 @@ test("the wake button on that screen wakes My Cloud at once, whatever the window
 
 test("Files: hours with the app open and idle send a sleeping My Cloud nothing; the hold ends only on a fresh word", async (t) => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "omb-files-quiet-")));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(join(dir, "home"), { recursive: true });
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: AT });
   const c = { now: AT, set: (work, ms) => setTimeout(work, ms), clear: timer => clearTimeout(timer) };
@@ -262,7 +261,7 @@ test("Files: hours with the app open and idle send a sleeping My Cloud nothing; 
     platform: process.platform, hostname: "Ash-PC", cloudOrigin: () => CLOUD, fetch: s.quiet.fetch, power: s.gate,
     trashItem: async () => {}, markDownloaded: async () => {}, watch: () => () => {}, freeBytes: () => 100 * 1024 ** 3, now: () => Date.now(),
   });
-  t.after(() => service.close());
+  t.after(() => { service.close(); rmSync(dir, { recursive: true, force: true }); }); // its state file closes first: Windows refuses to remove a folder holding an open file
   service.start();
   for (let at = 0; at < HOURS; at += 5_000) {
     t.mock.timers.tick(5_000);
@@ -295,7 +294,6 @@ test("saved servers: a Cloud of the person's own saved by hand is never looked a
 
 test("Files on a Cloud awake and in use goes on for hours while the Admin doesn't answer: its own answers and open long-poll vouch", async (t) => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "omb-files-quiet-")));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(join(dir, "home"), { recursive: true });
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: AT });
   const word = { state: "awake", since: AT - 600_000, sleeps: true };
@@ -314,7 +312,7 @@ test("Files on a Cloud awake and in use goes on for hours while the Admin doesn'
     platform: process.platform, hostname: "Ash-PC", cloudOrigin: () => CLOUD, fetch: quiet.fetch, power: gate,
     trashItem: async () => {}, markDownloaded: async () => {}, watch: () => () => {}, freeBytes: () => 100 * 1024 ** 3, now: () => Date.now(),
   });
-  t.after(() => service.close());
+  t.after(() => { service.close(); rmSync(dir, { recursive: true, force: true }); }); // its state file closes first: Windows refuses to remove a folder holding an open file
   // The Cloud answered a moment ago (the person is using it): Files starts on that proof.
   gate.answered();
   service.start();
