@@ -48,6 +48,7 @@
   "serverError.emailDraft.changed": "Este rascunho mudou no Gmail desde que você começou a editar, então nada foi salvo. O cartão agora mostra a versão mais recente: edite de novo.",
   "serverError.emailDraft.sendChanged": "Este rascunho mudou no Gmail desde que o cartão o mostrou, então nada foi enviado. O cartão agora mostra a versão mais recente: confira e tente de novo.",
   "serverError.emailDraft.unreadable": "O Gmail não informou o que este rascunho contém agora, então nada foi salvo. Tente de novo em alguns minutos.",
+  "serverError.emailDraft.sendTooLarge": "O rascunho é grande demais para conferir aqui. Nada foi enviado. Selecione “Abrir no Gmail” para conferir e enviar.",
   "serverError.emailDraft.sendUnreadable": "O Gmail não informou o que este rascunho contém agora, então nada foi enviado. Tente de novo em alguns minutos.",
   "serverError.emailDraft.sendUnknown": "O Gmail não respondeu ao envio, então o e-mail pode ter saído. Confira o Gmail antes de tentar de novo.",
   "serverError.emailDraft.htmlUnsendable": "Este rascunho tem corpo HTML, que o cartão não consegue comparar com a cópia do Gmail. Abra-o no Gmail para enviá-lo.",

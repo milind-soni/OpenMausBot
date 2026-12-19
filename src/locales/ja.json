@@ -10353,6 +10353,7 @@
   "serverError.emailDraft.changed": "編集を始めてから Gmail でこの下書きが変更されたため、何も保存されませんでした。カードには最新の版が表示されています。もう一度編集してください。",
   "serverError.emailDraft.sendChanged": "カードに表示されてから Gmail でこの下書きが変更されたため、何も送信されませんでした。カードには最新の版が表示されています。確認してもう一度お試しください。",
   "serverError.emailDraft.unreadable": "Gmail がこの下書きの現在の内容を返さなかったため、何も保存されませんでした。数分後にもう一度お試しください。",
+  "serverError.emailDraft.sendTooLarge": "この下書きはサイズが大きすぎるため、ここでは確認できません。何も送信されていません。「Gmail で開く」を選んで内容を確認し、送信してください。",
   "serverError.emailDraft.sendUnreadable": "Gmail がこの下書きの現在の内容を返さなかったため、何も送信されませんでした。数分後にもう一度お試しください。",
   "serverError.emailDraft.sendUnknown": "Gmail から送信の応答がなかったため、送信済みの可能性があります。もう一度試す前に Gmail を確認してください。",
   "serverError.emailDraft.htmlUnsendable": "この下書きの本文は HTML のため、カードで Gmail のコピーと照合できません。送信するには Gmail で開いてください。",

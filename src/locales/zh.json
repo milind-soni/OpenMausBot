@@ -41,6 +41,7 @@
   "serverError.emailDraft.changed": "你开始编辑后，这份草稿在 Gmail 中已更改，所以没有保存任何内容。卡片现在显示最新版本：请重新编辑。",
   "serverError.emailDraft.sendChanged": "卡片显示这份草稿后，它在 Gmail 中已更改，所以没有发送任何内容。卡片现在显示最新版本：请检查后再试。",
   "serverError.emailDraft.unreadable": "Gmail 没有说明这份草稿现在的内容，所以没有保存任何内容。请几分钟后再试。",
+  "serverError.emailDraft.sendTooLarge": "这封草稿太大，无法在这里核对。邮件未发送。请选择“在 Gmail 中打开”核对并发送。",
   "serverError.emailDraft.sendUnreadable": "Gmail 没有说明这份草稿现在的内容，所以没有发送任何内容。请几分钟后再试。",
   "serverError.emailDraft.sendUnknown": "Gmail 没有回应这次发送，邮件可能已经发出。请先查看 Gmail 再重试。",
   "serverError.emailDraft.htmlUnsendable": "这份草稿的正文是 HTML，卡片无法与 Gmail 中的副本核对。请在 Gmail 中打开它来发送。",

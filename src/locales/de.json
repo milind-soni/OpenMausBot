@@ -38,6 +38,7 @@
   "serverError.emailDraft.changed": "Dieser Entwurf wurde in Gmail geändert, seit du mit dem Bearbeiten angefangen hast, darum wurde nichts gespeichert. Die Karte zeigt jetzt die neueste Fassung: bearbeite sie noch einmal.",
   "serverError.emailDraft.sendChanged": "Dieser Entwurf wurde in Gmail geändert, seit die Karte ihn zeigt, darum wurde nichts gesendet. Die Karte zeigt jetzt die neueste Fassung: prüfe sie und versuch es noch einmal.",
   "serverError.emailDraft.unreadable": "Gmail hat nicht gesagt, was dieser Entwurf jetzt enthält, darum wurde nichts gespeichert. Versuch es in ein paar Minuten noch einmal.",
+  "serverError.emailDraft.sendTooLarge": "Dieser Entwurf ist zu groß, um ihn hier zu prüfen. Es wurde nichts gesendet. Wähle „In Gmail öffnen“, um ihn zu prüfen und zu senden.",
   "serverError.emailDraft.sendUnreadable": "Gmail hat nicht gesagt, was dieser Entwurf jetzt enthält, darum wurde nichts gesendet. Versuch es in ein paar Minuten noch einmal.",
   "serverError.emailDraft.sendUnknown": "Gmail hat auf das Senden nicht geantwortet, darum kann die E-Mail rausgegangen sein. Prüfe Gmail, bevor du es noch einmal versuchst.",
   "serverError.emailDraft.htmlUnsendable": "Dieser Entwurf hat einen HTML-Text, den die Karte nicht mit Gmail abgleichen kann. Öffne ihn in Gmail, um ihn zu senden.",

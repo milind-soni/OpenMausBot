@@ -10812,6 +10812,7 @@
   "serverError.emailDraft.changed": "Draf ini berubah di Gmail sejak Anda mulai mengedit, sehingga tidak ada yang disimpan. Kartu kini menampilkan versi terbaru: edit lagi.",
   "serverError.emailDraft.sendChanged": "Draf ini berubah di Gmail sejak kartu menampilkannya, sehingga tidak ada yang dikirim. Kartu kini menampilkan versi terbaru: periksa lalu coba lagi.",
   "serverError.emailDraft.unreadable": "Gmail tidak memberi tahu isi draf ini sekarang, sehingga tidak ada yang disimpan. Coba lagi dalam beberapa menit.",
+  "serverError.emailDraft.sendTooLarge": "Draf ini terlalu besar untuk diperiksa di sini. Tidak ada yang terkirim. Pilih “Buka di Gmail” untuk memeriksa dan mengirimnya.",
   "serverError.emailDraft.sendUnreadable": "Gmail tidak memberi tahu isi draf ini saat ini, sehingga tidak ada yang dikirim. Coba lagi dalam beberapa menit.",
   "serverError.emailDraft.sendUnknown": "Gmail tidak merespons pengiriman ini, jadi email mungkin sudah terkirim. Periksa Gmail sebelum mencoba lagi.",
   "serverError.emailDraft.htmlUnsendable": "Draf ini memiliki isi HTML, yang tidak dapat dicocokkan kartu dengan salinan di Gmail. Buka di Gmail untuk mengirimnya.",

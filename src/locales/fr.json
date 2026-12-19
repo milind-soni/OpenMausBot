@@ -43,6 +43,7 @@
   "serverError.emailDraft.changed": "Ce brouillon a changé dans Gmail depuis que vous avez commencé à le modifier, donc rien n'a été enregistré. La carte affiche maintenant la dernière version : modifiez-la à nouveau.",
   "serverError.emailDraft.sendChanged": "Ce brouillon a changé dans Gmail depuis que la carte l'a affiché, donc rien n'a été envoyé. La carte affiche maintenant la dernière version : vérifiez-la et réessayez.",
   "serverError.emailDraft.unreadable": "Gmail n'a pas indiqué ce que contient ce brouillon maintenant, donc rien n'a été enregistré. Réessayez dans quelques minutes.",
+  "serverError.emailDraft.sendTooLarge": "Ce brouillon est trop volumineux pour être vérifié ici. Rien n’a été envoyé. Choisissez « Ouvrir dans Gmail » pour le vérifier et l’envoyer.",
   "serverError.emailDraft.sendUnreadable": "Gmail n'a pas indiqué ce que contient ce brouillon maintenant, donc rien n'a été envoyé. Réessayez dans quelques minutes.",
   "serverError.emailDraft.sendUnknown": "Gmail n'a pas répondu à l'envoi, il est donc peut-être parti. Vérifiez Gmail avant de réessayer.",
   "serverError.emailDraft.htmlUnsendable": "Ce brouillon a un corps HTML, que la carte ne peut pas comparer à la copie de Gmail. Ouvrez-le dans Gmail pour l'envoyer.",

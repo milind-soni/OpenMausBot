@@ -1,4 +1,6 @@
 {
+  "chat.emailDraft.openInGmail": "باز کردن در Gmail",
+  "serverError.emailDraft.sendTooLarge": "این پیش‌نویس برای بررسی در اینجا خیلی بزرگ است. چیزی ارسال نشد. برای بررسی و ارسال، «باز کردن در Gmail» را انتخاب کنید.",
   "native.voice.missing": "دیکته متوقف شد. حالت پیشرفته را در تنظیمات فعال کنید. سپس در بخش صدا موتور تشخیص دیگری انتخاب کنید.",
   "settings.voice.external": "{engine} (پوشهٔ پیوندشده)",
   "planUsage.claudeExpired": "دسترسی به Claude منقضی شده است. Claude Code را باز کنید و مصرف را دوباره به‌روز کنید.",

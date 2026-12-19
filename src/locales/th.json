@@ -1,4 +1,6 @@
 {
+  "chat.emailDraft.openInGmail": "เปิดใน Gmail",
+  "serverError.emailDraft.sendTooLarge": "ฉบับร่างนี้ใหญ่เกินกว่าจะตรวจสอบที่นี่ ยังไม่ได้ส่งอีเมล เลือก “เปิดใน Gmail” เพื่อตรวจสอบและส่ง",
   "native.voice.missing": "หยุดการป้อนตามคำบอกแล้ว เปิดโหมดขั้นสูงในการตั้งค่า จากนั้นเปิดการตั้งค่าเสียงเพื่อเลือกตัวรู้จำอื่น",
   "settings.voice.external": "{engine} (โฟลเดอร์ที่เชื่อมโยง)",
   "chat.draftBlock.title": "ฉบับร่าง",

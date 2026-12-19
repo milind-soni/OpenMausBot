@@ -41,6 +41,7 @@
   "serverError.emailDraft.changed": "Questa bozza è cambiata in Gmail da quando hai iniziato a modificarla, quindi non è stato salvato nulla. La scheda ora mostra la versione più recente: modificala di nuovo.",
   "serverError.emailDraft.sendChanged": "Questa bozza è cambiata in Gmail da quando la scheda l'ha mostrata, quindi non è stato inviato nulla. La scheda ora mostra la versione più recente: controllala e riprova.",
   "serverError.emailDraft.unreadable": "Gmail non ha detto cosa contiene ora questa bozza, quindi non è stato salvato nulla. Riprova tra qualche minuto.",
+  "serverError.emailDraft.sendTooLarge": "La bozza è troppo grande per essere verificata qui. Non è stato inviato nulla. Seleziona «Apri in Gmail» per controllarla e inviarla.",
   "serverError.emailDraft.sendUnreadable": "Gmail non ha detto cosa contiene ora questa bozza, quindi non è stato inviato nulla. Riprova tra qualche minuto.",
   "serverError.emailDraft.sendUnknown": "Gmail non ha risposto all'invio, quindi potrebbe essere partita. Controlla Gmail prima di riprovare.",
   "serverError.emailDraft.htmlUnsendable": "Questa bozza ha un corpo HTML, che la scheda non può confrontare con la copia di Gmail. Aprila in Gmail per inviarla.",

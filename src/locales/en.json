@@ -11098,6 +11098,7 @@
   "serverError.emailDraft.changed": "This draft changed in Gmail since you started editing, so nothing was saved. The card now shows the latest version: edit it again.",
   "serverError.emailDraft.sendChanged": "This draft changed in Gmail since the card showed it, so nothing was sent. The card now shows the latest version: check it and try again.",
   "serverError.emailDraft.unreadable": "Gmail didn't say what this draft holds now, so nothing was saved. Try again in a few minutes.",
+  "serverError.emailDraft.sendTooLarge": "This draft is too large to check here. Nothing was sent. Choose “Open in Gmail” to review and send it.",
   "serverError.emailDraft.sendUnreadable": "Gmail didn't say what this draft holds now, so nothing was sent. Try again in a few minutes.",
   "serverError.emailDraft.sendUnknown": "Gmail did not answer the send, so it may have gone out. Check Gmail before trying again.",
   "serverError.emailDraft.htmlUnsendable": "This draft has an HTML body, which the card can't check against Gmail's copy. Open it in Gmail to send it.",
