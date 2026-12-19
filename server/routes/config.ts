@@ -164,9 +164,6 @@ const PHONE_MEDIA_FIELDS: Readonly<Record<string, ReadonlySet<string>>> = {
   videoGen: new Set(["provider", "model", "maxPerTurn", "dailyUsd"]),
 };
 
-/** True when `body` sets only which provider and model make images and clips and their caps. The keys, the custom address
- * and every other field stay closed (`provider` only as null, which puts Automatic back): a choice reaches only an address the computer already holds. Values go on to the
- * same schemas as the desktop's save. */
 function isPhoneHindsightPatch(body: unknown): boolean {
   if (typeof body !== "object" || body === null || Array.isArray(body)) return false;
   const keys = Object.keys(body);
@@ -177,6 +174,9 @@ function isPhoneHindsightPatch(body: unknown): boolean {
   return fields.length > 0 && fields.every(([name, value]) => (name === "enabled" && typeof value === "boolean") || (name === "key" && typeof value === "string"));
 }
 
+/** True when `body` sets only which provider and model make images and clips and their caps. The keys, the custom address
+ * and every other field stay closed (`provider` only as null, which puts Automatic back): a choice reaches only an address the computer already holds. Values go on to the
+ * same schemas as the desktop's save. */
 function isPhoneMediaPatch(body: unknown): boolean {
   if (typeof body !== "object" || body === null || Array.isArray(body)) return false;
   const groups = Object.entries(body);
@@ -229,7 +229,7 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
       const body = await readBody(req);
       const pairedDevice = fromPairedDevice(req, auth);
       if (pairedDevice && !isPhoneKeyPatch(body) && !isPhoneProfilePatch(body) && !isPhoneSwitchPatch(body) && !isPhoneMediaPatch(body) && !isPhoneHindsightPatch(body)) {
-        return json(res, 403, { error: "From a phone, only API keys, your profile photo, About me, privacy, optional features and the image and video models can be changed. Change other settings on your computer." });
+        return json(res, 403, { error: "From a phone, only API keys, your profile photo, About me, privacy, Hindsight, optional features and the image and video models can be changed. Change other settings on your computer." });
       }
       if (hostedModels && ["instances", "anthropic", "openai", "openrouter", "openaiCompat", "xai", "mistral", "minimax", "cerebras", "groq", "greenference", "modelgo", "meta", "opencodeGo"].some(key => Object.hasOwn(body, key))) return json(res, 403, { error: HOSTED_PROVIDER_SETTINGS_ERROR });
       const patch = parseConfigPatchForPerson(body);

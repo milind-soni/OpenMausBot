@@ -89,12 +89,13 @@ describe("a phone's PUT /api/config", () => {
 
   it("routes settings to the authenticated harness but keeps mixed credentials on the desktop", async () => {
     const { harness, put } = await companion(async () => ({ status: 403, body: { error: "only keys" } }));
-    for (const patch of [{ hindsight: { enabled: true } }, { hindsight: { key: "hsk_fixture" } }, { profile: { aboutMe: "Å" } }, { privacy: { usageData: false } }, { features: { threadTabs: true } }, { imageGen: { provider: null } }, { videoGen: { maxPerTurn: 1 } }]) {
+    const settings = [{ hindsight: { enabled: true } }, { hindsight: { key: "hsk_fixture" } }, { profile: { aboutMe: "Å" } }, { privacy: { usageData: false } }, { features: { threadTabs: true } }, { imageGen: { provider: null } }, { videoGen: { maxPerTurn: 1 } }];
+    for (const patch of settings) {
       expect((await put(JSON.stringify(patch, null, 2))).status).toBe(200);
       expect(harness.at(-1)?.body).toBe(JSON.stringify(patch));
     }
     expect((await put(JSON.stringify({ profile: {}, mistral: { key: "fixture" } }))).status).toBe(403);
-    expect(harness).toHaveLength(5);
+    expect(harness).toHaveLength(settings.length);
   });
 
   it("passes the desktop's refusal through", async () => {
