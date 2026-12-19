@@ -253,6 +253,11 @@ export class BotApiManager {
   /** The installation's credentials were revoked and it is on hold; its journal stays for `recover`. */
   onPlatformHeld?: (botId: string, id: string) => void;
 
+  /** The tenant of every installation in bot-api.json, held ones included (tenants are counted, platform/tenants.ts). */
+  platformTenants(): string[] {
+    return this.bots.flatMap(record => record.platform?.tenant ? [record.platform.tenant] : []);
+  }
+
   platform(botId: string) {
     const record = this.bots.find(candidate => candidate.botId === botId);
     return record?.actsAsOwner ? undefined : record?.platform;

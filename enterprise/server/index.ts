@@ -8,6 +8,7 @@ export interface RegisteredLayer {
   features: string[];
   expiresAt: string | null;
   seats?: number;
+  tenants?: number;
   plan?: string;
   sub?: string;
   server?: string;
@@ -29,10 +30,17 @@ export function register(options: { licenseKey: string | undefined; graceDays?: 
   return {
     customer: claims.customer, features: claims.features, expiresAt: claims.expires,
     ...(claims.seats !== undefined ? { seats: claims.seats } : {}),
+    ...(claims.tenants !== undefined ? { tenants: claims.tenants } : {}),
     ...(claims.plan !== undefined ? { plan: claims.plan } : {}),
     ...(claims.sub !== undefined ? { sub: claims.sub } : {}),
     ...(claims.server !== undefined ? { server: claims.server } : {}),
     issued: claims.issued,
     ...(claims.iat !== undefined ? { iat: claims.iat } : {}),
   };
+}
+
+/** How many tenants a licence in force allows: its `tenants` claim, and nothing beyond core's one without it. Core asks
+ * only while the licence works (grace included); the count and the refusal are core's (server/license-tenants.ts). */
+export function allowedTenants(layer: Pick<RegisteredLayer, "tenants">): number | null {
+  return layer.tenants !== undefined && Number.isSafeInteger(layer.tenants) && layer.tenants >= 1 ? layer.tenants : null;
 }

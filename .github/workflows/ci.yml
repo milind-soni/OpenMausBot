@@ -496,7 +496,7 @@ jobs:
       - name: Delete the enterprise folder
         run: rm -rf enterprise
       - run: pnpm typecheck
-      - run: pnpm exec vitest run server/enterprise.test.ts server/brand.test.ts
+      - run: pnpm exec vitest run server/enterprise.test.ts server/brand.test.ts server/license-tenants.test.ts
       - name: The server boots and reports the open-source edition
         run: |
           mkdir -p /tmp/omb-foss/home

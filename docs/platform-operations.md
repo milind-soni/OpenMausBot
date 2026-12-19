@@ -65,3 +65,7 @@ A workspace moved or restored without `platform-v1/runs.db` keeps its installati
 ## Installations on hold
 
 When the teammate who provisioned an installation, or who made the bot's Bot API key, leaves, OMB revokes the installation's credentials and puts it on the same hold a restore leaves. On an installation without a tenant, **New key** and **Acts as me** on the bot's Bot API card do the same. The history, including executing steps, is kept. Only `recover` lifts the hold; `rotate` and `disable` are refused until then.
+
+## Tenants and the licence
+
+One tenant is free. A second tenant needs a licence key that allows more, and the SDK plan's licence allows 25. A tenant counts while it has an installation on the server, on hold or not; installations without a tenant never count. At the limit, `enable` for a new tenant answers 409 with `tenant_licence_required` (one tenant without a licence) or `tenant_limit` (the licence's tenants are in use), with `limit` and `used`; the SDK throws `TenantLimitError`. Tenants already on the server keep working at or over the limit, also after the licence lapses or is renewed with fewer tenants, and after a restore. Disabling or deleting a tenant's last installation frees its place. `GET /api/license` reports `tenants` and `tenantsUsed`.

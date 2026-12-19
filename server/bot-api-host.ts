@@ -10,6 +10,7 @@
 import { z } from "zod";
 import { DATA_DIR } from "./config.ts";
 import { createPlatformHost } from "./platform/host.ts";
+import { registerTenantSources } from "./license-tenants.ts";
 import { PlatformError, refuse } from "./platform/actions.ts";
 import { dirname, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
@@ -379,6 +380,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
       await deps.stopPlatformTurn(botId, thread);
     },
   });
+  registerTenantSources({ held: platform.tenants });
   deps.store.onChange(change => {
     if (change.type === "bot.deleted") manager.removeForBot(change.botId);
   });
@@ -540,7 +542,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
           const endpoint = deps.hooksBaseUrl().replace(/\/+$/, "") + "/hooks/platform/v1/" + botId;
           return answer(res, 200, { ...result, endpoint });
         } catch (error) {
-          return answer(res, statusOf(error), { error: error instanceof PlatformError ? error.message : "platform_unavailable" });
+          return answer(res, statusOf(error), error instanceof PlatformError ? { error: error.message, ...error.detail } : { error: "platform_unavailable" });
         }
       }
       if (manager.platform(botId)?.tenant) {
