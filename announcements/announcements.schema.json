@@ -496,7 +496,7 @@
               },
               "languages": {
                 "minItems": 1,
-                "maxItems": 20,
+                "maxItems": 21,
                 "type": "array",
                 "items": {
                   "type": "string",
