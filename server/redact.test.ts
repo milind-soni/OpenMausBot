@@ -1,7 +1,7 @@
 // The exact shapes the drivers write (ACP `env: [{name,value}]` and claude's mcpServers object), so a shape change breaks the test, not the secret.
 import { describe, expect, it } from "vitest";
 
-import { holdsCredential } from "../shared/redact.ts";
+import { holdsCredential, redactSecretsInPrefix } from "../shared/redact.ts";
 import { addHeldSecretScrubber, HELD_SECRET_MASK, heldSecretSources, redactSecrets, scrubHeldSecrets, setHeldSecretMates } from "./redact.ts";
 import { baseBotId } from "./audience.ts";
 import { HeldSecrets } from "./vault-store.ts";
@@ -399,6 +399,39 @@ describe("scrubHeldSecrets with a custom word that overlaps another sign-in's cr
   it("still masks the word where no credential holds it", () => {
     withScrubbers([OVERLAP], () => {
       expect(scrubHeldSecrets(`note ${OVERLAP} and ${TOKEN}`)).toBe(`note ${HELD_SECRET_MASK} and [redacted]`);
+    });
+  });
+});
+
+describe("a custom word that overlaps a token the built-in patterns mask", () => {
+  // The word sits inside the key, so masking it first would split the key before its pattern could see it whole.
+  const KEY = `sk-${"abcdefghijklmnop"}-0123456789ABCDEF`;
+  const WORD = "mnop-0123456789AB";
+  const withWord = (check: () => void) => {
+    const removeVault = new HeldSecrets({ version: 0, secretValuesFor: () => [], wordValuesFor: () => [WORD] }).attach();
+    try { check(); } finally { removeVault(); }
+  };
+
+  it("masks the whole key in text", () => {
+    withWord(() => {
+      const out = redactSecretsInText(`key ${KEY} sent`);
+      expect(out).not.toContain("sk-abcdefghijkl");
+      expect(out).not.toContain("CDEF");
+    });
+  });
+
+  it("masks the whole key in a text prefix", () => {
+    withWord(() => {
+      const out = redactSecretsInPrefix(`key ${KEY} sent`);
+      expect(out).not.toContain("sk-abcdefghijkl");
+      expect(out).not.toContain("CDEF");
+    });
+  });
+
+  it("still masks the word where no pattern covers it", () => {
+    withWord(() => {
+      expect(redactSecretsInText(`note ${WORD} only`)).toBe(`note ${HELD_SECRET_MASK} only`);
+      expect(redactSecretsInPrefix(`note ${WORD} only`)).toBe(`note ${HELD_SECRET_MASK} only`);
     });
   });
 });
