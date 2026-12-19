@@ -324,7 +324,7 @@ import { Handoffs, isContextMessage, recordHanded, renderUnseen, sessionStart, w
 import { conversationImage, extractContinuationImages, extractReplayImages, extractTurnImages, nativeClips, turnMedia, videoFramesWithin } from "./turn-images.ts";
 import { callTitleExcerpt } from "./thread-title.ts";
 import { generateThreadTitle } from "./thread-title-generate.ts"; import { createAutomaticThreadTitles, type ThreadTitleGate } from "./host/thread-titles.ts"; import { createHandedThreadTitle } from "./host/handed-thread-title.ts"; import { handedMainThread, postHandedLine, writeHandedLine, type HandedLineDeps } from "./host/handed-line.ts";
-import { engineCommandCpuMs, engineProcessExited, engineProcessGone, ENGINE_EXIT_STALL_MS, stallLimitMs, stallNotice, TurnWatchdog } from "./turn-watchdog.ts"; import { createIdleThreads } from "./host/idle-threads.ts"; import { createDispatchClaims } from "./host/dispatch-claims.ts"; import { busyThreads } from "./thread-lookup.ts";
+import { engineCommandCpuMs, engineProcessExited, engineProcessGone, ENGINE_EXIT_STALL_MS, stallLimitMs, stallNotice, TurnWatchdog } from "./turn-watchdog.ts"; import { createIdleThreads } from "./host/idle-threads.ts"; import { createDispatchClaims, type DirectTurnDispatchClaim, DirectTurnSetupCancelled, ComputerWaitParked } from "./host/dispatch-claims.ts"; import { busyThreads } from "./thread-lookup.ts";
 import { TurnResources, type TurnOwner } from "./turn-resources.ts";
 import { createPhoneHold } from "./phone-screen/hold.ts"; import { createPhoneGate } from "./routes/phone-gate.ts";
 import { endHoldUnlessOn, usbPhoneOffered, usbPhoneTakeoverEnabled } from "./phone-screen/flag.ts"; import { dataPrompts } from "./data-prompt.ts";
@@ -1828,24 +1828,6 @@ function hooksIntegration(botId: string, threadId: string, generation: string): 
   return { url: `http://127.0.0.1:${PORT}`, token };
 }
 
-type DirectTurnDispatchClaim = {
-  id: string;
-  botId: string;
-  threadId: string;
-  phase: "setup" | "dispatching";
-  /** The engine this turn selected, recorded at claim time so setup counts as using it before dispatch. */
-  instanceId?: string;
-};
-class DirectTurnSetupCancelled extends Error {}
-class ComputerWaitParked extends Error {
-  readonly resource: string;
-  readonly generation: string;
-  constructor(message: string, resource: string, generation: string) {
-    super(message);
-    this.resource = resource;
-    this.generation = generation;
-  }
-}
 function clearFailedAutoPin(botId: string, threadId: string, place: Surface): boolean {
   const pinned = store.taskByThread(botId, threadId);
   if (pinned?.surface !== place || pinned.surfaceSource !== "auto") return false;
