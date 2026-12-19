@@ -383,6 +383,13 @@ describe("a person and the bot sharing one browser", () => {
     expect(refused.isError).toBe(true);
     expect(text(refused)).toContain("agent_browser_eval is refused here for now");
   });
+
+  it("refuses a room preview while a fill_login hold is active", async () => {
+    const { service, call, target } = setup();
+    await call("agent_browser_open", { url: "https://example.com/form" });
+    await service.withSecretInput(target, async () => ({ ok: true, text: "filled", held: { url: "https://example.com/form", ms: 60_000 } }));
+    await expect(service.previewFrame("bot-a", "room")).rejects.toThrow("A filled secret may still be on the page.");
+  });
 });
 
 describe("a call the browser never answers", () => {

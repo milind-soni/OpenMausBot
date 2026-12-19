@@ -365,7 +365,7 @@ export class RuntimeRouter {
 
   previewFrame<T>(session: string, capture: () => Promise<T>, spec: { command: string; args?: readonly string[] }, audience?: "room"): Promise<T | { png: string; format: "jpeg" }> {
     if (extensionTarget(session, spec)) return Promise.reject(new Error("The person's Chrome has no preview here."));
-    return chromeTarget(session, spec) ? this.#chrome.service.previewFrame(session) : this.#old.previewFrame(session, capture, audience);
+    return chromeTarget(session, spec) ? this.#chrome.service.previewFrame(session, audience) : this.#old.previewFrame(session, capture, audience);
   }
 
   withSecretInput<T extends { ok: boolean; text: string; held?: { url: string; ms: number } }>(session: string, spec: Spec, fn: () => Promise<T>, ctx?: StepContext): Promise<T> {

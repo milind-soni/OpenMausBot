@@ -734,7 +734,7 @@ export class BrowserService {
   // Preview frames and fill_login.
 
   /** Never starts a browser, and never while a bot call, a person or a filled secret is on it. */
-  async previewFrame(session: string): Promise<{ png: string; format: "jpeg" }> {
+  async previewFrame(session: string, audience?: "room"): Promise<{ png: string; format: "jpeg" }> {
     const profile = this.#bySession(session);
     const tab = profile?.run ? profile.active() : null;
     if (!profile || !tab) throw new Error("the browser has no open page to picture");
@@ -744,9 +744,13 @@ export class BrowserService {
     if (tab.page.dialogs.pending) throw new Error("a dialog is open on the page");
     return profile.control.agent(tab, async () => {
       if (tab.page.dialogs.pending) throw new Error("a dialog is open on the page");
-      if (await tab.page.secrets.present(tab.page.frames)) throw new Error("a filled secret is on the page");
-      const shot = await profile.hub.paused(tab, () => tab.page.screenshot({ format: "jpeg", quality: 80 }));
-      return { png: shot.data.toString("base64"), format: "jpeg" as const };
+      const capture = async () => {
+        if (await tab.page.secrets.present(tab.page.frames)) throw new Error("a filled secret is on the page");
+        const shot = await profile.hub.paused(tab, () => tab.page.screenshot({ format: "jpeg", quality: 80 }));
+        return { png: shot.data.toString("base64"), format: "jpeg" as const };
+      };
+      // fill_login types without arming page.secrets, so room viewers also wait out its hold.
+      return audience === "room" ? this.#holds.roomFrame(profile.session, capture) : capture();
     });
   }
 
