@@ -34,6 +34,7 @@ import { returnMenuFocus, useMenuPress } from "./menu-press";
 import { MENU_LABEL, MENU_ROW, MENU_TRAILING } from "./menu-recipe";
 import { modelMenuKey, modelMenuPointerMove } from "./model-menu-keys";
 import { effortLabel, SIMPLE_POPOVER_WIDTH } from "./ModelPicker";
+import { variantLabel } from "./model-picker-reasoning";
 import { ClaudeAccountSelect, FollowBotModelRow, ModelEngineRail, ModelRow, ModelSearch } from "./ModelPickerFull";
 import { SimpleModelTrigger } from "./ModelPickerTrigger";
 import { InstanceProviderMark } from "./ProviderIcons";
@@ -139,7 +140,21 @@ function PlacedModelPicker({ bot, where, engines, quiet }: { bot: Bot; where: Wh
     const { effort: _effort, ...model } = selection;
     write(effort ? { ...model, effort } : model);
   };
-  const thinking: SimpleThinking | null = levels.length > 0 ? { levels, current: selection.effort, onPick: writeEffort, onReset: () => writeEffort(undefined) } : null;
+  const variantOptions = active?.capabilities?.modelVariants
+    ? active.models.options.find((option) => option.id === selection.model)?.variants ?? []
+    : [];
+  const writeVariant = (variant: string | undefined) => {
+    const { effort: _effort, variant: _variant, ...model } = selection;
+    write(variant !== undefined ? { ...model, variant } : model);
+  };
+  const thinking: SimpleThinking | null = variantOptions.length ? {
+    variants: variantOptions.map((option) => ({ id: option.id, label: variantLabel(option, active?.driverKind) })),
+    current: selection.variant,
+    hint: selection.variant === undefined ? t("model.variant.none")
+      : !variantOptions.some((option) => option.id === selection.variant) ? t("model.variant.unverifiedChoice", { variant: selection.variant })
+      : undefined,
+    onPick: writeVariant, onReset: () => writeVariant(undefined),
+  } : levels.length > 0 ? { levels, current: selection.effort, onPick: writeEffort, onReset: () => writeEffort(undefined) } : null;
 
   const name = modelName(active, selection.model, selection.variant);
   const summary = `${active ? `${engineDisplayName(active)} · ` : ""}${name}${selection.effort ? ` · ${effortLabel(selection.effort)}` : ""}`;
@@ -222,6 +237,16 @@ function PlacedModelPicker({ bot, where, engines, quiet }: { bot: Bot; where: Wh
                 onChange={(event) => writeEffort(levels.find((level) => level === event.target.value))}>
                 <option value="">{t("model.effort.default")}</option>
                 {levels.map((level) => <option key={level} value={level}>{effortLabel(level)}</option>)}
+              </Select>
+            </label>
+          )}
+          {variantOptions.length > 0 && (
+            <label className="flex shrink-0 items-center justify-between gap-3 border-t-[0.5px] border-ink/10 px-3.5 py-[5px]">
+              <span className="text-[13px] leading-[18px] text-ink">{t("model.simple.reasoning")}</span>
+              <Select size="sm" variant="quiet" className="max-w-[65%]" aria-label={t("model.variant.label")} value={selection.variant ?? ""}
+                onChange={(event) => writeVariant(variantOptions.find((option) => option.id === event.target.value)?.id)}>
+                <option value="">{t("model.variant.session")}</option>
+                {variantOptions.map((option) => <option key={option.id} value={option.id}>{variantLabel(option, active?.driverKind)}</option>)}
               </Select>
             </label>
           )}
