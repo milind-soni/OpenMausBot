@@ -61,6 +61,18 @@ The contract tests use the repository's fake ACP CLI and disposable folders. The
 
 The following is a one-time author qualification against OMP 18.13.1, not a checked-in repeatable native fixture: with isolated homes and keyless synthetic providers, ACP initialization and authentication, model and thinking selection, a 2,000-model catalog, discovery-session isolation, a streamed turn through the production driver, and a second turn after recreating that driver with the same native session. The loopback provider received both turns and the resumed request contained the first turn's history. These checks do not prove a real provider account, a paid turn, native Windows behavior or packaged desktop integration.
 
+## A0 Lite (Agent Zero Lite)
+
+Install with `curl -LsSf https://a0lite.agent-zero.ai/install.sh | sh` or `pip install a0lite` (Python 3.12 or newer), then run `a0lite` once and choose a provider and model with `/provider` and `/model`. OpenMausBot launches `a0lite acp`, reads the model A0 Lite reports from session/new's `model` config option, selects a picked `<provider>/<model id>` through session/set_config_option, and resumes each thread's A0 Lite session with session/resume (A0 Lite does not offer session/load). A0 Lite has no `--version`, so the snapshot reads the first line of `a0lite info`.
+
+```sh
+pnpm exec vitest run server/drivers/acp/a0lite.test.ts server/runtime/capabilities.test.ts server/drivers/tool-scope-coverage.test.ts server/built-in-instances.test.ts src/lib/analytics-allowlist.test.ts server/engine-memory.test.ts server/bot-box/env.test.ts
+```
+
+The contract tests use the repository's fake ACP CLI and disposable folders. They cover fleet registration, model discovery with A0 Lite's own default first, session/resume, model selection, the `a0lite info` version read, the missing-model error, a prompt starting with `/`, and the Agent Zero key reaching only A0 Lite's own box.
+
+The following is a one-time author qualification against a0lite 0.16.0 on Linux, not a checked-in repeatable native fixture: initialize answers protocolVersion 1, `loadSession: false`, `sessionCapabilities.resume` and no auth methods; session/new answers a `model` config option whose only choice is the model in use (empty when none is set); session/prompt with no model fails with -32603 "No model is set. Run /model to choose one."; session/set_config_option takes `openrouter/<id>` and refuses an unknown provider. Each session/new, including model discovery's, leaves a chat in A0 Lite's history (`~/.a0lite/chats`). These checks do not prove a real provider account, a paid turn or packaged desktop integration.
+
 ## Mistral Vibe
 
 Install `vibe-acp` from `mistral.ai/vibe/install.sh` (the vendor's `mistral-vibe` package through uv), from [github.com/mistralai/mistral-vibe/releases](https://github.com/mistralai/mistral-vibe/releases), or through the app's install pin (`mistral-vibe-release.ts`), then either run a first `vibe` session once so the browser sign-in saves `$VIBE_HOME/whoami_cache.json`, or let the workspace Mistral key from Settings → AI → Other services reach the CLI as `MISTRAL_API_KEY`. OpenMausBot launches `vibe-acp` (ACP by default, no extra arguments), picks the `browser-auth` method when the sign-in gate fires — the CLI opens the browser itself and the authenticate request blocks until the person finishes — and selects models through session/new's `model` config option. Model refresh runs in a temporary working directory and never sends a prompt, so it leaves no record in the person's Vibe history, and threads resume their native Vibe sessions.

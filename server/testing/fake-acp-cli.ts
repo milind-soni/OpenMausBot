@@ -50,6 +50,7 @@
 //   FAKE_ACP_LAUNCH_COUNT_FILE  process counter incremented at startup
 //   FAKE_DROID_HELP  file `exec --help` prints (the droid model catalog); without it, nothing
 //   FAKE_ACP_VERSION  what `--version` prints (default "fake-acp 1.0.0"); a CLI the driver checks the shape of needs its own
+//   FAKE_ACP_INFO  what `info` prints (A0 Lite's version read); without it, `info` is not answered
 //   FAKE_ACP_PROMPT_STDERR  a line written to stderr when a prompt arrives; FAKE_ACP_PROMPT_STDERR_THEN=hang leaves it open
 //   FAKE_ACP_RPC_DUMP  this process's method list, rewritten after every request
 //   FAKE_ACP_RPC_APPEND_FILE  one {"pid","method","cwd"} line appended per request
@@ -471,6 +472,11 @@ if (process.env.FAKE_ACP_LAUNCH_COUNT_FILE) {
 }
 if (argv.includes("--version")) {
   console.log(process.env.FAKE_ACP_VERSION ?? "fake-acp 1.0.0");
+  process.exit(0);
+}
+// A0 Lite has no --version: `a0lite info` names its version on its first line.
+if (argv[0] === "info" && process.env.FAKE_ACP_INFO !== undefined) {
+  console.log(process.env.FAKE_ACP_INFO);
   process.exit(0);
 }
 const gatewayPidFile = process.env.FAKE_ACP_GATEWAY_PID_FILE;

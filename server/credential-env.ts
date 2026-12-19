@@ -111,6 +111,7 @@ export const PROVIDER_CREDENTIAL_ENV = [
   "CURSOR_API_KEY",
   "CURSOR_AUTH_TOKEN",
   "QODER_PERSONAL_ACCESS_TOKEN",
+  "A0_API_KEY",
 ] as const;
 
 /** Provider keys OpenCode reads from its environment (with ANTHROPIC_API_KEY set it lists Anthropic's models). */

@@ -49,7 +49,7 @@ export const BOX_ENV_PREFIXES: readonly string[] = [
   "LC_", "OPENMAUSBOT_", "NPM_CONFIG_", "npm_config_",
   "ANTHROPIC_", "CLAUDE_", "CODEX_", "OPENAI_", "OPENCODE_", "OPENROUTER_", "GEMINI_", "GOOGLE_", "GROK_", "XAI_",
   "MISTRAL_", "CEREBRAS_", "GROQ_", "GREENFERENCE_", "MODELGO_", "META_", "MINIMAX_", "KIMI_", "MOONSHOT_", "CURSOR_", "FACTORY_", "CLINE_", "HERMES_",
-  "QODER_", "MUSE_", "PI_", "DWEB_", "UNSLOTH_", "FAKE_CLAUDE_", "MCP_", "ANTIGRAVITY_", "AGY_",
+  "QODER_", "MUSE_", "PI_", "DWEB_", "UNSLOTH_", "FAKE_CLAUDE_", "MCP_", "ANTIGRAVITY_", "AGY_", "A0LITE_",
 ];
 
 /** Never, whatever the allow-list says: the control plane's settings and secrets, and the server's own placement. The
@@ -63,8 +63,8 @@ export const BOX_ENV_NEVER: ReadonlySet<string> = new Set([
 export const BOX_ENV_NEVER_PREFIXES: readonly string[] = ["OMB_CLOUD_"];
 
 /** Inherited keys an engine prefix admits, but which belong to that one engine: they pass only into a spawn that lists
- * them in `allow` (its driver's credentialEnv), so a boxed Codex never gets Qoder's token. */
-export const BOX_ENV_OWN_ENGINE_ONLY: ReadonlySet<string> = new Set(["QODER_PERSONAL_ACCESS_TOKEN"]);
+ * them in `allow` (its driver's credentialEnv), so a boxed Codex never gets Qoder's token or A0 Lite's Agent Zero key. */
+export const BOX_ENV_OWN_ENGINE_ONLY: ReadonlySet<string> = new Set(["QODER_PERSONAL_ACCESS_TOKEN", "A0_API_KEY"]);
 
 
 /** `allow` is what one spawn vouches for: the keys the person saved for its engine, under whatever name that engine reads
