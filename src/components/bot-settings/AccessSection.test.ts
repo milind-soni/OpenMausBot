@@ -213,7 +213,7 @@ describe("AccessSection always-allowed list", () => {
     expect(markup).toContain("Multi execute tool");
     expect(markup).toContain("composio · OpenRouter");
     expect(markup).toContain(key);
-    expect(markup).toContain('aria-label="Remove Multi execute tool (composio · OpenRouter, 486d62ab) from always allowed"');
+    expect(markup).toContain('aria-label="Remove Multi execute tool (composio · OpenRouter, COMPOSIO_MULTI_EXECUTE_TOOL, 486d62ab) from always allowed"');
   });
 });
 
