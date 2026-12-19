@@ -1,31 +1,31 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
-  close as fsClose,
-  closeSync,
-  constants,
   createReadStream,
-  fstatSync,
   linkSync,
   lstatSync,
   mkdirSync,
-  open as fsOpen,
-  openSync,
-  read as fsRead,
-  readFileSync,
   readdirSync,
-  realpathSync,
   rmSync,
   statSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { link, lstat, open, realpath, unlink } from "node:fs/promises";
+import { link, lstat, open, unlink } from "node:fs/promises";
 import type { ReadStream } from "node:fs";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { FILE_MAX_BYTES, PREVIEW_MAX_BYTES } from "../shared/upload-limits.ts";
 import { DATA_DIR } from "./config.ts";
 import { userErrorThrown } from "./user-errors.ts";
 import { dropKeptOriginals, dropOrphanKeptOriginals, keepUploadedOriginal, keptOriginalsBytes } from "./attachment-originals.ts";
+import {
+  attachmentStreamOptions,
+  digestContainedFile,
+  isContainedRegularFile,
+  readContainedBytes,
+  readContainedBytesSync,
+  resolveContainedAttachment,
+  resolveContainedAttachmentSync,
+} from "./attachment-containment.ts";
 import { boxUploadsDir } from "./bot-box/plan.ts";
 
 export { FILE_MAX_BYTES, PREVIEW_MAX_BYTES } from "../shared/upload-limits.ts";
@@ -514,7 +514,9 @@ export async function saveFile(
         bytes += chunk.byteLength;
       }
       if (bytes === 0) throw statusError(400, "empty file");
-      if (statSync(existing).size !== bytes || await digestFile(existing) !== incomingHash.digest("hex")) {
+      const existingFile = await digestContainedFile(ATTACHMENTS_DIR, existing);
+      if (!existingFile) throw statusError(409, "attachment target exists and is not a regular file");
+      if (existingFile.size !== bytes || existingFile.sha256 !== incomingHash.digest("hex")) {
         throw statusError(409, "uploadId was already used for different file bytes");
       }
       return { path: existing, name, mime: normalized, bytes };
@@ -560,7 +562,9 @@ export async function saveFile(
         await unlink(partialPath);
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-        if (statSync(path).size !== bytes || await digestFile(path) !== await digestFile(partialPath)) {
+        const existingFile = await digestContainedFile(ATTACHMENTS_DIR, path);
+        if (!existingFile) throw statusError(409, "attachment target exists and is not a regular file");
+        if (existingFile.size !== bytes || existingFile.sha256 !== await digestFile(partialPath)) {
           throw statusError(409, "uploadId was already used for different file bytes");
         }
         await unlink(partialPath);
@@ -673,7 +677,8 @@ export function saveImage(bytes: Buffer, mime: string, requestedUploadId?: strin
   ensureAttachmentsDir();
   const existing = uploadId ? committedPathForUpload(uploadId, ext) : null;
   if (existing) {
-    const saved = readFileSync(existing);
+    const saved = readContainedBytesSync(ATTACHMENTS_DIR, existing);
+    if (!saved) throw statusError(409, "attachment target exists and is not a regular file");
     if (!saved.equals(bytes)) {
       throw statusError(409, "uploadId was already used for different image bytes");
     }
@@ -695,7 +700,8 @@ export function saveImage(bytes: Buffer, mime: string, requestedUploadId?: strin
       addCommittedBytes(bytes.byteLength);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      const saved = readFileSync(path);
+      const saved = readContainedBytesSync(ATTACHMENTS_DIR, path);
+      if (!saved) throw statusError(409, "attachment target exists and is not a regular file");
       if (!saved.equals(bytes)) {
         throw statusError(409, "uploadId was already used for different image bytes");
       }
@@ -750,7 +756,8 @@ export function saveAudio(bytes: Buffer, mime: string): SavedAttachment {
       addCommittedBytes(bytes.byteLength);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      const saved = readFileSync(path);
+      const saved = readContainedBytesSync(ATTACHMENTS_DIR, path);
+      if (!saved) throw statusError(409, "attachment target exists and is not a regular file");
       if (!saved.equals(bytes)) {
         throw Object.assign(new Error("audio destination already exists with different bytes"), { status: 409 });
       }
@@ -784,78 +791,9 @@ export async function saveImageUpload(
   });
 }
 
-const ATTACHMENT_READ_FLAGS = constants.O_RDONLY
-  | (typeof constants.O_NOFOLLOW === "number" ? constants.O_NOFOLLOW : 0)
-  | (typeof constants.O_NONBLOCK === "number" ? constants.O_NONBLOCK : 0);
-
-interface ContainedAttachment {
-  size: number;
-  dev: number;
-  ino: number;
-}
-
-function resolveContainedAttachmentSync(path: string): ContainedAttachment | null {
-  try {
-    const entry = lstatSync(path);
-    if (!entry.isFile()) return null;
-    const [realDir, realTarget] = [realpathSync(ATTACHMENTS_DIR), realpathSync(path)];
-    if (dirname(realTarget) !== realDir) return null;
-    return { size: entry.size, dev: entry.dev, ino: entry.ino };
-  } catch {
-    return null;
-  }
-}
-
-async function resolveContainedAttachment(path: string): Promise<ContainedAttachment | null> {
-  try {
-    const entry = await lstat(path);
-    if (!entry.isFile()) return null;
-    const [realDir, realTarget] = await Promise.all([realpath(ATTACHMENTS_DIR), realpath(path)]);
-    if (dirname(realTarget) !== realDir) return null;
-    return { size: entry.size, dev: entry.dev, ino: entry.ino };
-  } catch {
-    return null;
-  }
-}
-
-function attachmentStreamOptions(
-  expected: ContainedAttachment,
-  start?: number,
-  end?: number,
-): Parameters<typeof createReadStream>[1] {
-  return {
-    ...(start !== undefined ? { start, end } : {}),
-    fs: {
-      open(target, _flags, mode, cb) {
-        fsOpen(String(target), ATTACHMENT_READ_FLAGS, mode ?? 0o600, (openError, fd) => {
-          if (openError) return cb(openError);
-          try {
-            const entry = lstatSync(String(target));
-            const opened = fstatSync(fd);
-            if (!entry.isFile() || !opened.isFile() || opened.dev !== expected.dev || opened.ino !== expected.ino) {
-              try { closeSync(fd); } catch {}
-              return cb(new Error("attachment changed or is not a regular file"));
-            }
-            if (dirname(realpathSync(String(target))) !== realpathSync(ATTACHMENTS_DIR)) {
-              try { closeSync(fd); } catch {}
-              return cb(new Error("attachment resolved outside attachments directory"));
-            }
-          } catch (checkError) {
-            try { closeSync(fd); } catch {}
-            return cb(checkError as Error);
-          }
-          cb(null, fd);
-        });
-      },
-      read: fsRead,
-      close: fsClose,
-    },
-  };
-}
-
 export function attachmentExists(name: string): boolean {
   if (!/^[A-Za-z0-9-]+\.(png|jpg|gif|webp)$/.test(name)) return false;
-  return resolveContainedAttachmentSync(join(ATTACHMENTS_DIR, name)) !== null;
+  return resolveContainedAttachmentSync(ATTACHMENTS_DIR, join(ATTACHMENTS_DIR, name)) !== null;
 }
 
 function attachmentPath(name: string): string | null {
@@ -867,59 +805,40 @@ function attachmentPath(name: string): string | null {
 export async function attachmentExistsAsync(name: string): Promise<boolean> {
   const path = attachmentPath(name);
   if (!path) return false;
-  return (await resolveContainedAttachment(path)) !== null;
+  return (await resolveContainedAttachment(ATTACHMENTS_DIR, path)) !== null;
+}
+
+/** True when `name` is a bare filename pointing to a regular file directly inside ATTACHMENTS_DIR. */
+export async function hasContainedAttachment(name: string): Promise<boolean> {
+  return isContainedRegularFile(ATTACHMENTS_DIR, name);
 }
 
 /** Only a bare filename inside ATTACHMENTS_DIR resolves: the route must never become a file server for the data dir. */
 export function readAttachment(name: string): { bytes: Buffer; mime: string } | null {
   const path = attachmentPath(name);
   if (!path) return null;
-  const entry = resolveContainedAttachmentSync(path);
-  if (!entry) return null;
-  let fd: number | undefined;
-  try {
-    fd = openSync(path, ATTACHMENT_READ_FLAGS);
-    const opened = fstatSync(fd);
-    if (!opened.isFile() || opened.dev !== entry.dev || opened.ino !== entry.ino) return null;
-    return { bytes: readFileSync(fd), mime: mimeForExt(extname(path)) };
-  } catch {
-    return null;
-  } finally {
-    if (fd !== undefined) {
-      try { closeSync(fd); } catch {}
-    }
-  }
+  const bytes = readContainedBytesSync(ATTACHMENTS_DIR, path);
+  return bytes ? { bytes, mime: mimeForExt(extname(path)) } : null;
 }
 
 /** Async variant for HTTP handlers so attachment downloads do not block the event loop. */
 export async function readAttachmentAsync(name: string): Promise<{ bytes: Buffer; mime: string } | null> {
   const path = attachmentPath(name);
   if (!path) return null;
-  const entry = await resolveContainedAttachment(path);
-  if (!entry) return null;
-  let handle: Awaited<ReturnType<typeof open>> | undefined;
-  try {
-    handle = await open(path, ATTACHMENT_READ_FLAGS);
-    const opened = await handle.stat();
-    if (!opened.isFile() || opened.dev !== entry.dev || opened.ino !== entry.ino) return null;
-    return { bytes: await handle.readFile(), mime: mimeForExt(extname(path)) };
-  } catch {
-    return null;
-  } finally {
-    await handle?.close().catch(() => undefined);
-  }
+  const bytes = await readContainedBytes(ATTACHMENTS_DIR, path);
+  return bytes ? { bytes, mime: mimeForExt(extname(path)) } : null;
 }
 
 /** A stored file as a stream, for downloads: the whole file's bytes never sit in memory at once. */
 export function openAttachment(name: string): { size: number; mime: string; stream(start?: number, end?: number): ReadStream } | null {
   const path = attachmentPath(name);
   if (!path) return null;
-  const entry = resolveContainedAttachmentSync(path);
+  const entry = resolveContainedAttachmentSync(ATTACHMENTS_DIR, path);
   if (!entry) return null;
   return {
     size: entry.size,
     mime: mimeForExt(extname(path)),
-    stream: (start?: number, end?: number) => createReadStream(path, attachmentStreamOptions(entry, start, end)),
+    stream: (start?: number, end?: number) => createReadStream(path, attachmentStreamOptions(ATTACHMENTS_DIR, entry, start, end)),
   };
 }
 

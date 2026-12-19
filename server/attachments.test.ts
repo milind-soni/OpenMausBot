@@ -1,5 +1,6 @@
 import {
   existsSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -25,11 +26,12 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 });
 vi.mock("node:fs", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs")>();
-  return { ...fs, lstatSync: vi.fn(fs.lstatSync), unlinkSync: vi.fn(fs.unlinkSync), writeFileSync: vi.fn(fs.writeFileSync) };
+  return { ...fs, linkSync: vi.fn(fs.linkSync), lstatSync: vi.fn(fs.lstatSync), unlinkSync: vi.fn(fs.unlinkSync), writeFileSync: vi.fn(fs.writeFileSync) };
 });
 const realUnlink = (await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")).unlink;
 const realLink = (await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")).link;
 const realLstat = (await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")).lstat;
+const realLinkSync = (await vi.importActual<typeof import("node:fs")>("node:fs")).linkSync;
 const realUnlinkSync = (await vi.importActual<typeof import("node:fs")>("node:fs")).unlinkSync;
 const realLstatSync = (await vi.importActual<typeof import("node:fs")>("node:fs")).lstatSync;
 const realWriteFileSync = (await vi.importActual<typeof import("node:fs")>("node:fs")).writeFileSync;
@@ -37,6 +39,7 @@ afterEach(() => {
   vi.mocked(unlink).mockReset().mockImplementation(realUnlink);
   vi.mocked(link).mockReset().mockImplementation(realLink);
   vi.mocked(lstat).mockReset().mockImplementation(realLstat);
+  vi.mocked(linkSync).mockReset().mockImplementation(realLinkSync);
   vi.mocked(unlinkSync).mockReset().mockImplementation(realUnlinkSync);
   vi.mocked(lstatSync).mockReset().mockImplementation(realLstatSync);
   vi.mocked(writeFileSync).mockReset().mockImplementation(realWriteFileSync);
@@ -70,6 +73,7 @@ const {
   parseAudioRange,
   attachmentExists,
   attachmentExistsAsync,
+  hasContainedAttachment,
   openAttachment,
   readAttachment,
   readAttachmentAsync,
@@ -564,9 +568,26 @@ describe("readAttachment name lock", () => {
 
     expect(attachmentExists(name)).toBe(false);
     expect(await attachmentExistsAsync(name)).toBe(false);
+    expect(await hasContainedAttachment(name)).toBe(false);
     expect(readAttachment(name)).toBeNull();
     expect(await readAttachmentAsync(name)).toBeNull();
     expect(openAttachment(name)).toBeNull();
+  });
+
+  it("refuses non-regular targets on saveImage and saveFile EEXIST collisions", async () => {
+    const bytes = Buffer.from("same-bytes");
+    vi.mocked(linkSync).mockImplementationOnce((_src, dst) => {
+      mkdirSync(String(dst), { recursive: true });
+      throw Object.assign(new Error("exists"), { code: "EEXIST" });
+    });
+    expect(() => saveImage(bytes, "image/png", UPLOAD_A)).toThrow(/not a regular file/);
+
+    vi.mocked(link).mockImplementationOnce(async (_src, dst) => {
+      mkdirSync(String(dst), { recursive: true });
+      throw Object.assign(new Error("exists"), { code: "EEXIST" });
+    });
+    await expect(saveFile((async function* () { yield bytes; })(), "doc.txt", "text/plain", { uploadId: UPLOAD_B }))
+      .rejects.toMatchObject({ status: 409 });
   });
 
   it("refuses streaming if the file changes or becomes a non-regular entry before stream() opens", async () => {

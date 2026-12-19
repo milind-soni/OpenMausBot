@@ -4,14 +4,14 @@
 // lacks, never replacing or deleting anything. A conversation's history therefore goes once, and then only what is new.
 // Admin scope (request-auth's default) on both sides.
 import { createReadStream } from "node:fs";
-import { lstat, open } from "node:fs/promises";
+import { lstat } from "node:fs/promises";
 import { pipeline } from "node:stream/promises";
 import { join } from "node:path";
 import { z } from "zod";
 
 import type { ApprovalMode } from "../shared/approval-mode.ts";
 import type { BotVisibility, ModelSelection } from "../shared/wire.ts";
-import { ATTACHMENTS_DIR, FILE_MAX_BYTES, saveNamedAttachment } from "./attachments.ts";
+import { ATTACHMENTS_DIR, FILE_MAX_BYTES, hasContainedAttachment, saveNamedAttachment } from "./attachments.ts";
 import { audienceEquals, narrowestAudience } from "./bot-visibility.ts";
 import { addSentChats, attachmentNames, ATTACHMENT_NAME, type ChatStore, type SentConversation, type SentRoom } from "./cloud-chat-merge.ts";
 import { threadHeads, threadRowNumbers, threadRowsFrom } from "./message-db.ts";
@@ -444,8 +444,7 @@ export async function cloudSendChatsRoute(deps: CloudSendChatsDeps, { req, res, 
     const missing: string[] = [];
     for (const name of new Set(body.data.names)) {
       if (!ATTACHMENT_NAME.test(name)) continue;
-      const handle = await open(join(ATTACHMENTS_DIR, name), "r").catch(() => null);
-      if (handle) await handle.close(); else missing.push(name);
+      if (!await hasContainedAttachment(name)) missing.push(name);
     }
     json(res, 200, { missing });
     return true;
