@@ -49,7 +49,6 @@ export function formatDisplayMathBlock(prefix: string | undefined, indent: strin
 
 const LIST_LABEL = /^[ \t]*[\p{L}\p{N}*_~][\p{L}\p{N}*_~ \t]*[:：](?:\*{1,3}|_{1,3}|~~)?[ \t]*\r?$/mu;
 const WORDS = /(?:^|\s)\p{L}{2,}[ \t]+\p{L}/u;
-const COMMON_FACTOR_SUM = /^\s*\p{L}\s*\+[ \t]+(\p{L}+)[ \t]+\p{L}{1,2}(?:\s*\+[ \t]+\1[ \t]+\p{L}{1,2})+\s*$/u;
 const TRAILING_BLANK = /\n[ \t\r]*\n[ \t]*$/;
 
 function containsProtectedContent(text: string): boolean {
@@ -78,13 +77,24 @@ export function displayMathBoundary(body: string): "block" | "ambiguous" | "mult
   if (/^\p{L}{2,}$/u.test(entries)) return "ambiguous";
 }
 
+function isCompactVariableRun(value: string): boolean {
+  return value.length <= 3 && value.split("").every((letter, index, letters) =>
+    index === 0 || letter.charCodeAt(0) === letters[index - 1]!.charCodeAt(0) + 1,
+  );
+}
+
+function isSumOfCompactVariableRuns(body: string): boolean {
+  if (!/^\s*[a-z]\s*(?:\+[ \t]+[a-z]+[ \t]+[a-z]+\s*){2,}$/.test(body)) return false;
+  return body.trim().split(/[+\s]+/).every(isCompactVariableRun);
+}
+
 export function pendingDisplayList(text: string, previous: string): string {
   if (previous && text.startsWith(previous)) {
     const dollar = text.indexOf("$", previous.length);
     if (dollar !== -1 && /^\s*$/.test(text.slice(previous.length, dollar)) && TRAILING_BLANK.test(text.slice(0, dollar))) {
       const suffix = text.slice(dollar).replace(/\r\n?/g, "\n");
       const body = previous.slice(previous.lastIndexOf("$$") + 2);
-      if (/^\$\$\s*\S/.test(suffix) && COMMON_FACTOR_SUM.test(body)) return "";
+      if (/^\$\$\s*\S/.test(suffix) && isSumOfCompactVariableRuns(body)) return "";
       if (suffix === "$" || /^\$\$\n{0,2}(?:\p{L}(?:\n\$?)?)?$/u.test(suffix)) return previous;
       const line = /^\$\$\n([^\n$]+)(?:\n\$?)?$/.exec(suffix)?.[1];
       if (line && !/^(?:[-+]|\d+[.)])\s/.test(line)) {
