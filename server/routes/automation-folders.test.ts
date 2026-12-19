@@ -1,0 +1,93 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, expect, it, vi } from "vitest";
+import type { VisibleSet } from "../bot-visibility.ts";
+import { personKey } from "../person-key.ts";
+import { requiredScope, serviceAllowed, type RequestAuth } from "../request-auth.ts";
+import type { RouteContext } from "./pass.ts";
+import { createAutomationFolders } from "./automation-folders.ts";
+
+const dirs: string[] = [];
+afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+function workspace() {
+  const dir = mkdtempSync(join(tmpdir(), "automation-folders-"));
+  dirs.push(dir);
+  return dir;
+}
+const session = (id: string, email: string): Extract<RequestAuth, { kind: "session" }> => ({
+  kind: "session", via: "bearer", scopes: ["client"],
+  session: { id, email, label: "Test", tokenHash: "", scopes: ["client"], createdAt: 1, lastSeenAt: 1, expiresAt: 2 },
+});
+const first = session("first", "member@example.test");
+const second = session("second", "member@example.test");
+const move = { key: "schedule:a", folder: "Publishing", previous: "" };
+
+function fixture(dir = workspace(), own = false) {
+  const hidden = new Set<string>();
+  const bot = (id: string) => !hidden.has(id);
+  const folders = createAutomationFolders({
+    dataDir: dir, actorKey: auth => personKey(auth.session), ownServer: () => own ? { admin: first.session.email! } : null,
+    visible: () => ({ everything: false, bot, routineShown: () => true }) as unknown as VisibleSet,
+    sources: () => ({
+      schedules: [{ id: "a", botId: "one" }], webhooks: [{ id: "b", botId: "two" }], apps: [{ id: "c", botId: "three" }],
+    }),
+  });
+  const call = async (auth: RequestAuth, body?: unknown) => {
+    const json = vi.fn();
+    await folders.route({
+      auth, json, method: body ? "POST" : "GET", path: "/api/automation-folders",
+      req: { headers: { "content-type": "application/json" } }, res: { setHeader: vi.fn() }, readBody: async () => body,
+    } as unknown as RouteContext);
+    return json.mock.calls[0]?.slice(1);
+  };
+  return { folders, call, hidden };
+}
+
+it("syncs private folders across devices and restarts without sharing with other people or workspaces", async () => {
+  const dir = workspace();
+  const { call, folders } = fixture(dir);
+  expect(await call(first, move)).toEqual([200, { folders: { "schedule:a": "Publishing" } }]);
+  await call(second, { ...move, key: "webhook:b" });
+  await call(first, { ...move, key: "app:c" });
+  expect(await fixture(dir).call(second)).toEqual([200, { folders: {
+    "schedule:a": "Publishing", "webhook:b": "Publishing", "app:c": "Publishing",
+  } }]);
+  expect(await call(session("other", "other@example.test"))).toEqual([200, { folders: {} }]);
+  expect(await fixture().call(first)).toEqual([200, { folders: {} }]);
+  folders.forgetPerson(personKey({ id: "first", email: "member@example.test" }));
+  expect(await call(first)).toEqual([200, { folders: {} }]);
+});
+
+it("checks visibility on reads and writes and refuses a stale device's move", async () => {
+  const { call, hidden } = fixture();
+  await call(first, move);
+  expect((await call(second, { ...move, folder: "Other" }))[0]).toBe(409);
+  hidden.add("one");
+  expect(await call(first)).toEqual([200, { folders: {} }]);
+  expect((await call(first, move))[0]).toBe(404);
+  hidden.clear();
+  expect(await call(first, { ...move, folder: "", previous: move.folder })).toEqual([200, { folders: {} }]);
+  expect((await call(first, { ...move, owner: "other" }))[0]).toBe(400);
+  expect((await call(first, { ...move, folder: "x".repeat(81) }))[0]).toBe(400);
+});
+
+it("only allows personal clients, never a service or script token", async () => {
+  const { call } = fixture();
+  expect(requiredScope("POST", "/api/automation-folders")).toBe("client");
+  expect(serviceAllowed("GET", "/api/automation-folders")).toBe(false);
+  expect((await call({ kind: "loopback", trust: "service", scopes: ["admin"] }))[0]).toBe(403);
+  expect((await call({ ...first, session: { ...first.session, token: true } }))[0]).toBe(403);
+});
+
+it("shares a single owner's desktop folders only with the intended devices", async () => {
+  const { call } = fixture(workspace(), true);
+  const local = { kind: "loopback", desktopViewer: true, scopes: ["admin"] } as const;
+  expect((await call(local, move))[0]).toBe(200);
+  expect(await call(first)).toEqual([200, { folders: { "schedule:a": move.folder } }]);
+  const paired = session("phone", "");
+  expect(await call(paired)).toEqual([200, { folders: {} }]);
+  expect(await call({ ...paired, scopes: ["admin"] })).toEqual([200, { folders: { "schedule:a": move.folder } }]);
+  expect((await call({ ...first, via: "ticket" }))[0]).toBe(403);
+  expect((await call({ kind: "loopback", scopes: ["admin"] }))[0]).toBe(403);
+});
