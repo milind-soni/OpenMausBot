@@ -1,0 +1,89 @@
+// @vitest-environment happy-dom
+import { createElement } from "react";
+import { flushSync } from "react-dom";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Bot } from "@/state/store";
+import type { Routine } from "../../shared/routines";
+
+const fixture = vi.hoisted(() => ({ api: vi.fn(), dispatch: vi.fn() }));
+vi.mock("@/state/store", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@/state/store")>();
+  return { ...original, api: fixture.api, useStore: () => ({ state: original.initialState, dispatch: fixture.dispatch }) };
+});
+vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
+
+const { EventEditor } = await import("./RoutineCalendarPage");
+
+const bot = (id: string, name: string): Bot => ({
+  id, threadId: `${id}-thread`, name, title: "", description: "", color: "blue", notifications: false, unread: false, busy: false, messages: [], section: "",
+  modelSelection: { instanceId: "claude", model: "fake" },
+});
+const bots = [bot("atlas", "Atlas"), bot("bea", "Bea"), bot("cyd", "Cyd")];
+const routine: Routine = {
+  id: "daily", name: "Daily notes", prompt: "Write the notes.", target: "bot", botId: "atlas", botIds: ["atlas", "bea"], runOn: "maus", enabled: true,
+  schedule: { type: "daily", time: "09:00", weekdays: [1, 2, 3, 4, 5] }, durationMinutes: 30, nextRunAt: Date.now() + 3_600_000, createdAt: 0, updatedAt: 0,
+};
+
+let root: Root;
+let host: HTMLDivElement;
+beforeEach(() => {
+  fixture.api.mockReset();
+  fixture.api.mockImplementation(async (_path: string, init: { body: string }) => ({ routine: { ...routine, ...JSON.parse(init.body) } }));
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+});
+afterEach(() => {
+  flushSync(() => root.unmount());
+  host.remove();
+  vi.clearAllMocks();
+});
+
+function open(seedRoutine?: Routine) {
+  flushSync(() => root.render(createElement(EventEditor, {
+    seed: { kind: "routine", at: Date.now() + 3_600_000, durationMinutes: 30, botIds: ["atlas"], ...(seedRoutine ? { routine: seedRoutine } : { name: "Daily notes", description: "Write the notes." }) },
+    bots, onClose: vi.fn(), onSavedCall: vi.fn(),
+  })));
+}
+const botButton = (name: string) => [...host.querySelectorAll("button")].find((button) => button.textContent?.trim() === name)!;
+const picked = () => bots.filter((one) => botButton(one.name).className.includes("ring-accent")).map((one) => one.id);
+const click = (button: HTMLElement) => flushSync(() => button.click());
+async function save() {
+  click([...host.querySelectorAll("button")].find((button) => button.textContent?.trim() === "Save")!);
+  await vi.waitFor(() => expect(fixture.api).toHaveBeenCalled());
+  return JSON.parse(fixture.api.mock.calls[0]![1].body);
+}
+
+describe("an automation that runs for several bots, in its editor", () => {
+  it("shows every bot it runs for, and saving unchanged keeps them", async () => {
+    open(routine);
+    expect(picked()).toEqual(["atlas", "bea"]);
+    const body = await save();
+    expect(body.botId).toBe("atlas");
+    expect(body).not.toHaveProperty("botIds");
+  });
+
+  it("adds a bot to the routine", async () => {
+    open(routine);
+    click(botButton("Cyd"));
+    expect(picked()).toEqual(["atlas", "bea", "cyd"]);
+    expect(host.textContent).toContain("Each of these 3 bots runs it on its own.");
+    expect((await save()).botIds).toEqual(["atlas", "bea", "cyd"]);
+  });
+
+  it("takes the routine back to one bot", async () => {
+    open(routine);
+    click(botButton("Bea"));
+    expect(picked()).toEqual(["atlas"]);
+    expect((await save()).botIds).toEqual([]);
+  });
+
+  it("makes a new routine for two bots", async () => {
+    open();
+    click(botButton("Bea"));
+    const body = await save();
+    expect(body.botId).toBe("atlas");
+    expect(body.botIds).toEqual(["atlas", "bea"]);
+  });
+});
