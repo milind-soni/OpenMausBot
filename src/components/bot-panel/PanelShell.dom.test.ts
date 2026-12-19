@@ -184,6 +184,20 @@ describe("named links into the bot panel", () => {
 });
 
 describe("the panel's tabs", () => {
+  it("moves keyboard focus with the active tab and wraps at the end", async () => {
+    render(null);
+    await settle();
+    const first = host.querySelector<HTMLButtonElement>('[data-panel-tab="details"]')!;
+    const second = host.querySelector<HTMLButtonElement>('[data-panel-tab="library"]')!;
+    first.focus();
+    for (const [key, target] of [["End", second], ["ArrowRight", first], ["ArrowLeft", second], ["Home", first]] as const) {
+      press(document.activeElement, key);
+      expect(document.activeElement).toBe(target);
+      expect(target.tabIndex).toBe(0);
+      expect(target.getAttribute("aria-selected")).toBe("true");
+    }
+  });
+
   it("are Activity and Library, opening on Activity, each drawing its own tab", async () => {
     render(null);
     await settle();

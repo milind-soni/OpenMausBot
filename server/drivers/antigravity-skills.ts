@@ -38,9 +38,9 @@ function stagedSkillMatches(target: string, paths: string[], hash: string): bool
   return visit(target) && skillFolderDigest(target, paths, { remember: false }) === hash;
 }
 
-/** Antigravity c57db0a9 permits GEMINI_HOME. Stage in its server-owned profile, never in a replaceable task directory.
- * The staging folder sits under antigravity-acp, which Antigravity's pre-tool hook already lets the agent read. */
-export function stageAntigravitySkills(turn: SendTurnInput, profile: string): SendTurnInput {
+/** Antigravity c57db0a9 permits GEMINI_HOME. Stage in its server-owned profile, never in a replaceable task directory,
+ * in the folder the turn's runtime lets the agent read. */
+export function stageAntigravitySkills(turn: SendTurnInput, profile: string, nativeCli: boolean): SendTurnInput {
   const result: SendTurnInput = { ...turn, skillFiles: [] };
   const stagedFiles: string[] = [];
   for (const file of new Set(turn.skillFiles ?? [])) {
@@ -76,7 +76,7 @@ export function stageAntigravitySkills(turn: SendTurnInput, profile: string): Se
     if (directoryEntryState(profile) === "missing") mkdirSync(profile, { recursive: true, mode: 0o700 });
     if (directoryEntryState(profile) !== "directory") throw new Error("Antigravity profile must be a real directory.");
     // The native form, as resolveAcpClientPath reads it: on Windows the JS form keeps 8.3 names (C:\Users\RUNNER~1).
-    const root = ensureAntigravitySkillsDirectory(realpathSync.native(profile));
+    const root = ensureAntigravitySkillsDirectory(realpathSync.native(profile), nativeCli);
     const target = join(root, hash);
     if (directoryEntryState(target) === "missing") {
       const temporary = mkdtempSync(join(root, ".stage-"));

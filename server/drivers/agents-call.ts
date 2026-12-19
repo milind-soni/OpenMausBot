@@ -33,6 +33,7 @@ import { callHostingTool, HOSTING_TOOL_NAMES } from "./agents-hosting-tools.ts";
 import { callMeetingTool, MEETING_TOOL_NAMES } from "./agents-meeting-tools.ts";
 import { callMausBotTool, MAUSBOT_TOOL_NAMES } from "./agents-mausbot-tools.ts";
 import { callPageTool, PAGE_TOOL_NAMES } from "./agents-pages-tools.ts";
+import { callHomeWidgetTool, HOME_WIDGET_TOOL_NAMES } from "./agents-home-widget-tools.ts";
 import { callShareTool, SHARE_TOOL_NAMES } from "./agents-share-tool.ts";
 import { callPersonTool, PERSON_TOOL_NAMES } from "./agents-person-tools.ts";
 import { callDevsTool, DEVS_TOOL_NAMES } from "./agents-devs-tools.ts";
@@ -220,6 +221,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
   if (MEETING_TOOL_NAMES.has(name)) return callMeetingTool(name, args, context);
   if (MAUSBOT_TOOL_NAMES.has(name)) return callMausBotTool(name, args, context);
   if (PAGE_TOOL_NAMES.has(name)) return callPageTool(name, args, context);
+  if (HOME_WIDGET_TOOL_NAMES.has(name)) return callHomeWidgetTool(name, args, context);
   if (SHARE_TOOL_NAMES.has(name)) return callShareTool(args, context);
   if (PERSON_TOOL_NAMES.has(name)) return callPersonTool(name, args, context);
   if (DEVS_TOOL_NAMES.has(name)) return callDevsTool(name, args, context);
@@ -606,13 +608,19 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     const site = typeof args.site === "string" ? args.site.trim() : "";
     if (!instruction && !site) return { text: "request_sign_in needs instruction: one sentence on the step the person does.", isError: true };
     const reason = typeof args.reason === "string" ? args.reason.trim().slice(0, 240) : "";
-    const r = await api("/api/internal/request-sign-in", {
-      method: "POST",
-      body: JSON.stringify({
-        fromBotId: BOT_ID, fromThreadId: THREAD_ID, ...(instruction ? { instruction } : {}), ...(site ? { site } : {}), ...(reason ? { reason } : {}),
-        ...(typeof args.kind === "string" ? { kind: args.kind } : {}), ...(typeof args.target === "string" ? { target: args.target } : {}),
-      }),
-    });
+    let r: Json;
+    try {
+      r = await api("/api/internal/request-sign-in", {
+        method: "POST",
+        body: JSON.stringify({
+          fromBotId: BOT_ID, fromThreadId: THREAD_ID, ...(instruction ? { instruction } : {}), ...(site ? { site } : {}), ...(reason ? { reason } : {}),
+          ...(typeof args.kind === "string" ? { kind: args.kind } : {}), ...(typeof args.target === "string" ? { target: args.target } : {}),
+        }),
+      });
+    } catch (error) {
+      // A refusal, such as the fill-first guard when a saved login for the site exists, comes back as guidance.
+      return { text: error instanceof Error ? error.message : String(error), isError: true };
+    }
     const where = SIGN_IN_PLACES[String(r.place)] ?? "the place you work";
     if (!instruction) {
       return {

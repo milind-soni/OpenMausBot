@@ -9,9 +9,9 @@ import { ChromeLaunchError, launchChrome, type ChromeProcess, type LaunchOptions
 import { clearSingleton, staleSingletonLock, type ProcessRegistry } from "./chrome/processes.ts";
 import { languageList } from "./chrome/wrapper.ts";
 import type { DesktopDisplay } from "./desktop/displays.ts";
-import { downgradeRefusal, ensureProfile, forgetOpenTabs, markCleanExit, profileDir, profileHash, recordOpenedBy, versionOf, workspaceId } from "./chrome/profile.ts";
+import { downgradeRefusal, ensureProfile, forgetOpenTabs, markCleanExit, profileDir, profileHash, readProfileRecord, recordOpenedBy, versionOf, workspaceId } from "./chrome/profile.ts";
 
-export type BackendKind = "local" | "my-chrome" | "cdp-url" | "pane";
+export type BackendKind = "local" | "my-chrome" | "cdp-url" | "pane" | "extension";
 
 export interface BackendCaps {
   persistentProfile: boolean;
@@ -79,7 +79,7 @@ export interface LocalBackendOptions {
   dataDir: string;
   host: HostKind;
   platform?: NodeJS.Platform;
-  binary(): Promise<ResolvedBinary>;
+  binary(profileVersion?: string | null): Promise<ResolvedBinary>;
   screen(): Promise<ScreenSpec>;
   /** The person's language, for --lang and the Accept-Language a page sees. */
   locale?: () => string | null;
@@ -145,7 +145,8 @@ export class LocalBackend implements Backend {
 
   async #open(request: OpenRequest, platform: NodeJS.Platform, onDisplay: boolean): Promise<OpenedBrowser> {
     const options = this.#options;
-    const binary = await options.binary();
+    const profileVersion = platform === "darwin" ? readProfileRecord(profileDir(options.dataDir, request.key))?.chromeVersion : undefined;
+    const binary = await options.binary(profileVersion);
     const { dir, record, created } = ensureProfile(options.dataDir, request.key, { acceptLanguages: options.acceptLanguages?.() ?? "en-US,en" });
     const binaryVersion = versionOf(binary.identity.product);
     const refusal = downgradeRefusal(record, binaryVersion);
@@ -246,6 +247,21 @@ async function takeFirstNavigation(browser: CdpBrowser): Promise<void> {
 }
 
 const CONNECTED_CAPS: BackendCaps = { persistentProfile: true, window: false, egressGate: false, identityOverride: false, ownsAllTabs: false, downloads: "none", uploads: "inject", botPasskeys: false };
+
+/** The person's own Chrome through MausBot: no egress gate, only the tabs it was given, uploads as bytes (25 MiB per op),
+ * no downloads. */
+export const EXTENSION_CAPS: BackendCaps = { ...CONNECTED_CAPS };
+
+/** `personControl` over the grants of a browser link: the extension reports takeovers, and only it holds or releases a tab. */
+export function grantControl(grants: () => ReadonlyArray<{ grant: string; heldByPerson: boolean }>): NonNullable<OpenedBrowser["personControl"]> {
+  const held = (grant: string) => grants().some((candidate) => candidate.grant === grant && candidate.heldByPerson);
+  return {
+    hold: () => undefined,
+    owner: (grant) => (grants().some((candidate) => candidate.grant === grant) ? (held(grant) ? "person" : "bot") : null),
+    held,
+    holding: () => grants().some((candidate) => candidate.heldByPerson),
+  };
+}
 
 /**
  * A browser OpenMausBot reaches over a DevTools WebSocket: the person's own Chrome (My Chrome), or a cloud browser the

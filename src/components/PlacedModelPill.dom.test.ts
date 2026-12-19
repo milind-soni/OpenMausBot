@@ -77,6 +77,23 @@ afterEach(() => {
   host.remove();
 });
 
+it("keeps the keyboard focus in the menu when the full list opens and folds", async () => {
+  fixture.advanced = true;
+  const older = engine("claude", "claudeAgent", "Claude", [{ id: "cloud-opus", label: "Cloud Opus" }, { id: "cloud-old", label: "Cloud Old", older: true }]);
+  fixture.api.mockImplementation(async () => ({ instances: [older] }));
+  render(scout(), true);
+  await settle();
+  await open();
+  expect(row("Cloud Old")).toBeUndefined();
+  row("Show all").focus();
+  flushSync(() => row("Show all").click());
+  expect(row("Cloud Old")).toBeDefined();
+  expect(document.activeElement).toBe(row("Show suggested"));
+  flushSync(() => row("Show suggested").click());
+  expect(row("Cloud Old")).toBeUndefined();
+  expect(document.activeElement).toBe(row("Show all"));
+});
+
 describe.each([["Simple", false], ["Advanced", true]])("a My Cloud bot's model button in %s mode", (_mode, advanced) => {
   beforeEach(() => { fixture.advanced = advanced; });
 

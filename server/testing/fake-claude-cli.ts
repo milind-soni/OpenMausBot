@@ -10,6 +10,7 @@
 //   FAKE_CLAUDE_RATE_LIMIT  JSON rate_limit_info reported in a `rate_limit_event` after init
 //   FAKE_CLAUDE_LIMITED_FILE  path: while it exists, every turn plays usage-limit with the file's JSON rate_limit_info
 //   FAKE_CLAUDE_MCP_FAILED  comma list of MCP servers init reports as failed (`mcp_servers`)
+//   FAKE_CLAUDE_MODELS  JSON array of ModelInfo rows init answers in `models` (default: [])
 //   FAKE_CLAUDE_ANSWER_MODEL  the `model` of its assistant frames, as when the CLI answers with another model than asked
 //   FAKE_CLAUDE_RELEASE  with hang: the turn ends normally once this file exists; a scripted call's `hold` ends then too
 //   FAKE_CLAUDE_DUMP  path for the latest turn's {argv, env, cwd, prompt, systemPrompt, mcpConfig, askSocket}
@@ -21,6 +22,9 @@
 //     as control_request "elicit-1"
 //   FAKE_CLAUDE_CONTEXT_USAGE  JSON answered to a get_context_usage control_request; unset, the request is refused as
 //     unsupported, like any other control_request
+//   FAKE_CLAUDE_PLAN_USAGE  JSON answered to a get_usage control_request (the plan's usage windows); "exit": the CLI dies on
+//     it; unset, refused as unsupported
+//   FAKE_CLAUDE_PLAN_USAGE_LOG  each get_usage request is appended to this file, with the environment's ANTHROPIC_API_KEY
 //   FAKE_CLAUDE_CONTEXT_USAGE_LATE  1: the first get_context_usage is answered only when the next control_request arrives
 //   FAKE_CLAUDE_CONTROL_LOG  JSON-lines file every control_response the host writes is appended to
 //   FAKE_CLAUDE_MCP_RECONNECT  JSON-lines file: an mcp_reconnect control_request is appended to it and answered with
@@ -1672,7 +1676,9 @@ function answerSdkControl(control: { request_id: unknown; request: Record<string
       sdkState.sdkServers = Array.isArray(request.sdkMcpServers) ? request.sdkMcpServers : [];
       if (process.env.FAKE_CLAUDE_INIT_DUMP) writeDumpAtomic(process.env.FAKE_CLAUDE_INIT_DUMP, JSON.stringify({ pid: process.pid, argv, request }, null, 2));
       const account = initializeAccount();
-      ok({ commands: [], agents: [], models: [], output_style: "default", available_output_styles: ["default"], pid: process.pid, ...(account ? { account } : {}) });
+      let models: unknown[] = [];
+      try { models = JSON.parse(process.env.FAKE_CLAUDE_MODELS ?? "[]"); } catch {}
+      ok({ commands: [], agents: [], models, output_style: "default", available_output_styles: ["default"], pid: process.pid, ...(account ? { account } : {}) });
       return true;
     }
     case "mcp_set_servers": {
@@ -1742,7 +1748,10 @@ process.stdin.on("data", (c) => {
       continue;
     }
     if (control?.type === "control_request") {
-      const usage = control.request?.subtype === "get_context_usage" ? process.env.FAKE_CLAUDE_CONTEXT_USAGE : undefined;
+      if (control.request?.subtype === "get_usage" && process.env.FAKE_CLAUDE_PLAN_USAGE === "exit") process.exit(1);
+      if (control.request?.subtype === "get_usage" && process.env.FAKE_CLAUDE_PLAN_USAGE_LOG) appendFileSync(process.env.FAKE_CLAUDE_PLAN_USAGE_LOG, `${JSON.stringify({ request: control.request, apiKey: process.env.ANTHROPIC_API_KEY ?? null })}\n`);
+      const usage = control.request?.subtype === "get_context_usage" ? process.env.FAKE_CLAUDE_CONTEXT_USAGE
+        : control.request?.subtype === "get_usage" ? process.env.FAKE_CLAUDE_PLAN_USAGE : undefined;
       const answer = { type: "control_response", response: usage
         ? { subtype: "success", request_id: control.request_id, response: JSON.parse(usage) }
         : { subtype: "error", request_id: control.request_id, error: `Unsupported control request subtype: ${String(control.request?.subtype)}`, error_code: "unsupported_request" } };

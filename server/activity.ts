@@ -76,6 +76,7 @@ const RESEARCH_TOOL_LABELS: Record<string, Described> = {
 };
 
 const TEAM_ACTION_KEYS: Record<string, string> = {
+  automation_event: "activity.tool.team.automationEvent",
   cancel_wait: "activity.tool.team.cancelWait",
   delete_trigger: "activity.tool.team.deleteTrigger",
   list_waits: "activity.tool.team.listWaits",
@@ -146,6 +147,8 @@ const TEAM_ACTION_KEYS: Record<string, string> = {
   show_html: "activity.tool.team.showHtml",
   show_widget: "activity.tool.team.showWidget",
   show_draft: "activity.tool.team.showDraft",
+  pin_widget: "activity.tool.team.pinWidget",
+  unpin_widget: "activity.tool.team.unpinWidget",
   skill_manage: "activity.tool.team.skillManage",
   skills_list: "activity.tool.team.skillsList",
   run_workflow: "activity.tool.team.runWorkflow",

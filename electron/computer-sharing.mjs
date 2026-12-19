@@ -378,7 +378,7 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
   const ownGates = new Map();
   const sleepGate = env => {
     if (env.id === myCloud()?.id || cloud()?.origin === env.origin) return power;
-    if (!ownGates.has(env.id)) ownGates.set(env.id, createCloudPowerGate({ power: () => cloudPower(env.origin) }));
+    if (!ownGates.has(env.id)) ownGates.set(env.id, createCloudPowerGate({ power: () => cloudPower(env.origin), read: power?.read ?? null }));
     return ownGates.get(env.id);
   };
   const request = async (env, route, body, signal, secret) => {
@@ -463,14 +463,22 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
         await sleepGate(env).wait(signal);
         continue;
       }
-      let opened = false;
+      // The link opens only on a fresh "awake" (cloud-power.mjs `confirmedAwake`): the Admin may have put the Cloud to sleep
+      // since its last word, and opening the link would wake it. It isn't a fetch, so main's session can't hold it back.
+      if (sleepsHere(env) && sleepGate(env).awakeNow && !(await sleepGate(env).awakeNow())) {
+        await sleepGate(env).waitAwake(signal);
+        continue;
+      }
+      // While the link is open it proves the Cloud awake (a Cloud going to sleep ends it with LINK_ASLEEP first).
+      let opened = false, proof = () => {};
       const signIn = await Promise.resolve().then(() => linkHeaders(env)).catch(() => ({}));
       const ended = await runDeviceLink({
         url: linkUrl(env.origin, linkPath(grant.id)), signal, WebSocket: linkSocket, egress, traffic: traffic(env.id), onStream: browsed(env), chrome,
         lends: () => ({ internet: lendsInternet(grant), chrome: grant.chrome === true && supportsChrome.has(env.id) }),
         headers: { ...signIn, origin: env.origin, ...BACKGROUND_HEADERS, "x-omb-computer-secret": grant.secret },
-        onOpen: () => { opened = true; failures = 0; linked.add(env.id); changed(); },
+        onOpen: () => { opened = true; failures = 0; linked.add(env.id); if (sleepsHere(env)) proof = sleepGate(env).opened?.() ?? proof; changed(); },
       });
+      proof();
       linked.delete(env.id); changed();
       if (signal.aborted) return;
       if (ended.code === LINK_ASLEEP) { if (sleepsHere(env)) sleepGate(env).hold(); continue; }

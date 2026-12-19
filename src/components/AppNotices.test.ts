@@ -2125,7 +2125,7 @@ describe("ModelGo's sponsor card, once more on its own", () => {
 describe("AdPlug's partner card, once for everyone after the update", () => {
   const TITLE = "AdPlug is now in MausBot", CARD = 'data-notice="adplug-offer"';
   const LINE = "Google Ads, Meta Ads (Facebook and Instagram), LinkedIn Ads, Microsoft Ads (Bing) and Reddit Ads in one connection: reports, campaigns, budgets, keywords and audiences.";
-  const URL_EXACT = "https://www.adplug.app/?utm_source=MausBot&utm_medium=app&utm_campaign=partnership";
+  const URL_EXACT = "https://www.adplug.app/?utm_source=MausBot&utm_medium=app&utm_campaign=partnership&utm_content=popup";
   const due = () => { storage.delete(ADPLUG_CARD_NOTICE); };
   const events = () => vi.mocked(track).mock.calls.filter(([name]) => name === "adplug_offer").map(([, props]) => props);
   const escape = () => tree().find(node => node.type === "aside")!.props.onKeyDown({ key: "Escape", preventDefault() {}, stopPropagation() {} });
@@ -2280,11 +2280,11 @@ describe("the MausBot Cloud popup, once after the update", () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
   });
 
-  it("shows a few seconds into a quiet launch to someone signed out: what Cloud gives, the Admin's price and credit, Get MausBot Cloud and Not now", async () => {
+  it("shows a few seconds into a quiet launch to someone signed out: what Cloud gives, the Admin's price and credit, Compare plans and Not now", async () => {
     const shown = await showsAfterQuiet(launch());
-    for (const text of [TITLE, ...POINTS, PRICE, CREDIT, "Get MausBot Cloud", "Not now"]) expect(shown).toContain(text);
+    for (const text of [TITLE, ...POINTS, PRICE, CREDIT, "Compare plans", "Not now"]) expect(shown).toContain(text);
     expect(shown).toContain(POPUP); expect(shown).toContain('aria-modal="true"');
-    expect(tree().filter(node => node.type === "button"), "Get MausBot Cloud, Not now, close").toHaveLength(3);
+    expect(tree().filter(node => node.type === "button"), "Compare plans, Not now, close").toHaveLength(3);
     expect(launchNotice()).toBe(CLOUD_OFFER_NOTICE); expect(launchDialogShown(), "it owns the launch").toBe("notices");
     expect(events()).toEqual([{ action: "shown", campaign: "cloud-offer-2026-12" }]);
     expect(await settle(), "stays up, counted once").toContain(TITLE);
@@ -2299,8 +2299,8 @@ describe("the MausBot Cloud popup, once after the update", () => {
     expect(render()).toContain("ModelGo is now in MausBot");
   });
 
-  it("Get MausBot Cloud opens the app's own Cloud purchase, tagged as this popup, and it never shows again", async () => {
-    await showsAfterQuiet(launch()); press("Get MausBot Cloud"); await flush();
+  it("Compare plans opens the app's own Cloud purchase, tagged as this popup, and it never shows again", async () => {
+    await showsAfterQuiet(launch()); press("Compare plans"); await flush();
     expect(f.dispatch).toHaveBeenCalledWith({ type: "openCloudAdd", source: "update_popup" });
     expect(events().at(-1)).toEqual({ action: "clicked", campaign: "cloud-offer-2026-12" });
     await gone();
@@ -2408,7 +2408,7 @@ describe("the MausBot Cloud popup, once after the update", () => {
     expect(await relaunch().then(quiet)).toContain(TITLE);
   });
 
-  it("focus starts on the dialog itself, never on Get MausBot Cloud", async () => {
+  it("focus starts on the dialog itself, never on Compare plans", async () => {
     const html = await showsAfterQuiet(launch());
     expect(html).toMatch(/data-cloud-offer-popup="" tabindex="-1"/);
     expect(html, "no button marked to take focus").not.toContain("data-primary");
@@ -2496,7 +2496,7 @@ describe("the MausBot Cloud popup where the server lets it come back", () => {
   it("no plan: the same popup with Don't show again, marked shown for the day, then at most once in fourteen days", async () => {
     expect(await launch(), "not at once").not.toContain(TITLE);
     const shown = await quiet();
-    for (const text of [TITLE, "Your bots keep running when this computer is off or asleep", "Reach them from your phone, wherever you are", "Nothing to set up: we run it for you", "Plans from $15 a month", "Get MausBot Cloud", "Not now", NEVER]) expect(shown).toContain(text);
+    for (const text of [TITLE, "Your bots keep running when this computer is off or asleep", "Reach them from your phone, wherever you are", "Nothing to set up: we run it for you", "Plans from $15 a month", "Compare plans", "Not now", NEVER]) expect(shown).toContain(text);
     expect(shown).not.toMatch(/money-back|refund|free trial|discount|a year/i);
     expect(events()).toEqual([{ action: "shown", campaign: "cloud-offer-2026-12", variant: "cloud" }]);
     expect(hints()).toContain(shownNow()); expect(hints(), "the one-time popup counts as seen with it").toContain(CLOUD_OFFER_NOTICE);
@@ -2509,9 +2509,9 @@ describe("the MausBot Cloud popup where the server lets it come back", () => {
     expect(hints().filter(id => id.startsWith("cloud-popup-s")), "one entry, replaced").toEqual([shownNow()]);
   });
 
-  it("Get MausBot Cloud opens the usual purchase with the popup's own source; Don't show again ends it for good", async () => {
+  it("Compare plans opens the usual purchase with the popup's own source; Don't show again ends it for good", async () => {
     await launch(); await quiet();
-    press("Get MausBot Cloud"); await flush();
+    press("Compare plans"); await flush();
     expect(f.dispatch).toHaveBeenCalledWith({ type: "openCloudAdd", source: "cloud_popup" });
     now += 15 * DAY;
     expect(await relaunch().then(quiet)).toContain(TITLE);

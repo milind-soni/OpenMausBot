@@ -13,6 +13,11 @@ import { EMAIL_SLUG } from "../shared/email.ts";
 export type PromptPart = { id: string; label: string; text: string };
 export type PromptSection = PromptPart & { bytes: number };
 
+export function codexRoomLaunchSections(sections: readonly PromptSection[]) {
+  return sections.filter(({ id }) => id === "persona" || id === "every-bot-rules" || id === "soul" ||
+    id === "section-context" || id === "team-memory" || id === "browser" || id === "composio");
+}
+
 /** `person`: on a Team Cloud, the name of the member whose conversation this is (a team has no one "user"). */
 export function userProfileSystemPrompt(profile?: { aboutMe?: string; person?: string }): string {
   const person = profile?.person?.trim();
@@ -97,7 +102,7 @@ export function buildSystemPrompt(
   agents?: { env?: Record<string, string | undefined> },
   /** `pagesOff`: the person turned off this bot's Pages and apps tools, so it has no publish_page. */
   opts?: { replyStyle?: ReplyStyle; rules?: string; pagesOff?: boolean },
-): { text: string; sections: PromptSection[]; stable: string; volatile: string; roster: string } {
+): { text: string; sections: PromptSection[]; stable: string; stableLayout: Array<[string, number, string]>; volatile: string; roster: string } {
   const ordered: PromptPart[] = [
     { id: "persona", label: "Identity", text: persona },
     { id: "every-bot-rules", label: "Rules for every bot", text: everyBotRulesPrompt(opts?.rules) },
@@ -115,7 +120,8 @@ export function buildSystemPrompt(
   const halves = (volatile: boolean) =>
     sections.filter((section) => VOLATILE_SECTIONS.has(section.id) === volatile).map((section) => section.text).join("");
   const roster = sections.find((section) => section.id === ROSTER_SECTION)?.text ?? "";
-  return { text: sections.map((section) => section.text).join(""), sections, stable: halves(false), volatile: halves(true), roster };
+  const stableLayout = sections.filter((section) => !VOLATILE_SECTIONS.has(section.id)).map((section): [string, number, string] => [section.id, section.text.length, section.label]);
+  return { text: sections.map((section) => section.text).join(""), sections, stable: halves(false), stableLayout, volatile: halves(true), roster };
 }
 
 // "box" is Boat's persisted kind literal.

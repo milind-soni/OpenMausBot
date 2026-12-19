@@ -17,6 +17,7 @@ import { useDesktopCapabilities } from "../DesktopCapabilities";
 import { CloudBackendPicker } from "../CloudBackendPicker";
 import { placeManagedBy, worksOnChoices, WorksOnGrid, worksOnHintKey, worksOnSelected, type WorksOnMode } from "../WorksOnGrid";
 import { Switch } from "../SettingsPrimitives";
+import { PrivateDesktopFolders } from "./PrivateDesktopFolders";
 import { KeepDesktopRunning } from "./KeepDesktopRunning";
 import { PhoneAppsCard } from "./PhoneAppsCard";
 import { ProposalStatus } from "./ProposalStatus";
@@ -564,6 +565,9 @@ export function cloudPreferenceShown(bot: Pick<Bot, "computer">, config: { cloud
 export function CloudPreference({ bot, patch }: { bot: Bot; patch: ReturnType<typeof useBotSettingsDerived>["patch"] }) {
   const state = useStoreSelector((s) => ({ config: s.config }), sameFields);
   const { draft } = useBotEditor();
+  if (!draft && bot.computer === "vm" && state.config?.localVm?.mode === "per-bot" && !isPlaceId(bot.id)) {
+    return <PrivateDesktopFolders key={bot.id} botId={bot.id} />;
+  }
   if (!cloudPreferenceShown(bot, state.config)) return null;
   return (
     <>

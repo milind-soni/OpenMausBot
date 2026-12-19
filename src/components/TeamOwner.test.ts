@@ -5,13 +5,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { initialState, StoreContext, type AppState, type Bot } from "@/state/store";
 import { setInboxSupport } from "@/state/inbox";
 import { setTeamPeople, type TeamPeople } from "@/state/team-people";
+import { setLocale } from "@/lib/i18n";
 
 vi.mock("./DesktopCapabilities", () => ({ useDesktopCapabilities: () => ({}) }));
 
 import { BotListItem, botRowProps, TeamMenuItems } from "./Sidebar";
 import { SidebarSectionHeader } from "./SidebarSectionHeader";
 import { MentionMenu, teammateChoices } from "./MentionMenu";
-import { AskingLine, NeedsYouButton, NeedsYouTitle, PersonFace } from "./TeamOwner";
+import { AskingLine, NeedsYouButton, NeedsYouLine, NeedsYouTitle, PersonFace } from "./TeamOwner";
 import { TeammateChip } from "./TeammateChip";
 
 const ADA = { email: "ada@acme.test", name: "Ada", role: "admin" };
@@ -141,5 +142,37 @@ describe("Needs you, on a server older than this page", () => {
     setInboxSupport("yes");
     setTeamPeople(asBob([{ kind: "question", id: "q1", at: 1, botId: "fox", threadId: "fox-main", text: "Which landing page?" }]));
     expect(render()).toBe("");
+  });
+});
+
+describe("a Needs you line the server stored with a code", () => {
+  const line = (item: TeamPeople["needsYou"][number]) =>
+    renderToStaticMarkup(withStore({ ...initialState, bots: [bot()] } as AppState, createElement(NeedsYouLine, { item })));
+  const usageLimit = {
+    kind: "usage-limit", id: "u1", at: 1, instanceId: "codex", botIds: ["fox"], threadId: "fox-main",
+    text: "Your Codex usage limit is used up. This is Codex's limit, not your OpenMausBot plan. Wait for it to reset, or switch this bot to another AI.",
+    textCode: "chat.notice.usageLimit", textParams: { provider: "Codex", detail: "", app: "OpenMausBot" },
+  } as TeamPeople["needsYou"][number];
+  const approval = { kind: "question", id: "a1", at: 1, botId: "fox", threadId: "fox-main", text: "Approve: Send the draft",
+    textCode: "chat.notice.approve", textParams: { what: "Send the draft" } } as TeamPeople["needsYou"][number];
+  const question = { kind: "question", id: "q1", at: 1, botId: "fox", threadId: "fox-main", text: "Which landing page?" } as TeamPeople["needsYou"][number];
+
+  afterEach(() => setLocale("en"));
+
+  it("says a usage limit in the app language, as the chat does", () => {
+    setLocale("zh");
+    expect(line(usageLimit)).toContain("你的 Codex 使用上限已用完");
+    expect(line(usageLimit)).not.toContain("Your Codex usage limit");
+  });
+
+  it("says an approval in the app language too", () => {
+    setLocale("pt-br");
+    expect(line(approval)).toContain("Aprovar: Send the draft");
+  });
+
+  it("keeps the stored text in English, and for a line without a code", () => {
+    expect(line(usageLimit)).toContain("Your Codex usage limit is used up");
+    setLocale("zh");
+    expect(line(question)).toContain("Which landing page?");
   });
 });

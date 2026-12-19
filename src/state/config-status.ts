@@ -225,6 +225,8 @@ export interface ConfigStatus {
   /** This server is an OMB Cloud home: it offers no "this computer" and no
    * Local VM (server/cloud-home.ts). Absent everywhere else. */
   cloudHome?: boolean;
+  /** A shared hosted workspace. Absent on a single-owner install. */
+  hostedWorkspace?: boolean;
   /** A server of one person's own that can lend a routine their computer, when they tick it on the routine. Absent
    * everywhere else. */
   routineLending?: boolean;
@@ -266,6 +268,8 @@ export interface BrowserEngineSummary {
   myChromeOn?: { name: string; device: "PC" | "Mac" | "computer"; online: boolean };
   /** On My Cloud with no computer lending Chrome: it can be lent from the desktop app. */
   myChromeLendable?: true;
+  /** This place lends the person's Chrome through MausBot (My Chrome (MausBot)); `connected`: some Chrome has MausBot linked now. */
+  mausbot?: { connected: boolean };
   /** browserEngine.engine: "chrome" when the bots' browsers run on OpenMausBot's own Chrome driver. */
   engine?: "agent-browser" | "chrome";
   /** The desktop app shows the Chrome engine's browsers as panes the person uses directly (browserEngine.surface "pane"). */
@@ -291,9 +295,9 @@ export interface BrowserEngineSummary {
 export interface BrowserProfile {
   id: string;
   name: string;
-  /** "chrome": the profile's bots use the person's own Chrome (My Chrome).
-   * Absent is the built-in browser. */
-  browser?: "chrome";
+  /** "chrome": the profile's bots use the person's own Chrome (My Chrome); "mausbot": the same Chrome through MausBot
+   * (My Chrome (MausBot)). Absent is the built-in browser. */
+  browser?: "chrome" | "mausbot";
   /** The server config supplies a CDP address for this profile. */
   attachedChrome?: true;
   /** Read-only durable Electron routing inherited from legacy profiles.
