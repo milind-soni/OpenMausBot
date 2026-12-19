@@ -9,6 +9,10 @@ describe("why a cloud computer did not wake", () => {
   it("takes the relay's own typed reason when it sent one, whatever the status says", () => {
     const wake = { reason: "cannot_wake", retry: "never", newComputerHelps: true, retryAt: "2026-12-16T14:05:00.000Z" };
     expect(verdictOfAnswer({ status: 409, code: "resume_failed", wake })).toEqual(wake);
+    // Held at the relay: the reason stays true, and the hold is kept beside it, also on what a wait saw.
+    expect(verdictOfAnswer({ status: 409, code: "resume_failed", wake: { ...wake, replace: "hold" } })).toEqual({ ...wake, replace: "hold" });
+    expect(verdictOfMiss(miss({ state: "archiving", resumes: 1, takeBack: true, resume: { status: 409, code: "resume_in_progress", wake: { reason: "waking", retry: "soon", newComputerHelps: false, replace: "hold" } } })))
+      .toMatchObject({ reason: "still_stopping", replace: "hold" });
     // A reason this app does not know is read from the status and code instead.
     expect(relayVerdict({ reason: "something_new", retry: "never" })).toBeNull();
     expect(verdictOfAnswer({ status: 429, code: "rate_limited", wake: { reason: "something_new" } })).toMatchObject({ reason: "service_busy" });

@@ -39,7 +39,10 @@ const SLEEPING = new Set(["archived", "archiving"]);
 
 interface Machine { id: string; state: string }
 /** One wait that did not wake the computer: when, and why. */
-export interface MissRecord { at: number; reason: WakeVerdict["reason"]; retry: WakeVerdict["retry"]; newComputerHelps: boolean; state: string | null }
+/** `stateSince`: since when the relay had seen that state, when it said; `hold`: the relay held replacements then; `resumed`:
+ * the provider accepted one of the wait's own resumes; `resumedBetween`: the relay says a resume was accepted after the wait
+ * before this one ended and before this one began (something else woke it meanwhile). */
+export interface MissRecord { at: number; reason: WakeVerdict["reason"]; retry: WakeVerdict["retry"]; newComputerHelps: boolean; state: string | null; stateSince?: number; hold?: true; resumed?: true; resumedBetween?: true }
 interface ComputerRecord { owner: string; boxId: string; startedAt?: number; firstSeen: number; touched: number; misses: MissRecord[] }
 
 export type WakeResult =
@@ -128,7 +131,10 @@ export function createCloudComputerLifecycle(deps: CloudComputerLifecycleDeps) {
     const miss = missOf(machine.id, since);
     const verdict = error !== undefined ? verdictOfAnswer(errorAnswer(error)) : verdictOfMiss(miss);
     const entry = recordOf(owner, machine.id);
-    entry.misses = [...entry.misses, { at: now(), reason: verdict.reason, retry: verdict.retry, newComputerHelps: verdict.newComputerHelps, state: miss?.state ?? null }].slice(-MISSES_KEPT);
+    const before = entry.misses.at(-1), between = miss?.resumedBefore !== undefined && before !== undefined && miss.resumedBefore > before.at;
+    entry.misses = [...entry.misses, { at: now(), reason: verdict.reason, retry: verdict.retry, newComputerHelps: verdict.newComputerHelps, state: miss?.state ?? null,
+      ...(miss?.stateSince !== undefined ? { stateSince: miss.stateSince } : {}), ...(verdict.replace === "hold" ? { hold: true as const } : {}),
+      ...(miss?.accepted ? { resumed: true as const } : {}), ...(between ? { resumedBetween: true as const } : {}) }].slice(-MISSES_KEPT);
     save();
     const detail = `${describeVerdict(verdict)}: ${error !== undefined && !miss ? errorAnswer(error).message : describeWakeMiss(miss)}`;
     return { ok: false, verdict, detail, miss, ...(error !== undefined ? { error } : {}) };
@@ -176,6 +182,8 @@ export function createCloudComputerLifecycle(deps: CloudComputerLifecycleDeps) {
     used,
     /** The waits that did not wake this computer since it last woke, oldest first. */
     misses: (boxId: string): readonly MissRecord[] => records.get(boxId)?.misses ?? [],
+    /** When each of this Cloud's other computers last did not wake. */
+    othersMissedAt: (boxId: string): number[] => [...records.values()].filter((entry) => entry.boxId !== boxId && entry.misses.length).map((entry) => entry.misses.at(-1)!.at),
     /** Its record, for the operators and the tests. */
     record: (boxId: string): Readonly<ComputerRecord> | null => records.get(boxId) ?? null,
     /** It is no longer this owner's (replaced, deleted): its record goes. */

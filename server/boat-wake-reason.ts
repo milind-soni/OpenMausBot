@@ -17,7 +17,8 @@ export const RELAY_WAKE_REASONS = [
 /** The app's own: the wait saw no refusal. */
 export const APP_WAKE_REASONS = ["still_stopping", "still_asleep", "state_unread", "broken"] as const;
 export type WakeReason = (typeof RELAY_WAKE_REASONS)[number] | (typeof APP_WAKE_REASONS)[number];
-export interface WakeVerdict { reason: WakeReason; retry: "soon" | "later" | "never"; newComputerHelps: boolean; retryAt?: string }
+/** `replace: "hold"`: the relay asks that no computer be replaced by itself now (an operator's switch, or many Clouds stuck at once). */
+export interface WakeVerdict { reason: WakeReason; retry: "soon" | "later" | "never"; newComputerHelps: boolean; retryAt?: string; replace?: "hold" }
 
 /** The provider's refusals of a resume that are about the computer itself. */
 const PER_COMPUTER = new Set(["resume_failed", "snapshot_data_expired"]);
@@ -31,7 +32,9 @@ export function relayVerdict(value: unknown): WakeVerdict | null {
   const found = value && typeof value === "object" ? value as Record<string, unknown> : null;
   if (!found || typeof found.reason !== "string" || !RELAY.has(found.reason)) return null;
   const retry = found.retry === "soon" || found.retry === "later" || found.retry === "never" ? found.retry : "later";
-  return verdict(found.reason as WakeReason, retry, found.newComputerHelps === true, found.retryAt);
+  // The hold rides beside the reason, which stays true: a computer that is gone still gets a new one at its next use.
+  const read = verdict(found.reason as WakeReason, retry, found.newComputerHelps === true, found.retryAt);
+  return found.replace === "hold" ? { ...read, replace: "hold" } : read;
 }
 
 /** A refused answer's reason: the relay's `wake` when it sent one, else read from its status and code as the relay would. */
@@ -72,10 +75,12 @@ export function verdictOfMiss(miss: WakeMiss | null): WakeVerdict {
   if (miss.error) return verdictOfAnswer(miss.error);
   const resumed = miss.resume && !(miss.resume.status !== undefined && miss.resume.status < 300) ? verdictOfAnswer(miss.resume) : null;
   if (resumed && resumed.retry !== "soon") return resumed;
-  if (miss.state === null) return verdict("state_unread", "later");
-  if (miss.state === "error" || miss.state === "cancelled") return verdict("broken", "never", true);
-  if (miss.state === "archiving") return verdict("still_stopping", "later");
-  return verdict("still_asleep", "later");
+  // The relay holds replacements: whatever the wait saw, it says so.
+  const hold = resumed?.replace === "hold" ? { replace: "hold" as const } : {};
+  if (miss.state === null) return { ...verdict("state_unread", "later"), ...hold };
+  if (miss.state === "error" || miss.state === "cancelled") return { ...verdict("broken", "never", true), ...hold };
+  if (miss.state === "archiving") return { ...verdict("still_stopping", "later"), ...hold };
+  return { ...verdict("still_asleep", "later"), ...hold };
 }
 
 /** One line for the operators' log. */
