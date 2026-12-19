@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { RESERVED_MCP_NAMES } from "../../shared/mcp-name";
 import { GOOGLE_SERVICES } from "../../shared/google-mcp";
+import en from "@/locales/en.json";
 import { HOSTED_MCP_APPS, hostedConnections, hostedMcpApp, hostedServerName, ownMcpServer, type HostedApp } from "./hosted-mcp-apps";
 
 describe("hosted MCP apps", () => {
@@ -66,6 +67,22 @@ describe("hosted MCP apps", () => {
     expect("key" in app).toBe(false);
     expect(RESERVED_MCP_NAMES.has("composio")).toBe(true);
     expect(RESERVED_MCP_NAMES.has(app.id)).toBe(false);
+  });
+
+  it("offers direct browser sign-in cards for Notion, Lovable and Zernio", () => {
+    const expected = [
+      { id: "notion", label: "Notion", url: "https://mcp.notion.com/mcp" },
+      { id: "lovable", label: "Lovable", url: "https://mcp.lovable.dev" },
+      { id: "zernio", label: "Zernio", url: "https://mcp.zernio.com/v2/mcp", category: "social" },
+    ] as const;
+    for (const wanted of expected) {
+      const app = HOSTED_MCP_APPS.find((candidate) => candidate.id === wanted.id)!;
+      expect(app).toMatchObject(wanted);
+      expect("key" in app).toBe(false);
+      expect(en[app.description]).toBeTruthy();
+      expect(en[app.notice]).toBeTruthy();
+    }
+    expect(hostedMcpApp({ type: "http", url: "https://mcp.zernio.com/mcp" })).toBeUndefined();
   });
 
   it("counts each app on its own server", () => {
