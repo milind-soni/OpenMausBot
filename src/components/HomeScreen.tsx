@@ -123,11 +123,13 @@ export function HomeScreen({ bridge, manage }: { bridge: HomeBridge; manage?: ()
     let alive = true;
     const stop = bridge.onState((next) => setView(next));
     const again = () => { void bridge.retry().then((next) => { if (alive) setView(next); }).catch(() => {}); };
+    // The window coming to the front is the person's: it asks again, as Try again does but holding no wait.
+    const toFront = () => { void bridge.retry("focus").then((next) => { if (alive) setView(next); }).catch(() => {}); };
     // Landing here any way at all (this computer's frozen copy answers every page with this screen) asks main to open home.
     void bridge.state().then((next) => { if (alive) setView(next); }).catch(() => {}).then(again);
     window.addEventListener("online", again);
-    window.addEventListener("focus", again);
-    return () => { alive = false; stop(); window.removeEventListener("online", again); window.removeEventListener("focus", again); };
+    window.addEventListener("focus", toFront);
+    return () => { alive = false; stop(); window.removeEventListener("online", again); window.removeEventListener("focus", toFront); };
   }, [bridge]);
   // The working screen's words follow the clock ("taking longer than usual" once its usual time passed).
   const text = homeScreenText(view, useNow(view?.screen === "working"));

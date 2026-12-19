@@ -1,4 +1,6 @@
 {
+  "native.voice.missing": "Dikte berhenti. Aktifkan mode lanjutan di Pengaturan. Lalu buka Suara untuk memilih pengenal lain.",
+  "settings.voice.external": "{engine} (folder tertaut)",
   "connectedWorkspaces.localTitle": "Lingkungan di komputer ini",
   "connectedWorkspaces.missing": "tidak ditemukan",
   "connectedWorkspaces.current": "Saat ini",

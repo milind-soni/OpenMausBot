@@ -12,6 +12,7 @@ import { CONFIRM_FRESH_MS, WAKING_SIGNED_IN_MS, createCloudPowerGate } from "./c
 import { createQuietCloudFetch, markedBackground } from "./cloud-quiet-fetch.mjs";
 import { createCloudFilesService } from "./cloud-sync.mjs";
 import { createHomeWindow } from "./home-window.mjs";
+import { ACME, CLOUD as WORLD_CLOUD, TEAM, connected, world } from "./fixtures/home-window-world.mjs";
 import { createPlaceInboxWatch } from "./place-inbox-watch.mjs";
 import { accountCloudOrigins, createServerStatus } from "./server-status.mjs";
 
@@ -356,7 +357,7 @@ test("a background-marked look a person asked for (`wakes`) goes as it is, and t
  * to `changed()` (main.mjs). The Admin's word follows `s.bootAt`: asleep until a wake, "waking" until the Cloud answers, then
  * awake. The Cloud answers nothing before `s.bootAt`. `s.sent`: every request that reached it, with when.
  */
-function wiredWindow(c, { focused = true } = {}) {
+function wiredWindow(c, { focused = true, freshen = () => null } = {}) {
   const s = { word: { state: "asleep", since: AT - 30_000, sleeps: true }, verifiedAt: AT - 60_000, reads: 0, sent: [], bootAt: null, wokeAt: null, bootMs: 0 };
   const adminWord = () => (s.bootAt === null ? s.word : c.now >= s.bootAt ? { state: "awake", since: s.bootAt, sleeps: true } : { state: "waking", since: s.wokeAt, sleeps: true });
   const w = { url: "", focused, wakes: 0, went: [] };
@@ -366,9 +367,10 @@ function wiredWindow(c, { focused = true } = {}) {
   s.gate = createCloudPowerGate({ power: () => s.word, read: s.read, now: () => c.now, setTimer: c.set, clearTimer: c.clear });
   const account = {
     state: () => ({ status: "connected", account: { id: "acct-1" }, machine: { status: "ready", origin: CLOUD, power: s.word }, verifiedAt: s.verifiedAt }),
-    refresh: () => s.read.refresh(), freshen: () => null, failingUntil: () => 0, lastAttemptAt: () => 0,
+    refresh: () => s.read.refresh(), freshen, failingUntil: () => 0, lastAttemptAt: () => 0,
     power: () => s.word, powerOf: origin => (origin === CLOUD ? s.word : null),
-    async wakeHome() { w.wakes++; s.wake(); s.word = adminWord(); s.verifiedAt = c.now; publish(); return s.word.state; },
+    // As the account's own: the Admin's wake (300 ms; `s.wakeFails`: refused), then the session read again, which publishes.
+    async wakeHome() { w.wakes++; await new Promise(resolve => c.set(resolve, 300)); if (!s.wakeFails) s.wake(); await s.read.refresh(); return s.wakeFails ? null : s.word.state; },
     setWaking: () => {}, pairHome: async () => ({ origin: CLOUD, code: "AAAA-BBBB-CCCC", expiresAt: c.now + 60_000 }),
   };
   const network = async (url, init) => {
@@ -434,4 +436,146 @@ test("a screen saying My Cloud sleeps, seen but not in front, opens on the next 
   assert.ok(opened !== null && opened - wokeAt <= 60_000, `opened within a read (${opened === null ? "never" : (opened - wokeAt) / 1000} s)`);
   assert.equal(w.wakes, 0);
   assert.ok(s.sent.every(([, , at]) => at >= wokeAt), "nothing sent before it woke");
+});
+
+test("a wake that fails is asked once per press: the opening that restarts meanwhile waits for it, and the screen then says asleep", async () => {
+  const c = clock();
+  const { s, w } = wiredWindow(c, { focused: false });
+  await w.home.retry();
+  await settle();
+  s.wakeFails = true;
+  w.focused = true;
+  void w.home.retry({ pressed: true });
+  // The window still has focus: its looks for the next minute are the person's, and none of them asks the Admin again.
+  assert.equal(await w.until(60_000), null);
+  assert.equal(w.wakes, 1, "one wake request for one press");
+  assert.ok(s.reads <= 2, `a read or two of the session, not one per restart (${s.reads})`);
+  assert.equal(w.home.view().screen, "asleep");
+  // The next press asks again, once.
+  s.wakeFails = false;
+  s.bootMs = 1_000;
+  void w.home.retry({ pressed: true });
+  const opened = await w.until(30_000);
+  assert.equal(w.wakes, 2);
+  assert.ok(opened !== null, "the second press opened it");
+});
+
+test("a person's ask lasts while the Admin says My Cloud is still waking, up to 90 s, and the window's own looks never stretch it", async () => {
+  // A 40 s start: past the 30 s every ask has, so only the Admin's "waking" keeps the looks the person's.
+  {
+    const c = clock();
+    const { s, w } = wiredWindow(c, { focused: false });
+    await w.home.retry();
+    await settle();
+    s.bootMs = 40_000;
+    void w.home.retry({ pressed: true });
+    const pressedAt = c.now - AT;
+    const opened = await w.until(120_000, 1e9);
+    assert.ok(opened !== null && opened - pressedAt >= 40_000 && opened - pressedAt <= 60_000, `opened after ${opened === null ? "never" : (opened - pressedAt) / 1000} s`);
+    assert.equal(w.wakes, 1);
+  }
+  // Still waking after 90 s: the ask is over, and the window's own looks stop reaching it.
+  {
+    const c = clock();
+    const { s, w } = wiredWindow(c, { focused: false });
+    await w.home.retry();
+    await settle();
+    s.bootMs = 10 * 60_000;
+    void w.home.retry({ pressed: true });
+    assert.equal(await w.until(95_000, 1e9), null);
+    const sent = s.sent.length;
+    assert.ok(sent > 0, "the person's looks reached it while it started");
+    assert.equal(await w.until(5 * 60_000, 1e9), null);
+    assert.equal(s.sent.length, sent, "nothing more once the ask ended");
+    assert.equal(w.wakes, 1);
+  }
+});
+
+test("My Cloud's page asks the window whether My Cloud sleeps: a confirmed word, an old awake read again first", async () => {
+  const c = clock();
+  const { s, w } = wiredWindow(c, { focused: false });
+  await w.home.retry();
+  await settle();
+  assert.equal(await w.home.sleeping(), true);
+  // The word says awake, but it is old: read again, and the Admin says asleep.
+  const asleep = s.word, read = s.read.refresh;
+  s.word = { state: "awake", since: AT - 1, sleeps: true };
+  s.verifiedAt = c.now - 60_000;
+  s.read.refresh = async () => { s.reads++; s.word = asleep; s.verifiedAt = c.now; };
+  const reads = s.reads;
+  assert.equal(await w.home.sleeping(), true);
+  assert.equal(s.reads, reads + 1);
+  // Awake for real.
+  s.read.refresh = read;
+  s.wake();
+  await s.read.refresh();
+  assert.equal(await w.home.sleeping(), false);
+  assert.deepEqual(s.sent, [], "asking reaches nothing but the Admin");
+});
+
+test("a press whose session read lands while its wake is still under way shares that wake: one press, one wake", async () => {
+  const c = clock();
+  let landed;
+  const { s, w } = wiredWindow(c, { focused: false, freshen: () => new Promise(resolve => { landed = resolve; }) });
+  await w.home.retry();
+  await settle();
+  s.wakeFails = true;
+  w.focused = true;
+  void w.home.retry({ pressed: true });
+  await settle();
+  landed();
+  assert.equal(await w.until(60_000), null);
+  assert.equal(w.wakes, 1);
+});
+
+test("only My Cloud's own page hears that My Cloud sleeps: a team's page on screen is never told so", async () => {
+  const w = world({ state: { ...connected(), teams: [ACME] }, remembered: { team: "team-acme", name: "Acme", origin: TEAM } });
+  await w.home.show();
+  assert.equal(w.home.placeOrigin(), TEAM);
+  w.power = { state: "asleep", since: 1 };
+  assert.equal(await w.home.sleeping(), false, "the team's Cloud is not My Cloud");
+  w.state = connected();
+  w.power = null;
+  await w.home.changed();
+  assert.equal(w.home.placeOrigin(), WORLD_CLOUD);
+  w.power = { state: "asleep", since: 2 };
+  assert.equal(await w.home.sleeping(), true);
+});
+
+test("the home screen's own look as it loads, mid-wake with the window in front, continues that ask: one wake", async () => {
+  const c = clock();
+  const { s, w } = wiredWindow(c, { focused: false });
+  await w.home.retry();
+  await settle();
+  s.wakeFails = true;
+  w.focused = true;
+  void w.home.retry({ pressed: true });
+  await settle();
+  // The window shows this computer's screen while the wake takes long; the screen asks again as it lands, unpressed.
+  await c.advance(200, 200);
+  void w.home.retry();
+  assert.equal(await w.until(60_000), null);
+  assert.equal(w.wakes, 1);
+});
+
+test("the window coming to the front after a failed wake is a new ask: it asks the Admin once more", async () => {
+  const c = clock();
+  const { s, w } = wiredWindow(c, { focused: false });
+  await w.home.retry();
+  await settle();
+  s.wakeFails = true;
+  w.focused = true;
+  void w.home.retry({ pressed: true });
+  await w.until(5_000);
+  assert.equal(w.wakes, 1);
+  assert.equal(w.home.view().screen, "asleep");
+  // Within the same 30 s: the screen's own look (unpressed) asks nothing; the window coming to the front asks once more.
+  await w.home.retry();
+  await settle(8);
+  assert.equal(w.wakes, 1);
+  s.wakeFails = false;
+  s.bootMs = 1_000;
+  void w.home.retry({ focus: true });
+  assert.ok((await w.until(30_000)) !== null);
+  assert.equal(w.wakes, 2);
 });
