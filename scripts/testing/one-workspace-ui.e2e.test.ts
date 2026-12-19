@@ -100,6 +100,8 @@ const PAIR_FORM = "Boolean(document.querySelector('form input') && /pairing code
       world.account.state = signedIn;
       await world.home.changed();
       world.network.nameMissing = true;
+      // The person can see the setup screen; hidden windows defer their automatic retries.
+      world.window.show();
       const cleared = world.hostCache.cleared;
       await world.home.openCloud();
       await until(() => screen(), (value) => value === "setup", 30_000, "the setup screen");
