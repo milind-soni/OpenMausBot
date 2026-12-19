@@ -23,6 +23,12 @@ export interface ContainedAttachment {
   size: number;
   dev: number;
   ino: number;
+  ctimeMs: number;
+  mtimeMs: number;
+}
+
+function sameFile(a: ContainedAttachment, b: ContainedAttachment): boolean {
+  return a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.ctimeMs === b.ctimeMs && a.mtimeMs === b.mtimeMs;
 }
 
 export function resolveContainedAttachmentSync(dir: string, path: string): ContainedAttachment | null {
@@ -31,7 +37,7 @@ export function resolveContainedAttachmentSync(dir: string, path: string): Conta
     if (!entry.isFile()) return null;
     const [realDir, realTarget] = [realpathSync(dir), realpathSync(path)];
     if (dirname(realTarget) !== realDir) return null;
-    return { size: entry.size, dev: entry.dev, ino: entry.ino };
+    return { size: entry.size, dev: entry.dev, ino: entry.ino, ctimeMs: entry.ctimeMs, mtimeMs: entry.mtimeMs };
   } catch {
     return null;
   }
@@ -43,7 +49,7 @@ export async function resolveContainedAttachment(dir: string, path: string): Pro
     if (!entry.isFile()) return null;
     const [realDir, realTarget] = await Promise.all([realpath(dir), realpath(path)]);
     if (dirname(realTarget) !== realDir) return null;
-    return { size: entry.size, dev: entry.dev, ino: entry.ino };
+    return { size: entry.size, dev: entry.dev, ino: entry.ino, ctimeMs: entry.ctimeMs, mtimeMs: entry.mtimeMs };
   } catch {
     return null;
   }
@@ -56,7 +62,7 @@ export function readContainedBytesSync(dir: string, path: string): Buffer | null
   try {
     fd = openSync(path, ATTACHMENT_READ_FLAGS);
     const opened = fstatSync(fd);
-    if (!opened.isFile() || opened.dev !== entry.dev || opened.ino !== entry.ino) return null;
+    if (!opened.isFile() || !sameFile(opened, entry)) return null;
     return readFileSync(fd);
   } catch {
     return null;
@@ -74,7 +80,7 @@ export async function readContainedBytes(dir: string, path: string): Promise<Buf
   try {
     handle = await open(path, ATTACHMENT_READ_FLAGS);
     const opened = await handle.stat();
-    if (!opened.isFile() || opened.dev !== entry.dev || opened.ino !== entry.ino) return null;
+    if (!opened.isFile() || !sameFile(opened, entry)) return null;
     return await handle.readFile();
   } catch {
     return null;
@@ -94,7 +100,7 @@ export async function digestContainedFile(
   try {
     handle = await open(path, ATTACHMENT_READ_FLAGS);
     const opened = await handle.stat();
-    if (!opened.isFile() || opened.dev !== entry.dev || opened.ino !== entry.ino) return null;
+    if (!opened.isFile() || !sameFile(opened, entry)) return null;
     if (expectedBytes !== undefined && opened.size !== expectedBytes) {
       return { size: opened.size, sha256: null };
     }
@@ -117,7 +123,7 @@ export async function isContainedRegularFile(dir: string, name: string): Promise
   try {
     handle = await open(path, ATTACHMENT_READ_FLAGS);
     const opened = await handle.stat();
-    return opened.isFile() && opened.dev === entry.dev && opened.ino === entry.ino;
+    return opened.isFile() && sameFile(opened, entry);
   } catch {
     return false;
   } finally {
@@ -140,7 +146,7 @@ export function attachmentStreamOptions(
           try {
             const entry = lstatSync(String(target));
             const opened = fstatSync(fd);
-            if (!entry.isFile() || !opened.isFile() || opened.dev !== expected.dev || opened.ino !== expected.ino) {
+            if (!entry.isFile() || !opened.isFile() || !sameFile(opened, expected) || !sameFile(entry, expected)) {
               try { closeSync(fd); } catch {}
               return cb(new Error("attachment changed or is not a regular file"));
             }

@@ -7,6 +7,7 @@ import {
   readFileSync,
   readdirSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -597,11 +598,20 @@ describe("readAttachment name lock", () => {
     const name = saved.path.split(/[\\/]/).pop()!;
     const download = openAttachment(name)!;
     expect(download).not.toBeNull();
-    unlinkSync(saved.path);
+    renameSync(saved.path, saved.path + ".previous");
     writeFileSync(saved.path, "replaced");
     await expect((async () => {
       for await (const _chunk of download.stream()) { /* consume */ }
     })()).rejects.toThrow(/changed|regular/);
+  });
+
+  it("refuses a stream after in-place truncation", async () => {
+    const saved = saveImage(Buffer.from("original"), "image/png");
+    const download = openAttachment(saved.path.split(/[\\/]/).pop()!)!;
+    truncateSync(saved.path, 1);
+    await expect((async () => {
+      for await (const chunk of download.stream()) void chunk;
+    })()).rejects.toThrow(/changed/);
   });
 
   it("still reads regular files when ATTACHMENTS_DIR sits under a symlinked parent directory", async () => {
