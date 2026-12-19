@@ -287,13 +287,20 @@ describe("a reply's Markdown while it streams", () => {
     check();
   });
 
-  it.each(["z", "ab", "x+1"])("keeps plus bullets visible before a display of %s", async (formula) => {
+  it.each([
+    ["first item", "second item", "z"],
+    ["first item", "second item", "ab"],
+    ["first item", "second item", "x+1"],
+    ["sign in", "log in", "z"],
+    ["登录 账号", "查看 余额", "z"],
+    ["keep it", "send it", "z"],
+  ])("keeps + %s and + %s visible before a display of %s", async (first, second, formula) => {
     await ensureChatKatex();
-    const list = "$$\nx\n\n+ first item\n+ second item\n\n";
+    const list = "$$\nx\n\n+ " + first + "\n+ " + second + "\n\n";
     const display = "$$\n" + formula + "\n$$";
     for (let i = 0; i <= display.length; i++) {
       draw(list + display.slice(0, i), true);
-      expect.soft(Array.from(host.querySelectorAll("li"), (node) => node.textContent)).toEqual(["first item", "second item"]);
+      expect.soft(Array.from(host.querySelectorAll("li"), (node) => node.textContent)).toEqual([first, second]);
     }
     expect(host.querySelector(".katex-display annotation")?.textContent?.trim()).toBe(formula);
     whole(list + display);
