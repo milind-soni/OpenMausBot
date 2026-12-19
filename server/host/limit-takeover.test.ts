@@ -10,7 +10,7 @@ import type { InstanceConfigMap } from "../contracts.ts";
 import { LimitFailovers } from "../limit-failover.ts";
 import { LimitResetClock, UNNAMED_LIMIT_MS } from "../limit-resets.ts";
 import { parseCodexUsage, parseOpenCodeUsage } from "../plan-usage.ts";
-import { MODEL_HOLD_MS, SIGNED_OUT_RECHECK_MS, SIGNED_OUT_REPEAT_MS, createLimitTakeover, signedOutStop, type LimitTakeoverDeps, type TakeoverEngine } from "./limit-takeover.ts";
+import { MODEL_HOLD_MS, SIGNED_OUT_RECHECK_MS, SIGNED_OUT_REPEAT_MS, createLimitTakeover, quotaBot, signedOutStop, type LimitTakeoverDeps, type TakeoverEngine } from "./limit-takeover.ts";
 
 const NOW = Date.parse("2026-10-27T10:00:00Z");
 const HOUR = 3_600_000;
@@ -267,6 +267,20 @@ describe("a model's own limit", () => {
     eventId: "e", provider: "claudeAgent", createdAt: new Date(NOW).toISOString(), threadId: "t1",
     type: "runtime.error", message: "limit", limit, ...(limitResetsAt ? { limitResetsAt } : {}),
   }) as RuntimeEvent;
+
+  it("checks a routed image model's hold without changing the thread's primary model", () => {
+    const image = on("claude", "claude-sonnet-5");
+    const bot = { ...KAI, modelSelection: on("codex", "gpt-6"), approvalMode: "ask" as const };
+    const { instance } = takeover({ chosen: () => [bot.modelSelection] });
+    const options = { ownSubscription: false, startupRecovery: false };
+    instance.noteRuntimeEvent(bot.id, image, error("model", NOW + HOUR));
+    const routed = quotaBot(bot, image);
+    expect(instance.routineBackup(routed, "model", options)).toBe(true);
+    expect(instance.routineBackup(routed, "model", { ...options, ownSubscription: true })).toBe(false);
+    expect(routed.approvalMode).toBe(bot.approvalMode);
+    expect(bot.modelSelection.instanceId).toBe("codex");
+    expect(instance.routineBackup(quotaBot(bot, undefined), "model", options)).toBe(false);
+  });
 
   it("offers a routine quota retry only when its thread can start on a backup", () => {
     const modelSelection = on("claude", "claude-sonnet-5");

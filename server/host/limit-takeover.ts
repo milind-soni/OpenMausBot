@@ -47,6 +47,10 @@ export type BackupSkip = "not-configured" | "not-ready" | "limited" | "model-hel
 export interface SkippedBackup { selection: ModelSelection; why: BackupSkip; detail?: string }
 
 export type TakeoverEngine = SelectableInstance & { displayName?: string; capabilities: ProviderAdapter["capabilities"] };
+export function quotaBot<T extends { modelSelection: ModelSelection }>(bot: T, dispatched: ModelSelection | undefined) {
+  return dispatched && dispatched !== bot.modelSelection ? { ...bot, modelSelection: dispatched } : bot;
+}
+
 type Bot = { id: string; name: string };
 /** A bot as one of its threads sees it: its approval level decides which AI it may move to by itself. */
 type ThreadBot = Bot & Parameters<typeof approvalModeFor>[0];
