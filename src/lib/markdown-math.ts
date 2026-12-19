@@ -49,6 +49,7 @@ export function formatDisplayMathBlock(prefix: string | undefined, indent: strin
 
 const LIST_LABEL = /^[ \t]*[\p{L}\p{N}*_~][\p{L}\p{N}*_~ \t]*[:：](?:\*{1,3}|_{1,3}|~~)?[ \t]*\r?$/mu;
 const WORDS = /(?:^|\s)\p{L}{2,}[ \t]+\p{L}/u;
+const SUM_OF_PRODUCTS = /^\s*\p{L}(?:\s*\+[ \t]+\p{L}+[ \t]+\p{L}{1,2}){2,}\s*$/u;
 const TRAILING_BLANK = /\n[ \t\r]*\n[ \t]*$/;
 
 function containsProtectedContent(text: string): boolean {
@@ -82,10 +83,12 @@ export function pendingDisplayList(text: string, previous: string): string {
     const dollar = text.indexOf("$", previous.length);
     if (dollar !== -1 && /^\s*$/.test(text.slice(previous.length, dollar)) && TRAILING_BLANK.test(text.slice(0, dollar))) {
       const suffix = text.slice(dollar).replace(/\r\n?/g, "\n");
+      const body = previous.slice(previous.lastIndexOf("$$") + 2);
+      if (suffix.slice(2).trim() && SUM_OF_PRODUCTS.test(body)) return "";
       if (suffix === "$" || /^\$\$\n{0,2}(?:\p{L}(?:\n\$?)?)?$/u.test(suffix)) return previous;
       const line = /^\$\$\n([^\n$]+)(?:\n\$?)?$/.exec(suffix)?.[1];
       if (line && !/^(?:[-+]|\d+[.)])\s/.test(line)) {
-        if (/^[\\(\p{N}.+-]/u.test(line) || /^\p{L}\s*(?:$|[^\p{L}\s])/u.test(line)) return previous;
+        if (/^[\\(\p{N}.+-]/u.test(line) || /^\p{L}{1,2}\s*(?:$|[^\p{L}\s])/u.test(line)) return previous;
       }
     }
   }
