@@ -54,10 +54,10 @@ export const CLOUDFLARED_ASSETS = Object.freeze({
   }),
 });
 
-export function targetsForHost(platform) {
+export function targetsForHost(platform, env = process.env) {
   // Desktop package targets only. Self-hosted installs use --current instead.
   if (platform === "darwin") return ["darwin-arm64", "darwin-x64"];
-  if (platform === "linux") return ["linux-x64"];
+  if (platform === "linux") return env.OMB_PACKAGE_LINUX_ARCH === "arm64" ? ["linux-arm64"] : ["linux-x64"];
   if (platform === "win32") return ["win32-x64"];
   throw new Error(`Cloudflare Tunnel packaging is unsupported on ${platform}`);
 }
