@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
+import { createHash } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { validateComputerSpec } from "../packages/computer-controller/src/validation.ts";
+import { createGateway } from "../packages/computer-gateway/src/server.ts";
 import type { CleanupResult } from "./forgejo/preservation.ts";
 import {
   PROJECT_IDLE_TIMEOUT_MINUTES,
@@ -179,6 +184,80 @@ describe("Project workspace API policy", () => {
     cleanup.mockResolvedValue({ state: "deleted-disposable" });
     await expect(api.cleanup(caller, "alpha")).resolves.toMatchObject({ deletedComputers: 1 });
     expect(store.computers).toHaveLength(0);
+  });
+
+  it("resumes a stopped Computer, reports real gateway use, then commits and pushes without replacing identity or storage", async () => {
+    const store = new FakeStore();
+    let now = Date.parse("2026-01-01T00:00:00Z");
+    const bootstrap = vi.fn(async () => undefined);
+    const commitAndPush = vi.fn(async () => "b".repeat(40));
+    const api = new ProjectWorkspaceService({
+      store, classRef: "project-fixed", now: () => now,
+      forgejo: { bootstrap, commitAndPush, cleanup: vi.fn() },
+    });
+    await api.create(caller, "alpha", { task: "resume" }, "first-pat");
+    const name = projectComputerName("alpha", "resume");
+    const original = structuredClone(store.computers[0]!.spec!);
+    await store.setDesiredState(name, "Stopped");
+    store.computers[0]!.status = { phase: "Stopped" };
+
+    now = Date.parse("2026-01-01T00:30:00Z");
+    const resumed = await api.create(caller, "alpha", { task: "resume" });
+    expect(resumed.status).toBe(200);
+    expect(resumed.computer.spec?.desiredState).toBe("Running");
+    expect(store.computers).toHaveLength(1);
+    expect(bootstrap).toHaveBeenCalledOnce();
+    expect(store.computers[0]!.spec).toEqual({ ...original, desiredState: "Running" });
+    expect(store.computers[0]!.spec?.gatewayTokenHash).toBe(original.gatewayTokenHash);
+
+    const token = "project-resume-gateway-token-32-bytes";
+    const workspace = mkdtempSync(join(tmpdir(), "project-resume-gateway-"));
+    const gateway = createGateway({
+      tokenSha256: createHash("sha256").update(token).digest("hex"), port: 0, workspace,
+      cuaExecutable: "unused", cuaSocket: "unused",
+      onActivity: () => {
+        now = Date.parse("2026-01-01T00:45:00Z");
+        void store.recordActivity(name, new Date(now).toISOString());
+      },
+    });
+    await new Promise<void>(resolve => gateway.server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = gateway.server.address();
+      if (!address || typeof address !== "object") throw new Error("Gateway did not bind.");
+      const response = await fetch(`http://127.0.0.1:${address.port}/v1/capabilities`, { headers: { authorization: `Bearer ${token}` } });
+      expect(response.status).toBe(200);
+      await expect.poll(() => store.computers[0]?.metadata?.annotations?.["mausbot.io/authenticated-activity-at"])
+        .toBe("2026-01-01T00:45:00.000Z");
+      await expect(api.commitAndPush(caller, "alpha", "resume", { message: "After resume" }, "rotated-pat"))
+        .resolves.toEqual({ sha: "b".repeat(40) });
+      expect(commitAndPush).toHaveBeenCalledWith({ userId: USER, taskId: "resume", credential: "rotated-pat" }, "After resume", undefined);
+      expect(store.computers[0]!.spec).toEqual({ ...original, desiredState: "Running" });
+    } finally {
+      await gateway.close();
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
+  it("serializes resume with creation and refuses a second running Computer or invalid stored identity", async () => {
+    const store = new FakeStore();
+    const api = service(store);
+    await api.create(caller, "alpha", { task: "one" });
+    await store.setDesiredState(projectComputerName("alpha", "one"), "Stopped");
+    await api.create(caller, "alpha", { task: "two" });
+    await expect(api.create(caller, "alpha", { task: "one" })).rejects.toMatchObject({ status: 409 });
+    expect(store.computers.find(computer => computer.spec?.task === "one")?.spec?.desiredState).toBe("Stopped");
+    await store.setDesiredState(projectComputerName("alpha", "two"), "Stopped");
+    const results = await Promise.allSettled([
+      api.create(caller, "alpha", { task: "one" }),
+      api.create(caller, "alpha", { task: "two" }),
+    ]);
+    expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
+    expect(results.filter(result => result.status === "rejected")).toHaveLength(1);
+    expect(store.computers.filter(computer => computer.spec?.desiredState === "Running")).toHaveLength(1);
+    const stopped = store.computers.find(computer => computer.spec?.desiredState === "Stopped")!;
+    stopped.spec!.subPath = "users/other/tasks/conflict/conflict";
+    await expect(api.create(caller, "alpha", { task: stopped.spec!.task! })).rejects.toMatchObject({ status: 409 });
+    expect(stopped.spec!.desiredState).toBe("Stopped");
   });
 
   it("records authenticated creation and idempotent use as real activity", async () => {

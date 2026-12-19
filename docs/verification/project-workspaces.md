@@ -44,7 +44,12 @@ real loopback Git worktrees, restore-verified dirty/unpushed archives including
 bootstraps a worktree at Computer creation, exposes commit/non-force-push at
 `POST /api/projects/<project>/computers/<task>/git`, and cleans up at
 `POST /api/projects/<project>/computers/cleanup` after every owned Computer is
-stopped and reconciled. Creation and Git operations require the caller's
+stopped and reconciled. Repeating the creation request for an owned stopped
+Computer resumes it under the same per-Project quota serialization, preserving
+its immutable identity, gateway token and storage paths. The exact create/resume,
+Git and cleanup POST routes are in the client request-auth allowlist; Entra
+group membership and per-user ownership remain enforced by the service.
+Creation and Git operations require the caller's
 Forgejo PAT in `X-OMB-Forgejo-Credential`; the API verifies its Forgejo identity
 for each operation, uses it only in a transient askpass environment, and never
 persists it or falls back to the repository-administration service token. The

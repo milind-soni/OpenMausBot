@@ -211,6 +211,16 @@ export class ProjectWorkspaceService {
       const existing = computers.find(computer => computer.metadata?.name === name);
       if (existing) {
         if (existing.spec?.user !== caller.person) throw new ProjectWorkspaceError(409, "This Project task already has another writer");
+        if (existing.spec!.desiredState === "Stopped") {
+          const problem = projectComputerProblem(existing, this.options.classRef);
+          if (problem) throw new ProjectWorkspaceError(409, `The stopped Project Computer is invalid: ${problem}`);
+          const anotherRunning = computers.some(computer => computer.metadata?.name !== name
+            && computer.spec?.projectRef === projectRef && computer.spec.user === caller.person && computer.spec.desiredState === "Running");
+          if (anotherRunning) throw new ProjectWorkspaceError(409, "Stop your running Project Computer before resuming another");
+          await this.options.store.setDesiredState(name, "Running");
+          await this.options.store.recordActivity(name, new Date(this.now()).toISOString());
+          return { status: 200, computer: { ...existing, spec: { ...existing.spec, desiredState: "Running" } } };
+        }
         await this.options.store.recordActivity(name, new Date(this.now()).toISOString());
         return { status: 200, computer: existing };
       }

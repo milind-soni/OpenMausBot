@@ -355,6 +355,8 @@ export const CLIENT_ALLOW: ReadonlyArray<{ methods: readonly string[]; path: Reg
   { methods: ["GET", "PUT", "DELETE"], path: /^\/api\/push\/(?:device|activity)$/ },
   { methods: ["GET"], path: /^\/api\/health$/ },
   { methods: ["POST"], path: /^\/api\/projects\/[a-z0-9-]+\/computers$/ },
+  { methods: ["POST"], path: /^\/api\/projects\/[a-z0-9-]+\/computers\/[a-z0-9-]+\/git$/ },
+  { methods: ["POST"], path: /^\/api\/projects\/[a-z0-9-]+\/computers\/cleanup$/ },
   { methods: ["GET"], path: /^\/api\/edition$/ },
   { methods: ["GET"], path: /^\/api\/brand$/ },
   { methods: ["GET"], path: /^\/api\/events$/ },
