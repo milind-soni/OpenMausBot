@@ -79,6 +79,22 @@ describe("POST /api/bots/:id/tasks quiet", () => {
   });
 });
 
+it("validates the inherited model and acknowledges a thread-only replacement", async () => {
+  const store = new Store(() => selection);
+  const bot = store.createBot({ name: "Inherited fixture" }, { seedMessages: false });
+  const base = await serve(store, {
+    checkedModelSelection: raw => (raw as ModelSelection).model === "available"
+      ? { ok: true, selection: raw as ModelSelection } : { ok: false, status: 400, error: "Invalid default" },
+  });
+  const post = (body: object) => fetch(`${base}/api/bots/${bot.id}/tasks`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  });
+  expect((await post({})).status).toBe(400);
+  const reply = await post({ replacementModelSelection: { ...selection, model: "available" } });
+  expect(await reply.json()).toMatchObject({ replacementApplied: true });
+  expect(store.bot(bot.id)?.modelSelection).toEqual(selection);
+});
+
 it("revalidates a prepared task before landing but leaves ordinary retries alone", async () => {
   const store = new Store(() => selection);
   const bot = store.createBot({ name: "Prepared fixture" }, { seedMessages: false });

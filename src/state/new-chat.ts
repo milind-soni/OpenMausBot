@@ -76,7 +76,7 @@ type Effects = {
   rawDispatch: Dispatch<Action>;
   dispatch: Dispatch<Action>;
   /** `key`: the blank chat's own, so making its conversation twice (ahead, then at the send) makes one. */
-  create: (botId: string, projectId: string | undefined, key: string, replacement?: ModelSelection) => Promise<{ bot: Bot }>;
+  create: (botId: string, projectId: string | undefined, key: string, replacement?: ModelSelection) => Promise<{ bot: Bot; replacementApplied?: true }>;
   /** Makes the conversation ahead, kept out of the lists until it has a message; answers null where the server does not. */
   prepare: (botId: string, projectId: string | undefined, key: string) => Promise<{ prepared?: string | null }>;
   /** Removes a conversation made ahead that its blank chat never sent into. */
@@ -115,18 +115,19 @@ export function createNewChat(effects: Effects) {
   const make = (open: NewChat) => {
     heldWhileMaking.set(open.session, open.held);
     const ahead = prepared.get(open.session)?.threadId ?? Promise.resolve(null);
+    let submitted: HeldAction | undefined;
     const made = ahead.catch(() => null).then(() => {
       const held = heldWhileMaking.get(open.session) ?? open.held;
-      const picked = held.findLast(heldModel);
-      return effects.create(open.botId, open.projectId, keyOf(open.session), picked && heldModel(picked));
-    }).then(({ bot }) => {
+      submitted = held.findLast(heldModel);
+      return effects.create(open.botId, open.projectId, keyOf(open.session), submitted && heldModel(submitted));
+    }).then(({ bot, replacementApplied }) => {
       prepared.delete(open.session);
       const now = effects.state().newChat;
       if (now?.session === open.session && now.botId === open.botId) effects.dispatch({ type: "taskSwitched", bot });
       const held = heldWhileMaking.get(open.session) ?? open.held;
       const lastModel = held.findLastIndex(heldModel);
       held.forEach((action, index) => {
-        if (!heldModel(action) || index === lastModel) effects.dispatch({ ...action, threadId: bot.threadId });
+        if (!heldModel(action) || (index === lastModel && !(replacementApplied && action === submitted))) effects.dispatch({ ...action, threadId: bot.threadId });
         else if (action.type === "updateTask") {
           const { modelSelection: _superseded, resetApprovalToAsk: _reset, ...patch } = action.patch;
           if (Object.keys(patch).length) effects.dispatch({ ...action, patch, threadId: bot.threadId });

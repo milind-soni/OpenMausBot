@@ -333,7 +333,7 @@ describe("a new conversation opens blank and is made by its first send", () => {
     const shown = newChatBot(pepper(), state.newChat);
     expect(shown.messages.map((message) => [message.text, message.id])).toEqual([["Hi", "optimistic-unsent-send-Hi"]]);
 
-    createAnswer = null;
+    createAnswer = Promise.resolve(json({ bot: bot("made", ["a", "made"]), replacementApplied: true }, 201));
     const replacement = { instanceId: "fake", model: "available" };
     flushSync(() => dispatch({ type: "setModel", botId: "bot", threadId: DRAFT, selection: replacement }));
     flushSync(() => dispatch({ type: "retryNewChat", botId: "bot" }));
@@ -341,7 +341,7 @@ describe("a new conversation opens blank and is made by its first send", () => {
     expect(sends[0]).toMatchObject({ threadId: "made", text: "Hi", sendId: "send-Hi" });
     expect(creates.map((body) => body.sendId)).toEqual([creates[0]!.sendId, creates[0]!.sendId]);
     expect(creates[1]).toMatchObject({ replacementModelSelection: replacement });
-    expect(taskPatches).toEqual(["/api/bots/bot/tasks/made"]);
+    expect(taskPatches).toEqual([]);
     expect(failed).not.toHaveBeenCalled();
   });
 

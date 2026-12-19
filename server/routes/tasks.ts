@@ -247,7 +247,7 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
       }
       let replacement: ModelSelection | undefined;
       const validateStart = (selection: ModelSelection | undefined) => {
-        const checked = selection && checkedModelSelection(selection);
+        const checked = checkedModelSelection(selection ?? bot.modelSelection);
         if (!checked || checked.ok || body.replacementModelSelection === undefined || body.prepare === true) return checked;
         if (bot.approvalGrant) return { ok: false as const, status: 409, error: "the bot's approval mode is still being confirmed" };
         const picked = checkedModelSelection(body.replacementModelSelection);
@@ -289,7 +289,7 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
       const start = deps.newThreadStart(bot);
       const checked = replacement ? undefined : validateStart(start.modelSelection);
       if (checked && !checked.ok) return json(res, checked.status, refusalBody(checked));
-      const startsOn = replacement ?? checked?.selection;
+      const startsOn = replacement ?? (start.modelSelection && checked?.selection);
       const level = replacement || (startsOn && start.approvalMode === "ask") ? "ask" : body.approvalMode;
       // Who opened it decides who may answer its cards on a shared workspace, and on a team who sees it at all.
       const task = store.createTask(bot.id, typeof body.title === "string" ? body.title : undefined, body.select !== false, body.projectId, undefined, level, startsOn, cwd,
@@ -298,7 +298,7 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
       if (body.quiet === true) store.patchTask(bot.id, task.threadId, { quiet: true });
       madeThread(bot.id, task.threadId);
       if (body.prepare === true) return json(res, 201, { prepared: task.threadId });
-      return json(res, 201, { bot: publicBot(store.bot(bot.id)!), task: wireTask(task, store.bot(bot.id)!.modelSelection) } satisfies TaskResponse);
+      return json(res, 201, { ...(replacement ? { replacementApplied: true as const } : {}), bot: publicBot(store.bot(bot.id)!), task: wireTask(task, store.bot(bot.id)!.modelSelection) } satisfies TaskResponse);
     }
     m = path.match(/^\/api\/bots\/([\w-]+)\/tasks\/delete$/);
     if (m && method === "POST") {
