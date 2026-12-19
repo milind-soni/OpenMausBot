@@ -1036,6 +1036,8 @@
   "approval.alwaysCode": "{tool}을(를) 항상 허용하면 이 봇이 앱을 변경할 수 있는 다른 코드도 실행할 수 있습니다.",
   "approval.action.allowSession": "이 세션 동안 허용",
   "approval.action.alwaysAllowSessionHint": "세션이 끝날 때까지 제공자가 이 작업에 대해 묻지 않아요",
+  "approval.action.allowTurn": "이 요청 동안 허용",
+  "approval.action.allowTurnHint": "현재 턴이 끝날 때까지 이 도구를 허용합니다. 저장되지 않습니다",
   "approval.action.alwaysAllowCommand": "이 명령 항상 허용",
   "approval.action.alwaysAllowCommandHint": "{cwd}에서 이 봇과 제공자에 대해 정확히 이 명령을 기억해요. 같은 폴더를 쓰는 다른 스레드에도 적용돼요",
   "commandAllowlist.title": "명령 허용 목록",

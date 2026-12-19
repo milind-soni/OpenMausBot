@@ -1285,6 +1285,8 @@
   "approval.alwaysCode": "{tool} için her zaman izin verirseniz bu bot uygulamalarınızı değiştirebilecek başka kodlar da çalıştırabilir.",
   "approval.action.allowSession": "Bu oturumda izin ver",
   "approval.action.alwaysAllowSessionHint": "Sağlayıcı, oturum sona erene kadar bu eylem hakkında sormayı durdurur",
+  "approval.action.allowTurn": "Bu istek için izin ver",
+  "approval.action.allowTurnHint": "Mevcut tur bitene kadar bu araca izin ver; hiçbir şey kaydedilmez",
   "approval.action.alwaysAllowCommand": "Bu komuta her zaman izin ver",
   "approval.action.alwaysAllowCommandHint": "Bu klasörü kullanan diğer iş parçacıkları da dahil olmak üzere, {cwd} içindeki bu bot ve sağlayıcı için bu komutu tam olarak hatırla",
   "commandAllowlist.title": "Komut izin listesi",

@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import { SCRUB_MARKS, scrubText } from "./publish-scrub.ts";
 
+/** What the embedded platform mints: 32 random bytes in base64url, always 43 characters. */
+const PLATFORM_BODY = "Ab-Cd_" + "E".repeat(37);
+
 /** One unmistakable sample of every credential shape the app knows. A template holding one is never published,
  * even scrubbed (shared/publish-scrub.ts), so each shape must be seen and counted here. */
 const SHAPES: ReadonlyArray<[name: string, sample: string]> = [
@@ -22,6 +25,10 @@ const SHAPES: ReadonlyArray<[name: string, sample: string]> = [
   ["npm", "npm_" + "A".repeat(20)],
   ["webhook", "whsec_AbCdEfGhIjKlMnOpQrSt"],
   ["mausbot", "omd_" + "A".repeat(43)],
+  ["platform key", "omp_" + PLATFORM_BODY],
+  ["platform monitor", "ommon_" + PLATFORM_BODY],
+  ["platform worker", "omw_" + PLATFORM_BODY],
+  ["platform session", "oms_" + PLATFORM_BODY],
   ["bot api", "bak_AbCdEfGhIjKlMnOpQrSt"],
   ["cerebras", "csk-" + "A".repeat(32)],
   ["meta model api", "LLM|123456|AbCdEfGhIjKlMnOp"],
@@ -46,6 +53,12 @@ describe("the publish scrubber's secret shapes", () => {
 
   it("leaves an ordinary word that merely starts like a key alone", () => {
     const text = "Glpat and csk are words in a sentence about tokens.";
+    expect(scrubText(text).text).toBe(text);
+  });
+
+  it("leaves identifiers that start like an embedded platform key but are not one alone", () => {
+    const text = "call omp_set_max_active_levels(2); and omp_get_supported_active_levels() then oms_" + "a".repeat(44) +
+      " or omw_" + "b".repeat(42) + " and ommon_settings_for_the_monitoring_dashboard_page";
     expect(scrubText(text).text).toBe(text);
   });
 });
