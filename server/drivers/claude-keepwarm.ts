@@ -14,6 +14,7 @@
 // The CLI starts every command server it is given, before any tool call, and the bot's own servers are among them (the
 // tool list is part of the prefix). So a fork runs where the bot's turns run: in the bot box where that is on, with the
 // same plan a turn gets (forkSpawnOptions).
+import { writeSubagentMemory } from "./claude-project-memory.ts";
 import { claudeCostSnapshot, readCostHistory, restoredCostBase, turnCostFromRunningTotal, type ClaudeCostSnapshot } from "./claude-cost-history.ts";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -36,6 +37,8 @@ export interface KeepWarmContract {
   options: ClaudeQueryOptions;
   cwd: string;
   system: string | null;
+  /** The project memory folded into the launch prompt, for the fork's `--append-subagent-system-prompt-file`. */
+  subagentSystem?: string;
   /** The MCP servers, written to a private file named on argv. */
   mcpServers: Record<string, unknown> | null;
   settings: Record<string, unknown> | null;
@@ -46,11 +49,11 @@ export interface KeepWarmContract {
 }
 
 /** `persist`: the fork is kept as a session of its own (a summary the conversation moves to), not thrown away. */
-export function keepWarmOptions(contract: Pick<KeepWarmContract, "options">, files: { sessionId: string; settingsPath: string; mcpConfigPath?: string | null }, persist = false): ClaudeQueryOptions {
+export function keepWarmOptions(contract: Pick<KeepWarmContract, "options">, files: { sessionId: string; settingsPath: string; mcpConfigPath?: string | null; subagentPromptPath?: string | null }, persist = false): ClaudeQueryOptions {
   const { env: _env, ...options } = contract.options;
   return {
     ...options,
-    ...(files.mcpConfigPath ? { extraArgs: { ...options.extraArgs, "mcp-config": files.mcpConfigPath } } : {}),
+    ...((files.mcpConfigPath || files.subagentPromptPath) ? { extraArgs: { ...options.extraArgs, ...(files.mcpConfigPath ? { "mcp-config": files.mcpConfigPath } : {}), ...(files.subagentPromptPath ? { "append-subagent-system-prompt-file": files.subagentPromptPath } : {}) } } : {}),
     settings: files.settingsPath,
     resume: files.sessionId,
     forkSession: true,
@@ -158,6 +161,7 @@ export async function runForkedPrompt<T>(opts: {
     writeFileSync(settingsPath, JSON.stringify(keepWarmSettings(contract.settings, `"${process.execPath}" "${denyPath}"`)), { mode: 0o600 });
     const mcpConfigPath = contract.mcpServers ? join(dir, "mcp.json") : null;
     if (mcpConfigPath) writeFileSync(mcpConfigPath, JSON.stringify({ mcpServers: contract.mcpServers }), { mode: 0o600 });
+    const subagentPromptPath = writeSubagentMemory(dir, contract.subagentSystem);
     // The harness's hook helper must never hear about a fork.
     for (const key of Object.keys(env)) if (key.startsWith("OMB_HOOK_")) delete env[key];
     // In the packaged app process.execPath is Electron: the deny hook runs it as node.
@@ -168,7 +172,7 @@ export async function runForkedPrompt<T>(opts: {
     const ran = await runClaudeOnce({
       cli: opts.cli, executable: contract.executable, prompt: opts.prompt,
       options: {
-        ...keepWarmOptions(contract, { sessionId: opts.sessionId, settingsPath, mcpConfigPath }, opts.persist), env, cwd: contract.cwd,
+        ...keepWarmOptions(contract, { sessionId: opts.sessionId, settingsPath, mcpConfigPath, subagentPromptPath }, opts.persist), env, cwd: contract.cwd,
         mcpServers: { [ASK_SERVER]: ask },
         canUseTool: async () => ({ behavior: "deny", message: "OpenMausBot keep-warm ping: no tools" }),
       },
