@@ -66,7 +66,9 @@ export function createAutomationFolders(deps: Dependencies) {
       ...apps.filter(row => visible.bot(row.botId)).map(row => "app:" + row.id),
     ]);
     const pathForOwner = file(who);
-    if (pending.has(who) || marked(pathForOwner + ".remove", who)) {
+    const removal = pending.has(who) || marked(pathForOwner + ".remove", who);
+    if (removal === null) return json(res, 503, {});
+    if (removal) {
       forgetPerson(who);
       if (pending.has(who)) return json(res, 503, {});
     }
@@ -83,8 +85,13 @@ export function createAutomationFolders(deps: Dependencies) {
   };
   const pending = new Set<string>();
   function marked(marker: string, person: string) {
-    const stat = lstatSync(marker, { throwIfNoEntry: false });
-    return stat?.isFile() && stat.size === person.length && readFileSync(marker, "utf8") === person;
+    try {
+      const stat = lstatSync(marker, { throwIfNoEntry: false });
+      return stat?.isFile() && stat.size === person.length && readFileSync(marker, "utf8") === person;
+    } catch (error) {
+      console.warn("Could not verify automation folder removal", (error as NodeJS.ErrnoException).code);
+      return null;
+    }
   }
 
   function forgetPerson(person: string) {

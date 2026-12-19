@@ -142,3 +142,45 @@ it("ignores an invalid removal marker and keeps the owner's folders", async () =
   writeFileSync(join(dir, "automation-folders-" + personKey(first.session) + ".json.remove"), "unrelated");
   expect(await fixture(dir).call(first)).toEqual([200, { folders: { "schedule:a": move.folder } }]);
 });
+
+const unreadable = vi.hoisted(() => new Set<string>());
+vi.mock("node:fs", async importOriginal => {
+  const fs = await importOriginal<typeof import("node:fs")>();
+  return {
+    ...fs,
+    readFileSync(path: string, encoding: BufferEncoding) {
+      if (unreadable.has(path)) throw Object.assign(new Error("unreadable"), { code: "EACCES" });
+      return fs.readFileSync(path, encoding);
+    },
+  };
+});
+
+it("isolates unreadable markers at startup and retries verification on access", async () => {
+  const dir = workspace();
+  const other = session("other", "other@example.test");
+  const { call } = fixture(dir);
+  const owners = [first, other].sort((a, b) => personKey(a.session) < personKey(b.session) ? -1 : 1);
+  const paths = [];
+  for (const owner of owners) {
+    await call(owner, move);
+    const who = personKey(owner.session);
+    const path = join(dir, "automation-folders-" + who + ".json");
+    paths.push(path);
+    writeFileSync(path + ".remove", who);
+  }
+  unreadable.add(paths[0] + ".remove");
+  const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const restarted = fixture(dir);
+    expect(existsSync(paths[1]!)).toBe(false);
+    expect((await restarted.call(owners[0]!))[0]).toBe(503);
+    expect((await restarted.call(owners[0]!, move))[0]).toBe(503);
+    expect(existsSync(paths[0]!)).toBe(true);
+    unreadable.clear();
+    expect(await restarted.call(owners[0]!)).toEqual([200, { folders: {} }]);
+    expect(existsSync(paths[0]!)).toBe(false);
+  } finally {
+    unreadable.clear();
+    warning.mockRestore();
+  }
+});
