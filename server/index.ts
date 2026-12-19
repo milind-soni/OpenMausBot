@@ -2626,8 +2626,8 @@ function checkedModelSelection(
     return { ok: false, status: 400, error: "model variants are not offered by this bot's engine" };
   }
   const model = target?.models.options.find((option) => option.id === selection.model);
-  if (selection.variant !== undefined && model && !model.variants?.some((variant) => variant.id === selection.variant)) {
-  const variants = model.variants ?? [];
+  if (selection.variant !== undefined && model && (model.variants !== undefined || !target?.adapter.capabilities.sessionModelVariants) && !model.variants?.some((variant) => variant.id === selection.variant)) {
+    const variants = model.variants ?? [];
     return { ok: false, status: 400, error: `variant "${selection.variant}" is not offered for model "${selection.model}"${variants.length ? `; choose ${variants.map((variant) => variant.id).join(", ")}` : "; this model has no advertised variants"}` };
   }
   return { ok: true, selection };

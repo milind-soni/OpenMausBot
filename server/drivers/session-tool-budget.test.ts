@@ -86,12 +86,12 @@ function plan(servers: AcpMcpServer[], recordsDir: string, env: NodeJS.ProcessEn
 }
 
 
-/** The relay gets what the own servers leave at their shortest: all its tools but at most two, in order. wait_until's
- * thread fields (thread_idle, then the other threads it can wait on) and automation_event took the room its last ones had. */
-function expectRelayKeepsAllButTwo(lists: Record<string, readonly ListedTool[]>): void {
+/** The relay gets what the own servers leave at their shortest: all its tools but at most three, in order. wait_until's
+ * thread fields, automation_event, and start_thread's variant field take the room its last ones had. */
+function expectRelayKeepsAllButThree(lists: Record<string, readonly ListedTool[]>): void {
   const relayed = lists.composio!.map((tool) => tool.name);
   expect(relayed).toEqual(LISTS.composio!.map((tool) => tool.name).filter((name) => relayed.includes(name)));
-  expect(LISTS.composio!.length - relayed.length).toBeLessThanOrEqual(2);
+  expect(LISTS.composio!.length - relayed.length).toBeLessThanOrEqual(3);
 }
 describe("the session's tool budget over every server", () => {
   const session = [agents, harness("browser"), harness("data"), composio];
@@ -113,7 +113,7 @@ describe("the session's tool budget over every server", () => {
     expect(share).toBeGreaterThanOrEqual(UNKNOWN_LIST_RESERVE);
     const lists = shown(planned);
     for (const [server, tools] of Object.entries(OWN)) expect(lists[server]!.map((tool) => tool.name)).toEqual(tools.map((tool) => tool.name));
-    expectRelayKeepsAllButTwo(lists);
+    expectRelayKeepsAllButThree(lists);
     expect(cliDrops(flat(lists), CLI_DROP_FLOOR)).toEqual([]);
   });
 
@@ -123,7 +123,7 @@ describe("the session's tool budget over every server", () => {
     const { planned } = plan(session, recordsDir);
     const lists = shown(planned);
     for (const [server, tools] of Object.entries(OWN)) expect(lists[server]!.map((tool) => tool.name)).toEqual(tools.map((tool) => tool.name));
-    expectRelayKeepsAllButTwo(lists);
+    expectRelayKeepsAllButThree(lists);
     expect(cliDrops(flat(lists), CLI_DROP_FLOOR)).toEqual([]);
     for (const [server, tools] of Object.entries(lists)) {
       const relayed = new Set(tools.map((tool) => tool.name));

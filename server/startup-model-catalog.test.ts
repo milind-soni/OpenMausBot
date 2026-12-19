@@ -30,6 +30,15 @@ const FRESH: ModelCatalog = {
   options: [{ id: "fresh-model", label: "Fresh" }],
 };
 
+it("keeps confirmed empty variant options distinct from unknown options in the startup cache", () => {
+  const catalog: ModelCatalog = { default: "plain", options: [
+    { id: "plain", label: "Plain", variants: [] },
+    { id: "unknown", label: "Unknown" },
+  ] };
+  writeStartupModelCache("variant-knowledge", catalog);
+  expect(readStartupModelCache("variant-knowledge")).toEqual(catalog);
+});
+
 function seedBots(): void {
   mkdirSync(DATA_DIR, { recursive: true });
   writeFileSync(join(DATA_DIR, "bots.json"), JSON.stringify([{ id: "bot-1" }]));

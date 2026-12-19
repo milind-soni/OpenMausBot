@@ -215,6 +215,17 @@ beforeAll(async () => {
         } }), FAKE_ACP_DUMP: join(home, "reasoning-acp.json") },
         config: { cli: FAKE_ACP, fullAuto: true },
       },
+      vibe: {
+        driver: "mistralVibeAgent",
+        environment: {
+          MISTRAL_API_KEY: "fixture-key", FAKE_ACP_MODELS: "mistral-medium-3.5",
+          FAKE_ACP_VARIANTS: JSON.stringify({ "mistral-medium-3.5": {
+            id: "thinking", currentValue: "low", options: [{ value: "low" }, { value: "high" }],
+          } }),
+          FAKE_ACP_DUMP: join(home, "vibe-acp.json"),
+        },
+        config: { cli: FAKE_ACP, fullAuto: true },
+      },
       lapsed: {
         driver: "kimiAgent",
         displayName: "Lapsed fixture",
@@ -413,6 +424,31 @@ describe("start_thread on yourself", () => {
   }, 60_000);
 });
 
+it("lets a Vibe thread select a live reasoning option before catalog refresh", async () => {
+  const bot = await createBot("Vibe reasoning", "vibe", "mistral-medium-3.5");
+  const path = `/api/bots/${bot.id}`;
+  const modelSelection = { instanceId: "vibe", model: "mistral-medium-3.5", variant: "high" };
+  try {
+    expect((await api("POST", `${path}/messages`, { text: "Discover thinking options", threadId: bot.threadId })).status).toBe(202);
+    await expect.poll(async () => (await botState(bot.id)).busy).toBe(false);
+    const picked = await api("PATCH", `${path}/tasks/${bot.threadId}`, { modelSelection });
+    expect(picked.status, JSON.stringify(picked.body)).toBe(200);
+    expect((await api("POST", `${path}/messages`, { text: "Use high thinking", threadId: bot.threadId })).status).toBe(202);
+    await expect.poll(() => JSON.parse(readFileSync(join(home, "vibe-acp.json.selection.json"), "utf8"))).toMatchObject({ variant: "high" });
+    await expect.poll(async () => (await botState(bot.id)).busy).toBe(false);
+
+    const unknown = await api("PATCH", `${path}/tasks/${bot.threadId}`, { modelSelection: { ...modelSelection, variant: "max" } });
+    expect(unknown.status).toBe(200);
+    expect((await api("POST", `${path}/messages`, { text: "Reject unsupported thinking", threadId: bot.threadId })).status).toBe(202);
+    await expect.poll(async () => (await messages(bot.threadId)).some((message) =>
+      JSON.stringify(message).includes("does not advertise variant max"))).toBe(true);
+    await expect.poll(async () => (await botState(bot.id)).busy).toBe(false);
+    expect(JSON.parse(readFileSync(join(home, "vibe-acp.json.selection.json"), "utf8"))).toMatchObject({ variant: "high" });
+  } finally {
+    await cleanup([bot.id]);
+  }
+});
+
 describe("start_thread on another model, reporting back", () => {
   it("runs the thread on the chosen model and resumes the opener with its result", async () => {
     const pm = await createBot("Pam", "gated");
@@ -488,6 +524,7 @@ describe("start_thread on another model, reporting back", () => {
         model: "fake-reasoning-model", variant: "high",
       });
       release(task.threadId);
+      await expect.poll(async () => (await botState(pm.id)).tasks.every((entry: any) => !entry.busy)).toBe(true);
     } finally {
       release(pm.threadId);
       await cleanup([pm.id]);
@@ -760,6 +797,9 @@ describe("coordinate_bots on a teammate", () => {
     const far = await createBot("Far", "gated");
     const other = await createBot("Other", "gated");
     try {
+      const chief = (await bots()).find((bot) => bot.name === "MausBot");
+      for (const task of chief?.tasks ?? []) if (task.busy) release(task.threadId);
+      await expect.poll(async () => !(await bots()).some((bot) => bot.name === "MausBot" && bot.busy), { timeout: 15_000 }).toBe(true);
       expect((await api("PATCH", `/api/bots/${other.id}`, { section: "Elsewhere", visibility: "admins" })).status).toBe(200);
       expect((await api("PATCH", `/api/bots/${far.id}`, { visibility: "admins" })).status).toBe(200);
       const token = await heldTurn(pm, "Coordinate only with the teammate I can reach.");

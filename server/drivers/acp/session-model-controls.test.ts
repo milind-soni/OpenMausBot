@@ -173,9 +173,9 @@ describe("ACP session model controls", () => {
 
 describe("picking the session model before the setter runs", () => {
   const catalog = { default: "one", options: [{ id: "one", label: "One" }, { id: "two", label: "Two" }] };
-  const pick = (support: Parameters<typeof pickSessionModel>[0], model: string, session: any = { sessionConfigResult: modern("one") }) =>
+  const pick = (support: Parameters<typeof pickSessionModel>[0], model: string, session: any = { sessionConfigResult: modern("one") }, variant?: string) =>
     pickSessionModel(support, { configId: "model", session, requested: { threadId: "t", text: "hi", model }, turn: { threadId: "t", text: "hi", model },
-      variant: undefined, reportedModel: model, catalog, launchedThisTurn: true });
+      variant, reportedModel: model, catalog, launchedThisTurn: true });
 
   it("maps a legacy pick onto the live catalog before the stale and fallback checks", () => {
     const normalizeSessionSelection = vi.fn((turn, offered: readonly string[]) => offered.includes("two") ? { ...turn, model: "two", variant: "max" } : turn);
@@ -190,5 +190,11 @@ describe("picking the session model before the setter runs", () => {
     expect(pick(support, "retired", session)).toMatchObject({ turn: { model: "one" }, reportedModel: "one", notice: expect.stringContaining("no longer offers retired") });
     expect(pick(support, "retired", session)).toMatchObject({ turn: { model: "one" }, notice: null });
     expect(pick({ displayName: "Agent" }, "retired", session)).toMatchObject({ turn: { model: "retired" }, notice: null });
+  });
+
+  it("refuses to substitute a different model for a catalog-listed variant pick", () => {
+    const session = { sessionConfigResult: { models: { currentModelId: "one", availableModels: [{ modelId: "one", name: "One" }] } } };
+    expect(() => pick({ displayName: "Agent", fallbackModel: () => "one" }, "two", session, "max"))
+      .toThrow("does not advertise model two for variant max");
   });
 });

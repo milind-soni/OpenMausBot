@@ -189,8 +189,9 @@ export function pickSessionModel(
   const wanted = turn.model;
   const accountModels = support.sessionModelEnv && !session.launchModel && offered.length ? new Set(offered) : null;
   // A pooled process missing a catalog model predates the catalog: fail and respawn, never run another (the catalog holds picker ids; `wanted` may be the resolved wire id, so check both).
+  const catalogListsModel = catalog.options.some((option) => option.id === wanted || option.id === requested.model);
   const staleProcess = Boolean(support.fallbackModel && wanted && !input.launchedThisTurn && offered.length
-    && !offered.includes(wanted) && catalog.options.some((option) => option.id === wanted || option.id === requested.model));
+    && !offered.includes(wanted) && catalogListsModel);
   let notice: string | null = null;
   let noticeText: ServerText | undefined;
   // A local injected model is never swapped for the account's fallback.
@@ -198,6 +199,7 @@ export function pickSessionModel(
       && !staleProcess && (!wanted || !offered.includes(wanted))) {
     const fallback = support.fallbackModel(session.sessionConfigResult, catalog.default);
     if (fallback && fallback !== wanted && offered.includes(fallback)) {
+      if (variant !== undefined && catalogListsModel) throw new Error(`${support.displayName} does not advertise model ${wanted} for variant ${variant}`);
       const noticeKey = wanted ? `${wanted}\n${fallback}` : null;
       if (noticeKey && session.fallbackNotice !== noticeKey) {
         session.fallbackNotice = noticeKey;

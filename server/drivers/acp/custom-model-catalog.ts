@@ -347,7 +347,7 @@ async function runDiscovery<T>(
           if (failure || error instanceof AcpDiscoveryTimeoutError) stoppedEarly = true;
         }
       }
-      const variants = confirmed ? acpVariantOption(confirmed)?.options.flatMap((variant) => usableDiscoveredId(variant.id)
+      const variants = Array.isArray(record(confirmed)?.configOptions) ? (acpVariantOption(confirmed)?.options ?? []).flatMap((variant) => usableDiscoveredId(variant.id)
         ? [{ ...variant, label: usableDiscoveredLabel(variant.label) ? variant.label : variant.id }]
         : []) : undefined;
       const named = discovery.label ? discovery.label(model, initial) : model.label;
@@ -356,7 +356,7 @@ async function runDiscovery<T>(
       options.push({
         id: model.id, label,
         ...(provider ? { provider } : {}), ...mark,
-        ...(variants?.length ? { variants } : {}),
+        ...(variants !== undefined ? { variants } : {}),
       });
     }
     // Only the passthrough default left means every advertised model was unusable: keeping the previous catalog

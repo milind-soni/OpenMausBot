@@ -93,10 +93,10 @@ export function acpModelCatalog(input: {
 }
 
 function withEarlierVariants(catalog: ModelCatalog, earlier: ModelCatalog): ModelCatalog {
-  const variants = new Map(earlier.options.flatMap((option) => option.variants?.length ? [[option.id, option.variants] as const] : []));
+  const variants = new Map(earlier.options.flatMap((option) => option.variants !== undefined ? [[option.id, option.variants] as const] : []));
   return {
     ...catalog,
-    options: catalog.options.map((option) => option.variants?.length || !variants.has(option.id) ? option : { ...option, variants: variants.get(option.id) }),
+    options: catalog.options.map((option) => option.variants !== undefined || !variants.has(option.id) ? option : { ...option, variants: variants.get(option.id) }),
   };
 }
 
