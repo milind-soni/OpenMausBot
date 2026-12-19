@@ -69,6 +69,14 @@ export class SecretHolds {
     this.holds.delete(session);
   }
 
+  /** Room observers only receive fresh pictures, and none while a filled secret may remain. */
+  async roomFrame<T>(session: string, capture: () => Promise<T>): Promise<T> {
+    if (this.holds.has(session)) throw new Error("A filled secret may still be on the page.");
+    const frame = await capture();
+    if (this.holds.has(session)) throw new Error("A filled secret may still be on the page.");
+    return frame;
+  }
+
   sessions(): string[] {
     return [...this.holds.keys()];
   }

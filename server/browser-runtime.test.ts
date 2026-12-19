@@ -1378,6 +1378,8 @@ describe("around each bot call (browser-steps.ts)", () => {
     const value = runtime({ steps });
     const capture = vi.fn(async () => ({ png: "CAPTURED", format: "jpeg" }));
     steps.recentFrame.mockReturnValueOnce({ png: "STEP", format: "jpeg" });
+    await expect(value.previewFrame("s", capture, "room")).resolves.toEqual({ png: "CAPTURED", format: "jpeg" });
+    capture.mockClear();
     await expect(value.previewFrame("s", capture)).resolves.toEqual({ png: "STEP", format: "jpeg" });
     expect(capture).not.toHaveBeenCalled();
     await expect(value.previewFrame("s", capture)).resolves.toEqual({ png: "CAPTURED", format: "jpeg" });
@@ -1553,6 +1555,15 @@ describe("a password fill_login left on a page", () => {
   const filled = (held: { url: string; ms: number; clear?: () => Promise<void> }) => async () => ({ ok: true, text: "Filled the password.", filled: ["password"], held });
   const evaluate = (value: BrowserRuntime, daemon: { spec: BrowserSpawnSpec }) =>
     value.agentRpc("s", daemon.spec, "tools/call", { name: "agent_browser_eval", arguments: { script: "document.querySelector('input').value" } }) as Promise<{ isError?: boolean; content: Array<{ text: string }> }>;
+
+  it("withholds a room preview while a filled credential may remain on the page", async () => {
+    const value = runtime();
+    const capture = vi.fn(async () => "frame");
+    await value.withSecretInput("s", spec(), filled({ url: "http://fixture.test/login", ms: 60_000 }));
+    await expect(value.previewFrame("s", capture, "room")).rejects.toThrow(/secret/);
+    expect(capture).not.toHaveBeenCalled();
+    await expect(value.previewFrame("s", capture)).resolves.toBe("frame");
+  });
 
   it("refuses eval on that page while its address is unchanged, keeps the other tools, and lets eval run once the page moved", async () => {
     const value = runtime();

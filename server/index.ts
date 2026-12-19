@@ -432,7 +432,8 @@ import * as vps from "./vps-computer.ts";
 import { vpsConfigForBot, vpsSshAliasForBot } from "./vps-hosts.ts"; import { vpsContainerExec } from "./vps-exec.ts"; import { createVpsIdleHost } from "./host/vps-idle.ts";
 import { ROUTINE_RESTARTED, RoutineManager, type Routine, type RoutineRun, type RoutineRunOn, type RoutineRunTrigger } from "./routines.ts"; import { routineRunModel, routineThreadModel, type RoutineModelChecks } from "./routine-input.ts"; import { runTurnLive } from "./routine-turn-live.ts"; import { batchSaves, flushLaterSaves } from "./save-batch.ts"; import { restartCutStop } from "./memory-freeze-restart.ts";
 import { CalendarCallManager, type CalendarCall } from "./calendar-calls.ts";
-import { BROWSER_UPLOAD_TOOL, browserRuntimeEnv } from "./browser-runtime.ts";
+import { audienceBrowserSuffix } from "./browser/audience.ts"; import { RoomPreviews } from "./browser/room-previews.ts"; import { roomPreviewRoutes } from "./routes/room-previews.ts";
+import { BROWSER_UPLOAD_TOOL, attachesToChrome, browserRuntimeEnv } from "./browser-runtime.ts";
 import { BrowserUploadRefusal, uploadableFiles } from "./browser-upload.ts";
 import { listSignedInSites, signOutOfSites } from "./browser-sites.ts";
 import { HeldSecrets, TEAM_READER, VaultStore } from "./vault-store.ts";
@@ -12163,6 +12164,24 @@ ROUTES.push(createStatusRoutes({
 }));
 
 ROUTES.push(desktopViewer.route, phoneScreen.route);
+const roomPreviews = new RoomPreviews();
+if (CLOUD_TEAM) ROUTES.push(roomPreviewRoutes({
+  previews: roomPreviews, speakers: () => groupSpeakers,
+  match(auth, { groupId, threadId, botId }) {
+    if (auth.kind !== "session" || !sessions.isLive(auth.session.id) || groupSpeakers.get(threadId)?.botId !== botId) return;
+    const group = store.groupByThread(threadId), owner = turnResourceOwners.get(threadId);
+    if (!group || group.id !== groupId || group.dm || !group.memberIds.includes(botId) || !owner || activeInternalGenerationByThread.get(threadId) !== owner.generation) return;
+    const visible = visibleTo(viewerFor(auth));
+    if (!visible.group(groupId) || !visible.bot(botId)) return;
+    const audience = teamHost.roomBrowserAudience(groupId, threadId, id => visible.thread(id));
+    const bot = store.bot(botId);
+    if (!audience || !bot || bot.browser === false || bot.computer === "off" || !builtInBrowserEnabled(cfg) || usesMyChrome(bot.browserProfile) || usesMausBot(bot.browserProfile)) return;
+    const session = bot.browserProfile === "guest" ? temporaryBrowserSessions.get(botId + audienceBrowserSuffix(audience)) : currentBrowserSession(botId, bot.browserProfile, audience);
+    if (bot.browserProfile !== "guest" && !session?.endsWith(audienceBrowserSuffix(audience))) return;
+    if (!session || browserRuntime.heldBy(session) || !turnResources.owns(`browser:${session}`, owner)) return;
+    return { owner, session, audience };
+  },
+}));
 ROUTES.push(createBrowserViewerRoutes({
   upgrades, viewers: browserLive, dataDir: DATA_DIR, person: (auth) => (auth.kind === "session" ? actorKey(auth) : "local-owner"),
   audience: (auth, threadId) => teamHost.viewerBrowserAudience({ threadId, sees: (id) => visibleTo(viewerFor(auth)).thread(id), person: auth.kind === "session" ? actorKey(auth) : null }),
@@ -12855,6 +12874,19 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           }
         }, { ...stepContext(bot, internalCapability, () => liveTurnByThread.get(internalCapability.threadId) ?? null), signal: abort.signal });
         requireActiveInternalCapability(); if (body.method === "tools/call") browserSeats.used(internalCapability, browser.session);
+        if (CLOUD_TEAM && body.method === "tools/call" && result && typeof result === "object" && !("isError" in result && result.isError) && !usesMyChrome(turnProfile) && !usesMausBot(turnProfile)) {
+          const { session, spec } = browser, { threadId, generation } = internalCapability;
+          const owner = turnResourceOwners.get(threadId), group = store.groupByThread(threadId);
+          const audience = group && teamHost.roomBrowserAudience(group.id, threadId, () => true);
+          if (owner?.generation === generation && audience && !attachesToChrome(spec.env) && usedBrowserSessions.get(session) === spec) {
+            roomPreviews.register(owner, { botId: bot.id, session, audience, capture: async () => {
+              if (usedBrowserSessions.get(session) !== spec) throw new Error("Browser changed");
+              const frame = await browserRuntime.previewFrame(session, () => browserFrame(spec, session), spec, "room");
+              if (usedBrowserSessions.get(session) !== spec) throw new Error("Browser changed");
+              return frame;
+            } });
+          }
+        }
         return json(res, 200, { result });
       }
       // The turn's capability names its Boat; the Boat credential stays here.
