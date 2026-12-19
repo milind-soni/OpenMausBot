@@ -48,6 +48,8 @@ describe("starting a Fish Audio Live session", () => {
 
 class FakeTrack extends EventTarget {
   readonly kind = "audio";
+  enabled = true;
+  readyState: MediaStreamTrackState = "live";
   stop = vi.fn();
 }
 
@@ -57,8 +59,8 @@ describe("a Fish Audio session on the chosen microphone", () => {
   let getUserMedia: ReturnType<typeof vi.fn>;
   const callbacks = () => ({ onConnect: vi.fn(), onDisconnect: vi.fn(), onModeChange: vi.fn(), onUserTranscript: vi.fn(),
     onAgentResponseDelta: vi.fn(), onNotice: vi.fn(), onError: vi.fn() });
-  const begin = (given = callbacks()) =>
-    startFishAgentSession({ sessionToken: transport.session, clientTools: {}, clientToolTimeoutMs: 1, callbacks: given });
+  const begin = (given = callbacks(), extra: Pick<FishSessionOptions, "signal" | "muted"> = {}) =>
+    startFishAgentSession({ sessionToken: transport.session, clientTools: {}, clientToolTimeoutMs: 1, callbacks: given, ...extra });
 
   beforeEach(() => {
     saved.clear();
@@ -117,6 +119,52 @@ describe("a Fish Audio session on the chosen microphone", () => {
     finishEnding();
     await ending;
     expect(sdk.end).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the chosen microphone silent when the call was muted during startup", async () => {
+    chooseMicrophone("usb-mic");
+    let enabledWhenPublished: boolean | undefined;
+    sdk.publishTrack.mockImplementationOnce(async () => { enabledWhenPublished = track.enabled; return {}; });
+    await begin(callbacks(), { muted: () => true });
+    expect(enabledWhenPublished).toBe(false);
+    expect(sdk.setMicMuted).toHaveBeenCalledWith(true);
+    expect(sdk.setMicMuted).not.toHaveBeenCalledWith(false);
+  });
+
+  it("releases the chosen microphone at once on a hang-up during startup, and never hands it over", async () => {
+    chooseMicrophone("usb-mic");
+    let joined: () => void = () => {};
+    start.mockImplementationOnce((async () => {
+      await new Promise<void>((resolve) => { joined = resolve; });
+      return { sendUserMessage: () => {}, setMicMuted: sdk.setMicMuted, end: sdk.end, getRoom: () => ({ localParticipant: { publishTrack: sdk.publishTrack } }) };
+    }) as never);
+    const hangUp = new AbortController();
+    const starting = begin(callbacks(), { signal: hangUp.signal });
+    await vi.waitFor(() => expect(start).toHaveBeenCalled());
+    hangUp.abort();
+    expect(track.stop).toHaveBeenCalled();
+    joined();
+    const session = await starting;
+    expect(sdk.publishTrack).not.toHaveBeenCalled();
+    expect(sdk.setMicMuted).not.toHaveBeenCalled();
+    await session.end();
+    expect(sdk.end).toHaveBeenCalledTimes(1);
+  });
+
+  it("says so when the chosen microphone is unplugged while the call is still starting", async () => {
+    chooseMicrophone("usb-mic");
+    const given = callbacks();
+    let joined: () => void = () => {};
+    start.mockImplementationOnce((async () => {
+      await new Promise<void>((resolve) => { joined = resolve; });
+      return { sendUserMessage: () => {}, setMicMuted: sdk.setMicMuted, end: sdk.end, getRoom: () => ({ localParticipant: { publishTrack: sdk.publishTrack } }) };
+    }) as never);
+    const starting = begin(given);
+    await vi.waitFor(() => expect(start).toHaveBeenCalled());
+    track.dispatchEvent(new Event("ended"));
+    expect(given.onNotice).toHaveBeenCalledWith(t("voice.microphone.lost"));
+    joined();
+    await starting;
   });
 
   it("leaves nothing open when the microphone can't be handed over", async () => {
