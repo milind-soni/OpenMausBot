@@ -19,8 +19,8 @@ export async function listVault(): Promise<VaultList> {
   return await api<VaultList>("/api/vault");
 }
 
-export async function addSecret(name: string, value: string, bots: LoginBots): Promise<VaultSecret> {
-  return (await api<{ secret: VaultSecret }>("/api/vault/secrets", { method: "POST", body: JSON.stringify({ name, value, bots }) })).secret;
+export async function addSecret(name: string, value: string, bots: LoginBots, masked?: false): Promise<VaultSecret> {
+  return (await api<{ secret: VaultSecret }>("/api/vault/secrets", { method: "POST", body: JSON.stringify({ name, value, bots, masked }) })).secret;
 }
 
 /** An empty value keeps the saved one. */
@@ -40,7 +40,7 @@ export async function listMasked(): Promise<MaskedListing> {
 
 /** The one call that brings a masked value back; the caller keeps it only while it is shown. */
 export async function revealMasked(id: string): Promise<string> {
-  const { value } = await api<Partial<MaskedReveal>>(`/api/vault/masked/${encodeURIComponent(id)}/reveal`, { method: "POST" });
+  const { value } = await api<Partial<MaskedReveal>>(`/api/vault/masked/${encodeURIComponent(id)}/reveal`, { method: "POST", body: "{}" });
   if (typeof value !== "string") throw new Error("The reveal answer carried no value.");
   return value;
 }

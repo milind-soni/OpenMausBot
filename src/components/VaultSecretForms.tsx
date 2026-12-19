@@ -59,17 +59,6 @@ function maskWarning(value: string, githubLogin: string | undefined): MaskWarnin
   return typed.length < SHORT_VALUE ? "short" : null;
 }
 
-/** The POST takes no `masked`, so a plain secret is saved masked first: if the PATCH is refused, masked is the safe side. */
-async function addPlain(name: string, value: string, bots: LoginBots): Promise<SavedSecret> {
-  const added = await addSecret(name, value, bots);
-  try {
-    await changeSecret(added.id, { masked: false });
-    return SAVED;
-  } catch {
-    return { stillMasked: true };
-  }
-}
-
 /** Adds a secret, or changes one: its name, its value (empty keeps the saved one) and who may use it. `githubLogin`, the
  * signed-in GitHub account, is warned about before it is saved as a masked value. */
 export function SecretForm({ secret, bots, fixedBots, githubLogin, onCancel, onSaved }: {
@@ -93,9 +82,8 @@ export function SecretForm({ secret, bots, fixedBots, githubLogin, onCancel, onS
       await changeSecret(secret.id, { ...(name.trim() !== secret.name ? { name: name.trim() } : {}), value, bots: who, ...(saveAs === "plain" ? { masked: false } : {}) });
       return SAVED;
     }
-    if (saveAs === "plain") return await addPlain(name.trim(), value, lockedBots ?? who);
-    await addSecret(name.trim(), value, lockedBots ?? who);
-    return SAVED;
+    const saved = await addSecret(name.trim(), value, lockedBots ?? who, saveAs === "plain" ? false : undefined);
+    return { stillMasked: saveAs === "plain" && saved.masked !== false };
   };
   const save = async (saveAs: SaveAs) => {
     if (pending) return;
@@ -114,7 +102,7 @@ export function SecretForm({ secret, bots, fixedBots, githubLogin, onCancel, onS
   };
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    const reason = chosen === null && secret?.masked !== false ? maskWarning(value, githubLogin) : null;
+    const reason = chosen === null ? maskWarning(value, githubLogin) : null;
     if (reason) setWarning(reason);
     else void save(chosen ?? "masked");
   };

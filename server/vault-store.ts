@@ -155,6 +155,7 @@ export function secretReadable(secret: { person?: string }, reader: VaultReader)
 }
 
 export interface NewSecret {
+  masked?: boolean;
   name: string;
   value: string;
   source: "card" | "settings";
@@ -164,6 +165,7 @@ export interface NewSecret {
 }
 
 export interface SecretPatch {
+  masked?: boolean;
   name?: string;
   value?: string;
   bots?: LoginBots;
@@ -492,13 +494,14 @@ export class VaultStore {
     const at = this.now();
     const same = secrets.find((secret) => vaultNameKey(secret.name) === vaultNameKey(input.name) && sameBots(secret.bots, input.bots) && secret.person === input.person);
     if (same) {
-      const { refOnly: _refOnly, ...rest } = same;
-      const updated: StoredSecret = { ...rest, value: input.value, updatedAt: at, ...(input.refOnly ? { refOnly: true } : {}) };
+      const { refOnly: _refOnly, masked: _masked, ...rest } = same;
+      const updated: StoredSecret = { ...rest, ...(input.masked === false ? { masked: false } : {}), value: input.value, updatedAt: at, ...(input.refOnly ? { refOnly: true } : {}) };
       this.write({ ...data, secrets: secrets.map((secret) => secret.id === same.id ? updated : secret) });
       this.secretChanged(same.id);
       return summarizeSecret(updated);
     }
     const secret: StoredSecret = {
+      ...(input.masked === false ? { masked: false } : {}),
       id: randomUUID(), name: input.name, value: input.value, source: input.source, bots: input.bots, ...(input.refOnly ? { refOnly: true } : {}), createdAt: at, updatedAt: at,
       ...(input.person ? { person: input.person } : {}),
     };
@@ -529,27 +532,24 @@ export class VaultStore {
     const current = data.secrets?.find((secret) => secret.id === id);
     if (!data.secrets || !current) return null;
     if (patch.value !== undefined) checkNewSecretValue(patch.value);
+    const { masked, ...rest } = current;
+    const edited = patch.name !== undefined || patch.value !== undefined || patch.bots !== undefined;
     const next: StoredSecret = {
-      ...current,
+      ...rest,
+      ...((patch.masked ?? (patch.value === undefined ? masked : true)) === false ? { masked: false } : {}),
       ...(patch.name === undefined ? {} : { name: patch.name }),
       ...(patch.value === undefined ? {} : { value: patch.value }),
       ...(patch.bots === undefined ? {} : { bots: patch.bots }),
-      updatedAt: this.now(),
+      updatedAt: edited ? this.now() : current.updatedAt,
     };
     this.write({ ...data, secrets: data.secrets.map((secret) => secret.id === id ? next : secret) });
-    this.secretChanged(id);
+    if (edited) this.secretChanged(id);
     return summarizeSecret(next);
   }
 
   /** `false` keeps the value out of the scrubber; it stays a saved secret, and when it was saved stays as it was. */
   setSecretMasked(id: string, masked: boolean): VaultSecret | null {
-    const data = this.read();
-    const current = data.secrets?.find((secret) => secret.id === id);
-    if (!data.secrets || !current) return null;
-    const { masked: _previous, ...rest } = current;
-    const next: StoredSecret = masked ? rest : { ...rest, masked: false };
-    this.write({ ...data, secrets: data.secrets.map((secret) => secret.id === id ? next : secret) });
-    return summarizeSecret(next);
+    return this.updateSecret(id, { masked });
   }
 
   removeSecret(id: string): boolean {
@@ -725,9 +725,11 @@ export class VaultStore {
     ];
   }
 
-  /** The values that may appear in `botId`'s text: its scoped logins, secrets and custom words, plus the account-wide
-   * provider credentials. Without a bot id, every saved value. */
-  secretValuesFor(botId?: string): string[] {
+  wordValuesFor(botId?: string): string[] {
+    return (this.read().maskedWords ?? []).filter(word => visibleTo(word.bots, botId)).map(word => word.value);
+  }
+
+  secretValuesFor(botId?: string, includeWords = true): string[] {
     const data = this.read();
     return [
       ...Object.values(data.github ?? {}).map((saved) => saved.token),
@@ -736,7 +738,7 @@ export class VaultStore {
       ...(data.bitwarden ? [data.bitwarden.clientSecret, data.bitwarden.password] : []),
       ...(data.bitwardenSecrets ? [data.bitwardenSecrets.accessToken] : []),
       ...(data.secrets ?? []).filter((secret) => secretMaskedFor(secret, botId)).map((secret) => secret.value),
-      ...(data.maskedWords ?? []).filter((word) => visibleTo(word.bots, botId)).map((word) => word.value),
+      ...(includeWords ? this.wordValuesFor(botId) : []),
     ];
   }
 
@@ -774,33 +776,43 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 }
 
-// A word-edged secret is also held right after an escape that ends in a word char (\n, %3D, =3D, an ANSI colour, written raw or as literal text), which a plain \w boundary would miss.
-const SECRET_LEFT_BOUNDARY =
-  "(?<=^|[^A-Za-z0-9_]|\\\\[nrtbfv0]|\\\\x[0-9A-Fa-f]{2}|\\\\u[0-9A-Fa-f]{4}|%(?:25)*[0-9A-Fa-f]{2}|=[0-9A-F]{2}|\x1b\\[[0-9;]*[A-Za-z]|\\\\(?:u001b|x1b|033|e)\\[[0-9;]*[A-Za-z])";
-
+const ESCAPE = /(?:\x1b|\\(?:u001b|x1b|033|e))\[[0-9;]*[a-z]|\\[nrtbfv0]|\\x[\da-f]{2}|\\u[\da-f]{4}|%(?:25)*[\da-f]{2}|=[\da-f]{2}/gi;
 const WORD_CHAR = /[A-Za-z0-9_]/u;
 
-// Only a short secret (a username) risks hiding inside an ordinary word; a long token or key is masked anywhere, as before.
-const SHORT_SECRET_MAX = 16;
-
-function maskForm(text: string, form: string): string {
-  if (form.length >= SHORT_SECRET_MAX || !WORD_CHAR.test(form[0]!) || !WORD_CHAR.test(form[form.length - 1]!)) return text.split(form).join(HELD_SECRET_MASK);
-  return text.replace(new RegExp(`${SECRET_LEFT_BOUNDARY}${escapeRegExp(form)}(?![A-Za-z0-9_])`, "g"), HELD_SECRET_MASK);
+function maskWord(text: string, form: string): string {
+  let escapes: Set<number> | undefined;
+  let start = 0;
+  const parts: string[] = [];
+  for (let at = text.indexOf(form); at !== -1; at = text.indexOf(form, Math.max(start, at + 1))) {
+    const end = at + form.length;
+    if (end < text.length && WORD_CHAR.test(text[end]!)) continue;
+    if (at && WORD_CHAR.test(text[at - 1]!)) {
+      escapes ??= new Set(Array.from(text.matchAll(ESCAPE), match => match.index + match[0].length));
+      if (!escapes.has(at)) continue;
+    }
+    parts.push(text.slice(start, at), HELD_SECRET_MASK);
+    start = end;
+  }
+  return start ? parts.join("") + text.slice(start) : text;
 }
+
+type MaskForm = { text: string; wholeWord: boolean };
 
 // A room or member memory layer belongs to its base bot, so a scoped value follows that bot into the layer.
 const visibleTo = (bots: LoginBots, botId?: string): boolean => !botId || loginUsableBy({ bots }, baseBotId(botId));
 const widen = (bots: LoginBots | undefined, more: LoginBots): LoginBots => bots === undefined ? more : bots === "all" || more === "all" ? "all" : [...new Set([...bots, ...more])];
 
+type MaskSource = Pick<VaultStore, "version" | "secretValuesFor"> & Partial<Pick<VaultStore, "wordValuesFor">>;
+
 export class HeldSecrets {
   private readonly filled = new Map<string, LoginBots>();
   private readonly codes = new Map<string, { until: number; bots: LoginBots }>();
-  private readonly forms = new Map<string, { forms: string[]; builtFor: number; builtFilled: number }>();
+  private readonly forms = new Map<string, { forms: MaskForm[]; builtFor: number; builtFilled: number }>();
   private filledVersion = 0;
-  private readonly stored: { version: number; secretValuesFor(botId?: string): string[] };
+  private readonly stored: MaskSource;
   private readonly now: () => number;
 
-  constructor(stored: { version: number; secretValuesFor(botId?: string): string[] }, now: () => number = Date.now) {
+  constructor(stored: MaskSource, now: () => number = Date.now) {
     this.stored = stored;
     this.now = now;
   }
@@ -825,17 +837,23 @@ export class HeldSecrets {
     this.filledVersion++;
   }
 
-  private currentForms(botId: string | undefined): string[] {
-    // Reading the store may load it, which bumps its version: read first.
-    const values = this.stored.secretValuesFor(botId);
-    const filled = [...this.filled].filter(([, bots]) => visibleTo(bots, botId)).map(([value]) => value);
+  private currentForms(botId: string | undefined): MaskForm[] {
     const key = botId ?? "";
     const cached = this.forms.get(key);
     if (!cached || cached.builtFor !== this.stored.version || cached.builtFilled !== this.filledVersion) {
-      const all = new Set([...values, ...filled].flatMap(secretForms));
+      const all = new Map<string, MaskForm>();
+      const add = (value: string, custom: boolean) => {
+        const wholeWord = custom && value.length < 16 && WORD_CHAR.test(value[0]!) && WORD_CHAR.test(value.at(-1)!);
+        for (const text of secretForms(value)) {
+          if (!wholeWord || !all.has(text)) all.set(text, { text, wholeWord });
+        }
+      };
+      for (const value of this.stored.secretValuesFor(botId, false)) add(value, false);
+      for (const [value, bots] of this.filled) if (visibleTo(bots, botId)) add(value, false);
+      for (const value of this.stored.wordValuesFor?.(botId) ?? []) add(value, true);
       // Longest first, so a password that contains another is masked whole.
       if (!this.forms.has(key) && this.forms.size >= FORMS_CACHE_LIMIT) this.forms.delete(this.forms.keys().next().value!);
-      this.forms.set(key, { forms: [...all].sort((a, b) => b.length - a.length), builtFor: this.stored.version, builtFilled: this.filledVersion });
+      this.forms.set(key, { forms: [...all.values()].sort((a, b) => b.text.length - a.text.length), builtFor: this.stored.version, builtFilled: this.filledVersion });
     }
     return this.forms.get(key)!.forms;
   }
@@ -851,7 +869,9 @@ export class HeldSecrets {
   scrub(text: string, botId?: string): string {
     if (!text) return text;
     let out = text;
-    for (const form of this.currentForms(botId)) if (out.includes(form)) out = maskForm(out, form);
+    for (const { text: form, wholeWord } of this.currentForms(botId)) {
+      if (out.includes(form)) out = wholeWord ? maskWord(out, form) : out.split(form).join(HELD_SECRET_MASK);
+    }
     if (this.codes.size) {
       const now = this.now();
       for (const [code, entry] of this.codes) {

@@ -72,38 +72,39 @@ async function submit() {
 const row = (source: string) => host.querySelector(`[data-masked-row="${source}"]`);
 const attributeValues = () => [...host.querySelectorAll("*")].flatMap((element) => [...element.attributes].map((attribute) => attribute.value));
 
-async function revealSecret() {
+async function revealWord() {
   serve("GET /api/vault/masked", answer(LISTING));
-  serve("POST /api/vault/masked/s1/reveal", answer({ value: dummyValue() }));
+  serve("POST /api/vault/masked/word%3Aw1/reveal", answer({ value: dummyValue() }));
   await render();
-  await click("Reveal Dummy API key");
+  await click("Reveal Example word");
 }
 
 describe("Settings → Vault → Masked words", () => {
   it("lists each masked value by name, source, bots and length, never by its value or a raw source name", async () => {
     serve("GET /api/vault/masked", answer(LISTING));
-    serve("POST /api/vault/masked/s1/reveal", answer({ value: dummyValue() }));
+    serve("POST /api/vault/masked/word%3Aw1/reveal", answer({ value: dummyValue() }));
     await render();
+    expect(button("Reveal Dummy API key")).toBeUndefined();
     expect(row("vault-secret")?.textContent).toContain("Dummy API key");
     expect(row("vault-secret")?.textContent).toContain("Vault secret · All bots · 12 characters");
     expect(row("custom")?.textContent).toContain("Your word · Pepper · 16 characters");
     expect(host.textContent).not.toMatch(/vault-secret|totp|custom/);
-    expect(sent("POST /api/vault/masked/s1/reveal")).toHaveLength(0);
+    expect(sent("POST /api/vault/masked/word%3Aw1/reveal")).toHaveLength(0);
     expect(host.innerHTML).not.toContain(dummyValue());
   });
 
   it("reveals a value only when asked, in the row's text and never in an attribute, and Hide takes it away", async () => {
-    await revealSecret();
-    expect(sent("POST /api/vault/masked/s1/reveal")).toHaveLength(1);
-    expect(row("vault-secret")?.querySelector("[data-masked-value]")?.textContent).toBe(dummyValue());
+    await revealWord();
+    expect(sent("POST /api/vault/masked/word%3Aw1/reveal")).toHaveLength(1);
+    expect(row("custom")?.querySelector("[data-masked-value]")?.textContent).toBe(dummyValue());
     expect(attributeValues().some((value) => value.includes(dummyValue()))).toBe(false);
-    await click("Hide Dummy API key");
+    await click("Hide Example word");
     expect(host.innerHTML).not.toContain(dummyValue());
   });
 
   it("hides a revealed value after 30 seconds", async () => {
     vi.useFakeTimers();
-    await revealSecret();
+    await revealWord();
     await act(async () => { vi.advanceTimersByTime(29_999); });
     expect(host.innerHTML).toContain(dummyValue());
     await act(async () => { vi.advanceTimersByTime(1); });
@@ -111,13 +112,13 @@ describe("Settings → Vault → Masked words", () => {
   });
 
   it("hides a revealed value when the window loses focus", async () => {
-    await revealSecret();
+    await revealWord();
     await act(async () => { window.dispatchEvent(new Event("blur")); });
     expect(host.innerHTML).not.toContain(dummyValue());
   });
 
   it("hides a revealed value when the page is hidden", async () => {
-    await revealSecret();
+    await revealWord();
     Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
     await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
     expect(host.innerHTML).not.toContain(dummyValue());
@@ -126,9 +127,9 @@ describe("Settings → Vault → Masked words", () => {
   it("drops a reveal that answers after the window lost focus", async () => {
     let release: (value: unknown) => void = () => {};
     serve("GET /api/vault/masked", answer(LISTING));
-    serve("POST /api/vault/masked/s1/reveal", () => new Promise((resolve) => { release = resolve; }));
+    serve("POST /api/vault/masked/word%3Aw1/reveal", () => new Promise((resolve) => { release = resolve; }));
     await render();
-    await click("Reveal Dummy API key");
+    await click("Reveal Example word");
     await act(async () => { window.dispatchEvent(new Event("blur")); });
     release({ value: dummyValue() });
     await settle();
@@ -137,7 +138,7 @@ describe("Settings → Vault → Masked words", () => {
 
   it("leaves no value and no hide timer behind once it is gone", async () => {
     vi.useFakeTimers();
-    await revealSecret();
+    await revealWord();
     act(() => root.unmount());
     expect(host.innerHTML).not.toContain(dummyValue());
     expect(vi.getTimerCount()).toBe(0);
@@ -243,24 +244,21 @@ describe("Settings → Vault → Masked words", () => {
 
   it("says in the row why a reveal was refused, in the server's words or plainly, and keeps working", async () => {
     serve("GET /api/vault/masked", answer(LISTING));
-    serve("POST /api/vault/masked/s1/reveal", refuse(new ApiError("Only the owner can reveal this.", 403, { error: "Only the owner can reveal this." })));
     serve("POST /api/vault/masked/word%3Aw1/reveal", refuse(new ApiError("403 Forbidden", 403, {})));
     await render();
-    await click("Reveal Dummy API key");
     await click("Reveal Example word");
-    expect(row("vault-secret")?.querySelector("[role=alert]")?.textContent).toBe("Only the owner can reveal this.");
     expect(row("custom")?.querySelector("[role=alert]")?.textContent).toBe("Only the owner at their own computer, or an admin, can do this.");
     expect(host.textContent).not.toContain("403");
-    expect(button("Reveal Dummy API key")?.disabled).toBe(false);
+    expect(button("Reveal Example word")?.disabled).toBe(false);
   });
 
   it("treats a reveal answer without a value as a failed reveal", async () => {
     serve("GET /api/vault/masked", answer(LISTING));
-    serve("POST /api/vault/masked/s1/reveal", answer({}));
+    serve("POST /api/vault/masked/word%3Aw1/reveal", answer({}));
     await render();
-    await click("Reveal Dummy API key");
-    expect(row("vault-secret")?.querySelector("[role=alert]")?.textContent).toBe("Could not reveal this value. Try again.");
-    expect(button("Hide Dummy API key")).toBeUndefined();
+    await click("Reveal Example word");
+    expect(row("custom")?.querySelector("[role=alert]")?.textContent).toBe("Could not reveal this value. Try again.");
+    expect(button("Hide Example word")).toBeUndefined();
   });
 
   it("shows loading, then the empty line when only locked values are masked", async () => {

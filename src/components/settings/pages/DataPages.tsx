@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { t } from "@/lib/i18n";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { useBotsApartFromTurns } from "@/state/apart-from-turns";
@@ -18,7 +19,14 @@ import { useSettingsShell } from "../settings-shell";
 
 export function VaultPage() {
   const ownerOrAdmin = useOwnerOrAdmin(), bots = useBotsApartFromTurns();
-  return <div data-settings-block="saved" className="flex flex-col gap-6"><VaultSettings />{ownerOrAdmin !== false && <MaskedWords bots={bots} />}</div>;
+  const [vaultRevision, reloadVault] = useState(0);
+  const [maskRevision, reloadMasks] = useState(0);
+  return (
+    <div data-settings-block="saved" className="flex flex-col gap-6">
+      <VaultSettings revision={vaultRevision} onChange={() => reloadMasks(n => n + 1)} />
+      {ownerOrAdmin !== false && <MaskedWords bots={bots} revision={maskRevision} onChange={() => reloadVault(n => n + 1)} />}
+    </div>
+  );
 }
 
 export function DataPage() {

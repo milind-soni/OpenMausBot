@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 import { dataEngineSpillPath, ephemeralWorkspaceTokenPath, excludedWorkspaceAuthPath, portableWorkspaceConfig, redownloadedOrgLibraryPath, restoredWorkspaceConfig } from "./workspace-backup-policy.ts";
 
 describe("workspace backup data boundary", () => {
+  it("keeps platform journals and their SQLite sidecars on the installation", () => {
+    for (const name of ["platform-v1", "platform-v1/runs.db", "platform-v1/runs.db-wal"]) expect(excludedWorkspaceAuthPath(name)).toBe(true);
+  });
+
   it("exports ordinary settings only and retains destination connection sections unchanged", () => {
     const connections = {
       xai: { key: "xai-secret", url: "https://source.example" },

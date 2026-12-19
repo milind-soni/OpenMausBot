@@ -10,7 +10,7 @@ import { cleanName } from "./vault.ts";
 
 export interface VaultMaskedRouteDeps {
   logins: Pick<LoginRouteDeps, "botExists">;
-  secrets: Pick<VaultStore, "maskedEntries" | "secret" | "maskedWordValue" | "addMaskedWord" | "removeMaskedWord">;
+  secrets: Pick<VaultStore, "maskedEntries" | "maskedWordValue" | "addMaskedWord" | "removeMaskedWord">;
   /** Whose secrets this caller may know of. */
   reader(auth: RequestAuth): VaultReader;
   /** The other sign-ins the server masks, each by source and count. */
@@ -70,10 +70,11 @@ export function createVaultMaskedRoutes(deps: VaultMaskedRouteDeps): RouteHandle
     if (reveal) {
       if (method !== "POST") return json(res, 405, { error: "method not allowed" });
       if (!atOwnersSeat(auth)) return json(res, 403, { error: VAULT_MASKED_ERRORS.seat });
+      if (!isJson(req)) return json(res, 415, { error: "content-type must be application/json" });
       const found = entry(reveal[1]);
       if (!found) return json(res, 404, { error: VAULT_MASKED_ERRORS.missing });
-      if (!found.removable) return json(res, 403, { error: VAULT_MASKED_ERRORS.locked });
-      const value = found.source === "vault-secret" ? deps.secrets.secret(found.id)?.value : found.source === "custom" ? deps.secrets.maskedWordValue(found.id) : null;
+      if (!found.removable || found.source !== "custom") return json(res, 403, { error: VAULT_MASKED_ERRORS.locked });
+      const value = deps.secrets.maskedWordValue(found.id);
       if (!value) return json(res, 404, { error: VAULT_MASKED_ERRORS.missing });
       const answer: MaskedReveal = { value };
       return json(res, 200, answer);

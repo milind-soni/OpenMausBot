@@ -204,14 +204,31 @@ describe("the Vault routes", () => {
     expect((await call("GET", "/api/vault")).body.secrets).toMatchObject([{ id, masked: false }]);
     expect((await call("GET", "/api/vault/masked", undefined, "application/json", "admin:owner1")).body.entries).toEqual([]);
 
-    expect((await call("PATCH", path, { value: NEW_VALUE })).body.secret).toMatchObject({ masked: false });
-    expect(shown(NEW_VALUE)).toBe(`x ${NEW_VALUE} y`);
+    expect((await call("PATCH", path, { value: NEW_VALUE })).body.secret).not.toHaveProperty("masked");
+    expect(shown(NEW_VALUE)).toBe(`x ${M} y`);
     const remasked = await call("PATCH", path, { masked: true });
     expect(remasked.status).toBe(200);
     expect(remasked.body.secret).not.toHaveProperty("masked");
     expect(shown(NEW_VALUE)).toBe(`x ${M} y`);
     expect((await call("PATCH", path, { masked: false, name: "Fake renamed" }, "application/json", "desktop:")).body.secret).toMatchObject({ name: "Fake renamed", masked: false });
     expect(store.secret(id)).toMatchObject({ name: "Fake renamed", value: NEW_VALUE, masked: false });
+  });
+
+  it("persists the value and masking in a single write and masks replacements by default", async () => {
+    const { call, store } = await serve();
+    const fields = { name: "Test", value: VALUE, masked: false };
+    expect((await call("POST", "/api/vault/secrets", fields)).status).toBe(403);
+    const created = await call("POST", "/api/vault/secrets", fields, "application/json", "desktop:");
+    expect(created.body.secret.masked).toBe(false);
+    const before = store.version;
+    const id = created.body.secret.id;
+    const answer = await call("PATCH", `/api/vault/secrets/${id}`, { value: NEW_VALUE, masked: true }, "application/json", "desktop:");
+    expect(answer.status).toBe(200);
+    expect(store.version).toBe(before + 1);
+    expect(store.secretValuesFor()).toContain(NEW_VALUE);
+    store.setSecretMasked(id, false);
+    store.saveSecret({ name: "Test", value: VALUE, source: "settings", bots: "all" });
+    expect(store.secretValuesFor()).toContain(VALUE);
   });
 
   it("on a Team Cloud PATCH masked never reaches another member's secret", async () => {

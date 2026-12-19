@@ -441,12 +441,31 @@ describe("the held-secret scrubber", () => {
 
   const heldWith = (...secrets: [string, string][]) => {
     const store = new VaultStore({ dataDir: dir });
-    for (const [name, value] of secrets) store.saveSecret({ name, value, source: "settings", bots: "all" });
+    for (const [label, value] of secrets) store.addMaskedWord({ label, value, bots: "all" });
     return new HeldSecrets(store);
   };
   const M = HELD_SECRET_MASK;
 
-  it("masks a short alphanumeric secret only as a whole word, not inside longer words or URLs", () => {
+  it("always masks credentials even when a short custom word also matches", () => {
+    const store = new VaultStore({ dataDir: dir });
+    const held = new HeldSecrets(store);
+    store.addMaskedWord({ value: "abcd1234", bots: "all" });
+    store.saveSecret({ name: "Fake", value: "abcd1234", source: "settings", bots: "all" });
+    expect(held.scrub("xabcd1234y")).toBe("x" + M + "y");
+    held.remember("fakedemo", "password");
+    expect(held.scrub("xfakedemoy")).toBe("x" + M + "y");
+  });
+
+  it("uses the original word edges for encoded values and handles deep escapes", () => {
+    const held = heldWith(["A", "abc#"], ["B", "a#####z"], ["C", "demo"]);
+    expect(held.scrub("xabc%23y")).toBe("x" + M + "y");
+    const word = encodeURIComponent("a#####z");
+    expect(held.scrub("x" + word + "y")).toBe("x" + word + "y");
+    const lead = "%" + "25".repeat(25000) + "2F";
+    expect(held.scrub(lead + "demo")).toBe(lead + M);
+  });
+
+  it("masks a short custom word only as a whole word, not inside longer words or URLs", () => {
     const held = heldWith(["Fake user", "abcd1234"]);
     expect(held.scrub("xabcd1234y")).toBe("xabcd1234y");
     expect(held.scrub("abcd12345")).toBe("abcd12345");

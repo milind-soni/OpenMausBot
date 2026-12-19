@@ -47,7 +47,7 @@ async function serve(team = false) {
     const url = new URL(req.url ?? "/", "http://localhost");
     const [role, person] = String(req.headers["x-test-as"] ?? "").split(":");
     const auth = (role === "desktop" ? { kind: "loopback", scopes: ["admin", "client"], desktopViewer: true }
-      : role ? { kind: "session", session: { id: person }, via: "bearer", scopes: role === "admin" ? ["admin", "client"] : ["client"] }
+      : role ? { kind: "session", session: { id: person, token: role === "token" }, via: role === "ticket" ? "ticket" : "bearer", scopes: role !== "member" ? ["admin", "client"] : ["client"] }
         : { kind: "loopback", scopes: ["admin"] }) as unknown as RequestAuth;
     if (!await dispatchRoutes(routes, { req, res, url, path: url.pathname, method: req.method ?? "GET", auth, json, readBody })) json(res, 404, {});
   });
@@ -93,28 +93,24 @@ describe("the Vault's masked routes", () => {
     expect(Object.keys(listed.body.scrubbers[0]).sort()).toEqual(["count", "source"]);
   });
 
-  it("reveal a secret's or a custom word's value only at the owner's seat, and in no other answer", async () => {
+  it("reveal only a custom word only at the owner's seat, and in no other answer", async () => {
     const { store, call, answers } = await serve();
     const secret = store.saveSecret({ name: "Fake API key", value: SECRET, source: "settings", bots: "all" });
     const added = (await call("POST", "/api/vault/masked/words", ADMIN, { value: WORD, bots: ["pepper"] })).body.word;
 
-    const refused: Array<[string, string | undefined]> = [["a bot's shell", BOT_SHELL], ["a client session", MEMBER]];
+    const refused: Array<[string, string | undefined]> = [["a bot's shell", BOT_SHELL], ["a client session", MEMBER], ["a token", "token:owner1"], ["a ticket", "ticket:owner1"]];
     for (const [who, as] of refused) {
       expect((await call("POST", reveal(secret.id), as)).status, who).toBe(403);
       expect((await call("POST", reveal(added.id), as)).status, who).toBe(403);
     }
-    const revealed = [
-      await call("POST", reveal(secret.id), ADMIN),
-      await call("POST", reveal(added.id), ADMIN),
-      await call("POST", reveal(secret.id), DESKTOP),
-    ];
-    expect(revealed.map(({ status, body, cache }) => [status, body, cache])).toEqual([
-      [200, { value: SECRET }, "no-store"], [200, { value: WORD }, "no-store"], [200, { value: SECRET }, "no-store"],
-    ]);
+    expect((await call("POST", reveal(added.id), ADMIN, {}, "text/plain")).status).toBe(415);
+    for (const as of [ADMIN, DESKTOP]) {
+      expect((await call("POST", reveal(secret.id), as)).status).toBe(403);
+      expect(await call("POST", reveal(added.id), as)).toMatchObject({ status: 200, body: { value: WORD }, cache: "no-store" });
+    }
     await call("GET", "/api/vault/masked", ADMIN);
-    const others = answers.filter((answer) => !revealed.some((one) => one.text === answer));
-    expect(others).toHaveLength(6);
-    for (const answer of others) for (const value of [SECRET, WORD]) expect(answer).not.toContain(value);
+    expect(answers.filter(answer => answer.includes(WORD))).toHaveLength(2);
+    for (const answer of answers) expect(answer).not.toContain(SECRET);
   });
 
   it("never reveal or remove a locked value, and answer an unknown id as a missing one", async () => {

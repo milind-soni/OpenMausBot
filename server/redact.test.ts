@@ -152,6 +152,19 @@ describe("redactSecrets", () => {
 import { redactSecretsInText } from "./redact.ts";
 
 describe("redactSecretsInText", () => {
+  it("masks embedded platform keys at their minted length and leaves identifiers that only start like one", () => {
+    // 32 random bytes in base64url, as server/bot-api.ts and server/platform/host.ts mint them.
+    const body = "Ab-Cd_" + "E".repeat(37);
+    for (const prefix of ["omp_", "oms_", "omw_", "ommon_"]) {
+      const out = redactSecretsInText(`Authorization: Bearer ${prefix}${body} sent`);
+      expect(out).not.toContain(body);
+      expect(out).toContain("sent");
+    }
+    const ordinary = "call omp_set_max_active_levels(2); and omp_get_supported_active_levels() with oms_" + "a".repeat(44) + " and omw_short_name";
+    expect(redactSecretsInText(ordinary)).toBe(ordinary);
+    const botApi = "bak_" + "Q".repeat(20);
+    expect(redactSecretsInText(`key ${botApi}`)).not.toContain(botApi);
+  });
   it("masks known key prefixes wherever they appear", () => {
     // Assembled at runtime, so no token-shaped literal sits in the source for GitHub's push protection to flag.
     const alpha = "abcdefghijklmnopqrstuvwxyz0123456789";

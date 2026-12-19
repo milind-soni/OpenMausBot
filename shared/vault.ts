@@ -57,7 +57,7 @@ export interface MaskedWordCreated {
   word: MaskedEntry;
 }
 
-/** POST /api/vault/masked/:id/reveal, at the owner's own seat only: the one answer that carries a masked value. */
+/** POST /api/vault/masked/:id/reveal, at the owner's own seat only: only a custom word can be revealed. */
 export interface MaskedReveal {
   value: string;
 }

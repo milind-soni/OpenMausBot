@@ -11,7 +11,7 @@ import { PASS, type RouteHandler } from "./table.ts";
 
 export interface VaultRouteDeps {
   logins: Pick<LoginRouteDeps, "list" | "botExists" | "onePassword" | "bitwarden" | "bitwardenSecrets">;
-  secrets: Pick<VaultStore, "listSecrets" | "saveSecret" | "receiveSecret" | "updateSecret" | "removeSecret" | "setSecretMasked">;
+  secrets: Pick<VaultStore, "listSecrets" | "saveSecret" | "receiveSecret" | "updateSecret" | "removeSecret">;
   /** A linked password manager's secrets, listed beside the saved ones and changed only in the manager. */
   linked?: () => LinkedSecret[];
   /** Which MCP servers lose their key when a secret is deleted. */
@@ -79,7 +79,9 @@ export function createVaultRoutes(deps: VaultRouteDeps): RouteHandler {
       const bots = parseBots(body.bots ?? "all", deps.logins.botExists);
       if (!bots.ok) return json(res, 400, { error: bots.error });
       const fields = { name: name.value, value: value.value, bots: bots.value ?? "all" };
-      if (body.id === undefined) return json(res, 201, { secret: deps.secrets.saveSecret({ ...fields, source: "settings" }) });
+      if (body.masked !== undefined && typeof body.masked !== "boolean") return json(res, 400, { error: "masked must be true or false" });
+      if (body.masked === false && !atOwnersSeat(auth)) return json(res, 403, { error: "Only the owner or an admin can stop masking a secret." });
+      if (body.id === undefined) return json(res, 201, { secret: deps.secrets.saveSecret({ ...fields, source: "settings", masked: body.masked }) });
       // A secret arriving from this person's computer keeps that computer's id, so an MCP server's `vault:<id>` still names it.
       if (typeof body.id !== "string" || !ID.test(body.id)) return json(res, 400, { error: "send the secret's id" });
       const received = deps.secrets.receiveSecret({ ...fields, id: body.id, source: body.source === "card" ? "card" : "settings", ...(body.refOnly === true ? { refOnly: true } : {}) });
@@ -109,8 +111,7 @@ export function createVaultRoutes(deps: VaultRouteDeps): RouteHandler {
       ...(value.value === undefined ? {} : { value: value.value }),
       ...(bots.value === undefined ? {} : { bots: bots.value }),
     };
-    const edited = masked === undefined || Object.keys(fields).length ? deps.secrets.updateSecret(id, fields) : undefined;
-    const secret = masked === undefined || edited === null ? edited : deps.secrets.setSecretMasked(id, masked);
+    const secret = deps.secrets.updateSecret(id, { ...fields, ...(typeof masked === "boolean" ? { masked } : {}) });
     return secret ? json(res, 200, { secret }) : json(res, 404, { error: "no such secret" });
   };
 }

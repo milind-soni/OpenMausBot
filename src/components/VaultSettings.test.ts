@@ -3,7 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const fixture = vi.hoisted(() => ({ api: vi.fn(), dispatch: vi.fn(), opened: [] as string[], advanced: false, admin: true as boolean | null, config: null as { cloudHome?: boolean; team?: { id: string; name: string } } | null, githubLogin: null as string | null }));
+const fixture = vi.hoisted(() => ({ api: vi.fn(), dispatch: vi.fn(), opened: [] as string[], advanced: false, admin: true as boolean | null, config: null as { cloudHome?: boolean; team?: { id: string; name: string } } | null, githubPending: false, githubLogin: null as string | null }));
 vi.mock("@/state/store", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/state/store")>(),
   api: fixture.api,
@@ -14,7 +14,7 @@ vi.mock("@/lib/app-links", async (importOriginal) => ({ ...await importOriginal<
 vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => fixture.admin }));
 vi.mock("@/lib/github-sign-in", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/github-sign-in")>(),
-  useGithubSignIn: () => ({ phase: "ready", busy: null, refused: false, error: null,
+  useGithubSignIn: () => ({ phase: fixture.githubPending ? "loading" : "ready", busy: null, refused: false, error: null,
     status: fixture.githubLogin ? { state: "signed-in", login: fixture.githubLogin, source: "mausbot", scopes: [], checkedAt: null } : { state: "signed-out" } }),
 }));
 const { VaultSettings } = await import("./VaultSettings");
@@ -37,6 +37,7 @@ beforeEach(() => {
   fixture.advanced = false;
   fixture.opened.length = 0;
   fixture.config = null;
+  fixture.githubPending = false;
   fixture.githubLogin = null;
   host = document.createElement("div");
   document.body.append(host);
@@ -627,6 +628,25 @@ describe("Settings → Vault: masking in chat", () => {
     expect(toggle().getAttribute("aria-checked")).toBe("true");
   });
 
+  it("keeps a confirmed masking change when the list refresh fails", async () => {
+    fixture.api.mockResolvedValueOnce(listed()).mockResolvedValueOnce({ secret: PLAIN }).mockRejectedValueOnce(new Error("offline"));
+    await render();
+    await act(async () => toggle().click());
+    await flush();
+    expect(toggle().getAttribute("aria-checked")).toBe("false");
+    expect(host.textContent).toContain("offline");
+  });
+
+  it("waits for the GitHub login check before offering a secret form", async () => {
+    fixture.githubPending = true;
+    fixture.api.mockResolvedValueOnce(listed([]));
+    await render();
+    await click("Add");
+    await click("Add a secret");
+    expect(host.querySelector("[data-secret-form]")).toBeNull();
+    expect(host.querySelector('[role="status"]')).not.toBeNull();
+  });
+
   it("keeps the switch where the server has it while a change is refused, and says why in words", async () => {
     let refuse: (cause: unknown) => void = () => {};
     const owner = "Only the owner, at their own computer or signed in as an admin, can stop masking a secret.";
@@ -676,26 +696,26 @@ describe("Settings → Vault: masking in chat", () => {
     expect(methods()).toEqual(["GET /api/vault", "POST /api/vault/secrets", "GET /api/vault"]);
   });
 
-  it("saves a new secret as not secret: saved first, then unmasked", async () => {
-    fixture.api.mockResolvedValueOnce(listed([])).mockResolvedValueOnce({ secret: SAVED }).mockResolvedValueOnce({ secret: PLAIN }).mockResolvedValueOnce(listed([PLAIN]));
+  it("saves the value and its masking choice in one request", async () => {
+    fixture.api.mockResolvedValueOnce(listed([])).mockResolvedValueOnce({ secret: PLAIN }).mockResolvedValueOnce(listed([PLAIN]));
     await render();
     await addNew("dum1");
     await click("Save as not secret");
     await flush();
-    expect(fixture.api).toHaveBeenNthCalledWith(2, "/api/vault/secrets", { method: "POST", body: JSON.stringify({ name: "Dummy key", value: "dum1", bots: "all" }) });
-    expect(fixture.api).toHaveBeenNthCalledWith(3, "/api/vault/secrets/s1", { method: "PATCH", body: JSON.stringify({ masked: false }) });
+    expect(fixture.api).toHaveBeenNthCalledWith(2, "/api/vault/secrets", { method: "POST", body: JSON.stringify({ name: "Dummy key", value: "dum1", bots: "all", masked: false }) });
+    expect(patches()).toEqual([]);
     expect(host.querySelector("[data-secret-form]")).toBeNull();
     expect(host.querySelector("[data-vault-still-masked]")).toBeNull();
     expect(toggle().getAttribute("aria-checked")).toBe("false");
   });
 
-  it("keeps a new secret masked when unmasking it is refused, and says so without deleting it", async () => {
-    fixture.api.mockResolvedValueOnce(listed([])).mockResolvedValueOnce({ secret: SAVED }).mockRejectedValueOnce(new ApiError("Forbidden", 403)).mockResolvedValueOnce(listed());
+  it("reports a saved value still masked by an older server", async () => {
+    fixture.api.mockResolvedValueOnce(listed([])).mockResolvedValueOnce({ secret: SAVED }).mockResolvedValueOnce(listed());
     await render();
     await addNew("dum1");
     await click("Save as not secret");
     await flush();
-    expect(methods()).toEqual(["GET /api/vault", "POST /api/vault/secrets", "PATCH /api/vault/secrets/s1", "GET /api/vault"]);
+    expect(methods()).toEqual(["GET /api/vault", "POST /api/vault/secrets", "GET /api/vault"]);
     expect(host.querySelector("[data-vault-still-masked]")!.textContent).toBe("Saved, but still masked: only the owner or an admin can stop masking it.");
     expect(toggle().getAttribute("aria-checked")).toBe("true");
   });
@@ -771,14 +791,15 @@ describe("Settings → Vault: masking in chat", () => {
     expect(patches()).toHaveLength(1);
   });
 
-  it("does not warn about a secret that is already not masked, or a change that keeps the saved value", async () => {
+  it("checks the replacement value afresh but skips the warning when the value is kept", async () => {
     fixture.api.mockResolvedValueOnce(listed([PLAIN])).mockResolvedValueOnce({ secret: PLAIN }).mockResolvedValueOnce(listed([PLAIN]))
       .mockResolvedValueOnce(listed([SAVED])).mockResolvedValueOnce({ secret: SAVED }).mockResolvedValueOnce(listed([SAVED]));
     await render();
     await click("Change Dummy key");
     await fill("secretValue", "dum2");
     await send();
-    expect(warning()).toBeNull();
+    expect(warning()).not.toBeNull();
+    await click("Save anyway");
     expect(patches()).toEqual([["/api/vault/secrets/s1", { method: "PATCH", body: JSON.stringify({ value: "dum2", bots: "all" }) }]]);
     await act(async () => root.unmount());
     root = createRoot(host);

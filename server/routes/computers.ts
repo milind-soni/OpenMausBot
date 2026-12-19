@@ -160,11 +160,11 @@ export function createComputerRoutes(deps: ComputerRouteDeps): RouteHandler {
         if (parsed.data.action === "take" && boatLifecycleBusyBots.has(key)) return json(res, 409, { error: "Wait for this computer's action to finish before taking control" });
         if (parsed.data.controlLeaseId) {
           const result = parsed.data.action === "take"
-            ? computerControl.acquireLease(key, parsed.data.controlLeaseId)
+            ? computerControl.acquireLease(key, parsed.data.controlLeaseId, { computer: "boat" })
             : computerControl.releaseLease(key, parsed.data.controlLeaseId);
           return json(res, 200, { ...result.snapshot, ...result });
         }
-        return json(res, 200, parsed.data.action === "take" ? computerControl.take(key) : computerControl.release(key));
+        return json(res, 200, parsed.data.action === "take" ? computerControl.take(key, "boat") : computerControl.release(key));
       }
       if (method === "PATCH" && found && !action) {
         const parsed = teamComputerAssignment.safeParse(body);

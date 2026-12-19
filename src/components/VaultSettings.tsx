@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type ComponentProps } from "react";
+import { useEffect, useId, useRef, useState, type ComponentProps } from "react";
 import { ChevronDown, KeyRound, LockKeyhole, ShieldCheck, Trash2 } from "lucide-react";
 
 import { loginHeldBackFor, loginUsableBy, normalizeLoginHost, type BitwardenSecretsStatus, type BitwardenStatus, type LoginBots, type LoginSummary, type OnePasswordItemRef, type OnePasswordStatus, type OnePasswordVault } from "../../shared/logins";
@@ -61,7 +61,7 @@ export function useShowsBotVault(): boolean {
 }
 
 /** With `botId`, one bot's view: only what that bot may use, and anything added starts kept to it. */
-export function VaultSettings({ botId }: { botId?: string } = {}) {
+export function VaultSettings({ botId, revision, onChange }: { botId?: string; revision?: number; onChange?: () => void } = {}) {
   const state = useStoreSelector((s) => ({ config: s.config }), sameFields), allBots = useBotsApartFromTurns(), dispatch = useStoreDispatch();
   const ownerOrAdmin = useOwnerOrAdmin();
   const member = ownerOrAdmin === false && Boolean(state.config?.team);
@@ -92,9 +92,13 @@ export function VaultSettings({ botId }: { botId?: string } = {}) {
   const [keysOff, setKeysOff] = useState<string[]>([]);
   const [stillMasked, setStillMasked] = useState(false);
 
-  const load = async () => {
+  const generation = useRef(0);
+  const load = async (changed = true) => {
+    if (changed) onChange?.();
+    const request = ++generation.current;
     try {
       const answer = await listVault();
+      if (request !== generation.current) return;
       setLogins(answer.logins ?? []);
       setSecrets(answer.secrets ?? []);
       setOnePassword(answer.onePassword ?? { connected: false });
@@ -102,9 +106,9 @@ export function VaultSettings({ botId }: { botId?: string } = {}) {
       setBitwardenSecrets(answer.bitwardenSecrets ?? null);
       setError(null);
     }
-    catch (cause) { setError(cause instanceof Error && cause.message ? cause.message : t("settings.vault.loadError")); }
+    catch (cause) { if (request === generation.current) setError(cause instanceof Error && cause.message ? cause.message : t("settings.vault.loadError")); }
   };
-  useEffect(() => { if (ownerOrAdmin || member) void load(); }, [ownerOrAdmin, member]);
+  useEffect(() => { if (ownerOrAdmin || member) void load(false); return () => { generation.current++; }; }, [ownerOrAdmin, member, revision]);
 
   if (ownerOrAdmin === false && !member) {
     return <Card title={t("settings.vault.title")} subtitle={t("settings.vault.adminOnly")} />;
@@ -234,7 +238,10 @@ export function VaultSettings({ botId }: { botId?: string } = {}) {
         {secret.source !== "linked" && rowButtons(secret.id, "secret", secret.name, () => startEdit(secret.id))}
         {secret.source === "linked" && secret.onePassword && itemButton(secret.id, secret.name)}
       </div>
-      {secret.source !== "linked" && !member && <MaskInChat secret={secret} disabled={busy} onChanged={load} />}
+      {secret.source !== "linked" && !member && <MaskInChat secret={secret} disabled={busy} onChanged={async updated => {
+        setSecrets(rows => rows.map(row => row.id === updated.id ? updated : row));
+        await load();
+      }} />}
       {editing === secret.id && secret.source === "linked" && secret.onePassword && itemEditor(secret.onePassword, secret.bots)}
       {editing === secret.id && secret.source !== "linked" && (
         <div className="ms-6 rounded-lg bg-inset/60 p-3">
@@ -329,11 +336,12 @@ export function VaultSettings({ botId }: { botId?: string } = {}) {
 /** Mounted only while a secret form is open, so showing the Vault alone never asks for the GitHub sign-in. */
 function SecretFormWithLogin(props: Omit<ComponentProps<typeof SecretForm>, "githubLogin">) {
   const github = useGithubSignIn();
+  if (github.phase === "loading") return <p role="status">{t("settings.vault.masked.loading")}</p>;
   return <SecretForm {...props} githubLogin={github.status?.state === "signed-in" ? github.status.login : undefined} />;
 }
 
 /** Shows the server's masking, never a guess: a refused change leaves the switch where the server has it. */
-function MaskInChat({ secret, disabled, onChanged }: { secret: VaultSecret; disabled: boolean; onChanged: () => Promise<void> }) {
+function MaskInChat({ secret, disabled, onChanged }: { secret: VaultSecret; disabled: boolean; onChanged: (confirmed: VaultSecret) => Promise<void> }) {
   const masked = secret.masked !== false;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -341,7 +349,7 @@ function MaskInChat({ secret, disabled, onChanged }: { secret: VaultSecret; disa
   const change = async () => {
     setBusy(true);
     setError(null);
-    try { await changeSecret(secret.id, { masked: !masked }); await onChanged(); }
+    try { await onChanged(await changeSecret(secret.id, { masked: !masked })); }
     catch (cause) { setError(failure(cause, "settings.vault.secret.maskError")); }
     finally { setBusy(false); }
   };

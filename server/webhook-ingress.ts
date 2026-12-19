@@ -202,9 +202,31 @@ function listenOn(server: Server, where: number | string, host?: string): Promis
   });
 }
 
+type WebhookIngressOptions = { host?: string; port: number; socketPath?: string; publicBaseUrl?: string; claimRequest?: () => () => void; door?: IngressDoor };
+
+export async function startWebhookIngress(manager: WebhookManager, options: WebhookIngressOptions) {
+  let webhookIngress: WebhookIngress | null = null;
+  let webhookIngressError: string | null = null;
+  try {
+    webhookIngress = await listenWebhookIngress(manager, options);
+    const advertised = options.publicBaseUrl ? ` (advertised as ${webhookIngress.baseUrl})` : "";
+    console.log(`openmausbot webhook receiver on http://${webhookIngress.host}:${webhookIngress.port}${webhookIngress.socketServer ? ` and ${options.socketPath}` : ""}${advertised}`);
+  } catch (error) {
+    webhookIngressError = error instanceof Error ? error.message : String(error);
+    console.error(`openmausbot webhook receiver unavailable: ${webhookIngressError}`);
+  }
+
+  const webhookIngressStatus = () => ({
+    available: Boolean(webhookIngress),
+    baseUrl: webhookIngress?.baseUrl ?? `http://127.0.0.1:${options.port}`,
+    ...(webhookIngressError ? { error: webhookIngressError } : {}),
+  });
+  return { webhookIngress, webhookIngressStatus };
+}
+
 export async function listenWebhookIngress(
   manager: WebhookManager,
-  options: { host?: string; port: number; socketPath?: string; publicBaseUrl?: string; claimRequest?: () => () => void; door?: IngressDoor },
+  options: WebhookIngressOptions,
 ): Promise<WebhookIngress> {
   const host = options.host ?? "127.0.0.1";
   const advertised = options.publicBaseUrl === undefined ? undefined : advertisedWebhookBase(options.publicBaseUrl);

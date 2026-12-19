@@ -125,16 +125,16 @@ function EntryRow({ entry, bots, onChanged }: { entry: MaskedEntry; bots: Bots; 
               {meta.map((part, index) => <Fragment key={index}>{index > 0 && " · "}<span className="whitespace-nowrap">{part}</span></Fragment>)}
             </div>
           {!entry.removable && <div className="text-[12px] leading-4 text-ink-secondary" data-masked-locked>{t("settings.vault.masked.locked")}</div>}
-          {owned && (revealed.value === null
+          {owned && !secret && (revealed.value === null
             ? <div className="text-[12px] leading-4 text-ink-secondary"><span className="sr-only">{t("settings.vault.masked.hidden")}</span><span aria-hidden="true">••••••</span></div>
             : <code dir="auto" className="block break-all font-mono text-[12px] leading-4 text-ink" data-masked-value>{revealed.value}</code>)}
           </div>
           {owned && (
             <div className="flex flex-wrap gap-1 @lg:shrink-0 @lg:flex-nowrap">
-              <button type="button" className={ACTION} disabled={busy || revealed.pending} onClick={toggle}
+              {!secret && <button type="button" className={ACTION} disabled={busy || revealed.pending} onClick={toggle}
                 aria-label={t(revealed.value === null ? "settings.vault.masked.revealFor" : "settings.vault.masked.hideFor", { name: entry.name })}>
                 {t(revealed.value === null ? "settings.vault.masked.reveal" : "settings.vault.masked.hide")}
-              </button>
+              </button>}
               <button type="button" className={ACTION} disabled={busy} onClick={remove} aria-label={removeLabel}>
                 {confirming ? removeLabel : t(secret ? "settings.vault.masked.stop" : "settings.vault.masked.remove")}
               </button>
@@ -215,17 +215,27 @@ function ListProblem({ text, onRetry }: { text: string; onRetry?: () => void }) 
   );
 }
 
-/** Everything the Vault masks in chat: the owner's own words and Vault secrets, which they can reveal or stop masking,
- * the values it keeps masked for safety, and how many values each other sign-in masks. */
-export function MaskedWords({ bots }: { bots: Bots }) {
+export function MaskedWords({ bots, revision, onChange }: { bots: Bots; revision?: number; onChange?: () => void }) {
   const [listing, setListing] = useState<MaskedListing | null>(null);
   const [problem, setProblem] = useState<{ text: string; retry: boolean } | null>(null);
   const [adding, setAdding] = useState(false);
+  const generation = useRef(0);
   const load = useCallback(async () => {
-    try { setListing(await listMasked()); setProblem(null); }
-    catch (cause) { setProblem({ text: failure(cause, "settings.vault.masked.loadError", "settings.vault.masked.adminOnly"), retry: !forbidden(cause) }); }
+    const request = ++generation.current;
+    try {
+      const next = await listMasked();
+      if (request !== generation.current) return;
+      setListing(next);
+      setProblem(null);
+    }
+    catch (cause) { if (request === generation.current) setProblem({ text: failure(cause, "settings.vault.masked.loadError", "settings.vault.masked.adminOnly"), retry: !forbidden(cause) }); }
   }, []);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { void load(); return () => { generation.current++; }; }, [load, revision]);
+  const removed = async (entry: MaskedEntry) => {
+    setListing(current => current && { ...current, entries: current.entries.filter(row => row.id !== entry.id) });
+    if (entry.source === "vault-secret") onChange?.();
+    await load();
+  };
   const retry = () => { setProblem(null); void load(); };
   const scrubbers = (listing?.scrubbers ?? []).flatMap((scrubber) => {
     const label = SCRUBBER_LABELS.get(scrubber.source);
@@ -243,7 +253,7 @@ export function MaskedWords({ bots }: { bots: Bots }) {
         {empty && !adding && <SettingsEmptyRow>{t("settings.vault.masked.empty")}</SettingsEmptyRow>}
         {listing !== null && (listing.entries.length > 0 || scrubbers.length > 0) && (
           <ul className="divide-y-[0.5px] divide-(--settings-edge) px-4" data-masked-list>
-            {listing.entries.map((entry) => <EntryRow key={entry.id} entry={entry} bots={bots} onChanged={load} />)}
+            {listing.entries.map((entry) => <EntryRow key={entry.id} entry={entry} bots={bots} onChanged={() => removed(entry)} />)}
             {scrubbers.map(({ scrubber, label }) => <ScrubberRow key={scrubber.source} scrubber={scrubber} label={label} />)}
           </ul>
         )}
