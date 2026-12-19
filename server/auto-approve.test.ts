@@ -191,6 +191,18 @@ describe("tools that ask a person", () => {
     }
   });
 
+  it("decides a flattened name by the configured tool it resolves to, so a saved grant on a non-question tool still answers", () => {
+    for (const mode of ["ask", "edits", "auto", "custom"] as const) {
+      expect(autoVerdict(mode, "other", { summary: "Run mcp_srv_team_ask_user", resolvedMcpTool: "team_ask_user", toolAllowed: true }), mode)
+        .toEqual({ approve: "approved other (always allowed)", source: "tool-allowlist" });
+      expect(autoVerdict(mode, "other", { summary: "Run mcp_srv_ask_user", resolvedMcpTool: "ask_user", toolAllowed: true }), mode)
+        .toEqual({ approve: null, source: "no-grant" });
+      expect(autoVerdict(mode, "mcp_srv_team_ask_user", { toolAllowed: true }), mode)
+        .toEqual({ approve: null, source: "no-grant" });
+    }
+    expect(autoVerdict("full", "other", { summary: "Run mcp_srv_team_ask_user", resolvedMcpTool: "team_ask_user" }).source).toBe("full-access");
+  });
+
   it("still lets Full access run a flat MCP name that is not an ask, and a summary naming no MCP tool", () => {
     expect(autoVerdict("full", "mcp_ogb_unmask_user").source).toBe("full-access");
     expect(autoVerdict("full", "other", { summary: "Run ls -la" }).source).toBe("full-access");

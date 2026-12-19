@@ -76,10 +76,13 @@ function bareToolName(tool: string): string {
 
 /** The name the ask-a-person guard decides on: a generic ACP report (`tool: "other"`) carries the MCP name only in
  * `summary: "Run mcp_…"`, and a flattened `mcp_<server>_<tool>` has no `__` to split at — the server part may itself
- * contain `_`, so a flat name is an ask-a-person tool when one of its `_`-separated tails is. */
-function asksAPerson(tool: string, summary?: string): boolean {
+ * contain `_`, so a flat name is an ask-a-person tool when one of its `_`-separated tails is. A request the server
+ * list already resolved to a configured tool (`resolvedTool`) is decided by that tool's own name instead: its tail
+ * may end in an ask suffix without being one, and a saved grant on it must still answer. */
+function asksAPerson(tool: string, summary?: string, resolvedTool?: string): boolean {
   const resolved = effectiveToolName(tool, summary);
   if (ASKS_A_PERSON.has(bareToolName(resolved))) return true;
+  if (resolvedTool !== undefined) return ASKS_A_PERSON.has(bareToolName(resolvedTool));
   const flat = resolved.toLowerCase();
   return flat.startsWith("mcp_") && !flat.startsWith("mcp__") &&
     [...ASKS_A_PERSON].some((ask) => flat.endsWith(`_${ask}`));
@@ -119,9 +122,12 @@ export function autoVerdict(
     ownFilesRead?: boolean;
     /** Optional prompt summary used to resolve generic ACP tool placeholders such as `tool: "other"`. */
     summary?: string;
+    /** The tool name the request resolved to against the configured MCP servers (`providerRequestTool`); decides the
+     * ask-a-person guard for a flattened or summary-resolved name whose `_`-separated tail only looks like one. */
+    resolvedMcpTool?: string;
   },
 ): AutoVerdict {
-  if (asksAPerson(tool, context?.summary)) {
+  if (asksAPerson(tool, context?.summary, context?.resolvedMcpTool)) {
     return { approve: null, source: "no-grant" };
   }
   // Full's promise is literal, sandbox widening included; entering Full is consent-gated by the bot PATCH endpoint.
