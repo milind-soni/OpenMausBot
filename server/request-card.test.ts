@@ -25,10 +25,16 @@ describe("runtime request-card projection", () => {
   });
 
   it.each([
-    { guestDriven: true, requiresExplicitApproval: false },
-    { guestDriven: false, requiresExplicitApproval: true },
-  ])("never offers a session grant for %j", ({ guestDriven, requiresExplicitApproval }) => {
-    expect(runtimeRequestCardFields(event({ allowSession: true, requiresExplicitApproval }), { ...context, guestDriven }).allowSession)
+    { guestDriven: true, requiresExplicitApproval: false, asksAPerson: false },
+    { guestDriven: false, requiresExplicitApproval: true, asksAPerson: false },
+    { guestDriven: false, requiresExplicitApproval: false, asksAPerson: true },
+  ])("never offers a session grant for %j", ({ guestDriven, requiresExplicitApproval, asksAPerson }) => {
+    expect(runtimeRequestCardFields(event({ allowSession: true, requiresExplicitApproval }), { ...context, guestDriven, asksAPerson }).allowSession)
+      .toBeUndefined();
+  });
+
+  it("never offers a durable grant for an ask-a-person tool", () => {
+    expect(runtimeRequestCardFields(event({ allowSession: true }), { ...context, allowKey: "exact-tool", asksAPerson: true }).allowKey)
       .toBeUndefined();
   });
 
