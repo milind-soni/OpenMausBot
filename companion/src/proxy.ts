@@ -107,11 +107,17 @@ const ENGINE_INSTALL_PATH = /^\/api\/instances\/[\w.-]+\/install(?:\?|$)/;
 const ENGINE_SIGN_IN_COMPLETE_HEADERS_TIMEOUT_MS = 105_000;
 const ENGINE_SIGN_IN_COMPLETE_PATH = /^\/api\/instances\/[\w.-]+\/auth\/complete(?:\?|$)/;
 
+// A voice memo's deadline starts before the upload and the harness answers only once transcription is done;
+// its providers give up after 60 seconds.
+const VOICE_MEMO_HEADERS_TIMEOUT_MS = 105_000;
+const VOICE_MEMO_PATH = /^\/api\/tts\/voice-memo(?:\?|$)/;
+
 export function proxyHeadersTimeoutMs(url: string, override?: number): number {
   return override
     ?? (PHONE_SECRET_PROVIDE_PATH.test(url) ? PHONE_SECRET_HEADERS_TIMEOUT_MS
       : ENGINE_INSTALL_PATH.test(url) ? ENGINE_INSTALL_HEADERS_TIMEOUT_MS
-        : ENGINE_SIGN_IN_COMPLETE_PATH.test(url) ? ENGINE_SIGN_IN_COMPLETE_HEADERS_TIMEOUT_MS : HEADERS_TIMEOUT_MS);
+        : ENGINE_SIGN_IN_COMPLETE_PATH.test(url) ? ENGINE_SIGN_IN_COMPLETE_HEADERS_TIMEOUT_MS
+          : VOICE_MEMO_PATH.test(url) ? VOICE_MEMO_HEADERS_TIMEOUT_MS : HEADERS_TIMEOUT_MS);
 }
 
 /** A JSON reply up to this size is scrubbed whole; past it, it is scrubbed as it streams, so a long history reaches a
