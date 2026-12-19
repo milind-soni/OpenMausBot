@@ -121,7 +121,7 @@ export interface LinkedRoomsDeps {
   /** Who stands behind what is being said in this room thread now when it is not the person: a routine, a webhook, a guest. */
   opener?(botId: string, threadId: string): HandoffOpener | undefined;
   /** After a member's answer is in the room: the members it names take their turns, as after any member's answer. */
-  follow?(groupId: string, threadId: string, speaker: BotRecord, text: string, hop: number, roots: ReplyBudget[]): void;
+  follow?(groupId: string, threadId: string, speaker: BotRecord, text: string, hop: number, roots: ReplyBudget[], sourceId: string): void;
   /** Security: why what is said in this room thread now is not the owner's own to send to another place
    * (server/bot-link/owner-lineage.ts), or null. A room's turn for a far member never goes while it answers. */
   stays?(threadId: string): string | null;
@@ -285,7 +285,7 @@ export function createLinkedRooms(deps: LinkedRoomsDeps) {
      * Security: `from`, the place of the far member whose answer named this one. A member of another place takes no turn
      * for it: there the turn would arrive as this place's own work, though a third place's words started it.
      */
-    memberTurn(group: GroupRecord, threadId: string, member: BotRecord, hop: number, from?: string, operation: object = {}): boolean {
+    memberTurn(group: GroupRecord, threadId: string, member: BotRecord, hop: number, from?: string, operation: object = {}, sourceId?: string): boolean {
       const address = parseLinked(member.id);
       const stays = from !== undefined && address && address.peer !== from ? LINK_NOT_PASSED_ON : deps.stays?.(threadId);
       if (stays) { note(threadId, member.id, "server.rooms.linkedNotSent", { output: inARoom(stays) }); return true; }
@@ -302,13 +302,12 @@ export function createLinkedRooms(deps: LinkedRoomsDeps) {
       const roots = budgetsFor(operation);
       for (const root of roots) root.persist = save;
       const path = store.activePath(threadId);
-      const source = path.findLast(message => message.kind === "text" && Boolean(message.text));
       if (waiting) {
         // What is said now joins the turn that waits, and that turn is as near to the person as its nearest line: a line
         // the person writes into a turn that an answer's mention began is followed by its own mentions again.
-        const turn = turnFor(waiting, source?.id);
+        const turn = turnFor(waiting, sourceId);
         if (turn?.budgets) {
-          turn.source = source?.id;
+          turn.source = sourceId;
           turn.budgets = [...new Set([...turn.budgets, ...roots])];
           turn.hop = Math.min(hop, turn.hop);
           if (!save()) {
@@ -319,7 +318,7 @@ export function createLinkedRooms(deps: LinkedRoomsDeps) {
       } else {
         // The room asks, not a bot: the root's own name is the room's, in the link's address space so that no turn is ever run for it here.
         const root = roomRoot(hop), seatHere = { groupId: group.id, threadId, botId: `link-room-${group.id}` };
-        const latest = source?.text ?? "";
+        const latest = path.findLast(message => message.kind === "text" && Boolean(message.text))?.text ?? "";
         // Whose words these are, as for a member's turn here: the person's own line is the person's request; a routine's,
         // a webhook's, a guest's or another app's is not.
         const opener = deps.opener?.(seatHere.botId, threadId);
@@ -327,7 +326,7 @@ export function createLinkedRooms(deps: LinkedRoomsDeps) {
         try {
           coordinator.beginTurn({ id: root, address: seatHere, brief: latest.slice(0, 2_000), level: "full", ...(opener ? { opener } : {}), origin });
           const { node } = coordinator.enqueue(seatHere, root, undefined, { botId: member.id, threadId: thread }, latest.slice(0, 2_000) || `Your turn in the room ${group.name}`, { mode: "work", reply: "poll", thread: "standing" });
-          const turn: Turn = { budgets: roots, source: source?.id, seat: thread, hop, at: now() };
+          const turn: Turn = { budgets: roots, source: sourceId, seat: thread, hop, at: now() };
           kept.turns[node.id] = turn;
           if (!save()) delete turn.budgets;
           coordinator.endTurn(root, { ok: true, text: "" });
@@ -390,14 +389,14 @@ export function createLinkedRooms(deps: LinkedRoomsDeps) {
       if (said) {
         // Posted under the assignment's id, so a report made twice (a restart between the two) leaves one line.
         const lines = store.activePath(at.threadId).length;
-        store.appendMessage(at.threadId, { role: "bot", kind: "text", text: said, from }, { kind: "bot-link.room-reply", key: child.id });
+        const posted = store.appendMessage(at.threadId, { role: "bot", kind: "text", text: said, from }, { kind: "bot-link.room-reply", key: child.id });
         if (store.activePath(at.threadId).length === lines) return true;
         store.markGroupThreadUnread(group.id, at.threadId, true);
         const hop = turn?.hop ?? hopOf(parent?.id ?? child.parentId);
         if (turn?.budgets && member && !member.home?.gone && group.memberIds.includes(member.id) && hop < (deps.maxHops ?? ROOM_MENTION_HOPS)) {
           // A failed merge leaves the older counters on disk. Its room activity survives a restart independently.
           if (store.messagesFor(at.threadId).some((line) => line.from?.botId === child.botId && line.tool?.itemId === failedMerge(child.id))) return true;
-          try { deps.follow?.(group.id, at.threadId, member, said, hop, turn.budgets); } catch (error) { deps.log?.(`bot link: the mentions in ${from.name}'s answer were not followed (${String(error)})`); }
+          try { deps.follow?.(group.id, at.threadId, member, said, hop, turn.budgets, posted.id); } catch (error) { deps.log?.(`bot link: the mentions in ${from.name}'s answer were not followed (${String(error)})`); }
         }
         return true;
       }
@@ -458,7 +457,7 @@ export interface RoomFollowPorts<Operation extends { cancelled: boolean }> {
   /** The members `text` mentions. */
   mentioned(text: string, members: BotRecord[]): BotRecord[];
   /** `speaker`: the far member whose answer these turns follow. */
-  begin(groupId: string, threadId: string, botIds: string[], speaker: BotRecord): Operation;
+  begin(groupId: string, threadId: string, botIds: string[], speaker: BotRecord, sourceId: string): Operation;
   finish(groupId: string, operation: Operation): void;
   /** One turn after another in each room thread. */
   queue: Map<string, Promise<void>>;
@@ -467,10 +466,10 @@ export interface RoomFollowPorts<Operation extends { cancelled: boolean }> {
 }
 
 export function followRoomMentions<Operation extends { cancelled: boolean }>(ports: RoomFollowPorts<Operation>): NonNullable<LinkedRoomsDeps["follow"]> {
-  return (groupId, threadId, speaker, text, hop, roots) => {
+  return (groupId, threadId, speaker, text, hop, roots, sourceId) => {
     const next = ports.mentioned(text, ports.members(groupId).filter((member) => member.id !== speaker.id));
     if (!next.length || !available(roots)) return;
-    const operation = ports.begin(groupId, threadId, next.map((member) => member.id), speaker);
+    const operation = ports.begin(groupId, threadId, next.map((member) => member.id), speaker, sourceId);
     budgets.set(operation, roots);
     const turns = (ports.queue.get(threadId) ?? Promise.resolve()).then(async () => {
       const spoken = new Set<string>([speaker.id]);

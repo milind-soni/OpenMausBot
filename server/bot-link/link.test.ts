@@ -107,7 +107,7 @@ function place(label: string, bots: Bot[], version?: number) {
     rooms = createLinkedRooms({ dataDir: dir, store: roomStore as never, coordinator: () => coordinator, on: () => link.on(), linked: (peer) => link.has(peer), online: (peer) => link.online(peer), linkedBots: () => link.linked(), selfName: () => link.selfName(), wanted: (person) => link.wanted(person),
       window: (threadId, reader) => createRoomTranscript({ store: roomStore as never, teammateReportContext: () => "" }).window(threadId, "Sam", undefined, reader),
       opener: (botId, threadId) => (routineThreads.has(threadId) ? { requester: { kind: "routine_run", runId: "run-1", botId, threadId }, origin: { kind: "routine", source: "routine", ref: "routine-1" } } : undefined),
-      personName: () => "Sam", line: (_threadId, key, params) => `${key} ${params.bot ?? params.bots}${params.place ? ` [${params.place}]` : ""}`, follow: (_groupId, _threadId, speaker, text, hop, budget) => { replies.push([_groupId, _threadId, speaker, text, hop, budget]); followed.push(`${speaker.name} at ${hop}: ${text}`); } });
+      personName: () => "Sam", line: (_threadId, key, params) => `${key} ${params.bot ?? params.bots}${params.place ? ` [${params.place}]` : ""}`, follow: (_groupId, _threadId, speaker, text, hop, budget, sourceId) => { replies.push([_groupId, _threadId, speaker, text, hop, budget, sourceId]); followed.push(`${speaker.name} at ${hop}: ${text}`); } });
     link = createBotLink({
       rooms, directoryChanged: () => { directoryChanges += 1; rooms.sync(); },
       dataDir: dir, coordinator: () => coordinator, bots: () => bots, bot: (id) => bots.find((bot) => bot.id === id), level: () => "full", paused: (bot) => Boolean((bot as Bot).paused), acceptRefusal: (bot) => (bot as Bot).farWorkRefused ?? null,
@@ -219,11 +219,20 @@ function place(label: string, bots: Bot[], version?: number) {
     post(groupId: string, line: Omit<Line, "id">) { roomStore.appendMessage(groups.find((one) => one.id === groupId)!.threadId, line); },
     /** A room of this place; its members may live in either. */
     room(name: string, memberIds: string[]) { const group = { id: `${name.toLowerCase()}-room`, name, threadId: `${name.toLowerCase()}-thread`, memberIds, dm: false }; groups.push(group); rooms.sync(); return group; },
-    /** The person writes in a room: each member the line names takes its turn. */
-    say(groupId: string, text: string, hop = 0, more: Partial<Line> = {}, operation = {}) {
+    queueSay(groupId: string, text: string, hop = 0, more: Partial<Line> = {}, operation = {}) {
       const group = groups.find((one) => one.id === groupId)!;
-      roomStore.appendMessage(group.threadId, { role: "user", kind: "text", text, ...more });
-      for (const id of group.memberIds) { const bot = member(id); if (bot && text.includes(`@${bot.name}`) && rooms.forwards(bot as never)) rooms.memberTurn(group as never, group.threadId, bot as never, hop, undefined, operation); }
+      const line = roomStore.appendMessage(group.threadId, { role: "user", kind: "text", text, ...more });
+      return () => {
+        for (const id of group.memberIds) {
+          const bot = member(id);
+          if (bot && text.includes(`@${bot.name}`) && rooms.forwards(bot as never)) {
+            rooms.memberTurn(group as never, group.threadId, bot as never, hop, undefined, operation, line.id);
+          }
+        }
+      };
+    },
+    say(groupId: string, text: string, hop = 0, more: Partial<Line> = {}, operation = {}) {
+      this.queueSay(groupId, text, hop, more, operation)();
     },
     said: (groupId: string) => (words.get(groups.find((one) => one.id === groupId)!.threadId) ?? []).map((line) => (line.kind === "text" ? `${line.from?.name ?? "Sam"}: ${line.text}` : `(${line.tool?.name})`)),
     get link() { return link; }, get dialer() { return dialer; }, get coordinator() { return coordinator; }, get port() { return port; },
@@ -1014,15 +1023,17 @@ describe("the link between a computer and its Cloud", () => {
     expect(computer.followed).toEqual([]);
   });
 
-  it("does not restore a stale counter after an interrupted merge before the failure note", async () => {
+  it.each([false, true])("rejects stale counters after an interrupted merge (both lines queued first: %s)", async (queued) => {
     const { computer, cloud } = await two();
     const room = computer.room("Launch", [onCloud("cloud-analyst"), "local-writer"]);
     await cloud.unplug();
     await until(() => !computer.link.online(), "offline");
-    computer.say(room.id, "@Analyst first");
+    const first = computer.queueSay(room.id, "@Analyst first");
+    const second = queued ? computer.queueSay(room.id, "@Analyst second") : undefined;
+    first();
     const file = join(computer.dir, "bot-link-rooms.json");
     const previous = readFileSync(file);
-    computer.say(room.id, "@Analyst second");
+    (second ?? computer.queueSay(room.id, "@Analyst second"))();
     writeFileSync(file, previous);
     await computer.restart();
     cloud.engine(async () => ({ ok: true, text: "@Writer check" }));
