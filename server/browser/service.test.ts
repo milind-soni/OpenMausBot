@@ -390,6 +390,19 @@ describe("a person and the bot sharing one browser", () => {
     await service.withSecretInput(target, async () => ({ ok: true, text: "filled", held: { url: "https://example.com/form", ms: 60_000 } }));
     await expect(service.previewFrame("bot-a", "room")).rejects.toThrow("A filled secret may still be on the page.");
   });
+
+  it("drops a room preview whose capture overlapped fill_login typing", async () => {
+    const { service, call, target, backend } = setup();
+    await call("agent_browser_open", { url: "https://example.com/form" });
+    backend.chrome.delay = (method) => (method === "Page.captureScreenshot" ? 200 : 0);
+    const preview = service.previewFrame("bot-a", "room");
+    preview.catch(() => {});
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await service.withSecretInput(target, async () => ({ ok: false, text: "not filled" }));
+    await expect(preview).rejects.toThrow("A filled secret may still be on the page.");
+    backend.chrome.delay = () => 0;
+    await expect(service.previewFrame("bot-a", "room")).resolves.toMatchObject({ format: "jpeg" });
+  });
 });
 
 describe("a call the browser never answers", () => {

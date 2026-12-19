@@ -761,9 +761,11 @@ export class BrowserService {
       await this.running(profile);
       return profile.control.agent(null, async () => {
         const tab = profile.active();
-        const filled = await fn();
-        if (filled.held) this.#holds.hold(profile.session, { ...filled.held, ...(tab ? { tab: tab.page.targetId } : {}) });
-        return filled;
+        return this.#holds.typing(profile.session, async () => {
+          const filled = await fn();
+          if (filled.held) this.#holds.hold(profile.session, { ...filled.held, ...(tab ? { tab: tab.page.targetId } : {}) });
+          return filled;
+        });
       });
     }, this.#options.laneWaitMs);
     if (outcome === null) throw new Error(LANE_BUSY);

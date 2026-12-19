@@ -425,11 +425,11 @@ export class BrowserRuntime {
   /** Runs in the browser's lane, so no capture or read happens while a secret is typed. */
   async withSecretInput<T extends { ok: boolean; text: string; host?: string; filled?: string[]; held?: SecretHold }>(session: string, spec: Pick<BrowserSpawnSpec, "command" | "env">, fn: () => Promise<T>, ctx?: StepContext): Promise<T> {
     const outcome = await this.lanes.run(session, async () => {
-      const value = await this.withAgentAction(session, async () => {
+      const value = await this.withAgentAction(session, () => this.holds.typing(session, async () => {
         const filled = await fn();
         if (filled.held) this.holds.hold(session, filled.held);
         return filled;
-      });
+      }));
       const step = await this.steps?.signIn({ session, spec, ctx }, value).catch(() => null);
       return step ? { ...value, text: `${value.text} Recorded as step ${step}.` } : value;
     }, this.options.laneWaitMs);

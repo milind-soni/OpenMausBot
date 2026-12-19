@@ -21,6 +21,9 @@ const CLEAR_RETRIES = 30;
  * it ran. */
 export class SecretHolds {
   private readonly holds = new Map<string, Hold>();
+  /** Per session, how many secrets are being typed now, and the room captures running meanwhile (set once typing starts). */
+  private readonly typists = new Map<string, number>();
+  private readonly watching = new Map<string, Set<{ typed: boolean }>>();
   private readonly runClear: (session: string, clear: () => Promise<void>) => Promise<boolean>;
 
   constructor(runClear: (session: string, clear: () => Promise<void>) => Promise<boolean>) {
@@ -69,12 +72,40 @@ export class SecretHolds {
     this.holds.delete(session);
   }
 
-  /** Room observers only receive fresh pictures, and none while a filled secret may remain. */
+  /** Typing a secret: room captures that overlap it are dropped, also when it leaves no hold. Set a hold inside `fn`. */
+  async typing<T>(session: string, fn: () => Promise<T>): Promise<T> {
+    this.typists.set(session, (this.typists.get(session) ?? 0) + 1);
+    for (const watch of this.watching.get(session) ?? []) watch.typed = true;
+    try {
+      return await fn();
+    } finally {
+      const left = (this.typists.get(session) ?? 1) - 1;
+      if (left > 0) this.typists.set(session, left); else this.typists.delete(session);
+    }
+  }
+
+  /** Room observers only receive fresh pictures, and none while a filled secret may remain or is being typed. */
   async roomFrame<T>(session: string, capture: () => Promise<T>): Promise<T> {
-    if (this.holds.has(session)) throw new Error("A filled secret may still be on the page.");
-    const frame = await capture();
-    if (this.holds.has(session)) throw new Error("A filled secret may still be on the page.");
-    return frame;
+    if (this.roomRefused(session)) throw new Error("A filled secret may still be on the page.");
+    const watch = { typed: false };
+    const watching = this.watching.get(session) ?? new Set();
+    this.watching.set(session, watching.add(watch));
+    try {
+      const frame = await capture();
+      if (watch.typed || this.roomRefused(session)) throw new Error("A filled secret may still be on the page.");
+      return frame;
+    } finally {
+      watching.delete(watch);
+      if (watching.size === 0 && this.watching.get(session) === watching) this.watching.delete(session);
+    }
+  }
+
+  /** A hold without a clear ends at its time, as `refuses` treats it; one with a clear lasts until the clear has run. */
+  private roomRefused(session: string): boolean {
+    if (this.typists.has(session)) return true;
+    const hold = this.holds.get(session);
+    if (hold && !hold.clears && Date.now() >= hold.until) this.holds.delete(session);
+    return this.holds.has(session);
   }
 
   sessions(): string[] {

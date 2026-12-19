@@ -112,3 +112,39 @@ describe("a secret held on a page", () => {
     expect(await holds.refuses("s", at("https://example.com/login"))).toBe(false);
   });
 });
+
+describe("room pictures and a secret", () => {
+  it("lets room pictures through again once a hold without a clear has run out", async () => {
+    const holds = new SecretHolds(async () => true);
+    holds.hold("s", { url: "https://example.com/login", ms: 60_000 });
+    await expect(holds.roomFrame("s", async () => "frame")).rejects.toThrow("A filled secret may still be on the page.");
+    vi.advanceTimersByTime(60_000);
+    await expect(holds.roomFrame("s", async () => "frame")).resolves.toBe("frame");
+  });
+
+  it("keeps refusing room pictures while a hold waits for its clear, past its time", async () => {
+    let clear = false;
+    const holds = new SecretHolds(async () => clear);
+    holds.hold("s", { url: "https://example.com/login", ms: 1_000, clear: async () => {} });
+    await vi.advanceTimersByTimeAsync(1_000);
+    await expect(holds.roomFrame("s", async () => "frame")).rejects.toThrow("A filled secret may still be on the page.");
+    clear = true;
+  });
+
+  it("drops a room picture taken while a secret was being typed, even when the typing left no hold", async () => {
+    const holds = new SecretHolds(async () => true);
+    let shoot!: (frame: string) => void;
+    const frame = holds.roomFrame("s", () => new Promise<string>((resolve) => { shoot = resolve; }));
+    await Promise.resolve();
+    await holds.typing("s", async () => ({ ok: false }));
+    shoot("frame");
+    await expect(frame).rejects.toThrow("A filled secret may still be on the page.");
+    let typed!: () => void;
+    const typing = holds.typing("s", () => new Promise<void>((resolve) => { typed = resolve; }));
+    await expect(holds.roomFrame("s", async () => "frame")).rejects.toThrow("A filled secret may still be on the page.");
+    await expect(holds.roomFrame("other", async () => "frame")).resolves.toBe("frame");
+    typed();
+    await typing;
+    await expect(holds.roomFrame("s", async () => "frame")).resolves.toBe("frame");
+  });
+});
