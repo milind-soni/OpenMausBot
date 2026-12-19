@@ -207,6 +207,14 @@ beforeAll(async () => {
         environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "question" },
         config: { cli: FAKE_ACP, fullAuto: true },
       },
+      reasoning: {
+        driver: "customAcp",
+        displayName: "Reasoning fixture",
+        environment: { FAKE_ACP_MODELS: "fake-reasoning-model,silent-model", FAKE_ACP_VARIANTS: JSON.stringify({ "fake-reasoning-model": {
+          id: "thinking", currentValue: "low", options: [{ value: "low", name: "Low" }, { value: "high", name: "High" }],
+        } }), FAKE_ACP_DUMP: join(home, "reasoning-acp.json") },
+        config: { cli: FAKE_ACP, fullAuto: true },
+      },
       lapsed: {
         driver: "kimiAgent",
         displayName: "Lapsed fixture",
@@ -443,6 +451,45 @@ describe("start_thread on another model, reporting back", () => {
       await expect.poll(async () => (await botState(pm.id))?.busy, { timeout: 15_000 }).toBe(false);
       expect((await botState(pm.id)).modelSelection).toMatchObject({ model: "claude-sonnet-5" });
     } finally {
+      await cleanup([pm.id]);
+    }
+  }, 60_000);
+
+  it("lists model variants, rejects an unsupported one, and runs a valid start_thread variant", async () => {
+    const pm = await createBot("Pam", "gated");
+    try {
+      await api("POST", "/api/instances/reasoning/refresh-models", {});
+      const token = await heldTurn(pm, "Open a second opinion using high reasoning.");
+      const listed = await proxyCall(pm.threadId, "list_models", {});
+      const menu = JSON.parse(listed.content[0].text);
+      const reasoning = menu.engines.find((row: any) => row.instanceId === "reasoning");
+      expect(reasoning.models).toContainEqual({ id: "fake-reasoning-model", variants: ["low", "high"] });
+      expect(reasoning.models).toContain("silent-model");
+
+      const unsupported = await api("POST", "/api/internal/threads", { title: "Unsupported variant", message: "go",
+        modelSelection: { instanceId: "reasoning", model: "fake-reasoning-model", variant: "max" } }, token);
+      expect([unsupported.status, unsupported.body.error]).toEqual([400, 'variant "max" is not offered for model "fake-reasoning-model"; choose low, high']);
+
+      const noVariants = await api("POST", "/api/internal/threads", { title: "No variants", message: "go",
+        modelSelection: { instanceId: "reasoning", model: "silent-model", variant: "max" } }, token);
+      expect([noVariants.status, noVariants.body.error]).toEqual([400, 'variant "max" is not offered for model "silent-model"; this model has no advertised variants']);
+
+      const opened = await proxyCall(pm.threadId, "start_thread", { title: "High reasoning review", message: "Review with high reasoning.",
+        model_selection: { instanceId: "reasoning", model: "fake-reasoning-model", variant: "high" }, report_back: true });
+      expect(opened.isError).toBeFalsy();
+      const task = (await botState(pm.id)).tasks.find((entry: any) => entry.title === "High reasoning review");
+      expect(task).toMatchObject({ modelSelection: { instanceId: "reasoning", model: "fake-reasoning-model", variant: "high" } });
+      expect((await botState(pm.id)).modelSelection).toMatchObject({ instanceId: "gated", model: "claude-sonnet-5" });
+
+      release(pm.threadId);
+      await expect.poll(() => readFileSync(join(home, "reasoning-acp.json.selection.json"), "utf8"), { timeout: 15_000 })
+        .toContain('"variant":"high"');
+      expect(JSON.parse(readFileSync(join(home, "reasoning-acp.json.selection.json"), "utf8"))).toMatchObject({
+        model: "fake-reasoning-model", variant: "high",
+      });
+      release(task.threadId);
+    } finally {
+      release(pm.threadId);
       await cleanup([pm.id]);
     }
   }, 60_000);

@@ -65,6 +65,21 @@ describe("modelMenu", () => {
     });
   });
 
+  it("lists per-model variants beside their model IDs", () => {
+    const custom = engine("custom", ["glm-5.3", "glm-5.3-flash"], {
+      models: { default: "glm-5.3", options: [
+        { id: "glm-5.3", label: "GLM-5.3", variants: [{ id: "low", label: "Low" }, { id: "max", label: "Max" }] },
+        { id: "glm-5.3-flash", label: "GLM-5.3-Flash", variants: [{ id: "high", label: "High" }] },
+        { id: "plain", label: "plain" },
+      ] },
+    });
+    expect(modelMenu({ engines: [custom], current, pinned: [], refusal: opens }).engines[0]?.models).toEqual([
+      { id: "glm-5.3", variants: ["low", "max"] },
+      { id: "glm-5.3-flash", variants: ["high"] },
+      "plain",
+    ]);
+  });
+
   it("names a model the installed CLI is too old for, with the version it needs, instead of dropping it (Fable 5.2 'gone' after an update)", () => {
     const claude = engine("claude", [], {
       models: { default: "claude-sonnet-5", options: [

@@ -2586,24 +2586,18 @@ function checkedModelSelection(
   const named: ModelSelection = { instanceId: value.instanceId.trim(), model: value.model.trim() }, selection = namedByBot ? withAntigravityThinking(registry.get(named.instanceId), named, value.effort !== undefined || value.variant !== undefined) : named;
   if (hostedModels && !hostedModels.allows(selection)) return { ok: false, status: 400, error: hostedModels.error() };
   if (value.effort !== undefined) {
-    if (!isEffortLevel(value.effort)) {
-      return { ok: false, status: 400, error: `effort "${String(value.effort)}" is not recognized` };
-    }
+    if (!isEffortLevel(value.effort)) return { ok: false, status: 400, error: `effort "${String(value.effort)}" is not recognized` };
     selection.effort = value.effort;
   }
   if (value.variant !== undefined) {
-    if (!isModelVariant(value.variant)) {
-      return { ok: false, status: 400, error: "variant must be a non-empty model variant ID" };
-    }
+    if (!isModelVariant(value.variant)) return { ok: false, status: 400, error: "variant must be a non-empty model variant ID" };
     if (value.effort !== undefined) {
       return { ok: false, status: 400, error: "choose either a model variant or an effort level" };
     }
     selection.variant = value.variant;
   }
   const modelChanged = current && (selection.instanceId !== current.selection.instanceId || selection.model !== current.selection.model);
-  if (current?.busy && modelChanged) {
-    return { ok: false, status: 409, ...userError("serverError.model.botBusy") };
-  }
+  if (current?.busy && modelChanged) return { ok: false, status: 409, ...userError("serverError.model.botBusy") };
   const target = registry.get(selection.instanceId);
   if (providerInstancesChanging.has(selection.instanceId)) {
     return { ok: false, status: 409, ...userError("serverError.model.accountUpdating") };
@@ -2630,6 +2624,11 @@ function checkedModelSelection(
   }
   if (target && selection.variant !== undefined && !target.adapter.capabilities.modelVariants) {
     return { ok: false, status: 400, error: "model variants are not offered by this bot's engine" };
+  }
+  const model = target?.models.options.find((option) => option.id === selection.model);
+  if (selection.variant !== undefined && model && !model.variants?.some((variant) => variant.id === selection.variant)) {
+  const variants = model.variants ?? [];
+    return { ok: false, status: 400, error: `variant "${selection.variant}" is not offered for model "${selection.model}"${variants.length ? `; choose ${variants.map((variant) => variant.id).join(", ")}` : "; this model has no advertised variants"}` };
   }
   return { ok: true, selection };
 }
