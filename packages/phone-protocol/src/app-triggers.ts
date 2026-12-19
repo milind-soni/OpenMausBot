@@ -32,6 +32,7 @@ export interface AppTriggerSkipped {
 }
 
 export interface AppTrigger {
+  automationId?: string;
   id: string;
   name: string;
   prompt: string;
@@ -117,6 +118,7 @@ export interface AppEventCatalog {
 }
 
 export interface AppTriggerDefinition {
+  automationId?: string;
   name: string;
   instructions: string;
   app: string;

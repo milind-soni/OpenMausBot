@@ -4,6 +4,7 @@ import type { RoutineRequestSchedule, RoutineRequestSnapshot } from "../shared/r
 import type { RoutineInput, RoutineSchedule } from "./routines.ts";
 
 export function asSchedule(schedule: RoutineRequestSchedule, now: number): RoutineSchedule {
+  if (schedule.type === "event") return { type: "event" };
   if (schedule.type === "cron") return { ...schedule };
   if (schedule.type === "limit_reset") return { type: "limit_reset", engine: schedule.engine, repeat: schedule.repeat, at: null };
   if (schedule.type === "once") return { type: "once", at: schedule.at };
@@ -37,4 +38,12 @@ export function restorePatch(before: RoutineRequestSnapshot, now: number): Parti
     // A snapshot never holds a script (a routine with one gets no Undo): one added since goes.
     script: null,
   };
+}
+
+export function requestSchedule(schedule: RoutineSchedule): RoutineRequestSchedule {
+  if (schedule.type === "limit_reset") return { type: "limit_reset", engine: schedule.engine, repeat: schedule.repeat };
+  if (schedule.type === "interval") {
+    return { ...schedule, ...(schedule.weekdays ? { weekdays: [...schedule.weekdays] } : {}), ...(schedule.window ? { window: { ...schedule.window } } : {}) };
+  }
+  return schedule.type === "daily" ? { ...schedule, weekdays: [...schedule.weekdays] } : { ...schedule };
 }
