@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, rmSync, unlinkSync } from "node:fs";
 import { join } from "node:path"; import { isDeepStrictEqual } from "node:util";
 
-import { writeFileAtomic } from "./atomic.ts"; import { BOTS_FILE, GROUPS_FILE, persistedPin, type RegistryDurability, type RegistryStore } from "./registry-store.ts"; import { createRegistry } from "./registry-dual.ts"; import { discardNativeLog } from "./drivers/native.ts";
+import { writeFileAtomic } from "./atomic.ts"; import { persistedPin, type RegistryDurability, type RegistryStore } from "./registry-store.ts"; import { createRegistry } from "./registry-dual.ts"; import { discardNativeLog } from "./drivers/native.ts";
 import { commitRegistryChange, deferrablePatch, keptRevocation, saveRegistryFor, touchesPermissions } from "./registry-save.ts";
 import { rosterOrEmpty } from "./registry-stop.ts";
 import { parseToolScope, toolScopeWidens } from "../shared/tool-scope.ts"; import { grantScopedApps } from "../shared/connector-scopes.ts"; import { dropRetiredApps } from "./retired-apps.ts";
@@ -285,13 +285,13 @@ export class Store {
     mkdirSync(DATA_DIR, { recursive: true });
     // An unreadable bots.json must never read as "every member was deleted".
     const roster = rosterOrEmpty(() => this.registry.loadBots()); const botsLoaded = roster.loaded;
-    this.botsUnreadable = !botsLoaded && existsSync(BOTS_FILE); this.bots = roster.list;
+    this.botsUnreadable = !botsLoaded && !roster.missing; this.bots = roster.list;
     this.desktopReceipts = takeDesktopReceipts(this.bots);
     const groupsRoster = rosterOrEmpty(() => this.registry.loadGroups(), true);
-    this.groupsUnreadable = !groupsRoster.loaded && existsSync(GROUPS_FILE); this.groups = groupsRoster.list;
+    this.groupsUnreadable = !groupsRoster.loaded && !groupsRoster.missing; this.groups = groupsRoster.list;
     this.rememberSections([...this.bots, ...this.groups].map((record) => record.section));
     // Before the grant recovery below sets a thread to Ask: that Ask is not the legacy default's.
-    const legacyWork = repairLegacyWorkThreads(DATA_DIR, this.bots, botsLoaded || !existsSync(BOTS_FILE)); let botsMigrated = Boolean(legacyWork?.changed);
+    const legacyWork = repairLegacyWorkThreads(DATA_DIR, this.bots, !this.botsUnreadable); let botsMigrated = Boolean(legacyWork?.changed);
     const browserProfileAliases = loadBrowserProfileIdAliases();
     const chiefSectionsSeen = new Set<string>();
     let groupsMigrated = false;
@@ -455,8 +455,8 @@ export class Store {
       if (migrateGroupTaskRead(g, active)) groupsMigrated = true;
     }
     if (groupsMigrated) this.saveGroups();
-    const clearModelCopies = !existsSync(THREAD_MODEL_COPIES_CLEARED) && (botsLoaded || !existsSync(BOTS_FILE));
-    const fillAskedAts = !existsSync(ASKED_AT_FILLED) && (botsLoaded || !existsSync(BOTS_FILE));
+    const clearModelCopies = !existsSync(THREAD_MODEL_COPIES_CLEARED) && !this.botsUnreadable;
+    const fillAskedAts = !existsSync(ASKED_AT_FILLED) && !this.botsUnreadable;
     for (const b of this.bots) {
       if (b.projects?.some((project) => "modelSelection" in project)) {
         b.projects = b.projects.map(({ id, name, emoji }) => ({ id, name, ...(isProjectEmoji(emoji) ? { emoji } : {}) }));

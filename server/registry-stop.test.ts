@@ -3,6 +3,11 @@ import { describe, expect, it, vi } from "vitest";
 import { RegistryLoadError, rosterOrEmpty } from "./registry-stop.ts";
 
 describe("rosterOrEmpty", () => {
+  it("distinguishes missing files from denied reads without probing the file again", () => {
+    const load = (code: string) => rosterOrEmpty(() => { throw Object.assign(new Error("read"), { code }); });
+    expect(load("ENOENT")).toEqual({ loaded: false, list: [], missing: true });
+    expect(load("EACCES")).toEqual({ loaded: false, list: [] });
+  });
   it("hands back a list of records as loaded", () => {
     const list = [{ id: "a" }];
     expect(rosterOrEmpty(() => list)).toEqual({ list, loaded: true });

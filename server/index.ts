@@ -2857,7 +2857,7 @@ if (!store.botsUnreadable && (skillsLibraryEnabled(cfg) || skillRenameRecoveryPe
   }
 } if (!store.botsUnreadable && !skillsLibraryEnabled(cfg)) try { const restored = runSkillsLibraryRollbackSweep({ bots: store.bots }), restoredCount = restored.outcomes.filter((outcome) => outcome.outcome === "restored").length; if (restored.outcomes.length) console.log(`[skills-library] rollback: ${restoredCount} skill copy(ies) restored, ${restored.outcomes.length - restoredCount} skipped`); } catch (error) { console.error(`[skills-library] rollback failed: ${error instanceof Error ? error.message : String(error)}`); }
 // Reconcile stale bot references before Electron can ACK the journal, so id reuse never attaches a bot to someone else's new account.
-let browserCleanupReferencesReconciled = true;
+let browserCleanupReferencesReconciled = !store.botsUnreadable;
 try {
   const committedProfileIds = new Set(browserCleanup.committedProfileIds());
   for (const bot of store.bots) {
@@ -2871,7 +2871,6 @@ try {
     `browser cleanup: could not reconcile committed profile references: ${error instanceof Error ? error.message : String(error)}`,
   );
 }
-// Replay only after the secondary write above is durable.
 if (browserCleanupReferencesReconciled) browserCleanup.startPending();
 
 let threadsAwaitingTeammates = (): ReadonlySet<string> => new Set<string>(); const handoffStatus = createHandoffStatus({ dataDir: DATA_DIR, store, node: (id) => coordinator.node(id), children: (node) => coordinator.outstandingFor(node.threadId).filter((child) => child.parentId === node.id), botName: (botId) => store.bot(botId)?.name, ...(CLOUD_TEAM ? { team: { personName: (person) => teamHost.personName(person), privateTo: (threadId) => teamHost.privateTo(threadId) } } : {}), republish: (botId) => { const bot = store.bot(botId); if (bot) broadcast({ kind: "bot", bot: wireBot(bot) }); } });
@@ -14262,6 +14261,7 @@ const brandAtStart = loadBrand(); console.log(describeBrand(brandAtStart)); setN
 // Before any row below settles: an interrupted dispatch's words come back with a review notice, never to a model a second time.
 followupAtBoot("");
 for (const row of chatFollowups()) {
+  if (store.botsUnreadable || (row.kind === "channel" && store.groupsUnreadable)) continue;
   if (row.kind === "aside") { settleChatFollowups([row.id], null); continue; }
   if (row.status !== "dispatching" && row.status !== "interrupted") continue;
   const owned = row.kind === "channel"
@@ -14292,8 +14292,8 @@ for (const row of chatFollowups()) {
   }
   settleChatFollowups([row.id], null);
 }
-restoreSteeredMessages();
-restoreChannelMessages();
+if (!store.botsUnreadable) restoreSteeredMessages();
+if (!store.botsUnreadable && !store.groupsUnreadable) restoreChannelMessages();
 
 {
   let movedAutoPins = 0;

@@ -73,7 +73,7 @@ export function rosterRecordOk(entry: unknown, room = false): boolean {
 
 /** A registry's list, or an empty one when it cannot be read: an unreadable file must never read as "every bot was
  * deleted", so the Store notes that nothing was loaded. A flipped folder's stop is never swallowed: it ends the start. */
-export function rosterOrEmpty<T>(load: () => T[], room = false): { list: T[]; loaded: boolean } {
+export function rosterOrEmpty<T>(load: () => T[], room = false): { list: T[]; loaded: boolean; missing?: true } {
   try {
     const list = load();
     // Valid JSON of the wrong shape is unreadable, not a roster: handing the original value back as the list
@@ -86,6 +86,7 @@ export function rosterOrEmpty<T>(load: () => T[], room = false): { list: T[]; lo
     return { list, loaded: true };
   } catch (error) {
     if (error instanceof RegistryLoadError) throw error;
+    if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") return { list: [], loaded: false, missing: true };
     return { list: [], loaded: false };
   }
 }
