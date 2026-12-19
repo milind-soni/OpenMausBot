@@ -101,7 +101,7 @@ export function FolderFilter({ folders }: { folders: Folders }) {
 export function FolderChoice({ folders, item, title }: { folders: Folders; item: Automation; title: string }) {
   const [draft, setDraft] = useState<string | null>(null);
   if (!folders.ready) return null;
-  if (draft !== null) return <form className="mt-2 flex flex-wrap items-center gap-2 text-[13px]" onSubmit={async event => {
+  if (draft !== null) return <form className="relative z-10 mt-2 flex flex-wrap items-center gap-2 text-[13px]" onSubmit={async event => {
     event.preventDefault();
     if (draft.trim() && await folders.move(item, draft.trim())) setDraft(null);
   }}>

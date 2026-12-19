@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -90,4 +90,23 @@ it("shares a single owner's desktop folders only with the intended devices", asy
   expect(await call({ ...paired, scopes: ["admin"] })).toEqual([200, { folders: { "schedule:a": move.folder } }]);
   expect((await call({ ...first, via: "ticket" }))[0]).toBe(403);
   expect((await call({ kind: "loopback", scopes: ["admin"] }))[0]).toBe(403);
+});
+
+it("reports a folder removal failure without interrupting other member cleanup", () => {
+  const dir = workspace();
+  const { folders } = fixture(dir);
+  const path = join(dir, "automation-folders-p_member.json");
+  mkdirSync(path);
+  const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    folders.forgetPerson("p_member");
+    expect(warning).toHaveBeenCalledExactlyOnceWith("Could not remove automation folders");
+    rmSync(path, { recursive: true });
+    writeFileSync(path, "{}");
+    folders.forgetPerson("p_member");
+    expect(warning).toHaveBeenCalledTimes(1);
+    expect(existsSync(path)).toBe(false);
+  } finally {
+    warning.mockRestore();
+  }
 });

@@ -77,5 +77,12 @@ export function createAutomationFolders(deps: Dependencies) {
     }
     return json(res, 200, { folders: Object.fromEntries(Object.entries(folders).filter(([id]) => allowed.has(id))) });
   };
-  return { route, forgetPerson: (person: string) => rmSync(file(person), { force: true }) };
+  function forgetPerson(person: string) {
+    try {
+      rmSync(file(person), { force: true });
+    } catch {
+      console.warn("Could not remove automation folders");
+    }
+  }
+  return { route, forgetPerson };
 }
