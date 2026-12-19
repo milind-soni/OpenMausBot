@@ -91,6 +91,12 @@ export function RoomFeedView({ group }: { group: Group }) {
   const deletable = (group.tasks?.length ?? 1) > 1;
   const [showArchived, setShowArchived] = useState(false);
   const { threads, failed, retry } = useRoomThreads(group, showArchived && hasArchived);
+  const [pinnedOnly, setPinnedOnly] = useState(false);
+  const hasPinned = threads?.some(({ task }) => task.pinned === true);
+  const showPinned = pinnedOnly && hasPinned;
+  useEffect(() => {
+    if (hasPinned === false) setPinnedOnly(false);
+  }, [hasPinned]);
   const work = useRoomWorkStatuses(group.id, bots);
   const team = useStoreSelector((state) => Boolean(state.config?.team));
   const actions = useMemo<FeedRowActions>(() => {
@@ -116,11 +122,12 @@ export function RoomFeedView({ group }: { group: Group }) {
 
   const rows = useMemo(() => {
     if (!threads) return null;
-    const listed = threads.map((thread) => toRow(group, thread, bots, work.get(thread.task.threadId)));
-    if (!pending || (pending.threadId && listed.some((row) => row.threadId === pending.threadId))) return listed;
+    const visible = showPinned ? threads.filter(({ task }) => task.pinned === true) : threads;
+    const listed = visible.map((thread) => toRow(group, thread, bots, work.get(thread.task.threadId)));
+    if (showPinned || !pending || (pending.threadId && listed.some((row) => row.threadId === pending.threadId))) return listed;
     return [...listed, { threadId: pending.threadId ?? "", speaker: { person: {} }, text: pending.text, at: pending.at, replies: 0, lastReplyAt: null,
       repliers: [], mark: null, working: false, workingBotId: null } satisfies FeedRowData];
-  }, [threads, pending, group, bots, work]);
+  }, [threads, showPinned, pending, group, bots, work]);
   const items = useMemo(() => rows && foldClosedRuns(rows, (row) => folds(row, openThread), unfolded), [rows, openThread, unfolded]);
   const unfold = useCallback((threadIds: readonly string[]) => {
     // The fold stays where the person pressed it, and what it shows opens under it.
@@ -129,10 +136,14 @@ export function RoomFeedView({ group }: { group: Group }) {
   }, []);
 
   const waiting = useCallback((text: string | null) => {
+    if (text !== null) setPinnedOnly(false);
     setPending(text === null ? null : { text, at: Date.now(), threadId: null });
     atFoot.current = true;
   }, []);
-  const started = useCallback((threadId: string) => setPending((current) => current && { ...current, threadId }), []);
+  const started = useCallback((threadId: string) => {
+    setPinnedOnly(false);
+    setPending((current) => current && { ...current, threadId });
+  }, []);
   const open = useCallback((threadId: string) => { if (threadId) dispatch(openFeedThread(group.id, threadId, true)); }, [dispatch, group.id]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -161,6 +172,14 @@ export function RoomFeedView({ group }: { group: Group }) {
           <RoomHeader group={group} members={members} simple={simpleHeader} remoteClient={remoteClient} feed
             findOpen={false} onToggleFind={() => {}} onToggleFolder={() => setFolderOpen((shown) => !shown)} onOpenMembers={() => setMembersOpen(true)}
             membersTriggerRef={membersTriggerRef} />
+          {hasPinned && (
+            <div className="chat-column flex w-full px-4 pb-1">
+              <button type="button" data-feed-pinned-toggle="" aria-pressed={pinnedOnly} onClick={() => setPinnedOnly((shown) => !shown)}
+                className="inline-flex h-7 touch:h-10 items-center rounded-full px-3 text-[13px] font-medium text-ink-secondary hover:bg-ink/[0.06] aria-pressed:bg-ink/[0.12] aria-pressed:text-ink">
+                {t("sidebar.section.pinned")}
+              </button>
+            </div>
+          )}
           <ChatErrorBanner message={error} onDismiss={() => dispatch({ type: "error", message: null })} />
           <ChatNotice notice={notice} />
           {!remoteClient && !simpleHeader && <RoomChiefAbsent group={group} />}

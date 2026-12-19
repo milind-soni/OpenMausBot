@@ -60,6 +60,7 @@ import { SidebarFold } from "./SidebarFold";
 import { SidebarSectionHeader } from "./SidebarSectionHeader";
 import { SidebarSearchPill } from "./SidebarSimpleTop";
 import { SidebarInboxButton } from "./SidebarInboxRow";
+import { ViewHistoryButtons } from "./ViewHistoryButtons";
 import { SidebarRailSeparator, SimpleRailFooter } from "./SidebarSimpleRail";
 import { closeEdges, readEdgePull, setEdgePin } from "@/lib/edge-pull";
 import { KeepOpen } from "./EdgePull";
@@ -301,6 +302,7 @@ describe("Simple-mode sidebar layout", () => {
     const rows = (tree: ReactElement<Props>[]) => tree.filter((node) => node.type === GroupListItem).map((node) => (node.props.group as Group).id);
     const simple = render().tree;
     expect(top(simple).map((node) => node.type).slice(0, 2), "Keep open, then Inbox").toEqual([KeepOpen, SidebarInboxButton]);
+    expect(top(simple).map((node) => node.type), "Back and Forward would squeeze the search pill beside them to nothing").not.toContain(ViewHistoryButtons);
     expect(rows(simple)).toEqual(["hub", "room"]);
     fixture.values = [];
     fixture.advanced = true;

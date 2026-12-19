@@ -1,7 +1,7 @@
 {
   "name": "openmausbot",
   "private": true,
-  "version": "0.1.211",
+  "version": "0.1.212",
   "description": "A local-first chat app for running a team of AI agents.",
   "homepage": "https://github.com/milind-soni/OpenMausBot",
   "repository": {
@@ -135,6 +135,7 @@
     "mdast-util-from-markdown": "^2.0.3",
     "mermaid": "^12.1.0",
     "nodemailer": "10.3.1",
+    "ogg-opus-decoder": "1.7.5",
     "papaparse": "^5.7.0",
     "pdfjs-dist": "4.10.38",
     "posthog-js": "^1.415.6",
