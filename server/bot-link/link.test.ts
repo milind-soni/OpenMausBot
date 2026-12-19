@@ -992,7 +992,7 @@ describe("the link between a computer and its Cloud", () => {
     expect(runs).toEqual(["Analyst", "Atlas"]);
   });
 
-  it("does not queue a linked assignment without a durable reply allowance", async () => {
+  it("posts the first linked answer once without a durable reply allowance", async () => {
     const { computer, cloud } = await two();
     const room = computer.room("Launch", [onCloud("cloud-analyst"), "local-writer"]);
     await cloud.unplug();
@@ -1001,9 +1001,63 @@ describe("the link between a computer and its Cloud", () => {
     rmSync(file, { force: true });
     mkdirSync(file);
     computer.say(room.id, "@Analyst check");
+    rmSync(file, { recursive: true });
     await computer.restart();
-    expect(computer.coordinator.active().filter((node) => node.botId === onCloud("cloud-analyst"))).toEqual([]);
-    expect(computer.said(room.id).join(" ")).toContain("linkedNotSent");
+    expect(computer.coordinator.active().filter((node) => node.botId === onCloud("cloud-analyst"))).toHaveLength(1);
+    cloud.engine(async () => ({ ok: true, text: "@Writer check" }));
+    await cloud.listen(cloud.port);
+    computer.dialer.start();
+    await until(() => computer.said(room.id).includes("Analyst: @Writer check"), "answer posted");
+    const child = computer.coordinator.all().find(node => node.botId === onCloud("cloud-analyst") && node.status === "completed")!;
+    computer.rooms.reply(child, undefined, "Analyst");
+    expect(computer.said(room.id).filter(line => line === "Analyst: @Writer check")).toHaveLength(1);
+    expect(computer.followed).toEqual([]);
+  });
+
+  it("does not restore a stale counter after an interrupted merge before the failure note", async () => {
+    const { computer, cloud } = await two();
+    const room = computer.room("Launch", [onCloud("cloud-analyst"), "local-writer"]);
+    await cloud.unplug();
+    await until(() => !computer.link.online(), "offline");
+    computer.say(room.id, "@Analyst first");
+    const file = join(computer.dir, "bot-link-rooms.json");
+    const previous = readFileSync(file);
+    computer.say(room.id, "@Analyst second");
+    writeFileSync(file, previous);
+    await computer.restart();
+    cloud.engine(async () => ({ ok: true, text: "@Writer check" }));
+    await cloud.listen(cloud.port);
+    computer.dialer.start();
+    await until(() => computer.said(room.id).includes("Analyst: @Writer check"), "answer posted");
+    expect(cloud.runs.at(-1)?.text).toContain("@Analyst second");
+    expect(computer.followed).toEqual([]);
+  });
+
+  it("merges a fresh request after restart with a verified waiting turn", async () => {
+    const { computer, cloud } = await two();
+    const room = computer.room("Launch", [onCloud("cloud-analyst"), "local-writer"]);
+    await cloud.unplug();
+    await until(() => !computer.link.online(), "offline");
+    computer.say(room.id, "@Analyst first");
+    await computer.restart();
+    computer.say(room.id, "@Analyst second");
+    cloud.engine(async () => ({ ok: true, text: "@Writer check" }));
+    await cloud.listen(cloud.port);
+    computer.dialer.start();
+    await until(() => computer.said(room.id).includes("Analyst: @Writer check"), "answer posted");
+    expect(computer.followed).toHaveLength(1);
+  });
+
+  it("keeps a merged hop under the child id used by an older host", async () => {
+    const { computer, cloud } = await two();
+    const room = computer.room("Launch", [onCloud("cloud-analyst"), "local-writer"]);
+    await cloud.unplug();
+    await until(() => !computer.link.online(), "offline");
+    computer.say(room.id, "@Analyst first", 6);
+    computer.say(room.id, "@Analyst second");
+    const child = computer.coordinator.active().find(node => node.botId === onCloud("cloud-analyst"))!;
+    const record = JSON.parse(readFileSync(join(computer.dir, "bot-link-rooms.json"), "utf8"));
+    expect(record.turns[child.id]?.hop).toBe(0);
   });
 
   it("posts the answer without spending a stale allowance after a failed merge and restart", async () => {
