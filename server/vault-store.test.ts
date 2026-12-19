@@ -516,6 +516,17 @@ describe("the held-secret scrubber", () => {
     expect(held.scrub(`=3D${token}`)).toBe(`=3D${M}`);
   });
 
+  it("switches from whole-word to anywhere matching at 16 characters, for an identifier-like custom word", () => {
+    const fifteen = "Abcd1234Efgh567";
+    const sixteen = `${fifteen}8`;
+    const held = heldWith(["Fifteen", fifteen], ["Sixteen", sixteen]);
+    expect(fifteen).toHaveLength(15);
+    expect(sixteen).toHaveLength(16);
+    expect(held.scrub(`id=${fifteen}&x`)).toBe(`id=${M}&x`);
+    expect(held.scrub(`x${fifteen}y`)).toBe(`x${fifteen}y`);
+    expect(held.scrub(`x${sixteen}y`)).toBe(`x${M}y`);
+  });
+
   it("masks a short secret that directly follows a longer, symbol-edged one", () => {
     const mockPassword = ["p@ss", "word#"].join("!");
     const held = heldWith(["Fake password", mockPassword], ["Fake user", "abcd1234"]);
