@@ -1,130 +1,45 @@
-import { writeFileSync } from "node:fs";
+import { writeFileSync, linkSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
-
+import { expect, it, vi } from "vitest";
 import { context, dataFolder } from "../../testing/doctor-folders.ts";
-import { secretModesCheck } from "./secret-modes.ts";
-import { parseAcl, readersOf, windowsAclCheck } from "./windows-secret-acl.ts";
+import { readersOf, windowsAclCheck } from "./windows-secret-acl.ts";
 
-/** `icacls` prints the path on the first line, then one entry per line. */
-const OWNER_ONLY = `C:\\data\\config.json NT AUTHORITY\\SYSTEM:(I)(F)
-                                        BUILTIN\\Administrators:(I)(F)
-                                        DESKTOP-D00RDU5\\deryf:(I)(F)
+const owner = "S-1-5-21-1001", user = "S-1-5-21-1002", everyone = "S-1-1-0";
+const entry = (sid: string, mask: number, allow = true) => ({ sid, mask, allow });
+const file = (path: string) => ({ path, owner, user, descriptor: "fixture", entries: [entry(everyone, 1)] });
 
-Successfully processed 1 files; Failed processing 0 files`;
-
-const SHARED = `C:\\data\\config.json NT AUTHORITY\\SYSTEM:(F)
-                                        BUILTIN\\Administrators:(F)
-                                        DESKTOP-D00RDU5\\deryf:(F)
-                                        Everyone:(R)
-
-Successfully processed 1 files; Failed processing 0 files`;
-
-const OWNER = "DESKTOP-D00RDU5\\deryf";
-
-describe("parsing an icacls answer", () => {
-  it("reads every entry and knows which are inherited", () => {
-    const entries = parseAcl(OWNER_ONLY);
-    expect(entries).toHaveLength(3);
-    expect(entries.every((entry) => entry.inherited)).toBe(true);
-  });
-
-  it("keeps the rights each account was given", () => {
-    expect(parseAcl(SHARED).find((entry) => entry.identity === "Everyone")?.rights).toBe("R");
-  });
-
-  it("leaves the path off the first line's account", () => {
-    expect(parseAcl(OWNER_ONLY, "C:\\data\\config.json")[0]?.identity).toBe("NT AUTHORITY\\SYSTEM");
-  });
-
-  it("names the accounts other than the owner that may read the file", () => {
-    expect(readersOf({ owner: OWNER, entries: parseAcl(SHARED) })).toEqual(["Everyone"]);
-  });
-
-  it("names nobody when only the owner, SYSTEM and the administrators may read it", () => {
-    expect(readersOf({ owner: OWNER, entries: parseAcl(OWNER_ONLY) })).toEqual([]);
-  });
+it("distinguishes data access from attributes, sync, write and deny rules", () => {
+  expect(readersOf({ ...file("fixture"), entries: [
+    entry(user, 1), entry(owner, 1), entry("S-1-5-18", 1), entry("S-1-5-32-544", 1),
+    entry(everyone, 0x100082), entry(everyone, 1, false),
+  ] })).toEqual([]);
+  for (const mask of [1, 0x1f01ff, 0x120089, -2147483648, 0x10000000]) {
+    expect(readersOf({ ...file("fixture"), entries: [entry(everyone, mask)] })).toEqual([everyone]);
+  }
 });
 
-describe("the Windows secret-file ACL check", () => {
-  it("reports a secret file that others can read as a problem", () => {
-    const data = dataFolder();
-    writeFileSync(join(data, "config.json"), "{}");
-    const check = windowsAclCheck({
-      readMany: (paths) => new Map(paths.map((path) => [path, { owner: OWNER, entries: parseAcl(SHARED) }])),
-      apply: () => true,
-      files: ["config.json"],
-    });
-    const finding = check.check(context(data));
-    expect(finding.status).toBe("problem");
-    expect(finding.summary).toContain("config.json");
-  });
-
-  it("accepts a file only the owner, SYSTEM and the administrators can read", () => {
-    const data = dataFolder();
-    writeFileSync(join(data, "config.json"), "{}");
-    const check = windowsAclCheck({
-      readMany: (paths) => new Map(paths.map((path) => [path, { owner: OWNER, entries: parseAcl(OWNER_ONLY) }])),
-      files: ["config.json"],
-    });
-    expect(check.check(context(data)).status).toBe("ok");
-  });
-
-  it("reads existing file ACLs in one batch", () => {
-    const data = dataFolder();
-    for (const file of ["config.json", "bots.json"]) writeFileSync(join(data, file), "{}");
-    const batches: string[][] = [];
-    const check = windowsAclCheck({
-      readMany: (paths) => {
-        batches.push([...paths]);
-        return new Map(paths.map((path) => [path, { owner: OWNER, entries: parseAcl(OWNER_ONLY) }]));
-      },
-      files: ["config.json", "bots.json", "sessions.json"],
-    });
-    expect(check.check(context(data)).status).toBe("ok");
-    expect(batches).toHaveLength(1);
-    expect(batches[0]?.map((path) => path.split(/[\\/]/u).pop()).sort()).toEqual(["bots.json", "config.json"]);
-  });
-
-  it("reports a file whose ACL it cannot read as not checked, never as private", () => {
-    // The house rule: a file this user cannot read is not taken for fine. Saying "only the server's user can read
-    // them" about a file nobody could read would be a claim the check did not make.
-    const data = dataFolder();
-    writeFileSync(join(data, "config.json"), "{}");
-    const check = windowsAclCheck({ readMany: () => new Map(), files: ["config.json"] });
-    const finding = check.check(context(data));
-    expect(finding.status).toBe("problem");
-    expect(finding.summary).toContain("config.json");
-    expect(finding.summary).toContain("Could not check");
-  });
-
-  it("leaves a file that is not there alone", () => {
-    const check = windowsAclCheck({ readMany: () => new Map(), files: ["config.json"] });
-    expect(check.check(context(dataFolder())).status).toBe("ok");
-  });
-
-  it("takes the reading accounts away and keeps the owner's own access", () => {
-    const data = dataFolder();
-    writeFileSync(join(data, "config.json"), "{}");
-    const applied: Array<{ path: string; owner?: string }> = [];
-    const check = windowsAclCheck({
-      readMany: (paths) => new Map(paths.map((path) => [path, { owner: OWNER, entries: parseAcl(SHARED) }])),
-      apply: (path, acl) => { applied.push({ path, owner: acl?.owner }); return true; },
-      files: ["config.json"],
-    });
-    const finding = check.check(context(data));
-    expect(finding.status).toBe("problem");
-    check.fix!(context(data), finding, { note: () => {} } as never);
-    // The repair is given the ACL that was read, so it can take every reading account away and keep the owner.
-    expect(applied).toHaveLength(1);
-    expect(applied[0]!.owner).toBe(OWNER);
-  });
+it("only examines present regular files on explicit inspection and passes the original ACL to repair", () => {
+  const dir = dataFolder(), path = join(dir, "démo 用户.json");
+  writeFileSync(path, "{}");
+  const inspect = vi.fn(() => new Map([[path, file(path)]])), repair = vi.fn(), note = vi.fn();
+  const check = windowsAclCheck({ files: ["démo 用户.json", "missing"], inspect, repair });
+  check.check(context(dir, { mode: "start" }));
+  expect(inspect).not.toHaveBeenCalled();
+  const finding = check.check(context(dir));
+  expect(inspect).toHaveBeenCalledExactlyOnceWith([{ path }]);
+  expect(finding).toMatchObject({ status: "problem", fixable: true });
+  check.fix!(context(dir), finding, { note } as never);
+  expect(note).toHaveBeenCalledWith("secret-modes", expect.stringContaining("fixture"), path);
+  expect(repair).toHaveBeenCalledWith([file(path)]);
 });
 
-describe("secret-modes check on Windows", () => {
-  it("looks at the ACL instead of the mode bits", () => {
-    const check = secretModesCheck("win32");
-    expect(check.id).toBe("secret-modes");
-    expect(check.looksAt).toContain("config.json");
-  });
+it("does not repair unknown ACLs or linked files", () => {
+  const dir = dataFolder(), path = join(dir, "config.json");
+  writeFileSync(path, "{}");
+  const inspect = vi.fn(() => new Map());
+  const check = windowsAclCheck({ files: ["config.json"], inspect });
+  expect(check.check(context(dir))).toMatchObject({ status: "problem", fixable: false });
+  linkSync(path, join(dir, "linked"));
+  expect(check.check(context(dir))).toMatchObject({ status: "problem", fixable: false });
+  expect(inspect).toHaveBeenLastCalledWith([]);
 });

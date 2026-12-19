@@ -7,6 +7,7 @@ import { useAdvancedMode } from "@/lib/interface-mode";
 import { SIDEBAR_INLINE, useMediaQuery } from "@/lib/use-media-query";
 import type { LocaleKey } from "@/locales";
 import { api, currentTaskBot, openBotThread, visibleMessages, type Bot, type Message } from "@/state/store";
+import { UnfinishedJobs } from "./UnfinishedJobs";
 import { lastLine } from "../sidebar-preview";
 import { formatUpdatedAt, isArchived, isWorking, mainThreadFirst, orderedThreadList, SidebarThreadRow, stampClock, threadRecency, threadRowActions, threadUpdatedLabel, useRelativeNow } from "../SidebarThreadRow";
 import { filterTasks } from "../TaskPicker";
@@ -87,7 +88,7 @@ function fetchLine(key: string, signal?: AbortSignal, promote?: () => void): Pro
 }
 
 /** Each listed conversation's newest messages: the open one from the chat, the rest fetched once per change. */
-function useRecentMessages(bot: Bot, threads: readonly { threadId: string; updatedAt?: number; createdAt?: number }[], generations: Record<string, number>): (threadId: string) => Message[] | undefined {
+function useRecentMessages(bot: Bot, threads: readonly { threadId: string; updatedAt?: number; createdAt?: number }[], generations: Record<string, number>): (threadId: string, exact?: boolean) => Message[] | undefined {
   const [, settle] = useState(0);
   const panel = useRef(new Map<string, Message[]>());
   const keyFor = (task: { threadId: string; updatedAt?: number; createdAt?: number }) => lineKey(task, generations[task.threadId] ?? 0);
@@ -110,7 +111,7 @@ function useRecentMessages(bot: Bot, threads: readonly { threadId: string; updat
   }, [wanted]);
   const open = visibleMessages(bot);
   const byThread = new Map(threads.map((task) => [task.threadId, keyFor(task)]));
-  return (threadId) => threadId === bot.threadId ? open : panel.current.get(byThread.get(threadId) ?? "") ?? fetched.get(byThread.get(threadId) ?? "") ?? latestLines(byThread.get(threadId));
+  return (threadId, exact) => threadId === bot.threadId ? open : panel.current.get(byThread.get(threadId) ?? "") ?? fetched.get(byThread.get(threadId) ?? "") ?? (exact ? undefined : latestLines(byThread.get(threadId)));
 }
 
 const sidebarQueue = new Map<string, Set<() => void>>();
@@ -272,7 +273,7 @@ function useThreadRows(bot: Bot, threads: ReturnType<typeof useBotThreads>, list
         main={task.threadId === bot.mainThreadId} place={placeName} inArchive={inArchive} folders={bot.projects} now={stampClock(threadRecency(task), now)} locale={activeLocale()} onSelect={threads.select} {...actions} />
     </div>
   );
-  return { preview, row };
+  return { preview, row, recent };
 }
 
 function ThreadRows({ label, children }: { label: string; children: ReactNode }) {
@@ -381,7 +382,7 @@ export function ThreadsPage({ bot }: { bot: Bot }) {
   const [searchFirst] = useState(() => takeSearchNext(bot.id));
   const [folded, setFolded] = useState<ReadonlySet<GroupId>>(() => new Set(["ended", "archived"]));
   const needle = query.trim();
-  const { preview, row } = useThreadRows(bot, threads, [...conversations, ...ended, ...(needle || !folded.has("archived") ? archived : [])]);
+  const { preview, row, recent } = useThreadRows(bot, threads, [...conversations, ...ended, ...(needle || !folded.has("archived") ? archived : [])]);
   const searched = [...conversations, ...ended, ...archived];
   const byTitle = filterTasks(searched, needle);
   const matches = new Set(needle
@@ -422,6 +423,7 @@ export function ThreadsPage({ bot }: { bot: Bot }) {
           className="min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-tertiary [&::-webkit-search-cancel-button]:hidden"
         />
       </label>
+      <UnfinishedJobs bot={bot} tasks={conversations.filter((task) => matches.has(task))} recent={(id) => recent(id, true)} select={threads.select} />
       {shown.map(([id, tasks]) => (
         <ThreadGroup key={id} id={id} count={tasks.length} open={Boolean(needle) || !folded.has(id)} onToggle={() => toggle(id)}>
           {tasks.map((task) => row(task, id === "archived"))}

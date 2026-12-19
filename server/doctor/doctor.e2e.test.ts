@@ -41,9 +41,10 @@ function freshHome(): string {
  * the doctor really sees; without it the doctor would rightly report the temp files as readable by others. */
 function privateFolder(folder: string) {
   if (process.platform !== "win32") return;
-  const owner = spawnSync("whoami.exe", [], { encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
-  if (owner.status !== 0 || !owner.stdout.trim()) throw new Error("Could not identify the Windows user for the doctor fixture.");
-  const acl = spawnSync("icacls", [folder, "/inheritance:r", "/grant:r", "*S-1-5-18:(OI)(CI)(F)", "*S-1-5-32-544:(OI)(CI)(F)", `${owner.stdout.trim()}:(OI)(CI)(F)`], {
+  const owner = spawnSync("whoami.exe", ["/user", "/fo", "csv", "/nh"], { encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
+  const sid = owner.stdout.match(/S-1-\d+(?:-\d+)+/)?.[0];
+  if (owner.status !== 0 || !sid) throw new Error("Could not identify the Windows user for the doctor fixture.");
+  const acl = spawnSync("icacls", [folder, "/inheritance:r", "/grant:r", "*S-1-5-18:(OI)(CI)(F)", "*S-1-5-32-544:(OI)(CI)(F)", `*${sid}:(OI)(CI)(F)`], {
     encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
   });
   if (acl.status !== 0) throw new Error(`Could not make the doctor fixture private: ${acl.stderr || acl.stdout}`);
@@ -51,7 +52,7 @@ function privateFolder(folder: string) {
 
 function readableByOthers(path: string) {
   if (process.platform === "win32") {
-    const acl = spawnSync("icacls", [path, "/grant", "Everyone:(R)"], {
+    const acl = spawnSync("icacls", [path, "/grant", "*S-1-1-0:(R)"], {
       encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
     });
     if (acl.status !== 0) throw new Error(`Could not make the doctor fixture readable by others: ${acl.stderr || acl.stdout}`);
@@ -73,7 +74,7 @@ async function boot(home: string) {
   await expect.poll(async () => {
     if (child.exitCode !== null) throw new Error(`server exited during boot:\n${output}`);
     try { return (await fetch(`${base}/api/health`)).ok; } catch { return false; }
-  }, { timeout: 90_000, interval: 50 }).toBe(true);
+  }, { timeout: 30_000, interval: 50 }).toBe(true);
   const get = async (path: string) => {
     const response = await fetch(base + path, { headers: { origin: base } });
     expect(response.status).toBe(200);
@@ -167,7 +168,8 @@ it("a new version's first start repairs the same damage itself and reports it in
   const health = await server.get("/api/health");
   // The server retires a dead lease itself as it takes the lease, before the doctor runs; ensureDirs() makes the folders.
   expect(health.doctor).toMatchObject({ thisStart: true, problems: [] });
-  for (const id of FIXED.filter((id) => id !== "lease" && id !== "folders")) expect(health.doctor.fixed).toContain(id);
+  for (const id of FIXED.filter((id) => id !== "lease" && id !== "folders" && !(process.platform === "win32" && id === "secret-modes"))) expect(health.doctor.fixed).toContain(id);
+  if (process.platform === "win32") expect(health.doctor.fixed).not.toContain("secret-modes");
   expect(server.output()).toMatch(/\[doctor\] registry: bots\.json is damaged.* Fixed: put back bots\.json/);
   expect(existsSync(join(home, `bots.json`))).toBe(true);
 }, 180_000);

@@ -1029,7 +1029,7 @@ describe("ChatMarkdown attachments", () => {
       probedOutside: boolean | null = outsideWorkspace ? true : false,
       saveFailed = outsideWorkspace,
     ) => {
-      const probe = vi.spyOn(OutsideWorkspaceProbe, "useMessageFileOutsideWorkspace").mockReturnValue(probedOutside);
+      const probe = vi.spyOn(OutsideWorkspaceProbe, "useMessageFileOutsideWorkspace").mockReturnValue({ outside: probedOutside, canOpenOutside: false });
       const save = vi.spyOn(AttachmentPreview, "useLocalFileSave").mockReturnValue({
         state: saveFailed ? "failed" : "idle",
         reason: outsideWorkspace ? "the linked file is outside this conversation's workspace" : "",
@@ -1101,7 +1101,7 @@ describe("ChatMarkdown attachments", () => {
       const folder = "D:\\Claude Works\\v3\\";
       const text = `The videos are in \`${folder}\``;
       const outsideSave = () => {
-        vi.spyOn(OutsideWorkspaceProbe, "useMessageFileOutsideWorkspace").mockReturnValue(null);
+        vi.spyOn(OutsideWorkspaceProbe, "useMessageFileOutsideWorkspace").mockReturnValue({ outside: null, canOpenOutside: false });
         return vi.spyOn(AttachmentPreview, "useLocalFileSave").mockReturnValue({
           state: "failed", reason: "", savedTo: "", outsideWorkspace: true, canOpenOutside: false, retryable: false, folder: null,
           save: vi.fn(async () => undefined),
@@ -1131,7 +1131,7 @@ describe("ChatMarkdown attachments", () => {
 
       it("asks the desktop app to show the real folder", async () => {
         const save = outsideSave();
-        const probe = vi.spyOn(OutsideWorkspaceProbe, "useMessageFileOutsideWorkspace").mockReturnValue(true);
+        const probe = vi.spyOn(OutsideWorkspaceProbe, "useMessageFileOutsideWorkspace").mockReturnValue({ outside: true, canOpenOutside: false });
         const ogb = (window as { ogb?: unknown }).ogb;
         const reveal = vi.fn(async () => "shown" as const);
         (window as { ogb?: unknown }).ogb = { revealInFolder: reveal, remoteClient: { active: false } };
@@ -1159,7 +1159,7 @@ describe("ChatMarkdown attachments", () => {
 
     it("leaves other failures alone", () => {
       vi.stubGlobal("window", { ogb: { revealInFolder, remoteClient: { active: false } } });
-      const probe = vi.spyOn(OutsideWorkspaceProbe, "useMessageFileOutsideWorkspace").mockReturnValue(false);
+      const probe = vi.spyOn(OutsideWorkspaceProbe, "useMessageFileOutsideWorkspace").mockReturnValue({ outside: false, canOpenOutside: false });
       const save = vi.spyOn(AttachmentPreview, "useLocalFileSave").mockReturnValue({
         state: "failed",
         reason: "the linked file is outside this conversation's workspace",
@@ -1184,9 +1184,50 @@ describe("ChatMarkdown attachments", () => {
       }
     });
 
+    describe("a Windows file with no preview on another drive", () => {
+      const board = "H:\\01_Project\\boards\\board-01.png";
+      const mount = async (canOpenOutside: boolean) => {
+        const probe = vi.spyOn(OutsideWorkspaceProbe, "useMessageFileOutsideWorkspace").mockReturnValue({ outside: true, canOpenOutside });
+        const saveFile = vi.fn(async () => undefined);
+        const save = vi.spyOn(AttachmentPreview, "useLocalFileSave").mockReturnValue({
+          state: "idle", reason: "", savedTo: "", outsideWorkspace: false, canOpenOutside: false, retryable: false, folder: null, save: saveFile,
+        });
+        const ogb = (window as { ogb?: unknown }).ogb;
+        (window as { ogb?: unknown }).ogb = { revealInFolder, remoteClient: { active: false } };
+        const host = document.createElement("div");
+        document.body.append(host);
+        const root = createRoot(host);
+        await act(async () => root.render(createElement(ChatMarkdown, { text: `[board-01.png](${board})`, message: { threadId: "thread-1", messageId: "message-1" } })));
+        const saveButton = [...host.querySelectorAll("button")].find((button) => button.textContent === "Save this file");
+        return { host, saveButton, saveFile, done: async () => { await act(async () => root.unmount()); host.remove(); (window as { ogb?: unknown }).ogb = ogb; save.mockRestore(); probe.mockRestore(); } };
+      };
+
+      it("offers Save this file next to Show in folder when the server allows that one file", async () => {
+        const view = await mount(true);
+        try {
+          expect(view.host.querySelector('button[title="Show in folder"]')).not.toBeNull();
+          expect(view.saveButton).toBeDefined();
+          await act(async () => view.saveButton!.click());
+          expect(view.saveFile).toHaveBeenCalledWith({ allowOutsideWorkspace: true });
+        } finally {
+          await view.done();
+        }
+      });
+
+      it("offers nothing extra when the server would refuse it", async () => {
+        const view = await mount(false);
+        try {
+          expect(view.host.querySelector('button[title="Show in folder"]')).not.toBeNull();
+          expect(view.saveButton).toBeUndefined();
+        } finally {
+          await view.done();
+        }
+      });
+    });
+
     it("keeps Save this file available when revealOnClick is true and the server sets canOpenOutside", () => {
       vi.stubGlobal("window", { ogb: { revealInFolder, remoteClient: { active: false } } });
-      const probe = vi.spyOn(OutsideWorkspaceProbe, "useMessageFileOutsideWorkspace").mockReturnValue(true);
+      const probe = vi.spyOn(OutsideWorkspaceProbe, "useMessageFileOutsideWorkspace").mockReturnValue({ outside: true, canOpenOutside: false });
       const save = vi.spyOn(AttachmentPreview, "useLocalFileSave").mockReturnValue({
         state: "failed",
         reason: "the linked file is outside this conversation's workspace",

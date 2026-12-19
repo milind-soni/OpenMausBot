@@ -1,7 +1,8 @@
 // Plan usage comes only from each engine's own CLI: Claude through the Agent SDK's `get_usage`, Codex through
-// `codex app-server`'s `account/rateLimits/read`, Antigravity through `agy usage`. Security: nothing here reads a
-// provider's stored login (a credentials file, the keychain, an auth.json) or sends its token anywhere; OpenCode Go is read
-// only with the key saved in OpenMausBot's own settings.
+// `codex app-server`'s `account/rateLimits/read`, OpenCode Go through `opencode api --standalone GET
+// /api/experimental/usage/limits`, Antigravity through `agy usage`. Security: nothing here reads a provider's stored login
+// (a credentials file, the keychain, an auth.json) or sends its token anywhere; OpenCode Go is also read with the key
+// saved in OpenMausBot's own settings.
 import type { InstanceConfigMap, ProviderInstance } from "./contracts.ts";
 import { chatgptAccountHome, chatgptAccountSignsInByDevice } from "./drivers/codex-account-home.ts";
 import { codexHasCredits } from "./codex-credits.ts";
@@ -99,13 +100,13 @@ export function planUsageFromEngines(engine: (id: string) => Pick<ProviderInstan
 
 export interface PlanUsageDeps {
   fetch: PlanFetch;
-  /** Claude's and Codex's readings; without it those rows are left out. */
+  /** The engines' CLI readings (OpenCode's when no key is saved); without it those rows are left out. */
   cli?: PlanUsageCli;
   now?: () => number;
   timeoutMs?: number;
   /** Refresh: a CLI reading older than CLI_REREAD_MS is taken again. */
   refresh?: boolean;
-  /** A read nobody is waiting on (the limit clock's own): it never starts Claude's or Codex's CLI and serves their last
+  /** A read nobody is waiting on (the limit clock's own): it never starts an engine's CLI and serves their last
    * reading instead. Antigravity's `agy usage` runs as before. */
   background?: boolean;
   /** Antigravity's report from its CLI; null when the account's runtime has none to give. */
@@ -163,7 +164,7 @@ export function planAccountsFromInstances(instances: InstanceConfigMap, env: Nod
       driver,
       environment: { ...entry.environment, ...(ownCodexHome ? { CODEX_HOME: chatgptAccountHome(id) } : {}) },
       ...(configDir ? { configDir } : {}),
-      ...(driver === "antigravity" && typeof config?.cli === "string" ? { cli: config.cli } : {}),
+      ...((driver === "antigravity" || driver === "opencode") && typeof config?.cli === "string" ? { cli: config.cli } : {}),
       // A browser-signed ChatGPT plan has no Codex login of its own: the shared one's limit would be another account's.
       ...((config?.authMode === "chatgpt-plan" && !ownCodexHome) || (driver === "claude" && (config?.usageMeter === false || config?.requireApiKey === true)) ? { noUsage: true as const } : {}),
     });
@@ -256,9 +257,11 @@ export function parseAntigravityUsage(body: unknown): PlanWindows {
   return { plan: null, fiveHour, weekly, extra: [], models: models.length > 1 ? models : [] };
 }
 
-/** OpenCode Go answers with a meter per window: the running one, the week's and the month's. */
+/** OpenCode Go answers with a meter per window: the running one, the week's and the month's. The keyed usage API puts
+ * them under `usage`; the CLI's `opencode api` reply puts them under `data.go`. */
 export function parseOpenCodeUsage(body: unknown): PlanWindows {
-  const usage = asRecord(asRecord(body)?.usage);
+  const root = asRecord(body);
+  const usage = asRecord(root?.usage) ?? asRecord(asRecord(root?.data)?.go);
   const [rolling, weekly, monthly] = [usage?.rolling, usage?.weekly, usage?.monthly].map(openCodeMeter);
   return {
     plan: rolling || weekly || monthly ? "Go" : null,
@@ -612,7 +615,7 @@ async function fetchProvider(account: PlanAccount, deps: PlanUsageDeps, now: num
   if (account.driver === "antigravity") return fetchAntigravity(account, deps);
   if (account.driver === "opencode") {
     const key = secretString({ ...(deps.env ?? process.env), ...account.environment }.OPENCODE_API_KEY);
-    return key ? fetchOpenCode(account, key, deps).catch(() => errorRow(account, couldNotReach("opencode"))) : null;
+    if (key) return fetchOpenCode(account, key, deps).catch(() => errorRow(account, couldNotReach("opencode")));
   }
   if (!deps.cli) return null;
   const signedOut = account.driver === "claude" && deps.signIn?.signedOut(account.id) === true;
@@ -623,7 +626,7 @@ async function fetchProvider(account: PlanAccount, deps: PlanUsageDeps, now: num
     return errorRow(account, couldNotReach(account.driver));
   }
   if (!reading) return errorRow(account, NOT_READ_YET);
-  const row = account.driver === "claude" ? claudeRow(account, reading.body) : codexRow(account, reading.body);
+  const row = account.driver === "claude" ? claudeRow(account, reading.body) : account.driver === "codex" ? codexRow(account, reading.body) : openCodeCliRow(account, reading.body);
   if (signedOut) {
     if (!row?.ok) return errorRow(account, CLAUDE_ACCESS_EXPIRED);
     await deps.signIn!.renewed(account.id, reading.at);
@@ -642,6 +645,12 @@ function claudeRow(account: PlanAccount, body: unknown): PlanProviderRow | null 
 function codexRow(account: PlanAccount, body: unknown): PlanProviderRow | null {
   const windows = parseCodexUsage(body);
   return windows.fiveHour.available || windows.weekly.available || windows.extra.length || windows.models.length ? okRow(account, windows) : null;
+}
+
+/** A CLI login without a Go plan (or an older CLI with no usage route) has no row; one with Go meters reads as Go. */
+function openCodeCliRow(account: PlanAccount, body: unknown): PlanProviderRow | null {
+  const windows = parseOpenCodeUsage(body);
+  return windows.plan ? okRow(account, windows) : null;
 }
 
 /** Antigravity has no usage endpoint of its own to call: its CLI prints the report. */

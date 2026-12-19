@@ -1,0 +1,45 @@
+---
+title: Hindsight
+description: Give every bot long-term memory with Hindsight, a MausBot partner. Switch it on in Settings and paste your Hindsight Cloud key.
+icon: Brain
+---
+
+[Hindsight](https://hindsight.ai) is long-term memory for AI agents, and a MausBot partner. Turn it on once and every bot remembers what matters from earlier chats, so it picks up where you left off instead of starting cold.
+
+It works beside each bot's own memory in MausBot. Nothing is replaced.
+
+## What you need
+
+- **A Hindsight Cloud account and API key.** Sign up at [Hindsight](https://hindsight.ai), then copy a key from [ui.hindsight.ai/connect](https://ui.hindsight.ai/connect). Keys start with `hsk_`.
+
+## Setup
+
+1. Open **Settings → Features** and find **External memory**.
+2. Switch **Hindsight** on.
+3. Paste your Hindsight key in the field that opens under it and choose **Save**. MausBot checks the key with Hindsight before it keeps it. The row then says **On for every bot**.
+
+MausBot may also offer this once in a small card, **Give your bots long-term memory**. **Set up** opens the same place in Settings. **Not now** hides the card for good.
+
+## What your bots do with it
+
+Each bot gets its own memory bank in Hindsight, named `mausbot-` followed by the bot's id. Hindsight makes the bank the first time the bot saves something.
+
+- **Before a reply**, MausBot asks Hindsight for the bot's memories that fit your message and puts them in front of it. If Hindsight is slow or can't be reached, the bot replies without them.
+- **After a reply**, MausBot adds the exchange (your message and the bot's answer) to the bot's bank.
+- **During a task**, the bot can also use Hindsight's own tools on its bank to save, look up and reflect on memories.
+
+This happens in your one-to-one chats with a bot. Routines, webhooks, the Bot API and other bots' requests never pull memories in. A bot whose memory is off in its settings doesn't use Hindsight at all.
+
+Hindsight isn't offered on a Team Cloud, where one bank per bot would mix what different people said.
+
+## Cost
+
+Hindsight bills your Hindsight account, not MausBot. Saving memories is billed by the amount of text, so MausBot keeps each saved exchange to about 8,000 characters. Hindsight's pricing page has the current rates.
+
+## Turn it off
+
+Switch **Hindsight** off in **Settings → Features → External memory**. Bots stop using it from their next message. To remove the key, choose **Remove** under the switch. Your banks stay in your Hindsight account until you delete them there.
+
+## Hindsight in Apps
+
+**Apps** also has a **Hindsight** card that connects your own Hindsight account by browser sign-in, with no key. That gives the bots you choose under **Bot access** Hindsight's tools on all your banks. The setting above is the simpler way to give every bot memory.

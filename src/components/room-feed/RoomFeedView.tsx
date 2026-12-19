@@ -181,7 +181,7 @@ export function RoomFeedView({ group }: { group: Group }) {
             </div>
           )}
           <ChatErrorBanner message={error} onDismiss={() => dispatch({ type: "error", message: null })} />
-          <ChatNotice notice={notice} />
+          <ChatNotice notice={notice} threadId={group.threadId} />
           {!remoteClient && !simpleHeader && <RoomChiefAbsent group={group} />}
           <RoomHoldsBanner group={group} members={members} />
           {!simpleHeader && <RoomBulletin group={group} remoteClient={remoteClient} />}
