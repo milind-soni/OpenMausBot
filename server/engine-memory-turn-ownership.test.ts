@@ -9,7 +9,7 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-function fixture(send?: (input: SendTurnInput, turnId: string) => Promise<{ turnId: string }>, gate?: EngineMemory, hasSession = () => true) {
+function fixture(send?: (input: SendTurnInput, turnId: string) => Promise<{ turnId: string }>, gate?: EngineMemory, hasSession = () => true, announce = true) {
   const listeners = new Set<RuntimeEventListener>(), sent: Array<{ threadId: string; turnId: string }> = [], inputs: SendTurnInput[] = [];
   const memory = gate ?? new EngineMemory({ enabled: true, host: "cloud", tickMs: 5,
     read: () => ({ totalBytes: 16 * 1024 ** 3, availableBytes: 15 * 1024 ** 3, swapFreeBytes: 0, oomKills: 0, fullStall10: 0 }), groups: () => new Map(), log: () => {} });
@@ -22,7 +22,7 @@ function fixture(send?: (input: SendTurnInput, turnId: string) => Promise<{ turn
       provider: "opencodeGo", capabilities: { sessionModelSwitch: "unsupported", engineAdmission: true },
       sendTurn: async (input: SendTurnInput) => {
         const turnId = `turn-${sent.length + 1}`; sent.push({ threadId: input.threadId, turnId }); inputs.push(input);
-        emit({ type: "turn.started", threadId: input.threadId, turnId });
+        if (announce) emit({ type: "turn.started", threadId: input.threadId, turnId });
         return send ? send(input, turnId) : { turnId };
       },
       interruptTurn: async () => {}, respondToRequest: async () => "unavailable", hasSession, stopAll: async () => {},
@@ -192,6 +192,27 @@ describe("desktop turn admission", () => {
     f.complete("same", (await first).turnId);
     await nextTick();
     expect(f.memory.counts().running).toBe(0);
+  });
+
+  it("retains the slot before a replacement driver announces its ID", async () => {
+    const pending = deferred<{ turnId: string }>();
+    const f = fixture(async (_, turnId) => turnId === "turn-3" ? pending.promise : { turnId }, desktop("1"), () => true, false);
+    const old = await f.adapter.sendTurn(input("same"));
+    const other = f.adapter.sendTurn(input("other"));
+    await f.adapter.interruptTurn("same", old.turnId);
+    const cancelled = expect(f.adapter.sendTurn(input("same"))).rejects.toBeInstanceOf(TurnNotStartedError);
+    const running = await other;
+    await f.adapter.interruptTurn("same");
+    await cancelled;
+    f.complete("other", running.turnId);
+    const replacement = f.adapter.sendTurn(input("same"));
+    await nextTick();
+    expect(f.sent).toHaveLength(3);
+    f.complete("same", old.turnId);
+    await nextTick();
+    expect(f.memory.counts().running).toBe(1);
+    pending.resolve({ turnId: "turn-3" });
+    f.complete("same", (await replacement).turnId);
   });
 
   it("ignores late results after cancelling an intervening queued turn", async () => {

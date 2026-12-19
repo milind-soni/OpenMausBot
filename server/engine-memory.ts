@@ -885,18 +885,15 @@ export function engineMemoryOptions(env: NodeJS.ProcessEnv, platform = process.p
 }
 export const engineMemory = new EngineMemory(engineMemoryOptions(process.env));
 
-/** Engines that keep a session over stdout and answer first (stream-json's init, JSON-RPC's initialize); every driver
- * that admits its own engines (ACP) does too. */
 const SESSION_KINDS: ReadonlySet<string> = new Set(["claudeAgent", "codex"]);
 
-/** Desktop can limit turns alone. Hosts that also admit engines report memory waits in chat every ten minutes
- * to keep stall checks quiet and explain stops for memory. Mutate in place to keep the live `models` getter. */
 export function withEngineMemory(instance: ProviderInstance, memory: EngineMemory = engineMemory): ProviderInstance {
   if (!memory.gatesTurns || !(ENGINE_PROCESS_KINDS.has(instance.driverKind) || CHAT_RUNTIME_KINDS.has(instance.driverKind))) return instance;
   const adapter = instance.adapter, turnsOnly = !memory.enabled;
   const listeners = new Set<RuntimeEventListener>();
-  type Owner = { turnId?: string; controller?: AbortController; terminal: boolean; interrupted?: boolean; previousId?: string };
+  type Owner = { turnId?: string; controller?: AbortController; terminal: boolean; interrupted?: boolean };
   const owners = new Map<string, Owner>();
+  const displaced = new Set<string>();
   const tasks = engineTasks(instance.driverKind);
   const explained = new Set<string>();
   const event = (threadId: string, fields: Record<string, unknown>) =>
@@ -922,10 +919,12 @@ export function withEngineMemory(instance: ProviderInstance, memory: EngineMemor
   };
   adapter.onEvent((item) => {
     const owner = owners.get(item.threadId);
+    const key = turnsOnly && displaced.size ? JSON.stringify([item.threadId, item.turnId]) : "";
+    const stale = item.type === "turn.completed" ? displaced.delete(key) : displaced.has(key);
     const awaitingDispatch = turnsOnly && owner?.controller !== undefined;
-    if (!awaitingDispatch && item.type === "turn.started" && owner && owner.turnId === undefined) owner.turnId = item.turnId;
+    if (!stale && !awaitingDispatch && item.type === "turn.started" && owner && owner.turnId === undefined) owner.turnId = item.turnId;
     const shown = present(item);
-    if (!awaitingDispatch && item.type === "turn.completed" && (item.turnId === undefined || (owner?.turnId === undefined ? item.turnId !== owner?.previousId : owner.turnId === item.turnId))) {
+    if (!stale && !awaitingDispatch && item.type === "turn.completed" && (!item.turnId || !owner?.turnId || owner.turnId === item.turnId)) {
       if (owner) { owner.terminal = true; owner.controller?.abort(); }
       queueMicrotask(() => finish(item.threadId, owner));
     }
@@ -933,7 +932,6 @@ export function withEngineMemory(instance: ProviderInstance, memory: EngineMemor
   });
   (instance as { adapter: ProviderAdapter }).adapter = {
     ...adapter,
-    // Admission counts the engines turns start: none starts ahead of one here.
     prestart: undefined,
     onEvent: (listener) => {
       listeners.add(listener);
@@ -945,8 +943,9 @@ export function withEngineMemory(instance: ProviderInstance, memory: EngineMemor
       // A duplicate must not release a live turn's place. After an interrupt Claude can accept the next send
       // while the old result is in flight. That result belongs to the previous turn, even before the new one starts.
       if (turnsOnly && previous && !previous.terminal && !previous.interrupted && (previous.turnId === undefined || adapter.hasSession(threadId))) throw new Error("a turn is already running on this thread");
+      if (turnsOnly && previous?.turnId && !previous.terminal) displaced.add(JSON.stringify([threadId, previous.turnId]));
       if (previous) finish(threadId, previous);
-      const owner: Owner = { terminal: false, previousId: turnsOnly ? previous?.turnId : undefined }; owners.set(threadId, owner);
+      const owner: Owner = { terminal: false }; owners.set(threadId, owner);
       const current = () => owners.get(threadId) === owner && !owner.terminal;
       const cancelled = () => new TurnNotStartedError(owner.turnId ?? newId(), turnsOnly ? "stopped while waiting for a turn" : "stopped while waiting for memory");
       const admit = async (start: "process" | "session" | "turn", joining?: number) => {
@@ -990,6 +989,7 @@ export function withEngineMemory(instance: ProviderInstance, memory: EngineMemor
       return adapter.interruptTurn(threadId, turnId);
     },
     stopAll: async () => {
+      displaced.clear();
       for (const owner of owners.values()) owner.controller?.abort();
       return adapter.stopAll();
     },
