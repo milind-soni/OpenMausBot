@@ -7571,7 +7571,9 @@
   "apps.catalog.stripe.blurb": "Ödemeler ve müşteriler",
   "keys.treg.label": "treg anahtarı",
   "keys.postiz.label": "Postiz API anahtarı",
+  "keys.hindsight.label": "Hindsight anahtarı",
   "keys.purpose.postiz": "Sosyal medya gönderilerini hazırlama, zamanlama ve yayınlama",
+  "keys.purpose.hindsight": "Hindsight Cloud API anahtarın",
   "keys.purpose.jev": "Botlarınız için hızlı kararlar ve okuma",
   "keys.purpose.openrouterHelper": "OpenRouter ile hızlı kararlar",
   "keys.purpose.workersAi": "Cloudflare'de ücretsiz kararlar ve okuma",
@@ -11946,6 +11948,12 @@
   "room.thread.resize": "Konuyu yeniden boyutlandır",
   "room.thread.closedBy": "Kapatan: {name} · {when}",
   "settings.features.error": "Kaydedilemedi. Bağlantını kontrol edip tekrar dene.",
+  "settings.externalMemory.group": "Harici bellek",
+  "settings.externalMemory.hindsight.line": "Her bot için uzun süreli bellek. Botlar yanıt vermeden önce ona bakar ve her konuşmayı ona ekler.",
+  "settings.externalMemory.hindsight.switch": "Hindsight belleğini kullan",
+  "settings.externalMemory.hindsight.needsKey": "Açmak için aşağıya Hindsight anahtarını ekle.",
+  "settings.externalMemory.hindsight.on": "Her bot için açık.",
+  "settings.externalMemory.hindsight.rejected": "Hindsight bu anahtarı kabul etmedi. Aşağıya yenisini ekle.",
   "chat.botExchange.open": "{asker} ile {helper} arasındaki konuşmayı aç",
   "chat.botExchange.teammate": "Bir ekip arkadaşı",
   "chat.botExchange.asking": "soruyor…",
@@ -14037,5 +14045,8 @@
   "native.point.stopRecording": "Durdur",
   "point.chip.area": "Bir alan",
   "handoff.captchaWarning": "Site erişimi engellerse tekrar denemeyin. Bu ağdaki diğer cihazlar da etkilenebilir.",
-  "native.menu.pointAt": "Bir şeyi göster"
+  "native.menu.pointAt": "Bir şeyi göster",
+  "hindsightOffer.title": "Botlarına uzun süreli bellek ver",
+  "hindsightOffer.body": "Ortağımız Hindsight her sohbetten önemli olanı hatırlar, böylece botların kaldığın yerden devam eder.",
+  "hindsightOffer.setUp": "Kur"
 }

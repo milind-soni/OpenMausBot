@@ -5004,7 +5004,9 @@
   "apps.x.remove": "Gỡ khóa",
   "keys.treg.label": "Khóa treg",
   "keys.postiz.label": "Khóa API Postiz",
+  "keys.hindsight.label": "Khóa Hindsight",
   "keys.purpose.postiz": "Soạn nháp, lên lịch và đăng bài mạng xã hội",
+  "keys.purpose.hindsight": "Khóa API Hindsight Cloud của bạn",
   "keys.treg.placeholder": "Dán khóa treg của bạn",
   "keys.postiz.placeholder": "Dán khóa API Postiz của bạn",
   "keys.treg.link": "Lấy khóa tại treg.to",
@@ -6435,6 +6437,12 @@
   "settings.features.suggestedReplies": "Câu trả lời gợi ý",
   "settings.features.suggestedRepliesLine": "Sau khi bot trả lời, gợi ý điều bạn có thể nói tiếp. AI của chính bot viết nó bằng mô hình nhỏ nhất, dùng một ít gói hoặc tín dụng API của bạn.",
   "settings.features.error": "Không thể lưu. Hãy kiểm tra kết nối rồi thử lại.",
+  "settings.externalMemory.group": "Bộ nhớ ngoài",
+  "settings.externalMemory.hindsight.line": "Bộ nhớ dài hạn cho mọi bot. Bot xem trong đó trước khi trả lời và thêm từng cuộc trò chuyện vào.",
+  "settings.externalMemory.hindsight.switch": "Dùng bộ nhớ Hindsight",
+  "settings.externalMemory.hindsight.needsKey": "Thêm khóa Hindsight của bạn bên dưới để bật.",
+  "settings.externalMemory.hindsight.on": "Đang bật cho mọi bot.",
+  "settings.externalMemory.hindsight.rejected": "Hindsight không chấp nhận khóa này. Hãy thêm khóa mới bên dưới.",
   "chat.botExchange.open": "Mở cuộc trao đổi giữa {asker} và {helper}",
   "chat.botExchange.teammate": "Một đồng đội",
   "chat.botExchange.asking": "đang hỏi…",
@@ -7333,5 +7341,8 @@
   "native.point.stopRecording": "Dừng",
   "point.chip.area": "Một vùng",
   "handoff.captchaWarning": "Nếu trang web chặn truy cập, hãy ngừng thử. Các thiết bị khác trên mạng này cũng có thể bị ảnh hưởng.",
-  "native.menu.pointAt": "Chỉ vào thứ gì đó"
+  "native.menu.pointAt": "Chỉ vào thứ gì đó",
+  "hindsightOffer.title": "Cho bot của bạn bộ nhớ dài hạn",
+  "hindsightOffer.body": "Hindsight, đối tác của chúng tôi, ghi nhớ điều quan trọng từ mỗi cuộc trò chuyện để bot tiếp tục từ chỗ bạn dừng lại.",
+  "hindsightOffer.setUp": "Thiết lập"
 }

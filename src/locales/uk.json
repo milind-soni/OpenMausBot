@@ -3120,7 +3120,9 @@
   "apps.x.remove": "Прибрати ключ",
   "keys.treg.label": "Ключ treg",
   "keys.postiz.label": "API-ключ Postiz",
+  "keys.hindsight.label": "Ключ Hindsight",
   "keys.purpose.postiz": "Чернетки, планування й публікація дописів у соцмережах",
+  "keys.purpose.hindsight": "Ваш ключ API Hindsight Cloud",
   "keys.treg.placeholder": "Вставте ваш ключ treg",
   "keys.postiz.placeholder": "Вставте ваш API-ключ Postiz",
   "keys.treg.link": "Отримайте ключ на treg.to",
@@ -4631,6 +4633,12 @@
   "settings.features.suggestedReplies": "Запропоновані відповіді",
   "settings.features.suggestedRepliesLine": "Після відповіді бота пропонує, що ви можете написати далі. Її пише ШІ самого бота найменшою моделлю, це трохи витрачає ваш тариф або кредит API.",
   "settings.features.error": "Не вдалося зберегти. Перевірте з'єднання і спробуйте ще раз.",
+  "settings.externalMemory.group": "Зовнішня пам'ять",
+  "settings.externalMemory.hindsight.line": "Довготривала пам'ять для кожного бота. Боти зазирають у неї перед відповіддю й додають до неї кожну розмову.",
+  "settings.externalMemory.hindsight.switch": "Використовувати пам'ять Hindsight",
+  "settings.externalMemory.hindsight.needsKey": "Додайте нижче ключ Hindsight, щоб увімкнути її.",
+  "settings.externalMemory.hindsight.on": "Увімкнено для всіх ботів.",
+  "settings.externalMemory.hindsight.rejected": "Hindsight не прийняв цей ключ. Додайте нижче новий.",
   "chat.botExchange.open": "Відкрити обмін між {asker} і {helper}",
   "chat.botExchange.teammate": "Колега",
   "chat.botExchange.asking": "запитує…",
@@ -5352,5 +5360,9 @@
   "native.point.stopRecording": "Зупинити",
   "point.chip.area": "Область",
   "handoff.captchaWarning": "Якщо сайт заблокував доступ, не повторюйте спробу. Блокування може також торкнутися інших пристроїв у цій мережі.",
-  "native.menu.pointAt": "Вказати на щось"
+  "native.menu.pointAt": "Вказати на щось",
+  "hindsightOffer.title": "Дайте ботам довготривалу пам'ять",
+  "hindsightOffer.body": "Hindsight, наш партнер, запам'ятовує важливе з кожного чату, щоб боти продовжували з того місця, де ви зупинилися.",
+  "hindsightOffer.setUp": "Налаштувати",
+  "hostedMcp.partner": "Партнер"
 }

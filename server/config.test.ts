@@ -1023,7 +1023,7 @@ describe("saving the newer sections", () => {
       newBots: { effort: "high" },
       mistral: { key: "mistral-fixture" }, minimax: { key: "minimax-fixture" },
       cerebras: { key: "cerebras-fixture" }, treg: { key: "treg-fixture" },
-      postiz: { key: "postiz-fixture" }, groq: { key: "groq-fixture" },
+      postiz: { key: "postiz-fixture" }, hindsight: { key: "hindsight-fixture" }, groq: { key: "groq-fixture" },
       greenference: { key: "greenference-fixture" }, modelgo: { key: "modelgo-fixture" },
       meta: { key: "meta-fixture" }, deepseek: { key: "deepseek-fixture" },
       xai: { key: "xai-fixture" }, anthropic: { key: "anthropic-fixture" },

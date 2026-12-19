@@ -3344,7 +3344,9 @@
   "keys.xai.link": "Konsola xAI",
   "keys.treg.label": "Klucz treg",
   "keys.postiz.label": "Klucz API Postiz",
+  "keys.hindsight.label": "Klucz Hindsight",
   "keys.purpose.postiz": "Szkice, planowanie i publikowanie postów w mediach społecznościowych",
+  "keys.purpose.hindsight": "Twój klucz API Hindsight Cloud",
   "keys.treg.placeholder": "Wklej swój klucz treg",
   "keys.postiz.placeholder": "Wklej swój klucz API Postiz",
   "keys.treg.desc": "Pozwala botom przeszukiwać X i wyszukiwać firmy, osoby, finansowanie, wiadomości i nie tylko przez treg. Wywołania są rozliczane z twojego salda treg, bez limitów ze strony MausBot.",
@@ -7642,6 +7644,12 @@
   "settings.features.suggestedReplies": "Proponowane odpowiedzi",
   "settings.features.suggestedRepliesLine": "Po odpowiedzi bota proponuje, co możesz napisać dalej. Pisze ją AI bota najmniejszym modelem, co zużywa trochę Twojego planu lub środków API.",
   "settings.features.error": "Nie udało się zapisać. Sprawdź połączenie i spróbuj ponownie.",
+  "settings.externalMemory.group": "Pamięć zewnętrzna",
+  "settings.externalMemory.hindsight.line": "Pamięć długotrwała dla każdego bota. Boty zaglądają do niej przed odpowiedzią i dodają do niej każdą rozmowę.",
+  "settings.externalMemory.hindsight.switch": "Używaj pamięci Hindsight",
+  "settings.externalMemory.hindsight.needsKey": "Dodaj poniżej swój klucz Hindsight, aby ją włączyć.",
+  "settings.externalMemory.hindsight.on": "Włączona dla każdego bota.",
+  "settings.externalMemory.hindsight.rejected": "Hindsight nie przyjął tego klucza. Dodaj poniżej nowy.",
   "chat.botExchange.open": "Otwórz wymianę między {asker} a {helper}",
   "chat.botExchange.teammate": "Członek zespołu",
   "chat.botExchange.asking": "pyta…",
@@ -8346,5 +8354,8 @@
   "native.point.stopRecording": "Zatrzymaj",
   "point.chip.area": "Obszar",
   "handoff.captchaWarning": "Jeśli witryna zablokuje dostęp, nie próbuj ponownie. Blokada może też dotyczyć innych urządzeń w tej sieci.",
-  "native.menu.pointAt": "Wskaż coś"
+  "native.menu.pointAt": "Wskaż coś",
+  "hindsightOffer.title": "Daj swoim botom pamięć długotrwałą",
+  "hindsightOffer.body": "Hindsight, nasz partner, zapamiętuje to, co ważne z każdego czatu, więc Twoje boty zaczynają tam, gdzie skończyłeś.",
+  "hindsightOffer.setUp": "Skonfiguruj"
 }
