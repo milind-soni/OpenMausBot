@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
 import { register } from "./index.ts";
-import { claimsSchema, issueLicenseKey, LICENSE_PUBLIC_KEYS, validateClaims, verifyLicenseKey, type LicenseClaims } from "./license.ts";
+import { claimsSchema, issueLicenseKey, LICENSE_PUBLIC_KEYS, tenantsClaimMalformed, validateClaims, verifyLicenseKey, type LicenseClaims } from "./license.ts";
 
 function keypair() {
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
@@ -166,6 +166,9 @@ describe("the tenants claim", () => {
       expect(verified.tenants, JSON.stringify(bad)).toBeUndefined();
       expect(verified.customer).toBe(claims.customer);
     }
+    const { privateJwk } = keypair();
+    for (const bad of [0, -1, 2.5, "25", null, 1e21]) expect(tenantsClaimMalformed(signRaw({ ...claims, tenants: bad }, privateJwk)), String(bad)).toBe(true);
+    for (const fine of [undefined, 1, 25]) expect(tenantsClaimMalformed(signRaw({ ...claims, tenants: fine }, privateJwk)), String(fine)).toBe(false);
   });
 
   it("is refused before signing when malformed, so an issuer never ships one", () => {

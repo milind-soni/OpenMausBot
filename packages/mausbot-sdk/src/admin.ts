@@ -40,6 +40,8 @@ export class TenantLimitError extends AdminError {
   readonly code: "tenant_licence_required" | "tenant_limit";
   readonly limit: number;
   readonly used: number;
+  /** Set by `provision` when the bot it made for the refused tenant could not be removed: it is still on the server. */
+  leftBehind?: { botId: string; error: unknown };
   constructor(status: number, code: TenantLimitError["code"], limit: number, used: number) {
     super(status, code === "tenant_licence_required"
       ? "This server allows one tenant without a licence. To add another tenant, add a licence key that allows more."
@@ -147,10 +149,13 @@ function botAdmin(call: Request) {
       try {
         return { bot, installation: await install(bot.id, input.tenant) };
       } catch (error) {
-        // A tenant the server cannot take: the bot made for it goes again.
+        // A tenant the server cannot take: the bot made for it goes again, but only once its API is off, so a bot someone
+        // else installed meanwhile is never deleted. What stops that is reported on the error.
         if (error instanceof TenantLimitError) {
-          await call(botPath(bot.id) + "/bot-api", "POST", { enabled: false }).catch(() => undefined);
-          await call(botPath(bot.id), "DELETE").catch(() => undefined);
+          try {
+            await call(botPath(bot.id) + "/bot-api", "POST", { enabled: false });
+            await call(botPath(bot.id), "DELETE");
+          } catch (cleanup) { error.leftBehind = { botId: bot.id, error: cleanup }; }
         }
         throw error;
       }

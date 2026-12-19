@@ -1,15 +1,19 @@
 // Tenants on this server: the distinct tenant IDs with at least one embedded platform installation (server/platform),
-// held ones included; an installation without a tenant is not counted and never limited. One tenant is free. More need a
-// licence in force (grace included) that allows them, and only the enterprise layer says how many (enterprise.ts
-// licensedTenants); without the layer, a licence or such a claim, the allowance is one. Soft, like seats: only an
-// installation for a NEW tenant past the allowance is refused. More bots for a tenant already here, rotate, recover,
-// disable, sessions, runs, backup and restore are never checked, so a server over its allowance (a licence lapsed or
-// renewed smaller, a restore) keeps every tenant it has. Removing a tenant's last installation frees its place.
+// held ones included, and all installations without a tenant together as one more while any exist. One tenant is free.
+// More need a licence in force (grace included) that allows them, and only the enterprise layer says how many
+// (enterprise.ts licensedTenants); without the layer, a licence or such a claim, the allowance is one. Soft, like seats:
+// only an installation that starts a NEW tenant past the allowance is refused. More installations for a tenant already
+// here (with or without a tenant ID), rotate, recover, disable, sessions, runs, backup and restore are never checked, so a
+// server over its allowance (a licence lapsed or renewed smaller, a restore) keeps every tenant it has. Removing a
+// tenant's last installation gives up its place: it comes back only when there is room again.
 import { licensedTenants } from "./enterprise.ts";
+
+/** The place all installations without a tenant share; never a hashed tenant ID (those are 64 hex digits). */
+export const UNNAMED_TENANT = "unnamed";
 
 /** Where the count comes from: the platform host registers itself when it is made (null: none, for tests). */
 export interface TenantSources {
-  /** The tenants with an installation now, as the platform host stores them (hashed). */
+  /** The tenants with an installation now, as the platform host stores them (hashed, or UNNAMED_TENANT). */
   held(): ReadonlySet<string>;
 }
 

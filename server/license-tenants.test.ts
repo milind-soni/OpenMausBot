@@ -108,10 +108,8 @@ describe("tenants a server may hold", () => {
 });
 
 describe("installing tenants on the embedded platform", () => {
-  it("without a licence: the first tenant, more bots for it and installations without a tenant work; a second tenant is refused", async () => {
+  it("without a licence: the first tenant and more bots for it work; a second tenant is refused", async () => {
     const s = await server();
-    expect(tenantsInUse()).toBe(0);
-    expect(s.install("legacy").key).toBeDefined();
     expect(tenantsInUse()).toBe(0);
     expect(s.install("north-1", "north").key).toBeDefined();
     expect(s.install("north-2", "north").key).toBeDefined();
@@ -119,7 +117,45 @@ describe("installing tenants on the embedded platform", () => {
     expect(refusal(() => s.install("south-1", "south"))).toEqual({ status: 409, error: "tenant_licence_required", limit: 1, used: 1 });
     expect(s.manager.platform("south-1")).toBeUndefined();
     expect(tenantsInUse()).toBe(1);
+    // Installations without a tenant are one tenant together, so they need the place too.
+    expect(refusal(() => s.install("legacy-1"))).toEqual({ status: 409, error: "tenant_licence_required", limit: 1, used: 1 });
+    expect(s.manager.platform("legacy-1")).toBeUndefined();
+  });
+
+  it("without a licence: installations without a tenant are the one tenant, as many as wanted, and a named one is refused", async () => {
+    const s = await server();
+    for (const bot of ["legacy-1", "legacy-2", "legacy-3"]) expect(s.install(bot).key).toBeDefined();
+    expect(tenantsInUse()).toBe(1);
+    expect(refusal(() => s.install("north-1", "north"))).toEqual({ status: 409, error: "tenant_licence_required", limit: 1, used: 1 });
+    // The last one gone, the place is free for a named tenant.
+    for (const bot of ["legacy-1", "legacy-2", "legacy-3"]) s.host.configure(bot, "disable", "admin");
+    expect(tenantsInUse()).toBe(0);
+    expect(s.install("north-1", "north").key).toBeDefined();
+  });
+
+  it("keeps a server that already mixes both working over the allowance, and adds only to what it has", async () => {
+    await licensed({ tenants: 2 });
+    const s = await server();
+    s.install("north-1", "north");
+    s.install("legacy-1");
+    expect(tenantsInUse()).toBe(2);
+    expect(refusal(() => s.install("south-1", "south"))).toEqual({ status: 409, error: "tenant_limit", limit: 2, used: 2 });
+    await licensed({ tenants: 2, expiresAt: day(-30) });
     expect(s.install("legacy-2").key).toBeDefined();
+    expect(s.install("north-2", "north").key).toBeDefined();
+    expect(s.host.configure("legacy-1", "rotate", "admin").key).toBeDefined();
+    expect(refusal(() => s.install("south-1", "south"))).toEqual({ status: 409, error: "tenant_licence_required", limit: 1, used: 2 });
+  });
+
+  it("lets a paying server at its number re-enable a tenant it just disabled, but not once another took the place", async () => {
+    await licensed({ tenants: 3 });
+    const s = await server();
+    for (const tenant of ["north", "south", "east"]) s.install(tenant + "-1", tenant);
+    s.host.configure("east-1", "disable", "admin", "east");
+    expect(s.install("east-1", "east").key).toBeDefined();
+    s.host.configure("east-1", "disable", "admin", "east");
+    s.install("west-1", "west");
+    expect(refusal(() => s.install("east-1", "east"))).toEqual({ status: 409, error: "tenant_limit", limit: 3, used: 3 });
   });
 
   it("with a licence for 25: 25 tenants work and the 26th is refused", async () => {

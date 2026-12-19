@@ -50,10 +50,13 @@ a new server refuse the whole licence. A malformed `tenants` is the exception:
 it reads as absent. `server` is carried, not yet checked.
 
 `tenants` is how many tenants the embedded platform may hold
-([operations](../docs/platform-operations.md#tenants-and-the-licence)). One
-tenant is free; a second needs a licence in force that carries `tenants`. The
-SDK plan includes 25. When the licence lapses or allows fewer, the
-tenants already there keep working; only a new tenant is refused.
+([operations](../docs/platform-operations.md#tenants-and-the-licence)); all
+installations without a tenant count as one. One tenant is free; a second
+needs a licence in force that carries `tenants`. The SDK plan includes 25.
+When the licence lapses or allows fewer, the tenants already there keep
+working; only a new tenant is refused, and a tenant whose last installation
+goes gives up its place. A malformed `tenants` is logged once and reported as
+the licence's `notice`.
 
 `GET /api/edition` reports the outcome:
 

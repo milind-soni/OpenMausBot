@@ -1,6 +1,6 @@
 // Entry point core loads when this folder exists: the configured license key
 // becomes entitlements, or a thrown message tells the operator what to fix.
-import { verifyLicenseKey } from "./license.ts";
+import { tenantsClaimMalformed, verifyLicenseKey } from "./license.ts";
 export { createWorkspaceAccess } from "./workspace-access.ts";
 
 export interface RegisteredLayer {
@@ -9,6 +9,8 @@ export interface RegisteredLayer {
   expiresAt: string | null;
   seats?: number;
   tenants?: number;
+  /** A problem with the licence that does not refuse it, for core to log once and report as the licence's notice. */
+  warning?: string;
   plan?: string;
   sub?: string;
   server?: string;
@@ -16,6 +18,8 @@ export interface RegisteredLayer {
   issued: string;
   iat?: number;
 }
+
+const TENANTS_MALFORMED = "the licence's tenants claim is not a whole number of at least 1, so it allows one tenant; ask for the key to be reissued";
 
 /** The longest grace core may ask for; a larger number is clamped, never trusted. */
 const MAX_GRACE_DAYS = 14;
@@ -31,6 +35,7 @@ export function register(options: { licenseKey: string | undefined; graceDays?: 
     customer: claims.customer, features: claims.features, expiresAt: claims.expires,
     ...(claims.seats !== undefined ? { seats: claims.seats } : {}),
     ...(claims.tenants !== undefined ? { tenants: claims.tenants } : {}),
+    ...(tenantsClaimMalformed(options.licenseKey) ? { warning: TENANTS_MALFORMED } : {}),
     ...(claims.plan !== undefined ? { plan: claims.plan } : {}),
     ...(claims.sub !== undefined ? { sub: claims.sub } : {}),
     ...(claims.server !== undefined ? { server: claims.server } : {}),

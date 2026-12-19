@@ -137,7 +137,7 @@ export function createPlatformHost(deps: PlatformDeps) {
       refuse(409, "reconcile_before_disable");
     }
     // Only a tenant new here is counted against the licence; nothing awaits between this count and the install.
-    if (action === "enable" && tenant) refuseNewTenant(tenants(), tenant);
+    if (action === "enable") refuseNewTenant(tenants(), tenant);
     if (existing && action === "enable" && existing.monitorHash && journal().protection(existing.id)?.generation !== generation(existing)) {
       refuse(409, "credential_mismatch");
     }

@@ -20,7 +20,7 @@ vi.mock("./license.ts", async (importOriginal) => {
 });
 
 import { hashBotApiKey as hash } from "../../server/bot-api.ts";
-import { licensedTenants, licenseState, loadEnterpriseLayer } from "../../server/enterprise.ts";
+import { licensedTenants, licenseState, loadEnterpriseLayer, refreshLicense } from "../../server/enterprise.ts";
 import { tenantAllowance, tenantRefusal } from "../../server/license-tenants.ts";
 import { issueLicenseKey } from "./license.ts";
 
@@ -74,6 +74,22 @@ describe("tenants a licence allows, read by the real enterprise layer", () => {
       expect((await install(raw({ tenants: bad }))).edition).toBe("enterprise");
       expect(tenantAllowance(), String(bad)).toEqual({ limit: 1, licensed: false });
     }
+  });
+
+  it("tells the operator about a malformed claim: logged once, and the licence's notice", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await install(raw({ tenants: 0 }));
+      const said = "the licence's tenants claim is not a whole number of at least 1, so it allows one tenant; ask for the key to be reissued";
+      expect(warn.mock.calls.map(call => call[0])).toEqual([said]);
+      expect(licenseState()).toMatchObject({ valid: true, tenants: null, notice: said });
+      const lines: string[] = [];
+      await refreshLicense(line => lines.push(line));
+      await refreshLicense(line => lines.push(line));
+      expect(lines).toEqual([]);
+      await install(licence({ tenants: 2 }));
+      expect(licenseState().notice).toBeNull();
+    } finally { warn.mockRestore(); }
   });
 
   it("reads the licence from OMB_LICENSE_KEY alone too, as a desktop or a Cloud home does", async () => {

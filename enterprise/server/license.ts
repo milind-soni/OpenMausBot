@@ -62,6 +62,16 @@ export type LicenseClaims = z.infer<typeof claimsSchema>;
 /** What an issuer signs: the claims above, with `tenants` checked strictly instead of dropped. */
 const issuedSchema = claimsSchema.extend({ tenants: z.number().int().positive().optional() });
 
+/** Whether a key carries a `tenants` claim that is read as absent because it is malformed, so the operator can be told.
+ * For a key verifyLicenseKey accepted. */
+export function tenantsClaimMalformed(key: string): boolean {
+  try {
+    const raw: unknown = JSON.parse(Buffer.from(key.trim().split(".")[1] ?? "", "base64url").toString("utf8"));
+    const value: unknown = raw && typeof raw === "object" ? Reflect.get(raw, "tenants") : undefined;
+    return value !== undefined && !issuedSchema.shape.tenants.safeParse(value).success;
+  } catch { return false; }
+}
+
 /** The claims as a server will read them, or an error naming the first problem: what an issuer checks before it signs. */
 export function validateClaims(claims: unknown): LicenseClaims {
   const result = issuedSchema.safeParse(claims);

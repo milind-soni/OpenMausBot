@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { join } from "node:path";
 import { expect, it } from "vitest";
@@ -11,6 +11,9 @@ import { tenantLicence } from "./testing/tenant-licence.ts";
 
 const context = { subject: "staff-27", resource: "case-18" };
 const request = { idempotencyKey: "case-18-message-1" };
+
+/** The tests that need more than one tenant sign a test licence the enterprise layer verifies: skipped without the folder. */
+const layer = existsSync(join(import.meta.dirname, "..", "enterprise", "server", "index.ts"));
 
 /** `tenants`: a test licence allowing that many tenants; without it the server allows the one that needs no licence. */
 async function setup(mode: "happy" | "hang", tenants?: number) {
@@ -47,10 +50,12 @@ it("allows one tenant without a licence and tells the SDK what a second one need
   try {
     await create("North", "north");
     await create("North two", "north");
-    await create("Legacy");
     const { bot } = await admin("/api/bots", { name: "South" }, 201);
     await admin("/api/bots/" + bot.id + "/bot-api", { enabled: true });
     expect(await admin("/api/bots/" + bot.id + "/bot-api/platform", { action: "enable", tenant: "south" }, 409))
+      .toEqual({ error: "tenant_licence_required", limit: 1, used: 1 });
+    // Installations without a tenant are one tenant together: beside a named one they need a licence too.
+    expect(await admin("/api/bots/" + bot.id + "/bot-api/platform", { action: "enable" }, 409))
       .toEqual({ error: "tenant_licence_required", limit: 1, used: 1 });
     expect(await admin("/api/license")).toMatchObject({ tenants: null, tenantsUsed: 1 });
     const label = "SDK operator";
@@ -67,7 +72,7 @@ it("allows one tenant without a licence and tells the SDK what a second one need
   } finally { await fixture.close(); }
 }, hostTimeout(120_000));
 
-it("admits exactly one of two new tenants installed at once with one place left", async () => {
+it.skipIf(!layer)("admits exactly one of two new tenants installed at once with one place left", async () => {
   const { fixture, admin, create } = await setup("happy", 2);
   try {
     await create("North", "north");
@@ -215,7 +220,7 @@ it("limits a Team Cloud installation to admins and accepts the installation key 
   } finally { await fixture.close?.(); }
 }, hostTimeout(180_000));
 
-it("routes identical subject, resource and request IDs to different tenant bots and denies cross-tenant reads", async () => {
+it.skipIf(!layer)("routes identical subject, resource and request IDs to different tenant bots and denies cross-tenant reads", async () => {
   const { fixture, create, admin } = await setup("happy", 2);
   try {
     const north = await create("North", "north");
@@ -264,7 +269,7 @@ it("routes identical subject, resource and request IDs to different tenant bots 
   } finally { await fixture.close(); }
 }, hostTimeout(120_000));
 
-it("provisions bots, controls same-tenant handoffs and runs private headless jobs", async () => {
+it.skipIf(!layer)("provisions bots, controls same-tenant handoffs and runs private headless jobs", async () => {
   const { fixture, admin: bootstrap } = await setup("happy", 2);
   try {
     const label = "SDK operator";

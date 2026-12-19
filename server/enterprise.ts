@@ -39,6 +39,8 @@ const layerSchema = z.object({
   seats: z.number().int().positive().optional(),
   /** Read as absent when malformed, never as zero; what it allows is the layer's `allowedTenants`. */
   tenants: z.number().int().positive().optional().catch(undefined),
+  /** A problem that does not refuse the licence (a malformed `tenants`): logged once, reported as the licence's notice. */
+  warning: z.string().min(1).max(500).optional().catch(undefined),
   plan: z.string().min(1).optional(),
   sub: z.string().min(1).optional(),
   server: z.string().min(1).optional(),
@@ -78,6 +80,8 @@ let held: { source: LicenseSource; layer: Layer; proof: string } | null = null;
 let acceptedProofs: ReadonlySet<string> = new Set();
 let everOffered = false;
 let clockWarned: string | undefined;
+/** The licence (licenseStateProof) whose layer warning was last logged. */
+let layerWarned: string | undefined;
 let lastChangeLog = Number.NEGATIVE_INFINITY;
 /** The last licence problem logged, so an hourly re-read of the same bad file logs it once. */
 let lastProblem: string | undefined;
@@ -286,6 +290,10 @@ async function grant(reads: { file: LicenseFileRead; lastGood: LicenseFileRead }
     } else if (fileGone) note(`no licence in ${licenseFilePath(dataDir!)} any more; using ${sourceName(best.source)} instead`, log);
     else lastProblem = undefined;
     warnClock(layer, now, log);
+    if (layer.warning && layerWarned !== held.proof) {
+      layerWarned = held.proof;
+      log(layer.warning);
+    }
     if (dataDir) await writeLastGood(dataDir, best.key).catch((error: unknown) => note(`could not keep a copy of the licence: ${message(error)}`, log));
     return current;
   }
@@ -412,7 +420,7 @@ export function licenseState(now: number = Date.now()): LicenseState {
     expiresInDays: at === null ? null : Math.ceil((at - now) / DAY_MS),
     graceEndsAt: graceEnd === null ? null : new Date(graceEnd).toISOString().slice(0, 10),
     graceDaysLeft: at === null || graceEnd === null || now < at ? null : Math.max(0, Math.ceil((graceEnd - now) / DAY_MS)),
-    notice: status.notice ?? null,
+    notice: status.notice ?? (status.edition === "enterprise" ? held?.layer.warning : undefined) ?? null,
   };
 }
 
