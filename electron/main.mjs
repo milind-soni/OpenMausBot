@@ -190,8 +190,8 @@ if (!app.requestSingleInstanceLock()) {
   process.exit(0);
 }
 
-// Only an update-driven quit emits before-quit-for-update (the vendored electron-updater re-emits it
-// before app.quit()). The new build can start before before-quit cleanup ends, so release the lock here.
+// Only an update-driven quit emits before-quit-for-update: before app.quit() for an AppImage, whose new build can start
+// before before-quit cleanup ends, and at the final quit on Windows, just before the installer. Release the lock here.
 nativeAutoUpdater.on("before-quit-for-update", () => releaseSingleInstanceLock(app));
 
 function sendToPage(win, channel, value) {
@@ -2928,6 +2928,7 @@ const allWindowsClosedQuit = createAllWindowsClosedQuit({
 // The embedded CUA daemon's async cleanup cannot run after the host exits, so the first quit waits for it (capped).
 const CUA_STOP_TIMEOUT_MS = 2500;
 let cuaCleanedUp = false;
+let quitCleanupInFlight = false;
 let signalQuitRequested = false;
 
 // Linux package managers and watchdogs stop apps with SIGTERM/SIGINT: the first becomes a normal quit,
@@ -2954,14 +2955,13 @@ app.on("before-quit", (e) => {
   lendingTray?.destroy();
   if (cuaCleanedUp) return;
   e.preventDefault();
+  if (quitCleanupInFlight) return;
   // Cancel a scheduled recovery before yielding.
   const stoppingServer = serverSupervisor.shutdown();
   syncCompanionKeepAwake(false, false);
   routineWake.stop();
   alwaysOnHome.stop();
-  try {
-    desktopCompanionRelay?.close?.();
-  } catch {}
+  try { desktopCompanionRelay?.close?.(); } catch {}
   if (nativeActions.appleSpeech || nativeActions.windowsSpeech) stopSpeech();
   const ownedHelperCleanup = Promise.race([
     Promise.all([
@@ -2976,7 +2976,7 @@ app.on("before-quit", (e) => {
       if (!stopped) slog("server child did not stop before desktop exit; retaining the data-directory lease");
     }),
   ]);
-  cleanup.then(() => {
+  quitCleanupInFlight = cleanup.then(() => {
     cuaCleanedUp = true;
     app.quit();
   });
