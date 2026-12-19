@@ -138,14 +138,60 @@ export interface ConfigRouteDeps {
   postiz?: Pick<Postiz, "configCheck" | "configSaved">;
 }
 
-/** True when `body` is exactly `{ profile: { avatarUrl: string } }`: the owner's own photo, the one setting besides keys a paired phone may change. */
-function isPhoneProfilePhotoPatch(body: unknown): boolean {
+const PHONE_PROFILE_FIELDS: ReadonlySet<string> = new Set(["avatarUrl", "aboutMe"]);
+/** The switches of the desktop's Privacy and Features settings: on or off, each one the owner's own choice. */
+const PHONE_SWITCHES: Readonly<Record<string, ReadonlySet<string>>> = {
+  privacy: new Set(["offTheGrid", "usageData", "dailyCheckin"]),
+  features: new Set(["skillBurger", "threadTabs", "suggestedReplies", "skillsLibrary", "promotions"]),
+};
+
+/** True when `body` sets only named privacy and feature switches, each to true or false. */
+function isPhoneSwitchPatch(body: unknown): boolean {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return false;
+  const groups = Object.entries(body);
+  return groups.length > 0 && groups.every(([group, switches]) => {
+    const names = Object.hasOwn(PHONE_SWITCHES, group) ? PHONE_SWITCHES[group] : undefined;
+    if (!names || typeof switches !== "object" || switches === null || Array.isArray(switches)) return false;
+    const entries = Object.entries(switches);
+    return entries.length > 0 && entries.every(([name, value]) => names.has(name) && typeof value === "boolean");
+  });
+}
+
+const PHONE_IMAGE_SLOT_FIELDS: ReadonlySet<string> = new Set(["provider", "model"]);
+const PHONE_MEDIA_FIELDS: Readonly<Record<string, ReadonlySet<string>>> = {
+  imageGen: new Set(["primary", "fallback", "provider", "maxPerTurn", "complexity"]),
+  videoGen: new Set(["provider", "model", "maxPerTurn", "dailyUsd"]),
+};
+
+/** True when `body` sets only which provider and model make images and clips and their caps. The keys, the custom address
+ * and every other field stay closed (`provider` only as null, which puts Automatic back): a choice reaches only an address the computer already holds. Values go on to the
+ * same schemas as the desktop's save. */
+function isPhoneMediaPatch(body: unknown): boolean {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return false;
+  const groups = Object.entries(body);
+  return groups.length > 0 && groups.every(([group, fields]) => {
+    const names = Object.hasOwn(PHONE_MEDIA_FIELDS, group) ? PHONE_MEDIA_FIELDS[group] : undefined;
+    if (!names || typeof fields !== "object" || fields === null || Array.isArray(fields)) return false;
+    const entries = Object.entries(fields);
+    return entries.length > 0 && entries.every(([name, value]) => names.has(name) && (
+      group === "imageGen" && name === "provider"
+        ? value === null
+        : group === "imageGen" && (name === "primary" || name === "fallback")
+        ? value === null || (typeof value === "object" && !Array.isArray(value) && Object.keys(value).every((key) => PHONE_IMAGE_SLOT_FIELDS.has(key)))
+        : true
+    ));
+  });
+}
+
+/** True when `body` is exactly `{ profile }` with the owner's own photo and/or About me as strings: the settings besides keys a paired phone may change. */
+function isPhoneProfilePatch(body: unknown): boolean {
   if (typeof body !== "object" || body === null || Array.isArray(body)) return false;
   const keys = Object.keys(body);
   if (keys.length !== 1 || keys[0] !== "profile") return false;
   const profile = (body as { profile: unknown }).profile;
-  return typeof profile === "object" && profile !== null && !Array.isArray(profile)
-    && Object.keys(profile).length === 1 && typeof (profile as { avatarUrl?: unknown }).avatarUrl === "string";
+  if (typeof profile !== "object" || profile === null || Array.isArray(profile)) return false;
+  const entries = Object.entries(profile);
+  return entries.length > 0 && entries.every(([field, value]) => PHONE_PROFILE_FIELDS.has(field) && typeof value === "string");
 }
 
 /** The label that lists only this installation's VPS computers, or null when its ID can't be read. */
@@ -171,8 +217,8 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
     if ((method === "PUT" || method === "PATCH") && path === "/api/config") {
       const body = await readBody(req);
       const pairedDevice = fromPairedDevice(req, auth);
-      if (pairedDevice && !isPhoneKeyPatch(body) && !isPhoneProfilePhotoPatch(body)) {
-        return json(res, 403, { error: "From a phone, only API keys and your profile photo can be changed. Change other settings on your computer." });
+      if (pairedDevice && !isPhoneKeyPatch(body) && !isPhoneProfilePatch(body) && !isPhoneSwitchPatch(body) && !isPhoneMediaPatch(body)) {
+        return json(res, 403, { error: "From a phone, only API keys, your profile photo, About me, privacy, optional features and the image and video models can be changed. Change other settings on your computer." });
       }
       if (hostedModels && ["instances", "anthropic", "openai", "openrouter", "openaiCompat", "xai", "mistral", "minimax", "cerebras", "groq", "greenference", "modelgo", "meta", "opencodeGo"].some(key => Object.hasOwn(body, key))) return json(res, 403, { error: HOSTED_PROVIDER_SETTINGS_ERROR });
       const patch = parseConfigPatchForPerson(body);
