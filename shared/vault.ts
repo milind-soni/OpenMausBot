@@ -30,7 +30,7 @@ export type MaskedEntrySource = "vault-secret" | "login-password" | "totp" | "gi
 /** One value the held-secret scrubber masks, never with the value. `length` counts UTF-16 units, as the scrubber does.
  * `removable`: false for a value the Vault masks for its own safety (a login, a 2FA key, a sign-in token, a password
  * manager's credentials), which is never revealed or unmasked. */
-export type MaskedEntry = { id: string; source: MaskedEntrySource; name: string; bots: LoginBots; length: number; removable: boolean; nameKey?: MaskedEntryNameKey };
+export type MaskedEntry = { id: string; source: MaskedEntrySource; name: string; bots: LoginBots; /** Left out of a listing for anyone but the owner at their own seat, since a length narrows a guess. */ length?: number; removable: boolean; nameKey?: MaskedEntryNameKey };
 
 /** The English names the server gives the masked entries it names itself. */
 export const MASKED_ENTRY_NAMES = Object.freeze({

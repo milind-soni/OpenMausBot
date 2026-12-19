@@ -62,7 +62,10 @@ export function createVaultMaskedRoutes(deps: VaultMaskedRouteDeps): RouteHandle
 
     if (path === MASKED) {
       if (method !== "GET") return json(res, 405, { error: "method not allowed" });
-      const listing: MaskedListing = { entries: deps.secrets.maskedEntries(undefined, reader), scrubbers: deps.scrubbers() };
+      // Beyond what the Vault list already shows (names and bots), a length and a scrubber's count are for the owner's seat only.
+      const seat = atOwnersSeat(auth);
+      const entries = deps.secrets.maskedEntries(undefined, reader).map(({ length, ...rest }) => (seat ? { ...rest, length } : rest));
+      const listing: MaskedListing = { entries, scrubbers: seat ? deps.scrubbers() : [] };
       return json(res, 200, listing);
     }
 

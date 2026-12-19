@@ -125,7 +125,7 @@ function EntryRow({ entry, bots, onChanged }: { entry: MaskedEntry; bots: Bots; 
     }, "settings.vault.masked.changeError");
   };
   const cancel = () => { setConfirming(false); setError(null); };
-  const meta = [source && t(source), botNames(entry.bots, bots), lengthText(entry.length)].filter((part): part is string => Boolean(part));
+  const meta = [source && t(source), botNames(entry.bots, bots), entry.length === undefined ? null : lengthText(entry.length)].filter((part): part is string => Boolean(part));
   const removeLabel = confirming
     ? t(secret ? "settings.vault.masked.stopConfirm" : "settings.vault.masked.removeConfirm")
     : t(secret ? "settings.vault.masked.stopFor" : "settings.vault.masked.removeFor", { name });

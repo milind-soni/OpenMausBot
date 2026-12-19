@@ -86,6 +86,18 @@ describe("the Vault's masked routes", () => {
     expect((await call("GET", "/api/vault/masked", MEMBER))).toMatchObject({ status: 403, cache: "no-store", body: { error: VAULT_MASKED_ERRORS.admin } });
   });
 
+  it("leave the lengths and the scrubbers' counts to the owner's seat, which the Vault list never shows anyone", async () => {
+    const { call } = await serve();
+    const added = await call("POST", "/api/vault/masked/words", ADMIN, { value: WORD, label: "Fake codename", bots: "all" });
+    expect(added.status).toBe(201);
+    const shell = await call("GET", "/api/vault/masked", BOT_SHELL);
+    expect(shell).toMatchObject({ status: 200, body: { scrubbers: [] } });
+    expect(shell.body.entries).toEqual([{ id: added.body.word.id, source: "custom", name: "Fake codename", bots: "all", removable: true }]);
+    const owner = await call("GET", "/api/vault/masked", DESKTOP);
+    expect(owner.body.entries[0].length).toBe(WORD.length);
+    expect(owner.body.scrubbers).toEqual(SCRUBBERS);
+  });
+
   it("list the server's other scrubbers read-only, by source and count", async () => {
     const { call } = await serve();
     const listed = await call("GET", "/api/vault/masked", ADMIN);
