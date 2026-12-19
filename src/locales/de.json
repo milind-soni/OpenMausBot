@@ -1,6 +1,9 @@
 {
+  "serverError.secret.conversationOwnerOnly": "Dieses Konto darf dieses Geheimnis nicht eingeben. Melde dich mit dem Konto an, an das die Anfrage gerichtet ist. Füge niemals Geheimnisse in den Chat ein.",
   "native.voice.missing": "Diktat gestoppt. Aktiviere in den Einstellungen den erweiterten Modus. Wähle dann in den Spracheinstellungen eine andere Erkennung.",
   "settings.voice.external": "{engine} (verknüpfter Ordner)",
+  "botPanel.jobs.title": "Offene Aufgaben",
+  "botPanel.jobs.prompt": "Mach dort weiter, wo du aufgehört hast.",
   "grokMove.connector.title": "MausBot MCP",
   "chat.draftBlock.title": "Entwurf",
   "chat.draftBlock.edited": "Bearbeitet",

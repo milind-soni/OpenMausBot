@@ -1,4 +1,6 @@
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { z } from "zod";
 import type { Permission, Run, Scope, Session, Status } from "../../packages/mausbot-sdk/src/index.ts";
 import { hashBotApiKey as hash, BOT_API_MAX_MESSAGE_CHARS, type BotApiManager } from "../bot-api.ts";
@@ -121,25 +123,28 @@ export function createPlatformHost(deps: PlatformDeps) {
 
   function configure(bot: string, action: "enable" | "rotate" | "disable" | "recover", actor?: string, tenant?: string) {
     const existing = manager.platform(bot);
+    // The Bot API switched off and on again, or a bot-api.json older than the journal: only the journal still holds the
+    // installation, on hold until `recover` gives it new credentials under the same ID.
+    const orphan = existing || manager.actsAsOwner(bot) ? undefined : journal().installationOf(bot);
     // A workspace moved or restored without its journal: `recover` starts an empty one under the same installation,
     // unless the journal holds another installation for this bot.
     const missing = !!existing && !journal().exists(bot, existing.id);
     if (missing && (action === "enable" || action === "rotate" || (action === "recover" && journal().installationOf(bot)))) {
       refuse(409, "missing_journal");
     }
-    const held = !missing && !!existing && (existing.held === true || journal().protection(existing.id)?.held === 1);
+    const held = !!orphan || (!missing && !!existing && (existing.held === true || journal().protection(existing.id)?.held === 1));
     if (held && action !== "recover") refuse(409, "recovery_required");
     if (!held && !missing && action === "recover") refuse(409, "not_restored");
     const binding = action === "disable" ? undefined : journal().binding(bot);
-    if (binding && (!tenant || binding !== hash(tenant))) refuse(409, "tenant_mismatch");
-    if (existing?.tenant && action === "disable" && journal().work(existing.id).some(entry => entry.run.status === "executing")) {
+    if (binding ? !tenant || binding !== hash(tenant) : orphan && tenant) refuse(409, "tenant_mismatch");
+    if (existing && action === "disable" && journal().work(existing.id).some(entry => entry.run.status === "executing")) {
       refuse(409, "reconcile_before_disable");
     }
     if (existing && action === "enable" && existing.monitorHash && journal().protection(existing.id)?.generation !== generation(existing)) {
       refuse(409, "credential_mismatch");
     }
     const result = manager.configurePlatform(bot, action === "recover" ? "rotate" : action, actor, tenant,
-      credential => journal().activate(bot, credential.id, generation(credential), tenant && hash(tenant)));
+      credential => journal().activate(bot, credential.id, generation(credential), tenant && hash(tenant)), orphan);
     if (existing && result.key) invalidate(existing.id);
     return result;
   }
@@ -414,6 +419,10 @@ export function createPlatformHost(deps: PlatformDeps) {
   };
   return {
     door, configure,
+    /** A deleted bot's installation goes with it, held or not; a server without a journal opens none for it. */
+    forget(bot: string) {
+      if (!closed && (storage || existsSync(join(deps.home, "platform-v1", "runs.db")))) journal().remove(bot);
+    },
     changed(bot: string) {
       const platform = manager.platform(bot);
       if (platform) {
