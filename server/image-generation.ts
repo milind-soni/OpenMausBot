@@ -462,7 +462,7 @@ export async function generateImageWith(
   const beyondBasics = Boolean(request.resolution || request.outputFormat || (request.aspect && !BASE_ASPECTS.includes(request.aspect)));
   if (slot.provider === "openrouter" || beyondBasics) {
     const options = slot.provider === "openrouter"
-      ? beyondBasics ? await openrouterImageCapabilities(slot.model, fetchImpl) : null
+      ? beyondBasics ? await openrouterImageCapabilities(slot.model, fetchImpl, cancel) : null
       : provider.optionsFor?.(slot.model) ?? provider.options;
     const problem = capabilitiesProblem(options, request);
     if (problem) fail(problem, 400, true);
@@ -479,6 +479,7 @@ export async function generateImageWith(
   const apiKey = imageProviderKey(cfg, slot.provider);
   const gpt26 = supportsImageComplexity(slot);
   if (request.gif && !gpt26) fail("Animated GIFs need a GPT-Image-2.6 model (Sunburst or Flare) on OpenAI", 409, true);
+  if (request.gif && request.outputFormat) fail("An animated GIF takes no output_format; leave it out.", 400, true);
   const complexity = gpt26 ? cfg.imageGen?.complexity : undefined;
   const { frames, frameDurationMs } = request.gif ?? {};
   const gif = request.gif && {

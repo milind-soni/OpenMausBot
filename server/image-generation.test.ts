@@ -362,6 +362,12 @@ describe("provider requests", () => {
     expect(JSON.parse(String(fetchMock.mock.calls[0]![1]?.body))).toMatchObject({ output_format: "png" });
   });
 
+  it("refuses an output_format with an animated GIF, which is a GIF whatever was asked", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => imageResponse());
+    await expect(generateImage(BOTH, { prompt: "owl", gif: { frames: 4 }, outputFormat: "png" }, { fetchImpl: fetchMock })).rejects.toMatchObject({ status: 400 });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("maps a wide request to OpenAI's landscape size at the provider's normal quality", async () => {
     const fetchMock = vi.fn<typeof fetch>(async () => imageResponse());
     await generateImage(BOTH, { prompt: "owl", aspect: "16:9" }, { fetchImpl: fetchMock });

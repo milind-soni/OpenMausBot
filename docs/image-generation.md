@@ -84,7 +84,8 @@ with `attach_file` only when it is the result you asked for.
 | --- | --- | --- | --- |
 | OpenAI | 1:1, 16:9, 9:16 | - | png, jpeg, webp |
 | Grok (xAI) | 1:1, 3:4, 4:3, 9:16, 16:9, 2:3, 3:2, 1:2, 2:1, 9:19.5, 19.5:9, 9:20, 20:9 | 1K, 2K | - |
-| Gemini, its image models | 1:1, 1:4, 1:8, 2:3, 3:2, 3:4, 4:1, 4:3, 4:5, 5:4, 8:1, 9:16, 16:9, 21:9 | 1K; 2K and 4K on the Gemini 3 models (512 too on 3.1 Flash Image) | - |
+| Gemini, its Gemini 3 image models | 1:1, 1:4, 1:8, 2:3, 3:2, 3:4, 4:1, 4:3, 4:5, 5:4, 8:1, 9:16, 16:9, 21:9 | 1K, 2K, 4K (512 too on 3.1 Flash Image) | - |
+| Gemini, gemini-2.5-flash-image | the same 14 shapes | fixed at 1K: leave resolution out | - |
 | Gemini, any other model | 1:1, 16:9, 9:16 | - | - |
 | OpenRouter | the model's own catalog | the model's own catalog | the model's own catalog |
 | ModelGo | 1:1, 16:9, 9:16 | - | - |
@@ -93,8 +94,11 @@ with `attach_file` only when it is the result you asked for.
 
 OpenRouter publishes what each model takes at
 `https://openrouter.ai/api/v1/images/models`; the server reads it once an hour.
-A value the model does not take is refused before any request is sent, and the
-refusal names what it does take.
+When the server knows what the model takes (OpenRouter's catalog, or the fixed
+list for the other providers), a value it does not take is refused before any
+request is sent, and the refusal names what it does take. When the catalog
+cannot be read, nothing is refused locally: OpenRouter clamps or refuses the
+value itself.
 
 ## Reference images
 

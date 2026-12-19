@@ -30,6 +30,16 @@ describe("image model capabilities", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it("waits before retrying a read that failed instead of retrying on every call", async () => {
+    clearImageCatalogCache();
+    const offline = vi.fn(async () => {
+      throw new Error("offline");
+    });
+    await openrouterImageCapabilities("meta/muse-image-2", offline);
+    await openrouterImageCapabilities("meta/muse-image-2", offline);
+    expect(offline).toHaveBeenCalledTimes(1);
+  });
+
   it("knows nothing when the catalog cannot be read, and refuses nothing then: OpenRouter clamps or refuses it", async () => {
     clearImageCatalogCache();
     const offline = vi.fn(async () => {

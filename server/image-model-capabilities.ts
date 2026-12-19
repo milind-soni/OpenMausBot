@@ -13,9 +13,12 @@ export const BASE_ASPECTS: readonly string[] = ["1:1", "16:9", "9:16"];
 
 const CATALOG_URL = "https://openrouter.ai/api/v1/images/models";
 const CATALOG_TTL_MS = 60 * 60_000;
+/** A failed read waits this long instead of being retried by every request. */
+const CATALOG_RETRY_MS = 5 * 60_000;
 const CATALOG_TIMEOUT_MS = 10_000;
 
 let catalog: { at: number; models: Map<string, ImageCapabilities> } | null = null;
+let retryAt = 0;
 
 function values(value: unknown): string[] {
   const list = (value as { values?: unknown } | null | undefined)?.values;
@@ -35,13 +38,18 @@ export function parseImageCatalog(answer: unknown): Map<string, ImageCapabilitie
   return models;
 }
 
-/** `model`'s capabilities, or null when the catalog does not know it (or cannot be read). */
-export async function openrouterImageCapabilities(model: string, fetchImpl: typeof fetch = fetch): Promise<ImageCapabilities | null> {
-  if (!catalog || Date.now() - catalog.at > CATALOG_TTL_MS) {
+/** `model`'s capabilities, or null when the catalog does not know it (or cannot be read). `signal` stops a read
+ * the caller no longer needs; the last good catalog stays and a failed read waits before another. */
+export async function openrouterImageCapabilities(model: string, fetchImpl: typeof fetch = fetch, signal?: AbortSignal): Promise<ImageCapabilities | null> {
+  const due = !catalog || Date.now() - catalog.at > CATALOG_TTL_MS;
+  if (due && Date.now() >= retryAt) {
     try {
-      const response = await fetchImpl(CATALOG_URL, { signal: AbortSignal.timeout(CATALOG_TIMEOUT_MS) });
+      const timeout = AbortSignal.timeout(CATALOG_TIMEOUT_MS);
+      const response = await fetchImpl(CATALOG_URL, { signal: signal ? AbortSignal.any([timeout, signal]) : timeout });
       if (response.ok) catalog = { at: Date.now(), models: parseImageCatalog(await response.json()) };
+      else retryAt = Date.now() + CATALOG_RETRY_MS;
     } catch {
+      retryAt = Date.now() + CATALOG_RETRY_MS;
     }
   }
   return catalog?.models.get(model) ?? null;
@@ -50,6 +58,7 @@ export async function openrouterImageCapabilities(model: string, fetchImpl: type
 /** For tests: the catalog is kept for an hour. */
 export function clearImageCatalogCache(): void {
   catalog = null;
+  retryAt = 0;
 }
 
 /** Why the model cannot make this image, in words a bot can act on; null when it can. Values are exact.
