@@ -10,6 +10,7 @@ import { OwnedFile } from "./atomic.ts";
 import { DATA_DIR } from "./config.ts";
 import { botSafetyDigest } from "./bot-safety-digest.ts";
 import { RegistryText, type OwnerPersistence, type OwnerText } from "./bots-text.ts";
+import { rosterRecordOk } from "./registry-stop.ts";
 import { batchSaves, saveLater, saveSoon, supersedeLaterSave } from "./save-batch.ts";
 import type { BotRecord, GroupRecord, TaskRecord } from "./store.ts";
 
@@ -115,6 +116,19 @@ export const ROOM_PERSISTENCE: OwnerPersistence<GroupRecord, NonNullable<GroupRe
 /** What groups.json holds: a room's running turn is never saved. */
 export const persistedGroups = (groups: readonly GroupRecord[]) => groups.map((g) => persistedRoom(g, g.tasks?.map((task) => persistedPin(task))));
 
+/** A roster file holds a list of records, each with its id (a room also with its memberIds). Valid JSON of any other
+ * shape (an object, null, a list holding null or a record with no id) is unreadable in the same way corrupt JSON is:
+ * it throws before the text
+ * counts as loaded, so the Store starts empty with nothing loaded instead of crashing on it at every restart. */
+function rosterList<T>(text: string, file: string, room: boolean): T[] {
+  const parsed: unknown = JSON.parse(text);
+  if (!Array.isArray(parsed) || parsed.some((entry) => !rosterRecordOk(entry, room))) {
+    console.warn(`store: ${file} does not hold a list of records; starting with an empty roster and refusing to overwrite the file`);
+    throw new Error(`${file} does not hold a list of records`);
+  }
+  return parsed as T[];
+}
+
 /** Today's layout: bots.json and groups.json, each the whole list with its threads. */
 export class JsonRegistry implements RegistryStore {
   private readonly botsFile = new OwnedFile(BOTS_FILE, { mode: 0o600 });
@@ -130,26 +144,47 @@ export class JsonRegistry implements RegistryStore {
   private narrowedSinceWhole = false;
   /** The texts read at load, until the first write of each file replaces them. */
   protected loaded: { bots?: string; groups?: string } = {};
+  /** A file that was there at load and could not be read: no save may replace it, or the records in it that a repair
+   * could still recover are lost. A missing file is a new place, not unreadable, and stays writable. */
+  private readonly unreadable = { bots: false, groups: false };
+
+  /** Whether an owner missing from memory was deleted: false only while the file is unreadable, when memory holds
+   * an empty fallback instead of the roster. A missing file is an empty roster, and counts. */
+  rosterAuthoritative(file: "bots" | "groups"): boolean {
+    return !this.unreadable[file];
+  }
+
+  private readRoster<T>(file: "bots" | "groups", path: string, name: string, owned: OwnedFile, remember: (text: string) => void): T[] {
+    try {
+      const text = readFileSync(path, "utf8"), list = rosterList<T>(text, name, file === "groups");
+      owned.loaded(text);
+      remember(text);
+      this.unreadable[file] = false;
+      return list;
+    } catch (error) {
+      this.unreadable[file] = (error as NodeJS.ErrnoException).code !== "ENOENT";
+      throw error;
+    }
+  }
+
+  private refuseUnreadable(file: "bots" | "groups", name: string): void {
+    if (this.unreadable[file]) throw new Error(`${name} could not be read at startup, so it will not be overwritten; repair or restore it and restart`);
+  }
 
   loadBots(): BotRecord[] {
     tightenRegistryFile(BOTS_FILE);
     supersedeLaterSave(BOTS_FILE); // the file is read afresh, so a write still waiting has nothing left to add
     supersedeLaterSave(WHOLE_PASS);
-    const text = readFileSync(BOTS_FILE, "utf8"), bots = JSON.parse(text) as BotRecord[];
-    this.botsFile.loaded(text);
-    this.loaded.bots = text;
-    return bots;
+    return this.readRoster<BotRecord>("bots", BOTS_FILE, "bots.json", this.botsFile, (text) => { this.loaded.bots = text; });
   }
 
   loadGroups(): GroupRecord[] {
     tightenRegistryFile(GROUPS_FILE);
-    const text = readFileSync(GROUPS_FILE, "utf8"), groups = JSON.parse(text) as GroupRecord[];
-    this.groupsFile.loaded(text);
-    this.loaded.groups = text;
-    return groups;
+    return this.readRoster<GroupRecord>("groups", GROUPS_FILE, "groups.json", this.groupsFile, (text) => { this.loaded.groups = text; });
   }
 
   writeBots(bots: readonly BotRecord[], current: boolean): void {
+    this.refuseUnreadable("bots", "bots.json");
     const narrow = this.narrowing && current && this.botsText.canNarrow(bots);
     this.narrowing = false; // one narrowed write per request; any other save made during it (by a listener) is whole
     const { text, texts, commit } = this.botsText.build(bots, narrow);
@@ -171,6 +206,7 @@ export class JsonRegistry implements RegistryStore {
   }
 
   writeGroups(groups: readonly GroupRecord[]): void {
+    this.refuseUnreadable("groups", "groups.json");
     const { text, texts, commit } = this.roomsText.build(groups, false);
     this.groupsFile.write(text);
     commit();

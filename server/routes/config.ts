@@ -73,7 +73,7 @@ export type ConfigStatus = Record<string, unknown>;
 export interface ConfigRouteDeps {
   /** My Chrome (MausBot) can work here: this place lends Chrome and trusts an extension. Absent: it can't. */
   mausbotAvailable?(): boolean;
-  store: Pick<Store, "bots" | "patchBot" | "clearVoiceSelections">;
+  store: Pick<Store, "bots" | "botsUnreadable" | "patchBot" | "clearVoiceSelections">;
   cfg: AppConfig;
   registry: Pick<ProviderRegistry, "get" | "forgetSnapshots">;
   sessions: Pick<SessionRegistry, "revalidateEmailSessions">;
@@ -339,6 +339,9 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
         : (cfg.browserProfiles ?? [])
             .map((profile) => profile.id)
             .filter((id) => !patch.browserProfiles!.some((profile) => profile.id === id));
+      if (removedBrowserProfileIds.length && store.botsUnreadable) {
+        return json(res, 409, { error: "The bot list could not be read at startup, so a browser profile cannot be removed yet: a bot that uses it may only be hidden by that. Repair or restore bots.json and restart first." });
+      }
       const browserChoiceChanged = (patch.browserProfiles ?? []).filter((profile) => {
         const current = cfg.browserProfiles?.find((candidate) => candidate.id === profile.id);
         return current !== undefined && (current.browser ?? null) !== (profile.browser ?? null);
