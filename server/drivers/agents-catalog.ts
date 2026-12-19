@@ -287,9 +287,9 @@ const TOOL_DEFINITIONS = [
         model_selection: {
           type: "object",
           additionalProperties: false,
-          properties: { instanceId: { type: "string", minLength: 1 }, model: { type: "string", minLength: 1 }, effort: { type: "string", minLength: 1 } },
+          properties: { instanceId: { type: "string", minLength: 1 }, model: { type: "string", minLength: 1 }, effort: { type: "string", minLength: 1 }, variant: { type: "string", minLength: 1 } },
           required: ["instanceId", "model"],
-          description: "Optional: ids (and effort) exactly as list_models gives them. Default: this conversation's model.",
+          description: "Optional: ids (and effort or variant) exactly as list_models gives them. Default: this conversation's model.",
         },
         report_back: { type: "boolean", description: "True: its result resumes you here; end your turn. Not in a room." },
         helper: { type: "boolean", description: "With report_back: a temporary helper. Its thread folds under Helpers while it works and is archived once its result is back." },
@@ -313,7 +313,7 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: "list_models",
-    description: "The ids start_thread's model_selection takes, a short list per engine; current is yours. more counts what search finds. unusable says why not; unavailable says why and how to connect. Copy ids exactly.",
+    description: "The ids start_thread's model_selection takes, a short list per engine; models may include variants to pass as model_selection.variant. current is yours. more counts what search finds. unusable says why not; unavailable says why and how to connect. Copy ids exactly.",
     inputSchema: {
       type: "object",
       additionalProperties: false,

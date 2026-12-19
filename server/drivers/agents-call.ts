@@ -423,10 +423,11 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     if (args.model_selection !== undefined) {
       const fields = jsonRecord(args.model_selection) ? args.model_selection : null;
       if (!fields || typeof fields.instanceId !== "string" || !fields.instanceId.trim() || typeof fields.model !== "string" || !fields.model.trim()
-        || (fields.effort !== undefined && (typeof fields.effort !== "string" || !fields.effort.trim()))) {
-        return { text: "start_thread model_selection needs instanceId and model, as list_models gives them, and effort only from that engine's efforts.", isError: true };
+        || (fields.effort !== undefined && (typeof fields.effort !== "string" || !fields.effort.trim()))
+        || (fields.variant !== undefined && (typeof fields.variant !== "string" || !fields.variant.trim()))) {
+        return { text: "start_thread model_selection needs instanceId and model, as list_models gives them, and an optional effort or variant offered for that model.", isError: true };
       }
-      body.modelSelection = { instanceId: fields.instanceId.trim(), model: fields.model.trim(), ...(typeof fields.effort === "string" ? { effort: fields.effort.trim() } : {}) };
+      body.modelSelection = { instanceId: fields.instanceId.trim(), model: fields.model.trim(), ...(typeof fields.effort === "string" ? { effort: fields.effort.trim() } : {}), ...(typeof fields.variant === "string" ? { variant: fields.variant.trim() } : {}) };
     }
     if (args.report_back === true) body.reportBack = true;
     if (args.helper === true) {
