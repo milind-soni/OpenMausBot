@@ -217,6 +217,18 @@ it("survives a real server crash: queued sends keep receipts, cancellation and u
       crashed.prepare("UPDATE messages SET json = json_set(json, '$.text', '') WHERE thread_id = ? AND id = ?")
         .run(lost.threadId, lostTarget.message.id);
     } finally { crashed.close(); }
+    const files = ["bots.json", "groups.json"].map(name => join(dataDir, name));
+    const saved = files.map(file => readFileSync(file));
+    const pendingRows = journal();
+    for (const file of files) writeFileSync(file, "{}");
+    try {
+      await restart();
+      await api("GET", "/api/health");
+      expect(journal()).toEqual(pendingRows);
+    } finally {
+      await waitForExit(restarted, { signal: "SIGTERM" });
+      files.forEach((file, index) => writeFileSync(file, saved[index]!));
+    }
     await restart();
     const retried = await api("POST", `/api/bots/${direct.id}/messages`, addition, 202);
     expect(retried).toMatchObject({ steered: true, message: { text: addition.text, sendId: addition.sendId, steered: true, steerUnconfirmed: true, sender: PAIRED_ROW } });

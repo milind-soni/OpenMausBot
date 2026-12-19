@@ -1,4 +1,6 @@
 {
+  "native.voice.missing": "डिक्टेशन रुक गया। सेटिंग में एडवांस्ड मोड चालू करें। फिर वॉइस में कोई दूसरा पहचान इंजन चुनें।",
+  "settings.voice.external": "{engine} (लिंक किया गया फ़ोल्डर)",
   "grokMove.connector.title": "MausBot MCP",
   "chat.draftBlock.title": "ड्राफ़्ट",
   "chat.draftBlock.edited": "बदला गया",
@@ -4947,5 +4949,7 @@
   "hindsightOffer.title": "अपने बॉट्स को लंबे समय की मेमोरी दें",
   "hindsightOffer.body": "हमारा पार्टनर Hindsight हर चैट की ज़रूरी बातें याद रखता है, ताकि आपके बॉट वहीं से आगे बढ़ें जहाँ आपने छोड़ा था।",
   "hindsightOffer.setUp": "सेट अप करें",
-  "hostedMcp.partner": "पार्टनर"
+  "hostedMcp.partner": "पार्टनर",
+  "approval.action.allowTurn": "इस अनुरोध के लिए अनुमति दें",
+  "approval.action.allowTurnHint": "मौजूदा टर्न पूरा होने तक इस टूल को अनुमति दें; कुछ भी सेव नहीं होगा"
 }

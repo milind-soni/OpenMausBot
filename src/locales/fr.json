@@ -1,4 +1,6 @@
 {
+  "native.voice.missing": "Dictée arrêtée. Activez le mode avancé dans les réglages. Puis ouvrez Voix pour choisir un autre moteur de reconnaissance.",
+  "settings.voice.external": "{engine} (dossier lié)",
   "grokMove.connector.title": "MausBot MCP",
   "chat.draftBlock.title": "Brouillon",
   "chat.draftBlock.edited": "Modifié",
@@ -5090,5 +5092,7 @@
   "hindsightOffer.title": "Donnez à vos bots une mémoire à long terme",
   "hindsightOffer.body": "Hindsight, notre partenaire, retient l'essentiel de chaque discussion pour que vos bots reprennent là où vous vous êtes arrêté.",
   "hindsightOffer.setUp": "Configurer",
-  "hostedMcp.partner": "Partenaire"
+  "hostedMcp.partner": "Partenaire",
+  "approval.action.allowTurn": "Autoriser pour cette demande",
+  "approval.action.allowTurnHint": "Autorise cet outil jusqu’à la fin du tour en cours ; rien n’est enregistré"
 }

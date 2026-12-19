@@ -113,4 +113,29 @@ describe("a team memory line", () => {
     expect(line).toMatch(/^word( word)*… \(shortened; saved by Rui, 2026-11-11\)$/);
     expect(line.length).toBeLessThanOrEqual(TEAM_MEMORY_TEXT_MAX + 50);
   });
+
+  it("keeps the last word when the cut lands exactly at its end, however long that word is", () => {
+    const long = "b".repeat(TEAM_MEMORY_TEXT_MAX - 2);
+    expect(teamMemoryLine(`a ${long} c`, "Rui", Date.UTC(2026, 10, 11))).toBe(`a ${long}… (shortened; saved by Rui, 2026-11-11)`);
+    const exact = `${"w".repeat(TEAM_MEMORY_TEXT_MAX - 5)} word`;
+    expect(teamMemoryLine(`${exact} more`, "Rui", Date.UTC(2026, 10, 11))).toBe(`${exact}… (shortened; saved by Rui, 2026-11-11)`);
+  });
+
+  it("still drops a word the cut falls inside, and trims a cut that lands on the space", () => {
+    expect(teamMemoryLine(`hello ${"x".repeat(TEAM_MEMORY_TEXT_MAX)}`, "Rui", Date.UTC(2026, 10, 11)))
+      .toBe("hello… (shortened; saved by Rui, 2026-11-11)");
+    const head = "a".repeat(TEAM_MEMORY_TEXT_MAX - 1);
+    expect(teamMemoryLine(`${head} bbbb`, "Rui", Date.UTC(2026, 10, 11))).toBe(`${head}… (shortened; saved by Rui, 2026-11-11)`);
+  });
+
+  it("does not leave half a character when the cut falls inside one", () => {
+    const head = "x".repeat(TEAM_MEMORY_TEXT_MAX - 1);
+    expect(teamMemoryLine(`${head}😀 more`, "Rui", Date.UTC(2026, 10, 11)))
+      .toBe(`${head}… (shortened; saved by Rui, 2026-11-11)`);
+    expect(teamMemoryLine(`hello ${"x".repeat(TEAM_MEMORY_TEXT_MAX - 7)}😀tail`, "Rui", Date.UTC(2026, 10, 11)))
+      .toBe("hello… (shortened; saved by Rui, 2026-11-11)");
+    const whole = `${"x".repeat(TEAM_MEMORY_TEXT_MAX - 2)}😀`;
+    expect(teamMemoryLine(`${whole} more`, "Rui", Date.UTC(2026, 10, 11)))
+      .toBe(`${whole}… (shortened; saved by Rui, 2026-11-11)`);
+  });
 });

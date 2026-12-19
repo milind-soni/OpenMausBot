@@ -1,4 +1,6 @@
 {
+  "native.voice.missing": "Ditado interrompido. Ative o modo avançado nas configurações. Depois abra Voz para escolher outro mecanismo de reconhecimento.",
+  "settings.voice.external": "{engine} (pasta vinculada)",
   "chat.draftBlock.title": "Rascunho",
   "chat.draftBlock.edited": "Editado",
   "chat.draftBlock.copy": "Copiar",
@@ -1468,6 +1470,8 @@
   "approval.alwaysCode": "Se você sempre permitir {tool}, este bot poderá executar outros códigos que podem alterar seus apps.",
   "approval.action.allowSession": "Permitir nesta sessão",
   "approval.action.alwaysAllowSessionHint": "O provedor deixa de pedir aprovação para esta ação até a sessão terminar",
+  "approval.action.allowTurn": "Permitir nesta solicitação",
+  "approval.action.allowTurnHint": "Permite esta ferramenta até o fim do turno atual; nada é salvo",
   "approval.action.alwaysAllowCommand": "Sempre permitir este comando",
   "approval.action.alwaysAllowCommandHint": "Lembrar este comando exato para este bot e provedor em {cwd}, inclusive em outras conversas que usam essa pasta",
   "commandAllowlist.title": "Comandos permitidos",

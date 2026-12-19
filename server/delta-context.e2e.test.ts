@@ -1419,6 +1419,90 @@ it("moves a Codex chat to a new thread with its history when the person clears a
   expect(f.prompt(next)).not.toContain("ORCHID_7Q");
 }, { codex: {} }), hostTimeout(90_000));
 
+it("moves a Codex chat to a new thread with its history when the person switches models, but keeps Fast tier changes on the same thread", () => fixture(async (f) => {
+  await f.useModel("codex");
+  const models = await f.codexModels();
+  const base = models.find((id: string) => !id.includes("+"));
+  const fast = `${base}+priority`;
+  const other = models.find((id: string) => id !== base && !id.startsWith(`${base}+`));
+  expect(models).toContain(fast);
+  expect(other).toBeTruthy();
+
+  await f.selectModel(base);
+  await warmUp(f);
+  const firstCursor = f.task().resumeCursors.codex;
+  expect(firstCursor).toBeTruthy();
+  expect(f.handed().codex.model).toBe(base);
+
+  await f.selectModel(fast);
+  f.plan[f.chief.id] = { reply: "Same thread on Fast" };
+  await f.send("Still here?");
+  await f.wait();
+  expect(f.turns().at(-1).resumedThread).toBe(firstCursor);
+  expect(f.task().resumeCursors.codex).toBe(firstCursor);
+  expect(f.handed().codex.model).toBe(fast);
+
+  await f.selectModel(other);
+  f.plan[f.chief.id] = { reply: "New thread on other model" };
+  await f.send("What is the codename?");
+  await f.wait();
+  expect(f.codexCalls().filter((call: any) => call.method === "thread/resume")).toHaveLength(0);
+  const started = f.codexCalls().filter((call: any) => call.method === "thread/start");
+  expect(started).toHaveLength(1);
+  expect(started[0].params.model).toBe(other);
+  const switchedPrompt = f.prompt(f.turns().at(-1));
+  expect(switchedPrompt).toContain("You are joining this conversation mid-thread");
+  expect(switchedPrompt).not.toContain("received an update outside your provider session");
+  expect(switchedPrompt).not.toContain("has not seen yet");
+  expect(count(switchedPrompt, "ORCHID_7Q")).toBe(1);
+  const secondCursor = f.task().resumeCursors.codex;
+  expect(secondCursor).toBeTruthy();
+  expect(secondCursor).not.toBe(firstCursor);
+  expect(f.handed().codex.model).toBe(other);
+
+  f.plan[f.chief.id] = { reply: "Still on the new model" };
+  await f.send("And now?");
+  await f.wait();
+  const resumed = f.turns().at(-1);
+  expect(resumed.resumedThread).toBe(secondCursor);
+  expect(f.prompt(resumed)).not.toContain("ORCHID_7Q");
+}, { codex: { FAKE_CODEX_TIERS: "1", FAKE_CODEX_THREAD_IDS: "distinct" } }), hostTimeout(90_000));
+
+it("drops only the broken Codex session after invalid_encrypted_content so the next turn starts fresh", () => fixture(async (f) => {
+  await warmUp(f);
+  const claudeCursor = f.task().resumeCursors.claude;
+  expect(claudeCursor).toBeTruthy();
+
+  await f.useModel("codex");
+  f.plan[f.chief.id] = { reply: "Got it." };
+  await f.send("Confirm you have the codename.");
+  await f.wait();
+  const brokenCodexCursor = f.task().resumeCursors.codex;
+  expect(brokenCodexCursor).toBeTruthy();
+
+  await f.setMode("invalid-encrypted-content", "codex");
+  f.plan[f.chief.id] = { reply: "Ignored" };
+  await f.send("What is the codename?");
+  await f.idle();
+
+  expect(f.codexCalls().filter((call: any) => call.method === "thread/resume")).toHaveLength(1);
+  expect(f.codexCalls().filter((call: any) => call.method === "thread/start")).toHaveLength(0);
+  expect(f.task().resumeCursors.codex).toBeUndefined();
+  expect(f.task().resumeCursors.claude).toBe(claudeCursor);
+  expect(f.handed().codex).toEqual({ ids: [] });
+
+  f.plan[f.chief.id] = { reply: "ORCHID_7Q" };
+  await f.send("Try once more.");
+  await f.wait();
+
+  expect(f.codexCalls().filter((call: any) => call.method === "thread/resume")).toHaveLength(0);
+  expect(f.codexCalls().filter((call: any) => call.method === "thread/start")).toHaveLength(1);
+  expect(count(f.prompt(f.turns().at(-1)), "ORCHID_7Q")).toBe(1);
+  expect(f.task().resumeCursors.codex).toBeTruthy();
+  expect(f.task().resumeCursors.codex).not.toBe(brokenCodexCursor);
+  expect(f.task().resumeCursors.claude).toBe(claudeCursor);
+}, { codex: { FAKE_CODEX_THREAD_IDS: "distinct" } }), hostTimeout(90_000));
+
 it("keeps today's fresh return on a Claude CLI that cannot refresh a resumed system prompt", () => fixture(async (f) => {
   await warmUp(f);
   f.plan[f.lead.id] = { reply: "OLD_CLI_RESULT", gateFile: f.gate("lead") };

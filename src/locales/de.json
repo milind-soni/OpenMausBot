@@ -1,4 +1,6 @@
 {
+  "native.voice.missing": "Diktat gestoppt. Aktiviere in den Einstellungen den erweiterten Modus. Wähle dann in den Spracheinstellungen eine andere Erkennung.",
+  "settings.voice.external": "{engine} (verknüpfter Ordner)",
   "grokMove.connector.title": "MausBot MCP",
   "chat.draftBlock.title": "Entwurf",
   "chat.draftBlock.edited": "Bearbeitet",
@@ -3439,6 +3441,9 @@
   "server.routines.card.scriptCadenceOnce": "einmal",
   "server.routines.card.scriptCadenceSchedule": "nach diesem Zeitplan",
   "server.routines.card.sessionContinues": "jede Ausführung setzt die Unterhaltung der vorherigen fort",
+  "server.routines.card.onEvent": "Wenn ein Ereignis eintrifft",
+  "server.routines.card.eventAction": "Bei jedem Ereignis läuft das Skript. Der Bot startet nur auf Anforderung des Skripts.",
+  "server.routines.card.savedAction": "die gespeicherte Automatisierung ausführen",
   "server.routines.card.onceContinues": "Wird einmal ausgeführt; jede Ausführung setzt die Unterhaltung der vorherigen fort.",
   "voice.everyReply": "Sprachnachricht zu jeder Antwort",
   "voice.everyReply.allHelp": "Jeder Bot schickt jede Antwort auch als Sprachnachricht. In den Einstellungen eines Bots kannst du das nur für ihn ein- oder ausschalten.",
@@ -5612,5 +5617,8 @@
   "hindsightOffer.title": "Gib deinen Bots ein Langzeitgedächtnis",
   "hindsightOffer.body": "Hindsight, unser Partner, merkt sich das Wichtige aus jedem Chat, damit deine Bots dort weitermachen, wo du aufgehört hast.",
   "hindsightOffer.setUp": "Einrichten",
-  "hostedMcp.partner": "Partner"
+  "hostedMcp.partner": "Partner",
+  "approval.action.allowTurn": "Für diese Anfrage erlauben",
+  "approval.action.allowTurnHint": "Dieses Werkzeug bis zum Ende des aktuellen Durchlaufs erlauben; es wird nichts gespeichert",
+  "server.approvals.turnAllowGrant": "die Berechtigung für diese Anfrage"
 }
