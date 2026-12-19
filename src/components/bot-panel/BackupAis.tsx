@@ -10,6 +10,7 @@ import type { Typeahead } from "@/lib/menu-keys";
 import { pickerPlacement, type PickerPlacement } from "@/lib/picker-placement";
 import { shortModelLabel } from "@/lib/model-friendly";
 import { useFavoriteModels } from "@/lib/favorite-models";
+import { useHiddenModels } from "@/lib/hidden-models";
 import { modelName, providerName, simpleModelMenu } from "@/lib/simple-model-menu";
 import { usePopoverDismiss } from "@/hooks/use-popover-dismiss";
 import { type Bot, type InstanceInfo } from "@/state/store";
@@ -50,7 +51,7 @@ function BackupChooser({ bot, current, exclude, onPick, label, title, buttonRef,
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState<string | null>(null);
-  useFavoriteModels();
+  useFavoriteModels(); const hidden = useHiddenModels();
   const [placement, setPlacement] = useState<PickerPlacement | null>(null);
   const ownRef = useRef<HTMLButtonElement>(null);
   const triggerRef = buttonRef ?? ownRef;
@@ -122,7 +123,7 @@ function BackupChooser({ bot, current, exclude, onPick, label, title, buttonRef,
     const built = simpleModelMenu({
       instances: state.instances, listed, selection: current ?? NO_SELECTION,
       bot: { name: bot.name, selection: bot.modelSelection }, query, expanded, probing: NOTHING_PROBED, loading, refreshing,
-      expandVariants: true,
+      expandVariants: true, hidden,
     });
     const main = state.instances.find((instance) => instance.instanceId === bot.modelSelection.instanceId);
     const groups = built.groups.map((group) => {

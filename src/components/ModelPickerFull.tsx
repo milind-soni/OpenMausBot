@@ -1,5 +1,6 @@
 import { Check, KeyRound, Plus, Search } from "lucide-react";
 import { FavoriteStar } from "./FavoriteStar";
+import { HideModelButton } from "./HideModelButton";
 import type { InstanceInfo } from "@/state/store";
 import { engineDisplayName, isClaudeAccount, SIGN_IN_FAMILY_LABEL, signInFamily, splitEngineRail, type SignInFamily } from "@/lib/engine-rail";
 import { modelOptionLabel } from "@/lib/model-label";
@@ -23,7 +24,7 @@ export function apiKeysLabel(instances: InstanceInfo[]): string {
 }
 
 export function ModelRow({ option, current, defaultId, botModel = false, instanceId, onPick }: {
-  option: ModelOption;
+  option: ModelOption & { nativeModel?: string };
   current: boolean;
   defaultId: string;
   botModel?: boolean;
@@ -47,7 +48,7 @@ export function ModelRow({ option, current, defaultId, botModel = false, instanc
       aria-label={blocked ? `${option.label} · ${reason}` : undefined}
       title={blocked ? reason : option.provider ? t("model.provider", { name: option.provider }) : undefined}
       onClick={onPick}
-      className={cn(MENU_ROW, star && "peer/row pe-8")}
+      className={cn(MENU_ROW, star && "peer/row pe-14")}
     >
       <span className="min-w-0 flex-1 truncate">{modelOptionLabel(option)}</span>
       {botModel && <span data-bot-model className="shrink-0 text-[12px] leading-4 text-ink-tertiary">{t("model.botModelTag")}</span>}
@@ -66,6 +67,7 @@ export function ModelRow({ option, current, defaultId, botModel = false, instanc
     <div className="group/model relative">
       {button}
       <FavoriteStar instanceId={instanceId} model={option.id} name={modelOptionLabel(option)} />
+      <HideModelButton instanceId={instanceId} model={option.nativeModel ?? option.id} name={modelOptionLabel(option)} current={current} />
     </div>
   );
 }
