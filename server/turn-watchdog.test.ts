@@ -638,6 +638,24 @@ describe("the stall handler", () => {
     return { context, settled, delegations };
   }
 
+  it.each([false, true])("releases only the stalled engine after interruption (replacement %s)", (replaced) => {
+    const { context } = load();
+    let release!: () => void;
+    context.setTimeout = (callback: () => void) => { release = callback; return {}; };
+    context.runningTurnEngines = new Map([["t1", "gateway"]]);
+    context.goalTurns = { hasUnboundDiscarded: () => false };
+    context.store.groupByThread = () => undefined;
+    context.store.bot = () => undefined;
+    context.groupSpeakers = new Map();
+    context.forgetTurnCheckpoint = () => {};
+    context.releaseTurnResources = () => {};
+    context.watchdog.options.onStall({ threadId: "t1", botId: "eli" }, 20 * 60_000, "silent");
+    expect(context.runningTurnEngines.get("t1")).toBe("gateway");
+    if (replaced) context.directTurnGenerationByThread.set("t1", "gen-2");
+    release();
+    expect(context.runningTurnEngines.has("t1")).toBe(replaced);
+  });
+
   it("tells a stalled turn's requester why it stopped and what it did", () => {
     const { context, settled, delegations } = load();
     context.watchdog.options.onStall({ threadId: "t1", botId: "eli" }, 20 * 60_000, "silent");

@@ -238,7 +238,7 @@ import { createHandoffTicks } from "./handoff-ticks.ts"; import { IDLE_HTTP_SERV
 import { personOf, promptWithReply, replyTargetIn, speakerOf, transcriptText, type PersonName, type ReplyTarget } from "./replies.ts";
 import type { DataContext } from "./data-context.ts";
 import { promptWithDataContext } from "../shared/data-context.ts";
-import { admit, engineAcceptsImageSteer, roomTurnHolds } from "./admission.ts";
+import { admit, engineAcceptsImageSteer as engineSteersImages, roomTurnHolds } from "./admission.ts";
 import {
   drainSteeredMessages,
   hasQueuedPersonMessage, hasQueuedSteeredMessages,
@@ -5001,6 +5001,7 @@ const watchdog = new TurnWatchdog({
         const remaining = group ? activeGroupSpeaker(group.id) : undefined;
         markGroupThreadUnreadAfterTurn(store, group.id, turn.threadId, remaining?.botId ?? null);
       }
+      runningTurnEngines.delete(turn.threadId);
       forgetTurnCheckpoint(turn.threadId, stalledResourceOwner?.generation);
       // A cleared UI busy flag must not strand this finished generation's computer claim.
       releaseTurnResources(stalledResourceOwner);
@@ -6092,10 +6093,6 @@ function continueComputerSelection(threadId: string, generation: string | undefi
 const runningTurnEngines = new Map<string, NonNullable<ReturnType<typeof registry.get>>>();
 function runningTurnInstance(bot: BotRecord | null | undefined, threadId: string): ReturnType<typeof registry.get> {
   return runningTurnEngines.get(threadId) ?? (bot ? registry.get(bot.modelSelection.instanceId) : null);
-}
-
-function engineSteersImages(instance: ReturnType<typeof registry.get> | undefined): boolean {
-  return engineAcceptsImageSteer(instance);
 }
 
 function providerTransitionForTurn(
@@ -8279,6 +8276,9 @@ async function beginTurn(
       if (!directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId)) {
         throw new DirectTurnSetupCancelled("turn stopped before dispatch");
       }
+      if (providerInstancesChanging.has(instance.instanceId) || registry.get(instance.instanceId) !== instance) {
+        throw Object.assign(new Error("this provider account is being updated — try again shortly"), { status: 409, code: "settling" });
+      }
       runningTurnEngines.set(threadId, instance); cloudSignIn.ran(threadId, instance.instanceId);
       // Re-decide from the soul actually sent, except on an unattended continuation wake, so a session started under an old soul never survives a soul change by laundering its record.
       const dispatchedConfig = sessionConfig(liveBot?.soul ?? bot.soul);
@@ -10005,8 +10005,8 @@ async function runClaimedGroupMemberTurn(
   await pendingCancelledProviderHandshakes.waitForClear(threadId);
   const heldBeforeDispatch = roomHeld(store.group(group.id), bot.id);
   if (
-    heldBeforeDispatch ||
-    isCancelled?.() ||
+    heldBeforeDispatch || isCancelled?.() ||
+    providerInstancesChanging.has(instance.instanceId) || registry.get(instance.instanceId) !== instance ||
     // This thread's own speaker: another thread's member claiming meanwhile moves the room-wide busyBotId, never this turn.
     groupSpeakers.get(threadId) !== roomSpeaker ||
     !store.roomActivities.of(bot.id, threadId).busy
