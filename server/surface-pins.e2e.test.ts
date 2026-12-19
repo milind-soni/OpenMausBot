@@ -185,6 +185,76 @@ describe("surface pin provenance against the real server", () => {
     await stop();
   });
 
+  it.each([
+    ["ask", "default"], ["auto", "auto"], ["full", "bypassPermissions"],
+  ] as const)("keeps native file access in the generated browser Surface section with %s permissions", async (approvalMode, permissionMode) => {
+    await start(true);
+    const { bot } = await apiOk("POST", "/api/bots", { name: "Native files bot" });
+    await apiOk("PATCH", `/api/bots/${bot.id}`, { computer: "browser", browserProfile: "guest" });
+    const { task } = await apiOk("POST", `/api/bots/${bot.id}/tasks`, { approvalMode: "ask" });
+    await apiOk("PATCH", `/api/bots/${bot.id}/tasks/${task.threadId}`, { surface: "browser" });
+    await stop();
+    editSavedBot(bot.id, saved => { saved.tasks.find((entry: any) => entry.threadId === task.threadId).approvalMode = approvalMode; });
+    await start(true);
+    resetTurn();
+    await apiOk("POST", `/api/bots/${bot.id}/messages`, { text: "Read the local repository with your existing file tools.", threadId: task.threadId });
+    const sent = await dump();
+    const servers = sent.mcpConfig.mcpServers;
+    expect(servers.browser).toBeDefined();
+    expect(servers.agents).toBeDefined();
+    expect(servers.computer).toBeUndefined();
+    expect(sent.argv[sent.argv.indexOf("--permission-mode") + 1]).toBe(permissionMode);
+    expect(sent.argv).not.toContain("--tools");
+    expect(savedTask(bot.id, task.threadId)).toMatchObject({ surface: "browser", surfaceSource: "user", approvalMode });
+    const exec = await fetch(base + "/api/internal/vm-exec", { method: "POST",
+      headers: { authorization: `Bearer ${servers.agents.env.OMB_COMMS_TOKEN}`, "content-type": "application/json" },
+      body: JSON.stringify({ command: "printf fixture" }) });
+    expect(exec.status).toBe(409);
+    expect(await exec.json()).toMatchObject({ code: "no_vm_for_turn" });
+    expect(existsSync(stateFile + ".exec")).toBe(false);
+    expect(sent.systemPrompt).toContain("your own shell and file tools still work for ordinary code and file tasks");
+    expect(sent.systemPrompt).toContain("when they can already access the requested files within their existing sandbox and permissions");
+    expect(sent.systemPrompt).toContain("a local path alone does not require switching computers");
+    expect(sent.systemPrompt).toContain("To use this computer's OpenMausBot desktop or file tools, switch it to This computer:");
+    expect(sent.systemPrompt).not.toContain("To use files on this computer, switch");
+    writeFileSync(finishFile, "finish");
+    await idle(bot.id, task.threadId);
+    expect(savedTask(bot.id, task.threadId)).toMatchObject({ surface: "browser", surfaceSource: "user", approvalMode });
+  });
+
+  it("keeps failed vm_exec host-file guidance within native permissions and the selected VM", async () => {
+    await start();
+    const { bot } = await apiOk("POST", "/api/bots", { name: "VM files bot" });
+    await apiOk("PATCH", `/api/bots/${bot.id}`, { computer: "vm", browser: false });
+    const { task } = await apiOk("POST", `/api/bots/${bot.id}/tasks`, { approvalMode: "ask" });
+    resetTurn();
+    await apiOk("POST", `/api/bots/${bot.id}/messages`, { text: "Read a file on the private desktop.", threadId: task.threadId });
+    const sent = await dump();
+    expect(mountedComputer(sent).args.some((arg: string) => arg.includes("container-mcp"))).toBe(true);
+    const command = process.platform === "win32" ? "type C:\\Users\\fixture\\notes.txt" : process.platform === "darwin" ? "cat /Users/fixture/notes.txt" : "cat /home/fixture/notes.txt";
+    for (const result of [
+      { exitCode: 0, stdout: "fixture", stderr: "", timedOut: false },
+      { exitCode: 124, stdout: "", stderr: "timeout", timedOut: true },
+      { exitCode: 1, stdout: "", stderr: "missing", timedOut: false },
+    ]) {
+      vmState({ execResult: result });
+      const response = await fetch(base + "/api/internal/vm-exec", { method: "POST",
+        headers: { authorization: `Bearer ${sent.mcpConfig.mcpServers.agents.env.OMB_COMMS_TOKEN}`, "content-type": "application/json" },
+        body: JSON.stringify({ command }) });
+      expect(response.status).toBe(200);
+      const body = await response.json() as any;
+      expect(body).toMatchObject(result);
+      expect(JSON.parse(readFileSync(stateFile + ".exec", "utf8")).command).toBe(command);
+      if (result.exitCode === 1) {
+        expect(body.note).toContain("vm_exec runs only inside this bot's Private desktop");
+        expect(body.note).toContain("when they can already access the requested files within their existing sandbox and permissions");
+        expect(body.note).toContain('call select_computer with surface "local", then end your turn');
+      } else expect(body).not.toHaveProperty("note");
+    }
+    writeFileSync(finishFile, "finish");
+    await idle(bot.id, task.threadId);
+  });
+
   it("still refuses to change a busy thread's surface", async () => {
     await start();
     const { bot } = await apiOk("POST", "/api/bots", { name: "Busy Pin Bot" });

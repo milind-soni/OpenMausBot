@@ -78,7 +78,7 @@ export class ComputerIdleTimer {
     } catch (error) {
       if (generation !== this.generation) return;
       this.failures += 1;
-      const retryInMs = Math.min(this.idleMs * 2 ** (this.failures - 1), Math.max(this.idleMs, MAX_RETRY_MS));
+      const retryInMs = Math.min(this.idleMs * 2 ** (this.failures - 1), MAX_RETRY_MS);
       this.onFailure?.(error, retryInMs);
       this.arm(retryInMs);
     }
