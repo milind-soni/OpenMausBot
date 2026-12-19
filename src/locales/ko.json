@@ -42,6 +42,7 @@
   "serverError.emailDraft.changed": "편집을 시작한 뒤 Gmail에서 이 임시보관 메일이 바뀌어 아무것도 저장하지 않았습니다. 카드에 최신 버전이 표시됩니다. 다시 편집하세요.",
   "serverError.emailDraft.sendChanged": "카드에 표시된 뒤 Gmail에서 이 임시보관 메일이 바뀌어 아무것도 보내지 않았습니다. 카드에 최신 버전이 표시됩니다. 확인하고 다시 시도하세요.",
   "serverError.emailDraft.unreadable": "Gmail이 이 임시보관 메일의 현재 내용을 알려주지 않아 아무것도 저장하지 않았습니다. 몇 분 후에 다시 시도하세요.",
+  "serverError.emailDraft.sendTooLarge": "초안이 너무 커서 여기서 확인할 수 없습니다. 아무것도 전송되지 않았습니다. ‘Gmail에서 열기’를 선택해 확인 후 보내세요.",
   "serverError.emailDraft.sendUnreadable": "Gmail이 이 임시보관 메일의 현재 내용을 알려주지 않아 아무것도 보내지 않았습니다. 몇 분 후에 다시 시도하세요.",
   "serverError.emailDraft.sendUnknown": "Gmail이 전송에 응답하지 않아 메일이 이미 보내졌을 수 있습니다. 다시 시도하기 전에 Gmail을 확인하세요.",
   "serverError.emailDraft.htmlUnsendable": "이 임시보관 메일은 본문이 HTML이라 카드에서 Gmail의 사본과 비교할 수 없습니다. 보내려면 Gmail에서 여세요.",
