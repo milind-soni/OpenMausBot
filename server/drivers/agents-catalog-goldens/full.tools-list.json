@@ -1592,12 +1592,22 @@
           },
           "aspect": {
             "type": "string",
+            "maxLength": 10,
+            "description": "Shape such as 1:1, 16:9, 3:4 or 21:9; the selected model takes its own list and refuses others with what it takes. Square when omitted."
+          },
+          "resolution": {
+            "type": "string",
+            "maxLength": 10,
+            "description": "Size tier such as 1K, 2K or 4K, for a model that offers tiers; leave it out otherwise."
+          },
+          "output_format": {
+            "type": "string",
             "enum": [
-              "1:1",
-              "16:9",
-              "9:16"
+              "png",
+              "jpeg",
+              "webp"
             ],
-            "description": "Shape; square when omitted."
+            "description": "File type, for a model that takes a choice; the model's default when omitted."
           },
           "format": {
             "type": "string",
@@ -1635,7 +1645,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Paths of up to 4 PNG, JPEG or WebP images to work from (a logo, a product, a character): in your working folder, or attached in this chat."
+            "description": "Paths of up to 10 PNG, JPEG or WebP images to work from (a logo, a product, a character): in your working folder, or attached in this chat."
           },
           "save_as": {
             "type": "string",

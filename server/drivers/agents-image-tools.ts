@@ -2,8 +2,9 @@ import type { ToolCallContext, ToolCallResult } from "./agents-call.ts";
 import type { Json } from "./agents-client.ts";
 
 /** Characters a prompt may take. Muse Image 2 has a 66K-token context on OpenRouter, and the gateways that front it
- * document caps from 4,000 to 200,000: 20,000 is PoYo's, and a stricter provider refuses what it cannot take. */
-export const IMAGE_PROMPT_MAX_CHARS = 20_000;
+ * document caps from 4,000 to 200,000 characters. 120,000 is about 30,000 tokens - half of Muse's context - for
+ * this deployment; a stricter provider refuses what it cannot take. */
+export const IMAGE_PROMPT_MAX_CHARS = 120_000;
 export const IMAGE_MAX_REFERENCES = 10;
 export const IMAGE_TOOL_NAMES: ReadonlySet<string> = new Set(["generate_image", "edit_image"]);
 
