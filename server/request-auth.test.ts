@@ -329,7 +329,8 @@ describe("scopes", () => {
       cwd: "/tmp", browser: true, recordBrowserSteps: true, xResearch: true, composio: true, connectorScopes: null,
       computer: "cloud", cloudBackend: "box", visibility: "admins", checkWork: null, memoryModel: null, cacheKeepWarm: null, maxThreads: 2,
     })).toBeNull();
-    expect(pairedDeviceBotPatchViolation({ computer: null })).toBeNull();
+    expect(pairedDeviceBotPatchViolation({ computer: null })).toBe("computer");
+    expect(pairedDeviceBotPatchViolation({ cloudBackend: ["vps"] })).toBe("cloudBackend");
     expect(pairedDeviceBotPatchViolation({ computer: "local" })).toBe("computer");
     expect(pairedDeviceBotPatchViolation({ browser: true, toolsOff: ["browser"] })).toBe("toolsOff");
     expect(pairedDeviceBotPatchViolation({ vpsAlias: "gamma" })).toBe("vpsAlias");

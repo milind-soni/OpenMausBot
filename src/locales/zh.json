@@ -1,4 +1,6 @@
 {
+  "native.voice.missing": "听写已停止。请在设置中开启高级模式，再到语音设置选择其他识别引擎。",
+  "settings.voice.external": "{engine}（已关联文件夹）",
   "chat.draftBlock.title": "草稿",
   "chat.draftBlock.edited": "已编辑",
   "chat.draftBlock.copy": "复制",

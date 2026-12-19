@@ -1007,6 +1007,8 @@ describe("PATCH /api/bots/:id from the owner's paired phone", () => {
 
     expect((await patch(bot.id, { computer: "cloud" }, phone)).status).toBe(200);
     expect(store.bot(bot.id)?.computer).toBe("cloud");
+    expect((await patch(bot.id, { computer: null }, phone)).status).toBe(403);
+    expect((await patch(bot.id, { cloudBackend: ["vps"] }, phone)).status).toBe(403);
     const refused = await patch(bot.id, { computer: "local" }, phone);
     expect(refused).toMatchObject({ status: 403, body: { error: "Set on the computer: a bot's \"computer\"." } });
     expect(store.bot(bot.id)?.computer).toBe("cloud");

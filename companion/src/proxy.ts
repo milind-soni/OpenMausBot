@@ -74,7 +74,7 @@ const UPDATE_APP = { error: "update_app" } as const;
 const PAIRING_SESSION_PATHS = new Set(["POST /api/pair", "GET /api/health"]);
 
 /** Requests whose body carries a provider key or an engine server's token. */
-const KEY_CARRYING = /^(?:PUT \/api\/config|POST \/api\/keys\/test|POST \/api\/instances\/(?:openai-compat|claude-endpoint|codex-endpoint)|PATCH \/api\/instances\/[\w.-]+\/(?:claude|codex)-endpoint)$/;
+const KEY_CARRYING = /^(?:POST \/api\/github\/sign-in\/token|POST \/api\/webhooks(?:\/[\w-]+\/rotate)?|PUT \/api\/config|POST \/api\/keys\/test|POST \/api\/instances\/(?:openai-compat|claude-endpoint|codex-endpoint)|PATCH \/api\/instances\/[\w.-]+\/(?:claude|codex)-endpoint)$/;
 
 /** Requests whose body can carry a Vault secret's value or a login's password. */
 const VAULT_VALUE_CARRYING = /^(?:POST \/api\/vault\/secrets|PATCH \/api\/vault\/secrets\/[^/]+|POST \/api\/logins|PATCH \/api\/logins\/[^/]+)$/;
