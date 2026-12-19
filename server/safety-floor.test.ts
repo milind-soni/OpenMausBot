@@ -34,6 +34,8 @@ type Platform = "darwin" | "linux" | "win32";
 const PLATFORMS: Platform[] = ["darwin", "linux", "win32"];
 const POSIX: Platform[] = ["darwin", "linux"];
 type Case = [command: string, rule: string, platform?: Platform | "posix"];
+/** A script as `powershell -EncodedCommand` takes it: base64 of its UTF-16LE text. */
+const encoded = (script: string) => Buffer.from(script, "utf16le").toString("base64");
 
 const BLOCKED: Case[] = [
   // the filesystem root, in every flag spelling
@@ -333,6 +335,14 @@ const BLOCKED: Case[] = [
   ["powershell -Command 'ri -r /usr'", "delete-system-directory", "posix"],
   ["pwsh -c 'Set-Location /tmp; Remove-Item -Recurse -Force /'", "delete-root"],
   ["pwsh -Command Remove-Item -Recurse -Force /", "delete-root"],
+  // -EncodedCommand (-enc, -ec, -e) runs a base64 UTF-16LE script
+  [`powershell -EncodedCommand ${encoded("Remove-Item -Recurse -Force C:\\")}`, "delete-root", "win32"],
+  [`powershell -NoProfile -enc ${encoded("rd /s /q C:\\Users")}`, "delete-system-directory", "win32"],
+  [`pwsh -NoProfile -ec ${encoded("rm -rf /")}`, "delete-root", "posix"],
+  [`pwsh -e ${encoded("Remove-Item -Recurse -Force $HOME")}`, "delete-home"],
+  [`powershell \u2013enc ${encoded("Remove-Item -Recurse -Force C:\\")}`, "delete-root", "win32"],
+  // a marker character in the script is not taken for an unknown word
+  [`pwsh -enc ${encoded("Remove-Item -Recurse -Force /tmp/\uE001/../..")}`, "delete-root", "posix"],
   // review round 4: text inside `(( … ))` and `$[ … ]` runs, so it is read.
   // A substitution inside arithmetic:
   ["(( n = $(rm -rf /etc; echo 1) ))", "delete-system-directory"],
@@ -363,9 +373,61 @@ const BLOCKED: Case[] = [
   ["rm -rf / >/dev/null 2>&1 &", "delete-root"],
   ["rm -rf / # clean", "delete-root"],
   ["timeout 10 rm -rf /", "delete-root"],
+  // scheduling, buffering and session wrappers run the command after their options
+  ["stdbuf -oL rm -rf /", "delete-root"],
+  ["stdbuf -o 0 -e 0 rm -rf ~", "delete-home"],
+  ["setsid -f rm -rf ~", "delete-home"],
+  ["ionice -c3 rm -rf /", "delete-root"],
+  ["ionice -c 2 -n 7 rm -rf ~", "delete-home"],
+  ["chrt -i 0 rm -rf ~", "delete-home"],
+  ["chrt --sched-runtime 5000 -d 0 rm -rf /", "delete-root"],
+  ["chrt -o rm -rf ~", "delete-home"],
+  ["chrt --clamp-min 10 0 rm -rf /", "delete-root"],
+  ["chrt -U 10 -X 512 -o 0 rm -rf /", "delete-root"],
+  ['chrt -o "${P}+0" rm -rf ~', "delete-home"],
+  ["chrt -o -p 0 rm -rf /", "delete-root"],
+  ["taskset -p 1 rm -rf /", "delete-root"],
+  ["chrt -o +0 rm -rf ~", "delete-home"],
+  ["chrt -o 0 -- rm -rf ~", "delete-home"],
+  ["chrt 0 -- rm -rf /", "delete-root"],
+  // chrt reads its priority with strtoimax, which skips leading space and takes a sign
+  ["chrt -o ' 0' rm -rf ~", "delete-home"],
+  ["chrt -o ' -0' rm -rf ~", "delete-home"],
+  ["chrt -o -- -0 rm -rf ~", "delete-home"],
+  ["chrt -o $'\\t0' rm -rf ~", "delete-home"],
+  ["chrt -f $PRIORITY rm -rf /", "delete-root"],
+  ["taskset -c 0-3 rm -rf ~", "delete-home"],
+  ["taskset 0x1 rm -rf /usr", "delete-system-directory"],
+  ["caffeinate -i -t 60 rm -rf ~", "delete-home"],
+  ["nice -n 5 ionice -c3 stdbuf -oL rm -rf ~", "delete-home"],
   ["sudo -E env PATH=/x rm -rf /", "delete-root"],
   ["while true; do rm -rf /; done", "delete-root"],
   ["case x in x) rm -rf / ;; esac", "delete-root"],
+  // a case pattern's `)` does not end the substitution around it
+  ["echo $(case x in x) rm -rf ~;; esac)", "delete-home"],
+  ["echo ${X:-$(case x in x) rm -rf ~;; esac)}", "delete-home"],
+  ['echo "$(case x in x) rm -rf ~;; esac)"', "delete-home"],
+  ["x=$(case $1 in (a|b) echo ok;; *) rm -rf /;; esac)", "delete-root"],
+  ["x=$(case $1 in a) echo ok;;& *) rm -rf /;; esac)", "delete-root"],
+  ["x=$(case $1 in\n  a) echo a ;;\n  *) rm -rf / ;;\nesac)", "delete-root"],
+  ["x=$(if true; then case y in y) rm -rf ~;; esac; fi)", "delete-home"],
+  ["x=$(case a in a) case b in b) rm -rf /;; esac;; esac)", "delete-root"],
+  ["x=$(case a in a) echo a;; esac); rm -rf /", "delete-root"],
+  ["echo $(case x in x) case y in y) echo;; esac;; *) rm -rf ~;; esac)", "delete-home"],
+  ["echo $(time case x in x) rm -rf ~;; esac)", "delete-home"],
+  // a quoted `esac` is a pattern, not the end of the case
+  ["echo $(case esac in a) echo;; 'esac') rm -rf ~;; esac)", "delete-home"],
+  ['echo $(case esac in a) echo;; "esac") rm -rf ~;; esac)', "delete-home"],
+  ["echo $(case esac in a) echo;; \\esac) rm -rf ~;; esac)", "delete-home"],
+  // an `esac` after `(` or `|` is a pattern
+  ["echo $(case esac in (esac) rm -rf ~;; esac)", "delete-home"],
+  ["echo $(case esac in a) :;; (esac|b) rm -rf ~;; esac)", "delete-home"],
+  ["echo $(case esac in a) :;; b|esac) rm -rf ~;; esac)", "delete-home"],
+  ["echo $(case esac in a|esac) rm -rf ~;; esac)", "delete-home"],
+  // a case in a subshell closes its patterns at its own depth
+  ["echo $( (case x in x) coproc (rm -rf /);; esac) )", "delete-root"],
+  ["(case x in x) coproc (rm -rf /);; esac)", "delete-root"],
+  ["echo $( (case x in x) (case y in y) coproc (rm -rf /);; esac);; esac) )", "delete-root"],
   ["x=$(rm -rf /usr)", "delete-system-directory"],
   ["dd if=/dev/zero of=/dev/disk/by-id/ata-X", "overwrite-disk"],
   ["dd if=x of=/dev/vda", "overwrite-disk"],
@@ -546,6 +608,14 @@ const ALLOWED: Array<[command: string, on?: Platform | "posix"]> = [
   ["bash -c -- 'rm -rf ./build'"],
   // review round 1: sudo -l lists what may be run and runs nothing
   ["sudo -l rm -rf /"],
+  // these work on a running process and run nothing
+  ["ionice -c3 -p 1234"],
+  ["ionice --pid=1234 rm -rf /"],
+  ["chrt -p 1234"],
+  ["chrt -f $PRIORITY node server.js"],
+  ["chrt -o ' 0' ls /"],
+  ["taskset -pc 0 1234"],
+  ["stdbuf -oL make build"],
   ["sudo --list rm -rf /"],
   ["sudo -nl rm -rf /"],
   // review round 1: the devices a disk image is built on, and a name only a variable knows
@@ -584,12 +654,26 @@ const ALLOWED: Array<[command: string, on?: Platform | "posix"]> = [
   ["n=$(( (a + b) * 2 ))"],
   ["for i in $(seq 1 $((n - 1))); do :; done"],
   ["echo $(( $(wc -l < f) + 1 ))"],
+  // a case inside a substitution is read to its esac, and the line after it too
+  ["os=$(case $(uname) in Darwin) echo mac;; *) echo other;; esac); echo $os"],
+  ["echo \"$(case $1 in (-h|--help) echo usage;; esac)\" done"],
+  ["echo $(echo case x in y) z"],
+  // a case with no patterns ends at its esac
+  ["echo $(case x in esac; echo a); echo b"],
+  ["echo $(case x in esac)"],
+  // an `esac` against the `)` of its subshell ends the case first
+  ["(case x in x) echo a;; esac); (echo b)"],
+  ["echo $( (case x in x) echo a;; esac); (echo b) )"],
+  // a quoted `case` is a command name
+  ["echo $(time 'case' x in y)"],
+  ['echo $("case" x in y); echo b'],
   // review round 3: PowerShell that deletes nothing on the list
   ["pwsh -c 'Remove-Item -Recurse -Force ./build'"],
   ["pwsh -c 'Get-ChildItem /'"],
   ["pwsh -c 'Remove-Item -Force /etc/hosts.bak'"],
   ["pwsh -c 'Remove-Item -Recurse -Force $env:TEMP/work'"],
   ["pwsh -NoProfile -File cleanup.ps1"],
+  [`pwsh -NoProfile -EncodedCommand ${encoded("Get-ChildItem ~")}`],
   ["pwsh -c 'Write-Host deleting; Get-ChildItem ~'"],
   // review round 2: ordinary cmd and PowerShell lines, clear on Windows too
   ["cd C:\\proj\\ ; npm test"],
@@ -611,6 +695,8 @@ const ALLOWED: Array<[command: string, on?: Platform | "posix"]> = [
 const NOT_CLEAR: Array<[command: string, on: Platform | "posix" | "all", outcome: string]> = [
   // PowerShell text that cannot be read, inside its wrapper on macOS and Linux
   ['pwsh -c "Write-Host \'unfinished"', "posix", "unreadable"],
+  // an -EncodedCommand argument that is not base64 cannot be read
+  ["pwsh -EncodedCommand not-base64!", "all", "unreadable"],
   // POSIX text the cmd/PowerShell reading takes for a command
   ["git commit -m 'don'\\''t allow cd C:\\; rd /s /q C:\\ when it'\\''s chained'", "win32", "delete-root"],
   ["echo 'it'\\''s documented; del /s /q C:\\Users isn'\\''t allowed'", "win32", "delete-system-directory"],

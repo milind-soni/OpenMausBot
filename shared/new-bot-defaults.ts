@@ -1,7 +1,7 @@
-import type { ConnectorToolGrant, WireBot } from "./wire";
-import type { PhoneApps } from "./phone-apps";
-import type { RoutineInput } from "./routines";
-import type { ToolScope } from "./tool-scope";
+import type { ConnectorToolGrant, WireBot } from "./wire.ts";
+import type { PhoneApps } from "./phone-apps.ts";
+import type { RoutineInput } from "./routines.ts";
+import type { ToolScope } from "./tool-scope.ts";
 
 /** Data shared by the default template and an individual creation draft. */
 export type BotDefaultsProfile = Partial<Pick<WireBot,
@@ -38,4 +38,8 @@ export interface NewBotDefaults {
   memory: Record<string, string>;
   skills: BotSkillTemplate[];
   routines: BotRoutineTemplate[];
+}
+
+export function templateModel(selection: NonNullable<WireBot["modelSelection"]>) {
+  return selection.effort === "persistent" ? { instanceId: selection.instanceId, model: selection.model } : selection;
 }

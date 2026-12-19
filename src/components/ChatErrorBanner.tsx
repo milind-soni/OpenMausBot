@@ -6,8 +6,8 @@ import { plainErrorLine } from "@/lib/plain-error";
 import type { AppState } from "@/state/store";
 import { useTeamPeople } from "@/state/team-people";
 
-export function ChatNotice({ notice }: { notice: AppState["notice"] }) {
-  if (!notice) return null;
+export function ChatNotice({ notice, threadId }: { notice: AppState["notice"]; threadId?: string }) {
+  if (!notice || (threadId !== undefined && notice.threadId !== undefined && notice.threadId !== threadId)) return null;
   return (
     <div className="w-full px-5">
       <div role="status" className="mb-2 rounded-lg border border-hairline/40 bg-panel px-3 py-2 text-[13px] text-ink-secondary">

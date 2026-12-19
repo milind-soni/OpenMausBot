@@ -58,6 +58,8 @@ it("Remove from list shows only where the Admin says so and the app can; a Cloud
   expect(offline.retry.mock.calls.length).toBe(looks + 1);
   // Only the press says so: the looks (opening, focus, back online) never clear the wait for the next sign-in code.
   expect(offline.retry.mock.calls.map((call: unknown[]) => call[0] === true)).toEqual([...Array(looks).fill(false), true]);
+  // The window coming to the front says so (a new ask of the person's); the look as it opens and back online do not.
+  expect(offline.retry.mock.calls.slice(0, looks).map((call: unknown[]) => call[0] ?? null)).toEqual([null, "focus", null]);
 });
 
 it("a checkout that wasn't finished continues where this app keeps its page, else on the Cloud page", async () => {
