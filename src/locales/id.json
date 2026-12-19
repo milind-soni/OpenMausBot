@@ -14457,5 +14457,20 @@
   "point.chat.failed": "Tidak dapat mengirim. Coba lagi.",
   "point.chat.add": "Tambah",
   "point.chat.addHint": "Tahan ⌃⌥ dan tunjuk sesuatu untuk menambahkannya di sini.",
-  "native.menu.pointAt": "Tunjuk sesuatu"
+  "native.menu.pointAt": "Tunjuk sesuatu",
+  "settings.externalMemory.hindsight.needsKey": "Tambahkan kunci Hindsight Anda di bawah untuk menyalakannya.",
+  "serverError.emailDraft.sendTooLarge": "Draf ini terlalu besar untuk diperiksa di sini. Tidak ada yang terkirim. Pilih “Buka di Gmail” untuk memeriksa dan mengirimnya.",
+  "hindsightOffer.title": "Beri bot Anda memori jangka panjang",
+  "keys.hindsight.label": "Kunci Hindsight",
+  "voice.microphone.fishUnsupported": "Panggilan Fish Audio belum bisa memakai mikrofon pilihan. Atur mikrofon ke Bawaan sistem di Pengaturan, lalu coba lagi.",
+  "approval.action.allowTurnHint": "Izinkan alat ini sampai giliran saat ini selesai; tidak ada yang disimpan",
+  "settings.externalMemory.hindsight.on": "Aktif untuk setiap bot.",
+  "settings.externalMemory.hindsight.line": "Memori jangka panjang untuk setiap bot. Bot melihatnya sebelum membalas dan menambahkan setiap percakapan ke dalamnya.",
+  "hindsightOffer.setUp": "Siapkan",
+  "settings.externalMemory.group": "Memori eksternal",
+  "keys.purpose.hindsight": "Kunci API Hindsight Cloud Anda",
+  "settings.externalMemory.hindsight.switch": "Gunakan memori Hindsight",
+  "approval.action.allowTurn": "Izinkan untuk permintaan ini",
+  "hindsightOffer.body": "Hindsight, mitra kami, mengingat hal penting dari setiap obrolan agar bot Anda melanjutkan dari tempat Anda berhenti.",
+  "settings.externalMemory.hindsight.rejected": "Hindsight tidak menerima kunci ini. Tambahkan kunci baru di bawah."
 }

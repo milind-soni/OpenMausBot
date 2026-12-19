@@ -13840,5 +13840,20 @@
   "point.recording.step.pointHere": "Indicato qui",
   "native.point.stopRecording": "Interrompi",
   "point.chip.area": "Un'area",
-  "native.menu.pointAt": "Indica qualcosa"
+  "native.menu.pointAt": "Indica qualcosa",
+  "settings.externalMemory.hindsight.needsKey": "Aggiungi qui sotto la tua chiave Hindsight per attivarla.",
+  "serverError.emailDraft.sendTooLarge": "La bozza è troppo grande per essere verificata qui. Non è stato inviato nulla. Seleziona «Apri in Gmail» per controllarla e inviarla.",
+  "hindsightOffer.title": "Dai ai tuoi bot una memoria a lungo termine",
+  "keys.hindsight.label": "Chiave Hindsight",
+  "voice.microphone.fishUnsupported": "Le chiamate Fish Audio non possono ancora usare un microfono scelto. Imposta il microfono su Predefinito di sistema nelle Impostazioni, poi riprova.",
+  "approval.action.allowTurnHint": "Consente questo strumento fino al termine del turno corrente; non viene salvato nulla",
+  "settings.externalMemory.hindsight.on": "Attiva per ogni bot.",
+  "settings.externalMemory.hindsight.line": "Memoria a lungo termine per ogni bot. I bot la consultano prima di rispondere e vi aggiungono ogni conversazione.",
+  "hindsightOffer.setUp": "Configura",
+  "settings.externalMemory.group": "Memoria esterna",
+  "keys.purpose.hindsight": "La tua chiave API di Hindsight Cloud",
+  "settings.externalMemory.hindsight.switch": "Usa la memoria di Hindsight",
+  "approval.action.allowTurn": "Consenti per questa richiesta",
+  "hindsightOffer.body": "Hindsight, nostro partner, ricorda ciò che conta di ogni chat, così i tuoi bot riprendono da dove avevi lasciato.",
+  "settings.externalMemory.hindsight.rejected": "Hindsight non ha accettato questa chiave. Aggiungine una nuova qui sotto."
 }

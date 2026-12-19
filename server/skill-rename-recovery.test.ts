@@ -69,6 +69,29 @@ describe("durable skill rename recovery", () => {
     expect(patch).toHaveBeenCalledTimes(3);
   });
 
+  it("waits for a readable bot roster instead of replaying against an empty one", () => {
+    const f = fixture();
+    interruptRename(f, false);
+    const patch = vi.fn();
+    expect(recoverLibrarySkillRename({ root: f.root, dataDir: f.args.dataDir, bots: [], botsLoaded: false, patchAssigned: patch })).toEqual({ recovered: false });
+    expect(patch).not.toHaveBeenCalled();
+    expect(skillRenameRecoveryPending(f.root), "the record is kept for a later start").toBe(true);
+    expect(recoverLibrarySkillRename({ ...f.args, botsLoaded: true, patchAssigned: (id, names) => {
+      f.bots.find((bot) => bot.id === id)!.assignedSkills = names;
+    } })).toEqual({ recovered: true });
+    expect(f.bots.map((bot) => bot.assignedSkills)).toEqual([["old-name"], ["old-name"]]);
+  });
+
+  it("a rename retry waits for a readable bot roster and keeps the pending recovery", () => {
+    const f = fixture();
+    interruptRename(f, false);
+    const patch = vi.fn();
+    expect(renameLibrarySkill({ ...f.args, bots: [], botsLoaded: false, patchAssigned: patch }))
+      .toEqual({ error: expect.stringContaining("bot roster could not be read") });
+    expect(patch).not.toHaveBeenCalled();
+    expect(skillRenameRecoveryPending(f.root), "the record is kept for a later start").toBe(true);
+  });
+
   it("persists assignments even when a failed save already changed memory", () => {
     const f = fixture();
     interruptRename(f, false);

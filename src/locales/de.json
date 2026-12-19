@@ -5616,5 +5616,22 @@
   "native.point.stopRecording": "Stopp",
   "point.chip.area": "Ein Bereich",
   "handoff.captchaWarning": "Wenn die Website den Zugriff sperrt, versuche es nicht erneut. Auch andere Geräte in diesem Netzwerk können betroffen sein.",
-  "native.menu.pointAt": "Auf etwas zeigen"
+  "native.menu.pointAt": "Auf etwas zeigen",
+  "settings.externalMemory.hindsight.needsKey": "Füge unten deinen Hindsight-Schlüssel hinzu, um es einzuschalten.",
+  "server.approvals.turnAllowGrant": "die Berechtigung für diese Anfrage",
+  "serverError.emailDraft.sendTooLarge": "Dieser Entwurf ist zu groß, um ihn hier zu prüfen. Es wurde nichts gesendet. Wähle „In Gmail öffnen“, um ihn zu prüfen und zu senden.",
+  "hindsightOffer.title": "Gib deinen Bots ein Langzeitgedächtnis",
+  "keys.purpose.hindsight": "Dein Hindsight-Cloud-API-Schlüssel",
+  "keys.hindsight.label": "Hindsight-Schlüssel",
+  "settings.externalMemory.hindsight.switch": "Hindsight-Gedächtnis verwenden",
+  "voice.microphone.fishUnsupported": "Fish-Audio-Anrufe können noch kein gewähltes Mikrofon nutzen. Stelle das Mikrofon in den Einstellungen auf Systemstandard und versuche es dann erneut.",
+  "approval.action.allowTurnHint": "Dieses Werkzeug bis zum Ende des aktuellen Durchlaufs erlauben; es wird nichts gespeichert",
+  "settings.externalMemory.hindsight.on": "Für jeden Bot an.",
+  "approval.action.allowTurn": "Für diese Anfrage erlauben",
+  "hostedMcp.partner": "Partner",
+  "settings.externalMemory.hindsight.line": "Langzeitgedächtnis für jeden Bot. Bots schauen vor jeder Antwort hinein und fügen jedes Gespräch hinzu.",
+  "hindsightOffer.setUp": "Einrichten",
+  "hindsightOffer.body": "Hindsight, unser Partner, merkt sich das Wichtige aus jedem Chat, damit deine Bots dort weitermachen, wo du aufgehört hast.",
+  "settings.externalMemory.group": "Externes Gedächtnis",
+  "settings.externalMemory.hindsight.rejected": "Hindsight hat diesen Schlüssel nicht angenommen. Füge unten einen neuen hinzu."
 }

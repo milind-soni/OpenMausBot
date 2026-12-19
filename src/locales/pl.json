@@ -8355,5 +8355,20 @@
   "native.point.stopRecording": "Zatrzymaj",
   "point.chip.area": "Obszar",
   "handoff.captchaWarning": "Jeśli witryna zablokuje dostęp, nie próbuj ponownie. Blokada może też dotyczyć innych urządzeń w tej sieci.",
-  "native.menu.pointAt": "Wskaż coś"
+  "native.menu.pointAt": "Wskaż coś",
+  "settings.externalMemory.hindsight.needsKey": "Dodaj poniżej swój klucz Hindsight, aby ją włączyć.",
+  "serverError.emailDraft.sendTooLarge": "Ta wersja robocza jest za duża, aby ją tutaj sprawdzić. Nic nie wysłano. Wybierz „Otwórz w Gmailu”, aby ją sprawdzić i wysłać.",
+  "hindsightOffer.title": "Daj swoim botom pamięć długotrwałą",
+  "keys.purpose.hindsight": "Twój klucz API Hindsight Cloud",
+  "keys.hindsight.label": "Klucz Hindsight",
+  "settings.externalMemory.hindsight.switch": "Używaj pamięci Hindsight",
+  "voice.microphone.fishUnsupported": "Rozmowy Fish Audio nie mogą jeszcze używać wybranego mikrofonu. Ustaw mikrofon na Domyślny systemu w Ustawieniach i spróbuj ponownie.",
+  "approval.action.allowTurnHint": "Zezwalaj na to narzędzie do końca bieżącej tury; nic nie jest zapisywane",
+  "settings.externalMemory.hindsight.on": "Włączona dla każdego bota.",
+  "approval.action.allowTurn": "Zezwól dla tego żądania",
+  "settings.externalMemory.hindsight.line": "Pamięć długotrwała dla każdego bota. Boty zaglądają do niej przed odpowiedzią i dodają do niej każdą rozmowę.",
+  "hindsightOffer.setUp": "Skonfiguruj",
+  "hindsightOffer.body": "Hindsight, nasz partner, zapamiętuje to, co ważne z każdego czatu, więc Twoje boty zaczynają tam, gdzie skończyłeś.",
+  "settings.externalMemory.group": "Pamięć zewnętrzna",
+  "settings.externalMemory.hindsight.rejected": "Hindsight nie przyjął tego klucza. Dodaj poniżej nowy."
 }

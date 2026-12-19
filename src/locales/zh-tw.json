@@ -14448,5 +14448,20 @@
   "native.cloud.copy.cutShort": "複製完成前應用程式已關閉。請重新執行複製作業，以完成剩餘項目的複製。",
   "native.cloud.copy.otherCloud": "已登入另一個帳號，因此複製已停止。",
   "point.chip.area": "一個區域",
-  "native.menu.pointAt": "指向某處"
+  "native.menu.pointAt": "指向某處",
+  "settings.externalMemory.hindsight.needsKey": "在下方加入你的 Hindsight 金鑰即可開啟。",
+  "serverError.emailDraft.sendTooLarge": "這封草稿太大，無法在這裡核對。郵件尚未寄出。請選擇「在 Gmail 中開啟」核對並寄出。",
+  "hindsightOffer.title": "讓你的機器人擁有長期記憶",
+  "keys.hindsight.label": "Hindsight 金鑰",
+  "voice.microphone.fishUnsupported": "Fish Audio 通話暫時無法使用所選的麥克風。請在設定中把麥克風設為系統預設，然後再試一次。",
+  "approval.action.allowTurnHint": "僅在目前輪次結束前允許此工具；不會儲存",
+  "settings.externalMemory.hindsight.on": "已為所有機器人開啟。",
+  "settings.externalMemory.hindsight.line": "為每個機器人提供長期記憶。機器人在回覆前會查閱它，並把每次對話加進去。",
+  "hindsightOffer.setUp": "設定",
+  "settings.externalMemory.group": "外部記憶",
+  "keys.purpose.hindsight": "你的 Hindsight Cloud API 金鑰",
+  "settings.externalMemory.hindsight.switch": "使用 Hindsight 記憶",
+  "approval.action.allowTurn": "本次請求允許",
+  "hindsightOffer.body": "我們的合作夥伴 Hindsight 會記住每次聊天中的重點，讓你的機器人從上次停下的地方繼續。",
+  "settings.externalMemory.hindsight.rejected": "Hindsight 沒有接受這個金鑰。請在下方加入新的金鑰。"
 }

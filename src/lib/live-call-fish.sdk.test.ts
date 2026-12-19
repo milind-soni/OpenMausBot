@@ -176,6 +176,26 @@ describe("a Fish Audio session on the chosen microphone", () => {
     expect(sdk.setMicMuted).not.toHaveBeenCalledWith(false);
   });
 
+  it("applies a mute pressed during the final SDK handoff before detaching the watcher", async () => {
+    chooseMicrophone("usb-mic");
+    let muted = false;
+    const listeners = new Set<(value: boolean) => void>();
+    let complete!: () => void;
+    sdk.setMicMuted.mockImplementationOnce(() => new Promise<void>(resolve => { complete = resolve; }));
+    const starting = begin(callbacks(), { muted: () => muted, watchMuted: listener => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    } });
+    await vi.waitFor(() => expect(sdk.setMicMuted).toHaveBeenCalledWith(false));
+    muted = true;
+    for (const change of listeners) change(true);
+    expect(track.enabled).toBe(false);
+    complete();
+    await starting;
+    expect(sdk.setMicMuted).toHaveBeenLastCalledWith(true);
+    expect(listeners.size).toBe(0);
+  });
+
   it("does not unmute the session after a hang-up while the microphone is being handed over", async () => {
     chooseMicrophone("usb-mic");
     const hangUp = new AbortController();

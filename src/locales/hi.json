@@ -4948,5 +4948,21 @@
   "native.point.stopRecording": "रोकें",
   "point.chip.area": "एक हिस्सा",
   "handoff.captchaWarning": "अगर साइट ऐक्सेस रोक देती है, तो दोबारा कोशिश न करें। इस नेटवर्क के दूसरे डिवाइस भी प्रभावित हो सकते हैं।",
-  "native.menu.pointAt": "किसी चीज़ की ओर इशारा करें"
+  "native.menu.pointAt": "किसी चीज़ की ओर इशारा करें",
+  "settings.externalMemory.hindsight.needsKey": "इसे चालू करने के लिए नीचे अपनी Hindsight key जोड़ें।",
+  "serverError.emailDraft.sendTooLarge": "यह ड्राफ़्ट यहाँ जाँचने के लिए बहुत बड़ा है। कुछ नहीं भेजा गया। इसे जाँचने और भेजने के लिए “Gmail में खोलें” चुनें।",
+  "hindsightOffer.title": "अपने बॉट्स को लंबे समय की मेमोरी दें",
+  "keys.purpose.hindsight": "आपकी Hindsight Cloud API key",
+  "keys.hindsight.label": "Hindsight key",
+  "settings.externalMemory.hindsight.switch": "Hindsight मेमोरी इस्तेमाल करें",
+  "voice.microphone.fishUnsupported": "Fish Audio कॉल अभी चुना गया माइक्रोफ़ोन इस्तेमाल नहीं कर सकते। सेटिंग्स में माइक्रोफ़ोन को सिस्टम डिफ़ॉल्ट पर रखें, फिर दोबारा कोशिश करें।",
+  "approval.action.allowTurnHint": "मौजूदा टर्न पूरा होने तक इस टूल को अनुमति दें; कुछ भी सेव नहीं होगा",
+  "settings.externalMemory.hindsight.on": "हर बॉट के लिए चालू।",
+  "approval.action.allowTurn": "इस अनुरोध के लिए अनुमति दें",
+  "hostedMcp.partner": "पार्टनर",
+  "settings.externalMemory.hindsight.line": "हर बॉट के लिए लंबे समय की मेमोरी। बॉट जवाब देने से पहले इसमें देखते हैं और हर बातचीत इसमें जोड़ते हैं।",
+  "hindsightOffer.setUp": "सेट अप करें",
+  "hindsightOffer.body": "हमारा पार्टनर Hindsight हर चैट की ज़रूरी बातें याद रखता है, ताकि आपके बॉट वहीं से आगे बढ़ें जहाँ आपने छोड़ा था।",
+  "settings.externalMemory.group": "बाहरी मेमोरी",
+  "settings.externalMemory.hindsight.rejected": "Hindsight ने यह key स्वीकार नहीं की। नीचे नई key जोड़ें।"
 }

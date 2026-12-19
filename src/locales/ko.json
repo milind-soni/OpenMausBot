@@ -8873,5 +8873,20 @@
   "native.point.stopRecording": "중지",
   "point.chip.area": "영역",
   "handoff.captchaWarning": "사이트에서 접근을 차단하면 다시 시도하지 마세요. 이 네트워크의 다른 기기도 영향을 받을 수 있습니다.",
-  "native.menu.pointAt": "무언가 가리키기"
+  "native.menu.pointAt": "무언가 가리키기",
+  "settings.externalMemory.hindsight.needsKey": "켜려면 아래에 Hindsight 키를 추가하세요.",
+  "serverError.emailDraft.sendTooLarge": "초안이 너무 커서 여기서 확인할 수 없습니다. 아무것도 전송되지 않았습니다. ‘Gmail에서 열기’를 선택해 확인 후 보내세요.",
+  "hindsightOffer.title": "봇에게 장기 메모리를 주세요",
+  "keys.purpose.hindsight": "Hindsight Cloud API 키",
+  "keys.hindsight.label": "Hindsight 키",
+  "settings.externalMemory.hindsight.switch": "Hindsight 메모리 사용",
+  "voice.microphone.fishUnsupported": "Fish Audio 통화는 아직 선택한 마이크를 사용할 수 없습니다. 설정에서 마이크를 시스템 기본값으로 바꾼 뒤 다시 시도하세요.",
+  "approval.action.allowTurnHint": "현재 턴이 끝날 때까지 이 도구를 허용합니다. 저장되지 않습니다",
+  "settings.externalMemory.hindsight.on": "모든 봇에 켜짐.",
+  "approval.action.allowTurn": "이 요청 동안 허용",
+  "settings.externalMemory.hindsight.line": "모든 봇을 위한 장기 메모리. 봇은 답하기 전에 여기를 살펴보고 대화마다 내용을 더합니다.",
+  "hindsightOffer.setUp": "설정",
+  "hindsightOffer.body": "파트너 Hindsight가 모든 채팅에서 중요한 것을 기억해 두어, 봇이 멈춘 곳에서 바로 이어갑니다.",
+  "settings.externalMemory.group": "외부 메모리",
+  "settings.externalMemory.hindsight.rejected": "Hindsight가 이 키를 받지 않았습니다. 아래에 새 키를 추가하세요."
 }

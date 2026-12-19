@@ -13195,5 +13195,21 @@
   "point.recording.step.pointHere": "ชี้ที่นี่",
   "native.point.stopRecording": "หยุด",
   "point.chip.area": "พื้นที่หนึ่ง",
-  "native.menu.pointAt": "ชี้ไปที่บางอย่าง"
+  "native.menu.pointAt": "ชี้ไปที่บางอย่าง",
+  "settings.externalMemory.hindsight.needsKey": "เพิ่มคีย์ Hindsight ของคุณด้านล่างเพื่อเปิดใช้",
+  "serverError.emailDraft.sendTooLarge": "ฉบับร่างนี้ใหญ่เกินกว่าจะตรวจสอบที่นี่ ยังไม่ได้ส่งอีเมล เลือก “เปิดใน Gmail” เพื่อตรวจสอบและส่ง",
+  "hindsightOffer.title": "ให้บอทของคุณมีหน่วยความจำระยะยาว",
+  "chat.emailDraft.openInGmail": "เปิดใน Gmail",
+  "keys.hindsight.label": "คีย์ Hindsight",
+  "voice.microphone.fishUnsupported": "การโทร Fish Audio ยังใช้ไมโครโฟนที่เลือกไม่ได้ ตั้งไมโครโฟนเป็นค่าเริ่มต้นของระบบในการตั้งค่า แล้วลองอีกครั้ง",
+  "approval.action.allowTurnHint": "อนุญาตเครื่องมือนี้จนกว่าเทิร์นปัจจุบันจะเสร็จสิ้น โดยไม่มีการบันทึก",
+  "settings.externalMemory.hindsight.on": "เปิดสำหรับบอททุกตัว",
+  "settings.externalMemory.hindsight.line": "หน่วยความจำระยะยาวสำหรับบอททุกตัว บอทจะดูก่อนตอบ และเพิ่มทุกบทสนทนาเข้าไป",
+  "hindsightOffer.setUp": "ตั้งค่า",
+  "settings.externalMemory.group": "หน่วยความจำภายนอก",
+  "keys.purpose.hindsight": "คีย์ API ของ Hindsight Cloud ของคุณ",
+  "settings.externalMemory.hindsight.switch": "ใช้หน่วยความจำ Hindsight",
+  "approval.action.allowTurn": "อนุญาตสำหรับคำขอนี้",
+  "hindsightOffer.body": "Hindsight พาร์ตเนอร์ของเรา จำสิ่งสำคัญจากทุกแชต เพื่อให้บอทของคุณทำต่อจากจุดที่คุณค้างไว้",
+  "settings.externalMemory.hindsight.rejected": "Hindsight ไม่ยอมรับคีย์นี้ เพิ่มคีย์ใหม่ด้านล่าง"
 }

@@ -13662,5 +13662,20 @@
   "point.recording.step.pointHere": "ここを指し示した",
   "native.point.stopRecording": "停止",
   "point.chip.area": "範囲",
-  "native.menu.pointAt": "何かを指し示す"
+  "native.menu.pointAt": "何かを指し示す",
+  "settings.externalMemory.hindsight.needsKey": "オンにするには、下に Hindsight のキーを追加してください。",
+  "serverError.emailDraft.sendTooLarge": "この下書きはサイズが大きすぎるため、ここでは確認できません。何も送信されていません。「Gmail で開く」を選んで内容を確認し、送信してください。",
+  "hindsightOffer.title": "ボットに長期メモリを",
+  "keys.hindsight.label": "Hindsight キー",
+  "voice.microphone.fishUnsupported": "Fish Audio の通話はまだ選択したマイクを使えません。設定でマイクをシステムのデフォルトにしてから、もう一度お試しください。",
+  "approval.action.allowTurnHint": "現在のターンが終わるまでこのツールを許可します（保存されません）",
+  "settings.externalMemory.hindsight.on": "すべてのボットでオン。",
+  "settings.externalMemory.hindsight.line": "すべてのボットのための長期メモリ。ボットは返信の前にここを確認し、会話ごとに内容を追加します。",
+  "hindsightOffer.setUp": "設定する",
+  "settings.externalMemory.group": "外部メモリ",
+  "keys.purpose.hindsight": "Hindsight Cloud の API キー",
+  "settings.externalMemory.hindsight.switch": "Hindsight メモリを使う",
+  "approval.action.allowTurn": "このリクエストでは許可",
+  "hindsightOffer.body": "パートナーの Hindsight が各チャットの大切なことを覚えておくので、ボットは前回の続きから始められます。",
+  "settings.externalMemory.hindsight.rejected": "Hindsight がこのキーを受け付けませんでした。下に新しいキーを追加してください。"
 }

@@ -5361,5 +5361,21 @@
   "native.point.stopRecording": "Зупинити",
   "point.chip.area": "Область",
   "handoff.captchaWarning": "Якщо сайт заблокував доступ, не повторюйте спробу. Блокування може також торкнутися інших пристроїв у цій мережі.",
-  "native.menu.pointAt": "Вказати на щось"
+  "native.menu.pointAt": "Вказати на щось",
+  "settings.externalMemory.hindsight.needsKey": "Додайте нижче ключ Hindsight, щоб увімкнути її.",
+  "serverError.emailDraft.sendTooLarge": "Ця чернетка завелика для перевірки тут. Нічого не надіслано. Виберіть «Відкрити в Gmail», щоб перевірити й надіслати її.",
+  "hindsightOffer.title": "Дайте ботам довготривалу пам'ять",
+  "keys.purpose.hindsight": "Ваш ключ API Hindsight Cloud",
+  "keys.hindsight.label": "Ключ Hindsight",
+  "settings.externalMemory.hindsight.switch": "Використовувати пам'ять Hindsight",
+  "voice.microphone.fishUnsupported": "Дзвінки Fish Audio поки не можуть використовувати вибраний мікрофон. Виберіть «Системний за замовчуванням» у налаштуваннях і спробуйте знову.",
+  "approval.action.allowTurnHint": "Дозволити цей інструмент до завершення поточного ходу; нічого не зберігається",
+  "settings.externalMemory.hindsight.on": "Увімкнено для всіх ботів.",
+  "approval.action.allowTurn": "Дозволити для цього запиту",
+  "hostedMcp.partner": "Партнер",
+  "settings.externalMemory.hindsight.line": "Довготривала пам'ять для кожного бота. Боти зазирають у неї перед відповіддю й додають до неї кожну розмову.",
+  "hindsightOffer.setUp": "Налаштувати",
+  "hindsightOffer.body": "Hindsight, наш партнер, запам'ятовує важливе з кожного чату, щоб боти продовжували з того місця, де ви зупинилися.",
+  "settings.externalMemory.group": "Зовнішня пам'ять",
+  "settings.externalMemory.hindsight.rejected": "Hindsight не прийняв цей ключ. Додайте нижче новий."
 }

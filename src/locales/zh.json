@@ -13182,5 +13182,20 @@
   "point.recording.step.pointHere": "指向这里",
   "native.point.stopRecording": "停止",
   "point.chip.area": "一个区域",
-  "native.menu.pointAt": "指向某处"
+  "native.menu.pointAt": "指向某处",
+  "settings.externalMemory.hindsight.needsKey": "在下方添加你的 Hindsight 密钥即可开启。",
+  "serverError.emailDraft.sendTooLarge": "这封草稿太大，无法在这里核对。邮件未发送。请选择“在 Gmail 中打开”核对并发送。",
+  "hindsightOffer.title": "让你的机器人拥有长期记忆",
+  "keys.hindsight.label": "Hindsight 密钥",
+  "voice.microphone.fishUnsupported": "Fish Audio 通话暂时不能使用所选的麦克风。请在设置中把麦克风设为系统默认，然后再试一次。",
+  "approval.action.allowTurnHint": "仅在当前轮次结束前允许此工具；不会保存",
+  "settings.externalMemory.hindsight.on": "已为所有机器人开启。",
+  "settings.externalMemory.hindsight.line": "为每个机器人提供长期记忆。机器人在回复前会查阅它，并把每次对话加进去。",
+  "hindsightOffer.setUp": "设置",
+  "settings.externalMemory.group": "外部记忆",
+  "keys.purpose.hindsight": "你的 Hindsight Cloud API 密钥",
+  "settings.externalMemory.hindsight.switch": "使用 Hindsight 记忆",
+  "approval.action.allowTurn": "本次请求允许",
+  "hindsightOffer.body": "我们的合作伙伴 Hindsight 会记住每次聊天中的要点，让你的机器人从上次停下的地方继续。",
+  "settings.externalMemory.hindsight.rejected": "Hindsight 没有接受这个密钥。请在下方添加新的密钥。"
 }

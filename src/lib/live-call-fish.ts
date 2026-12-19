@@ -86,10 +86,14 @@ export const startFishAgentSession: FishSessionStarter = async ({ callbacks, sig
       try {
         if (muted?.()) await local.mute();
         if (!signal?.aborted) await room.localParticipant.publishTrack(local, { source: MICROPHONE_SOURCE });
+        while (!signal?.aborted) {
+          const requested = Boolean(muted?.());
+          await session.setMicMuted(requested);
+          if (requested === Boolean(muted?.())) break;
+        }
       } finally {
         unwatch?.();
       }
-      if (!signal?.aborted) await session.setMicMuted(Boolean(muted?.()));
     }
   } catch (error) {
     release();

@@ -7342,5 +7342,20 @@
   "native.point.stopRecording": "Dừng",
   "point.chip.area": "Một vùng",
   "handoff.captchaWarning": "Nếu trang web chặn truy cập, hãy ngừng thử. Các thiết bị khác trên mạng này cũng có thể bị ảnh hưởng.",
-  "native.menu.pointAt": "Chỉ vào thứ gì đó"
+  "native.menu.pointAt": "Chỉ vào thứ gì đó",
+  "settings.externalMemory.hindsight.needsKey": "Thêm khóa Hindsight của bạn bên dưới để bật.",
+  "serverError.emailDraft.sendTooLarge": "Bản nháp quá lớn để kiểm tra tại đây. Chưa gửi gì cả. Chọn “Mở trong Gmail” để kiểm tra và gửi.",
+  "hindsightOffer.title": "Cho bot của bạn bộ nhớ dài hạn",
+  "keys.purpose.hindsight": "Khóa API Hindsight Cloud của bạn",
+  "keys.hindsight.label": "Khóa Hindsight",
+  "settings.externalMemory.hindsight.switch": "Dùng bộ nhớ Hindsight",
+  "voice.microphone.fishUnsupported": "Cuộc gọi Fish Audio chưa dùng được micrô đã chọn. Hãy đặt micrô về Mặc định hệ thống trong Cài đặt, rồi thử lại.",
+  "approval.action.allowTurnHint": "Cho phép công cụ này cho đến khi lượt hiện tại kết thúc; không lưu gì cả",
+  "settings.externalMemory.hindsight.on": "Đang bật cho mọi bot.",
+  "approval.action.allowTurn": "Cho phép cho yêu cầu này",
+  "settings.externalMemory.hindsight.line": "Bộ nhớ dài hạn cho mọi bot. Bot xem trong đó trước khi trả lời và thêm từng cuộc trò chuyện vào.",
+  "hindsightOffer.setUp": "Thiết lập",
+  "hindsightOffer.body": "Hindsight, đối tác của chúng tôi, ghi nhớ điều quan trọng từ mỗi cuộc trò chuyện để bot tiếp tục từ chỗ bạn dừng lại.",
+  "settings.externalMemory.group": "Bộ nhớ ngoài",
+  "settings.externalMemory.hindsight.rejected": "Hindsight không chấp nhận khóa này. Hãy thêm khóa mới bên dưới."
 }

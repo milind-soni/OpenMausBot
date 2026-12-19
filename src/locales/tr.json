@@ -14046,5 +14046,20 @@
   "native.point.stopRecording": "Durdur",
   "point.chip.area": "Bir alan",
   "handoff.captchaWarning": "Site erişimi engellerse tekrar denemeyin. Bu ağdaki diğer cihazlar da etkilenebilir.",
-  "native.menu.pointAt": "Bir şeyi göster"
+  "native.menu.pointAt": "Bir şeyi göster",
+  "settings.externalMemory.hindsight.needsKey": "Açmak için aşağıya Hindsight anahtarını ekle.",
+  "serverError.emailDraft.sendTooLarge": "Bu taslak burada kontrol edilemeyecek kadar büyük. Hiçbir şey gönderilmedi. Kontrol edip göndermek için “Gmail'de aç” seçeneğini belirleyin.",
+  "hindsightOffer.title": "Botlarına uzun süreli bellek ver",
+  "keys.hindsight.label": "Hindsight anahtarı",
+  "voice.microphone.fishUnsupported": "Fish Audio aramaları henüz seçilen bir mikrofonu kullanamıyor. Ayarlar'da mikrofonu Sistem varsayılanı yap, sonra tekrar dene.",
+  "approval.action.allowTurnHint": "Mevcut tur bitene kadar bu araca izin ver; hiçbir şey kaydedilmez",
+  "settings.externalMemory.hindsight.on": "Her bot için açık.",
+  "settings.externalMemory.hindsight.line": "Her bot için uzun süreli bellek. Botlar yanıt vermeden önce ona bakar ve her konuşmayı ona ekler.",
+  "hindsightOffer.setUp": "Kur",
+  "settings.externalMemory.group": "Harici bellek",
+  "keys.purpose.hindsight": "Hindsight Cloud API anahtarın",
+  "settings.externalMemory.hindsight.switch": "Hindsight belleğini kullan",
+  "approval.action.allowTurn": "Bu istek için izin ver",
+  "hindsightOffer.body": "Ortağımız Hindsight her sohbetten önemli olanı hatırlar, böylece botların kaldığın yerden devam eder.",
+  "settings.externalMemory.hindsight.rejected": "Hindsight bu anahtarı kabul etmedi. Aşağıya yenisini ekle."
 }
