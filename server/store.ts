@@ -262,13 +262,9 @@ export class Store {
   private listeners = new Set<(change: StoreChange) => void>();
   readonly taskTitleChanges = new WeakMap<TaskRecord, symbol>(); private readonly threadOwners = createThreadOwnerIndex<{ threadId: string; updatedAt?: number; lastThreadOrderAt?: number }>();
   private registeringInitialSections = true;
-  /** Where bots, rooms and their threads are saved (server/registry-store.ts). */
-  private readonly registry: RegistryStore = createRegistry(() => this);
-  /** bots.json was there and could not be read: the empty roster is not a new place, so nothing seeds over it and
-   * no one-time recovery is marked done against it. */
-  readonly botsUnreadable: boolean;
-  /** groups.json was there and could not be read: the empty room list is not every room deleted. */
-  readonly groupsUnreadable: boolean;
+  private readonly registry: RegistryStore = createRegistry(() => this); // where bots, rooms and their threads are saved
+  /** A roster file was there and could not be read: its empty list is not a new place, so nothing seeds or recovers over it. */
+  readonly botsUnreadable: boolean; readonly groupsUnreadable: boolean;
   /** A room turn's activity, per room thread: clearing one must not clear another thread's or a task's. */
   readonly roomActivities = new RoomActivities();
 
@@ -289,14 +285,11 @@ export class Store {
     this.personName = personName;
     mkdirSync(DATA_DIR, { recursive: true });
     // An unreadable bots.json must never read as "every member was deleted".
-    const roster = rosterOrEmpty(() => this.registry.loadBots());
-    const botsLoaded = roster.loaded;
-    this.botsUnreadable = !botsLoaded && existsSync(BOTS_FILE);
-    this.bots = roster.list;
+    const roster = rosterOrEmpty(() => this.registry.loadBots()); const botsLoaded = roster.loaded;
+    this.botsUnreadable = !botsLoaded && existsSync(BOTS_FILE); this.bots = roster.list;
     this.desktopReceipts = takeDesktopReceipts(this.bots);
     const groupsRoster = rosterOrEmpty(() => this.registry.loadGroups(), true);
-    this.groupsUnreadable = !groupsRoster.loaded && existsSync(GROUPS_FILE);
-    this.groups = groupsRoster.list;
+    this.groupsUnreadable = !groupsRoster.loaded && existsSync(GROUPS_FILE); this.groups = groupsRoster.list;
     this.rememberSections([...this.bots, ...this.groups].map((record) => record.section));
     // Before the grant recovery below sets a thread to Ask: that Ask is not the legacy default's.
     const legacyWork = repairLegacyWorkThreads(DATA_DIR, this.bots, botsLoaded || !existsSync(BOTS_FILE)); let botsMigrated = Boolean(legacyWork?.changed);
