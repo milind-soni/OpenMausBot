@@ -246,9 +246,23 @@ test("the wake button on that screen wakes My Cloud at once, whatever the window
   assert.equal(w.went.at(-1), CLOUD);
 });
 
-test("Files: hours with the app open and idle send a sleeping My Cloud nothing; the hold ends only on a fresh word", async (t) => {
+/**
+ * A scratch folder for one test, removed after it once what the test opened there is closed (`closing`), last opened first.
+ * Windows refuses to remove a folder holding an open file (Files' state database: EPERM), and `t.after` hooks run in the order
+ * they were added, so the closing happens inside the one hook that removes the folder.
+ */
+function scratchFolder(t) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "omb-files-quiet-")));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const closers = [];
+  t.after(() => {
+    for (const close of closers.reverse()) close();
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  });
+  return { dir, closing: (close) => { closers.push(close); } };
+}
+
+test("Files: hours with the app open and idle send a sleeping My Cloud nothing; the hold ends only on a fresh word", async (t) => {
+  const { dir, closing } = scratchFolder(t);
   mkdirSync(join(dir, "home"), { recursive: true });
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: AT });
   const c = { now: AT, set: (work, ms) => setTimeout(work, ms), clear: timer => clearTimeout(timer) };
@@ -262,7 +276,7 @@ test("Files: hours with the app open and idle send a sleeping My Cloud nothing; 
     platform: process.platform, hostname: "Ash-PC", cloudOrigin: () => CLOUD, fetch: s.quiet.fetch, power: s.gate,
     trashItem: async () => {}, markDownloaded: async () => {}, watch: () => () => {}, freeBytes: () => 100 * 1024 ** 3, now: () => Date.now(),
   });
-  t.after(() => service.close());
+  closing(() => service.close());
   service.start();
   for (let at = 0; at < HOURS; at += 5_000) {
     t.mock.timers.tick(5_000);
@@ -294,8 +308,7 @@ test("saved servers: a Cloud of the person's own saved by hand is never looked a
 });
 
 test("Files on a Cloud awake and in use goes on for hours while the Admin doesn't answer: its own answers and open long-poll vouch", async (t) => {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), "omb-files-quiet-")));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const { dir, closing } = scratchFolder(t);
   mkdirSync(join(dir, "home"), { recursive: true });
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: AT });
   const word = { state: "awake", since: AT - 600_000, sleeps: true };
@@ -314,7 +327,7 @@ test("Files on a Cloud awake and in use goes on for hours while the Admin doesn'
     platform: process.platform, hostname: "Ash-PC", cloudOrigin: () => CLOUD, fetch: quiet.fetch, power: gate,
     trashItem: async () => {}, markDownloaded: async () => {}, watch: () => () => {}, freeBytes: () => 100 * 1024 ** 3, now: () => Date.now(),
   });
-  t.after(() => service.close());
+  closing(() => service.close());
   // The Cloud answered a moment ago (the person is using it): Files starts on that proof.
   gate.answered();
   service.start();

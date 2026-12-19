@@ -563,4 +563,6 @@ test("lending never wakes My Cloud: after the Admin puts it to sleep, a restart 
   gate.woke();
   await until(() => again.cloudState(env).connected, "lending again once awake");
   assert.ok(reached.length > 0);
+  // Closed here, before the scratch folder's removal (an `after` hook added earlier, so it runs first).
+  again.close();
 });
