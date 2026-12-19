@@ -381,8 +381,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
   });
   deps.store.onChange(change => {
     if (change.type !== "bot.deleted") return;
-    manager.removeForBot(change.botId);
-    platform.forget(change.botId);
+    try { manager.removeForBot(change.botId); } finally { platform.forget(change.botId); }
   });
 
   const door: IngressDoor = async (req, res, url) => {

@@ -421,7 +421,7 @@ export function createPlatformHost(deps: PlatformDeps) {
     door, configure,
     /** A deleted bot's installation goes with it, held or not; a server without a journal opens none for it. */
     forget(bot: string) {
-      if (storage || existsSync(join(deps.home, "platform-v1", "runs.db"))) journal().remove(bot);
+      if (!closed && (storage || existsSync(join(deps.home, "platform-v1", "runs.db")))) journal().remove(bot);
     },
     changed(bot: string) {
       const platform = manager.platform(bot);
