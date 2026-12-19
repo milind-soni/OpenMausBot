@@ -107,8 +107,7 @@ const ENGINE_INSTALL_PATH = /^\/api\/instances\/[\w.-]+\/install(?:\?|$)/;
 const ENGINE_SIGN_IN_COMPLETE_HEADERS_TIMEOUT_MS = 105_000;
 const ENGINE_SIGN_IN_COMPLETE_PATH = /^\/api\/instances\/[\w.-]+\/auth\/complete(?:\?|$)/;
 
-// A voice memo's deadline starts before the upload and the harness answers only once transcription is done;
-// its providers give up after 60 seconds.
+// Voice providers can take 60 seconds after the last audio byte arrives.
 const VOICE_MEMO_HEADERS_TIMEOUT_MS = 105_000;
 const VOICE_MEMO_PATH = /^\/api\/tts\/voice-memo(?:\?|$)/;
 
@@ -871,6 +870,8 @@ export function createProxyHandler(options: ProxyOptions) {
           if (!res.headersSent) sendJson(res, 401, { error: "pairing_ended" });
           return;
         }
+        if (timedOut || upstream.destroyed) return;
+        headersDeadline.refresh();
         upstream.end();
       });
       req.pipe(upstream, { end: false });

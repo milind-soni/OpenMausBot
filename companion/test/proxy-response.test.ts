@@ -1,5 +1,5 @@
 // A stub harness, so a test can get exactly the pathological body it needs.
-import { createServer, type Server, type ServerResponse } from "node:http";
+import { createServer, request, type Server, type ServerResponse } from "node:http";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { createProxyHandler, proxyHeadersTimeoutMs } from "../src/proxy.ts";
@@ -346,6 +346,39 @@ describe("preparing a harness response for a device", () => {
     expect(companionRange).toBe("");
     expect(response.status).toBe(200);
   });
+});
+
+it("gives transcription a fresh deadline after a slow voice upload", async () => {
+  const target = createServer((req, res) => {
+    req.once("end", () => setTimeout(() => res.end("{}"), 600));
+    req.resume();
+  });
+  const proxy = createServer(createProxyHandler({
+    harnessPort: await listen(target),
+    headersTimeoutMs: 1000,
+    authenticate: () => ({ id: "phone-1", cloudDesktopAccess: false, browserControlAccess: false }),
+    redeem: () => ({ error: "unused", code: "pairing_code_wrong" }),
+    serverName: () => "Test",
+    endpoints: () => [],
+  }));
+  try {
+    const port = await listen(proxy);
+    const status = await new Promise<number | undefined>((resolve, reject) => {
+      const req = request(`http://127.0.0.1:${port}/api/tts/voice-memo?provider=fish`, {
+        method: "POST", headers: { authorization: `Bearer ${TOKEN}`, "content-type": "audio/wav", "content-length": 5 },
+      }, response => {
+        response.resume();
+        resolve(response.statusCode);
+      });
+      req.on("error", reject);
+      req.write("au");
+      setTimeout(() => req.end("dio"), 600);
+    });
+    expect(status).toBe(200);
+  } finally {
+    await close(proxy);
+    await close(target);
+  }
 });
 
 it.each([true, false])("finishes a declared-length voice memo only with pairing still active (%s)", async (active) => {
