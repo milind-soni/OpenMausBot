@@ -105,7 +105,7 @@ export function yamlFrontmatterValue(value: string): string {
     !/^[[\]{}#,]/.test(value) &&
     !value.includes(": ") &&
     !value.endsWith(":") &&
-    !value.includes(" #") &&
+    !/[ \t]#/.test(value) &&
     !/["']$/.test(value);
   return plain ? value : `"${value.replace(/(["\\\n])/g, (c) => (c === "\n" ? "\\n" : `\\${c}`))}"`;
 }
@@ -145,8 +145,8 @@ export function parseSkillMd(raw: string): ParsedSkill | { error: string } {
 
 export function disableModelInvocationFromSkillMd(text: string | null): true | undefined {
   if (!text) return undefined;
-  const parsed = parseSkillMd(text);
-  return !("error" in parsed) && parsed.disableModelInvocation ? true : undefined;
+  const frontmatter = readSkillFrontmatter(text);
+  return frontmatter && isTruthyFrontmatterFlag(frontmatter.fields["disable-model-invocation"]) ? true : undefined;
 }
 
 const BLOCK_SCALAR_HEADER = /^([|>])(?:([+-])([1-9])?|([1-9])([+-])?)?(?:[ \t]+#.*)?[ \t]*$/;
@@ -283,7 +283,7 @@ export function readSkillFrontmatter(raw: string): { fields: Record<string, stri
       continue;
     }
 
-    const blockHeader = rest.match(BLOCK_SCALAR_HEADER);
+    const blockHeader = key !== "name" ? rest.match(BLOCK_SCALAR_HEADER) : null;
     if (blockHeader) {
       const parsed = readBlockScalar(lines, i, blockHeader);
       fields[key] = parsed.value;
@@ -302,6 +302,56 @@ export const SKILL_FRONTMATTER = /^(\uFEFF?---\r?\n)([\s\S]*?)(\r?\n---)/;
 
 /** Every frontmatter line readSkillFrontmatter takes the name from: it keeps the last, so a rename changes them all. */
 export const SKILL_NAME_LINES = /^(name[ \t]*:[ \t]*)[^\r\n]*/gim;
+
+/** Replaces top-level `name:` in YAML frontmatter using the same block-scalar and `metadata:` boundaries as `readSkillFrontmatter`. */
+export function replaceSkillFrontmatterName(raw: string, nextName: string): string | null {
+  const match = SKILL_FRONTMATTER.exec(raw);
+  if (!match) return null;
+  const eol = match[1]!.endsWith("\r\n") ? "\r\n" : "\n";
+  const lines = match[2]!.split(/\r?\n/);
+  let replaced = false;
+  for (let i = 0; i < lines.length; i += 1) {
+    const kv = lines[i]!.match(/^([A-Za-z][\w-]*):([ \t]*)(.*)$/);
+    if (!kv) continue;
+    const key = kv[1]!.toLowerCase();
+    const rest = kv[3]!;
+    if (key === "metadata" && (rest.trim() === "" || rest.trim().startsWith("#"))) {
+      let childIndent: number | null = null;
+      while (i + 1 < lines.length) {
+        const next = lines[i + 1]!;
+        const trimmed = next.trim();
+        if (trimmed === "" || trimmed.startsWith("#")) {
+          i += 1;
+          continue;
+        }
+        const spaces = leadingSpaces(next);
+        if (spaces === 0) break;
+        if (childIndent === null) childIndent = spaces;
+        if (spaces === childIndent) {
+          const sub = next.slice(spaces).match(/^([A-Za-z][\w.-]*):[ \t]*(.*)$/);
+          const subBlock = sub ? sub[2]!.match(BLOCK_SCALAR_HEADER) : null;
+          if (subBlock) {
+            i = readBlockScalar(lines, i + 1, subBlock, childIndent).nextIndex;
+            continue;
+          }
+        }
+        i += 1;
+      }
+      continue;
+    }
+    const blockHeader = key !== "name" ? rest.match(BLOCK_SCALAR_HEADER) : null;
+    if (blockHeader) {
+      i = readBlockScalar(lines, i, blockHeader).nextIndex;
+      continue;
+    }
+    if (key === "name") {
+      lines[i] = `${kv[1]}:${kv[2] || " "}${nextName}`;
+      replaced = true;
+    }
+  }
+  if (!replaced) return null;
+  return `${match[1]}${lines.join(eol)}${match[3]}${raw.slice(match[0].length)}`;
+}
 
 /** Wire-stable ids for `scanSkillText` findings; UI maps them through i18n. */
 export type SkillScanWarningCode = "base64-blob" | "curl-pipe-sh" | "invisible-unicode";

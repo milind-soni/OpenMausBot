@@ -10,7 +10,7 @@ import { DATA_DIR, type AppConfig } from "./config.ts";
 import { githubSkillOriginSchema, skillFolderDigest, skillFolderRecordSchema, writeSkillFolder } from "./skill-folder.ts";
 import { entryExistsWithoutFollowing } from "./skill-storage.ts";
 import type { GitHubSkillOrigin } from "../shared/skill-import.ts";
-import { disableModelInvocationFromSkillMd, isSkillName, parseSkillMd, SKILL_FILE_MAX_BYTES, SKILL_FRONTMATTER, SKILL_NAME_LINES } from "../shared/skill-md.ts";
+import { disableModelInvocationFromSkillMd, isSkillName, parseSkillMd, readSkillFrontmatter, replaceSkillFrontmatterName, SKILL_FILE_MAX_BYTES, SKILL_FRONTMATTER } from "../shared/skill-md.ts";
 import type { SkillPackageStamp } from "./skills.ts";
 import { replaySkillRenameRecovery, skillRenameRecoveryPending, writeSkillRenameRecovery, type RenameRecoveryBot, type SkillRenameRecovery } from "./skill-rename-recovery.ts";
 import { DEPARTMENT_SKILLS_FILE, parseDepartmentAssignments, readDepartmentSkills, setSkillDepartments, type DepartmentSkills } from "./department-skills.ts";
@@ -608,20 +608,36 @@ export function readLibrarySkillFile(name: string, root: string = skillsLibraryR
   }
 }
 
-/** The name line in the frontmatter and the first Markdown heading, when the heading names the skill. */
+/** The top-level name line in the frontmatter and the first Markdown heading, when the heading names the skill. */
 function renamedSkillMd(raw: string, from: string, to: string): string {
-  const frontmatter = SKILL_FRONTMATTER.exec(raw);
-  if (!frontmatter) throw new Error("the stored SKILL.md has no YAML frontmatter");
-  const fields = frontmatter[2]!;
-  if (fields.search(SKILL_NAME_LINES) === -1) throw new Error("the stored SKILL.md has no name line");
-  const fieldsStart = frontmatter[1]!.length;
-  const renamedFields = fields.replace(SKILL_NAME_LINES, (_line, label: string) => `${label}${to}`);
-  const withFrontmatter = raw.slice(0, fieldsStart) + renamedFields + raw.slice(fieldsStart + fields.length);
-  const bodyStart = frontmatter[0].length + renamedFields.length - fields.length;
+  if (!SKILL_FRONTMATTER.test(raw)) throw new Error("the stored SKILL.md has no YAML frontmatter");
+  const withFrontmatter = replaceSkillFrontmatterName(raw, to);
+  if (!withFrontmatter) throw new Error("the stored SKILL.md has no top-level name line");
+  const fm = SKILL_FRONTMATTER.exec(withFrontmatter)!;
+  const bodyStart = fm[0].length;
   const normalized = (text: string) => text.trim().toLowerCase().replace(/[\s_-]+/g, "-").replace(/[^a-z0-9-]/g, "");
   const body = withFrontmatter.slice(bodyStart).replace(/^(#[ \t]+)([^\r\n]+?)[ \t]*$/m, (line, marks: string, title: string) =>
     normalized(title) === normalized(from) ? `${marks}${to}` : line);
-  return withFrontmatter.slice(0, bodyStart) + body;
+  const rewritten = withFrontmatter.slice(0, bodyStart) + body;
+  if (readSkillFrontmatter(rewritten)?.fields.name !== to) throw new Error("the rewritten SKILL.md did not declare the new name");
+  return rewritten;
+}
+
+/** Stable identity string for rename recovery across builds that may not know optional display metadata like `version`. */
+function renameEntryIdentity(entry: SkillLibraryEntry): string {
+  const { version: _version, ...rest } = entry;
+  return JSON.stringify(rest);
+}
+
+function normalizeRenameIdentity(identity: string): string {
+  try {
+    const parsed: unknown = JSON.parse(identity);
+    if (isRecord(parsed) && "version" in parsed) {
+      const { version: _version, ...rest } = parsed;
+      return JSON.stringify(rest);
+    }
+  } catch {}
+  return identity;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -747,8 +763,8 @@ export function recoverLibrarySkillRename(input: {
     if ("error" in state) throw new Error(state.error);
     const before = state.index[record.from];
     const after = state.index[record.to];
-    if (before && !after && JSON.stringify(before) === record.beforeIdentity && libraryContentMatches(root, before)) return "before";
-    if (after && !before && JSON.stringify(after) === record.afterIdentity && libraryContentMatches(root, after)) return "after";
+    if (before && !after && renameEntryIdentity(before) === normalizeRenameIdentity(record.beforeIdentity) && libraryContentMatches(root, before)) return "before";
+    if (after && !before && renameEntryIdentity(after) === normalizeRenameIdentity(record.afterIdentity) && libraryContentMatches(root, after)) return "after";
     throw new Error("committed skill identity changed since the recovery record");
   } });
   if ("recovered" in result && result.recovered) skillLibraryEvents.emit("invalidate", { kind: "rename-recovery" });
@@ -828,7 +844,7 @@ export function renameLibrarySkill(input: {
   nextIndex[to] = next;
   try {
     writeSkillRenameRecovery(root, {
-      version: 1, from, to, beforeIdentity: JSON.stringify(entry), afterIdentity: JSON.stringify(next), references,
+      version: 1, from, to, beforeIdentity: renameEntryIdentity(entry), afterIdentity: renameEntryIdentity(next), references,
       assignments: (input.bots ?? []).filter((bot) => bot.assignedSkills?.includes(from)).map((bot) => ({
         id: bot.id, ...(bot.createdAt === undefined ? {} : { createdAt: bot.createdAt }),
         before: [...bot.assignedSkills!], after: [...new Set(bot.assignedSkills!.map((name) => name === from ? to : name))].sort(),
@@ -854,7 +870,7 @@ export function renameLibrarySkill(input: {
       writeSkillLibraryIndex(root, index);
     } catch {}
     const retained = readSkillLibraryIndexState(root, true);
-    const indexRestored = !("error" in retained) && !retained.index[to] && JSON.stringify(retained.index[from]) === JSON.stringify(entry);
+    const indexRestored = !("error" in retained) && !retained.index[to] && Boolean(retained.index[from]) && renameEntryIdentity(retained.index[from]!) === renameEntryIdentity(entry);
     if (!indexRestored) {
       const forward = recoverLibrarySkillRename(input);
       if (!("error" in forward)) {

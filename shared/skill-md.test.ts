@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { parseSkillMd, readSkillFrontmatter, yamlFrontmatterValue } from "./skill-md.ts";
+import {
+  disableModelInvocationFromSkillMd,
+  parseSkillMd,
+  readSkillFrontmatter,
+  replaceSkillFrontmatterName,
+  yamlFrontmatterValue,
+} from "./skill-md.ts";
 
 describe("shared/skill-md YAML frontmatter parsing", () => {
   it("parses folded block scalars (>, >-, >+) without storing the indicator literally", () => {
@@ -249,5 +255,50 @@ describe("shared/skill-md YAML frontmatter parsing", () => {
     expect(parseSkillMd(lenientApostropheComment)).toMatchObject({
       description: "aren't broken",
     });
+  });
+
+  it("keeps yamlFrontmatterValue consistent with tab-# comments, rejects block-scalar names, rewrites top-level name safely, and preserves disable-model-invocation", () => {
+    const tabHash = "Search\t#issues";
+    const encoded = yamlFrontmatterValue(tabHash);
+    expect(encoded.startsWith('"')).toBe(true);
+    expect(parseSkillMd(`---\nname: tab-hash\ndescription: ${encoded}\n---\nBody\n`)).toMatchObject({
+      name: "tab-hash",
+      description: tabHash,
+    });
+
+    const blockName = "---\nname: |-\n  block-name\ndescription: Valid desc\n---\nBody\n";
+    expect("error" in parseSkillMd(blockName)).toBe(true);
+
+    const trickyRename = [
+      "---",
+      "description: |",
+      "  Example frontmatter:",
+      "  name: fake-nested",
+      "metadata:",
+      "  name: meta-name",
+      "  version: '1.0.0'",
+      "name: real-name",
+      "---",
+      "# real-name",
+    ].join("\n");
+    const rewritten = replaceSkillFrontmatterName(trickyRename, "renamed-skill");
+    expect(rewritten).not.toBeNull();
+    expect(parseSkillMd(rewritten!)).toMatchObject({
+      name: "renamed-skill",
+      description: "Example frontmatter:\nname: fake-nested",
+      version: "1.0.0",
+    });
+
+    const oversizedManualOnly = [
+      "---",
+      "name: manual-only",
+      "description: >-",
+      `  ${"a".repeat(1200)}`,
+      "disable-model-invocation: true",
+      "---",
+      "Body",
+    ].join("\n");
+    expect("error" in parseSkillMd(oversizedManualOnly)).toBe(true);
+    expect(disableModelInvocationFromSkillMd(oversizedManualOnly)).toBe(true);
   });
 });
