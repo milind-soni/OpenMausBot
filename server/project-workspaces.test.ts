@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
+import { validateComputerSpec } from "../packages/computer-controller/src/validation.ts";
 import {
   PROJECT_IDLE_TIMEOUT_MINUTES,
   ProjectWorkspaceService,
+  expectedProjectComputerSpec,
   projectCommonGitSubPath,
   projectComputerName,
   projectSubPath,
@@ -69,6 +71,24 @@ describe("Project workspace API policy", () => {
     expect(first.computer.spec?.gatewayTokenHash).toBe("a".repeat(64));
     expect(gatewayTokenHash).toHaveBeenCalledOnce();
     expect(gatewayTokenHash).toHaveBeenCalledWith(projectComputerName("alpha", "fix-login"));
+  });
+
+  it("keeps two users' two-task paths isolated and valid for the controller", async () => {
+    const store = new FakeStore();
+    const api = service(store);
+    for (const [person, firstTask, secondTask] of [[USER, "one", "two"], [OTHER, "three", "four"]] as const) {
+      await api.create({ ...caller, person }, "alpha", { task: firstTask });
+      await store.setDesiredState(projectComputerName("alpha", firstTask), "Stopped");
+      await api.create({ ...caller, person }, "alpha", { task: secondTask });
+      await store.setDesiredState(projectComputerName("alpha", secondTask), "Stopped");
+    }
+    expect(store.computers).toHaveLength(4);
+    expect(new Set(store.computers.map(computer => computer.spec?.subPath)).size).toBe(4);
+    expect(new Set(store.computers.map(computer => computer.spec?.commonGitSubPath)).size).toBe(2);
+    for (const computer of store.computers) {
+      expect(validateComputerSpec(computer.spec as ReturnType<typeof expectedProjectComputerSpec>)).toEqual([]);
+      expect(computer.spec?.persistence).toBeUndefined();
+    }
   });
 
   it("rejects a duplicate writer for the same Project task", async () => {

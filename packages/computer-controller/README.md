@@ -4,7 +4,7 @@ Kubernetes reconcilers for `Project`, `ComputerClass`, and `Computer` resources 
 
 ## Ownership and storage
 
-A `Project` owns exactly one `ReadWriteMany` PersistentVolumeClaim named `project-<project-uid>`. Its `mausbot.io/project-storage` finalizer detaches the Project owner reference during deletion, retaining both the claim and volume. Project supports only `spec.reclaimPolicy: Retain`; this is intentionally different from deleting a claim backed by a `Delete` StorageClass, which can delete its PV.
+A `Project` owns exactly one `ReadWriteMany` PersistentVolumeClaim named `project-<project-uid>`. Its `mausbot.io/project-storage` finalizer detaches the Project owner reference during deletion, retaining both the claim and volume. Project supports only `spec.persistence.reclaimPolicy: Retain`; this is intentionally different from deleting a claim backed by a `Delete` StorageClass, which can delete its PV.
 
 A `Computer` owns only its deterministic Pod and Service. Its create, stop, idle-stop, and delete paths never create, patch, adopt, or delete a PVC. Computer deletion therefore leaves the Project worktree, dirty files, and unpushed Git refs untouched.
 

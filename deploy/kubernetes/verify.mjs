@@ -576,7 +576,7 @@ const projectHarness = projectDeploy.spec.template.spec.containers.find((c) => c
 const projectEnv = Object.fromEntries(projectHarness.env.map((e) => [e.name, e.value]));
 assert(projectEnv.OMB_PROJECT_WORKSPACES_ENABLED === "true", "Project workspace API is enabled");
 assert(projectEnv.OMB_PROJECT_API_SERVICE_ACCOUNT.endsWith("-computer-provider"), "Admission pins the API service account");
-assert(projectEnv.OMB_PROJECT_CONTROLLER_SERVICE_ACCOUNT === "system:serviceaccount:default:project-controller", "Admission pins Project reconciliation");
+assert(projectEnv.OMB_PROJECT_CONTROLLER_SERVICE_ACCOUNT === "system:serviceaccount:default:computer-controller", "Admission pins the combined Project reconciliation controller");
 assert(projectEnv.OMB_LEGACY_CONTROLLER_SERVICE_ACCOUNT === "system:serviceaccount:default:computer-controller", "Admission authorizes legacy reconciliation separately");
 
 console.log("--- WonderWork broker enabled render invariants ---");

@@ -1,14 +1,16 @@
 import { spawn, execFileSync } from "node:child_process";
 import { createServer, type Server } from "node:http";
-import { mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { execFileInGroupAsync } from "../group-exec.ts";
+import { projectCommonGitSubPath, projectSubPath, projectWorktree } from "../project-workspaces.ts";
 import { createForgejoClient } from "./client.ts";
 import { createForgejoWorkspaces, type ProjectWorkspace } from "./workspace.ts";
 
 const userToken = "alice-synthetic-pat";
+const bobToken = "bob-synthetic-pat";
 const serviceToken = "forgejo-synthetic-service-token";
 let scratch: string;
 let server: Server;
@@ -26,7 +28,9 @@ function run(...args: string[]): string {
 
 async function smartHttp(request: import("node:http").IncomingMessage, response: import("node:http").ServerResponse): Promise<void> {
   const auth = request.headers.authorization;
-  if (auth !== `Basic ${Buffer.from(`alice:${userToken}`).toString("base64")}`) {
+  const user = request.url?.startsWith("/alice/") ? "alice" : request.url?.startsWith("/bob/") ? "bob" : undefined;
+  const token = user === "alice" ? userToken : user === "bob" ? bobToken : undefined;
+  if (!user || auth !== `Basic ${Buffer.from(`${user}:${token}`).toString("base64")}`) {
     response.writeHead(401, { "WWW-Authenticate": "Basic realm=Forgejo" }).end();
     return;
   }
@@ -47,7 +51,7 @@ async function smartHttp(request: import("node:http").IncomingMessage, response:
       QUERY_STRING: url.search.slice(1),
       REQUEST_METHOD: request.method!,
       CONTENT_TYPE: request.headers["content-type"] ?? "",
-      REMOTE_USER: "alice",
+      REMOTE_USER: user,
       HTTP_GIT_PROTOCOL: Array.isArray(request.headers["git-protocol"]) ? request.headers["git-protocol"][0] : request.headers["git-protocol"] ?? "",
     },
     stdio: ["pipe", "pipe", "pipe"],
@@ -81,18 +85,20 @@ async function smartHttp(request: import("node:http").IncomingMessage, response:
 
 beforeAll(async () => {
   scratch = mkdtempSync(join(tmpdir(), "forgejo-smart-http-"));
-  const bare = join(scratch, "remote", "alice", "project-workspace.git");
-  const seed = join(scratch, "seed");
-  run("init", "--bare", "--initial-branch=main", bare);
-  git(bare, "config", "http.receivepack", "true");
-  run("init", "--initial-branch=main", seed);
-  git(seed, "config", "user.name", "Fixture");
-  git(seed, "config", "user.email", "fixture@example.invalid");
-  writeFileSync(join(seed, "README.md"), "project\n");
-  git(seed, "add", "README.md");
-  git(seed, "commit", "-m", "Initial project");
-  git(seed, "remote", "add", "origin", bare);
-  git(seed, "push", "origin", "main");
+  for (const user of ["alice", "bob"]) {
+    const bare = join(scratch, "remote", user, "project-workspace.git");
+    const seed = join(scratch, `seed-${user}`);
+    run("init", "--bare", "--initial-branch=main", bare);
+    git(bare, "config", "http.receivepack", "true");
+    run("init", "--initial-branch=main", seed);
+    git(seed, "config", "user.name", "Fixture");
+    git(seed, "config", "user.email", "fixture@example.invalid");
+    writeFileSync(join(seed, "README.md"), `${user} project\n`);
+    git(seed, "add", "README.md");
+    git(seed, "commit", "-m", "Initial project");
+    git(seed, "remote", "add", "origin", bare);
+    git(seed, "push", "origin", "main");
+  }
 
   server = createServer((request, response) => {
     if (request.url === "/api/v1/version") {
@@ -100,18 +106,21 @@ beforeAll(async () => {
       return;
     }
     if (request.url === "/api/v1/user") {
-      if (request.headers.authorization !== `token ${userToken}`) response.writeHead(401).end();
-      else response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ login: "alice" }));
+      const login = request.headers.authorization === `token ${userToken}` ? "alice" : request.headers.authorization === `token ${bobToken}` ? "bob" : undefined;
+      if (!login) response.writeHead(401).end();
+      else response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ login }));
       return;
     }
-    if (request.url === "/api/v1/repos/alice/project-workspace") {
+    const repository = /^\/api\/v1\/repos\/(alice|bob)\/project-workspace$/.exec(request.url ?? "");
+    if (repository) {
+      const login = repository[1]!;
       if (request.headers.authorization !== `token ${serviceToken}`) response.writeHead(401).end();
       else response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({
-        name: "project-workspace", default_branch: "main", clone_url: `${origin}/alice/project-workspace.git`, owner: { login: "alice" },
+        name: "project-workspace", default_branch: "main", clone_url: `${origin}/${login}/project-workspace.git`, owner: { login },
       }));
       return;
     }
-    if (request.url?.startsWith("/alice/project-workspace.git/")) {
+    if (request.url?.startsWith("/alice/project-workspace.git/") || request.url?.startsWith("/bob/project-workspace.git/")) {
       void smartHttp(request, response);
       return;
     }
@@ -128,15 +137,26 @@ afterAll(async () => {
 });
 
 describe("per-user Forgejo workspaces over mocked smart HTTP", () => {
-  it("bootstraps a common repository and unique task worktrees, commits, pushes, and reads remote history", async () => {
+  it("isolates two users' two-task worktrees and preserves per-user remote history", async () => {
     const client = createForgejoClient({ origin, serviceToken });
     const workspaces = createForgejoWorkspaces({ root: join(scratch, "workspaces"), client });
     const first = await workspaces.bootstrap({ userId: "alice", taskId: "task-one", credential: userToken });
     const second = await workspaces.bootstrap({ userId: "alice", taskId: "task-two", credential: userToken });
     expect(second.commonRepository).toBe(first.commonRepository);
+    expect(first.commonRepository).toBe(join(scratch, "workspaces", projectCommonGitSubPath("alice")));
+    expect(first.worktree).toBe(join(scratch, "workspaces", projectSubPath("alice", "task-one", projectWorktree("task-one"))));
+    expect(second.worktree).toBe(join(scratch, "workspaces", projectSubPath("alice", "task-two", projectWorktree("task-two"))));
     expect(second.worktree).not.toBe(first.worktree);
     expect(second.branch).not.toBe(first.branch);
-    expect(readFileSync(join(first.worktree, "README.md"), "utf8")).toBe("project\n");
+    expect(readFileSync(join(first.worktree, "README.md"), "utf8")).toBe("alice project\n");
+
+    const bobFirst = await workspaces.bootstrap({ userId: "bob", taskId: "task-one", credential: bobToken });
+    const bobSecond = await workspaces.bootstrap({ userId: "bob", taskId: "task-two", credential: bobToken });
+    expect(bobSecond.commonRepository).toBe(bobFirst.commonRepository);
+    expect(bobFirst.commonRepository).not.toBe(first.commonRepository);
+    expect(bobFirst.worktree).not.toBe(first.worktree);
+    expect(readFileSync(join(bobFirst.worktree, "README.md"), "utf8")).toBe("bob project\n");
+    expect(existsSync(join(bobFirst.worktree, "task.txt"))).toBe(false);
 
     writeFileSync(join(first.worktree, "task.txt"), "local edit\n");
     const commit = await workspaces.commit(first, "Complete task one", { name: "Alice", email: "alice@example.invalid" });
@@ -152,8 +172,8 @@ describe("per-user Forgejo workspaces over mocked smart HTTP", () => {
     const workspaces = createForgejoWorkspaces({ root: join(scratch, "workspaces"), client });
     const workspace: ProjectWorkspace = {
       userId: "alice", taskId: "task-one", branch: "users/alice/tasks/task-one",
-      commonRepository: join(scratch, "workspaces", "users", "alice", "common"),
-      worktree: join(scratch, "workspaces", "users", "alice", "worktrees", "task-one"),
+      commonRepository: join(scratch, "workspaces", "users", "alice", "common-git"),
+      worktree: join(scratch, "workspaces", "users", "alice", "tasks", "task-one", "task-one"),
       repository: { owner: "alice", name: "project-workspace", defaultBranch: "main", cloneUrl: `${origin}/alice/project-workspace.git` },
     };
     const other = join(scratch, "other");
@@ -192,8 +212,8 @@ describe("per-user Forgejo workspaces over mocked smart HTTP", () => {
 
     const workspace: ProjectWorkspace = {
       userId: "alice", taskId: "task-one", branch: "users/alice/tasks/task-one",
-      commonRepository: join(scratch, "workspaces", "users", "alice", "common"),
-      worktree: join(scratch, "workspaces", "users", "alice", "worktrees", "task-one"),
+      commonRepository: join(scratch, "workspaces", "users", "alice", "common-git"),
+      worktree: join(scratch, "workspaces", "users", "alice", "tasks", "task-one", "task-one"),
       repository: { owner: "alice", name: "project-workspace", defaultBranch: "main", cloneUrl: `${origin}/alice/project-workspace.git` },
     };
     const credential = join(scratch, "workspaces", "credentials", "alice", "credential");
@@ -208,8 +228,8 @@ describe("per-user Forgejo workspaces over mocked smart HTTP", () => {
     const workspaces = createForgejoWorkspaces({ root: join(scratch, "workspaces"), client: createForgejoClient({ origin, serviceToken }), timeoutMs: 40 });
     const workspace: ProjectWorkspace = {
       userId: "alice", taskId: "task-one", branch: "users/alice/tasks/task-one",
-      commonRepository: join(scratch, "workspaces", "users", "alice", "common"),
-      worktree: join(scratch, "workspaces", "users", "alice", "worktrees", "task-one"),
+      commonRepository: join(scratch, "workspaces", "users", "alice", "common-git"),
+      worktree: join(scratch, "workspaces", "users", "alice", "tasks", "task-one", "task-one"),
       repository: { owner: "alice", name: "project-workspace", defaultBranch: "main", cloneUrl: `${origin}/alice/project-workspace.git` },
     };
     gitDelay = 250;

@@ -127,8 +127,8 @@ export function createForgejoWorkspaces(options: ForgejoWorkspaceOptions) {
     const userRoot = join(root, "users", identity.userId);
     return {
       userRoot,
-      common: join(userRoot, "common"),
-      worktree: join(userRoot, "worktrees", identity.taskId),
+      common: join(userRoot, "common-git"),
+      worktree: join(userRoot, "tasks", identity.taskId, identity.taskId),
       branch: `users/${identity.userId}/tasks/${identity.taskId}`,
     };
   }
@@ -155,7 +155,7 @@ export function createForgejoWorkspaces(options: ForgejoWorkspaceOptions) {
     const repository = await options.client.ensureRepository(identity.userId, "project-workspace");
     const location = paths(identity);
     const helper = installCredentialHelper(root, identity.userId, identity.credential);
-    mkdirSync(join(location.userRoot, "worktrees"), { recursive: true, mode: 0o700 });
+    mkdirSync(join(location.userRoot, "tasks"), { recursive: true, mode: 0o700 });
     if (existsSync(location.worktree)) throw new ForgejoError("request-failed", "The task worktree already exists; it was left unchanged.");
     if (!existsSync(location.common)) {
       await git(undefined, ["clone", "--", repository.cloneUrl, location.common], helper);

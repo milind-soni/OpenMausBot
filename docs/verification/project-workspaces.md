@@ -33,14 +33,16 @@ The focused tests cover wrong Project and user, non-Entra callers, fixed
 class/name/path derivation, rejected image/class/path input, duplicate writers,
 direct Kubernetes creation, legacy bot create/stop/update/finalizer
 reconciliation with Project admission enabled, concurrent one-running and
-three-total limits, idempotent retries, immutable updates, and idle stop
-without deletion. RBAC tests and Helm rendering check that the API has no Pod,
-PVC, Secret, or exec rights. A Role-backed fake also drives the deployed
-legacy controller's PVC get, create, adoption, and Delete reclamation paths,
-and proves that removing a required verb denies the operation.
+three-total limits, idempotent retries, immutable updates, two-user/two-task
+path isolation, and idle stop without deletion. RBAC tests and Helm rendering
+check that the API has no Pod, PVC, Secret, or exec rights and that the
+combined controller cannot delete Project claims.
 
-The fake-Entra suite starts only its own loopback provider and temporary data
-directories. These checks do not prove Kubernetes webhook reachability, Entra
-group-overage behavior, controller reconciliation, Forgejo integration, or a
-real idle Pod stop; those require their separate slices and an authorized
-isolated cluster fixture.
+The controller and Forgejo suites add fake-client kill/recreate preservation,
+real loopback Git worktrees, restore-verified dirty/unpushed archives including
+`.git`, cleanup quarantine, and Retain-only Project storage. The fake-Entra
+suite starts only its own loopback provider and temporary data directories.
+These checks do not prove Kubernetes webhook reachability, Entra group-overage
+behavior, real RWX/EFS mounts, linked-worktree paths inside a recreated Pod,
+Forgejo TLS/version compatibility, or a real idle Pod stop; those require an
+authorized isolated cluster fixture.

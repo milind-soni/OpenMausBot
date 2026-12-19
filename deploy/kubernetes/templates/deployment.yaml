@@ -122,7 +122,7 @@ spec:
             - name: OMB_PROJECT_API_SERVICE_ACCOUNT
               value: {{ printf "system:serviceaccount:%s:%s-computer-provider" .Release.Namespace (include "openmausbot.fullname" .) | quote }}
             - name: OMB_PROJECT_CONTROLLER_SERVICE_ACCOUNT
-              value: {{ printf "system:serviceaccount:%s:project-controller" .Release.Namespace | quote }}
+              value: {{ printf "system:serviceaccount:%s:computer-controller" .Release.Namespace | quote }}
             - name: OMB_LEGACY_CONTROLLER_SERVICE_ACCOUNT
               value: {{ printf "system:serviceaccount:%s:computer-controller" .Release.Namespace | quote }}
             {{- end }}
