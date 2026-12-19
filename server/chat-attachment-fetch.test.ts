@@ -1,5 +1,5 @@
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, symlinkSync, statSync, rmSync, readdirSync } from "node:fs";
-import { link, open } from "node:fs/promises";
+import { linkSync, renameSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, symlinkSync, statSync, rmSync, readdirSync } from "node:fs";
+import { open } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, expect, it, vi } from "vitest";
@@ -8,7 +8,11 @@ import { createChatAttachmentRoutes } from "./routes/chat-attachments.ts";
 import type { RouteContext } from "./routes/table.ts";
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
-  return { ...actual, link: vi.fn(actual.link), open: vi.fn(actual.open) };
+  return { ...actual, open: vi.fn(actual.open) };
+});
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return { ...actual, linkSync: vi.fn(actual.linkSync) };
 });
 const scratch: string[] = [];
 afterEach(() => { for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -61,7 +65,7 @@ it.skipIf(process.platform !== "linux").each(["a".repeat(237) + ".png", "a." + "
   expect((await fetchChatAttachment(scope, ref)).reused).toBe(true);
   const local = join(scope.workspace, "attachments/inbox/bot-a/thread-a", ref);
   writeFileSync(local, "edited");
-  vi.mocked(link).mockImplementationOnce(async (_source, destination) => {
+  vi.mocked(linkSync).mockImplementationOnce((_source, destination) => {
     writeFileSync(destination, "concurrent file");
     throw Object.assign(new Error("already exists"), { code: "EEXIST" });
   });
@@ -115,17 +119,102 @@ it.skipIf(process.platform !== "linux")("yields to other requests during a large
   expect(result.size).toBe(8 * 1024 * 1024);
 });
 
-it.skipIf(process.platform !== "linux")("removes its copy if ownership is lost during asynchronous publication", async () => {
-  const { scope, ref } = fixture();
-  const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+it.skipIf(process.platform !== "linux")("revokes only its own inode when publication loses ownership and the VM replaces the name", async () => {
+  const { scope, ref, root } = fixture();
+  const actual = await vi.importActual<typeof import("node:fs")>("node:fs");
   let active = true;
   scope.isActive = () => active;
-  vi.mocked(link).mockImplementationOnce(async (source, destination) => {
-    await actual.link(source, destination);
+  const saved = join(scope.workspace, "moved");
+  vi.mocked(linkSync).mockImplementationOnce((source, destination) => {
+    expect(String(source).startsWith(scope.workspace + "/")).toBe(false);
+    actual.linkSync(source, destination);
+    renameSync(destination, saved);
+    writeFileSync(destination, "replacement");
     active = false;
   });
-  await expect(fetchChatAttachment(scope, ref)).rejects.toThrow("no longer owns");
-  expect(readdirSync(join(scope.workspace, "attachments/inbox/bot-a/thread-a"))).toEqual([]);
+  await expect(fetchChatAttachment(scope, ref, "out")).rejects.toThrow("no longer owns");
+  expect(readFileSync(join(scope.workspace, "out", ref), "utf8")).toBe("replacement");
+  expect(statSync(saved).size).toBe(0);
+  expect(readdirSync(root).sort()).toEqual(["store", "workspace"]);
+});
+
+it.skipIf(process.platform !== "linux").each([false, true])("rejects a swapped destination at handoff (reuse=%s)", async (reuse) => {
+  const { scope, ref } = fixture();
+  const target = join(scope.workspace, "out", ref);
+  const swap = () => {
+    renameSync(target, target + ".old");
+    writeFileSync(target, "replacement");
+  };
+  const fs = await vi.importActual<typeof import("node:fs")>("node:fs");
+  const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+  if (reuse) {
+    await fetchChatAttachment(scope, ref, "out");
+    vi.mocked(open).mockImplementation(async (...args) => {
+      const file = await actual.open(...args);
+      if (String(args[0]).endsWith(ref) && fs.realpathSync(String(args[0])) === target) swap();
+      return file;
+    });
+  } else {
+    vi.mocked(linkSync).mockImplementationOnce((source, destination) => {
+      fs.linkSync(source, destination);
+      swap();
+    });
+  }
+  scope.onCommit = vi.fn();
+  try {
+    await expect(fetchChatAttachment(scope, ref, "out")).rejects.toThrow("Destination changed");
+    expect(scope.onCommit).not.toHaveBeenCalled();
+    expect(readFileSync(target, "utf8")).toBe("replacement");
+    expect(statSync(target + ".old").size).toBe(reuse ? 11 : 0);
+  } finally { vi.mocked(open).mockImplementation(actual.open); }
+});
+
+it.skipIf(process.platform !== "linux")("refuses same-length edits made after reading a reuse candidate", async () => {
+  const { scope, ref } = fixture();
+  await fetchChatAttachment(scope, ref, "out");
+  const target = join(scope.workspace, "out", ref);
+  const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+  vi.mocked(open).mockImplementation(async (...args) => {
+    const file = await actual.open(...args);
+    if (String(args[0]).endsWith(ref) && (await file.stat()).ino === statSync(target).ino) {
+      const read = file.read.bind(file);
+      file.read = (async (buffer: Buffer, offset: number, length: number, position: number) => {
+        const result = await read(buffer, offset, length, position);
+        writeFileSync(target, "other bytes");
+        await actual.utimes(target, 1, 1);
+        return result;
+      }) as typeof file.read;
+    }
+    return file;
+  });
+  try {
+    await expect(fetchChatAttachment(scope, ref, "out")).rejects.toThrow("Destination changed");
+    expect(readFileSync(target, "utf8")).toBe("other bytes");
+  } finally { vi.mocked(open).mockImplementation(actual.open); }
+});
+
+it.skipIf(process.platform !== "linux")("acknowledges the export before handle shutdown can revoke the turn", async () => {
+  const { scope, ref } = fixture();
+  let active = true;
+  const json = vi.fn(() => { expect(active).toBe(true); });
+  const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+  vi.mocked(open).mockImplementation(async (...args) => {
+    const file = await actual.open(...args);
+    const close = file.close.bind(file);
+    file.close = async () => { active = false; await close(); };
+    return file;
+  });
+  try {
+    await createChatAttachmentRoutes({
+      attachmentStore: scope.attachmentStore, guestRoot: scope.guestRoot, botId: scope.botId, threadId: scope.threadId,
+      sourceExists: () => true, messages: () => [], parked: () => scope.attachments,
+      vmForTurn: async () => ({ workspaceDir: scope.workspace }), active: () => active,
+      readBody: async () => ({ attachment_ref: ref, destination_dir: "out" }),
+    })({ method: "POST", path: "/api/internal/chat-attachments/get", res: {}, json } as unknown as RouteContext);
+    expect(active).toBe(false);
+    expect(json).toHaveBeenCalledExactlyOnceWith({}, 200, expect.objectContaining({ reused: false }));
+    expect(readFileSync(join(scope.workspace, "out", ref), "utf8")).toBe("image bytes");
+  } finally { vi.mocked(open).mockImplementation(actual.open); }
 });
 
 it.skipIf(process.platform !== "linux")("bounds bulk reads and lets the event loop run between chunks", async () => {

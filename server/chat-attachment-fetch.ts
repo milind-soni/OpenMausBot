@@ -1,5 +1,5 @@
-import { constants } from "node:fs";
-import { open, lstat, mkdir, realpath, link, unlink, type FileHandle } from "node:fs/promises";
+import { constants, linkSync, lstatSync, type BigIntStats } from "node:fs";
+import { open, lstat, mkdir, realpath, mkdtemp, unlink, rmdir, type FileHandle } from "node:fs/promises";
 import { basename, dirname, extname, join, posix, resolve } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 
@@ -7,7 +7,16 @@ import { conversationAttachments } from "./conversation-attachments.ts";
 import { mimeFor } from "./message-file.ts";
 
 export interface ChatAttachment { path: string; mime: string; name?: string }
+interface ExportResult {
+  attachment_ref: string;
+  name: string;
+  mime: string;
+  size: number;
+  local_path: string;
+  reused: boolean;
+}
 export interface AttachmentFetchScope {
+  onCommit?: (result: ExportResult) => void;
   attachmentStore: string;
   attachments: readonly ChatAttachment[];
   workspace: string;
@@ -91,7 +100,7 @@ export async function fetchChatAttachment(scope: AttachmentFetchScope, ref: stri
   if (!relative || relative.length > 1000 || parts.some((part) => !part || part === "." || part === ".." || part.includes("\\") || part.includes(":") || [...part].some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127))) refusal(400, "destination_dir must be a relative directory inside the VM workspace, without .. or absolute paths.");
   if (process.platform !== "linux") refusal(409, "Chat attachment export currently requires a Linux Local VM host.");
   const descriptors: FileHandle[] = [];
-  let partial: string | undefined, published: string | undefined;
+  let staging: string | undefined, published = false;
   let copied: FileHandle | undefined, complete = false;
   const hold = async (path: string, flags: number) => {
     check();
@@ -107,30 +116,43 @@ export async function fetchChatAttachment(scope: AttachmentFetchScope, ref: stri
     if (!stat.isFile()) refusal(404, "Attachment is not a regular file.");
     if (stat.size > scope.maxBytes) refusal(413, "Attachment exceeds the file size limit.");
     const sourceHash = await digest(source, stat.size, check);
-    let dir = await hold(await checked(realpath(scope.workspace)), constants.O_RDONLY | constants.O_DIRECTORY);
+    const workspace = await checked(realpath(scope.workspace));
+    let dir = await hold(workspace, constants.O_RDONLY | constants.O_DIRECTORY);
     for (const part of parts) {
       const path = `/proc/self/fd/${dir.fd}/${part}`;
       try { await checked(mkdir(path, { mode: 0o755 })); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
       dir = await hold(path, constants.O_RDONLY | constants.O_DIRECTORY);
     }
     const base = `/proc/self/fd/${dir.fd}`;
+    const directory = join(workspace, ...parts);
+    const changed = () => refusal(409, "Destination changed; retry the export.");
     const verifyDirectory = async () => {
-      const parent = await checked(realpath(base));
-      if (parent !== join(await checked(realpath(scope.workspace)), ...parts)) refusal(409, "Destination directory changed; retry the export.");
+      if (await checked(realpath(base)) !== directory) changed();
     };
-    const result = (name: string, reused: boolean) => ({ ...metadata!, local_path: posix.join(scope.guestRoot, relative, name), size: stat.size, reused });
+    // Keep the ownership decision, final identity check and HTTP handoff in one event-loop turn.
+    const commit = (verified: BigIntStats, name: string, reused: boolean) => {
+      check();
+      const entry = lstatSync(join(directory, name), { bigint: true });
+      if (!entry.isFile() || entry.dev !== verified.dev || entry.ino !== verified.ino || entry.size !== BigInt(stat.size) || entry.mtimeNs !== verified.mtimeNs || (reused && entry.ctimeNs !== verified.ctimeNs)) changed();
+      const result = { ...metadata!, local_path: posix.join(scope.guestRoot, relative, name), size: stat.size, reused };
+      scope.onCommit?.(result);
+      complete = true;
+      return result;
+    };
     let name = ref;
     const target = join(base, name);
     if ((await checked(statIfPresent(target)))?.isFile()) {
       const existing = await hold(target, constants.O_RDONLY);
-      const current = await checked(existing.stat());
-      if (current.size === stat.size && await digest(existing, stat.size, check) === sourceHash) {
+      const current = await checked(existing.stat({ bigint: true }));
+      if (current.isFile() && current.size === BigInt(stat.size) && await digest(existing, stat.size, check) === sourceHash) {
         await verifyDirectory();
-        return result(name, true);
+        return commit(current, name, true);
       }
     }
     if (await checked(statIfPresent(target))) name = collisionName(ref);
-    partial = join(base, `.attachment-${randomUUID()}.partial`);
+    // Only the host controls the parent of a managed VM mount. Never unlink a VM-writable name.
+    staging = await mkdtemp(join(dirname(resolve(scope.workspace)), ".attachment-"));
+    const partial = join(staging, "copy.partial");
     copied = await hold(partial, constants.O_RDWR | constants.O_CREAT | constants.O_EXCL);
     const destinationFile = copied;
     await readChunks(source, stat.size, check, async (chunk, position) => {
@@ -142,27 +164,30 @@ export async function fetchChatAttachment(scope: AttachmentFetchScope, ref: stri
     });
     if (await digest(copied, stat.size, check) !== sourceHash) refusal(409, "Attachment changed during copying; retry the export.");
     await checked(copied.chmod(0o644));
-    await verifyDirectory();
-    // Publish without replacement; the link joins only the new copy, never the original attachment.
-    for (;;) {
+    const verified = await checked(copied.stat({ bigint: true }));
+    for (let attempt = 0; attempt < 8; attempt++) {
+      await verifyDirectory();
       check();
-      try { await link(partial, join(base, name)); published = join(base, name); break; } catch (error) {
+      try {
+        linkSync(partial, join(base, name));
+      } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
         name = collisionName(ref);
+        continue;
+      }
+      published = true;
+      return commit(verified, name, false);
+    }
+    return refusal(409, "Destination busy; retry the export.");
+  } finally {
+    try {
+      if (published && !complete && copied) await copied.truncate(0);
+    } finally {
+      await Promise.allSettled(descriptors.reverse().map((file) => file.close()));
+      if (staging) {
+        await unlink(join(staging, "copy.partial")).catch(() => {});
+        await rmdir(staging).catch(() => {});
       }
     }
-    check();
-    await verifyDirectory();
-    complete = true;
-    return result(name, false);
-  } finally {
-    if (!complete && published && copied) {
-      try {
-        const current = await statIfPresent(published), own = await copied.stat();
-        if (current?.ino === own.ino && current.dev === own.dev) await unlink(published);
-      } catch { /* best-effort cleanup of an unpublished result */ }
-    }
-    if (partial) { try { await unlink(partial); } catch { /* best-effort partial cleanup */ } }
-    await Promise.allSettled(descriptors.reverse().map((file) => file.close()));
   }
 }

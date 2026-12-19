@@ -29,10 +29,8 @@ export function createChatAttachmentRoutes<Vm extends { workspaceDir: string }>(
       const vm = await deps.vmForTurn();
       if (!vm) return json(res, 409, { error: "This turn has no Local VM. Select a Local VM before fetching an attachment." });
       if (!deps.active(vm) || !deps.sourceExists()) return json(res, 409, { error: "This turn no longer owns the conversation or Local VM." });
-      const result = await fetchChatAttachment({ attachmentStore: deps.attachmentStore, attachments: attachments(), workspace: vm.workspaceDir,
+      await fetchChatAttachment({ onCommit: (result) => json(res, 200, result), attachmentStore: deps.attachmentStore, attachments: attachments(), workspace: vm.workspaceDir,
         guestRoot: deps.guestRoot, botId: deps.botId, threadId: deps.threadId, maxBytes: FILE_MAX_BYTES, isActive: () => deps.active(vm) && deps.sourceExists() }, body.attachment_ref, body.destination_dir);
-      if (!deps.active(vm) || !deps.sourceExists()) return json(res, 409, { error: "This turn no longer owns the conversation or Local VM." });
-      return json(res, 200, result);
     } catch (error) {
       const status = (error as { status?: number }).status ?? 409;
       return json(res, status, { error: (error as { status?: number }).status ? (error as Error).message : "Cannot export attachment: check directory permissions and avoid symlink destinations." });
