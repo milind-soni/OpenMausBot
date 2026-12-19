@@ -5105,7 +5105,7 @@
   "voice.libraryHint": "Khi bạn chọn một giọng, giọng đó sẽ được thêm vào giọng nói của bạn.",
   "voice.adding": "Đang thêm…",
   "voice.microphone": "Micrô",
-  "voice.microphone.help": "Cuộc gọi và đọc chính tả trên máy tính này nghe qua micrô này.",
+  "voice.microphone.help": "Cuộc gọi và đọc chính tả nghe qua micrô này. Tính năng nhận dạng giọng nói riêng của ứng dụng máy tính và phím tắt để nói hiện chỉ dùng micrô mặc định của hệ thống.",
   "voice.microphone.default": "Mặc định hệ thống",
   "voice.microphone.unnamed": "Micrô {n}",
   "voice.microphone.notConnected": "Micrô đã chọn (chưa kết nối)",

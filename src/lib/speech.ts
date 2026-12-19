@@ -42,23 +42,29 @@ function serverHears(capabilities: DesktopCapabilities, config: ConfigStatus | n
 type End = Parameters<Parameters<SpeechBridge["onSpeechEnd"]>[0]>[0];
 const helperEndListeners = new Set<(info: End) => void>();
 
-/** The desktop app's helper hears only the computer's default microphone, so with another one chosen it stops before
- * listening rather than hear a different microphone. */
-const helperWithoutChosenMic: SpeechBridge = {
-  async speechStart() {
-    const info: End = { code: 1, reason: "microphone-choice", message: t("voice.microphone.helperUnsupported") };
-    for (const listener of Array.from(helperEndListeners)) listener(info);
-  },
-  async speechStop() {},
-  async speechFinish() {},
-  onSpeechTranscript: () => () => {},
-  onSpeechEnd: (listener) => {
-    helperEndListeners.add(listener);
-    return () => {
-      helperEndListeners.delete(listener);
-    };
-  },
-};
+/** The desktop app's helper hears only the computer's default microphone, so while another one is chosen it stops
+ * before listening rather than hear a different microphone. The choice is read at each start, so a call that keeps
+ * this bridge listens again once System default is set. */
+function helperWhileMicChosen(helper: NonNullable<Window["ogb"]>): SpeechBridge {
+  return {
+    async speechStart(options) {
+      if (!chosenMicrophone()) return helper.speechStart?.(options);
+      const info: End = { code: 1, reason: "microphone-choice", message: t("voice.microphone.helperUnsupported") };
+      for (const listener of Array.from(helperEndListeners)) listener(info);
+    },
+    speechStop: async () => helper.speechStop?.(),
+    speechFinish: async () => helper.speechFinish?.(),
+    onSpeechTranscript: (listener) => helper.onSpeechTranscript(listener),
+    onSpeechEnd: (listener) => {
+      helperEndListeners.add(listener);
+      const off = helper.onSpeechEnd(listener);
+      return () => {
+        helperEndListeners.delete(listener);
+        off();
+      };
+    },
+  };
+}
 
 /** The speech bridge this computer listens through: the page's own recorder (heard by the harness through DeepSeek,
  * Fish Audio or ElevenLabs), or the desktop app's helper. */
@@ -68,7 +74,7 @@ export function speechBridge(config: ConfigStatus | null | undefined): SpeechBri
   if (capabilities.dictation.available && deepseekHears(config)) return deepseekSpeech;
   if (pageRecords(capabilities, config)) return fishSpeech;
   const helper = globalThis.window?.ogb;
-  return helper?.speechStart && chosenMicrophone() ? helperWithoutChosenMic : helper;
+  return helper?.speechStart && chosenMicrophone() ? helperWhileMicChosen(helper) : helper;
 }
 
 /** The page's recorder hears a clip only at its end, so stopping the mic must finish it. */

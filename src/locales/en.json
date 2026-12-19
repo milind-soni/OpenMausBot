@@ -1294,7 +1294,7 @@
   "voice.hearLanguage": "Language you speak",
   "voice.hearLanguage.help": "Tells ElevenLabs which language to expect instead of guessing it.",
   "voice.microphone": "Microphone",
-  "voice.microphone.help": "Calls and dictation on this computer listen through this microphone.",
+  "voice.microphone.help": "Calls and dictation listen through this microphone. The desktop app's own speech recognition and the talk shortcut use only the system default for now.",
   "voice.microphone.default": "System default",
   "voice.microphone.unnamed": "Microphone {n}",
   "voice.microphone.notConnected": "Chosen microphone (not connected)",

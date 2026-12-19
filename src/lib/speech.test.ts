@@ -34,8 +34,39 @@ describe("speechBridge", () => {
     expect(speechBridge(null)).toBe(ogb);
   });
 
+  it("listens through the desktop app's helper again once System default is set, on the same bridge", async () => {
+    let helperEnd: ((info: unknown) => void) | undefined;
+    const ogb = {
+      speechStart: vi.fn(async () => {}),
+      onSpeechTranscript: vi.fn(() => () => {}),
+      onSpeechEnd: vi.fn((listener: (info: unknown) => void) => {
+        helperEnd = listener;
+        return () => { helperEnd = undefined; };
+      }),
+    };
+    vi.stubGlobal("window", { ogb });
+    cacheDesktopCapabilities(withDictation(APPLE));
+    chooseMicrophone("usb-mic");
+    try {
+      const bridge = speechBridge(null)!;
+      const ends: unknown[] = [];
+      const off = bridge.onSpeechEnd((info) => ends.push(info));
+      await bridge.speechStart({ endpointMs: 900 });
+      expect(ogb.speechStart).not.toHaveBeenCalled();
+      chooseMicrophone("");
+      await bridge.speechStart({ endpointMs: 900 });
+      expect(ogb.speechStart).toHaveBeenCalledWith({ endpointMs: 900 });
+      helperEnd?.({ code: 0 });
+      expect(ends).toEqual([{ code: 1, reason: "microphone-choice", message: t("voice.microphone.helperUnsupported") }, { code: 0 }]);
+      off();
+      expect(helperEnd).toBeUndefined();
+    } finally {
+      chooseMicrophone("");
+    }
+  });
+
   it("stops the desktop app's helper before it listens while another microphone is chosen", async () => {
-    const ogb = { speechStart: vi.fn() };
+    const ogb = { speechStart: vi.fn(), onSpeechTranscript: vi.fn(() => () => {}), onSpeechEnd: vi.fn(() => () => {}) };
     vi.stubGlobal("window", { ogb });
     cacheDesktopCapabilities(withDictation(APPLE));
     chooseMicrophone("usb-mic");

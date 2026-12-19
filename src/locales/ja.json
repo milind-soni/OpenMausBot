@@ -1062,7 +1062,7 @@
   "voice.hearLanguage": "話す言語",
   "voice.hearLanguage.help": "言語を推測させる代わりに、どの言語で話すかを ElevenLabs に伝えます。",
   "voice.microphone": "マイク",
-  "voice.microphone.help": "このコンピュータの通話と音声入力はこのマイクで聞き取ります。",
+  "voice.microphone.help": "通話と音声入力はこのマイクで聞き取ります。デスクトップアプリ自体の音声認識と話すショートカットは、今のところシステムのデフォルトのマイクだけを使います。",
   "voice.microphone.default": "システムのデフォルト",
   "voice.microphone.unnamed": "マイク {n}",
   "voice.microphone.notConnected": "選択したマイク（未接続）",

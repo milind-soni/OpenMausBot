@@ -739,7 +739,7 @@
   "voice.notes": "Notatki głosowe",
   "voice.notesHelp": "Pozwól temu agentowi wysyłać notatki głosowe; domyślnie włączone, chyba że wyłączysz to tutaj.",
   "voice.microphone": "Mikrofon",
-  "voice.microphone.help": "Rozmowy i dyktowanie na tym komputerze słuchają przez ten mikrofon.",
+  "voice.microphone.help": "Połączenia i dyktowanie słuchają przez ten mikrofon. Własne rozpoznawanie mowy aplikacji desktopowej i skrót do mówienia na razie używają tylko domyślnego mikrofonu systemu.",
   "voice.microphone.default": "Domyślny systemu",
   "voice.microphone.unnamed": "Mikrofon {n}",
   "voice.microphone.notConnected": "Wybrany mikrofon (niepodłączony)",

@@ -1193,7 +1193,7 @@
   "voice.hearLanguage": "Bahasa yang Anda gunakan",
   "voice.hearLanguage.help": "Memberi tahu ElevenLabs bahasa yang akan digunakan agar tidak perlu menebaknya.",
   "voice.microphone": "Mikrofon",
-  "voice.microphone.help": "Panggilan dan dikte di komputer ini mendengar lewat mikrofon ini.",
+  "voice.microphone.help": "Panggilan dan dikte mendengar lewat mikrofon ini. Pengenalan suara milik aplikasi desktop dan pintasan bicara untuk sementara hanya memakai mikrofon default sistem.",
   "voice.microphone.default": "Bawaan sistem",
   "voice.microphone.unnamed": "Mikrofon {n}",
   "voice.microphone.notConnected": "Mikrofon pilihan (tidak tersambung)",

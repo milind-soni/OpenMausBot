@@ -1067,7 +1067,7 @@
   "voice.hearLanguage": "زبانی که صحبت می‌کنید",
   "voice.hearLanguage.help": "به ElevenLabs می‌گوید انتظار کدام زبان را داشته باشد نه اینکه حدس بزند.",
   "voice.microphone": "میکروفون",
-  "voice.microphone.help": "تماس‌ها و دیکته در این رایانه از این میکروفون می‌شنوند.",
+  "voice.microphone.help": "تماس‌ها و دیکته از این میکروفون می‌شنوند. تشخیص گفتار خودِ برنامهٔ دسکتاپ و میان‌بر صحبت فعلاً فقط از میکروفون پیش‌فرض سیستم استفاده می‌کنند.",
   "voice.microphone.default": "پیش‌فرض سیستم",
   "voice.microphone.unnamed": "میکروفون {n}",
   "voice.microphone.notConnected": "میکروفون انتخاب‌شده (وصل نیست)",

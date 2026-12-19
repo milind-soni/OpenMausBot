@@ -3450,7 +3450,7 @@
   "voice.hearLanguage": "Deine Sprache",
   "voice.hearLanguage.help": "Sagt ElevenLabs, welche Sprache es erwarten soll, statt sie zu raten.",
   "voice.microphone": "Mikrofon",
-  "voice.microphone.help": "Anrufe und Diktat auf diesem Computer hören über dieses Mikrofon.",
+  "voice.microphone.help": "Anrufe und Diktat hören über dieses Mikrofon. Die eigene Spracherkennung der Desktop-App und das Sprech-Tastenkürzel nutzen vorerst nur das Standardmikrofon des Systems.",
   "voice.microphone.default": "Systemstandard",
   "voice.microphone.unnamed": "Mikrofon {n}",
   "voice.microphone.notConnected": "Gewähltes Mikrofon (nicht verbunden)",
