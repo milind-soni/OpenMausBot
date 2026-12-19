@@ -44,13 +44,15 @@ const helperEndListeners = new Set<(info: End) => void>();
 
 /** The desktop app's helper hears only the computer's default microphone, so while another one is chosen it stops
  * before listening rather than hear a different microphone. The choice is read at each start, so a call that keeps
- * this bridge listens again once System default is set. */
+ * this bridge follows a choice made after it began, either way. */
 function helperWhileMicChosen(helper: NonNullable<Window["ogb"]>): SpeechBridge {
   return {
-    async speechStart(options) {
-      if (!chosenMicrophone()) return helper.speechStart?.(options);
+    // Not async: the helper's own promise is handed back untouched, so its session number arrives no later.
+    speechStart(options) {
+      if (!chosenMicrophone()) return helper.speechStart(options);
       const info: End = { code: 1, reason: "microphone-choice", message: t("voice.microphone.helperUnsupported") };
       for (const listener of Array.from(helperEndListeners)) listener(info);
+      return Promise.resolve();
     },
     speechStop: async () => helper.speechStop?.(),
     speechFinish: async () => helper.speechFinish?.(),
@@ -66,6 +68,15 @@ function helperWhileMicChosen(helper: NonNullable<Window["ogb"]>): SpeechBridge 
   };
 }
 
+const helperBridges = new WeakMap<NonNullable<Window["ogb"]>, SpeechBridge>();
+
+/** The one bridge to the desktop app's helper, kept per helper so every caller holds the same one. */
+export function helperBridge(helper: NonNullable<Window["ogb"]>): SpeechBridge {
+  let bridge = helperBridges.get(helper);
+  if (!bridge) helperBridges.set(helper, (bridge = helperWhileMicChosen(helper)));
+  return bridge;
+}
+
 /** The speech bridge this computer listens through: the page's own recorder (heard by the harness through DeepSeek,
  * Fish Audio or ElevenLabs), or the desktop app's helper. */
 export function speechBridge(config: ConfigStatus | null | undefined): SpeechBridge | Window["ogb"] {
@@ -74,7 +85,7 @@ export function speechBridge(config: ConfigStatus | null | undefined): SpeechBri
   if (capabilities.dictation.available && deepseekHears(config)) return deepseekSpeech;
   if (pageRecords(capabilities, config)) return fishSpeech;
   const helper = globalThis.window?.ogb;
-  return helper?.speechStart && chosenMicrophone() ? helperWhileMicChosen(helper) : helper;
+  return helper?.speechStart ? helperBridge(helper) : helper;
 }
 
 /** The page's recorder hears a clip only at its end, so stopping the mic must finish it. */
