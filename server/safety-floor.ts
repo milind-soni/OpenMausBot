@@ -184,6 +184,19 @@ function lex(source: string, windows: boolean): Reading {
     let token = 0;
     let next: "argument" | "write" | "read" | "heredoc" | "heredoc-tabs" = "argument";
     let depth = 0;
+    // Bash ends a case pattern at `)` (`case x in x) … ;; esac`), and that `)` does not close a substitution.
+    // Each open case is kept as the subshell depth it opened at, which is where its patterns close.
+    const cases: number[] = [];
+    let pattern = false;
+    const inCase = () => cases.length > 0 && cases[cases.length - 1] === depth;
+    // A quoted, escaped or expanded word is never a reserved word: `'esac')` is a pattern.
+    let marked = false;
+    // Which of the command's words were unmarked, so could be reserved.
+    let plain: boolean[] = [];
+    // After `(` or `|` in a pattern list the next word is a pattern: `(esac)`, `b|esac)`.
+    let alternative = false;
+    const endsCase = () => word === "esac" && !marked && !alternative && inCase()
+      && (command.words.length === 0 || (pattern && command.words[command.words.length - 1] === "in"));
 
     const add = (text: string) => {
       if (word === null) {
@@ -195,11 +208,24 @@ function lex(source: string, windows: boolean): Reading {
     const endWord = () => {
       if (word === null) return;
       if (next === "argument") {
+        const closes = endsCase();
         command.words.push(word);
         command.starts.push(wordAt);
+        plain.push(!marked);
+        const lead = command.words.length - 3;
+        if (word === "in" && command.words[lead] === "case" && plain[lead] && !marked
+          && command.words.slice(0, lead).every((w, i) => plain[i] && (KEYWORDS.has(w) || w === "time" || w === "-p"))) {
+          cases.push(depth);
+          pattern = true;
+        } else if (closes) {
+          cases.pop();
+          pattern = false;
+        }
       } else if (next === "write") command.writes.push(word);
       else if (next !== "read") heredocs.push({ end: word, tabs: next === "heredoc-tabs" });
       word = null;
+      marked = false;
+      alternative = false;
       next = "argument";
     };
     const cut = (skip: number) => {
@@ -209,6 +235,7 @@ function lex(source: string, windows: boolean): Reading {
       if (command.words.length || command.writes.length) commands.push(command);
       at += skip;
       command = { words: [], starts: [], writes: [], from: at, to: at };
+      plain = [];
     };
     const quoted = () => {
       while (at < source.length) {
@@ -247,25 +274,48 @@ function lex(source: string, windows: boolean): Reading {
       const c = source[at];
       const after = source[at + 1];
       token = at;
+      if (inCase() && c === ";" && (after === ";" || after === "&")) {
+        endWord();
+        pattern = inCase();
+      }
+      if (pattern && inCase() && (c === "(" ? word === null : c === ")" && !endsCase())) {
+        bare += c;
+        if (c === "(") {
+          at++;
+          alternative = true;
+        } else {
+          pattern = false;
+          cut(1);
+        }
+        continue;
+      }
       if (c === close && depth === 0) {
         cut(1);
         return true;
       }
       if (windows ? c === "^" || c === "`" : c === "\\") {
         // An escaped newline continues the line; anything else is itself.
-        if (after !== "\n" && after !== undefined) add(after);
+        if (after !== "\n" && after !== undefined) {
+          add(after);
+          marked = true;
+        }
         at += 2;
       } else if (c === "'") {
+        marked = true;
         const end = endOf("'", at + 1);
         if (end === source.length) synced = false;
         add(source.slice(at + 1, end));
         at = end + 1;
       } else if (c === '"') {
         add("");
+        marked = true;
         at++;
         quoted();
-      } else if (c === "$") add(dollar(false));
-      else if (c === "`") {
+      } else if (c === "$") {
+        add(dollar(false));
+        marked = true;
+      } else if (c === "`") {
+        marked = true;
         at++;
         nested("`");
         add(DYNAMIC);
@@ -292,6 +342,7 @@ function lex(source: string, windows: boolean): Reading {
       else if (c === ";" || c === "|" || (c === "&" && after !== ">")) {
         bare += c;
         cut(1);
+        if (c === "|" && pattern && inCase()) alternative = true;
       } else if (c === "(" && word !== null && !/^\s*\)/.test(source.slice(at + 1, at + 40))
         && !(command.words.length === 0 && (KEYWORDS.has(word) || word === "time"))) {
         // Inside a word `( … )` is data (`name=( … )`, `logs/(old|tmp)`), except `name()`, which defines a function,
@@ -301,6 +352,8 @@ function lex(source: string, windows: boolean): Reading {
         add(DYNAMIC);
       } else if (c === "(" || c === ")") {
         bare += c;
+        // An `esac` against this `)` ends its case at the depth it opened.
+        endWord();
         depth = Math.max(0, depth + (c === "(" ? 1 : -1));
         cut(1);
       } else if ((c === "<" || c === ">") && after === "(") {

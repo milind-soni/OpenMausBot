@@ -376,6 +376,31 @@ const BLOCKED: Case[] = [
   ["sudo -E env PATH=/x rm -rf /", "delete-root"],
   ["while true; do rm -rf /; done", "delete-root"],
   ["case x in x) rm -rf / ;; esac", "delete-root"],
+  // a case pattern's `)` does not end the substitution around it
+  ["echo $(case x in x) rm -rf ~;; esac)", "delete-home"],
+  ["echo ${X:-$(case x in x) rm -rf ~;; esac)}", "delete-home"],
+  ['echo "$(case x in x) rm -rf ~;; esac)"', "delete-home"],
+  ["x=$(case $1 in (a|b) echo ok;; *) rm -rf /;; esac)", "delete-root"],
+  ["x=$(case $1 in a) echo ok;;& *) rm -rf /;; esac)", "delete-root"],
+  ["x=$(case $1 in\n  a) echo a ;;\n  *) rm -rf / ;;\nesac)", "delete-root"],
+  ["x=$(if true; then case y in y) rm -rf ~;; esac; fi)", "delete-home"],
+  ["x=$(case a in a) case b in b) rm -rf /;; esac;; esac)", "delete-root"],
+  ["x=$(case a in a) echo a;; esac); rm -rf /", "delete-root"],
+  ["echo $(case x in x) case y in y) echo;; esac;; *) rm -rf ~;; esac)", "delete-home"],
+  ["echo $(time case x in x) rm -rf ~;; esac)", "delete-home"],
+  // a quoted `esac` is a pattern, not the end of the case
+  ["echo $(case esac in a) echo;; 'esac') rm -rf ~;; esac)", "delete-home"],
+  ['echo $(case esac in a) echo;; "esac") rm -rf ~;; esac)', "delete-home"],
+  ["echo $(case esac in a) echo;; \\esac) rm -rf ~;; esac)", "delete-home"],
+  // an `esac` after `(` or `|` is a pattern
+  ["echo $(case esac in (esac) rm -rf ~;; esac)", "delete-home"],
+  ["echo $(case esac in a) :;; (esac|b) rm -rf ~;; esac)", "delete-home"],
+  ["echo $(case esac in a) :;; b|esac) rm -rf ~;; esac)", "delete-home"],
+  ["echo $(case esac in a|esac) rm -rf ~;; esac)", "delete-home"],
+  // a case in a subshell closes its patterns at its own depth
+  ["echo $( (case x in x) coproc (rm -rf /);; esac) )", "delete-root"],
+  ["(case x in x) coproc (rm -rf /);; esac)", "delete-root"],
+  ["echo $( (case x in x) (case y in y) coproc (rm -rf /);; esac);; esac) )", "delete-root"],
   ["x=$(rm -rf /usr)", "delete-system-directory"],
   ["dd if=/dev/zero of=/dev/disk/by-id/ata-X", "overwrite-disk"],
   ["dd if=x of=/dev/vda", "overwrite-disk"],
@@ -594,6 +619,19 @@ const ALLOWED: Array<[command: string, on?: Platform | "posix"]> = [
   ["n=$(( (a + b) * 2 ))"],
   ["for i in $(seq 1 $((n - 1))); do :; done"],
   ["echo $(( $(wc -l < f) + 1 ))"],
+  // a case inside a substitution is read to its esac, and the line after it too
+  ["os=$(case $(uname) in Darwin) echo mac;; *) echo other;; esac); echo $os"],
+  ["echo \"$(case $1 in (-h|--help) echo usage;; esac)\" done"],
+  ["echo $(echo case x in y) z"],
+  // a case with no patterns ends at its esac
+  ["echo $(case x in esac; echo a); echo b"],
+  ["echo $(case x in esac)"],
+  // an `esac` against the `)` of its subshell ends the case first
+  ["(case x in x) echo a;; esac); (echo b)"],
+  ["echo $( (case x in x) echo a;; esac); (echo b) )"],
+  // a quoted `case` is a command name
+  ["echo $(time 'case' x in y)"],
+  ['echo $("case" x in y); echo b'],
   // review round 3: PowerShell that deletes nothing on the list
   ["pwsh -c 'Remove-Item -Recurse -Force ./build'"],
   ["pwsh -c 'Get-ChildItem /'"],
