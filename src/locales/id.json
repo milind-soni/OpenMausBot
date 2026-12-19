@@ -1502,6 +1502,7 @@
   "approval.action.alwaysAllow": "Selalu izinkan",
   "approval.action.alwaysAllowForBot": "Selalu izinkan untuk bot ini",
   "approval.alwaysFile": "Jika {tool} selalu diizinkan, bot ini juga bisa mendapatkan tautan publik ke file lain.",
+  "approval.fileOnce": "Siapa pun yang memiliki tautan dapat membuka file. Hanya permintaan dengan satu alat unduh di chat pribadi di luar rutinitas yang bisa diingat.",
   "approval.alwaysCode": "Jika {tool} selalu diizinkan, bot ini juga bisa menjalankan kode lain yang dapat mengubah aplikasi Anda.",
   "approval.action.allowSession": "Izinkan untuk sesi ini",
   "approval.action.alwaysAllowSessionHint": "Penyedia tidak akan menanyakan tindakan ini lagi hingga sesi berakhir",

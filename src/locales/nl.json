@@ -1,4 +1,7 @@
 {
+  "settings.externalMemory.group": "Extern geheugen",
+  "settings.externalMemory.hindsight.line": "Langetermijngeheugen voor elke bot. Bots raadplegen het voordat ze antwoorden en voegen elk gesprek eraan toe.",
+  "settings.externalMemory.hindsight.switch": "Hindsight-geheugen gebruiken",
   "connectedWorkspaces.localTitle": "Omgevingen op deze computer",
   "connectedWorkspaces.missing": "ontbreekt",
   "connectedWorkspaces.current": "Huidig",
