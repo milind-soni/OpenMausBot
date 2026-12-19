@@ -18,10 +18,19 @@ export interface VaultSecret {
   bots: LoginBots;
   /** Given on a card for OpenMausBot's own tools only, so it is never written to a file a bot's commands read. */
   refOnly?: true;
+  /** Only `false` is ever present: absent, the held-secret scrubber masks its value. */
+  masked?: false;
   createdAt: number;
   updatedAt: number;
   lastUsedAt?: number;
 }
+
+export type MaskedEntrySource = "vault-secret" | "login-password" | "totp" | "github-token" | "onepassword" | "bitwarden" | "custom";
+
+/** One value the held-secret scrubber masks, never with the value. `length` counts UTF-16 units, as the scrubber does.
+ * `removable`: false for a value the Vault masks for its own safety (a login, a 2FA key, a sign-in token, a password
+ * manager's credentials), which is never revealed or unmasked. */
+export type MaskedEntry = { id: string; source: MaskedEntrySource; name: string; bots: LoginBots; length: number; removable: boolean };
 
 export type MaskedScrubberSource = "email" | "icloud" | "telegram" | "boat";
 
@@ -29,6 +38,28 @@ export type MaskedScrubberSource = "email" | "icloud" | "telegram" | "boat";
 export interface MaskedScrubber {
   source: MaskedScrubberSource;
   count: number;
+}
+
+/** GET /api/vault/masked: everything masked that this admin may know of, without a value. */
+export interface MaskedListing {
+  entries: MaskedEntry[];
+  scrubbers: MaskedScrubber[];
+}
+
+/** POST /api/vault/masked/words: a word to mask exactly as typed, for the bots named (never an empty list). */
+export interface MaskedWordRequest {
+  value: string;
+  bots: LoginBots;
+  label?: string;
+}
+
+export interface MaskedWordCreated {
+  word: MaskedEntry;
+}
+
+/** POST /api/vault/masked/:id/reveal, at the owner's own seat only: the one answer that carries a masked value. */
+export interface MaskedReveal {
+  value: string;
 }
 
 export const VAULT_SECRET_NAME_MAX = CUSTOM_SECRET_LABEL_MAX;

@@ -9,7 +9,7 @@ import { z } from "zod";
 
 import { HELD_SECRET_MASK } from "../shared/redact.ts";
 import { LOGIN_FIELD_MAX, LOGIN_HOSTS_MAX, loginMatchesHost, loginPlace, loginSite, loginUsableBy, type BitwardenCredentials, type BitwardenSecretsCredentials, type LoginBots, type LoginPlace, type LoginSummary } from "../shared/logins.ts";
-import { VAULT_SECRET_NAME_MAX, vaultNameKey, type VaultSecret } from "../shared/vault.ts";
+import { VAULT_SECRET_NAME_MAX, vaultNameKey, type MaskedEntry, type MaskedEntrySource, type VaultSecret } from "../shared/vault.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { baseBotId } from "./audience.ts";
 import { decryptBrowserState, encryptBrowserState } from "./browser-sites.ts";
@@ -132,10 +132,13 @@ export interface MaskedWordSummary {
   label?: string;
 }
 
-export type MaskedEntrySource = "vault-secret" | "login-password" | "totp" | "github-token" | "onepassword" | "bitwarden" | "custom";
-
-/** One value the held-secret scrubber masks, never with the value. `length` counts UTF-16 units, as the scrubber does. */
-export type MaskedEntry = { id: string; source: MaskedEntrySource; name: string; bots: LoginBots; length: number; removable: boolean };
+/** The owner typed a word that is already masked. */
+export class MaskedWordExistsError extends Error {
+  constructor() {
+    super("That word is already masked.");
+    this.name = "MaskedWordExistsError";
+  }
+}
 
 /** Who reads the Vault: `person`'s own secrets, and the team's when `team`. */
 export interface VaultReader {
@@ -203,8 +206,8 @@ export function summarizeLogin(login: StoredLogin): LoginSummary {
   };
 }
 
-export function summarizeSecret({ value: _value, person: _person, ...secret }: StoredSecret): VaultSecret {
-  return secret;
+export function summarizeSecret({ value: _value, person: _person, masked, ...secret }: StoredSecret): VaultSecret {
+  return { ...secret, ...(masked === false ? { masked: false } : {}) };
 }
 
 function sameBots(a: LoginBots, b: LoginBots): boolean {
@@ -266,8 +269,8 @@ function secretEntry(secret: StoredSecret): MaskedEntry {
   return { id: secret.id, source: "vault-secret", name: secret.name, bots: secret.bots, length: secret.value.length, removable: true };
 }
 
-function wordEntry(word: StoredMaskedWord): MaskedEntry {
-  return { id: word.id, source: "custom", name: word.label ?? "Custom word", bots: word.bots, length: word.value.length, removable: true };
+export function maskedWordEntry(word: MaskedWordSummary): MaskedEntry {
+  return { id: word.id, source: "custom", name: word.label ?? "Custom word", bots: word.bots, length: word.length, removable: true };
 }
 
 export class VaultStore {
@@ -686,6 +689,7 @@ export class VaultStore {
   addMaskedWord(input: NewMaskedWord): MaskedWordSummary {
     checkMaskedWordValue(input.value);
     const data = this.read();
+    if (data.maskedWords?.some((word) => word.value === input.value)) throw new MaskedWordExistsError();
     const word: StoredMaskedWord = { id: randomUUID(), value: input.value, bots: input.bots, createdAt: this.now(), ...(input.label === undefined ? {} : { label: input.label }) };
     this.write({ ...data, maskedWords: [...data.maskedWords ?? [], word] });
     return summarizeMaskedWord(word);
@@ -717,7 +721,7 @@ export class VaultStore {
       ...(reader.team ? loginEntries(data.logins, botId) : []),
       ...(reader.team ? providerEntries(data) : []),
       ...(data.secrets ?? []).filter((secret) => secretMaskedFor(secret, botId) && secretReadable(secret, reader)).map(secretEntry),
-      ...(reader.team ? (data.maskedWords ?? []).filter((word) => visibleTo(word.bots, botId)).map(wordEntry) : []),
+      ...(reader.team ? (data.maskedWords ?? []).filter((word) => visibleTo(word.bots, botId)).map((word) => maskedWordEntry(summarizeMaskedWord(word))) : []),
     ];
   }
 
