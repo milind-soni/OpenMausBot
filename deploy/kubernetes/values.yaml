@@ -87,6 +87,19 @@ ingress:
     secretName: ""
   annotations: {}
 
+projectWorkspaces:
+  # -- Enable Entra-authorized Project workspace creation and fail-closed Computer admission.
+  enabled: false
+  forgejo:
+    # -- Exact Forgejo HTTPS origin used for repository administration and per-user Git.
+    origin: ""
+    # -- Existing Secret containing the repository-administration service token.
+    serviceSecretName: ""
+    # -- Key in serviceSecretName containing the repository-administration service token.
+    serviceSecretKey: ""
+    # -- Existing Project RWX claim shared by the API and Computer Pods.
+    workspaceClaimName: ""
+
 computerProvider:
   # -- Enable the Kubernetes computer provider. When true, the harness gets
   # RBAC permissions to manage ComputerClass and Computer resources, and

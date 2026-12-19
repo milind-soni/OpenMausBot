@@ -38,7 +38,7 @@ metadata:
   name: linux-desktop-standard
   namespace: default
 spec:
-  image: ghcr.io/your-org/desktop-gateway:latest
+  image: ghcr.io/your-org/desktop-gateway@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
   resources:
     requests:
       cpu: "2"
@@ -67,7 +67,7 @@ metadata:
   name: linux-desktop-s3
   namespace: delorean
 spec:
-  image: ghcr.io/your-org/desktop-gateway:latest
+  image: ghcr.io/your-org/desktop-gateway@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
   resources:
     requests: { cpu: "2", memory: 4Gi }
     limits: { cpu: "4", memory: 8Gi }
@@ -230,6 +230,51 @@ The harness owns the following concerns for each computer:
 - **Idle tracking** -- Detecting and acting on idle computers.
 - **Token generation and storage** -- Raw 32-byte base64url tokens in
   `/data/computer-gateway-tokens/`.
+
+## Project workspaces
+
+Set `projectWorkspaces.enabled=true` together with Entra OIDC and the
+Kubernetes computer provider. A Project binds one Entra group and retains its
+storage:
+
+```yaml
+apiVersion: mausbot.io/v1alpha1
+kind: Project
+metadata:
+  name: alpha
+spec:
+  entraGroupId: 11111111-1111-4111-8111-111111111111
+  storage:
+    size: 50Gi
+    storageClassName: efs-shared-system-team
+  persistence:
+    reclaimPolicy: Retain
+```
+
+An Entra member of that group creates a task Computer with
+`POST /api/projects/alpha/computers` and body `{"task":"fix-login"}`. The
+API accepts no image, class, owner, project, or path override. It derives the
+stable person key, Computer name, common-Git and task subPaths, and fixes the
+class, one-running/three-total quotas, and 60-minute idle stop. Every task uses
+its Project's single Retain RWX claim; Computers do not own per-user PVCs.
+Repeating the same task returns the existing Computer; another person cannot
+take over its task.
+
+The validating webhook fails closed and accepts Computer creation only from
+the harness service account. Separate legacy and Project paths preserve bot
+Computer create/stop/update and computer-controller finalizer reconciliation;
+unlabelled Project-shaped objects are denied. Project identity fields and
+legacy persistence are immutable. The API Role has no Pod, PVC, Secret, or exec
+rights. Separate Project and legacy Deployments dispatch to their respective
+reconcilers. Only the isolated legacy Role can delete a legacy Delete-policy
+PVC; the Project Role has no PVC delete permission. Authenticated Project
+creation and gateway requests write `status.lastActivityAt`; only the Project
+controller performs the 60-minute idle stop. Each Project Pod uses its own
+service account bound with `resourceNames` to only that Computer's status.
+Entra group overage claims
+are not resolved through Microsoft Graph, so a session
+without the Project's group ID cannot create a Computer; sign in again after
+membership changes.
 
 ## Limitations
 

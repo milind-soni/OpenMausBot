@@ -294,6 +294,33 @@ describe("resolveRequestAuth", () => {
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
+  it("admits only the read-only Kubernetes admission endpoint without a workspace session", () => {
+    expect(resolve({ host: "maus.example.com", "x-forwarded-for": "10.0.0.1" }, "/api/project-admission/computers", "POST").auth)
+      .toEqual({ kind: "loopback", scopes: ["client"], trust: "service" });
+    expect(resolve({ host: "maus.example.com", "x-forwarded-for": "10.0.0.1" }, "/api/project-admission/computers", "GET").auth).toBeNull();
+  });
+
+  it("admits Entra Members to exact Project create, resume, Git and cleanup routes only", () => {
+    const tenantId = "11111111-1111-4111-8111-111111111111";
+    const group = "33333333-3333-4333-8333-333333333333";
+    const member = sessions.issueEntra({
+      label: "Member browser", issuer: `https://login.microsoftonline.com/${tenantId}/v2.0`,
+      tenantId, objectId: "22222222-2222-4222-8222-222222222222", groups: [group], role: "member",
+    });
+    const headers = { host: "maus.example.com", "x-forwarded-proto": "https", origin: "https://maus.example.com", cookie: `${cookieName}=${member.token}` };
+    for (const path of [
+      "/api/projects/alpha/computers",
+      "/api/projects/alpha/computers/task-one/git",
+      "/api/projects/alpha/computers/cleanup",
+    ]) {
+      expect(resolve(headers, path, "POST"), path).toMatchObject({
+        auth: { kind: "session", scopes: ["client"], session: { authMethod: "entra-oidc", entraGroups: [group] } },
+      });
+      expect(resolve(headers, path, "GET"), path).toMatchObject({ auth: null, status: 403 });
+      expect(resolve(headers, `${path}/extra`, "POST"), path).toMatchObject({ auth: null, status: 403 });
+    }
+  });
+
   it("keeps an owner-only page to the owner's own admin session: an anonymous or client-only request is refused", () => {
     const path = `/api/published-pages/${"a".repeat(32)}/`;
     expect(requiredScope("GET", path)).toBe("admin");

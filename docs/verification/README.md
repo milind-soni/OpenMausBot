@@ -259,6 +259,8 @@ in a disposable workspace with synthetic data.
 
 The [Microsoft Entra OIDC fixture](entra-oidc.md) checks certificate-based Microsoft sign-in, strict app-role authorization, stable person identity, fixed sessions and roster-free offline owner recovery against a loopback fake Entra.
 
+The [Project workspace API checks](project-workspaces.md) cover Entra Project membership, deterministic creation, quotas, idle stop, fail-closed admission and split RBAC with in-memory Kubernetes fakes and rendered manifests.
+
 The [people invitation fixture](people.md) checks hosted workspace sign-in,
 roles and device revocation through the real HTTP API with a stubbed email
 service. It does not drive the People settings UI through `control-omb`.

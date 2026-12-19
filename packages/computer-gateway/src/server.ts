@@ -310,6 +310,7 @@ export interface GatewayConfig {
   processSpawner?: ProcessSpawner;
   cuaSpawner?: CuaSpawner;
   s3SnapshotManager?: S3SnapshotManager;
+  onActivity?: () => void;
 }
 
 export interface GatewayHandle {
@@ -325,6 +326,12 @@ export function createGateway(config: GatewayConfig): GatewayHandle {
   const processSpawner = config.processSpawner ?? realProcessSpawner;
   const cuaSpawner = config.cuaSpawner ?? realCuaSpawner;
   const s3Manager: S3SnapshotManager | null = config.s3SnapshotManager ?? null;
+
+  function authenticate(req: IncomingMessage, res: ServerResponse): boolean {
+    if (!requireAuth(req, res, tokenSha256)) return false;
+    config.onActivity?.();
+    return true;
+  }
 
   const mcpState = createMcpState();
 
@@ -408,7 +415,7 @@ export function createGateway(config: GatewayConfig): GatewayHandle {
   }
 
   function handleCapabilities(req: IncomingMessage, res: ServerResponse): void {
-    if (!requireAuth(req, res, tokenSha256)) return;
+    if (!authenticate(req, res)) return;
     const caps: Record<string, unknown> = {
       protocolVersion: 1,
       workspace: ".",
@@ -426,7 +433,7 @@ export function createGateway(config: GatewayConfig): GatewayHandle {
   }
 
   async function handleExec(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    if (!requireAuth(req, res, tokenSha256)) return;
+    if (!authenticate(req, res)) return;
     if (req.method !== "POST") {
       res.writeHead(405, { "content-type": "application/json" });
       res.end(jsonError("method_not_allowed", "method not allowed"));
@@ -589,7 +596,7 @@ export function createGateway(config: GatewayConfig): GatewayHandle {
   }
 
   async function handleMcp(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    if (!requireAuth(req, res, tokenSha256)) return;
+    if (!authenticate(req, res)) return;
     if (req.method !== "POST") {
       res.writeHead(405, { "content-type": "application/json" });
       res.end(jsonError("method_not_allowed", "method not allowed"));
@@ -712,7 +719,7 @@ export function createGateway(config: GatewayConfig): GatewayHandle {
   }
 
   async function handleScreenshot(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    if (!requireAuth(req, res, tokenSha256)) return;
+    if (!authenticate(req, res)) return;
     if (req.method !== "POST") {
       res.writeHead(405, { "content-type": "application/json" });
       res.end(jsonError("method_not_allowed", "method not allowed"));
@@ -860,7 +867,7 @@ export function createGateway(config: GatewayConfig): GatewayHandle {
   }
 
   async function handleFiles(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
-    if (!requireAuth(req, res, tokenSha256)) return;
+    if (!authenticate(req, res)) return;
 
     const rawPath = url.searchParams.get("path");
     const resolution = resolveWorkspacePath(workspace, rawPath);

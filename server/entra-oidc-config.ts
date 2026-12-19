@@ -9,6 +9,7 @@ export interface EntraIdentity {
   tid: string;
   oid: string;
   email?: string;
+  groups?: string[];
   role: EntraRole;
 }
 export interface EntraOidcConfig {

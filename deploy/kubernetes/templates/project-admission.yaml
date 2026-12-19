@@ -1,0 +1,26 @@
+{{- if .Values.projectWorkspaces.enabled }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: {{ include "openmausbot.fullname" . }}-project-computers
+  labels:
+    {{- include "openmausbot.commonLabels" . | nindent 4 }}
+webhooks:
+  - name: computers.project.mausbot.io
+    admissionReviewVersions: [v1]
+    clientConfig:
+      url: {{ printf "%s/api/project-admission/computers" .Values.publicURL | quote }}
+    failurePolicy: Fail
+    matchPolicy: Equivalent
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ .Release.Namespace }}
+    rules:
+      - apiGroups: [mausbot.io]
+        apiVersions: [v1alpha1]
+        operations: [CREATE, UPDATE]
+        resources: [computers]
+        scope: Namespaced
+    sideEffects: None
+    timeoutSeconds: 10
+{{- end }}

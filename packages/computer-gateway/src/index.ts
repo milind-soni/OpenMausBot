@@ -1,4 +1,5 @@
 import { createGateway, parseS3Config, createS3SnapshotManager } from "./server.ts";
+import { projectActivityReporterFromEnv } from "./project-activity.ts";
 
 const tokenSha256 = process.env.OMB_COMPUTER_GATEWAY_TOKEN_SHA256;
 if (!tokenSha256 || !/^[0-9a-f]{64}$/.test(tokenSha256)) {
@@ -25,7 +26,16 @@ if (s3Config) {
   }
 }
 
-const { server, close } = createGateway({ tokenSha256, port, workspace, cuaExecutable, cuaSocket, s3SnapshotManager });
+const activityReporter = projectActivityReporterFromEnv();
+const { server, close } = createGateway({
+  tokenSha256,
+  port,
+  workspace,
+  cuaExecutable,
+  cuaSocket,
+  s3SnapshotManager,
+  onActivity: activityReporter ? () => activityReporter.report() : undefined,
+});
 
 server.listen(port, "0.0.0.0", () => {
   console.error(`computer-gateway listening on 0.0.0.0:${port}`);

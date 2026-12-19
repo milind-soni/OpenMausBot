@@ -1,0 +1,21 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: legacy-computer-controller
+  namespace: mausbot-system
+rules:
+  - apiGroups: [mausbot.io]
+    resources: [computerclasses]
+    verbs: [get, list, watch]
+  - apiGroups: [mausbot.io]
+    resources: [computers]
+    verbs: [get, list, watch, patch, update]
+  - apiGroups: [mausbot.io]
+    resources: [computers/status, computers/finalizers]
+    verbs: [get, patch, update]
+  - apiGroups: [""]
+    resources: [pods, services]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [""]
+    resources: [persistentvolumeclaims]
+    verbs: [get, list, watch, create, patch, delete]

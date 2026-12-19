@@ -1,55 +1,58 @@
+import { createHash } from 'node:crypto';
 import {
   type Computer,
   type ComputerClass,
-  type ComputerClassSpec,
   type ComputerCondition,
+  type ComputerIdentity,
   type ComputerStatus,
   type DesiredState,
-  type PersistenceMode,
   type Phase,
-  type ReclaimPolicy,
-  type S3PersistenceSpec,
+  type Project,
   API_VERSION,
+  AUTHENTICATED_ACTIVITY_ANNOTATION,
+  COMMON_GIT_MOUNT_PATH,
   COMPUTER_KIND,
   COMPUTER_UID_LABEL,
   FINALIZER,
+  IDLE_TIMEOUT_MS,
   PART_OF_LABEL,
   PART_OF_VALUE,
+  PROJECT_KIND,
+  WORKTREE_MOUNT_PATH,
 } from './types.js';
+import { ownershipProblem, type ObservedOwnership, type OwnershipProblem } from './ownership.js';
+import { projectPvcName, type ObservedProjectPvc } from './project-reconciler.js';
+import { computerIdentity, sameIdentity, validateComputerSpec } from './validation.js';
 
 export interface K8sClient {
-  createPvc(spec: PvcSpec): Promise<void>;
+  createActivityIdentity(spec: ActivityIdentitySpec): Promise<void>;
   createService(spec: ServiceSpec): Promise<void>;
   createPod(spec: PodSpec): Promise<void>;
   deletePod(name: string, namespace: string): Promise<void>;
   deleteService(name: string, namespace: string): Promise<void>;
-  deletePvc(name: string, namespace: string): Promise<void>;
-  patchPvcOwnerRef(name: string, namespace: string, ownerRef: OwnerRefSpec): Promise<void>;
-  removePvcOwnerRef(name: string, namespace: string, ownerRef: OwnerRefSpec): Promise<void>;
-  patchComputerStatus(name: string, namespace: string, status: unknown): Promise<void>;
+  stopComputer(name: string, namespace: string): Promise<void>;
+  patchComputerStatus(name: string, namespace: string, status: ComputerStatus): Promise<void>;
   addFinalizer(name: string, namespace: string, finalizer: string): Promise<void>;
   removeFinalizer(name: string, namespace: string, finalizer: string): Promise<void>;
 }
 
 export type Action =
-  | { kind: 'create-pvc'; pvc: PvcSpec }
+  | { kind: 'create-activity-identity'; identity: ActivityIdentitySpec }
   | { kind: 'create-service'; service: ServiceSpec }
   | { kind: 'create-pod'; pod: PodSpec }
   | { kind: 'delete-pod' }
   | { kind: 'delete-service' }
-  | { kind: 'delete-pvc' }
-  | { kind: 'patch-pvc-owner-ref'; ownerRef: OwnerRefSpec }
-  | { kind: 'remove-pvc-owner-ref'; ownerRef: OwnerRefSpec }
+  | { kind: 'stop-computer' }
   | { kind: 'patch-status'; status: ComputerStatus }
   | { kind: 'add-finalizer' }
   | { kind: 'remove-finalizer' };
 
-export interface PvcSpec {
-  name: string;
+export interface ActivityIdentitySpec {
+  serviceAccountName: string;
+  roleName: string;
+  roleBindingName: string;
+  computerName: string;
   namespace: string;
-  size: string;
-  storageClassName?: string;
-  labels: Record<string, string>;
   ownerRef: OwnerRefSpec;
 }
 
@@ -61,16 +64,6 @@ export interface ServiceSpec {
   ownerRef: OwnerRefSpec;
 }
 
-export interface S3PodEnv {
-  bucket: string;
-  prefix: string;
-  region: string;
-  syncIntervalSeconds: number;
-  snapshotRetention: number;
-  maxArchiveBytes: number;
-  computerUid: string;
-}
-
 export interface PodSpec {
   name: string;
   namespace: string;
@@ -78,14 +71,15 @@ export interface PodSpec {
   resources?: { requests?: Record<string, string>; limits?: Record<string, string> };
   runtimeClassName?: string;
   claimName: string;
+  commonGitSubPath: string;
+  worktreeSubPath: string;
+  commonGitMountPath: typeof COMMON_GIT_MOUNT_PATH;
+  worktreeMountPath: typeof WORKTREE_MOUNT_PATH;
+  digest: string;
   labels: Record<string, string>;
   ownerRef: OwnerRefSpec;
   gatewayTokenHash: string;
-  /** S3 mode fields - set when persistence mode is S3 */
-  persistenceMode?: PersistenceMode;
-  s3Env?: S3PodEnv;
-  serviceAccountName?: string;
-  automountServiceAccountToken?: boolean;
+  activityServiceAccountName: string;
 }
 
 export interface OwnerRefSpec {
@@ -97,95 +91,79 @@ export interface OwnerRefSpec {
   blockOwnerDeletion: boolean;
 }
 
-export interface ChildResourceMeta {
+export interface ObservedChildPod extends ObservedOwnership {
   exists: boolean;
-  controllerOwnerUid?: string;
-}
-
-export interface ObservedChildPod {
-  exists: boolean;
-  controllerOwnerUid?: string;
   phase?: string;
   readyConditionStatus?: string;
   deletionTimestamp?: string;
-  image?: string;
-  resources?: { requests?: Record<string, string>; limits?: Record<string, string> };
-  runtimeClassName?: string;
-  gatewayTokenHash?: string;
-  claimName?: string;
-  /** S3 observed fields */
-  persistenceMode?: PersistenceMode;
-  serviceAccountName?: string;
-  automountServiceAccountToken?: boolean;
-  s3EnvBucket?: string;
-  s3EnvPrefix?: string;
-  s3EnvRegion?: string;
-  s3EnvSyncIntervalSeconds?: number;
-  s3EnvSnapshotRetention?: number;
-  s3EnvMaxArchiveBytes?: number;
-  s3EnvComputerUid?: string;
+  digest?: string;
 }
 
-export interface ObservedChildService {
+export interface ObservedChildService extends ObservedOwnership {
   exists: boolean;
-  controllerOwnerUid?: string;
   selector?: Record<string, string>;
   port?: number;
-}
-
-export interface ObservedChildPvc {
-  exists: boolean;
-  controllerOwnerUid?: string;
-  hasOurOwnerRef?: boolean;
 }
 
 export interface ObservedState {
   computer: Computer;
   computerClass: ComputerClass | null;
+  project: Project | null;
+  projectPvc: ObservedProjectPvc;
+  activityIdentity?: { exists: boolean };
+  peers: readonly Computer[];
   pod: ObservedChildPod;
   service: ObservedChildService;
-  pvc: ObservedChildPvc;
+  nowMs?: number;
 }
 
 export interface ReconcileResult {
   actions: Action[];
 }
 
-function nowISO(): string {
-  return new Date().toISOString();
-}
-
 function condition(
-  status: 'True' | 'False' | 'Unknown',
+  statusValue: 'True' | 'False' | 'Unknown',
   reason: string,
   message: string,
   observedGeneration?: number,
 ): ComputerCondition {
   return {
     type: 'Ready',
-    status: status === 'True' ? 'true' : status === 'False' ? 'false' : 'Unknown',
-    lastTransitionTime: nowISO(),
+    status: statusValue === 'True' ? 'true' : statusValue === 'False' ? 'false' : 'Unknown',
+    lastTransitionTime: new Date().toISOString(),
     reason,
     message,
     ...(observedGeneration !== undefined ? { observedGeneration } : {}),
   };
 }
 
+function authenticatedActivityAt(computer: Computer): string | undefined {
+  const values = [
+    computer.status?.lastActivityAt,
+    (computer.metadata?.annotations as Record<string, string> | undefined)?.[AUTHENTICATED_ACTIVITY_ANNOTATION],
+  ].filter((value): value is string => value !== undefined && Number.isFinite(Date.parse(value)));
+  return values.sort((a, b) => Date.parse(b) - Date.parse(a))[0];
+}
+
 function status(
+  computer: Computer,
   phase: Phase,
-  cond: ComputerCondition,
-  observedGeneration?: number,
+  reason: string,
+  message: string,
+  ready = false,
   podName?: string,
   endpoint?: string,
 ): ComputerStatus {
-  const s: ComputerStatus = {
+  const result: ComputerStatus = {
     phase,
-    conditions: [cond],
+    conditions: [condition(ready ? 'True' : 'False', reason, message, computer.metadata?.generation)],
+    observedGeneration: computer.metadata?.generation,
+    identity: computer.spec ? computerIdentity(computer.spec) : undefined,
+    lastActivityAt: authenticatedActivityAt(computer),
   };
-  if (observedGeneration !== undefined) s.observedGeneration = observedGeneration;
-  if (podName !== undefined) s.podName = podName;
-  if (endpoint !== undefined) s.endpoint = endpoint;
-  return s;
+  if (podName !== undefined) result.podName = podName;
+  if (endpoint !== undefined) result.endpoint = endpoint;
+  return result;
 }
 
 function childName(uid: string): string {
@@ -203,6 +181,10 @@ function commonLabels(uid: string): Record<string, string> {
   };
 }
 
+function activityIdentityName(uid: string): string {
+  return `computer-activity-${uid}`;
+}
+
 function ownerRef(computer: Computer): OwnerRefSpec {
   return {
     apiVersion: API_VERSION,
@@ -214,214 +196,268 @@ function ownerRef(computer: Computer): OwnerRefSpec {
   };
 }
 
-function generation(computer: Computer): number | undefined {
-  return computer.metadata?.generation;
-}
-
 function hasFinalizer(computer: Computer): boolean {
   return (computer.metadata?.finalizers ?? []).includes(FINALIZER);
 }
 
-function isDeleted(computer: Computer): boolean {
-  return computer.metadata?.deletionTimestamp !== undefined;
+function writerKey(identity: ComputerIdentity): string {
+  return JSON.stringify([identity.projectRef, identity.user, identity.task, identity.worktree, identity.subPath]);
 }
 
-function persistenceMode(classSpec: ComputerClassSpec | undefined): PersistenceMode {
-  return classSpec?.persistence?.mode ?? 'PVC';
+function writerRank(computer: Computer): [number, string, string] {
+  const createdValue = computer.metadata?.creationTimestamp;
+  const created = createdValue ? new Date(createdValue).getTime() : Number.MAX_SAFE_INTEGER;
+  return [created, computer.metadata?.name ?? '', computer.metadata?.uid ?? ''];
 }
 
-function isS3Mode(classSpec: ComputerClassSpec | undefined): boolean {
-  return persistenceMode(classSpec) === 'S3';
+function isSecondWriter(state: ObservedState): boolean {
+  const current = state.computer;
+  if (!current.spec) return false;
+  const key = writerKey(computerIdentity(current.spec));
+  const writers = [current, ...state.peers.filter((peer) => {
+    if (peer.metadata?.uid === current.metadata?.uid || !peer.spec) return false;
+    return peer.spec.desiredState === 'Running' &&
+      peer.metadata?.deletionTimestamp === undefined &&
+      writerKey(computerIdentity(peer.spec)) === key;
+  })];
+  writers.sort((a, b) => {
+    const ar = writerRank(a);
+    const br = writerRank(b);
+    return ar[0] - br[0] || ar[1].localeCompare(br[1]) || ar[2].localeCompare(br[2]);
+  });
+  return writers[0]?.metadata?.uid !== current.metadata?.uid;
 }
 
-function s3Config(classSpec: ComputerClassSpec | undefined): S3PersistenceSpec | undefined {
-  return classSpec?.persistence?.s3;
+function ownershipMessage(kind: string, name: string, problem: Exclude<OwnershipProblem, null>): string {
+  return `${kind} ${name} is ${problem}; resource quarantined`;
 }
 
-function validateS3Config(s3: S3PersistenceSpec | undefined): string | null {
-  if (!s3) return 'S3 persistence requires spec.persistence.s3 configuration';
-  if (!s3.bucket) return 'spec.persistence.s3.bucket is required';
-  if (!s3.prefix) return 'spec.persistence.s3.prefix is required';
-  if (!s3.region) return 'spec.persistence.s3.region is required';
-  if (!s3.serviceAccountName) return 'spec.persistence.s3.serviceAccountName is required';
-  if (s3.syncIntervalSeconds !== undefined && (s3.syncIntervalSeconds < 10 || s3.syncIntervalSeconds > 3600)) {
-    return 'spec.persistence.s3.syncIntervalSeconds must be between 10 and 3600';
+function childProblem(state: ObservedState, uid: string): { kind: string; problem: Exclude<OwnershipProblem, null> } | null {
+  if (state.pod.exists) {
+    const problem = ownershipProblem(state.pod, uid, COMPUTER_KIND);
+    if (problem) return { kind: 'Pod', problem };
   }
-  if (s3.snapshotRetention !== undefined && (s3.snapshotRetention < 1 || s3.snapshotRetention > 365)) {
-    return 'spec.persistence.s3.snapshotRetention must be between 1 and 365';
-  }
-  if (s3.maxArchiveBytes !== undefined && (s3.maxArchiveBytes < 1048576 || s3.maxArchiveBytes > 10737418240)) {
-    return 'spec.persistence.s3.maxArchiveBytes must be between 1MB and 10GB';
+  if (state.service.exists) {
+    const problem = ownershipProblem(state.service, uid, COMPUTER_KIND);
+    if (problem) return { kind: 'Service', problem };
   }
   return null;
 }
 
-function desiredPodSpec(
-  computer: Computer,
-  computerClass: ComputerClass,
-): {
-  image: string;
-  resources?: { requests?: Record<string, string>; limits?: Record<string, string> };
-  runtimeClassName?: string;
-  gatewayTokenHash: string;
-  claimName: string;
-  persistenceMode?: PersistenceMode;
-  s3Env?: S3PodEnv;
-  serviceAccountName?: string;
-  automountServiceAccountToken?: boolean;
-} {
-  const clsSpec = computerClass.spec;
-  const mode = persistenceMode(clsSpec);
+function desiredPodSpec(computer: Computer, computerClass: ComputerClass, project: Project): PodSpec {
+  const spec = computer.spec!;
+  const clsSpec = computerClass.spec!;
   const uid = computer.metadata?.uid ?? '';
-  const result: ReturnType<typeof desiredPodSpec> = {
-    image: clsSpec?.image ?? '',
-    resources: clsSpec?.resources,
-    runtimeClassName: clsSpec?.runtimeClassName,
-    gatewayTokenHash: computer.spec?.gatewayTokenHash ?? '',
-    claimName: computer.spec?.persistence?.claimName ?? '',
-    persistenceMode: mode,
+  const base = {
+    name: childName(uid),
+    namespace: computer.metadata?.namespace ?? 'default',
+    image: clsSpec.image,
+    resources: clsSpec.resources,
+    runtimeClassName: clsSpec.runtimeClassName,
+    claimName: projectPvcName(project),
+    commonGitSubPath: spec.commonGitSubPath!,
+    worktreeSubPath: spec.subPath!,
+    commonGitMountPath: COMMON_GIT_MOUNT_PATH,
+    worktreeMountPath: WORKTREE_MOUNT_PATH,
+    labels: commonLabels(uid),
+    ownerRef: ownerRef(computer),
+    gatewayTokenHash: spec.gatewayTokenHash,
+    activityServiceAccountName: activityIdentityName(uid),
+  } as const;
+  const digestInput = {
+    image: base.image,
+    resources: base.resources,
+    runtimeClassName: base.runtimeClassName,
+    claimName: base.claimName,
+    commonGitSubPath: base.commonGitSubPath,
+    worktreeSubPath: base.worktreeSubPath,
+    commonGitMountPath: base.commonGitMountPath,
+    worktreeMountPath: base.worktreeMountPath,
+    gatewayTokenHash: base.gatewayTokenHash,
+    activityReporter: true,
+    activityServiceAccountName: base.activityServiceAccountName,
   };
-
-  if (mode === 'S3') {
-    const s3 = s3Config(clsSpec);
-    if (s3) {
-      result.s3Env = {
-        bucket: s3.bucket,
-        prefix: s3.prefix,
-        region: s3.region,
-        syncIntervalSeconds: s3.syncIntervalSeconds ?? 300,
-        snapshotRetention: s3.snapshotRetention ?? 3,
-        maxArchiveBytes: s3.maxArchiveBytes ?? 1073741824,
-        computerUid: uid,
-      };
-      result.serviceAccountName = s3.serviceAccountName;
-      result.automountServiceAccountToken = true;
-    }
-  }
-
-  return result;
+  return {
+    ...base,
+    digest: createHash('sha256').update(JSON.stringify(digestInput)).digest('hex'),
+  };
 }
 
-function desiredServiceSelector(uid: string): Record<string, string> {
-  return { [COMPUTER_UID_LABEL]: uid };
+function cleanupActions(state: ObservedState, includeService: boolean): Action[] {
+  const actions: Action[] = [];
+  if (state.pod.exists) actions.push({ kind: 'delete-pod' });
+  if (includeService && state.service.exists) actions.push({ kind: 'delete-service' });
+  return actions;
 }
 
-function isOwnedByUs(controllerOwnerUid: string | undefined, uid: string): boolean {
-  return controllerOwnerUid === uid;
-}
-
-function isForeignOrUnowned(controllerOwnerUid: string | undefined, uid: string): boolean {
-  return controllerOwnerUid !== undefined && controllerOwnerUid !== uid;
+function conflictResult(
+  state: ObservedState,
+  phase: Phase,
+  child: { kind: string; problem: Exclude<OwnershipProblem, null> },
+  extraActions: Action[] = [],
+): ReconcileResult {
+  const name = childName(state.computer.metadata?.uid ?? '');
+  const reason = child.problem === 'ambiguous' ? 'AmbiguousOwner' : 'OwnerConflict';
+  return {
+    actions: [
+      ...extraActions,
+      {
+        kind: 'patch-status',
+        status: status(state.computer, phase, reason, ownershipMessage(child.kind, name, child.problem)),
+      },
+    ],
+  };
 }
 
 export function reconcile(state: ObservedState): ReconcileResult {
-  const { computer, computerClass } = state;
+  const { computer, computerClass, project } = state;
   const spec = computer.spec;
   const uid = computer.metadata?.uid ?? '';
   const namespace = computer.metadata?.namespace ?? 'default';
-  const gen = generation(computer);
-  const deleted = isDeleted(computer);
+  const deleted = computer.metadata?.deletionTimestamp !== undefined;
   const desiredState: DesiredState = deleted ? 'Deleted' : (spec?.desiredState ?? 'Running');
   const actions: Action[] = [];
 
-  if (deleted && !hasFinalizer(computer)) {
+  if (deleted && !hasFinalizer(computer)) return { actions };
+
+  if (deleted) {
+    const problem = childProblem(state, uid);
+    if (problem) return conflictResult(state, 'Terminating', problem);
+    const blocking = state.pod.exists || state.service.exists;
+    actions.push(...cleanupActions(state, true));
+    if (blocking) {
+      actions.push({
+        kind: 'patch-status',
+        status: status(computer, 'Terminating', 'Deleted', 'Deleting only Computer Pod and Service; Project storage is untouched'),
+      });
+    } else {
+      actions.push({ kind: 'remove-finalizer' });
+    }
     return { actions };
   }
 
-  if (deleted && hasFinalizer(computer)) {
-    const cleanup = doCleanup(state, uid, namespace, gen);
-    actions.push(...cleanup);
-    return { actions };
-  }
+  if (!hasFinalizer(computer)) actions.push({ kind: 'add-finalizer' });
 
-  if (!deleted && !hasFinalizer(computer)) {
-    actions.push({ kind: 'add-finalizer' });
-  }
-
-  if (!computerClass && desiredState === 'Running') {
-    const cond = condition('False', 'ClassNotFound', `ComputerClass "${spec?.classRef ?? ''}" not found`);
+  if (desiredState === 'Deleted') {
+    const problem = childProblem(state, uid);
+    if (problem) return conflictResult(state, 'Terminating', problem, actions);
+    actions.push(...cleanupActions(state, true));
     actions.push({
       kind: 'patch-status',
-      status: status('Failed', cond, gen),
+      status: status(computer, 'Terminating', 'Deleted', 'Computer Pod and Service removed; Project worktree retained'),
     });
     return { actions };
   }
 
-  const reclaimPolicy: ReclaimPolicy = computerClass?.spec?.persistence?.reclaimPolicy ?? 'Retain';
-
-  switch (desiredState) {
-    case 'Running':
-      actions.push(...reconcileRunning(state, computerClass!, uid, namespace, gen));
-      break;
-    case 'Stopped':
-      actions.push(...reconcileStopped(state, uid, namespace, gen));
-      break;
-    case 'Deleted':
-      actions.push(...reconcileDeleted(state, reclaimPolicy, uid, namespace, gen));
-      break;
+  if (desiredState === 'Stopped') {
+    const problem = childProblem(state, uid);
+    if (problem) return conflictResult(state, 'Stopped', problem, actions);
+    if (state.pod.exists) actions.push({ kind: 'delete-pod' });
+    actions.push({
+      kind: 'patch-status',
+      status: status(computer, 'Stopped', 'Stopped', state.pod.exists ? 'Deleting Pod; Service and Project worktree retained' : 'Computer is stopped'),
+    });
+    return { actions };
   }
 
-  return { actions };
-}
+  const validationErrors = validateComputerSpec(spec);
+  if (validationErrors.length > 0) {
+    actions.push({
+      kind: 'patch-status',
+      status: status(computer, 'Failed', 'InvalidSpec', validationErrors.join('; ')),
+    });
+    return { actions };
+  }
 
-function reconcileRunning(
-  state: ObservedState,
-  computerClass: ComputerClass,
-  uid: string,
-  namespace: string,
-  gen: number | undefined,
-): Action[] {
-  const actions: Action[] = [];
-  const spec = state.computer.spec!;
-  const clsSpec = computerClass.spec!;
+  if (computer.status?.identity && spec && !sameIdentity(computer.status.identity, computerIdentity(spec))) {
+    const problem = childProblem(state, uid);
+    if (problem) return conflictResult(state, 'Failed', problem, actions);
+    actions.push(...cleanupActions(state, true));
+    actions.push({
+      kind: 'patch-status',
+      status: status(computer, 'Failed', 'ImmutableFieldChanged', 'Computer project/user/task/worktree/subPath identity is immutable'),
+    });
+    return { actions };
+  }
+
+  if (!computerClass) {
+    actions.push({
+      kind: 'patch-status',
+      status: status(computer, 'Failed', 'ClassNotFound', `ComputerClass "${spec?.classRef ?? ''}" not found`),
+    });
+    return { actions };
+  }
+  if (!project || project.metadata?.deletionTimestamp !== undefined || project.metadata?.name !== spec?.projectRef) {
+    actions.push({
+      kind: 'patch-status',
+      status: status(computer, 'Failed', 'ProjectNotFound', `Project "${spec?.projectRef ?? ''}" not found, mismatched or deleting`),
+    });
+    return { actions };
+  }
+  if (isSecondWriter(state)) {
+    const problem = childProblem(state, uid);
+    if (problem) return conflictResult(state, 'Failed', problem, actions);
+    actions.push(...cleanupActions(state, true));
+    actions.push({
+      kind: 'patch-status',
+      status: status(computer, 'Failed', 'WriterConflict', 'Another Computer is the deterministic writer for this worktree'),
+    });
+    return { actions };
+  }
+
+  const projectUid = project.metadata?.uid ?? '';
+  if (!state.projectPvc.exists || state.projectPvc.phase !== 'Bound') {
+    actions.push({
+      kind: 'patch-status',
+      status: status(computer, 'Pending', 'ProjectStoragePending', 'Project RWX PVC is not Bound'),
+    });
+    return { actions };
+  }
+  if (state.projectPvc.accessModes?.includes('ReadWriteMany') !== true) {
+    actions.push({
+      kind: 'patch-status',
+      status: status(computer, 'Failed', 'StorageConflict', 'Project PVC is not ReadWriteMany; resource quarantined'),
+    });
+    return { actions };
+  }
+  const storageProblem = ownershipProblem(state.projectPvc, projectUid, PROJECT_KIND);
+  if (storageProblem) {
+    actions.push({
+      kind: 'patch-status',
+      status: status(computer, 'Failed', storageProblem === 'ambiguous' ? 'AmbiguousOwner' : 'OwnerConflict', ownershipMessage('Project PVC', projectPvcName(project), storageProblem)),
+    });
+    return { actions };
+  }
+
+  const problem = childProblem(state, uid);
+  if (problem) return conflictResult(state, 'Failed', problem, actions);
+
+  const lastActivityMs = Date.parse(authenticatedActivityAt(computer) ?? '');
+  if (state.nowMs !== undefined && Number.isFinite(lastActivityMs) && state.nowMs - lastActivityMs >= IDLE_TIMEOUT_MS) {
+    actions.push({ kind: 'stop-computer' });
+    if (state.pod.exists) actions.push({ kind: 'delete-pod' });
+    actions.push({
+      kind: 'patch-status',
+      status: status(computer, 'Stopped', 'IdleTimeout', 'Computer stopped after 60 minutes without activity; Project worktree retained'),
+    });
+    return { actions };
+  }
+
   const name = childName(uid);
   const labels = commonLabels(uid);
-  const or = ownerRef(state.computer);
-  const s3 = isS3Mode(clsSpec);
-
-  if (s3) {
-    // Validate S3 config before proceeding
-    const validationError = validateS3Config(clsSpec.persistence.s3);
-    if (validationError) {
-      const cond = condition('False', 'InvalidS3Config', validationError, gen);
-      actions.push({
-        kind: 'patch-status',
-        status: status('Failed', cond, gen),
-      });
-      return actions;
-    }
-  } else {
-    // PVC mode: existing behavior unchanged
-    if (!state.pvc.exists) {
-      actions.push({
-        kind: 'create-pvc',
-        pvc: {
-          name: spec.persistence.claimName,
-          namespace,
-          size: clsSpec.persistence.size,
-          storageClassName: clsSpec.persistence.storageClassName,
-          labels,
-          ownerRef: or,
-        },
-      });
-    } else {
-      if (state.pvc.controllerOwnerUid && state.pvc.controllerOwnerUid !== uid) {
-        const cond = condition('False', 'OwnerConflict', `PVC ${spec.persistence.claimName} is owned by a different controller (UID ${state.pvc.controllerOwnerUid})`);
-        actions.push({
-          kind: 'patch-status',
-          status: status('Failed', cond, gen),
-        });
-        return actions;
-      }
-      if (!state.pvc.controllerOwnerUid && !state.pvc.hasOurOwnerRef) {
-        actions.push({
-          kind: 'patch-pvc-owner-ref',
-          ownerRef: or,
-        });
-      }
-    }
+  if (state.activityIdentity && !state.activityIdentity.exists) {
+    actions.push({
+      kind: 'create-activity-identity',
+      identity: {
+        serviceAccountName: activityIdentityName(uid),
+        roleName: activityIdentityName(uid),
+        roleBindingName: activityIdentityName(uid),
+        computerName: computer.metadata?.name ?? '',
+        namespace,
+        ownerRef: ownerRef(computer),
+      },
+    });
   }
-
   if (!state.service.exists) {
     actions.push({
       kind: 'create-service',
@@ -429,346 +465,49 @@ function reconcileRunning(
         name,
         namespace,
         labels,
-        selector: desiredServiceSelector(uid),
-        ownerRef: or,
+        selector: { [COMPUTER_UID_LABEL]: uid },
+        ownerRef: ownerRef(computer),
       },
     });
-  } else {
-    if (isForeignOrUnowned(state.service.controllerOwnerUid, uid)) {
-      const cond = condition('False', 'OwnerConflict', `Service ${name} is owned by a different controller (UID ${state.service.controllerOwnerUid})`);
-      actions.push({
-        kind: 'patch-status',
-        status: status('Failed', cond, gen),
-      });
-      return actions;
-    }
-    if (state.service.controllerOwnerUid === undefined) {
-      const cond = condition('False', 'OwnerConflict', `Service ${name} is unowned`);
-      actions.push({
-        kind: 'patch-status',
-        status: status('Failed', cond, gen),
-      });
-      return actions;
-    }
   }
 
+  const desiredPod = desiredPodSpec(computer, computerClass, project);
   if (!state.pod.exists) {
-    const podSpec: PodSpec = {
-      name,
-      namespace,
-      image: clsSpec.image,
-      resources: clsSpec.resources,
-      runtimeClassName: clsSpec.runtimeClassName,
-      claimName: spec.persistence.claimName,
-      labels,
-      ownerRef: or,
-      gatewayTokenHash: spec.gatewayTokenHash,
-    };
-
-    if (s3) {
-      const s3cfg = clsSpec.persistence.s3!;
-      podSpec.persistenceMode = 'S3';
-      podSpec.s3Env = {
-        bucket: s3cfg.bucket,
-        prefix: s3cfg.prefix,
-        region: s3cfg.region,
-        syncIntervalSeconds: s3cfg.syncIntervalSeconds ?? 300,
-        snapshotRetention: s3cfg.snapshotRetention ?? 3,
-        maxArchiveBytes: s3cfg.maxArchiveBytes ?? 1073741824,
-        computerUid: uid,
-      };
-      podSpec.serviceAccountName = s3cfg.serviceAccountName;
-      podSpec.automountServiceAccountToken = true;
-    }
-
+    actions.push({ kind: 'create-pod', pod: desiredPod });
     actions.push({
-      kind: 'create-pod',
-      pod: podSpec,
+      kind: 'patch-status',
+      status: status(computer, 'Pending', 'Pending', 'Pod not yet created'),
     });
-  } else {
-    if (isForeignOrUnowned(state.pod.controllerOwnerUid, uid)) {
-      const cond = condition('False', 'OwnerConflict', `Pod ${name} is owned by a different controller (UID ${state.pod.controllerOwnerUid})`);
-      actions.push({
-        kind: 'patch-status',
-        status: status('Failed', cond, gen),
-      });
-      return actions;
-    }
-    if (state.pod.controllerOwnerUid === undefined) {
-      const cond = condition('False', 'OwnerConflict', `Pod ${name} is unowned`);
-      actions.push({
-        kind: 'patch-status',
-        status: status('Failed', cond, gen),
-      });
-      return actions;
-    }
-    if (state.pod.controllerOwnerUid === uid) {
-      const desired = desiredPodSpec(state.computer, computerClass);
-      // Treat undefined persistenceMode (old pod without the field) as PVC for drift comparison
-      const observedMode = state.pod.persistenceMode ?? 'PVC';
-      const driftReasons = [
-        state.pod.image !== desired.image && 'image',
-        state.pod.runtimeClassName !== desired.runtimeClassName && 'runtimeClassName',
-        state.pod.gatewayTokenHash !== desired.gatewayTokenHash && 'gatewayTokenHash',
-        state.pod.claimName !== (desired.persistenceMode === 'S3' ? undefined : desired.claimName) && 'claimName',
-        JSON.stringify(state.pod.resources) !== JSON.stringify(desired.resources) && 'resources',
-        observedMode !== desired.persistenceMode && 'persistenceMode',
-        (state.pod.serviceAccountName ?? 'default') !== (desired.serviceAccountName ?? 'default') && 'serviceAccountName',
-        (state.pod.automountServiceAccountToken ?? false) !== (desired.automountServiceAccountToken ?? false) && 'automountServiceAccountToken',
-        state.pod.s3EnvBucket !== desired.s3Env?.bucket && 's3EnvBucket',
-        state.pod.s3EnvPrefix !== desired.s3Env?.prefix && 's3EnvPrefix',
-        state.pod.s3EnvRegion !== desired.s3Env?.region && 's3EnvRegion',
-        state.pod.s3EnvSyncIntervalSeconds !== desired.s3Env?.syncIntervalSeconds && 's3EnvSyncIntervalSeconds',
-        state.pod.s3EnvSnapshotRetention !== desired.s3Env?.snapshotRetention && 's3EnvSnapshotRetention',
-        state.pod.s3EnvMaxArchiveBytes !== desired.s3Env?.maxArchiveBytes && 's3EnvMaxArchiveBytes',
-        state.pod.s3EnvComputerUid !== desired.s3Env?.computerUid && 's3EnvComputerUid',
-      ].filter((reason): reason is string => typeof reason === 'string');
-
-      if (driftReasons.length > 0) {
-        actions.push({ kind: 'delete-pod' });
-        const cond = condition('False', 'Pending', `Recreating pod due to spec drift: ${driftReasons.join(', ')}`, gen);
-        actions.push({
-          kind: 'patch-status',
-          status: status('Pending', cond, gen),
-        });
-        return actions;
-      }
-    }
+    return { actions };
   }
-
-  if (!state.pod.exists) {
-    const cond = condition('False', 'Pending', 'Pod not yet created', gen);
+  if (state.pod.digest !== desiredPod.digest) {
+    actions.push({ kind: 'delete-pod' });
     actions.push({
       kind: 'patch-status',
-      status: status('Pending', cond, gen),
+      status: status(computer, 'Pending', 'PodSpecDrift', 'Recreating Pod because its desired-state digest changed'),
     });
-  } else if (state.pod.deletionTimestamp) {
-    const cond = condition('False', 'Pending', 'Pod is terminating', gen);
+    return { actions };
+  }
+  if (state.pod.deletionTimestamp) {
     actions.push({
       kind: 'patch-status',
-      status: status('Pending', cond, gen),
+      status: status(computer, 'Pending', 'Pending', 'Pod is terminating', false, name),
     });
   } else if (state.pod.phase === 'Running' && state.pod.readyConditionStatus === 'True') {
-    const cond = condition('True', 'Ready', 'Pod is ready', gen);
     actions.push({
       kind: 'patch-status',
-      status: status('Ready', cond, gen, name, endpoint(uid, namespace)),
+      status: status(computer, 'Ready', 'Ready', 'Pod is ready', true, name, endpoint(uid, namespace)),
     });
   } else if (state.pod.phase === 'Failed') {
-    const cond = condition('False', 'PodFailed', 'Pod entered Failed phase', gen);
     actions.push({
       kind: 'patch-status',
-      status: status('Failed', cond, gen, name),
+      status: status(computer, 'Failed', 'PodFailed', 'Pod entered Failed phase', false, name),
     });
   } else {
-    const cond = condition('False', 'Pending', 'Pod not yet ready', gen);
     actions.push({
       kind: 'patch-status',
-      status: status('Pending', cond, gen, name),
+      status: status(computer, 'Pending', 'Pending', 'Pod not yet ready', false, name),
     });
   }
-
-  return actions;
-}
-
-function reconcileStopped(
-  state: ObservedState,
-  uid: string,
-  _namespace: string,
-  gen: number | undefined,
-): Action[] {
-  const actions: Action[] = [];
-
-  if (state.pod.exists) {
-    if (isForeignOrUnowned(state.pod.controllerOwnerUid, uid)) {
-      const cond = condition('False', 'OwnerConflict', `Pod is owned by a different controller (UID ${state.pod.controllerOwnerUid})`);
-      actions.push({
-        kind: 'patch-status',
-        status: status('Stopped', cond, gen),
-      });
-      return actions;
-    }
-    if (state.pod.controllerOwnerUid === undefined) {
-      const cond = condition('False', 'OwnerConflict', 'Pod is unowned');
-      actions.push({
-        kind: 'patch-status',
-        status: status('Stopped', cond, gen),
-      });
-      return actions;
-    }
-    actions.push({ kind: 'delete-pod' });
-  }
-
-  if (state.service.exists) {
-    if (isForeignOrUnowned(state.service.controllerOwnerUid, uid)) {
-      const cond = condition('False', 'OwnerConflict', `Service is owned by a different controller (UID ${state.service.controllerOwnerUid})`);
-      actions.push({
-        kind: 'patch-status',
-        status: status('Stopped', cond, gen),
-      });
-      return actions;
-    }
-    if (state.service.controllerOwnerUid === undefined) {
-      const cond = condition('False', 'OwnerConflict', 'Service is unowned');
-      actions.push({
-        kind: 'patch-status',
-        status: status('Stopped', cond, gen),
-      });
-      return actions;
-    }
-  }
-
-  // S3 mode: no PVC actions in Stopped
-
-  if (state.pod.exists) {
-    const cond = condition('False', 'Stopped', 'Deleting pod', gen);
-    actions.push({
-      kind: 'patch-status',
-      status: status('Stopped', cond, gen),
-    });
-    return actions;
-  }
-
-  const cond = condition('False', 'Stopped', 'Computer is stopped', gen);
-  actions.push({
-    kind: 'patch-status',
-    status: status('Stopped', cond, gen),
-  });
-
-  return actions;
-}
-
-function reconcileDeleted(
-  state: ObservedState,
-  reclaimPolicy: ReclaimPolicy,
-  uid: string,
-  _namespace: string,
-  gen: number | undefined,
-): Action[] {
-  const actions: Action[] = [];
-
-  if (state.pod.exists) {
-    if (isForeignOrUnowned(state.pod.controllerOwnerUid, uid)) {
-      const cond = condition('False', 'OwnerConflict', `Pod is owned by a different controller (UID ${state.pod.controllerOwnerUid})`);
-      actions.push({
-        kind: 'patch-status',
-        status: status('Terminating', cond, gen),
-      });
-      return actions;
-    }
-    if (state.pod.controllerOwnerUid === undefined) {
-      const cond = condition('False', 'OwnerConflict', 'Pod is unowned');
-      actions.push({
-        kind: 'patch-status',
-        status: status('Terminating', cond, gen),
-      });
-      return actions;
-    }
-    actions.push({ kind: 'delete-pod' });
-  }
-
-  if (state.service.exists) {
-    if (isForeignOrUnowned(state.service.controllerOwnerUid, uid)) {
-      const cond = condition('False', 'OwnerConflict', `Service is owned by a different controller (UID ${state.service.controllerOwnerUid})`);
-      actions.push({
-        kind: 'patch-status',
-        status: status('Terminating', cond, gen),
-      });
-      return actions;
-    }
-    if (state.service.controllerOwnerUid === undefined) {
-      const cond = condition('False', 'OwnerConflict', 'Service is unowned');
-      actions.push({
-        kind: 'patch-status',
-        status: status('Terminating', cond, gen),
-      });
-      return actions;
-    }
-    actions.push({ kind: 'delete-service' });
-  }
-
-  // S3 mode: no PVC actions in Deleted (PVC doesn't exist)
-  // PVC mode: existing behavior
-  if (state.pvc.exists) {
-    if (reclaimPolicy === 'Delete') {
-      if (state.pvc.hasOurOwnerRef) {
-        actions.push({ kind: 'delete-pvc' });
-      }
-    } else {
-      if (state.pvc.hasOurOwnerRef) {
-        actions.push({ kind: 'remove-pvc-owner-ref', ownerRef: ownerRef(state.computer) });
-      }
-    }
-  }
-
-  const childrenBlocking =
-    state.pod.exists || state.service.exists ||
-    (reclaimPolicy === 'Delete' && state.pvc.exists);
-
-  if (childrenBlocking) {
-    const cond = condition('False', 'Deleted', 'Cleaning up children', gen);
-    actions.push({
-      kind: 'patch-status',
-      status: status('Terminating', cond, gen),
-    });
-    return actions;
-  }
-
-  const cond = condition('False', 'Deleted', 'Computer fully terminated', gen);
-  actions.push({
-    kind: 'patch-status',
-    status: status('Terminating', cond, gen),
-  });
-
-  return actions;
-}
-
-function doCleanup(
-  state: ObservedState,
-  uid: string,
-  _namespace: string,
-  gen: number | undefined,
-): Action[] {
-  const actions: Action[] = [];
-
-  if (state.pod.exists) {
-    if (isOwnedByUs(state.pod.controllerOwnerUid, uid)) {
-      actions.push({ kind: 'delete-pod' });
-    }
-  }
-
-  if (state.service.exists) {
-    if (isOwnedByUs(state.service.controllerOwnerUid, uid)) {
-      actions.push({ kind: 'delete-service' });
-    }
-  }
-
-  // S3 mode: no PVC cleanup actions (PVC doesn't exist)
-  if (state.pvc.exists && state.pvc.hasOurOwnerRef) {
-    const reclaimPolicy: ReclaimPolicy =
-      state.computerClass?.spec?.persistence?.reclaimPolicy ?? 'Retain';
-    if (reclaimPolicy === 'Delete') {
-      actions.push({ kind: 'delete-pvc' });
-    } else {
-      actions.push({ kind: 'remove-pvc-owner-ref', ownerRef: ownerRef(state.computer) });
-    }
-  }
-
-  const childrenBlocking =
-    (state.pod.exists && isOwnedByUs(state.pod.controllerOwnerUid, uid)) ||
-    (state.service.exists && isOwnedByUs(state.service.controllerOwnerUid, uid)) ||
-    (state.pvc.exists && state.pvc.hasOurOwnerRef);
-
-  if (childrenBlocking) {
-    const cond = condition('False', 'Deleted', 'Cleaning up children', gen);
-    actions.push({
-      kind: 'patch-status',
-      status: status('Terminating', cond, gen),
-    });
-    return actions;
-  }
-
-  actions.push({ kind: 'remove-finalizer' });
-
-  return actions;
+  return { actions };
 }

@@ -1,175 +1,134 @@
-import type { K8sClient } from '../src/reconciler.js';
-import type { OwnerRefSpec, PodSpec, PvcSpec, ServiceSpec, S3PodEnv } from '../src/reconciler.js';
-import type { PersistenceMode } from '../src/types.js';
+import type { ActivityIdentitySpec, K8sClient, PodSpec, ServiceSpec } from '../src/reconciler.js';
+import type { ProjectK8sClient, ProjectOwnerRefSpec, ProjectPvcSpec } from '../src/project-reconciler.js';
+import type { ProjectStatus } from '../src/types.js';
+import type { LegacyK8sClient, LegacyPodSpec, LegacyPvcSpec } from '../src/legacy-reconciler.js';
+import type { OwnerRefSpec } from '../src/reconciler.js';
 
-export interface FakePvc {
-  name: string;
-  namespace: string;
-  size: string;
-  storageClassName?: string;
-  labels: Record<string, string>;
-  ownerRef?: OwnerRefSpec;
-}
-
-export interface FakeService {
-  name: string;
-  namespace: string;
-  labels: Record<string, string>;
-  selector: Record<string, string>;
-  ownerRef?: OwnerRefSpec;
-}
-
-export interface FakePod {
-  name: string;
-  namespace: string;
-  image: string;
-  resources?: { requests?: Record<string, string>; limits?: Record<string, string> };
-  runtimeClassName?: string;
-  claimName: string;
-  labels: Record<string, string>;
-  ownerRef?: OwnerRefSpec;
-  gatewayTokenHash: string;
-  phase?: string;
-  readyConditionStatus?: string;
-  deletionTimestamp?: string;
-  persistenceMode?: PersistenceMode;
-  s3Env?: S3PodEnv;
-  serviceAccountName?: string;
-  automountServiceAccountToken?: boolean;
+export interface FakePvc extends Omit<ProjectPvcSpec, 'ownerRef'> {
+  ownerRef?: ProjectOwnerRefSpec;
+  data: Record<string, string>;
+  storageClassReclaimPolicy: 'Retain' | 'Delete';
+  pvExists: boolean;
 }
 
 export interface CallRecord {
   kind: string;
-  args: Record<string, unknown>;
+  name?: string;
 }
 
-export class FakeK8sClient implements K8sClient {
+export class FakeK8sClient implements K8sClient, LegacyK8sClient, ProjectK8sClient {
   pvcs = new Map<string, FakePvc>();
-  services = new Map<string, FakeService>();
-  pods = new Map<string, FakePod>();
-  statusPatches: unknown[] = [];
+  services = new Map<string, ServiceSpec>();
+  pods = new Map<string, PodSpec>();
+  legacyPods = new Map<string, LegacyPodSpec>();
+  computerStatuses: unknown[] = [];
+  projectStatuses: unknown[] = [];
   finalizers = new Map<string, string[]>();
+  stoppedComputers: string[] = [];
+  activityIdentities: ActivityIdentitySpec[] = [];
   calls: CallRecord[] = [];
 
   private key(namespace: string, name: string): string {
     return `${namespace}/${name}`;
   }
 
-  async createPvc(spec: PvcSpec): Promise<void> {
-    this.calls.push({ kind: 'create-pvc', args: { name: spec.name } });
+  async createProjectPvc(spec: ProjectPvcSpec): Promise<void> {
+    this.calls.push({ kind: 'create-pvc', name: spec.name });
     this.pvcs.set(this.key(spec.namespace, spec.name), {
-      name: spec.name,
-      namespace: spec.namespace,
-      size: spec.size,
-      storageClassName: spec.storageClassName,
-      labels: spec.labels,
-      ownerRef: spec.ownerRef,
+      ...spec,
+      data: {},
+      storageClassReclaimPolicy: 'Delete',
+      pvExists: true,
     });
+  }
+
+  async detachProjectPvcOwnerRef(name: string, namespace: string, ownerRef: ProjectOwnerRefSpec): Promise<void> {
+    this.calls.push({ kind: 'detach-pvc-owner-ref', name });
+    const pvc = this.pvcs.get(this.key(namespace, name));
+    if (pvc?.ownerRef?.uid === ownerRef.uid) pvc.ownerRef = undefined;
+  }
+
+  async createActivityIdentity(spec: ActivityIdentitySpec): Promise<void> {
+    this.calls.push({ kind: 'create-activity-identity', name: spec.serviceAccountName });
+    this.activityIdentities.push(structuredClone(spec));
   }
 
   async createService(spec: ServiceSpec): Promise<void> {
-    this.calls.push({ kind: 'create-service', args: { name: spec.name } });
-    this.services.set(this.key(spec.namespace, spec.name), {
-      name: spec.name,
-      namespace: spec.namespace,
-      labels: spec.labels,
-      selector: spec.selector,
-      ownerRef: spec.ownerRef,
-    });
+    this.calls.push({ kind: 'create-service', name: spec.name });
+    this.services.set(this.key(spec.namespace, spec.name), structuredClone(spec));
   }
 
-  async createPod(spec: PodSpec): Promise<void> {
-    this.calls.push({ kind: 'create-pod', args: { name: spec.name } });
-    this.pods.set(this.key(spec.namespace, spec.name), {
-      name: spec.name,
-      namespace: spec.namespace,
-      image: spec.image,
-      resources: spec.resources,
-      runtimeClassName: spec.runtimeClassName,
-      claimName: spec.claimName,
-      labels: spec.labels,
-      ownerRef: spec.ownerRef,
-      gatewayTokenHash: spec.gatewayTokenHash,
-      persistenceMode: spec.persistenceMode,
-      s3Env: spec.s3Env,
-      serviceAccountName: spec.serviceAccountName,
-      automountServiceAccountToken: spec.automountServiceAccountToken,
-    });
+  async createPod(spec: PodSpec | LegacyPodSpec): Promise<void> {
+    this.calls.push({ kind: 'create-pod', name: spec.name });
+    if ('digest' in spec) this.pods.set(this.key(spec.namespace, spec.name), structuredClone(spec));
+    else this.legacyPods.set(this.key(spec.namespace, spec.name), structuredClone(spec));
+  }
+
+  async createPvc(spec: LegacyPvcSpec): Promise<void> {
+    this.calls.push({ kind: 'create-legacy-pvc', name: spec.name });
+  }
+
+  async deletePvc(name: string, _namespace: string): Promise<void> {
+    this.calls.push({ kind: 'delete-legacy-pvc', name });
+  }
+
+  async patchPvcOwnerRef(name: string, _namespace: string, _ownerRef: OwnerRefSpec): Promise<void> {
+    this.calls.push({ kind: 'patch-legacy-pvc-owner-ref', name });
+  }
+
+  async removePvcOwnerRef(name: string, _namespace: string, _ownerRef: OwnerRefSpec): Promise<void> {
+    this.calls.push({ kind: 'remove-legacy-pvc-owner-ref', name });
   }
 
   async deletePod(name: string, namespace: string): Promise<void> {
-    this.calls.push({ kind: 'delete-pod', args: { name, namespace } });
+    this.calls.push({ kind: 'delete-pod', name });
     this.pods.delete(this.key(namespace, name));
+    this.legacyPods.delete(this.key(namespace, name));
   }
 
   async deleteService(name: string, namespace: string): Promise<void> {
-    this.calls.push({ kind: 'delete-service', args: { name, namespace } });
+    this.calls.push({ kind: 'delete-service', name });
     this.services.delete(this.key(namespace, name));
   }
 
-  async deletePvc(name: string, namespace: string): Promise<void> {
-    this.calls.push({ kind: 'delete-pvc', args: { name, namespace } });
-    this.pvcs.delete(this.key(namespace, name));
+  async stopComputer(name: string, namespace: string): Promise<void> {
+    this.calls.push({ kind: 'stop-computer', name });
+    this.stoppedComputers.push(this.key(namespace, name));
   }
 
-  async patchPvcOwnerRef(name: string, namespace: string, ownerRef: OwnerRefSpec): Promise<void> {
-    this.calls.push({ kind: 'patch-pvc-owner-ref', args: { name, namespace } });
-    const pvc = this.pvcs.get(this.key(namespace, name));
-    if (pvc) pvc.ownerRef = ownerRef;
+  async patchComputerStatus(_name: string, _namespace: string, status: unknown): Promise<void> {
+    this.computerStatuses.push(status);
   }
 
-  async removePvcOwnerRef(name: string, namespace: string, ownerRef: OwnerRefSpec): Promise<void> {
-    this.calls.push({ kind: 'remove-pvc-owner-ref', args: { name, namespace } });
-    const pvc = this.pvcs.get(this.key(namespace, name));
-    if (pvc && pvc.ownerRef?.uid === ownerRef.uid) {
-      pvc.ownerRef = undefined;
-    }
-  }
-
-  async patchComputerStatus(name: string, namespace: string, status: unknown): Promise<void> {
-    this.calls.push({ kind: 'patch-status', args: { name, namespace } });
-    this.statusPatches.push(status);
+  async patchProjectStatus(_name: string, _namespace: string, status: ProjectStatus): Promise<void> {
+    this.projectStatuses.push(status);
   }
 
   async addFinalizer(name: string, namespace: string, finalizer: string): Promise<void> {
-    this.calls.push({ kind: 'add-finalizer', args: { name, namespace, finalizer } });
-    const k = this.key(namespace, name);
-    const existing = this.finalizers.get(k) ?? [];
-    if (!existing.includes(finalizer)) {
-      existing.push(finalizer);
-    }
-    this.finalizers.set(k, existing);
+    this.addFinalizerValue(this.key(namespace, name), finalizer);
   }
 
   async removeFinalizer(name: string, namespace: string, finalizer: string): Promise<void> {
-    this.calls.push({ kind: 'remove-finalizer', args: { name, namespace, finalizer } });
-    const k = this.key(namespace, name);
-    const existing = this.finalizers.get(k) ?? [];
-    this.finalizers.set(k, existing.filter((f) => f !== finalizer));
+    this.removeFinalizerValue(this.key(namespace, name), finalizer);
   }
 
-  setPodState(
-    name: string,
-    namespace: string,
-    phase: string,
-    readyStatus?: string,
-    deletionTimestamp?: string,
-  ): void {
-    const k = this.key(namespace, name);
-    const pod = this.pods.get(k);
-    if (pod) {
-      pod.phase = phase;
-      pod.readyConditionStatus = readyStatus;
-      pod.deletionTimestamp = deletionTimestamp;
-    }
+  async addProjectFinalizer(name: string, namespace: string): Promise<void> {
+    this.addFinalizerValue(this.key(namespace, name), 'mausbot.io/project-storage');
   }
 
-  reset(): void {
-    this.pvcs.clear();
-    this.services.clear();
-    this.pods.clear();
-    this.statusPatches = [];
-    this.finalizers.clear();
-    this.calls = [];
+  async removeProjectFinalizer(name: string, namespace: string): Promise<void> {
+    this.removeFinalizerValue(this.key(namespace, name), 'mausbot.io/project-storage');
+  }
+
+  private addFinalizerValue(key: string, finalizer: string): void {
+    this.calls.push({ kind: 'add-finalizer', name: key });
+    const values = this.finalizers.get(key) ?? [];
+    if (!values.includes(finalizer)) values.push(finalizer);
+    this.finalizers.set(key, values);
+  }
+
+  private removeFinalizerValue(key: string, finalizer: string): void {
+    this.calls.push({ kind: 'remove-finalizer', name: key });
+    this.finalizers.set(key, (this.finalizers.get(key) ?? []).filter((value) => value !== finalizer));
   }
 }

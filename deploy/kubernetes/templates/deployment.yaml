@@ -1,5 +1,6 @@
 {{- include "openmausbot.validateValues" . }}
 {{- include "openmausbot.validateComputerProvider" . }}
+{{- include "openmausbot.validateProjectWorkspaces" . }}
 {{- include "openmausbot.validateEntraOidc" . }}
 {{- include "openmausbot.validateWonderworkBroker" . }}
 apiVersion: apps/v1
@@ -44,6 +45,11 @@ spec:
           configMap:
             name: {{ include "openmausbot.fullname" . }}-caddy
             defaultMode: 0444
+        {{- if .Values.projectWorkspaces.enabled }}
+        - name: project-workspace
+          persistentVolumeClaim:
+            claimName: {{ .Values.projectWorkspaces.forgejo.workspaceClaimName }}
+        {{- end }}
         {{- if .Values.entraOidc.enabled }}
         - name: entra-oidc-client
           secret:
@@ -61,6 +67,11 @@ spec:
         - name: {{ include "openmausbot.harnessContainerName" . }}
           image: "{{ include "openmausbot.imageRef" . }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- if .Values.projectWorkspaces.enabled }}
+          securityContext:
+            runAsUser: 1000
+            runAsGroup: 1000
+          {{- end }}
           env:
             - name: OMB_PORT
               value: "8799"
@@ -115,6 +126,25 @@ spec:
             - name: OMB_COMPUTER_CLASS
               value: {{ .Values.computerProvider.className | quote }}
             {{- end }}
+            {{- if .Values.projectWorkspaces.enabled }}
+            - name: OMB_PROJECT_WORKSPACES_ENABLED
+              value: "true"
+            - name: OMB_PROJECT_API_SERVICE_ACCOUNT
+              value: {{ printf "system:serviceaccount:%s:%s-computer-provider" .Release.Namespace (include "openmausbot.fullname" .) | quote }}
+            - name: OMB_PROJECT_CONTROLLER_SERVICE_ACCOUNT
+              value: {{ printf "system:serviceaccount:%s:computer-controller" .Release.Namespace | quote }}
+            - name: OMB_LEGACY_CONTROLLER_SERVICE_ACCOUNT
+              value: {{ printf "system:serviceaccount:%s:legacy-computer-controller" .Release.Namespace | quote }}
+            - name: OMB_FORGEJO_ORIGIN
+              value: {{ .Values.projectWorkspaces.forgejo.origin | quote }}
+            - name: OMB_FORGEJO_SERVICE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.projectWorkspaces.forgejo.serviceSecretName }}
+                  key: {{ .Values.projectWorkspaces.forgejo.serviceSecretKey }}
+            - name: OMB_FORGEJO_WORKSPACE_ROOT
+              value: /var/lib/openmausbot/project
+            {{- end }}
           ports:
             - containerPort: 8799
               name: harness
@@ -127,6 +157,10 @@ spec:
               mountPath: /data
             - name: edge
               mountPath: /run/openmausbot
+            {{- if .Values.projectWorkspaces.enabled }}
+            - name: project-workspace
+              mountPath: /var/lib/openmausbot/project
+            {{- end }}
             {{- if .Values.entraOidc.enabled }}
             - name: entra-oidc-client
               mountPath: /var/run/secrets/openmausbot/entra

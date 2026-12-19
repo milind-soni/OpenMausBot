@@ -52,6 +52,10 @@ helm install my-omb ./deploy/kubernetes \
 | `wonderworkBroker.url` | `""` | WonderWork origin; required when enabled and must be exactly `http://wonderwork:8000` |
 | `wonderworkBroker.serviceSecretName` | `""` | Existing Secret containing the MausBot service credential; required when enabled |
 | `wonderworkBroker.serviceSecretKey` | `""` | Key in the existing service Secret; required when enabled |
+| `projectWorkspaces.forgejo.origin` | `""` | Exact Forgejo HTTPS origin; required when Project workspaces are enabled |
+| `projectWorkspaces.forgejo.serviceSecretName` | `""` | Existing Secret containing only the Forgejo repository-administration token; required when Project workspaces are enabled |
+| `projectWorkspaces.forgejo.serviceSecretKey` | `""` | Key in the Forgejo administration Secret; required when Project workspaces are enabled |
+| `projectWorkspaces.forgejo.workspaceClaimName` | `""` | Existing Project RWX claim mounted into the API and Computer Pods; required when Project workspaces are enabled |
 | `turnsMaxRunning` | `5` | Numeric `OMB_TURNS_MAX_RUNNING`. A 4 GiB harness limit supports 5 concurrent turns |
 | `storage.size` | `10Gi` | Size of the RWO PVC mounted at `/data` |
 | `storage.className` | `""` | StorageClass name (empty = cluster default) |
@@ -70,6 +74,7 @@ helm install my-omb ./deploy/kubernetes \
 | `commonLabels` | `{}` | Labels added to every rendered resource. Merged with the standard `openmausbot.labels` helper. Existing labels are preserved |
 | `commonAnnotations` | `{}` | Annotations added to every rendered resource. Existing annotations are preserved. For Ingress, merged with `ingress.annotations`; ingress-specific values win |
 | `ingress.annotations` | `{}` | Additional Ingress annotations. Merged with `commonAnnotations`; these values take precedence |
+| `projectWorkspaces.enabled` | `false` | Enable Entra-authorized Project workspaces and fail-closed Computer admission; requires Entra OIDC and `computerProvider.enabled=true` |
 | `computerProvider.enabled` | `false` | Enable the Kubernetes computer provider. When true, the harness gets RBAC permissions and environment variables for managing ComputerClass and Computer resources |
 | `computerProvider.className` | `""` | Name of the ComputerClass to use (required when enabled) |
 | `caddy.image.repository` | `caddy` | Caddy image repository |

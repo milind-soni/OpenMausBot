@@ -20,8 +20,7 @@ spec:
       schema:
         openAPIV3Schema:
           type: object
-          required:
-            - spec
+          required: [spec]
           properties:
             apiVersion:
               type: string
@@ -31,14 +30,12 @@ spec:
               type: object
             spec:
               type: object
-              required:
-                - image
-                - resources
-                - persistence
+              required: [image, resources]
               properties:
                 image:
                   type: string
                   minLength: 1
+                  pattern: '^[^@]+@sha256:[0-9a-f]{64}$'
                 resources:
                   type: object
                   properties:
@@ -54,14 +51,11 @@ spec:
                   type: string
                 persistence:
                   type: object
-                  required:
-                    - size
+                  required: [size]
                   properties:
                     mode:
                       type: string
-                      enum:
-                        - PVC
-                        - S3
+                      enum: [PVC, S3]
                       default: PVC
                     size:
                       type: string
@@ -70,17 +64,11 @@ spec:
                       type: string
                     reclaimPolicy:
                       type: string
-                      enum:
-                        - Retain
-                        - Delete
+                      enum: [Retain, Delete]
                       default: Retain
                     s3:
                       type: object
-                      required:
-                        - bucket
-                        - prefix
-                        - region
-                        - serviceAccountName
+                      required: [bucket, prefix, region, serviceAccountName]
                       properties:
                         bucket:
                           type: string

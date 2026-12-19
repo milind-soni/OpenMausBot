@@ -490,7 +490,10 @@ assert(role, "Role found");
 assert(role.metadata.name.endsWith("-computer-provider"), "Role name suffix");
 
 const roleRules = role.rules;
-assert(roleRules.length === 2, "Role has exactly 2 rule entries");
+assert(roleRules.length === 3, "Role has exactly 3 rule entries");
+const projectsRule = roleRules.find((r) => r.resources?.includes("projects"));
+assert(projectsRule, "Role has rule for projects");
+assert(projectsRule.verbs.length === 1 && projectsRule.verbs[0] === "get", "projects is read-only");
 
 const computerClassesRule = roleRules.find((r) => r.resources?.includes("computerclasses"));
 assert(computerClassesRule, "Role has rule for computerclasses");
@@ -521,6 +524,7 @@ assert(!roleRules.some((r) => r.resources?.includes("computers/status")), "no co
 assert(!roleRules.some((r) => r.resources?.includes("pods")), "no pods in Role");
 assert(!roleRules.some((r) => r.resources?.includes("secrets")), "no secrets in Role");
 assert(!roleRules.some((r) => r.resources?.includes("pods/exec")), "no pods/exec in Role");
+assert(!roleRules.some((r) => r.resources?.includes("persistentvolumeclaims")), "no PVCs in API Role");
 assert(!roleRules.some((r) => r.apiGroups?.includes("")), "no core apiGroup in Role");
 
 const rb = enabledDocs.find((d) => d.kind === "RoleBinding");
@@ -541,6 +545,51 @@ const enabledEnv = Object.fromEntries((enabledHarness.env || []).map((e) => [e.n
 assert(enabledEnv.OMB_COMPUTER_PROVIDER === "kubernetes", "OMB_COMPUTER_PROVIDER = kubernetes");
 assert(enabledEnv.OMB_COMPUTER_NAMESPACE === "default", "OMB_COMPUTER_NAMESPACE = default (test release namespace)");
 assert(enabledEnv.OMB_COMPUTER_CLASS === "linux-desktop-standard", "OMB_COMPUTER_CLASS set from className");
+
+console.log("--- Project workspace admission render invariants ---");
+const projectOut = helm([
+  "template", "test-omb", chartDir,
+  "--include-crds",
+  "--namespace", "default",
+  "--set", "publicURL=https://maus.example.com",
+  "--set", "computerProvider.enabled=true",
+  "--set", "computerProvider.className=linux-desktop-standard",
+  "--set", "projectWorkspaces.enabled=true",
+  "--set", "projectWorkspaces.forgejo.origin=https://forgejo.example.com",
+  "--set", "projectWorkspaces.forgejo.serviceSecretName=forgejo-admin",
+  "--set", "projectWorkspaces.forgejo.serviceSecretKey=token",
+  "--set", "projectWorkspaces.forgejo.workspaceClaimName=project-alpha",
+  "--set", "entraOidc.enabled=true",
+  "--set", "entraOidc.issuer=https://login.microsoftonline.com/test-tenant/v2.0",
+  "--set", "entraOidc.tenantId=test-tenant",
+  "--set", "entraOidc.clientId=test-client",
+  "--set", "entraOidc.clientSecretName=entra-client",
+  "--set", "emailOtp.enabled=false",
+]);
+assert(typeof projectOut === "string", "Project workspace render succeeds");
+if (typeof projectOut !== "string") process.exit(1);
+const projectDocs = parseManifests(projectOut);
+const admission = projectDocs.find((d) => d.kind === "ValidatingWebhookConfiguration");
+assert(admission, "Project Computer validating webhook exists");
+assert(admission.webhooks[0].failurePolicy === "Fail", "Project admission fails closed");
+assert(admission.webhooks[0].clientConfig.url === "https://maus.example.com/api/project-admission/computers", "Project admission uses the public HTTPS API");
+assert(admission.webhooks[0].rules[0].operations.join(",") === "CREATE,UPDATE", "Project admission covers create and update");
+assert(projectDocs.some((d) => d.kind === "CustomResourceDefinition" && d.metadata.name === "projects.mausbot.io"), "Project CRD is installed");
+const projectDeploy = projectDocs.find((d) => d.kind === "Deployment");
+const projectHarness = projectDeploy.spec.template.spec.containers.find((c) => c.name === "harness");
+const projectEnv = Object.fromEntries(projectHarness.env.map((e) => [e.name, e.value]));
+assert(projectEnv.OMB_PROJECT_WORKSPACES_ENABLED === "true", "Project workspace API is enabled");
+assert(projectEnv.OMB_PROJECT_API_SERVICE_ACCOUNT.endsWith("-computer-provider"), "Admission pins the API service account");
+assert(projectEnv.OMB_PROJECT_CONTROLLER_SERVICE_ACCOUNT === "system:serviceaccount:default:computer-controller", "Admission pins the combined Project reconciliation controller");
+assert(projectEnv.OMB_LEGACY_CONTROLLER_SERVICE_ACCOUNT === "system:serviceaccount:default:legacy-computer-controller", "Admission pins the isolated legacy controller");
+assert(projectEnv.OMB_FORGEJO_ORIGIN === "https://forgejo.example.com", "Forgejo origin is explicit");
+assert(projectEnv.OMB_FORGEJO_WORKSPACE_ROOT === "/var/lib/openmausbot/project", "Forgejo uses the Project volume mount");
+assert(projectHarness.env.find((e) => e.name === "OMB_FORGEJO_SERVICE_TOKEN").valueFrom.secretKeyRef.name === "forgejo-admin", "Forgejo administration token comes from an external Secret");
+assert(projectDeploy.spec.template.spec.volumes.find((v) => v.name === "project-workspace").persistentVolumeClaim.claimName === "project-alpha", "API mounts the existing Project RWX claim");
+assert(projectHarness.volumeMounts.some((v) => v.name === "project-workspace" && v.mountPath === "/var/lib/openmausbot/project"), "Harness mounts the Project workspace");
+assert(projectHarness.securityContext?.runAsUser === 1000, "Project harness runs as the EFS UID");
+assert(projectHarness.securityContext?.runAsGroup === 1000, "Project harness runs as the EFS GID");
+assert(!projectDeploy.spec.template.spec.containers.find((c) => c.name === "caddy").volumeMounts.some((v) => v.name === "project-workspace"), "Caddy cannot read Project workspaces");
 
 console.log("--- WonderWork broker enabled render invariants ---");
 const wonderworkArgs = [
@@ -795,11 +844,20 @@ assert(kustomization.kind === "Kustomization", "kustomization kind");
 assert(kustomization.namespace === "omb-computer-fixture", "kustomization namespace = omb-computer-fixture");
 
 const resources = kustomization.resources || [];
-assert(resources.length === 4, "kustomization has exactly 4 resources");
+assert(resources.length === 8, "kustomization has exactly 8 resources");
 assert(resources.some((r) => r.endsWith("service_account.yaml")), "includes service_account.yaml");
 assert(resources.some((r) => r.endsWith("role.yaml")), "includes role.yaml");
 assert(resources.some((r) => r.endsWith("role_binding.yaml")), "includes role_binding.yaml");
+assert(resources.some((r) => r.endsWith("legacy_service_account.yaml")), "includes isolated legacy service account");
+assert(resources.some((r) => r.endsWith("legacy_role.yaml")), "includes isolated legacy Role");
+assert(resources.some((r) => r.endsWith("legacy_role_binding.yaml")), "includes isolated legacy RoleBinding");
+assert(resources.some((r) => r.endsWith("legacy_deployment.yaml")), "includes isolated legacy Deployment");
 assert(resources.some((r) => r.endsWith("deployment.yaml")), "includes deployment.yaml");
+const legacyServiceAccount = yaml.parse(readFileSync(resolve(chartDir, "../../packages/computer-controller/config/legacy_service_account.yaml"), "utf8"));
+const legacyDeployment = yaml.parse(readFileSync(resolve(chartDir, "../../packages/computer-controller/config/legacy_deployment.yaml"), "utf8"));
+assert(legacyServiceAccount.automountServiceAccountToken === true, "legacy ServiceAccount automounts its startup token");
+assert(legacyDeployment.spec.template.spec.automountServiceAccountToken === true, "legacy Deployment automounts its startup token");
+assert(legacyDeployment.spec.template.spec.serviceAccountName === "legacy-computer-controller", "legacy Deployment uses its isolated RBAC identity");
 assert(!resources.some((r) => r.includes("computerclasses")), "does NOT include CRDs");
 assert(!resources.some((r) => r.includes("computers")), "does NOT include Computer CRDs");
 

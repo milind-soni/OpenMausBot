@@ -4,7 +4,12 @@ namespace: mausbot-system
 resources:
   - computerclasses.yaml
   - computers.yaml
+  - projects.yaml
   - service_account.yaml
   - role.yaml
   - role_binding.yaml
+  - legacy_service_account.yaml
+  - legacy_role.yaml
+  - legacy_role_binding.yaml
+  - legacy_deployment.yaml
   - deployment.yaml
