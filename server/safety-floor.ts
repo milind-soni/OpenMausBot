@@ -579,6 +579,22 @@ function parameterName(arg: string): string {
   return arg.toLowerCase().replace(/^[\u2013\u2014\u2015]/, "-");
 }
 
+/** PowerShell 5.1 and 7 take `-e` and `-ec` for `-EncodedCommand`, whose script is base64 UTF-16LE. */
+function scriptFlag(arg: string): "command" | "encoded" | null {
+  const flag = parameterName(arg);
+  if (flag.length < 2) return null;
+  if ("-command".startsWith(flag)) return "command";
+  if ("-encodedcommand".startsWith(flag) || flag === "-ec") return "encoded";
+  return null;
+}
+
+/** The script `-EncodedCommand` runs, or null when its argument is not base64 and so cannot be read. */
+function decodedScript(argument: string | undefined): string | null {
+  if (!argument || argument.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(argument)) return null;
+  // Like the line itself, the script may not spell the lexer's own markers.
+  return Buffer.from(argument, "base64").toString("utf16le").replace(MARKERS, "\uFFFD");
+}
+
 /** `powershell`: PowerShell on macOS or Linux, whose deletes take POSIX paths. */
 type Mode = "posix" | "windows" | "powershell";
 
@@ -612,7 +628,12 @@ function judge(command: Command, source: string, pass: Pass, mode: Mode, depth: 
   // PowerShell 7 off Windows: `rm` is the real rm and Remove-Item takes POSIX paths, so its script is read both ways.
   // The outer shell already removed the quotes, so the words after the flag are the script.
   if (!host.windows && mode === "posix" && (program === "pwsh" || program === "powershell")) {
-    const flag = args.findIndex((arg) => arg.length > 1 && "-command".startsWith(arg.toLowerCase()));
+    const flag = args.findIndex((arg) => scriptFlag(arg) !== null);
+    if (flag >= 0 && scriptFlag(args[flag]) === "encoded") {
+      const inner = decodedScript(args[flag + 1]);
+      if (inner === null) pass.synced = false;
+      return run(inner, "posix") ?? run(inner, "powershell");
+    }
     const inner = flag < 0 ? "" : args.slice(flag + 1).join(" ");
     return run(inner, "posix") ?? run(inner, "powershell");
   }
@@ -629,10 +650,15 @@ function judge(command: Command, source: string, pass: Pass, mode: Mode, depth: 
     if (!read) return null;
     const first = read.words.findIndex((word) => programName(word) === program) + 1;
     const flag = read.words.findIndex((arg, at) => at >= first &&
-      (program === "cmd" ? /^\/[ck]$/i.test(arg) : arg.length > 1 && "-command".startsWith(arg.toLowerCase())));
+      (program === "cmd" ? /^\/[ck]$/i.test(arg) : scriptFlag(arg) !== null));
     if (flag < 0) return null;
-    // One quoted argument is the whole line; otherwise it is the raw text after the flag, quotes included.
     const rest = read.words.slice(flag + 1);
+    if (program !== "cmd" && scriptFlag(read.words[flag]) === "encoded") {
+      const inner = decodedScript(rest[0]);
+      if (inner === null) pass.synced = false;
+      return run(inner, "windows");
+    }
+    // One quoted argument is the whole line; otherwise it is the raw text after the flag, quotes included.
     return run(rest.length === 1 ? rest[0] : text.slice(read.starts[flag + 1] ?? read.to, read.to), "windows");
   }
 

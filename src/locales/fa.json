@@ -1,8 +1,11 @@
 {
+  "native.voice.missing": "دیکته متوقف شد. حالت پیشرفته را در تنظیمات فعال کنید. سپس در بخش صدا موتور تشخیص دیگری انتخاب کنید.",
+  "settings.voice.external": "{engine} (پوشهٔ پیوندشده)",
   "planUsage.claudeExpired": "دسترسی به Claude منقضی شده است. Claude Code را باز کنید و مصرف را دوباره به‌روز کنید.",
   "planUsage.creditsAvailable": "اعتبار موجود است",
   "botAccess.foldersHint": "پوشه‌ها پس از بازسازی در /mnt/shared می‌مانند. با اجازهٔ ویرایش، ربات می‌تواند فایل‌های این رایانه را هم حذف کند.",
   "botAccess.foldersLocked": "برای تغییر پوشه‌ها، ابتدا این دسکتاپ را در تنظیمات حذف کنید. انتخاب‌ها پس از بازسازی حفظ می‌شوند.",
+  "chat.markDone": "علامت‌گذاری به‌عنوان انجام‌شده",
   "chat.speak.pause": "مکث در خواندن",
   "chat.speak.resume": "ادامهٔ خواندن",
   "apps.accountCount": "{count} حساب",
@@ -923,6 +926,8 @@
   "connect.copy": "کپی",
   "connect.copied": "کپی شد",
   "rail.hide": "پنهان کردن کامپیوترهای شما",
+  "viewHistory.back": "بازگشت",
+  "viewHistory.forward": "جلو",
   "rail.show": "نمایش کامپیوترهای شما",
   "rail.showSub": "یک آیکون برای هر جایی که ربات‌های شما زندگی می‌کنند، در سمت چپ برنامه.",
   "settings.windowFrame.title": "قاب پنجره",
@@ -2558,6 +2563,7 @@
   "native.placeMove.relay.unchecked": "{place} می‌گوید {bot} روی {other} است که الان نمی‌شود بررسی‌اش کرد. چیزی منتقل نشد؛ وقتی {other} در دسترس بود دوباره امتحان کنید.",
   "native.placeMove.unreachableHere": "OpenMausBot روی این کامپیوتر پاسخ نمی‌دهد. انتقال وقتی پاسخ داد ادامه پیدا می‌کند.",
   "officeNetwork.title": "شبکه دفتر",
+  "shortcuts.view-history": "رفتن به عقب / جلو به جایی که بودید",
   "devicesPage.note.connecting": "در حال اتصال…",
   "devicesPage.updateAll.button": "به‌روزرسانی همه",
   "native.sshLaunch.connecting": "در حال اتصال به {name}…",
@@ -2816,5 +2822,6 @@
   "backup.waitExport.waiting": "وقتی کار بات‌هایتان تمام شود خروجی گرفته می‌شود.",
   "backup.waitExport.gaveUp": "بات‌های شما پس از ۳۰ دقیقه هنوز مشغول بودند، پس پشتیبانی گرفته نشد. بعداً دوباره امتحان کنید.",
   "point.chip.area": "یک ناحیه",
+  "handoff.captchaWarning": "اگر سایت دسترسی را مسدود کرد، دوباره تلاش نکنید. ممکن است دستگاه‌های دیگر این شبکه هم تحت تأثیر قرار بگیرند.",
   "native.menu.pointAt": "به چیزی اشاره کن"
 }

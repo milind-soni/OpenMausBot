@@ -34,6 +34,8 @@ type Platform = "darwin" | "linux" | "win32";
 const PLATFORMS: Platform[] = ["darwin", "linux", "win32"];
 const POSIX: Platform[] = ["darwin", "linux"];
 type Case = [command: string, rule: string, platform?: Platform | "posix"];
+/** A script as `powershell -EncodedCommand` takes it: base64 of its UTF-16LE text. */
+const encoded = (script: string) => Buffer.from(script, "utf16le").toString("base64");
 
 const BLOCKED: Case[] = [
   // the filesystem root, in every flag spelling
@@ -333,6 +335,14 @@ const BLOCKED: Case[] = [
   ["powershell -Command 'ri -r /usr'", "delete-system-directory", "posix"],
   ["pwsh -c 'Set-Location /tmp; Remove-Item -Recurse -Force /'", "delete-root"],
   ["pwsh -Command Remove-Item -Recurse -Force /", "delete-root"],
+  // -EncodedCommand (-enc, -ec, -e) runs a base64 UTF-16LE script
+  [`powershell -EncodedCommand ${encoded("Remove-Item -Recurse -Force C:\\")}`, "delete-root", "win32"],
+  [`powershell -NoProfile -enc ${encoded("rd /s /q C:\\Users")}`, "delete-system-directory", "win32"],
+  [`pwsh -NoProfile -ec ${encoded("rm -rf /")}`, "delete-root", "posix"],
+  [`pwsh -e ${encoded("Remove-Item -Recurse -Force $HOME")}`, "delete-home"],
+  [`powershell \u2013enc ${encoded("Remove-Item -Recurse -Force C:\\")}`, "delete-root", "win32"],
+  // a marker character in the script is not taken for an unknown word
+  [`pwsh -enc ${encoded("Remove-Item -Recurse -Force /tmp/\uE001/../..")}`, "delete-root", "posix"],
   // review round 4: text inside `(( … ))` and `$[ … ]` runs, so it is read.
   // A substitution inside arithmetic:
   ["(( n = $(rm -rf /etc; echo 1) ))", "delete-system-directory"],
@@ -590,6 +600,7 @@ const ALLOWED: Array<[command: string, on?: Platform | "posix"]> = [
   ["pwsh -c 'Remove-Item -Force /etc/hosts.bak'"],
   ["pwsh -c 'Remove-Item -Recurse -Force $env:TEMP/work'"],
   ["pwsh -NoProfile -File cleanup.ps1"],
+  [`pwsh -NoProfile -EncodedCommand ${encoded("Get-ChildItem ~")}`],
   ["pwsh -c 'Write-Host deleting; Get-ChildItem ~'"],
   // review round 2: ordinary cmd and PowerShell lines, clear on Windows too
   ["cd C:\\proj\\ ; npm test"],
@@ -611,6 +622,8 @@ const ALLOWED: Array<[command: string, on?: Platform | "posix"]> = [
 const NOT_CLEAR: Array<[command: string, on: Platform | "posix" | "all", outcome: string]> = [
   // PowerShell text that cannot be read, inside its wrapper on macOS and Linux
   ['pwsh -c "Write-Host \'unfinished"', "posix", "unreadable"],
+  // an -EncodedCommand argument that is not base64 cannot be read
+  ["pwsh -EncodedCommand not-base64!", "all", "unreadable"],
   // POSIX text the cmd/PowerShell reading takes for a command
   ["git commit -m 'don'\\''t allow cd C:\\; rd /s /q C:\\ when it'\\''s chained'", "win32", "delete-root"],
   ["echo 'it'\\''s documented; del /s /q C:\\Users isn'\\''t allowed'", "win32", "delete-system-directory"],

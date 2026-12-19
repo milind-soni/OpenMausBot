@@ -401,6 +401,31 @@ it("T5 reruns a person's cut turn once after a restart, with the restart note fi
   expect(f.turns(f.clive.id).filter((record: any) => record.planKey === "C-RERUN")).toHaveLength(1);
 }), hostTimeout(90_000));
 
+it("ends a step-capped Bot API call after reporting failure to the caller", async () => {
+  const model = await loopbackModel();
+  try {
+    await scenario(async (f) => {
+      const bot = (await f.cli("new-bot", "--name", "Worker")).bot;
+      const compat = { key: "synthetic-fixture-key", url: model.url, model: "loop-model" };
+      expect((await f.api("PATCH", "/api/config", { openaiCompat: compat })).status).toBe(200);
+      await f.cli("set-model", "--bot", bot.id, "--instance", "openaiCompat", "--model", "loop-model");
+      model.answer(({ lastUser }) => lastUser.includes(STEP_CAP_CONTINUES) ? { say: "Unexpected continuation" } : { call: true });
+      const { url, key } = (await f.api("POST", `/api/bots/${bot.id}/bot-api`, { enabled: true })).body;
+      const response = await fetch(url, {
+        method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+        body: JSON.stringify({ message: "API-LIMIT: build an export", wait: 100 }),
+      });
+      expect(response.status).toBe(502);
+      expect(model.requests.filter(r => r.lastUser.includes("API-LIMIT") && !r.lastUser.includes(STEP_CAP_CONTINUES))).toHaveLength(201);
+      const root = f.roots().find((row: any) => row.assignee.botId === bot.id);
+      expect(f.eventsOf(root.id)).not.toContain("continued");
+      expect(root).toMatchObject({ status: "failed", executions: 1 });
+    });
+  } finally {
+    await model.close();
+  }
+}, hostTimeout(150_000));
+
 it("T6 continues a person's step-capped turn in place on the same root", async () => {
   const model = await loopbackModel();
   try {

@@ -220,6 +220,12 @@ copyFileSync(join(server, "model-catalog", "models-dev.snapshot.json"), catalogS
 // The starter apps' pages (server/local-apps/starters.ts), read from local-apps/starters/ beside the bundle.
 cpSync(join(server, "local-apps", "starters"), join(outdir, "local-apps", "starters"), { recursive: true });
 
+// Qwen loads this with NODE_OPTIONS=--require before its own code (server/drivers/acp/stdio-write-guard.ts).
+// Copied, not bundled: Node's --require loads CommonJS, and the path has to exist inside the bot box.
+const stdioGuard = join(outdir, "drivers", "acp", "stdio-write-guard.cjs");
+mkdirSync(dirname(stdioGuard), { recursive: true });
+copyFileSync(join(server, "drivers", "acp", "stdio-write-guard.cjs"), stdioGuard);
+
 // The docs pages app_settings about answers from (server/self-help.ts), read from docs/ beside the bundle.
 shipAboutDocs(readFileSync(join(root, "skills", "openmausbot-docs", "SKILL.md"), "utf8"), join(root, "docs"), join(outdir, "docs"));
 

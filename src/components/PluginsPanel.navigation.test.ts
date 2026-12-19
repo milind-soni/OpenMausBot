@@ -689,13 +689,13 @@ describe("Apps pop-up", () => {
     expect(suggested(html)).toContain('data-app-tile="trello"');
   });
 
-  it("lists AdPlug's cards under the catalog's own Marketing category, and only there among the categories", () => {
+  it("lists AdPlug's and Poppy's cards under the catalog's own Marketing category, and only there among the categories", () => {
     fixture.overrides.set(CARDS, [{ ...card("mailchimp"), categories: ["marketing automation"] }, { ...card("notion"), categories: ["Productivity"] }]);
     const { nodes: tree } = render();
     expect(tree.filter((node) => node.props["data-apps-category"]).map((node) => node.props["data-apps-category"])).toContain("marketing automation");
     tree.find((node) => node.props["data-apps-category"] === "marketing automation")!.props.onClick!();
     let { html } = render();
-    expect([...html.matchAll(/data-hosted-app="([^"]*)"/g)].map((match) => match[1])).toEqual(HOSTED_MCP_APPS.filter((app) => app.id.startsWith("adplug")).map((app) => app.id));
+    expect([...html.matchAll(/data-hosted-app="([^"]*)"/g)].map((match) => match[1])).toEqual(HOSTED_MCP_APPS.filter((app) => app.id.startsWith("adplug") || app.id === "poppy").map((app) => app.id));
     expect(tiles(html)).toEqual(["mailchimp"]);
     fixture.overrides.set(CATEGORY, "Productivity");
     ({ html } = render());
