@@ -24,9 +24,10 @@ export interface VoiceModelView {
 export interface VoiceState {
   /** This Mac can run a local model (Apple Silicon); null until Show and tell's helper has said. */
   available: boolean | null;
-  /** The model every mic hears with; null for the system's own recognizer. */
+  /** The installed model, or null for a linked folder or the system recognizer. */
   inUse: VoiceModelView["id"] | null;
   models: VoiceModelView[];
+  external?: "whisper" | "parakeet" | "unknown";
 }
 
 export type VoiceAction = "state" | "install" | "cancel" | "remove" | "use";

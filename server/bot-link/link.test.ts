@@ -216,7 +216,7 @@ function place(label: string, bots: Bot[], version?: number) {
     spooled: () => { const root = join(dir, "bot-link-files"); return existsSync(root) ? readdirSync(root, { recursive: true }).map(String).filter((entry) => /[\\/](?:sent|returned)[\\/]/.test(entry)) : []; },
     replies, followed, routineThreads, get rooms() { return rooms; },
     /** A line in a room that takes no turn by itself: a bot's, an outside app's. */
-    post(groupId: string, line: Omit<Line, "id">) { roomStore.appendMessage(groups.find((one) => one.id === groupId)!.threadId, line); },
+    post(groupId: string, line: Omit<Line, "id">) { return roomStore.appendMessage(groups.find((one) => one.id === groupId)!.threadId, line); },
     /** A room of this place; its members may live in either. */
     room(name: string, memberIds: string[]) { const group = { id: `${name.toLowerCase()}-room`, name, threadId: `${name.toLowerCase()}-thread`, memberIds, dm: false }; groups.push(group); rooms.sync(); return group; },
     queueSay(groupId: string, text: string, hop = 0, more: Partial<Line> = {}, operation = {}) {
@@ -1044,12 +1044,30 @@ describe("the link between a computer and its Cloud", () => {
     expect(computer.followed).toEqual([]);
   });
 
+  it("restores the same remaining replies and source for multiple recovered roots", async () => {
+    const { computer } = await two();
+    const room = computer.room("Launch", ["local-writer"]);
+    const source = computer.post(room.id, { role: "user", kind: "text", text: "Start" }).id;
+    const op = {};
+    for (const id of ["a", "b"]) computer.rooms.rememberRoot(id, room.threadId, op, source);
+    for (let i = 0; i < 11; i++) expect(reserveRoomReply(op)).toBe(true);
+    await computer.restart();
+    const a = {}, b = {}, missing = {};
+    expect(computer.rooms.recoverRoot("a", room.threadId, a)).toBe(source);
+    expect(computer.rooms.recoverRoot("b", room.threadId, b)).toBe(source);
+    expect(reserveRoomReply(a)).toBe(true);
+    expect(reserveRoomReply(b)).toBe(false);
+    expect(computer.rooms.recoverRoot("missing", room.threadId, missing)).toBeUndefined();
+    expect(reserveRoomReply(missing)).toBe(false);
+  });
+
   it("merges a fresh request after restart with a verified waiting turn", async () => {
     const { computer, cloud } = await two();
     const room = computer.room("Launch", [onCloud("cloud-analyst"), "local-writer"]);
     await cloud.unplug();
     await until(() => !computer.link.online(), "offline");
     computer.say(room.id, "@Analyst first");
+    computer.post(room.id, { role: "bot", kind: "text", text: "Independent update", from: { botId: "local-writer", name: "Writer" } });
     await computer.restart();
     computer.say(room.id, "@Analyst second");
     cloud.engine(async () => ({ ok: true, text: "@Writer check" }));

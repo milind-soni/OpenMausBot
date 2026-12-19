@@ -189,6 +189,7 @@ export function createLinkedRooms(deps: LinkedRoomsDeps) {
       for (const line of lines.slice(source + 1)) {
         if (line.id === incoming) continue;
         const { bots } = resolveMentions(line.text!, members);
+        if (line.role === "bot" && !bots.length && !line.pointed?.length && !line.text!.includes("@")) continue;
         const other = bots.length === 1 && bots[0]!.id !== node.botId ? bots[0] : undefined;
         if (!other || line.pointed?.length || line.text!.split("@").length !== 2 ||
             !Object.values(kept.turns).some(t => t.source === line.id && t.seat === roomWorkThread(other.id, at.groupId, at.threadId))) {
@@ -275,6 +276,19 @@ export function createLinkedRooms(deps: LinkedRoomsDeps) {
   }
 
   return {
+    rememberRoot(id: string, threadId: string, operation: object, source?: string) {
+      if (!source) return;
+      const roots = budgetsFor(operation);
+      for (const root of roots) root.persist = save;
+      kept.turns["local:" + id] = { source, budgets: roots, seat: threadId, hop: 0, at: now(), composed: true };
+      if (!save()) budgets.set(operation, []);
+    },
+    recoverRoot(id: string, threadId: string, operation: object) {
+      const saved = kept.turns["local:" + id];
+      const valid = saved?.seat === threadId && saved.source && store.activePath(threadId).some(line => line.id === saved.source);
+      budgets.set(operation, valid ? saved.budgets ?? [] : []);
+      return valid ? saved.source : undefined;
+    },
     /** Whether a turn of this room member is one this module forwards. */
     forwards: (bot: Pick<BotRecord, "id" | "home"> | null | undefined): boolean => Boolean(bot?.home) && isLinkedId(bot!.id),
 
