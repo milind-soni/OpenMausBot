@@ -325,7 +325,7 @@ export function EventEditor({
     setBotIds(kind === "routine" ? ids.slice(0, ROUTINE_BOTS_MAX) : ids);
   };
   const [routineTarget, setRoutineTarget] = useState<RoutineTarget>(existingRoutine?.target ?? seed.target ?? "bot");
-  const [groupId, setGroupId] = useState(existingRoutine?.groupId ?? seed.groupId ?? ""); const severalBots = kind === "routine" && !creatingBot && !lockedBotId && routineTakesSeveralBots(routineTarget, recurrence === "limit_reset", existingRoutine), chosenBots = kind === "routine" && !severalBots ? botIds.slice(0, 1) : botIds;
+  const [groupId, setGroupId] = useState(existingRoutine?.groupId ?? seed.groupId ?? ""); const severalBots = kind === "routine" && !creatingBot && !lockedBotId && routineTakesSeveralBots(routineTarget, recurrence === "limit_reset", existingRoutine), chosenBots = kind === "routine" && !severalBots ? botIds.slice(0, 1) : botIds, keptBots = lockedBotId && existingRoutine ? routineBotList(existingRoutine) : chosenBots // A locked editor keeps the routine's other bots, so their limits still apply.
   const [runOn, setRunOn] = useState<RoutineRunOn>(existingRoutine?.runOn ?? defaultRunOn ?? "maus"); const [computer, setComputer] = useState<RoutineComputer | null>(existingRoutine?.computer ?? null);
   const [attachments, setAttachments] = useState<Array<RoutineContextAttachment | CalendarCallAttachment>>(
     existingRoutine && existingRoutine.target !== "bot" ? [] : existingRoutine?.attachments ?? existingCall?.attachments ?? [],
@@ -347,7 +347,7 @@ export function EventEditor({
   const selectedRoom = rooms.find((group) => group.id === groupId);
   const roomMembers = selectedRoom ? activeRoomMembers(selectedRoom, state.bots) : bots;
   const isRoomGoal = kind === "routine" && routineTarget === "room-goal"; const isRoomMessage = kind === "routine" && routineTarget === "room-message", isRoomTarget = isRoomGoal || isRoomMessage; const ownerBotId = isRoomMessage && selectedRoom && !roomMembers.some((bot) => bot.id === botIds[0]) ? preferredRoomLead(selectedRoom, state.bots, botIds[0])?.id ?? "" : botIds[0] ?? "";
-  const allowsSameConversation = routineTarget === "bot" && recurrence !== "limit_reset" && chosenBots.length < 2;
+  const allowsSameConversation = routineTarget === "bot" && recurrence !== "limit_reset" && keptBots.length < 2;
   const showSameConversation = kind === "routine" && allowsSameConversation && recurrence !== "none";
   // The lent computer is offered only where it can work, and never to a routine that keeps one conversation.
   const sameConversationOn = showSameConversation && sameConversation, lendAllowed = !sameConversationOn && recurrence !== "limit_reset", showLend = kind === "routine" && routineTarget === "bot" && !creatingBot && existingRoutine?.sourceThreadId === undefined && (state.config?.routineLending === true || existingRoutine?.useLentComputer === true);
@@ -607,7 +607,7 @@ export function EventEditor({
                   <option value="weekly">{t("routines.schedule.weeklyOn", { day: dayName(new Date(at).getDay()) })}</option>
                   <option value="custom">{t("routines.repeat.selectedWeekdays")}</option>
                   {kind === "routine" && <><option value="monthly">{t("routines.repeat.monthly")}</option><option value="yearly">{t("routines.repeat.yearly")}</option><option value="cron">{t("routines.repeat.customCron")}</option></>}
-                  {kind === "routine" && <option value="limit_reset">{t("routines.limitReset.option")}</option>}
+                  {kind === "routine" && (keptBots.length < 2 || recurrence === "limit_reset") && <option value="limit_reset">{t("routines.limitReset.option")}</option>}
                 </Select>
               </div>
   );

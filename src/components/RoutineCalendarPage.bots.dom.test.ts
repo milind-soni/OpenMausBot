@@ -86,6 +86,21 @@ describe("an automation that runs for several bots, in its editor", () => {
     expect(body).not.toHaveProperty("botIds");
   });
 
+  it("offers no one-bot-only options in a locked editor while the routine keeps other bots", () => {
+    const options = () => [...host.querySelectorAll("option")].map((option) => option.textContent);
+    const openAll = () => click([...host.querySelectorAll("button")].find((button) => button.textContent?.trim() === "More options")!);
+    open(routine, "atlas");
+    openAll();
+    expect(options()).not.toContain("When my AI limit resets");
+    expect(host.textContent).not.toContain("Keep one conversation per routine");
+    flushSync(() => root.unmount());
+    root = createRoot(host);
+    open({ ...routine, botIds: undefined }, "atlas");
+    openAll();
+    expect(options()).toContain("When my AI limit resets");
+    expect(host.textContent).toContain("Keep one conversation per routine");
+  });
+
   it("makes a new routine for two bots", async () => {
     open();
     click(botButton("Bea"));
