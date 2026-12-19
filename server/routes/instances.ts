@@ -18,6 +18,7 @@ import {
   claudeEndpointUpdateSchema,
   newClaudeEndpoint,
   isClaudeEndpoint,
+  refreshClaudeGateway,
   updateClaudeEndpoint,
   withClaudeEndpointInfo,
 } from "../claude-endpoints.ts";
@@ -451,12 +452,14 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
         }
         if (action === "refresh-models") {
           const endpoint = persistableInstanceConfigs(cfg)[instanceId];
-          if (endpoint && (isClaudeEndpoint(endpoint) || isCodexEndpoint(endpoint)) && isGatewayEndpoint(endpoint) && !hasExplicitModel(endpoint)) {
+          if (endpoint && (isClaudeEndpoint(endpoint) || isCodexEndpoint(endpoint)) && isGatewayEndpoint(endpoint)
+            && (!hasExplicitModel(endpoint) || (isClaudeEndpoint(endpoint) && url.searchParams.get("discover") === "1"))) {
             if (providerConfigBusy.get()) return json(res, 409, { error: "provider settings are already being updated" });
             providerConfigBusy.set(true);
             try {
               const instances = persistableInstanceConfigs(cfg);
-              await discoverAgentEndpointModels(instances[instanceId]);
+              if (isClaudeEndpoint(endpoint)) await refreshClaudeGateway(instances[instanceId]);
+              else await discoverAgentEndpointModels(instances[instanceId]);
               await persistProviderInstance(instanceId, instances);
             } finally { providerConfigBusy.set(false); }
           }

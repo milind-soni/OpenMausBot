@@ -3156,8 +3156,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       .finally(() => { if (probes.get(path) === probe) probes.delete(path); });
   }, []);
 
-  const refreshModels = useCallback(async (instanceId: string) => {
-    const { instances } = await api(`/api/instances/${encodeURIComponent(instanceId)}/refresh-models`, {
+  const refreshModels = useCallback(async (instanceId: string, discover = false) => {
+    const { instances } = await api(`/api/instances/${encodeURIComponent(instanceId)}/refresh-models${discover ? "?discover=1" : ""}`, {
       method: "POST",
     });
     rawDispatch({ type: "instances", instances });

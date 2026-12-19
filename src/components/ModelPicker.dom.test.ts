@@ -110,6 +110,24 @@ afterEach(() => {
   host.remove();
 });
 
+it("requests Claude gateway discovery on Refresh, never on opening the picker", async () => {
+  fixture.advanced = true;
+  fixture.refreshModels.mockClear();
+  fixture.instances = [{
+    ...claude(three), access: "custom",
+    claudeEndpoint: {
+      baseUrl: "https://gateway.example", models: three.map(option => option.id), tokenSaved: true,
+      cacheKeepWarm: false, opusModel: "", sonnetModel: "", haikuModel: "", smallFastModel: "",
+    },
+  }];
+  render();
+  await openWith("click");
+  expect(fixture.refreshModels).not.toHaveBeenCalledWith("claude", true);
+  menu()!.querySelector<HTMLButtonElement>("[data-model-refresh]")!.click();
+  await settle();
+  expect(fixture.refreshModels).toHaveBeenLastCalledWith("claude", true);
+});
+
 describe("choosing a model with the keyboard", () => {
   it("opens from the chip, starts on the current model, moves with the arrows and picks with Enter", async () => {
     fixture.instances = [{ ...claude(three), capabilities: {} }];

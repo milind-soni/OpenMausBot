@@ -109,7 +109,16 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
   clientToken = paired.token;
   const port = await freePortBlock([0, 1]);
   base = `http://127.0.0.1:${port}`;
-  const offlinePrelude = `data:text/javascript,${encodeURIComponent('let refreshes = 0; globalThis.fetch = async (url) => String(url).startsWith("https://catalog-fixture.example/") ? Response.json({ data: [{ id: "model-a" }, { id: "model-b" }] }) : String(url).startsWith("https://growing-fixture.example/") ? Response.json({ data: [{ id: "model-a" }, ...(refreshes++ ? [{ id: "model-new" }] : [])] }) : new Response("offline fixture", { status: 503 });')}`;
+  const offlinePrelude = `data:text/javascript,${encodeURIComponent(`
+    let refreshes = 0;
+    globalThis.fetch = async (url) => {
+      const host = new URL(url).hostname;
+      if (host === "catalog-fixture.example") return Response.json({ data: [{ id: "model-a" }, { id: "model-b" }] });
+      if (host === "growing-fixture.example") return Response.json({ data: [{ id: "model-a" }, ...(refreshes++ ? [{ id: "model-new" }] : [])] });
+      if (host === "empty.example") return Response.json({ data: [] });
+      return new Response("offline fixture", { status: 503 });
+    };
+  `)}`;
   child = spawn(process.execPath, ["--import", offlinePrelude, join(SERVER_DIR, "index.ts")], {
     cwd: join(SERVER_DIR, ".."),
     env: {
@@ -197,11 +206,47 @@ describe("Claude account HTTP API", () => {
     expect((await api("DELETE", `/api/instances/${id}`)).status).toBe(200);
   });
 
-  it("keeps a Codex endpoint's fixed model when its key changes on the official URL", async () => {
-    const created = await api("POST", "/api/instances/codex-endpoint", { displayName: "Fixed fixture", baseUrl: "https://api.openai.com/v1", token: "fixed-fixture-key", model: "fixed-model" });
+  it("discovers a pinned Claude gateway only on explicit refresh and keeps its default and tiers", async () => {
+    const created = await api("POST", "/api/instances/claude-endpoint", {
+      displayName: "Pinned Claude", baseUrl: "https://catalog-fixture.example/v1", token: "fixture-key",
+      model: "private-default", opusModel: "model-b",
+    });
+    expect(created.status).toBe(201);
+    const id = created.body.instanceId;
+    const path = `/api/instances/${id}/refresh-models`;
+    expect((await api("POST", path, {})).status).toBe(200);
+    expect(saved().instances[id].config.endpointModels).toEqual(["private-default", "model-b"]);
+    const refreshed = await api("POST", path + "?discover=1", {});
+    expect(refreshed.status).toBe(200);
+    const models = refreshed.body.instances.find((row: any) => row.instanceId === id).models;
+    expect(models.default).toBe("private-default");
+    expect(models.options.map((option: any) => option.id)).toEqual(["private-default", "model-b", "model-a"]);
+    expect(saved().instances[id].environment.ANTHROPIC_MODEL).toBe("private-default");
+    expect(saved().instances[id].config.endpointModels).toEqual(["private-default", "model-b", "model-a"]);
+    expect((await api("PATCH", `/api/instances/${id}/claude-endpoint`, {
+      baseUrl: "https://offline.example", token: "replacement-key",
+    })).status).toBe(200);
+    expect(saved().instances[id].config.endpointModels).toEqual(["private-default", "model-b"]);
+    expect((await api("DELETE", `/api/instances/${id}`)).status).toBe(200);
+  });
+
+  it.each(["empty", "offline"])("keeps the fixed model after an %s Claude catalog response", async host => {
+    const created = await api("POST", "/api/instances/claude-endpoint", {
+      displayName: "Fixed Claude", baseUrl: `https://${host}.example`, token: "fixture-key", model: "saved",
+    });
+    expect(created.status).toBe(201);
+    const id = created.body.instanceId;
+    expect((await api("POST", `/api/instances/${id}/refresh-models?discover=1`, {})).status).toBe(400);
+    expect(saved().instances[id].config.endpointModels).toEqual(["saved"]);
+    expect((await api("DELETE", `/api/instances/${id}`)).status).toBe(200);
+  });
+
+  it.each(["https://api.openai.com/v1", "https://catalog-fixture.example/v1"])("keeps a fixed Codex model on key rotation and refresh at %s", async baseUrl => {
+    const created = await api("POST", "/api/instances/codex-endpoint", { displayName: "Fixed fixture", baseUrl, token: "fixed-fixture-key", model: "fixed-model" });
     expect(created.status, JSON.stringify(created.body)).toBe(201);
     const id = created.body.instanceId;
     expect((await api("PATCH", `/api/instances/${id}/codex-endpoint`, { token: "fixed-rotated-key" })).status).toBe(200);
+    expect((await api("POST", `/api/instances/${id}/refresh-models?discover=1`, {})).status).toBe(200);
     expect(saved().instances[id].config.endpoint.models).toEqual(["fixed-model"]);
     expect((await api("DELETE", `/api/instances/${id}`)).status).toBe(200);
   });
