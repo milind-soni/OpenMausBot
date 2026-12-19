@@ -12,8 +12,17 @@ const idOf = (item: Automation) => item.kind + ":" + item.id;
 function membership(answer: { folders?: Membership }) {
   const values = answer?.folders;
   if (!values || typeof values !== "object" || Array.isArray(values) ||
-      Object.values(values).some(value => typeof value !== "string")) return null;
+      Object.entries(values).some(([key, value]) => !/^(schedule|webhook|app):[\w-]{1,160}$/.test(key) || typeof value !== "string" || !value.trim() || value.length > 80)) return null;
   return values;
+}
+
+async function readFolders() {
+  try {
+    return membership(await api<{ folders: Membership }>(endpoint, { background: true })) ?? undefined;
+  } catch (error) {
+    const status = (error as { status?: number } | null)?.status;
+    return status === 401 || status === 403 ? null : undefined;
+  }
 }
 
 export function useAutomationFolders(items: readonly Automation[]) {
@@ -21,6 +30,7 @@ export function useAutomationFolders(items: readonly Automation[]) {
   const [filter, select] = useState("");
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [readFailed, setReadFailed] = useState(false);
   const generation = useRef(0);
   const pending = useRef(false);
   const refresh = useRef<(() => void) | null>(null);
@@ -30,8 +40,10 @@ export function useAutomationFolders(items: readonly Automation[]) {
     const load = async () => {
       if (pending.current) return;
       const request = ++generation.current;
-      const answer = await api<{ folders: Membership }>(endpoint, { background: true }).catch(() => null);
-      if (request === generation.current) setValues(answer && membership(answer));
+      const next = await readFolders();
+      if (request !== generation.current) return;
+      setReadFailed(next === undefined);
+      if (next !== undefined) setValues(next);
     };
     refresh.current = load;
     void load();
@@ -48,6 +60,7 @@ export function useAutomationFolders(items: readonly Automation[]) {
     const request = ++generation.current;
     setSaving(true);
     setFailed(false);
+    setReadFailed(false);
     try {
       const body = JSON.stringify({ key: idOf(item), folder, previous: of(item) });
       const result = membership(await api<{ folders: Membership }>(endpoint, { method: "POST", body }));
@@ -56,8 +69,8 @@ export function useAutomationFolders(items: readonly Automation[]) {
       return true;
     } catch {
       setFailed(true);
-      const current = await api<{ folders: Membership }>(endpoint, { background: true }).catch(() => null);
-      if (request === generation.current) setValues(current && membership(current));
+      const current = await readFolders();
+      if (request === generation.current && current !== undefined) setValues(current);
       return false;
     } finally {
       pending.current = false;
@@ -65,7 +78,7 @@ export function useAutomationFolders(items: readonly Automation[]) {
       if (request !== generation.current) refresh.current?.();
     }
   }
-  return { of, active, names, select, move, saving, failed, ready: Boolean(values) };
+  return { of, active, names, select, move, saving, failed, readFailed, ready: Boolean(values) };
 }
 
 type Folders = ReturnType<typeof useAutomationFolders>;
@@ -75,11 +88,12 @@ export function FolderFilter({ folders }: { folders: Folders }) {
     {folders.names.length > 0 && <div className="mb-3 flex items-center gap-2 text-ink-secondary">
       <Folder size={16} aria-hidden="true" />
       <Select data-folder-filter="" aria-label={t("skillsFinder.allFolders")} size="sm" className="max-w-full"
-        value={folders.active} onChange={event => folders.select(event.target.value)}>
+        disabled={folders.saving} value={folders.active} onChange={event => folders.select(event.target.value)}>
         <option value="">{t("skillsFinder.allFolders")}</option>
         {folders.names.map(name => <option key={name} value={name}>{name}</option>)}
       </Select>
     </div>}
+    {folders.readFailed && folders.ready && <p role="alert" className="mb-3 text-[13px] text-danger">{t("error.plain.server")}</p>}
     {folders.failed && <p role="alert" className="mb-3 text-[13px] text-danger">{t("settings.privacy.failed")}</p>}
   </>;
 }
@@ -94,7 +108,7 @@ export function FolderChoice({ folders, item, title }: { folders: Folders; item:
     <input autoFocus aria-label={t("folder.name")} placeholder={t("folder.name")} value={draft} maxLength={80}
       className="min-w-0 rounded-lg bg-inset px-2 py-1 text-ink" disabled={folders.saving}
       onChange={event => setDraft(event.target.value)}
-      onKeyDown={event => { if (event.key === "Escape" && !event.nativeEvent.isComposing) { event.stopPropagation(); setDraft(null); } }} />
+      onKeyDown={event => { if (!folders.saving && event.key === "Escape" && !event.nativeEvent.isComposing) { event.stopPropagation(); setDraft(null); } }} />
     <button type="submit" disabled={!draft.trim() || folders.saving} className="text-accent-text">{t("common.save")}</button>
     <button type="button" disabled={folders.saving} onClick={() => setDraft(null)}>{t("common.cancel")}</button>
   </form>;
