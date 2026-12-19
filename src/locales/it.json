@@ -1,6 +1,8 @@
 {
   "native.voice.missing": "Dettatura interrotta. Attiva la modalità avanzata nelle impostazioni. Poi apri Voce per scegliere un altro motore di riconoscimento.",
   "settings.voice.external": "{engine} (cartella collegata)",
+  "botPanel.jobs.title": "Attività in sospeso",
+  "botPanel.jobs.prompt": "Riprendi da dove ti eri fermato.",
   "chat.draftBlock.title": "Bozza",
   "chat.draftBlock.edited": "Modificata",
   "chat.draftBlock.copy": "Copia",

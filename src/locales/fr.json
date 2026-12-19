@@ -2,6 +2,8 @@
   "serverError.secret.conversationOwnerOnly": "Ce compte ne peut pas saisir ce secret. Connectez-vous avec le compte destinataire de la demande. Ne collez jamais de secrets dans le chat.",
   "native.voice.missing": "Dictée arrêtée. Activez le mode avancé dans les réglages. Puis ouvrez Voix pour choisir un autre moteur de reconnaissance.",
   "settings.voice.external": "{engine} (dossier lié)",
+  "botPanel.jobs.title": "Tâches en attente",
+  "botPanel.jobs.prompt": "Reprends là où tu en étais.",
   "grokMove.connector.title": "MausBot MCP",
   "chat.draftBlock.title": "Brouillon",
   "chat.draftBlock.edited": "Modifié",

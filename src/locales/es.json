@@ -2,6 +2,8 @@
   "serverError.secret.conversationOwnerOnly": "Esta cuenta no puede introducir este secreto. Inicia sesión con la cuenta a la que va dirigida la solicitud. Nunca pegues secretos en el chat.",
   "native.voice.missing": "Dictado detenido. Activa el modo avanzado en Ajustes. Luego abre Voz para elegir otro motor de reconocimiento.",
   "settings.voice.external": "{engine} (carpeta vinculada)",
+  "botPanel.jobs.title": "Tareas pendientes",
+  "botPanel.jobs.prompt": "Continúa donde lo dejaste.",
   "grokMove.connector.title": "MausBot MCP",
   "chat.draftBlock.title": "Borrador",
   "chat.draftBlock.edited": "Editado",
