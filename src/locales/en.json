@@ -1600,6 +1600,7 @@
   "approval.action.alwaysAllow": "Always allow",
   "approval.action.alwaysAllowForBot": "Always allow for this bot",
   "approval.alwaysFile": "Always allowing {tool} also lets this bot fetch other files as public links.",
+  "approval.fileOnce": "Anyone with the link can open the file. Only requests using one download tool in a personal chat outside a routine can be remembered.",
   "approval.alwaysCode": "Always allowing {tool} also lets this bot run different code that can change your apps.",
   "approval.action.allowSession": "Allow for this session",
   "approval.action.alwaysAllowSessionHint": "The provider stops asking about this action until the session ends",

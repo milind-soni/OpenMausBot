@@ -676,6 +676,7 @@
   "approval.action.alwaysAllow": "Immer erlauben",
   "approval.action.alwaysAllowForBot": "Für diesen Bot immer erlauben",
   "approval.alwaysFile": "Wenn du {tool} immer erlaubst, kann dieser Bot auch andere Dateien über öffentliche Links abrufen.",
+  "approval.fileOnce": "Alle mit dem Link können die Datei öffnen. Nur Anfragen mit einem einzigen Download-Tool in einem persönlichen Chat außerhalb einer Routine lassen sich merken.",
   "approval.alwaysCode": "Wenn du {tool} immer erlaubst, kann dieser Bot auch anderen Code ausführen, der deine Apps ändern kann.",
   "approval.action.update": "Aktualisieren",
   "approval.action.enable": "Aktivieren",

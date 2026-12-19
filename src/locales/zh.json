@@ -1375,6 +1375,7 @@
   "approval.action.alwaysAllow": "始终允许",
   "approval.action.alwaysAllowForBot": "始终允许此机器人",
   "approval.alwaysFile": "始终允许 {tool} 后，此机器人也能获取其他文件的公开链接。",
+  "approval.fileOnce": "任何拿到链接的人都能打开文件。只有在例行任务以外的个人聊天中，使用单一下载工具的请求才能记住授权。",
   "approval.alwaysCode": "始终允许 {tool} 后，此机器人也能运行可能更改你应用的其他代码。",
   "approval.action.allowSession": "本次会话允许",
   "approval.action.alwaysAllowSessionHint": "在会话结束前，提供方不会再询问这个动作。",

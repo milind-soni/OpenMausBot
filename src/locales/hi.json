@@ -1329,6 +1329,7 @@
   "approval.action.alwaysAllow": "हमेशा अनुमति दें",
   "approval.action.alwaysAllowForBot": "इस बॉट को हमेशा अनुमति दें",
   "approval.alwaysFile": "{tool} को हमेशा अनुमति देने पर यह बॉट दूसरी फ़ाइलों के सार्वजनिक लिंक भी पा सकेगा।",
+  "approval.fileOnce": "लिंक वाला कोई भी व्यक्ति फ़ाइल खोल सकता है। केवल रूटीन से बाहर निजी चैट में एक ही डाउनलोड टूल वाले अनुरोध याद रखे जा सकते हैं।",
   "approval.alwaysCode": "{tool} को हमेशा अनुमति देने पर यह बॉट दूसरे कोड भी चला सकेगा जो आपके ऐप बदल सकते हैं।",
   "approval.action.update": "अपडेट करें",
   "approval.action.enable": "चालू करें",

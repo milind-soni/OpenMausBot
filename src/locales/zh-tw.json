@@ -1253,6 +1253,7 @@
   "approval.action.alwaysAllow": "一律允許",
   "approval.action.alwaysAllowForBot": "一律允許此機器人",
   "approval.alwaysFile": "一律允許 {tool} 後，此機器人也能取得其他檔案的公開連結。",
+  "approval.fileOnce": "任何取得連結的人都能開啟檔案。只有在例行工作以外的個人聊天中，使用單一下載工具的請求才能記住授權。",
   "approval.alwaysCode": "一律允許 {tool} 後，此機器人也能執行可能變更你應用程式的其他程式碼。",
   "approval.action.allowSession": "本次工作階段允許",
   "approval.action.alwaysAllowSessionHint": "在工作階段結束前，供應商不會再詢問這個動作。",
