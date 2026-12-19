@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
 // The pill's status poll: a dead server or network slows the poll and then says so, instead of spinning forever.
-import { createElement } from "react";
-import { flushSync } from "react-dom";
+import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { InstanceInfo } from "@/state/store";
@@ -56,15 +55,13 @@ function Probe({ instance }: { instance: InstanceInfo | undefined }) {
   probe.pill = useSignInPill(instance);
   return createElement("div", null, probe.pill.slot.kind);
 }
-const render = (shown: InstanceInfo = instance) => flushSync(() => root.render(createElement(Probe, { instance: shown })));
-/** Let React commit the state a poll callback just set before the test reads it. */
-const settle = async () => {
-  for (let i = 0; i < 3; i++) await vi.advanceTimersByTimeAsync(0);
-};
+const render = async (shown: InstanceInfo = instance) => { await act(async () => root.render(createElement(Probe, { instance: shown }))); };
+const advance = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
 const calls = () => vi.mocked(api).mock.calls as unknown as string[][];
 
 beforeEach(() => {
   vi.useFakeTimers();
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   fixture.responses = [];
   fixture.state = {};
   container = document.createElement("div");
@@ -72,12 +69,13 @@ beforeEach(() => {
   root = createRoot(container);
 });
 afterEach(async () => {
-  flushSync(() => root.unmount());
+  await act(async () => root.unmount());
   container.remove();
   document.body.innerHTML = "";
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.clearAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe("the sign-in pill's status poll", () => {
@@ -85,12 +83,16 @@ describe("the sign-in pill's status poll", () => {
     fixture.responses = [
       { ok: true, body: { auth: { phase: "waiting", flowId: "f1" } } },
       { ok: true, body: { auth: { phase: "waiting", flowId: "f1" } } },
+      { ok: true, body: { auth: { phase: "waiting", flowId: "f1" } } },
     ];
-    render();
-    await probe.pill!.start();
-    await vi.advanceTimersByTimeAsync(0);
-    await vi.advanceTimersByTimeAsync(2_000);
-    await vi.advanceTimersByTimeAsync(2_000);
+    await render();
+    await act(async () => { await probe.pill!.start(); });
+    expect(probe.pill!.slot.kind).toBe("waiting");
+    await advance(1_999);
+    expect(calls().filter((c) => c[0].includes("/auth/status"))).toHaveLength(0);
+    await advance(1);
+    expect(calls().filter((c) => c[0].includes("/auth/status"))).toHaveLength(1);
+    await advance(2_000);
     expect(calls().filter((c) => c[0].includes("/auth/status")).length).toBe(2);
     expect(probe.pill!.slot.kind).toBe("waiting");
   });
@@ -100,19 +102,17 @@ describe("the sign-in pill's status poll", () => {
       { ok: true, body: { auth: { phase: "waiting", flowId: "f1" } } },
       { ok: false }, { ok: false }, { ok: false },
     ];
-    render();
-    await probe.pill!.start();
-    await vi.advanceTimersByTimeAsync(0);
+    await render();
+    await act(async () => { await probe.pill!.start(); });
     expect(probe.pill!.slot.kind).toBe("waiting");
-    await vi.advanceTimersByTimeAsync(2_000);
-    await vi.advanceTimersByTimeAsync(4_000);
-    await vi.advanceTimersByTimeAsync(8_000);
-    await settle();
+    await advance(2_000);
+    await advance(4_000);
+    await advance(8_000);
     const status = calls().filter((c) => c[0].includes("/auth/status")).length;
     expect(status).toBe(3);
     expect(probe.pill!.slot.kind).toBe("start");
     expect(probe.pill!.error).toBe("Lost touch with the server during sign-in. Check the connection and start again.");
-    await vi.advanceTimersByTimeAsync(60_000);
+    await advance(60_000);
     expect((await calls()).filter((c) => c[0].includes("/auth/status")).length).toBe(3);
   });
 
@@ -121,13 +121,11 @@ describe("the sign-in pill's status poll", () => {
       { ok: true, body: { auth: { phase: "waiting", flowId: "f1" } } },
       { hang: true }, { hang: true }, { hang: true },
     ];
-    render();
-    await probe.pill!.start();
-    await vi.advanceTimersByTimeAsync(0);
-    await vi.advanceTimersByTimeAsync(2_000 + 10_000);
-    await vi.advanceTimersByTimeAsync(4_000 + 10_000);
-    await vi.advanceTimersByTimeAsync(8_000 + 10_000);
-    await settle();
+    await render();
+    await act(async () => { await probe.pill!.start(); });
+    await advance(2_000 + 10_000);
+    await advance(4_000 + 10_000);
+    await advance(8_000 + 10_000);
     expect(calls().filter((c) => c[0].includes("/auth/status")).length).toBe(3);
     expect(probe.pill!.slot.kind).toBe("start");
     expect(probe.pill!.error).toBe("Lost touch with the server during sign-in. Check the connection and start again.");
@@ -138,11 +136,9 @@ describe("the sign-in pill's status poll", () => {
       { ok: true, body: { auth: { phase: "waiting", flowId: "f1" } } },
       { status: 404, message: "This sign-in flow is gone." },
     ];
-    render();
-    await probe.pill!.start();
-    await vi.advanceTimersByTimeAsync(0);
-    await vi.advanceTimersByTimeAsync(2_000);
-    await settle();
+    await render();
+    await act(async () => { await probe.pill!.start(); });
+    await advance(2_000);
     expect(probe.pill!.slot.kind).toBe("start");
     expect(probe.pill!.error).toBe("This sign-in flow is gone.");
     expect(calls().filter((c) => c[0].includes("/auth/status")).length).toBe(1);
@@ -153,13 +149,12 @@ describe("the sign-in pill's status poll", () => {
       { ok: true, body: { auth: { phase: "waiting", flowId: "f1" } } },
       { hang: true },
     ];
-    render();
-    await probe.pill!.start();
-    await vi.advanceTimersByTimeAsync(0);
-    await vi.advanceTimersByTimeAsync(2_000);
+    await render();
+    await act(async () => { await probe.pill!.start(); });
+    await advance(2_000);
     expect(calls().filter((c) => c[0].includes("/auth/status")).length).toBe(1);
-    flushSync(() => root.unmount());
-    await vi.advanceTimersByTimeAsync(60_000);
+    await act(async () => root.unmount());
+    await advance(60_000);
     expect(calls().filter((c) => c[0].includes("/auth/status")).length).toBe(1);
   });
 
@@ -169,12 +164,10 @@ describe("the sign-in pill's status poll", () => {
       { ok: false },
       { ok: true, body: { auth: { phase: "succeeded", flowId: "f1" } } },
     ];
-    render();
-    await probe.pill!.start();
-    await vi.advanceTimersByTimeAsync(0);
-    await vi.advanceTimersByTimeAsync(2_000);
-    await vi.advanceTimersByTimeAsync(4_000);
-    await settle();
+    await render();
+    await act(async () => { await probe.pill!.start(); });
+    await advance(2_000);
+    await advance(4_000);
     expect(probe.pill!.slot.kind).toBe("start");
     expect(probe.pill!.error).toBeNull();
   });
@@ -189,16 +182,16 @@ describe("the pill at the computer itself", () => {
   it("opens Terminal, waits for the account to show up, and never takes a code", async () => {
     fixture.state = { claudeSignIn: "terminal" };
     fixture.responses = [{ ok: true, body: { ok: true } }, { ok: true, body: { signedIn: true } }];
-    render(claude(false));
-    await probe.pill!.start();
-    await settle();
+    await render(claude(false));
+    await act(async () => { await probe.pill!.start(); });
+    await advance(0);
     expect(calls()[0]).toEqual(["/api/instances/claude/auth/terminal", { method: "POST", body: "{}" }]);
     expect(probe.pill!.slot.kind).toBe("terminal");
-    await vi.advanceTimersByTimeAsync(3_000);
+    await advance(3_000);
     expect(calls()[1]![0]).toBe("/api/instances/claude/auth/terminal");
     expect(fixture.refreshInstances).toHaveBeenCalled();
-    render(claude(true));
-    await settle();
+    await render(claude(true));
+    await advance(0);
     expect(probe.pill!.slot.kind).toBe("start");
     expect(calls().some(([path]) => path.includes("/auth/start") || path.includes("/auth/complete"))).toBe(false);
   });

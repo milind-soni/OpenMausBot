@@ -2,7 +2,7 @@ import { expect, it, vi } from "vitest";
 import { PERSON_STOPPED_TURN_NAME } from "../../shared/client-cancel.ts";
 import { failedTurnTool } from "../../shared/failed-turn.ts";
 import type { Message } from "../store.ts";
-import { landTurnFiles, parkedFilesKey, settleParkedFiles, takeParkedFiles } from "./turn-attachments.ts";
+import { landTurnFiles, parkedFilesKey, parkTurnFile, settleParkedFiles, takeParkedFiles } from "./turn-attachments.ts";
 
 const image = { kind: "image" as const, path: "/a/one.png", mime: "image/png" };
 const note = { kind: "audio" as const, path: "/a/two.mp3", mime: "audio/mpeg", text: "  the token is sk-live-abc  " };
@@ -86,4 +86,14 @@ it("takes a settling turn's own files and any the thread parked under another tu
   expect(takeParkedFiles(parked, "th", "t2")).toEqual({ files: [one, two, three], strays: ["active", "t1"] });
   expect([...parked.keys()]).toEqual([parkedFilesKey("th-2", "t9")]);
   expect(takeParkedFiles(parked, "th", "t3")).toEqual({ files: [], strays: [] });
+});
+
+it("makes unstamped images discoverable during the live turn without moving stamped images", () => {
+  const parked = new Map<string, NonNullable<Message["attachments"]>>();
+  parkTurnFile(parked, { threadId: "th" }, "live", image);
+  parkTurnFile(parked, { threadId: "th", turnId: "stamped" }, "live", { ...image, path: "/a/other.png" });
+  expect(parked.get(parkedFilesKey("th", "live"))).toEqual([image]);
+  expect(parked.get(parkedFilesKey("th", "stamped"))).toEqual([{ ...image, path: "/a/other.png" }]);
+  expect(parked.has(parkedFilesKey("th"))).toBe(false);
+  expect(parked.has(parkedFilesKey("other", "live"))).toBe(false);
 });
