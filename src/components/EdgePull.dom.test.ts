@@ -66,17 +66,15 @@ it("a cursor coming onto an edge with a button held, dragging a scrollbar or a s
   expect(readEdgePull().open.left, "let go and resting, it comes in").toBe(true);
 });
 
-it("the right edge opens the bot panel and lets it go; closing a kept panel some other way stops keeping it", async () => {
-  await show();
-  await rest("right");
-  await wait(ARM_MS);
-  expect(dispatch).toHaveBeenLastCalledWith({ type: "toggleSettings", open: true });
-  await show({ botPanel: true });
+it("leaves the right edge clear and keeps the bot panel shortcut and close button working", async () => {
+  await show({ top: false });
+  expect(zone("right")).toBeNull();
+  expect(line("right")).toBeNull();
   await moveOnto(container.querySelector("#chat")!);
-  await wait(LEAVE_MS);
-  expect(dispatch).toHaveBeenLastCalledWith({ type: "toggleSettings", open: false });
-  await show({ botPanel: false });
+  await wait(ARM_MS);
+  expect(dispatch).not.toHaveBeenCalled();
   await press({ key: ".", metaKey: true });
+  expect(dispatch).toHaveBeenLastCalledWith({ type: "toggleSettings", open: true });
   expect(readEdgePull().pinned.right, "⌘. keeps the bot panel open").toBe(true);
   await show({ botPanel: true });
   await show({ botPanel: false });
