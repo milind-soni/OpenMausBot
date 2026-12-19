@@ -228,6 +228,7 @@ describe("a new conversation opens blank and is made by its first send", () => {
 
     send("Go");
     await vi.waitFor(() => expect(sends).toHaveLength(1));
+    expect(creates[0]).toMatchObject({ replacementModelSelection: picked });
     expect(pepper().tasks?.find((task) => task.threadId === "made")?.modelSelection).toEqual(picked);
     await vi.waitFor(() => expect(taskPatches).toEqual(["/api/bots/bot/tasks/made"]));
   });
@@ -322,6 +323,7 @@ describe("a new conversation opens blank and is made by its first send", () => {
     createAnswer = Promise.resolve(json({ error: "no room for another" }, 409));
     const failed = vi.fn();
     openBlank();
+    flushSync(() => dispatch({ type: "setModel", botId: "bot", threadId: DRAFT, selection: { instanceId: "fake", model: "stale" } }));
     send("Hi", { onError: failed });
     await vi.waitFor(() => expect(state.newChat?.pending?.failed).toBeTruthy());
 
@@ -332,10 +334,14 @@ describe("a new conversation opens blank and is made by its first send", () => {
     expect(shown.messages.map((message) => [message.text, message.id])).toEqual([["Hi", "optimistic-unsent-send-Hi"]]);
 
     createAnswer = null;
+    const replacement = { instanceId: "fake", model: "available" };
+    flushSync(() => dispatch({ type: "setModel", botId: "bot", threadId: DRAFT, selection: replacement }));
     flushSync(() => dispatch({ type: "retryNewChat", botId: "bot" }));
     await vi.waitFor(() => expect(sends).toHaveLength(1));
     expect(sends[0]).toMatchObject({ threadId: "made", text: "Hi", sendId: "send-Hi" });
     expect(creates.map((body) => body.sendId)).toEqual([creates[0]!.sendId, creates[0]!.sendId]);
+    expect(creates[1]).toMatchObject({ replacementModelSelection: replacement });
+    expect(taskPatches).toEqual(["/api/bots/bot/tasks/made"]);
     expect(failed).not.toHaveBeenCalled();
   });
 
@@ -455,6 +461,17 @@ describe("a blank chat made ahead while the person types", () => {
     await settle();
     flushSync(() => dispatch({ type: "select", id: "other" }));
     await vi.waitFor(() => expect(discards).toEqual(["early"]));
+  });
+
+  it("removes the prepared conversation when the person leaves after landing was refused", async () => {
+    openBlank();
+    flushSync(() => dispatch({ type: "prepareNewChat", botId: "bot" }));
+    createAnswer = Promise.resolve(json({ error: "Saved variant is no longer offered" }, 400));
+    send("Typed it");
+    await vi.waitFor(() => expect(state.newChat?.pending?.failed).toBeTruthy());
+    flushSync(() => dispatch({ type: "select", id: "other" }));
+    await vi.waitFor(() => expect(discards).toEqual(["early"]));
+    expect(sends).toEqual([]);
   });
 
   it("never sends into the conversation made ahead when the blank chat moves to a folder before the send", async () => {

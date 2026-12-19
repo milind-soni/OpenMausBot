@@ -23,7 +23,7 @@ afterEach(async () => {
   await Promise.all(servers.splice(0).map((server) => new Promise<void>((done) => server.close(() => done()))));
 });
 
-async function serve(store: Store): Promise<string> {
+async function serve(store: Store, overrides: Partial<TaskRouteDeps> = {}): Promise<string> {
   const deps = {
     store,
     cloudHome: false,
@@ -41,6 +41,7 @@ async function serve(store: Store): Promise<string> {
     sharedWorkspaceFullAccessEnabled: () => false,
     wireTask: (task: unknown) => task,
     publicBot: (bot: unknown) => bot,
+    ...overrides,
   } as unknown as TaskRouteDeps;
   const routes = [createTaskRoutes(deps)];
   const server = createServer(async (req, res) => {
@@ -76,4 +77,41 @@ describe("POST /api/bots/:id/tasks quiet", () => {
 
     expect((await post({ select: false, quiet: false })).status).toBe(400);
   });
+});
+
+it("revalidates a prepared task before landing but leaves ordinary retries alone", async () => {
+  const store = new Store(() => selection);
+  const bot = store.createBot({ name: "Prepared fixture" }, { seedMessages: false });
+  const saved = { ...selection, model: "other" };
+  const waiting = new Set<string>();
+  let valid = true;
+  const base = await serve(store, {
+    newThreadStart: () => ({ modelSelection: saved }),
+    checkedModelSelection: (raw) => valid || (raw as ModelSelection).model === selection.model
+      ? { ok: true, selection: raw as ModelSelection } : { ok: false, status: 400, error: "Saved choice is no longer valid" },
+    prepared: { allowed: () => true, threads: {
+      add: (_, id) => { waiting.add(id); },
+      land: (id) => waiting.delete(id),
+      has: (id) => waiting.has(id),
+      discard: (_, id) => waiting.delete(id),
+    } },
+  });
+  const post = (body: object) => fetch(`${base}/api/bots/${bot.id}/tasks`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  });
+  const sendId = "prepared-variant";
+  const prepared = await post({ sendId, prepare: true, select: false });
+  expect(prepared.status).toBe(201);
+  const { prepared: threadId } = await prepared.json() as { prepared: string };
+  valid = false;
+  const refused = await post({ sendId });
+  expect(refused.status).toBe(400);
+  expect(waiting.has(threadId)).toBe(true);
+  expect(store.bot(bot.id)?.threadId).toBe(bot.threadId);
+  expect((await post({ sendId, replacementModelSelection: selection })).status).toBe(409);
+  expect((await post({ sendId, replacementModelSelection: selection })).status).toBe(409);
+  valid = true;
+  expect((await post({ sendId })).status).toBe(200);
+  valid = false;
+  expect((await post({ sendId })).status).toBe(200);
 });

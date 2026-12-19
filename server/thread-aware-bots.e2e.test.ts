@@ -491,6 +491,25 @@ describe("start_thread on another model, reporting back", () => {
     }
   }, 60_000);
 
+  it("refuses a stale saved variant and lets the blank chat explicitly replace it", async () => {
+    const pm = await createBot("Stale variant", "gated");
+    try {
+      const stale = { instanceId: "reasoning", model: "fake-reasoning-model", variant: "max" };
+      expect((await api("PATCH", `/api/bots/${pm.id}/tasks/${pm.threadId}`, { modelSelection: stale })).status).toBe(200);
+      await api("POST", "/api/instances/reasoning/refresh-models", {});
+      const created = await api("POST", `/api/bots/${pm.id}/tasks`, { title: "Must not fall back" });
+      expect(created.status, JSON.stringify(created.body)).toBe(400);
+      expect(created.body.error).toContain('variant "max" is not offered');
+      expect(await botState(pm.id)).toMatchObject({ newThreadModel: stale, tasks: [{ threadId: pm.threadId }] });
+      const replacementModelSelection = { ...stale, variant: "high" };
+      const recovered = await api("POST", `/api/bots/${pm.id}/tasks`, { replacementModelSelection });
+      expect(recovered.status, JSON.stringify(recovered.body)).toBe(201);
+      expect(recovered.body.task).toMatchObject({ modelSelection: replacementModelSelection, approvalMode: "ask" });
+    } finally {
+      await cleanup([pm.id]);
+    }
+  });
+
   it("lists model variants, rejects an unsupported one, and runs a valid start_thread variant", async () => {
     const pm = await createBot("Pam", "gated");
     try {
