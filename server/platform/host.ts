@@ -136,11 +136,11 @@ export function createPlatformHost(deps: PlatformDeps) {
     if (existing?.tenant && action === "disable" && journal().work(existing.id).some(entry => entry.run.status === "executing")) {
       refuse(409, "reconcile_before_disable");
     }
+    // Only a tenant new here is counted against the licence; nothing awaits between this count and the install.
+    if (action === "enable" && tenant) refuseNewTenant(tenants(), tenant);
     if (existing && action === "enable" && existing.monitorHash && journal().protection(existing.id)?.generation !== generation(existing)) {
       refuse(409, "credential_mismatch");
     }
-    // Only a tenant new here is counted against the licence; nothing awaits between this count and the install.
-    if (action === "enable" && tenant) refuseNewTenant(tenants(), tenant);
     const result = manager.configurePlatform(bot, action === "recover" ? "rotate" : action, actor, tenant,
       credential => journal().activate(bot, credential.id, generation(credential), tenant && hash(tenant)));
     if (existing && result.key) invalidate(existing.id);
@@ -419,7 +419,7 @@ export function createPlatformHost(deps: PlatformDeps) {
     return true;
   };
   return {
-    door, configure, tenants,
+    door, configure,
     changed(bot: string) {
       const platform = manager.platform(bot);
       if (platform) {
@@ -437,5 +437,6 @@ export function createPlatformHost(deps: PlatformDeps) {
       sessions.clear();
       metrics.clear();
     },
+    tenants,
   };
 }

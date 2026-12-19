@@ -380,10 +380,11 @@ export function createBotApiHost(deps: BotApiHostDeps) {
       await deps.stopPlatformTurn(botId, thread);
     },
   });
-  registerTenantSources({ held: platform.tenants });
   deps.store.onChange(change => {
     if (change.type === "bot.deleted") manager.removeForBot(change.botId);
   });
+
+  registerTenantSources({ held: platform.tenants });
 
   const door: IngressDoor = async (req, res, url) => {
     if (url.pathname.startsWith("/hooks/platform/")) return platform.door(req, res, url);

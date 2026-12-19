@@ -52,7 +52,7 @@ it reads as absent. `server` is carried, not yet checked.
 `tenants` is how many tenants the embedded platform may hold
 ([operations](../docs/platform-operations.md#tenants-and-the-licence)). One
 tenant is free; a second needs a licence in force that carries `tenants`. The
-SDK plan's licence carries 25. When the licence lapses or allows fewer, the
+SDK plan includes 25. When the licence lapses or allows fewer, the
 tenants already there keep working; only a new tenant is refused.
 
 `GET /api/edition` reports the outcome:

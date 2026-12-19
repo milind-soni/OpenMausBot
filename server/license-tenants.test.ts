@@ -158,6 +158,16 @@ describe("installing tenants on the embedded platform", () => {
     expect(tenantsInUse()).toBe(2);
   });
 
+  it("counts a tenant whose installation is on hold after the bot's key owner left", async () => {
+    const s = await server();
+    s.manager.enable("north-1", "keyowner");
+    s.host.configure("north-1", "enable", "admin", "north");
+    s.manager.revokeMintedBy("keyowner");
+    expect(s.manager.platform("north-1")?.held).toBe(true);
+    expect(tenantsInUse()).toBe(1);
+    expect(refusal(() => s.install("south-1", "south"))).toEqual({ status: 409, error: "tenant_licence_required", limit: 1, used: 1 });
+  });
+
   it("frees a tenant's place when its last installation goes", async () => {
     const s = await server();
     s.install("north-1", "north");

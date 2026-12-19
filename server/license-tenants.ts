@@ -19,9 +19,10 @@ export function registerTenantSources(next: TenantSources | null): void {
   sources = next;
 }
 
-/** How many tenants have an installation now; null before the platform host registered. */
+/** How many tenants have an installation now; null before the platform host registered, or when the journal can't be
+ * read (the licence route still answers). */
 export function tenantsInUse(): number | null {
-  return sources ? sources.held().size : null;
+  try { return sources ? sources.held().size : null; } catch { return null; }
 }
 
 /** How many tenants this server may hold now, and whether a licence says so (false: the free one). */
