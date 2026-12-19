@@ -237,3 +237,18 @@ it("omits persistent only when seeding the defaults editor", () => {
   expect(startingTemplate(answer, false).profile.modelSelection).toEqual(model);
   expect(startingTemplate(answer, true).profile.modelSelection).toEqual({ ...model, effort: "persistent" });
 });
+
+it("restores Persistent on creation from the mirrored template without changing the editor", async () => {
+  const model = { instanceId: "codex", model: "astra" };
+  const answer: BotDefaultsAnswer = { defaults: { profile: { modelSelection: model }, memory: {}, skills: [], routines: [] },
+    modelSelection: { ...model, effort: "persistent" }, suggestedName: "Scout" };
+  const { request, created } = server(answer);
+  await newBot(request);
+  expect(created()).toMatchObject({ modelSelection: answer.modelSelection });
+  expect(startingTemplate(answer, false).profile.modelSelection).toEqual(model);
+  for (const override of [{ ...model, effort: "high" as const }, { ...model, variant: "fast" },
+    { ...model, instanceId: "other" }, { ...model, model: "other" }]) {
+    answer.defaults.profile.modelSelection = override;
+    expect(startingTemplate(answer, true).profile.modelSelection).toEqual(override);
+  }
+});

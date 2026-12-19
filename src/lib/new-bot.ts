@@ -18,6 +18,10 @@ export function startingTemplate(answer: BotDefaultsAnswer, named: boolean): New
   const template = structuredClone(answer.defaults);
   const selection = template.profile.modelSelection;
   if (!selection || (selection.instanceId === "" && selection.model === "")) template.profile.modelSelection = named ? answer.modelSelection : templateModel(answer.modelSelection);
+  else if (named && answer.modelSelection.effort === "persistent" && selection.effort === undefined && selection.variant === undefined
+    && selection.instanceId === answer.modelSelection.instanceId && selection.model === answer.modelSelection.model) {
+    template.profile.modelSelection = answer.modelSelection;
+  }
   if (named) template.profile.name = template.profile.name?.trim() || answer.suggestedName;
   return template;
 }
