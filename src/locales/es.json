@@ -5777,7 +5777,7 @@
   "voice.libraryHint": "Al elegir una, se añade a tus voces.",
   "voice.adding": "Añadiendo…",
   "voice.microphone": "Micrófono",
-  "voice.microphone.help": "Las llamadas y el dictado en este ordenador escuchan por este micrófono.",
+  "voice.microphone.help": "Las llamadas y el dictado escuchan por este micrófono. El reconocimiento de voz propio de la app de escritorio y el atajo para hablar usan por ahora solo el micrófono predeterminado del sistema.",
   "voice.microphone.default": "Predeterminado del sistema",
   "voice.microphone.unnamed": "Micrófono {n}",
   "voice.microphone.notConnected": "Micrófono elegido (no conectado)",

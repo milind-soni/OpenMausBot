@@ -2806,7 +2806,7 @@
   "voice.libraryHint": "En choisir une l'ajoute à vos voix.",
   "voice.adding": "Ajout en cours…",
   "voice.microphone": "Micro",
-  "voice.microphone.help": "Les appels et la dictée sur cet ordinateur écoutent par ce micro.",
+  "voice.microphone.help": "Les appels et la dictée écoutent par ce micro. La reconnaissance vocale propre à l'app de bureau et le raccourci pour parler utilisent pour l'instant uniquement le micro par défaut du système.",
   "voice.microphone.default": "Par défaut du système",
   "voice.microphone.unnamed": "Micro {n}",
   "voice.microphone.notConnected": "Micro choisi (non connecté)",

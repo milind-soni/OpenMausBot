@@ -1087,7 +1087,7 @@
   "voice.hearLanguage": "你说的语言",
   "voice.hearLanguage.help": "告诉 ElevenLabs 应该听到哪种语言，而不是让它猜测。",
   "voice.microphone": "麦克风",
-  "voice.microphone.help": "这台电脑上的通话和听写都通过这个麦克风收音。",
+  "voice.microphone.help": "通话和听写会通过这个麦克风收音。桌面应用自身的语音识别和说话快捷键目前只使用系统默认麦克风。",
   "voice.microphone.default": "系统默认",
   "voice.microphone.unnamed": "麦克风 {n}",
   "voice.microphone.notConnected": "所选麦克风（未连接）",

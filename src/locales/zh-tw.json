@@ -11489,7 +11489,7 @@
   "voice.hearLanguage": "你使用的語言",
   "voice.hearLanguage.help": "告知 ElevenLabs 預期的語言，避免系統自動猜測。",
   "voice.microphone": "麥克風",
-  "voice.microphone.help": "這台電腦上的通話和聽寫都透過這個麥克風收音。",
+  "voice.microphone.help": "通話和聽寫會透過這支麥克風收音。桌面應用程式本身的語音辨識和說話快速鍵目前只使用系統預設麥克風。",
   "voice.microphone.default": "系統預設",
   "voice.microphone.unnamed": "麥克風 {n}",
   "voice.microphone.notConnected": "所選麥克風（未連接）",

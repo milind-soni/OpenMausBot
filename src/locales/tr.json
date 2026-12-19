@@ -8545,7 +8545,7 @@
   "voice.hearLanguage": "Konuştuğunuz dil",
   "voice.hearLanguage.help": "ElevenLabs'a tahmin etmek yerine hangi dili beklemesi gerektiğini söyler.",
   "voice.microphone": "Mikrofon",
-  "voice.microphone.help": "Bu bilgisayardaki aramalar ve dikte bu mikrofonla dinler.",
+  "voice.microphone.help": "Aramalar ve dikte bu mikrofondan dinler. Masaüstü uygulamasının kendi konuşma tanıması ve konuşma kısayolu şimdilik yalnızca sistemin varsayılan mikrofonunu kullanır.",
   "voice.microphone.default": "Sistem varsayılanı",
   "voice.microphone.unnamed": "Mikrofon {n}",
   "voice.microphone.notConnected": "Seçilen mikrofon (bağlı değil)",

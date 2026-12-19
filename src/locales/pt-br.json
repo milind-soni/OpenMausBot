@@ -1184,7 +1184,7 @@
   "voice.hearLanguage": "Idioma que você fala",
   "voice.hearLanguage.help": "Diz à ElevenLabs qual idioma esperar em vez de adivinhar.",
   "voice.microphone": "Microfone",
-  "voice.microphone.help": "Chamadas e ditado neste computador ouvem por este microfone.",
+  "voice.microphone.help": "Chamadas e ditado escutam por este microfone. O reconhecimento de voz próprio do app para computador e o atalho para falar usam, por enquanto, só o microfone padrão do sistema.",
   "voice.microphone.default": "Padrão do sistema",
   "voice.microphone.unnamed": "Microfone {n}",
   "voice.microphone.notConnected": "Microfone escolhido (não conectado)",
