@@ -10,7 +10,8 @@
     "check": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@kubernetes/client-node": "2.0.2"
+    "@kubernetes/client-node": "2.0.2",
+    "ws": "8.23.0"
   },
   "devDependencies": {
     "typescript": "7.0.2",

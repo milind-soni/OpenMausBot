@@ -2,33 +2,42 @@ FROM node:24-alpine AS build
 
 WORKDIR /app
 
-# Install pnpm via corepack
 RUN corepack enable && corepack prepare pnpm@10.33.0 --activate
 
-# Copy workspace manifests
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY packages/computer-controller/package.json ./packages/computer-controller/
 
-# Install dependencies (workspace-aware, skip irrelevant postinstalls)
-RUN pnpm install --frozen-lockfile --ignore-scripts --filter @openmausbot/computer-controller
+RUN sed -i '/excludeLinksFromLockfile: false/a\  injectWorkspacePackages: true' pnpm-lock.yaml \
+  && pnpm install --frozen-lockfile --ignore-scripts --filter @openmausbot/computer-controller --config.inject-workspace-packages=true
 
-# Copy the controller package's tsconfig and source
 COPY packages/computer-controller/tsconfig.json ./packages/computer-controller/
 COPY packages/computer-controller/tsconfig.build.json ./packages/computer-controller/
 COPY packages/computer-controller/src/ ./packages/computer-controller/src/
 
 RUN pnpm --filter @openmausbot/computer-controller check \
-  && pnpm exec tsc -p packages/computer-controller/tsconfig.build.json
+  && pnpm exec tsc -p packages/computer-controller/tsconfig.build.json \
+  && pnpm deploy --filter @openmausbot/computer-controller --prod --config.inject-workspace-packages=true /prod/controller
 
-# --- Runtime image ---
 FROM node:24-alpine
 
 WORKDIR /app
 
-RUN corepack enable && corepack prepare pnpm@10.33.0 --activate
+RUN apk add --no-cache --upgrade \
+  busybox=1.38.0-r13 \
+  busybox-binsh=1.38.0-r13 \
+  ssl_client=1.38.0-r13 \
+  && rm -rf \
+  /usr/local/bin/corepack \
+  /usr/local/bin/npm \
+  /usr/local/bin/npx \
+  /usr/local/bin/yarn \
+  /usr/local/bin/yarnpkg \
+  /usr/local/lib/node_modules/corepack \
+  /usr/local/lib/node_modules/npm \
+  /opt/yarn-v1.22.22
 
-COPY package.json ./
-COPY --from=build /app/node_modules ./node_modules
+COPY --from=build /prod/controller/package.json ./package.json
+COPY --from=build /prod/controller/node_modules ./node_modules
 COPY --from=build /app/packages/computer-controller/dist ./dist
 
 USER nobody
