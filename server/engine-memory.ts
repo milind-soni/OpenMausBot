@@ -922,9 +922,10 @@ export function withEngineMemory(instance: ProviderInstance, memory: EngineMemor
   };
   adapter.onEvent((item) => {
     const owner = owners.get(item.threadId);
-    if (item.type === "turn.started" && owner && owner.turnId === undefined) owner.turnId = item.turnId;
+    const awaitingDispatch = turnsOnly && owner?.controller !== undefined;
+    if (!awaitingDispatch && item.type === "turn.started" && owner && owner.turnId === undefined) owner.turnId = item.turnId;
     const shown = present(item);
-    if (item.type === "turn.completed" && (item.turnId === undefined || (owner?.turnId === undefined ? item.turnId !== owner?.previousId : owner.turnId === item.turnId))) {
+    if (!awaitingDispatch && item.type === "turn.completed" && (item.turnId === undefined || (owner?.turnId === undefined ? item.turnId !== owner?.previousId : owner.turnId === item.turnId))) {
       if (owner) { owner.terminal = true; owner.controller?.abort(); }
       queueMicrotask(() => finish(item.threadId, owner));
     }

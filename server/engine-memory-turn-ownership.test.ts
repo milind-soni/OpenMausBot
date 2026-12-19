@@ -194,6 +194,25 @@ describe("desktop turn admission", () => {
     expect(f.memory.counts().running).toBe(0);
   });
 
+  it("ignores late results after cancelling an intervening queued turn", async () => {
+    const f = fixture(undefined, desktop("1"));
+    const prior = await f.adapter.sendTurn(input("same"));
+    const other = f.adapter.sendTurn(input("other"));
+    await f.adapter.interruptTurn("same", prior.turnId);
+    const stopped = expect(f.adapter.sendTurn(input("same"))).rejects.toBeInstanceOf(TurnNotStartedError);
+    const active = await other;
+    await f.adapter.interruptTurn("same");
+    await stopped;
+    const next = f.adapter.sendTurn(input("same"));
+    f.complete("same", prior.turnId);
+    await nextTick();
+    expect(f.memory.counts()).toMatchObject({ running: 1, queued: 1 });
+    f.complete("other", active.turnId);
+    f.complete("same", (await next).turnId);
+    await nextTick();
+    expect(f.memory.counts()).toMatchObject({ running: 0, queued: 0 });
+  });
+
   it("allows a follow-up after interrupt without letting the late result release it", async () => {
     const f = fixture(undefined, desktop("1"));
     const prior = await f.adapter.sendTurn(input("same"));
