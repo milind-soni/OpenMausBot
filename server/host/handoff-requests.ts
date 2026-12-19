@@ -43,11 +43,17 @@ export interface HandoffRequestDeps {
   threadsWithCards(since: number): readonly string[];
   /** The bot whose conversation this is. */
   botOf(threadId: string): string | null;
+  /** The bot has a saved login that fills this site, in per-bot vault scope. Null leaves the fill-first guard out. */
+  savedLoginFor?(botId: string, site: string): Promise<boolean> | boolean;
+  /** fill_login was attempted for this conversation recently: a failed fill releases the fill-first guard. Defaults to noteFillLogin's record. */
+  fillLoginTried?(botId: string, threadId: string): boolean;
   now?: () => number;
   expiryMs?: number;
   setTimer?: (run: () => void, ms: number) => { cancel(): void };
 }
 
+/** How long a fill_login attempt releases the fill-first guard. */
+const FILL_RELEASE_MS = 30 * 60_000;
 /** The card is made without the page's address rather than wait on a slow browser. */
 const PAGE_LOOK_MS = 3_000;
 const pageWithin = (look: Promise<string | null>, ms: number): Promise<string | null> => {
@@ -76,6 +82,8 @@ export function createHandoffRequests(deps: HandoffRequestDeps) {
   const expiryMs = deps.expiryMs ?? HANDOFF_EXPIRY_MS;
   const setTimer = deps.setTimer ?? defaultTimer;
   const timers = new Map<string, { cancel(): void }>();
+  const fillAttempts = new Map<string, number>();
+  const fillLoginTried = deps.fillLoginTried ?? ((botId: string, threadId: string) => { const at = fillAttempts.get(`${botId}\n${threadId}`); return at !== undefined && now() - at < FILL_RELEASE_MS; });
 
   const arm = (botId: string, threadId: string, messageId: string, expiresAt: number): void => {
     timers.get(messageId)?.cancel();
@@ -101,6 +109,11 @@ export function createHandoffRequests(deps: HandoffRequestDeps) {
     if (!target && (!instruction || ask.site !== undefined)) return { status: 400, error: "site must be a web address or a domain, such as example.com" };
     const reason = oneLine(ask.reason, 240);
     const need: HandoffNeed | null = instruction ? handoffNeed(ask.kind) ?? (target ? "sign_in" : "other") : null;
+    // A saved login is tried first: the person is asked to sign in only when the fill fails or the site needs them.
+    if (need === "sign_in" && target && deps.savedLoginFor && !reason && !fillLoginTried(from.id, threadId)) {
+      const has = await deps.savedLoginFor(from.id, target.url || target.site);
+      if (has) return { status: 409, error: `A saved login for ${target.site} is already in the vault. Call fill_login on the sign-in page first; ask the person to sign in only when the fill fails or the site needs a human step (SSO, CAPTCHA). When fill_login has failed, ask again with reason: why it failed.` };
+    }
     const expiresAt = instruction ? now() + expiryMs : undefined;
     const card: SignInRequestCardData = {
       url: target?.url ?? "", site: target?.site ?? "", place,
@@ -147,5 +160,9 @@ export function createHandoffRequests(deps: HandoffRequestDeps) {
       timers.delete(messageId);
     },
     pending: () => timers.size,
+    /** fill_login was attempted in this conversation: for the next 30 minutes a sign-in ask is not sent back to it. */
+    noteFillLogin(botId: string, threadId: string): void {
+      fillAttempts.set(`${botId}\n${threadId}`, now());
+    },
   };
 }

@@ -38,6 +38,26 @@ describe("Linux local control on Omarchy", () => {
     expect(markup).not.toContain("Unavailable on Wayland");
   });
 
+  it("says to update the plugin and does not ask to reload Hyprland when that load would crash it", () => {
+    fixture.localComputer = {
+      available: false,
+      support: "unsupported",
+      enabled: false,
+      status: "unavailable",
+      reasonCode: "linux-hyprland-plugin-abi",
+      compositor: "hyprland",
+    } as DesktopCapabilities["localComputer"];
+    const markup = renderToStaticMarkup(createElement(LinuxLocalControl));
+    expect(markup).toContain("data-linux-hyprland-plugin-abi");
+    expect(markup).toContain("Update plugin");
+    expect(markup).toContain("still calls CWindow::getPID()");
+    expect(markup).toContain("crashes Hyprland 0.57");
+    expect(markup).toContain("cannot run without that plugin");
+    expect(markup).toContain("Try again");
+    expect(markup).not.toContain("reload Hyprland");
+    expect(markup).not.toContain("Enable local control (Beta)");
+  });
+
   it("describes Omarchy's own seat once ready, without the GNOME foreground prompt", () => {
     fixture.localComputer = {
       available: true,

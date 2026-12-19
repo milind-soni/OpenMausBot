@@ -6,9 +6,7 @@ import type { LocaleKey } from "@/locales";
 import {
   AlertTriangle,
   Check,
-  Cloud,
   Loader2,
-  Moon,
   RotateCcw,
   Square,
   Trash2,
@@ -21,7 +19,8 @@ import { cn } from "@/lib/cn";
 import { localizeComputerProblem } from "@/lib/computer-messages";
 import { computerInventoryRequest, jsonPostRequest, type ComputerApiRequest } from "@/lib/computer-requests";
 import { useStoreSelector } from "@/state/store-select";
-import { VpsComputersCard } from "./VpsComputersCard"; import { KeysLink } from "./keys/KeysLink"; import { serverFetch } from "@/lib/relay-server";
+import { VpsComputersCard } from "./VpsComputersCard"; import { CloudComputersCard } from "./CloudComputersCard"; import { serverFetch } from "@/lib/relay-server";
+export { CloudComputersCard };
 
 type Action = "pull" | "run" | "start" | "stop" | "remove" | "recreate";
 
@@ -87,6 +86,10 @@ export interface CloudComputerInventoryInstance {
   ownerName: string | null;
   orphaned: boolean;
   inUse: boolean;
+  /** Set aside from this bot, which still exists: it can be opened or taken back. */
+  asideFor?: { botId: string; name: string };
+  /** A set-aside computer's date to be deleted (ms). */
+  asideUntil?: number;
 }
 
 export interface CloudComputerInventoryPayload {
@@ -97,7 +100,7 @@ export interface CloudComputerInventoryPayload {
 }
 
 type CloudAction = "sleep" | "delete";
-type PendingCloudAction = { boxId: string; action: CloudAction } | null;
+export type PendingCloudAction = { boxId: string; action: CloudAction | "open" | "take-back" } | null;
 export type CloudPostActionOverride = "deleted" | "deleting" | "sleeping";
 export type CloudPostActionOverrides = Record<string, CloudPostActionOverride>;
 
@@ -244,10 +247,6 @@ export function reconcileCloudInventoryPayload(
   );
 }
 
-function cloudComputerCanSleep(instance: CloudComputerInventoryInstance): boolean {
-  return ["idle", "ready", "running"].includes(instance.state);
-}
-
 export function vpsComputerInventoryStateKind(
   instance: VpsComputerInventoryInstance,
 ): ComputerStateKind {
@@ -321,153 +320,6 @@ export function confirmComputerAction(
 ): ComputerApiRequest | null {
   if (plan.confirmation !== null && !confirm(plan.confirmation)) return null;
   return plan.request;
-}
-
-export function CloudComputersCard({
-  instances,
-  configured,
-  loading,
-  pending,
-  error,
-  unavailableReason,
-  onRefresh,
-  onSleep,
-  onDelete,
-}: {
-  instances: CloudComputerInventoryInstance[];
-  configured: boolean | null;
-  loading: boolean;
-  pending: PendingCloudAction;
-  error: string | null;
-  unavailableReason: string | null;
-  onRefresh: () => void;
-  onSleep: (instance: CloudComputerInventoryInstance) => void;
-  onDelete: (instance: CloudComputerInventoryInstance) => void;
-}) {
-  return (
-    <Card
-      title={t("vm.cloud.title")}
-      subtitle={t("vm.cloud.subtitle")}
-    >
-      <div className="flex items-center justify-between gap-3">
-        <div className="text-[12px] text-ink-secondary">
-          {configured === true
-            ? t("vm.cloud.includesOrphans")
-            : configured === false
-              ? <>{t("vm.cloud.needsKey")} <KeysLink id="box" /></>
-              : t("vm.cloud.refreshHint")}
-        </div>
-        <button
-          type="button"
-          onClick={onRefresh}
-          disabled={loading || pending !== null}
-          aria-label={t("vm.cloud.refreshAria")}
-          className="settings-quiet -me-1.5 flex shrink-0 cursor-pointer items-center disabled:opacity-40"
-        >
-          {t("vm.refresh")}
-        </button>
-      </div>
-
-      {error && <div role="alert" className="mt-2 text-[12px] leading-4 text-danger">{error}</div>}
-
-      <p role="status" aria-live="polite" aria-atomic="true" className="sr-only">
-        {loading
-          ? t("vm.cloud.checking")
-          : unavailableReason
-            ? t("vm.cloud.unavailable", { reason: unavailableReason })
-            : configured === false
-              ? t("vm.cloud.notConnected")
-              : instances.length === 1
-                ? t("vm.cloud.foundOne")
-                : t("vm.cloud.foundMany", { count: instances.length })}
-      </p>
-
-      {!(configured === false && !loading && !unavailableReason) && <div
-        aria-busy={loading || pending !== null}
-        className="mt-3 overflow-hidden rounded-xl border border-hairline/40"
-      >
-        {loading && instances.length === 0 ? (
-          // Loading is two skeleton rows at their final height (§6.11), never a spinner.
-          <div role="status" aria-label={t("vm.cloud.checkingList")} className="flex flex-col"><SettingsSkeletonRows /></div>
-        ) : unavailableReason ? (
-          <div className="flex items-center gap-2 px-3 py-4 text-[13px] text-ink-secondary">
-            <AlertTriangle size={14} className="shrink-0 text-warning" /> {unavailableReason}
-          </div>
-        ) : configured === false ? (
-          <div className="flex items-center gap-2 px-3 py-4 text-[13px] text-ink-secondary">
-            <Cloud size={14} className="shrink-0" /> {t("vm.cloud.notConnected")}
-          </div>
-        ) : instances.length === 0 ? (
-          <div className="px-3 py-4 text-[13px] text-ink-secondary">{t("vm.cloud.noneFound")}</div>
-        ) : instances.map((instance, index) => {
-          const kind = cloudComputerInventoryStateKind(instance);
-          const state = computerStateLabel(kind);
-          const isPending = pending?.boxId === instance.boxId;
-          const canSleep = cloudComputerCanSleep(instance);
-          const isRemoving = kind === "removing";
-          return (
-            <div
-              key={instance.boxId}
-              className={cn(
-                "flex items-start justify-between gap-3 px-3 py-3",
-                index > 0 && "border-t border-hairline/35",
-              )}
-            >
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="truncate text-[14px] font-medium text-ink">
-                    {instance.orphaned ? t("vm.cloud.orphan") : instance.ownerName}
-                  </span>
-                  <span
-                    className={cn(
-                      "rounded-full px-2 py-0.5 text-[11px]",
-                      instance.inUse || kind === "running"
-                        ? "bg-success/15 text-success"
-                        : kind === "sleeping" || kind === "going-to-sleep"
-                          ? "bg-control text-ink-secondary"
-                          : "bg-warning/15 text-warning",
-                    )}
-                  >
-                    {state}
-                  </span>
-                </div>
-                <div className="mt-1 break-all text-[12px] text-ink-secondary">
-                  {instance.orphaned ? t("vm.owner.gone") : t("vm.owner.owned")} · {instance.name}
-                </div>
-                {instance.inUse && (
-                  <div className="mt-1 text-[12px] text-ink-secondary">{t("vm.cloud.stopFirst")}</div>
-                )}
-              </div>
-              <div className="flex shrink-0 items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => onSleep(instance)}
-                  disabled={loading || instance.inUse || pending !== null || !canSleep}
-                  aria-busy={isPending && pending?.action === "sleep" ? true : undefined}
-                  title={canSleep ? t("vm.cloud.sleepTitle") : t("vm.cloud.sleepBlocked", { state: state.toLowerCase() })}
-                  className="flex items-center gap-1.5 rounded-lg border border-hairline/40 px-2.5 py-1.5 text-[12px] text-ink-secondary hover:bg-control hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  {isPending && pending?.action === "sleep" ? <Loader2 size={12} className="animate-spin" /> : <Moon size={12} />}
-                  {t("vm.cloud.sleep")}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onDelete(instance)}
-                  disabled={loading || instance.inUse || pending !== null || isRemoving}
-                  aria-busy={isPending && pending?.action === "delete" ? true : undefined}
-                  title={t("vm.cloud.deleteTitle")}
-                  className="flex items-center gap-1.5 rounded-lg bg-danger/10 px-2.5 py-1.5 text-[12px] font-medium text-danger hover:bg-danger/15 disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  {isPending && pending?.action === "delete" ? <Loader2 size={12} className="animate-spin" /> : <Trash2 size={12} />}
-                  {t("common.delete")}
-                </button>
-              </div>
-            </div>
-          );
-        })}
-      </div>}
-    </Card>
-  );
 }
 
 export function LocalVmInventoryCard({
@@ -783,6 +635,7 @@ export function LocalComputerSection({ privateOnly = false }: { privateOnly?: bo
   const [cloudError, setCloudError] = useState<string | null>(null);
   const [cloudUnavailableReason, setCloudUnavailableReason] = useState<string | null>(null);
   const [cloudPending, setCloudPending] = useState<PendingCloudAction>(null);
+  const [cloudOpened, setCloudOpened] = useState<{ boxId: string; url: string } | null>(null);
   const [cloudRefreshKey, setCloudRefreshKey] = useState(0);
   const cloudInventoryRef = useRef<CloudComputerInventoryInstance[]>([]);
   const cloudOverridesRef = useRef<CloudPostActionOverrides>({});
@@ -1060,6 +913,27 @@ export function LocalComputerSection({ privateOnly = false }: { privateOnly?: bo
     }
   };
 
+  /** A set-aside computer: opened (woken, its desktop's link shown) or taken back as its bot's computer, once confirmed. */
+  const actOnSetAside = async (action: "open" | "take-back", instance: CloudComputerInventoryInstance) => {
+    // What is said is what happens: a bot with a computer now has it set aside in its place; one without has nothing stopped.
+    const current = cloudInventoryRef.current.some((other) => other.ownerBotId === instance.asideFor?.botId);
+    if (action === "take-back" && !window.confirm(t(current ? "vm.confirm.takeBackCloud" : "vm.confirm.takeBackCloudNoCurrent", { name: instance.asideFor?.name ?? "" }))) return;
+    setCloudPending({ boxId: instance.boxId, action });
+    setCloudError(null);
+    setCloudOpened(null);
+    try {
+      const response = await serverFetch(...jsonPostRequest(`/api/computers/boxes/${encodeURIComponent(instance.boxId)}/${action}`, action === "take-back" ? { confirmName: instance.name } : {}));
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.error ?? String(response.status));
+      if (action === "open" && typeof body.joinUrl === "string" && body.joinUrl.startsWith("https://")) setCloudOpened({ boxId: instance.boxId, url: body.joinUrl });
+      await refreshCloudInventory().catch(() => undefined);
+    } catch (e) {
+      setCloudError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setCloudPending(null);
+    }
+  };
+
   const actOnCloudComputer = async (action: CloudAction, instance: CloudComputerInventoryInstance) => {
     const request = confirmComputerAction(
       cloudComputerActionPlan(action, instance),
@@ -1202,6 +1076,9 @@ export function LocalComputerSection({ privateOnly = false }: { privateOnly?: bo
         onRefresh={() => setCloudRefreshKey((key) => key + 1)}
         onSleep={(instance) => void actOnCloudComputer("sleep", instance)}
         onDelete={(instance) => void actOnCloudComputer("delete", instance)}
+        onOpen={(instance) => void actOnSetAside("open", instance)}
+        onTakeBack={(instance) => void actOnSetAside("take-back", instance)}
+        opened={cloudOpened}
       />
       <VpsComputersCard
         instances={vpsInventory}

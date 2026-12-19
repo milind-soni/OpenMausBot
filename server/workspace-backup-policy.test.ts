@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 import { dataEngineSpillPath, ephemeralWorkspaceTokenPath, excludedWorkspaceAuthPath, portableWorkspaceConfig, redownloadedOrgLibraryPath, restoredWorkspaceConfig } from "./workspace-backup-policy.ts";
 
 describe("workspace backup data boundary", () => {
+  it("keeps platform journals and their SQLite sidecars on the installation", () => {
+    for (const name of ["platform-v1", "platform-v1/runs.db", "platform-v1/runs.db-wal"]) expect(excludedWorkspaceAuthPath(name)).toBe(true);
+  });
+
   it("exports ordinary settings only and retains destination connection sections unchanged", () => {
     const connections = {
       xai: { key: "xai-secret", url: "https://source.example" },
@@ -84,8 +88,8 @@ describe("workspace backup data boundary", () => {
     for (const path of ["email.json", "email-keynotes", "workspaces/bot/email.json.enc", "attachments/email-key"]) expect(excludedWorkspaceAuthPath(path)).toBe(false);
   });
 
-  it("never exports or restores the iCloud Calendar sign-in or the key beside it", () => {
-    for (const path of ["icloud-calendar.json.enc", "icloud-calendar-key", "icloud-calendar.json.enc.4242.05a7b3e0-1234-4abc-8def-0123456789ab.tmp", "icloud-calendar-key.12.05a7b3e0-1234.tmp"]) {
+  it("never exports or restores iCloud Calendar or Telegram credentials and keys", () => {
+    for (const path of ["telegram.json.enc", "telegram-key", "telegram-key.4242.05a7b3e0-1234.tmp", "icloud-calendar.json.enc", "icloud-calendar-key", "icloud-calendar.json.enc.4242.05a7b3e0-1234-4abc-8def-0123456789ab.tmp", "icloud-calendar-key.12.05a7b3e0-1234.tmp"]) {
       expect(excludedWorkspaceAuthPath(path)).toBe(true);
     }
     for (const path of ["icloud-calendar.json", "icloud-calendar-keynotes", "workspaces/bot/icloud-calendar.json.enc", "attachments/icloud-calendar-key"]) expect(excludedWorkspaceAuthPath(path)).toBe(false);

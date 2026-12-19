@@ -520,6 +520,22 @@ describe.skipIf(!posix)("deploy/update.sh", () => {
     expect(kept.state().containers.omb.image).toBe(NEW.id);
   });
 
+  it("protects platform administration on an existing separate Caddy and rolls back its exact file", () => {
+    const box = install();
+    const old = "{$DOMAIN} {\n\tencode gzip\n\thandle {\n\t\treverse_proxy unix//run/openmausbot/http.sock\n\t}\n}\n";
+    const file = join(box.deploy, "Caddyfile");
+    writeFileSync(join(box.deploy, "compose.yaml"), "# Written by MausBot's installer (deploy/install.sh)\nservices:\n  caddy:\n    image: caddy:2\n");
+    writeFileSync(file, old);
+    const result = box.run([]);
+    expect(result.status, result.stdout).toBe(0);
+    const current = readFileSync(file, "utf8");
+    expect(current).toContain("handle @platform_admin");
+    expect(current).toContain("encode gzip");
+    expect(current.indexOf("respond 404")).toBeLessThan(current.indexOf("reverse_proxy"));
+    expect(box.run(["--rollback", "--yes"]).status).toBe(0);
+    expect(readFileSync(file, "utf8")).toBe(old);
+  });
+
   it("moves an install the installer made with Caddy in the server's network to the current files, and back on rollback", () => {
     const box = install();
     const oldCompose = `# Written by MausBot's installer (deploy/install.sh), and written again each time it runs.

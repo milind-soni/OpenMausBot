@@ -14,7 +14,7 @@ const UNREACHABLE: Record<string, LocaleKey> = { host: "cloudHome.unreachableHos
 
 /** What the screen's one button does: sign in again, open the Plan page, look again, or, for a Cloud that isn't running, buy
  * it again, continue its checkout or update the card (each on the Cloud page in the browser, or its checkout reopened). */
-export type HomeAction = "sign-in" | "manage" | "retry" | "buy" | "continue" | "card";
+export type HomeAction = "sign-in" | "manage" | "retry" | "wake" | "buy" | "continue" | "card";
 
 /** A day as this person reads it: "November 1", with the year once it isn't this one. */
 export function homeDay(at: number, now = Date.now()): string {
@@ -46,12 +46,15 @@ export function homeScreenText(view: HomeView | null, now = Date.now()): { title
   if (view?.screen === "checkout") return { title: named("cloudHome.checkout", "cloudHome.checkoutNamed"), body: null, reason: null, action: "continue", busy: false };
   if (view?.screen === "payment") return { title: named("cloudHome.payment", "cloudHome.paymentNamed"), body: t("cloudHome.paymentBody"), reason: null, action: "card", busy: false };
   if (view?.screen === "waking") return { title: t("homeScreen.waking"), body: null, reason: null, action: null, busy: true };
+  // My Cloud sleeps and nobody asked for it just now: it stays asleep until the person presses Wake it now. No promise of how
+  // fast it wakes (a Cloud that sleeps by a stop takes about 20 s), and nothing here wakes it but the button.
+  if (view?.screen === "asleep") return { title: t("cloudSetup.myCloud"), body: t("devices.reach.short.asleep"), reason: null, action: "wake", busy: false };
   if (view?.screen === "moving") return { title: named("homeScreen.moving", "homeScreen.movingNamed"), body: null, reason: null, action: null, busy: true };
   return { title: named("homeScreen.opening", "homeScreen.openingNamed"), body: null, reason: null, action: null, busy: true };
 }
 
 const BUTTON: Record<Exclude<HomeAction, "sign-in" | "manage">, LocaleKey> = {
-  retry: "cloudHome.tryAgain", buy: "cloudHome.buyAgain", continue: "cloudHome.continue", card: "cloudHome.updateCard",
+  retry: "cloudHome.tryAgain", wake: "cloudPower.wake", buy: "cloudHome.buyAgain", continue: "cloudHome.continue", card: "cloudHome.updateCard",
 };
 
 /** Remove from list on this screen: asked first, in plain words; then the window goes on without that Cloud. */
@@ -120,11 +123,13 @@ export function HomeScreen({ bridge, manage }: { bridge: HomeBridge; manage?: ()
     let alive = true;
     const stop = bridge.onState((next) => setView(next));
     const again = () => { void bridge.retry().then((next) => { if (alive) setView(next); }).catch(() => {}); };
+    // The window coming to the front is the person's: it asks again, as Try again does but holding no wait.
+    const toFront = () => { void bridge.retry("focus").then((next) => { if (alive) setView(next); }).catch(() => {}); };
     // Landing here any way at all (this computer's frozen copy answers every page with this screen) asks main to open home.
     void bridge.state().then((next) => { if (alive) setView(next); }).catch(() => {}).then(again);
     window.addEventListener("online", again);
-    window.addEventListener("focus", again);
-    return () => { alive = false; stop(); window.removeEventListener("online", again); window.removeEventListener("focus", again); };
+    window.addEventListener("focus", toFront);
+    return () => { alive = false; stop(); window.removeEventListener("online", again); window.removeEventListener("focus", toFront); };
   }, [bridge]);
   // The working screen's words follow the clock ("taking longer than usual" once its usual time passed).
   const text = homeScreenText(view, useNow(view?.screen === "working"));
@@ -137,6 +142,7 @@ export function HomeScreen({ bridge, manage }: { bridge: HomeBridge; manage?: ()
       pressing.current = true; setTrying(true);
       return bridge.retry(true).then((next) => setView(next)).finally(() => { pressing.current = false; setTrying(false); });
     },
+    wake: () => run.retry!(),
     ...(manage ? { manage, buy: manage, card: manage, continue: async () => { if (!(reopen && await reopen().catch(() => false))) await manage(); } } : {}),
   };
   const button = text.action && text.action !== "sign-in" && text.action !== "manage" ? text.action : null;
@@ -155,7 +161,7 @@ export function HomeScreen({ bridge, manage }: { bridge: HomeBridge; manage?: ()
         {text.action === "sign-in" && <button type="button" className="ui-button ui-button-primary mt-2" onClick={() => act(() => bridge.signIn())}>{t("homeScreen.signInButton")}</button>}
         {text.action === "manage" && manage && <button type="button" className="ui-button mt-2" onClick={() => act(manage)}>{t("cloudAccount.manageInBrowser")}</button>}
         {button && run[button] && <button type="button" data-home-action={button} className={button === "retry" ? "ui-button mt-2" : "ui-button ui-button-primary mt-2"}
-          disabled={button === "retry" && trying} onClick={() => act(run[button]!)}>{t(BUTTON[button])}</button>}
+          disabled={(button === "retry" || button === "wake") && trying} onClick={() => act(run[button]!)}>{t(BUTTON[button])}</button>}
         {removable && <RemoveFromList name={view.name ?? t("cloudSetup.myCloud")} remove={() => bridge.remove!()} />}
         {here && <UseThisComputer name={here} useHere={() => bridge.useHere!()} />}
         {failed && <p role="alert" className="text-[13px] text-danger">{t("cloudAccount.actionFailed")}</p>}
