@@ -522,6 +522,8 @@ export const CLIENT_ALLOW: ReadonlyArray<{
   { methods: ["DELETE"], path: /^\/api\/home-widgets\/hw[A-Za-z0-9]{6,32}$/ },
   // webhook list is secret-free; creating or rotating one is not
   { methods: ["GET"], path: /^\/api\/webhooks$/ },
+  // Built-in trigger recipes are static; creating one mints a webhook or app trigger and stays admin-only.
+  { methods: ["GET"], path: /^\/api\/trigger-recipes$/ },
   // app-event automations: the list carries no credential; creating or changing one is the owner's
   { methods: ["GET"], path: /^\/api\/app-triggers$/ },
   // counts and lines from the threads this viewer can see; engine and app fixes only for an admin

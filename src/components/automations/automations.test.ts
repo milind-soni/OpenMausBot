@@ -96,6 +96,43 @@ describe("+ New", () => {
     flushSync(() => button(container, "Continue").click());
     expect(onSetUpYourself).toHaveBeenCalledWith("webhook", "bot-a");
   });
+
+  it("creates a guided trigger paused, keeps its webhook credential and can open it in Automations", async () => {
+    credentials.items.clear();
+    const recipe = {
+      id: "github-pr-opened", provider: "github", kind: "webhook",
+      titleKey: "triggerRecipe.githubPrOpened.title", summaryKey: "triggerRecipe.githubPrOpened.summary", targetKey: "triggerRecipe.target.repository",
+      targetRequired: true, defaultName: "Review new pull requests", instructions: "Review the change.", eventTypes: ["pull_request"],
+    };
+    fixture.api.mockImplementation(async (path: unknown, init: unknown) => {
+      if (path === "/api/trigger-recipes" && !(init as { method?: string } | undefined)?.method) return { recipes: [recipe] };
+      if (path === "/api/trigger-recipes") return {
+        kind: "webhook",
+        trigger: { id: "hook-recipe", endpointId: "wh_recipe", name: recipe.defaultName, botId: "bot-a", enabled: false, verificationPending: true },
+        credential: { endpointUrl: "https://bots.example.test/hooks/wh_recipe", secret: "recipe-secret", url: "https://bots.example.test/hooks/wh_recipe/recipe-secret" },
+        verification: "Send one sample event to the address, then turn the automation on in Automations.",
+      };
+      return {};
+    });
+    const onOpenAutomation = vi.fn(), onClose = vi.fn();
+    const container = mount(createElement(NewAutomation, { onClose, onSetUpYourself: vi.fn(), onOpenAutomation }));
+    flushSync(() => button(container, "Use a recipe").click());
+    await vi.waitFor(() => expect(container.textContent).toContain("Review new pull requests"));
+    const recipeButton = [...container.querySelectorAll("button")].find((candidate) => candidate.textContent?.includes("Review new pull requests"));
+    flushSync(() => recipeButton!.click());
+    expect(container.textContent).toContain("GitHub → Settings → Webhooks");
+    const target = container.querySelector<HTMLInputElement>('input[placeholder="owner/repository"]')!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(target, "acme/widgets");
+    flushSync(() => target.dispatchEvent(new Event("input", { bubbles: true })));
+    flushSync(() => button(container, "Create paused draft").click());
+    await vi.waitFor(() => expect(container.textContent).toContain("Send one sample event to the address"));
+    expect(container.textContent).toContain("Open in Automations to copy the address and secret");
+    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "webhookPatched", webhook: expect.objectContaining({ id: "hook-recipe", enabled: false }) });
+    expect(credentials.items.get("omb-webhook-credentials")).toContain("recipe-secret");
+    flushSync(() => button(container, "Open in Automations").click());
+    expect(onOpenAutomation).toHaveBeenCalledWith("hook-recipe");
+    expect(onClose).toHaveBeenCalled();
+  });
 });
 
 describe("the automation panel", () => {

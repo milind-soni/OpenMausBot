@@ -1,6 +1,8 @@
 // The connected-apps service's app-event routes (cloudflare/composio-broker), called with this installation's token.
 import { z } from "zod";
 
+import { freshConnectionHeaders, isTransientFetchError } from "./transient-retry.ts";
+
 export interface BrokerAccess {
   url: string;
   token: string;
@@ -99,20 +101,31 @@ export function brokerClient(access: () => BrokerAccess | null, fetchImpl: typeo
   async function call(path: string, init: RequestInit & { timeoutMs?: number } = {}): Promise<Response> {
     const current = access();
     if (!current) throw new BrokerError("The connected-apps service is not set up on this computer", 0);
-    const headers = new Headers(init.headers);
-    headers.set("authorization", `Bearer ${current.token}`);
-    if (init.body) headers.set("content-type", "application/json");
-    let response: Response;
-    try {
-      response = await fetchImpl(`${current.url}${path}`, {
-        ...init,
-        headers,
-        redirect: "error",
-        signal: init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(init.timeoutMs ?? 30_000)]) : AbortSignal.timeout(init.timeoutMs ?? 30_000),
-      });
-    } catch (error) {
-      throw new BrokerError(error instanceof Error ? error.message : String(error), 0);
+    const method = (init.method ?? "GET").toUpperCase();
+    const retryableRead = method === "GET" && !path.startsWith("/v1/events");
+    const attempts = retryableRead ? 3 : 1;
+    let response: Response | undefined;
+    for (let attempt = 1; attempt <= attempts; attempt += 1) {
+      const headers = freshConnectionHeaders(init.headers);
+      headers.set("authorization", `Bearer ${current.token}`);
+      if (init.body) headers.set("content-type", "application/json");
+      try {
+        response = await fetchImpl(`${current.url}${path}`, {
+          ...init,
+          headers,
+          redirect: "error",
+          signal: init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(init.timeoutMs ?? 30_000)]) : AbortSignal.timeout(init.timeoutMs ?? 30_000),
+        });
+        break;
+      } catch (error) {
+        if (retryableRead && attempt < attempts && !init.signal?.aborted && isTransientFetchError(error)) {
+          await new Promise((resolve) => setTimeout(resolve, attempt * 50));
+          continue;
+        }
+        throw new BrokerError(error instanceof Error ? error.message : String(error), 0);
+      }
     }
+    if (!response) throw new BrokerError("The connected-apps service did not answer", 0);
     if (!response.ok) {
       const header = response.headers.get("retry-after") ?? "";
       const seconds = Number(header);
