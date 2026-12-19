@@ -1,6 +1,9 @@
 {
+  "serverError.secret.conversationOwnerOnly": "С этой учётной записи нельзя ввести секрет. Войдите в учётную запись, которой адресован запрос. Никогда не вставляйте секреты в чат.",
   "native.voice.missing": "Диктовка остановлена. Включите расширенный режим в настройках. Затем в настройках голоса выберите другой движок распознавания.",
   "settings.voice.external": "{engine} (связанная папка)",
+  "botPanel.jobs.title": "Незавершённые задачи",
+  "botPanel.jobs.prompt": "Продолжи с того места, где остановился.",
   "grokMove.connector.title": "MausBot MCP",
   "chat.draftBlock.title": "Черновик",
   "chat.draftBlock.edited": "Изменено",

@@ -1,6 +1,8 @@
 {
   "native.voice.missing": "听写已停止。请在设置中开启高级模式，再到语音设置选择其他识别引擎。",
   "settings.voice.external": "{engine}（已关联文件夹）",
+  "botPanel.jobs.title": "未完成的任务",
+  "botPanel.jobs.prompt": "请从上次中断的地方继续。",
   "chat.draftBlock.title": "草稿",
   "chat.draftBlock.edited": "已编辑",
   "chat.draftBlock.copy": "复制",
@@ -10745,7 +10747,7 @@
   "serverError.secret.localService": "本地服务无法填写密钥。请在 OpenMausBot 中填写。",
   "serverError.secret.cloudOwnerOnly": "只有这个 Cloud 的所有者可以填写这项密钥。",
   "serverError.card.cloudOwnerOnly": "只有这个 Cloud 的所有者可以回应这张卡片。由其他人发起的对话总是会先请求所有者批准，无论机器人的访问级别如何。",
-  "serverError.secret.conversationOwnerOnly": "只有这个对话所属的人可以填写这项密钥。",
+  "serverError.secret.conversationOwnerOnly": "此账号无法输入此密钥。请使用收到请求的账号登录。切勿将密钥等敏感信息粘贴到聊天中。",
   "serverError.secret.credentialSavingFromPhone": "这项凭据正在从手机上保存",
   "serverError.secret.credentialDismissed": "这项凭据请求被忽略了",
   "serverError.secret.credentialSuperseded": "这项凭据请求已被更新的请求取代",
