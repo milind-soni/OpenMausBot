@@ -647,7 +647,7 @@ export function AccessSection({
 }) {
   const { draft } = useBotEditor();
   const [bulkOpen, setBulkOpen] = useState(false);
-  const state = useStoreSelector((s) => ({ config: s.config, instances: s.instances, webhooks: s.webhooks, bots: s.bots, sections: s.sections ?? [] }), sameFields), dispatch = useStoreDispatch();
+  const state = useStoreSelector((s) => ({ config: s.config, instances: s.instances, webhooks: s.webhooks, hasPeers: s.bots.length > 1, bots: bulkOpen ? s.bots : undefined, sections: bulkOpen ? s.sections : undefined }), sameFields), dispatch = useStoreDispatch();
   const {
     patch,
     canUseConnectedApps,
@@ -741,7 +741,7 @@ export function AccessSection({
           <>
             {!draft && <ConnectorScopesControl connectedSlugs={connectedSlugs} labels={appLabels} accounts={appAccounts} scopes={bot.connectorScopes} onChange={(connectorScopes) => patch({ connectorScopes })} />}
             <ConnectorToolsGrants bot={bot} patch={patch} slugs={connectedSlugs} />
-            {!draft && state.bots.length > 1 && <button type="button" onClick={() => setBulkOpen(true)} className="mt-3 rounded-lg px-2 py-1.5 text-[13px] text-accent hover:bg-accent/10">
+            {!draft && state.hasPeers && <button type="button" onClick={() => setBulkOpen(true)} className="mt-3 rounded-lg px-2 py-1.5 text-[13px] text-accent hover:bg-accent/10">
               {t("botAccess.bulk.open")}
             </button>}
           </>
@@ -758,7 +758,7 @@ export function AccessSection({
       </div>}
 
       {shows("phone") && <PhoneAppsCard bot={bot} patch={patch} />}
-      {bulkOpen && <BulkAccessDialog bot={bot} bots={state.bots} sections={state.sections} onClose={() => setBulkOpen(false)} />}
+      {bulkOpen && state.bots && <BulkAccessDialog bot={bot} bots={state.bots} sections={state.sections} onClose={() => setBulkOpen(false)} />}
       {shows("mcp") && <McpServersCard bot={bot} patch={patch} />}
       {!draft && shows("tools") && <ToolGroupsCard bot={bot} patch={patch} />}
       {shows("tools") && <ToolSelectionCard key={bot.id} bot={bot} engineKind={derived.engine?.driverKind} />}

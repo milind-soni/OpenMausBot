@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { soulFile, soulHash } from "./bot-folder.ts";
+import { ensureDefaultBot } from "./default-bot.ts";
 import { flushProfileHistory, readHistory, recordProfileChange } from "./profile-versions.ts";
 import { DATA_DIR } from "./config.ts";
 import {
@@ -1950,6 +1951,55 @@ describe("Store", () => {
 
     const reloaded = new Store(selection);
     expect(reloaded.bots).toEqual([]);
+  });
+
+  it("tolerates bots.json or groups.json holding valid JSON that is not a list by starting empty", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const store = new Store(selection);
+      store.createBot();
+      for (const text of ["{}", "null", "[null]"]) {
+        writeFileSync(join(DATA_DIR, "bots.json"), text);
+        expect(new Store(selection).bots, text).toEqual([]);
+        expect(readFileSync(join(DATA_DIR, "bots.json"), "utf8"), "the unreadable file is left as it is").toBe(text);
+      }
+      writeFileSync(join(DATA_DIR, "bots.json"), "[]");
+      writeFileSync(join(DATA_DIR, "groups.json"), "{}");
+      expect(new Store(selection).groups).toEqual([]);
+      expect(readFileSync(join(DATA_DIR, "groups.json"), "utf8")).toBe("{}");
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("does not seed over an unreadable bots.json, nor mark the grant recovery done against it", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const store = new Store(selection);
+      store.createBot();
+      for (const text of ["[{}]", "{not json", "{}"]) {
+        writeFileSync(join(DATA_DIR, "bots.json"), text);
+        rmSync(join(DATA_DIR, "always-allow-recovered"), { force: true });
+        const reloaded = new Store(selection);
+        expect(reloaded.bots, text).toEqual([]);
+        expect(reloaded.botsUnreadable, text).toBe(true);
+        expect(reloaded.needsSeed(), text).toBe(false);
+        reloaded.seedIfEmpty();
+        expect(ensureDefaultBot(reloaded, { dataDir: DATA_DIR }), text).toBeNull();
+        expect(reloaded.bots, text).toEqual([]);
+        expect(readFileSync(join(DATA_DIR, "bots.json"), "utf8"), "the unreadable file is left as it is").toBe(text);
+        expect(existsSync(join(DATA_DIR, "always-allow-recovered")), "the recovery is not marked done").toBe(false);
+      }
+      writeFileSync(join(DATA_DIR, "bots.json"), "[]");
+      for (const text of ["[{}]", '[{"id":"g"}]', '[{"id":"g","memberIds":"a"}]']) {
+        writeFileSync(join(DATA_DIR, "groups.json"), text);
+        const groupsUnreadable = new Store(selection);
+        expect(groupsUnreadable.groups, text).toEqual([]);
+        expect(readFileSync(join(DATA_DIR, "groups.json"), "utf8"), "the unreadable file is left as it is").toBe(text);
+      }
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("busy is wiped even when bots.json says otherwise", () => {

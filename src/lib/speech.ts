@@ -4,6 +4,8 @@ import type { LocaleKey } from "@/locales";
 import type { ConfigStatus } from "@/state/store";
 import { desktopCapabilitiesNow } from "./desktop";
 import { fishSpeech, type SpeechBridge } from "./fish-speech";
+import { t } from "./i18n";
+import { chosenMicrophone } from "./microphone";
 
 const deepseekSpeech: SpeechBridge = {
   ...fishSpeech,
@@ -37,13 +39,53 @@ function serverHears(capabilities: DesktopCapabilities, config: ConfigStatus | n
     || (capabilities.dictation.available && (deepseekHears(config) || scribeChosen(config)));
 }
 
+type End = Parameters<Parameters<SpeechBridge["onSpeechEnd"]>[0]>[0];
+const helperEndListeners = new Set<(info: End) => void>();
+
+/** The desktop app's helper hears only the computer's default microphone, so while another one is chosen it stops
+ * before listening rather than hear a different microphone. The choice is read at each start, so a call that keeps
+ * this bridge follows a choice made after it began, either way. */
+function helperWhileMicChosen(helper: NonNullable<Window["ogb"]>): SpeechBridge {
+  return {
+    // Not async: the helper's own promise is handed back untouched, so its session number arrives no later.
+    speechStart(options) {
+      if (!chosenMicrophone()) return helper.speechStart(options);
+      const info: End = { code: 1, reason: "microphone-choice", message: t("voice.microphone.helperUnsupported") };
+      for (const listener of Array.from(helperEndListeners)) listener(info);
+      return Promise.resolve();
+    },
+    speechStop: async () => helper.speechStop?.(),
+    speechFinish: async () => helper.speechFinish?.(),
+    onSpeechTranscript: (listener) => helper.onSpeechTranscript(listener),
+    onSpeechEnd: (listener) => {
+      helperEndListeners.add(listener);
+      const off = helper.onSpeechEnd(listener);
+      return () => {
+        helperEndListeners.delete(listener);
+        off();
+      };
+    },
+  };
+}
+
+const helperBridges = new WeakMap<NonNullable<Window["ogb"]>, SpeechBridge>();
+
+/** The one bridge to the desktop app's helper, kept per helper so every caller holds the same one. */
+export function helperBridge(helper: NonNullable<Window["ogb"]>): SpeechBridge {
+  let bridge = helperBridges.get(helper);
+  if (!bridge) helperBridges.set(helper, (bridge = helperWhileMicChosen(helper)));
+  return bridge;
+}
+
 /** The speech bridge this computer listens through: the page's own recorder (heard by the harness through DeepSeek,
  * Fish Audio or ElevenLabs), or the desktop app's helper. */
 export function speechBridge(config: ConfigStatus | null | undefined): SpeechBridge | Window["ogb"] {
   const capabilities = desktopCapabilitiesNow();
   if (capabilities.dictation.available && scribeChosen(config)) return fishSpeech;
   if (capabilities.dictation.available && deepseekHears(config)) return deepseekSpeech;
-  return pageRecords(capabilities, config) ? fishSpeech : globalThis.window?.ogb;
+  if (pageRecords(capabilities, config)) return fishSpeech;
+  const helper = globalThis.window?.ogb;
+  return helper?.speechStart ? helperBridge(helper) : helper;
 }
 
 /** The page's recorder hears a clip only at its end, so stopping the mic must finish it. */
