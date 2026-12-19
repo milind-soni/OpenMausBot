@@ -48,6 +48,9 @@ function publish(source: string, destination: string) {
   const fd = openSync(source, "r+");
   try { fsyncSync(fd); } finally { closeSync(fd); }
   linkSync(source, destination);
+  if (process.platform === "win32") return;
+  const directory = openSync(dirname(destination), "r");
+  try { fsyncSync(directory); } finally { closeSync(directory); }
 }
 
 function check(db: DatabaseSync) {

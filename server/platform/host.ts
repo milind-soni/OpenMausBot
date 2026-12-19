@@ -85,8 +85,7 @@ export function createPlatformHost(deps: PlatformDeps) {
 
   manager.onPlatformRemoved = (bot, installation) => {
     invalidate(installation);
-    try { journal().remove(bot); }
-    catch { console.error("Could not remove revoked platform journal"); }
+    journal().remove(bot);
   };
   // The credentials are already revoked in bot-api.json, so a journal that can't record the hold still refuses them.
   manager.onPlatformHeld = (_bot, installation) => {
@@ -136,13 +135,12 @@ export function createPlatformHost(deps: PlatformDeps) {
     if (existing?.tenant && action === "disable" && journal().work(existing.id).some(entry => entry.run.status === "executing")) {
       refuse(409, "reconcile_before_disable");
     }
-    const result = manager.configurePlatform(bot, action === "recover" ? "rotate" : action, actor, tenant);
+    if (existing && action === "enable" && existing.monitorHash && journal().protection(existing.id)?.generation !== generation(existing)) {
+      refuse(409, "credential_mismatch");
+    }
+    const result = manager.configurePlatform(bot, action === "recover" ? "rotate" : action, actor, tenant,
+      credential => journal().activate(bot, credential.id, generation(credential), tenant && hash(tenant)));
     if (existing && result.key) invalidate(existing.id);
-    if (result.id && !existing) {
-      try { journal().enroll(bot, result.id, tenant && hash(tenant)); }
-      catch (error) { manager.configurePlatform(bot, "disable", undefined, tenant); throw error; }
-    } else if (result.id && missing) journal().enroll(bot, result.id, tenant && hash(tenant));
-    if (result.id && result.key) journal().activate(result.id, generation(manager.platform(bot)!));
     return result;
   }
 
@@ -387,7 +385,7 @@ export function createPlatformHost(deps: PlatformDeps) {
         permit(command === "decision" ? "decide" : command === "cancel" ? "cancel" : undefined);
         if (command === "decision" && !session) refuse(403, "reviewer_required");
         const entry = get(runMatch?.[1] ?? signal.parse(body).runId);
-        if (worker && (entry.run.kind !== "action" || entry.run.decisionAt === undefined)) refuse(404, "not_found");
+        if (worker && (entry.run.kind !== "action" || (entry.run.decisionAt === undefined && !(command === "finish" && entry.finished?.length)))) refuse(404, "not_found");
         const run = refresh(entry);
         let acquired = false;
         if (command === "cancel") {

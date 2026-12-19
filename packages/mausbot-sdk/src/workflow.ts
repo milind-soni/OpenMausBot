@@ -113,9 +113,20 @@ export function createWorkflowWorker(config: WorkerConfig) {
     const page = await client.work({ ...options, wait: options.after === undefined ? 0 : 20 });
     if (page.tenant !== tenant || page.installation !== installation) throw new Error("Worker installation mismatch");
     const results: WorkerResult[] = [];
-    for (const run of page.runs) {
-      options.signal?.throwIfAborted();
-      results.push(await processRun(run, options.signal));
+    if (!page.runs.length) return { cursor: page.cursor, results };
+    const heartbeat = new AbortController();
+    const signal = options.signal ? AbortSignal.any([options.signal, heartbeat.signal]) : heartbeat.signal;
+    const timer = setInterval(() => {
+      if (!signal.aborted) void client.work({ signal, wait: 0 }).catch(() => undefined);
+    }, 45_000);
+    try {
+      for (const run of page.runs) {
+        signal.throwIfAborted();
+        results.push(await processRun(run, signal));
+      }
+    } finally {
+      clearInterval(timer);
+      heartbeat.abort();
     }
     return { cursor: page.cursor, results };
   }

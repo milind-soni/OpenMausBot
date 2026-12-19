@@ -162,10 +162,7 @@ export class BotApiManager {
     const at = this.bots.findIndex((candidate) => candidate.botId === botId);
     if (at === -1) return false;
     this.assertWritable();
-    const removed = this.bots.splice(at, 1)[0]?.platform;
-    this.rate.delete(botId);
-    this.save();
-    if (removed) this.onPlatformRemoved?.(botId, removed.id);
+    this.removeRecord(botId, false);
     return true;
   }
 
@@ -173,23 +170,33 @@ export class BotApiManager {
    * on the bot keeps its history: its credentials go and it waits on hold for an admin's `recover`. */
   revokeMintedBy(person: string): string[] {
     const gone = this.bots.filter((record) => record.mintedBy === person).map((record) => record.botId);
-    const held: [botId: string, id: string][] = [];
-    // A copy: disable() splices the list.
-    for (const record of this.bots.slice()) {
+    const held: StoredBotApi[] = [];
+    const previous = this.bots;
+    for (const record of previous) {
       const keyTheirs = record.mintedBy === person;
-      if (keyTheirs && !record.platform) { this.disable(record.botId); continue; }
-      if (!record.platform || (!keyTheirs && record.platform.mintedBy !== person)) continue;
+      if (!keyTheirs && record.platform?.mintedBy !== person) continue;
       this.assertWritable();
+      if (keyTheirs) this.rate.delete(record.botId);
+      if (!record.platform) continue;
       if (keyTheirs) {
         record.keyHash = hashBotApiKey(newKey());
         delete record.actsAsOwner;
         delete record.mintedBy;
-        this.rate.delete(record.botId);
       }
-      held.push([record.botId, holdPlatform(record)!]);
+      holdPlatform(record);
+      held.push(record);
     }
-    if (held.length) this.save();
-    for (const [botId, id] of held) this.onPlatformHeld?.(botId, id);
+    if (!gone.length && !held.length) return gone;
+    this.bots = previous.filter(record => record.mintedBy !== person);
+    try {
+      this.save();
+    } catch (error) {
+      // Keep platform access revoked even when persistence fails, but retain the minter for a retry.
+      this.bots = previous;
+      for (const record of held) record.platform!.mintedBy = person;
+      throw error;
+    }
+    for (const record of held) this.onPlatformHeld?.(record.botId, record.platform!.id);
     return gone;
   }
 
@@ -197,12 +204,26 @@ export class BotApiManager {
   removeForBot(botId: string): void {
     if (!this.bots.some((candidate) => candidate.botId === botId) && !this.attempts.some((attempt) => attempt.botId === botId)) return;
     this.assertWritable();
-    const removed = this.bots.find((candidate) => candidate.botId === botId)?.platform;
-    this.bots = this.bots.filter((candidate) => candidate.botId !== botId);
-    this.attempts = this.attempts.filter((attempt) => attempt.botId !== botId);
+    this.removeRecord(botId, true);
+  }
+
+  private removeRecord(botId: string, removeAttempts: boolean) {
+    const bots = this.bots, attempts = this.attempts;
+    const removed = bots.find(record => record.botId === botId)?.platform;
+    this.bots = bots.filter(record => record.botId !== botId);
+    if (removeAttempts) this.attempts = attempts.filter(attempt => attempt.botId !== botId);
+    let saved = false;
+    try {
+      this.save();
+      saved = true;
+      if (removed) this.onPlatformRemoved?.(botId, removed.id);
+    } catch (error) {
+      this.bots = bots;
+      this.attempts = attempts;
+      if (saved) this.save();
+      throw error;
+    }
     this.rate.delete(botId);
-    this.save();
-    if (removed) this.onPlatformRemoved?.(botId, removed.id);
   }
 
   enabled(botId: string): boolean {
@@ -237,7 +258,8 @@ export class BotApiManager {
     return record?.actsAsOwner ? undefined : record?.platform;
   }
 
-  configurePlatform(botId: string, action: "enable" | "rotate" | "disable", mintedBy?: string, tenant?: string) {
+  configurePlatform(botId: string, action: "enable" | "rotate" | "disable", mintedBy?: string, tenant?: string,
+    activate?: (credential: NonNullable<StoredBotApi["platform"]>) => void) {
     this.assertWritable();
     const record = this.bots.find(candidate => candidate.botId === botId);
     if (!record || record.actsAsOwner || (action === "rotate" && !record.platform)) {
@@ -254,8 +276,18 @@ export class BotApiManager {
     if (tenant && key) record.keyHash = hashBotApiKey(newKey());
     record.platform = key ? { id: previous?.id ?? randomUUID(), keyHash: hashBotApiKey(key), mintedBy, tenant,
       workerHash: workerKey && hashBotApiKey(workerKey), monitorHash: monitorKey && hashBotApiKey(monitorKey) } : undefined;
-    try { this.save(); } catch (error) { record.platform = previous; record.keyHash = parentHash; throw error; }
-    if (!key && previous) this.onPlatformRemoved?.(botId, previous.id);
+    let saved = false;
+    try {
+      this.save();
+      saved = true;
+      if (record.platform) activate?.(record.platform);
+      else if (previous) this.onPlatformRemoved?.(botId, previous.id);
+    } catch (error) {
+      record.platform = previous;
+      record.keyHash = parentHash;
+      if (saved) this.save();
+      throw error;
+    }
     return { id: record.platform?.id, key, workerKey, monitorKey, tenant };
   }
 

@@ -8,7 +8,7 @@ import { setLocale } from "@/lib/i18n";
 import type { Bot } from "@/state/store";
 
 const URL_ = "https://scout.example.test/hooks/api/bots/b1/messages";
-const fixture = vi.hoisted(() => ({ view: null as Record<string, unknown> | null, sent: [] as Array<{ path: string; body?: unknown }>, read: [] as string[], dispatched: [] as unknown[], copied: [] as string[], minted: 0, starter: false, bridge: true, upgrades: 0, bindOnWrite: false }));
+const fixture = vi.hoisted(() => ({ view: null as Record<string, unknown> | null, sent: [] as Array<{ path: string; body?: unknown }>, read: [] as string[], dispatched: [] as unknown[], copied: [] as string[], minted: 0, starter: false, bridge: true, upgrades: 0, bindOnWrite: false, offline: false }));
 vi.mock("../CloudUsageMeter", () => ({
   NoteLine: () => null,
   useCloudUsage: () => (fixture.bridge ? { usage: { tier: "starter" }, bridge: {} } : { usage: null, bridge: undefined }),
@@ -21,10 +21,12 @@ vi.mock("@/state/store", async (importOriginal) => {
     ...original,
     useStore: () => ({ state: { config: { cloudStarter: fixture.starter }, webhooks: [{ botId: "b1" }, { botId: "b1" }, { botId: "b2" }] }, dispatch: (action: unknown) => fixture.dispatched.push(action) }),
     api: async (path: string, init?: { method?: string; body?: string }) => {
+      if (fixture.offline) throw new Error("offline");
       if (init?.method !== "POST") { fixture.read.push(path); return fixture.view; }
       fixture.sent.push({ path, body: init.body ? JSON.parse(init.body) : undefined });
       if (fixture.bindOnWrite) {
         // Bound to a tenant since the card loaded: the server refuses with a code, never a sentence for people.
+        fixture.offline = true;
         fixture.view = { ...fixture.view, tenantBound: true };
         throw new original.ApiError("tenant_bound", 409, { error: "tenant_bound" });
       }
@@ -49,7 +51,7 @@ const click = async (id: string) => { flushSync(() => find(id)!.click()); await 
 
 beforeEach(() => {
   setLocale("en");
-  Object.assign(fixture, { view: { enabled: false, url: URL_, canManage: true, callCount: 0, calls: [] }, sent: [], read: [], dispatched: [], copied: [], minted: 0, starter: false, bridge: true, upgrades: 0, bindOnWrite: false });
+  Object.assign(fixture, { view: { enabled: false, url: URL_, canManage: true, callCount: 0, calls: [] }, sent: [], read: [], dispatched: [], copied: [], minted: 0, starter: false, bridge: true, upgrades: 0, bindOnWrite: false, offline: false });
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);

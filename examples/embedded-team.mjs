@@ -1,3 +1,4 @@
+import { pathToFileURL } from "node:url";
 import assert from "node:assert/strict";
 import { launchVerificationServer } from "../scripts/control-omb.ts";
 import { browserAction, createAdminClient, createPlatformClient, createSessionClient, createWorkflowWorker } from "../packages/mausbot-sdk/dist/index.js";
@@ -77,4 +78,4 @@ export async function runTeam(browser) {
   finally { await fixture.close(); }
 }
 
-if (import.meta.main) await runTeam();
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await runTeam();

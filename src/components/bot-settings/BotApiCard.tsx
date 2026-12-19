@@ -130,8 +130,11 @@ function BotApiSection({ bot, webhooksLink = false, className }: { bot: Bot; web
     } catch (failure) {
       const tenantRefusal = failure instanceof ApiError && TENANT_REFUSALS.has(String(failure.body?.error));
       setError(!tenantRefusal && !view?.tenantBound && failure instanceof Error && failure.message ? failure.message : t("botApi.error"));
-      // The bot may have been bound since the card loaded: reload it so the controls that can't work go away.
-      if (tenantRefusal) refreshCalls();
+      if (tenantRefusal) {
+        setFreshKey(null);
+        setView(null);
+        refreshCalls();
+      }
     } finally {
       setBusy(false);
     }

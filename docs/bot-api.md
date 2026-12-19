@@ -144,7 +144,7 @@ me**, and `…/messages` answers `403`: the installation is managed through its
 admin endpoint. When the teammate who made the bot's key or provisioned the
 installation leaves, and on an installation without a tenant also on **New
 key** or **Acts as me**, the installation's credentials are revoked and it is
-put on hold with its history kept; an admin issues new ones with `recover`.
+put on hold with its history kept. Turn off **Acts as me** before an admin issues new credentials with `recover`.
 Switching the Bot API off deletes an installation without a tenant and its
 history.
 

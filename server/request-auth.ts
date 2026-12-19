@@ -6,6 +6,8 @@ import { isIP } from "node:net";
 import { normalizeClientPlatform, type SessionClientPlatform } from "../shared/session-device.ts";
 import type { SessionEndCode } from "../shared/session-end.ts";
 
+import { parseCookies, platformBearer } from "./request-credentials.ts";
+export { parseCookies } from "./request-credentials.ts";
 import { BOT_PROFILE_PATCH_FIELDS } from "./bot-profile.ts";
 import { LICENSE_PROOF_HEADER } from "./license-proof.ts";
 import type { Scope, SessionRecord, SessionRegistry, TicketPurpose } from "./sessions.ts";
@@ -309,21 +311,6 @@ export function pairingWireFromRequest(req: IncomingMessage, platform?: unknown)
   return { source: requestSource(req), userAgent, fallbackLabel: labelFromUserAgent(userAgent), ...(known ? { platform: known } : {}) };
 }
 
-export function parseCookies(header: string | undefined): Map<string, string> {
-  const out = new Map<string, string>();
-  if (!header) return out;
-  for (const part of header.split(";")) {
-    const eq = part.indexOf("=");
-    if (eq < 0) continue;
-    const name = part.slice(0, eq).trim();
-    if (!name) continue;
-    out.set(name, part.slice(eq + 1).trim());
-  }
-  return out;
-}
-
-// Platform credentials must never inherit the local app's ambient owner authority.
-const platformBearer = (token?: string) => !!token && /^om(?:p|s|w|mon)_/.test(token);
 export function bearerToken(header: string | string[] | undefined): string | undefined {
   const value = headerValue(header);
   if (!value) return undefined;

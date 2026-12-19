@@ -1,4 +1,5 @@
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -25,10 +26,12 @@ async function fixture(tenant?: string, keyMinter?: string) {
   const home = mkdtempSync(join(tmpdir(), "omb-platform-"));
   const file = join(home, "bot-api.json");
   let clock = Date.now(), available = true;
-  const dispatch = vi.fn(async () => { throw new Error("secret upstream failure"); });
+  const dispatch = vi.fn(async (_bot: string, _message: string, _thread: string | undefined, _bind: (thread: string, message: string) => void): Promise<void> => {
+    throw new Error("secret upstream failure");
+  });
   let manager = new BotApiManager({ file });
   const create = () => createPlatformHost({ home, manager, available: () => available, now: () => clock, ready() {},
-    dispatch, current: () => true, inspect: () => ({ status: "failed" }), cancel: async () => {} });
+    dispatch, current: () => true, inspect: () => ({ status: "completed" }), cancel: async () => {} });
   let host = create();
   manager.enable("bot", keyMinter);
   const installed = host.configure("bot", "enable", "admin", tenant);
@@ -561,6 +564,83 @@ it("limits a monitoring client without taking down worker access or revocation",
   expect((await read()).status).toBe(200);
 });
 
+it("releases a continuation refused before admission and keeps its failed request idempotent", async () => {
+  const f = await fixture();
+  const bind = async (_bot: string, _message: string, _thread: string | undefined, accepted: (thread: string, id: string) => void) => accepted("t", "m");
+  f.dispatch.mockImplementationOnce(bind);
+  const parent = await f.client.send({ ...scope, message: "start" }, key("start"));
+  const child = { ...scope, message: "continue", parentId: parent.id };
+  const refused = await f.client.send(child, key("refused"));
+  expect(refused.status).toBe("failed");
+  f.dispatch.mockImplementationOnce(bind);
+  expect(await f.client.send(child, key("next"))).toMatchObject({ status: "completed" });
+  expect(await f.client.send(child, key("refused"))).toEqual(refused);
+  expect(f.dispatch).toHaveBeenCalledTimes(3);
+});
+
+it("rolls back failed rotations and keeps a failed journal deletion retryable across restart", async () => {
+  const f = await fixture("north");
+  const db = new DatabaseSync(join(f.home, "platform-v1", "runs.db"));
+  try {
+    db.exec("CREATE TRIGGER reject_rotation BEFORE UPDATE ON protection BEGIN SELECT RAISE(ABORT, 'blocked'); END");
+    expect(() => f.host.configure("bot", "rotate", "admin", "north")).toThrow("blocked");
+    f.restart();
+    expect((await f.client.list()).runs).toEqual([]);
+    db.exec("CREATE TRIGGER reject_removal BEFORE DELETE ON installations BEGIN SELECT RAISE(ABORT, 'blocked'); END");
+    expect(() => f.host.configure("bot", "disable", "admin", "north")).toThrow("blocked");
+    f.restart();
+    db.exec("DROP TRIGGER reject_removal");
+    f.host.configure("bot", "disable", "admin", "north");
+    expect(db.prepare("SELECT * FROM installations").all()).toHaveLength(0);
+  } finally { db.close(); }
+});
+
+it("keeps polling during a long handler without executing the step twice", async () => {
+  const f = await approved();
+  const work = vi.spyOn(f.worker, "work");
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  try {
+    const execute = vi.fn(async () => {
+      await vi.advanceTimersByTimeAsync(130_000);
+      return { outcome: "completed" as const, receipt: "once" };
+    });
+    const worker = f.workerFor({ authorize: async () => true, execute }, 180_000);
+    expect((await worker.tick()).results[0]?.state).toBe("completed");
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(work).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(90_000);
+    expect(work).toHaveBeenCalledTimes(3);
+  } finally { vi.useRealTimers(); }
+});
+
+it("requires rotation after enrollment without activation", async () => {
+  const f = await fixture("north");
+  const db = new DatabaseSync(join(f.home, "platform-v1", "runs.db"));
+  try { db.exec("DELETE FROM protection"); } finally { db.close(); }
+  expect(() => f.host.configure("bot", "enable", "admin", "north")).toThrow("credential_mismatch");
+  expect(f.host.configure("bot", "rotate", "admin", "north").key).toBeTruthy();
+});
+
+it("keeps removing a departing minter retryable after a failed write", async () => {
+  const f = await fixture("north");
+  vi.spyOn(f.manager as unknown as { save(): void }, "save").mockImplementationOnce(() => { throw new Error("full"); });
+  expect(() => f.manager.revokeMintedBy("admin")).toThrow("full");
+  expect(f.manager.platform("bot")?.held).toBe(true);
+  f.manager.revokeMintedBy("admin");
+  f.restart();
+  expect(f.manager.platform("bot")?.held).toBe(true);
+});
+
+it.each(["disable", "removeForBot"] as const)("retries %s after a settings write fails", async method => {
+  const f = await fixture();
+  vi.spyOn(f.manager as unknown as { save(): void }, "save").mockImplementationOnce(() => { throw new Error("full"); });
+  expect(() => f.manager[method]("bot")).toThrow("full");
+  expect(f.manager.platform("bot")?.id).toBe(f.installed.id);
+  f.manager[method]("bot");
+  f.restart();
+  expect(f.manager.enabled("bot")).toBe(false);
+});
+
 it("refuses a rolled-back key file even after a cold restart", async () => {
   const f = await fixture("north");
   const before = readFileSync(f.file);
@@ -602,6 +682,8 @@ it("restores under a hold, reconciles in-flight work and requires fresh approval
   expect((await worker.work()).runs.map(item => item.status)).toEqual(["executing"]);
   expect((await worker.claim(job.id, action.version, key("active-step"))).acquired).toBe(false);
   expect(await worker.finish(job.id, "completed", "verified", key("active-step"))).toMatchObject({ status: "review", receipts: ["verified"] });
+  expect(await worker.finish(job.id, "completed", "verified", key("active-step"))).toMatchObject({ status: "review", receipts: ["verified"] });
+  await expect(worker.finish(job.id, "completed", "different", key("active-step"))).rejects.toMatchObject({ code: "receipt_conflict" });
   expect((await worker.work()).runs).toEqual([]);
   expect(await recovered.get(queued.id)).toMatchObject({ status: "review" });
   expect(await recovered.get(waiting.id)).toMatchObject({ status: "waiting" });

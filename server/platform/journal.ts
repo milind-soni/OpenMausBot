@@ -55,13 +55,6 @@ export function openJournal(home: string, notify: (installation: string, run: Ru
   return {
     close: () => db.close(),
     binding(bot: string) { return db.prepare("SELECT tenant FROM bindings WHERE bot=?").get(bot)?.tenant; },
-    enroll(bot: string, id: string, tenantHash?: string) {
-      commit(() => {
-        if (tenantHash) db.prepare("INSERT OR IGNORE INTO bindings VALUES (?,?)").run(bot, tenantHash);
-        db.prepare("DELETE FROM installations WHERE bot=? AND id<>?").run(bot, id);
-        db.prepare("INSERT OR IGNORE INTO installations VALUES (?,?)").run(id, bot);
-      });
-    },
     exists: (bot: string, id: string) => !!db.prepare("SELECT 1 FROM installations WHERE id=? AND bot=?").get(id, bot),
     botFor(id: string) {
       return db.prepare("SELECT bot FROM installations WHERE id=?").get(id)?.bot as string | undefined;
@@ -79,8 +72,10 @@ export function openJournal(home: string, notify: (installation: string, run: Ru
     protection(installation: string) {
       return db.prepare("SELECT generation,held,backupAt FROM protection WHERE installation=?").get(installation);
     },
-    activate(installation: string, generation: string) {
+    activate(bot: string, installation: string, generation: string, tenantHash?: string) {
       commit(() => {
+        if (tenantHash) db.prepare("INSERT OR IGNORE INTO bindings VALUES (?,?)").run(bot, tenantHash);
+        db.prepare("INSERT INTO installations VALUES (?,?) ON CONFLICT(id) DO NOTHING").run(installation, bot);
         db.prepare("DELETE FROM peers WHERE sender=? OR recipient=?").run(installation, installation);
         db.prepare("INSERT INTO protection (installation,generation) VALUES (?,?) ON CONFLICT(installation) DO UPDATE SET generation=excluded.generation,held=0")
           .run(installation, generation);
@@ -151,8 +146,8 @@ export function openJournal(home: string, notify: (installation: string, run: Ru
       if (previous === status) return;
       const run = { ...entry.run, status, updatedAt: at };
       commit(() => {
-        const result = db.prepare("UPDATE runs SET data=?,state=?,updated=? WHERE installation=? AND id=? AND state=?")
-          .run(JSON.stringify({ ...entry, run }), status, at, installation, run.id, previous);
+        const result = db.prepare("UPDATE runs SET data=?,state=?,updated=?,parent=? WHERE installation=? AND id=? AND state=?")
+          .run(JSON.stringify({ ...entry, run }), status, at, run.kind === "message" && (status !== "failed" || entry.messageId) ? run.parentId ?? null : null, installation, run.id, previous);
         if (!result.changes) throw new Error("Stale platform transition");
         record(installation, run);
       });
