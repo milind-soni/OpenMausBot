@@ -769,6 +769,14 @@ write_caddyfile() {
 		reverse_proxy unix//run/openmausbot/hooks.sock
 	}
 
+	# The embedded platform's admin route provisions tenants: never from the
+	# internet. The server refuses it through any proxy too unless
+	# OMB_PLATFORM_ADMIN_ORIGIN names an admin origin this edge does not serve.
+	@platform_admin path_regexp ^/api/bots/[^/]+/bot-api/platform/?$
+	handle @platform_admin {
+		respond 404
+	}
+
 	handle {
 		# No password here: pairing is the login. A basic_auth block would need
 		# variables neither Compose file passes to Caddy, the installer rewrites

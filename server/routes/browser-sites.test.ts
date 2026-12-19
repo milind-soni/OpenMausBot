@@ -71,6 +71,20 @@ describe("signed-in sites routes", () => {
     expect(signedOut).toEqual([{ session: "bot-pepper", site: "example.com" }, { session: "bot-pepper", site: null }]);
   });
 
+  it("let the owner's paired phone read and clear a bot's sign-ins, never a whole browser profile's", async () => {
+    const { base, asked, signedOut } = await serve();
+    const phone = { "x-openmausbot-companion": "1" };
+    expect((await fetch(`${base}/api/browser-sites?bot=pepper`, { headers: phone })).status).toBe(200);
+    const out = await fetch(`${base}/api/browser-sites/sign-out`, { method: "POST", headers: { ...phone, "content-type": "application/json" }, body: JSON.stringify({ bot: "pepper", site: "example.com" }) });
+    expect(out.status).toBe(200);
+    expect(signedOut).toEqual([{ session: "bot-pepper", site: "example.com" }]);
+    expect((await fetch(`${base}/api/browser-sites?profile=profile-work`, { headers: phone })).status).toBe(403);
+    const profileOut = await fetch(`${base}/api/browser-sites/sign-out`, { method: "POST", headers: { ...phone, "content-type": "application/json" }, body: JSON.stringify({ profile: "profile-work" }) });
+    expect(profileOut.status).toBe(403);
+    expect(asked).toEqual([{ bot: "pepper" }, { bot: "pepper" }]);
+    expect(signedOut).toHaveLength(1);
+  });
+
   it("refuse a form post, a bad site and a missing target", async () => {
     const { post, signedOut } = await serve();
     expect((await post({ profile: "profile-work" }, "text/plain")).status).toBe(415);
