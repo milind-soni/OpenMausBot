@@ -1,0 +1,32 @@
+export async function prepareTurnMounts<Apps, CustomMcp>(
+  apps?: () => Promise<Apps>,
+  customMcp?: () => Promise<CustomMcp>,
+): Promise<{ apps: Apps | undefined; customMcp: CustomMcp | undefined }> {
+  const pendingApps = apps?.() ?? Promise.resolve(undefined);
+  const pendingCustomMcp = customMcp?.() ?? Promise.resolve(undefined);
+  const [mountedApps, mountedCustomMcp] = await Promise.allSettled([pendingApps, pendingCustomMcp]);
+  if (mountedApps.status === "rejected") throw mountedApps.reason;
+  if (mountedCustomMcp.status === "rejected") throw mountedCustomMcp.reason;
+  return { apps: mountedApps.value, customMcp: mountedCustomMcp.value };
+}
+
+export async function prepareCheckpointAndBrowser<Browser>(input: {
+  checkpoint?: () => Promise<string | null>;
+  browser?: () => Promise<Browser | null>;
+  claimIsCurrent(): boolean;
+  releaseCheckpoint(): void;
+}): Promise<{ before: string | null; browser: Browser | null } | null> {
+  const pendingCheckpoint = input.checkpoint?.() ?? Promise.resolve(null);
+  const pendingBrowser = input.browser?.() ?? Promise.resolve(null);
+  const [checkpoint, browser] = await Promise.allSettled([pendingCheckpoint, pendingBrowser]);
+  if (!input.claimIsCurrent()) {
+    if (checkpoint.status === "fulfilled" && checkpoint.value) input.releaseCheckpoint();
+    return null;
+  }
+  if (checkpoint.status === "rejected") throw checkpoint.reason;
+  if (browser.status === "rejected") {
+    if (checkpoint.value) input.releaseCheckpoint();
+    throw browser.reason;
+  }
+  return { before: checkpoint.value, browser: browser.value };
+}

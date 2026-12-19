@@ -100,7 +100,9 @@ it("signs in with Postiz Cloud, gives the bot the postiz tools behind a hidden t
 
   const bot = await newBot("Buzz");
   const mounted = await turn(bot.id, [{ server: "postiz", name: "schedulePostTool", input: draft }]);
-  expect(mounted.mcpConfig.mcpServers.postiz).toMatchObject({ url: signInUrl });
+  const mountedPostiz = mounted.mcpConfig.mcpServers.postiz as { url: string; headers: Record<string, string> };
+  expect(mountedPostiz.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/api\/internal\/turn-mcp\/omb_tm_[a-f0-9]{48}\/mcp-postiz$/);
+  expect(mountedPostiz.headers).toEqual({});
   // A third-party server: Claude Code loads its tools on demand through tool search.
   expect(mounted.mcpConfig.mcpServers.postiz?.alwaysLoad).toBeUndefined();
   expect(cloud.calls).toEqual([{ name: "schedulePostTool", arguments: draft, authorization: `Bearer ${token}` }]);

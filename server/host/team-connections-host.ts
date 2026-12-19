@@ -20,6 +20,7 @@ import { advertisedGrants } from "../connector-advertisement.ts";
 import { appSandboxAllowed, serviceSlugFor, serviceSlugForCandidates } from "../connector-verdict.ts";
 import { teamTierFor, tierAllowsApp, tierAllowsModel, type TeamTier } from "../team-tiers.ts";
 import { type McpOAuthManager, type McpRefreshOutcome, type McpSignInPhase, withMcpSignIn, withoutPendingSignIn } from "../mcp-oauth.ts";
+import { markOAuthServers } from "../mcp-oauth-mark.ts";
 import { sendsCredentials } from "../mcp-probe.ts";
 import { isRemoteMcpServer, parseStoredMcpServer, type McpOAuthClientConfig, type StoredMcpServer, type StoredRemoteMcpServer } from "../mcp-registry.ts";
 import { knownMcpServerApp, type McpServerApp } from "../mcp-server-app.ts";
@@ -75,6 +76,8 @@ export interface TeamConnectionsHostDeps {
   /** Whether this bot's turn in this conversation runs at Full access: its tools/list then offers the apps' sandbox, unless its
    * scopes limit its apps. */
   fullAccess?(botId: string, threadId: string): boolean;
+  /** Called once during a turn when an oversized connector allowlist leaves tools/list unfiltered. */
+  onAllowlistOversized?(botId: string, threadId: string): void;
   composio: Pick<typeof Composio, "configured" | "mcpIntegration" | "connectedServices" | "verifiedConnectedServiceSlugs" | "authorizeService" | "removeService" | "listToolkits">;
 }
 
@@ -256,15 +259,15 @@ export function createTeamConnectionsHost(deps: TeamConnectionsHostDeps) {
     });
   };
 
-  const personSpec = async (person: string, name: string, spec: Extract<McpServerSpec, { url: string }>): Promise<McpServerSpec | null> => {
+  const personSpec = async (person: string, name: string, spec: Extract<McpServerSpec, { url: string }>): Promise<{ spec: McpServerSpec; oauth: boolean } | null> => {
     const manager = people.oauth(person);
     if (manager.authState(name, spec.url) === "signed-in") {
       const token = await manager.accessToken(name, spec.url);
-      if (token) return { ...spec, headers: { Authorization: `Bearer ${token}` } };
+      if (token) return { spec: { ...spec, headers: { Authorization: `Bearer ${token}` } }, oauth: true };
     }
     const key = people.key(person, name, spec.url);
     // The team's own headers never ride along: only this person's.
-    return key ? { ...spec, headers: { [key.header]: key.value } } : null;
+    return key ? { spec: { ...spec, headers: { [key.header]: key.value } }, oauth: false } : null;
   };
 
   return {
@@ -324,10 +327,17 @@ export function createTeamConnectionsHost(deps: TeamConnectionsHostDeps) {
 
     /** The connected-apps bridges of a turn: the team's, and in a turn that acts for a member their own beside it.
      * `names`: how the engine spells the app tools' names. */
-    async appsIntegrations(bot: Bot, threadId: string, generation: string, names: "dotted" | "plain" = "plain"): Promise<{ composio?: Integration; composioOwn?: Integration }> {
+    async appsIntegrations(bot: Bot, threadId: string, generation: string, names: "dotted" | "plain" = "plain", onOversized?: () => void): Promise<{ composio?: Integration; composioOwn?: Integration }> {
       const cfg = deps.cfg();
       const out: { composio?: Integration; composioOwn?: Integration } = {};
-      const base = { harnessUrl: deps.harnessUrl, botId: bot.id, threadId, connectorTools: advertisedGrants(bot.connectorTools, appSandboxAllowed(bot) && deps.fullAccess?.(bot.id, threadId) === true) };
+      let warned = false;
+      const onAllowlistOversized = () => {
+        if (warned) return;
+        warned = true;
+        if (onOversized) onOversized();
+        else deps.onAllowlistOversized?.(bot.id, threadId);
+      };
+      const base = { harnessUrl: deps.harnessUrl, botId: bot.id, threadId, connectorTools: advertisedGrants(bot.connectorTools, appSandboxAllowed(bot) && deps.fullAccess?.(bot.id, threadId) === true), onAllowlistOversized };
       const shared = await deps.composio.mcpIntegration(cfg, { ...base, commsToken: deps.mint({ botId: bot.id, threadId, generation }) });
       if (shared) out.composio = await withAppTools(shared, bot, names);
       const person = personApps().length ? turnPerson(threadId, generation) : null;
@@ -443,16 +453,26 @@ export function createTeamConnectionsHost(deps: TeamConnectionsHostDeps) {
      * member, the `person` servers they connected, with their own key or sign-in. What isn't mounted, prompt() says. */
     async turnMcp(bot: McpBot, threadId: string, generation: string): Promise<Record<string, McpServerSpec>> {
       const all = deps.botMcp(bot), names = personMcp();
-      const out = await withMcpSignIn(without(all, names), deps.mcpOAuth);
-      const person = names.length ? turnPerson(threadId, generation) : null;
-      if (!person) return out;
-      for (const name of names) {
-        const spec = all[name];
-        if (!spec || !("url" in spec)) continue;
-        const own = await personSpec(person, name, spec);
-        if (own) out[name] = own;
+      const shared = without(all, names);
+      const oauthManaged = new Set<string>();
+      for (const [name, spec] of Object.entries(shared)) {
+        if ("url" in spec && deps.mcpOAuth.authState(name, spec.url) === "signed-in") oauthManaged.add(name);
       }
-      return out;
+      const out = await withMcpSignIn(shared, deps.mcpOAuth);
+      for (const name of oauthManaged) if (!Object.hasOwn(out, name)) oauthManaged.delete(name);
+      const person = names.length ? turnPerson(threadId, generation) : null;
+      if (person) {
+        for (const name of names) {
+          const spec = all[name];
+          if (!spec || !("url" in spec)) continue;
+          const own = await personSpec(person, name, spec);
+          if (own) {
+            out[name] = own.spec;
+            if (own.oauth) oauthManaged.add(name);
+          }
+        }
+      }
+      return markOAuthServers(out, oauthManaged);
     },
 
     /** The bot's servers with no conversation in view (the setup preview, approval keys, chat apps): the team's only. */

@@ -56,7 +56,7 @@ async function onSignInCard(run: (f: {
   }
 }
 
-it("a bot adds an OAuth server and asks the person to sign in; they sign in on the provider's page and the bot carries on by itself with the server's tools", () => onSignInCard(async ({ api, dump, provider, url, serverUrl, iris, messages, card, endTurn }) => {
+it("a bot adds an OAuth server and asks the person to sign in; they sign in on the provider's page and the bot carries on by itself with the server's tools", () => onSignInCard(async ({ api, dump, provider, url, iris, messages, card, endTurn }) => {
   await endTurn();
   const shown = await card();
   expect(shown.connector).toMatchObject({ slug: "postiz", label: "Postiz", status: "required" });
@@ -78,7 +78,15 @@ it("a bot adds an OAuth server and asks the person to sign in; they sign in on t
 
   let resumed: any;
   await expect.poll(() => { resumed = dump(); return JSON.stringify(resumed?.prompt ?? "").includes("the person signed in to postiz"); }, { timeout: 20_000 }).toBe(true);
-  expect(resumed.mcpConfig.mcpServers.postiz, "the resumed turn has the server, signed in").toMatchObject({ url: serverUrl, headers: { Authorization: `Bearer ${provider.issued[0]}` } });
+  const mounted = resumed.mcpConfig.mcpServers.postiz as { url: string; headers: Record<string, string> };
+  expect(mounted.url, "the resumed turn reaches the signed-in server through the local broker").toMatch(/^http:\/\/127\.0\.0\.1:\d+\/api\/internal\/turn-mcp\/omb_tm_[a-f0-9]{48}\/mcp-postiz$/);
+  expect(mounted.headers).toEqual({});
+  const initialized = await fetch(mounted.url, {
+    method: "POST", headers: { "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: "test-init", method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } } }),
+  });
+  expect(initialized.status).toBe(200);
+  expect(provider.authorizations.at(-1)).toBe(`Bearer ${provider.issued[0]}`);
   await expect.poll(async () => (await messages()).find((message) => message.id === shown.id)?.connector, { timeout: 20_000 })
     .toMatchObject({ status: "connected", resumed: true });
   const transcript = JSON.stringify(await messages());
