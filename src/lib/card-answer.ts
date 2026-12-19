@@ -13,20 +13,6 @@ export interface CardResponse {
 
 export type SkillDecisions = { skillDecisions?: Record<string, "allow" | "deny">; reviewedSha256ByStage?: Record<string, string> };
 
-export type RequestDecision = {
-  type: "decideRequest";
-  threadId: string;
-  requestId: string;
-  notificationMessageId?: string;
-  behavior: "allow" | "deny" | "answer";
-  message?: string;
-  reviewedSha256?: string;
-  alwaysAllow?: { botId: string; key: string };
-  always?: boolean;
-  rememberCommand?: boolean;
-  onError?: (message: string) => void;
-} & SkillDecisions;
-
 export function answerResponse(card: CardKind, answer: string): CardResponse {
   if (!card.tool) return { behavior: "answer", message: answer };
   return { behavior: answer === "Deny" ? "deny" : "allow" };

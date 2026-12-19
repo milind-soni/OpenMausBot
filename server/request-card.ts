@@ -1,3 +1,5 @@
+import { isPersistentQuestionCard } from "../shared/ask-question.ts";
+import type { Store } from "./store.ts";
 import type { RuntimeEvent } from "../shared/runtime-events.ts";
 import type { OptionCardData } from "../shared/wire.ts";
 
@@ -7,11 +9,10 @@ type RequestCardContext = Pick<OptionCardData, "commandAllowlist" | "allowKey" |
   guestDriven: boolean;
 };
 
-export function runtimeRequestCardFields(event: RequestOpened, context: RequestCardContext): OptionCardData {
+export function runtimeRequestCardFields(event: RequestOpened, context: RequestCardContext): Omit<OptionCardData, "title"> {
   const { permission, guestDriven } = context;
   const questions = event.questions?.length ? event.questions : undefined;
   return {
-    title: !permission ? "Your bot has a question" : event.approvalScope === "local-computer" ? "Local computer approval" : "Approval needed",
     subtitle: event.summary,
     ...(event.summaryCode ? {
       summaryCode: event.summaryCode,
@@ -34,12 +35,34 @@ export function runtimeRequestCardFields(event: RequestOpened, context: RequestC
   };
 }
 
-// A provider can reuse a request ID after a restart. Never apply an old banner to a new card.
 export function matchesLiveDenial(
-  messages: readonly { id: string; card?: OptionCardData }[], liveId: string | undefined,
-  requestId: string, messageId: unknown, behavior: string,
+  card: OptionCardData | undefined, liveId: string | undefined, requestId: string, messageId: string, behavior: string,
 ): boolean {
-  if (behavior !== "deny" || !liveId || liveId !== messageId) return false;
-  const card = messages.find((message) => message.id === liveId)?.card;
-  return card?.requestType === "permission" && card.requestId === requestId && !card.answered && !card.dismissed && !card.expired;
+  return behavior === "deny" && !!liveId && liveId === messageId && card?.requestType === "permission"
+    && card.requestId === requestId && !card.answered && !card.dismissed && !card.expired && !card.stopped
+    && !card.accessRequest && !card.skillRequest && !card.skillBatch && !card.questionRequest && !card.routineRequest
+    && !card.profileRequest && !card.modelRequest && !card.teamSetupRequest && !card.mcpRequest && !card.waitRequest
+    && !card.webhookRequest && !card.appTriggerRequest && !card.appSettingRequest && !card.teamMemoryRequest
+    && !card.outboundRequest && !card.outsideWrite && !card.computerAsk && !card.quotaSwitch;
+}
+
+export function closeUnavailableRequest(
+  store: Store, askMessageByRequest: Map<string, string>, threadId: string, requestId: string, notificationMessageId?: string,
+) {
+  const messageId = askMessageByRequest.get(`${threadId}:${requestId}`);
+  if (notificationMessageId !== undefined && messageId !== notificationMessageId) return;
+  const thread = store.messagesFor(threadId);
+  const existing = messageId
+    ? thread.find((m) => m.id === messageId)
+    : thread.find((m) => m.card?.requestId === requestId);
+  const persistentQuestion = isPersistentQuestionCard(existing?.card);
+  if (existing?.card && !existing.card.answered && !persistentQuestion) {
+    store.patchMessage(threadId, existing.id, { card: { ...existing.card, answered: "unavailable", dismissed: true } });
+  }
+  if (messageId) askMessageByRequest.delete(`${threadId}:${requestId}`);
+  if (!persistentQuestion && !existing?.card?.answered) store.appendMessage(threadId, {
+    role: "bot",
+    kind: "activity",
+    tool: { name: "Couldn't deliver that answer — the request is no longer open, so the action was not run", ok: false },
+  });
 }
