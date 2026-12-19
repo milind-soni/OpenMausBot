@@ -296,12 +296,12 @@ export function scrubHeldCredentials(text: string, botId?: string): string {
   return out;
 }
 
-/** Words a person chose to mask, for the bot and for the bots sharing its browser. */
+/** Words a person chose to mask, only for the bots they chose: a bot sharing the browser of a chosen one is not chosen.
+ * Without a bot id every word applies, since an unattributed diagnostic that leaks is worse than one masked too much. */
 export function scrubHeldWords(text: string, botId?: string): string {
   if (!text || heldWordScrubbers.size === 0) return text;
-  const viewers: Array<string | undefined> = botId ? [...new Set([botId, ...heldSecretMates(botId)])] : [undefined];
   let out = text;
-  for (const scrub of heldWordScrubbers) for (const viewer of viewers) out = scrub(out, viewer);
+  for (const scrub of heldWordScrubbers) out = scrub(out, botId);
   return out;
 }
 

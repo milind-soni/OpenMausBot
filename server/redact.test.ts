@@ -436,6 +436,37 @@ describe("a custom word that overlaps a token the built-in patterns mask", () =>
   });
 });
 
+describe("custom words and the bots sharing a browser", () => {
+  const WORD = "launch-codename-zeta";
+  const TOKEN = "mock-held-credential-0001";
+  // A source shaped like the store: a word is kept for the bots it names, with no bot id it is all of them.
+  const source = {
+    version: 0,
+    secretValuesFor: (botId?: string) => (botId === "bot-a" || botId === "bot-b" || !botId ? [TOKEN] : []),
+    wordValuesFor: (botId?: string) => (!botId || botId === "bot-a" ? [WORD] : []),
+  };
+  const withPeers = (check: () => void) => {
+    const removeVault = new HeldSecrets(source).attach();
+    const removeMates = setHeldSecretMates((botId) => (botId === "bot-a" ? ["bot-b"] : botId === "bot-b" ? ["bot-a"] : []));
+    try { check(); } finally { removeMates(); removeVault(); }
+  };
+
+  it("masks a word for the bot it names and for unattributed text, not for a peer", () => {
+    withPeers(() => {
+      expect(scrubHeldSecrets(`see ${WORD}`, "bot-a")).toBe(`see ${HELD_SECRET_MASK}`);
+      expect(scrubHeldSecrets(`see ${WORD}`)).toBe(`see ${HELD_SECRET_MASK}`);
+      expect(scrubHeldSecrets(`see ${WORD}`, "bot-b")).toBe(`see ${WORD}`);
+    });
+  });
+
+  it("keeps masking a held credential for a peer", () => {
+    withPeers(() => {
+      expect(scrubHeldSecrets(`pw ${TOKEN}`, "bot-a")).toBe(`pw ${HELD_SECRET_MASK}`);
+      expect(scrubHeldSecrets(`pw ${TOKEN}`, "bot-b")).toBe(`pw ${HELD_SECRET_MASK}`);
+    });
+  });
+});
+
 describe("heldSecretSources", () => {
   it("lists each described scrubber with its live count, never an empty or undescribed one", () => {
     const held = ["mock-mail-pass-1", "mock-mail-pass-2"];
