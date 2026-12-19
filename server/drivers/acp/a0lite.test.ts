@@ -127,14 +127,21 @@ describe("A0 Lite ACP driver", () => {
     expect(existsSync(join(scratch, "launch.json"))).toBe(false);
   });
 
-  it("runs `a0lite acp` on the picked model", async () => {
-    const { instance, recorder } = await create();
-    const { turnId } = await instance.adapter.sendTurn({ threadId: "a0lite-chat", text: "hello", model: MODEL, approvalMode: "full" });
-    expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId)).toMatchObject({ ok: true });
-    expect(recorder.events.every((event) => event.provider === "a0liteAgent")).toBe(true);
-    const launch = JSON.parse(readFileSync(join(scratch, "launch.json"), "utf8"));
-    expect(launch.argv.at(-1)).toBe("acp");
-    expect(prompts().at(-1)).toMatchObject({ model: MODEL });
+  it("runs `a0lite acp` on the picked model, with the Agent Zero key the server holds", async () => {
+    const saved = process.env.A0_API_KEY;
+    try {
+      process.env.A0_API_KEY = "server-a0-key";
+      const { instance, recorder } = await create();
+      const { turnId } = await instance.adapter.sendTurn({ threadId: "a0lite-chat", text: "hello", model: MODEL, approvalMode: "full" });
+      expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId)).toMatchObject({ ok: true });
+      expect(recorder.events.every((event) => event.provider === "a0liteAgent")).toBe(true);
+      const launch = JSON.parse(readFileSync(join(scratch, "launch.json"), "utf8"));
+      expect(launch.argv.at(-1)).toBe("acp");
+      expect(launch.env.A0_API_KEY).toBe("server-a0-key");
+      expect(prompts().at(-1)).toMatchObject({ model: MODEL });
+    } finally {
+      if (saved === undefined) delete process.env.A0_API_KEY; else process.env.A0_API_KEY = saved;
+    }
   });
 
   it("resumes a thread's A0 Lite session with session/resume, which is all A0 Lite offers", async () => {
