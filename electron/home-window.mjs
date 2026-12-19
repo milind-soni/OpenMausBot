@@ -12,7 +12,7 @@ import { REFRESH_MS } from "./cloud-cadence.mjs";
 import { cloudHomeConnectUrl, cloudSetupOf, cloudUnreachableCause, cloudUnreachableText, machineSetup, readyCloudOrigin } from "./cloud-home.mjs";
 import { cloudMachine, cloudState, myCloudOf, otherOwnClouds, ownCloud } from "./cloud-list.mjs";
 import { cloudOperationAt, createOperationOutages, OPERATION_FRESH_MS, OPERATION_REFRESH_MS } from "./cloud-operation.mjs";
-import { asleepAnswer, BACKGROUND_HEADERS, openSleepingCloud, SIGNED_IN_MS } from "./cloud-power.mjs"; import { createHomeAsk } from "./home-ask.mjs";
+import { asleepAnswer, BACKGROUND_HEADERS, openSleepingCloud, SIGNED_IN_MS } from "./cloud-power.mjs"; import { createHomeAsk } from "./home-ask.mjs"; import { createPagePower } from "./home-page-power.mjs";
 import nativeText from "./native-text.cjs";
 import { createPairWait, nameNotFound } from "./home-pairing.mjs";
 import { awayIn, parseJournal, sameCloud } from "./one-home.mjs";
@@ -814,7 +814,8 @@ export function createHomeWindow(deps) {
     cloudOrigin,
     /** Whether the Cloud at `origin` sleeps now (see `asleepAt`): nothing in the background asks it then. `sleeping()`: My Cloud's,
      * by a confirmed word (an old "awake" read again first), for its page's own reconnects (preload `home.power`). */
-    asleepAt, sleeping: async () => { if (!cloudOrigin() || placeOrigin() !== cloudOrigin()) return false; try { await power.awakeNow?.(); } catch {} return power.asleep(); },
+    asleepAt, sleeping: createPagePower({ now, power, mine: () => Boolean(cloudOrigin()) && placeOrigin() === cloudOrigin(), word: () => account()?.power?.() ?? null,
+      verifiedAt: () => account()?.state()?.verifiedAt ?? null, refresh: () => account()?.refresh?.() }),
     /** The origin of the place the window shows (a team's Cloud, or My Cloud), else null. */
     placeOrigin,
     /** Home as last worked out. */
@@ -990,7 +991,7 @@ export function installHomeWindowIpc({ ipcMain, homeWindow, cloudPage, repairLoc
     throw new Error("home:repair is only available in this app's window");
   });
   ipcMain.handle("home:operation", from("home:operation", (event) => homeWindow.homePage(event), () => homeWindow.operation()));
-  ipcMain.handle("home:power", from("home:power", (event) => homeWindow.homePage(event), async () => ({ asleep: await homeWindow.sleeping() })));
+  ipcMain.handle("home:power", from("home:power", (event) => homeWindow.homePage(event), async (recent) => ({ asleep: await homeWindow.sleeping(recent === true) })));
   ipcMain.on("home:page", (event) => { try { event.returnValue = homeWindow.homePage(event); } catch { event.returnValue = false; } });
   ipcMain.on("home:updating", (event) => { try { event.returnValue = homeWindow.updating(event); } catch { event.returnValue = false; } });
 }

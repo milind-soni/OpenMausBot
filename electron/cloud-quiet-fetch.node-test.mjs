@@ -503,14 +503,18 @@ test("My Cloud's page asks the window whether My Cloud sleeps: a confirmed word,
   s.verifiedAt = c.now - 60_000;
   s.read.refresh = async () => { s.reads++; s.word = asleep; s.verifiedAt = c.now; };
   const reads = s.reads;
+  // The page is answered at most once per 15 s (home-page-power.mjs): each question here comes after that.
+  c.now += 15_000;
+  s.verifiedAt = c.now - 60_000;
   assert.equal(await w.home.sleeping(), true);
   assert.equal(s.reads, reads + 1);
+  assert.deepEqual(s.sent, [], "asking reaches nothing but the Admin");
   // Awake for real.
   s.read.refresh = read;
   s.wake();
   await s.read.refresh();
+  c.now += 15_000;
   assert.equal(await w.home.sleeping(), false);
-  assert.deepEqual(s.sent, [], "asking reaches nothing but the Admin");
 });
 
 test("a press whose session read lands while its wake is still under way shares that wake: one press, one wake", async () => {
