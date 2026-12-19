@@ -473,7 +473,9 @@ function commandIndex(words: string[], unread: () => void): number {
     if (prefix.loneDash && words[index] === "-") index++;
     if (prefix.assigns) while (index < words.length && words[index].includes("=")) index++;
     index += prefix.operands ?? 0;
-    if (prefix.priority && /^\d+$/.test(words[index] ?? "")) index++;
+    // Older util-linux reads `+0` as a priority too, and `--` may follow it.
+    if (prefix.priority && /^\+?\d+$/.test(words[index] ?? "")) index++;
+    if (prefix.priority && words[index] === "--") index++;
   }
   return -1;
 }
