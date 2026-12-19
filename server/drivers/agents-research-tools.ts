@@ -33,7 +33,7 @@ export async function callResearchTool(name: string, args: Json, context: ToolCa
   const { ok, body } = await context.client.apiResponse(`/api/internal/${RESEARCH_ROUTES[member]}`, { method: "POST", body: JSON.stringify(input) });
   if (!ok) return { text: String(body.error ?? "Research failed. Try again shortly."), isError: true };
   const source = name === "x_search" || member.startsWith("x_") ? "X (Twitter)" : "an external research API";
-  return { text: recordsText(source, JSON.stringify(body)) };
+  return { text: recordsText(source, JSON.stringify(body), Infinity) };
 }
 
 export const RESEARCH_TOOL_DEFINITIONS = [
