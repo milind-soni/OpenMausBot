@@ -39,7 +39,7 @@ vi.mock("@/components/EngineLibrary", () => ({ engineReady: (instance: { snapsho
 import { AppNotices } from "./AppNotices";
 import { Select } from "./Select";
 import { TwoPlacesCard } from "./TwoPlacesCard";
-import { ADPLUG_CARD_NOTICE, CLOUD_INTRO, CLOUD_OFFER_NOTICE, EARLIER_WHATS_NEW_NOTICE, GROK_MOVE_NOTICE, launchNotice, localDay, MODELGO_CARD_NOTICE, MODELGO_OFFER_NOTICE, OLDER_WHATS_NEW_NOTICE, PREVIOUS_WHATS_NEW_NOTICE, PRODUCT_HUNT_NOTICE, PRODUCT_HUNT_UNTIL, PRODUCT_HUNT_URL, STAR_NOTICE, TEAMS_NOTICE, WHATS_NEW_NOTICE, TEAM_NEWS_NOTICE } from "@/lib/notices";
+import { ADPLUG_CARD_NOTICE, HINDSIGHT_CARD_NOTICE, CLOUD_INTRO, CLOUD_OFFER_NOTICE, EARLIER_WHATS_NEW_NOTICE, GROK_MOVE_NOTICE, launchNotice, localDay, MODELGO_CARD_NOTICE, MODELGO_OFFER_NOTICE, OLDER_WHATS_NEW_NOTICE, PREVIOUS_WHATS_NEW_NOTICE, PRODUCT_HUNT_NOTICE, PRODUCT_HUNT_UNTIL, PRODUCT_HUNT_URL, STAR_NOTICE, TEAMS_NOTICE, WHATS_NEW_NOTICE, TEAM_NEWS_NOTICE } from "@/lib/notices";
 import { track } from "@/lib/analytics";
 import { takeServerSetup } from "@/lib/server-setup-request";
 import { ADVANCED_MODE_KEY, setAdvancedMode } from "@/lib/interface-mode";
@@ -2245,6 +2245,66 @@ describe("AdPlug's partner card, once for everyone after the update", () => {
     const welcome = vi.mocked(api).mock.calls.filter(([path]) => path === "/api/me/welcome").map(([, init]) => JSON.parse(String((init as RequestInit).body)));
     expect(welcome).toEqual([{ hints: [ADPLUG_CARD_NOTICE] }]);
     expect(await relaunch()).not.toContain(TITLE);
+  });
+});
+
+describe("Hindsight's memory card, once for an admin who has not turned it on", () => {
+  const TITLE = "Give your bots long-term memory", CARD = 'data-notice="hindsight-offer"';
+  const events = () => vi.mocked(track).mock.calls.filter(([name]) => name === "hindsight_offer").map(([, props]) => props);
+  const gone = async () => {
+    expect(render()).toBe("");
+    expect(storage.get(HINDSIGHT_CARD_NOTICE)).toBe("1"); expect(hints()).toContain(HINDSIGHT_CARD_NOTICE); expect(desk.saved?.seen).toContain(HINDSIGHT_CARD_NOTICE);
+    expect(await relaunch(), "a later launch").not.toContain(TITLE);
+  };
+  beforeEach(() => { storage.delete(HINDSIGHT_CARD_NOTICE); f.state.config.hindsight = { enabled: false, configured: false }; });
+
+  it("shows once: the logo, the line, Partner, Set up and Not now", async () => {
+    const shown = await launch();
+    for (const text of [TITLE, "Hindsight, our partner,", "Partner", "Set up", "Not now"]) expect(shown).toContain(text);
+    expect(shown).toContain(CARD); expect(shown).toMatch(/<img[^>]+logo/);
+    expect(launchNotice()).toBe(HINDSIGHT_CARD_NOTICE);
+    expect(events()).toEqual([{ action: "shown" }]);
+  });
+
+  it("Set up opens Settings at External memory, and ends it for good", async () => {
+    await launch(); press("Set up"); await flush();
+    expect(f.dispatch).toHaveBeenCalledWith({ type: "toggleAppSettings", open: true, section: "externalMemory" });
+    expect(events().at(-1)).toEqual({ action: "set_up" });
+    await gone();
+  });
+
+  it("Not now ends it for good", async () => {
+    await launch(); press("Not now"); await flush();
+    expect(events().at(-1)).toEqual({ action: "not_now" });
+    await gone();
+  });
+
+  it("never before an AI is ready, once Hindsight is on, where the server offers none, to someone who can't save, or with promotional messages off", async () => {
+    const instances = f.state.instances;
+    f.state.instances = [];
+    expect(await launch(), "no AI ready").not.toContain(TITLE);
+    f.state.instances = instances;
+    f.state.config.hindsight = { enabled: true, configured: false };
+    expect(await relaunch(), "already on").not.toContain(TITLE);
+    delete f.state.config.hindsight;
+    expect(await relaunch(), "a Team Cloud").not.toContain(TITLE);
+    f.state.config.hindsight = { enabled: false, configured: false };
+    viewer = { ...LOCAL_VIEWER, canSave: false };
+    expect(await relaunch(), "a member").not.toContain(TITLE);
+    viewer = LOCAL_VIEWER;
+    f.state.config.features = { promotions: false };
+    expect(await relaunch(), "promotional messages off").not.toContain(TITLE);
+    delete f.state.config.features;
+    expect(await relaunch()).toContain(TITLE);
+  });
+
+  it("one partner card a launch: with AdPlug's due too, AdPlug takes this launch and Hindsight the next", async () => {
+    storage.delete(ADPLUG_CARD_NOTICE);
+    const first = await launch();
+    expect(first).toContain('data-notice="adplug-offer"'); expect(first).not.toContain(CARD);
+    press("Not now"); await flush();
+    expect(render(), "no second card in its launch").toBe("");
+    expect(await relaunch()).toContain(CARD);
   });
 });
 

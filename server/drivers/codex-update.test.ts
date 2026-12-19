@@ -66,10 +66,19 @@ it("updates the app's own npm copy in the app's folder, not npm's global copy th
 });
 
 it("quotes the app's folder and package for the shell that runs the copied command", () => {
-  expect(codexAppCopyUpdateCommand("0.172.0", "C:\\Users\\O'Neil\\AppData\\Roaming\\OpenMausBot\\tools\\npm", "win32")).toBe(
-    "npm install -g --prefix 'C:\\Users\\O''Neil\\AppData\\Roaming\\OpenMausBot\\tools\\npm' --loglevel=error --include=optional '--allow-scripts=@openai/codex' '@openai/codex@0.172.0'",
+  expect(codexAppCopyUpdateCommand("0.172.0", "C:\\Users\\O'Neil Smith\\AppData\\Roaming\\OpenMausBot\\tools\\npm", "win32")).toBe(
+    "npm.cmd install -g --prefix \"C:\\Users\\O'Neil Smith\\AppData\\Roaming\\OpenMausBot\\tools\\npm\" --loglevel=error --include=optional \"--allow-scripts=@openai/codex\" \"@openai/codex@0.172.0\"",
   );
+  expect(codexAppCopyUpdateCommand("0.172.0", "C:\\$data\\O'Neil", "win32")).toContain("npm.cmd install -g --prefix 'C:\\$data\\O''Neil'");
   expect(codexAppCopyUpdateCommand("0.172.0", "/home/o'neil/My Data/tools/npm", "linux")).toBe(
     "npm install -g --prefix '/home/o'\\''neil/My Data/tools/npm' --loglevel=error --include=optional '--allow-scripts=@openai/codex' '@openai/codex@0.172.0'",
   );
+});
+
+it("quotes low double quotes in Windows Codex install paths as PowerShell literals", () => {
+  expect(codexAppCopyUpdateCommand("0.172.0", "C:\\Data„Files", "win32")).toContain("--prefix 'C:\\Data„Files'");
+});
+
+it("preserves smart single quotes in Windows PowerShell literal paths", () => {
+  expect(codexAppCopyUpdateCommand("0.172.0", "C:\\$data\\a‘b’c‚d‛e", "win32")).toContain("--prefix 'C:\\$data\\a‘‘b’’c‚‚d‛‛e'");
 });

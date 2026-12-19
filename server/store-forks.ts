@@ -59,6 +59,7 @@ export function createBotFork(bot: BotRecord, source: TaskRecord, path: Message[
   task.alwaysAllow = structuredClone(approval.alwaysAllow);
   task.outside = source.outside;
   task.botApi = source.botApi;
+  if (source.botApiPlatform) task.botApiPlatform = true;
   if (source.botApiAsOwner) task.botApiAsOwner = true;
   if (source.surface && source.surfaceSource !== "auto") {
     task.surface = source.surface;
