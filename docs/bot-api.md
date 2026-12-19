@@ -57,7 +57,29 @@ Answers:
   is at its limit of conversations at once, or 50 API calls are being answered,
   `413` body over 256 KB, `415` not JSON, `429` more than ten calls in a minute for
   this key, `502` the bot could not answer (the reason is on the card, not in the
-  response).
+  response). If a turn stalls on a thread opened with a key acting as the owner,
+  the `502` includes `thread` while the original key still acts as the owner.
+  A teammate may still be working. Save the `X-Bot-Api-Request` header and check
+  `GET …/messages?thread=<id>&request_id=<header value>` with the same key.
+  Use the response only if it echoes that header. If either header is missing,
+  check the original work in the app before sending anything again.
+  While the thread waits for a teammate, a status check returns `202` and another
+  message to that thread returns `409`. If the resumed work fails, the status
+  check returns `502`. A remote teammate saves the thread from a stalled request
+  and checks it without sending the work again.
+
+### Reading a particular reply
+
+Save the `X-Bot-Api-Request` response header with the thread ID from the POST.
+For a delayed reply, use `GET …/messages?thread=<id>&request_id=<header value>`
+with the same key. Include both parameters when downloading a reply attachment.
+Check that the response echoes the same header before using the reply. A read
+without `request_id` follows the latest API message in the conversation.
+
+The thread retains up to 64 request references. An unknown reference returns
+`404`. Failed, cancelled or expired work returns `502`. Pending work returns
+`202`. A remote teammate that cannot verify a delayed reply stops without
+resending the work. Older servers can still return immediate replies.
 
 ## What a call may do
 
