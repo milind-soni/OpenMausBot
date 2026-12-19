@@ -20,7 +20,7 @@ async function put(from: { auth: RequestAuth; headers: Record<string, string> },
   return replies[0];
 }
 
-const SENTENCE = "From a phone, only API keys, your profile photo, About me, privacy, optional features and the image and video models can be changed. Change other settings on your computer.";
+const SENTENCE = "From a phone, only API keys, your profile photo, About me, privacy, Hindsight, optional features and the image and video models can be changed. Change other settings on your computer.";
 
 describe.each([["through the desktop app", viaDesktop], ["through the standalone companion", standalone]])("config writes from a paired phone %s", (_name, phone) => {
   it.each<Record<string, unknown>>([

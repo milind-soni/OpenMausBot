@@ -665,6 +665,7 @@
   "approval.action.alwaysAllow": "Luôn cho phép",
   "approval.action.alwaysAllowForBot": "Luôn cho phép bot này",
   "approval.alwaysFile": "Nếu bạn luôn cho phép {tool}, bot này cũng có thể lấy liên kết công khai đến các tệp khác.",
+  "approval.fileOnce": "Bất kỳ ai có liên kết đều mở được tệp. Chỉ có thể ghi nhớ yêu cầu dùng một công cụ tải xuống trong cuộc trò chuyện cá nhân ngoài quy trình tự động.",
   "approval.alwaysCode": "Nếu bạn luôn cho phép {tool}, bot này cũng có thể chạy mã khác có khả năng thay đổi ứng dụng của bạn.",
   "approval.action.allowSession": "Cho phép trong phiên này",
   "approval.action.alwaysAllowSessionHint": "Nhà cung cấp sẽ ngừng hỏi về hành động này cho đến khi phiên kết thúc",

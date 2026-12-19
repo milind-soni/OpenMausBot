@@ -1334,6 +1334,7 @@
   "approval.action.alwaysAllow": "Toujours autoriser",
   "approval.action.alwaysAllowForBot": "Toujours autoriser pour ce bot",
   "approval.alwaysFile": "Autoriser toujours {tool} permet aussi à ce bot d’obtenir des liens publics vers d’autres fichiers.",
+  "approval.fileOnce": "Toute personne ayant le lien peut ouvrir le fichier. Seules les demandes utilisant un seul outil de téléchargement dans une discussion personnelle hors routine peuvent être mémorisées.",
   "approval.alwaysCode": "Autoriser toujours {tool} permet aussi à ce bot d’exécuter d’autres codes pouvant modifier vos applis.",
   "approval.action.update": "Mettre à jour",
   "approval.action.enable": "Activer",
