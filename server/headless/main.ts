@@ -163,7 +163,7 @@ openmausbot platform disable BOT --tenant TENANT
   provision makes bot BOT (an id of 8 to 128 letters, digits, - or _) for admins only, with no computer, apps or MCP
   servers, and installs it for TENANT; if the installation is refused, the bot is removed again. install does the same
   for a bot you already have. rotate issues new keys and ends the old ones; recover issues them after a restore.
-  The keys (key, workerKey, monitorKey, endpoint) go to FILE, only you can read it, or to standard output when that is
+  The keys (key, workerKey, monitorKey, endpoint) go to FILE, which only you can read, or to standard output when that is
   a file or a pipe; never to a terminal, and never in --json. disable ends the installation and deletes its platform history.`,
   "platform install": "openmausbot platform install BOT --tenant TENANT [--out FILE [--force]]\n  Install a bot you already have for TENANT (see help platform provision).",
   "platform rotate": "openmausbot platform rotate BOT --tenant TENANT [--out FILE [--force]]\n  New keys for an installation; the old ones stop working (see help platform provision).",
