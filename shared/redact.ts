@@ -1,3 +1,5 @@
+import type { MaskedScrubber, MaskedScrubberSource } from "./vault.ts";
+
 // Keeping secrets out of text that crosses a trust boundary: the native
 // protocol log, tool titles, activity chips. The log keeps the shape (the
 // name, the length) and loses the values.
@@ -247,12 +249,21 @@ const URL_USERINFO = /([a-z][a-z0-9+.-]{0,31}:\/\/[^\s/:@'"]+:)([^\s/@'"«»]+)(
 /** What a held secret becomes wherever it would have appeared. */
 export const HELD_SECRET_MASK = "••••••";
 
-const heldSecretScrubbers = new Set<(text: string, botId?: string) => string>();
+type HeldSecretScrubber = (text: string, botId?: string) => string;
+const heldSecretScrubbers = new Set<HeldSecretScrubber>();
+const heldSecretDescriptions = new Map<HeldSecretScrubber, { source: MaskedScrubberSource; count(): number }>();
 
-/** Register a scrubber for held secret values; returns its removal. */
-export function addHeldSecretScrubber(scrub: (text: string, botId?: string) => string): () => void {
+/** Register a scrubber for held secret values; returns its removal. `describe` lists it, by source and count, in the
+ * Vault's masked listing. */
+export function addHeldSecretScrubber(scrub: HeldSecretScrubber, describe?: { source: MaskedScrubberSource; count(): number }): () => void {
   heldSecretScrubbers.add(scrub);
-  return () => { heldSecretScrubbers.delete(scrub); };
+  if (describe) heldSecretDescriptions.set(scrub, describe);
+  return () => { heldSecretScrubbers.delete(scrub); heldSecretDescriptions.delete(scrub); };
+}
+
+/** Each described scrubber that masks something now, with how many values: never the values. */
+export function heldSecretSources(): MaskedScrubber[] {
+  return [...heldSecretDescriptions.values()].map(({ source, count }) => ({ source, count: count() })).filter((row) => row.count > 0);
 }
 
 let heldSecretMates: (botId: string) => readonly string[] = () => [];

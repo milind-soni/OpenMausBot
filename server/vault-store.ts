@@ -62,9 +62,19 @@ const diskSecretSchema = z.object({
   source: z.enum(["card", "settings"]),
   bots: botsSchema,
   refOnly: z.literal(true).optional(),
+  /** Only `false` is written: absent means the held-secret scrubber masks the value. */
+  masked: z.boolean().optional(),
   createdAt: z.number(),
   updatedAt: z.number(),
   lastUsedAt: z.number().optional(),
+});
+
+const maskedWordSchema = z.object({
+  id: z.string().min(1),
+  value: z.string().min(1),
+  bots: botsSchema,
+  createdAt: z.number(),
+  label: z.string().max(VAULT_SECRET_NAME_MAX).optional(),
 });
 
 // The previous release parses this file with a non-strict object, so it reads its logins and skips `secrets`.
@@ -87,6 +97,8 @@ const fileSchema = z.object({
   /** A pasted GitHub token per sign-in (`owner`, or a Team Cloud member's person key): server-side git and GitHub calls
    * only (server/github/sign-in.ts), never a bot's, never listed with the saved secrets. */
   github: z.record(z.string(), z.object({ token: z.string().min(1), login: z.string(), savedAt: z.number() })).optional(),
+  /** Words the owner added for the held-secret scrubber to mask, for the bots named. */
+  maskedWords: z.array(maskedWordSchema).optional(),
 });
 
 const memberSecretsSchema = z.object({
@@ -103,6 +115,27 @@ type StoreFile = Omit<DiskFile, "logins" | "secrets"> & { logins: StoredLogin[];
 /** One saved secret with its value. Server-only: no route returns this. `person`: a Team Cloud member's own, typed
  * into a card in their private chat; absent: the team's (every secret off a Team Cloud). */
 export type StoredSecret = z.infer<typeof diskSecretSchema> & { person?: string };
+type StoredMaskedWord = z.infer<typeof maskedWordSchema>;
+
+export interface NewMaskedWord {
+  value: string;
+  bots: LoginBots;
+  label?: string;
+}
+
+/** A custom masked word without its value. */
+export interface MaskedWordSummary {
+  id: string;
+  bots: LoginBots;
+  createdAt: number;
+  length: number;
+  label?: string;
+}
+
+export type MaskedEntrySource = "vault-secret" | "login-password" | "totp" | "github-token" | "onepassword" | "bitwarden" | "custom";
+
+/** One value the held-secret scrubber masks, never with the value. `length` counts UTF-16 units, as the scrubber does. */
+export type MaskedEntry = { id: string; source: MaskedEntrySource; name: string; bots: LoginBots; length: number; removable: boolean };
 
 /** Who reads the Vault: `person`'s own secrets, and the team's when `team`. */
 export interface VaultReader {
@@ -183,6 +216,58 @@ function sameBots(a: LoginBots, b: LoginBots): boolean {
 function sameAccount(login: StoredLogin, input: NewLogin): boolean {
   if (login.username.toLowerCase() !== input.username.toLowerCase() || login.site !== input.site) return false;
   return (!login.exactHost && !input.exactHost) || login.hosts.some((host) => input.hosts.includes(host));
+}
+
+function checkMaskedWordValue(value: string): void {
+  if (value.length < MIN_SECRET) throw new RangeError(`A masked word needs at least ${MIN_SECRET} characters.`);
+  checkNewSecretValue(value);
+}
+
+function summarizeMaskedWord({ id, bots, createdAt, value, label }: StoredMaskedWord): MaskedWordSummary {
+  return { id, bots, createdAt, length: value.length, ...(label === undefined ? {} : { label }) };
+}
+
+// One predicate for the scrubber and its list, so the two never disagree about a saved secret.
+function secretMaskedFor(secret: StoredSecret, botId: string | undefined): boolean {
+  return secret.masked !== false && visibleTo(secret.bots, botId);
+}
+
+function lockedEntry(id: string, source: MaskedEntrySource, name: string, value: string): MaskedEntry {
+  return { id, source, name, bots: "all", length: value.length, removable: false };
+}
+
+function githubEntries(github: StoreFile["github"], reader: VaultReader): MaskedEntry[] {
+  return Object.entries(github ?? {}).filter(([audience]) => audience === "owner" ? reader.team : audience === reader.person)
+    .map(([audience, saved]) => lockedEntry(`github-token:${audience}`, "github-token", "GitHub sign-in token", saved.token));
+}
+
+function loginEntries(logins: StoredLogin[], botId: string | undefined): MaskedEntry[] {
+  return logins.filter((login) => visibleTo(login.bots, botId)).flatMap((login): MaskedEntry[] => {
+    const shared = { name: `${login.site} (${login.username})`, bots: login.bots, removable: false };
+    return [
+      { id: login.id, source: "login-password", length: login.password.length, ...shared },
+      ...(login.totp ? [{ id: `totp:${login.id}`, source: "totp" as const, length: login.totp.secret.length, ...shared }] : []),
+    ];
+  });
+}
+
+function providerEntries({ onePassword, bitwarden, bitwardenSecrets }: Pick<StoreFile, "onePassword" | "bitwarden" | "bitwardenSecrets">): MaskedEntry[] {
+  return [
+    ...(onePassword ? [lockedEntry("onepassword:token", "onepassword", "1Password service account token", onePassword.token)] : []),
+    ...(bitwarden ? [
+      lockedEntry("bitwarden:client-secret", "bitwarden", "Bitwarden API client secret", bitwarden.clientSecret),
+      lockedEntry("bitwarden:password", "bitwarden", "Bitwarden master password", bitwarden.password),
+    ] : []),
+    ...(bitwardenSecrets ? [lockedEntry("bitwarden-secrets:access-token", "bitwarden", "Bitwarden Secrets Manager access token", bitwardenSecrets.accessToken)] : []),
+  ];
+}
+
+function secretEntry(secret: StoredSecret): MaskedEntry {
+  return { id: secret.id, source: "vault-secret", name: secret.name, bots: secret.bots, length: secret.value.length, removable: true };
+}
+
+function wordEntry(word: StoredMaskedWord): MaskedEntry {
+  return { id: word.id, source: "custom", name: word.label ?? "Custom word", bots: word.bots, length: word.value.length, removable: true };
 }
 
 export class VaultStore {
@@ -453,6 +538,17 @@ export class VaultStore {
     return summarizeSecret(next);
   }
 
+  /** `false` keeps the value out of the scrubber; it stays a saved secret, and when it was saved stays as it was. */
+  setSecretMasked(id: string, masked: boolean): VaultSecret | null {
+    const data = this.read();
+    const current = data.secrets?.find((secret) => secret.id === id);
+    if (!data.secrets || !current) return null;
+    const { masked: _previous, ...rest } = current;
+    const next: StoredSecret = masked ? rest : { ...rest, masked: false };
+    this.write({ ...data, secrets: data.secrets.map((secret) => secret.id === id ? next : secret) });
+    return summarizeSecret(next);
+  }
+
   removeSecret(id: string): boolean {
     const data = this.read();
     if (!data.secrets?.some((secret) => secret.id === id)) return false;
@@ -587,8 +683,46 @@ export class VaultStore {
     this.write(Object.keys(next).length ? { ...rest, github: next } : rest);
   }
 
-  /** The values that may appear in `botId`'s text: its scoped logins and secrets, plus the account-wide provider
-   * credentials. Without a bot id, every saved value. */
+  addMaskedWord(input: NewMaskedWord): MaskedWordSummary {
+    checkMaskedWordValue(input.value);
+    const data = this.read();
+    const word: StoredMaskedWord = { id: randomUUID(), value: input.value, bots: input.bots, createdAt: this.now(), ...(input.label === undefined ? {} : { label: input.label }) };
+    this.write({ ...data, maskedWords: [...data.maskedWords ?? [], word] });
+    return summarizeMaskedWord(word);
+  }
+
+  removeMaskedWord(id: string): boolean {
+    const data = this.read();
+    if (!data.maskedWords?.some((word) => word.id === id)) return false;
+    const kept = data.maskedWords.filter((word) => word.id !== id);
+    const { maskedWords: _previous, ...rest } = data;
+    this.write(kept.length ? { ...rest, maskedWords: kept } : rest);
+    return true;
+  }
+
+  listMaskedWords(): MaskedWordSummary[] {
+    return (this.read().maskedWords ?? []).map(summarizeMaskedWord).sort((a, b) => a.createdAt - b.createdAt);
+  }
+
+  /** Security: a custom word's value, for the owner to reveal; only an admin-only route may answer with it. */
+  maskedWordValue(id: string): string | null {
+    return this.read().maskedWords?.find((word) => word.id === id)?.value ?? null;
+  }
+
+  /** What secretValuesFor(botId) masks that `reader` may know of, one row per value and never the value. */
+  maskedEntries(botId: string | undefined, reader: VaultReader): MaskedEntry[] {
+    const data = this.read();
+    return [
+      ...githubEntries(data.github, reader),
+      ...(reader.team ? loginEntries(data.logins, botId) : []),
+      ...(reader.team ? providerEntries(data) : []),
+      ...(data.secrets ?? []).filter((secret) => secretMaskedFor(secret, botId) && secretReadable(secret, reader)).map(secretEntry),
+      ...(reader.team ? (data.maskedWords ?? []).filter((word) => visibleTo(word.bots, botId)).map(wordEntry) : []),
+    ];
+  }
+
+  /** The values that may appear in `botId`'s text: its scoped logins, secrets and custom words, plus the account-wide
+   * provider credentials. Without a bot id, every saved value. */
   secretValuesFor(botId?: string): string[] {
     const data = this.read();
     return [
@@ -597,7 +731,8 @@ export class VaultStore {
       ...(data.onePassword ? [data.onePassword.token] : []),
       ...(data.bitwarden ? [data.bitwarden.clientSecret, data.bitwarden.password] : []),
       ...(data.bitwardenSecrets ? [data.bitwardenSecrets.accessToken] : []),
-      ...(data.secrets ?? []).filter((secret) => visibleTo(secret.bots, botId)).map((secret) => secret.value),
+      ...(data.secrets ?? []).filter((secret) => secretMaskedFor(secret, botId)).map((secret) => secret.value),
+      ...(data.maskedWords ?? []).filter((word) => visibleTo(word.bots, botId)).map((word) => word.value),
     ];
   }
 

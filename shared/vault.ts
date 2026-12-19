@@ -23,6 +23,14 @@ export interface VaultSecret {
   lastUsedAt?: number;
 }
 
+export type MaskedScrubberSource = "email" | "icloud" | "telegram" | "boat";
+
+/** A scrubber the server runs for a sign-in it holds, shown read-only: how many values it masks, never which. */
+export interface MaskedScrubber {
+  source: MaskedScrubberSource;
+  count: number;
+}
+
 export const VAULT_SECRET_NAME_MAX = CUSTOM_SECRET_LABEL_MAX;
 export const SECRET_VALUE_MAX_BYTES = 4_096;
 

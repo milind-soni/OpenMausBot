@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 
 import { holdsCredential } from "../shared/redact.ts";
-import { addHeldSecretScrubber, HELD_SECRET_MASK, redactSecrets, scrubHeldSecrets, setHeldSecretMates } from "./redact.ts";
+import { addHeldSecretScrubber, HELD_SECRET_MASK, heldSecretSources, redactSecrets, scrubHeldSecrets, setHeldSecretMates } from "./redact.ts";
 import { baseBotId } from "./audience.ts";
 import { HeldSecrets } from "./vault-store.ts";
 
@@ -363,6 +363,29 @@ describe("scrubHeldSecrets", () => {
       removeMates();
       removeScrubber();
     }
+  });
+});
+
+describe("heldSecretSources", () => {
+  it("lists each described scrubber with its live count, never an empty or undescribed one", () => {
+    const held = ["mock-mail-pass-1", "mock-mail-pass-2"];
+    let tokens = 0;
+    const removeEmail = addHeldSecretScrubber((text) => text, { source: "email", count: () => held.length });
+    const removeTelegram = addHeldSecretScrubber((text) => text, { source: "telegram", count: () => tokens });
+    const removeBare = addHeldSecretScrubber((text) => text);
+    try {
+      expect(heldSecretSources()).toEqual([{ source: "email", count: 2 }]);
+      held.pop();
+      tokens = 1;
+      expect(heldSecretSources()).toEqual([{ source: "email", count: 1 }, { source: "telegram", count: 1 }]);
+      removeEmail();
+      expect(heldSecretSources()).toEqual([{ source: "telegram", count: 1 }]);
+    } finally {
+      removeEmail();
+      removeTelegram();
+      removeBare();
+    }
+    expect(heldSecretSources()).toEqual([]);
   });
 });
 
