@@ -146,6 +146,78 @@ only to the canonical release. It is not a desktop updater artifact; the
 mirror checks permit that one extra file while still verifying the complete,
 byte-identical desktop asset set.
 
+## SDK package on npm
+
+`@mausbot/sdk` (`packages/mausbot-sdk`) is released on its own, separately from
+the app. Push a tag `mausbot-sdk-v<version>` whose version equals
+`packages/mausbot-sdk/package.json`'s, and
+`.github/workflows/mausbot-sdk.yml` builds it, runs the platform tests,
+installs the packed tarball in an empty project, and publishes that tarball
+with `npm publish --access public --provenance`. A version with a hyphen
+(`0.2.0-rc.4`) gets the dist-tag `next`; a plain version gets `latest`. A
+version npm already has stops the run before anything is sent. Run the
+workflow by hand for a dry run; it publishes from a manual run only on a
+`mausbot-sdk-v*` tag with "dry run" unticked. It does not create a GitHub
+release: the `mausbot-sdk-v0.2.0-rc.1` to `rc.3` prereleases, with their
+tarballs, were made by hand.
+
+Until a plain version is out, clients install the newest prerelease with
+`npm install @mausbot/sdk@next`. A bare `npm install @mausbot/sdk` follows
+`latest`, which this workflow moves only for a plain version.
+
+The workflow holds no npm token. npm trusts it through GitHub's OIDC token
+([trusted publishing](https://docs.npmjs.com/trusted-publishers)), which needs
+this one-time setup by an owner on npmjs.com:
+
+1. **Account.** Sign in to npmjs.com with the account that will own the
+   package, with two-factor authentication on.
+2. **Organisation.** Profile picture → **Add an Organization** → name
+   `mausbot` → the free **Unlimited public packages** plan → **Create**. The
+   organisation's name is the package scope
+   ([docs](https://docs.npmjs.com/creating-an-organization)).
+3. **First publish, by hand.** npm can only trust a workflow for a package
+   that already exists: "The package you're configuring must already exist on
+   the npm registry" ([npm trust](https://docs.npmjs.com/cli/v11/commands/npm-trust)).
+   The trusted-publishers page itself says nothing either way, and its setup
+   lives in the package's own settings. So publish the version that is already
+   released on GitHub, from your own machine, once:
+
+   ```sh
+   mkdir sdk-first && cd sdk-first
+   gh release download mausbot-sdk-v0.2.0-rc.3 -R milind-soni/OpenMausBot \
+     -p mausbot-sdk-0.2.0-rc.3.tgz -p SHA256SUMS
+   shasum -a 256 -c SHA256SUMS
+   npm login
+   npm publish ./mausbot-sdk-0.2.0-rc.3.tgz --access public --tag next
+   npm dist-tag ls @mausbot/sdk
+   ```
+
+   npm 11 refuses a prerelease without `--tag`. This version has no
+   provenance (only a CI publish can have it), and the workflow can never
+   publish 0.2.0-rc.3 again. `npm dist-tag ls` shows where `latest` points
+   after a first publish under `next`.
+4. **Trust the workflow.** npmjs.com → **Packages** → `@mausbot/sdk` →
+   **Settings** → **Trusted publishing** → **GitHub Actions**: organization or
+   user `milind-soni`, repository `OpenMausBot`, workflow filename
+   `mausbot-sdk.yml`, environment empty. Every field is case-sensitive and npm
+   does not check them when you save. Under **Allowed actions** tick direct
+   **`npm publish`**: a configuration created since Sep 3, 2026 allows only
+   `npm stage publish` unless you do, and this workflow runs `npm publish`.
+   The same from a terminal with npm 11.15 or later:
+   `npm trust github @mausbot/sdk --file mausbot-sdk.yml --repo milind-soni/OpenMausBot --allow-publish`.
+5. **Publish once from CI within two days.** "A newly created trusted
+   publisher configuration must complete its first successful publish within 2
+   days"; after that it expires and can no longer be used or edited, so
+   delete it and add it again. Raise
+   `packages/mausbot-sdk/package.json` to the next version (`0.2.0-rc.4`),
+   merge, and push `mausbot-sdk-v0.2.0-rc.4` on that commit.
+6. **Then shut the token door.** Package → **Settings** → **Publishing
+   access** → **Require two-factor authentication and disallow tokens**. The
+   trusted publisher keeps working; tokens stop.
+
+A failed publish leaves nothing behind: rerun the workflow by hand on the same
+tag with "dry run" unticked.
+
 ## Why the gates exist
 
 Each verification step in `release.yml` maps to a real incident from the

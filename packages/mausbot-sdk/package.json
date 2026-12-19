@@ -6,7 +6,10 @@
   "license": "Apache-2.0",
   "engines": { "node": ">=22" },
   "repository": { "type": "git", "url": "git+https://github.com/milind-soni/OpenMausBot.git", "directory": "packages/mausbot-sdk" },
-  "exports": { ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" } },
+  "homepage": "https://github.com/milind-soni/OpenMausBot/tree/main/packages/mausbot-sdk#readme",
+  "bugs": { "url": "https://github.com/milind-soni/OpenMausBot/issues" },
+  "publishConfig": { "access": "public" },
+  "exports": { ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" }, "./package.json": "./package.json" },
   "types": "./dist/index.d.ts",
   "files": ["dist", "README.md", "LICENSE"],
   "scripts": { "build": "tsc -p tsconfig.json", "prepack": "npm run build" }
