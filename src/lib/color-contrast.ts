@@ -136,24 +136,39 @@ export function toneForSurface(hex: string, surface: string, min = 4.5): string 
   if (contrastRatio(hex, surface) >= min) return hex;
   const [h, s, l] = rgbToHsl(parseHex(hex));
   const towardLight = relativeLuminance(surface) < 0.35;
-  let lo = towardLight ? l : 0;
-  let hi = towardLight ? 1 : l;
-  let best = hex;
-  for (let step = 0; step < 28; step += 1) {
-    const mid = (lo + hi) / 2;
-    const candidate = toHex(hslToRgb(h, s, mid));
-    if (contrastRatio(candidate, surface) >= min) {
-      best = candidate;
-      if (towardLight) hi = mid;
-      else lo = mid;
-    } else if (towardLight) lo = mid;
-    else hi = mid;
-  }
-  if (contrastRatio(best, surface) >= min) return best;
-  let nudged = best;
+
+  const adjust = (startL: number, towardLight: number): string | null => {
+    let lo = towardLight ? startL : 0;
+    let hi = towardLight ? 1 : startL;
+    let best = toHex(hslToRgb(h, s, startL));
+    if (contrastRatio(best, surface) >= min) return best;
+    for (let step = 0; step < 28; step += 1) {
+      const mid = (lo + hi) / 2;
+      const candidate = toHex(hslToRgb(h, s, mid));
+      if (contrastRatio(candidate, surface) >= min) {
+        best = candidate;
+        if (towardLight) hi = mid;
+        else lo = mid;
+      } else if (towardLight) lo = mid;
+      else hi = mid;
+    }
+    if (contrastRatio(best, surface) >= min) return best;
+    return null;
+  };
+
+  const first = adjust(l, towardLight ? 1 : 0);
+  if (first) return first;
+  const fallback = adjust(towardLight ? 0 : 1, towardLight ? 0 : 1);
+  if (fallback) return fallback;
+
+  // Last resort: nudge from the original color toward white/black.
+  let nudged = hex;
   const toward = towardLight ? "#ffffff" : "#000000";
   for (let step = 0; step < 24 && contrastRatio(nudged, surface) < min; step += 1) {
     nudged = mixSrgb(toward, nudged, 0.08);
+  }
+  if (contrastRatio(nudged, surface) < min) {
+    throw new Error(`Cannot achieve ${min}:1 contrast for ${hex} on ${surface}`);
   }
   return nudged;
 }
