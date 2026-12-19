@@ -40,6 +40,7 @@ interface Entry {
    * per-bot mode, and per-bot mode shares one key between conversations pinned to different machines, so every
    * kind a hold has covered must ride with the hold. Absent for legacy holds and non-machine takes. */
   computers?: string[];
+  observedComputers?: Map<string, Set<string>>;
   expiry?: ReturnType<typeof setTimeout>;
 }
 
@@ -116,7 +117,13 @@ export class ComputerControl {
   /** The machine kinds recorded with this key's active hold, if any: `undefined` while unheld or unrecorded. */
   heldComputer(botId: string): string[] | undefined {
     const entry = this.entries.get(botId);
-    return entry?.heldSinceMs !== null && entry ? entry.computers : undefined;
+    if (entry?.heldSinceMs == null) return undefined;
+    if (!entry.observedComputers?.size) return entry.computers;
+    const kinds = new Set(entry.computers);
+    for (const observed of entry.observedComputers.values()) {
+      for (const kind of observed) kinds.add(kind);
+    }
+    return [...kinds];
   }
 
   /**
@@ -129,7 +136,12 @@ export class ComputerControl {
       const owned = entry.controlLeaseId === controlLeaseId;
       if (owned && options.armed) this.beat(botId, controlLeaseId);
       if (options.computer && !entry.computers?.includes(options.computer)) {
-        entry.computers = entry.computers ? [...entry.computers, options.computer] : [options.computer];
+        const observers = entry.observedComputers ??= new Map<string, Set<string>>();
+        const observed = observers.get(controlLeaseId);
+        // Bound client-supplied lease IDs. At capacity keep the machine protected until the owner hands back.
+        if (owned || (!observed && observers.size >= 64)) this.take(botId, options.computer);
+        else if (observed) observed.add(options.computer);
+        else observers.set(controlLeaseId, new Set([options.computer]));
       }
       return { snapshot: this.snapshot(botId), owned, acquired: false };
     }
@@ -174,6 +186,7 @@ export class ComputerControl {
   releaseLease(botId: string, controlLeaseId: string): ControlLeaseReleaseResult {
     const entry = this.entries.get(botId);
     if (!entry || entry.heldSinceMs === null || entry.controlLeaseId !== controlLeaseId) {
+      entry?.observedComputers?.delete(controlLeaseId);
       return { snapshot: this.snapshot(botId), released: false };
     }
     this.drop(botId, entry);
