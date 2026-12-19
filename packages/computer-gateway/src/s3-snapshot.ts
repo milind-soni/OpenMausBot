@@ -144,7 +144,6 @@ export const realArchiver: WorkspaceArchiver = {
     await extract({
       file: srcPath,
       cwd: workspace,
-      portable: true,
     });
   },
 };

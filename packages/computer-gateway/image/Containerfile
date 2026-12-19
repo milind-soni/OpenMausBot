@@ -5,19 +5,65 @@
 #     -t openmausbot/cua-computer-gateway .
 
 # ---- Build stage: produce a Node binary and shared library for the Cua image ----
-FROM node:24.15.0-bookworm-slim AS node-build
+FROM node:24.24.0-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS node-build
 # The Cua base image (Debian bookworm) is ABI-compatible with this glibc.
 RUN cp /usr/local/bin/node /opt/node
-WORKDIR /app
+WORKDIR /opt/gateway
 RUN corepack enable && corepack prepare pnpm@10.33.0 --activate
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-COPY packages/computer-gateway/package.json ./packages/computer-gateway/
-RUN pnpm install --frozen-lockfile --ignore-scripts --prod --filter @openmausbot/computer-gateway
+COPY packages/computer-gateway/package.json packages/computer-gateway/pnpm-lock.yaml ./
+RUN pnpm install --frozen-lockfile --ignore-scripts --prod
+
+FROM python:3.13.18-bookworm@sha256:fde2524821fe198b3faf538f9857a50f511601eca65d8a2fa1517dc0565aa25f AS python-build
+
+FROM ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f AS tigervnc-build
+RUN set -eux; \
+    apt-get update; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends curl ca-certificates; \
+    arch="$(dpkg --print-architecture)"; \
+    case "$arch" in \
+      amd64) tiger_sha='eafae4d6d8dfc3fd3d2a3e892bf9d3c707fc6a392a15c1876e03a03fcdb12881' ;; \
+      arm64) tiger_sha='7f83bcd7ad9219398cdb834d98bda30a21920a969289feff54b9acedfcf6102d' ;; \
+      *) echo "unsupported architecture: $arch" >&2; exit 1 ;; \
+    esac; \
+    mkdir -p /opt/packages; \
+    curl -fsSL "https://sourceforge.net/projects/tigervnc/files/stable/1.16.2/ubuntu-22.04LTS/$arch/tigervncserver_1.16.2-1ubuntu1_$arch.deb/download" -o /opt/packages/tigervncserver.deb; \
+    echo "$tiger_sha  /opt/packages/tigervncserver.deb" | sha256sum -c -; \
+    cd /opt/packages; \
+    apt-get download libjpeg8 libjpeg-turbo8; \
+    rm -rf /var/lib/apt/lists/*
 
 # ---- Cua base stage: driver, fonts, workspace, supervisor ----
 FROM docker.io/trycua/xfce-cua@sha256:274eb636f5cf3fc58f705916ee72b7a701270b3877369d08533a385c5325be9b AS cua-base
 USER root
 
+COPY --from=python-build /usr/local/bin/python3.13 /usr/local/bin/python3.13
+COPY --from=python-build /usr/local/lib/libpython3.13.so.1.0 /usr/local/lib/libpython3.13.so.1.0
+COPY --from=python-build /usr/local/lib/python3.13 /usr/local/lib/python3.13
+COPY --from=python-build /usr/local/include/python3.13 /usr/local/include/python3.13
+COPY --from=tigervnc-build /opt/packages /tmp/openmausbot-security-packages
+RUN set -eux; \
+    apt-get update; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends firefox-esr libbrotli1 libxcvt0; \
+    DEBIAN_FRONTEND=noninteractive apt-get upgrade -y; \
+    cp /usr/bin/tigervncserver /tmp/openmausbot-security-packages/vncserver-frontend; \
+    cp -a /usr/share/perl5/TigerVNC /tmp/openmausbot-security-packages/TigerVNC; \
+    DEBIAN_FRONTEND=noninteractive apt-get remove -y tigervnc-standalone-server tigervnc-tools tigervnc-common; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends /tmp/openmausbot-security-packages/libjpeg8_*.deb /tmp/openmausbot-security-packages/libjpeg-turbo8_*.deb /tmp/openmausbot-security-packages/tigervncserver.deb; \
+    install -m 0755 /tmp/openmausbot-security-packages/vncserver-frontend /usr/bin/vncserver; \
+    cp -a /tmp/openmausbot-security-packages/TigerVNC /usr/share/perl5/TigerVNC; \
+    sed -i 's/^version = 3\.13\..*/version = 3.13.18/' /opt/venv/pyvenv.cfg; \
+    test "$(python3 --version)" = 'Python 3.13.18'; \
+    test "$(/opt/venv/bin/python --version)" = 'Python 3.13.18'; \
+    rm -rf /usr/local/lib/python3.13/site-packages/pip /usr/local/lib/python3.13/site-packages/pip-*.dist-info; \
+    /opt/venv/bin/python -m pip install --no-cache-dir pip==26.3.1 setuptools==84.1.0 urllib3==2.8.0 msgpack==1.2.3; \
+    /opt/venv/bin/python -m pip check; \
+    firefox-esr --version; \
+    test "$(firefox-esr --version)" = 'Mozilla Firefox 153.9.0esr'; \
+    Xtigervnc -version 2>&1 | grep -F 'Xvnc TigerVNC 1.16.2'; \
+    test "$(dpkg-query -W -f='${Version}' libbrotli1)" = '1.0.9-2+deb12u1'; \
+    rm -rf /tmp/openmausbot-security-packages /var/lib/apt/lists/*
+
+# Ubuntu's TigerVNC 1.16 frontend accepts only a display; CUA passes the legacy options, so its Perl frontend drives the 1.16.2 server.
 # Cua Driver 0.37.0 — architecture-selected, SHA-256 verified, zero-byte OpenSSL guard.
 RUN set -eux; \
     arch="$(uname -m)"; \
@@ -145,13 +191,17 @@ RUN printf '%s\n' \
 # ---- Final stage: Cua base + Node + Gateway ----
 FROM cua-base
 
+ENV PYTHON_VERSION=3.13.18 \
+    PYTHON_SHA256=abb0102e6d4ae027509bcb82327d9dd85515b44a3ba8ad538cfc5e9847029f68
+
 # Copy Node binary from the build stage (Node 24 is statically linked)
 COPY --from=node-build /opt/node /usr/local/bin/node
+RUN test "$(node --version)" = 'v24.24.0' \
+    && dpkg --remove --force-depends nodejs libnode108 node-undici
 
 # Copy gateway source and production dependencies from the build context
 COPY packages/computer-gateway/src /opt/openmausbot/packages/computer-gateway/src
-COPY --from=node-build /app/node_modules /opt/openmausbot/node_modules
-COPY --from=node-build /app/packages/computer-gateway/node_modules /opt/openmausbot/packages/computer-gateway/node_modules
+COPY --from=node-build /opt/gateway/node_modules /opt/openmausbot/packages/computer-gateway/node_modules
 
 # Gateway startup script
 COPY packages/computer-gateway/image/start-computer-gateway.sh /usr/local/bin/start-openmausbot-computer-gateway.sh

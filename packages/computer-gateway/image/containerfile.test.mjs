@@ -154,8 +154,24 @@ describe("Containerfile pins match server/container-computer.ts", () => {
 });
 
 describe("Gateway additions", () => {
-  it("uses Node 24.15.0-bookworm-slim build stage", () => {
-    assert.ok(containerfile.includes("node:24.15.0-bookworm-slim"), "Containerfile must use Node 24.15.0-bookworm-slim");
+  it("uses the digest-pinned Node 24.24.0-bookworm-slim build stage", () => {
+    assert.ok(containerfile.includes("node:24.24.0-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202"), "Containerfile must use the reviewed Node 24.24.0 image");
+    assert.ok(containerfile.includes("test \"$(node --version)\" = 'v24.24.0'"), "final image must assert Node 24.24.0");
+  });
+
+  it("refreshes the CUA runtime security floors", () => {
+    assert.ok(containerfile.includes("python:3.13.18-bookworm@sha256:fde2524821fe198b3faf538f9857a50f511601eca65d8a2fa1517dc0565aa25f"));
+    assert.ok(containerfile.includes("test \"$(/opt/venv/bin/python --version)\" = 'Python 3.13.18'"));
+    assert.ok(containerfile.includes("test \"$(firefox-esr --version)\" = 'Mozilla Firefox 153.9.0esr'"));
+    assert.ok(containerfile.includes("Xtigervnc -version 2>&1 | grep -F 'Xvnc TigerVNC 1.16.2'"));
+    assert.ok(containerfile.includes("test \"$(dpkg-query -W -f='${Version}' libbrotli1)\" = '1.0.9-2+deb12u1'"));
+  });
+
+  it("uses SHA-256-verified TigerVNC packages for both gateway architectures", () => {
+    assert.ok(containerfile.includes("eafae4d6d8dfc3fd3d2a3e892bf9d3c707fc6a392a15c1876e03a03fcdb12881"));
+    assert.ok(containerfile.includes("7f83bcd7ad9219398cdb834d98bda30a21920a969289feff54b9acedfcf6102d"));
+    assert.ok(containerfile.includes("tigervncserver_1.16.2-1ubuntu1_$arch.deb"));
+    assert.ok(containerfile.includes("install -m 0755 /tmp/openmausbot-security-packages/vncserver-frontend /usr/bin/vncserver"), "CUA's argument-compatible vncserver frontend must remain available");
   });
 
   it("does NOT call the build stage 'static'", () => {
@@ -171,7 +187,7 @@ describe("Gateway additions", () => {
   });
 
   it("copies gateway source from packages/computer-gateway/src", () => {
-    assert.ok(containerfile.includes("COPY packages/computer-gateway/src /opt/openmausbot/computer-gateway/src"), "Containerfile must copy gateway source");
+    assert.ok(containerfile.includes("COPY packages/computer-gateway/src /opt/openmausbot/packages/computer-gateway/src"), "Containerfile must copy gateway source");
   });
 
   it("has start-computer-gateway.sh with node --experimental-strip-types", () => {
@@ -209,8 +225,10 @@ describe("Gateway additions", () => {
   it("installs locked production dependencies without copying server code", () => {
     assert.ok(!containerfile.includes("COPY server/"), "Containerfile must not COPY from server/");
     assert.ok(containerfile.includes("--frozen-lockfile"), "dependency install must use the lockfile");
-    assert.ok(containerfile.includes("--prod --filter @openmausbot/computer-gateway"), "only gateway production dependencies are installed");
-    assert.ok(containerfile.includes("/opt/openmausbot/packages/computer-gateway/node_modules"), "runtime includes gateway dependencies with workspace-relative links intact");
+    assert.ok(containerfile.includes("COPY packages/computer-gateway/package.json packages/computer-gateway/pnpm-lock.yaml ./"), "standalone gateway lockfile is installed");
+    assert.ok(containerfile.includes("--frozen-lockfile --ignore-scripts --prod"), "only gateway production dependencies are installed");
+    assert.ok(containerfile.includes("COPY --from=node-build /opt/gateway/node_modules /opt/openmausbot/packages/computer-gateway/node_modules"), "runtime includes only the isolated gateway dependency graph");
+    assert.ok(!containerfile.includes("/opt/openmausbot/node_modules"), "root application dependencies must not enter the gateway image");
   });
 });
 
