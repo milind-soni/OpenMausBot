@@ -12,6 +12,7 @@ import { callVoice } from "./live-call-voice";
 import { spokenReplyStream } from "./spoken-reply-stream";
 import { listenLiveFrames } from "./live-events";
 import { t } from "./i18n";
+import { chosenMicrophone, chosenMicrophoneMissing, microphoneAudio } from "./microphone";
 
 export type LiveMediaPhase = "idle" | "starting" | "live" | "ending" | "ended" | "failed";
 
@@ -213,8 +214,9 @@ export async function startLiveCall(target: { botId: string; threadId: string; p
   set({ ...IDLE, phase: "starting", ...where });
   startCall(target.botId);
   try {
+    if (target.provider === "fish" && chosenMicrophone()) throw new LiveUnsupportedError(t("voice.microphone.fishUnsupported"));
     if (target.provider === "fish" || target.provider === "gemini" || target.provider === "elevenlabs") return await startFishCall(target, mine);
-    const stream = await deps.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    const stream = await deps.getUserMedia({ audio: microphoneAudio() });
     if (mine !== generation) return void stream.getTracks().forEach((track) => track.stop());
     microphone = stream;
     for (const track of stream.getAudioTracks()) track.enabled = !state.muted;
@@ -289,6 +291,7 @@ export async function startLiveCall(target: { botId: string; threadId: string; p
     if (body?.needsKey) return set({ ...IDLE, needsKey: true, ...where });
     if (body?.activeCall) return set({ ...IDLE, phase: "failed", ...where, busyWith: body.activeCall, notice: busyText(body.activeCall) });
     const failed = { ...IDLE, phase: "failed" as const, ...where };
+    if (chosenMicrophoneMissing(error)) return set({ ...failed, notice: t("voice.microphone.missing"), action: "retry" });
     if (error instanceof DOMException && error.name === "NotFoundError") return set({ ...failed, notice: t("call.live.micMissing"), action: "retry" });
     if ((error instanceof DOMException && error.name === "NotAllowedError") || isFishMicDenied(error)) {
       const pageMic = await deps.pageMicrophone();

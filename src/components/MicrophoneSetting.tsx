@@ -1,0 +1,73 @@
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import { t } from "@/lib/i18n";
+import { chooseMicrophone, listMicrophones, useChosenMicrophone, type MicrophoneOption } from "@/lib/microphone";
+import { Select } from "./Select";
+import { SettingRow, SettingsLook } from "./SettingsPrimitives";
+
+/** The microphone page recordings on this computer listen through: calls and dictation. Starts at System default. */
+export function MicrophoneSetting() {
+  const chosen = useChosenMicrophone();
+  const [microphones, setMicrophones] = useState<MicrophoneOption[]>([]);
+  const [askingNames, setAskingNames] = useState(false);
+  const settings = useContext(SettingsLook);
+  const latest = useRef(0);
+  // Only the newest listing is shown: an older one that answers late could name a microphone since unplugged.
+  const refresh = useCallback(() => {
+    const ask = ++latest.current;
+    const show = (list: MicrophoneOption[]) => {
+      if (ask === latest.current) setMicrophones(list);
+    };
+    listMicrophones().then(show, () => show([]));
+  }, []);
+  useEffect(() => {
+    refresh();
+    const devices = globalThis.navigator?.mediaDevices;
+    devices?.addEventListener?.("devicechange", refresh);
+    return () => devices?.removeEventListener?.("devicechange", refresh);
+  }, [refresh]);
+  const unnamed = microphones.some((microphone) => !microphone.label);
+  // Browsers name microphones only once the page may use one; the stream is closed at once.
+  const showNames = () => {
+    setAskingNames(true);
+    navigator.mediaDevices.getUserMedia({ audio: true })
+      .then((stream) => stream.getTracks().forEach((track) => track.stop()), () => {})
+      .finally(() => {
+        setAskingNames(false);
+        refresh();
+      });
+  };
+  const missing = chosen && !microphones.some((microphone) => microphone.id === chosen);
+  const picker = (
+    <Select size="sm" aria-label={t("voice.microphone")} value={chosen} onChange={(event) => chooseMicrophone(event.target.value)}>
+      <option value="">{t("voice.microphone.default")}</option>
+      {microphones.map((microphone, index) => (
+        <option key={microphone.id} value={microphone.id}>{microphone.label || t("voice.microphone.unnamed", { n: index + 1 })}</option>
+      ))}
+      {missing && <option value={chosen}>{t("voice.microphone.notConnected")}</option>}
+    </Select>
+  );
+  const names = unnamed ? (
+    <button type="button" disabled={askingNames} onClick={showNames} className="text-accent hover:underline disabled:opacity-60">
+      {t("voice.microphone.showNames")}
+    </button>
+  ) : undefined;
+  if (settings) {
+    return (
+      <div data-voice-microphone className="contents">
+        <SettingRow title={t("voice.microphone")} subtitle={t("voice.microphone.help")} leading={<span aria-hidden="true" />} message={names}>
+          {picker}
+        </SettingRow>
+      </div>
+    );
+  }
+  return (
+    <div data-voice-microphone className="flex items-center justify-between gap-4 px-3 py-2.5">
+      <div className="min-w-0">
+        <div className="text-[14px] font-medium leading-5 text-ink">{t("voice.microphone")}</div>
+        <div className="mt-0.5 text-[12px] leading-4 text-ink-secondary">{t("voice.microphone.help")}</div>
+        {names && <div className="mt-1 text-[12px] leading-4">{names}</div>}
+      </div>
+      {picker}
+    </div>
+  );
+}
