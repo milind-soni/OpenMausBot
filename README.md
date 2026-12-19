@@ -72,6 +72,20 @@ Talk to them like contacts. Watch them work. Approve what matters.
 <br>
 <br>
 
+<sub>Memory partner</sub>
+<br>
+<a href="https://hindsight.ai/?utm_source=MausBot&utm_medium=github&utm_campaign=partnership&utm_content=readme">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/sponsors/hindsight-logo-white.svg">
+    <img src="docs/assets/sponsors/hindsight-logo.svg" alt="Hindsight (hindsight.ai)" height="26">
+  </picture>
+</a>
+<br>
+<sub>Long-term memory your bots share: connect it in Apps and choose which bots remember with it.</sub>
+
+<br>
+<br>
+
 <sub>Ads MCP sponsor</sub>
 <br>
 <a href="https://adplug.app/?utm_source=MausBot&utm_medium=github&utm_campaign=partnership&utm_content=readme">
@@ -284,6 +298,7 @@ expressions · screenshots of the bot's work folded into the transcript.
 | **React + Vite + Tailwind CSS** | The chat app UI and its build |
 | **Boat** ([boat.dev](https://boat.dev)) | Each bot's cloud computer · our sponsor |
 | **ModelGo** ([modelgo.ai](https://modelgo.ai/?utm_source=openmausbot&utm_medium=sponsorship&utm_content=readme&campaign_id=openmausbot&ad_group_id=readme)) | One API key for every model · our inference provider sponsor |
+| **Hindsight** ([hindsight.ai](https://hindsight.ai/?utm_source=MausBot&utm_medium=github&utm_campaign=partnership&utm_content=readme)) | Long-term memory your bots share, connected in Apps · our memory partner |
 | **AdPlug** ([adplug.app](https://adplug.app/?utm_source=MausBot&utm_medium=github&utm_campaign=partnership&utm_content=readme)) | One connection for Google Ads, Meta Ads, LinkedIn Ads, Microsoft Ads and Reddit Ads · our ads MCP sponsor |
 | **Composio** | Connected apps — Gmail, Slack, GitHub, and more |
 | **Cua Driver** | Native computer use on your own machine |

@@ -32,7 +32,7 @@ export const CORE_TOOLS: ReadonlySet<string> = new Set([
   "post_to_room", "react", "post_to_thread", "create_bot", "list_team_setup", "list_team_library", "propose_team_setup",
   "propose_bot_deletion", "manage_room", "request_credential", "request_sign_in", "fill_login", "send_voice_note", "decide",
   "extract", "what_changed", "message_person", "report_bug", "retry_thread", "session_search", "trigger_info", "trigger", "delete_trigger",
-  "wait_until", "list_waits", "cancel_wait", "check_back", "board_add", "board_list", "board_update", "propose_profile", "propose_model", "skills_list",
+  "wait_until", "list_waits", "cancel_wait", "automation_event", "check_back", "board_add", "board_list", "board_update", "propose_profile", "propose_model", "skills_list",
   "skill_manage", "run_workflow", "workflow_edit", "mcp_server", "app_settings", "list_unread_notifications", "mark_notifications_read", "generate_video", "generate_speech",
 ]);
 

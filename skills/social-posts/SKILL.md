@@ -5,6 +5,8 @@ description: "Show how a social post will look on each platform, with show_html:
 
 # Social post previews
 
+For a Zyka reel workflow, read `zyka-reels.md` beside this guide. A setup request alone never authorizes generation or posting.
+
 Whenever you write a social post, show it as it will look. Don't ask first, and don't wait for an answer: show the preview and
 carry on with the work. It's for social posts only, so skip it for a blog post or an article.
 
