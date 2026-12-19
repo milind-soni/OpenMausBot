@@ -4,10 +4,11 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { ensureDirs, instanceConfigs } from "../../config.ts";
+import { testCliBinary } from "../../cli-probe.ts";
+import { ensureDirs, instanceConfigs, openCodeProviderKeys } from "../../config.ts";
 import type { ProviderInstance } from "../../contracts.ts";
-import { WORKSPACE_CREDENTIAL_ENV } from "../../credential-env.ts";
-import { boxEnvironmentAllows, spawnAllowEnv } from "../../bot-box/env.ts";
+import { PROVIDER_CREDENTIAL_ENV, WORKSPACE_CREDENTIAL_ENV } from "../../credential-env.ts";
+import { boxEnvironment, boxEnvironmentAllows, spawnAllowEnv } from "../../bot-box/env.ts";
 import { engineCapabilities } from "../../runtime/capabilities.ts";
 import { recordEvents, type EventRecorder } from "../../testing/events.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
@@ -79,6 +80,18 @@ describe("A0 Lite ACP driver", () => {
     expect(boxEnvironmentAllows("A0_API_KEY")).toBe(false);
     expect(spawnAllowEnv({}, { A0_API_KEY: "k" }, A0LITE_CREDENTIAL_ENV)).toEqual(["A0_API_KEY"]);
     expect(spawnAllowEnv({}, { A0_API_KEY: "k" }, ["QODER_PERSONAL_ACCESS_TOKEN"])).toEqual([]);
+    // Not a billing identity another CLI reads: kept out of the list OMP's credentials derive from, and OpenCode keeps a saved one.
+    expect(PROVIDER_CREDENTIAL_ENV).not.toContain("A0_API_KEY");
+    expect(openCodeProviderKeys({ opencodeGo: { providerKeys: { A0_API_KEY: "k" } } })).toEqual({ A0_API_KEY: "k" });
+  });
+
+  it("carries every provider key A0 Lite reads into its own box, and the ones no engine prefix admits into no other", () => {
+    const env = Object.fromEntries(A0LITE_CREDENTIAL_ENV.map((key) => [key, "k"]));
+    const boxed = boxEnvironment(env, new Set(), new Set(spawnAllowEnv({}, env, A0LITE_CREDENTIAL_ENV)));
+    expect(Object.keys(boxed).sort()).toEqual([...A0LITE_CREDENTIAL_ENV].sort());
+    for (const key of ["A0_API_KEY", "VENICE_API_KEY", "DEEPSEEK_API_KEY", "TOGETHER_API_KEY", "BEDROCK_API_KEY"]) {
+      expect(boxEnvironment(env, new Set(), new Set(spawnAllowEnv({}, env, ["MISTRAL_API_KEY"]))), key).not.toHaveProperty(key);
+    }
   });
 
   it("reads its version from `a0lite info`, since it has no --version", async () => {
@@ -88,6 +101,18 @@ describe("A0 Lite ACP driver", () => {
     expect(await probeA0Lite(FAKE_CLI, { ...process.env, FAKE_ACP_INFO: INFO })).toMatchObject({ state: "available", version: "0.16.0" });
     expect(await probeA0Lite(FAKE_CLI, { ...process.env, FAKE_ACP_INFO: "some-other-tool 1.0.0" })).toMatchObject({ state: "unavailable", notEngineCli: true });
     expect(await probeA0Lite(join(scratch, "missing-a0lite"), process.env)).toMatchObject({ state: "unavailable", reasonCode: { code: "cli-not-installed-recheck" } });
+  });
+
+  it("passes Settings' CLI test with `a0lite info`, and refuses a program that names no A0 Lite version", async () => {
+    const saved = process.env.FAKE_ACP_INFO;
+    try {
+      process.env.FAKE_ACP_INFO = INFO;
+      expect(await testCliBinary(FAKE_CLI, A0LiteAgentDriver, () => null)).toEqual({ ok: true, version: "0.16.0" });
+      process.env.FAKE_ACP_INFO = "some-other-tool 1.0.0";
+      expect(await testCliBinary(FAKE_CLI, A0LiteAgentDriver, () => null)).toMatchObject({ ok: false, messageCode: { code: "cli-not-engine" } });
+    } finally {
+      if (saved === undefined) delete process.env.FAKE_ACP_INFO; else process.env.FAKE_ACP_INFO = saved;
+    }
   });
 
   it("lists A0 Lite's own default first, then the model it reports in use", async () => {
@@ -138,10 +163,23 @@ describe("A0 Lite ACP driver", () => {
     expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId)).toMatchObject({ ok: false, stopReason: "auth_required" });
   });
 
-  it("keeps This computer to Full access and runs no memory upkeep, since A0 Lite never asks before a tool runs", async () => {
+  it("advertises none of MausBot's tools, This computer included, and runs no memory upkeep, since A0 Lite takes no MCP and never asks", async () => {
     const { instance } = await create();
-    expect(instance.adapter.capabilities?.localComputerMcp).toBe("full-access");
+    expect(instance.adapter.capabilities).toMatchObject({
+      agentsMcp: false, customMcp: false, computerMcp: false, composioMcp: false, browserMcp: false,
+      dataMcp: false, emailMcp: false, deviceMcp: false, localComputerMcp: false,
+    });
     expect(instance.generateMemoryText).toBeUndefined();
+  });
+
+  it("refuses a turn below Full access before launching, since its terminal would run without an approval card", async () => {
+    const { instance } = await create();
+    for (const approvalMode of ["ask", "edits", "auto"] as const) {
+      await expect(instance.adapter.sendTurn({ threadId: `a0lite-${approvalMode}`, text: "rm -rf build", model: MODEL, approvalMode }), approvalMode)
+        .rejects.toThrow(/only runs at Full access/);
+    }
+    await expect(instance.adapter.sendTurn({ threadId: "a0lite-unset", text: "hello", model: MODEL })).rejects.toThrow(/only runs at Full access/);
+    expect(existsSync(join(scratch, "launch.json"))).toBe(false);
   });
 });
 

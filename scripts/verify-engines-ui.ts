@@ -49,7 +49,9 @@ const instances: InstanceInfo[] = [
   install: { command: { darwin: "echo 'Isolated preview — no installation'", linux: "echo 'Isolated preview — no installation'", win32: "echo Isolated preview — no installation" } },
 }));
 instances.find((instance) => instance.instanceId === "omp")!.access = "custom";
-instances.find((instance) => instance.instanceId === "agentZeroLite")!.access = "custom";
+const agentZeroLite = instances.find((instance) => instance.instanceId === "agentZeroLite")!;
+agentZeroLite.access = "custom";
+agentZeroLite.cliDefault = "a0lite";
 instances[0].snapshot.account = { email: "personal@example.test" };
 instances[0].claudeAccount = { configDir: "", isDefault: true, signInCommand: "echo 'Preview only'", signInShell: "sh" };
 instances[1].authentication = { method: "device-code", signOut: true };

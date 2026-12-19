@@ -131,8 +131,11 @@ const SUPPORT: AcpSupport = {
   resolveModelsOnCreate: false,
   selectModel: { configId: "model", agentDefault: AGENT_DEFAULT.id },
   resumeMethod: "resume",
-  // It never asks before a tool runs: This computer only on a Full access turn.
+  // It never asks before its terminal runs, so a turn below Full access is refused rather than run unreviewed.
+  fullAccessOnly: true,
   localComputerFullAccessOnly: true,
+  // It ignores session/new's mcpServers: none of MausBot's tools, This computer included, is offered to it.
+  mcp: false,
   // Memory upkeep's one-shot relies on refusing every permission request, and A0 Lite sends none.
   backgroundText: false,
   snapshot: (env, config) => probeA0Lite(config.cli, env),

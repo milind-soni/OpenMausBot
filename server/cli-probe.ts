@@ -1,4 +1,4 @@
-// Settings → engines "Test": run a CLI's `--version` with only PATH, never inherited credentials.
+// Settings → engines "Test": run a CLI's `--version` (A0 Lite's `info`) with only PATH, never inherited credentials.
 import { relative } from "node:path";
 
 import { botBox } from "./bot-box/box.ts";
@@ -51,14 +51,26 @@ export async function testCliBinary(
       }
     }
   }
+  if (driver?.driverKind === "a0liteAgent") {
+    // A0 Lite has no --version: the first line of `a0lite info` names its version, as its snapshot reads it.
+    const { a0liteVersionFromInfo } = await import("./drivers/acp/a0lite.ts");
+    return runVersion(cli, driver, ["info"], a0liteVersionFromInfo);
+  }
   return runVersion(cli, driver);
 }
 
-function runVersion(cli: string, driver: (typeof BUILT_IN_DRIVERS)[number] | undefined): Promise<CliTestResult> {
+/** `read`: the version in the CLI's answer, or null when the answer names none (another program), for a CLI whose check is
+ * not `--version`. */
+function runVersion(
+  cli: string,
+  driver: (typeof BUILT_IN_DRIVERS)[number] | undefined,
+  args: readonly string[] = ["--version"],
+  read?: (stdout: string) => string | null,
+): Promise<CliTestResult> {
   return new Promise((resolve) => {
     execCli(
       cli,
-      ["--version"],
+      [...args],
       {
         timeout: CLI_TEST_TIMEOUT_SECONDS * 1_000,
         // SIGKILL, not SIGTERM: a child that traps TERM would never fire the callback and would pin the HTTP socket.
@@ -93,7 +105,8 @@ function runVersion(cli: string, driver: (typeof BUILT_IN_DRIVERS)[number] | und
           resolve({ ok: false, message, ...(messageCode ? { messageCode } : {}), ...(driver?.install && spawnFailure?.setup ? { install: clientInstall(driver.install) } : {}) });
           return;
         }
-        const version = stdout.trim().split("\n")[0];
+        const version = read ? read(stdout) : stdout.trim().split("\n")[0];
+        if (version === null) return resolve({ ok: false, message: notThisCli(cli, driver?.metadata.displayName ?? cli), messageCode: notThisCliCode(cli, driver?.metadata.displayName ?? cli) });
         // An install command pasted as the path runs curl, which answers --version too: that is not this engine.
         const expected = driver?.metadata.cliVersion;
         if (expected && !expected.test(version)) return resolve({ ok: false, message: notThisCli(cli, driver.metadata.displayName), messageCode: notThisCliCode(cli, driver.metadata.displayName) });

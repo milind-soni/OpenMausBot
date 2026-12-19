@@ -62,9 +62,17 @@ export const BOX_ENV_NEVER: ReadonlySet<string> = new Set([
 ]);
 export const BOX_ENV_NEVER_PREFIXES: readonly string[] = ["OMB_CLOUD_"];
 
-/** Inherited keys an engine prefix admits, but which belong to that one engine: they pass only into a spawn that lists
- * them in `allow` (its driver's credentialEnv), so a boxed Codex never gets Qoder's token or A0 Lite's Agent Zero key. */
-export const BOX_ENV_OWN_ENGINE_ONLY: ReadonlySet<string> = new Set(["QODER_PERSONAL_ACCESS_TOKEN", "A0_API_KEY"]);
+/** Provider keys no engine prefix admits, read by the engines that list them in credentialEnv (A0 Lite's bundled
+ * providers; DeepSeek Harness, OpenCode and OMP also list DEEPSEEK_API_KEY). */
+const BOX_ENV_CREDENTIAL_ONLY = [
+  "DEEPSEEK_API_KEY", "VENICE_API_KEY", "TOGETHER_API_KEY", "FIREWORKS_API_KEY", "NVIDIA_API_KEY", "HUGGINGFACE_API_KEY",
+  "ALIBABA_API_KEY", "ZAI_API_KEY", "DEEPINFRA_API_KEY", "SAMBANOVA_API_KEY", "VERCEL_API_KEY", "BEDROCK_API_KEY",
+] as const;
+
+/** Inherited keys that pass only into a spawn that lists them in `allow` (its driver's credentialEnv): one engine's own
+ * token, so a boxed Codex never gets Qoder's token or A0 Lite's Agent Zero key, and the provider keys above, so they reach
+ * the engines that read them and no other box. */
+export const BOX_ENV_OWN_ENGINE_ONLY: ReadonlySet<string> = new Set(["QODER_PERSONAL_ACCESS_TOKEN", "A0_API_KEY", ...BOX_ENV_CREDENTIAL_ONLY]);
 
 
 /** `allow` is what one spawn vouches for: the keys the person saved for its engine, under whatever name that engine reads

@@ -94,6 +94,8 @@ export interface AcpConfig {
 /** Per-CLI specifics plugged into the shared ACP runtime; `askTool` is the native tool `questionRequests` come from. */
 export interface AcpSupport extends AcpDriverHooks, QuietHints {
   questionRequests?: Readonly<Record<string, AcpQuestionRequest>>; askTool?: string; /** No approval requests: This computer only on a Full access turn. */ localComputerFullAccessOnly?: boolean;
+  /** Its own tools run without approval requests: every turn below Full access is refused. */ fullAccessOnly?: boolean;
+  /** The agent ignores session/new's `mcpServers`: no MausBot tool family is advertised to it, This computer included. */ mcp?: false;
   /** Verified native catalog parameters, applied before both new and restored sessions. */
   toolScopeSessionParams?(turn: SendTurnInput, initializeResult: unknown, hasMcp: boolean,
     context: { config: AcpConfig; env: Record<string, string | undefined>; cwd: string }): Record<string, unknown>;
@@ -853,6 +855,10 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         const controlsHost = turn.integrations?.localComputer?.scope === "local-computer";
         if (controlsHost && (turnConfig.fullAuto || support.localComputerFullAccessOnly) && turn.approvalMode !== "full") {
           throw new Error("local computer control requires interactive provider approvals");
+        }
+        // Security: an agent whose tools never ask would run them unreviewed at Ask or Auto, so it runs at Full access only.
+        if (support.fullAccessOnly && (turn.approvalMode === undefined ? !turnConfig.fullAuto : turn.approvalMode !== "full")) {
+          throw new Error(`${support.displayName} runs its tools without asking for approval, so it only runs at Full access. Set this conversation to Full access, or pick another engine.`);
         }
         const turnId = retryOf ?? newId();
         const clock = (retryOf !== undefined ? clocks.get(turnId) : undefined) ?? turnStartClock(DRIVER_KIND, startedAt);
