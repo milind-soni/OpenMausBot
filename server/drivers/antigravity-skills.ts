@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 
 import type { SendTurnInput } from "../contracts.ts";
 import { readFileNoFollow } from "../imported-skills.ts";
-import { SKILL_FOLDER_LIMITS, skillFilePathProblem, skillFolderDigest, writeSkillFolder } from "../skill-folder.ts";
+import { SKILL_FOLDER_LIMITS, skillFolderDigest, storedSkillFilePathProblem, writeSkillFolder } from "../skill-folder.ts";
 import { directoryEntryState } from "../skill-storage.ts";
 import { ensureAntigravitySkillsDirectory } from "./antigravity-profile-paths.ts";
 
@@ -31,7 +31,9 @@ function stagedSkillMatches(target: string, paths: string[], hash: string): bool
       const path = prefix + name;
       const full = join(folder, name);
       const info = lstatSync(full);
-      if (skillFilePathProblem(path, info.isDirectory())) return true;
+      const problem = storedSkillFilePathProblem(path, info.isDirectory());
+      if (problem === "hidden" || problem === "generated") return true;
+      if (problem) return false;
       return info.isDirectory() ? folders.has(path) && visit(full, path + "/") : info.isFile() && expected.has(path);
     });
   };
@@ -55,7 +57,7 @@ export function stageAntigravitySkills(turn: SendTurnInput, profile: string, nat
         const path = prefix + name;
         const full = join(folder, name);
         const info = lstatSync(full);
-        if (skillFilePathProblem(path, info.isDirectory())) continue;
+        if (storedSkillFilePathProblem(path, info.isDirectory())) continue;
         if (info.isDirectory()) { visit(full, path + "/"); continue; }
         if (!info.isFile() || info.size > SKILL_FOLDER_LIMITS.fileBytes) throw new Error("Antigravity skill contains an unsafe file.");
         const content = readFileNoFollow(full, SKILL_FOLDER_LIMITS.fileBytes);
