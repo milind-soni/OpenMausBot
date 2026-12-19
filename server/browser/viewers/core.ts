@@ -7,6 +7,7 @@
 // Tools Inc. (full text in third_party/t3-code/LICENSE); modified: the CDP driver instead of Playwright, a real window
 // resize instead of an emulated viewport, one control for the whole profile, a watching viewer may size the page, and
 // input held by a viewer that leaves is released at once.
+import { configureScreencast } from "./screencast.ts";
 import { randomUUID } from "node:crypto";
 
 import type { PointerReporter } from "../cdp/actions.ts";
@@ -16,7 +17,7 @@ import type { CdpSession, Params } from "../cdp/connection.ts";
 import type { Download } from "../cdp/downloads.ts";
 import { callOnNode } from "../cdp/evaluate.ts";
 import type { OpenFileChooser } from "../cdp/files.ts";
-import { editingCommands, keyDescription, US_KEYBOARD } from "../cdp/keyboard.ts";
+import { keyDescription, US_KEYBOARD, viewerEditingCommands } from "../cdp/keyboard.ts";
 import type { ProfileControl, TakeResult } from "../control.ts";
 import { personUrl } from "../dispatch.ts";
 import { extensionInput, type InstalledExtension } from "../extensions.ts";
@@ -34,7 +35,6 @@ export const SETTLE_MS = 200;
 /** Only scrolling sends reduced frames; an animation stays sharp. */
 const MOTION_FRAMES = 4;
 const MOTION_WINDOW_MS = 300;
-const MOTION_QUALITY = 50;
 /** The largest frame a viewer may ask for, in device pixels. */
 export const FRAME_CAP_LIMITS = { maxWidth: 7680, maxHeight: 4320 } as const;
 const AGENT_CURSOR_MOVE_MS = 160;
@@ -233,29 +233,8 @@ export class Viewer {
     const session = this.#session;
     this.#params = this.#params.then(async () => {
       if (!session || session !== this.#session || session.detached || this.#paused > 0 || this.#hidden || this.closed || !this.options.frames) return;
-      // Chromium reconfigures a running screencast in place on another Page.startScreencast (it keeps the new quality and
-      // size and forces a redraw), so a tier change keeps frames flowing instead of stopping first: the stop leaves a
-      // short gap with no frames, which shows as a jerk at the start and end of every scroll. Only a screencast that is
-      // not running (or may be lingering after a scaled capture) gets an explicit stop first.
-      const cast = {
-        format: "jpeg",
-        quality: scale < 1 ? Math.min(this.options.quality, MOTION_QUALITY) : this.options.quality,
-        maxWidth: Math.max(1, Math.round(this.options.maxWidth * scale)),
-        maxHeight: Math.max(1, Math.round(this.options.maxHeight * scale)),
-      };
-      if (this.#casting) {
-        // Chromium reconfigures in place, but some builds reject a start on an active screencast ("Screencast is
-        // already active") without applying the new quality or size: fall back to an explicit stop and start so the
-        // tier change still takes effect instead of silently keeping the old settings.
-        await session.send("Page.startScreencast", cast).catch(async () => {
-          await session.send("Page.stopScreencast").catch(() => {});
-          await session.send("Page.startScreencast", cast).catch(() => {});
-        });
-        return;
-      }
-      await session.send("Page.stopScreencast").catch(() => {});
-      await session.send("Page.startScreencast", cast).catch(() => {});
-      this.#casting = true;
+      const started = await configureScreencast(session, this.#casting, this.options, scale);
+      if (session === this.#session && !this.#paused && !this.#hidden && !this.closed) this.#casting = started;
     });
     return this.#params;
   }
@@ -957,7 +936,7 @@ export class ViewerHub {
         const named = US_KEYBOARD[code] ?? US_KEYBOARD[key];
         const layout = named ? keyDescription(US_KEYBOARD[code] ? code : key, modifiers) : null;
         const text = typeof message.text === "string" ? message.text.slice(0, 16) : layout?.text || undefined;
-        const commands = editingCommands(key, modifiers, this.host.browser()?.mac ?? process.platform === "darwin");
+        const commands = viewerEditingCommands(key, modifiers, this.host.browser()?.mac ?? process.platform === "darwin");
         const copying = commands[0] === "copy" || commands[0] === "cut";
         if (copying) await tab.page.takeCopiedText();
         await session.send("Input.dispatchKeyEvent", {

@@ -55,6 +55,7 @@ export const SETTINGS_PLACES = [
   {"id":"show-helper","path":"Settings → (the place's own name, at the top) → In the sidebar → Show the helper in the sidebar","words":["helper","starter","default bot"]},
   {"id":"providers","path":"Settings → AI → Providers","words":["ollama","lm studio","local model","model providers","models","engines","claude","codex","sign in","subscription","cli","kimi","cursor","hidden providers","unhide"]},
   {"id":"keys","path":"Settings → AI → Other services","words":["api keys","api key","keys","key","openai","anthropic","xai","openrouter","router","base url","mistral","minimax","groq","cerebras","deepseek","opencode","composio","elevenlabs","default voice","read aloud voice","live call voice","voice for all bots"]},
+  {"id":"external-memory","path":"Settings → Features → External memory","words":["hindsight","memory","long-term memory","remember","recall","memory provider","partner"]},
   {"id":"backup-model","path":"Settings → AI → Backup model → Automatic recovery","words":["backup model","fallback","recovery"],"advanced":true},
   {"id":"continue-after-limit","path":"Settings → AI → When a usage limit is reached → Continue by itself when the limit resets","words":["usage limit","limit reset","continue","resume","quota"],"advanced":true},
   {"id":"routing","path":"Settings → AI → Routing and extraction","words":["decision and extraction","decision","extraction","routing","who answers","jev","typesafe","cloudflare","workers ai"],"advanced":true},

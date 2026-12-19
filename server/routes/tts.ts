@@ -1,19 +1,15 @@
 // The voice routes: whether a voice is ready, the provider's voices (searched, or one pasted by ID or link), adding an
 // ElevenLabs Voice Library voice to My Voices, speaking a line, and hearing speech. Scopes are keyed by path in server/request-auth.ts.
 import type { AppConfig } from "../config.ts";
-import { voiceCredential } from "../included-services.ts";
+import { hearing } from "../tts/hearing.ts";
 import { redactSecretsInText } from "../redact.ts";
-import * as elevenlabs from "../tts/elevenlabs.ts";
-import * as deepseek from "../tts/deepseek.ts";
-import * as fish from "../tts/fish.ts";
 import { voiceFailure } from "../tts/errors.ts";
 import * as tts from "../tts/index.ts";
 import { toUtterances, VOICE_FIRST_BLOCK_MAX_CHARS } from "../tts/speech-text.ts";
 import { userError, userErrorFields } from "../user-errors.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
-/** About six minutes of 16 kHz mono 16-bit PCM. */
-export const TRANSCRIBE_MAX_BYTES = 12 * 1024 * 1024;
+export { TRANSCRIBE_MAX_BYTES } from "../tts/hearing.ts";
 
 export interface TtsRouteDeps {
   config(): AppConfig;
@@ -92,23 +88,12 @@ export function createTtsRoutes(deps: TtsRouteDeps): RouteHandler {
         req.resume();
         return json(res, 400, { error: "content-type must be audio/wav" });
       }
-      // Scribe when the person chose it and their own ElevenLabs key is saved; else DeepSeek voice hears with DeepSeek
-      // alone; otherwise Fish Audio first, then the person's own ElevenLabs key (never the plan's included voice).
-      const ownEleven = voiceCredential(cfg.tts?.key);
-      const scribeChosen = cfg.tts?.hearWith === "elevenlabs" && ownEleven !== null && !ownEleven.included;
-      const deepseekKey = !scribeChosen && tts.voiceProvider(cfg) === "deepseek" ? (cfg.deepseek?.key ?? "") : null;
-      const key = deepseekKey === null && !scribeChosen ? cfg.tts?.fishKey : undefined;
-      const own = key || deepseekKey !== null ? null : ownEleven;
-      const eleven = own?.included ? null : own;
-      if (deepseekKey === "") {
+      const provider = hearing(cfg);
+      if (provider.error) {
         req.resume();
-        return json(res, 409, userError("serverError.voice.deepseekKeyRequired"));
+        return json(res, 409, userError(provider.error));
       }
-      if (deepseekKey === null && !key && !eleven) {
-        req.resume();
-        return json(res, 409, userError("serverError.voice.fishKeyRequired"));
-      }
-      const maxBytes = deepseekKey ? deepseek.ASR_MAX_BYTES : TRANSCRIBE_MAX_BYTES;
+      const { maxBytes } = provider;
       const declared = Number(req.headers["content-length"] ?? 0);
       if (declared > maxBytes) {
         req.resume();
@@ -130,9 +115,7 @@ export function createTtsRoutes(deps: TtsRouteDeps): RouteHandler {
       const cancel = () => { if (!res.writableEnded) controller.abort(); };
       res.on("close", cancel);
       try {
-        const text = deepseekKey
-          ? await deepseek.transcribe(audio, deepseekKey, controller.signal)
-          : key ? await fish.transcribe(audio, mime, key) : await elevenlabs.transcribe(audio, mime, eleven!.token, eleven!.api, scribeChosen ? cfg.tts?.hearLanguage : undefined);
+        const text = await provider.transcribe(audio, controller.signal);
         if (controller.signal.aborted) return;
         return json(res, 200, { text });
       } catch (e) {

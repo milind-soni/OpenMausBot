@@ -728,8 +728,12 @@ export function recoverLibrarySkillRename(input: {
   root?: string;
   dataDir?: string;
   bots?: readonly RenameRecoveryBot[];
+  /** False when the bot roster could not be read: replaying against an empty roster would skip every assignment
+   * and delete the record, so the recovery waits for a start that can read the roster. */
+  botsLoaded?: boolean;
   patchAssigned?: (botId: string, assignedSkills: string[]) => void;
 }): { recovered: boolean } | { error: string; saved?: true } {
+  if (input.botsLoaded === false) return { recovered: false };
   const root = input.root ?? skillsLibraryRoot();
   const result = replaySkillRenameRecovery({ ...input, root, dataDir: input.dataDir ?? DATA_DIR, committedSide: (record) => {
     for (const file of record.references) {
@@ -756,11 +760,15 @@ export function renameLibrarySkill(input: {
   dataDir?: string;
   /** Every bot, so an assignment follows the name; `patchAssigned` persists it. */
   bots?: readonly RenameRecoveryBot[];
+  /** False when the bot roster could not be read: a rename against an empty roster would strand the assignments
+   * saved in the unreadable file, and replaying a pending recovery would delete its record. */
+  botsLoaded?: boolean;
   patchAssigned?: (botId: string, assignedSkills: string[]) => void;
 }): LibrarySkillListing | { stale: true } | { error: string } {
   const root = input.root ?? skillsLibraryRoot();
   const dataDir = input.dataDir ?? DATA_DIR;
   const { from, to } = input;
+  if (input.botsLoaded === false) return { error: "the bot roster could not be read, so the skill cannot be renamed yet" };
   const recovery = recoverLibrarySkillRename(input);
   if ("error" in recovery) return recovery;
   if (!isSkillName(from)) return { error: "invalid skill name" };
