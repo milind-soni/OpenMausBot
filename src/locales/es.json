@@ -892,6 +892,7 @@
   "approval.action.alwaysAllow": "Permitir siempre",
   "approval.action.alwaysAllowForBot": "Permitir siempre a este bot",
   "approval.alwaysFile": "Si permites siempre {tool}, este bot podrá obtener enlaces públicos a otros archivos.",
+  "approval.fileOnce": "Cualquiera que tenga el enlace puede abrir el archivo. Solo pueden recordarse solicitudes con una sola herramienta de descarga en un chat personal fuera de una rutina.",
   "approval.alwaysCode": "Si permites siempre {tool}, este bot podrá ejecutar otro código que modifique tus aplicaciones.",
   "approval.action.allowSession": "Permitir en esta sesión",
   "approval.action.alwaysAllowSessionHint": "El proveedor deja de preguntar por esta acción hasta que termine la sesión",

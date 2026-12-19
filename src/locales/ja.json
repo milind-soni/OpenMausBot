@@ -1349,6 +1349,7 @@
   "approval.action.alwaysAllow": "常に許可",
   "approval.action.alwaysAllowForBot": "このボットに常に許可",
   "approval.alwaysFile": "{tool} を常に許可すると、このボットは他のファイルの公開リンクも取得できます。",
+  "approval.fileOnce": "リンクを知っている人は誰でもファイルを開けます。許可を記憶できるのは、ルーティン以外の個人チャットでダウンロードツールを1種類だけ使う場合です。",
   "approval.alwaysCode": "{tool} を常に許可すると、このボットはアプリを変更できる別のコードも実行できます。",
   "approval.action.allowSession": "このセッションでは許可",
   "approval.action.alwaysAllowSessionHint": "セッションが終わるまで、プロバイダーはこの操作の確認を求めません",

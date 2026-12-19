@@ -1046,6 +1046,7 @@
   "approval.action.alwaysAllow": "항상 허용",
   "approval.action.alwaysAllowForBot": "이 봇에 항상 허용",
   "approval.alwaysFile": "{tool}을(를) 항상 허용하면 이 봇이 다른 파일의 공개 링크도 가져올 수 있습니다.",
+  "approval.fileOnce": "링크가 있으면 누구나 파일을 열 수 있습니다. 루틴 외의 개인 채팅에서 다운로드 도구 한 종류만 사용하는 요청만 기억할 수 있습니다.",
   "approval.alwaysCode": "{tool}을(를) 항상 허용하면 이 봇이 앱을 변경할 수 있는 다른 코드도 실행할 수 있습니다.",
   "approval.action.allowSession": "이 세션 동안 허용",
   "approval.action.alwaysAllowSessionHint": "세션이 끝날 때까지 제공자가 이 작업에 대해 묻지 않아요",

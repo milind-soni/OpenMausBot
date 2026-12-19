@@ -1359,6 +1359,7 @@
   "approval.action.alwaysAllow": "Consenti sempre",
   "approval.action.alwaysAllowForBot": "Consenti sempre a questo bot",
   "approval.alwaysFile": "Se consenti sempre {tool}, questo bot potrà ottenere link pubblici anche ad altri file.",
+  "approval.fileOnce": "Chiunque abbia il link può aprire il file. Si possono ricordare solo le richieste con un unico strumento di download in una chat personale fuori da una routine.",
   "approval.alwaysCode": "Se consenti sempre {tool}, questo bot potrà eseguire altro codice in grado di modificare le tue app.",
   "approval.action.allowSession": "Consenti in questa sessione",
   "approval.action.alwaysAllowSessionHint": "Il provider smette di chiedere di questa azione fino alla fine della sessione",
