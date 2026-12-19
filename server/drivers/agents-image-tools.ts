@@ -41,7 +41,9 @@ export const IMAGE_TOOL_DEFINITIONS = [
       additionalProperties: false,
       properties: {
         prompt: { type: "string", minLength: 1, maxLength: IMAGE_PROMPT_MAX_CHARS, description: "What the image shows: subject, setting, style, lighting." },
-        aspect: { type: "string", enum: ["1:1", "16:9", "9:16"], description: "Shape; square when omitted." },
+        aspect: { type: "string", maxLength: 10, description: "Shape such as 1:1, 16:9, 3:4 or 21:9; the selected model takes its own list and refuses others with what it takes. Square when omitted." },
+        resolution: { type: "string", maxLength: 10, description: "Size tier such as 1K, 2K or 4K, for a model that offers tiers; leave it out otherwise." },
+        output_format: { type: "string", enum: ["png", "jpeg", "webp"], description: "File type, for a model that takes a choice; the model's default when omitted." },
         format: { type: "string", enum: ["gif"], description: "gif makes an animated GIF; only GPT-Image-2.6 models on OpenAI can." },
         frames: { type: "integer", minimum: 2, maximum: 16, description: "GIF frame count; 9 when omitted." },
         frameDurationMs: { type: "integer", minimum: 20, maximum: 2000, description: "GIF milliseconds per frame; 200 when omitted." },

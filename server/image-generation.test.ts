@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { IMAGE_DEFAULT_MODELS } from "../shared/image-generation.ts";
 import { keepKeysOutOfImageModels } from "./image-generation-config.ts";
 import { generateImage, imageGenerationReady, imageProviderKey, imageSlots, markupProblem } from "./image-generation.ts";
+import { clearImageCatalogCache } from "./image-model-capabilities.ts";
 import { fakeModelgo } from "./testing/fake-modelgo.ts";
 
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
@@ -304,6 +305,61 @@ describe("provider requests", () => {
     expect(url).toBe("https://openrouter.ai/api/v1/images");
     expect(init?.headers).toMatchObject({ authorization: "Bearer or-secret" });
     expect(JSON.parse(String(init?.body))).toEqual({ model: "black-forest-labs/flux.2-pro", prompt: "owl", aspect_ratio: "16:9" });
+  });
+
+  it("sends OpenRouter the resolution and file type the model's catalog offers", async () => {
+    clearImageCatalogCache();
+    const catalog = { data: [{ id: "meta/muse-image-2", supported_parameters: { aspect_ratio: { type: "enum", values: ["1:1", "3:4"] }, resolution: { type: "enum", values: ["2K", "4K"] }, output_format: { type: "enum", values: ["png", "webp"] } } }] };
+    const fetchMock = vi.fn<typeof fetch>(async (input) => String(input) === "https://openrouter.ai/api/v1/images/models" ? new Response(JSON.stringify(catalog)) : imageResponse());
+    const cfg = { openrouter: { key: "or-secret" }, imageGen: { primary: { provider: "openrouter" as const, model: "meta/muse-image-2" } } };
+    await generateImage(cfg, { prompt: "owl", aspect: "3:4", resolution: "4K", outputFormat: "png" }, { fetchImpl: fetchMock });
+    const [url, init] = fetchMock.mock.calls.at(-1)!;
+    expect(url).toBe("https://openrouter.ai/api/v1/images");
+    expect(JSON.parse(String(init?.body))).toEqual({ model: "meta/muse-image-2", prompt: "owl", aspect_ratio: "3:4", resolution: "4K", output_format: "png" });
+  });
+
+  it("refuses a shape the model's catalog does not list, before the image request", async () => {
+    clearImageCatalogCache();
+    const catalog = { data: [{ id: "meta/muse-image-2", supported_parameters: { aspect_ratio: { type: "enum", values: ["1:1"] } } }] };
+    const fetchMock = vi.fn<typeof fetch>(async (input) => String(input) === "https://openrouter.ai/api/v1/images/models" ? new Response(JSON.stringify(catalog)) : imageResponse());
+    const cfg = { openrouter: { key: "or-secret" }, imageGen: { primary: { provider: "openrouter" as const, model: "meta/muse-image-2" } } };
+    await expect(generateImage(cfg, { prompt: "owl", aspect: "3:4" }, { fetchImpl: fetchMock })).rejects.toThrow("This model does not take the shape 3:4. It takes: 1:1.");
+    expect(fetchMock.mock.calls.filter(([url]) => String(url) === "https://openrouter.ai/api/v1/images")).toHaveLength(0);
+  });
+
+  it("refuses a resolution or file type on a provider that maps three fixed shapes", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => imageResponse());
+    const openaiOnly = { imageGen: { key: "openai-secret", primary: { provider: "openai" as const } } };
+    await expect(generateImage(openaiOnly, { prompt: "owl", resolution: "4K" }, { fetchImpl: fetchMock })).rejects.toMatchObject({ status: 400 });
+    await expect(generateImage(openaiOnly, { prompt: "owl", aspect: "3:4" }, { fetchImpl: fetchMock })).rejects.toMatchObject({ status: 400 });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("gives xAI the shapes and resolution tiers it documents, in its own spelling", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => imageResponse());
+    const cfg = { xai: { key: "xai-secret" }, imageGen: { primary: { provider: "xai" as const } } };
+    await generateImage(cfg, { prompt: "owl", aspect: "3:4", resolution: "2K" }, { fetchImpl: fetchMock });
+    expect(JSON.parse(String(fetchMock.mock.calls[0]![1]?.body))).toMatchObject({ aspect_ratio: "3:4", resolution: "2k" });
+  });
+
+  it("gives a Gemini 3 image model its shape and size tier on native generateContent", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => geminiResponse());
+    const cfg = { imageGen: { geminiKey: "gemini-secret", primary: { provider: "gemini" as const, model: "gemini-3-pro-image" } } };
+    await generateImage(cfg, { prompt: "owl", aspect: "3:4", resolution: "4K" }, { fetchImpl: fetchMock });
+    expect(JSON.parse(String(fetchMock.mock.calls[0]![1]?.body))).toMatchObject({ generationConfig: { imageConfig: { aspectRatio: "3:4", imageSize: "4K" } } });
+  });
+
+  it("refuses a size tier on the Gemini image model fixed at 1K", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => geminiResponse());
+    const cfg = { imageGen: { geminiKey: "gemini-secret", primary: { provider: "gemini" as const, model: "gemini-2.5-flash-image" } } };
+    await expect(generateImage(cfg, { prompt: "owl", resolution: "4K" }, { fetchImpl: fetchMock })).rejects.toMatchObject({ status: 400 });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("sends OpenAI the file type asked for", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => imageResponse());
+    await generateImage(BOTH, { prompt: "owl", outputFormat: "png" }, { fetchImpl: fetchMock });
+    expect(JSON.parse(String(fetchMock.mock.calls[0]![1]?.body))).toMatchObject({ output_format: "png" });
   });
 
   it("maps a wide request to OpenAI's landscape size at the provider's normal quality", async () => {

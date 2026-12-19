@@ -38,9 +38,13 @@ export function cardReason(error: string): string {
 }
 
 const saveAs = z.string().trim().min(1).max(1000).optional();
+const ASPECT = z.string().trim().max(10).regex(/^\d{1,2}(?:\.\d{1,2})?:\d{1,2}(?:\.\d{1,2})?$/, "a shape such as 1:1 or 3:4");
+const RESOLUTION = z.string().trim().max(10).regex(/^[A-Za-z0-9.]+$/, "a size tier such as 1K or 4K");
 const requestSchema = z.object({
   prompt: z.string().trim().min(1).max(IMAGE_PROMPT_MAX_CHARS),
-  aspect: z.enum(["1:1", "16:9", "9:16"]).optional(),
+  aspect: ASPECT.optional(),
+  resolution: RESOLUTION.optional(),
+  output_format: z.enum(["png", "jpeg", "webp"]).optional(),
   provider: z.enum(IMAGE_PROVIDERS).optional(),
   format: z.literal("gif").optional(),
   frames: z.number().int().min(2).max(16).optional(),
@@ -135,9 +139,9 @@ async function generateRouted(cfg: ImageCredentials, routed: readonly ImageSlot[
 export async function generateImageForTurn(raw: unknown, deps: ImageToolDeps, edit?: { image: ImageInput; markup?: ImageInput }): Promise<Outcome> {
   const parsed = requestSchema.safeParse(raw);
   if (!parsed.success) {
-    return { status: 400, body: { error: `generate_image takes a prompt (1 to ${IMAGE_PROMPT_MAX_CHARS} characters), an optional aspect (1:1, 16:9 or 9:16), an optional provider, up to ${IMAGE_MAX_REFERENCES} reference image paths and an optional save_as path.` } };
+    return { status: 400, body: { error: `generate_image takes a prompt (1 to ${IMAGE_PROMPT_MAX_CHARS} characters), an optional aspect (such as 1:1, 16:9 or 3:4), an optional resolution (such as 1K or 4K) and output_format (png, jpeg or webp) where the model offers them, an optional provider, up to ${IMAGE_MAX_REFERENCES} reference image paths and an optional save_as path.` } };
   }
-  const { prompt, aspect, provider, format, frames, frameDurationMs, references: referencePaths, save_as: saveAs } = parsed.data;
+  const { prompt, aspect, resolution, output_format: outputFormat, provider, format, frames, frameDurationMs, references: referencePaths, save_as: saveAs } = parsed.data;
   if (!deps.personTurn) return { status: 403, body: { error: IMAGE_MESSAGES.notPerson } };
   const { turn } = deps;
   if (!turn) return { status: 409, body: { error: IMAGE_MESSAGES.noTurn } };
@@ -184,7 +188,7 @@ export async function generateImageForTurn(raw: unknown, deps: ImageToolDeps, ed
   if (!target) deps.inFlight.set(turn.key, (deps.inFlight.get(turn.key) ?? 0) + 1);
   const card = turn.card({ tool: edit ? "edit_image" : "generate_image", prompt, ...(aspect && { aspect }), ...(saveAs && { savedAs: saveAs }) });
   try {
-    const request: ImageRequest = { prompt, aspect, ...(format && { gif: { frames, frameDurationMs } }), ...(edit && { edit }), references };
+    const request: ImageRequest = { prompt, aspect, resolution, outputFormat, ...(format && { gif: { frames, frameDurationMs } }), ...(edit && { edit }), references };
     const image = routed.length
       ? await generateRouted(deps.cfg, routed, request, deps.fetchImpl, deps.signal)
       : await generateImage(deps.cfg, request, { slot, fetchImpl: deps.fetchImpl, signal: deps.signal });

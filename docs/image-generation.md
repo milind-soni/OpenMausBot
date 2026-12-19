@@ -74,6 +74,28 @@ toward **Images per reply**: it is a working file, such as a storyboard still
 for [video generation](video-generation.md), that the bot shows at full size
 with `attach_file` only when it is the result you asked for.
 
+## Shapes, sizes and file types
+
+`generate_image` takes `aspect` (a shape such as `3:4` or `21:9`), `resolution`
+(a size tier such as `2K` or `4K`) and `output_format` (`png`, `jpeg` or
+`webp`). Each provider takes its own:
+
+| Provider | Shapes | Resolution | File type |
+| --- | --- | --- | --- |
+| OpenAI | 1:1, 16:9, 9:16 | - | png, jpeg, webp |
+| Grok (xAI) | 1:1, 3:4, 4:3, 9:16, 16:9, 2:3, 3:2, 1:2, 2:1, 9:19.5, 19.5:9, 9:20, 20:9 | 1K, 2K | - |
+| Gemini, its image models | 1:1, 1:4, 1:8, 2:3, 3:2, 3:4, 4:1, 4:3, 4:5, 5:4, 8:1, 9:16, 16:9, 21:9 | 1K; 2K and 4K on the Gemini 3 models (512 too on 3.1 Flash Image) | - |
+| Gemini, any other model | 1:1, 16:9, 9:16 | - | - |
+| OpenRouter | the model's own catalog | the model's own catalog | the model's own catalog |
+| ModelGo | 1:1, 16:9, 9:16 | - | - |
+| Custom | 1:1, 16:9, 9:16 | - | - |
+| Higgsfield | 1:1, 16:9, 9:16 | - | - |
+
+OpenRouter publishes what each model takes at
+`https://openrouter.ai/api/v1/images/models`; the server reads it once an hour.
+A value the model does not take is refused before any request is sent, and the
+refusal names what it does take.
+
 ## Reference images
 
 "Use this orb to make an image of orb gladiators in the colosseum" works when
