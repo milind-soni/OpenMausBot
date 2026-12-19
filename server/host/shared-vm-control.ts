@@ -137,6 +137,26 @@ export function createSharedVmControl(deps: SharedVmControlDeps) {
       botSnapshot(botId).held ? "Hand back control of this bot's computer before deleting it" : null,
     /** The key a phone's lease must own to open this conversation's Local VM: the shared desktop's in shared mode. */
     leaseKey: (bot: BotRecord, threadId?: string): string => sharedDesk() ? SHARED_VM_CONTROL_KEY : keyFor(bot, threadId),
+    /** The kind of machine a take of `controlKey` through this conversation holds, recorded with the hold so the
+     * Boat-provider checks can classify it later: the per-bot key does not say whether a hold came from a cloud-pinned
+     * conversation (a Boat machine) or the bot's own Local VM, and per-bot mode resolves both to the bot's own key.
+     * The viewer target names the surface the hold came from, so it decides before the conversation's place does:
+     * "vm" for any `local/` target and the shared desktop, "vps" for a `vps/` target on a VPS bot, "boat" for a team
+     * computer or a cloud surface's machine, "local" for the rest. */
+    computerKind: (bot: BotRecord, threadId: string | undefined, controlKey: string, target?: string): string => {
+      if (controlKey === SHARED_VM_CONTROL_KEY) return "vm";
+      if (controlKey.startsWith(teamComputerOwner(""))) return "boat";
+      if (target?.startsWith("local/")) return "vm";
+      if (target?.startsWith("vps/") && bot.cloudBackend === "vps") return "vps";
+      const place = threadId ? deps.place(bot, threadId) : undefined;
+      if (place === "cloud") return bot.cloudBackend === "vps" ? "vps" : "boat";
+      if (place === "vm" || place === "local") return "vm";
+      if (place === "browser") return "local";
+      if (threadId && deps.turnVmTargets.get(threadId)?.key === SHARED_LOCAL_VM_TARGET.key) return "vm";
+      if (onLocalVm(bot, threadId)) return "vm";
+      if (bot.cloudBackend === "vps") return "vps";
+      return bot.computer === "cloud" ? "boat" : "vm";
+    },
     heldOnTarget: (target: LocalVmTarget): boolean => {
       if (target.key === SHARED_LOCAL_VM_TARGET.key) return control.snapshot(SHARED_VM_CONTROL_KEY).held;
       return store.bots.some(bot => perBotLocalVmTarget(bot.id).key === target.key && control.snapshot(bot.id).held);

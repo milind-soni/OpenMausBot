@@ -397,6 +397,16 @@ describe("a call the browser never answers", () => {
     expect(text(busy)).toContain("still busy with an earlier agent_browser_snapshot call");
   });
 
+  it("keeps a blank restart pending across a failed open", async () => {
+    const { call, backend } = setup();
+    await call("agent_browser_open", { url: "https://example.com/form" });
+    await call("restart_browser");
+    vi.spyOn(backend, "open").mockRejectedValueOnce(new Error("not ready"));
+    await call("agent_browser_status");
+    await call("agent_browser_status");
+    expect(backend.opened.at(-1)?.fresh).toBe(true);
+  });
+
   it("refuses a restart while bot work runs, and restarts on one blank tab", async () => {
     const { service, call, text, backend } = setup();
     await call("agent_browser_open", { url: "https://example.com/form" });

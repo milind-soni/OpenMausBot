@@ -35,3 +35,8 @@ it("keeps Cloud Home and hosted-workspace flags from a config broadcast", () => 
   expect(configStatusFromFrame(baseFrame)).not.toHaveProperty("hostedWorkspace");
   expect(configStatusFromFrame(baseFrame)).not.toHaveProperty("cloudHome");
 });
+
+it("keeps Hindsight's switch and key status through a config broadcast, so its Settings group stays up", () => {
+  const hindsight = { enabled: true, configured: true, last4: "ghij", rejected: true as const };
+  expect(configStatusFromFrame({ ...baseFrame, hindsight })).toMatchObject({ hindsight });
+});
