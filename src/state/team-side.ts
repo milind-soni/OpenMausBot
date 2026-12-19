@@ -5,6 +5,7 @@ import { useSyncExternalStore } from "react";
 import { accessFromVisibility, type BotAccess } from "../../shared/bot-access";
 import { botOwner } from "../../shared/bot-owner";
 import type { BotVisibility } from "../../shared/wire";
+import { isNewChatThread } from "./new-chat";
 import { onTeamChats, ownChatOf, ownChatStarted, teamChats, type TeamChats } from "./team-chats";
 
 export type TeamSide = "me" | "team";
@@ -21,7 +22,8 @@ type SideGroup = { id: string; unread?: boolean };
  * "only you" over a composer whose words others can read.
  */
 export function sideOfThread(bot: Pick<SideBot, "tasks" | "defaultBot">, threadId: string): TeamSide {
-  if (bot.defaultBot?.person) return "me";
+  // A blank new chat becomes a conversation through the private new-conversation route at its first send.
+  if (bot.defaultBot?.person || isNewChatThread(threadId)) return "me";
   const task = bot.tasks?.find((candidate) => candidate.threadId === threadId);
   return task?.sharedChat !== true && (task?.private === true || (ownChatStarted(threadId) && task?.shared !== true)) ? "me" : "team";
 }

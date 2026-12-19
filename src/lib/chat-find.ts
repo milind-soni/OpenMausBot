@@ -37,13 +37,22 @@ export function useChatFindRequests(threadId: string, open: boolean, setOpen: Di
   }, [threadId, open]);
 }
 
+const MODAL_OPEN = 'dialog[open], [aria-modal="true"]';
+
 export function useChatFindShortcut(inForkPanel: boolean, panelOpen: boolean, setOpen: Dispatch<SetStateAction<boolean>>): void {
   useEffect(() => {
     const onFind = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f" && inForkPanel === panelOpen) {
-        event.preventDefault();
-        setOpen(true);
-      }
+      if (
+        event.defaultPrevented ||
+        event.altKey ||
+        event.shiftKey ||
+        !(event.metaKey || event.ctrlKey) ||
+        event.key.toLowerCase() !== "f" ||
+        inForkPanel !== panelOpen ||
+        document.querySelector(MODAL_OPEN)
+      ) return;
+      event.preventDefault();
+      setOpen(true);
     };
     window.addEventListener("keydown", onFind);
     return () => window.removeEventListener("keydown", onFind);

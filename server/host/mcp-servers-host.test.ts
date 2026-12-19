@@ -419,3 +419,25 @@ it("still forgets the sign-in when forgetting the server's Vault items fails", (
   expect(() => host.botDeleted("iris")).toThrow("vault write failed");
   expect(forgotten).toEqual(["linear_iris"]);
 });
+
+it("gives every bot the memory servers beside its own list, under the organisation's policy", () => {
+  const data = mkdtempSync(join(tmpdir(), "omb-mcp-host-memory-"));
+  dirs.push(data);
+  const cfg = { mcpServers: { notes: { command: "npx", args: ["-y", "@x/notes-mcp"], enabled: true } } } as AppConfig;
+  const memory = { type: "http" as const, url: "https://api.hindsight.ai/mcp/mausbot-rosa/", headers: { Authorization: "Bearer hsk_x" } };
+  let blocked = false;
+  const host = createMcpServersHost({
+    dataDir: data,
+    cfg: () => cfg,
+    persist: () => {},
+    bots: () => [ROSA],
+    startsServers: () => true,
+    boxed: () => false,
+    policy: (servers) => (blocked ? Object.fromEntries(Object.entries(servers).filter(([name]) => name !== "hindsight-memory")) : servers),
+    tell: () => {},
+    memory: (bot) => ({ "hindsight-memory": { ...memory, url: `https://api.hindsight.ai/mcp/mausbot-${bot.id}/` } }),
+  });
+  expect(host.mounted(ROSA), "Rosa's own list is empty, and memory is still hers").toEqual({ "hindsight-memory": memory });
+  blocked = true;
+  expect(host.mounted(ROSA)).toEqual({});
+});

@@ -93,6 +93,8 @@ so each service bills you directly and OpenMausBot pays for none of it.
 | **AgentMail**, email inboxes | `https://mcp.agentmail.to/mcp` | Browser sign-in |
 | **AgentPhone**, US and Canadian numbers, texts and calls | `https://mcp.agentphone.ai/mcp` | Browser sign-in |
 | **Higgsfield**, AI images and videos | `https://mcp.higgsfield.ai/mcp` | Browser sign-in |
+| **Kling AI (Global)**, AI videos, images and audio | `https://kling.ai/mcp/plugin` | Browser sign-in |
+| **Kling AI (China)**, AI videos, images and audio | `https://klingai.com/mcp/plugin` | Browser sign-in |
 | **Vapi**, phone calls | `https://mcp.vapi.ai/mcp` | A private API key from the Vapi dashboard |
 | **Telnyx**, numbers in many countries, texts and calls | `https://api.telnyx.com/v2/mcp` | An API key from the Telnyx portal |
 
@@ -128,9 +130,19 @@ again. See [BubblaV's OpenMausBot guide](https://docs.bubblav.com/user-guide/int
 
 ### Hindsight
 
-Hindsight is our memory partner, so its card is labelled **Partner**, with a
-**No account? Sign up** link until it connects. In Plugins, find **Hindsight**
-and click **Connect**. The card uses Hindsight's
+The main way to use Hindsight is **Settings → Features → External memory**: switch
+Hindsight on and paste a Hindsight Cloud key from
+[ui.hindsight.ai/connect](https://ui.hindsight.ai/connect). Every bot with
+memory on then gets its own bank, `mausbot-<bot id>`: MausBot recalls from it
+before a reply, adds each exchange to it afterwards, and gives the bot
+Hindsight's tools on that bank as a `hindsight-memory` server. That server is
+made for each turn and never saved in `mcpServers`. See
+[Hindsight](../apps/docs/content/docs/connected-apps/hindsight.mdx).
+
+The card below is for connecting your own Hindsight account to chosen bots by
+sign-in, with access to all your banks. Hindsight is our memory partner, so its
+card is labelled **Partner**, with a **No account? Sign up** link until it
+connects. In Plugins, find **Hindsight** and click **Connect**. The card uses Hindsight's
 official hosted MCP endpoint, `https://api.hindsight.ai/mcp`, and opens
 Hindsight's browser sign-in with your own Hindsight account. No API key is
 needed. After sign-in and tool discovery it enables the connection, and
@@ -162,6 +174,24 @@ carousels, and reads your posts' stats. It can also schedule and publish posts
 to your linked social accounts and change Facebook and Instagram ads, which
 spends your ad budget, so choose which bots get it under **Bot access**. See
 [Poppy's MCP page](https://getpoppy.ai/mcp).
+
+### Kling AI
+
+In Plugins, find **Kling AI (Global)** (`https://kling.ai/mcp/plugin`) or
+**Kling AI (China)** (`https://klingai.com/mcp/plugin`, 可灵) and click
+**Connect**. Each card uses Kling AI's official Streamable HTTP remote MCP
+endpoint and opens Kling AI's browser sign-in (OAuth 2.1 with PKCE S256 and
+Dynamic Client Registration; no API key is needed). After sign-in and tool
+discovery it enables the connection, and **Disconnect** and **Bot access** work
+as they do for Whop.
+
+A bot that can use Kling AI can start video, image and audio generations
+(including Elements and motion control) that spend credits on your Kling AI
+account, so choose which bots get it under **Bot access**. See the [Kling AI MCP guide](https://kling.ai/app/mcp/guide)
+(Global) or [可灵 MCP 指南](https://klingai.com/app/mcp/guide) (China). Existing
+custom entries at these exact HTTP endpoints are recognized on their
+corresponding Kling AI card rather than duplicated; alternative paths stay in
+**Plugins → MCP servers**.
 
 ### Servers that ask you to sign in
 

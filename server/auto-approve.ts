@@ -7,6 +7,7 @@ import { supportsApprovalMode, type ApprovalMode } from "../shared/approval-mode
 import { failedTurnTool, type FailedTurnTool } from "../shared/failed-turn.ts";
 import { isOutboundTool } from "../shared/outbound.ts";
 import type { ProviderAdapter, RequestOutcome } from "./contracts.ts";
+import { serverLine } from "./server-lines.ts";
 
 /** An expired ask must never become a fresh Allow/Deny card. */
 export async function deliverFullAccessApproval(
@@ -80,6 +81,7 @@ export type AutoVerdictSource =
   | "full-access"
   | "command-allowlist"
   | "tool-allowlist"
+  | "turn-allow"
   | "web-search"
   | "own-files"
   | "native-approval"
@@ -104,6 +106,8 @@ export function autoVerdict(
     commandAllowed?: boolean;
     /** Exact provider/server/tool/config match against a person's saved MCP tool grant. */
     toolAllowed?: boolean;
+    /** Exact tool match granted in memory for this single active turn only. */
+    turnAllowed?: boolean;
     /** The request only reads the bot's own files: its SOUL.md, skills, memory and conversation folders. */
     ownFilesRead?: boolean;
     /** Optional prompt summary used to resolve generic ACP tool placeholders such as `tool: "other"`. */
@@ -119,6 +123,7 @@ export function autoVerdict(
   if (isOutboundTool(tool, context?.summary)) return { approve: null, source: "outbound-guard" };
   if (context?.commandAllowed) return { approve: `approved ${tool} (saved command)`, source: "command-allowlist" };
   if (context?.toolAllowed) return { approve: `approved ${tool} (always allowed)`, source: "tool-allowlist" };
+  if (context?.turnAllowed) return { approve: `approved ${tool} (this request)`, source: "turn-allow" };
   if (context?.ownFilesRead) return { approve: `approved ${tool} (its own files)`, source: "own-files" };
   if (mode === "auto" && WEB_SEARCH.has(bareToolName(tool))) {
     return { approve: `approved ${tool} (web search)`, source: "web-search" };
@@ -131,10 +136,12 @@ export function autoVerdict(
 export function undeliveredApprovalTool(
   outcome: Exclude<RequestOutcome, "allowed-once" | "unavailable"> | "failed",
   source: AutoVerdictSource,
+  language?: string,
 ): FailedTurnTool | { name: string; ok: false } {
   if (outcome !== "rejected") return failedTurnTool("could not deliver approval to the provider; retry the task after reconnecting.");
   const grant = source === "command-allowlist" ? "the saved command permission"
-    : source === "tool-allowlist" ? "the saved tool permission" : "Full access";
+    : source === "tool-allowlist" ? "the saved tool permission"
+    : source === "turn-allow" ? serverLine(language, "server.approvals.turnAllowGrant") : "Full access";
   return { name: `The provider rejected this action despite ${grant}.`, ok: false };
 }
 
