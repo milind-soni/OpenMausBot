@@ -134,9 +134,11 @@ function endpointModels(fields: EndpointFields): string[] {
 
 export async function refreshClaudeGateway(entry: InstanceConfig): Promise<void> {
   const model = entry.environment?.ANTHROPIC_MODEL;
-  const pinned = model ? endpointModels({ ...claudeEndpointInfo(entry), model }) : [];
+  const configured = endpointModels({ ...claudeEndpointInfo(entry), model });
   await discoverAgentEndpointModels(entry);
-  if (pinned.length) rawConfig(entry).endpointModels = [...new Set([...pinned, ...claudeEndpointInfo(entry).models])];
+  if (!configured.length) return;
+  const discovered = claudeEndpointInfo(entry).models;
+  rawConfig(entry).endpointModels = [...new Set(model ? [...configured, ...discovered] : [...discovered, ...configured])];
 }
 
 /** The installed binary, not another account's environment: an endpoint has no login of its own. */

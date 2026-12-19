@@ -206,6 +206,47 @@ describe("Claude account HTTP API", () => {
     expect((await api("DELETE", `/api/instances/${id}`)).status).toBe(200);
   });
 
+  it("retains unlisted Claude tiers without changing an unpinned gateway's default", async () => {
+    const created = await api("POST", "/api/instances/claude-endpoint", {
+      displayName: "Tier fixture", baseUrl: "https://catalog-fixture.example/v1", token: "fixture-key", opusModel: "private-opus",
+    });
+    expect(created.status).toBe(201);
+    const id = created.body.instanceId;
+    const refreshed = await api("POST", `/api/instances/${id}/refresh-models`, {});
+    expect(refreshed.status).toBe(200);
+    expect(refreshed.body.instances.find((row: any) => row.instanceId === id).models.default).toBe("model-a");
+    expect(saved().instances[id].config.endpointModels).toEqual(["model-a", "model-b", "private-opus"]);
+    expect((await api("DELETE", `/api/instances/${id}`)).status).toBe(200);
+  });
+
+  it("keeps a busy Claude gateway running until an idle refresh can replace it", async () => {
+    const created = await api("POST", "/api/instances/claude-endpoint", {
+      displayName: "Busy fixture", baseUrl: "https://catalog-fixture.example/v1", token: "fixture-key", model: "private-default",
+    });
+    expect(created.status).toBe(201);
+    const id = created.body.instanceId;
+    const dir = saved().instances[id].config.configDir;
+    const running = await addBotOn(id, "private-default");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "hang"), "fixture only");
+    const path = `/api/instances/${id}/refresh-models?discover=1`;
+    try {
+      expect((await api("POST", `/api/bots/${running.id}/messages`, { text: "stay busy" })).status).toBe(202);
+      await expect.poll(() => existsSync(join(dir, "spawn.json")), { timeout: 10_000 }).toBe(true);
+      const pid = JSON.parse(readFileSync(join(dir, "spawn.json"), "utf8")).pid;
+      expect((await api("POST", path, {})).status).toBe(409);
+      expect(saved().instances[id].config.endpointModels).toEqual(["private-default"]);
+      expect((await bot(running.id)).busy).toBe(true);
+      expect(() => process.kill(pid, 0)).not.toThrow();
+    } finally {
+      await api("POST", `/api/bots/${running.id}/interrupt`, {});
+      unlinkSync(join(dir, "hang"));
+    }
+    await idle(running.id);
+    expect((await api("POST", path, {})).status).toBe(200);
+    expect(saved().instances[id].config.endpointModels).toContain("model-a");
+  });
+
   it("discovers a pinned Claude gateway only on explicit refresh and keeps its default and tiers", async () => {
     const created = await api("POST", "/api/instances/claude-endpoint", {
       displayName: "Pinned Claude", baseUrl: "https://catalog-fixture.example/v1", token: "fixture-key",
