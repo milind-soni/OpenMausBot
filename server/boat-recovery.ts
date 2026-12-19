@@ -15,7 +15,7 @@ import { BOAT_DELETING, BOAT_DELETION_FINISHED, getBoatDeletion } from "./boat-d
 import { boatHealth, DEAD_COMPUTER, stalledProbe, type BoatHealth } from "./boat-health.ts";
 import { boatReadiness, boatSignals, readBoat, READY_WAIT, type BoatReadiness } from "./boat-ready.ts";
 import { deleteExpiredSetAside, relayAside, setAsideBoat, setAsideBoatName, TAKE_BACK_BROKEN, takeBackBoat, takeBackRefused, type SetAsideDeps } from "./boat-set-aside.ts";
-import { wakeReplaceLimited } from "./boat-wake-heal.ts";
+import { createWakeHealing, wakeReplaceLimited, type WakeHealing, type WakeHealingDeps } from "./boat-wake-heal.ts";
 import { cloudComputerCounters } from "./cloud-computer-counters.ts";
 import { cloudFailureOf } from "./boat-limit.ts";
 import { DATA_DIR, type AppConfig } from "./config.ts";
@@ -139,6 +139,8 @@ export interface BoatRecoveryDeps {
   aside?: SetAsideDeps["aside"];
   /** What was recorded about this computer's wakes (cloud-computer-lifecycle.ts) is no longer about its bot's computer. */
   forgetWakes?(boxId: string): void;
+  /** The waits the lifecycle owner recorded (cloud-computer-lifecycle.ts): with them, replaceIfStuck replaces one that keeps not waking. */
+  wakes?: WakeHealingDeps["lifecycle"];
 }
 
 /** Why a computer that is not answering was left as it is, for a run that waited on it. */
@@ -776,6 +778,7 @@ export function createBoatRecovery(deps: BoatRecoveryDeps) {
       { status: 409, code: outcome === "deleting" ? BOAT_DELETING : BOAT_DELETION_FINISHED });
   });
 
+  const healing = deps.wakes ? createWakeHealing({ lifecycle: deps.wakes, replace: (owner, boxId, ctx) => lane(owner, () => neverWakes(owner, boxId, ctx)) }) : null;
   return {
     /** What the computer panel shows; ended states for an hour. */
     status(owner: string): CloudComputerRecovery | null {
@@ -814,6 +817,8 @@ export function createBoatRecovery(deps: BoatRecoveryDeps) {
     },
     wakeTimedOut: (owner: string, boxId: string, ctx?: WakeTimeoutContext): Promise<WakeTimeoutOutcome> => lane(owner, () => wakeTimedOut(owner, boxId, ctx)),
     neverWakes: (owner: string, boxId: string, ctx: WakeTimeoutContext & { why: string }): Promise<WakeTimeoutOutcome> => lane(owner, () => neverWakes(owner, boxId, ctx)),
+    /** boat-wake-heal.ts's rule on the recorded waits, then neverWakes when it says so (the routine gate and a turn's start ask). */
+    replaceIfStuck: (owner: string, boxId: string, ctx?: Parameters<WakeHealing["replaceIfStuck"]>[2]) => healing?.replaceIfStuck(owner, boxId, ctx) ?? Promise.resolve({ next: false, why: "no wait is recorded here", quiet: true as const }),
     /** Resolves once no restart or replacement of this computer is under way, or at `until`: a call waits that out instead
      * of being refused at once, so a recovery in progress is not taken for one failure after another. */
     async settle(boxId: string, until: number, signal?: AbortSignal): Promise<void> {
