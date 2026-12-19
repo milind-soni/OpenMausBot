@@ -141,23 +141,27 @@ describe("connector MCP bridge", () => {
       OMB_BOT_ID: "bot-1",
       OMB_THREAD_ID: "thread-1",
     });
-    child!.stdin.write(`${JSON.stringify({
-      jsonrpc: "2.0",
-      id: 8,
-      method: "tools/call",
-      params: {
-        name: "COMPOSIO_MANAGE_CONNECTIONS",
-        arguments: {
-          toolkits: [
-            { toolkit: "googledrive", alias: "work-devhouse" },
-            { name: "LINEAR", account: "personal" },
-            { toolkit: "googledrive", alias: "personal" },
-            { toolkit: "GOOGLEDRIVE", alias: " Work-Devhouse " },
-          ],
-        },
-      },
-    })}\n`);
-    const reply = await nextJson(lines);
+    const manage = async (id: number, args: Record<string, unknown>) => {
+      child!.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "COMPOSIO_MANAGE_CONNECTIONS", arguments: args } })}\n`);
+      return nextJson(lines);
+    };
+    const single = await manage(6, { toolkits: [" GoogleDrive "], alias: " Work " });
+    expect(single.result.content[0].text).toMatch(/secure connection card for googledrive \(Work\)/);
+    expect(received.body.items).toEqual([{ slug: "googledrive", alias: "Work" }]);
+
+    await manage(7, { toolkits: [{ toolkit: "googledrive", alias: "work" }], alias: "other" });
+    expect(received.body.items).toEqual([{ slug: "googledrive", alias: "work" }]);
+
+    const reply = await manage(8, {
+      alias: "ignored-for-multiple-apps",
+      toolkits: [
+        { toolkit: "googledrive", alias: "work-devhouse" },
+        { name: "LINEAR", account: "personal" },
+        { toolkit: "googledrive", alias: "personal" },
+        { toolkit: "GOOGLEDRIVE", alias: " Work-Devhouse " },
+        "slack",
+      ],
+    });
     expect(reply.id).toBe(8);
     expect(reply.result.content[0].text).toMatch(/secure connection card for googledrive \(work-devhouse\), linear \(personal\)/i);
     expect(received.authorization).toBe("Bearer bridge-secret");
@@ -168,6 +172,7 @@ describe("connector MCP bridge", () => {
         { slug: "googledrive", alias: "work-devhouse" },
         { slug: "linear", alias: "personal" },
         { slug: "googledrive", alias: "personal" },
+        { slug: "slack" },
       ],
     });
   });
@@ -247,7 +252,7 @@ describe("connector MCP bridge", () => {
     );
   });
 
-  it("offers auth_config_id on COMPOSIO_MANAGE_CONNECTIONS, whose Composio schema has none", async () => {
+  it("offers account aliases, auth config IDs and search on COMPOSIO_MANAGE_CONNECTIONS", async () => {
     const manage = {
       name: "COMPOSIO_MANAGE_CONNECTIONS",
       inputSchema: { type: "object", properties: { toolkits: { type: "array", items: { type: "string" } } }, required: ["toolkits"] },
@@ -261,7 +266,8 @@ describe("connector MCP bridge", () => {
     child!.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 5, method: "tools/list", params: {} })}\n`);
     const [listed, search] = (await nextJson(lines)).result.tools;
     expect(listed.inputSchema.required).toBeUndefined();
-    expect(Object.keys(listed.inputSchema.properties)).toEqual(["toolkits", "auth_config_id", "find"]);
+    expect(Object.keys(listed.inputSchema.properties)).toEqual(["toolkits", "auth_config_id", "find", "alias"]);
+    expect(listed.inputSchema.properties.alias).toMatchObject({ type: "string", description: expect.stringContaining("one toolkit") });
     expect(listed.inputSchema.properties.auth_config_id).toMatchObject({ type: "string", description: expect.stringContaining("(ac_…)") });
     expect(listed.inputSchema.properties.find).toMatchObject({ type: "string", description: expect.stringContaining("spreadsheets") });
     expect(search).toEqual({ name: "COMPOSIO_SEARCH_TOOLS" });
