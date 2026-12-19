@@ -1059,6 +1059,7 @@ describe("saving the newer sections", () => {
       privacy: { usageData: false },
       teammateSkills: "review",
       maxTurnToolCalls: 42,
+      attachmentsMaxBytes: 1073741824,
       vpsIdle: { timeoutMinutes: 30 },
       localVm: { maxInstances: 2 },
       features: { showToolCalls: true },

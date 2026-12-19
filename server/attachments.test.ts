@@ -73,6 +73,7 @@ const {
   saveNamedAttachment,
   validateAttachmentUploadId,
 } = await import("./attachments.ts");
+const { saveConfig } = await import("./config.ts");
 const { placePath } = await import("./app-settings/places.ts");
 
 // Anything that mutates ATTACHMENTS_DIR on disk must reset the in-memory quota cache, or the next check trusts stale counts.
@@ -249,6 +250,14 @@ describe("attachmentsMaxBytes", () => {
       expect(attachmentsMaxBytes({ OMB_ATTACHMENTS_MAX_BYTES: bad })).toBe(DEFAULT_ATTACHMENTS_MAX_BYTES);
     }
   });
+
+  it("uses the size picked in Settings over the default, and OMB_ATTACHMENTS_MAX_BYTES over both", () => {
+    const twoGb = 2 * 1024 * 1024 * 1024;
+    expect(attachmentsMaxBytes({}, twoGb)).toBe(twoGb);
+    expect(attachmentsMaxBytes({ OMB_CLOUD_ROLE: "home" }, twoGb)).toBe(twoGb);
+    expect(attachmentsMaxBytes({ OMB_ATTACHMENTS_MAX_BYTES: "4294967296" }, twoGb)).toBe(4 * 1024 * 1024 * 1024);
+    expect(attachmentsMaxBytes({ OMB_ATTACHMENTS_MAX_BYTES: "2GB" }, twoGb)).toBe(twoGb);
+  });
 });
 
 describe("aggregate attachment storage", () => {
@@ -257,6 +266,28 @@ describe("aggregate attachment storage", () => {
   });
   afterEach(() => {
     resetDir();
+  });
+
+  it("takes a larger limit picked in Settings on the next upload, without a restart", () => {
+    const referenced = saveImage(Buffer.from("x"), "image/png");
+    truncateSync(referenced.path, ATTACHMENTS_MAX_BYTES);
+    __resetAttachmentAccountingForTests();
+    expect(() => saveImage(Buffer.from("y"), "image/png")).toThrow(/storage is full \(512 MB limit\)/);
+
+    const oneGb = 1024 * 1024 * 1024;
+    try {
+      saveConfig({ attachmentsMaxBytes: oneGb });
+      expect(attachmentStorageUsage()).toMatchObject({ maxBytes: oneGb, chosenBytes: oneGb, defaultBytes: DEFAULT_ATTACHMENTS_MAX_BYTES });
+      expect(() => saveImage(Buffer.from("y"), "image/png")).not.toThrow();
+
+      truncateSync(referenced.path, oneGb);
+      __resetAttachmentAccountingForTests();
+      expect(() => saveImage(Buffer.from("z"), "image/png")).toThrow(/storage is full \(1 GB limit\)/);
+    } finally {
+      saveConfig({ attachmentsMaxBytes: null });
+    }
+    expect(attachmentStorageUsage()).toMatchObject({ maxBytes: DEFAULT_ATTACHMENTS_MAX_BYTES });
+    expect(attachmentStorageUsage()).not.toHaveProperty("chosenBytes");
   });
 
   it("rejects new data at the aggregate ceiling without pruning committed attachments", () => {
@@ -790,7 +821,7 @@ describe("clearing attachments from Settings", () => {
     expect(existsSync(old.path)).toBe(false);
     expect(existsSync(picture.path)).toBe(true);
     expect(existsSync(fresh.path)).toBe(true);
-    expect(attachmentStorageUsage()).toEqual({ usedBytes: "avatar".length + "fresh".length, maxBytes: ATTACHMENTS_MAX_BYTES });
+    expect(attachmentStorageUsage()).toEqual({ usedBytes: "avatar".length + "fresh".length, maxBytes: ATTACHMENTS_MAX_BYTES, defaultBytes: DEFAULT_ATTACHMENTS_MAX_BYTES });
     expect(() => saveImage(Buffer.from("x".repeat(100)), "image/png")).not.toThrow();
   });
 
