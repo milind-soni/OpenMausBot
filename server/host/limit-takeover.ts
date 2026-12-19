@@ -47,6 +47,10 @@ export type BackupSkip = "not-configured" | "not-ready" | "limited" | "model-hel
 export interface SkippedBackup { selection: ModelSelection; why: BackupSkip; detail?: string }
 
 export type TakeoverEngine = SelectableInstance & { displayName?: string; capabilities: ProviderAdapter["capabilities"] };
+export function quotaBot<T extends { modelSelection: ModelSelection }>(bot: T, dispatched: ModelSelection | undefined) {
+  return dispatched && dispatched !== bot.modelSelection ? { ...bot, modelSelection: dispatched } : bot;
+}
+
 type Bot = { id: string; name: string };
 /** A bot as one of its threads sees it: its approval level decides which AI it may move to by itself. */
 type ThreadBot = Bot & Parameters<typeof approvalModeFor>[0];
@@ -403,6 +407,14 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
      * with no refused turn first. Null when nothing holds it, or when nothing could carry on and the AI is tried as
      * usual. `recovering`: Automatic recovery has backups of its own for a limit. */
     heldAtStart,
+    routineBackup(bot: ThreadBot & { modelSelection: ModelSelection }, scope: TakeoverScope, options: { ownSubscription: boolean; startupRecovery: boolean }): boolean {
+      if (scope === "signed-out") return (deps.enabled?.() ?? true)
+        ? backups(bot.id, bot.modelSelection, scope, approvalModeFor(bot)).length > 0
+        : options.startupRecovery;
+      if (options.ownSubscription) return false;
+      const held = heldAtStart(bot, bot.modelSelection, !(deps.enabled?.() ?? true) && options.startupRecovery);
+      return held !== null && held.scope !== "signed-out";
+    },
     /** Every runtime event of a bot's thread, with the model its turn ran on: a model's own limit holds that model, a
      * refused sign-in holds the AI, and a turn that works ends what held it. */
     noteRuntimeEvent(botId: string, selection: ModelSelection | undefined, event: RuntimeEvent): void {
