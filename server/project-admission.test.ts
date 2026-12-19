@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { reviewComputerAdmission, type ComputerAdmissionReview } from "./project-admission.ts";
 import { expectedProjectComputerSpec, projectComputerName, type ProjectComputer } from "./project-workspaces.ts";
+import { reconcile, type ObservedState } from "../packages/computer-controller/src/reconciler.ts";
+import type { Computer } from "../packages/computer-controller/src/types.ts";
 
 const OPTIONS = {
   classRef: "project-fixed",
@@ -99,12 +101,55 @@ describe("Computer validating admission", () => {
     expect(admitted(value).allowed).toBe(false);
   });
 
-  it("lets Project reconciliation change metadata but not spec", () => {
+  it("lets Project reconciliation change metadata and only stop Running Computers", () => {
     const oldObject = computer();
     const value = structuredClone(oldObject);
     expect(admitted(value, OPTIONS.controllerServiceAccount, "UPDATE", oldObject).allowed).toBe(true);
     value.spec!.desiredState = "Stopped";
+    expect(admitted(value, OPTIONS.controllerServiceAccount, "UPDATE", oldObject).allowed).toBe(true);
+    value.spec!.classRef = "other";
     expect(admitted(value, OPTIONS.controllerServiceAccount, "UPDATE", oldObject).allowed).toBe(false);
+    const stopped = structuredClone(oldObject);
+    stopped.spec!.desiredState = "Stopped";
+    const restarted = structuredClone(oldObject);
+    expect(admitted(restarted, OPTIONS.controllerServiceAccount, "UPDATE", stopped).allowed).toBe(false);
+  });
+
+  it("admits the exact Running-to-Stopped transition emitted by controller idle reconciliation", () => {
+    const oldObject = computer();
+    oldObject.status = { phase: "Ready", lastActivityAt: "2026-01-01T00:00:00.000Z" };
+    const controllerComputer = {
+      ...structuredClone(oldObject),
+      metadata: {
+        ...oldObject.metadata,
+        namespace: "mausbot",
+        uid: "computer-uid",
+        creationTimestamp: new Date("2026-01-01T00:00:00Z"),
+        finalizers: ["mausbot.io/computer-cleanup"],
+      },
+    } as Computer;
+    const state: ObservedState = {
+      computer: controllerComputer,
+      computerClass: { spec: { image: "desktop@sha256:" + "a".repeat(64) } },
+      project: {
+        metadata: { name: "alpha", uid: "project-uid" },
+        spec: { entraGroupId: "11111111-1111-4111-8111-111111111111", storage: { size: "50Gi", storageClassName: "efs" }, persistence: { reclaimPolicy: "Retain" } },
+      },
+      projectPvc: {
+        exists: true,
+        phase: "Bound",
+        accessModes: ["ReadWriteMany"],
+        ownerReferences: [{ apiVersion: "mausbot.io/v1alpha1", kind: "Project", name: "alpha", uid: "project-uid", controller: true }],
+      },
+      peers: [],
+      pod: { exists: true, ownerReferences: [{ apiVersion: "mausbot.io/v1alpha1", kind: "Computer", name: oldObject.metadata!.name!, uid: "computer-uid", controller: true }] },
+      service: { exists: true, ownerReferences: [{ apiVersion: "mausbot.io/v1alpha1", kind: "Computer", name: oldObject.metadata!.name!, uid: "computer-uid", controller: true }] },
+      nowMs: Date.parse("2026-01-01T01:00:00Z"),
+    };
+    expect(reconcile(state).actions.map(action => action.kind)).toEqual(["stop-computer", "delete-pod", "patch-status"]);
+    const stopped = structuredClone(oldObject);
+    stopped.spec!.desiredState = "Stopped";
+    expect(admitted(stopped, OPTIONS.controllerServiceAccount, "UPDATE", oldObject)).toEqual({ uid: "request-1", allowed: true });
   });
 });
 

@@ -41,10 +41,6 @@ export function createProjectWorkspaceRoutes(deps?: { service: ProjectWorkspaceS
       classRef,
       gatewayTokenHash: async name => tokenHash(await resolveGatewayToken({ label: name })),
     });
-    const idleTimer = setInterval(() => {
-      void service?.stopIdle().catch(error => console.error("Project idle stop failed", error));
-    }, 60_000);
-    idleTimer.unref();
     return service;
   };
   if (!deps && projectWorkspacesEnabled()) ensureService();

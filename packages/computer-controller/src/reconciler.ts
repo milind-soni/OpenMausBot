@@ -9,6 +9,7 @@ import {
   type Phase,
   type Project,
   API_VERSION,
+  AUTHENTICATED_ACTIVITY_ANNOTATION,
   COMMON_GIT_MOUNT_PATH,
   COMPUTER_KIND,
   COMPUTER_UID_LABEL,
@@ -123,6 +124,14 @@ function condition(
   };
 }
 
+function authenticatedActivityAt(computer: Computer): string | undefined {
+  const values = [
+    computer.status?.lastActivityAt,
+    (computer.metadata?.annotations as Record<string, string> | undefined)?.[AUTHENTICATED_ACTIVITY_ANNOTATION],
+  ].filter((value): value is string => value !== undefined && Number.isFinite(Date.parse(value)));
+  return values.sort((a, b) => Date.parse(b) - Date.parse(a))[0];
+}
+
 function status(
   computer: Computer,
   phase: Phase,
@@ -137,7 +146,7 @@ function status(
     conditions: [condition(ready ? 'True' : 'False', reason, message, computer.metadata?.generation)],
     observedGeneration: computer.metadata?.generation,
     identity: computer.spec ? computerIdentity(computer.spec) : undefined,
-    lastActivityAt: computer.status?.lastActivityAt,
+    lastActivityAt: authenticatedActivityAt(computer),
   };
   if (podName !== undefined) result.podName = podName;
   if (endpoint !== undefined) result.endpoint = endpoint;
@@ -247,6 +256,7 @@ function desiredPodSpec(computer: Computer, computerClass: ComputerClass, projec
     commonGitMountPath: base.commonGitMountPath,
     worktreeMountPath: base.worktreeMountPath,
     gatewayTokenHash: base.gatewayTokenHash,
+    activityReporter: true,
   };
   return {
     ...base,
@@ -403,9 +413,7 @@ export function reconcile(state: ObservedState): ReconcileResult {
   const problem = childProblem(state, uid);
   if (problem) return conflictResult(state, 'Failed', problem, actions);
 
-  const created = computer.metadata?.creationTimestamp;
-  const lastActivity = computer.status?.lastActivityAt ?? (created ? new Date(created).toISOString() : undefined);
-  const lastActivityMs = lastActivity ? Date.parse(lastActivity) : Number.NaN;
+  const lastActivityMs = Date.parse(authenticatedActivityAt(computer) ?? '');
   if (state.nowMs !== undefined && Number.isFinite(lastActivityMs) && state.nowMs - lastActivityMs >= IDLE_TIMEOUT_MS) {
     actions.push({ kind: 'stop-computer' });
     if (state.pod.exists) actions.push({ kind: 'delete-pod' });

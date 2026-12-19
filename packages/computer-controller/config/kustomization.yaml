@@ -8,4 +8,7 @@ resources:
   - service_account.yaml
   - role.yaml
   - role_binding.yaml
+  - project_activity_service_account.yaml
+  - project_activity_role.yaml
+  - project_activity_role_binding.yaml
   - deployment.yaml

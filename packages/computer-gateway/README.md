@@ -14,6 +14,7 @@ node --experimental-strip-types src/index.ts
 | Variable | Default | Description |
 |---|---|---|
 | `OMB_COMPUTER_GATEWAY_TOKEN_SHA256` | (required) | Hex-encoded SHA-256 of the bearer token (64 hex chars) |
+| `OMB_PROJECT_COMPUTER_NAME` / `OMB_PROJECT_COMPUTER_NAMESPACE` | Project Pods | Enable authenticated-use patches to `Computer.status.lastActivityAt` through the Pod's narrowly scoped Kubernetes service account |
 | `OMB_COMPUTER_GATEWAY_PORT` | 8787 | HTTP listen port |
 | `OMB_COMPUTER_WORKSPACE` | /home/cua/workspace | Workspace root |
 | `OMB_CUA_EXECUTABLE` | /usr/local/libexec/openmausbot/cua-driver | Cua driver path |

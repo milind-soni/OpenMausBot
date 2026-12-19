@@ -14,6 +14,7 @@ export const PART_OF_VALUE = 'openmausbot';
 export const COMPUTER_UID_LABEL = 'mausbot.io/computer-uid';
 export const PROJECT_UID_LABEL = 'mausbot.io/project-uid';
 export const POD_SPEC_DIGEST_ANNOTATION = 'mausbot.io/pod-spec-digest';
+export const AUTHENTICATED_ACTIVITY_ANNOTATION = 'mausbot.io/authenticated-activity-at';
 
 export const COMMON_GIT_MOUNT_PATH = '/home/cua/.mausbot/git';
 export const WORKTREE_MOUNT_PATH = '/home/cua/workspace';
@@ -22,6 +23,18 @@ export const IDLE_TIMEOUT_MS = 60 * 60 * 1000;
 export type DesiredState = 'Running' | 'Stopped' | 'Deleted';
 export type Phase = 'Pending' | 'Ready' | 'Stopped' | 'Failed' | 'Terminating';
 export type ProjectPhase = 'Pending' | 'Ready' | 'Failed' | 'Terminating';
+export type ReclaimPolicy = 'Retain' | 'Delete';
+export type PersistenceMode = 'PVC' | 'S3';
+
+export interface S3PersistenceSpec {
+  bucket: string;
+  prefix: string;
+  region: string;
+  serviceAccountName: string;
+  syncIntervalSeconds?: number;
+  snapshotRetention?: number;
+  maxArchiveBytes?: number;
+}
 
 export interface ComputerClassSpec {
   image: string;
@@ -30,6 +43,13 @@ export interface ComputerClassSpec {
     limits?: Record<string, string>;
   };
   runtimeClassName?: string;
+  persistence?: {
+    mode?: PersistenceMode;
+    size: string;
+    storageClassName?: string;
+    reclaimPolicy?: ReclaimPolicy;
+    s3?: S3PersistenceSpec;
+  };
 }
 
 export interface ComputerClass {

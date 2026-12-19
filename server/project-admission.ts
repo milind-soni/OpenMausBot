@@ -72,7 +72,11 @@ function reviewProject(request: AdmissionRequest, options: ComputerAdmissionOpti
     if (!same(currentSpec[field], oldSpec[field])) return denial(uid, `spec.${field} is immutable`);
   }
   if (request.object?.metadata?.name !== old.metadata?.name) return denial(uid, "metadata.name is immutable");
-  if (isController && !same(currentSpec, oldSpec)) return denial(uid, "Project reconciliation may not change Computer spec");
+  if (isController && !same(currentSpec, oldSpec)) {
+    const idleStop = oldSpec.desiredState === "Running" && currentSpec.desiredState === "Stopped" &&
+      same({ ...currentSpec, desiredState: oldSpec.desiredState }, oldSpec);
+    if (!idleStop) return denial(uid, "Project reconciliation may only stop an idle Running Computer");
+  }
   return { uid, allowed: true };
 }
 

@@ -1,6 +1,8 @@
 import type { K8sClient, PodSpec, ServiceSpec } from '../src/reconciler.js';
 import type { ProjectK8sClient, ProjectOwnerRefSpec, ProjectPvcSpec } from '../src/project-reconciler.js';
 import type { ProjectStatus } from '../src/types.js';
+import type { LegacyK8sClient, LegacyPodSpec, LegacyPvcSpec } from '../src/legacy-reconciler.js';
+import type { OwnerRefSpec } from '../src/reconciler.js';
 
 export interface FakePvc extends Omit<ProjectPvcSpec, 'ownerRef'> {
   ownerRef?: ProjectOwnerRefSpec;
@@ -14,10 +16,11 @@ export interface CallRecord {
   name?: string;
 }
 
-export class FakeK8sClient implements K8sClient, ProjectK8sClient {
+export class FakeK8sClient implements K8sClient, LegacyK8sClient, ProjectK8sClient {
   pvcs = new Map<string, FakePvc>();
   services = new Map<string, ServiceSpec>();
   pods = new Map<string, PodSpec>();
+  legacyPods = new Map<string, LegacyPodSpec>();
   computerStatuses: unknown[] = [];
   projectStatuses: unknown[] = [];
   finalizers = new Map<string, string[]>();
@@ -49,14 +52,32 @@ export class FakeK8sClient implements K8sClient, ProjectK8sClient {
     this.services.set(this.key(spec.namespace, spec.name), structuredClone(spec));
   }
 
-  async createPod(spec: PodSpec): Promise<void> {
+  async createPod(spec: PodSpec | LegacyPodSpec): Promise<void> {
     this.calls.push({ kind: 'create-pod', name: spec.name });
-    this.pods.set(this.key(spec.namespace, spec.name), structuredClone(spec));
+    if ('digest' in spec) this.pods.set(this.key(spec.namespace, spec.name), structuredClone(spec));
+    else this.legacyPods.set(this.key(spec.namespace, spec.name), structuredClone(spec));
+  }
+
+  async createPvc(spec: LegacyPvcSpec): Promise<void> {
+    this.calls.push({ kind: 'create-legacy-pvc', name: spec.name });
+  }
+
+  async deletePvc(name: string, _namespace: string): Promise<void> {
+    this.calls.push({ kind: 'delete-legacy-pvc', name });
+  }
+
+  async patchPvcOwnerRef(name: string, _namespace: string, _ownerRef: OwnerRefSpec): Promise<void> {
+    this.calls.push({ kind: 'patch-legacy-pvc-owner-ref', name });
+  }
+
+  async removePvcOwnerRef(name: string, _namespace: string, _ownerRef: OwnerRefSpec): Promise<void> {
+    this.calls.push({ kind: 'remove-legacy-pvc-owner-ref', name });
   }
 
   async deletePod(name: string, namespace: string): Promise<void> {
     this.calls.push({ kind: 'delete-pod', name });
     this.pods.delete(this.key(namespace, name));
+    this.legacyPods.delete(this.key(namespace, name));
   }
 
   async deleteService(name: string, namespace: string): Promise<void> {

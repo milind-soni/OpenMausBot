@@ -832,10 +832,13 @@ assert(kustomization.kind === "Kustomization", "kustomization kind");
 assert(kustomization.namespace === "omb-computer-fixture", "kustomization namespace = omb-computer-fixture");
 
 const resources = kustomization.resources || [];
-assert(resources.length === 4, "kustomization has exactly 4 resources");
+assert(resources.length === 7, "kustomization has exactly 7 resources");
 assert(resources.some((r) => r.endsWith("service_account.yaml")), "includes service_account.yaml");
 assert(resources.some((r) => r.endsWith("role.yaml")), "includes role.yaml");
 assert(resources.some((r) => r.endsWith("role_binding.yaml")), "includes role_binding.yaml");
+assert(resources.some((r) => r.endsWith("project_activity_service_account.yaml")), "includes Project activity service account");
+assert(resources.some((r) => r.endsWith("project_activity_role.yaml")), "includes Project activity Role");
+assert(resources.some((r) => r.endsWith("project_activity_role_binding.yaml")), "includes Project activity RoleBinding");
 assert(resources.some((r) => r.endsWith("deployment.yaml")), "includes deployment.yaml");
 assert(!resources.some((r) => r.includes("computerclasses")), "does NOT include CRDs");
 assert(!resources.some((r) => r.includes("computers")), "does NOT include Computer CRDs");

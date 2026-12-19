@@ -15,6 +15,11 @@ describe("Project workspace RBAC", () => {
     expect(api).not.toContain("pods/exec");
   });
 
+  it("limits Project Pod activity credentials to Computer status patches", () => {
+    const activity = role("packages/computer-controller/config/project_activity_role.yaml");
+    expect(activity.rules).toEqual([{ apiGroups: ["mausbot.io"], resources: ["computers/status"], verbs: ["patch"] }]);
+  });
+
   it("limits the combined controller to Retain-safe PVC operations", () => {
     const computer = role("packages/computer-controller/config/role.yaml");
     const pvc = computer.rules.find(rule => rule.resources.includes("persistentvolumeclaims"));

@@ -47,6 +47,7 @@ export interface ProjectComputer {
     creationTimestamp?: string;
     resourceVersion?: string;
     labels?: Record<string, string>;
+    annotations?: Record<string, string>;
     finalizers?: string[];
   };
   spec?: Omit<Partial<ProjectComputerSpec>, "owner"> & {
@@ -63,6 +64,7 @@ export interface ProjectWorkspaceStore {
   getProject(name: string): Promise<ProjectResource | null>;
   listComputers(): Promise<ProjectComputer[]>;
   createComputer(computer: ProjectComputer): Promise<void>;
+  recordActivity(name: string, activityAt: string): Promise<void>;
   setDesiredState(name: string, desiredState: "Running" | "Stopped"): Promise<void>;
 }
 
@@ -205,6 +207,7 @@ export class ProjectWorkspaceService {
       const existing = computers.find(computer => computer.metadata?.name === name);
       if (existing) {
         if (existing.spec?.user !== caller.person) throw new ProjectWorkspaceError(409, "This Project task already has another writer");
+        await this.options.store.recordActivity(name, new Date(this.now()).toISOString());
         return { status: 200, computer: existing };
       }
       if (computers.some(computer => computer.spec?.projectRef === projectRef && computer.spec.task === input.task)) {
@@ -221,7 +224,11 @@ export class ProjectWorkspaceService {
       const computer: ProjectComputer = {
         apiVersion: PROJECT_API_VERSION,
         kind: "Computer",
-        metadata: { name, labels: { [PROJECT_COMPUTER_LABEL]: "true" } },
+        metadata: {
+          name,
+          labels: { [PROJECT_COMPUTER_LABEL]: "true" },
+          annotations: { "mausbot.io/authenticated-activity-at": new Date(this.now()).toISOString() },
+        },
         spec: expectedProjectComputerSpec({
           classRef: this.options.classRef,
           projectRef,
@@ -234,26 +241,12 @@ export class ProjectWorkspaceService {
       const problem = projectComputerProblem(computer, this.options.classRef);
       if (problem) throw new ProjectWorkspaceError(500, problem);
       await this.options.store.createComputer(computer);
+      await this.options.store.recordActivity(name, new Date(this.now()).toISOString());
       return { status: 201, computer };
     });
   }
 
-  async stopIdle(): Promise<number> {
-    const computers = await this.options.store.listComputers();
-    const now = this.now();
-    let stopped = 0;
-    for (const computer of computers) {
-      const spec = computer.spec;
-      const name = computer.metadata?.name;
-      if (!name || spec?.projectRef === undefined || spec.desiredState !== "Running") continue;
-      const activity = computer.status?.lastActivityAt ?? computer.metadata?.creationTimestamp;
-      const at = activity === undefined ? Number.NaN : Date.parse(activity);
-      if (!Number.isFinite(at) || now - at < PROJECT_IDLE_TIMEOUT_MINUTES * 60_000) continue;
-      await this.options.store.setDesiredState(name, "Stopped");
-      stopped++;
-    }
-    return stopped;
-  }
+
 }
 
 function kubernetesStatus(error: unknown): number | undefined {
@@ -290,6 +283,13 @@ export class KubernetesProjectWorkspaceStore implements ProjectWorkspaceStore {
       if (kubernetesStatus(error) === 409) throw new ProjectWorkspaceError(409, "This Project task was created concurrently; retry the request");
       throw error;
     }
+  }
+
+  async recordActivity(name: string, activityAt: string): Promise<void> {
+    await this.api.patchNamespacedCustomObject({
+      group: "mausbot.io", version: "v1alpha1", namespace: this.namespace, plural: "computers", name,
+      body: [{ op: "add", path: "/metadata/annotations/mausbot.io~1authenticated-activity-at", value: activityAt }],
+    });
   }
 
   async setDesiredState(name: string, desiredState: "Running" | "Stopped"): Promise<void> {

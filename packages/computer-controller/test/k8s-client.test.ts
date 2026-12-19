@@ -81,7 +81,12 @@ describe('LiveK8sClient Project and Pod mapping', () => {
       { name: 'project', mountPath: WORKTREE_MOUNT_PATH, subPath: pod.worktreeSubPath },
     ]);
     expect(body.spec.containers[0].volumeMounts.every((mount: { subPath?: string }) => mount.subPath)).toBe(true);
-    expect(body.spec.automountServiceAccountToken).toBe(false);
+    expect(body.spec.automountServiceAccountToken).toBe(true);
+    expect(body.spec.serviceAccountName).toBe('project-computer-activity');
+    expect(body.spec.containers[0].env).toEqual(expect.arrayContaining([
+      { name: 'OMB_PROJECT_COMPUTER_NAME', value: 'computer-one' },
+      { name: 'OMB_PROJECT_COMPUTER_NAMESPACE', value: 'test-ns' },
+    ]));
   });
 
   it('uses separate Project and Computer finalizers and idle stop patches', async () => {

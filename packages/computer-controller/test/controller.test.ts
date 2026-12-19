@@ -1,5 +1,18 @@
 import { expect, it, vi } from 'vitest';
-import { readPodOrAbsent, readProjectPvcOrAbsent } from '../src/controller.js';
+import { isProjectComputer, readPodOrAbsent, readProjectPvcOrAbsent } from '../src/controller.js';
+
+it('keeps legacy bot Computers on the legacy reconciler when Project support is enabled', () => {
+  expect(isProjectComputer({
+    spec: {
+      classRef: 'linux-desktop-s3',
+      owner: { kind: 'bot', id: 'bot-one' },
+      desiredState: 'Running',
+      persistence: { claimName: 'omb-bot-one' },
+      gatewayTokenHash: 'a'.repeat(64),
+    },
+  })).toBe(false);
+  expect(isProjectComputer({ metadata: { labels: { 'mausbot.io/project-workspace': 'true' } } })).toBe(true);
+});
 
 it('reads Pod digest and complete owner references for fail-closed reconciliation', async () => {
   const core = {

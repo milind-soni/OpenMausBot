@@ -21,7 +21,7 @@ Both mounts use the Project claim with a non-empty relative `subPath`. The whole
 
 Only the oldest running Computer for a Project/user/task/worktree identity may run. Later writers fail with `WriterConflict` and their own Pod/Service are removed. Foreign, unowned, multiply-controlled, or otherwise ambiguous children fail closed and are quarantined rather than adopted or deleted.
 
-Pods carry a SHA-256 desired-state annotation. Image digest, resources, token hash, claim, or mount drift deletes the old Pod for recreation. A running Computer is patched to `Stopped` after 60 minutes without `status.lastActivityAt` activity; only its Pod is deleted.
+Pods carry a SHA-256 desired-state annotation. Image digest, resources, token hash, claim, or mount drift deletes the old Pod for recreation. A running Project Computer is patched to `Stopped` after 60 minutes without authenticated `status.lastActivityAt` activity; only its Pod is deleted. Creation time is never an activity fallback. The API records authenticated creation and the gateway records authenticated use through a service account limited to Computer status patches.
 
 ## Local commands
 
@@ -47,3 +47,7 @@ The controller Role grants Pod/Service lifecycle operations and Project status/f
 ## License
 
 Apache-2.0
+
+## Legacy migration compatibility
+
+Unlabelled bot Computers use `legacy-reconciler.ts`, which retains the original PVC and S3 behavior while Project support is enabled. Project-labelled Computers use the Project-only reconciler. Existing legacy PVC adoption, S3 environment, snapshot readiness and Pod drift checks remain covered by the legacy suite. The migration-safe controller Role intentionally retains no PVC delete permission; legacy classes using `reclaimPolicy: Delete` require the previous separately authorized legacy controller for deletion until that lifecycle is migrated.

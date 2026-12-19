@@ -30,6 +30,10 @@ class FakeStore implements ProjectWorkspaceStore {
     await new Promise(resolve => setTimeout(resolve, 2));
     this.computers.push(structuredClone(computer));
   }
+  async recordActivity(name: string, activityAt: string) {
+    const computer = this.computers.find(candidate => candidate.metadata?.name === name);
+    if (computer) computer.metadata!.annotations = { ...computer.metadata!.annotations, "mausbot.io/authenticated-activity-at": activityAt };
+  }
   async setDesiredState(name: string, desiredState: "Running" | "Stopped") {
     const computer = this.computers.find(candidate => candidate.metadata?.name === name);
     if (computer) computer.spec!.desiredState = desiredState;
@@ -127,24 +131,15 @@ describe("Project workspace API policy", () => {
     expect(store.computers).toHaveLength(3);
   });
 
-  it("stops a Running Computer at sixty idle minutes without deleting it", async () => {
+  it("records authenticated creation and idempotent use as real activity", async () => {
     const store = new FakeStore();
-    const now = Date.parse("2026-01-01T01:00:00Z");
-    await service(store, now).create(caller, "alpha", { task: "idle" });
-    store.computers[0]!.metadata!.creationTimestamp = "2026-01-01T00:00:00Z";
-    expect(await service(store, now).stopIdle()).toBe(1);
-    expect(store.computers[0]?.spec?.desiredState).toBe("Stopped");
-    expect(store.computers).toHaveLength(1);
+    let now = Date.parse("2026-01-01T00:00:00Z");
+    const api = new ProjectWorkspaceService({ store, classRef: "project-fixed", now: () => now });
+    await api.create(caller, "alpha", { task: "active" });
+    expect(store.computers[0]?.metadata?.annotations?.["mausbot.io/authenticated-activity-at"]).toBe("2026-01-01T00:00:00.000Z");
+    now = Date.parse("2026-01-01T00:45:00Z");
+    await api.create(caller, "alpha", { task: "active" });
+    expect(store.computers[0]?.metadata?.annotations?.["mausbot.io/authenticated-activity-at"]).toBe("2026-01-01T00:45:00.000Z");
     expect(PROJECT_IDLE_TIMEOUT_MINUTES).toBe(60);
-  });
-
-  it("uses recent controller activity and leaves active Computers running", async () => {
-    const store = new FakeStore();
-    const now = Date.parse("2026-01-01T01:00:00Z");
-    await service(store, now).create(caller, "alpha", { task: "active" });
-    store.computers[0]!.metadata!.creationTimestamp = "2026-01-01T00:00:00Z";
-    store.computers[0]!.status = { lastActivityAt: "2026-01-01T00:30:01Z" };
-    expect(await service(store, now).stopIdle()).toBe(0);
-    expect(store.computers[0]?.spec?.desiredState).toBe("Running");
   });
 });

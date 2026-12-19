@@ -219,18 +219,43 @@ describe('fail-closed child ownership', () => {
 
 describe('idle stop', () => {
   it('does not stop before 60 minutes', () => {
-    const result = reconcile(makeObservedState({ nowMs: Date.parse('2026-01-01T00:59:59.999Z') }));
+    const computer = makeComputer({ status: { phase: 'Ready', lastActivityAt: '2026-01-01T00:00:00Z', conditions: [] } });
+    const result = reconcile(makeObservedState({ computer, nowMs: Date.parse('2026-01-01T00:59:59.999Z') }));
     expect(result.actions.some((action) => action.kind === 'stop-computer')).toBe(false);
   });
 
   it('patches Stopped and deletes only the Pod at exactly 60 minutes', () => {
+    const computer = makeComputer({ status: { phase: 'Ready', lastActivityAt: '2026-01-01T00:00:00Z', conditions: [] } });
     const result = reconcile(makeObservedState({
+      computer,
       nowMs: Date.parse('2026-01-01T01:00:00Z'),
       pod: ownedPod(),
       service: ownedService(),
     }));
     expect(result.actions.map((action) => action.kind)).toEqual(['stop-computer', 'delete-pod', 'patch-status']);
     expect(lastStatus(result.actions)?.conditions[0].reason).toBe('IdleTimeout');
+  });
+
+  it('never treats creation time as activity when the activity API has not written a signal', () => {
+    const result = reconcile(makeObservedState({
+      nowMs: Date.parse('2026-01-02T00:00:00Z'),
+      pod: ownedPod(),
+      service: ownedService(),
+    }));
+    expect(result.actions.some((action) => action.kind === 'stop-computer')).toBe(false);
+    expect(lastStatus(result.actions)?.phase).toBe('Ready');
+  });
+
+  it('uses the authenticated API activity annotation without falling back to creation time', () => {
+    const computer = makeComputer({
+      metadata: {
+        ...makeComputer().metadata,
+        annotations: { 'mausbot.io/authenticated-activity-at': '2026-01-01T00:45:00Z' },
+      },
+    });
+    const result = reconcile(makeObservedState({ computer, nowMs: Date.parse('2026-01-01T01:30:00Z') }));
+    expect(result.actions.some((action) => action.kind === 'stop-computer')).toBe(false);
+    expect(lastStatus(result.actions)?.lastActivityAt).toBe('2026-01-01T00:45:00Z');
   });
 
   it('uses lastActivityAt instead of creation time', () => {
