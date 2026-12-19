@@ -126,7 +126,10 @@ describe("publishing a page", () => {
     expect(f.cards.map((card) => card.card.url)).toEqual(Array(3).fill(`https://${page}.mausbot.page/`));
   });
 
-  it("moves existing cards to the replacement link when a page was unpublished elsewhere", async () => {
+  it.each([
+    { received: "arrives", loseResponse: false },
+    { received: "is lost", loseResponse: true },
+  ])("moves existing cards to the replacement link when the upload response $received", async ({ loseResponse }) => {
     const f = setup();
     signIn();
     writeSite(join(f.work, "site"));
@@ -134,11 +137,25 @@ describe("publishing a page", () => {
     await f.publish({ path: "site", threadId: "thread-2" });
     const [first] = [...f.service.pages.keys()];
     f.service.pages.delete(first!);
+    const uploadCount = f.service.uploads.length;
+    if (loseResponse) {
+      const fetch = f.service.fetch;
+      f.service.fetch = async (input, init) => {
+        const response = await fetch(input, init);
+        if (init?.method === "PUT") throw new TypeError("response lost");
+        return response;
+      };
+      const pending = await f.publish({ path: "site" });
+      expect(pending).toMatchObject({ status: 503, card: { uncertain: true } });
+      expect(new PagesStore(f.data).get(pending.card!.pageId!)?.cards).toHaveLength(3);
+      f.service.fetch = fetch;
+    }
     const again = await f.publish({ path: "site" });
     expect(again.status).toBe(200);
     expect([...f.service.pages.keys()]).toHaveLength(1);
     expect([...f.service.pages.keys()][0]).not.toBe(first);
     const replacement = again.card!;
+    expect(f.service.uploads.slice(uploadCount)).toEqual([replacement.pageId]);
     expect(f.cards.every(({ card }) => card.pageId === replacement.pageId && card.url === replacement.url)).toBe(true);
     expect(new PagesStore(f.data).get(replacement.pageId!)?.cards).toEqual(
       f.cards.map(({ threadId, id }) => ({ threadId, messageId: id })),
@@ -147,7 +164,7 @@ describe("publishing a page", () => {
     expect(f.cards.every(({ card }) => card.state === "unpublished")).toBe(true);
   });
 
-  it("recovers a lost PUT response by updating the remembered page instead of creating another", async () => {
+  it("confirms the first upload across a reopen without uploading the report twice", async () => {
     const f = setup();
     signIn();
     writeSite(join(f.work, "site"));
@@ -162,10 +179,73 @@ describe("publishing a page", () => {
     expect(outcome).toMatchObject({ status: 503, card: { pageId, uncertain: true } });
     expect(new PublishedPagesStore(join(f.data, "published-pages.json")).get(pageId!)).toMatchObject({ uncertain: true });
     f.service.fetch = fetch;
-    expect(await f.publish({ path: "site" })).toMatchObject({ status: 200, card: { pageId } });
+    const reopened = createPublishedPages({ dataDir: f.data, cloudHome: null, patch: () => {}, fetch });
+    expect(await reopened.publisher.publish({ path: "site", title: "Bake sale", botId: "bot-1", threadId: "thread-1", roots: [f.work], post: () => null }))
+      .toMatchObject({ status: 200, text: expect.stringContaining("is already published"), card: { pageId } });
     expect(f.service.pages.size).toBe(1);
     expect(f.service.minted.map((each) => each.action)).toEqual(["create", "update"]);
+    expect(f.service.views).toEqual([pageId]);
+    expect(f.service.uploads).toEqual([pageId]);
     expect(new PublishedPagesStore(join(f.data, "published-pages.json")).get(pageId!)?.uncertain).toBeUndefined();
+  });
+
+  it("keeps a reserved page unresolved when its public link cannot confirm the first upload", async () => {
+    const f = setup();
+    signIn();
+    writeSite(join(f.work, "report"));
+    const fetch = f.service.fetch;
+    f.service.fetch = async (input, init) => {
+      if (init?.method === "PUT") throw new TypeError("response lost before a known commit");
+      return fetch(input, init);
+    };
+    const original = await f.publish({ path: "report" });
+    const pageId = original.card?.pageId;
+    expect(original).toMatchObject({ status: 503, card: { uncertain: true } });
+    f.service.fetch = fetch;
+    expect(await f.publish({ path: "report" })).toMatchObject({ status: 503, card: { pageId, uncertain: true } });
+    expect(f.service.views).toEqual([pageId]);
+    expect(f.service.uploads).toEqual([]);
+    expect(f.service.minted.map(({ action }) => action)).toEqual(["create", "update"]);
+  });
+
+  it("resumes a lost owner-to-public response even when the replay names the original owner page", async () => {
+    const f = setup();
+    signIn();
+    writeSite(join(f.work, "report"));
+    const owner = await f.publish({ path: "report", visibility: "owner" });
+    const input = { path: "report", visibility: "public" as const, pageId: owner.card!.pageId };
+    const fetch = f.service.fetch;
+    f.service.fetch = async (request, init) => {
+      const response = await fetch(request, init);
+      if (init?.method === "PUT") throw new TypeError("response lost");
+      return response;
+    };
+    const first = await f.publish(input);
+    expect(first).toMatchObject({ status: 503, card: { uncertain: true } });
+    f.service.fetch = fetch;
+    expect(await f.publish(input)).toMatchObject({ status: 200, card: { pageId: first.card?.pageId } });
+    expect(f.pages.store.list().map(({ pageId }) => pageId)).toEqual([first.card?.pageId]);
+    expect(f.service.uploads).toEqual([first.card?.pageId]);
+  });
+
+  it("updates the same page if a new report differs from the confirmed pending upload", async () => {
+    const f = setup();
+    signIn();
+    const site = writeSite(join(f.work, "report"));
+    const fetch = f.service.fetch;
+    f.service.fetch = async (input, init) => {
+      const response = await fetch(input, init);
+      if (init?.method === "PUT") throw new TypeError("response lost");
+      return response;
+    };
+    const first = await f.publish({ path: "report" });
+    expect(first.status).toBe(503);
+    const pageId = first.card!.pageId!;
+    writeFileSync(join(site, "index.html"), "<h1>New report</h1>");
+    f.service.fetch = fetch;
+    expect(await f.publish({ path: "report" })).toMatchObject({ status: 200, card: { pageId } });
+    expect(f.service.pages.get(pageId)?.files.get("index.html")).toBe("<h1>New report</h1>");
+    expect(f.service.uploads).toEqual([pageId, pageId]);
   });
 
   it.each([402, 410, 413])("drops a new pending record when the Worker confirms rejection with %s", async (status) => {

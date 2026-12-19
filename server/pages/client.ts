@@ -1,5 +1,6 @@
 import type { PageFile } from "./bundle.ts";
 import { pagesAuthHeaders, type PagesAccess } from "./access.ts";
+import { PAGE_ID } from "../../shared/published-page.ts";
 
 export interface PageUsage { pages: number; limit: number }
 export type PagesFailure = {
@@ -18,7 +19,7 @@ export type PagesFailure = {
  * is gone. Security: each token and each upload or delete is preceded by `assertActive`, and `signal` aborts the one in
  * flight. An upload the Worker may have stored keeps its id and a recovery card even after Stop. */
 export interface PagesCall { assertActive?: () => void; signal?: AbortSignal }
-export type Published = { ok: true; pageId: string; url: string; usage: PageUsage; badge: boolean };
+export type Published = { ok: true; pageId: string; url: string; usage?: PageUsage; badge?: boolean };
 export type Unpublished = { ok: true; pageId: string; usage: PageUsage | null };
 
 interface Minted {
@@ -89,7 +90,8 @@ export function createPagesClient(options: { access: () => PagesAccess | null; n
     }
     if (response.status === 429) return fail("rate_limited", said(answer, "You've published a lot this hour. Try again in a few minutes."));
     const uploadUrl = safeUrl(answer.uploadUrl)?.href.replace(/\/+$/, ""), pageUrl = safeUrl(answer.pageUrl)?.href;
-    if (!response.ok || typeof answer.token !== "string" || typeof answer.pageId !== "string" || !uploadUrl || !pageUrl || !answer.limits) {
+    if (!response.ok || typeof answer.token !== "string" || typeof answer.pageId !== "string" || !PAGE_ID.test(answer.pageId) ||
+      (pageId !== undefined && pageId !== answer.pageId) || !uploadUrl || !pageUrl || !answer.limits) {
       return fail("unavailable", response.status === 404 ? NOT_TURNED_ON : UNAVAILABLE);
     }
     const limit = answer.limit as Minted["limit"];
@@ -110,6 +112,19 @@ export function createPagesClient(options: { access: () => PagesAccess | null; n
   };
 
   return {
+    async confirmCreatedPage(pageId: string, call: PagesCall = {}): Promise<Published | PagesFailure> {
+      const minted = await mint("update", call, pageId);
+      if ("ok" in minted) return minted;
+      call.assertActive?.();
+      const signal = callSignal(call, TOKEN_TIMEOUT_MS);
+      try {
+        // The authenticated grant names the public URL. Never send its upload token to that URL.
+        const response = await http(minted.pageUrl, { method: "GET", redirect: "error", cache: "no-store", signal });
+        await response.body?.cancel();
+        if (response.status === 200 && !signal.aborted) return { ok: true, pageId, url: minted.pageUrl };
+      } catch { /* The pending create remains unresolved. */ }
+      return fail("unavailable", UNAVAILABLE);
+    },
     /** A new page (no `pageId`), or new files at an existing page's same link. */
     async publish(input: { title: string; files: readonly PageFile[]; pageId?: string;
       /** Persists the minted id before the PUT, so a lost answer cannot leave an unknown public page. */
