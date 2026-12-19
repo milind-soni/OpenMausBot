@@ -271,6 +271,21 @@ export function addHeldWordScrubber(scrub: HeldSecretScrubber): () => void {
   return () => { heldWordScrubbers.delete(scrub); };
 }
 
+const heldCredentialScreens = new Set<(text: string) => boolean>();
+
+/** Register a check for credentials a person kept out of chat masking: such a value is still a credential, so text that
+ * holds one cannot travel in a shared file. Returns its removal. */
+export function addHeldCredentialScreen(screen: (text: string) => boolean): () => void {
+  heldCredentialScreens.add(screen);
+  return () => { heldCredentialScreens.delete(screen); };
+}
+
+/** Whether `text` holds a credential, for a gate that refuses a file instead of rewriting it. Custom words are left out:
+ * a word a person chose to mask is a preference, not a reason to keep a file from travelling. */
+export function holdsHeldCredential(text: string): boolean {
+  return scrubHeldCredentials(text) !== text || [...heldCredentialScreens].some((screen) => screen(text));
+}
+
 /** Each described scrubber that masks something now, with how many values: never the values. */
 export function heldSecretSources(): MaskedScrubber[] {
   return [...heldSecretDescriptions.values()].map(({ source, count }) => ({ source, count: count() })).filter((row) => row.count > 0);

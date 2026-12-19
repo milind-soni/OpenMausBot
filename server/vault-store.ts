@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 
-import { addHeldSecretScrubber, addHeldWordScrubber, HELD_SECRET_MASK } from "../shared/redact.ts";
+import { addHeldCredentialScreen, addHeldSecretScrubber, addHeldWordScrubber, HELD_SECRET_MASK } from "../shared/redact.ts";
 import { LOGIN_FIELD_MAX, LOGIN_HOSTS_MAX, loginMatchesHost, loginPlace, loginSite, loginUsableBy, type BitwardenCredentials, type BitwardenSecretsCredentials, type LoginBots, type LoginPlace, type LoginSummary } from "../shared/logins.ts";
 import { MASKED_ENTRY_NAMES, VAULT_SECRET_NAME_MAX, vaultNameKey, type MaskedEntry, type MaskedEntryNameKey, type MaskedEntrySource, type VaultSecret } from "../shared/vault.ts";
 import { writeFileAtomic } from "./atomic.ts";
@@ -765,7 +765,8 @@ export class VaultStore {
     return (this.read().maskedWords ?? []).filter(word => visibleTo(word.bots, botId)).map(word => word.value);
   }
 
-  secretValuesFor(botId?: string, includeWords = true): string[] {
+  /** `includeUnmasked`: also the saved secrets a person kept out of chat masking, for a gate that must still refuse them. */
+  secretValuesFor(botId?: string, includeWords = true, includeUnmasked = false): string[] {
     const data = this.read();
     return [
       ...Object.values(data.github ?? {}).map((saved) => saved.token),
@@ -773,7 +774,7 @@ export class VaultStore {
       ...(data.onePassword ? [data.onePassword.token] : []),
       ...(data.bitwarden ? [data.bitwarden.clientSecret, data.bitwarden.password] : []),
       ...(data.bitwardenSecrets ? [data.bitwardenSecrets.accessToken] : []),
-      ...(data.secrets ?? []).filter((secret) => secretMaskedFor(secret, botId)).map((secret) => secret.value),
+      ...(data.secrets ?? []).filter((secret) => includeUnmasked ? visibleTo(secret.bots, botId) : secretMaskedFor(secret, botId)).map((secret) => secret.value),
       ...(includeWords ? this.wordValuesFor(botId) : []),
     ];
   }
@@ -912,13 +913,19 @@ export class HeldSecrets {
     return this.scrubWords(this.scrubCredentials(text, botId), botId);
   }
 
+  /** Whether `text` holds a saved credential in any form, masked in chat or not and kept to any bot. Words are left out. */
+  holdsCredential(text: string): boolean {
+    return text !== "" && this.stored.secretValuesFor(undefined, false, true).some((value) => secretForms(value).some((form) => text.includes(form)));
+  }
+
   /** Registers the two steps so every credential scrubber runs before the words one. A word that overlaps a credential
    * another scrubber holds (Telegram's, Boat's) would otherwise mask part of it first, and that scrubber's exact match
    * would no longer find the rest. Returns its removal. */
   attach(): () => void {
     const removeCredentials = addHeldSecretScrubber((text, botId) => this.scrubCredentials(text, botId));
     const removeWords = addHeldWordScrubber((text, botId) => this.scrubWords(text, botId));
-    return () => { removeCredentials(); removeWords(); };
+    const removeScreen = addHeldCredentialScreen((text) => this.holdsCredential(text));
+    return () => { removeCredentials(); removeWords(); removeScreen(); };
   }
 
   private maskForms(text: string, botId: string | undefined, custom: boolean): string {

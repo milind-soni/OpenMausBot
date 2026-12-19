@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
 import { loginPlace } from "../shared/logins.ts";
+import { skillFileProblem } from "../shared/skill-files.ts";
 import { addHeldSecretScrubber, HELD_SECRET_MASK, redactSecretsInText } from "../shared/redact.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { decryptBrowserState, encryptBrowserState } from "./browser-sites.ts";
@@ -924,5 +925,37 @@ describe("a save that spans the team file and a member's file", () => {
     expect(() => store.forgetBot("bot-x")).toThrow("disk gone");
     state.failOn = null;
     expect(store.secret(team.id)?.bots).toEqual(new VaultStore({ dataDir: dir }).secret(team.id)?.bots);
+  });
+});
+
+describe("the skill file gate and what the vault holds", () => {
+  const detach: Array<() => void> = [];
+  afterEach(() => { for (const off of detach.splice(0)) off(); });
+  const gate = (store: VaultStore) => detach.push(new HeldSecrets(store).attach());
+
+  it("does not refuse a file for holding a custom word", () => {
+    const store = new VaultStore({ dataDir: dir });
+    store.addMaskedWord({ value: "mock-codename", bots: "all" });
+    gate(store);
+    expect(skillFileProblem("scripts/run.sh", "echo mock-codename\n")).toBeNull();
+  });
+
+  it("refuses a file that holds a saved credential, even one kept out of chat masking", () => {
+    const store = new VaultStore({ dataDir: dir });
+    const saved = store.saveSecret({ name: "Fake key", value: "fake-unmasked-credential", source: "settings", bots: ["bot-x"] });
+    store.setSecretMasked(saved.id, false);
+    gate(store);
+    expect(redactSecretsInText("fake-unmasked-credential", "bot-x")).toBe("fake-unmasked-credential");
+    expect(skillFileProblem("scripts/run.sh", "KEY=fake-unmasked-credential\n")).toBe("secret");
+    expect(skillFileProblem("scripts/run.sh", "echo hello\n")).toBeNull();
+  });
+
+  it("stops refusing a credential once the vault no longer holds it", () => {
+    const store = new VaultStore({ dataDir: dir });
+    const saved = store.saveSecret({ name: "Fake key", value: "fake-removed-credential", source: "settings", bots: "all" });
+    gate(store);
+    expect(skillFileProblem("run.sh", "fake-removed-credential")).toBe("secret");
+    store.removeSecret(saved.id);
+    expect(skillFileProblem("run.sh", "fake-removed-credential")).toBeNull();
   });
 });
