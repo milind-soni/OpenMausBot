@@ -2,7 +2,7 @@ import type { RuntimeEvent } from "../shared/runtime-events.ts";
 import type { OptionCardData } from "../shared/wire.ts";
 
 type RequestOpened = Extract<RuntimeEvent, { type: "request.opened" }>;
-type RequestCardContext = Pick<OptionCardData, "commandAllowlist" | "allowKey" | "held" | "heldCode"> & {
+type RequestCardContext = Pick<OptionCardData, "commandAllowlist" | "allowKey" | "allowTurn" | "held" | "heldCode"> & {
   permission: boolean;
   guestDriven: boolean;
   /** The request is an ask-a-person tool: no grant may answer it, so the card offers no session or durable grant either. */
@@ -27,8 +27,9 @@ export function runtimeRequestCardFields(event: RequestOpened, context: RequestC
       : undefined,
     commandAllowlist: context.commandAllowlist,
     allowKey: context.asksAPerson ? undefined : context.allowKey,
-    // A guest's turn cannot leave a session grant behind, and neither can an ask-a-person tool: the grant would answer every later ask with no answer.
+    // A guest's turn cannot leave a session or turn grant behind.
     allowSession: permission && event.allowSession && !event.requiresExplicitApproval && !guestDriven && !context.asksAPerson ? true : undefined,
+    allowTurn: permission && context.allowTurn && !event.requiresExplicitApproval && !guestDriven && !context.asksAPerson ? true : undefined,
     held: context.held,
     heldCode: context.heldCode,
     approvalScope: event.approvalScope,

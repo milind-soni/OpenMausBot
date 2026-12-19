@@ -366,6 +366,10 @@ openmausbot run "Room Lead" "Rehearse the launch of https://example.com" --expor
 
 See [Run OpenMausBot from scripts and CI](docs/headless-cli.md).
 
+### Embed an assistant in your app
+
+[Try the TypeScript SDK](docs/platform.md) with `pnpm demo:platform --crm` after installing dependencies. A salesperson asks for a reminder, a stock update triggers review and approval creates one callback task. Your app keeps its own sign-in and interface. Run `pnpm demo:team` to create two bots and delegate a question. See the [self-hosted onboarding guide](docs/platform-onboarding.md) and [operator SDK](docs/platform-operators.md).
+
 ## Quick start
 
 **Released builds ([latest release](https://github.com/milind-soni/OpenMausBot/releases/latest)):** the harness server is embedded, so no separate server setup is required.

@@ -249,6 +249,96 @@ describe("live events supervisor", () => {
     }
   });
 
+  it("after the person wakes the Cloud from the page, its retries are theirs: a first connection that fails is tried again, whatever the desktop's old word says", async () => {
+    const test = harness({ now: 1_000 });
+    const asked: boolean[] = [];
+    const stop = openLiveEvents({ onFrame: vi.fn(), onSnapshotRequired: async () => true, staleMs: 45_000 }, {
+      ...test.platform, asleepElsewhere: (recent) => { asked.push(recent === true); return Promise.resolve(true); },
+    });
+    try {
+      test.sources[0].open();
+      test.sources[0].message({ kind: "power", state: "sleeping" });
+      expect(cloudAsleep()).toBe(true);
+      // The person clicks: the page wakes the Cloud and reconnects. It is still starting, so that first connection fails.
+      markCloudAwake();
+      expect(test.sources).toHaveLength(2);
+      test.sources[1].error();
+      for (let i = 0; i < 20 && test.sources.length < 4; i++) {
+        test.setNow(1_000 + (i + 1) * 1_000);
+        await vi.advanceTimersByTimeAsync(1_000);
+        test.sources.at(-1)!.error();
+      }
+      expect(test.sources.length).toBeGreaterThanOrEqual(4);
+      expect(cloudAsleep()).toBe(false);
+      expect(asked, "nothing asked of the desktop while the person's wake is fresh").toEqual([]);
+      // It answers: the next try opens, and the page is live again.
+      const tries = test.sources.length;
+      test.setNow(30_000);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(test.sources.length).toBeGreaterThan(tries);
+      test.sources.at(-1)!.open();
+      expect(livePhase()).toBe("open");
+    } finally {
+      stop();
+    }
+  });
+
+  it("past the person's first 30 s, the page asks the desktop to read its word again (up to 90 s), and keeps going on an awake answer", async () => {
+    const test = harness({ now: 1_000 });
+    const asked: Array<[number, boolean]> = [];
+    let asleep = false;
+    const stop = openLiveEvents({ onFrame: vi.fn(), onSnapshotRequired: async () => true, staleMs: 45_000, retryMinMs: 1_000, retryMaxMs: 1_000 }, {
+      ...test.platform, asleepElsewhere: (recent) => { asked.push([test.platform.now(), recent === true]); return Promise.resolve(asleep); },
+    });
+    try {
+      test.sources[0].open();
+      test.sources[0].message({ kind: "power", state: "sleeping" });
+      markCloudAwake();
+      for (let i = 0; i < 120; i++) {
+        test.sources.at(-1)!.error();
+        test.setNow(1_000 + (i + 1) * 1_000);
+        await vi.advanceTimersByTimeAsync(1_000);
+      }
+      expect(asked.length, `asked at most once per 15 s (${asked.length})`).toBeLessThanOrEqual(7);
+      expect(asked.every(([at]) => at - 1_000 >= 30_000)).toBe(true);
+      expect(asked.filter(([at]) => at - 1_000 < 90_000).every(([, recent]) => recent)).toBe(true);
+      expect(asked.filter(([at]) => at - 1_000 >= 91_000).every(([, recent]) => !recent)).toBe(true);
+      expect(cloudAsleep()).toBe(false);
+      asleep = true;
+    } finally {
+      stop();
+    }
+  });
+
+  it("a page told asleep by the desktop goes on by itself once the desktop says awake, asking at most once per 15 s and sending nothing as the person", async () => {
+    const fetch = vi.fn(async () => new Response("{}"));
+    vi.stubGlobal("fetch", fetch);
+    const test = harness({ now: 1_000 });
+    let asleep = true, asks = 0;
+    const stop = openLiveEvents({ onFrame: vi.fn(), onSnapshotRequired: async () => true, staleMs: 45_000 }, {
+      ...test.platform, asleepElsewhere: () => { asks++; return Promise.resolve(asleep); },
+    });
+    try {
+      test.sources[0].open();
+      test.sources[0].error();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(cloudAsleep()).toBe(true);
+      expect(test.sources).toHaveLength(1);
+      const before = asks;
+      for (let i = 0; i < 12; i++) { test.setNow(11_000 + (i + 1) * 5_000); await vi.advanceTimersByTimeAsync(5_000); }
+      expect(asks - before, "60 s quiet: at most four questions").toBeLessThanOrEqual(4);
+      expect(test.sources).toHaveLength(1);
+      // Woken elsewhere (a phone, a schedule): the desktop's word turns awake.
+      asleep = false;
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(cloudAsleep()).toBe(false);
+      expect(test.sources).toHaveLength(2);
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      stop();
+    }
+  });
+
   it("a person's reconnect while the desktop is still being asked wins: the late answer closes nothing", async () => {
     const test = harness({ now: 1_000 });
     let answer: (asleep: boolean) => void = () => {};

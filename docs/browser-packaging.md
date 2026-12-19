@@ -1,7 +1,7 @@
 # Browser-ready desktop packages
 
 Desktop installers include the pinned `agent-browser` engine and Chromium
-Headless Shell. A fresh installation needs no separate browser download.
+Headless Shell. The local browser can also download Chrome for Testing as described below.
 This is an automation browser, not a headed Google Chrome application.
 Browser access is on by default, both for the workspace (Settings) and for
 each bot (its computer panel); switching either off withholds the browser,
@@ -27,9 +27,17 @@ installation flow. Desktop packaging does not silently enlarge the npm tarball.
 
 ## Which Chrome the bots' browser runs
 
-agent-browser still drives every bot browser, but the browser it starts is a
-real Chrome whenever this machine has one, chosen once per machine
-(`server/browser/chrome/resolve.ts`):
+On Apple silicon Macs, the built-in local browser prefers **Chrome for Testing**
+over an unmanaged Google Chrome installation. The separate app keeps the
+bot's windows apart from Google Chrome in the Dock. The first use may download
+about 191 MB. Explicit browser paths still win. If the separate app cannot be
+prepared within half the startup budget or a profile needs a newer version, the local browser tries installed
+Chrome. It still refuses to open a profile with an older browser.
+To switch back, set `OMB_CHROME_PATH` to an unmanaged Chrome executable
+at least as new as the profile and restart OpenMausBot. Keep the profile intact.
+
+The underlying search order (`server/browser/chrome/resolve.ts`) also
+applies to Intel Macs and the agent-browser launcher:
 
 1. The person's installed **Google Chrome**, unless an organization manages it
    (`/Library/Managed Preferences/com.google.Chrome.plist`, the
