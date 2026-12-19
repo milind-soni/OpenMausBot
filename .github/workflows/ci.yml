@@ -141,6 +141,8 @@ jobs:
         if: steps.scope.outputs.linux_lanes
         env:
           OMB_CI_LINUX_LANES: ${{ steps.scope.outputs.linux_lanes }}
+          # How many lanes run at once on the one VM (repository variable BOAT_LANES_AT_ONCE; unset runs them all).
+          OMB_CI_LANES_AT_ONCE: ${{ vars.BOAT_LANES_AT_ONCE }}
           # Boat's image sets en_US.UTF-8, whose collation is Intl's default; GitHub's runners use C.UTF-8 and UTC.
           LANG: C.UTF-8
           LC_ALL: C.UTF-8

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -61,5 +61,21 @@ describe("Linux lanes", () => {
     expect(lines.some((line) => /still running .*hang/.test(line))).toBe(true);
     expect(summary).toContain("| quick fail | FAILED (exit 3) |");
     expect(summary).toContain("| slow pass | passed |");
+  });
+
+  it.skipIf(process.platform === "win32")("runs at most atOnce lanes at a time, starting the next in plan order as one ends", async () => {
+    const dir = scratch();
+    const trace = join(dir, "trace.txt");
+    const lane = (name: string) => ({ name, env: { TRACE: trace }, commands: [`echo "start ${name}" >> "$TRACE"`, "sleep 0.3", `echo "end ${name}" >> "$TRACE"`] });
+    const quiet = { dir, timeoutMs: 10_000, heartbeatMs: 60_000, log: () => {} };
+
+    expect(await runLanes([lane("a"), lane("b"), lane("c")], { ...quiet, atOnce: 1 })).toEqual([]);
+    expect(readFileSync(trace, "utf8").trim().split("\n")).toEqual(["start a", "end a", "start b", "end b", "start c", "end c"]);
+
+    writeFileSync(trace, "");
+    expect(await runLanes([lane("a"), lane("b"), lane("c")], { ...quiet, atOnce: 2 })).toEqual([]);
+    const two = readFileSync(trace, "utf8").trim().split("\n");
+    expect(two.slice(0, 2).sort()).toEqual(["start a", "start b"]);
+    expect(two.indexOf("start c")).toBeGreaterThan(Math.min(two.indexOf("end a"), two.indexOf("end b")));
   });
 });
