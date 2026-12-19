@@ -35,6 +35,8 @@ const deleteWindowsSystem = (name: string): FloorVerdict => deleteSystem(`a Wind
 const HOME = "\uE000";
 /** Lexed marker for anything else substituted at run time; a word holding it is unknown. */
 const DYNAMIC = "\uE001";
+/** A number as strtoimax reads it, which is how chrt does: `0`, `+0`, ' -0'. An expansion may be one. */
+const PRIORITY = new RegExp(`^[ \\t\\n\\v\\f\\r]*[-+]?[0-9${DYNAMIC}]+$`);
 const MARKERS = /[\uE000\uE001]/g;
 
 const WINDOWS_VARIABLES: Record<string, string> = {
@@ -184,6 +186,19 @@ function lex(source: string, windows: boolean): Reading {
     let token = 0;
     let next: "argument" | "write" | "read" | "heredoc" | "heredoc-tabs" = "argument";
     let depth = 0;
+    // Bash ends a case pattern at `)` (`case x in x) … ;; esac`), and that `)` does not close a substitution.
+    // Each open case is kept as the subshell depth it opened at, which is where its patterns close.
+    const cases: number[] = [];
+    let pattern = false;
+    const inCase = () => cases.length > 0 && cases[cases.length - 1] === depth;
+    // A quoted, escaped or expanded word is never a reserved word: `'esac')` is a pattern.
+    let marked = false;
+    // Which of the command's words were unmarked, so could be reserved.
+    let plain: boolean[] = [];
+    // After `(` or `|` in a pattern list the next word is a pattern: `(esac)`, `b|esac)`.
+    let alternative = false;
+    const endsCase = () => word === "esac" && !marked && !alternative && inCase()
+      && (command.words.length === 0 || (pattern && command.words[command.words.length - 1] === "in"));
 
     const add = (text: string) => {
       if (word === null) {
@@ -195,11 +210,24 @@ function lex(source: string, windows: boolean): Reading {
     const endWord = () => {
       if (word === null) return;
       if (next === "argument") {
+        const closes = endsCase();
         command.words.push(word);
         command.starts.push(wordAt);
+        plain.push(!marked);
+        const lead = command.words.length - 3;
+        if (word === "in" && command.words[lead] === "case" && plain[lead] && !marked
+          && command.words.slice(0, lead).every((w, i) => plain[i] && (KEYWORDS.has(w) || w === "time" || w === "-p"))) {
+          cases.push(depth);
+          pattern = true;
+        } else if (closes) {
+          cases.pop();
+          pattern = false;
+        }
       } else if (next === "write") command.writes.push(word);
       else if (next !== "read") heredocs.push({ end: word, tabs: next === "heredoc-tabs" });
       word = null;
+      marked = false;
+      alternative = false;
       next = "argument";
     };
     const cut = (skip: number) => {
@@ -209,6 +237,7 @@ function lex(source: string, windows: boolean): Reading {
       if (command.words.length || command.writes.length) commands.push(command);
       at += skip;
       command = { words: [], starts: [], writes: [], from: at, to: at };
+      plain = [];
     };
     const quoted = () => {
       while (at < source.length) {
@@ -247,25 +276,48 @@ function lex(source: string, windows: boolean): Reading {
       const c = source[at];
       const after = source[at + 1];
       token = at;
+      if (inCase() && c === ";" && (after === ";" || after === "&")) {
+        endWord();
+        pattern = inCase();
+      }
+      if (pattern && inCase() && (c === "(" ? word === null : c === ")" && !endsCase())) {
+        bare += c;
+        if (c === "(") {
+          at++;
+          alternative = true;
+        } else {
+          pattern = false;
+          cut(1);
+        }
+        continue;
+      }
       if (c === close && depth === 0) {
         cut(1);
         return true;
       }
       if (windows ? c === "^" || c === "`" : c === "\\") {
         // An escaped newline continues the line; anything else is itself.
-        if (after !== "\n" && after !== undefined) add(after);
+        if (after !== "\n" && after !== undefined) {
+          add(after);
+          marked = true;
+        }
         at += 2;
       } else if (c === "'") {
+        marked = true;
         const end = endOf("'", at + 1);
         if (end === source.length) synced = false;
         add(source.slice(at + 1, end));
         at = end + 1;
       } else if (c === '"') {
         add("");
+        marked = true;
         at++;
         quoted();
-      } else if (c === "$") add(dollar(false));
-      else if (c === "`") {
+      } else if (c === "$") {
+        add(dollar(false));
+        marked = true;
+      } else if (c === "`") {
+        marked = true;
         at++;
         nested("`");
         add(DYNAMIC);
@@ -292,6 +344,7 @@ function lex(source: string, windows: boolean): Reading {
       else if (c === ";" || c === "|" || (c === "&" && after !== ">")) {
         bare += c;
         cut(1);
+        if (c === "|" && pattern && inCase()) alternative = true;
       } else if (c === "(" && word !== null && !/^\s*\)/.test(source.slice(at + 1, at + 40))
         && !(command.words.length === 0 && (KEYWORDS.has(word) || word === "time"))) {
         // Inside a word `( … )` is data (`name=( … )`, `logs/(old|tmp)`), except `name()`, which defines a function,
@@ -301,6 +354,8 @@ function lex(source: string, windows: boolean): Reading {
         add(DYNAMIC);
       } else if (c === "(" || c === ")") {
         bare += c;
+        // An `esac` against this `)` ends its case at the depth it opened.
+        endWord();
         depth = Math.max(0, depth + (c === "(" ? 1 : -1));
         cut(1);
       } else if ((c === "<" || c === ">") && after === "(") {
@@ -355,8 +410,9 @@ function lex(source: string, windows: boolean): Reading {
 
 /** Commands that run the command after them. `values`/`named`: options taking a value; `asks`: options that only
  * report on the command; `split`: the option whose value is more arguments (`env -S`); `loneDash`: a `-` after the
- * options is one more option (env's `-` is `-i`); `assigns`: every operand holding `=` is set, whatever its name. */
-const PREFIXES: Record<string, { values?: string; named?: string[]; operands?: number; asks?: string; asksNamed?: string[]; split?: { letter: string; named: string }; loneDash?: boolean; assigns?: boolean }> = {
+ * options is one more option (env's `-` is `-i`); `assigns`: every operand holding `=` is set, whatever its name;
+ * `priority`: a number before the command is skipped, if there is one. */
+const PREFIXES: Record<string, { values?: string; named?: string[]; operands?: number; asks?: string; asksNamed?: string[]; split?: { letter: string; named: string }; loneDash?: boolean; assigns?: boolean; priority?: boolean }> = {
   // `sudo -l rm` lists whether rm may be run; it runs nothing.
   sudo: { values: "CDghpRrtTUu", named: ["user", "group", "host", "prompt", "chdir", "chroot", "role", "type", "other-user", "close-from", "command-timeout"], asks: "l", asksNamed: ["list"] },
   doas: { values: "Cu" },
@@ -367,6 +423,15 @@ const PREFIXES: Record<string, { values?: string; named?: string[]; operands?: n
   // `command -v rm` looks a command up; it does not run it.
   command: { asks: "vV" },
   nohup: {}, time: {}, builtin: {}, busybox: {},
+  // util-linux, coreutils and macOS: the command comes after the scheduling, buffering or session options.
+  stdbuf: { values: "ioe", named: ["input", "output", "error"] },
+  setsid: {},
+  ionice: { values: "cn", named: ["class", "classdata"], asks: "pPu", asksNamed: ["pid", "pgid", "uid"] },
+  // `chrt PRIORITY CMD` and `taskset MASK CMD`; their -p works on a running process instead.
+  // util-linux 2.42 makes chrt's priority optional (`chrt -o CMD` runs at priority 0).
+  chrt: { values: "TPDUX", named: ["sched-runtime", "sched-period", "sched-deadline", "clamp-min", "clamp-max"], asks: "m", asksNamed: ["max"], priority: true },
+  taskset: { operands: 1 },
+  caffeinate: { values: "tw" },
 };
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*\+?=/;
 const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "ash", "fish"]);
@@ -427,9 +492,9 @@ function commandIndex(words: string[], unread: () => void): number {
       let line: string | undefined;
       let spliced = 0;
       if (option.startsWith("--")) {
-        if (prefix.asksNamed?.includes(option.slice(2))) return -1;
         const equals = option.indexOf("=");
         const name = option.slice(2, equals < 0 ? undefined : equals);
+        if (prefix.asksNamed?.includes(name)) return -1;
         if (name && prefix.split?.named.startsWith(name)) {
           line = equals < 0 ? words[index] : option.slice(equals + 1);
           spliced = equals < 0 ? 2 : 1;
@@ -463,6 +528,9 @@ function commandIndex(words: string[], unread: () => void): number {
     if (prefix.loneDash && words[index] === "-") index++;
     if (prefix.assigns) while (index < words.length && words[index].includes("=")) index++;
     index += prefix.operands ?? 0;
+    // `--` may follow the priority.
+    if (prefix.priority && (PRIORITY.test(words[index] ?? "") || words[index]?.includes(DYNAMIC))) index++;
+    if (prefix.priority && words[index] === "--") index++;
   }
   return -1;
 }
@@ -579,6 +647,22 @@ function parameterName(arg: string): string {
   return arg.toLowerCase().replace(/^[\u2013\u2014\u2015]/, "-");
 }
 
+/** PowerShell 5.1 and 7 take `-e` and `-ec` for `-EncodedCommand`, whose script is base64 UTF-16LE. */
+function scriptFlag(arg: string): "command" | "encoded" | null {
+  const flag = parameterName(arg);
+  if (flag.length < 2) return null;
+  if ("-command".startsWith(flag)) return "command";
+  if ("-encodedcommand".startsWith(flag) || flag === "-ec") return "encoded";
+  return null;
+}
+
+/** The script `-EncodedCommand` runs, or null when its argument is not base64 and so cannot be read. */
+function decodedScript(argument: string | undefined): string | null {
+  if (!argument || argument.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(argument)) return null;
+  // Like the line itself, the script may not spell the lexer's own markers.
+  return Buffer.from(argument, "base64").toString("utf16le").replace(MARKERS, "\uFFFD");
+}
+
 /** `powershell`: PowerShell on macOS or Linux, whose deletes take POSIX paths. */
 type Mode = "posix" | "windows" | "powershell";
 
@@ -612,7 +696,12 @@ function judge(command: Command, source: string, pass: Pass, mode: Mode, depth: 
   // PowerShell 7 off Windows: `rm` is the real rm and Remove-Item takes POSIX paths, so its script is read both ways.
   // The outer shell already removed the quotes, so the words after the flag are the script.
   if (!host.windows && mode === "posix" && (program === "pwsh" || program === "powershell")) {
-    const flag = args.findIndex((arg) => arg.length > 1 && "-command".startsWith(arg.toLowerCase()));
+    const flag = args.findIndex((arg) => scriptFlag(arg) !== null);
+    if (flag >= 0 && scriptFlag(args[flag]) === "encoded") {
+      const inner = decodedScript(args[flag + 1]);
+      if (inner === null) pass.synced = false;
+      return run(inner, "posix") ?? run(inner, "powershell");
+    }
     const inner = flag < 0 ? "" : args.slice(flag + 1).join(" ");
     return run(inner, "posix") ?? run(inner, "powershell");
   }
@@ -629,10 +718,15 @@ function judge(command: Command, source: string, pass: Pass, mode: Mode, depth: 
     if (!read) return null;
     const first = read.words.findIndex((word) => programName(word) === program) + 1;
     const flag = read.words.findIndex((arg, at) => at >= first &&
-      (program === "cmd" ? /^\/[ck]$/i.test(arg) : arg.length > 1 && "-command".startsWith(arg.toLowerCase())));
+      (program === "cmd" ? /^\/[ck]$/i.test(arg) : scriptFlag(arg) !== null));
     if (flag < 0) return null;
-    // One quoted argument is the whole line; otherwise it is the raw text after the flag, quotes included.
     const rest = read.words.slice(flag + 1);
+    if (program !== "cmd" && scriptFlag(read.words[flag]) === "encoded") {
+      const inner = decodedScript(rest[0]);
+      if (inner === null) pass.synced = false;
+      return run(inner, "windows");
+    }
+    // One quoted argument is the whole line; otherwise it is the raw text after the flag, quotes included.
     return run(rest.length === 1 ? rest[0] : text.slice(read.starts[flag + 1] ?? read.to, read.to), "windows");
   }
 

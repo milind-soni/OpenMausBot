@@ -30,7 +30,7 @@ import { appCategoryLabel, CATEGORY_SECTION_SIZE, catalogCategory, catalogSectio
 import { McpServersPanel } from "./McpServersPanel";
 import { ComposioDashboardBanner } from "./ComposioDashboardBanner";
 import { composioAppName } from "./keys/ComposioUsers";
-import { HOSTED_MCP_APPS, mcpServerConnected, ownMcpServer, PARTNER_APP, type HostedApp, type HostedConnections, type HostedMcpAppId } from "@/lib/hosted-mcp-apps";
+import { HOSTED_MCP_APPS, mcpServerConnected, ownMcpServer, PARTNER_APPS, type HostedApp, type HostedConnections, type HostedMcpAppId } from "@/lib/hosted-mcp-apps";
 import { isRemoteMcpListing, type McpServerListing } from "./mcp-draft";
 import { useSuggestedApps } from "@/lib/app-suggestions";
 import { matchesCatalogSearch, SUGGESTED_SECTION_SIZE } from "../../shared/app-suggestions";
@@ -330,8 +330,10 @@ export function PluginsPanel({ paged = false }: { paged?: boolean } = {}) {
   const { suggestions, picking, pick } = useSuggestedApps(cards !== null && configured && inventoryPhase === "ready", `${cardsRefresh}:${Object.keys(status).filter((slug) => status[slug]?.connected).sort().join()}`);
   const [disconnecting, setDisconnecting] = useState<{ slug: string; label: string; account: ConnectorAccount } | null>(null); disconnectingRef.current = disconnecting;
   const [whom, setWhom] = useState<ConnectWhom>("me");
-  // After the older state, which tests seed by call order. Where the partner's card goes in Suggested.
-  const [suggestedSlot, setSuggestedSlot] = useState<HTMLElement | null>(null);
+  // After the older state, which tests seed by call order. Where each partner's card goes in Suggested.
+  const [suggestedSlots, setSuggestedSlots] = useState<Partial<Record<HostedMcpAppId, HTMLElement | null>>>({});
+  const suggestedSlotRefs = useMemo(() => Object.fromEntries(PARTNER_APPS.map((app) => [app.id, (slot: HTMLElement | null) =>
+    setSuggestedSlots((slots) => (slots[app.id] ?? null) === slot ? slots : { ...slots, [app.id]: slot })])) as Partial<Record<HostedMcpAppId, (slot: HTMLElement | null) => void>>, []);
   // Last of the state, so tests that seed state by call order keep their indices.
   const [icloudConnected, setICloudConnected] = useState<boolean | null>(null);
 
@@ -797,7 +799,7 @@ export function PluginsPanel({ paged = false }: { paged?: boolean } = {}) {
                   </>
                 )}
               >
-                <McpServersPanel hostedCards={{ shown: hostedHere, suggested: suggestedSlot, onConnections: setHostedConnected, onServers: setMcpServers, ...(filter === "connected" ? { ownServers: { shown: ownServerShown, manage: () => chooseFilter("mcp") } } : {}) }} refreshKey={cardsRefresh} />
+                <McpServersPanel hostedCards={{ shown: hostedHere, suggested: suggestedSlots, onConnections: setHostedConnected, onServers: setMcpServers, ...(filter === "connected" ? { ownServers: { shown: ownServerShown, manage: () => chooseFilter("mcp") } } : {}) }} refreshKey={cardsRefresh} />
                 <div data-native-card="github" className={githubHere && !githubSectioned ? "contents" : "hidden"}><GithubAppCard refreshKey={cardsRefresh} /></div>
                 <div data-native-card="x" className={showX && !inCategoryView ? "contents" : "hidden"}><XCard refreshKey={cardsRefresh} onConnection={setXConnected} /></div>
                 <div data-native-card="google" className={showGoogle && !inCategoryView ? "contents" : "hidden"}><GoogleCard refreshKey={cardsRefresh} onConnection={setGoogleConnected} onOpenEmail={() => { chooseFilter("all"); setSearch("email"); }} /></div>
@@ -839,9 +841,9 @@ export function PluginsPanel({ paged = false }: { paged?: boolean } = {}) {
   );
 
   function renderSuggested() {
-    /** The partner's card goes first, its one sign-in shared with its card in the list. */
-    const partner = PARTNER_APP && shownHosted.has(PARTNER_APP.id) && hostedConnected?.[PARTNER_APP.id] !== true ? PARTNER_APP : undefined;
-    const shown = suggestions.cards.filter((card) => !isConnected(card.slug)).slice(0, partner ? SUGGESTED_SECTION_SIZE - 1 : undefined);
+    /** The partners' cards go first, each sign-in shared with its card in the list. */
+    const partners = PARTNER_APPS.filter((app) => shownHosted.has(app.id) && hostedConnected?.[app.id] !== true);
+    const shown = suggestions.cards.filter((card) => !isConnected(card.slug)).slice(0, partners.length ? Math.max(0, SUGGESTED_SECTION_SIZE - partners.length) : undefined);
     if (!sectioned || shown.length === 0) return null;
     const action = suggestions.pick === "available"
       ? { label: t(picking ? "apps.suggested.picking" : "apps.suggested.show"), onClick: pick }
@@ -850,7 +852,7 @@ export function PluginsPanel({ paged = false }: { paged?: boolean } = {}) {
         : undefined;
     return (
       <AppsSection id="apps-section-suggested" title={t("apps.section.suggested")} note={suggestions.pick === "picked" ? t("apps.suggested.picked") : undefined} viewAll={action}>
-        {partner && <div ref={setSuggestedSlot} data-suggested-partner={partner.id} className="contents" />}
+        {partners.map((app) => <div key={app.id} ref={suggestedSlotRefs[app.id]} data-suggested-partner={app.id} className="contents" />)}
         {shown.map((card) => renderTile(card))}
       </AppsSection>
     );

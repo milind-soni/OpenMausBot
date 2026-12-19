@@ -11,8 +11,8 @@ const ROOT_PATH = /\b(?:join|resolve)\(\s*ROOT\s*,\s*((?:["'][^"'\n]+["']\s*,?\s
 export const CODE = /\.[cm]?[jt]sx?$/;
 
 /** The import graph of the repository at `root`; every path in and out is relative to it, with forward slashes. With
- * `types`, the graph tsc follows; with `runtime`, only static imports and re-exports that execute at runtime are followed. */
-export function importGraph(root, { types = false, runtime = false } = {}) {
+ * `types`, the graph tsc follows: type-only imports too, and a JavaScript module's declaration file beside it. */
+export function importGraph(root, { types = false, specifiers } = {}) {
   const IMPORT = importPattern(types);
   const toRelative = (file) => relative(root, file).split("\\").join("/");
   const isFile = (path) => existsSync(path) && statSync(path).isFile();
@@ -32,14 +32,14 @@ export function importGraph(root, { types = false, runtime = false } = {}) {
     const path = join(root, file);
     if (!importsOf.has(file)) {
       const text = CODE.test(file) && isFile(path) ? readFileSync(path, "utf8") : "";
-      const imported = [...text.matchAll(IMPORT)].flatMap((match) => {
-        if (runtime && match[3] !== undefined) return [];
-        const target = resolveImport(path, match[1] ?? match[2] ?? match[3]);
+      const references = specifiers ? specifiers(file, text) : [...text.matchAll(IMPORT)].map(match => match[1] ?? match[2] ?? match[3]);
+      const imported = references.flatMap((specifier) => {
+        const target = resolveImport(path, specifier);
         if (!target) return [];
         const declaration = types ? target.replace(/\.([cm]?)js$/, ".d.$1ts") : target;
         return [toRelative(target), ...(declaration !== target && isFile(declaration) ? [toRelative(declaration)] : [])];
       });
-      const named = runtime ? [] : [...text.matchAll(ROOT_PATH)].flatMap((match) => {
+      const named = specifiers ? [] : [...text.matchAll(ROOT_PATH)].flatMap((match) => {
         const target = join(root, ...[...match[1].matchAll(/["']([^"']+)["']/g)].map((segment) => segment[1]));
         return isFile(target) ? [toRelative(target)] : [];
       });

@@ -36,6 +36,7 @@ export const CREDENTIAL_PATCH = {
   openaiLiveKey: (value) => ({ live: { key: value } }),
   tregApiKey: (value) => ({ treg: { key: value } }),
   postizApiKey: (value) => ({ postiz: { key: value } }),
+  hindsightApiKey: (value) => ({ hindsight: { key: value } }),
 };
 
 /** The providers a paired phone may set a key for, by credential name. DeepSeek and OpenCode Go keys save unchecked, as

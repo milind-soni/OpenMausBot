@@ -1,14 +1,4 @@
-// Which source files no test reaches. A module can change its behaviour with nothing to notice when no test loads
-// it, and the repo is large enough for that to happen by accident: a helper's rule is changed and the rule no
-// longer holds, because the only thing that exercised it was a test that was deleted or never written.
-//
-// This map is the answer to "what does the suite not cover?", read from the repository's own import graph: a source
-// file is covered when some test file loads it, directly or through what that test loads. The list is a snapshot,
-// so a file that loses its last test shows up here; a file that gains one is offered to the next tightening.
-//
-// The map is not a coverage percentage. A file may be loaded by a test and still hold an untested branch, and a file
-// with no test may still be a one-line constant. What this answers is the blunt question: is anything here at all
-// nobody ever loads?
+import ts from "@typescript/typescript6";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -19,10 +9,43 @@ import { describe, expect, it } from "vitest";
 /** `ci-import-graph.mjs` is an untyped JavaScript helper; Vitest runs it as it is, and the test needs only this. */
 type ImportGraphModule = {
   CODE: RegExp;
-  importGraph(root: string, options?: { types?: boolean; runtime?: boolean }): { closure(entries: readonly string[]): string[] };
+  importGraph(root: string, options?: { types?: boolean; specifiers?: typeof runtimeImports }): { closure(entries: readonly string[]): string[] };
 };
 
 const { CODE, importGraph } = (await import("../ci-import-graph.mjs")) as ImportGraphModule;
+
+function runtimeImports(file: string, text: string): string[] {
+  if (!text || !/import|export|require/.test(text)) return [];
+  const imports: string[] = [];
+  function visit(node: ts.Node) {
+    if (ts.isTypeNode(node)) return;
+    if (ts.isImportDeclaration(node)) {
+      const clause = node.importClause;
+      const bindings = clause?.namedBindings;
+      if (clause?.isTypeOnly || (!clause?.name && bindings && ts.isNamedImports(bindings) && bindings.elements.length && bindings.elements.every(e => e.isTypeOnly))) return;
+      if (ts.isStringLiteral(node.moduleSpecifier)) imports.push(node.moduleSpecifier.text);
+    } else if (ts.isExportDeclaration(node)) {
+      const list = node.exportClause;
+      if (node.isTypeOnly || (list && ts.isNamedExports(list) && list.elements.length && list.elements.every(e => e.isTypeOnly))) return;
+      if (node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) imports.push(node.moduleSpecifier.text);
+    } else if (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(node.expression) && node.expression.text === "require"))) {
+      const first = node.arguments[0];
+      if (first && ts.isStringLiteralLike(first)) imports.push(first.text);
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(ts.createSourceFile(file, text, ts.ScriptTarget.Latest));
+  return imports;
+}
+
+it("ignores type queries, quoted imports, comments and type-only names", () => {
+  const text = [
+    'type S = typeof import("./type");', 'const s = \'import "./literal";\';',
+    '// import "./comment";', 'import { type T } from "./types";', 'export type { T } from "./types";',
+    'import "./side";', 'export { value } from "./reexport";', 'void import("./dynamic");', 'require("./common");',
+  ].join("\n");
+  expect(runtimeImports("suite.ts", text)).toEqual(["./side", "./reexport", "./dynamic", "./common"]);
+});
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 
@@ -47,13 +70,10 @@ function testFiles(root: string): string[] {
 
 /** The source files no test loads. */
 export function uncovered(root: string): string[] {
-  const graph = importGraph(root, { runtime: true });
+  const graph = importGraph(root, { specifiers: runtimeImports });
   const tests = testFiles(root);
   // What the tests load, directly or through what they load.
-  const loaded = new Set<string>();
-  for (const file of tests) {
-    for (const reached of graph.closure([file])) loaded.add(reached);
-  }
+  const loaded = new Set(graph.closure(tests));
   const out: string[] = [];
   for (const area of AREAS) {
     for (const file of tracked(root, area)) if (!loaded.has(file)) out.push(file);
@@ -68,7 +88,7 @@ describe("runtime import graph coverage", () => {
       writeFileSync(join(root, "suite.test.ts"), 'readFileSync(new URL("./source.ts", import.meta.url), "utf8");');
       writeFileSync(join(root, "source.ts"), 'import "./dependency.ts";');
       writeFileSync(join(root, "dependency.ts"), "export const value = 1;");
-      expect(importGraph(root, { runtime: true }).closure(["suite.test.ts"])).toEqual(["suite.test.ts"]);
+      expect(importGraph(root, { specifiers: runtimeImports }).closure(["suite.test.ts"])).toEqual(["suite.test.ts"]);
       expect(importGraph(root).closure(["suite.test.ts"]).sort()).toEqual(["dependency.ts", "source.ts", "suite.test.ts"]);
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -81,26 +101,8 @@ describe("runtime import graph coverage", () => {
   });
 });
 
-describe("the source coverage map", () => {
-  // The map is read once: building the import graph and walking the tests' closure is the whole cost, and both
-  // tests ask the same question.
-  const map = uncovered(ROOT);
-
-  it("names the source files no test loads", () => {
-    // The map itself is the answer, so it is printed: a run that finds nothing new still says what it looked at.
-    console.info(`No test loads ${map.length} source file(s):\n${map.join("\n")}`);
-    expect(Array.isArray(map)).toBe(true);
-  });
-
-  it("holds every source file no test loads, so a file that loses its last test shows up", () => {
-    // The snapshot the map is compared against. A file that leaves it needs the map to be tightened, so the list
-    // only shrinks and never quietly loses a file.
-    const snapshot = new URL("./source-coverage-map.json", import.meta.url);
-    expect(existsSync(snapshot), "The source coverage snapshot is required.").toBe(true);
-    const written = new Set(JSON.parse(readFileSync(snapshot, "utf8")) as string[]);
-    const lost = map.filter((file) => !written.has(file));
-    expect(lost, "These files lost their last test. Update scripts/testing/source-coverage-map.json.").toEqual([]);
-    const gone = [...written].filter((file) => !map.includes(file));
-    if (gone.length) console.info(`These files gained a test; drop them from scripts/testing/source-coverage-map.json:\n${gone.join("\n")}`);
-  });
-});
+it("tracks the exact set of source files outside the runtime import graph of tests", () => {
+  const snapshot = new URL("./source-coverage-map.json", import.meta.url);
+  const actual = uncovered(ROOT);
+  expect(actual).toEqual(JSON.parse(readFileSync(snapshot, "utf8")));
+}, 90_000);
