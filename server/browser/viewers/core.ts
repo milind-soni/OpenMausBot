@@ -273,6 +273,12 @@ export class Viewer {
       void session.send("Page.screencastFrameAck", { sessionId: params.sessionId }).catch(() => {});
       return;
     }
+    // A held-away viewer must not see new page pictures even while a pending reconfiguration or in-flight Chromium
+    // frames keep arriving: acknowledge them without pushing instead of relying on the stop to land first.
+    if (this.#hidden) {
+      void session.send("Page.screencastFrameAck", { sessionId: params.sessionId }).catch(() => {});
+      return;
+    }
     this.#frameSeen = true;
     if (this.tab) this.#hub.drawn.frame(this.tab, params.metadata as FrameMetadata);
     if (this.#framesInFlight > 0) this.#mayHaveDropped = true;

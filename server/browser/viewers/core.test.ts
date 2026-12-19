@@ -294,6 +294,25 @@ describe("a viewer's screencast", () => {
     expect(page().screencasts.size).toBe(1);
   });
 
+  it("sends a held-away viewer no more live frames, still acknowledging what its session already streamed", async () => {
+    const { watch, chrome, page } = await setup();
+    const held = await watch({ size: { width: 1400, height: 900 } });
+    const away = await watch({ owner: "other-person", size: { width: 1000, height: 700 } });
+    const awaySessionId = chrome().sent.filter((sent) => sent.method === "Page.startScreencast").at(-1)!.sessionId!;
+    await held.viewer.input({ type: "takeControl" });
+    await until(() => chrome().sentTo(page()), (sent) => sent.filter((each) => each.method === "Page.stopScreencast").length >= 2);
+    const framesBefore = away.outputs.filter((output) => output.type === "frame").length;
+    const acksBefore = chrome().sent.filter((sent) => sent.method === "Page.screencastFrameAck").length;
+    // Chromium may keep streaming frames the stop did not yet cover: put a cast back on the held-away session.
+    page().screencasts.set(awaySessionId, { params: {}, acked: 0, sent: 0 });
+    chrome().paint(page());
+    await sleep(50);
+    expect(away.outputs.filter((output) => output.type === "frame").length).toBe(framesBefore);
+    expect(chrome().sent.filter((sent) => sent.method === "Page.screencastFrameAck").length).toBeGreaterThan(acksBefore);
+    await held.viewer.input({ type: "releaseControl" });
+    await until(() => away.outputs.filter((output) => output.type === "frame").length, (seen) => seen > framesBefore);
+  });
+
   it("drops to half size at quality 50 while the person scrolls, then sends a sharp still once it settles", async () => {
     const { watch, chrome, page } = await setup();
     const { viewer, outputs } = await watch();
