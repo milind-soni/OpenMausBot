@@ -48,7 +48,7 @@ export const GLOBAL_EFFORT_LEVELS = ["none", "low", "medium", "high", "xhigh", "
 
 /** Reasoning-effort levels, ascending: a union of what any engine accepts;
  * each driver declares the subset its CLI will take. */
-export const EFFORT_LEVELS = [...GLOBAL_EFFORT_LEVELS, "persistent"] as const;
+export const EFFORT_LEVELS = ["none", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"] as const;
 export type EffortLevel = (typeof EFFORT_LEVELS)[number];
 
 export function isEffortLevel(value: unknown): value is EffortLevel {
