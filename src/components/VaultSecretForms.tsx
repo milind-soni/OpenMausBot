@@ -47,9 +47,9 @@ const SHORT_VALUE = 8;
 
 type MaskWarning = "login" | "short";
 type SaveAs = "masked" | "plain";
-/** `stillMasked`: saved, but the server refused to stop masking it. */
-export type SavedSecret = { stillMasked: boolean };
-const SAVED: SavedSecret = { stillMasked: false };
+/** `stillMaskedId`: the saved secret an older server kept masked although the person asked for it plain. */
+export type SavedSecret = { stillMaskedId: string | null };
+const SAVED: SavedSecret = { stillMaskedId: null };
 
 /** Why masking this value would also hide ordinary chat text, if it would. */
 function maskWarning(value: string, githubLogin: string | undefined): MaskWarning | null {
@@ -83,7 +83,7 @@ export function SecretForm({ secret, bots, fixedBots, githubLogin, onCancel, onS
       return SAVED;
     }
     const saved = await addSecret(name.trim(), value, lockedBots ?? who, saveAs === "plain" ? false : undefined);
-    return { stillMasked: saveAs === "plain" && saved.masked !== false };
+    return { stillMaskedId: saveAs === "plain" && saved.masked !== false ? saved.id : null };
   };
   const save = async (saveAs: SaveAs) => {
     if (pending) return;

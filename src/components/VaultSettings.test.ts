@@ -720,6 +720,20 @@ describe("Settings → Vault: masking in chat", () => {
     expect(toggle().getAttribute("aria-checked")).toBe("true");
   });
 
+  it("drops the still-masked note once the fetched secret is no longer masked", async () => {
+    fixture.api.mockResolvedValueOnce(listed([])).mockResolvedValueOnce({ secret: SAVED }).mockResolvedValueOnce(listed())
+      .mockResolvedValueOnce({ secret: PLAIN }).mockResolvedValueOnce(listed([PLAIN]));
+    await render();
+    await addNew("dum1");
+    await click("Save as not secret");
+    await flush();
+    expect(host.querySelector("[data-vault-still-masked]")).not.toBeNull();
+    await click("Mask Dummy key in chat");
+    await flush();
+    expect(toggle().getAttribute("aria-checked")).toBe("false");
+    expect(host.querySelector("[data-vault-still-masked]")).toBeNull();
+  });
+
   it("saves anyway as masked, and does not warn again once the person chose", async () => {
     fixture.api.mockResolvedValueOnce(listed([])).mockRejectedValueOnce(new ApiError("A secret with this name exists.", 409, { error: "A secret with this name exists." }))
       .mockResolvedValueOnce({ secret: SAVED }).mockResolvedValueOnce(listed());
