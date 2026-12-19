@@ -276,6 +276,15 @@ export function maskedWordEntry(word: MaskedWordSummary): MaskedEntry {
   return { id: word.id, source: "custom", ...named, bots: word.bots, length: word.length, removable: true };
 }
 
+/** What a save puts in each file: the team's logins, secrets and masking policy, and the members' own secrets. */
+function filesOf(data: StoreFile) {
+  const team = data.secrets?.filter((secret) => !secret.person);
+  return {
+    team: fileSchema.parse({ ...data, logins: data.logins.map(toDisk), ...(team ? { secrets: team } : {}) }),
+    member: memberSecretsSchema.parse({ version: 1, secrets: (data.secrets ?? []).filter((secret) => secret.person) }),
+  };
+}
+
 export class VaultStore {
   private readonly file: string;
   private readonly memberFile: string;
@@ -359,33 +368,37 @@ export class VaultStore {
     if (this.unreadable) {
       throw new Error(`The saved logins file (${this.unreadable}) exists but could not be opened, so nothing was written over it. Restore it, or move it aside, then try again.`);
     }
-    const members = (data.secrets ?? []).filter((secret) => secret.person);
-    const team = data.secrets?.filter((secret) => !secret.person);
-    const parsed = fileSchema.parse({ ...data, logins: data.logins.map(toDisk), ...(team ? { secrets: team } : {}) });
-    const ownParsed = memberSecretsSchema.parse({ version: 1, secrets: members });
+    const next = filesOf(data);
+    const before = this.cache ? filesOf(this.cache) : null;
     const key = this.key(true)!;
     mkdirSync(join(this.file, ".."), { recursive: true });
-    const teamBefore = existsSync(this.file) ? readFileSync(this.file) : null;
-    this.writeFile(this.file, encryptBrowserState(JSON.stringify(parsed), key), { mode: 0o600 });
-    if (members.length || existsSync(this.memberFile)) {
+    // A file whose content did not change is not rewritten, so a team-only change cannot be held up by the members' file.
+    const memberChanged = before ? JSON.stringify(before.member) !== JSON.stringify(next.member) || (next.member.secrets.length > 0 && !existsSync(this.memberFile))
+      : next.member.secrets.length > 0 || existsSync(this.memberFile);
+    const teamChanged = !before || !existsSync(this.file) || JSON.stringify(before.team) !== JSON.stringify(next.team);
+    // The team file holds the masking policy and is written last: it is the commit point, so a crash between the two
+    // leaves the old policy on disk, and a failed write puts the members' file back.
+    const memberBefore = memberChanged && existsSync(this.memberFile) ? readFileSync(this.memberFile) : null;
+    if (memberChanged) this.writeFile(this.memberFile, encryptBrowserState(JSON.stringify(next.member), key), { mode: 0o600 });
+    if (teamChanged) {
       try {
-        this.writeFile(this.memberFile, encryptBrowserState(JSON.stringify(ownParsed), key), { mode: 0o600 });
+        this.writeFile(this.file, encryptBrowserState(JSON.stringify(next.team), key), { mode: 0o600 });
       } catch (error) {
-        this.undoTeamWrite(teamBefore);
+        if (memberChanged) this.undoWrite(this.memberFile, memberBefore);
         throw error;
       }
     }
-    this.cache = { ...parsed, logins: parsed.logins.map(fromDisk), ...(ownParsed.secrets.length ? { secrets: [...parsed.secrets ?? [], ...ownParsed.secrets] } : {}) };
+    this.cache = { ...next.team, logins: next.team.logins.map(fromDisk), ...(next.member.secrets.length ? { secrets: [...next.team.secrets ?? [], ...next.member.secrets] } : {}) };
     this.version++;
   }
 
-  /** The two files are one save: when the second fails, the first goes back, so a restart applies exactly what the live
-   * cache holds (a policy change a person was told failed is not applied later). If it cannot go back, the cache is dropped
-   * and read again, so what runs is what is on disk. */
-  private undoTeamWrite(before: Buffer | null): void {
+  /** The two files are one save: when the one written last fails, the first goes back, so a restart applies exactly what
+   * the live cache holds (a change a person was told failed is not applied later). If it cannot go back, the cache is
+   * dropped and read again, so what runs is what is on disk. */
+  private undoWrite(path: string, before: Buffer | null): void {
     try {
-      if (before) this.writeFile(this.file, before, { mode: 0o600 });
-      else unlinkSync(this.file);
+      if (before) this.writeFile(path, before, { mode: 0o600 });
+      else unlinkSync(path);
     } catch {
       this.cache = null;
     }

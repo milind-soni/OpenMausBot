@@ -842,44 +842,87 @@ describe("masked words", () => {
 
 describe("a save that spans the team file and a member's file", () => {
   const MEMBER = "p_mem0000000000000000000";
-  /** A disk whose member file refuses the next write: the team file is written first, so it has already changed. */
-  const failingMemberDisk = () => {
-    const state = { failMemberWrite: false };
+  /** Which file each write reached, in order; a write can be made to fail, or to crash the process for good. */
+  const recordingDisk = () => {
+    const state = { failOn: null as null | "member" | "team", crashed: false, written: [] as string[] };
     const writeFile: typeof writeFileAtomic = (path, data, options) => {
-      if (state.failMemberWrite && String(path).endsWith(MEMBER_SECRETS_FILE)) throw new Error("disk full");
+      const which = String(path).endsWith(MEMBER_SECRETS_FILE) ? "member" : "team";
+      if (state.crashed || state.failOn === which) throw new Error("disk gone");
+      state.written.push(which);
       writeFileAtomic(path, data, options);
     };
     return { state, writeFile };
   };
+  /** A team secret and a member's, both kept to the same two bots, so forgetting one bot changes both files. */
+  const shared = (store: VaultStore) => {
+    const team = store.saveSecret({ name: "Fake team key", value: "fake-team-value", source: "settings", bots: ["bot-x", "bot-y"] });
+    store.saveSecret({ name: "Fake member key", value: "fake-member-entry-secret", source: "card", bots: ["bot-x", "bot-y"], person: MEMBER });
+    return team;
+  };
 
-  it("keeps the word masked, live and after a restart, when the member file cannot be written", () => {
-    const { state, writeFile } = failingMemberDisk();
+  it("writes only the team file for a team-only change, so the members' file is never touched", () => {
+    const { state, writeFile } = recordingDisk();
     const store = new VaultStore({ dataDir: dir, writeFile });
-    store.saveSecret({ name: "Fake member secret", value: "fake-member-entry-secret", source: "card", bots: "all", person: MEMBER });
-    const word = store.addMaskedWord({ value: "mock-codename", bots: "all" });
-    state.failMemberWrite = true;
-    expect(() => store.removeMaskedWord(word.id)).toThrow("disk full");
-    expect(store.wordValuesFor()).toEqual(["mock-codename"]);
-    expect(new VaultStore({ dataDir: dir }).wordValuesFor()).toEqual(["mock-codename"]);
-    state.failMemberWrite = false;
-    expect(store.removeMaskedWord(word.id)).toBe(true);
-    expect(new VaultStore({ dataDir: dir }).wordValuesFor()).toEqual([]);
+    shared(store);
+    state.written.length = 0;
+    store.addMaskedWord({ value: "mock-codename", bots: "all" });
+    expect(state.written).toEqual(["team"]);
+    state.failOn = "member";
+    expect(store.addMaskedWord({ value: "mock-second-word", bots: "all" }).length).toBe("mock-second-word".length);
   });
 
-  it("reads the disk again when the first file cannot be put back", () => {
-    const { state, writeFile } = failingMemberDisk();
-    let teamWrites = 0;
+  it("writes the members' file first and the team file last when both change", () => {
+    const { state, writeFile } = recordingDisk();
+    const store = new VaultStore({ dataDir: dir, writeFile });
+    shared(store);
+    state.written.length = 0;
+    store.forgetBot("bot-x");
+    expect(state.written).toEqual(["member", "team"]);
+  });
+
+  it("keeps the old policy, live and after a restart, when the team write fails, and puts the members' file back", () => {
+    const { state, writeFile } = recordingDisk();
+    const store = new VaultStore({ dataDir: dir, writeFile });
+    const team = shared(store);
+    state.failOn = "team";
+    expect(() => store.forgetBot("bot-x")).toThrow("disk gone");
+    state.failOn = null;
+    const restarted = new VaultStore({ dataDir: dir });
+    for (const view of [store, restarted]) {
+      expect(view.secret(team.id)?.bots).toEqual(["bot-x", "bot-y"]);
+      expect(view.listSecrets({ person: MEMBER, team: false }).map((one) => one.bots)).toEqual([["bot-x", "bot-y"]]);
+    }
+  });
+
+  it("leaves the old team policy on disk when the process dies after the members' file and before the team file", () => {
+    const { state, writeFile } = recordingDisk();
+    const store = new VaultStore({ dataDir: dir, writeFile });
+    const team = shared(store);
+    // The team file is the second write of this save: the process is gone before it, and cannot undo anything.
+    const realWrite = writeFile;
+    let writes = 0;
+    const dying = new VaultStore({ dataDir: dir, writeFile: (path, data, options) => {
+      if (++writes === 2) { state.crashed = true; throw new Error("process died"); }
+      realWrite(path, data, options);
+    } });
+    expect(() => dying.forgetBot("bot-x")).toThrow("process died");
+    expect(new VaultStore({ dataDir: dir }).secret(team.id)?.bots).toEqual(["bot-x", "bot-y"]);
+  });
+
+  it("reads the disk again when the members' file cannot be put back", () => {
+    const { state, writeFile } = recordingDisk();
+    let memberWrites = 0;
     const store = new VaultStore({
       dataDir: dir,
       writeFile: (path, data, options) => {
-        if (state.failMemberWrite && String(path).endsWith(LOGINS_FILE) && ++teamWrites > 1) throw new Error("disk gone");
+        if (state.failOn === "team" && String(path).endsWith(MEMBER_SECRETS_FILE) && ++memberWrites > 1) throw new Error("disk gone");
         writeFile(path, data, options);
       },
     });
-    store.saveSecret({ name: "Fake member secret", value: "fake-member-entry-secret", source: "card", bots: "all", person: MEMBER });
-    const word = store.addMaskedWord({ value: "mock-codename", bots: "all" });
-    state.failMemberWrite = true;
-    expect(() => store.removeMaskedWord(word.id)).toThrow("disk full");
-    expect(store.wordValuesFor()).toEqual(new VaultStore({ dataDir: dir }).wordValuesFor());
+    const team = shared(store);
+    state.failOn = "team";
+    expect(() => store.forgetBot("bot-x")).toThrow("disk gone");
+    state.failOn = null;
+    expect(store.secret(team.id)?.bots).toEqual(new VaultStore({ dataDir: dir }).secret(team.id)?.bots);
   });
 });
