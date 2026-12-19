@@ -225,11 +225,22 @@ describe("CI concurrency", () => {
     for (const path of named) expect(existsSync(new URL(`../${path}`, import.meta.url)), path).toBe(true);
     expect(named).toContain("src/locales/");
     expect(named).toContain("scripts/testing/file-size-ratchet.test.ts");
+    expect(named).toContain("scripts/testing/no-shell-spawn.test.ts");
     // Before the slow checks, so a failed guard reports within a minute: typecheck and the build wait for static.
     expect(steps.some((step) => step.run === "pnpm typecheck")).toBe(false);
     expect(workflow.jobs.build.needs).toBe("static");
     // Every test the guards run stays in the suite: vitest's include has them, so the shards still deal them out.
     expect(workflow.jobs.vitest.needs).toBe("static");
+  });
+
+  it("runs the shell-spawn guard in static, since it holds the rule SECURITY.md names", () => {
+    // SECURITY.md says a guard test fails on any `shell: true` spawn option in product code. That guard only
+    // reads the source, so it belongs with the other source guards: without it here, a `shell: true` reaches a
+    // runner only after the shards find one.
+    const steps = workflow.jobs.static.steps as { name?: string; run?: string; if?: string }[];
+    const guards = steps.find((step) => step.name === "Source guards")!;
+    const named = guards.run!.split(" ").filter((word) => /\.test\.ts$|\/$/.test(word));
+    expect(named).toContain("scripts/testing/no-shell-spawn.test.ts");
   });
 
   it.each(requiredRuntimeJobs)("accepts %s skipped only when static left it out", (job) => {
