@@ -19,8 +19,9 @@ The desktop application ships two separate components:
   `81a98c349d04195396ffae6898bd375ad64280de`, plus OpenMausBot's Windows-only
   `CREATE_NO_WINDOW` flag for Chrome children and a native console regression test
   in candidate revision `0.36.0-omb.2`. Candidate `0.36.0-omb.3` also requires the
-  session's published TCP port for readiness and command connections. This
-  addresses the port collision described in [upstream PR2136](https://github.com/vercel-labs/agent-browser/pull/2136).
+  session's published TCP port for readiness and command connections, and a
+  restart waits for the old daemon process to exit. This addresses the port
+  collision described in [upstream PR2136](https://github.com/vercel-labs/agent-browser/pull/2136).
   The release resolver retains `0.36.0-omb.1`
   until the candidate passes native checks and its published digest is reviewed.
   The separate MCP output-reader

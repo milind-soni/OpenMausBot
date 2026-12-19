@@ -3,7 +3,8 @@ Base: vercel-labs/agent-browser eb05921bad874cd2a1b4fa5d1149f1ed26576cae.
 Carries the Windows handle-inheritance fix from upstream PR1781,
 commit 81a98c349d04195396ffae6898bd375ad64280de, and CREATE_NO_WINDOW
 for Chrome children with a native Windows regression test.
-Windows daemon connections require the published session port (see upstream PR2136).
+Windows daemon connections require the published session port (see upstream PR2136),
+and a restart waits for the old daemon process to exit.
 The MCP output-reader rewrite is not included.
 
 diff --git a/cli/Cargo.lock b/cli/Cargo.lock
@@ -33,7 +34,7 @@ index 2e151ed..a51dd96 100644
  description = "Fast browser automation CLI for AI agents"
  license = "Apache-2.0"
 diff --git a/cli/src/connection.rs b/cli/src/connection.rs
-index ca78c7f..f4279e1 100644
+index ca78c7f..bbd705b 100644
 --- a/cli/src/connection.rs
 +++ b/cli/src/connection.rs
 @@ -1,3 +1,4 @@
@@ -75,7 +76,59 @@ index ca78c7f..f4279e1 100644
          TcpStream::connect_timeout(
              &format!("127.0.0.1:{}", port).parse().unwrap(),
              Duration::from_millis(50),
-@@ -789,6 +791,29 @@ fn stop_existing_daemon_for_restart(session: &str) {
+@@ -625,11 +627,14 @@ fn write_daemon_config(session: &str, opts: &DaemonOptions) {
+     let _ = fs::write(get_config_path(session), daemon_config_fingerprint(opts));
+ }
+
+-fn daemon_pid_matches(session: &str, expected_pid: u32) -> bool {
++fn read_daemon_pid(session: &str) -> Option<u32> {
+     fs::read_to_string(get_pid_path(session))
+         .ok()
+         .and_then(|pid| pid.trim().parse::<u32>().ok())
+-        == Some(expected_pid)
++}
++
++fn daemon_pid_matches(session: &str, expected_pid: u32) -> bool {
++    read_daemon_pid(session) == Some(expected_pid)
+ }
+
+ fn ready_spawned_daemon_result(
+@@ -760,15 +765,19 @@ fn kill_stale_daemon(session: &str) {
+     cleanup_stale_files(session);
+ }
+
+-fn wait_for_daemon_exit(session: &str, timeout: Duration) -> bool {
++// The old daemon removes its session files after it stops listening, so
++// wait for its process to exit too; otherwise that cleanup can delete the
++// files of the daemon started next.
++fn wait_for_daemon_exit(session: &str, pid: Option<u32>, timeout: Duration) -> bool {
++    let exited = || !daemon_ready(session) && !pid.is_some_and(is_pid_alive);
+     let start = Instant::now();
+     while start.elapsed() < timeout {
+-        if !daemon_ready(session) {
++        if exited() {
+             return true;
+         }
+         thread::sleep(Duration::from_millis(100));
+     }
+-    !daemon_ready(session)
++    exited()
+ }
+
+ fn request_graceful_daemon_shutdown(session: &str) -> bool {
+@@ -776,9 +785,10 @@ fn request_graceful_daemon_shutdown(session: &str) -> bool {
+         "id": "restart-close",
+         "action": INTERNAL_DAEMON_SHUTDOWN_ACTION
+     });
++    let pid = read_daemon_pid(session);
+
+     match send_command(close_cmd, session) {
+-        Ok(resp) if resp.success => wait_for_daemon_exit(session, Duration::from_secs(5)),
++        Ok(resp) if resp.success => wait_for_daemon_exit(session, pid, Duration::from_secs(5)),
+         _ => false,
+     }
+ }
+@@ -789,6 +799,29 @@ fn stop_existing_daemon_for_restart(session: &str) {
      }
  }
 
@@ -105,7 +158,7 @@ index ca78c7f..f4279e1 100644
  pub fn ensure_daemon(session: &str, opts: &DaemonOptions) -> Result<DaemonResult, String> {
      let mut restarted = false;
 
-@@ -898,6 +923,8 @@ pub fn ensure_daemon(session: &str, opts: &DaemonOptions) -> Result<DaemonResult
+@@ -898,6 +931,8 @@ pub fn ensure_daemon(session: &str, opts: &DaemonOptions) -> Result<DaemonResult
      {
          use std::os::windows::process::CommandExt;
 
@@ -114,7 +167,7 @@ index ca78c7f..f4279e1 100644
          let mut cmd = Command::new(&exe_path);
          cmd.env("AGENT_BROWSER_DAEMON", "1");
          apply_daemon_env(&mut cmd, session, opts);
-@@ -988,7 +1015,10 @@ pub fn ensure_daemon(session: &str, opts: &DaemonOptions) -> Result<DaemonResult
+@@ -988,7 +1023,10 @@ pub fn ensure_daemon(session: &str, opts: &DaemonOptions) -> Result<DaemonResult
          get_socket_dir().join(format!("{}.sock", session)).display()
      );
      #[cfg(windows)]
@@ -126,7 +179,7 @@ index ca78c7f..f4279e1 100644
 
      Err(format!("Daemon failed to start ({})", endpoint_info))
  }
-@@ -1003,7 +1033,7 @@ fn connect(session: &str) -> Result<Connection, String> {
+@@ -1003,7 +1041,7 @@ fn connect(session: &str) -> Result<Connection, String> {
      }
      #[cfg(windows)]
      {
@@ -135,7 +188,7 @@ index ca78c7f..f4279e1 100644
          TcpStream::connect(format!("127.0.0.1:{}", port))
              .map(Connection::Tcp)
              .map_err(|e| format!("Failed to connect: {}", e))
-@@ -1511,6 +1541,50 @@ mod tests {
+@@ -1511,6 +1549,56 @@ mod tests {
          assert!(!is_transient_error("Daemon not found"));
      }
 
@@ -181,6 +234,12 @@ index ca78c7f..f4279e1 100644
 +        match connect(&session).unwrap() {
 +            Connection::Tcp(stream) => assert_eq!(stream.peer_addr().unwrap(), preferred),
 +        }
++
++        // A restart must also wait for the old daemon process to exit.
++        fs::remove_file(&file).unwrap();
++        let wait = Duration::from_millis(200);
++        assert!(!wait_for_daemon_exit(&session, Some(std::process::id()), wait));
++        assert!(wait_for_daemon_exit(&session, None, wait));
 +    }
 +
      #[test]

@@ -19,7 +19,7 @@ export const WINDOWS_VENDOR_SOURCE = {
   bytes: 1904718,
   sha256: "ed24a72a5260d9c1ea454cd849c44159bac570a6939ac645e4c5bdb98a421646",
 };
-export const WINDOWS_VENDOR_PATCH_SHA256 = "421b9ccd45663811eb82b3fdcd45f32b0b90b51e568c7e68efbe70e310421505";
+export const WINDOWS_VENDOR_PATCH_SHA256 = "6851d5c6bd196aaadbf9da640fa5614b6eb776d16ec51807507a749bbb1eb529";
 export const WINDOWS_VENDOR_RUST = "1.97.1";
 export const WINDOWS_VENDOR_PNPM = "11.1.3";
 const repository = fileURLToPath(new URL("../", import.meta.url));
