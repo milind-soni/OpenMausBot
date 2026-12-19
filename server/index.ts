@@ -7717,7 +7717,8 @@ async function beginTurn(
         const { turnText: contextTurnText, resume, replayed } = buildTurnContext({
           text: userTurnText,
           transcript: replay.transcript,
-          rewound, fresh: fresh || contextReset, continuation: opts?.coordination?.resumed,
+          rewound, fresh: fresh || contextReset, folded: contextReset,
+          continuation: opts?.coordination?.resumed,
           continuingAfterFold: contextReset && (opts?.cardContinuation === true || !(text.trim() || opts?.app?.pointed?.length)),
           externallyUpdated: Boolean(externalContextMarker) || handedStale,
           replaysNatively: replaysNatively(instance.driverKind),
