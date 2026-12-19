@@ -74,16 +74,16 @@ async function submit() {
 const row = (source: string) => host.querySelector(`[data-masked-row="${source}"]`);
 const attributeValues = () => [...host.querySelectorAll("*")].flatMap((element) => [...element.attributes].map((attribute) => attribute.value));
 
-const locked = (id: string, source: MaskedEntry["source"], name: string): MaskedEntry => ({ id, source, name, bots: "all", length: 40, removable: false });
-const customWord = (id: string, name: string): MaskedEntry => ({ id, source: "custom", name, bots: "all", length: 8, removable: true });
+const locked = (id: string, source: MaskedEntry["source"], name: string, nameKey?: MaskedEntry["nameKey"]): MaskedEntry => ({ id, source, name, bots: "all", length: 40, removable: false, ...(nameKey && { nameKey }) });
+const customWord = (id: string, name: string, nameKey?: MaskedEntry["nameKey"]): MaskedEntry => ({ id, source: "custom", name, bots: "all", length: 8, removable: true, ...(nameKey && { nameKey }) });
 /** Every entry the server names itself, under the English name it gives it. */
 const GENERATED: MaskedEntry[] = [
-  customWord("word:w9", "Custom word"),
-  locked("github-token:owner", "github-token", "GitHub sign-in token"),
-  locked("onepassword:token", "onepassword", "1Password service account token"),
-  locked("bitwarden:client-secret", "bitwarden", "Bitwarden API client secret"),
-  locked("bitwarden:password", "bitwarden", "Bitwarden master password"),
-  locked("bitwarden-secrets:access-token", "bitwarden", "Bitwarden Secrets Manager access token"),
+  customWord("word:w9", "Custom word", "customWord"),
+  locked("github-token:owner", "github-token", "GitHub sign-in token", "githubToken"),
+  locked("onepassword:token", "onepassword", "1Password service account token", "onepasswordToken"),
+  locked("bitwarden:client-secret", "bitwarden", "Bitwarden API client secret", "bitwardenClientSecret"),
+  locked("bitwarden:password", "bitwarden", "Bitwarden master password", "bitwardenPassword"),
+  locked("bitwarden-secrets:access-token", "bitwarden", "Bitwarden Secrets Manager access token", "bitwardenSecretsToken"),
 ];
 /** Each row's shown name and its title attribute. */
 const names = () => [...host.querySelectorAll("[data-masked-row] div[title]")].map((one) => [one.textContent, one.getAttribute("title")]);
@@ -328,25 +328,25 @@ describe("Settings → Vault → Masked words", () => {
     ]);
   });
 
-  it("treats a word labelled with the default name like an unlabeled one, and keeps any other label as typed", async () => {
-    await renderInGerman([customWord("word:w1", "Custom word"), customWord("word:w2", "My Custom word"), customWord("word:w3", "GitHub sign-in token (work)")]);
-    expect(names().map(([name]) => name)).toEqual(["Eigenes Wort", "My Custom word", "GitHub sign-in token (work)"]);
+  it("keeps a label the person typed as typed, even one equal to a default name", async () => {
+    await renderInGerman([customWord("word:w1", "Custom word"), customWord("word:w2", "My Custom word"), customWord("word:w3", "GitHub sign-in token")]);
+    expect(names().map(([name]) => name)).toEqual(["Custom word", "My Custom word", "GitHub sign-in token"]);
+    expect(button("Remove Custom word")).toBeDefined();
   });
 
-  it("keeps a name the server did not make, even one that reads like a default", async () => {
+  it("keeps the name of an entry whose key a newer server made", async () => {
     await renderInGerman([
       { ...SECRET, name: "GitHub sign-in token" },
+      locked("future:token", "bitwarden", "Bitwarden master password", "futureToken" as MaskedEntry["nameKey"]),
       locked("github-token:owner", "github-token", "GitHub sign-in token (old)"),
-      locked("future:token", "bitwarden", "Bitwarden master password"),
-      locked("onepassword:token", "onepassword", "Bitwarden master password"),
     ]);
-    expect(names().map(([name]) => name)).toEqual(["GitHub sign-in token", "GitHub sign-in token (old)", "Bitwarden master password", "Bitwarden master password"]);
+    expect(names().map(([name]) => name)).toEqual(["GitHub sign-in token", "Bitwarden master password", "GitHub sign-in token (old)"]);
     expect(button("Stop masking GitHub sign-in token")).toBeDefined();
   });
 
   it("names a generated word in its Reveal, Hide and Remove buttons in the person's language", async () => {
     serve("POST /api/vault/masked/word%3Aw9/reveal", answer({ value: dummyValue() }));
-    await renderInGerman([customWord("word:w9", "Custom word")]);
+    await renderInGerman([customWord("word:w9", "Custom word", "customWord")]);
     expect(button("Remove Eigenes Wort")).toBeDefined();
     await click("Reveal Eigenes Wort");
     expect(button("Hide Eigenes Wort")).toBeDefined();

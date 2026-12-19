@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent } fr
 import { KeyRound, Loader2, LockKeyhole, ScanText, WholeWord } from "lucide-react";
 
 import type { LoginBots } from "../../shared/logins";
-import { MASKED_ENTRY_NAMES, VAULT_SECRET_NAME_MAX, type MaskedEntry, type MaskedEntrySource, type MaskedListing, type MaskedScrubber, type MaskedScrubberSource } from "../../shared/vault";
+import { VAULT_SECRET_NAME_MAX, type MaskedEntry, type MaskedEntryNameKey, type MaskedEntrySource, type MaskedListing, type MaskedScrubber, type MaskedScrubberSource } from "../../shared/vault";
 import { t } from "@/lib/i18n";
 import { addMaskedWord, changeSecret, listMasked, removeMaskedWord, revealMasked } from "@/lib/vault";
 import type { LocaleKey } from "@/locales";
@@ -29,7 +29,6 @@ const SOURCE_LABELS = new Map<string, LocaleKey>(Object.entries({
   bitwarden: "settings.vault.masked.source.bitwarden",
   custom: "settings.vault.masked.source.custom",
 } satisfies Record<MaskedEntrySource, LocaleKey>));
-type GeneratedName = keyof typeof MASKED_ENTRY_NAMES;
 const NAME_LABELS = {
   customWord: "settings.vault.masked.name.customWord",
   githubToken: "settings.vault.masked.name.githubToken",
@@ -37,13 +36,7 @@ const NAME_LABELS = {
   bitwardenClientSecret: "settings.vault.masked.name.bitwardenClientSecret",
   bitwardenPassword: "settings.vault.masked.name.bitwardenPassword",
   bitwardenSecretsToken: "settings.vault.masked.name.bitwardenSecretsToken",
-} satisfies Record<GeneratedName, LocaleKey>;
-const LOCKED_NAMES = new Map<string, GeneratedName>(Object.entries({
-  "onepassword:token": "onepasswordToken",
-  "bitwarden:client-secret": "bitwardenClientSecret",
-  "bitwarden:password": "bitwardenPassword",
-  "bitwarden-secrets:access-token": "bitwardenSecretsToken",
-} satisfies Record<string, GeneratedName>));
+} satisfies Record<MaskedEntryNameKey, LocaleKey>;
 const SCRUBBER_LABELS = new Map<string, LocaleKey>(Object.entries({
   email: "settings.vault.masked.scrubber.email",
   icloud: "settings.vault.masked.scrubber.icloud",
@@ -61,16 +54,10 @@ export function failure(cause: unknown, fallback: LocaleKey, refused: LocaleKey 
   return t(forbidden(cause) ? refused : fallback);
 }
 
-function generatedName({ id, source }: Pick<MaskedEntry, "id" | "source">): GeneratedName | undefined {
-  if (source === "custom") return "customWord";
-  if (id.startsWith("github-token:")) return "githubToken";
-  return LOCKED_NAMES.get(id);
-}
-
-/** A name the server made is translated; a name the person typed, or one a newer server made, is shown as it came. */
-function entryName(entry: Pick<MaskedEntry, "id" | "source" | "name">): string {
-  const generated = generatedName(entry);
-  return generated && entry.name === MASKED_ENTRY_NAMES[generated] ? t(NAME_LABELS[generated]) : entry.name;
+/** A name the server generated is translated; a name the person typed, or a key a newer server made, is shown as it came. */
+function entryName({ name, nameKey }: Pick<MaskedEntry, "name" | "nameKey">): string {
+  const label = nameKey === undefined ? undefined : NAME_LABELS[nameKey];
+  return label ? t(label) : name;
 }
 
 function botNames(value: LoginBots, bots: Bots): string {

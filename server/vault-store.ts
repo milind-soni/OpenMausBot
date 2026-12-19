@@ -9,7 +9,7 @@ import { z } from "zod";
 
 import { HELD_SECRET_MASK } from "../shared/redact.ts";
 import { LOGIN_FIELD_MAX, LOGIN_HOSTS_MAX, loginMatchesHost, loginPlace, loginSite, loginUsableBy, type BitwardenCredentials, type BitwardenSecretsCredentials, type LoginBots, type LoginPlace, type LoginSummary } from "../shared/logins.ts";
-import { MASKED_ENTRY_NAMES, VAULT_SECRET_NAME_MAX, vaultNameKey, type MaskedEntry, type MaskedEntrySource, type VaultSecret } from "../shared/vault.ts";
+import { MASKED_ENTRY_NAMES, VAULT_SECRET_NAME_MAX, vaultNameKey, type MaskedEntry, type MaskedEntryNameKey, type MaskedEntrySource, type VaultSecret } from "../shared/vault.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { baseBotId } from "./audience.ts";
 import { decryptBrowserState, encryptBrowserState } from "./browser-sites.ts";
@@ -237,13 +237,13 @@ function secretMaskedFor(secret: StoredSecret, botId: string | undefined): boole
   return secret.masked !== false && visibleTo(secret.bots, botId);
 }
 
-function lockedEntry(id: string, source: MaskedEntrySource, name: string, value: string): MaskedEntry {
-  return { id, source, name, bots: "all", length: value.length, removable: false };
+function lockedEntry(id: string, source: MaskedEntrySource, nameKey: MaskedEntryNameKey, value: string): MaskedEntry {
+  return { id, source, name: MASKED_ENTRY_NAMES[nameKey], nameKey, bots: "all", length: value.length, removable: false };
 }
 
 function githubEntries(github: StoreFile["github"], reader: VaultReader): MaskedEntry[] {
   return Object.entries(github ?? {}).filter(([audience]) => audience === "owner" ? reader.team : audience === reader.person)
-    .map(([audience, saved]) => lockedEntry(`github-token:${audience}`, "github-token", MASKED_ENTRY_NAMES.githubToken, saved.token));
+    .map(([audience, saved]) => lockedEntry(`github-token:${audience}`, "github-token", "githubToken", saved.token));
 }
 
 function loginEntries(logins: StoredLogin[], botId: string | undefined): MaskedEntry[] {
@@ -258,12 +258,12 @@ function loginEntries(logins: StoredLogin[], botId: string | undefined): MaskedE
 
 function providerEntries({ onePassword, bitwarden, bitwardenSecrets }: Pick<StoreFile, "onePassword" | "bitwarden" | "bitwardenSecrets">): MaskedEntry[] {
   return [
-    ...(onePassword ? [lockedEntry("onepassword:token", "onepassword", MASKED_ENTRY_NAMES.onepasswordToken, onePassword.token)] : []),
+    ...(onePassword ? [lockedEntry("onepassword:token", "onepassword", "onepasswordToken", onePassword.token)] : []),
     ...(bitwarden ? [
-      lockedEntry("bitwarden:client-secret", "bitwarden", MASKED_ENTRY_NAMES.bitwardenClientSecret, bitwarden.clientSecret),
-      lockedEntry("bitwarden:password", "bitwarden", MASKED_ENTRY_NAMES.bitwardenPassword, bitwarden.password),
+      lockedEntry("bitwarden:client-secret", "bitwarden", "bitwardenClientSecret", bitwarden.clientSecret),
+      lockedEntry("bitwarden:password", "bitwarden", "bitwardenPassword", bitwarden.password),
     ] : []),
-    ...(bitwardenSecrets ? [lockedEntry("bitwarden-secrets:access-token", "bitwarden", MASKED_ENTRY_NAMES.bitwardenSecretsToken, bitwardenSecrets.accessToken)] : []),
+    ...(bitwardenSecrets ? [lockedEntry("bitwarden-secrets:access-token", "bitwarden", "bitwardenSecretsToken", bitwardenSecrets.accessToken)] : []),
   ];
 }
 
@@ -272,7 +272,8 @@ function secretEntry(secret: StoredSecret): MaskedEntry {
 }
 
 export function maskedWordEntry(word: MaskedWordSummary): MaskedEntry {
-  return { id: word.id, source: "custom", name: word.label ?? MASKED_ENTRY_NAMES.customWord, bots: word.bots, length: word.length, removable: true };
+  const named = word.label === undefined ? { name: MASKED_ENTRY_NAMES.customWord, nameKey: "customWord" as const } : { name: word.label };
+  return { id: word.id, source: "custom", ...named, bots: word.bots, length: word.length, removable: true };
 }
 
 export class VaultStore {

@@ -764,7 +764,7 @@ describe("masked words", () => {
     const githubMember = ["github", "pat", "fake", "m".repeat(30)].join("_");
     const values = ["fake-entry-login-pass", TOTP.secret, "fake-team-entry-secret", "fake-bot-b-entry-secret", "fake-unmasked-entry-secret",
       "fake-member-entry-secret", githubOwner, githubMember, "ops_fake-entry-token", "fake-bw-client-secret", "fake-bw-master-pass",
-      "fake-bws-access-token", "mock-entry-word", "mock-unlabelled-word"];
+      "fake-bws-access-token", "mock-entry-word", "mock-unlabelled-word", "mock-default-lookalike"];
     const store = new VaultStore({ dataDir: dir });
     const login = store.create({ ...at("example.com"), username: "alice", password: "fake-entry-login-pass", totp: TOTP, source: "settings", bots: "all" });
     const team = store.saveSecret({ name: "Fake team secret", value: "fake-team-entry-secret", source: "settings", bots: "all" });
@@ -779,6 +779,7 @@ describe("masked words", () => {
     store.setBitwardenSecretsCredentials({ serverUrl: "https://vault.example.test", accessToken: "fake-bws-access-token" });
     const word = store.addMaskedWord({ value: "mock-entry-word", bots: "all", label: "Fake label" });
     store.addMaskedWord({ value: "mock-unlabelled-word", bots: ["bot-a"] });
+    store.addMaskedWord({ value: "mock-default-lookalike", bots: "all", label: "Custom word" });
 
     const teamRows = store.maskedEntries("bot-a", TEAM_READER);
     const everyRow = store.maskedEntries(undefined, TEAM_READER);
@@ -792,6 +793,7 @@ describe("masked words", () => {
       "bitwarden|Bitwarden Secrets Manager access token|false",
       "bitwarden|Bitwarden master password|false",
       "custom|Custom word|true",
+      "custom|Custom word|true",
       "custom|Fake label|true",
       "github-token|GitHub sign-in token|false",
       "login-password|example.com (alice)|false",
@@ -799,6 +801,16 @@ describe("masked words", () => {
       "totp|example.com (alice)|false",
       "vault-secret|Fake team secret|true",
     ]);
+    // Only a name the server generated carries a key; a typed label that equals a default stays unkeyed, so no client translates it.
+    expect(teamRows.filter((row) => row.nameKey).map((row) => `${row.name}|${row.nameKey}`).sort()).toEqual([
+      "1Password service account token|onepasswordToken",
+      "Bitwarden API client secret|bitwardenClientSecret",
+      "Bitwarden Secrets Manager access token|bitwardenSecretsToken",
+      "Bitwarden master password|bitwardenPassword",
+      "Custom word|customWord",
+      "GitHub sign-in token|githubToken",
+    ]);
+    expect(teamRows.filter((row) => row.name === "Custom word" && !row.nameKey)).toHaveLength(1);
     expect(new Set(teamRows.map((row) => row.id)).size).toBe(teamRows.length);
     expect(teamRows.find((row) => row.id === team.id)).toEqual({ id: team.id, source: "vault-secret", name: "Fake team secret", bots: "all", length: "fake-team-entry-secret".length, removable: true });
     expect(teamRows.find((row) => row.id === word.id)?.length).toBe("mock-entry-word".length);
@@ -809,7 +821,7 @@ describe("masked words", () => {
     expect(everyRow.some((row) => row.id === own.id)).toBe(false);
 
     expect(memberRows).toEqual([
-      { id: `github-token:${MEMBER}`, source: "github-token", name: "GitHub sign-in token", bots: "all", length: githubMember.length, removable: false },
+      { id: `github-token:${MEMBER}`, source: "github-token", name: "GitHub sign-in token", nameKey: "githubToken", bots: "all", length: githubMember.length, removable: false },
       { id: own.id, source: "vault-secret", name: "Fake member secret", bots: "all", length: "fake-member-entry-secret".length, removable: true },
     ]);
     expect(everyRow.length + memberRows.length).toBe(store.secretValuesFor().length);

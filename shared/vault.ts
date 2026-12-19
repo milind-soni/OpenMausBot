@@ -30,9 +30,9 @@ export type MaskedEntrySource = "vault-secret" | "login-password" | "totp" | "gi
 /** One value the held-secret scrubber masks, never with the value. `length` counts UTF-16 units, as the scrubber does.
  * `removable`: false for a value the Vault masks for its own safety (a login, a 2FA key, a sign-in token, a password
  * manager's credentials), which is never revealed or unmasked. */
-export type MaskedEntry = { id: string; source: MaskedEntrySource; name: string; bots: LoginBots; length: number; removable: boolean };
+export type MaskedEntry = { id: string; source: MaskedEntrySource; name: string; bots: LoginBots; length: number; removable: boolean; nameKey?: MaskedEntryNameKey };
 
-/** The English names the server gives the masked entries it names itself; a client translates a name only while it is still one of these. */
+/** The English names the server gives the masked entries it names itself. */
 export const MASKED_ENTRY_NAMES = Object.freeze({
   customWord: "Custom word",
   githubToken: "GitHub sign-in token",
@@ -41,6 +41,9 @@ export const MASKED_ENTRY_NAMES = Object.freeze({
   bitwardenPassword: "Bitwarden master password",
   bitwardenSecretsToken: "Bitwarden Secrets Manager access token",
 });
+
+/** Set only on an entry whose `name` the server generated, so a client translates it; a name the person typed has no key and is shown as typed. */
+export type MaskedEntryNameKey = keyof typeof MASKED_ENTRY_NAMES;
 
 export type MaskedScrubberSource = "email" | "icloud" | "telegram" | "boat";
 
