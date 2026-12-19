@@ -261,8 +261,7 @@ export class Store {
   newBotSharing: NewBotSharingRule = sharedUnlessRestricted;
   private listeners = new Set<(change: StoreChange) => void>();
   readonly taskTitleChanges = new WeakMap<TaskRecord, symbol>(); private readonly threadOwners = createThreadOwnerIndex<{ threadId: string; updatedAt?: number; lastThreadOrderAt?: number }>();
-  private registeringInitialSections = true;
-  private readonly registry: RegistryStore = createRegistry(() => this); // where bots, rooms and their threads are saved
+  private registeringInitialSections = true; private readonly registry: RegistryStore = createRegistry(() => this);
   /** A roster file was there and could not be read: its empty list is not a new place, so nothing seeds or recovers over it. */
   readonly botsUnreadable: boolean; readonly groupsUnreadable: boolean;
   /** A room turn's activity, per room thread: clearing one must not clear another thread's or a task's. */
