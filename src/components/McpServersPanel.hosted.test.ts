@@ -3,7 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ADPLUG_SIGN_UP, HINDSIGHT_SIGN_UP, HOSTED_MCP_APPS, PARTNER_APP, POPPY_SIGN_UP, type HostedApp } from "@/lib/hosted-mcp-apps";
+import { ADPLUG_SIGN_UP, HINDSIGHT_SIGN_UP, HOSTED_MCP_APPS, PARTNER_APPS, POPPY_SIGN_UP, type HostedApp } from "@/lib/hosted-mcp-apps";
 import { setLocale } from "@/lib/i18n";
 
 const fixture = vi.hoisted(() => ({
@@ -416,9 +416,9 @@ describe("AdPlug, a partner", () => {
   const adplug = HOSTED_MCP_APPS.filter((app) => app.id.startsWith("adplug"));
   const signUp = (app: HostedApp) => [...card(app).querySelectorAll("button")].find((element) => element.textContent === "No account? Sign up");
 
-  it("leads the table, and only its all-platforms card, Poppy's and Hindsight's say Partner", async () => {
-    expect(HOSTED_MCP_APPS[0]).toBe(PARTNER_APP);
-    expect(PARTNER_APP?.id).toBe("adplug");
+  it("leads the table with Poppy and Hindsight next, and only the partners' cards say Partner", async () => {
+    expect(HOSTED_MCP_APPS.slice(0, 3).map((app) => app.id)).toEqual(["adplug", "poppy", "hindsight"]);
+    expect(PARTNER_APPS.map((app) => app.id)).toEqual(["adplug", "poppy", "hindsight"]);
     await mount();
     expect([...host.querySelectorAll("[data-partner-label]")].map((label) => [label.closest("[data-app-tile]")!.getAttribute("data-app-tile"), label.textContent])).toEqual([["adplug", "Partner"], ["poppy", "Partner"], ["hindsight", "Partner"]]);
   });
@@ -433,26 +433,29 @@ describe("AdPlug, a partner", () => {
     await act(async () => signUp(HOSTED_MCP_APPS.find((app) => app.id === "hindsight")!)!.click());
     expect(vi.mocked(openExternalLink)).toHaveBeenCalledWith(HINDSIGHT_SIGN_UP);
     expect(new URL(HINDSIGHT_SIGN_UP).searchParams.get("utm_campaign")).toBe("partnership");
-    await act(async () => signUp(PARTNER_APP!)!.click());
+    await act(async () => signUp(adplug[0]!)!.click());
     expect(vi.mocked(openExternalLink)).toHaveBeenCalledWith(ADPLUG_SIGN_UP);
     expect(new URL(ADPLUG_SIGN_UP).searchParams.get("utm_campaign")).toBe("partnership");
     expect(new URL(ADPLUG_SIGN_UP).searchParams.get("utm_content")).toBe("apps");
   });
 
-  it("shows the partner's card a second time in the Suggested slot, the same card, and connects from there", async () => {
+  it("shows each partner's card a second time in its own Suggested slot, the same card, and connects from there", async () => {
     const slot = document.createElement("div");
-    document.body.append(slot);
+    const hindsightSlot = document.createElement("div");
+    document.body.append(slot, hindsightSlot);
     host = document.createElement("div");
     document.body.append(host);
     root = createRoot(host);
-    await act(async () => root.render(createElement(() => McpServersPanel({ hostedCards: { shown, onConnections: () => {}, suggested: slot } }))));
+    await act(async () => root.render(createElement(() => McpServersPanel({ hostedCards: { shown, onConnections: () => {}, suggested: { adplug: slot, hindsight: hindsightSlot } } }))));
     await settle();
     expect(slot.querySelector("[data-app-tile]")).toBeNull();
     expect(slot.querySelector('[data-suggested-app="adplug"]')?.textContent).toContain("AdPlug Ads");
     expect(host.querySelectorAll('[data-app-tile="adplug"]')).toHaveLength(1);
+    expect(hindsightSlot.querySelector('[data-suggested-app="hindsight"]')?.textContent).toContain("Hindsight");
     await act(async () => [...slot.querySelectorAll("button")].find((element) => element.textContent?.trim() === "Connect")!.click());
     await settle();
-    expect(added()).toEqual([expect.objectContaining({ name: "adplug", url: PARTNER_APP!.url })]);
+    expect(added()).toEqual([expect.objectContaining({ name: "adplug", url: adplug[0]!.url })]);
     slot.remove();
+    hindsightSlot.remove();
   });
 });
