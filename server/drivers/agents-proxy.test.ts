@@ -2248,6 +2248,17 @@ describe("agents-proxy MCP surface", () => {
     expect(lastModelRequestBody).toMatchObject({ forBotId: "bot-helper" });
   });
 
+  it("propose_model forwards for_thread_id when proposing for one thread", async () => {
+    lastModelRequestBody = null;
+    await callTool("propose_model", {
+      model_selection: { instanceId: "codex", model: "gpt-5" },
+      reason: "asked",
+      for_bot_id: "bot-helper",
+      for_thread_id: " thread-helper-1 ",
+    });
+    expect(lastModelRequestBody).toMatchObject({ forBotId: "bot-helper", forThreadId: "thread-helper-1" });
+  });
+
   it("propose_model refuses a missing selection without calling the harness", async () => {
     lastModelRequestBody = null;
     const res = await callTool("propose_model", { model_selection: { instanceId: "codex" }, reason: "asked" });

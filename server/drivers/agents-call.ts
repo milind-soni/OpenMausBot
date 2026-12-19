@@ -734,6 +734,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     if (typeof fields.effort === "string" && fields.effort.trim()) selection.effort = fields.effort.trim();
     if (typeof fields.variant === "string" && fields.variant.trim()) selection.variant = fields.variant.trim();
     const forBotId = String(args.for_bot_id ?? "").trim();
+    const forThreadId = String(args.for_thread_id ?? "").trim();
     const r = await api("/api/internal/model-requests", {
       method: "POST",
       body: JSON.stringify({
@@ -742,6 +743,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
         modelSelection: selection,
         reason: args.reason,
         forBotId: forBotId || undefined,
+        forThreadId: forThreadId || undefined,
       }),
     });
     return confirmationResult(r, "the default model change", "model");

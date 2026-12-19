@@ -32,6 +32,7 @@ const profileProposalSchema = z.object({
 
 const modelProposalSchema = z.object({
   ...baseProposalFields,
+  forThreadId: z.string().max(128).optional(),
   modelSelection: z.unknown(),
 }).strict();
 
@@ -132,6 +133,7 @@ export function createInternalProfileModelRoutes(deps: InternalProfileModelDeps)
         botId: from.id,
         threadId: body.fromThreadId,
         targetBotId: body.forBotId?.trim() || from.id,
+        targetThreadId: body.forThreadId?.trim() || undefined,
         selection: body.modelSelection,
         reason: body.reason,
         from: owner.group ? { botId: from.id, name: from.name, color: from.color } : undefined,
