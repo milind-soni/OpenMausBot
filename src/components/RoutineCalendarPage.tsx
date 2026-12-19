@@ -342,7 +342,7 @@ export function EventEditor({
   // Hiding the field does not mean the person chose default. Only a change to an incompatible routine type clears it.
   const selectedModel = modelAllowed ? modelSelection : modelEditable && convertingType ? null : existingRoutine?.modelSelection ?? null;
   const modelChanged = modelEditable && !sameRoutineModel(existingRoutine?.modelSelection, selectedModel);
-  const cloudReady = Boolean(state.config?.box.configured && chosenBots.length > 0 && chosenBots.every(id => boatCapableEngine(state.instances, (selectedModel ?? bots.find(bot => bot.id === id)?.modelSelection)?.instanceId)?.snapshot.state === "available"));
+  const cloudReady = Boolean(state.config?.box.configured && keptBots.length > 0 && keptBots.every(id => boatCapableEngine(state.instances, (selectedModel ?? bots.find(bot => bot.id === id)?.modelSelection)?.instanceId)?.snapshot.state === "available"));
   const rooms = state.groups.filter(roomCanRunGoal);
   const selectedRoom = rooms.find((group) => group.id === groupId);
   const roomMembers = selectedRoom ? activeRoomMembers(selectedRoom, state.bots) : bots;

@@ -6,10 +6,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot } from "@/state/store";
 import type { Routine } from "../../shared/routines";
 
-const fixture = vi.hoisted(() => ({ api: vi.fn(), dispatch: vi.fn() }));
+const fixture = vi.hoisted(() => ({ api: vi.fn(), dispatch: vi.fn(), state: {} as Record<string, unknown> }));
 vi.mock("@/state/store", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/state/store")>();
-  return { ...original, api: fixture.api, useStore: () => ({ state: original.initialState, dispatch: fixture.dispatch }) };
+  return { ...original, api: fixture.api, useStore: () => ({ state: { ...original.initialState, ...fixture.state }, dispatch: fixture.dispatch }) };
 });
 vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
 
@@ -28,6 +28,7 @@ const routine: Routine = {
 let root: Root;
 let host: HTMLDivElement;
 beforeEach(() => {
+  fixture.state = {};
   fixture.api.mockReset();
   fixture.api.mockImplementation(async (_path: string, init: { body: string }) => ({ routine: { ...routine, ...JSON.parse(init.body) } }));
   host = document.createElement("div");
@@ -99,6 +100,19 @@ describe("an automation that runs for several bots, in its editor", () => {
     openAll();
     expect(options()).toContain("When my AI limit resets");
     expect(host.textContent).toContain("Keep one conversation per routine");
+  });
+
+  it("offers the cloud desktop in a locked editor only when every bot the routine keeps can run there", () => {
+    const engine = (instanceId: string, computerMcp: boolean) => ({ instanceId, driverKind: "claude", snapshot: { state: "available" }, capabilities: { computerMcp } });
+    const cloudButton = () => [...host.querySelectorAll("button")].find((button) => button.textContent?.startsWith("Cloud desktop"))!;
+    const openAll = () => click([...host.querySelectorAll("button")].find((button) => button.textContent?.trim() === "More options")!);
+    fixture.state = { config: { box: { configured: true } }, instances: [engine("claude", true), engine("plain", false)] };
+    const withBea = (instanceId: string) => [bots[0]!, { ...bots[1]!, modelSelection: { instanceId, model: "fake" } }, bots[2]!];
+    flushSync(() => root.render(createElement(EventEditor, { seed: { kind: "routine", at: Date.now() + 3_600_000, durationMinutes: 30, botIds: ["atlas"], routine }, bots: withBea("plain"), lockedBotId: "atlas", onClose: vi.fn(), onSavedCall: vi.fn() })));
+    openAll();
+    expect(cloudButton().disabled).toBe(true);
+    flushSync(() => root.render(createElement(EventEditor, { seed: { kind: "routine", at: Date.now() + 3_600_000, durationMinutes: 30, botIds: ["atlas"], routine }, bots: withBea("claude"), lockedBotId: "atlas", onClose: vi.fn(), onSavedCall: vi.fn() })));
+    expect(cloudButton().disabled).toBe(false);
   });
 
   it("makes a new routine for two bots", async () => {
