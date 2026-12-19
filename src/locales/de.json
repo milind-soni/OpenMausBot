@@ -1,4 +1,6 @@
 {
+  "native.voice.missing": "Diktat gestoppt. Aktiviere in den Einstellungen den erweiterten Modus. Wähle dann in den Spracheinstellungen eine andere Erkennung.",
+  "settings.voice.external": "{engine} (verknüpfter Ordner)",
   "grokMove.connector.title": "MausBot MCP",
   "chat.draftBlock.title": "Entwurf",
   "chat.draftBlock.edited": "Bearbeitet",
@@ -5603,5 +5605,8 @@
   "native.point.stopRecording": "Stopp",
   "point.chip.area": "Ein Bereich",
   "handoff.captchaWarning": "Wenn die Website den Zugriff sperrt, versuche es nicht erneut. Auch andere Geräte in diesem Netzwerk können betroffen sein.",
-  "native.menu.pointAt": "Auf etwas zeigen"
+  "native.menu.pointAt": "Auf etwas zeigen",
+  "approval.action.allowTurn": "Für diese Anfrage erlauben",
+  "approval.action.allowTurnHint": "Dieses Werkzeug bis zum Ende des aktuellen Durchlaufs erlauben; es wird nichts gespeichert",
+  "server.approvals.turnAllowGrant": "die Berechtigung für diese Anfrage"
 }

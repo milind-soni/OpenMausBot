@@ -1,4 +1,6 @@
 {
+  "native.voice.missing": "Dikte durdu. Ayarlar’dan gelişmiş modu açın. Ardından ses ayarlarından başka bir tanıma motoru seçin.",
+  "settings.voice.external": "{engine} (bağlı klasör)",
   "grokMove.connector.title": "MausBot MCP",
   "grokMove.connector.where": "Bağlantıyı ajanınıza uzak bir MCP sunucusu olarak ekleyin. Claude Code’da şu komutu çalıştırın: claude mcp add --transport http mausbot <your link>. Grok Bot’ta Uygulamaları bağla → Özel bağlayıcı ekle bölümünü açıp bağlantıyı sunucu URL’si olarak yapıştırın.",
   "grokMove.connector.off": "Claude Code, Codex, Cursor veya Grok Bot gibi aracılarınızın görevleri {app}'ye devretmesine olanak tanır.",
@@ -1283,6 +1285,8 @@
   "approval.alwaysCode": "{tool} için her zaman izin verirseniz bu bot uygulamalarınızı değiştirebilecek başka kodlar da çalıştırabilir.",
   "approval.action.allowSession": "Bu oturumda izin ver",
   "approval.action.alwaysAllowSessionHint": "Sağlayıcı, oturum sona erene kadar bu eylem hakkında sormayı durdurur",
+  "approval.action.allowTurn": "Bu istek için izin ver",
+  "approval.action.allowTurnHint": "Mevcut tur bitene kadar bu araca izin ver; hiçbir şey kaydedilmez",
   "approval.action.alwaysAllowCommand": "Bu komuta her zaman izin ver",
   "approval.action.alwaysAllowCommandHint": "Bu klasörü kullanan diğer iş parçacıkları da dahil olmak üzere, {cwd} içindeki bu bot ve sağlayıcı için bu komutu tam olarak hatırla",
   "commandAllowlist.title": "Komut izin listesi",

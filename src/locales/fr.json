@@ -1,4 +1,6 @@
 {
+  "native.voice.missing": "Dictée arrêtée. Activez le mode avancé dans les réglages. Puis ouvrez Voix pour choisir un autre moteur de reconnaissance.",
+  "settings.voice.external": "{engine} (dossier lié)",
   "grokMove.connector.title": "MausBot MCP",
   "chat.draftBlock.title": "Brouillon",
   "chat.draftBlock.edited": "Modifié",
@@ -5078,5 +5080,7 @@
   "native.point.stopRecording": "Arrêter",
   "point.chip.area": "Une zone",
   "handoff.captchaWarning": "Si le site bloque l’accès, ne réessayez pas. D’autres appareils sur ce réseau pourraient aussi être touchés.",
-  "native.menu.pointAt": "Pointer quelque chose"
+  "native.menu.pointAt": "Pointer quelque chose",
+  "approval.action.allowTurn": "Autoriser pour cette demande",
+  "approval.action.allowTurnHint": "Autorise cet outil jusqu’à la fin du tour en cours ; rien n’est enregistré"
 }

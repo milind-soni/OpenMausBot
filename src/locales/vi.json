@@ -1,4 +1,6 @@
 {
+  "native.voice.missing": "Đã dừng đọc chính tả. Bật chế độ nâng cao trong Cài đặt. Sau đó mở cài đặt giọng nói để chọn bộ nhận dạng khác.",
+  "settings.voice.external": "{engine} (thư mục đã liên kết)",
   "grokMove.connector.title": "MausBot MCP",
   "chat.draftBlock.title": "Bản nháp",
   "chat.draftBlock.edited": "Đã sửa",
@@ -665,6 +667,8 @@
   "approval.alwaysCode": "Nếu bạn luôn cho phép {tool}, bot này cũng có thể chạy mã khác có khả năng thay đổi ứng dụng của bạn.",
   "approval.action.allowSession": "Cho phép trong phiên này",
   "approval.action.alwaysAllowSessionHint": "Nhà cung cấp sẽ ngừng hỏi về hành động này cho đến khi phiên kết thúc",
+  "approval.action.allowTurn": "Cho phép cho yêu cầu này",
+  "approval.action.allowTurnHint": "Cho phép công cụ này cho đến khi lượt hiện tại kết thúc; không lưu gì cả",
   "approval.action.alwaysAllowCommand": "Luôn cho phép lệnh này",
   "approval.action.alwaysAllowCommandHint": "Ghi nhớ đúng lệnh này cho bot và nhà cung cấp này trong {cwd}, bao gồm các luồng khác dùng thư mục đó",
   "commandAllowlist.title": "Danh sách lệnh cho phép",
