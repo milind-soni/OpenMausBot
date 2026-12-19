@@ -74,6 +74,7 @@ const {
   attachmentExists,
   attachmentExistsAsync,
   hasContainedAttachment,
+  openNamedAttachmentStream,
   openAttachment,
   readAttachment,
   readAttachmentAsync,
@@ -569,6 +570,7 @@ describe("readAttachment name lock", () => {
     expect(attachmentExists(name)).toBe(false);
     expect(await attachmentExistsAsync(name)).toBe(false);
     expect(await hasContainedAttachment(name)).toBe(false);
+    expect(await openNamedAttachmentStream(name, FILE_MAX_BYTES)).toBeNull();
     expect(readAttachment(name)).toBeNull();
     expect(await readAttachmentAsync(name)).toBeNull();
     expect(openAttachment(name)).toBeNull();

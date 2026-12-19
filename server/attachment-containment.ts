@@ -83,7 +83,11 @@ export async function readContainedBytes(dir: string, path: string): Promise<Buf
   }
 }
 
-export async function digestContainedFile(dir: string, path: string): Promise<{ size: number; sha256: string } | null> {
+export async function digestContainedFile(
+  dir: string,
+  path: string,
+  expectedBytes?: number,
+): Promise<{ size: number; sha256: string | null } | null> {
   const entry = await resolveContainedAttachment(dir, path);
   if (!entry) return null;
   let handle: Awaited<ReturnType<typeof open>> | undefined;
@@ -91,6 +95,9 @@ export async function digestContainedFile(dir: string, path: string): Promise<{ 
     handle = await open(path, ATTACHMENT_READ_FLAGS);
     const opened = await handle.stat();
     if (!opened.isFile() || opened.dev !== entry.dev || opened.ino !== entry.ino) return null;
+    if (expectedBytes !== undefined && opened.size !== expectedBytes) {
+      return { size: opened.size, sha256: null };
+    }
     const hash = createHash("sha256");
     for await (const chunk of handle.createReadStream({ autoClose: false })) hash.update(chunk as Buffer);
     return { size: opened.size, sha256: hash.digest("hex") };

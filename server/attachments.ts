@@ -514,7 +514,7 @@ export async function saveFile(
         bytes += chunk.byteLength;
       }
       if (bytes === 0) throw statusError(400, "empty file");
-      const existingFile = await digestContainedFile(ATTACHMENTS_DIR, existing);
+      const existingFile = await digestContainedFile(ATTACHMENTS_DIR, existing, bytes);
       if (!existingFile) throw statusError(409, "attachment target exists and is not a regular file");
       if (existingFile.size !== bytes || existingFile.sha256 !== incomingHash.digest("hex")) {
         throw statusError(409, "uploadId was already used for different file bytes");
@@ -562,7 +562,7 @@ export async function saveFile(
         await unlink(partialPath);
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-        const existingFile = await digestContainedFile(ATTACHMENTS_DIR, path);
+        const existingFile = await digestContainedFile(ATTACHMENTS_DIR, path, bytes);
         if (!existingFile) throw statusError(409, "attachment target exists and is not a regular file");
         if (existingFile.size !== bytes || existingFile.sha256 !== await digestFile(partialPath)) {
           throw statusError(409, "uploadId was already used for different file bytes");
@@ -811,6 +811,21 @@ export async function attachmentExistsAsync(name: string): Promise<boolean> {
 /** True when `name` is a bare filename pointing to a regular file directly inside ATTACHMENTS_DIR. */
 export async function hasContainedAttachment(name: string): Promise<boolean> {
   return isContainedRegularFile(ATTACHMENTS_DIR, name);
+}
+
+/** Descriptor-verified download stream for an arbitrary attachment name inside ATTACHMENTS_DIR (used by cloud sync). */
+export async function openNamedAttachmentStream(
+  name: string,
+  maxBytes: number,
+): Promise<{ size: number; stream(): ReadStream } | null> {
+  if (!name || name === "." || name === ".." || name.includes("/") || name.includes("\\")) return null;
+  const path = join(ATTACHMENTS_DIR, name);
+  const entry = await resolveContainedAttachment(ATTACHMENTS_DIR, path);
+  if (!entry || entry.size > maxBytes) return null;
+  return {
+    size: entry.size,
+    stream: () => createReadStream(path, attachmentStreamOptions(ATTACHMENTS_DIR, entry, 0, Math.max(0, entry.size - 1))),
+  };
 }
 
 /** Only a bare filename inside ATTACHMENTS_DIR resolves: the route must never become a file server for the data dir. */
