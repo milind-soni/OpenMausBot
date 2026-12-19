@@ -506,6 +506,8 @@ export interface WireMessage extends ServerTextLine, HelperIntroField, SetupCard
     label?: string;
     /** error rows: the reply came back; only a step the turn ran failed or wasn't allowed. */
     partial?: boolean;
+    /** error rows: queued channel lines whose reported start failure this row records, so restart recovery does not report it again. */
+    failedQueueIds?: string[];
   };
   /** A bot line a "post" webhook wrote: whoever called the webhook chose
    * its words. On a room line this also carries `from`, so the room renders

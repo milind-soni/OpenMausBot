@@ -250,8 +250,11 @@ import {
   restoreSteeredMessages,
 } from "./steer-queue.ts"; import { createDoneNotice } from "./done-notice.ts";
 import {
-  drainChannelMessages,
+  channelQueueRecoveryPending, createChannelDrain, drainChannelMessages,
   restoreChannelMessages,
+  QUEUED_CHANNEL_START_FAILURE,
+  reportedQueueFailure,
+  queuedChannelInput, type ChannelQueueDrainResult,
   type ChannelQueueItem,
 } from "./channel-queue.ts"; import { copyRoomPick, pointedResponders, roomPickBots, takeRoomPick, undeliveredPickBots, type RoomPick } from "./room-pointed.ts";
 import {
@@ -10789,34 +10792,22 @@ function startGroupTurn(
   return message;
 }
 
-let drainingQueuedChannelSends = false, queuedChannelSendsDrainOwed = false;
-function drainQueuedChannelSends(): void {
-  if (!followupsReady) return;
-  if (drainingQueuedChannelSends) { queuedChannelSendsDrainOwed = true; return; }
-  drainingQueuedChannelSends = true;
-  try { drainQueuedChannelSendsNow(); } finally {
-    drainingQueuedChannelSends = false;
-    if (queuedChannelSendsDrainOwed) { queuedChannelSendsDrainOwed = false; drainQueuedChannelSends(); }
-  }
-}
-function drainQueuedChannelSendsNow(): void {
+const drainQueuedChannelSends = createChannelDrain(() => followupsReady, drainQueuedChannelSendsNow);
+function drainQueuedChannelSendsNow(watchThreadId?: string): ChannelQueueDrainResult | undefined {
+  let result: ChannelQueueDrainResult | undefined;
   drainChannelMessages(
     (groupId, threadId) => groupThreadIsWorking(groupId, threadId),
     ({ groupId, threadId, items }) => {
       const group = store.group(groupId);
-      const ownsThread = group?.dm
-        ? group.threadId === threadId
-        : Boolean(group && store.groupTaskByThread(group.id, threadId));
-      if (!group || !ownsThread) return;
-      const head = items[0]!;
-      const last = items[items.length - 1]!;
-      const joined = items.map((item) => item.text).join("\n\n");
+      if (!group || !(group.dm ? group.threadId === threadId : store.groupTaskByThread(group.id, threadId))) {
+        if (threadId === watchThreadId) result = "missing";
+        return;
+      }
+      const { head, last, text, mentions, pointed } = queuedChannelInput(items);
       try {
-        startGroupTurn(groupId, joined, resolveReplyTarget(threadId, last.replyToId), last.sendId, last.mode, last.id, {
-          threadId,
-          sender: head.sender,
-          trigger: queuedTurnTrigger({ trigger: head.trigger, sender: head.sender }),
-          queuedGroup: items, mentions: items.flatMap((item) => item.mentions ?? []), pointed: items.find((item) => item.pointed)?.pointed,
+        startGroupTurn(groupId, text, resolveReplyTarget(threadId, last.replyToId), last.sendId, last.mode, last.id, {
+          threadId, sender: head.sender, trigger: queuedTurnTrigger({ trigger: head.trigger, sender: head.sender }),
+          queuedGroup: items, mentions, pointed,
         });
       } catch (error) {
         for (const item of items) {
@@ -10827,13 +10818,19 @@ function drainQueuedChannelSendsNow(): void {
         store.appendMessage(threadId, {
           role: "bot",
           kind: "activity",
-          tool: failedTurnTool(`queued channel message could not start — ${error instanceof Error ? error.message : String(error)}`),
+          tool: { ...failedTurnTool(`${QUEUED_CHANNEL_START_FAILURE} — ${error instanceof Error ? error.message : String(error)}`), failedQueueIds: items.map((item) => item.id) },
         });
+        try { settleChatFollowups(items.map((item) => item.id), null); } catch (settleError) { console.warn("channel-queue: could not settle reported start failure", settleError); }
+        if (threadId === watchThreadId) result = "failed";
+        queueMicrotask(drainQueuedChannelSends);
+        return;
       }
+      if (threadId === watchThreadId) result = "started";
       queueMicrotask(drainQueuedChannelSends);
       return groupQueues.get(threadId);
     },
   );
+  return result;
 }
 
 function sameCalendarRoster(group: GroupRecord, botIds: readonly string[]): boolean {
@@ -14250,7 +14247,7 @@ const pruneDecisionLog = () => {
 };
 pruneDecisionLog();
 setInterval(pruneDecisionLog, 6 * 60 * 60_000).unref();
-setInterval(() => { if (roomSpeakers.forgetStale() > 0) { drainQueuedSends(); drainQueuedChannelSends(); } }, 15_000).unref();
+setInterval(() => { const freed = roomSpeakers.forgetStale() > 0; if (freed) drainQueuedSends(); try { if (freed || channelQueueRecoveryPending()) drainQueuedChannelSends(); } catch (error) { console.warn("channel-queue: periodic drain failed", error); } }, 15_000).unref();
 workspaceAccess = createWorkspaceAccess({ sessions, cookieName: SESSION_COOKIE, closeSessionStreams, extensionOrigins: () => EXTENSION_ORIGINS, environment: () => environmentDescriptor({ environmentId: ENVIRONMENT_ID, ...TEAM_LABEL, desktopManaged: DESKTOP_MANAGED }) });
 // With the bridge's five-second deadline, this bounds stale portal access on quiet streams to fifteen seconds.
 const workspaceAccessTimer = workspaceAccess ? setInterval(() => {
@@ -14284,7 +14281,7 @@ for (const row of chatFollowups()) {
   for (const [instanceId, state] of Object.entries(recoveredTask?.handedMessages ?? {})) {
     if (state.session !== undefined) store.setHandedMessages(row.ownerId, row.threadId, instanceId, recordHanded(state, order, [recovered.id]));
   }
-  if (!direct && !(row.kind === "bot" && recovered.steered) && !messages.some((message) => message.queueId === row.id && message.kind === "activity")) {
+  if (!(row.kind === "channel" && reportedQueueFailure(messages, row.id)) && !direct && !(row.kind === "bot" && recovered.steered) && !messages.some((message) => message.queueId === row.id && message.kind === "activity")) {
     store.appendMessage(row.threadId, {
       role: "bot", kind: "activity", queueId: row.id,
       tool: noticeTool("chat.notice.followupInterrupted", undefined, { ok: false }),
