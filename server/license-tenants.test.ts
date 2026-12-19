@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:http";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -244,5 +244,37 @@ describe("installing tenants on the embedded platform", () => {
     expect(licenseForSettings(licenseState())).toMatchObject({ valid: true, tenants: 25, tenantsUsed: 1 });
     registerTenantSources(null);
     expect(licenseForSettings(licenseState())).toMatchObject({ tenantsUsed: null });
+  });
+});
+
+describe("installations only the journal holds", () => {
+  it("a bot-api.json older than the journal: counted, recover adopts it, bot deletion frees it", async () => {
+    const s = await server();
+    s.manager.enable("north-1");
+    const before = readFileSync(join(s.home, "bot-api.json"), "utf8");
+    s.host.configure("north-1", "enable", "admin", "north");
+    s.host.close();
+    writeFileSync(join(s.home, "bot-api.json"), before);
+    s.restart();
+    expect(s.manager.platform("north-1")).toBeUndefined();
+    expect(tenantsInUse()).toBe(1);
+    expect(refusal(() => s.install("south-1", "south"))).toMatchObject({ error: "tenant_licence_required", used: 1 });
+    expect(s.host.configure("north-1", "recover", "admin", "north").key).toBeDefined();
+    s.host.forget("north-1");
+    s.manager.removeForBot("north-1");
+    expect(tenantsInUse()).toBe(0);
+    expect(s.install("south-1", "south").key).toBeDefined();
+  });
+
+  it("Bot API switched off: held in the journal only, still counted, freed when the bot goes", async () => {
+    const s = await server();
+    s.install("north-1", "north");
+    s.manager.disable("north-1");
+    expect(s.manager.platform("north-1")).toBeUndefined();
+    expect(tenantsInUse()).toBe(1);
+    expect(refusal(() => s.install("south-1", "south"))).toMatchObject({ used: 1 });
+    s.host.forget("north-1");
+    expect(tenantsInUse()).toBe(0);
+    expect(s.install("south-1", "south").key).toBeDefined();
   });
 });
