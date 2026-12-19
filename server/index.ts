@@ -3854,10 +3854,16 @@ const questionRouting = createQuestionRouting({ store, handedInUnproven, active:
   steer: async (threadId, text) => canSteerThread(threadId) ? steerThread(threadId, text) : "refused", mayReach: outsideLineage.mayReach, answeredByBot: (id) => coordinator.answeredByBot(id), wentToPerson: (id) => coordinator.wentToPerson(id), recordBotAnswer: (id, botId) => coordinator.recordBotAnswer(id, botId), farSide: (threadId) => cloudGuestDriven(threadId) || botApiThread(threadId) || linkLimits.held(threadId) !== null, levelOf: (botId, threadId) => roomTurnLevels.forRequest(threadId, botId, () => sourceApprovalMode(botId, threadId)) });
 const remoteTeammates = new RemoteTeammates(); const remoteHandoff = createRemoteHandoff({ teammates: remoteTeammates, coordinator: () => coordinator, localBots: () => store.bots, botName: (id) => store.bot(id)?.name, outside: (threadId) => (outsideLineage.handsNoLevel(threadId) ? OUTSIDE_STAYS_HERE : undefined), file: join(DATA_DIR, "remote-teammate-work.json"), log: (line) => console.error(line) }); const handoffFiles = createHandoffFiles({ dataDir: DATA_DIR, attachmentsDir: ATTACHMENTS_DIR, botName: (id) => store.bot(id)?.name, node: (id) => coordinator.node(id), children: (id) => coordinator.children(id), discard: deleteAttachment, threadsReferencing, changes: (listener) => store.onChange(listener), log: (line) => console.error(line),
   worksInOwnFolder: (botId, threadId) => turnsRunInOwnFolder(botId, threadId, store.taskByThread(botId, threadId)?.cwd, store.bot(botId)?.cwd, Boolean(store.groupByThread(threadId))), vmHome: (botId) => localVmMode(cfg) === "per-bot" ? perBotLocalVmTarget(botId).workspaceDir : null, withheld: (child, parent) => Boolean(roomHandoffProblem(child, parent)) || keptPrivate({ child: teamHost.privateTo(child.threadId), parent: teamHost.privateTo(parent.threadId) }) });
-const validateModelProposal = (selection: ModelSelection, current?: BotRecord): string | null => {
+const validateModelProposal = (selection: ModelSelection, current?: BotRecord, thread = false): string | null => {
   const checked = checkedModelSelection(selection, undefined, true);
   if (!checked.ok) return checked.error; const unusable = registry.get(selection.instanceId)?.models.options.find((option) => option.id === selection.model && (option.orgBlocked || option.needsCliUpdate)); if (unusable) return unusable.orgBlocked ? "This account's organization turned that model off. Propose another one." : `That model needs version ${unusable.needsCliUpdate} of its engine's CLI. Update it, or propose another model.`;
   if (registry.get(selection.instanceId)?.enabled === false) return "That engine is turned off. Turn it on in Settings, or propose another model.";
+  if (thread && current) {
+    const botDefault = store.bot(current.id)?.modelSelection;
+    const givesWay = botDefault ? modelGivesWay(selection, botDefault) : null;
+    if (givesWay === "signed-out") return "That engine is signed out, so this thread would fall straight back to its bot's model. Sign in there first, or propose another model.";
+    if (givesWay === "unavailable") return "That engine is not available right now, so this thread would fall straight back to its bot's model. Propose another model.";
+  }
   if (current?.approvalGrant) return "Wait for the approval-level confirmation before changing this bot's model";
   if (current) {
     const mode = approvalModeFor(current);

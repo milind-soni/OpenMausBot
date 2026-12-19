@@ -53,7 +53,7 @@ export interface ModelRequestServiceOptions {
   autoApply?: DirectApplyCheck;
   canPersist?: (botId: string, threadId: string, opensCard: boolean) => { ok: true } | { ok: false; status: number; error: string };
   validateTarget?: (proposerBotId: string, targetBotId: string) => string | null;
-  validateModel?: (selection: ModelSelection, current: BotRecord) => string | null;
+  validateModel?: (selection: ModelSelection, current: BotRecord, thread?: boolean) => string | null;
   driverCapabilities?: (instanceId: string) => DriverCapabilities | undefined;
   /** The patch a thread switch carries when its model changes, as the thread route applies it. */
   threadBusy?: (botId: string, threadId: string) => boolean;
@@ -215,7 +215,7 @@ export class ModelRequestService {
       throw new ModelRequestError(THREAD_BUSY, 409);
     }
     if (this.validateModel) {
-      const refusal = this.validateModel(selection, current);
+      const refusal = this.validateModel(selection, current, Boolean(thread));
       if (refusal) throw new ModelRequestError(refusal, 400);
     }
 
@@ -330,7 +330,7 @@ export class ModelRequestService {
     const busy = this.busyRefusal(payload, payload.selection, restore);
     if (busy) return cannot(busy);
     if (this.validateModel) {
-      const refusal = this.validateModel(restore, current);
+      const refusal = this.validateModel(restore, current, Boolean(payload.targetThreadId));
       if (refusal) return cannot(refusal);
     }
     if (!this.applySelection(payload, restore)) return cannot(payload.targetThreadId ? NO_SUCH_THREAD : NO_SUCH_BOT, 404);
@@ -388,7 +388,7 @@ export class ModelRequestService {
       const busy = this.busyRefusal(payload, payload.before, payload.selection);
       if (busy) throw new ModelRequestError(busy, 409);
       if (this.validateModel) {
-        const refusal = this.validateModel(payload.selection, current);
+        const refusal = this.validateModel(payload.selection, current, Boolean(payload.targetThreadId));
         if (refusal) throw new ModelRequestError(refusal, 409);
       }
       if (!this.applySelection(payload, payload.selection)) {

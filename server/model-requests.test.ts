@@ -389,6 +389,24 @@ describe("a thread's model", () => {
     expect(effortOnly.requestId).toBeTruthy();
   });
 
+  it("marks thread proposals when validating the model", () => {
+    const store = new MemoryStore();
+    const bot = addBot(store, "Scout");
+    const thread = addThread(bot, "Followalong");
+    const validateModel = vi.fn(() => null);
+    const service = new ModelRequestService({ store, validateModel });
+    service.propose({
+      botId: bot.id, threadId: bot.threadId, targetThreadId: thread.threadId,
+      selection: { instanceId: "codex", model: "gpt-fixture" }, reason: "asked",
+    });
+    expect(validateModel).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), true);
+    service.propose({
+      botId: bot.id, threadId: bot.threadId,
+      selection: { instanceId: "codex", model: "gpt-other" }, reason: "asked",
+    });
+    expect(validateModel).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), false);
+  });
+
   it("applies on its own and undoes back to following the bot's default", () => {
     const store = new MemoryStore();
     const bot = addBot(store, "Scout");
