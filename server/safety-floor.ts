@@ -376,8 +376,8 @@ const PREFIXES: Record<string, { values?: string; named?: string[]; operands?: n
   ionice: { values: "cn", named: ["class", "classdata"], asks: "pPu", asksNamed: ["pid", "pgid", "uid"] },
   // `chrt PRIORITY CMD` and `taskset MASK CMD`; their -p works on a running process instead.
   // util-linux 2.42 makes chrt's priority optional (`chrt -o CMD` runs at priority 0).
-  chrt: { values: "TPDUX", named: ["sched-runtime", "sched-period", "sched-deadline", "clamp-min", "clamp-max"], asks: "pm", asksNamed: ["pid", "max"], priority: true },
-  taskset: { asks: "p", asksNamed: ["pid"], operands: 1 },
+  chrt: { values: "TPDUX", named: ["sched-runtime", "sched-period", "sched-deadline", "clamp-min", "clamp-max"], asks: "m", asksNamed: ["max"], priority: true },
+  taskset: { operands: 1 },
   caffeinate: { values: "tw" },
 };
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*\+?=/;
@@ -439,9 +439,9 @@ function commandIndex(words: string[], unread: () => void): number {
       let line: string | undefined;
       let spliced = 0;
       if (option.startsWith("--")) {
-        if (prefix.asksNamed?.includes(option.slice(2))) return -1;
         const equals = option.indexOf("=");
         const name = option.slice(2, equals < 0 ? undefined : equals);
+        if (prefix.asksNamed?.includes(name)) return -1;
         if (name && prefix.split?.named.startsWith(name)) {
           line = equals < 0 ? words[index] : option.slice(equals + 1);
           spliced = equals < 0 ? 2 : 1;
@@ -476,7 +476,7 @@ function commandIndex(words: string[], unread: () => void): number {
     if (prefix.assigns) while (index < words.length && words[index].includes("=")) index++;
     index += prefix.operands ?? 0;
     // `--` may follow the priority.
-    if (prefix.priority && PRIORITY.test(words[index] ?? "")) index++;
+    if (prefix.priority && (PRIORITY.test(words[index] ?? "") || words[index]?.includes(DYNAMIC))) index++;
     if (prefix.priority && words[index] === "--") index++;
   }
   return -1;
@@ -594,6 +594,22 @@ function parameterName(arg: string): string {
   return arg.toLowerCase().replace(/^[\u2013\u2014\u2015]/, "-");
 }
 
+/** PowerShell 5.1 and 7 take `-e` and `-ec` for `-EncodedCommand`, whose script is base64 UTF-16LE. */
+function scriptFlag(arg: string): "command" | "encoded" | null {
+  const flag = parameterName(arg);
+  if (flag.length < 2) return null;
+  if ("-command".startsWith(flag)) return "command";
+  if ("-encodedcommand".startsWith(flag) || flag === "-ec") return "encoded";
+  return null;
+}
+
+/** The script `-EncodedCommand` runs, or null when its argument is not base64 and so cannot be read. */
+function decodedScript(argument: string | undefined): string | null {
+  if (!argument || argument.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(argument)) return null;
+  // Like the line itself, the script may not spell the lexer's own markers.
+  return Buffer.from(argument, "base64").toString("utf16le").replace(MARKERS, "\uFFFD");
+}
+
 /** `powershell`: PowerShell on macOS or Linux, whose deletes take POSIX paths. */
 type Mode = "posix" | "windows" | "powershell";
 
@@ -627,7 +643,12 @@ function judge(command: Command, source: string, pass: Pass, mode: Mode, depth: 
   // PowerShell 7 off Windows: `rm` is the real rm and Remove-Item takes POSIX paths, so its script is read both ways.
   // The outer shell already removed the quotes, so the words after the flag are the script.
   if (!host.windows && mode === "posix" && (program === "pwsh" || program === "powershell")) {
-    const flag = args.findIndex((arg) => arg.length > 1 && "-command".startsWith(arg.toLowerCase()));
+    const flag = args.findIndex((arg) => scriptFlag(arg) !== null);
+    if (flag >= 0 && scriptFlag(args[flag]) === "encoded") {
+      const inner = decodedScript(args[flag + 1]);
+      if (inner === null) pass.synced = false;
+      return run(inner, "posix") ?? run(inner, "powershell");
+    }
     const inner = flag < 0 ? "" : args.slice(flag + 1).join(" ");
     return run(inner, "posix") ?? run(inner, "powershell");
   }
@@ -644,10 +665,15 @@ function judge(command: Command, source: string, pass: Pass, mode: Mode, depth: 
     if (!read) return null;
     const first = read.words.findIndex((word) => programName(word) === program) + 1;
     const flag = read.words.findIndex((arg, at) => at >= first &&
-      (program === "cmd" ? /^\/[ck]$/i.test(arg) : arg.length > 1 && "-command".startsWith(arg.toLowerCase())));
+      (program === "cmd" ? /^\/[ck]$/i.test(arg) : scriptFlag(arg) !== null));
     if (flag < 0) return null;
-    // One quoted argument is the whole line; otherwise it is the raw text after the flag, quotes included.
     const rest = read.words.slice(flag + 1);
+    if (program !== "cmd" && scriptFlag(read.words[flag]) === "encoded") {
+      const inner = decodedScript(rest[0]);
+      if (inner === null) pass.synced = false;
+      return run(inner, "windows");
+    }
+    // One quoted argument is the whole line; otherwise it is the raw text after the flag, quotes included.
     return run(rest.length === 1 ? rest[0] : text.slice(read.starts[flag + 1] ?? read.to, read.to), "windows");
   }
 

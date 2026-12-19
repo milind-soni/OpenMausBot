@@ -1,4 +1,6 @@
 {
+  "native.voice.missing": "دیکته متوقف شد. حالت پیشرفته را در تنظیمات فعال کنید. سپس در بخش صدا موتور تشخیص دیگری انتخاب کنید.",
+  "settings.voice.external": "{engine} (پوشهٔ پیوندشده)",
   "planUsage.claudeExpired": "دسترسی به Claude منقضی شده است. Claude Code را باز کنید و مصرف را دوباره به‌روز کنید.",
   "planUsage.creditsAvailable": "اعتبار موجود است",
   "botAccess.foldersHint": "پوشه‌ها پس از بازسازی در /mnt/shared می‌مانند. با اجازهٔ ویرایش، ربات می‌تواند فایل‌های این رایانه را هم حذف کند.",
