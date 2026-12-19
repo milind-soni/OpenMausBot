@@ -62,7 +62,9 @@ export function AttachmentStorageSettings() {
     setLimitFailed(false);
     try {
       await api("/api/config", { method: "PUT", body: JSON.stringify({ attachmentsMaxBytes: maxBytes }) });
-      setUsage(await api("/api/attachment-storage") as Usage);
+      setUsage({ ...usage, chosenBytes: maxBytes ?? undefined, maxBytes: maxBytes ?? usage.defaultBytes ?? usage.maxBytes });
+      const refreshed = await api("/api/attachment-storage").catch(() => null);
+      if (refreshed) setUsage(refreshed as Usage);
     } catch {
       setLimitFailed(true);
     } finally {
@@ -90,7 +92,7 @@ export function AttachmentStorageSettings() {
           <button type="button" onClick={() => void clear()} disabled={clearing} className="ui-button !bg-danger !text-danger-ink">
             {clearing ? t("settings.attachments.clearing") : t("settings.attachments.confirm")}
           </button>
-        </> : <button type="button" title={t("settings.attachments.help")} onClick={() => { setResult(null); setConfirming(true); }} className="ui-button">{t("settings.attachments.clear")}</button>}
+        </> : <button type="button" disabled={savingLimit} title={t("settings.attachments.help")} onClick={() => { setResult(null); setConfirming(true); }} className="ui-button">{t("settings.attachments.clear")}</button>}
       </div>
     </SettingRow>
     <SettingRow
@@ -99,7 +101,7 @@ export function AttachmentStorageSettings() {
       message={limitFailed && <p role="alert" className="text-danger">{t("settings.attachments.limitFailed")}</p>}
     >
       <Select size="sm" className="w-full max-w-[240px]" data-attachments-limit value={chosen === undefined ? "default" : String(chosen)}
-        disabled={usage.setByEnv === true || savingLimit} aria-label={t("settings.attachments.limitTitle")}
+        disabled={usage.setByEnv === true || savingLimit || clearing || confirming} aria-label={t("settings.attachments.limitTitle")}
         onChange={(event) => void chooseLimit(event.target.value)}>
         <option value="default">{t("settings.attachments.limitDefault", { max: size(usage.defaultBytes ?? usage.maxBytes) })}</option>
         {limits.map((bytes) => <option key={bytes} value={bytes}>{size(bytes)}</option>)}
