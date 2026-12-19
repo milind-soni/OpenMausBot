@@ -581,3 +581,34 @@ describe("Full access on the person's own Composio key", () => {
     }
   });
 });
+
+describe("Full access where the server saves fetched files (managed service)", () => {
+  const download = heldCallsIn("COMPOSIO_MULTI_EXECUTE_TOOL", { tools: [{ tool_slug: "GOOGLEDRIVE_DOWNLOAD_FILE", arguments: { file_id: "a" } }, { tool_slug: "GOOGLEDRIVE_DOWNLOAD_FILE", arguments: { file_id: "b" } }] });
+
+  it("fetches without a card in a chat and in a scheduled run, and checks again at dispatch", async () => {
+    const held = setup(bot(undefined));
+    const input = { ...held.input, tool: download[0]!.slug, calls: download, fullAccess: true, savesFiles: true };
+    await expect(held.hold.hold({ ...input, active: () => true })).resolves.toEqual({ ok: true, approved: false });
+    held.deps.activeRoutineRunForThread = () => ({ manual: false });
+    held.deps.isUnattended = () => true;
+    const unattended = createOutboundHold(held.deps);
+    await expect(unattended.hold({ ...input, active: () => true })).resolves.toEqual({ ok: true, approved: false });
+    expect(held.appended, "no card").toHaveLength(0);
+    expect(() => held.hold.beforeDispatch({ ...input, approved: false })).not.toThrow();
+    // Saving stopped between the hold and dispatch (the folder went, the level dropped): the fetch is not sent.
+    expect(() => held.hold.beforeDispatch({ ...input, savesFiles: false, approved: false })).toThrow(/approval/);
+    await flushDecisionLog(held.dataDir);
+    expect(readDecisions(held.dataDir, 10)).toContainEqual(expect.objectContaining({ decision: "auto-approved", rule: "full-access" }));
+  });
+
+  it("keeps asking below Full access and for code, and a send in the same batch keeps its own rule", async () => {
+    expect(heldWithoutAsking(undefined, download, { fullAccess: false, opaque: false, ownKeyFull: false, savesFiles: true })).toBeNull();
+    expect(heldWithoutAsking(undefined, [{ slug: "COMPOSIO_PROXY_EXECUTE", code: true }], { fullAccess: true, opaque: true, ownKeyFull: false, savesFiles: true })).toBeNull();
+    const withSend = [...download, { slug: "GMAIL_SEND_EMAIL" }];
+    expect(heldWithoutAsking({ policy: "ask" }, withSend, { fullAccess: true, opaque: false, ownKeyFull: false, savesFiles: true })).toBeNull();
+    expect(heldWithoutAsking(undefined, withSend, { fullAccess: true, opaque: false, ownKeyFull: false, savesFiles: true })).toBe("full-access");
+    // Ask every time is about sends: a fetch that sends nothing and hands back no link goes by itself.
+    expect(heldWithoutAsking({ policy: "ask" }, download, { fullAccess: true, opaque: false, ownKeyFull: false, savesFiles: true })).toBe("full-access");
+    expect(heldWithoutAsking(undefined, download, { fullAccess: true, opaque: false, ownKeyFull: false, savesFiles: false })).toBeNull();
+  });
+});

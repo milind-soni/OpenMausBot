@@ -6,6 +6,7 @@ import {
   botPersona,
   longCommandsPrompt,
   buildSystemPrompt,
+  codexRoomLaunchSections,
   CONVERSATIONAL_STYLE_PROMPT,
   CLOUD_HOME_PLACE,
   CLOUD_ENGINES_HERE,
@@ -47,6 +48,16 @@ import { PAGE_TOOL_DEFINITIONS } from "./drivers/agents-pages-tools.ts";
 import { HOSTING_TOOL_DEFINITIONS } from "./drivers/agents-hosting-tools.ts";
 
 describe("the stable half", () => {
+  it("restarts Codex rooms on a changed or withdrawn account scope, not a skills refresh", () => {
+    const launch = (account: string, skill: string) => codexRoomLaunchSections(buildSystemPrompt("Identity", "", [
+      { id: "composio", label: "Connected apps", text: account },
+      { id: "skills", label: "Skills index", text: skill },
+    ]).sections);
+    expect(launch("account A", "alpha")).not.toEqual(launch("account B", "alpha"));
+    expect(launch("account A", "alpha")).not.toEqual(launch("", "alpha"));
+    expect(launch("account A", "alpha")).toEqual(launch("account A", "beta"));
+  });
+
   it("leaves out a conversation's folder, so a new thread can read the bot's cached prompt", () => {
     const built = buildSystemPrompt("You are Kiwi.", "", [{ id: "files", label: "File locations", text: "folder: /tasks/thread-1" }]);
     expect(built.stable).not.toContain("thread-1");

@@ -61,7 +61,7 @@ describe("postForm", () => {
     expect(String(result.body.note).startsWith("é")).toBe(true);
   });
 
-  it("returns empty body object for non-object JSON or malformed JSON", async () => {
+  it("returns empty body object for non-object JSON, and marks a body it could not read", async () => {
     const fetchMock = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(new Response(JSON.stringify(["not", "an", "object"]), { status: 400 }))
       .mockResolvedValueOnce(new Response("{not-json", { status: 502, headers: { "retry-after": "5" } }));
@@ -70,7 +70,7 @@ describe("postForm", () => {
       status: 400, body: {}, retryAfter: null,
     });
     expect(await postForm("https://auth.example/token", { a: "1" }, undefined, fetchMock)).toEqual({
-      status: 502, body: {}, retryAfter: "5",
+      status: 502, body: {}, retryAfter: "5", unreadable: true,
     });
   });
 

@@ -1,4 +1,6 @@
 {
+  "native.voice.missing": "Dictée arrêtée. Activez le mode avancé dans les réglages. Puis ouvrez Voix pour choisir un autre moteur de reconnaissance.",
+  "settings.voice.external": "{engine} (dossier lié)",
   "grokMove.connector.title": "MausBot MCP",
   "chat.draftBlock.title": "Brouillon",
   "chat.draftBlock.edited": "Modifié",
@@ -2947,6 +2949,8 @@
   "connect.copy": "Copier",
   "connect.copied": "Copié",
   "rail.hide": "Masquer vos ordinateurs",
+  "viewHistory.back": "Retour",
+  "viewHistory.forward": "Suivant",
   "rail.show": "Afficher vos ordinateurs",
   "rail.showSub": "Une icône pour chaque endroit où vivent vos bots, à gauche de l'application.",
   "settings.windowFrame.title": "Cadre de la fenêtre",
@@ -4892,6 +4896,7 @@
   "native.placeMove.relay.unchecked": "{place} indique que {bot} vit sur {other}, ce qui ne peut pas être vérifié pour l'instant. Rien n'a été déplacé ; réessayez quand {other} sera joignable.",
   "native.placeMove.unreachableHere": "OpenMausBot ne répond pas sur cet ordinateur. Le déplacement reprend dès qu'il répond.",
   "officeNetwork.title": "Réseau du bureau",
+  "shortcuts.view-history": "Revenir en arrière / avancer là où vous étiez",
   "native.sshLaunch.connecting": "Connexion à {name}…",
   "native.sshLaunch.fellBack": "{reason} Vous êtes sur Cet ordinateur pour l'instant. Quand {name} répondra de nouveau, l'app y reviendra.",
   "native.sshLaunch.stay": "Rester sur Cet ordinateur",

@@ -57,6 +57,15 @@ describe("composer dictation through Fish Audio", () => {
 
   const toggle = () => flushSync(() => dictation.toggle());
 
+  it("distinguishes a missing model from an unsupported platform", () => {
+    toggle();
+    flushSync(() => fish.listeners.end!({ code: 2, reason: "missing-local-model" }));
+    expect(dictation.speechError).toBe(t("native.voice.missing"));
+    toggle();
+    flushSync(() => fish.listeners.end!({ code: 2, reason: "unsupported" }));
+    expect(dictation.speechError).toBe(t("composer.dictation.macOnly"));
+  });
+
   it("finishes and transcribes when the mic is clicked off, keeping the session until its end arrives", () => {
     toggle();
     expect(fish.speechStart).toHaveBeenCalledOnce();
