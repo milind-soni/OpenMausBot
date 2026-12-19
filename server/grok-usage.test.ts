@@ -204,7 +204,10 @@ describe("Grok plan usage", () => {
       } finally {
         const children = unconfirmed.mock.calls.map(([child]) => child);
         unconfirmed.mockRestore();
+        // The reader frees its slot on each child's close, which can follow the stop under load.
+        const closed = children.map(child => new Promise(resolve => child.once("close", resolve)));
         await Promise.all(children.map(child => stop(child, 1000)));
+        await Promise.all(closed);
       }
 
       agent(`if (request.method === "_x.ai/billing") send({ id: request.id, error: { code: -32601, message: "Method not found" } });
