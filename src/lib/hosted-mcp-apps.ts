@@ -172,12 +172,21 @@ export const HOSTED_MCP_APPS = [
   },
   {
     id: "kling-ai",
-    label: "Kling AI",
+    label: "Kling AI (Global)",
     url: "https://kling.ai/mcp/plugin",
     icon: { image: klingAiLogo },
     description: "klingAi.description",
     notice: "klingAi.notice",
     keywords: "kling klingai kling-ai ai image video audio generate generation picture clip film omni motion control",
+  },
+  {
+    id: "kling-ai-cn",
+    label: "Kling AI (China)",
+    url: "https://klingai.com/mcp/plugin",
+    icon: { image: klingAiLogo },
+    description: "klingAiCn.description",
+    notice: "klingAiCn.notice",
+    keywords: "kling klingai kling-ai-cn china ai image video audio generate generation picture clip film omni motion control",
   },
   {
     id: "composio-connect",
