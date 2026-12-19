@@ -40,10 +40,10 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-function open(seedRoutine?: Routine) {
+function open(seedRoutine?: Routine, lockedBotId?: string) {
   flushSync(() => root.render(createElement(EventEditor, {
     seed: { kind: "routine", at: Date.now() + 3_600_000, durationMinutes: 30, botIds: ["atlas"], ...(seedRoutine ? { routine: seedRoutine } : { name: "Daily notes", description: "Write the notes." }) },
-    bots, onClose: vi.fn(), onSavedCall: vi.fn(),
+    bots, lockedBotId, onClose: vi.fn(), onSavedCall: vi.fn(),
   })));
 }
 const botButton = (name: string) => [...host.querySelectorAll("button")].find((button) => button.textContent?.trim() === name)!;
@@ -77,6 +77,13 @@ describe("an automation that runs for several bots, in its editor", () => {
     click(botButton("Bea"));
     expect(picked()).toEqual(["atlas"]);
     expect((await save()).botIds).toEqual([]);
+  });
+
+  it("keeps every bot when saved from one bot's settings, where the picker is locked", async () => {
+    open(routine, "atlas");
+    const body = await save();
+    expect(body.botId).toBe("atlas");
+    expect(body).not.toHaveProperty("botIds");
   });
 
   it("makes a new routine for two bots", async () => {

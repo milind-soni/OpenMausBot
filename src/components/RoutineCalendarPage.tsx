@@ -477,7 +477,7 @@ export function EventEditor({
           prompt: description,
           target: routineTarget,
           botId: isRoomMessage ? ownerBotId : lockedBotId ?? botIds[0] ?? "",
-          ...(routineTarget === "bot" ? routineBotsField(chosenBots, existingRoutine) : existingRoutine?.botIds?.length ? { botIds: [] } : {}), ...(isRoomMessage && !existingRoutine && description === seed.description && seed.mentions?.length ? { mentions: seed.mentions } : {}),
+          ...(routineTarget === "bot" ? (lockedBotId ? {} : routineBotsField(chosenBots, existingRoutine)) : existingRoutine?.botIds?.length ? { botIds: [] } : {}), ...(isRoomMessage && !existingRoutine && description === seed.description && seed.mentions?.length ? { mentions: seed.mentions } : {}),
           groupId: routineTarget !== "bot" && groupId ? groupId : null,
           runOn: routineTarget !== "bot" ? "maus" : runOn,
           ...(modelChanged ? { modelSelection: selectedModel } : {}),
