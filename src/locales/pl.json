@@ -1,4 +1,6 @@
 {
+  "native.voice.missing": "Dyktowanie zatrzymane. Włącz tryb zaawansowany w ustawieniach. Następnie w ustawieniach głosu wybierz inny silnik rozpoznawania mowy.",
+  "settings.voice.external": "{engine} (połączony folder)",
   "grokMove.connector.title": "MausBot MCP",
   "chat.draftBlock.title": "Szkic",
   "chat.draftBlock.edited": "Edytowano",

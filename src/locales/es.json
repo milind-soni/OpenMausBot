@@ -1,4 +1,6 @@
 {
+  "native.voice.missing": "Dictado detenido. Activa el modo avanzado en Ajustes. Luego abre Voz para elegir otro motor de reconocimiento.",
+  "settings.voice.external": "{engine} (carpeta vinculada)",
   "grokMove.connector.title": "MausBot MCP",
   "chat.draftBlock.title": "Borrador",
   "chat.draftBlock.edited": "Editado",

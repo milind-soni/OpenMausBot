@@ -1,4 +1,6 @@
 {
+  "native.voice.missing": "डिक्टेशन रुक गया। सेटिंग में एडवांस्ड मोड चालू करें। फिर वॉइस में कोई दूसरा पहचान इंजन चुनें।",
+  "settings.voice.external": "{engine} (लिंक किया गया फ़ोल्डर)",
   "grokMove.connector.title": "MausBot MCP",
   "chat.draftBlock.title": "ड्राफ़्ट",
   "chat.draftBlock.edited": "बदला गया",

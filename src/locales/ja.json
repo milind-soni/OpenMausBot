@@ -1,4 +1,6 @@
 {
+  "native.voice.missing": "音声入力を停止しました。設定で詳細モードをオンにしてから、音声設定で別の認識エンジンを選んでください。",
+  "settings.voice.external": "{engine}（リンク済みフォルダ）",
   "connectedWorkspaces.localTitle": "このコンピューターの環境",
   "connectedWorkspaces.missing": "見つかりません",
   "connectedWorkspaces.current": "使用中",

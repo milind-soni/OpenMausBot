@@ -25,6 +25,7 @@ describe("turnAllowToolKey", () => {
 
   it("refuses outbound tools, ask-a-person tools, sandbox widenings, local-computer, and guest/link turns", () => {
     const base = { permission: true, turnId: "turn-1", tool: "Read", providerInstanceId: "claude" };
+    for (const tool of ["exec", "Bash", "other", "mcp__unknown__read"]) expect(turnAllowToolKey({ ...base, tool })).toBeNull();
     expect(turnAllowToolKey({ ...base, permission: false })).toBeNull();
     expect(turnAllowToolKey({ ...base, turnId: "" })).toBeNull();
     expect(turnAllowToolKey({ ...base, tool: "AskUserQuestion" })).toBeNull();
@@ -37,6 +38,16 @@ describe("turnAllowToolKey", () => {
 });
 
 describe("TurnAllowStore", () => {
+  it("keeps composite identifiers separate when clearing or consuming requests", () => {
+    const store = new TurnAllowStore();
+    store.grant("a:b", "c", "read");
+    store.stagePending("a:b", "c", "turn", "read");
+    expect(store.allows("a", "b:c", "read")).toBe(false);
+    expect(store.consumePending("a", "b:c")).toBeUndefined();
+    store.clearTurn("a");
+    expect(store.allows("a:b", "c", "read")).toBe(true);
+  });
+
   it("allows matching tool calls only within the granted thread and turn", () => {
     const store = new TurnAllowStore();
     store.grant("thread-1", "turn-1", "tool:claude:read");

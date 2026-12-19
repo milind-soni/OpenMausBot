@@ -35,7 +35,9 @@ export function turnAllowToolKey(input: TurnAllowCandidateInput): string | null 
   if (ASKS_A_PERSON.has(bareToolName(tool))) return null;
   if (isOutboundTool(tool, input.summary)) return null;
   if (input.toolAllowKey) return input.toolAllowKey;
-  const provider = input.providerInstanceId?.trim() || "default";
+  if (!["read", "glob", "grep", "list", "ls"].includes(tool.toLowerCase())) return null;
+  const provider = input.providerInstanceId?.trim();
+  if (!provider) return null;
   return `tool:${provider}:${tool.toLowerCase()}`;
 }
 
@@ -75,11 +77,11 @@ export class TurnAllowStore {
   private readonly pendingByRequest = new Map<string, PendingTurnAllow>();
 
   private turnKey(threadId: string, turnId: string): string {
-    return `${threadId}:${turnId}`;
+    return JSON.stringify([threadId, turnId]);
   }
 
   private requestKey(threadId: string, requestId: string): string {
-    return `${threadId}:${requestId}`;
+    return JSON.stringify([threadId, requestId]);
   }
 
   stagePending(threadId: string, requestId: string, turnId: string, toolKey: string): void {
@@ -131,9 +133,8 @@ export class TurnAllowStore {
       }
       return;
     }
-    const prefix = `${threadId}:`;
     for (const key of this.grantsByTurn.keys()) {
-      if (key.startsWith(prefix)) this.grantsByTurn.delete(key);
+      if (JSON.parse(key)[0] === threadId) this.grantsByTurn.delete(key);
     }
     for (const [reqKey, entry] of this.pendingByRequest) {
       if (entry.threadId === threadId) this.pendingByRequest.delete(reqKey);

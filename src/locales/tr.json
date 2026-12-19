@@ -1,4 +1,6 @@
 {
+  "native.voice.missing": "Dikte durdu. Ayarlar’dan gelişmiş modu açın. Ardından ses ayarlarından başka bir tanıma motoru seçin.",
+  "settings.voice.external": "{engine} (bağlı klasör)",
   "grokMove.connector.title": "MausBot MCP",
   "grokMove.connector.where": "Bağlantıyı ajanınıza uzak bir MCP sunucusu olarak ekleyin. Claude Code’da şu komutu çalıştırın: claude mcp add --transport http mausbot <your link>. Grok Bot’ta Uygulamaları bağla → Özel bağlayıcı ekle bölümünü açıp bağlantıyı sunucu URL’si olarak yapıştırın.",
   "grokMove.connector.off": "Claude Code, Codex, Cursor veya Grok Bot gibi aracılarınızın görevleri {app}'ye devretmesine olanak tanır.",

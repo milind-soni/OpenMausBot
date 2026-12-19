@@ -1,4 +1,6 @@
 {
+  "native.voice.missing": "받아쓰기가 중지되었습니다. 설정에서 고급 모드를 켠 다음 음성 설정에서 다른 인식 엔진을 선택하세요.",
+  "settings.voice.external": "{engine} (연결된 폴더)",
   "grokMove.connector.title": "MausBot MCP",
   "chat.draftBlock.title": "초안",
   "chat.draftBlock.edited": "수정됨",
