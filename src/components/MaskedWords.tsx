@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent } fr
 import { KeyRound, Loader2, LockKeyhole, ScanText, WholeWord } from "lucide-react";
 
 import type { LoginBots } from "../../shared/logins";
-import { VAULT_SECRET_NAME_MAX, type MaskedEntry, type MaskedEntrySource, type MaskedListing, type MaskedScrubber, type MaskedScrubberSource } from "../../shared/vault";
+import { MASKED_ENTRY_NAMES, VAULT_SECRET_NAME_MAX, type MaskedEntry, type MaskedEntrySource, type MaskedListing, type MaskedScrubber, type MaskedScrubberSource } from "../../shared/vault";
 import { t } from "@/lib/i18n";
 import { addMaskedWord, changeSecret, listMasked, removeMaskedWord, revealMasked } from "@/lib/vault";
 import type { LocaleKey } from "@/locales";
@@ -29,6 +29,21 @@ const SOURCE_LABELS = new Map<string, LocaleKey>(Object.entries({
   bitwarden: "settings.vault.masked.source.bitwarden",
   custom: "settings.vault.masked.source.custom",
 } satisfies Record<MaskedEntrySource, LocaleKey>));
+type GeneratedName = keyof typeof MASKED_ENTRY_NAMES;
+const NAME_LABELS = {
+  customWord: "settings.vault.masked.name.customWord",
+  githubToken: "settings.vault.masked.name.githubToken",
+  onepasswordToken: "settings.vault.masked.name.onepasswordToken",
+  bitwardenClientSecret: "settings.vault.masked.name.bitwardenClientSecret",
+  bitwardenPassword: "settings.vault.masked.name.bitwardenPassword",
+  bitwardenSecretsToken: "settings.vault.masked.name.bitwardenSecretsToken",
+} satisfies Record<GeneratedName, LocaleKey>;
+const LOCKED_NAMES = new Map<string, GeneratedName>(Object.entries({
+  "onepassword:token": "onepasswordToken",
+  "bitwarden:client-secret": "bitwardenClientSecret",
+  "bitwarden:password": "bitwardenPassword",
+  "bitwarden-secrets:access-token": "bitwardenSecretsToken",
+} satisfies Record<string, GeneratedName>));
 const SCRUBBER_LABELS = new Map<string, LocaleKey>(Object.entries({
   email: "settings.vault.masked.scrubber.email",
   icloud: "settings.vault.masked.scrubber.icloud",
@@ -44,6 +59,18 @@ const forbidden = (cause: unknown) => cause instanceof ApiError && cause.status 
 export function failure(cause: unknown, fallback: LocaleKey, refused: LocaleKey = "settings.vault.masked.forbidden"): string {
   if (cause instanceof ApiError && typeof cause.body?.error === "string" && cause.body.error) return cause.message;
   return t(forbidden(cause) ? refused : fallback);
+}
+
+function generatedName({ id, source }: Pick<MaskedEntry, "id" | "source">): GeneratedName | undefined {
+  if (source === "custom") return "customWord";
+  if (id.startsWith("github-token:")) return "githubToken";
+  return LOCKED_NAMES.get(id);
+}
+
+/** A name the server made is translated; a name the person typed, or one a newer server made, is shown as it came. */
+function entryName(entry: Pick<MaskedEntry, "id" | "source" | "name">): string {
+  const generated = generatedName(entry);
+  return generated && entry.name === MASKED_ENTRY_NAMES[generated] ? t(NAME_LABELS[generated]) : entry.name;
 }
 
 function botNames(value: LoginBots, bots: Bots): string {
@@ -89,6 +116,7 @@ function EntryRow({ entry, bots, onChanged }: { entry: MaskedEntry; bots: Bots; 
   const owned = entry.removable && (secret || entry.source === "custom");
   const Icon = !entry.removable ? LockKeyhole : secret ? KeyRound : WholeWord;
   const source = SOURCE_LABELS.get(entry.source);
+  const name = entryName(entry);
   const run = async (work: () => Promise<void>, fallback: LocaleKey) => {
     setBusy(true);
     setError(null);
@@ -113,14 +141,14 @@ function EntryRow({ entry, bots, onChanged }: { entry: MaskedEntry; bots: Bots; 
   const meta = [source && t(source), botNames(entry.bots, bots), lengthText(entry.length)].filter((part): part is string => Boolean(part));
   const removeLabel = confirming
     ? t(secret ? "settings.vault.masked.stopConfirm" : "settings.vault.masked.removeConfirm")
-    : t(secret ? "settings.vault.masked.stopFor" : "settings.vault.masked.removeFor", { name: entry.name });
+    : t(secret ? "settings.vault.masked.stopFor" : "settings.vault.masked.removeFor", { name });
   return (
     <li className="@container flex flex-col gap-1 py-3" data-masked-row={entry.source}>
       <div className="flex min-w-0 items-start gap-2">
         <Icon size={14} aria-hidden="true" className="mt-0.5 shrink-0 text-ink-tertiary" />
         <div className="flex min-w-0 flex-1 flex-col gap-2 @lg:flex-row @lg:items-start">
           <div className="min-w-0 flex-1">
-            <div dir="auto" className="truncate text-[13px] font-medium leading-[18px] text-ink" title={entry.name}>{entry.name}</div>
+            <div dir="auto" className="truncate text-[13px] font-medium leading-[18px] text-ink" title={name}>{name}</div>
             <div className="text-[12px] leading-4 text-ink-tertiary">
               {meta.map((part, index) => <Fragment key={index}>{index > 0 && " · "}<span className="whitespace-nowrap">{part}</span></Fragment>)}
             </div>
@@ -132,7 +160,7 @@ function EntryRow({ entry, bots, onChanged }: { entry: MaskedEntry; bots: Bots; 
           {owned && (
             <div className="flex flex-wrap gap-1 @lg:shrink-0 @lg:flex-nowrap">
               {!secret && <button type="button" className={ACTION} disabled={busy || revealed.pending} onClick={toggle}
-                aria-label={t(revealed.value === null ? "settings.vault.masked.revealFor" : "settings.vault.masked.hideFor", { name: entry.name })}>
+                aria-label={t(revealed.value === null ? "settings.vault.masked.revealFor" : "settings.vault.masked.hideFor", { name })}>
                 {t(revealed.value === null ? "settings.vault.masked.reveal" : "settings.vault.masked.hide")}
               </button>}
               <button type="button" className={ACTION} disabled={busy} onClick={remove} aria-label={removeLabel}>

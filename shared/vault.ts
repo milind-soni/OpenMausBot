@@ -32,6 +32,16 @@ export type MaskedEntrySource = "vault-secret" | "login-password" | "totp" | "gi
  * manager's credentials), which is never revealed or unmasked. */
 export type MaskedEntry = { id: string; source: MaskedEntrySource; name: string; bots: LoginBots; length: number; removable: boolean };
 
+/** The English names the server gives the masked entries it names itself; a client translates a name only while it is still one of these. */
+export const MASKED_ENTRY_NAMES = Object.freeze({
+  customWord: "Custom word",
+  githubToken: "GitHub sign-in token",
+  onepasswordToken: "1Password service account token",
+  bitwardenClientSecret: "Bitwarden API client secret",
+  bitwardenPassword: "Bitwarden master password",
+  bitwardenSecretsToken: "Bitwarden Secrets Manager access token",
+});
+
 export type MaskedScrubberSource = "email" | "icloud" | "telegram" | "boat";
 
 /** A scrubber the server runs for a sign-in it holds, shown read-only: how many values it masks, never which. */
