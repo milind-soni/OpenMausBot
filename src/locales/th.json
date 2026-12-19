@@ -2010,6 +2010,7 @@
   "settings.section.appearance": "รูปลักษณ์",
   "settings.section.connections": "API keys",
   "settings.section.vault": "คลังข้อมูล",
+  "settings.vault.masked.title": "คำที่ถูกปิดบัง",
   "settings.section.people": "ผู้คน",
   "settings.section.activity": "กิจกรรม",
   "settings.section.workspaces": "การติดตั้ง",

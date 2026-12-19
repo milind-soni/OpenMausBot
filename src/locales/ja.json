@@ -2026,6 +2026,7 @@
   "settings.section.appearance": "外観",
   "settings.section.connections": "API キー",
   "settings.section.vault": "保管庫",
+  "settings.vault.masked.title": "マスクされた単語",
   "settings.section.people": "ユーザー",
   "settings.section.activity": "アクティビティ",
   "settings.section.workspaces": "インストール環境",

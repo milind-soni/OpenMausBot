@@ -2007,6 +2007,7 @@
   "settings.section.appearance": "Aspetto",
   "settings.section.connections": "Chiavi API",
   "settings.section.vault": "Cassaforte",
+  "settings.vault.masked.title": "Parole mascherate",
   "settings.section.people": "Persone",
   "settings.section.activity": "Attività",
   "settings.section.workspaces": "Installazioni",

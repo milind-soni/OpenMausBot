@@ -4334,6 +4334,7 @@
   "settings.section.organization": "Організація",
   "settings.section.skills": "Навички",
   "settings.section.vault": "Сейф",
+  "settings.vault.masked.title": "Приховані слова",
   "settings.section.workspaces": "Встановлення",
   "settings.simple.advanced": "Розширене",
   "settings.simple.billing.plan": "План",

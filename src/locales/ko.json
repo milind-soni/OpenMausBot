@@ -7912,6 +7912,7 @@
   "settings.profile.awayEmails": "자리를 비웠을 때 이메일 보내기",
   "settings.savedSteps.title": "AI 없이 컴퓨터 작업 반복하기",
   "settings.section.vault": "보관함",
+  "settings.vault.masked.title": "마스킹된 단어",
   "settings.simple.group.typing": "언어 및 입력",
   "settings.simple.themes.followHint": "컴퓨터를 따름: 밝을 때는 Daylight, 어두울 때는 Midnight.",
   "settings.theme.lightOrDark": "라이트 또는 다크",

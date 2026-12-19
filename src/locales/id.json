@@ -2189,6 +2189,7 @@
   "settings.section.appearance": "Tampilan",
   "settings.section.connections": "Kunci API",
   "settings.section.vault": "Brankas",
+  "settings.vault.masked.title": "Kata yang disamarkan",
   "settings.section.people": "Anggota",
   "settings.section.activity": "Aktivitas",
   "settings.section.workspaces": "Instalasi",

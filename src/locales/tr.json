@@ -10170,6 +10170,7 @@
   "settings.savedSteps.aria": "Bilgisayar işlerini yapay zekâ olmadan tekrarla",
   "settings.savedSteps.error": "Bu ayar değiştirilemedi. Tekrar deneyin.",
   "settings.section.vault": "Kasa",
+  "settings.vault.masked.title": "Maskelenen sözcükler",
   "settings.simple.advanced": "Gelişmiş",
   "settings.simple.billing.plan": "Plan",
   "settings.simple.updates.seeRelease": "Yayını görün",

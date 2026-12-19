@@ -4464,6 +4464,7 @@
   "settings.section.people": "Personen",
   "settings.section.skills": "Skills",
   "settings.section.vault": "Tresor",
+  "settings.vault.masked.title": "Maskierte Wörter",
   "settings.section.workspaces": "Installationen",
   "settings.simple.advanced": "Erweitert",
   "settings.simple.billing.plan": "Plan",

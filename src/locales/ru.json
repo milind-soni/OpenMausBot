@@ -7415,6 +7415,7 @@
   "settings.profile.awayEmails": "Писать мне, когда меня нет",
   "settings.savedSteps.title": "Повторять задачи на компьютере без ИИ",
   "settings.section.vault": "Сейф",
+  "settings.vault.masked.title": "Скрытые слова",
   "settings.simple.advanced": "Расширенные",
   "settings.simple.billing.plan": "План",
   "settings.simple.group.typing": "Язык и ввод",

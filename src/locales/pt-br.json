@@ -2006,6 +2006,7 @@
   "settings.section.appearance": "Aparência",
   "settings.section.connections": "Chaves de API",
   "settings.section.vault": "Cofre",
+  "settings.vault.masked.title": "Palavras mascaradas",
   "settings.section.people": "Pessoas",
   "settings.section.activity": "Atividade",
   "settings.section.workspaces": "Instalações",

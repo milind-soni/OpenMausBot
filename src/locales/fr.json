@@ -4056,6 +4056,7 @@
   "settings.section.people": "Personnes",
   "settings.section.skills": "Skills",
   "settings.section.vault": "Coffre",
+  "settings.vault.masked.title": "Mots masqués",
   "settings.section.workspaces": "Installations",
   "settings.simple.advanced": "Avancé",
   "settings.simple.billing.plan": "Forfait",

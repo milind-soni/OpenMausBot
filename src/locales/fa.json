@@ -1590,6 +1590,7 @@
   "policy.teamRemoteBlocked": "مدیریت‌شده توسط {organization}: باز کردن این Cloud روی گوشی خاموش است. از یک مدیر تیم بپرسید.",
   "settings.section.appearance": "ظاهر",
   "settings.section.vault": "گاوصندوق",
+  "settings.vault.masked.title": "کلمات پوشانده‌شده",
   "settings.section.people": "افراد",
   "settings.section.activity": "فعالیت",
   "settings.section.workspaces": "نصب‌ها",

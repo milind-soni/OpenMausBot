@@ -2024,6 +2024,7 @@
   "settings.section.appearance": "外观",
   "settings.section.connections": "API 密钥",
   "settings.section.vault": "保险库",
+  "settings.vault.masked.title": "已遮蔽的词",
   "settings.section.people": "人员",
   "settings.section.activity": "活动",
   "settings.section.workspaces": "安装",
