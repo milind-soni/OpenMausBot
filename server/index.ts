@@ -5683,12 +5683,12 @@ async function computerCallGate(internalCapability: InternalCapability, signal?:
   }
 }
 
-function teamComputerInUse(computer: TeamComputerRecord): boolean {
+function teamComputerInUse(computer: TeamComputerRecord, boatOnly = false): boolean {
   computer = teamComputers.get(computer.id) ?? computer;
   return computerControl.snapshot(teamComputerOwner(computer.id)).held ||
     [...teamComputerTurns.values()].some(turn => turn.computerId === computer.id) ||
     store.bots.some(bot => computer.section !== null && sectionKey(bot.section) === computer.section && (
-      botHasActiveTurn(bot.id) || Boolean(routines?.activeRunForBot(bot.id)) || computerControl.snapshot(bot.id).held
+      botHasActiveTurn(bot.id) || Boolean(routines?.activeRunForBot(bot.id)) || (boatOnly ? computerControl.holdsBoat(bot) : computerControl.snapshot(bot.id).held)
     ));
 }
 
@@ -5883,20 +5883,18 @@ async function attachBotBoat(bot: BotRecord, owner: TurnOwner, start: { budgetMs
   };
 }
 
-function managedBoatOwners(): boat.ManagedBoatOwner[] {
+function managedBoatOwners(boatOnly = false): boat.ManagedBoatOwner[] {
   return [...store.bots.map((bot) => ({
     botId: bot.id,
     name: bot.name,
     // A machine is not safe to mutate while any app-level work or human control lease still names its owner.
     inUse:
-      bot.busy === true ||
-      hasDirectDispatch(bot.id) ||
-      activeGroupTurnForBot(bot.id) !== null ||
+      botHasActiveTurn(bot.id) ||
       Boolean(routines?.activeRunForBot(bot.id)) ||
       activeVpsThreads.has(bot.id) ||
-      sharedVm.snapshot(bot.id).held,
+      (boatOnly ? computerControl.holdsBoat(bot) : sharedVm.snapshot(bot.id).held),
   })), ...teamComputers.list().map(computer => ({
-    botId: teamComputerOwner(computer.id), name: computer.name, inUse: teamComputerInUse(computer),
+    botId: teamComputerOwner(computer.id), name: computer.name, inUse: teamComputerInUse(computer, boatOnly),
   }))];
 }
 
@@ -5917,7 +5915,7 @@ function providerOperationConflict(provider: RemoteComputerProvider): string | n
   if (provider === "vps" && activeVpsThreads.size > 0) {
     return "stop the active VPS turn before changing the SSH config alias";
   }
-  if (managedBoatOwners().some((owner) => owner.inUse)) {
+  if (managedBoatOwners(provider === "box").some(owner => owner.inUse)) {
     return `stop active bot work and computer control before changing ${provider === "box" ? "the Boat account" : "the VPS connection"}`;
   }
   if (boatLifecycleBusyBots.size > 0 || computerPreviews.size > 0) {

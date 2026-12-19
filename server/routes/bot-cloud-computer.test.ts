@@ -126,6 +126,7 @@ async function serve(
       holdKey: (bot) => bot.id,
       takeRefusal: () => null,
       armed: () => false,
+      computerKind: () => "vm",
     },
     computerControl: {
       snapshot: () => ({ held: false, helpReason: null, heldSinceMs: null }),
@@ -230,6 +231,7 @@ describe("bot cloud computer routes", () => {
         holdKey: (bot) => bot.id,
         takeRefusal: () => null,
         armed: (_auth, _bot, _threadId, _key, target) => target === "local:shared",
+        computerKind: () => "vm",
       },
     });
     expect(await (await fetch(`${base}/bot-1/computer/control`)).json()).toEqual({ held: false, helpReason: null, heldSinceMs: null });
@@ -403,6 +405,7 @@ describe("bot cloud computer routes", () => {
         holdKey: () => "other-bot",
         takeRefusal: () => null,
         armed: () => false,
+        computerKind: () => "vm",
       },
     }, { auth: memberAuth });
     expect((await post(`${crossKey.base}/bot-1/computer/control`, { action: "take" })).status).toBe(403);
