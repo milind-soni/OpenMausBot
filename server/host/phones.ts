@@ -135,6 +135,11 @@ export function createPhones(deps: PhonesDeps) {
   });
 
   return {
+    canTranscribeMemo(auth: RequestAuth): boolean {
+      if (!ownerOf(auth) || !phoneKey(auth)) return false;
+      if (auth.kind === "loopback") return !deps.cloudHome;
+      return deps.cloudHome && auth.via === "bearer" && !auth.session.installation && deps.sessions.isLive(auth.session.id);
+    },
     routineAuthors,
     fromPhone,
     noteSend: (sendId: string) => sends.note(sendId),
