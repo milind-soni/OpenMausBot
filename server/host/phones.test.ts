@@ -240,3 +240,20 @@ describe("whose phones", () => {
     ]);
   });
 });
+
+it("limits voice memos to personal desktop pairings or the personal Cloud owner", () => {
+  const paired = { ...loopback, companionDevice: "phone" };
+  const desk = world().phones;
+  expect(desk.canTranscribeMemo(paired)).toBe(true);
+  expect(desk.canTranscribeMemo(loopback)).toBe(false);
+  expect(desk.canTranscribeMemo(session(PHONE_SESSION))).toBe(false);
+  expect(world({ sharedMembership: () => true }).phones.canTranscribeMemo(paired)).toBe(false);
+  expect(world({ shared: true }).phones.canTranscribeMemo(paired)).toBe(false);
+  const cloud = { cloudHome: true, cloudOwnerKey: "owner", cloudOwnerSession: (a: RequestAuth) => a.kind === "session" && a.session.id === PHONE_SESSION.id };
+  const home = world(cloud).phones;
+  expect(home.canTranscribeMemo(session(PHONE_SESSION))).toBe(true);
+  expect(home.canTranscribeMemo(session(DESK_SESSION))).toBe(false);
+  expect(home.canTranscribeMemo(session({ ...PHONE_SESSION, cookieOnly: true }))).toBe(false);
+  expect(home.canTranscribeMemo(paired)).toBe(false);
+  expect(world({ ...cloud, shared: true }).phones.canTranscribeMemo(session(PHONE_SESSION))).toBe(false);
+});

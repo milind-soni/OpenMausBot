@@ -25,6 +25,7 @@ import { ToolGroupsCard } from "./ToolGroupsCard";
 import { ToolSelectionCard } from "./ToolSelectionCard";
 import { BotApiCard } from "./BotApiCard";
 import { ToolBudgetLine } from "./ToolBudgetLine";
+import { BulkAccessDialog } from "./BulkAccessDialog";
 import { useCloudPlan } from "../ProIntroduction";
 import { xResearchAction } from "@/lib/cloud-plan";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
@@ -645,7 +646,8 @@ export function AccessSection({
   parts?: readonly AccessPart[];
 }) {
   const { draft } = useBotEditor();
-  const state = useStoreSelector((s) => ({ config: s.config, instances: s.instances, webhooks: s.webhooks }), sameFields), dispatch = useStoreDispatch();
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const state = useStoreSelector((s) => ({ config: s.config, instances: s.instances, webhooks: s.webhooks, hasPeers: s.bots.length > 1, bots: bulkOpen ? s.bots : undefined, sections: bulkOpen ? s.sections : undefined }), sameFields), dispatch = useStoreDispatch();
   const {
     patch,
     canUseConnectedApps,
@@ -739,6 +741,9 @@ export function AccessSection({
           <>
             {!draft && <ConnectorScopesControl connectedSlugs={connectedSlugs} labels={appLabels} accounts={appAccounts} scopes={bot.connectorScopes} onChange={(connectorScopes) => patch({ connectorScopes })} />}
             <ConnectorToolsGrants bot={bot} patch={patch} slugs={connectedSlugs} />
+            {!draft && state.hasPeers && <button type="button" onClick={() => setBulkOpen(true)} className="mt-3 rounded-lg px-2 py-1.5 text-[13px] text-accent hover:bg-accent/10">
+              {t("botAccess.bulk.open")}
+            </button>}
           </>
         )}
         {connectedAppsEnabled && connectedAppsConfigured && (
@@ -753,6 +758,7 @@ export function AccessSection({
       </div>}
 
       {shows("phone") && <PhoneAppsCard bot={bot} patch={patch} />}
+      {bulkOpen && state.bots && <BulkAccessDialog bot={bot} bots={state.bots} sections={state.sections} onClose={() => setBulkOpen(false)} />}
       {shows("mcp") && <McpServersCard bot={bot} patch={patch} />}
       {!draft && shows("tools") && <ToolGroupsCard bot={bot} patch={patch} />}
       {shows("tools") && <ToolSelectionCard key={bot.id} bot={bot} engineKind={derived.engine?.driverKind} />}
