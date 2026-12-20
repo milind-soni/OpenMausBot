@@ -78,14 +78,15 @@ export function displayMathBoundary(body: string): "block" | "ambiguous" | "mult
 }
 
 function isCompactVariableRun(value: string): boolean {
-  return value.length <= 3 && value.split("").every((letter, index, letters) =>
-    index === 0 || letter.charCodeAt(0) === letters[index - 1]!.charCodeAt(0) + 1,
-  );
+  return /^[A-Za-z]{1,3}$/.test(value);
 }
 
 function isSumOfCompactVariableRuns(body: string): boolean {
-  if (!/^\s*[a-z]\s*(?:\+[ \t]+[a-z]+[ \t]+[a-z]+\s*){2,}$/.test(body)) return false;
-  return body.trim().split(/[+\s]+/).every(isCompactVariableRun);
+  if (!/^\s*[A-Za-z]\s*(?:\+[ \t]+[A-Za-z]+[ \t]+[A-Za-z]+\s*){2,}$/.test(body)) return false;
+  const tokens = body.trim().split(/[+\s]+/);
+  if (!tokens.every(isCompactVariableRun)) return false;
+  const factors = tokens.slice(1).filter((_token, index) => index % 2 === 0);
+  return !(factors.length > 1 && factors.every((factor) => /^[A-Z][a-z]+$/.test(factor)) && new Set(factors).size === 1);
 }
 
 export function pendingDisplayList(text: string, previous: string): string {

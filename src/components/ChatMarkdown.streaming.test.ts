@@ -344,6 +344,32 @@ describe("a reply's Markdown while it streams", () => {
   });
 
   it.each([
+    ["ab xy", "ab uv", false],
+    ["ab xy", "ab vu", false],
+    ["ab xy", "ab xz", false],
+    ["AB xy", "AB uv", false],
+    ["ax by", "ax cz", false],
+    ["ab xy", "cd uv", false],
+    ["Ab xy", "cd uv", false],
+    ["sign in", "sign up", true],
+    ["Go up", "Go in", true],
+  ] as const)("classifies %s and %s consistently while the next display streams (%#)", async (left, right, keepList) => {
+    await ensureChatKatex();
+    for (const eol of ["\n", "\r\n"]) {
+      const list = ["$$", "a", "", "+ " + left, "+ " + right].join(eol);
+      const prefix = list + eol + eol + "$$" + eol;
+      const expectedList = keepList ? [left, right] : [];
+      const expectedMath = keepList ? [] : ["a + " + left + " + " + right];
+      draw(list, true);
+      for (const tail of ["x", "x+", "x+1"]) {
+        draw(prefix + tail, true);
+        expect(Array.from(host.querySelectorAll("li"), (node) => node.textContent?.trim())).toEqual(expectedList);
+        expect(Array.from(host.querySelectorAll(".katex-display annotation"), (node) => node.textContent?.trim().replace(/\s+/g, " "))).toEqual(expectedMath);
+      }
+    }
+  });
+
+  it.each([
     "abc xy\n+ abc uv",
     "Ab xy\n+ cd uv",
     "abc xyz\n+ abc uvw",
