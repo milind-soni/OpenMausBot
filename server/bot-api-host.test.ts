@@ -686,9 +686,10 @@ describe("a key that acts as the owner", () => {
     });
   });
 
-  it.each(["cap", "outside stall"])("releases a request after a %s even when its coordinator root stays source", async kind => {
-    const h = await harness((_fake, _bot, _prompt, opts) => {
+  it.each([["cap", false], ["outside stall", false], ["cap", true], ["outside stall", true]] as const)("releases a request after a %s (save fails: %s)", async (kind, failSave) => {
+    const h = await harness((fake, _bot, _prompt, opts) => {
       opts.onGoalRoot?.(opts.userMessage.id);
+      if (failSave) vi.spyOn(fake.store, "patchTask").mockImplementationOnce(() => { throw new Error("storage full"); });
       opts.onSettled({ ok: false, text: "", ...(kind === "cap" ? { cap: { note: "limit" } } : { stalled: true }) });
     }, { rootStatus: () => "source" });
     const key = h.manager.enable("b1").key;

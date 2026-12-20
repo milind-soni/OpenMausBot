@@ -36,10 +36,25 @@ export async function codexAccountEmail(
   env: Record<string, string | undefined>,
   timeoutMs = 3_000,
 ): Promise<string | null> {
-  const answer = await askCodexAppServer(cli, env, "account/read", { refreshToken: false }, timeoutMs, MAX_OUTPUT);
-  const account = answer && "result" in answer ? (answer.result as { account?: { type?: unknown; email?: unknown } } | null)?.account : null;
-  const email = account?.type === "chatgpt" ? account.email : null;
+  const email = (await readCodexAccount(cli, env, timeoutMs))?.email;
   return typeof email === "string" && email.length <= 254 && EMAIL.test(email) && !/[\p{Cc}\p{Cf}]/u.test(email) ? email : null;
+}
+
+/** Who Codex says it is signed in as (codex-cli 0.174.0 `account/read`: `apiKey`, or `chatgpt` with its email, plan, workspace,
+ * user id and, in `workspaceRouting`, the ChatGPT account id), resolved by Codex itself, keyring included. Null when Codex
+ * reports no account, undefined when it could not tell (no Codex home, no answer, an error such as an unsupported CLI). */
+export interface CodexAccount { type: string; email: string | null; plan: string | null; workspace: string | null; user: string | null; account: string | null }
+export async function readCodexAccount(cli: string, env: Record<string, string | undefined>, timeoutMs = 3_000): Promise<CodexAccount | null | undefined> {
+  const answer = await askCodexAppServer(cli, env, "account/read", { refreshToken: false }, timeoutMs, MAX_OUTPUT);
+  if (!answer || !("result" in answer)) return undefined;
+  const result = answer.result as { account?: Record<string, unknown> | null; userId?: unknown; workspaceRouting?: { chatgptAccountId?: unknown } | null } | null;
+  const account = result?.account;
+  if (account === null) return null;
+  if (!account || typeof account.type !== "string") return undefined;
+  const text = (value: unknown) => typeof value === "string" ? value : null;
+  return account.type === "chatgpt"
+    ? { type: "chatgpt", email: text(account.email), plan: text(account.planType), workspace: text(account.workspaceName), user: text(result?.userId), account: text(result?.workspaceRouting?.chatgptAccountId) }
+    : { type: account.type, email: null, plan: null, workspace: null, user: null, account: null };
 }
 
 /** `account/rateLimits/read` (openai/codex app-server-protocol v2): Codex reads its own sign-in's limits from OpenAI. Null

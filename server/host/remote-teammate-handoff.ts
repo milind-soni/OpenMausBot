@@ -212,7 +212,7 @@ export function createRemoteHandoff(deps: RemoteHandoffDeps) {
           if (!save()) { delete sent[node.id]; return failed(`This server could not record the hand-off before sending it to ${name}, so the work was not sent.`); }
         }
         const result = thread ? await read(teammate, thread, { signal, requestId })
-          : await send(teammate, { message: brief(node), ...(goOn ? { thread: goOn } : {}), wait: node.mode === "notify" ? 0 : SEND_WAIT_S }, { signal });
+          : await send(teammate, { message: brief(node), ...(goOn ? { thread: goOn } : {}), wait: node.mode === "notify" ? 0 : SEND_WAIT_S }, { signal, requireRequestId: true });
         const handle = result.ok ? result.answer.thread : result.recoveryThread;
         if (!thread && handle) {
           requestId = result.requestId;

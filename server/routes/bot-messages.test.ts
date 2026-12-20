@@ -449,6 +449,13 @@ describe("Retry on a line a caller sent through the Bot API", () => {
     expect(state.started).toEqual([]);
   });
 
+  it("refuses a changed API message while the owner request awaits teammates", async () => {
+    const { store, threadId, state, edit } = await fixture({ botApiWorking: () => true });
+    const sent = store.appendMessage(threadId, { role: "user", kind: "text", text: "original", via: "api" });
+    expect((await edit(sent.id, { threadId, text: "replacement" })).status).toBe(409);
+    expect(state.started).toEqual([]);
+  });
+
   it("keeps new words on a caller's line, and the same words on a person's line, an ordinary edit", async () => {
     const calls: Array<[string, string, Message, string | undefined]> = [];
     let held: Store | undefined;

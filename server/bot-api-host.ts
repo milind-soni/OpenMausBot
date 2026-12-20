@@ -46,6 +46,7 @@ const callSchema = z.object({
   /** Seconds to wait for the reply, for a caller that knows nothing in its path drops a quiet connection. */
   wait: z.number().min(0).max(BOT_API_MAX_WAIT_MS / 1000).optional(),
 });
+const handoffSchema = z.object({ handoff: callSchema }).strict().transform(value => value.handoff);
 const switchSchema = z.object({ enabled: z.boolean() });
 
 type TurnOutcome = { cap?: { note: string }; stalled?: boolean; ok: boolean; text: string; cards?: unknown };
@@ -196,6 +197,12 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     if (set.size) running.set(botId, set); else running.delete(botId);
   };
 
+  const interrupted = new WeakMap<object, string>();
+  function currentRoot(task: ReturnType<typeof deps.store.taskByThread>) {
+    const root = task?.botApiRoot;
+    return task && root && interrupted.get(task) === root.id ? { ...root, failed: true as const } : root;
+  }
+
   function outcome(root: { id: string; failed?: true }) {
     if (root.failed) return "failed";
     const status = deps.rootStatus?.(root.id);
@@ -208,12 +215,13 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     if (deps.threadBusy(botId, threadId)) return true;
     const task = deps.store.taskByThread(botId, threadId);
     if (task?.botApiAsOwner && deps.awaitingTeammates?.(threadId)) return true;
-    return !!task?.botApiRoot && outcome(task.botApiRoot) === "working";
+    const root = currentRoot(task);
+    return !!root && outcome(root) === "working";
   }
 
   function recordRoot(botId: string, threadId: string, messageId: string) {
     return (id: string) => {
-      const last = deps.store.taskByThread(botId, threadId)?.botApiRoot;
+      const last = currentRoot(deps.store.taskByThread(botId, threadId));
       const previous = last ? [{ id: last.id, messageId: last.messageId, failed: last.failed }, ...(last.previous ?? [])]
         .filter(entry => entry.messageId !== messageId).slice(0, REQUEST_HISTORY_LIMIT - 1) : [];
       deps.store.patchTask(botId, threadId, { botApiRoot: { id, messageId, previous } });
@@ -224,11 +232,13 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     markRunning(botId, threadId, false);
     // Caps and outside stalls leave the coordinator root open for its own cleanup.
     if (!result.cap && !(result.stalled && !owned)) return;
-    const root = deps.store.taskByThread(botId, threadId)?.botApiRoot;
-    if (root?.messageId !== messageId) return;
+    const task = deps.store.taskByThread(botId, threadId);
+    const root = task?.botApiRoot;
+    if (!task || root?.messageId !== messageId) return;
     try {
       deps.store.patchTask(botId, threadId, { botApiRoot: { ...root, failed: true } });
     } catch {
+      interrupted.set(task, root.id);
       console.warn("Bot API could not record an interrupted request");
     }
   }
@@ -393,6 +403,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
         return true;
       }
       if (req.method === "GET") {
+        res.setHeader("x-bot-api-handoff", "request-v1");
         const threadId = url.searchParams.get("thread") ?? "";
         const task = /^[\w-]{1,128}$/.test(threadId) ? deps.store.taskByThread(botId, threadId) : undefined;
         if (!task || task.botApi !== true) { json(res, 404, { error: "no such thread" }); return true; }
@@ -400,7 +411,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
         const requested = url.searchParams.get("request_id");
         const messages = deps.store.messagesFor(threadId);
         const source = messages.findLast(line => line.role === "user" && line.via === "api" && (requested === null || line.id === requested));
-        const latest = task.botApiRoot;
+        const latest = currentRoot(task);
         const root = latest?.messageId === source?.id ? latest : latest?.previous?.find(entry => entry.messageId === source?.id);
         if (requested !== null && (!source || !root || url.searchParams.getAll("request_id").length !== 1)) {
           json(res, 404, { error: "no such request" }); return true;
@@ -443,7 +454,8 @@ export function createBotApiHost(deps: BotApiHostDeps) {
         const raw = await readRawBody(req, Math.ceil(BOT_API_IMAGE_LIMIT / 3) * 4 + 128 * 1024);
         const contentType = header(req, "content-type")?.toLowerCase() ?? "";
         if (!contentType.includes("json")) fail(415, "Send JSON: Content-Type: application/json");
-        const parsed = callSchema.safeParse(parseJson(raw));
+        const schema = url.searchParams.get("handoff") === "request-v1" ? handoffSchema : callSchema;
+        const parsed = schema.safeParse(parseJson(raw));
         if (!parsed.success) fail(400, schemaIssue(parsed.error, "Send {\"message\": \"…\"}"));
         call = parsed.data;
       } catch (error) {
@@ -555,5 +567,5 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     }
   };
 
-  return { manager, door, routes, retry };
+  return { manager, door, routes, retry, working };
 }

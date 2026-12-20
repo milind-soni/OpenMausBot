@@ -1,4 +1,6 @@
 {
+  "native.voice.missing": "받아쓰기가 중지되었습니다. 설정에서 고급 모드를 켠 다음 음성 설정에서 다른 인식 엔진을 선택하세요.",
+  "settings.voice.external": "{engine} (연결된 폴더)",
   "grokMove.connector.title": "MausBot MCP",
   "chat.draftBlock.title": "초안",
   "chat.draftBlock.edited": "수정됨",
@@ -8688,6 +8690,9 @@
   "native.placeMove.relay.unchecked": "{place}에 따르면 {bot}은(는) {other}에 있는데 지금은 확인할 수 없어요. 아무것도 옮기지 않았어요. {other}에 연결되면 다시 시도하세요.",
   "native.placeMove.unreachableHere": "이 컴퓨터의 OpenMausBot이 응답하지 않아요. 응답하면 이동이 이어져요.",
   "officeNetwork.title": "사무실 네트워크",
+  "viewHistory.back": "뒤로",
+  "viewHistory.forward": "앞으로",
+  "shortcuts.view-history": "이전 위치로 뒤로 / 앞으로 이동",
   "native.sshLaunch.connecting": "{name}에 연결 중…",
   "native.sshLaunch.fellBack": "{reason} 지금은 이 컴퓨터에 있어요. {name}이(가) 다시 응답하면 앱이 그곳으로 돌아가요.",
   "native.sshLaunch.stay": "이 컴퓨터에 머물기",

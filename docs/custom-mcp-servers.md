@@ -126,6 +126,43 @@ key named **MCP Client** under **Settings → API Keys**, where revoking it ends
 the connection. The key lasts one year, then the card asks you to sign in
 again. See [BubblaV's OpenMausBot guide](https://docs.bubblav.com/user-guide/integrations/openmausbot).
 
+### Hindsight
+
+Hindsight is our memory partner, so its card is labelled **Partner**, with a
+**No account? Sign up** link until it connects. In Plugins, find **Hindsight**
+and click **Connect**. The card uses Hindsight's
+official hosted MCP endpoint, `https://api.hindsight.ai/mcp`, and opens
+Hindsight's browser sign-in with your own Hindsight account. No API key is
+needed. After sign-in and tool discovery it enables the connection, and
+**Disconnect** and **Bot access** work as they do for Whop.
+
+Hindsight is a shared long-term memory: bots retain facts to it and recall them
+across chats, instead of each thread starting cold. A bot that can use Hindsight
+can read and write your memory banks — retain and recall, reflect over them, and
+make or delete banks — so choose which bots get it under **Bot access**. A call
+that names no bank uses the bank called `default`. See the
+[Hindsight MCP documentation](https://docs.hindsight.ai/cloud/mcp). Existing
+custom entries at this exact HTTP endpoint are recognized rather than replaced;
+entries for a single bank (`/mcp/<bank>/`) or at the older
+`api.hindsight.vectorize.io` address stay your own servers.
+
+### Poppy
+
+Poppy is a partner, so its card is labelled **Partner** and also shows under
+**Marketing**, with a **No account? Sign up** link until it connects. In
+Plugins, find **Poppy** and click **Connect**. The card uses Poppy's
+official hosted MCP endpoint, `https://api.getpoppy.ai/api/mcp`, and opens
+Poppy's browser sign-in. No API key is needed, but Poppy refuses the sign-in
+without an active Poppy plan. **Disconnect** and **Bot access** work as they do
+for Whop.
+
+A bot that can use Poppy searches viral posts on Instagram, TikTok, YouTube and
+LinkedIn, reads a post's transcript and numbers, writes scripts, captions and
+carousels, and reads your posts' stats. It can also schedule and publish posts
+to your linked social accounts and change Facebook and Instagram ads, which
+spends your ad budget, so choose which bots get it under **Bot access**. See
+[Poppy's MCP page](https://getpoppy.ai/mcp).
+
 ### Servers that ask you to sign in
 
 Some URL servers take no token; they want you to sign in with your browser

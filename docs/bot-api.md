@@ -79,7 +79,14 @@ without `request_id` follows the latest API message in the conversation.
 The thread retains up to 64 request references. An unknown reference returns
 `404`. Failed, cancelled or expired work returns `502`. Pending work returns
 `202`. A remote teammate that cannot verify a delayed reply stops without
-resending the work. Older servers can still return immediate replies.
+resending the work. Before sending work, remote teammates check for request ID
+support with an authenticated read. If the check fails, no work is sent.
+Update the receiving server before sending new handoffs.
+
+Before upgrading or rolling back either server, pause new handoffs and let
+pending replies finish on the current versions. Check both conversations for
+any interrupted work. If the request ID is missing or the server cannot verify
+it, confirm the outcome with the recipient before submitting the work again.
 
 ## What a call may do
 

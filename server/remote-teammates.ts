@@ -215,18 +215,24 @@ export type RemoteResult =
   | { ok: false; problem: RemoteProblem; terminal?: true; requestId?: string; recoveryThread?: string; status?: number; detail?: string; retryAfterSeconds?: number };
 
 export interface RemoteCallOptions {
+  requireRequestId?: boolean;
   requestId?: string;
   fetch?: typeof fetch;
   signal?: AbortSignal;
 }
 
 /** Sends the other bot a message, as any Bot API caller would; `thread` goes on in a thread an earlier answer gave. */
-export function sendToRemote(teammate: RemoteTeammate, call: { message: string; thread?: string; wait?: number }, options: RemoteCallOptions = {}): Promise<RemoteResult> {
+export async function sendToRemote(teammate: RemoteTeammate, call: { message: string; thread?: string; wait?: number }, options: RemoteCallOptions = {}): Promise<RemoteResult> {
   const wait = Number.isFinite(call.wait) ? Math.min(MAX_WAIT_S, Math.max(0, call.wait!)) : 50;
-  return callRemote(teammate, "", {
+  if (options.requireRequestId) {
+    const check = await checkRemote(teammate, options);
+    if (!check.ok) return check;
+  }
+  const message = { message: call.message, ...(call.thread !== undefined ? { thread: call.thread } : {}), wait };
+  return callRemote(teammate, options.requireRequestId ? "?handoff=request-v1" : "", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ message: call.message, ...(call.thread !== undefined ? { thread: call.thread } : {}), wait }),
+    body: JSON.stringify(options.requireRequestId ? { handoff: message } : message),
   }, Math.ceil(wait * 1000) + CALL_MARGIN_MS, options, call.thread);
 }
 
@@ -279,9 +285,13 @@ async function callRemote(teammate: RemoteTeammate, query: string, init: Request
     if (response.status !== 409 && response.status !== 429 && response.status < 500) return { ok: false, problem: "bad_answer", status: response.status };
     body = undefined;
   }
+  if (options.requireRequestId && init.method === "GET" && response.status === 404 && response.headers.get("x-bot-api-handoff") !== "request-v1") {
+    return { ok: false, problem: "bad_answer", status: 404, detail: "Work was not sent. Update the other server to support request IDs." };
+  }
   const requestId = response.headers.get("x-bot-api-request");
   const scope = requestId && THREAD_ID.test(requestId) && !requestId.includes(teammate.key) ? { requestId } : {};
   if (response.status === 200 || response.status === 202) {
+    if (options.requireRequestId && !scope.requestId) return { ok: false, problem: "bad_answer", status: response.status };
     if (options.requestId && scope.requestId !== options.requestId) return { ok: false, problem: "bad_answer", status: response.status };
     const answer = parseAnswer(body, response.status, thread);
     return answer ? { ok: true, answer, ...scope } : { ok: false, problem: "bad_answer", status: response.status };
