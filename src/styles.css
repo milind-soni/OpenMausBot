@@ -4681,7 +4681,7 @@ button:disabled.bg-danger {
 @media (min-width: 768px) {
   :root:not([data-chat-tabs-frame]) [data-chat-card] { border-radius: 0; background: var(--color-frame); }
   :root:not([data-chat-tabs-frame]) [data-chat-card] > div:last-child > :first-child {
-    height: auto; margin: 0 10px 10px 0; overflow: hidden; border-radius: 20px; background: var(--color-app); box-shadow: 0 0 0 0.5px var(--color-edge);
+    height: auto; margin: 0 10px 10px 0; overflow: hidden; border-radius: 20px; background-color: var(--color-app); box-shadow: 0 0 0 0.5px var(--color-edge);
   }
   :root:not([data-chat-tabs-frame]) [data-chat-card] > div:last-child > aside { border-left-width: 0; background: var(--color-frame); }
   /* Its sticky tab strip covers what scrolls under it with the panel's own ground, not the chat card's. */
