@@ -282,6 +282,26 @@ function companionRequest(target, options, session, onResponse) {
 const nativeConsentPath = /^\/api\/(?:bots\/[\w-]+\/(?:speech|point-destination)|groups\/[\w-]+\/speech)$/;
 
 function pairedSpeech(origin, access, session) {
+  async function send(target, init, mime) {
+    const signal = AbortSignal.any([init.signal, ...(session.signal ? [session.signal] : []), AbortSignal.timeout(30_000)]);
+    signal.throwIfAborted();
+    const response = await new Promise((resolve, reject) => {
+      const request = companionRequest(target, {
+        signal, method: init.method ?? "GET",
+        headers: { authorization: `Bearer ${access.token}`, "content-type": mime },
+      }, session, resolve);
+      request.once("error", reject);
+      request.end(init.body);
+    });
+    const chunks = [];
+    let size = 0;
+    for await (const chunk of response) {
+      size += chunk.length;
+      if (size > 1024 * 1024) throw new Error("Companion response too large");
+      chunks.push(chunk);
+    }
+    return new Response(Buffer.concat(chunks), { status: response.statusCode });
+  }
   return {
     origin,
     server: new URL(access.endpoint).host,
@@ -291,24 +311,23 @@ function pairedSpeech(origin, access, session) {
       if (target.origin !== origin || !nativeConsentPath.test(target.pathname) || target.search || target.hash) {
         throw new Error("Invalid speech destination");
       }
-      const signal = AbortSignal.any([init.signal, AbortSignal.timeout(30_000)]);
-      signal.throwIfAborted();
-      const response = await new Promise((resolve, reject) => {
-        const request = companionRequest(target, {
-          signal, method: init.method ?? "GET",
-          headers: { authorization: `Bearer ${access.token}`, "content-type": "application/json" },
-        }, session, resolve);
-        request.once("error", reject);
-        request.end(init.body);
-      });
-      const chunks = [];
-      let size = 0;
-      for await (const chunk of response) {
-        size += chunk.length;
-        if (size > 1024 * 1024) throw new Error("Speech response too large");
-        chunks.push(chunk);
-      }
-      return new Response(Buffer.concat(chunks), { status: response.statusCode });
+      return send(target, init, "application/json");
+    },
+    async upload(bytes, _destination, signal) {
+      if (!(bytes instanceof Uint8Array) || !bytes.length) throw new Error("Missing capture");
+      const id = randomUUID();
+      const target = new URL("/api/attachments?uploadId=" + id, origin);
+      const response = await send(target, { method: "POST", body: bytes, signal }, "image/jpeg");
+      if (response.status !== 201) throw new Error("Capture upload refused");
+      const saved = await response.json();
+      if (saved.mime !== "image/jpeg" || saved.bytes !== bytes.length) throw new Error("Invalid capture receipt");
+      return id;
+    },
+    async submit({ botId, ...draft }, signal) {
+      if (typeof botId !== "string" || !/^[\w-]+$/.test(botId)) throw new Error("Invalid capture destination");
+      const target = new URL("/api/bots/" + botId + "/point-destination", origin);
+      const response = await send(target, { method: "POST", body: JSON.stringify(draft), signal }, "application/json");
+      if (response.status !== 202 || (await response.json()).ok !== true) throw new Error("Capture not delivered");
     },
   };
 }

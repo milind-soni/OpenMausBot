@@ -34,6 +34,7 @@ export interface DirectSendInput {
   trigger: UsageTrigger;
   /** Server-only revalidation of a remote call and its confirmed audience. */
   remoteSpeechAllowed?: () => boolean;
+  remotePointAllowed?: () => boolean;
   via?: "call";
   callId?: string;
   dataContext?: DataContext;

@@ -48,7 +48,7 @@ export function createPointConsent({ paired, parent, dialog, t, stop }) {
   }, true);
 
   // Main owns the draft and transport. No bytes or callbacks cross into the paired page.
-  async function send(page, draft, { upload, submit }) {
+  async function send(page, draft, { upload, submit } = paired) {
     const { botId, threadId, text, pointed, pictures } = structuredClone(draft);
     const captureId = randomUUID();
     const grant = await gate.begin(page, botId, threadId, captureId);

@@ -1,3 +1,10 @@
+import { join } from "node:path";
+import { ATTACHMENTS_DIR, attachmentExists } from "../attachments.ts";
+import { preparePointed } from "../pointed.ts";
+import { screenPickSchema } from "../pointed-screen.ts";
+import { demonstrationPickSchema } from "../pointed-demonstration.ts";
+import { POINT_LIMITS } from "../../shared/app-frame/point.ts";
+import { escapeAttribute } from "../../src/lib/composer-attachments.ts";
 import { speechCaller } from "./speech-caller.ts";
 import { personWait } from "../../shared/person-wait.ts";
 import type { Message } from "../store.ts";
@@ -41,17 +48,52 @@ function directAudience(auth: RouteContext["auth"], deps: BotMessageRouteDeps, b
 
 const preview = target.pick({ threadId: true }).extend({ captureId: id });
 
+const capture = preview.extend({
+  audience: line.shape.audience,
+  text: z.string().trim().max(16000).refine(text => !text.includes("\0")),
+  pointed: z.array(z.union([screenPickSchema, demonstrationPickSchema])).min(1).max(POINT_LIMITS.perMessage),
+  attachments: z.array(z.string().uuid()),
+});
+
 export async function pointDestination(ctx: RouteContext, deps: BotMessageRouteDeps, botId: string) {
   const { auth, req, res, json, readBody } = ctx;
   const caller = speechCaller(auth);
   if (!caller?.paired) return json(res, 403, { error: "paired device required" });
-  const result = preview.safeParse(await readBody(req));
+  const result = z.union([preview, capture]).safeParse(await readBody(req));
   if (!result.success) return json(res, 400, { error: "invalid capture destination" });
   const { threadId, captureId } = result.data;
-  const detail = deps.pointEnabled?.() && directAudience(auth, deps, botId, threadId, caller, "point:" + captureId);
+  const destination = () => deps.pointEnabled?.() ? directAudience(auth, deps, botId, threadId, caller, "point:" + captureId) : null;
+  const detail = destination();
   if (!detail) return json(res, 409, { code: "point_unavailable" });
   res.setHeader("Cache-Control", "no-store");
-  return json(res, 200, detail);
+  const body = result.data;
+  if (!("audience" in body)) return json(res, 200, detail);
+  if (detail.audience !== body.audience) return json(res, 409, { code: "point_changed" });
+  const pointed = preparePointed(deps.store, threadId, body.pointed);
+  const names = body.pointed.flatMap(pick => pick.kind === "screen" ? [pick.picture] : pick.steps.map(step => step.picture))
+    .filter((name): name is string => !!name);
+  if (!pointed?.ok || names.length !== body.attachments.length || (!body.text && !names.length && !body.pointed.some(p => p.kind === "demonstration"))) {
+    return json(res, 400, { error: "invalid capture" });
+  }
+  const parts = [body.text];
+  for (const [index, upload] of body.attachments.entries()) {
+    const file = upload + ".jpg";
+    if (!deps.ownsPointUpload?.(auth, file) || !attachmentExists(file)) return json(res, 409, { code: "point_missing" });
+    parts.push(`<attached-image path="${escapeAttribute(join(ATTACHMENTS_DIR, file))}" name="${escapeAttribute(names[index]!)}" />`);
+  }
+  try {
+    const receipt = await deps.acceptDirectSend({
+      botId, threadId, text: parts.filter(Boolean).join("\n\n"), sendId: captureId, personPresent: true,
+      trigger: deps.usageTriggerFor(auth), sender: deps.messageSender(auth), app: { context: pointed.block, pointed: pointed.refs },
+      remotePointAllowed: () => !req.aborted && !res.destroyed && destination()?.audience === body.audience,
+    });
+    if ("queued" in receipt) return json(res, 409, { code: "point_busy" });
+    return json(res, 202, { ok: true });
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "speech_busy") return json(res, 409, { code: "point_busy" });
+    if (error instanceof deps.DirectSendRefused) return json(res, error.status, error.body);
+    throw error;
+  }
 }
 
 export async function directSpeech(ctx: RouteContext, deps: BotMessageRouteDeps, botId: string) {

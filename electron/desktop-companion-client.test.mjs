@@ -1,3 +1,5 @@
+import { EventEmitter } from "node:events";
+import { createPointConsent } from "./room-speech-consent.mjs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import http, { createServer } from "node:http";
@@ -297,7 +299,12 @@ describe("desktop companion loopback relay", () => {
       let body = "";
       for await (const chunk of req) body += chunk;
       received.push({ url: req.url, body, paired: req.headers.authorization === `Bearer ${token}` });
-      res.writeHead(202).end("{}");
+      if (req.url.startsWith("/api/attachments?")) {
+        expect(req.headers["content-type"]).toBe("image/jpeg");
+        res.writeHead(201).end(JSON.stringify({ mime: "image/jpeg", bytes: body.length }));
+        return;
+      }
+      res.writeHead(202).end('{"ok":true}');
     });
     servers.push(companion);
     await new Promise(resolve => companion.listen(0, "127.0.0.1", resolve));
@@ -312,6 +319,14 @@ describe("desktop companion loopback relay", () => {
       const init = { method: "POST", body: "{}", signal: new AbortController().signal };
       await expect(relay.speech.fetch("https://elsewhere.invalid/api/groups/room/speech", init)).rejects.toThrow();
       await expect(relay.speech.fetch(url, { ...init, signal: AbortSignal.abort() })).rejects.toThrow();
+      const bytes = new Uint8Array([1, 2]);
+      await expect(relay.speech.upload(bytes, {}, AbortSignal.abort())).rejects.toThrow();
+      const upload = await relay.speech.upload(bytes, {}, init.signal);
+      expect(upload).toMatch(/^[a-f0-9-]{36}$/);
+      expect(received.shift()).toEqual({ url: "/api/attachments?uploadId=" + upload, body: "\x01\x02", paired: true });
+      const draft = { botId: "ada", captureId: "test", attachments: [upload] };
+      await relay.speech.submit(draft, init.signal);
+      expect(received.shift()).toEqual({ url: "/api/bots/ada/point-destination", body: JSON.stringify({ captureId: "test", attachments: [upload] }), paired: true });
       const point = relay.speech.origin + "/api/bots/ada/point-destination";
       expect((await fetch(point, init)).status).toBe(403);
       expect(received).toHaveLength(0);
@@ -522,4 +537,52 @@ describe("desktop companion loopback relay", () => {
       ])).resolves.not.toBe("timeout");
     }
   });
+});
+
+it.each([false, true])("sends a confirmed capture through the paired stream (readers changed: %s)", async changed => {
+  const submitted = [];
+  const pictures = [];
+  const checks = [];
+  const companion = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const bytes = Buffer.concat(chunks);
+    if (req.url.startsWith("/api/attachments?")) {
+      pictures.push({ bytes, id: new URL(req.url, "http://localhost").searchParams.get("uploadId") });
+      res.writeHead(201).end(JSON.stringify({ mime: "image/jpeg", bytes: bytes.length }));
+      return;
+    }
+    const body = JSON.parse(bytes.toString());
+    if (body.audience) {
+      submitted.push(body);
+      res.writeHead(202).end('{"ok":true}');
+      return;
+    }
+    checks.push(body.captureId);
+    res.end(JSON.stringify({ botId: "ada", name: "Ada", threadId: "task", paired: true, people: [],
+      audience: (changed && pictures.length ? "b" : "a").repeat(64) }));
+  });
+  servers.push(companion);
+  await new Promise(resolve => companion.listen(0, "127.0.0.1", resolve));
+  const session = {
+    signal: new AbortController().signal,
+    openStream: async () => createConnection({ host: "127.0.0.1", port: companion.address().port }),
+    shutdown: vi.fn(),
+  };
+  const relay = await startDesktopCompanionRelay({ access, session, ports: [0] });
+  try {
+    const page = Object.assign(new EventEmitter(), { getURL: () => relay.speech.origin, isDestroyed: () => false });
+    const gate = createPointConsent({ paired: relay.speech, t: key => key, parent: {}, stop: vi.fn(),
+      dialog: { showMessageBox: async () => ({ response: 1 }) } });
+    const image = Buffer.from([255, 216, 0, 255, 217]);
+    const draft = { botId: "ada", threadId: "task", pictures: [image], text: "read", pointed: [{ kind: "screen", picture: "screen.jpg" }] };
+    expect(await gate.send(page, draft)).toBe(!changed);
+    expect(pictures).toHaveLength(1);
+    expect(pictures[0].bytes).toEqual(image);
+    expect(new Set(checks).size).toBe(1);
+    expect(submitted).toEqual(changed ? [] : [{ threadId: "task", captureId: checks[0], audience: "a".repeat(64),
+      attachments: [pictures[0].id], pointed: draft.pointed, text: "read" }]);
+  } finally {
+    relay.close();
+  }
 });

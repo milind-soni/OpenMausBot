@@ -62,6 +62,7 @@ type CardAnswer = { botId: string; botName?: string; threadId: string; requestId
 type Behavior = "allow" | "deny" | "answer";
 
 export interface BotMessageRouteDeps {
+  ownsPointUpload?(auth: RequestAuth, name: string): boolean;
   pointEnabled?(): boolean;
   speechAllowed?(auth: RequestAuth, botId: string, threadId: string): boolean;
   speechReaders?(threadId: string): Array<{ key: string; email: string; name: string }>;

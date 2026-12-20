@@ -2,17 +2,21 @@ import { expect, it, vi } from "vitest";
 import type { DirectSendInput } from "../direct-send.ts";
 import { createBotMessageRoutes, type BotMessageRouteDeps } from "./bot-messages.ts";
 
+import { randomUUID } from "node:crypto";
+import { saveImage, deleteAttachment } from "../attachments.ts";
+
 function fixture() {
+  const ownsPointUpload = vi.fn(() => false);
   const bot = { id: "ada", name: "Ada" };
   const people = [{ key: "key", name: "Pat", email: "pat@example.invalid" }];
   const enabled = vi.fn(() => true);
   const allowed = vi.fn(() => true);
   const acceptDirectSend = vi.fn(async (input: DirectSendInput) => {
-    if (!input.remoteSpeechAllowed?.()) throw new Error("not allowed");
+    if (!(input.remotePointAllowed ?? input.remoteSpeechAllowed)?.()) throw new Error("not allowed");
     return { ok: true, threadId: input.threadId, steered: true, message: { id: "sent" } };
   });
   const route = createBotMessageRoutes({
-    store: { bot: () => bot, taskByThread: () => ({}), groupByThread: () => undefined, activePath: () => [] },
+    ownsPointUpload, store: { bot: () => bot, taskByThread: () => ({}), groupByThread: () => undefined, activePath: () => [] },
     DirectSendRefused: class extends Error {}, routines: () => null, pointEnabled: enabled, speechAllowed: allowed, speechReaders: () => people,
     cloudGuestSendRefusal: () => null, cloudThreadRefusal: () => "cannot edit", acceptDirectSend,
     messageSender: () => undefined, usageTriggerFor: () => ({ kind: "owner" }),
@@ -30,7 +34,7 @@ function fixture() {
     expect(data.people).toEqual([{ name: "Pat", email: "pat@example.invalid" }]);
     return { text: "hello", audience: data.audience, sendId: "line_123456789012" };
   }
-  return { post, enabled, line, bot, people, allowed, acceptDirectSend };
+  return { post, ownsPointUpload, enabled, line, bot, people, allowed, acceptDirectSend };
 }
 
 it("delivers only confirmed speech and rechecks readers at admission", async () => {
@@ -99,4 +103,46 @@ it("previews a paired Show and tell destination without granting a speech send",
   f.allowed.mockReturnValue(false);
   expect((await read()).status).toBe(409);
   expect(f.acceptDirectSend).not.toHaveBeenCalled();
+});
+
+it("admits a screen pick only for the confirmed device, capture and readers", async () => {
+  const f = fixture();
+  const post = (body = {}, device = "mac") => f.post(body, device, "paired", true);
+  const { audience } = (await post()).data;
+  const pick = { kind: "screen", what: "spot", display: { width: 640, height: 480 }, point: { x: 2, y: 3 } };
+  const draft = { audience, text: "what is this?", pointed: [pick], attachments: [] };
+  expect((await post(draft, "other")).status).toBe(409);
+  expect((await post({ ...draft, captureId: "other_123456789012" })).status).toBe(409);
+  expect((await post({ ...draft, pointed: [{ ...pick, picture: "missing.jpg" }] })).status).toBe(400);
+  expect((await post({ ...draft, attachments: ["../elsewhere"] })).status).toBe(400);
+  expect(f.acceptDirectSend).not.toHaveBeenCalled();
+  expect((await post(draft)).status).toBe(202);
+  const input = f.acceptDirectSend.mock.calls[0][0];
+  expect(input).toMatchObject({ sendId: "call_123456789012", text: draft.text, app: { pointed: [expect.anything()] } });
+  expect(input.remotePointAllowed?.()).toBe(true);
+  f.people[0].key = "different";
+  expect(input.remotePointAllowed?.()).toBe(false);
+  expect((await post(draft)).status).toBe(409);
+  expect(f.acceptDirectSend).toHaveBeenCalledOnce();
+});
+
+it("resolves only the sender's JPEG and keeps the picture name inside its attribute", async () => {
+  const f = fixture();
+  const post = (body = {}) => f.post(body, "mac", "paired", true);
+  const { audience } = (await post()).data;
+  const upload = randomUUID();
+  const image = saveImage(Buffer.from("test picture"), "image/jpeg", upload);
+  try {
+    const pick = { kind: "screen", what: "spot", display: { width: 640, height: 480 }, point: { x: 2, y: 3 }, picture: 'a"b.jpg' };
+    const draft = { audience, text: "read", pointed: [pick], attachments: [upload] };
+    expect((await post(draft)).status).toBe(409);
+    expect(f.acceptDirectSend).not.toHaveBeenCalled();
+    expect(f.ownsPointUpload).toHaveBeenCalledWith(expect.objectContaining({ companionDevice: "mac" }), upload + ".jpg");
+    f.ownsPointUpload.mockReturnValue(true);
+    expect((await post(draft)).status).toBe(202);
+    const { text } = f.acceptDirectSend.mock.calls[0][0];
+    expect(text).toContain(upload + '.jpg" name="a&quot;b.jpg" />');
+  } finally {
+    deleteAttachment(image.path);
+  }
 });
