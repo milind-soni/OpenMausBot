@@ -92,8 +92,10 @@ Only HTTPS, only to the host in the licence, only to public addresses
 an address checked; up to three are tried). It does not follow redirects,
 does not use a proxy (`HTTPS_PROXY` is ignored), reads at most 16 KB and
 gives up after 20 seconds, the name lookup included. A server that reaches
-the internet only through a proxy does not renew by itself: install each
-renewed licence by hand. A licence that comes back is checked as a file
+the internet only through a proxy does not renew by itself, and neither
+does one on an IPv6-only network that reaches IPv4 hosts through NAT64
+(those addresses are refused) while the issuer's host has no IPv6
+address: install each renewed licence by hand. A licence that comes back is checked as a file
 is: the same signature check, the same subscription as the licence in
 force, and issued after it (a company name corrected on it is fine). Then
 it is written to `license.key` and read like a pasted file, without a
