@@ -24,7 +24,7 @@ import {
   verifyIsolatedOrphanDir,
 } from "./skill-orphans.ts";
 import * as skillsModule from "./skills.ts";
-import { installSkill, listSkills } from "./skills.ts";
+import { installSkill, listSkills, stageSkillWrite } from "./skills.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 import { workspaceDir } from "./workspace.ts";
 import { createWorkspaceBackup } from "./workspace-backup.ts";
@@ -255,6 +255,24 @@ describe("orphaned per-bot skill directories", () => {
     expect(thrown).toEqual({ error: 'could not install recovered skill "throw-orphan"' });
     expect(existsSync(join(throwDir, "SKILL.md"))).toBe(true);
     expect(existsSync(orphanRecoveryRoot(bot))).toBe(false);
+  });
+
+  it("refuses generic re-import when a pending staged create approval already exists for the same skill name", () => {
+    const staged = stageSkillWrite(bot, {
+      action: "create",
+      files: [{ path: "SKILL.md", content: SKILL("pending-learned") }],
+      gist: "Pending learned skill",
+    });
+    expect("error" in staged).toBe(false);
+
+    const orphanDir = join(workspaceDir(bot), "skills", "pending-learned");
+    mkdirSync(orphanDir, { recursive: true });
+    writeFileSync(join(orphanDir, "SKILL.md"), SKILL("pending-learned"));
+
+    const reimported = reimportOrphanSkillDir(bot, "pending-learned");
+    expect(reimported).toMatchObject({ error: expect.stringContaining("pending skill approval") });
+    expect(existsSync(join(orphanDir, "SKILL.md"))).toBe(true);
+    expect(listSkills(bot)).toEqual([]);
   });
 
   it.skipIf(process.platform === "win32" || process.geteuid?.() === 0)(

@@ -132,4 +132,37 @@ describe("orphan-skills check", () => {
     expect(report.backup).toBeTruthy();
     expect(manifest(report.backup!).entries).toHaveLength(2);
   });
+
+  it("detects and promotes leftover staged recovery folders even when no workspace orphans remain", () => {
+    const data = dataFolder();
+    const leftover = join(orphanRecoveryRoot("bot-2", data), "stuck-skill-xyz");
+    mkdirSync(leftover, { recursive: true });
+    writeFileSync(join(leftover, "SKILL.md"), SKILL("stuck-skill"));
+
+    const startFinding = orphanSkillsCheck().check(context(data, { mode: "start" }));
+    expect(startFinding).toMatchObject({
+      status: "problem",
+      fixable: false,
+      summary: expect.stringContaining("1 staged recovery folder"),
+    });
+    expect(existsSync(leftover)).toBe(true);
+
+    const report = runDoctor({
+      dataDir: data,
+      version: "9.9.9",
+      mode: "command",
+      fix: true,
+      now: () => NOW,
+      checks: [orphanSkillsCheck()],
+    });
+    expect(report.checks[0]).toMatchObject({
+      status: "fixed",
+      repaired: true,
+      fixed: "Promoted 1 staged recovery folder.",
+    });
+    expect(existsSync(leftover)).toBe(false);
+    const archived = readdirSync(orphanArchiveRoot("bot-2", data));
+    expect(archived.some((entry) => entry.startsWith("stuck-skill-xyz.staged."))).toBe(true);
+    expect(orphanSkillsCheck().check(context(data, { mode: "command" })).status).toBe("ok");
+  });
 });

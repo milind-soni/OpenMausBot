@@ -16,7 +16,7 @@ import {
   type SkillFolderFile,
 } from "./skill-folder.ts";
 import { directoryEntryState, entryExistsWithoutFollowing } from "./skill-storage.ts";
-import { installSkill, manifestFromFile, type SkillListing, type SkillManifest } from "./skills.ts";
+import { installSkill, listStagedSkillWrites, manifestFromFile, type SkillListing, type SkillManifest } from "./skills.ts";
 
 const BOT_ID_PATTERN = /^[\w-]+$/;
 const MAX_SCAN_ENTRIES = 1_000;
@@ -154,6 +154,34 @@ export function moveIntoOrphanArchive(sourcePath: string, botId: string, prefix:
   } catch {
     return null;
   }
+}
+
+export interface StagedOrphanRecoveryDir {
+  botId: string;
+  entry: string;
+  path: string;
+}
+
+/** Lists leftover `doctor-backups/orphan-recovery/<botId>/*` directories without mutating disk. */
+export function listOrphanRecoveryStaging(dataDir: string = DATA_DIR): StagedOrphanRecoveryDir[] {
+  const recoveryBase = join(dataDir, "doctor-backups", "orphan-recovery");
+  if (directoryEntryState(recoveryBase) !== "directory") return [];
+  const bots = readDirNamesBounded(recoveryBase, MAX_SCAN_ENTRIES);
+  if (!bots) return [];
+  const staged: StagedOrphanRecoveryDir[] = [];
+  for (const botId of [...bots.names].sort()) {
+    if (!BOT_ID_PATTERN.test(botId)) continue;
+    const botDir = join(recoveryBase, botId);
+    if (directoryEntryState(botDir) !== "directory") continue;
+    const entries = readDirNamesBounded(botDir, MAX_SCAN_ENTRIES);
+    if (!entries) continue;
+    for (const entry of [...entries.names].sort()) {
+      const full = join(botDir, entry);
+      if (directoryEntryState(full) !== "directory") continue;
+      staged.push({ botId, entry, path: full });
+    }
+  }
+  return staged;
 }
 
 /** Moves any leftover `doctor-backups/orphan-recovery/<botId>/*` directories into the permanent orphan archive. */
@@ -499,6 +527,19 @@ export function reimportOrphanSkillDir(botId: string, name: string): ReimportOrp
   }
   if (!orphan.hasSkillMd) {
     return { error: `orphaned skill folder "${name}" has no SKILL.md; archive it instead` };
+  }
+  let pendingCreate: boolean;
+  try {
+    pendingCreate = listStagedSkillWrites(botId).some(
+      (entry) => entry.action === "create" && entry.name === name,
+    );
+  } catch {
+    return { error: `could not check pending skill approvals for "${name}"` };
+  }
+  if (pendingCreate) {
+    return {
+      error: `a pending skill approval for "${name}" already exists; approve or reject it instead of re-importing the folder`,
+    };
   }
   if (!hasRealSkillsAncestors(botId, DATA_DIR)) {
     return { error: `no orphaned skill folder named "${name}"`, notFound: true };

@@ -8,6 +8,7 @@ import { lstatSync } from "node:fs";
 import {
   hasRealSkillsAncestors,
   listAllOrphanSkillDirs,
+  listOrphanRecoveryStaging,
   moveIntoOrphanArchive,
   sweepOrphanRecoveryStaging,
   unlinkSymlinkEntry,
@@ -22,14 +23,25 @@ export function orphanSkillsCheck(): DoctorCheck {
     looksAt: "workspaces/<bot>/skills/<name> absent from skill-state/<bot>/skills.json",
     check(ctx) {
       const orphans = listAllOrphanSkillDirs(ctx.dataDir);
-      if (!orphans.length) return { status: "ok", summary: "None." };
-      const preview = orphans.slice(0, 5).map((entry) => `${entry.botId}/${entry.name}`).join(", ");
-      const suffix = orphans.length > 5 ? ", …" : "";
+      const staged = listOrphanRecoveryStaging(ctx.dataDir);
+      if (!orphans.length && !staged.length) return { status: "ok", summary: "None." };
+      const orphanPreview = orphans.slice(0, 5).map((entry) => `${entry.botId}/${entry.name}`).join(", ");
+      const orphanSuffix = orphans.length > 5 ? ", …" : "";
+      const stagedPreview = staged.slice(0, 5).map((entry) => `${entry.botId}/${entry.entry}`).join(", ");
+      const stagedSuffix = staged.length > 5 ? ", …" : "";
+      let summary: string;
+      if (orphans.length && staged.length) {
+        summary = `${orphans.length} orphaned skill folder${orphans.length === 1 ? "" : "s"} without a manifest entry (${orphanPreview}${orphanSuffix}) and ${staged.length} staged recovery folder${staged.length === 1 ? "" : "s"} in doctor-backups/orphan-recovery.`;
+      } else if (orphans.length) {
+        summary = `${orphans.length} orphaned skill folder${orphans.length === 1 ? "" : "s"} without a manifest entry (${orphanPreview}${orphanSuffix}).`;
+      } else {
+        summary = `${staged.length} staged recovery folder${staged.length === 1 ? "" : "s"} left in doctor-backups/orphan-recovery (${stagedPreview}${stagedSuffix}).`;
+      }
       return {
         status: "problem",
         fixable: ctx.mode === "command",
         detail: orphans,
-        summary: `${orphans.length} orphaned skill folder${orphans.length === 1 ? "" : "s"} without a manifest entry (${preview}${suffix}).`,
+        summary,
         ...(ctx.mode === "command"
           ? {}
           : { instruction: 'Run "openmausbot doctor --data --fix" to move orphaned skill folders into doctor-backups, or recover them via the bot skills API.' }),
@@ -83,10 +95,12 @@ export function orphanSkillsCheck(): DoctorCheck {
         throw new Error(`could not quarantine ${failed.length} orphaned skill folder${failed.length === 1 ? "" : "s"} (${failed.slice(0, 5).join(", ")})`);
       }
       const parts: string[] = [];
-      if (moved) parts.push(`Archived ${moved} into doctor-backups/orphan-skills`);
+      if (moved) parts.push(`archived ${moved} into doctor-backups/orphan-skills`);
       if (unlinked) parts.push(`removed ${unlinked} unsafe symlink${unlinked === 1 ? "" : "s"}`);
       if (swept) parts.push(`promoted ${swept} staged recovery folder${swept === 1 ? "" : "s"}`);
-      return parts.length ? `${parts.join(" and ")}.` : "Nothing left to move.";
+      if (!parts.length) return "Nothing left to move.";
+      const joined = parts.join(" and ");
+      return `${joined[0]!.toUpperCase()}${joined.slice(1)}.`;
     },
   };
 }
