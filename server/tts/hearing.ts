@@ -7,7 +7,7 @@ import { voiceProvider } from "./index.ts";
 
 export const TRANSCRIBE_MAX_BYTES = 12 * 1024 * 1024;
 
-export function hearing(cfg: AppConfig) {
+function selection(cfg: AppConfig) {
   // Scribe when the person chose it and their own ElevenLabs key is saved; else DeepSeek voice hears with DeepSeek
   // alone; otherwise Fish Audio first, then the person's own ElevenLabs key (never the plan's included voice).
   const ownEleven = voiceCredential(cfg.tts?.key);
@@ -16,9 +16,19 @@ export function hearing(cfg: AppConfig) {
   const key = deepseekKey === null && !scribeChosen ? cfg.tts?.fishKey : undefined;
   const own = key || deepseekKey !== null ? null : ownEleven;
   const eleven = own?.included ? null : own;
+  return { deepseekKey, key, eleven, scribeChosen };
+}
+
+export function hearing(cfg: AppConfig) {
+  const { deepseekKey, key, eleven, scribeChosen } = selection(cfg);
   if (deepseekKey === "") return { error: "serverError.voice.deepseekKeyRequired" } as const;
   if (deepseekKey === null && !key && !eleven) return { error: "serverError.voice.fishKeyRequired" } as const;
   return {
+    name: deepseekKey ? "deepseek" : key ? "fish" : "elevenlabs",
+    stillSelected(current: AppConfig) {
+      const next = selection(current);
+      return next.deepseekKey === deepseekKey && next.key === key && next.eleven?.token === eleven?.token;
+    },
     maxBytes: deepseekKey ? deepseek.ASR_MAX_BYTES : TRANSCRIBE_MAX_BYTES,
     transcribe: (audio: Uint8Array, signal: AbortSignal) => deepseekKey
       ? deepseek.transcribe(audio, deepseekKey, signal)

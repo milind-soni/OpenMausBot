@@ -66,6 +66,13 @@ jobs:
         with:
           name: windows-browser-vendor
           path: ${{ runner.temp }}/browser-vendor
+      - name: Check daemon discovery with an occupied session port
+        shell: pwsh
+        run: |
+          $result = & "$env:RUNNER_TEMP/browser-vendor/agent-browser-tests.exe" --exact connection::tests::daemon_requires_published_port --nocapture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $result
+          if (-not ($result -match "test result: ok. 1 passed")) { throw "Daemon port regression test did not run" }
       - name: Prove Chrome children do not acquire a Windows console
         shell: pwsh
         run: |

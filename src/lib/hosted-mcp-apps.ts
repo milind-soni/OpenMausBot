@@ -52,7 +52,7 @@ export const HINDSIGHT_SIGN_UP = "https://hindsight.ai/?utm_source=MausBot&utm_m
 /** The hosted MCP apps with a one-click card in Plugins. Adding one is adding a row: its card, Connect, Disconnect and
  * Bot access, its row in the MCP list, search, the Connected filter and the count all derive from this table. */
 export const HOSTED_MCP_APPS = [
-  // AdPlug is a partner: its all-platforms card leads the list. AdPlug supplies its logo for its cards
+  // AdPlug, Poppy and Hindsight are partners: AdPlug's all-platforms card leads the list. AdPlug supplies its logo for its cards
   // (src/assets/adplug/README.md); each is one of its hosted MCP endpoints, and the others sit at the end of the table.
   {
     id: "adplug",
@@ -66,7 +66,7 @@ export const HOSTED_MCP_APPS = [
     notice: "adplug.notice",
     keywords: "ppc paid ads advertising ad accounts google ads adwords meta ads facebook ads instagram ads linkedin ads microsoft ads microsoft advertising bing ads reddit ads paid search paid social sem campaigns ad spend budgets roas cpa cpc ctr conversions search terms keywords negative keywords audiences reports agency marketing mcp",
   },
-  // Poppy is a partner too, so its card follows AdPlug's; AdPlug's keeps the Suggested slot. Poppy's logo is used under
+  // Poppy is a partner too, so its card follows AdPlug's. Poppy's logo is used under
   // the partnership (src/assets/poppy/README.md).
   {
     id: "poppy",
@@ -271,8 +271,8 @@ export const HOSTED_MCP_APPS = [
 export type HostedApp = (typeof HOSTED_MCP_APPS)[number];
 export type HostedMcpAppId = HostedApp["id"];
 
-/** The partner whose card the Apps page's Suggested section offers. */
-export const PARTNER_APP: HostedApp | undefined = HOSTED_MCP_APPS.find((app) => "partner" in app);
+/** The partners whose cards the Apps page's Suggested section offers, in table order. */
+export const PARTNER_APPS: readonly HostedApp[] = HOSTED_MCP_APPS.filter((app) => "partner" in app);
 
 export type HostedConnections = Readonly<Record<HostedMcpAppId, boolean>>;
 
