@@ -48,7 +48,7 @@ it.each([true, false])("paired capture never uses the renderer's upload or send 
   const thread = { botId: "ada", threadId: "task" };
   const send = vi.fn(async () => approved);
   const cancel = vi.fn();
-  const result = sendPoint(thread, "ask", [capture], pointDelivery(), null, { send, cancel });
+  const result = sendPoint(thread, "ask", [capture], pointDelivery(), null, { scope: "device-a", send, cancel });
   if (approved) await result;
   else await expect(result).rejects.toThrow();
   expect(request).not.toHaveBeenCalled();
@@ -61,7 +61,7 @@ it("revokes a paired draft when the recipient disappears during confirmation", a
   const delivery = pointDelivery();
   const cancel = vi.fn();
   const send = async () => { delivery.abort.abort(); return true; };
-  await expect(sendPoint({ botId: "ada", threadId: "task" }, "ask", [capture], delivery, null, { send, cancel })).rejects.toThrow();
+  await expect(sendPoint({ botId: "ada", threadId: "task" }, "ask", [capture], delivery, null, { scope: "device-a", send, cancel })).rejects.toThrow();
   expect(cancel).toHaveBeenCalledOnce();
   expect(request).not.toHaveBeenCalled();
 });

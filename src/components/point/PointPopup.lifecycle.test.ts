@@ -337,7 +337,7 @@ it("releases a missing screenshot after the bounded wait", async () => {
 
 it("keeps a declined paired capture editable instead of locking it for retry", async () => {
   const confirm = vi.fn(async () => false);
-  bridge.paired = { send: confirm, cancel: vi.fn() };
+  bridge.paired = { scope: "device-a", send: confirm, cancel: vi.fn() };
   calls.answer = path => Promise.resolve(path.startsWith("/api/bots?") ? BOTS : path.endsWith("/tasks") ? { task: { threadId: "paired" } } : {});
   await settle();
   await type("change this");

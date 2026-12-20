@@ -1,3 +1,4 @@
+import { createPointConsent } from "./room-speech-consent.mjs";
 import { createPlaceSwitch } from "./place-switch.mjs";
 import { EventEmitter } from "node:events";
 import assert from "node:assert/strict";
@@ -176,6 +177,50 @@ for (const action of ["upload", "submit"]) {
       },
     });
     await assert.rejects(uploading ? target.upload(new Uint8Array([1]), destination) : target.submit(destination), /destination changed/);
+    assert.equal(cookies.listenerCount("changed"), 0);
+  });
+}
+
+for (const { scenario, switchThread, changeAudience, expectedCalls } of [
+  { scenario: "delivers the confirmed picture once", expectedCalls: 2 },
+  { scenario: "drops the picture if selection changes during confirmation", switchThread: true, expectedCalls: 0 },
+  { scenario: "stops before the second upload when the audience changes", changeAudience: true, expectedCalls: 1 },
+]) {
+  test("signed-in Show and tell " + scenario, async () => {
+    const { options, calls, owner, cookies } = fixture();
+    const { page, botId, threadId } = options;
+    let selected = threadId;
+    const signedIn = await signedInPoint({ ...options, selected: (id, thread) => id === botId && thread === selected });
+    const send = page.session.fetch;
+    page.session.fetch = async (url, init) => {
+      if (init.headers["Content-Type"] === "application/json" && !JSON.parse(init.body).attachments) {
+        return Response.json({ botId, threadId, people: [], name: "Team", audience: (changeAudience && calls.length ? "b" : "a").repeat(64) });
+      }
+      return send(url, init);
+    };
+    let prompts = 0;
+    const gate = createPointConsent({ signedIn, parent: {}, t: key => key, dialog: {
+      async showMessageBox() {
+        prompts++;
+        if (switchThread) selected = "another";
+        return { response: 1 };
+      },
+    } });
+    const pictures = [new Uint8Array([1])];
+    if (changeAudience) pictures.push(new Uint8Array([2]));
+    const draft = { botId, threadId, text: "Look", pictures };
+    assert.equal(await gate.send(page, draft), !switchThread && !changeAudience);
+    assert.equal(prompts, 1);
+    assert.equal(calls.length, expectedCalls);
+    if (changeAudience) assert.equal(calls[0].init.headers["Content-Type"], "image/jpeg");
+    if (!switchThread && !changeAudience) {
+      const upload = new URL(calls[0].url);
+      const message = JSON.parse(calls[1].init.body);
+      assert.equal(upload.pathname, "/api/attachments");
+      assert.deepEqual(message.attachments, [upload.searchParams.get("uploadId")]);
+      assert.equal(message.threadId, threadId);
+    }
+    owner.abort();
     assert.equal(cookies.listenerCount("changed"), 0);
   });
 }
