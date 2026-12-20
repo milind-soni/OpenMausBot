@@ -130,7 +130,9 @@ describe("orphan-skills check", () => {
     expect(readFileSync(join(orphanArchiveRoot("bot-1", data), archivedStray, "SKILL.md"), "utf8")).toContain("name: stray-skill");
 
     expect(report.backup).toBeTruthy();
-    expect(manifest(report.backup!).entries).toHaveLength(2);
+    const backupEntries = manifest(report.backup!).entries;
+    expect(backupEntries).toHaveLength(2);
+    expect(backupEntries.some((entry) => entry.action.includes("target:") && entry.action.includes("outside-user-folder"))).toBe(true);
   });
 
   it("detects and promotes leftover staged recovery folders even when no workspace orphans remain", () => {
@@ -164,5 +166,24 @@ describe("orphan-skills check", () => {
     const archived = readdirSync(orphanArchiveRoot("bot-2", data));
     expect(archived.some((entry) => entry.startsWith("stuck-skill-xyz.staged."))).toBe(true);
     expect(orphanSkillsCheck().check(context(data, { mode: "command" })).status).toBe("ok");
+
+    // If orphan-skills archive target is blocked by a non-directory, doctor reports the promotion failure instead of succeeding silently.
+    const blockedData = dataFolder();
+    const blockedLeftover = join(orphanRecoveryRoot("bot-3", blockedData), "blocked-skill-1");
+    mkdirSync(blockedLeftover, { recursive: true });
+    writeFileSync(join(blockedLeftover, "SKILL.md"), SKILL("blocked-skill"));
+    writeFileSync(join(blockedData, "doctor-backups", "orphan-skills"), "not-a-directory");
+    const failedReport = runDoctor({
+      dataDir: blockedData,
+      version: "9.9.9",
+      mode: "command",
+      fix: true,
+      now: () => NOW,
+      checks: [orphanSkillsCheck()],
+    });
+    expect(failedReport.checks[0]).toMatchObject({
+      status: "failed",
+      summary: expect.stringContaining("bot-3/blocked-skill-1"),
+    });
   });
 });

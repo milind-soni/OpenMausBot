@@ -17,10 +17,12 @@ import {
   archiveOrphanSkillDir,
   listAllOrphanSkillDirs,
   listBotOrphanSkillDirs,
+  listOrphanRecoveryStaging,
   orphanArchiveRoot,
   orphanRecoveryRoot,
   reimportOrphanSkillDir,
   sanitizeOrphanInstallError,
+  sweepOrphanRecoveryStaging,
   verifyIsolatedOrphanDir,
 } from "./skill-orphans.ts";
 import * as skillsModule from "./skills.ts";
@@ -273,6 +275,55 @@ describe("orphaned per-bot skill directories", () => {
     expect(reimported).toMatchObject({ error: expect.stringContaining("pending skill approval") });
     expect(existsSync(join(orphanDir, "SKILL.md"))).toBe(true);
     expect(listSkills(bot)).toEqual([]);
+  });
+
+  it("fails closed on corrupt staged.json, symlinked manifest, symlinked doctor-backups, and cross-sibling entry cap overflow", () => {
+    // 1. Corrupt staged.json fails closed instead of bypassing the pending-approval guard.
+    const stateDir = join(DATA_DIR, "skill-state", bot);
+    mkdirSync(stateDir, { recursive: true });
+    writeFileSync(join(stateDir, "staged.json"), "{not-valid-json");
+    const corruptOrphan = join(workspaceDir(bot), "skills", "corrupt-staged");
+    mkdirSync(corruptOrphan, { recursive: true });
+    writeFileSync(join(corruptOrphan, "SKILL.md"), SKILL("corrupt-staged"));
+    expect(reimportOrphanSkillDir(bot, "corrupt-staged")).toMatchObject({
+      error: expect.stringContaining("could not check pending skill approvals"),
+    });
+    expect(existsSync(join(corruptOrphan, "SKILL.md"))).toBe(true);
+    rmSync(join(stateDir, "staged.json"), { force: true });
+
+    // 2. Multi-subdirectory sibling fan-out exceeding MAX_SCAN_ENTRIES aborts and rolls back.
+    const wideOrphan = join(workspaceDir(bot), "skills", "wide-orphan");
+    mkdirSync(join(wideOrphan, "references", "a"), { recursive: true });
+    mkdirSync(join(wideOrphan, "references", "b"), { recursive: true });
+    writeFileSync(join(wideOrphan, "SKILL.md"), SKILL("wide-orphan"));
+    for (let i = 0; i < 600; i += 1) writeFileSync(join(wideOrphan, "references", "a", `a-${i}.md`), "x");
+    for (let i = 0; i < 500; i += 1) writeFileSync(join(wideOrphan, "references", "b", `b-${i}.md`), "x");
+    expect(reimportOrphanSkillDir(bot, "wide-orphan")).toMatchObject({ error: expect.stringContaining("too many entries") });
+    expect(existsSync(join(wideOrphan, "SKILL.md"))).toBe(true);
+
+    // 3. Symlinked doctor-backups root is never traversed or unlinked by staging helpers.
+    const fakeData = mkdtempSync(join(scratch, "symlink-backups-"));
+    const outsideBackups = mkdtempSync(join(scratch, "outside-backups-"));
+    mkdirSync(join(outsideBackups, "orphan-recovery", "bot-x", "stuck"), { recursive: true });
+    symlinkSync(outsideBackups, join(fakeData, "doctor-backups"), process.platform === "win32" ? "junction" : "dir");
+    expect(listOrphanRecoveryStaging(fakeData)).toEqual([]);
+    expect(sweepOrphanRecoveryStaging(fakeData)).toEqual({ moved: 0, failed: [] });
+    expect(existsSync(join(outsideBackups, "orphan-recovery", "bot-x", "stuck"))).toBe(true);
+
+    // 4. Symlinked legacy skills.json fails closed (never followed).
+    const linkData = mkdtempSync(join(scratch, "symlink-manifest-"));
+    const linkSkills = join(linkData, "workspaces", "bot-link", "skills");
+    mkdirSync(join(linkSkills, "real-one"), { recursive: true });
+    writeFileSync(join(linkSkills, "real-one", "SKILL.md"), SKILL("real-one"));
+    const outsideJson = join(scratch, "empty-manifest.json");
+    writeFileSync(outsideJson, "{}");
+    if (process.platform !== "win32") {
+      symlinkSync(outsideJson, join(linkSkills, "skills.json"));
+      expect(listBotOrphanSkillDirs("bot-link", linkData)).toEqual([]);
+      expect(archiveOrphanSkillDir("bot-link", "real-one", linkData)).toMatchObject({
+        error: expect.stringContaining("could not read skill manifest"),
+      });
+    }
   });
 
   it.skipIf(process.platform === "win32" || process.geteuid?.() === 0)(

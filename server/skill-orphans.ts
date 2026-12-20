@@ -1,7 +1,7 @@
 // Detects and recovers orphaned per-bot skill directories under workspaces/<botId>/skills/<name>
 // that have no matching entry in skill-state/<botId>/skills.json (which otherwise block installs and updates).
 import { randomUUID } from "node:crypto";
-import { lstatSync, mkdirSync, opendirSync, readdirSync, realpathSync, renameSync, rmdirSync, unlinkSync } from "node:fs";
+import { lstatSync, mkdirSync, opendirSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, unlinkSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 
 import type { SkippedSkillFile } from "../shared/skill-import.ts";
@@ -20,6 +20,7 @@ import { installSkill, listStagedSkillWrites, manifestFromFile, type SkillListin
 
 const BOT_ID_PATTERN = /^[\w-]+$/;
 const MAX_SCAN_ENTRIES = 1_000;
+const MAX_TOTAL_INSPECT_ENTRIES = 2_000;
 
 export interface OrphanSkillDir {
   botId: string;
@@ -164,7 +165,9 @@ export interface StagedOrphanRecoveryDir {
 
 /** Lists leftover `doctor-backups/orphan-recovery/<botId>/*` directories without mutating disk. */
 export function listOrphanRecoveryStaging(dataDir: string = DATA_DIR): StagedOrphanRecoveryDir[] {
-  const recoveryBase = join(dataDir, "doctor-backups", "orphan-recovery");
+  const backupsRoot = join(dataDir, "doctor-backups");
+  if (directoryEntryState(backupsRoot) !== "directory") return [];
+  const recoveryBase = join(backupsRoot, "orphan-recovery");
   if (directoryEntryState(recoveryBase) !== "directory") return [];
   const bots = readDirNamesBounded(recoveryBase, MAX_SCAN_ENTRIES);
   if (!bots) return [];
@@ -184,36 +187,79 @@ export function listOrphanRecoveryStaging(dataDir: string = DATA_DIR): StagedOrp
   return staged;
 }
 
+export interface SweepOrphanRecoveryResult {
+  moved: number;
+  failed: string[];
+}
+
 /** Moves any leftover `doctor-backups/orphan-recovery/<botId>/*` directories into the permanent orphan archive. */
-export function sweepOrphanRecoveryStaging(dataDir: string = DATA_DIR): number {
-  const recoveryBase = join(dataDir, "doctor-backups", "orphan-recovery");
-  if (directoryEntryState(recoveryBase) !== "directory") return 0;
+export function sweepOrphanRecoveryStaging(dataDir: string = DATA_DIR): SweepOrphanRecoveryResult {
+  const backupsRoot = join(dataDir, "doctor-backups");
+  if (directoryEntryState(backupsRoot) !== "directory") return { moved: 0, failed: [] };
+  const recoveryBase = join(backupsRoot, "orphan-recovery");
+  if (directoryEntryState(recoveryBase) !== "directory") return { moved: 0, failed: [] };
   const bots = readDirNamesBounded(recoveryBase, MAX_SCAN_ENTRIES);
-  if (!bots) return 0;
+  if (!bots) return { moved: 0, failed: ["orphan-recovery"] };
   let moved = 0;
+  const failed: string[] = [];
   for (const botId of bots.names) {
     if (!BOT_ID_PATTERN.test(botId)) continue;
     const botDir = join(recoveryBase, botId);
     if (directoryEntryState(botDir) !== "directory") continue;
     const entries = readDirNamesBounded(botDir, MAX_SCAN_ENTRIES);
-    if (!entries) continue;
+    if (!entries) {
+      failed.push(`${botId}/*`);
+      continue;
+    }
     for (const entry of entries.names) {
       const full = join(botDir, entry);
       if (directoryEntryState(full) !== "directory") continue;
       if (moveIntoOrphanArchive(full, botId, `${entry}.staged`, dataDir)) moved += 1;
+      else failed.push(`${botId}/${entry}`);
     }
     try { rmdirSync(botDir); } catch {}
   }
   try { rmdirSync(recoveryBase); } catch {}
-  return moved;
+  return { moved, failed };
 }
 
 function manifestFileState(path: string): "missing" | "present" | "error" {
   try {
-    lstatSync(path);
-    return "present";
+    const stat = lstatSync(path);
+    return stat.isFile() && !stat.isSymbolicLink() ? "present" : "error";
   } catch (error) {
     return (error as NodeJS.ErrnoException | null)?.code === "ENOENT" ? "missing" : "error";
+  }
+}
+
+function stagedStoreReadable(path: string): "missing" | "valid" | "error" {
+  const state = manifestFileState(path);
+  if (state !== "present") return state;
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return "error";
+    const writes = (parsed as { writes?: unknown }).writes;
+    if (!writes || typeof writes !== "object" || Array.isArray(writes)) return "error";
+    return "valid";
+  } catch {
+    return "error";
+  }
+}
+
+function pendingCreateState(botId: string, name: string, dataDir: string): "none" | "pending" | "error" {
+  const secureState = stagedStoreReadable(join(dataDir, "skill-state", botId, "staged.json"));
+  if (secureState === "error") return "error";
+  if (secureState === "missing") {
+    const legacyState = stagedStoreReadable(join(skillsRootFor(botId, dataDir), "staged.json"));
+    if (legacyState === "error") return "error";
+    if (legacyState === "missing") return "none";
+  }
+  try {
+    return listStagedSkillWrites(botId).some((entry) => entry.action === "create" && entry.name === name)
+      ? "pending"
+      : "none";
+  } catch {
+    return "error";
   }
 }
 
@@ -264,7 +310,7 @@ function readDirNamesBounded(dir: string, limit: number): { names: string[]; tru
   return { names, truncated };
 }
 
-function inspectOrphanDirectory(dir: string): { hasSkillMd: boolean; fileCount: number } {
+function inspectOrphanDirectory(dir: string, budget: { remaining: number }): { hasSkillMd: boolean; fileCount: number } {
   let hasSkillMd = false;
   try {
     const stat = lstatSync(join(dir, "SKILL.md"));
@@ -276,12 +322,14 @@ function inspectOrphanDirectory(dir: string): { hasSkillMd: boolean; fileCount: 
   let fileCount = 0;
   let visited = 0;
   const walk = (current: string, depth: number) => {
-    if (depth > SKILL_FOLDER_LIMITS.depth || visited >= MAX_SCAN_ENTRIES) return;
-    const listed = readDirNamesBounded(current, MAX_SCAN_ENTRIES - visited);
+    if (depth > SKILL_FOLDER_LIMITS.depth || visited >= MAX_SCAN_ENTRIES || budget.remaining <= 0) return;
+    const limit = Math.min(MAX_SCAN_ENTRIES - visited, budget.remaining);
+    const listed = readDirNamesBounded(current, limit);
     if (!listed) return;
     for (const entry of listed.names) {
-      if (visited >= MAX_SCAN_ENTRIES) return;
+      if (visited >= MAX_SCAN_ENTRIES || budget.remaining <= 0) return;
       visited += 1;
+      budget.remaining -= 1;
       const full = join(current, entry);
       let stat;
       try {
@@ -301,6 +349,34 @@ function inspectOrphanDirectory(dir: string): { hasSkillMd: boolean; fileCount: 
   return { hasSkillMd, fileCount };
 }
 
+function findNamedOrphanSkillDir(botId: string, name: string, dataDir: string): OrphanSkillDir | null | { error: string } {
+  if (!hasRealSkillsAncestors(botId, dataDir)) return null;
+  const skillsRoot = skillsRootFor(botId, dataDir);
+  const manifest = readManifestForOrphanCheck(botId, skillsRoot, dataDir);
+  if (manifest === null) return { error: `could not read skill manifest for "${name}"` };
+  if (Object.prototype.hasOwnProperty.call(manifest, name)) return null;
+  const full = join(skillsRoot, name);
+  let stat;
+  try {
+    stat = lstatSync(full);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException | null)?.code === "ENOENT"
+      ? null
+      : { error: `could not inspect orphaned skill folder "${name}"` };
+  }
+  if (stat.isSymbolicLink() || !stat.isDirectory()) {
+    return { botId, name, path: full, hasSkillMd: false, fileCount: 0, unsafe: true };
+  }
+  let hasSkillMd = false;
+  try {
+    const mdStat = lstatSync(join(full, "SKILL.md"));
+    hasSkillMd = mdStat.isFile() && !mdStat.isSymbolicLink();
+  } catch {
+    hasSkillMd = false;
+  }
+  return { botId, name, path: full, hasSkillMd, fileCount: 0, unsafe: false };
+}
+
 export function listBotOrphanSkillDirs(botId: string, dataDir: string = DATA_DIR): OrphanSkillDir[] {
   if (!hasRealSkillsAncestors(botId, dataDir)) return [];
   const skillsRoot = skillsRootFor(botId, dataDir);
@@ -313,6 +389,7 @@ export function listBotOrphanSkillDirs(botId: string, dataDir: string = DATA_DIR
   const entries = listed.names.sort();
 
   const orphans: OrphanSkillDir[] = [];
+  const budget = { remaining: MAX_TOTAL_INSPECT_ENTRIES };
   for (const name of entries) {
     if (!isSkillName(name)) continue;
     if (Object.prototype.hasOwnProperty.call(manifest, name)) continue;
@@ -327,7 +404,7 @@ export function listBotOrphanSkillDirs(botId: string, dataDir: string = DATA_DIR
       orphans.push({ botId, name, path: full, hasSkillMd: false, fileCount: 0, unsafe: true });
       continue;
     }
-    const { hasSkillMd, fileCount } = inspectOrphanDirectory(full);
+    const { hasSkillMd, fileCount } = inspectOrphanDirectory(full, budget);
     orphans.push({ botId, name, path: full, hasSkillMd, fileCount, unsafe: false });
   }
   return orphans;
@@ -374,7 +451,9 @@ export function archiveOrphanSkillDir(botId: string, name: string, dataDir: stri
   if (!hasRealSkillsAncestors(botId, dataDir)) {
     return { error: `no orphaned skill folder named "${name}"`, notFound: true };
   }
-  const orphan = listBotOrphanSkillDirs(botId, dataDir).find((entry) => entry.name === name);
+  const found = findNamedOrphanSkillDir(botId, name, dataDir);
+  if (found && "error" in found) return { error: found.error };
+  const orphan = found;
   if (!orphan) return { error: `no orphaned skill folder named "${name}"`, notFound: true };
   if (!hasRealSkillsAncestors(botId, dataDir)) {
     return { error: `no orphaned skill folder named "${name}"`, notFound: true };
@@ -425,6 +504,9 @@ function collectOrphanFolderEntries(root: string, skillName: string): { entries:
     }
     const names = listed.names.sort();
     for (const entry of names) {
+      if (total >= MAX_SCAN_ENTRIES) {
+        return `orphaned skill folder "${skillName}" has too many entries to re-import; archive it instead`;
+      }
       total += 1;
       const rel = prefix ? `${prefix}/${entry}` : entry;
       const full = join(dir, entry);
@@ -520,7 +602,9 @@ export function reimportOrphanSkillDir(botId: string, name: string): ReimportOrp
   if (!hasRealSkillsAncestors(botId, DATA_DIR)) {
     return { error: `no orphaned skill folder named "${name}"`, notFound: true };
   }
-  const orphan = listBotOrphanSkillDirs(botId, DATA_DIR).find((entry) => entry.name === name);
+  const found = findNamedOrphanSkillDir(botId, name, DATA_DIR);
+  if (found && "error" in found) return { error: found.error };
+  const orphan = found;
   if (!orphan) return { error: `no orphaned skill folder named "${name}"`, notFound: true };
   if (orphan.unsafe) {
     return { error: `orphaned skill path "${name}" is a symlink or file and cannot be re-imported; archive it instead` };
@@ -528,15 +612,11 @@ export function reimportOrphanSkillDir(botId: string, name: string): ReimportOrp
   if (!orphan.hasSkillMd) {
     return { error: `orphaned skill folder "${name}" has no SKILL.md; archive it instead` };
   }
-  let pendingCreate: boolean;
-  try {
-    pendingCreate = listStagedSkillWrites(botId).some(
-      (entry) => entry.action === "create" && entry.name === name,
-    );
-  } catch {
+  const pendingState = pendingCreateState(botId, name, DATA_DIR);
+  if (pendingState === "error") {
     return { error: `could not check pending skill approvals for "${name}"` };
   }
-  if (pendingCreate) {
+  if (pendingState === "pending") {
     return {
       error: `a pending skill approval for "${name}" already exists; approve or reject it instead of re-importing the folder`,
     };
@@ -623,7 +703,7 @@ export function reimportOrphanSkillDir(botId: string, name: string): ReimportOrp
     return rollbackIsolated(`SKILL.md inside "${name}" declares name "${parsed.name}"; archive the folder or align its name first`);
   }
 
-  // Ensure the non-pruned archive parent is writable before committing the replacement skill.
+  // Ensure the non-pruned archive parent exists as real directories before committing the replacement skill.
   if (!ensureRealDirectoryTree(DATA_DIR, ["doctor-backups", "orphan-skills", botId])) {
     return rollbackIsolated(`could not prepare orphan archive for "${name}"`);
   }

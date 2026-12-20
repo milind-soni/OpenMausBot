@@ -3,7 +3,7 @@
 // learning a skill with the same name. On startup (`mode: "start"`) this check only reports the
 // problem so user files are never silently quarantined or pruned; explicit `doctor --data --fix`
 // (`mode: "command"`) moves real folders/files into the doctor backup and unlinks unsafe symlinks.
-import { lstatSync } from "node:fs";
+import { lstatSync, readlinkSync } from "node:fs";
 
 import {
   hasRealSkillsAncestors,
@@ -71,8 +71,17 @@ export function orphanSkillsCheck(): DoctorCheck {
         }
         try {
           if (stat.isSymbolicLink()) {
+            let linkTarget = "";
+            try {
+              linkTarget = readlinkSync(orphan.path);
+            } catch {
+              linkTarget = "";
+            }
+            const note = linkTarget
+              ? `removed unsafe symlink in skills folder (target: ${linkTarget})`
+              : "removed unsafe symlink in skills folder";
+            backup.note("orphan-skills", note, orphan.path);
             unlinkSymlinkEntry(orphan.path);
-            backup.note("orphan-skills", "removed unsafe symlink in skills folder", orphan.path);
             unlinked += 1;
           } else {
             const archivedTo = moveIntoOrphanArchive(orphan.path, orphan.botId, orphan.name, ctx.dataDir);
@@ -91,13 +100,14 @@ export function orphanSkillsCheck(): DoctorCheck {
         }
       }
       const swept = sweepOrphanRecoveryStaging(ctx.dataDir);
-      if (failed.length > 0) {
-        throw new Error(`could not quarantine ${failed.length} orphaned skill folder${failed.length === 1 ? "" : "s"} (${failed.slice(0, 5).join(", ")})`);
+      const allFailed = [...failed, ...swept.failed];
+      if (allFailed.length > 0) {
+        throw new Error(`could not quarantine ${allFailed.length} orphaned skill folder${allFailed.length === 1 ? "" : "s"} (${allFailed.slice(0, 5).join(", ")})`);
       }
       const parts: string[] = [];
       if (moved) parts.push(`archived ${moved} into doctor-backups/orphan-skills`);
       if (unlinked) parts.push(`removed ${unlinked} unsafe symlink${unlinked === 1 ? "" : "s"}`);
-      if (swept) parts.push(`promoted ${swept} staged recovery folder${swept === 1 ? "" : "s"}`);
+      if (swept.moved) parts.push(`promoted ${swept.moved} staged recovery folder${swept.moved === 1 ? "" : "s"}`);
       if (!parts.length) return "Nothing left to move.";
       const joined = parts.join(" and ");
       return `${joined[0]!.toUpperCase()}${joined.slice(1)}.`;
