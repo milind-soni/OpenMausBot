@@ -40,7 +40,10 @@ concurrency:
 jobs:
   prove:
     name: build, test, pack, install from the tarball
-    runs-on: ubuntu-latest
+    # The same Ubuntu as ci.yml's Linux test shards. On ubuntu-latest (26.04) a Cloud-role e2e fixture starts inside a
+    # real bubblewrap box, which those suites do not pass in yet (see the vitest job in ci.yml), and the Team Cloud case
+    # of server/platform.e2e.test.ts fails there with 403 where the shards pass it.
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -62,13 +65,17 @@ jobs:
           fi
           echo "@mausbot/sdk $version"
       # The SDK's tests are the server's platform tests: they drive a real in-process server through the SDK's source.
+      # Every file under server/platform/ runs, so a platform test added later is included without editing this.
       - run: pnpm install --frozen-lockfile
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
       - name: Test the SDK against the platform server
         run: |
           set -euo pipefail
-          for file in server/platform/host.test.ts server/platform/admin.test.ts server/platform.e2e.test.ts; do
+          shopt -s nullglob
+          files=(server/platform.e2e.test.ts server/platform/*.test.ts)
+          test -f server/platform.e2e.test.ts && test "${#files[@]}" -ge 2 || { echo "::error::the platform tests are missing"; exit 1; }
+          for file in "${files[@]}"; do
             pnpm exec vitest run "$file"
           done
       - name: Build and pack
