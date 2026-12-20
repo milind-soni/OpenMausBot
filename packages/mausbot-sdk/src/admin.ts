@@ -29,6 +29,8 @@ type Request = <T>(path: string, method?: string, data?: object, signal?: AbortS
 export class AdminError extends Error {
   readonly status: number;
   readonly code?: string;
+  /** Set when a refused `provision` could not take back the bot it made: the bot is still on the server, with this reason. */
+  leftBehind?: { botId: string; error: unknown };
   constructor(status: number, message = "MausBot management request failed (" + status + ")", code?: string) {
     super(message);
     this.name = "AdminError";
@@ -37,16 +39,40 @@ export class AdminError extends Error {
   }
 }
 
+/** The server refused an installation for a tenant it does not have yet: the tenants it allows are in use. Tenants already
+ * on the server keep working. `tenant_licence_required`: one tenant is free and more need a licence that allows them;
+ * `tenant_limit`: the licence's tenants are all in use. */
+export class TenantLimitError extends AdminError {
+  readonly code: "tenant_licence_required" | "tenant_limit";
+  readonly limit: number;
+  readonly used: number;
+  constructor(status: number, code: TenantLimitError["code"], limit: number, used: number) {
+    super(status, code === "tenant_licence_required"
+      ? "This server allows one tenant without a licence. To add another tenant, add a licence key that allows more."
+      : "This server's licence allows " + limit + (limit === 1 ? " tenant" : " tenants") + ", and " + used +
+        " already have installations. Remove a tenant's installations or use a licence that allows more tenants.", code);
+    this.name = "TenantLimitError";
+    this.code = code;
+    this.limit = limit;
+    this.used = used;
+  }
+}
+
 const PLATFORM_ROUTE = /\/bot-api\/platform$/;
 const ADMIN_ORIGIN = "this server takes tenant installation calls only on its own machine or on the private admin origin " +
   "named by OMB_PLATFORM_ADMIN_ORIGIN. On the server, run: openmausbot platform (docs/platform-operators.md)";
 
-/** What the server said, as far as it is safe to repeat: a JSON `error` code or one short line, never another body. */
+/** What the server said, as far as it is safe to repeat: a JSON `error` code or one short line, never another body. The body
+ * is read once. */
 async function refusal(response: Response, path: string): Promise<AdminError> {
   const text = await response.text().catch(() => "");
-  let body: { error?: unknown; message?: unknown } = {};
+  let body: { error?: unknown; message?: unknown; limit?: unknown; used?: unknown } = {};
   try { body = JSON.parse(text) ?? {}; } catch { /* not JSON: the status alone */ }
-  const { error, message } = body;
+  const { error, message, limit, used } = body;
+  const count = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
+  if ((error === "tenant_licence_required" || error === "tenant_limit") && count(limit) && count(used)) {
+    return new TenantLimitError(response.status, error, limit, used);
+  }
   const line = (value: unknown) => typeof value === "string" && value.length <= 300 && ![...value].some((c) => c < " ") ? value : undefined;
   const code = typeof error === "string" && /^[a-z][a-z_]{0,63}$/.test(error) ? error : undefined;
   const words = (code: string | undefined, detail: string | undefined) =>
@@ -111,6 +137,15 @@ function placement(computer: Computer) {
     ...(computer === "boat" && { cloudBackend: "box" }) };
 }
 
+/** A refused `provision` whose bot could not be taken back: the refusal, as an AdminError that names the bot left behind. */
+function leftBehind(error: unknown, botId: string, cleanup: unknown): AdminError {
+  const typed = error instanceof AdminError ? error
+    : new AdminError(0, "MausBot management request failed: " + (error instanceof Error ? error.message : String(error)));
+  if (typed !== error) typed.cause = error;
+  typed.leftBehind = { botId, error: cleanup };
+  return typed;
+}
+
 function botAdmin(call: Request) {
   const create = async (input: BotProfile & { id?: string; computer?: Computer }) => {
     if (!input.name?.trim()) throw new TypeError("Bot name required");
@@ -123,11 +158,12 @@ function botAdmin(call: Request) {
   const configure = async (id: string, tenant: string, action: "enable" | "rotate" | "recover") => {
     const result = await call<Partial<IssuedKeys>>(botPath(id) + "/bot-api/platform", "POST", { tenant: part(tenant), action });
     if (result.tenant !== tenant || !result.id || !result.endpoint || !result.key || !result.workerKey || !result.monitorKey) {
-      throw new Error("No new keys issued. Check the installation before rotating.");
+      throw new AdminError(409, "No new keys issued. Check the installation before rotating.", "no_new_keys");
     }
     return result as IssuedKeys;
   };
-  async function install(id: string, tenant: string) {
+  /** `stuck` hears what stopped the Bot API from being switched off again after a refused installation. */
+  async function install(id: string, tenant: string, stuck?: (cleanup: unknown) => void) {
     part(tenant);
     const path = botPath(id) + "/bot-api";
     if (tenant.length > 96) throw new TypeError("Invalid tenant");
@@ -137,24 +173,30 @@ function botAdmin(call: Request) {
     if (!status.canTakeCalls) throw new Error("This bot's AI can't take platform calls. Choose another AI for this bot (Claude, Codex or an API-key AI)");
     // A refused installation leaves the Bot API as it found it, so the call can be made again.
     if (status.enabled) return configure(id, tenant, "enable");
-    await call(path, "POST", { enabled: true });
+    // Only a switch that this call made issues a key: a Bot API someone else switched on meanwhile is left on.
+    const switched = await call<{ key?: string }>(path, "POST", { enabled: true });
     try {
       return await configure(id, tenant, "enable");
     } catch (error) {
-      await call(path, "POST", { enabled: false }).catch(() => undefined);
+      if (switched.key) await call(path, "POST", { enabled: false }).catch((cleanup: unknown) => stuck ? stuck(cleanup) : undefined);
+      else stuck?.(new Error("The Bot API was switched on by someone else meanwhile, so it was left on"));
       throw error;
     }
   }
   return {
-    create, install,
+    create, install: (id: string, tenant: string) => install(id, tenant),
     /** Creates the bot and installs it for the tenant, or, when the installation is refused, removes the bot again. */
     async provision(input: BotProfile & { id: string; tenant: string }) {
       if (!input.id || !/^[\w-]{8,128}$/.test(input.id) || !/^[\w-]{1,96}$/.test(part(input.tenant))) throw new TypeError("Invalid bot or tenant ID");
       const bot = await create({ ...input, computer: "off" });
+      let stuck: { error: unknown } | undefined;
       try {
-        return { bot, installation: await install(bot.id, input.tenant) };
+        return { bot, installation: await install(bot.id, input.tenant, (error) => { stuck = { error }; }) };
       } catch (error) {
-        await call(botPath(bot.id), "DELETE").catch(() => undefined);
+        // The bot made for the refused installation goes again, but only once its API is off, so a bot someone else
+        // installed meanwhile is never deleted. When that cannot be done, the error says which bot is left and why.
+        if (!stuck) await call(botPath(bot.id), "DELETE").catch((cleanup: unknown) => { stuck = { error: cleanup }; });
+        if (stuck) throw leftBehind(error, bot.id, stuck.error);
         throw error;
       }
     },
