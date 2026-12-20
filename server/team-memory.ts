@@ -5,7 +5,7 @@ import { z } from "zod";
 import { redactSecretsInText } from "./redact.ts";
 import { tooLongRefusal } from "./too-long.ts";
 import { USER_ERROR, type UserErrorKey } from "./user-errors.ts";
-import { recallTerms } from "./message-db.ts";
+import { recallTerms, recallWords } from "./message-db.ts";
 import { canonicalJson } from "../shared/package-format.ts";
 
 import { writeFileAtomic } from "./atomic.ts";
@@ -348,8 +348,8 @@ export class TeamMemory {
   search(section: string | null | undefined, query: string, limit = 12, range?: { since?: number; until?: number }): TeamMemoryEntry[] {
     const terms = [...new Set(recallTerms(query))];
     const matches = (entry: TeamMemoryEntry) => {
-      const words = new Set(recallTerms([entry.name, entry.detail, entry.key, ...entry.aliases].join(" ")));
-      return terms.every(term => words.has(term));
+      const { words, bigrams } = recallWords([entry.name, entry.detail, entry.key, ...entry.aliases].join(" "));
+      return terms.every(term => words.includes(term) || bigrams.includes(term));
     };
     return this.entries(section).filter(entry => entry.status === "accepted"
       && (range?.since === undefined || entry.updatedAt >= range.since)
