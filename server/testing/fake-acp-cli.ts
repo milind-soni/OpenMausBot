@@ -576,8 +576,15 @@ if (argv[0] === "models" || argv.includes("--list-models")) {
 
 // ACP names the session in every update and request: the one whose request this answers, or the live one.
 const answering = new AsyncLocalStorage<string>();
+const SESSION_METHODS = new Set([
+  "session/update",
+  "session/request_permission",
+  "elicitation/create",
+  "session/elicitation",
+  "_session/elicitation",
+]);
 const out = (obj: any) => {
-  if ((obj?.method === "session/update" || obj?.method === "session/request_permission") && obj.params && obj.params.sessionId === undefined) {
+  if (SESSION_METHODS.has(obj?.method) && obj.params && obj.params.sessionId === undefined) {
     obj = { ...obj, params: { sessionId: answering.getStore() ?? liveSession ?? "fake-acp-session", ...obj.params } };
   }
   process.stdout.write(JSON.stringify(obj) + "\n");
@@ -2294,7 +2301,10 @@ function handle(msg: any) {
           setTimeout(ask, 300);
           return;
         }
+        hangingPromptId = msg.id;
         onAskQuestionAnswered = () => {
+          if (hangingPromptId === null) return;
+          hangingPromptId = null;
           out({ jsonrpc: "2.0", method: "session/update", params: { update: { sessionUpdate: "agent_message_chunk", content: { text: "answered the question" } } } });
           complete();
         };

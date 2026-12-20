@@ -1,21 +1,40 @@
-// A flat MCP elicitation schema (the spec's string, number, integer, boolean and enum fields) as the fields a
-// question card collects, and a card's answer read back into the schema's own types.
-import { MAX_QUESTIONS, QUESTION_DISMISS_MESSAGE, questionAnswersByQuestion, type AskQuestion } from "../../shared/ask-question.ts";
+// A flat MCP elicitation schema (the spec's string, number, integer, boolean, enum, titled oneOf/anyOf and
+// multi-select array fields) as the fields a question card collects, and a card's answer read back into the
+// schema's own types.
+// Titled choice disambiguation and array multi-select parsing adapted from pingdotgg/t3code@6764796ffcc
+// packages/provider-acp/src/server/elicitationForm.ts, MIT License, Copyright (c) 2026 T3 Tools Inc.
+// (full text in third_party/t3-code/LICENSE); modified: plain TypeScript with OpenMausBot AskQuestion and limits.
+import {
+  MAX_QUESTIONS,
+  pickedOptionLabels,
+  QUESTION_DISMISS_MESSAGE,
+  questionAnswersByQuestion,
+  type AskQuestion,
+  type AskQuestionOption,
+} from "../../shared/ask-question.ts";
 import type { RuntimeEvent } from "../../shared/runtime-events.ts";
 import type { RequestOutcome } from "../contracts.ts";
 import type { CodexAsk } from "./codex-questions.ts";
 
 /** Anything that names a credential stays declined: an elicitation is not a field to type a secret into. */
-const SECRET_FIELD = /token|secret|password|passwd|passphrase|credential|api[-_]?key|private[-_]?key|access[-_]?key/i;
-const UNSAFE_FIELD = new Set(["__proto__", "constructor", "prototype"]);
+export const SECRET_FIELD = /token|secret|password|passwd|passphrase|credential|api[-_]?key|private[-_]?key|access[-_]?key/i;
+export const UNSAFE_FIELD = new Set(["__proto__", "constructor", "prototype"]);
 const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
+const plainRecord = (value: unknown): Record<string, unknown> | null =>
+  value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+
+export function isSecretElicitationField(name: string, field: Record<string, unknown>): boolean {
+  return SECRET_FIELD.test(name) || field.writeOnly === true || SECRET_FIELD.test(text(field.format));
+}
 
 /** One schema field and the question that collects it. */
 export interface ElicitationField {
   name: string;
-  kind: "string" | "number" | "integer" | "boolean";
-  /** The values a string field accepts, when it is an enum. */
+  kind: "string" | "number" | "integer" | "boolean" | "array";
+  /** The values a string or array field accepts, when it is a plain enum. */
   choices?: readonly string[];
+  /** Maps displayed option label to schema `const` value for titled `oneOf` / `anyOf` choices. */
+  choiceValues?: ReadonlyMap<string, string>;
   /** The JSON Schema bounds the answer must stay inside before it is sent as accepted. */
   limits?: ElicitationLimits;
   ask: AskQuestion;
@@ -27,6 +46,8 @@ export interface ElicitationLimits {
   minLength?: number;
   maxLength?: number;
   pattern?: string;
+  minItems?: number;
+  maxItems?: number;
 }
 
 /** A pattern the card may run synchronously: flat atoms, at most one unbounded quantifier, no nesting or alternation. */
@@ -37,7 +58,7 @@ function safePattern(pattern: string): boolean {
 }
 
 /** A constraint the schema states but a card cannot enforce is not guessed around: the form is declined. */
-function fieldLimits(field: Record<string, unknown>): ElicitationLimits | null {
+export function fieldLimits(field: Record<string, unknown>): ElicitationLimits | null {
   const limits: ElicitationLimits = {};
   for (const key of ["minimum", "maximum"] as const) {
     const raw = field[key];
@@ -45,7 +66,7 @@ function fieldLimits(field: Record<string, unknown>): ElicitationLimits | null {
     if (typeof raw !== "number" || !Number.isFinite(raw)) return null;
     limits[key] = raw;
   }
-  for (const key of ["minLength", "maxLength"] as const) {
+  for (const key of ["minLength", "maxLength", "minItems", "maxItems"] as const) {
     const raw = field[key];
     if (raw === undefined) continue;
     if (typeof raw !== "number" || !Number.isInteger(raw) || raw < 0) return null;
@@ -59,36 +80,106 @@ function fieldLimits(field: Record<string, unknown>): ElicitationLimits | null {
   return limits;
 }
 
+function plainEnumChoices(entries: unknown): string[] | null {
+  if (!Array.isArray(entries) || !entries.length) return null;
+  const choices = entries.filter((value): value is string => typeof value === "string");
+  if (choices.length !== entries.length) return null;
+  // The card hands back a trimmed label, so blank or colliding trimmed choices cannot be told apart.
+  if (choices.some((choice) => !choice.trim())) return null;
+  if (new Set(choices.map((choice) => choice.trim())).size !== choices.length) return null;
+  return choices;
+}
+
+function titledChoiceOptions(
+  entries: unknown,
+): { options: AskQuestionOption[]; choiceValues: Map<string, string> } | null {
+  if (!Array.isArray(entries) || !entries.length) return null;
+  const raw: Array<{ constValue: string; label: string; description?: string }> = [];
+  const seenConst = new Set<string>();
+  for (const entry of entries) {
+    const record = plainRecord(entry);
+    if (!record || typeof record.const !== "string") return null;
+    if (record.title !== undefined && typeof record.title !== "string") return null;
+    if (record.description !== undefined && typeof record.description !== "string") return null;
+    if (seenConst.has(record.const)) return null;
+    seenConst.add(record.const);
+    const label = text(record.title) || text(record.const) || JSON.stringify(record.const);
+    const description = text(record.description) || undefined;
+    raw.push({ constValue: record.const, label, ...(description ? { description } : {}) });
+  }
+  const counts = new Map<string, number>();
+  for (const item of raw) counts.set(item.label, (counts.get(item.label) ?? 0) + 1);
+  let resolved = raw.map((item) => {
+    const label = counts.get(item.label) === 1 ? item.label : JSON.stringify(item.constValue);
+    return { ...item, label };
+  });
+  if (new Set(resolved.map((item) => item.label)).size !== resolved.length) {
+    resolved = raw.map((item) => ({ ...item, label: JSON.stringify(item.constValue) }));
+  }
+  if (new Set(resolved.map((item) => item.label)).size !== resolved.length) return null;
+  const choiceValues = new Map<string, string>();
+  const options: AskQuestionOption[] = [];
+  for (const item of resolved) {
+    if (!item.label.trim()) return null;
+    choiceValues.set(item.label, item.constValue);
+    options.push(
+      item.description && item.description !== item.label
+        ? { label: item.label, description: item.description }
+        : { label: item.label },
+    );
+  }
+  return { options, choiceValues };
+}
+
+function arrayItemsOptions(
+  rawItems: unknown,
+): { options: AskQuestionOption[]; choices?: string[]; choiceValues?: Map<string, string> } | null {
+  const items = plainRecord(rawItems);
+  if (!items || items.allOf || items.$ref || items.properties || items.items) return null;
+  const hasEnum = items.enum !== undefined && items.enum !== null;
+  const hasOneOf = items.oneOf !== undefined && items.oneOf !== null;
+  const hasAnyOf = items.anyOf !== undefined && items.anyOf !== null;
+  if (Number(hasEnum) + Number(hasOneOf) + Number(hasAnyOf) !== 1) return null;
+  if (hasEnum) {
+    if (items.type !== "string") return null;
+    const choices = plainEnumChoices(items.enum);
+    return choices ? { options: choices.map((label) => ({ label: label.trim() })), choices } : null;
+  }
+  if (items.type !== undefined && items.type !== "string") return null;
+  const titled = titledChoiceOptions(hasAnyOf ? items.anyOf : items.oneOf);
+  return titled ? { options: titled.options, choiceValues: titled.choiceValues } : null;
+}
+
 /**
  * The flat schema as questions, or null when it is outside what a card can collect: nested shapes, types the spec
  * does not allow, a credential, too many fields, a required name with no property, two fields the card cannot tell
  * apart, or a constraint the card cannot enforce.
  */
 export function elicitationForm(schema: unknown): ElicitationField[] | null {
-  const requested = schema && typeof schema === "object" && !Array.isArray(schema) ? schema as Record<string, unknown> : null;
-  const properties = requested?.properties;
-  if (!properties || typeof properties !== "object" || Array.isArray(properties)) return null;
-  const entries = Object.entries(properties as Record<string, unknown>);
+  const requested = plainRecord(schema);
+  const properties = plainRecord(requested?.properties);
+  if (!properties) return null;
+  const entries = Object.entries(properties);
   if (!entries.length || entries.length > MAX_QUESTIONS) return null;
-  const required: string[] = Array.isArray(requested.required)
+  const required: string[] = Array.isArray(requested?.required)
     ? requested.required.filter((name: unknown): name is string => typeof name === "string")
     : [];
   if (required.some((name) => !Object.hasOwn(properties, name))) return null;
   const fields: ElicitationField[] = [];
   for (const [name, raw] of entries) {
-    if (!name.trim() || UNSAFE_FIELD.has(name) || SECRET_FIELD.test(name)) return null;
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-    const field = raw as Record<string, unknown>;
-    // Nested shapes are outside the spec: keep declining them rather than guess a widget.
-    if (field.oneOf || field.anyOf || field.allOf || field.$ref || field.properties || field.items) return null;
+    if (!name.trim() || UNSAFE_FIELD.has(name)) return null;
+    const field = plainRecord(raw);
+    if (!field) return null;
+    if (field.allOf || field.$ref || field.properties) return null;
     // JSON Schema marks secrets two ways the name alone does not always show.
-    if (field.writeOnly === true || SECRET_FIELD.test(text(field.format))) return null;
+    if (isSecretElicitationField(name, field)) return null;
     const limits = fieldLimits(field);
     if (!limits) return null;
     const description = text(field.description);
+    const labelName = name.trim();
     const header = text(field.title).slice(0, 120);
     const base = {
-      question: description ? `${name}: ${description}` : name,
+      question: description ? `${labelName}: ${description}` : labelName,
       ...(header ? { header } : {}),
       ...(required.includes(name) ? {} : { optional: true }),
     };
@@ -99,18 +190,51 @@ export function elicitationForm(schema: unknown): ElicitationField[] | null {
       custom: false,
     });
     const limitsOf = Object.keys(limits).length ? { limits } : {};
+    const hasEnum = field.enum !== undefined && field.enum !== null;
+    const hasOneOf = field.oneOf !== undefined && field.oneOf !== null;
+    const hasAnyOf = field.anyOf !== undefined && field.anyOf !== null;
+    const hasItems = field.items !== undefined && field.items !== null;
+    const hasArrayBounds = limits.minItems !== undefined || limits.maxItems !== undefined;
     if (field.type === "boolean") {
+      if (hasEnum || hasOneOf || hasAnyOf || hasItems || hasArrayBounds) return null;
       fields.push({ name, kind: "boolean", choices: ["true", "false"], ...limitsOf, ask: options(["true", "false"]) });
     } else if (field.type === "number" || field.type === "integer") {
+      if (hasEnum || hasOneOf || hasAnyOf || hasItems || hasArrayBounds) return null;
       fields.push({ name, kind: field.type, ...limitsOf, ask: { ...base, options: [] } });
-    } else if (field.type === "string" && Array.isArray(field.enum)) {
-      const choices = field.enum.filter((value): value is string => typeof value === "string");
-      if (!choices.length || choices.length !== field.enum.length) return null;
-      // The card hands back a trimmed label, so choices that trim to the same text cannot be told apart.
-      if (new Set(choices.map((choice) => choice.trim())).size !== choices.length) return null;
-      fields.push({ name, kind: "string", choices, ...limitsOf, ask: options(choices) });
     } else if (field.type === "string") {
-      fields.push({ name, kind: "string", ...limitsOf, ask: { ...base, options: [] } });
+      if (hasItems || hasArrayBounds || Number(hasEnum) + Number(hasOneOf) + Number(hasAnyOf) > 1) return null;
+      if (hasEnum) {
+        const choices = plainEnumChoices(field.enum);
+        if (!choices) return null;
+        fields.push({ name, kind: "string", choices, ...limitsOf, ask: options(choices.map((choice) => choice.trim())) });
+      } else if (hasOneOf || hasAnyOf) {
+        const titled = titledChoiceOptions(hasOneOf ? field.oneOf : field.anyOf);
+        if (!titled) return null;
+        fields.push({
+          name,
+          kind: "string",
+          choiceValues: titled.choiceValues,
+          ...limitsOf,
+          ask: { ...base, options: titled.options, custom: false },
+        });
+      } else {
+        fields.push({ name, kind: "string", ...limitsOf, ask: { ...base, options: [] } });
+      }
+    } else if (field.type === "array") {
+      if (hasEnum || hasOneOf || hasAnyOf) return null;
+      const items = arrayItemsOptions(field.items);
+      if (!items) return null;
+      const minItems = limits.minItems ?? 0;
+      const maxItems = limits.maxItems ?? Infinity;
+      if (maxItems === 0 || minItems > maxItems || minItems > items.options.length) return null;
+      fields.push({
+        name,
+        kind: "array",
+        ...(items.choices ? { choices: items.choices } : {}),
+        ...(items.choiceValues ? { choiceValues: items.choiceValues } : {}),
+        ...limitsOf,
+        ask: { ...base, multiSelect: true, options: items.options, custom: false },
+      });
     } else {
       return null;
     }
@@ -120,24 +244,39 @@ export function elicitationForm(schema: unknown): ElicitationField[] | null {
   return fields;
 }
 
-function plainValue(field: ElicitationField, answer: string): string | number | boolean | undefined {
+function plainValue(field: ElicitationField, answer: string): string | number | boolean | string[] | undefined {
   if (field.kind === "boolean") return answer === "true" ? true : answer === "false" ? false : undefined;
   if (field.kind === "string") {
+    if (field.choiceValues) return field.choiceValues.get(answer);
     if (!field.choices) return answer;
     // The card hands back a trimmed label; the schema wants its own exact value, and only when one matches.
     const matches = field.choices.filter((choice) => choice.trim() === answer);
     return matches.length === 1 ? matches[0] : undefined;
+  }
+  if (field.kind === "array") {
+    const picked = pickedOptionLabels(answer, field.ask);
+    if (picked.other) return undefined;
+    const selected: string[] = [];
+    for (const label of picked.labels) {
+      let resolved: string | undefined;
+      if (field.choiceValues) {
+        resolved = field.choiceValues.get(label);
+      } else if (field.choices) {
+        const matches = field.choices.filter((choice) => choice.trim() === label);
+        resolved = matches.length === 1 ? matches[0] : undefined;
+      }
+      if (resolved === undefined) return undefined;
+      if (!selected.includes(resolved)) selected.push(resolved);
+    }
+    return selected.length > 0 ? selected : undefined;
   }
   const value = Number(answer);
   if (!Number.isFinite(value)) return undefined;
   return field.kind === "integer" && !Number.isInteger(value) ? undefined : value;
 }
 
-function withinLimits(field: ElicitationField, value: string | number | boolean): boolean {
-  const limits = field.limits;
+export function withinStringLimits(limits: ElicitationLimits | undefined, value: string): boolean {
   if (!limits) return true;
-  if (typeof value === "number") return (limits.minimum === undefined || value >= limits.minimum) && (limits.maximum === undefined || value <= limits.maximum);
-  if (typeof value !== "string") return true;
   // JSON Schema counts Unicode code points, not UTF-16 code units.
   const length = [...value].length;
   return (limits.minLength === undefined || length >= limits.minLength) &&
@@ -145,8 +284,20 @@ function withinLimits(field: ElicitationField, value: string | number | boolean)
     (limits.pattern === undefined || new RegExp(limits.pattern).test(value));
 }
 
+function withinLimits(field: ElicitationField, value: string | number | boolean | string[]): boolean {
+  const limits = field.limits;
+  if (!limits) return true;
+  if (Array.isArray(value)) {
+    return (limits.minItems === undefined || value.length >= limits.minItems) &&
+      (limits.maxItems === undefined || value.length <= limits.maxItems);
+  }
+  if (typeof value === "number") return (limits.minimum === undefined || value >= limits.minimum) && (limits.maximum === undefined || value <= limits.maximum);
+  if (typeof value !== "string") return true;
+  return withinStringLimits(limits, value);
+}
+
 /** The schema's value for one answer; undefined when it does not fit the field's type. */
-function valueOf(field: ElicitationField, answer: string): string | number | boolean | undefined {
+function valueOf(field: ElicitationField, answer: string): string | number | boolean | string[] | undefined {
   const value = plainValue(field, answer);
   return value === undefined || !withinLimits(field, value) ? undefined : value;
 }
