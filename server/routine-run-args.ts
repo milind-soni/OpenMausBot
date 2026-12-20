@@ -34,16 +34,27 @@ export function clearScriptArgs(run: ScriptArgsFields): void {
   delete run.scriptArgsProvided; delete run.scriptArgs; delete run.scriptArgsStarted; delete run.scriptArgsDefinition;
 }
 
-/** The run of this routine that still carries args of its own: its script has not ended, so its scheduled tick waits. */
-export function argsRunOf(runs: readonly RoutineRun[], routineId: string): RoutineRun | undefined {
-  return runs.find((run) => run.routineId === routineId && run.scriptArgsProvided === true && run.status === "queued");
+/** The runs that wait to start with args of their own, kept here rather than on the row: the args are cleared while
+ * such a run is still queued, and its routine's scheduled tick must keep waiting for it. */
+const argsRuns = new Set<string>();
+
+export function holdArgsRun(runId: string): void { argsRuns.add(runId); }
+
+/** Whether this routine still has a run of its own args waiting to start, so its scheduled tick waits for it. */
+export function argsRunHeld(runs: readonly RoutineRun[], routineId: string): boolean {
+  for (const id of argsRuns) {
+    const run = runs.find((candidate) => candidate.id === id);
+    if (!run || run.status !== "queued") { argsRuns.delete(id); continue; }
+    if (run.routineId === routineId) return true;
+  }
+  return false;
 }
 
 /** The args a Run now's body asks for; `provided` is false for a body that names none. */
 export function runArgsOf(body: unknown): { ok: true; provided: boolean; value?: RoutineScriptJson } | { ok: false; error: string } {
   if (!body || typeof body !== "object" || Array.isArray(body)) return { ok: false, error: BODY };
   const other = Object.keys(body).find((key) => key !== "args");
-  if (other) return { ok: false, error: `${BODY} It had ${other}.` };
+  if (other !== undefined) return { ok: false, error: `${BODY} It had ${other}.` };
   const args = (body as { args?: unknown }).args;
   if (!Object.hasOwn(body, "args") || args === undefined) return { ok: true, provided: false };
   const within = jsonWithin(args, SCRIPT_ARGS_BYTES, "Run args");

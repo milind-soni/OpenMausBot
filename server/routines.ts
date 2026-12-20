@@ -42,7 +42,7 @@ import { applyCheckResult, codedLine, keptRunOutput, nothingNewLine, routineLine
 import { checkHold, CHECK_BOOT_HOLD_MS, codeFirst, type CheckHold } from "./routine-check-pacing.ts";
 import type { RoutineScriptInput } from "./routine-script.ts";
 import type { RoutineCheckResult, RoutineChecks } from "./routine-check-types.ts";
-import { lastTick, scriptLostRun, scriptIdentity, scriptRanFor, scriptResultKept } from "./routine-script-runs.ts"; import { argsRunOf, assertArgsRun, clearScriptArgs, spentScriptArgs, startScriptArgs, type ScriptArgsFields } from "./routine-run-args.ts";
+import { lastTick, scriptLostRun, scriptIdentity, scriptRanFor, scriptResultKept } from "./routine-script-runs.ts"; import { argsRunHeld, assertArgsRun, clearScriptArgs, holdArgsRun, spentScriptArgs, startScriptArgs, type ScriptArgsFields } from "./routine-run-args.ts";
 import { routineRequestOwnerKey, type RoutineRequestCommit, type RoutineRequestCommitFor, type RoutineRequestOwner, type RoutineRequestReceipt } from "./routine-request-receipt.ts";
 import { allocateRun, applyResultsInput, clearQueuedLent, resolveRoutineResultsThread, routineRunDefinition, type ResultsThreadAllocation } from "./routine-run-definition.ts";
 
@@ -716,7 +716,7 @@ export class RoutineManager {
     this.commitMutation(() => {
       run = this.newRun(routine, this.now(), true, allocations, request?.threadId ?? routine.sourceThreadId); for (const botId of routineBots(routine).slice(1)) others.push(this.newRun(routine, this.now(), true, allocations, undefined, botId));
       if (request) run.sourceThreadId = request.threadId;
-      if (request) this.rememberRoutineRequest(request, run.id, this.now()); if (args !== undefined) Object.assign(run, { scriptArgsProvided: true as const, scriptArgs: args, scriptArgsDefinition: scriptIdentity(routine) });
+      if (request) this.rememberRoutineRequest(request, run.id, this.now()); if (args !== undefined) { Object.assign(run, { scriptArgsProvided: true as const, scriptArgs: args, scriptArgsDefinition: scriptIdentity(routine) }); holdArgsRun(run.id); }
     }, () => this.discardResultsThreads(allocations));
     if (routine.resultsThreadId !== previousDestination) this.emitRoutine(routine);
     for (const one of [run, ...others]) this.emitRun(one);
@@ -1011,7 +1011,7 @@ export class RoutineManager {
         const stale = this.runs.filter((run) => run.routineId === routine.id && supersededBy(routine.nextRunAt!, run, this.options.handedOffWorkLive));
         for (const run of stale) await this.cancelRun(run.id, ROUTINE_SUPERSEDED);
       }
-      const dueRoutines = this.routines.filter((routine) => isDue(routine) && !argsRunOf(this.runs, routine.id));
+      const dueRoutines = this.routines.filter((routine) => isDue(routine) && !argsRunHeld(this.runs, routine.id));
       const scheduledRuns: RoutineRun[] = [], countedSkips: RoutineRun[] = []; let lateStarts = 0;
       const allocations: ResultsThreadAllocation[] = [], checks: Array<{ id: string; hold?: CheckHold }> = [];
       openSaves();
