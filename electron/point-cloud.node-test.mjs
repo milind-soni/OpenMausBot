@@ -132,6 +132,7 @@ test("sliding cookie renewal keeps the helper, but a different sign-in drops it 
   const count = h.calls.length;
   h.cookies.emit("changed", {}, h.cookie, "overwrite", true);
   h.cookies.emit("changed", {}, { ...h.cookie, expirationDate: 123 }, "explicit", false);
+  h.cookies.emit("changed", {}, { ...h.cookie, domain: "example.test", hostOnly: true }, "explicit", true);
   assert.equal(h.calls.length, count);
   assert.equal(point.available(), true);
   h.session = { ...session, cloudGuest: true };

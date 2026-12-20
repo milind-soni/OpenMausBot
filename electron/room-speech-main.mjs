@@ -1,27 +1,18 @@
-import { createHash } from "node:crypto";
+import { signInChanged, snapshotSignIns } from "./place-sign-in.mjs";
 import { confirmRoomSpeech } from "./room-speech-consent.mjs";
 import { createRoomSpeechSession } from "./room-speech-session.mjs";
 
-const fingerprint = cookie => createHash("sha256").update(cookie.value).digest("hex");
-
 async function watchSignIn(record, origin) {
   const { cookies } = record.page.session;
-  const hostname = new URL(origin).hostname;
-  const sessions = new Map();
+  let sessions;
   function changed(_event, cookie, cause, removed) {
-    if (!cookie.name.startsWith("omb_session_")) return;
-    const domain = cookie.domain?.replace(/^\./, "");
-    if (domain && !("." + hostname).endsWith("." + domain)) return;
-    // Chromium reports renewal as removal followed by insertion of the same value.
-    if (removed ? cause === "overwrite" : sessions.get(cookie.name) === fingerprint(cookie)) return;
+    if (!signInChanged(origin, sessions, cookie, cause, removed)) return;
     record.session.stop();
     record.revoked = true;
   }
   cookies.on("changed", changed);
   record.unwatch = () => cookies.off("changed", changed);
-  for (const cookie of await cookies.get({ url: origin })) {
-    if (cookie.name.startsWith("omb_session_")) sessions.set(cookie.name, fingerprint(cookie));
-  }
+  sessions = snapshotSignIns(await cookies.get({ url: origin }));
   return sessions.size > 0 && !record.revoked;
 }
 

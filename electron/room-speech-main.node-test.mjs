@@ -137,6 +137,7 @@ test("a change of HTTPS sign-in ends listening, renewal and other servers do not
   cookies.emit("changed", {}, signIn, "overwrite", true);
   cookies.emit("changed", {}, signIn, "explicit", false);
   cookies.emit("changed", {}, { ...signIn, domain: "other.invalid" }, "explicit", true);
+  cookies.emit("changed", {}, { ...signIn, domain: "example.invalid", hostOnly: true }, "explicit", true);
   assert.equal(controls.stopped, undefined);
   cookies.emit("changed", {}, { ...signIn, value: "second" }, "explicit", false);
   assert.equal(controls.destroyed, true);
@@ -180,4 +181,16 @@ test("sign-out while reading the initial sign-in cancels the call", async () => 
   assert.equal(await invoke("begin"), false);
   assert.equal(traffic.length, 0);
   assert.equal(cookies.listenerCount("changed"), 0);
+});
+
+test("a domain sign-in shared with the selected host still ends the call on removal", async () => {
+  const { invoke, event, controls } = fixture();
+  const shared = { ...signIn, domain: ".example.invalid", hostOnly: false };
+  event.sender.session.cookies.get = async () => [shared, { ...signIn, value: "host-only" }];
+  assert.equal(await invoke("begin"), true);
+  assert.equal(await invoke("listen"), true);
+  event.sender.session.cookies.emit("changed", {}, shared, "explicit", false);
+  assert.equal(controls.stopped, undefined);
+  event.sender.session.cookies.emit("changed", {}, shared, "explicit", true);
+  assert.equal(controls.stopped, controls.owner);
 });

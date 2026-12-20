@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { signInChanged, snapshotSignIns } from "./place-sign-in.mjs";
 import { cloudPageSenderAllowed } from "./cloud-home.mjs";
 import { POINT_AND_ASK_UNAVAILABLE } from "./point-main.mjs";
 
@@ -24,9 +24,6 @@ function destination({ account, active, page, paired }, remote, away) {
   } catch {}
   return null;
 }
-
-// The server renews the same cookie on every request. Only a change of identity invalidates the open panel.
-const fingerprint = cookie => createHash("sha256").update(cookie.value).digest("hex");
 
 function same(a, b) {
   return a === b || Boolean(a && b && a.paired === b.paired && a.connection === b.connection && a.local === b.local && a.owner === b.owner && a.origin === b.origin && a.frame === b.frame && a.page === b.page);
@@ -87,7 +84,7 @@ export function createPointPlaces({ here, remote, away, origin, request, cloudFe
       }
       const signedIn = await cookies.get({ url: target.origin });
       if (!available()) return;
-      run.signIns = new Map(signedIn.filter(c => c.name.startsWith("omb_session_")).map(c => [c.name, fingerprint(c)]));
+      run.signIns = snapshotSignIns(signedIn);
       if (!await owner()) return;
       const config = await fetchJson("/api/config");
       if (!available() || typeof config?.features?.pointAndAsk !== "boolean") return;
@@ -125,10 +122,7 @@ export function createPointPlaces({ here, remote, away, origin, request, cloudFe
   function changed(_event, cookie, cause, removed) {
     if (current?.target.paired) return;
     const origin = current?.target.origin;
-    if (!origin || !cookie?.name?.startsWith("omb_session_")) return;
-    const domain = cookie.domain?.replace(/^\./, "");
-    if (domain && !("." + new URL(origin).hostname).endsWith("." + domain)) return;
-    if (removed ? cause === "overwrite" : current.signIns?.get(cookie.name) === fingerprint(cookie)) return;
+    if (!origin || !signInChanged(origin, current.signIns, cookie, cause, removed)) return;
     retire();
     void sync();
   }
