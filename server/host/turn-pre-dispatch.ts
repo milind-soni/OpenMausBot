@@ -21,14 +21,15 @@ export async function prepareCheckpointAndBrowser<Browser>(input: {
   checkpoint?: () => Promise<string | null>;
   browser?: () => Promise<Browser | null>;
   /** Run as soon as this turn's checkpoint settles, while the browser may still be preparing: what the checkpoint
-   * overlaps is read then, since a sibling turn can finish before both jobs have. */
+   * overlaps is read then, since a sibling turn can finish before both jobs have. A turn whose claim is already gone
+   * reads nothing: it will not dispatch, so it must not mark a sibling's checkpoint shared. */
   checkpointSettled?(): void;
   claimIsCurrent(): boolean;
   releaseCheckpoint(): void;
 }): Promise<{ before: string | null; browser: Browser | null } | null> {
   const pendingCheckpoint = input.checkpoint?.() ?? Promise.resolve(null);
   const pendingBrowser = input.browser?.() ?? Promise.resolve(null);
-  if (input.checkpointSettled) void pendingCheckpoint.then(() => input.checkpointSettled?.(), () => {});
+  if (input.checkpointSettled) void pendingCheckpoint.then(() => { if (input.claimIsCurrent()) input.checkpointSettled?.(); }, () => {});
   const [checkpoint, browser] = await Promise.allSettled([pendingCheckpoint, pendingBrowser]);
   if (!input.claimIsCurrent()) {
     if (checkpoint.status === "fulfilled" && checkpoint.value) input.releaseCheckpoint();

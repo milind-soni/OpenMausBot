@@ -98,6 +98,26 @@ describe("pre-dispatch mounts", () => {
     await expect(preparing).resolves.toEqual({ before: "before", browser: "ready" });
   });
 
+  it("reads nothing when the turn was cancelled before its checkpoint settled", async () => {
+    const checkpoint = deferred<string>();
+    const browser = deferred<string>();
+    const seen: string[] = [];
+    let current = true;
+    const preparing = prepareCheckpointAndBrowser({
+      checkpoint: () => checkpoint.promise,
+      browser: () => browser.promise,
+      checkpointSettled: () => seen.push("settled"),
+      claimIsCurrent: () => current,
+      releaseCheckpoint: vi.fn(),
+    });
+    current = false;
+    checkpoint.resolve("before");
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(seen).toEqual([]);
+    browser.resolve("ready");
+    await expect(preparing).resolves.toBeNull();
+  });
+
   it("waits for the checkpoint and releases it when browser preparation fails", async () => {
     const checkpoint = deferred<string>();
     const browser = deferred<string>();
