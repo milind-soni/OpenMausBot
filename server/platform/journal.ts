@@ -91,6 +91,11 @@ export function openJournal(home: string, notify: (installation: string, run: Ru
       return { counts, total, pending, failedLastHour: Number(failed?.n), oldestApprovedMs: age("approved"), oldestExecutingMs: age("executing") };
     },
     remove(bot: string) { db.prepare("DELETE FROM installations WHERE bot=?").run(bot); },
+    /** The tenant (hashed) of each installation here, null for one without; a binding outlives its installation. */
+    tenants() {
+      return db.prepare("SELECT DISTINCT b.tenant FROM installations i LEFT JOIN bindings b ON b.bot=i.bot").all()
+        .map(row => row.tenant === null ? null : String(row.tenant));
+    },
     /** Puts an installation on the same hold a restore leaves: only `recover` reopens it. */
     hold(installation: string) {
       db.prepare("INSERT INTO protection (installation,generation,held) SELECT id,'',1 FROM installations WHERE id=? " +
