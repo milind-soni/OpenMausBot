@@ -69,10 +69,14 @@ const BOX_ENV_CREDENTIAL_ONLY = [
   "ALIBABA_API_KEY", "ZAI_API_KEY", "DEEPINFRA_API_KEY", "SAMBANOVA_API_KEY", "VERCEL_API_KEY", "BEDROCK_API_KEY",
 ] as const;
 
+/** Tokens that belong to one engine: Qoder's and A0 Lite's Agent Zero key. The ACP core also keeps them out of every other
+ * engine started outside a box; general provider keys stay inherited there. */
+export const BOX_ENV_ENGINE_TOKENS: readonly string[] = ["QODER_PERSONAL_ACCESS_TOKEN", "A0_API_KEY"];
+
 /** Inherited keys that pass only into a spawn that lists them in `allow` (its driver's credentialEnv): one engine's own
  * token, so a boxed Codex never gets Qoder's token or A0 Lite's Agent Zero key, and the provider keys above, so they reach
  * the engines that read them and no other box. */
-export const BOX_ENV_OWN_ENGINE_ONLY: ReadonlySet<string> = new Set(["QODER_PERSONAL_ACCESS_TOKEN", "A0_API_KEY", ...BOX_ENV_CREDENTIAL_ONLY]);
+export const BOX_ENV_OWN_ENGINE_ONLY: ReadonlySet<string> = new Set([...BOX_ENV_ENGINE_TOKENS, ...BOX_ENV_CREDENTIAL_ONLY]);
 
 
 /** `allow` is what one spawn vouches for: the keys the person saved for its engine, under whatever name that engine reads

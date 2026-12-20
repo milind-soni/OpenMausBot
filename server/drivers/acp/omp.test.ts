@@ -119,7 +119,7 @@ describe("OMP ACP driver", () => {
     expect(JSON.parse(promptRows.at(-1)!)).toMatchObject({ model: "fixture/beta" });
   });
 
-  it("keeps another engine's own keys out of OMP, unless OMP's own environment saved them", async () => {
+  it("keeps another engine's own token out of OMP, unless OMP's own environment saved it, and leaves provider keys inherited", async () => {
     const saved = { A0_API_KEY: process.env.A0_API_KEY, VENICE_API_KEY: process.env.VENICE_API_KEY };
     try {
       process.env.A0_API_KEY = "server-a0-key";
@@ -133,8 +133,9 @@ describe("OMP ACP driver", () => {
       };
       const inherited = await run({});
       expect(inherited.A0_API_KEY).toBeUndefined();
-      expect(inherited.VENICE_API_KEY).toBeUndefined();
-      expect((await run({ VENICE_API_KEY: "omp-venice-key" })).VENICE_API_KEY).toBe("omp-venice-key");
+      // A general provider key another engine (OpenCode) reads from the server stays inherited outside a box.
+      expect(inherited.VENICE_API_KEY).toBe("server-venice-key");
+      expect((await run({ A0_API_KEY: "omp-saved-a0-key" })).A0_API_KEY).toBe("omp-saved-a0-key");
     } finally {
       for (const [name, value] of Object.entries(saved)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
     }

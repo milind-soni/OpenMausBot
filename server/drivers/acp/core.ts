@@ -73,7 +73,7 @@ import { acpLimitFacts, acpRuntimeFailure, acpStopFailure, acpUsageLimit } from 
 import { toolCallLoopContinued, toolCallLoopFollowUp, toolCallLoopSteerFailure, toolCallLoopStopped } from "./tool-call-loop.ts";
 import { narrowsNativeTools, parseToolScope } from "../../../shared/tool-scope.ts"; import { assertToolScopeSupported, TOOL_SCOPE_SUPPORT } from "../../../shared/tool-scope-support.ts";
 import { acpMcpServers, type AcpMcpServer } from "../turn-mcp.ts"; import { sessionBearers } from "./session-bearers.ts"; import { acpOwnMcpTransport, acpSessionMcpServers, loopbackUnproxied } from "../own-mcp-http.ts"; import { acpToolOutput, acpToolProgress } from "../tool-progress.ts";
-import { learnedToolCountLimit, mcpToolBudget, retryUnderToolLimit } from "../../tool-count-limit.ts"; import { BOX_ENV_OWN_ENGINE_ONLY, instanceEnvNames, spawnAllowEnv } from "../../bot-box/env.ts"; import { withEngineTelemetryChoice } from "../../privacy.ts";
+import { learnedToolCountLimit, mcpToolBudget, retryUnderToolLimit } from "../../tool-count-limit.ts"; import { BOX_ENV_ENGINE_TOKENS, instanceEnvNames, spawnAllowEnv } from "../../bot-box/env.ts"; import { withEngineTelemetryChoice } from "../../privacy.ts";
 import { learnedTextOnlyTools, learnTextOnlyTools, TEXT_ONLY_PROMPT_NOTE } from "../../mcp-text-only.ts"; import { isHermesReasoningReplay } from "./hermes-replay.ts";
 
 /** Failures fixed on the provider account, not by retrying; the reporting process stays pooled. */
@@ -335,9 +335,9 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         // Foreign provider keys would flip billing off the CLI's login, and workspace credentials are
         // the harness's: only credentialEnv passes.
         stripCredentialEnv(env, [...PROVIDER_CREDENTIAL_ENV, ...WORKSPACE_CREDENTIAL_ENV], allowedCredentials);
-        // Keys a box passes only to the engines that list them (A0 Lite's Agent Zero key, …) stay out of every other
-        // engine unboxed too, unless this instance's own environment saved them.
-        stripCredentialEnv(env, [...BOX_ENV_OWN_ENGINE_ONLY], new Set([...allowedCredentials, ...Object.keys(input.environment ?? {})]));
+        // One engine's own token (A0 Lite's Agent Zero key, Qoder's) stays out of every other engine unboxed too, unless
+        // this instance's own environment saved it; general provider keys (VENICE_API_KEY, …) stay inherited.
+        stripCredentialEnv(env, BOX_ENV_ENGINE_TOKENS, new Set([...allowedCredentials, ...Object.keys(input.environment ?? {})]));
         stripControlPlaneEnv(env);
         support.transformEnv?.(env, activeConfig, instanceId, input.environment);
         return withEngineTelemetryChoice(env);
