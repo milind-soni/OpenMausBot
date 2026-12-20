@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { addHeldSecretScrubber, HELD_SECRET_MASK } from "../../shared/redact.ts";
 import type { RuntimeEvent } from "../contracts.ts";
 import { createSubagentMessages } from "../host/subagent-messages.ts";
 import type { Message } from "../store.ts";
@@ -773,6 +774,212 @@ describe("createAntigravitySubagentTracker", () => {
     expect(serializedTwoRsa).not.toContain("KEYTWOBODY");
     expect(serializedTwoRsa).not.toContain("TTTTTT");
     expect(serializedTwoRsa).toContain("ENDLOG");
+  });
+
+  it("keeps >256-char bare JWTs redacted across follow-up newlines and mid-signature/mid-payload splits", () => {
+    const events: AcpTurnObserverEvent[] = [];
+    const observer = createAntigravitySubagentTracker((event) => events.push(event), () => ROOT_SESSION);
+    const meta = { sessionId: ROOT_SESSION };
+
+    observer.onUpdate!({
+      sessionUpdate: "tool_call",
+      toolCallId: "inv-jwt",
+      kind: "other",
+      title: "Running invoke_subagent",
+      status: "completed",
+      rawInput: { Role: "JwtStreamer", Prompt: "Stream JWTs" },
+      rawOutput: { conversationId: CHILD_A },
+    }, meta);
+
+    // (a) Complete 300+ char JWT in Chunk 1 followed by "\n" in Chunk 2.
+    const header = "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImtleS0xMjM0NTY3ODkwIn0";
+    const payload = `PAYLOADSECRET${"a".repeat(220)}`;
+    const sig = `SIGSECRET${"b".repeat(55)}`;
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_A}:jwt-complete`,
+      content: { type: "text", text: `jwt: ${header}.${payload}.${sig}` },
+    }, meta);
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_A}:jwt-complete`,
+      content: { type: "text", text: "\nnext-line" },
+    }, meta);
+    for (const ev of [events.at(-2), events.at(-1)]) {
+      const text = JSON.stringify(ev);
+      expect(text).not.toContain("eyJhbGciOiJSUzI1Ni");
+      expect(text).not.toContain("PAYLOADSECRET");
+      expect(text).not.toContain("SIGSECRET");
+      expect(text).toContain("«redacted ");
+    }
+    expect(JSON.stringify(events.at(-1))).toContain("next-line");
+
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_update",
+      toolCallId: `${CHILD_A}:jwt-complete`,
+      status: "completed",
+    }, meta);
+
+    // (b) >256-char JWT split mid-signature across Chunk 1 + Chunk 2 + "\ndone".
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_A}:jwt-split-sig`,
+      content: { type: "text", text: `eyJ${"H".repeat(60)}.${"P".repeat(220)}.SIGHEAD12345` },
+    }, meta);
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_A}:jwt-split-sig`,
+      content: { type: "text", text: "SIGTAIL67890" },
+    }, meta);
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_A}:jwt-split-sig`,
+      content: { type: "text", text: "\ndone" },
+    }, meta);
+    for (const ev of [events.at(-3), events.at(-2), events.at(-1)]) {
+      const text = JSON.stringify(ev);
+      expect(text).not.toContain("HHHHHHHH");
+      expect(text).not.toContain("PPPPPPPP");
+      expect(text).not.toContain("SIGHEAD12345");
+      expect(text).not.toContain("SIGTAIL67890");
+      expect(text).toContain("«redacted ");
+    }
+    expect(JSON.stringify(events.at(-1))).toContain("done");
+
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_update",
+      toolCallId: `${CHILD_A}:jwt-split-sig`,
+      status: "completed",
+    }, meta);
+
+    // (c) >256-char JWT split mid-payload before the second dot.
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_A}:jwt-split-payload`,
+      content: { type: "text", text: `eyJ${"C".repeat(60)}.${"D".repeat(240)}` },
+    }, meta);
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_A}:jwt-split-payload`,
+      content: { type: "text", text: "MOREPAYLOAD.FINALSIG12345\nfinished" },
+    }, meta);
+    for (const ev of [events.at(-2), events.at(-1)]) {
+      const text = JSON.stringify(ev);
+      expect(text).not.toContain("CCCCCCCC");
+      expect(text).not.toContain("DDDDDDDD");
+      expect(text).not.toContain("MOREPAYLOAD");
+      expect(text).not.toContain("FINALSIG12345");
+      expect(text).toContain("«redacted ");
+    }
+    expect(JSON.stringify(events.at(-1))).toContain("finished");
+  });
+
+  it("handles held-secret length shifts, dot-boundary splits, and literal guillemets in compaction leads", () => {
+    const events: AcpTurnObserverEvent[] = [];
+    const observer = createAntigravitySubagentTracker((event) => events.push(event), () => ROOT_SESSION);
+    const meta = { sessionId: ROOT_SESSION };
+
+    observer.onUpdate!({
+      sessionUpdate: "tool_call",
+      toolCallId: "inv-edges",
+      kind: "other",
+      title: "Running invoke_subagent",
+      status: "completed",
+      rawInput: { Role: "EdgeCases", Prompt: "Test redaction edge cases" },
+      rawOutput: { conversationId: CHILD_A },
+    }, meta);
+
+    // 1. Held-secret scrubber shrinks a 20-char secret to 6-char HELD_SECRET_MASK before an overlong token.
+    const heldSecret = "MY_HELD_SECRET_99999";
+    const removeScrubber = addHeldSecretScrubber((text) => text.replaceAll(heldSecret, HELD_SECRET_MASK));
+    try {
+      observer.onUpdate!({
+        sessionUpdate: "tool_call_content_chunk",
+        toolCallId: `${CHILD_A}:held-shift`,
+        content: { type: "text", text: `${heldSecret} token=${"X".repeat(300)}` },
+      }, meta);
+      observer.onUpdate!({
+        sessionUpdate: "tool_call_content_chunk",
+        toolCallId: `${CHILD_A}:held-shift`,
+        content: { type: "text", text: "CONTINUATION8888\nheld-done" },
+      }, meta);
+      for (const ev of [events.at(-2), events.at(-1)]) {
+        const text = JSON.stringify(ev);
+        expect(text).not.toContain(heldSecret);
+        expect(text).not.toContain("XXXXXX");
+        expect(text).not.toContain("CONTINUATION8888");
+      }
+      expect(JSON.stringify(events.at(-1))).toContain("held-done");
+    } finally {
+      removeScrubber();
+    }
+
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_update",
+      toolCallId: `${CHILD_A}:held-shift`,
+      status: "completed",
+    }, meta);
+
+    // 2. Dot-boundary splits on routable GitLab tokens and key=known-prefix values.
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_A}:dot-glpat`,
+      content: { type: "text", text: "glpat-1234567890abcdefghij." },
+    }, meta);
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_A}:dot-glpat`,
+      content: { type: "text", text: "routablepart9999 glpat-done" },
+    }, meta);
+    expect(JSON.stringify(events.at(-2))).not.toContain("1234567890abcdefghij");
+    expect(JSON.stringify(events.at(-1))).not.toContain("1234567890abcdefghij");
+    expect(JSON.stringify(events.at(-1))).not.toContain("routablepart9999");
+    expect(JSON.stringify(events.at(-1))).toContain("glpat-done");
+
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_update",
+      toolCallId: `${CHILD_A}:dot-glpat`,
+      status: "completed",
+    }, meta);
+
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_A}:dot-kv`,
+      content: { type: "text", text: "token=sk-1234567890abcdef." },
+    }, meta);
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_A}:dot-kv`,
+      content: { type: "text", text: "dotcontinuation7777\nkv-done" },
+    }, meta);
+    expect(JSON.stringify(events.at(-2))).not.toContain("sk-1234567890abcdef");
+    expect(JSON.stringify(events.at(-1))).not.toContain("sk-1234567890abcdef");
+    expect(JSON.stringify(events.at(-1))).not.toContain("dotcontinuation7777");
+    expect(JSON.stringify(events.at(-1))).toContain("kv-done");
+
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_update",
+      toolCallId: `${CHILD_A}:dot-kv`,
+      status: "completed",
+    }, meta);
+
+    // 3. Literal "»" inside a URL username must not cause sliceRedactedLead to drop the URL scheme.
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_A}:url-guillemet`,
+      content: { type: "text", text: `${"z".repeat(600)} https://user»name:secretpass12` },
+    }, meta);
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_A}:url-guillemet`,
+      content: { type: "text", text: "moresecret34@example.com/path" },
+    }, meta);
+    for (const ev of [events.at(-2), events.at(-1)]) {
+      const text = JSON.stringify(ev);
+      expect(text).not.toContain("secretpass12");
+      expect(text).not.toContain("moresecret34");
+    }
+    expect(JSON.stringify(events.at(-1))).toContain("@example.com/path");
   });
 
   it("defers heuristic binding while a sibling launch is still in progress so explicit bindings never mis-route", () => {

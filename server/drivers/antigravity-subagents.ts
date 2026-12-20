@@ -9,29 +9,26 @@
 //   - apps/server/src/orchestration-v2/Adapters/AntigravityAdapter.ts (subagent
 //     launch status and failure output mapping).
 import type { SubagentEntry } from "../../shared/subagents.ts";
-import { HELD_SECRET_MASK, redactSecretsInPrefix, redactSecretsInText } from "../../shared/redact.ts";
+import { redactSecretsInText } from "../../shared/redact.ts";
 import { toolDetailPreview } from "../tool-summary.ts";
 import { acpToolDetailFields } from "./acp/tool-items.ts";
 import type { AcpTurnObserver, AcpTurnObserverEvent, AcpTurnObserverFactory } from "./acp/turn-observer.ts";
+import {
+  appendLiveTextChunk,
+  clearLiveText,
+  createLiveTextBuffer,
+  hasLiveText,
+  type LiveTextBuffer,
+} from "./antigravity-live-text.ts";
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const LABELED_UUID_PATTERN = /(?:conversation[_ ]?id|session[_ ]?id|agent[_ ]?id)["']?\s*[:=]\s*["']?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/gi;
 
 const MAX_SWARM_ADD_LAUNCHES = 64;
-const MAX_LIVE_TEXT = 4_000;
-const RAW_LIVE_OVERLAP = 512;
-const RAW_ACTIVE_SECRET_KEEP = 256;
-const OPEN_PEM_TAIL_KEEP = 64;
-const OPEN_PEM_COMPACT_THRESHOLD = 256;
 const MAX_TITLE_CHARS = 240;
 const MAX_TRACKED_CALLS = 256;
 const MAX_PENDING_CHILD_SESSIONS = 32;
 const MAX_PENDING_UPDATES_PER_CHILD = 64;
-
-const PEM_BEGIN_RE = /-----BEGIN [A-Z ]*PRIVATE KEY-----/g;
-const PEM_END_RE = /-----END [A-Z ]*PRIVATE KEY-----/g;
-const REDACTED_MARKER_RE = /«redacted \d+ chars»/g;
-const TRAILING_REDACTED_MARKER_RE = /«redacted (\d+) chars»$/;
 
 const ANTIGRAVITY_SUBAGENT_TITLES = new Set([
   "Running start_subagent", "Run start_subagent?", "Running invoke_subagent", "Run invoke_subagent?", "Run invoke_subagent",
@@ -461,39 +458,6 @@ function mergeToolMeta(prev: unknown, next: unknown): unknown {
   return next;
 }
 
-function findOpenPemBlock(text: string): { start: number; header: string } | undefined {
-  for (PEM_BEGIN_RE.lastIndex = 0; ;) {
-    const begin = PEM_BEGIN_RE.exec(text);
-    if (!begin) return undefined;
-    PEM_END_RE.lastIndex = PEM_BEGIN_RE.lastIndex;
-    const end = PEM_END_RE.exec(text);
-    if (!end) return { start: begin.index, header: begin[0] };
-    PEM_BEGIN_RE.lastIndex = PEM_END_RE.lastIndex;
-  }
-}
-
-function findLastRedactionEnd(text: string): number {
-  let end = -1;
-  REDACTED_MARKER_RE.lastIndex = 0;
-  for (let m: RegExpExecArray | null; (m = REDACTED_MARKER_RE.exec(text)); ) {
-    end = m.index + m[0].length;
-  }
-  const heldAt = text.lastIndexOf(HELD_SECRET_MASK);
-  if (heldAt >= 0) end = Math.max(end, heldAt + HELD_SECRET_MASK.length);
-  return end;
-}
-
-function sliceRedactedLead(prefix: string, maxChars: number): { commit: string; lead: string } {
-  if (prefix.length <= maxChars) return { commit: "", lead: prefix };
-  let cut = prefix.length - maxChars;
-  const nextClose = prefix.indexOf("»", cut);
-  const nextOpen = prefix.indexOf("«", cut);
-  if (nextClose >= 0 && (nextOpen < 0 || nextClose < nextOpen)) {
-    cut = nextClose + 1;
-  }
-  return { commit: prefix.slice(0, cut), lead: prefix.slice(cut) };
-}
-
 interface MergedParentCall extends AntigravityToolCallSnapshot {
   toolCallId: string;
   swarmAction?: string;
@@ -510,9 +474,7 @@ interface TrackedAgent {
   childSessionExplicit?: boolean;
   launchStatus: "pending" | "in_progress" | "completed" | "failed";
   settled: boolean;
-  liveText: string;
-  redactedLivePrefix: string;
-  rawLiveText: string;
+  live: LiveTextBuffer;
   toolNames: Map<string, string>;
 }
 
@@ -571,58 +533,12 @@ export function createAntigravitySubagentTracker(
     }
   };
 
-  // Security invariant: redact combined raw chunks before slicing and never retain a decapitated
-  // raw secret prefix across compaction boundaries.
-  const appendLiveText = (agent: TrackedAgent, chunk: string): string => {
-    const combinedRaw = agent.rawLiveText + chunk;
-    const redactedTail = redactSecretsInPrefix(combinedRaw);
-    const next = (agent.redactedLivePrefix + redactedTail).slice(-MAX_LIVE_TEXT);
-    const commitPrefix = (text: string): void => {
-      if (text.length > 0) agent.redactedLivePrefix = (agent.redactedLivePrefix + text).slice(-MAX_LIVE_TEXT);
-    };
-
-    const openPem = findOpenPemBlock(combinedRaw);
-    if (openPem) {
-      if (openPem.start > 0) commitPrefix(redactSecretsInText(combinedRaw.slice(0, openPem.start)));
-      const pemRest = combinedRaw.slice(openPem.start);
-      agent.rawLiveText =
-        pemRest.length <= OPEN_PEM_COMPACT_THRESHOLD ? pemRest : `${openPem.header}\n${pemRest.slice(-OPEN_PEM_TAIL_KEEP)}`;
-    } else {
-      const trailingMask = redactedTail !== combinedRaw ? TRAILING_REDACTED_MARKER_RE.exec(redactedTail) : null;
-      if (trailingMask && !combinedRaw.endsWith(trailingMask[0])) {
-        const secretStart = Math.max(0, combinedRaw.length - Number(trailingMask[1]));
-        const { commit, lead } = sliceRedactedLead(redactedTail.slice(0, trailingMask.index), RAW_LIVE_OVERLAP);
-        commitPrefix(commit);
-        agent.rawLiveText = lead + combinedRaw.slice(secretStart, secretStart + RAW_ACTIVE_SECRET_KEEP);
-      } else {
-        const lastMaskEnd = redactedTail !== combinedRaw ? findLastRedactionEnd(redactedTail) : -1;
-        if (lastMaskEnd > 0) {
-          const afterMask = redactedTail.slice(lastMaskEnd);
-          commitPrefix(
-            afterMask.length > RAW_LIVE_OVERLAP
-              ? redactedTail.slice(0, lastMaskEnd) + afterMask.slice(0, -RAW_LIVE_OVERLAP)
-              : redactedTail.slice(0, lastMaskEnd),
-          );
-          agent.rawLiveText = afterMask.length > RAW_LIVE_OVERLAP ? afterMask.slice(-RAW_LIVE_OVERLAP) : afterMask;
-        } else if (combinedRaw.length > RAW_LIVE_OVERLAP) {
-          commitPrefix(combinedRaw.slice(0, -RAW_LIVE_OVERLAP));
-          agent.rawLiveText = combinedRaw.slice(-RAW_LIVE_OVERLAP);
-        } else {
-          agent.rawLiveText = combinedRaw;
-        }
-      }
-    }
-
-    agent.liveText = next;
-    return next;
-  };
-
   const applyForwardedUpdate = (agent: TrackedAgent, childToolCallId: string, update: Record<string, any>): void => {
     if (agent.settled) return;
     if (update.sessionUpdate === "tool_call_content_chunk") {
       const chunk = extractChunkText(update);
       if (!chunk) return;
-      const next = appendLiveText(agent, chunk);
+      const next = appendLiveTextChunk(agent.live, chunk);
       emit({ type: "subagent.updated", agentId: agent.agentId, liveText: next });
       return;
     }
@@ -657,14 +573,8 @@ export function createAntigravitySubagentTracker(
       entry.input !== undefined ||
       entry.output !== undefined ||
       entry.ok !== undefined;
-    const clearLive =
-      ok !== undefined &&
-      (agent.liveText.length > 0 || agent.redactedLivePrefix.length > 0 || agent.rawLiveText.length > 0);
-    if (clearLive) {
-      agent.liveText = "";
-      agent.redactedLivePrefix = "";
-      agent.rawLiveText = "";
-    }
+    const clearLive = ok !== undefined && hasLiveText(agent.live);
+    if (clearLive) clearLiveText(agent.live);
     if (!hasEntryDetail && !clearLive) return;
 
     emit({
@@ -712,9 +622,7 @@ export function createAntigravitySubagentTracker(
         ...(spec.model ? { model: spec.model } : {}),
         launchStatus: status,
         settled: false,
-        liveText: "",
-        redactedLivePrefix: "",
-        rawLiveText: "",
+        live: createLiveTextBuffer(),
         toolNames: new Map(),
       };
       activeOrder.push(tracked);
@@ -738,9 +646,7 @@ export function createAntigravitySubagentTracker(
   const finishAgent = (agent: TrackedAgent, status: "done" | "failed", output?: string): void => {
     if (agent.settled) return;
     agent.settled = true;
-    agent.liveText = "";
-    agent.redactedLivePrefix = "";
-    agent.rawLiveText = "";
+    clearLiveText(agent.live);
     agent.toolNames.clear();
     emit({
       type: "subagent.completed",
