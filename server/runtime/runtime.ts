@@ -7,7 +7,7 @@ import { composeEnvelope } from "./envelope.ts";
 import { assignmentLevel } from "./level.ts";
 import { requesterDecides } from "./questions.ts";
 import type { RuntimeStore } from "./store.ts";
-import { answersSender, asking, awaited, childrenSince, settledSince, clip, continuations, CUT_TWICE, duration, isTerminal, loopStop, nextGuard, outwardDetail, ownsConversation, ownThread, path, restartNote, wakeOwner } from "./tree.ts";
+import { answersSender, asking, awaited, childrenSince, settledSince, clip, continuations, CUT_TWICE, duration, isTerminal, loopStop, nextGuard, outwardInterruption, ownsConversation, ownThread, path, restartNote, wakeOwner } from "./tree.ts";
 import { DEFAULT_LIMITS, STOPPED_BEFORE_RESUME, STOPPED_BEFORE_START, STOPPED_BY_USER, STOPPED_WITH_REQUEST, type Answerer, type Assignment, type Assignee, type Clock, type EndResult, type EnqueueRequest, type EnqueueResult, type EnvelopeNames,
   type EventKind, type InboxItem, type InboxKind, type Level, type Limits, type LiveEdge, type Origin, type Outcome, type Owner,
   type Reply, type Requester, type RunInput, type RunResult, type StatusView, type TurnRunner } from "./types.ts";
@@ -130,17 +130,14 @@ export class Runtime {
         const carried = n.carrying ?? [];
         let stop: string | null;
         const handedOut = childrenSince(this.store, n).length > 0;
-        const outward = handedOut ? [] : this.outwardOf(n);
+        const outward = handedOut ? undefined : this.outwardOf(n);
         if (handedOut) {
           n.status = "waiting"; n.restart = "cut"; n.lastActivityAt = now;
           this.store.update(n, { kind: "restart_reconciled", at: now, detail: "waiting: cut after handing out work" });
           this.touch(n);
-        } else if (outward === undefined) {
-          this.store.update(n, { kind: "restart_reconciled", at: now, detail: "failed: activity unavailable" });
-          this.settle(n, "failed", "interrupted", "After restarting, OpenMausBot could not verify which actions finished. Check the assignment before retrying.");
-        } else if (outward.length > 0) {
-          this.store.update(n, { kind: "restart_reconciled", at: now, detail: "failed: outward action done" });
-          this.settle(n, "failed", "interrupted", outwardDetail(outward));
+        } else if (outward) {
+          this.store.update(n, { kind: "restart_reconciled", at: now, detail: outward.detail });
+          this.settle(n, "failed", "interrupted", outward.message);
         } else if (n.restart === "rerun") {
           this.store.update(n, { kind: "restart_reconciled", at: now, detail: "failed: cut twice" });
           this.settle(n, "failed", "interrupted", CUT_TWICE);
@@ -960,12 +957,10 @@ export class Runtime {
     for (const child of ids.map(id => this.store.get(id))) if (child) this.notDecided(child);
   }
 
-  private outwardOf(n: Assignment): string[] | undefined {
+  private outwardOf(n: Assignment) {
     const port = this.runner.outward;
-    if (!port) return [];
-    const labels = this.safe("outward", () => port.call(this.runner, n));
-    if (!Array.isArray(labels)) return n.parentId ? undefined : [];
-    return labels.filter(label => typeof label === "string" && label.trim() !== "");
+    if (!port) return;
+    return outwardInterruption(this.safe("outward", () => port.call(this.runner, n)), n.parentId);
   }
 
   private names(n: Assignment, parent: Assignment | undefined): EnvelopeNames {
