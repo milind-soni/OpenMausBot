@@ -732,7 +732,7 @@ function rollback(dataDir: string, journal: RestoreJournal): void {
 }
 
 function prepareRestore(dataDir: string, id: string, manifest: Manifest): string {
-  assertLocalAuthOutsideSnapshot(dataDir);
+  assertLocalAuthOutsideSnapshot(dataDir, [], manifest.summary.scope === "core-only");
   const job = jobPath(dataDir, id);
   const prepared = join(job, "apply", "data");
   if (existsSync(join(job, "apply"))) rmSync(join(job, "apply"), { recursive: true, force: true });

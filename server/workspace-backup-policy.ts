@@ -156,7 +156,7 @@ export function excludedSymlinkTargetPath(portableRel: string, coreOnly?: boolea
     dataEngineSpillPath(portableRel) || dataEngineSpillPath(folded);
 }
 
-const VM_HOME_PRESERVED_DIRS = [".browser-profiles", ".app-profiles", ".desktop-apps", "apps"] as const;
+const VM_HOME_PRESERVED_DIRS = [".browser-profiles", ".app-profiles", "apps"] as const;
 
 /** Preserves destination local VM profiles and installed desktop apps when preparing a full restore. */
 export function preserveDestinationVmHomeDirs(

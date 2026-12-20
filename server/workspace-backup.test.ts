@@ -1200,6 +1200,8 @@ describe("encrypted full workspace backups", () => {
     writeFileSync(join(vmHome, ".local", "share", "Trash", "files", "old.txt"), "trash");
     mkdirSync(join(vmHome, "notes"), { recursive: true });
     writeFileSync(join(vmHome, "notes", "keep.txt"), "durable vm note");
+    mkdirSync(join(vmHome, ".desktop-apps", "local"), { recursive: true });
+    writeFileSync(join(vmHome, ".desktop-apps", "local", "state.txt"), "archived-desktop-app-state");
     symlinkSync(join(outside, "missing"), join(vmHome, "notes", "dangling-link"));
     // Security: internal symlinks under vm-homes/<id>/ pointing at excluded auth or runtime paths must never be dereferenced into the archive.
     const dirLinkType = process.platform === "win32" ? "junction" : "dir";
@@ -1233,11 +1235,12 @@ describe("encrypted full workspace backups", () => {
     writeFileSync(join(target, "vm-homes", "bot-vm", ".app-profiles", "messenger", "session.dat"), "dest-app-session");
     mkdirSync(join(target, "vm-homes", "bot-vm", "apps", "installed"), { recursive: true });
     writeFileSync(join(target, "vm-homes", "bot-vm", "apps", "installed", "bin"), "dest-app-bin");
-    mkdirSync(join(target, "vm-homes", "bot-vm", ".desktop-apps"), { recursive: true });
-    writeFileSync(join(target, "vm-homes", "bot-vm", ".desktop-apps", "app.desktop"), "dest-desktop-app");
+    mkdirSync(join(target, "vm-homes", "bot-vm", ".desktop-apps", "local"), { recursive: true });
+    writeFileSync(join(target, "vm-homes", "bot-vm", ".desktop-apps", "local", "stale.txt"), "dest-stale-state");
     const staged = await stageWorkspaceBackup(target, exported.path, { password: PASSWORD });
     const stagedData = join(target, ".backups", staged.id, "staged", "data", "vm-homes", "bot-vm");
     expect(readFileSync(join(stagedData, "notes", "keep.txt"), "utf8")).toBe("durable vm note");
+    expect(readFileSync(join(stagedData, ".desktop-apps", "local", "state.txt"), "utf8")).toBe("archived-desktop-app-state");
     expect(existsSync(join(stagedData, ".app-profiles"))).toBe(false);
     expect(existsSync(join(stagedData, ".browser-profiles"))).toBe(false);
     expect(existsSync(join(stagedData, "apps"))).toBe(false);
@@ -1255,7 +1258,8 @@ describe("encrypted full workspace backups", () => {
     expect(readFileSync(join(target, "vm-homes", "bot-vm", "notes", "keep.txt"), "utf8")).toBe("durable vm note");
     expect(readFileSync(join(target, "vm-homes", "bot-vm", ".app-profiles", "messenger", "session.dat"), "utf8")).toBe("dest-app-session");
     expect(readFileSync(join(target, "vm-homes", "bot-vm", "apps", "installed", "bin"), "utf8")).toBe("dest-app-bin");
-    expect(readFileSync(join(target, "vm-homes", "bot-vm", ".desktop-apps", "app.desktop"), "utf8")).toBe("dest-desktop-app");
+    expect(readFileSync(join(target, "vm-homes", "bot-vm", ".desktop-apps", "local", "state.txt"), "utf8")).toBe("archived-desktop-app-state");
+    expect(existsSync(join(target, "vm-homes", "bot-vm", ".desktop-apps", "local", "stale.txt"))).toBe(false);
   });
 
   it("still restores an archive from a release that exported vm-homes/.app-profiles without installing it, while rejecting noncanonical spellings", async () => {
@@ -1419,5 +1423,11 @@ describe("encrypted full workspace backups", () => {
     const coreData = join(coreTarget, ".backups", coreStaged.id, "staged", "data");
     expect(existsSync(join(coreData, "VM-Homes"))).toBe(false);
     expect(existsSync(join(coreData, "vm-homes"))).toBe(false);
+
+    // Round-trip restore of a core-only backup back onto the same machine succeeds even with provider auth under vm-homes/.
+    const sameMachineStaged = await stageWorkspaceBackup(coreSource, coreExport.path, { password: PASSWORD });
+    commitPendingWorkspaceRestore(coreSource, sameMachineStaged.id);
+    expect(applyPendingWorkspaceRestore(coreSource)).toMatchObject({ restored: true });
+    expect(readFileSync(join(coreSource, "vm-homes", "bot-vm", "provider-auth", "creds.json"), "utf8")).toBe('{"token":"local"}');
   });
 });
