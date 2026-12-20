@@ -161,3 +161,21 @@ test("the selected recipient can preview, upload and submit", async () => {
   assert.equal(calls.length, 3);
   owner.abort();
 });
+
+for (const action of ["upload", "submit"]) {
+  test("revoking the owner while reading the " + action + " receipt invalidates the result", async () => {
+    const { options, cookies, owner } = fixture();
+    const target = await signedInPoint(options);
+    const destination = { botId: "ada", threadId: "active", uploadId: "9a7ea8db-3951-44d7-9c70-2261472593a9" };
+    const uploading = action === "upload";
+    options.page.session.fetch = async () => ({
+      status: uploading ? 201 : 202,
+      async json() {
+        owner.abort();
+        return uploading ? { path: destination.uploadId + ".jpg", mime: "image/jpeg", bytes: 1 } : { ok: true };
+      },
+    });
+    await assert.rejects(uploading ? target.upload(new Uint8Array([1]), destination) : target.submit(destination), /destination changed/);
+    assert.equal(cookies.listenerCount("changed"), 0);
+  });
+}

@@ -67,6 +67,12 @@ export async function signedInPoint({ page, origin, botId, threadId, selected, s
     return response;
   }
   const transport = pointTransport(origin, send);
+  async function receipt(pending, requestSignal) {
+    const result = await pending;
+    requestSignal?.throwIfAborted();
+    if (!current()) throw new Error("Capture destination changed");
+    return result;
+  }
   return {
     page, origin, signal: lifetime,
     fetch(url, init) {
@@ -77,8 +83,10 @@ export async function signedInPoint({ page, origin, botId, threadId, selected, s
     },
     async upload(bytes, destination, requestSignal) {
       checkRecipient(destination?.botId === botId && destination.threadId === threadId);
-      return transport.upload(bytes, destination, requestSignal);
+      return receipt(transport.upload(bytes, destination, requestSignal), requestSignal);
     },
-    submit: transport.submit,
+    submit(draft, requestSignal) {
+      return receipt(transport.submit(draft, requestSignal), requestSignal);
+    },
   };
 }
