@@ -10,7 +10,7 @@ function fixture(paired = false) {
   const page = Object.assign(new EventEmitter(), {
     mainFrame: {}, isFocused: () => true, isDestroyed: () => false, getURL: () => origin,
     send: (...args) => events.push(args),
-    session: { fetch: async (url, init) => {
+    session: { cookies: Object.assign(new EventEmitter(), { get: async () => [signIn] }), fetch: async (url, init) => {
       traffic.push({ url, init });
       return Response.json({ id: "room", threadId: "task", name: "Team", mentionsOnly: false, audience: "a".repeat(64),
         members: [{ id: "bot", name: "Ana" }], people: [] });
@@ -125,4 +125,59 @@ test("losing the paired session immediately stops listening and cancels consent"
   assert.equal(controls.stopped, controls.owner);
   assert.equal(controls.destroyed, true);
   assert.equal(await invoke("listen"), false);
+});
+
+const signIn = { domain: "team.example.invalid", name: "omb_session_443_team", value: "first" };
+
+test("a change of HTTPS sign-in ends listening, renewal and other servers do not", async () => {
+  const { invoke, controls, event, traffic, events } = fixture();
+  const { cookies } = event.sender.session;
+  assert.equal(await invoke("begin"), true);
+  assert.equal(await invoke("listen"), true);
+  cookies.emit("changed", {}, signIn, "overwrite", true);
+  cookies.emit("changed", {}, signIn, "explicit", false);
+  cookies.emit("changed", {}, { ...signIn, domain: "other.invalid" }, "explicit", true);
+  assert.equal(controls.stopped, undefined);
+  cookies.emit("changed", {}, { ...signIn, value: "second" }, "explicit", false);
+  assert.equal(controls.destroyed, true);
+  assert.equal(controls.stopped, controls.owner);
+  assert.equal(cookies.listenerCount("changed"), 0);
+  assert.equal(events.at(-1)?.[2], "ended");
+  await controls.owner.transcript({ text: "private", partial: false });
+  assert.equal(traffic.some(r => r.init.method === "POST"), false);
+});
+
+test("sign-out during destination lookup cancels confirmation and releases the watcher", async () => {
+  const { invoke, event, controls } = fixture();
+  const { cookies, fetch } = event.sender.session;
+  event.sender.session.fetch = (...args) => {
+    cookies.emit("changed", {}, signIn, "explicit", true);
+    return fetch(...args);
+  };
+  assert.equal(await invoke("begin"), false);
+  assert.equal(controls.title, undefined);
+  assert.equal(cookies.listenerCount("changed"), 0);
+});
+
+test("missing or unreadable HTTPS sign-in never opens a call", async () => {
+  for (const get of [async () => [], async () => { throw new Error("unavailable"); }]) {
+    const { invoke, event, traffic } = fixture();
+    const { cookies } = event.sender.session;
+    cookies.get = get;
+    assert.equal(await invoke("begin"), false);
+    assert.equal(traffic.length, 0);
+    assert.equal(cookies.listenerCount("changed"), 0);
+  }
+});
+
+test("sign-out while reading the initial sign-in cancels the call", async () => {
+  const { invoke, event, traffic } = fixture();
+  const { cookies } = event.sender.session;
+  cookies.get = async () => {
+    cookies.emit("changed", {}, signIn, "explicit", true);
+    return [signIn];
+  };
+  assert.equal(await invoke("begin"), false);
+  assert.equal(traffic.length, 0);
+  assert.equal(cookies.listenerCount("changed"), 0);
 });

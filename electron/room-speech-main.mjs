@@ -1,5 +1,29 @@
+import { createHash } from "node:crypto";
 import { confirmRoomSpeech } from "./room-speech-consent.mjs";
 import { createRoomSpeechSession } from "./room-speech-session.mjs";
+
+const fingerprint = cookie => createHash("sha256").update(cookie.value).digest("hex");
+
+async function watchSignIn(record, origin) {
+  const { cookies } = record.page.session;
+  const hostname = new URL(origin).hostname;
+  const sessions = new Map();
+  function changed(_event, cookie, cause, removed) {
+    if (!cookie.name.startsWith("omb_session_")) return;
+    const domain = cookie.domain?.replace(/^\./, "");
+    if (domain && !("." + hostname).endsWith("." + domain)) return;
+    // Chromium reports renewal as removal followed by insertion of the same value.
+    if (removed ? cause === "overwrite" : sessions.get(cookie.name) === fingerprint(cookie)) return;
+    record.session.stop();
+    record.revoked = true;
+  }
+  cookies.on("changed", changed);
+  record.unwatch = () => cookies.off("changed", changed);
+  for (const cookie of await cookies.get({ url: origin })) {
+    if (cookie.name.startsWith("omb_session_")) sessions.set(cookie.name, fingerprint(cookie));
+  }
+  return sessions.size > 0 && !record.revoked;
+}
 
 /** A room can request a native confirmation. Only main knows the authenticated origin and receives helper output. */
 export function installRoomSpeech({ ipcMain, speech, pairing = () => null, selectedOrigin, placeTurn, parent, dialog, Tray, Menu, nativeImage, t }) {
@@ -7,6 +31,7 @@ export function installRoomSpeech({ ipcMain, speech, pairing = () => null, selec
   function stop() {
     const previous = current;
     current = undefined;
+    previous?.unwatch?.();
     previous?.session.stop();
   }
   ipcMain.on("room-speech:available", event => {
@@ -54,15 +79,24 @@ export function installRoomSpeech({ ipcMain, speech, pairing = () => null, selec
         }
       },
       notify: status => {
+        if (status === "ended") record.unwatch?.();
         if (selected()) page.send("room-speech:status", key, status);
         if (status === "ended" && current === record) current = undefined;
       },
     });
     record.session = session;
     current = record;
-    const accepted = await session.begin(roomId, threadId, action === "direct" ? key : undefined);
-    if (!accepted && current === record) stop();
-    return accepted && selected();
+    let accepted = false;
+    try {
+      if (!paired && !await watchSignIn(record, origin)) return false;
+      if (!selected()) return false;
+      accepted = await session.begin(roomId, threadId, action === "direct" ? key : undefined) && selected();
+      return accepted;
+    } catch {
+      return false;
+    } finally {
+      if (!accepted && current === record) stop();
+    }
   });
   return { stop };
 }
