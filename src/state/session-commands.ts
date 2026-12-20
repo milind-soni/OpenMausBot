@@ -32,7 +32,12 @@ function bumpEpoch(threadId: string): number {
   nextEpoch += 1;
   epochs.delete(threadId);
   epochs.set(threadId, nextEpoch);
-  trimMap(epochs, MAX_THREADS);
+  while (epochs.size > MAX_THREADS) {
+    const oldest = epochs.entries().next().value;
+    if (!oldest) break;
+    epochs.delete(oldest[0]);
+    forgetFloor = Math.max(forgetFloor, oldest[1]);
+  }
   return nextEpoch;
 }
 

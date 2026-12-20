@@ -134,6 +134,36 @@ describe("session-commands external store", () => {
     expect(sessionCommandsFor("t-504", "ag-1")).toEqual([{ name: "cmd-504", description: "Command 504" }]);
   });
 
+  it("keeps evicted thread epochs monotonic so pre-bump hydration is still rejected", () => {
+    const stale: SessionSlashCommand[] = [{ name: "stale", description: "Before exit" }];
+    const fresh: SessionSlashCommand[] = [{ name: "fresh", description: "After eviction" }];
+
+    const preBumpEpoch = sessionCommandsEpoch("t-evicted");
+    noteSessionCommandsEvent({ ...eventBase("t-evicted", "ag-1"), type: "session.exited", reason: "idle" } as RuntimeEvent);
+    const bumpedEpoch = sessionCommandsEpoch("t-evicted");
+    expect(bumpedEpoch).toBeGreaterThan(preBumpEpoch);
+
+    // Evict t-evicted from the 500-entry epochs map via activity on 505 other threads.
+    for (let i = 0; i < 505; i++) {
+      noteSessionCommandsEvent({
+        ...eventBase(`t-other-${i}`, "ag-1"),
+        type: "session.commands",
+        commands: [{ name: `cmd-${i}`, description: `Command ${i}` }],
+      } as RuntimeEvent);
+    }
+
+    const postEvictEpoch = sessionCommandsEpoch("t-evicted");
+    expect(postEvictEpoch).toBeGreaterThanOrEqual(bumpedEpoch);
+
+    // Stale pre-bump hydration must still be rejected after eviction.
+    hydrateSessionCommands("t-evicted", "ag-1", stale, preBumpEpoch);
+    expect(sessionCommandsFor("t-evicted", "ag-1")).toEqual([]);
+
+    // Fresh hydration captured at the post-eviction epoch succeeds cleanly.
+    hydrateSessionCommands("t-evicted", "ag-1", fresh, postEvictEpoch);
+    expect(sessionCommandsFor("t-evicted", "ag-1")).toBe(fresh);
+  });
+
   it("maintains snapshot reference stability when identical commands arrive", () => {
     const first: SessionSlashCommand[] = [{ name: "plan", description: "Plan" }];
     noteSessionCommandsEvent({ ...eventBase("t-1", "ag-1"), type: "session.commands", commands: first } as RuntimeEvent);
