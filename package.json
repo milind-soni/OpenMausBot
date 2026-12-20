@@ -1,7 +1,7 @@
 {
   "name": "openmausbot",
   "private": true,
-  "version": "0.1.212",
+  "version": "0.1.213",
   "description": "A local-first chat app for running a team of AI agents.",
   "homepage": "https://github.com/milind-soni/OpenMausBot",
   "repository": {
@@ -59,6 +59,10 @@
     "preview": "vite preview",
     "gen:bodies": "node --experimental-strip-types scripts/gen-mascot-bodies.ts",
     "gen:carved": "node --experimental-strip-types scripts/gen-carved-bodies.ts",
+    "demo:recovery": "pnpm build:server && pnpm demo:platform --recovery",
+    "demo:team": "pnpm build:sdk && node --experimental-strip-types examples/embedded-team.mjs",
+    "demo:platform": "pnpm build:sdk && node --experimental-strip-types examples/embedded-platform.mjs",
+    "build:sdk": "tsc -p packages/mausbot-sdk/tsconfig.json",
     "build:server": "tsc -p tsconfig.server.build.json && node scripts/bundle-server.mjs",
     "build:companion": "tsc -p tsconfig.companion.build.json && node scripts/bundle-companion.mjs",
     "build:speech": "node electron/build-speech-helper.mjs",
@@ -165,6 +169,7 @@
   },
   "devDependencies": {
     "@modelcontextprotocol/ext-apps": "2.0.3",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@tailwindcss/vite": "^4.1.11",
     "@types/jmespath": "0.15.2",
     "@types/node": "^26.2.0",

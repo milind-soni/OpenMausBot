@@ -71,7 +71,7 @@ export const linkStateFile = (path: string): boolean => (LINK_STATE_FILES as rea
 export const setAsideRegistryCopy = (name: string): boolean => /^(?:bots\.json\.unaccepted-|groups\.json\.unaccepted-|registry\.db\.damaged-|(?:bots\.json|groups\.json|registry\.db|registry\.generation)\.aside-|(?:bots\.json|groups\.json|registry\.db)\.placing-)/i.test(name);
 
 export function excludedWorkspaceAuthPath(path: string): boolean {
-  if (inSecretFolder(path)) return true;
+  if (inSecretFolder(path) || /^platform-v1(?:\/|$)/i.test(path)) return true;
   // A portable restore must never replay live deliveries or import worker credentials.
   if (/^automation-queues\.db(?:-journal|-wal|-shm|\.key)?$/i.test(path)) return true;
   if (/^command-allowlist\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
