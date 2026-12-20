@@ -1,6 +1,9 @@
 {
+  "serverError.secret.conversationOwnerOnly": "Цей обліковий запис не може ввести секрет. Увійдіть в обліковий запис, якому адресовано запит. Ніколи не вставляйте секрети в чат.",
   "native.voice.missing": "Диктування зупинено. Увімкніть розширений режим у налаштуваннях. Потім у налаштуваннях голосу виберіть інший рушій розпізнавання.",
   "settings.voice.external": "{engine} (пов’язана папка)",
+  "botPanel.jobs.title": "Незавершені завдання",
+  "botPanel.jobs.prompt": "Продовж із місця зупинки.",
   "grokMove.connector.title": "MausBot MCP",
   "chat.draftBlock.title": "Чернетка",
   "chat.draftBlock.edited": "Змінено",
