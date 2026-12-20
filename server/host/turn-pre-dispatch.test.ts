@@ -80,6 +80,24 @@ describe("pre-dispatch mounts", () => {
     expect(releaseCheckpoint).toHaveBeenCalledTimes(1);
   });
 
+  it("reads what the checkpoint overlaps the moment it settles, while the browser is still preparing", async () => {
+    const checkpoint = deferred<string>();
+    const browser = deferred<string>();
+    const seen: string[] = [];
+    const preparing = prepareCheckpointAndBrowser({
+      checkpoint: () => checkpoint.promise,
+      browser: () => browser.promise,
+      checkpointSettled: () => seen.push("settled"),
+      claimIsCurrent: () => true,
+      releaseCheckpoint: vi.fn(),
+    });
+    checkpoint.resolve("before");
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(seen).toEqual(["settled"]);
+    browser.resolve("ready");
+    await expect(preparing).resolves.toEqual({ before: "before", browser: "ready" });
+  });
+
   it("waits for the checkpoint and releases it when browser preparation fails", async () => {
     const checkpoint = deferred<string>();
     const browser = deferred<string>();

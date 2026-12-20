@@ -8113,8 +8113,13 @@ async function beginTurn(
       const learnPrompt = skillAuthoring ? profilePrompt ? LEARN_RULES_PROMPT : LEARN_PROMPT : "";
       const browserBot = store.bot(bot.id);
       const mountedComputer = surfaceOfComputerKind(computerKind);
+      // A sibling that finishes while the browser is still preparing must not make this turn's snapshot look exclusive,
+      // so the overlap is read the moment the snapshot settles, and again once both jobs have.
+      const othersOnFolder = () => [...turnCheckpoints].filter(([id]) => id !== threadId).map(([, entry]) => entry);
+      let sharedAtSnapshot = 0;
       const prepared = await prepareCheckpointAndBrowser({
         checkpoint: checkpointCwd ? () => { setup.lap("sync"); return checkpoints.snapshot(bot.id, checkpointCwd, `turn ${threadId.slice(0, 8)}`, undefined, { pin: dispatchClaimId }).then((before) => { setup.lap("checkpoint"); return before; }); } : undefined,
+        checkpointSettled: checkpointCwd ? () => { sharedAtSnapshot = markSharedCheckpoints(othersOnFolder(), checkpointCwd); } : undefined,
         browser: browserBot && !linkLimited && plan.browser && builtInBrowserEnabled(cfg) && browserBot.browser !== false && instance.adapter.capabilities.browserMcp === true ? () => { const selectedProfile = turnBrowserProfile(browserBot.browserProfile, { threadId, generation: dispatchClaimId }); setup.lap("sync"); return openBrowserBeside(() => browserIntegration(bot.id, selectedProfile, { threadId, generation: dispatchClaimId }), mountedComputer, (error) => console.warn(`[browser] thread ${threadId}: left out beside ${mountedComputer} (${redactSecretsInText(String(error), bot.id)})`)).then((opened) => { setup.lap("browser"); return opened; }); } : undefined,
         claimIsCurrent: () => directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId),
         releaseCheckpoint: () => { if (checkpointCwd) void checkpoints.release(bot.id, checkpointCwd, dispatchClaimId); },
@@ -8122,7 +8127,7 @@ async function beginTurn(
       if (!prepared) throw new DirectTurnSetupCancelled("turn stopped during pre-dispatch");
       forgetTurnCheckpoint(threadId);
       if (checkpointCwd) {
-        const sharing = markSharedCheckpoints(turnCheckpoints.values(), checkpointCwd);
+        const sharing = Math.max(sharedAtSnapshot, markSharedCheckpoints(othersOnFolder(), checkpointCwd));
         if (prepared.before) turnCheckpoints.set(threadId, { botId: bot.id, cwd: checkpointCwd, hash: prepared.before, pin: dispatchClaimId, shared: sharing > 0 });
       }
       // Setup can outlive a soul save; the prompt and setup mode use the bot as it is after both pre-dispatch jobs settle.
