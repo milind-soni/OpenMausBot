@@ -1,3 +1,4 @@
+import { createPointConsent } from "./room-speech-consent.mjs";
 import { pointTransport } from "./desktop-companion-client.mjs";
 import { signInChanged, snapshotSignIns } from "./place-sign-in.mjs";
 
@@ -49,10 +50,12 @@ async function signedInSession({ page, origin, selected, signal }) {
   return { lifetime, current, revoke };
 }
 
-export async function signedInPicker({ page, origin, selected, signal, title }) {
+export async function signedInPicker({ page, origin, selected, signal, title, parent, dialog, t }) {
   const session = await signedInSession({ page, origin, selected, signal });
   if (!session) return null;
   const { lifetime, current } = session;
+  const attempts = {};
+  let sending;
   const recipients = new Map();
   let generation = new AbortController();
   async function request(path, body, timeout, delivery) {
@@ -70,6 +73,13 @@ export async function signedInPicker({ page, origin, selected, signal, title }) 
     deadline.throwIfAborted();
     if (!current()) throw new Error("Capture destination changed");
     return data;
+  }
+  async function target(botId, threadId, delivery) {
+    if (!delivery || delivery.aborted || !current() || !recipients.get(botId)?.has(threadId)) return null;
+    return signedInPoint({
+      page, origin, botId, threadId, selected: current,
+      signal: AbortSignal.any([lifetime, generation.signal, delivery]),
+    });
   }
   return {
     async list() {
@@ -101,12 +111,21 @@ export async function signedInPicker({ page, origin, selected, signal, title }) 
       recipients.get(botId).add(result.task.threadId);
       return result.task.threadId;
     },
-    async target(botId, threadId, delivery) {
-      if (!delivery || delivery.aborted || !current() || !recipients.get(botId)?.has(threadId)) return null;
-      return signedInPoint({
-        page, origin, botId, threadId, selected: current,
-        signal: AbortSignal.any([lifetime, generation.signal, delivery]),
-      });
+    target,
+    async send(draft, delivery) {
+      if (!delivery || delivery.aborted) return false;
+      sending?.abort();
+      const attempt = new AbortController();
+      sending = attempt;
+      try {
+        const signedIn = await target(draft.botId, draft.threadId, AbortSignal.any([delivery, attempt.signal]));
+        if (!signedIn || signedIn.signal.aborted) return false;
+        const consent = createPointConsent({ signedIn, parent, dialog, t, attempts });
+        return await consent.send(page, draft);
+      } finally {
+        if (sending === attempt) sending = undefined;
+        attempt.abort();
+      }
     },
   };
 }

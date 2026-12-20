@@ -359,3 +359,67 @@ test("refresh aborts an upload in progress and rejects its late receipt", async 
   await assert.rejects(sending, { name: "AbortError" });
   owner.abort();
 });
+
+test("picker delivery requires a listed thread, cancels during consent and keeps retry IDs", async () => {
+  const { options, calls, cookies, owner } = fixture();
+  const { page, botId, threadId } = options;
+  const send = page.session.fetch;
+  page.session.fetch = async (url, init) => {
+    if (init.method === "GET") return Response.json({ bots: [{ id: botId, name: "Ada", tasks: [{ threadId }] }] });
+    if (url.endsWith("/point-destination") && !JSON.parse(init.body).attachments) return Response.json({ botId, threadId, people: [], name: "Team", audience: "a".repeat(64) });
+    return send(url, init);
+  };
+  let prompts = 0;
+  const cancelled = new AbortController();
+  const picker = await signedInPicker({ ...options, parent: {}, t: key => key, dialog: {
+    async showMessageBox() {
+      if (++prompts === 1) cancelled.abort();
+      return { response: 1 };
+    },
+  } });
+  await picker.list();
+  const draft = { botId, threadId, deliveryId: "same", text: "Look", pictures: [new Uint8Array([1])] };
+  assert.equal(await picker.send({ ...draft, threadId: "other" }, owner.signal), false);
+  assert.equal(await picker.send(draft, cancelled.signal), false);
+  assert.equal(calls.length, 0);
+  assert.equal(prompts, 1);
+  for (let i = 0; i < 2; i++) {
+    assert.equal(await picker.send(draft, owner.signal), true);
+    assert.equal(cookies.listenerCount("changed"), 1);
+  }
+  assert.equal(prompts, 3);
+  assert.equal(calls.length, 4);
+  assert.equal(calls[0].url, calls[2].url);
+  assert.equal(JSON.parse(calls[1].init.body).captureId, JSON.parse(calls[3].init.body).captureId);
+  owner.abort();
+  assert.equal(cookies.listenerCount("changed"), 0);
+});
+
+test("a second picker send supersedes a pending confirmation even with a shared popup signal", async () => {
+  const { options, cookies, owner } = fixture();
+  const { page, botId, threadId } = options;
+  const opened = Promise.withResolvers();
+  const choice = Promise.withResolvers();
+  page.session.fetch = async (_, init) => Response.json(init.method === "GET"
+    ? { bots: [{ id: botId, name: "Ada", tasks: [{ threadId }] }] }
+    : { botId, threadId, people: [], name: "Team", audience: "a".repeat(64) });
+  let first = true;
+  const picker = await signedInPicker({ ...options, parent: {}, t: key => key, dialog: {
+    async showMessageBox(_, { signal }) {
+      if (!first) return { response: 0 };
+      first = false;
+      opened.resolve(signal);
+      return choice.promise;
+    },
+  } });
+  await picker.list();
+  const draft = { botId, threadId, pictures: [] };
+  const sending = picker.send(draft, owner.signal);
+  const old = await opened.promise;
+  assert.equal(await picker.send(draft, owner.signal), false);
+  choice.resolve({ response: 1 });
+  assert.equal(old.aborted, true);
+  assert.equal(await sending, false);
+  owner.abort();
+  assert.equal(cookies.listenerCount("changed"), 0);
+});

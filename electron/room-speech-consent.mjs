@@ -40,7 +40,7 @@ export function createRoomSpeechConsent(options) {
   return createConsent(options, false);
 }
 
-export function createPointConsent({ paired, signedIn, parent, dialog, t, stop }) {
+export function createPointConsent({ paired, signedIn, parent, dialog, t, stop, attempts = {} }) {
   if (Boolean(paired) === Boolean(signedIn)) throw new Error("Expected one capture destination");
   const transport = paired ?? signedIn;
   const gate = createConsent({
@@ -49,13 +49,13 @@ export function createPointConsent({ paired, signedIn, parent, dialog, t, stop }
     confirm: (detail, signal) => confirmDestination(dialog, parent, t, detail, signal, true),
   }, true);
 
-  let previous;
   // Main owns the draft and transport. No bytes or callbacks cross into the paired page.
   async function send(page, draft, { upload, submit } = transport) {
     const { botId, threadId, text, pointed, pictures, deliveryId } = structuredClone(draft);
+    const previous = attempts.last;
     const attempt = deliveryId && previous?.deliveryId === deliveryId && previous.botId === botId && previous.threadId === threadId
       ? previous : { deliveryId, botId, threadId, captureId: randomUUID(), uploads: [] };
-    previous = attempt;
+    attempts.last = attempt;
     const { captureId } = attempt;
     const grant = await gate.begin(page, botId, threadId, captureId);
     if (!grant) return false;
