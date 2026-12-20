@@ -72,7 +72,7 @@ function harness({ userData, packaged = true, appleSpeech = true, windowsSpeech 
     unregister: accelerator => { h.registered.delete(accelerator); },
   };
   const screen = { getCursorScreenPoint: () => ({ x: 0, y: 0 }), getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 25, width: 1440, height: 875 } }) };
-  h.start = () => h.talk.start({ globalShortcut, screen, prefs: createDesktopPrefs({ read: () => null, write: () => {} }), remote: () => remote,
+  h.start = () => h.talk.start({ pointPlace: () => ({ active: h.active }), globalShortcut, screen, prefs: createDesktopPrefs({ read: () => null, write: () => {} }), remote: () => remote,
     away: failing("away", () => h.away), starting: () => h.starting,
     localRequest: route => { h.requests.push(["local", route]); return answer(route); }, dataDir: () => "/Users/a/.openmausbot" });
   h.handle = (channel, event, ...args) => h.handlers.get(channel)(event, ...args);
@@ -341,6 +341,7 @@ test("quitting while listening logs a failure to stop speech and still lets the 
   h.fail.stop = "stop broke";
   assert.doesNotThrow(() => h.talk.close());
   assert.deepEqual(h.log, ["talk close failed: stop broke"]);
+  assert.equal(h.talk.busy(), false);
   assert.deepEqual([...h.registered.keys()], []);
 });
 
@@ -371,4 +372,35 @@ test("a Mac without the model helper respects a newer profile and exempts only t
   call.sender.emit("did-navigate");
   h.handle("speech:start", call, { endpointMs: 800 });
   assert.equal(h.started.length, 2);
+});
+
+test("a selected server never sends Quick asks to this computer", () => {
+  const h = harness();
+  h.active = { origin: "https://team.example.invalid" };
+  h.start();
+  try {
+    h.press();
+    assert.deepEqual(h.requests, []);
+    assert.deepEqual(h.started, []);
+  } finally { h.talk.close(); }
+});
+
+test("switching away cancels listening and discards a late local bot list", async () => {
+  let answer;
+  const h = harness({ serve: () => new Promise(resolve => { answer = resolve; }) });
+  h.start();
+  try {
+    h.press();
+    const [sink] = h.started[0];
+    h.active = { origin: "https://team.example.invalid" };
+    h.talk.placeChanged();
+    h.active = null;
+    h.talk.placeChanged();
+    sink.transcript({ text: "late" });
+    sink.end({ code: 0, reason: "completed" });
+    answer(await json({ bots: [{ id: "local", defaultBot: true, tasks: [] }] }));
+    await settle();
+    assert.deepEqual(h.requests, [["local", "/api/bots?messages=0"]]);
+    assert.deepEqual(h.stopped, [sink]);
+  } finally { h.talk.close(); }
 });

@@ -37,6 +37,7 @@ export function installTalk({ dialog, ipcMain, localOnly, localOrHome, BrowserWi
   let point = null, voice = null;
   // The page's microphone listens through the Mac's or Windows' own speech helper; the talk shortcut stays Mac only.
   const nativeSpeech = appleSpeech || windowsSpeech;
+  let checkDestination = () => {};
   let shortcut = null, session = null, panel = null, theme = null;
 
   ipcMain.handle("speech:start", localOnly("speech:start", (event, options) => {
@@ -119,25 +120,62 @@ export function installTalk({ dialog, ipcMain, localOnly, localOrHome, BrowserWi
       }
       try {
         panel = createTalkPanel({ t, BrowserWindow, screen, nativeImage, iconPath, theme, onOpen: logged("open", () => session.open()), onDismiss: logged("dismiss", () => session.dismiss()) });
+        let local;
+        const here = () => !remote() && !away() && !pointPlace().active && roomSpeech?.placeTurn?.() !== null;
+        const localKey = () => (packaged ? dataDir() : devUrl) ?? "local";
+        checkDestination = (force = false) => {
+          if (!local || (!force && here() && local.key === localKey())) return;
+          const previous = local;
+          local = null;
+          previous.abort.abort();
+          session.dismiss();
+        };
+        function localServer() {
+          const key = localKey(), abort = new AbortController();
+          const server = createTalkServer({
+            prefs, starting, serverKey: () => key,
+            async request(route, init = {}) {
+              const signal = init.signal ? AbortSignal.any([abort.signal, init.signal]) : abort.signal;
+              const check = () => {
+                signal.throwIfAborted();
+                if (!here() || localKey() !== key) throw new Error("Place changed");
+              };
+              check();
+              const response = await request(route, { ...init, signal });
+              check();
+              return response;
+            },
+          });
+          return { key, abort, server };
+        }
         session = createTalkSession({
           // The installed local model hears the talk shortcut too, through the same Speech helper's mic.
           speech: voice ?? speech,
-          server: createTalkServer({ request, prefs, starting, serverKey: () => (packaged ? dataDir() : devUrl) ?? "local" }),
+          server: {
+            prepare: () => local.server.prepare(),
+            ask: options => local.server.ask(options),
+          },
           panel,
           voiceInUse: () => speech.busy() || callPresence.active(),
           release: () => shortcut.releaseModifiers(),
           openChat: chat => (chat ? openLink(`openmausbot://thread/${encodeURIComponent(chat.threadId)}?bot=${encodeURIComponent(chat.botId)}`) : reveal()),
         });
-        shortcut = createTalkShortcut({ globalShortcut, prefs, available: () => appleSpeech && !remote() && !away(), onPress: logged("press", () => { point?.cancel(); session.press(); }) });
+        shortcut = createTalkShortcut({ globalShortcut, prefs, available: () => appleSpeech && !remote() && !away(), onPress: logged("press", () => {
+          checkDestination();
+          if (!here()) return unavailable?.();
+          point?.cancel();
+          local ??= localServer();
+          session.press();
+        }) });
       } catch (error) {
         session = null;
         log(`talk shortcut unavailable: ${error?.message ?? error}`);
       }
     },
-    placeChanged: logged("place change", () => { void point?.sync(); }),
+    placeChanged: logged("place change", () => { checkDestination(); void point?.sync(); }),
     navigating: logged("navigation", () => point?.navigating()),
     /** Home changed (My Cloud, or this computer again): the key is let go or taken again to match. */
-    homeChanged: logged("home change", () => { shortcut?.refresh(); point?.refresh(); }),
+    homeChanged: logged("home change", () => { checkDestination(); shortcut?.refresh(); point?.refresh(); }),
     /** A page painted the app's skin (its id, resolved from the Theme setting): the box takes its light or dark. */
     skin(id) {
       if (!skins.isKnownSkin(id)) return;
@@ -147,9 +185,10 @@ export function installTalk({ dialog, ipcMain, localOnly, localOrHome, BrowserWi
     /** Listening, or an ask on its way that has not been answered yet. */
     busy: () => session?.busy() ?? false,
     relabel: () => panel?.relabel(),
-    stopRoomSpeech: () => room?.stop(),
+    stopRoomSpeech: () => { room?.stop(); checkDestination(true); },
     close() {
       logged("close", () => room?.stop())();
+      logged("close", () => checkDestination(true))();
       logged("close", () => session?.close())();
       logged("close", () => shortcut?.close())();
       logged("close", () => point?.close())();
