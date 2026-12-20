@@ -1,7 +1,6 @@
 // Google Antigravity through its official ACP server: managed runtime, isolated Google profile,
 // model/mode configuration and OAuth.
 import type { ChildProcess } from "node:child_process";
-import type { ApprovalMode } from "../../shared/approval-mode.ts";
 import { dirname } from "node:path";
 import { stageAntigravitySkills } from "./antigravity-skills.ts";
 import { antigravityProfileBox, antigravitySessionOutputDirectory } from "./antigravity-profile-paths.ts";
@@ -20,7 +19,6 @@ import { ANTIGRAVITY_HARNESS_FAILURE_LOG } from "./acp/harness-failure.ts";
 import { acpVendorMessage } from "./acp/rpc-error.ts";
 import { classifyError } from "./retry.ts";
 import {
-  antigravityCliSessionMode,
   antigravityCliTakesHttpMcp,
   antigravityCliToolBudget,
   antigravityLaunchArgs,
@@ -56,7 +54,12 @@ import {
   AntigravitySetupError,
   type AntigravityRuntime,
 } from "./antigravity-runtime.ts";
-import { acpFileEditWithin } from "./permission-command.ts";
+import {
+  antigravityAllowsAlone,
+  antigravityPermissionMode,
+  antigravitySessionAdvertisesAuto,
+  antigravitySessionMode,
+} from "./antigravity-approval.ts";
 import { resolveAntigravityReleaseAsset } from "./antigravity-release.ts";
 import { AntigravityProcesses, stopOrphanedAntigravityRuntimesOnce } from "./antigravity-processes.ts";
 import { VERIFICATION_TEMP_KEY, scheduleAntigravityTempSweep } from "./antigravity-temp.ts";
@@ -82,11 +85,7 @@ export function normalizeAntigravityTurn(turn: SendTurnInput, offeredModels: rea
   return split ? { ...turn, ...split } : turn;
 }
 
-/** Antigravity's session modes: `yolo` for Full, `auto_edit` for auto-accept edits, `default` otherwise (it has no reviewer for Auto). */
-export function antigravityPermissionMode(fullAuto: boolean, approvalMode?: ApprovalMode): "yolo" | "auto_edit" | "default" {
-  if (fullAuto || approvalMode === "full") return "yolo";
-  return approvalMode === "edits" ? "auto_edit" : "default";
-}
+export { antigravityPermissionMode } from "./antigravity-approval.ts";
 
 /** A message sent during a turn is a second `session/prompt`, which the CLI (1.5.0 on) takes into the running turn; the
  * running prompt then ends and the steer's own prompt ends the run. */
@@ -303,10 +302,10 @@ const support: AcpSupport = {
   sessionSystemPrompt: (initialized, instanceId) => launched.get(instanceId)?.nativeCli === true && antigravityTakesSystemPrompt(initialized),
   // One model family's quota is not the account's: Gemini and the models that share another allowance keep running.
   limitFacts: (_text, model) => antigravityLimitFacts(model, [...support.models.options.map((option) => option.id), ...offeredModels]),
-  // In `default` the native CLI asks before every edit; Auto-accept edits answers those, as `auto_edit` did.
-  // Security: only a file edit inside the turn's folder is answered; one that names a command or another place is asked.
+  // In `default` the native CLI asks before every edit; Auto-accept edits answers in-workspace edits,
+  // and native Auto answers safe mounted built-in MCP calls while leaving host, device, connector and outbound calls interactive.
   allowsAlone: (instanceId, turn, toolCall) => launched.get(instanceId)?.nativeCli === true
-    && (turn.approvalModeNow?.() ?? turn.approvalMode) === "edits" && acpFileEditWithin(toolCall, turn.cwd),
+    && antigravityAllowsAlone(turn, toolCall),
   promptOutcome: (instanceId, sessionId, model) => watchAntigravityPromptOutcome(support.displayName, antigravityProfileDirectory(instanceId), sessionId, undefined, model),
   requireAuthenticationBeforeSpawn: true,
   // Before a native turn only a refusal the CLI gave recently stops it: otherwise the turn's own session/new is the
@@ -341,7 +340,7 @@ const support: AcpSupport = {
     }
   },
 
-  configureSession: async ({ request, sessionId, instanceId, config, turn, configOptions, applied }) => {
+  configureSession: async ({ request, sessionId, instanceId, config, turn, configOptions, sessionModes, applied }) => {
     const nativeCli = launched.get(instanceId)?.nativeCli === true;
     if (!Array.isArray(configOptions) || !configOptions.some(option => option?.id === "mode")) {
       // The native CLI answers by the turn's level only in `default`; with no mode to confirm, nothing says it is there.
@@ -349,7 +348,7 @@ const support: AcpSupport = {
       return;
     }
     const level = antigravityPermissionMode(config.fullAuto, turn.approvalMode);
-    const wanted = nativeCli ? antigravityCliSessionMode(level) : level;
+    const wanted = antigravitySessionMode(level, { nativeCli, autoAvailable: antigravitySessionAdvertisesAuto(configOptions, sessionModes) });
     // A mode this live session confirmed, and still reports, is not sent again.
     if (applied?.holds("mode", wanted, reportedConfigValue(configOptions, "mode"))) return;
     const result = await request("session/set_config_option", {
