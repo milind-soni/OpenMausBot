@@ -97,6 +97,13 @@ export type PointCapturesBridge = (callback: (message: PointMainMessage) => bool
 
 /** `window.pointCard`, the input page's own bridge (electron/point-preload.cjs). */
 export interface PointCardBridge {
+  paired?: {
+    send(draft: {
+      botId: string; threadId: string; text: string; pictures: Uint8Array[];
+      pointed: Array<import("./screen-pick").ScreenPick | import("./demonstration").DemonstrationPick>;
+    }): Promise<boolean>;
+    cancel(): void;
+  };
   listen(callback: (message: PointCardMessage) => void): () => void;
   /** Captures still needed by the draft or an unfinished send. Only releases IDs up to the last capture received. */
   retain?(ids: number[], through: number): void;

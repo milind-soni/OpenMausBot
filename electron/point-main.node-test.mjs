@@ -236,7 +236,7 @@ test("a helper that cannot be found or built is asked for again later", async ()
   assert.equal(spawned[0].path, "/dev/pointer-helper");
 });
 
-function harness({ cloudPage = null, flag = true, available = true, trusted = false, localVoice = null, speech = null } = {}) {
+function harness({ paired = null, cloudPage = null, flag = true, available = true, trusted = false, localVoice = null, speech = null } = {}) {
   const h = { requests: [], windows: [], opened: 0, logs: [], links: [], external: [], screenPane: 0, menus: 0, trusted, available, flag, tmp: mkdtempSync(path.join(os.tmpdir(), "omb-point-harness-")) };
   const { spawn, spawned } = fakeSpawn();
   const clock = fakeTimers();
@@ -248,6 +248,7 @@ function harness({ cloudPage = null, flag = true, available = true, trusted = fa
       Object.assign(this, { options, destroyed: false, visible: false, bounds: null, focused: 0, protectedContent: false, shown: 0 });
       this.events = new EventEmitter();
       this.webContents = Object.assign(new EventEmitter(), { sent: [], send: (...message) => this.webContents.sent.push(message), setWindowOpenHandler: handler => { this.webContents.windowOpen = handler; }, reloads: 0, reload: () => { this.webContents.reloads += 1; } });
+      this.webContents.ipc = { handle: (name, handler) => { this.invoke = handler; } };
       h.windows.push(this);
     }
     on(...args) { this.events.on(...args); }
@@ -276,7 +277,7 @@ function harness({ cloudPage = null, flag = true, available = true, trusted = fa
       if (h.down) throw new Error("server still starting");
       return new Response(JSON.stringify({ features: { pointAndAsk: h.flag } }), { status: 200 });
     },
-    cloudPage, origin: () => cloudPage ? "https://mine.example.test" : "http://127.0.0.1:8799",
+    paired, cloudPage, origin: () => cloudPage ? "https://mine.example.test" : "http://127.0.0.1:8799",
     available: () => h.available,
     helperPath: () => "/app/pointer-helper",
     isTrusted: () => h.trusted,
@@ -945,4 +946,33 @@ test("a Cloud capture panel only opens links while its destination is active", a
   open();
   assert.deepEqual(h.external, [link, link]);
   h.point.close();
+});
+
+test("only the live paired input main frame can request a capture send", async () => {
+  const calls = [];
+  const paired = { send: async draft => { calls.push(draft); return true; }, stop: () => calls.push("stop") };
+  const h = harness({ paired });
+  h.point.start();
+  await settle();
+  h.helper().say({ type: "ready", protocol: 3, accessibility: true, screenRecording: true });
+  const card = h.card();
+  assert.ok(card.options.webPreferences.additionalArguments?.includes("--paired-point"));
+  const frame = { url: card.url };
+  const page = card.webContents;
+  page.mainFrame = frame;
+  page.getURL = () => card.url;
+  page.emit("did-finish-load");
+  const event = { senderFrame: frame };
+  page.emit("ipc-message", event, "point-card:size", { width: 300, height: 76 });
+  assert.equal(await card.invoke(event, "hidden"), false);
+  h.helper().say(CAPTURE);
+  assert.equal(await card.invoke({ senderFrame: { url: card.url } }, "child"), false);
+  assert.equal(await card.invoke(event, "draft"), true);
+  assert.deepEqual(calls, ["draft"]);
+  page.emit("ipc-message", event, "point-card:cancel-send");
+  assert.deepEqual(calls, ["draft", "stop"]);
+  h.available = false;
+  assert.equal(await card.invoke(event, "stale"), false);
+  h.point.close();
+  assert.equal(calls.at(-1), "stop");
 });

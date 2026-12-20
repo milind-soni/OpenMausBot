@@ -71,7 +71,7 @@ const webLink = (link) => {
 /** How long an open input may stay undrawn before its page is loaded again. */
 export const POINT_DRAW_WAIT_MS = 5_000;
 
-export function createPointCard({ BrowserWindow, screen, url, cloud = false, active = () => true, onClose, onMessage = () => {}, onWindow = () => {}, openExternal = () => {}, takesFocus = true, log = () => {},
+export function createPointCard({ BrowserWindow, screen, url, cloud = false, paired = null, active = () => true, onClose, onMessage = () => {}, onWindow = () => {}, openExternal = () => {}, takesFocus = true, log = () => {},
   setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now }) {
   let win = null, loaded = false, drawn = false, shown = false, anchor = null, side = null, size = { width: POINT_CARD.width, height: POINT_CARD.height };
   let mode = { chat: false, busy: false }, dragged = false, access = null, drawWatch = null, openedAt = null;
@@ -162,10 +162,17 @@ export function createPointCard({ BrowserWindow, screen, url, cloud = false, act
         nodeIntegration: false,
         spellcheck: false,
         backgroundThrottling: false,
+        ...(paired ? { additionalArguments: ["--paired-point"] } : {}),
         preload: fileURLToPath(new URL("./point-preload.cjs", import.meta.url)),
       },
     });
     const contents = target.webContents;
+    if (paired) {
+      contents.ipc.handle("point-card:send", (event, draft) => {
+        if (win !== target || !loaded || !shown || !accepts(contents) || event.senderFrame !== contents.mainFrame) return false;
+        return paired.send(draft);
+      });
+    }
     addTalkPanel(target);
     target.excludedFromShownWindowsMenu = true;
     target.setAlwaysOnTop(true, "screen-saver");
@@ -180,6 +187,7 @@ export function createPointCard({ BrowserWindow, screen, url, cloud = false, act
     if (cloud) contents.on("will-redirect", event => event.preventDefault());
     contents.on("did-start-loading", () => {
       if (win !== target) return;
+      paired?.stop();
       loaded = false;
       drawn = false;
     });
@@ -210,7 +218,8 @@ export function createPointCard({ BrowserWindow, screen, url, cloud = false, act
     });
     contents.on("ipc-message", (_event, channel, value) => {
       if (win !== target || !accepts(contents) || (cloud && _event.senderFrame !== contents.mainFrame)) return;
-      if (channel === "point-card:retain" && Array.isArray(value?.ids) && Number.isSafeInteger(value.through)) {
+      if (channel === "point-card:cancel-send") paired?.stop();
+      else if (channel === "point-card:retain" && Array.isArray(value?.ids) && Number.isSafeInteger(value.through)) {
         const kept = new Set(value.ids.filter(id => Number.isSafeInteger(id) && id > 0));
         for (const id of told.keys()) if (id <= value.through && !kept.has(id)) told.delete(id);
       } else if (channel === "point-card:close") close();
@@ -242,6 +251,7 @@ export function createPointCard({ BrowserWindow, screen, url, cloud = false, act
   }
 
   function close() {
+    paired?.stop();
     const wasOpen = shown;
     shown = false;
     anchor = null;

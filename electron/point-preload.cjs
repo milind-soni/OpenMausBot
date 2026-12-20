@@ -23,6 +23,12 @@ const number = (value) => (typeof value === "number" && Number.isFinite(value) ?
 
 /** The Show and tell input's bridge (src/point.tsx): captures and their pictures in, and what the input asks of the app. */
 contextBridge.exposeInMainWorld("pointCard", {
+  ...(typeof process !== "undefined" && process.argv?.includes("--paired-point") ? {
+    paired: {
+      send: draft => ipcRenderer.invoke("point-card:send", draft),
+      cancel: () => ipcRenderer.send("point-card:cancel-send"),
+    },
+  } : {}),
   listen: (callback) => {
     const listener = (message) => callback(message);
     listeners.add(listener);

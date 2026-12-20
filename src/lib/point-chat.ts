@@ -174,7 +174,40 @@ async function recordingParts(recording: PointRecording, delivery: PointDelivery
   return { images, pick: { ...recording.pick, steps: recording.pick.steps.map(({ picture, ...step }) => (picture && sent.has(picture) ? { ...step, picture } : step)) } };
 }
 
-export async function sendPoint(thread: PointThread, words: string, captures: readonly PointCapture[], delivery: PointDelivery, recording: PointRecording | null = null): Promise<void> {
+export async function sendPoint(thread: PointThread, words: string, captures: readonly PointCapture[], delivery: PointDelivery, recording: PointRecording | null = null,
+  paired?: import("../../shared/point-and-ask").PointCardBridge["paired"]): Promise<void> {
+  if (paired) {
+    const { signal } = delivery.abort;
+    const pictures: Uint8Array[] = [];
+    const pointed: Array<ScreenPick | DemonstrationPick> = [];
+    for (const capture of captures) {
+      signal.throwIfAborted();
+      const picture = await pictureForUpload(capture);
+      if (picture) pictures.push(picture.bytes);
+      pointed.push(picture ? { ...capture.pick, picture: pictureName(capture),
+        ...(picture.region ? { pictureRect: picture.region } : {}) } : capture.pick);
+    }
+    if (recording) {
+      const frames = new Map(recording.frames.map(frame => [frame.name, frame.bytes]));
+      const steps = recording.pick.steps.map(({ picture, ...step }) => {
+        const bytes = picture && frames.get(picture);
+        if (!bytes) return step;
+        pictures.push(bytes);
+        return { ...step, picture };
+      });
+      pointed.push({ ...recording.pick, steps });
+    }
+    signal.throwIfAborted();
+    const cancel = () => paired.cancel();
+    signal.addEventListener("abort", cancel, { once: true });
+    try {
+      if (!await paired.send({ ...thread, text: words, pointed, pictures })) throw new Error("Capture not sent");
+      signal.throwIfAborted();
+    } finally {
+      signal.removeEventListener("abort", cancel);
+    }
+    return;
+  }
   const images = await Promise.all(captures.map(async capture => {
     let saved = delivery.uploads.get(capture.id);
     if (!saved) { saved = { id: randomUuid() }; delivery.uploads.set(capture.id, saved); }

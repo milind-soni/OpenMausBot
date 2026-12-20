@@ -215,7 +215,7 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
       await listen(where);
       if (!live()) return;
       rememberPointBot(pending.bot.id);
-      await sendPoint(where, pending.words, pending.captures, pending.delivery, pending.recording);
+      await sendPoint(where, pending.words, pending.captures, pending.delivery, pending.recording, bridge.paired);
       if (!live()) return;
       attempt.current = null;
       setWords(now => now.trim() === pending.words ? "" : now.trimStart().startsWith(pending.words) ? now.trimStart().slice(pending.words.length).trimStart() : now);
