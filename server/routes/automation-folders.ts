@@ -127,5 +127,11 @@ export function createAutomationFolders(deps: Dependencies) {
   } catch (error) {
     console.warn("Could not check pending automation folder removals", (error as NodeJS.ErrnoException).code);
   }
-  return { route, prepareFolderRemoval, forgetPerson };
+  function requireRemovalRecorded(person: string) {
+    if (pending.has(person) && !marked(file(person) + ".remove", person)) {
+      throw new Error("Automation folder cleanup needs a member leave retry");
+    }
+  }
+
+  return { route, prepareFolderRemoval, forgetPerson, requireRemovalRecorded };
 }

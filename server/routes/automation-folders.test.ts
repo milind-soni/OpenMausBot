@@ -131,6 +131,7 @@ it("finishes a failed leave on startup without deleting new folders after rejoin
   const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
   try {
     folders.forgetPerson(who);
+    expect(() => folders.requireRemovalRecorded(who)).not.toThrow();
     expect((await call(first))[0]).toBe(503);
     expect((await call(first, move))[0]).toBe(503);
     expect(await call(other)).toEqual([200, { folders: { "schedule:a": move.folder } }]);
