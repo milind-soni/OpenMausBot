@@ -78,7 +78,8 @@ export function displayMathBoundary(body: string): "block" | "ambiguous" | "mult
 }
 
 function isCompactVariableRun(value: string): boolean {
-  return /^[A-Za-z]{1,3}$/.test(value);
+  if (!/^[A-Za-z]{1,3}$/.test(value)) return false;
+  return !/^(?:[A-Z][a-z]{2,}|[A-Z]{3})$/.test(value);
 }
 
 function isSumOfCompactVariableRuns(body: string): boolean {

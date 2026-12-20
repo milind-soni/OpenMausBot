@@ -351,6 +351,9 @@ describe("a reply's Markdown while it streams", () => {
     ["ax by", "ax cz", false],
     ["ab xy", "cd uv", false],
     ["Ab xy", "cd uv", false],
+    ["Run now", "Log out", true],
+    ["Go up", "Run now", true],
+    ["API key", "API url", true],
     ["sign in", "sign up", true],
     ["Go up", "Go in", true],
   ] as const)("classifies %s and %s consistently while the next display streams (%#)", async (left, right, keepList) => {
