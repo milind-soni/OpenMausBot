@@ -134,7 +134,7 @@ export function createLinkedRooms(deps: LinkedRoomsDeps) {
   const { store } = deps;
   const now = deps.now ?? Date.now;
   const file = join(deps.dataDir, FILE);
-  /** Read once, and only written when a room has a member from another place: with none, no file exists. */
+  /** Shared by linked seats and local turns that may resume after a restart. */
   let kept: Kept = { v: 1, members: {}, seats: {}, turns: {} };
   try {
     const read = JSON.parse(readFileSync(file, "utf8")) as Partial<Kept> | null;
@@ -261,7 +261,16 @@ export function createLinkedRooms(deps: LinkedRoomsDeps) {
   /** Remembers each far member of a room as it is now, and forgets the ones no room has any more. */
   function sync(): void {
     const ids = farIds();
-    if (ids.size === 0 && Object.keys(kept.members).length === 0 && Object.keys(kept.seats).length === 0) return;
+    let pruned = false;
+    for (const key of Object.keys(kept.turns)) {
+      if (!key.startsWith("local:")) continue;
+      const status = deps.coordinator().node(key.slice("local:".length))?.status;
+      if (status === "completed" || status === "failed" || status === "cancelled") {
+        delete kept.turns[key];
+        pruned = true;
+      }
+    }
+    if (!pruned && ids.size === 0 && Object.keys(kept.members).length === 0 && Object.keys(kept.seats).length === 0) return;
     const live = new Map(deps.linkedBots().map((one) => [one.id, one]));
     const before = JSON.stringify([kept.members, Object.keys(kept.seats)]);
     for (const key of Object.keys(kept.seats)) { const at = parseRoomWorkThread(key); if (!at || store.group(at.groupId)?.memberIds.includes(at.linked) !== true) delete kept.seats[key]; }
@@ -272,7 +281,7 @@ export function createLinkedRooms(deps: LinkedRoomsDeps) {
         ...(one.bot.mascotBodyColor ? { mascotBodyColor: one.bot.mascotBodyColor } : {}), ...(one.bot.mascotMaterial ? { mascotMaterial: one.bot.mascotMaterial } : {}) };
     }
     for (const id of Object.keys(kept.members)) if (!ids.has(id)) delete kept.members[id];
-    if (JSON.stringify([kept.members, Object.keys(kept.seats)]) !== before) save();
+    if (pruned || JSON.stringify([kept.members, Object.keys(kept.seats)]) !== before) save();
   }
 
   return {

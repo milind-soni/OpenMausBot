@@ -1044,6 +1044,31 @@ describe("the link between a computer and its Cloud", () => {
     expect(computer.followed).toEqual([]);
   });
 
+  it("prunes finished local turns but keeps a waiting turn's shared allowance across restart", async () => {
+    const { computer } = await two();
+    const room = computer.room("Launch", ["local-writer"]);
+    const source = computer.post(room.id, { role: "user", kind: "text", text: "Start" }).id;
+    const op = {};
+    for (const id of ["done", "held"]) {
+      computer.rooms.rememberRoot(id, room.threadId, op, source);
+      computer.coordinator.beginTurn({ id, address: { groupId: room.id, threadId: room.threadId, botId: "local-writer" }, brief: "Start", level: "full", origin: { kind: "user", request: "Start" } });
+    }
+    for (let i = 0; i < 11; i++) expect(reserveRoomReply(op)).toBe(true);
+    computer.coordinator.endTurn("done", { ok: true, text: "Done" });
+    computer.coordinator.endTurn("held", { ok: true, text: "", cards: { question: "Continue?", ids: ["card"] } });
+    computer.rooms.sync();
+    await computer.restart();
+    expect(computer.rooms.recoverRoot("done", room.threadId, {})).toBeUndefined();
+    const resumed = {};
+    expect(computer.rooms.recoverRoot("held", room.threadId, resumed)).toBe(source);
+    expect(reserveRoomReply(resumed)).toBe(true);
+    expect(reserveRoomReply(resumed)).toBe(false);
+    await computer.restart();
+    const exhausted = {};
+    expect(computer.rooms.recoverRoot("held", room.threadId, exhausted)).toBe(source);
+    expect(reserveRoomReply(exhausted)).toBe(false);
+  });
+
   it("restores the same remaining replies and source for multiple recovered roots", async () => {
     const { computer } = await two();
     const room = computer.room("Launch", ["local-writer"]);
