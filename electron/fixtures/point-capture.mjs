@@ -4,3 +4,5 @@ export const CAPTURE = {
   app: { name: "Notes", bundleId: "com.apple.Notes", pid: 7 }, windowTitle: "Groceries",
   element: { role: "AXButton", title: "Save", rect: { x: 120, y: 200, width: 80, height: 24 } },
 };
+export const MAIN = { bounds: { x: 0, y: 0, width: 1440, height: 900 }, workArea: { x: 0, y: 25, width: 1440, height: 875 } };
+export const LEFT = { bounds: { x: -1920, y: -180, width: 1920, height: 1080 }, workArea: { x: -1920, y: -180, width: 1920, height: 1080 } };
