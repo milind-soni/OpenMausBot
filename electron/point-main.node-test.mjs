@@ -923,3 +923,26 @@ test("only the chosen Cloud window receives a capture and switching away drops q
   assert.equal(page.listenerCount("ipc-message"), 0);
   assert.equal(page.listenerCount("destroyed"), 0);
 });
+
+test("a Cloud capture panel only opens links while its destination is active", async () => {
+  const h = harness({ cloudPage: {} });
+  h.point.start();
+  await settle();
+  const card = h.card(), page = card.webContents;
+  page.mainFrame = { url: card.url };
+  page.getURL = () => page.mainFrame.url;
+  page.emit("did-finish-load");
+  const link = "https://example.test/reply";
+  const open = () => {
+    assert.equal(page.windowOpen({ url: link }).action, "deny");
+    let blocked = false;
+    page.emit("will-navigate", { preventDefault() { blocked = true; } }, link);
+    assert.ok(blocked);
+  };
+  open();
+  assert.deepEqual(h.external, [link, link]);
+  h.available = false;
+  open();
+  assert.deepEqual(h.external, [link, link]);
+  h.point.close();
+});

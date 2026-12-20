@@ -172,8 +172,11 @@ export function createPointCard({ BrowserWindow, screen, url, cloud = false, act
     // Electron/macOS: skipTransformProcessType keeps the Dock icon.
     target.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
     // A web link in a reply opens in the person's browser; the page itself never goes anywhere.
-    contents.setWindowOpenHandler(({ url: link }) => { if (webLink(link)) openExternal(link); return { action: "deny" }; });
-    contents.on("will-navigate", (event, link) => { event.preventDefault(); if (webLink(link)) openExternal(link); });
+    const openReplyLink = link => {
+      if (win === target && live() && accepts(contents) && webLink(link)) openExternal(link);
+    };
+    contents.setWindowOpenHandler(({ url: link }) => { openReplyLink(link); return { action: "deny" }; });
+    contents.on("will-navigate", (event, link) => { event.preventDefault(); openReplyLink(link); });
     if (cloud) contents.on("will-redirect", event => event.preventDefault());
     contents.on("did-start-loading", () => {
       if (win !== target) return;
