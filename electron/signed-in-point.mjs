@@ -1,8 +1,9 @@
 import { pointTransport } from "./desktop-companion-client.mjs";
 import { signInChanged, snapshotSignIns } from "./place-sign-in.mjs";
 
-export async function signedInPoint({ page, origin, selected, signal }) {
-  if (!signal || signal.aborted || !selected() || !URL.canParse(origin) ||
+export async function signedInPoint({ page, origin, botId, threadId, selected, signal }) {
+  if (![botId, threadId].every(id => typeof id === "string" && /^[\w-]+$/.test(id))) return null;
+  if (!signal || signal.aborted || !selected(botId, threadId) || !URL.canParse(origin) ||
       !origin.startsWith("https://") || new URL(origin).origin !== origin) return null;
   function appFrame() {
     try {
@@ -30,7 +31,7 @@ export async function signedInPoint({ page, origin, selected, signal }) {
     for (const event of teardown) page.off(event, revoke);
   }, { once: true });
   function current() {
-    if (!lifetime.aborted && selected() && appFrame() === frame) return true;
+    if (!lifetime.aborted && selected(botId, threadId) && appFrame() === frame) return true;
     revoke();
     return false;
   }
@@ -44,7 +45,16 @@ export async function signedInPoint({ page, origin, selected, signal }) {
     controller.abort();
     throw error;
   }
+  function checkRecipient(matches) {
+    if (matches) return;
+    revoke();
+    throw new Error("Capture destination changed");
+  }
   async function send(target, init, type) {
+    if (type === "application/json") {
+      checkRecipient(target.pathname === `/api/bots/${botId}/point-destination` &&
+        typeof init.body === "string" && JSON.parse(init.body)?.threadId === threadId);
+    }
     if (!current() || target.origin !== origin) throw new Error("Capture destination changed");
     const request = init.signal ? AbortSignal.any([lifetime, init.signal]) : lifetime;
     request.throwIfAborted();
@@ -56,6 +66,7 @@ export async function signedInPoint({ page, origin, selected, signal }) {
     if (!current() || response.redirected) throw new Error("Capture destination changed");
     return response;
   }
+  const transport = pointTransport(origin, send);
   return {
     page, origin, signal: lifetime,
     fetch(url, init) {
@@ -64,6 +75,10 @@ export async function signedInPoint({ page, origin, selected, signal }) {
           !/^\/api\/bots\/[\w-]+\/point-destination$/.test(target.pathname)) throw new Error("Invalid capture target");
       return send(target, init, "application/json");
     },
-    ...pointTransport(origin, send),
+    async upload(bytes, destination, requestSignal) {
+      checkRecipient(destination?.botId === botId && destination.threadId === threadId);
+      return transport.upload(bytes, destination, requestSignal);
+    },
+    submit: transport.submit,
   };
 }
