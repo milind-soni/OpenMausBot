@@ -4,12 +4,42 @@ import type { RuntimeEvent, SessionSlashCommand } from "../../shared/runtime-eve
 interface SessionCommandsEntry {
   instanceId?: string;
   commands: readonly SessionSlashCommand[];
-  live: boolean;
 }
 
+const MAX_THREADS = 500;
 const EMPTY: readonly SessionSlashCommand[] = [];
 const entries = new Map<string, SessionCommandsEntry>();
+const epochs = new Map<string, number>();
 const listeners = new Map<string, Set<() => void>>();
+let nextEpoch = 0;
+let forgetFloor = 0;
+
+function trimMap<K, V>(map: Map<K, V>, max: number): void {
+  while (map.size > max) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
+
+function setEntry(threadId: string, entry: SessionCommandsEntry): void {
+  entries.delete(threadId);
+  entries.set(threadId, entry);
+  trimMap(entries, MAX_THREADS);
+}
+
+function bumpEpoch(threadId: string): number {
+  nextEpoch += 1;
+  epochs.delete(threadId);
+  epochs.set(threadId, nextEpoch);
+  trimMap(epochs, MAX_THREADS);
+  return nextEpoch;
+}
+
+export function sessionCommandsEpoch(threadId: string): number {
+  if (!threadId) return forgetFloor;
+  return Math.max(forgetFloor, epochs.get(threadId) ?? 0);
+}
 
 function sameCommands(a: readonly SessionSlashCommand[], b: readonly SessionSlashCommand[]): boolean {
   if (a === b) return true;
@@ -35,16 +65,29 @@ export function noteSessionCommandsEvent(event: RuntimeEvent): void {
   if (event.type === "session.commands") {
     const nextCommands = event.commands.length ? event.commands : EMPTY;
     const current = entries.get(event.threadId);
-    if (current && current.live && current.instanceId === event.providerInstanceId && sameCommands(current.commands, nextCommands)) {
+    if (nextCommands.length === 0) {
+      if (current && event.providerInstanceId && current.instanceId !== event.providerInstanceId) {
+        return;
+      }
+      bumpEpoch(event.threadId);
+      if (entries.delete(event.threadId)) notify(event.threadId);
       return;
     }
-    entries.set(event.threadId, {
+    bumpEpoch(event.threadId);
+    if (current && current.instanceId === event.providerInstanceId && sameCommands(current.commands, nextCommands)) {
+      return;
+    }
+    setEntry(event.threadId, {
       instanceId: event.providerInstanceId,
       commands: nextCommands,
-      live: true,
     });
     notify(event.threadId);
   } else if (event.type === "session.exited") {
+    const current = entries.get(event.threadId);
+    if (current && event.providerInstanceId && current.instanceId !== event.providerInstanceId) {
+      return;
+    }
+    bumpEpoch(event.threadId);
     if (entries.delete(event.threadId)) notify(event.threadId);
   }
 }
@@ -53,20 +96,37 @@ export function hydrateSessionCommands(
   threadId: string,
   instanceId: string | undefined,
   commands: readonly SessionSlashCommand[],
+  expectedEpoch: number,
 ): void {
   if (!threadId || !instanceId) return;
+  if (expectedEpoch !== sessionCommandsEpoch(threadId)) return;
   const current = entries.get(threadId);
-  if (current?.live && current.instanceId === instanceId) return;
   const nextCommands = commands.length ? commands : EMPTY;
-  if (current && !current.live && current.instanceId === instanceId && sameCommands(current.commands, nextCommands)) {
+  if (nextCommands.length === 0) {
+    if (current && current.instanceId === instanceId) {
+      entries.delete(threadId);
+      notify(threadId);
+    }
     return;
   }
-  entries.set(threadId, {
+  if (current && current.instanceId === instanceId && sameCommands(current.commands, nextCommands)) {
+    return;
+  }
+  setEntry(threadId, {
     instanceId,
     commands: nextCommands,
-    live: false,
   });
   notify(threadId);
+}
+
+export function forgetSessionCommands(): void {
+  nextEpoch += 1;
+  forgetFloor = nextEpoch;
+  epochs.clear();
+  if (entries.size === 0) return;
+  const affected = Array.from(entries.keys());
+  entries.clear();
+  for (const threadId of affected) notify(threadId);
 }
 
 export function sessionCommandsFor(
@@ -104,5 +164,8 @@ export function useSessionCommands(
 /** Tests only. */
 export function resetSessionCommands(): void {
   entries.clear();
+  epochs.clear();
   listeners.clear();
+  nextEpoch = 0;
+  forgetFloor = 0;
 }

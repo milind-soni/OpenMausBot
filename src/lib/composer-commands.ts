@@ -112,7 +112,7 @@ export function assembleComposerSlashCommands(input: AssembleComposerSlashInput)
     // `/new` and `/chat` are intercepted by the composer in every 1:1 chat even when not listed.
     reserved.add("new");
     reserved.add("chat");
-    for (const skill of input.skills) reserved.add(skill.name.toLowerCase());
+    for (const skill of skillRows) reserved.add(skill.id.toLowerCase());
     sessionRows = sessionSlashCommands(input.sessionCommands).filter((command) => !reserved.has(command.id.toLowerCase()));
   }
 

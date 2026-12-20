@@ -20,7 +20,10 @@ export function createSessionCommands(maxThreads = DEFAULT_MAX_THREADS): Session
       if (!event.threadId) return;
       if (event.type === "session.commands") {
         if (event.commands.length === 0) {
-          entries.delete(event.threadId);
+          const entry = entries.get(event.threadId);
+          if (!event.providerInstanceId || entry?.instanceId === event.providerInstanceId) {
+            entries.delete(event.threadId);
+          }
           return;
         }
         entries.delete(event.threadId);
@@ -34,7 +37,10 @@ export function createSessionCommands(maxThreads = DEFAULT_MAX_THREADS): Session
           entries.delete(oldest);
         }
       } else if (event.type === "session.exited") {
-        entries.delete(event.threadId);
+        const entry = entries.get(event.threadId);
+        if (!event.providerInstanceId || entry?.instanceId === event.providerInstanceId) {
+          entries.delete(event.threadId);
+        }
       }
     },
     get(threadId, instanceId) {

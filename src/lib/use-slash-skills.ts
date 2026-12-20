@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "@/state/store";
-import { hydrateSessionCommands } from "@/state/session-commands";
+import { hydrateSessionCommands, sessionCommandsEpoch } from "@/state/session-commands";
 import type { SessionSlashCommand } from "../../shared/runtime-events";
 import type { SlashSkill } from "./composer-commands";
 
@@ -45,13 +45,14 @@ export function useSlashSkills(botIds: readonly string[], threadId: string, acti
     if (!key || !active) return;
     let cancelled = false;
     const ids = key.split(",");
+    const epoch = sessionCommandsEpoch(threadId);
     Promise.all(ids.map((botId) =>
       api(`/api/bots/${botId}/skills?threadId=${encodeURIComponent(threadId)}`)
         .then((body) => {
           const parsed = body as SkillsResponse;
           if (!cancelled && ids.length === 1 && instanceId) {
             const sessionCommands = responseSessionCommands(parsed);
-            if (sessionCommands !== null) hydrateSessionCommands(threadId, instanceId, sessionCommands);
+            if (sessionCommands !== null) hydrateSessionCommands(threadId, instanceId, sessionCommands, epoch);
           }
           return enabledSlashSkills(parsed);
         })

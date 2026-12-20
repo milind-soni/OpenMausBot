@@ -5,7 +5,7 @@ import { cloudAsleep, markCloudAsleep, markCloudResumed, onCloudPower, sleepingF
 import { relayEventSource, relayLink, type LiveEventSourceLike } from "./relay-server";
 import { recordBotTextMessage, recordRuntimeEvent } from "./voice-latency-probe";
 import { noteTurnEvent } from "@/state/turn-status";
-import { noteSessionCommandsEvent } from "@/state/session-commands";
+import { forgetSessionCommands, noteSessionCommandsEvent } from "@/state/session-commands";
 import { forgetLiveReplies, noteLiveReplyEvent, noteLiveReplyMessage } from "@/state/live-reply";
 
 export const LIVE_EVENTS_PATH = "/api/events";
@@ -140,6 +140,7 @@ export function publishLiveFrame(frame: ServerFrame): void {
 
 export function publishMissedFrames(): void {
   forgetLiveReplies();
+  forgetSessionCommands();
   for (const listener of liveFrameListeners) listener.onMissedFrames?.();
 }
 

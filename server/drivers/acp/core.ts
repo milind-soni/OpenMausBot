@@ -681,7 +681,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           if (msg.method !== "session/update") { const message = session.current && support.chatNotice?.(msg); if (message) emit({ ...base(threadId, session.current!.turnId), type: "runtime.notice", message }); return; }
           const p = msg.params ?? {};
           if (p._meta?.isReplay === true) return;
-          receiveAvailableCommands(session, p.sessionId, p.update, (commands) => emit({ ...base(threadId, session.current?.turnId), type: "session.commands", commands }));
+          if (receiveAvailableCommands(session, p.sessionId, p.update, (commands) => emit({ ...base(threadId, session.current?.turnId), type: "session.commands", commands }))) return;
           const updatedModeId = currentModeUpdateId(p.update); if (updatedModeId && (!p.sessionId || p.sessionId === session.sessionId)) { session.modeVersion += 1; session.appliedConfig.clear(); session.sessionConfigResult = { ...withSessionMode(session.sessionConfigResult, updatedModeId), notifiedModeId: updatedModeId }; return; }
           const current = session.current;
           if (p.update?.sessionUpdate === "config_option_update" && (support.modelVariants || (!current && support.selectModel))) {

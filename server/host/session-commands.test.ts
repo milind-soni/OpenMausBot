@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { RuntimeEvent, SessionSlashCommand } from "../../shared/runtime-events.ts";
@@ -8,13 +10,14 @@ import { json, readBody } from "../harness/http.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { createBotSkillsRoutes } from "../routes/bot-skills.ts";
 import { dispatchRoutes } from "../routes/table.ts";
+import { createTaskRoutes, type TaskRouteDeps } from "../routes/tasks.ts";
 import type { Store } from "../store.ts";
 import { createSessionCommands } from "./session-commands.ts";
 
-const base = (threadId: string, providerInstanceId = "ag-1") => ({
+const base = (threadId: string, providerInstanceId: string | null = "ag-1") => ({
   eventId: "e-1",
   provider: "antigravity",
-  providerInstanceId,
+  ...(providerInstanceId !== null ? { providerInstanceId } : {}),
   threadId,
   createdAt: "2026-12-19T21:00:00.000Z",
 });
@@ -55,6 +58,56 @@ describe("createSessionCommands", () => {
     expect(tracker.get("t-1", "ag-1")).toEqual([]);
     expect(tracker.get("t-2", "ag-1")).toEqual(cmd("two"));
     expect(tracker.get("t-3", "ag-1")).toEqual(cmd("three"));
+  });
+
+  it("scopes session.exited and empty session.commands by providerInstanceId", () => {
+    const tracker = createSessionCommands();
+    const engineBCmds: SessionSlashCommand[] = [{ name: "review", description: "Engine B" }];
+
+    tracker.observe({ ...base("t-1", "engine-b"), type: "session.commands", commands: engineBCmds });
+    // Delayed teardown from engine A must not wipe engine B's commands.
+    tracker.observe({ ...base("t-1", "engine-a"), type: "session.exited", reason: "switched" });
+    tracker.observe({ ...base("t-1", "engine-a"), type: "session.commands", commands: [] });
+    expect(tracker.get("t-1", "engine-b")).toEqual(engineBCmds);
+
+    // Matching engine B exit clears commands.
+    tracker.observe({ ...base("t-1", "engine-b"), type: "session.exited", reason: "idle" });
+    expect(tracker.get("t-1", "engine-b")).toEqual([]);
+
+    // Unscoped exit (no providerInstanceId) still clears.
+    tracker.observe({ ...base("t-1", "engine-b"), type: "session.commands", commands: engineBCmds });
+    tracker.observe({ ...base("t-1", null), type: "session.exited", reason: "shutdown" });
+    expect(tracker.get("t-1", "engine-b")).toEqual([]);
+  });
+
+  it("clears thread session commands on task deletion and guards server wiring", () => {
+    const tracker = createSessionCommands();
+    const cmds: SessionSlashCommand[] = [{ name: "boost", description: "Deep mode" }];
+    tracker.observe({ ...base("t-del", "ag-1"), type: "session.commands", commands: cmds });
+    tracker.observe({ ...base("t-keep", "ag-1"), type: "session.commands", commands: cmds });
+
+    const taskRoutes = createTaskRoutes({
+      store: { deleteTasks: (_botId: string, threadIds: string[]) => ({ deleted: threadIds, remaining: [], bot: {} }) },
+      coordinator: { cancelDirect: () => {} },
+      handoffs: { forget: () => {} },
+      skillReview: { dropThread: () => {} },
+      directTurnGenerationByThread: new Map(),
+      clearTurnDigestState: () => {},
+      clearSessionCommands: tracker.clear,
+      revokeInternalCapabilitiesForThread: () => {},
+      stagedSkillCleanupsForThread: () => [],
+      rejectDeletedThreadSkillStages: () => {},
+      settleDirectFollowup: () => {},
+    } as unknown as TaskRouteDeps);
+
+    taskRoutes.deleteTasks("bot-1", ["t-del"]);
+    expect(tracker.get("t-del", "ag-1")).toEqual([]);
+    expect(tracker.get("t-keep", "ag-1")).toEqual(cmds);
+
+    const serverIndex = readFileSync(join(import.meta.dirname, "../index.ts"), "utf8");
+    expect(serverIndex).toContain("if (!shouldIgnoreProviderEvent(event)) sessionCommands.observe(event);");
+    expect(serverIndex).toContain("clearSessionCommands: sessionCommands.clear");
+    expect(serverIndex).toContain("sessionCommands.clear(task.threadId);");
   });
 });
 

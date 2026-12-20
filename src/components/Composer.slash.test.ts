@@ -635,6 +635,11 @@ describe("the / menu in the composer", () => {
     const boostRow = options().find((el) => el.querySelector(".truncate")?.textContent === "/boost")!;
     expect(boostRow.textContent).toContain("task");
     expect(boostRow.textContent).toContain("Deep reasoning mode");
+    expect(boostRow.className).toContain("text-start");
+    expect(boostRow.querySelector('[dir="auto"]')?.textContent).toBe("task");
+    expect([...boostRow.querySelectorAll('[dir="auto"]')].map((el) => el.textContent)).toEqual(["task", "Deep reasoning mode"]);
+    const listbox = document.body.querySelector<HTMLElement>('[role="listbox"]')!;
+    expect(listbox.className).toContain("start-2");
 
     // Keyboard ArrowDown walks across Commands -> Skills -> AI commands cleanly.
     const navInput = fill("/");
@@ -643,9 +648,10 @@ describe("the / menu in the composer", () => {
     expect(options().at(-1)?.getAttribute("aria-selected")).toBe("true");
     expect(options().at(-1)?.querySelector(".truncate")?.textContent).toBe("/run-workflow");
 
-    // Hyphen search matches /run-workflow and picks it cleanly without auto-submitting.
+    // Hyphen search matches /run-workflow (single-section header has role="presentation") and picks without auto-submitting.
     const input = fill("/workflow");
     expect(labels()).toEqual(["/run-workflow"]);
+    expect(document.body.querySelector('[role="listbox"] > div[role="presentation"]')?.textContent).toBe("Claude");
     press(input, "Enter");
     expect(input.value).toBe("/run-workflow ");
     expect(dispatch).not.toHaveBeenCalled();

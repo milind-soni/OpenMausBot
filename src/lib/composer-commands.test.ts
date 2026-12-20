@@ -351,4 +351,30 @@ describe("session slash commands and collision handling", () => {
       { kind: "session", id: "usage", label: "/usage", description: "Usage" },
     ]);
   });
+
+  it("reserves only offered skillRows so skills filtered out by offersSkillCommand do not suppress session commands", () => {
+    const rows = assembleComposerSlashCommands({
+      query: "",
+      atStart: true,
+      inGroup: false,
+      isDm: false,
+      supportsAgents: false,
+      canFork: false,
+      canSide: false,
+      canRefine: false,
+      threadCommands: [],
+      skills: [
+        { name: "schedule", description: "Filtered out by BUILT_IN_SLASH_COMMANDS" },
+        { name: "my_tool", description: "Filtered out by isSkillName (underscore)" },
+        { name: "offered-skill", description: "Valid offered skill" },
+      ],
+      sessionCommands: [
+        { name: "schedule", description: "Agent schedule command" },
+        { name: "my_tool", description: "Agent underscore command" },
+        { name: "offered-skill", description: "Collides with offered skill" },
+      ],
+    });
+    expect(rows.filter((row) => row.kind === "skill").map((row) => row.id)).toEqual(["offered-skill"]);
+    expect(rows.filter((row) => row.kind === "session").map((row) => row.id)).toEqual(["schedule", "my_tool"]);
+  });
 });
