@@ -71,18 +71,6 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
   // The chat opens with the person's own line, before the conversation is known.
   const chat = Boolean(thread) || talk.lines.length > 0;
 
-  const botRead = useRef({ pending: false, at: 0 });
-  const loadBots = useCallback(() => {
-    if (botRead.current.pending || Date.now() - botRead.current.at < 30_000) return;
-    botRead.current.pending = true;
-    void api<{ bots?: PointBot[] }>("/api/bots?messages=0", { timeoutMs: 8_000 }).then((listing) => {
-      botRead.current.at = Date.now();
-      const list = (listing.bots ?? []).filter((each) => !each.hidden || each.defaultBot);
-      setBots(list);
-      setBotId(current => current ?? pointBot(list)?.id ?? null);
-    }, () => {}).finally(() => { botRead.current.pending = false; });
-  }, []);
-
   // Show and tell in the app's window names the bot a point asks: the next exchange asks it, never one already open.
   const hasDraft = Boolean(thread || captures.length || recording || words || voice.listening);
   useLayoutEffect(() => {
@@ -103,6 +91,27 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
     attempt.current = null;
   }, []);
   useLayoutEffect(() => cancelDelivery, [cancelDelivery]);
+
+  const botRead = useRef({ pending: false, at: 0 });
+  const loadBots = useCallback(() => {
+    if (botRead.current.pending || Date.now() - botRead.current.at < 30_000) return;
+    botRead.current.pending = true;
+    void api<{ bots?: PointBot[] }>("/api/bots?messages=0", { timeoutMs: 8_000 }).then((listing) => {
+      botRead.current.at = Date.now();
+      const list = (listing.bots ?? []).filter((each) => !each.hidden || each.defaultBot);
+      const pending = attempt.current;
+      if (pending && !list.some(each => each.id === pending.bot.id)) {
+        cancelDelivery();
+        stopListening();
+        setThread(null);
+        setTalk({ lines: [], reply: IDLE });
+        setSending(false);
+        setRetrying(false);
+      }
+      setBots(list);
+      setBotId(current => current ?? pointBot(list)?.id ?? null);
+    }, () => {}).finally(() => { botRead.current.pending = false; });
+  }, [cancelDelivery, stopListening, setTalk]);
 
   const reset = useCallback(() => {
     cancelDelivery();

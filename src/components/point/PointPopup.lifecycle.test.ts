@@ -90,6 +90,26 @@ describe("capture and send lifecycle regressions", () => {
   function answers() {
     calls.answer = (path) => Promise.resolve(path.startsWith("/api/bots?") ? BOTS : path.endsWith("/tasks") ? { task: { threadId: "review-thread" } } : path.startsWith("/api/attachments") ? { path: "image.jpg", mime: "image/jpeg", bytes: 3 } : {});
   }
+  it("stops a pending upload from posting after a refresh removes the recipient", async () => {
+    answers();
+    await settle();
+    await say({ kind: "reset", value: undefined });
+    const original = calls.answer!;
+    const listing = deferred<unknown>();
+    const upload = deferred<unknown>();
+    calls.answer = (path, init) => path.startsWith("/api/bots?") ? listing.promise
+      : path.startsWith("/api/attachments") ? upload.promise : original(path, init);
+    await capture(113);
+    await say({ kind: "picture", value: { id: 113, bytes: new Uint8Array([1, 2, 3]), width: 10, height: 10 } });
+    await type("For Scout");
+    await send();
+    expect(posts("/attachments")).toHaveLength(1);
+    await act(async () => { listing.resolve({ bots: [{ id: "other", name: "Other", tasks: [] }] }); });
+    upload.resolve({ path: "image.jpg", mime: "image/jpeg", bytes: 3 });
+    await settle();
+    expect(posts("/messages")).toHaveLength(0);
+    expect(host.querySelector<HTMLTextAreaElement>("[data-point-field]")!.value).toBe("For Scout");
+  });
   it("requires a new selection when a capture refresh loses the draft recipient", async () => {
     answers();
     const original = calls.answer!;
