@@ -50,7 +50,8 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
   const { captures, recording } = intake;
   const [words, setWords] = useState("");
   const [bots, setBots] = useState<PointBot[] | null>(null);
-  const [bot, setBot] = useState<PointBot | null>(null);
+  const [botId, setBotId] = useState<string | null>(null);
+  const bot = bots?.find(each => each.id === botId) ?? null;
   const [thread, setThread] = useState<PointThread | null>(null);
   const conversation = usePointConversation();
   const { talk, setTalk } = conversation;
@@ -78,7 +79,7 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
       botRead.current.at = Date.now();
       const list = (listing.bots ?? []).filter((each) => !each.hidden || each.defaultBot);
       setBots(list);
-      setBot((current) => attempt.current?.bot ?? (current && list.find((each) => each.id === current.id)) ?? pointBot(list));
+      setBotId(current => current ?? pointBot(list)?.id ?? null);
     }, () => {}).finally(() => { botRead.current.pending = false; });
   }, []);
 
@@ -87,7 +88,7 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
   useLayoutEffect(() => {
     if (hasDraft) return;
     const heard = (event: StorageEvent) => {
-      if (event.key === POINT_BOT_KEY && !attempt.current) setBot((current) => pointBot(bots ?? []) ?? current);
+      if (event.key === POINT_BOT_KEY && !attempt.current) setBotId(pointBot(bots ?? [])?.id ?? null);
     };
     window.addEventListener("storage", heard);
     return () => window.removeEventListener("storage", heard);
@@ -118,7 +119,7 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
     setApp(null);
     setPreview(null);
     botRead.current.at = 0;
-    setBot((current) => pointBot(bots ?? []) ?? current);
+    setBotId(pointBot(bots ?? [])?.id ?? null);
   }, [bots, cancelDelivery, stopListening, voice.stop, intake.clear, setTalk]);
 
   useEffect(() => {
@@ -186,8 +187,8 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
   useLayoutEffect(tell);
 
   const send = async () => {
-    if (sending || voice.listening || intake.pending) return;
-    const pending = attempt.current ?? ((words.trim() || recording) && bot ? { delivery: pointDelivery(), bot, words: words.trim(), captures: [...captures], recording } : null);
+    if (!bot || sending || voice.listening || intake.pending) return;
+    const pending = attempt.current ?? (words.trim() || recording ? { delivery: pointDelivery(), bot, words: words.trim(), captures: [...captures], recording } : null);
     if (!pending) return;
     attempt.current = pending;
     const mine = generation.current;
@@ -233,7 +234,7 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
   const chooseBot = (next: PointBot) => {
     if (attempt.current || next.id === bot?.id) return;
     generation.current += 1;
-    setBot(next);
+    setBotId(next.id);
     setMenu(false);
     rememberPointBot(next.id);
     // Another bot is another conversation: what was said here stays in this one.

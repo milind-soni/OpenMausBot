@@ -90,6 +90,25 @@ describe("capture and send lifecycle regressions", () => {
   function answers() {
     calls.answer = (path) => Promise.resolve(path.startsWith("/api/bots?") ? BOTS : path.endsWith("/tasks") ? { task: { threadId: "review-thread" } } : path.startsWith("/api/attachments") ? { path: "image.jpg", mime: "image/jpeg", bytes: 3 } : {});
   }
+  it("requires a new selection when a capture refresh loses the draft recipient", async () => {
+    answers();
+    const original = calls.answer!;
+    await settle();
+    await say({ kind: "reset", value: undefined });
+    await type("This is for Scout");
+    calls.answer = (path, init) => path.startsWith("/api/bots?")
+      ? Promise.resolve({ bots: [{ id: "other", name: "Other", tasks: [] }] })
+      : original(path, init);
+    await capture(112);
+    await say({ kind: "picture", value: { id: 112, error: "no-access" } });
+    await send();
+    expect(posts("/tasks")).toHaveLength(0);
+    expect(posts("/messages")).toHaveLength(0);
+    await act(async () => { host.querySelector<HTMLButtonElement>("button[aria-expanded][title]")!.click(); });
+    await act(async () => { host.querySelector<HTMLButtonElement>('[role="menuitemradio"]')!.click(); });
+    await send();
+    expect(posts("/messages").map(call => call.path)).toEqual(["/api/bots/other/messages"]);
+  });
   it.each(["empty", "capture", "text"])("applies a changed default only before drafting (%s)", async (draft) => {
     answers();
     const original = calls.answer!;
