@@ -514,6 +514,13 @@ describe("hidden models", () => {
     expect(menu([padded], { hidden, query: "sonnet" }).hidden).toEqual([]);
   });
 
+  it("keeps a hidden blocked model in the restore list, still blocked", () => {
+    const blocked = claude({}, [{ id: "blocked-1", label: "Blocked 1", orgBlocked: true }, ...claudeModels]);
+    const built = menu([blocked], { hidden: new Set([hiddenModelKey("claude", "blocked-1")]) });
+    const entry = built.hidden.find((candidate) => candidate.row.label === "Blocked 1");
+    expect(entry?.row.blocked).toBe(true);
+  });
+
   it("keeps the selected model visible even when it is hidden, without listing it as hidden", () => {
     const built = menu([claude()], { hidden: new Set([hiddenModelKey("claude", "sonnet-5")]) });
     expect(built.hidden.map((entry) => entry.row.label)).not.toContain("Sonnet 5");
