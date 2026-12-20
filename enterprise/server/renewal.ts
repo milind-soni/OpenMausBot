@@ -99,8 +99,9 @@ const later = (a: LicenseClaims, b: LicenseClaims) => a.issued !== b.issued ? (a
  */
 export function renewalRefusal(next: LicenseClaims | null, current: LicenseClaims): string | null {
   if (!next) return "the licence it sent does not verify";
-  if (!next.sub || next.sub !== current.sub) return "the licence it sent is for another subscription";
-  if (!current.sub && next.customer !== current.customer) return "the licence it sent is for another customer";
+  if (current.sub) {
+    if (next.sub !== current.sub) return "the licence it sent is for another subscription";
+  } else if (next.sub !== undefined || next.customer !== current.customer) return "the licence it sent is for another customer";
   if (later(next, current) <= 0) return "the licence it sent was not issued after the one in force";
   return null;
 }
@@ -232,14 +233,17 @@ export function startLicenseRenewal(options: RenewalOptions): LicenseRenewal {
         await save();
         schedule(state.nextAt);
       } catch (error) {
-        failures++;
-        state.lastResult = "unreachable";
-        state.detail = `the renewal failed (${error instanceof Error ? error.message : String(error)})`.slice(0, 300);
-        state.failingSince ??= now();
-        say(`crash:${state.detail}`, `licence renewal: ${state.detail}; the licence in force keeps working, and the server tries again`);
-        try { state.nextAt = now() + Math.min(RENEWAL_DAILY_MS, RENEWAL_FIRST_RETRY_MS * 2 ** Math.min(failures - 1, 10)); } catch { state.nextAt = null; }
-        await save().catch(() => {});
-        schedule(state.nextAt);
+        try {
+          failures++;
+          state.lastResult = "unreachable";
+          state.detail = `the renewal failed (${error instanceof Error ? error.message : String(error)})`.slice(0, 300);
+          state.failingSince ??= now();
+          say(`crash:${state.detail}`, `licence renewal: ${state.detail}; the licence in force keeps working, and the server tries again`);
+          state.nextAt = now() + Math.min(RENEWAL_DAILY_MS, RENEWAL_FIRST_RETRY_MS * 2 ** Math.min(failures - 1, 10));
+          await save();
+        } catch { /* a clock or a log that throws too: still try again later */ } finally {
+          try { schedule(state.nextAt); } catch { /* no timer: the next start asks again */ }
+        }
       }
     })().catch(() => { /* never: the body catches */ }).finally(() => { running = null; });
     return running;

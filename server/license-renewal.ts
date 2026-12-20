@@ -88,8 +88,8 @@ function status(): RenewalStatus | null {
  * Whether a licence expiring at `expiresAt` may use its own shorter `graceDays`: only where automatic renewal runs and the
  * issuer has answered (renewed, nothing newer, or refused) at or after that expiry, so the server knows there is no renewal
  * for it. Anywhere else (renewal off or not running here, not heard back since the expiry: an outage on either side, a server
- * that was switched off, the first moments after a restart) the grace stays 14 days, so a paying customer is never cut off
- * early because a renewal could not arrive. A non-payer gains at most one request interval (4 hours) after the expiry. Also
+ * that was switched off, the first moments after a restart) the grace stays 14 days, so a renewal that could not arrive does
+ * not end it early. A non-payer gains at most one request interval (4 hours) after the expiry. Also
  * kept long: an answer time ahead of this clock, or this clock more than RENEWAL_CLOCK_AHEAD_MS ahead of the issuer's.
  */
 export function graceDaysAllowed(expiresAt: number | null, now: number = Date.now()): boolean {

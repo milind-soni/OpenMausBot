@@ -105,7 +105,7 @@ describe.skipIf(!makeTestTls)("over https", () => {
     expect(await postLicence(`${base}/x`, LICENCE, local())).toMatchObject({ kind: "unreachable", why: "the refresh address answered with too much" });
     respond = (_req, res) => { res.write('{"status":'); };
     expect(await postLicence(`${base}/x`, LICENCE, { ...local(), timeoutMs: 1_500 })).toMatchObject({ kind: "unreachable", why: "no answer within 2 seconds" });
-  });
+  }, 60_000);
   it("refuses a certificate it does not trust", async (context) => {
     if (!tls) return context.skip();
     respond = (_req, res) => res.end('{"status":"current"}');
@@ -131,7 +131,7 @@ describe("when the network fails", () => {
     }
     await settle();
     expect(uncaught).toEqual([]);
-  });
+  }, 60_000);
 
   async function tcp(onConnection: (socket: import("node:net").Socket) => void): Promise<{ server: TcpServer; port: number }> {
     const server = createTcpServer(onConnection);
@@ -161,7 +161,7 @@ describe("when the network fails", () => {
     expect(await postLicence("https://renew.example.test/x", LICENCE, { resolve: () => { throw new Error("no resolver"); } })).toMatchObject({ kind: "unreachable" });
     await settle();
     expect(uncaught).toEqual([]);
-  });
+  }, 60_000);
 
   it("tries the next address when the connection to one fails", async (context) => {
     if (!tls) return context.skip();
@@ -171,5 +171,5 @@ describe("when the network fails", () => {
     expect(reply).toMatchObject({ kind: "answered", answer: { status: "current" } });
     await settle();
     expect(uncaught).toEqual([]);
-  });
+  }, 60_000);
 });

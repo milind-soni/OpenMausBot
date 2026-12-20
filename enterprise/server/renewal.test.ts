@@ -74,6 +74,11 @@ describe("what is taken", () => {
     expect(renewalRefusal(null, current)).toMatch(/does not verify/);
     expect(renewalRefusal({ ...current, iat: 20, sub: "sub_2" }, current)).toMatch(/another subscription/);
     expect(renewalRefusal({ ...current, iat: 20, sub: undefined }, current)).toMatch(/another subscription/);
+    // A licence without `sub` renews only to the same customer, and never to one with a `sub`.
+    const plain = { ...current, sub: undefined };
+    expect(renewalRefusal({ ...plain, iat: 20 }, plain)).toBeNull();
+    expect(renewalRefusal({ ...plain, iat: 20, customer: "B" }, plain)).toMatch(/another customer/);
+    expect(renewalRefusal({ ...plain, iat: 20, sub: "sub_1" }, plain)).toMatch(/another customer/);
     expect(renewalRefusal(current, current)).toMatch(/not issued after/);
     expect(renewalRefusal({ ...current, iat: 9 }, current)).toMatch(/not issued after/);
     expect(renewalRefusal({ ...current, issued: "2026-12-31", iat: 99 }, current)).toMatch(/not issued after/);
@@ -195,7 +200,8 @@ describe("a renewal", () => {
     expect(accepting.renewal.status()).toMatchObject({ lastResult: "unreachable", detail: "the licence it sent could not be saved (disk full)" });
     accepting.renewal.stop();
     const config = harness({ licence: first, x: sign.x, now: at("2027-01-10T12:00:00Z") }).config;
-    const broken = startLicenseRenewal({ ...config, loadState: () => { throw new Error("unreadable"); }, saveState: () => { throw new Error("read-only"); }, licence: () => { throw new Error("odd"); } });
+    const broken = startLicenseRenewal({ ...config, loadState: () => { throw new Error("unreadable"); }, saveState: () => { throw new Error("read-only"); }, licence: () => { throw new Error("odd"); },
+      log: () => { throw new Error("no log"); } });
     await expect(broken.tick()).resolves.toBeUndefined();
     expect(broken.status()).toMatchObject({ lastResult: "unreachable" });
     broken.stop();
