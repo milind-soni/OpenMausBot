@@ -89,6 +89,25 @@ describe("capture and send lifecycle regressions", () => {
   function answers() {
     calls.answer = (path) => Promise.resolve(path.startsWith("/api/bots?") ? BOTS : path.endsWith("/tasks") ? { task: { threadId: "review-thread" } } : path.startsWith("/api/attachments") ? { path: "image.jpg", mime: "image/jpeg", bytes: 3 } : {});
   }
+  it.each(["unmount", "pagehide"])("cancels a capture on %s during upload", async (event) => {
+    answers();
+    const original = calls.answer!;
+    const upload = deferred<unknown>();
+    calls.answer = (path, init) => path.startsWith("/api/attachments") ? upload.promise : original(path, init);
+    await settle();
+    await capture(110);
+    await say({ kind: "picture", value: { id: 110, bytes: new Uint8Array([1, 2, 3]), width: 10, height: 10 } });
+    await type("What is here?");
+    await send();
+    expect(posts("/attachments")).toHaveLength(1);
+    await act(async () => {
+      if (event === "unmount") root.render(null);
+      else window.dispatchEvent(new Event("pagehide"));
+    });
+    upload.resolve({ path: "image.jpg", mime: "image/jpeg", bytes: 3 });
+    await settle();
+    expect(posts("/messages")).toHaveLength(0);
+  });
   it("waits for a pending screenshot, then includes it", async () => {
     answers(); await settle(); await capture(101); await type("What is this?"); await send();
     expect(posts("/messages")).toHaveLength(0);

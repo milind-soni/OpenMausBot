@@ -94,13 +94,18 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
   const stopListening = conversation.close;
   const listen = conversation.listen;
 
-  const reset = useCallback(() => {
+  const cancelDelivery = useCallback(() => {
     generation.current += 1;
+    attempt.current?.delivery.abort.abort();
+    attempt.current = null;
+  }, []);
+  useLayoutEffect(() => cancelDelivery, [cancelDelivery]);
+
+  const reset = useCallback(() => {
+    cancelDelivery();
     voice.stop();
     stopListening();
     intake.clear();
-    attempt.current?.delivery.abort.abort();
-    attempt.current = null;
     setRetrying(false);
     setWords("");
     setThread(null);
@@ -112,7 +117,12 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
     setPreview(null);
     botRead.current.at = 0;
     setBot((current) => pointBot(bots ?? []) ?? current);
-  }, [bots, stopListening, voice.stop, intake.clear, setTalk]);
+  }, [bots, cancelDelivery, stopListening, voice.stop, intake.clear, setTalk]);
+
+  useEffect(() => {
+    window.addEventListener("pagehide", reset);
+    return () => window.removeEventListener("pagehide", reset);
+  }, [reset]);
 
   useEffect(() => bridge.listen((message: PointCardMessage) => {
     if (voice.heard(message)) return;
