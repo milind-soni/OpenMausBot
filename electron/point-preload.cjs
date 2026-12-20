@@ -35,6 +35,7 @@ contextBridge.exposeInMainWorld("pointCard", {
     paired: {
       scope: process.argv.find(arg => /^--point-scope=[a-f0-9]{64}$/.test(arg))?.split("=")[1] ?? crypto.randomUUID(),
       ...(process.argv.includes("--signed-in-point") ? {
+        replies: () => ipcRenderer.invoke("point-card:replies"),
         list: () => ipcRenderer.invoke("point-card:list"),
         create: (botId, sendId) => ipcRenderer.invoke("point-card:create", botId, sendId),
       } : {}),

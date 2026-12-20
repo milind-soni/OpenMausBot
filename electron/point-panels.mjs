@@ -204,6 +204,7 @@ export function createPointCard({ BrowserWindow, screen, url, cloud = false, pai
           const result = await call(signal);
           return !signal.aborted && allowed(event) ? result : false;
         };
+        contents.ipc.handle("point-card:replies", event => invoke(event, signal => picker.replies(signal)));
         contents.ipc.handle("point-card:list", event => invoke(event, signal => picker.list(signal)));
         contents.ipc.handle("point-card:create", (event, botId, sendId) =>
           invoke(event, signal => picker.create(botId, sendId, signal)));

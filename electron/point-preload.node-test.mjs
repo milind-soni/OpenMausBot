@@ -117,6 +117,8 @@ test("only signed-in inputs expose recipient lookup and thread creation", () => 
   assert.equal(input().bridge.paired.create, undefined);
   const { bridge, ipcRenderer } = input(true, true);
   ipcRenderer.invoke = (...args) => args;
+  assert.equal(input().bridge.paired.replies, undefined);
+  assert.deepEqual(bridge.paired.replies("ignored"), ["point-card:replies"]);
   assert.deepEqual(bridge.paired.list(), ["point-card:list"]);
   assert.deepEqual(bridge.paired.create("one", "id"), ["point-card:create", "one", "id"]);
 });

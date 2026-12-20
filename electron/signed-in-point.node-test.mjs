@@ -440,3 +440,58 @@ test("closing the popup cancels a recipient lookup without ending the sign-in", 
   assert.deepEqual(await picker.list(), []);
   owner.abort();
 });
+
+test("picker replies belong to the confirmed send and expire on close or refresh", async () => {
+  const { options, owner } = fixture();
+  const { page, botId, threadId } = options;
+  let capture, reads = 0;
+  let pending;
+  page.session.fetch = async (url, init) => {
+    if (url.endsWith("/api/bots?messages=0")) return Response.json({ bots: [{ id: botId, name: "Ada", tasks: [{ threadId }] }] });
+    if (init.method === "POST") {
+      const body = JSON.parse(init.body);
+      if (!body.attachments) return Response.json({ botId, threadId, people: [], name: "Team", audience: "a".repeat(64) });
+      capture = body.captureId;
+      return Response.json({ ok: true }, { status: 202 });
+    }
+    assert.equal(url, origin + "/api/threads/active/messages?limit=100");
+    reads++;
+    if (pending) return pending.promise;
+    const bot = { role: "bot", kind: "text", text: "answer", id: "reply", metadata: {} };
+    return Response.json({ messages: [
+      { ...bot, id: "old" }, { role: "user", sendId: capture },
+      { ...bot, kind: "tool" }, bot, { role: "user" }, { ...bot, id: "other" },
+    ] });
+  };
+  const picker = await signedInPicker({ ...options, parent: {}, t: key => key, dialog: {
+    showMessageBox: async () => ({ response: 1 }),
+  } });
+  const popup = new AbortController();
+  const draft = { botId, threadId, text: "Hello", pictures: [] };
+  await picker.list(popup.signal);
+  assert.equal(await picker.replies(popup.signal), false);
+  assert.equal(await picker.send(draft, popup.signal), true);
+  assert.equal(await picker.replies(owner.signal), false);
+  assert.equal(reads, 0);
+  assert.deepEqual(await picker.replies(popup.signal), [{ id: "reply", text: "answer" }]);
+  const sent = capture;
+  capture = "not-this-send";
+  assert.equal(await picker.replies(popup.signal), false);
+  capture = sent;
+  pending = Promise.withResolvers();
+  const superseded = picker.replies(popup.signal);
+  assert.equal(await picker.send(draft, popup.signal), true);
+  pending.resolve(Response.json({ messages: [{ role: "user", sendId: sent }] }));
+  assert.equal(await superseded, false);
+  pending = Promise.withResolvers();
+  const late = picker.replies(popup.signal);
+  await picker.list(popup.signal);
+  pending.resolve(Response.json({ messages: [] }));
+  await assert.rejects(late, { name: "AbortError" });
+  assert.equal(await picker.replies(popup.signal), false);
+  assert.equal(await picker.send(draft, popup.signal), true);
+  popup.abort();
+  assert.equal(await picker.replies(popup.signal), false);
+  assert.equal(reads, 4);
+  owner.abort();
+});
