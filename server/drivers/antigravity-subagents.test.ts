@@ -664,17 +664,115 @@ describe("createAntigravitySubagentTracker", () => {
     observer.onUpdate!({
       sessionUpdate: "tool_call_content_chunk",
       toolCallId: `${CHILD_A}:c2`,
-      content: { type: "text", text: "1234567890abcdef" },
+      content: { type: "text", text: "1234567890abcdefghij" },
     }, meta);
     observer.onUpdate!({
       sessionUpdate: "tool_call_content_chunk",
       toolCallId: `${CHILD_A}:c2`,
-      content: { type: "text", text: "ghijklmnopqrstuvwxyz1234" },
+      content: { type: "text", text: "klmnopqrstuvwxyz1234" },
     }, meta);
-    const bareKeyEvent = events.at(-1);
-    expect(bareKeyEvent).toMatchObject({ type: "subagent.updated", agentId: "inv-chunks" });
-    expect(JSON.stringify(bareKeyEvent)).not.toContain("1234567890abcdef");
-    expect(JSON.stringify(bareKeyEvent)).not.toContain("ghijklmnopqrstuvwxyz1234");
+    const bareKeyChunk2 = events.at(-2);
+    const bareKeyChunk3 = events.at(-1);
+    expect(bareKeyChunk2).toMatchObject({ type: "subagent.updated", agentId: "inv-chunks" });
+    expect(bareKeyChunk3).toMatchObject({ type: "subagent.updated", agentId: "inv-chunks" });
+    expect(JSON.stringify(bareKeyChunk2)).not.toContain("1234567890abcdefghij");
+    expect(JSON.stringify(bareKeyChunk2)).toContain("«redacted ");
+    expect(JSON.stringify(bareKeyChunk3)).not.toContain("1234567890abcdefghij");
+    expect(JSON.stringify(bareKeyChunk3)).not.toContain("klmnopqrstuvwxyz1234");
+    expect(JSON.stringify(bareKeyChunk3)).toContain("«redacted ");
+  });
+
+  it("redacts oversized single-chunk PEM/token payloads and consecutive RSA-4096 PEM keys without decapitating earlier headers", () => {
+    const events: AcpTurnObserverEvent[] = [];
+    const observer = createAntigravitySubagentTracker((event) => events.push(event), () => ROOT_SESSION);
+    const meta = { sessionId: ROOT_SESSION };
+
+    observer.onUpdate!({
+      sessionUpdate: "tool_call",
+      toolCallId: "inv-big-secrets",
+      kind: "other",
+      title: "Running invoke_subagent",
+      status: "completed",
+      rawInput: { Role: "BigSecrets", Prompt: "Stream huge secrets" },
+      rawOutput: { conversationId: CHILD_A },
+    }, meta);
+
+    // (a) Single >8 KB PEM block and >8 KB token assignment (plus continuation chunk).
+    const hugePemBody = `${"K".repeat(4_500)}HUGEPEMSECRET${"M".repeat(4_500)}`;
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_A}:huge-pem`,
+      content: {
+        type: "text",
+        text: `-----BEGIN PRIVATE KEY-----\n${hugePemBody}\n-----END PRIVATE KEY-----\npem-done`,
+      },
+    }, meta);
+    const hugePemEvent = events.at(-1);
+    expect(hugePemEvent).toMatchObject({ type: "subagent.updated", agentId: "inv-big-secrets" });
+    expect(JSON.stringify(hugePemEvent)).not.toContain("HUGEPEMSECRET");
+    expect(JSON.stringify(hugePemEvent)).not.toContain("MMMMMM");
+    expect(JSON.stringify(hugePemEvent)).toContain("pem-done");
+
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_update",
+      toolCallId: `${CHILD_A}:huge-pem`,
+      status: "completed",
+    }, meta);
+
+    const hugeTokenBody = `${"A".repeat(4_500)}HUGETOKENSECRET${"B".repeat(4_500)}`;
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_A}:huge-tok`,
+      content: { type: "text", text: `token=${hugeTokenBody}` },
+    }, meta);
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_A}:huge-tok`,
+      content: { type: "text", text: "TAILTOKENLEAK9999\ntoken-done" },
+    }, meta);
+    const hugeTokChunk1 = events.at(-2);
+    const hugeTokChunk2 = events.at(-1);
+    expect(JSON.stringify(hugeTokChunk1)).not.toContain("HUGETOKENSECRET");
+    expect(JSON.stringify(hugeTokChunk1)).not.toContain("BBBBBB");
+    expect(JSON.stringify(hugeTokChunk2)).not.toContain("HUGETOKENSECRET");
+    expect(JSON.stringify(hugeTokChunk2)).not.toContain("TAILTOKENLEAK9999");
+    expect(JSON.stringify(hugeTokChunk2)).toContain("token-done");
+
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_update",
+      toolCallId: `${CHILD_A}:huge-tok`,
+      status: "completed",
+    }, meta);
+
+    // (b) Two RSA-4096-sized PEM keys (~3,200 bytes each) followed by 3,000 chars of trailing log text.
+    const key1 = `-----BEGIN PRIVATE KEY-----\n${"Q".repeat(1_500)}KEYONEBODY${"R".repeat(1_600)}\n-----END PRIVATE KEY-----\n`;
+    const key2 = `-----BEGIN PRIVATE KEY-----\n${"S".repeat(1_500)}KEYTWOBODY${"T".repeat(1_600)}\n-----END PRIVATE KEY-----\n`;
+    const trailingLog = `log:${"x".repeat(2_990)}ENDLOG`;
+
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_A}:two-rsa`,
+      content: { type: "text", text: key1 },
+    }, meta);
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_A}:two-rsa`,
+      content: { type: "text", text: key2 },
+    }, meta);
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_A}:two-rsa`,
+      content: { type: "text", text: trailingLog },
+    }, meta);
+
+    const twoRsaEvent = events.at(-1);
+    expect(twoRsaEvent).toMatchObject({ type: "subagent.updated", agentId: "inv-big-secrets" });
+    const serializedTwoRsa = JSON.stringify(twoRsaEvent);
+    expect(serializedTwoRsa).not.toContain("KEYONEBODY");
+    expect(serializedTwoRsa).not.toContain("RRRRRR");
+    expect(serializedTwoRsa).not.toContain("KEYTWOBODY");
+    expect(serializedTwoRsa).not.toContain("TTTTTT");
+    expect(serializedTwoRsa).toContain("ENDLOG");
   });
 
   it("defers heuristic binding while a sibling launch is still in progress so explicit bindings never mis-route", () => {
@@ -808,6 +906,89 @@ describe("createAntigravitySubagentTracker", () => {
     )).toBe(true);
   });
 
+  it("overrides heuristic binding in the symmetric order when inv-a receives explicit CHILD_A before inv-b receives CHILD_B", () => {
+    const events: AcpTurnObserverEvent[] = [];
+    const observer = createAntigravitySubagentTracker((event) => events.push(event), () => ROOT_SESSION);
+    const meta = { sessionId: ROOT_SESSION };
+
+    observer.onUpdate!({
+      sessionUpdate: "tool_call",
+      toolCallId: "inv-a",
+      kind: "other",
+      title: "Run invoke_subagent",
+      status: "completed",
+      rawInput: { Role: "Alpha", Prompt: "Work A" },
+    }, meta);
+    observer.onUpdate!({
+      sessionUpdate: "tool_call",
+      toolCallId: "inv-b",
+      kind: "other",
+      title: "Run invoke_subagent",
+      status: "completed",
+      rawInput: { Role: "Beta", Prompt: "Work B" },
+    }, meta);
+
+    // CHILD_B arrives first and heuristically binds to inv-a.
+    observer.onUpdate!({
+      sessionUpdate: "tool_call",
+      toolCallId: `${CHILD_B}:b-first`,
+      title: "First",
+      status: "completed",
+    }, meta);
+
+    // inv-a receives its late explicit CHILD_A FIRST (before inv-b receives CHILD_B).
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "inv-a",
+      status: "completed",
+      rawOutput: { conversationId: CHILD_A },
+    }, meta);
+
+    // CHILD_A must route to inv-a, and CHILD_B must rebind cleanly to inv-b (even before inv-b gets explicit CHILD_B).
+    observer.onUpdate!({
+      sessionUpdate: "tool_call",
+      toolCallId: `${CHILD_A}:a-step`,
+      title: "Alpha step",
+      status: "completed",
+    }, meta);
+    observer.onUpdate!({
+      sessionUpdate: "tool_call",
+      toolCallId: `${CHILD_B}:b-step`,
+      title: "Beta step",
+      status: "completed",
+    }, meta);
+
+    // Late explicit CHILD_B for inv-b remains idempotent and keeps both bindings intact.
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "inv-b",
+      status: "completed",
+      rawOutput: { conversationId: CHILD_B },
+    }, meta);
+    observer.onUpdate!({
+      sessionUpdate: "tool_call",
+      toolCallId: `${CHILD_B}:b-after`,
+      title: "Beta after",
+      status: "completed",
+    }, meta);
+
+    expect(events.some((event) =>
+      event.type === "subagent.updated"
+      && event.agentId === "inv-a"
+      && event.entries?.some((entry) => entry.kind === "tool" && entry.itemId === "a-step"),
+    )).toBe(true);
+    expect(events.some((event) =>
+      event.type === "subagent.updated"
+      && event.agentId === "inv-b"
+      && event.entries?.some((entry) => entry.kind === "tool" && entry.itemId === "b-step"),
+    )).toBe(true);
+    expect(events.some((event) =>
+      event.type === "subagent.updated"
+      && event.agentId === "inv-b"
+      && event.entries?.some((entry) => entry.kind === "tool" && entry.itemId === "b-after"),
+    )).toBe(true);
+  });
+
   it("does not overwrite a handle-matched agent when a subsequent unnamed binding shares its index", () => {
     const events: AcpTurnObserverEvent[] = [];
     const observer = createAntigravitySubagentTracker((event) => events.push(event), () => ROOT_SESSION);
@@ -880,5 +1061,87 @@ describe("createAntigravitySubagentTracker", () => {
     }, meta);
 
     expect(events).toHaveLength(0);
+  });
+
+  it("binds late rawOutput after completion on legacy-title swarm add even after trimCompletedPayloads strips rawInput", () => {
+    const events: AcpTurnObserverEvent[] = [];
+    const observer = createAntigravitySubagentTracker((event) => events.push(event), () => ROOT_SESSION);
+    const meta = { sessionId: ROOT_SESSION };
+
+    const firstOut = observer.onUpdate!({
+      sessionUpdate: "tool_call",
+      toolCallId: "swarm-legacy-late",
+      kind: "other",
+      title: "Running swarm",
+      status: "completed",
+      rawInput: { action: "add", name: "alpha", brief: "Audit module" },
+    }, meta);
+    expect(firstOut).toMatchObject({ title: "Add swarm worker @alpha" });
+
+    // Follow-up completed update arrives after rawInput was trimmed, carrying late worker conversation_id.
+    const lateOut = observer.onUpdate!({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "swarm-legacy-late",
+      status: "completed",
+      rawOutput: { workers: [{ conversation_id: CHILD_A, name: "alpha" }] },
+    }, meta);
+    expect(lateOut).toMatchObject({ title: "Add swarm worker @alpha" });
+
+    expect(observer.onUpdate!({
+      sessionUpdate: "tool_call",
+      toolCallId: `${CHILD_A}:late-step`,
+      title: "Inspect code",
+      status: "completed",
+    }, meta)).toBeNull();
+    expect(events.some((event) =>
+      event.type === "subagent.updated"
+      && event.agentId === "swarm-legacy-late"
+      && event.entries?.some((entry) => entry.kind === "tool" && entry.itemId === "late-step"),
+    )).toBe(true);
+  });
+
+  it("evicts completed non-launch calls before active launch calls when tracked parent calls reach the cap", () => {
+    const events: AcpTurnObserverEvent[] = [];
+    const observer = createAntigravitySubagentTracker((event) => events.push(event), () => ROOT_SESSION);
+    const meta = { sessionId: ROOT_SESSION };
+
+    observer.onUpdate!({
+      sessionUpdate: "tool_call",
+      toolCallId: "swarm-keep-me",
+      kind: "other",
+      title: "Running swarm",
+      status: "completed",
+      rawInput: { action: "add", name: "keeper", brief: "Stay tracked" },
+    }, meta);
+
+    for (let i = 0; i < 270; i += 1) {
+      observer.onUpdate!({
+        sessionUpdate: "tool_call",
+        toolCallId: `noise-${i}`,
+        kind: "read",
+        title: `Read file ${i}`,
+        status: "completed",
+      }, meta);
+    }
+
+    const lateOut = observer.onUpdate!({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "swarm-keep-me",
+      status: "completed",
+      rawOutput: { workers: [{ conversation_id: CHILD_A, name: "keeper" }] },
+    }, meta);
+    expect(lateOut).toMatchObject({ title: "Add swarm worker @keeper" });
+
+    expect(observer.onUpdate!({
+      sessionUpdate: "tool_call",
+      toolCallId: `${CHILD_A}:kept-step`,
+      title: "Still bound",
+      status: "completed",
+    }, meta)).toBeNull();
+    expect(events.some((event) =>
+      event.type === "subagent.updated"
+      && event.agentId === "swarm-keep-me"
+      && event.entries?.some((entry) => entry.kind === "tool" && entry.itemId === "kept-step"),
+    )).toBe(true);
   });
 });

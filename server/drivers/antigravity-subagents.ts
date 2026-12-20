@@ -9,7 +9,7 @@
 //   - apps/server/src/orchestration-v2/Adapters/AntigravityAdapter.ts (subagent
 //     launch status and failure output mapping).
 import type { SubagentEntry } from "../../shared/subagents.ts";
-import { redactSecretsInPrefix, redactSecretsInText } from "../../shared/redact.ts";
+import { HELD_SECRET_MASK, redactSecretsInPrefix, redactSecretsInText } from "../../shared/redact.ts";
 import { toolDetailPreview } from "../tool-summary.ts";
 import { acpToolDetailFields } from "./acp/tool-items.ts";
 import type { AcpTurnObserver, AcpTurnObserverEvent, AcpTurnObserverFactory } from "./acp/turn-observer.ts";
@@ -19,43 +19,35 @@ const LABELED_UUID_PATTERN = /(?:conversation[_ ]?id|session[_ ]?id|agent[_ ]?id
 
 const MAX_SWARM_ADD_LAUNCHES = 64;
 const MAX_LIVE_TEXT = 4_000;
-const MAX_RAW_LIVE_TEXT = MAX_LIVE_TEXT * 2;
+const RAW_LIVE_OVERLAP = 512;
+const RAW_ACTIVE_SECRET_KEEP = 256;
+const OPEN_PEM_TAIL_KEEP = 64;
+const OPEN_PEM_COMPACT_THRESHOLD = 256;
 const MAX_TITLE_CHARS = 240;
 const MAX_TRACKED_CALLS = 256;
 const MAX_PENDING_CHILD_SESSIONS = 32;
 const MAX_PENDING_UPDATES_PER_CHILD = 64;
 
+const PEM_BEGIN_RE = /-----BEGIN [A-Z ]*PRIVATE KEY-----/g;
+const PEM_END_RE = /-----END [A-Z ]*PRIVATE KEY-----/g;
+const REDACTED_MARKER_RE = /«redacted \d+ chars»/g;
+const TRAILING_REDACTED_MARKER_RE = /«redacted (\d+) chars»$/;
+
 const ANTIGRAVITY_SUBAGENT_TITLES = new Set([
-  "Running start_subagent",
-  "Run start_subagent?",
-  "Running invoke_subagent",
-  "Run invoke_subagent?",
-  "Run invoke_subagent",
+  "Running start_subagent", "Run start_subagent?", "Running invoke_subagent", "Run invoke_subagent?", "Run invoke_subagent",
 ]);
 
 export type AntigravitySwarmToolName = "swarm" | "post_message" | "read_board" | "swarm_wait";
 
-const ANTIGRAVITY_SWARM_TOOLS = new Set<AntigravitySwarmToolName>([
-  "swarm",
-  "post_message",
-  "read_board",
-  "swarm_wait",
-]);
+const ANTIGRAVITY_SWARM_TOOLS = new Set<AntigravitySwarmToolName>(["swarm", "post_message", "read_board", "swarm_wait"]);
 
-const LEGACY_SWARM_TITLE_TO_TOOL = new Map<string, AntigravitySwarmToolName>([
-  ["Running swarm", "swarm"],
-  ["Run swarm?", "swarm"],
-  ["Run swarm", "swarm"],
-  ["Running post_message", "post_message"],
-  ["Run post_message?", "post_message"],
-  ["Run post_message", "post_message"],
-  ["Running read_board", "read_board"],
-  ["Run read_board?", "read_board"],
-  ["Run read_board", "read_board"],
-  ["Running swarm_wait", "swarm_wait"],
-  ["Run swarm_wait?", "swarm_wait"],
-  ["Run swarm_wait", "swarm_wait"],
-]);
+const LEGACY_SWARM_TITLE_TO_TOOL = new Map<string, AntigravitySwarmToolName>(
+  (["swarm", "post_message", "read_board", "swarm_wait"] as const).flatMap((tool) => [
+    [`Running ${tool}`, tool],
+    [`Run ${tool}?`, tool],
+    [`Run ${tool}`, tool],
+  ]),
+);
 
 const FORWARDED_CHILD_UPDATES = new Set(["tool_call", "tool_call_update", "tool_call_content_chunk"]);
 
@@ -469,16 +461,42 @@ function mergeToolMeta(prev: unknown, next: unknown): unknown {
   return next;
 }
 
-interface MergedParentCall {
+function findOpenPemBlock(text: string): { start: number; header: string } | undefined {
+  for (PEM_BEGIN_RE.lastIndex = 0; ;) {
+    const begin = PEM_BEGIN_RE.exec(text);
+    if (!begin) return undefined;
+    PEM_END_RE.lastIndex = PEM_BEGIN_RE.lastIndex;
+    const end = PEM_END_RE.exec(text);
+    if (!end) return { start: begin.index, header: begin[0] };
+    PEM_BEGIN_RE.lastIndex = PEM_END_RE.lastIndex;
+  }
+}
+
+function findLastRedactionEnd(text: string): number {
+  let end = -1;
+  REDACTED_MARKER_RE.lastIndex = 0;
+  for (let m: RegExpExecArray | null; (m = REDACTED_MARKER_RE.exec(text)); ) {
+    end = m.index + m[0].length;
+  }
+  const heldAt = text.lastIndexOf(HELD_SECRET_MASK);
+  if (heldAt >= 0) end = Math.max(end, heldAt + HELD_SECRET_MASK.length);
+  return end;
+}
+
+function sliceRedactedLead(prefix: string, maxChars: number): { commit: string; lead: string } {
+  if (prefix.length <= maxChars) return { commit: "", lead: prefix };
+  let cut = prefix.length - maxChars;
+  const nextClose = prefix.indexOf("»", cut);
+  const nextOpen = prefix.indexOf("«", cut);
+  if (nextClose >= 0 && (nextOpen < 0 || nextClose < nextOpen)) {
+    cut = nextClose + 1;
+  }
+  return { commit: prefix.slice(0, cut), lead: prefix.slice(cut) };
+}
+
+interface MergedParentCall extends AntigravityToolCallSnapshot {
   toolCallId: string;
-  kind?: unknown;
-  title?: unknown;
-  status?: unknown;
-  rawInput?: unknown;
-  rawOutput?: unknown;
-  content?: unknown;
-  locations?: unknown;
-  _meta?: unknown;
+  swarmAction?: string;
   swarmFormatted?: boolean;
   formattedPresentation?: { kind: "other" | "think"; title: string };
 }
@@ -489,9 +507,11 @@ interface TrackedAgent {
   handle?: string;
   model?: string;
   childSessionId?: string;
+  childSessionExplicit?: boolean;
   launchStatus: "pending" | "in_progress" | "completed" | "failed";
   settled: boolean;
   liveText: string;
+  redactedLivePrefix: string;
   rawLiveText: string;
   toolNames: Map<string, string>;
 }
@@ -524,12 +544,16 @@ export function createAntigravitySubagentTracker(
     queue.push({ childToolCallId, update });
   };
 
-  const bindChildSession = (childSessionId: string, agent: TrackedAgent): void => {
+  const bindChildSession = (childSessionId: string, agent: TrackedAgent, explicit = false): void => {
     const key = childSessionId.toLowerCase();
     const prevOwner = agentByChildSession.get(key);
-    if (prevOwner === agent) return;
+    if (prevOwner === agent) {
+      if (explicit) agent.childSessionExplicit = true;
+      return;
+    }
     if (prevOwner && prevOwner !== agent) {
       prevOwner.childSessionId = undefined;
+      prevOwner.childSessionExplicit = false;
     }
     if (agent.childSessionId) {
       const staleKey = agent.childSessionId.toLowerCase();
@@ -538,6 +562,7 @@ export function createAntigravitySubagentTracker(
       }
     }
     agent.childSessionId = childSessionId;
+    agent.childSessionExplicit = explicit;
     agentByChildSession.set(key, agent);
     const queued = pendingForwarded.get(key);
     if (queued) {
@@ -546,14 +571,58 @@ export function createAntigravitySubagentTracker(
     }
   };
 
+  // Security invariant: redact combined raw chunks before slicing and never retain a decapitated
+  // raw secret prefix across compaction boundaries.
+  const appendLiveText = (agent: TrackedAgent, chunk: string): string => {
+    const combinedRaw = agent.rawLiveText + chunk;
+    const redactedTail = redactSecretsInPrefix(combinedRaw);
+    const next = (agent.redactedLivePrefix + redactedTail).slice(-MAX_LIVE_TEXT);
+    const commitPrefix = (text: string): void => {
+      if (text.length > 0) agent.redactedLivePrefix = (agent.redactedLivePrefix + text).slice(-MAX_LIVE_TEXT);
+    };
+
+    const openPem = findOpenPemBlock(combinedRaw);
+    if (openPem) {
+      if (openPem.start > 0) commitPrefix(redactSecretsInText(combinedRaw.slice(0, openPem.start)));
+      const pemRest = combinedRaw.slice(openPem.start);
+      agent.rawLiveText =
+        pemRest.length <= OPEN_PEM_COMPACT_THRESHOLD ? pemRest : `${openPem.header}\n${pemRest.slice(-OPEN_PEM_TAIL_KEEP)}`;
+    } else {
+      const trailingMask = redactedTail !== combinedRaw ? TRAILING_REDACTED_MARKER_RE.exec(redactedTail) : null;
+      if (trailingMask && !combinedRaw.endsWith(trailingMask[0])) {
+        const secretStart = Math.max(0, combinedRaw.length - Number(trailingMask[1]));
+        const { commit, lead } = sliceRedactedLead(redactedTail.slice(0, trailingMask.index), RAW_LIVE_OVERLAP);
+        commitPrefix(commit);
+        agent.rawLiveText = lead + combinedRaw.slice(secretStart, secretStart + RAW_ACTIVE_SECRET_KEEP);
+      } else {
+        const lastMaskEnd = redactedTail !== combinedRaw ? findLastRedactionEnd(redactedTail) : -1;
+        if (lastMaskEnd > 0) {
+          const afterMask = redactedTail.slice(lastMaskEnd);
+          commitPrefix(
+            afterMask.length > RAW_LIVE_OVERLAP
+              ? redactedTail.slice(0, lastMaskEnd) + afterMask.slice(0, -RAW_LIVE_OVERLAP)
+              : redactedTail.slice(0, lastMaskEnd),
+          );
+          agent.rawLiveText = afterMask.length > RAW_LIVE_OVERLAP ? afterMask.slice(-RAW_LIVE_OVERLAP) : afterMask;
+        } else if (combinedRaw.length > RAW_LIVE_OVERLAP) {
+          commitPrefix(combinedRaw.slice(0, -RAW_LIVE_OVERLAP));
+          agent.rawLiveText = combinedRaw.slice(-RAW_LIVE_OVERLAP);
+        } else {
+          agent.rawLiveText = combinedRaw;
+        }
+      }
+    }
+
+    agent.liveText = next;
+    return next;
+  };
+
   const applyForwardedUpdate = (agent: TrackedAgent, childToolCallId: string, update: Record<string, any>): void => {
     if (agent.settled) return;
     if (update.sessionUpdate === "tool_call_content_chunk") {
       const chunk = extractChunkText(update);
       if (!chunk) return;
-      agent.rawLiveText = (agent.rawLiveText + chunk).slice(-MAX_RAW_LIVE_TEXT);
-      const next = redactSecretsInPrefix(agent.rawLiveText).slice(-MAX_LIVE_TEXT);
-      agent.liveText = next;
+      const next = appendLiveText(agent, chunk);
       emit({ type: "subagent.updated", agentId: agent.agentId, liveText: next });
       return;
     }
@@ -588,9 +657,12 @@ export function createAntigravitySubagentTracker(
       entry.input !== undefined ||
       entry.output !== undefined ||
       entry.ok !== undefined;
-    const clearLive = ok !== undefined && (agent.liveText.length > 0 || agent.rawLiveText.length > 0);
+    const clearLive =
+      ok !== undefined &&
+      (agent.liveText.length > 0 || agent.redactedLivePrefix.length > 0 || agent.rawLiveText.length > 0);
     if (clearLive) {
       agent.liveText = "";
+      agent.redactedLivePrefix = "";
       agent.rawLiveText = "";
     }
     if (!hasEntryDetail && !clearLive) return;
@@ -641,6 +713,7 @@ export function createAntigravitySubagentTracker(
         launchStatus: status,
         settled: false,
         liveText: "",
+        redactedLivePrefix: "",
         rawLiveText: "",
         toolNames: new Map(),
       };
@@ -666,6 +739,7 @@ export function createAntigravitySubagentTracker(
     if (agent.settled) return;
     agent.settled = true;
     agent.liveText = "";
+    agent.redactedLivePrefix = "";
     agent.rawLiveText = "";
     agent.toolNames.clear();
     emit({
@@ -685,14 +759,17 @@ export function createAntigravitySubagentTracker(
 
     for (const [index, binding] of bindings.entries()) {
       const byIndex = group.agents[index];
+      const bindingKey = binding.conversationId.toLowerCase();
       const matched =
         (binding.name
           ? group.agents.find((agent) => agent.handle?.toLowerCase() === binding.name!.toLowerCase())
           : undefined) ??
-        (byIndex?.childSessionId === undefined ? byIndex : undefined) ??
-        group.agents.find((agent) => agent.childSessionId === undefined);
+        group.agents.find((agent) => agent.childSessionExplicit && agent.childSessionId?.toLowerCase() === bindingKey) ??
+        (byIndex && !byIndex.childSessionExplicit ? byIndex : undefined) ??
+        group.agents.find((agent) => agent.childSessionId === undefined) ??
+        group.agents.find((agent) => !agent.childSessionExplicit);
       if (!matched) continue;
-      bindChildSession(binding.conversationId, matched);
+      bindChildSession(binding.conversationId, matched, true);
       const nextModel = binding.model ?? topModel;
       if (nextModel && nextModel !== matched.model && !matched.settled) {
         matched.model = nextModel;
@@ -714,8 +791,19 @@ export function createAntigravitySubagentTracker(
     if (typeof update.toolCallId !== "string" || !update.toolCallId) return undefined;
     const prev = calls.get(update.toolCallId);
     if (!prev && calls.size >= MAX_TRACKED_CALLS) {
-      const oldest = calls.keys().next().value;
-      if (oldest !== undefined) calls.delete(oldest);
+      let victim: string | undefined;
+      let nonLaunchFallback: string | undefined;
+      for (const [id, entry] of calls) {
+        if (!launches.has(id)) {
+          if (entry.status === "completed" || entry.status === "failed") {
+            victim = id;
+            break;
+          }
+          if (nonLaunchFallback === undefined) nonLaunchFallback = id;
+        }
+      }
+      const evictId = victim ?? nonLaunchFallback ?? calls.keys().next().value;
+      if (evictId !== undefined) calls.delete(evictId);
     }
     const nextTitle = typeof update.title === "string" && update.title.trim().length > 0 ? update.title : undefined;
     const mergedMeta = mergeToolMeta(mergeToolMeta(prev?._meta, rawParams?._meta), update._meta);
@@ -729,6 +817,7 @@ export function createAntigravitySubagentTracker(
       content: update.content !== undefined ? update.content : prev?.content,
       locations: update.locations !== undefined ? update.locations : prev?.locations,
       _meta: mergedMeta,
+      swarmAction: prev?.swarmAction,
       swarmFormatted: prev?.swarmFormatted,
       formattedPresentation: prev?.formattedPresentation,
     };
@@ -784,6 +873,8 @@ export function createAntigravitySubagentTracker(
       if (!merged) return update;
 
       const swarm = identifyAntigravitySwarmToolCall(merged, meta.rawParams);
+      if (swarm?.action) merged.swarmAction = swarm.action;
+      const swarmAction = swarm?.action ?? merged.swarmAction;
       let outgoing = update;
       if (swarm && !swarm.mcp) {
         const updateTitle = typeof update.title === "string" && update.title.trim().length > 0 ? update.title : undefined;
@@ -793,7 +884,7 @@ export function createAntigravitySubagentTracker(
           isSwarmFallbackTitle(merged.title, swarm.tool);
         if (shouldRewrite) {
           const presentation = merged.rawInput !== undefined || !merged.formattedPresentation
-            ? formatAntigravitySwarmToolPresentation(swarm.tool, swarm.action, merged.rawInput)
+            ? formatAntigravitySwarmToolPresentation(swarm.tool, swarmAction, merged.rawInput)
             : merged.formattedPresentation;
           merged.swarmFormatted = true;
           merged.formattedPresentation = presentation;
@@ -803,20 +894,25 @@ export function createAntigravitySubagentTracker(
             ...(presentation.kind === "think" ? { kind: "think" } : {}),
           };
         }
-        if (swarm.tool === "swarm" && swarm.action?.toLowerCase() === "kill" && merged.status === "completed") {
+        if (swarm.tool === "swarm" && swarmAction?.toLowerCase() === "kill" && merged.status === "completed") {
           const killedName = isRecord(merged.rawInput) ? cleanHandle(merged.rawInput.name) : "";
           const killedAgent = killedName ? agentByHandle.get(killedName.toLowerCase()) : undefined;
           if (killedAgent && !killedAgent.settled) finishAgent(killedAgent, "done");
         }
       }
 
+      const existingGroup = launches.get(merged.toolCallId);
       const classification = classifyAntigravitySubagentToolCall(merged, meta.rawParams);
-      if (classification !== "subagent") {
+      const isSubagentLaunch =
+        classification === "subagent" ||
+        (existingGroup !== undefined && classification !== "mcp" && !swarm?.mcp) ||
+        (swarm !== undefined && !swarm.mcp && swarm.tool === "swarm" && swarmAction?.toLowerCase() === "add");
+      if (!isSubagentLaunch) {
         trimCompletedPayloads(merged);
         return outgoing;
       }
 
-      const launchKind: "subagent" | "swarm" = swarm?.tool === "swarm" ? "swarm" : "subagent";
+      const launchKind: "subagent" | "swarm" = existingGroup?.kind ?? (swarm?.tool === "swarm" ? "swarm" : "subagent");
       const status: TrackedAgent["launchStatus"] =
         merged.status === "failed"
           ? "failed"
@@ -826,9 +922,9 @@ export function createAntigravitySubagentTracker(
               ? "in_progress"
               : "pending";
 
-      let group = launches.get(merged.toolCallId);
+      let group = existingGroup;
       if (!group) {
-        const parsed = antigravitySubagentLaunches(merged.rawInput, swarm?.tool === "swarm" ? swarm.action : undefined);
+        const parsed = antigravitySubagentLaunches(merged.rawInput, swarm?.tool === "swarm" ? swarmAction : undefined);
         if (parsed && parsed.length > 0) {
           group = startLaunchGroup(merged.toolCallId, launchKind, parsed, status);
         } else if (status === "completed" || status === "failed") {
