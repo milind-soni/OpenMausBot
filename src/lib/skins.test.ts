@@ -91,10 +91,10 @@ describe("skins", () => {
     expect(css).toMatch(/@scope \(\[data-skin="pop"\]:not\(\[data-skin-preview\]\)\) to \(\[data-skin\]\)/);
   });
 
-  it.each([["halloween", "Halloween"], ["diwali", "Diwali"]] as const)(
+  it.each([["halloween", "Halloween"], ["diwali", "Diwali"], ["christmas", "Christmas"]] as const)(
     "adds the %s festival skin after Pop, with its atmosphere kept off the picker miniature",
     (id, name) => {
-      expect(SKIN_IDS.slice(10, 12)).toEqual(["halloween", "diwali"]);
+      expect(SKIN_IDS.slice(10, 13)).toEqual(["halloween", "diwali", "christmas"]);
       expect(SKINS.find((s) => s.id === id)?.name).toBe(name);
       expect(css).toMatch(new RegExp(`@scope \\(\\[data-skin="${id}"\\]:not\\(\\[data-skin-preview\\]\\)\\) to \\(\\[data-skin\\]\\)\\s*\\{\\s*main\\.bg-app\\s*\\{`));
       expect(css).toMatch(new RegExp(`@media \\(prefers-reduced-motion: reduce\\)\\s*\\{\\s*\\[data-skin="${id}"\\] main\\.bg-app::before`));
@@ -102,7 +102,7 @@ describe("skins", () => {
   );
 
   it("adds Aurora after the festival skins, dark, with its light field kept off the picker miniature", () => {
-    expect(SKIN_IDS[12]).toBe("aurora");
+    expect(SKIN_IDS[13]).toBe("aurora");
     expect(SKINS.find((s) => s.id === "aurora")?.name).toBe("Aurora");
     expect(css).toMatch(/\[data-skin="aurora"\] \{[^}]*--code-color-scheme: dark;/);
     expect(css).toMatch(/@scope \(\[data-skin="aurora"\]:not\(\[data-skin-preview\]\)\) to \(\[data-skin\]\)\s*\{\s*main\.bg-app\s*\{/);

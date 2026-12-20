@@ -3,7 +3,7 @@
 import { z } from "zod";
 
 import { DEFAULT_MASCOT_BODY, MASCOT_BODY_IDS } from "./mascot-bodies.ts";
-import { CARVED_BODY_IDS, DIWALI_BODY_IDS, HALLOWEEN_BODY_IDS, type CarvedBodyId } from "./carved-bodies.ts";
+import { CARVED_BODY_IDS, CHRISTMAS_BODY_IDS, DIWALI_BODY_IDS, HALLOWEEN_BODY_IDS, type CarvedBodyId } from "./carved-bodies.ts";
 import { OBJECT_BODY_IDS, type ObjectBodyId } from "./object-bodies.ts";
 import type { MausColor } from "./wire.ts";
 
@@ -59,6 +59,18 @@ export const FESTIVALS = {
     yellow: "katli",
     coral: "jalebi",
     pink: "sparkler",
+  }),
+  christmas: festival(CHRISTMAS_BODY_IDS, {
+    orange: "reindeer",
+    purple: "bauble",
+    teal: "elf",
+    red: "santa",
+    blue: "stocking",
+    cyan: "snowman",
+    green: "tree",
+    yellow: "bell",
+    coral: "gingerbread",
+    pink: "present",
   }),
 };
 

@@ -37098,7 +37098,9 @@
       "voice.microphone.fishUnsupported": "a5172930959972027985d7473104049724b51d01620efc57c842e7b14b8e7a58",
       "voice.microphone.helperUnsupported": "eef49f8a9241d93414cb0aca822fdc0ee92cbe0b1d65bc390623a5c742365647",
       "approval.fileOnce": "2ce4561c8ee3cfa83f6f8c36635a05ff1f26b46c65bc5aec4c9ecc8cb35a0f74",
-      "serverError.emailDraft.sendTooLarge": "2026d8e88e771a5492c8099972deb82a459f7f21184c47ee438a6b7006d849d7"
+      "serverError.emailDraft.sendTooLarge": "2026d8e88e771a5492c8099972deb82a459f7f21184c47ee438a6b7006d849d7",
+      "botPanel.avatar.christmas": "a09948e8f60826341f088092969bdc3cef5820892945890434f80d3a92f8da4b",
+      "skins.tagline.christmas": "8d7e00718823a7a592e379d3360629ac9451dff345e181bef8e046e78fc18250"
     },
     "pt-br": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -51450,7 +51452,9 @@
       "voice.microphone.fishUnsupported": "a5172930959972027985d7473104049724b51d01620efc57c842e7b14b8e7a58",
       "voice.microphone.helperUnsupported": "eef49f8a9241d93414cb0aca822fdc0ee92cbe0b1d65bc390623a5c742365647",
       "approval.fileOnce": "2ce4561c8ee3cfa83f6f8c36635a05ff1f26b46c65bc5aec4c9ecc8cb35a0f74",
-      "serverError.emailDraft.sendTooLarge": "2026d8e88e771a5492c8099972deb82a459f7f21184c47ee438a6b7006d849d7"
+      "serverError.emailDraft.sendTooLarge": "2026d8e88e771a5492c8099972deb82a459f7f21184c47ee438a6b7006d849d7",
+      "botPanel.avatar.christmas": "a09948e8f60826341f088092969bdc3cef5820892945890434f80d3a92f8da4b",
+      "skins.tagline.christmas": "8d7e00718823a7a592e379d3360629ac9451dff345e181bef8e046e78fc18250"
     },
     "zh": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -64653,7 +64657,9 @@
       "voice.microphone.fishUnsupported": "a5172930959972027985d7473104049724b51d01620efc57c842e7b14b8e7a58",
       "voice.microphone.helperUnsupported": "eef49f8a9241d93414cb0aca822fdc0ee92cbe0b1d65bc390623a5c742365647",
       "approval.fileOnce": "2ce4561c8ee3cfa83f6f8c36635a05ff1f26b46c65bc5aec4c9ecc8cb35a0f74",
-      "serverError.emailDraft.sendTooLarge": "2026d8e88e771a5492c8099972deb82a459f7f21184c47ee438a6b7006d849d7"
+      "serverError.emailDraft.sendTooLarge": "2026d8e88e771a5492c8099972deb82a459f7f21184c47ee438a6b7006d849d7",
+      "botPanel.avatar.christmas": "a09948e8f60826341f088092969bdc3cef5820892945890434f80d3a92f8da4b",
+      "skins.tagline.christmas": "8d7e00718823a7a592e379d3360629ac9451dff345e181bef8e046e78fc18250"
     },
     "zh-tw": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -79122,7 +79128,9 @@
       "voice.microphone.fishUnsupported": "a5172930959972027985d7473104049724b51d01620efc57c842e7b14b8e7a58",
       "voice.microphone.helperUnsupported": "eef49f8a9241d93414cb0aca822fdc0ee92cbe0b1d65bc390623a5c742365647",
       "approval.fileOnce": "2ce4561c8ee3cfa83f6f8c36635a05ff1f26b46c65bc5aec4c9ecc8cb35a0f74",
-      "serverError.emailDraft.sendTooLarge": "2026d8e88e771a5492c8099972deb82a459f7f21184c47ee438a6b7006d849d7"
+      "serverError.emailDraft.sendTooLarge": "2026d8e88e771a5492c8099972deb82a459f7f21184c47ee438a6b7006d849d7",
+      "botPanel.avatar.christmas": "a09948e8f60826341f088092969bdc3cef5820892945890434f80d3a92f8da4b",
+      "skins.tagline.christmas": "8d7e00718823a7a592e379d3360629ac9451dff345e181bef8e046e78fc18250"
     },
     "uk": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -105937,7 +105945,9 @@
       "voice.microphone.fishUnsupported": "a5172930959972027985d7473104049724b51d01620efc57c842e7b14b8e7a58",
       "voice.microphone.helperUnsupported": "eef49f8a9241d93414cb0aca822fdc0ee92cbe0b1d65bc390623a5c742365647",
       "approval.fileOnce": "2ce4561c8ee3cfa83f6f8c36635a05ff1f26b46c65bc5aec4c9ecc8cb35a0f74",
-      "serverError.emailDraft.sendTooLarge": "2026d8e88e771a5492c8099972deb82a459f7f21184c47ee438a6b7006d849d7"
+      "serverError.emailDraft.sendTooLarge": "2026d8e88e771a5492c8099972deb82a459f7f21184c47ee438a6b7006d849d7",
+      "botPanel.avatar.christmas": "a09948e8f60826341f088092969bdc3cef5820892945890434f80d3a92f8da4b",
+      "skins.tagline.christmas": "8d7e00718823a7a592e379d3360629ac9451dff345e181bef8e046e78fc18250"
     },
     "pl": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -136603,7 +136613,9 @@
       "voice.microphone.fishUnsupported": "a5172930959972027985d7473104049724b51d01620efc57c842e7b14b8e7a58",
       "voice.microphone.helperUnsupported": "eef49f8a9241d93414cb0aca822fdc0ee92cbe0b1d65bc390623a5c742365647",
       "approval.fileOnce": "2ce4561c8ee3cfa83f6f8c36635a05ff1f26b46c65bc5aec4c9ecc8cb35a0f74",
-      "serverError.emailDraft.sendTooLarge": "2026d8e88e771a5492c8099972deb82a459f7f21184c47ee438a6b7006d849d7"
+      "serverError.emailDraft.sendTooLarge": "2026d8e88e771a5492c8099972deb82a459f7f21184c47ee438a6b7006d849d7",
+      "botPanel.avatar.christmas": "a09948e8f60826341f088092969bdc3cef5820892945890434f80d3a92f8da4b",
+      "skins.tagline.christmas": "8d7e00718823a7a592e379d3360629ac9451dff345e181bef8e046e78fc18250"
     },
     "ko": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -158715,7 +158727,9 @@
       "voice.microphone.helperUnsupported": "eef49f8a9241d93414cb0aca822fdc0ee92cbe0b1d65bc390623a5c742365647",
       "approval.fileOnce": "2ce4561c8ee3cfa83f6f8c36635a05ff1f26b46c65bc5aec4c9ecc8cb35a0f74",
       "chat.emailDraft.openInGmail": "9a2245449f7df9046cf44021c8e760240759206596d40db7b407ef6f88aefe2b",
-      "serverError.emailDraft.sendTooLarge": "2026d8e88e771a5492c8099972deb82a459f7f21184c47ee438a6b7006d849d7"
+      "serverError.emailDraft.sendTooLarge": "2026d8e88e771a5492c8099972deb82a459f7f21184c47ee438a6b7006d849d7",
+      "botPanel.avatar.christmas": "a09948e8f60826341f088092969bdc3cef5820892945890434f80d3a92f8da4b",
+      "skins.tagline.christmas": "8d7e00718823a7a592e379d3360629ac9451dff345e181bef8e046e78fc18250"
     },
     "fa": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -176050,7 +176064,9 @@
       "voice.microphone.fishUnsupported": "a5172930959972027985d7473104049724b51d01620efc57c842e7b14b8e7a58",
       "voice.microphone.helperUnsupported": "eef49f8a9241d93414cb0aca822fdc0ee92cbe0b1d65bc390623a5c742365647",
       "approval.fileOnce": "2ce4561c8ee3cfa83f6f8c36635a05ff1f26b46c65bc5aec4c9ecc8cb35a0f74",
-      "serverError.emailDraft.sendTooLarge": "2026d8e88e771a5492c8099972deb82a459f7f21184c47ee438a6b7006d849d7"
+      "serverError.emailDraft.sendTooLarge": "2026d8e88e771a5492c8099972deb82a459f7f21184c47ee438a6b7006d849d7",
+      "botPanel.avatar.christmas": "a09948e8f60826341f088092969bdc3cef5820892945890434f80d3a92f8da4b",
+      "skins.tagline.christmas": "8d7e00718823a7a592e379d3360629ac9451dff345e181bef8e046e78fc18250"
     },
     "nl": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -190643,7 +190659,9 @@
       "native.cloud.copy.unavailable": "d8271b070f6bc7a27298127b0d47359098fdbe8337402f3a57dfc5b03fc810c3",
       "native.cloud.copy.failed": "47a92b7e5e89e87a0e57c6cc668286cbe977bf9f05e9991b73195680214d7f32",
       "native.cloud.copy.cutShort": "4c715a5893a30ebe46df61803e18b11ab25ba1347af3ac44702c7be97bb9aefa",
-      "native.cloud.copy.otherCloud": "4b1a0f02bc271a38f15a61f7879f4e6a5ac12d459086735ec90de2de9d1579ab"
+      "native.cloud.copy.otherCloud": "4b1a0f02bc271a38f15a61f7879f4e6a5ac12d459086735ec90de2de9d1579ab",
+      "botPanel.avatar.christmas": "a09948e8f60826341f088092969bdc3cef5820892945890434f80d3a92f8da4b",
+      "skins.tagline.christmas": "8d7e00718823a7a592e379d3360629ac9451dff345e181bef8e046e78fc18250"
     }
   }
 }

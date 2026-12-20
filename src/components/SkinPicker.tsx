@@ -58,6 +58,7 @@ function Miniature({ skin }: { skin: SkinId }) {
 const DRESS_UP_PREVIEW: Record<FestivalId, readonly CostumeColor[]> = {
   halloween: ["orange", "purple", "teal", "red"],
   diwali: ["red", "orange", "pink", "coral"],
+  christmas: ["red", "orange", "cyan", "green"],
 };
 
 export function DressUpRow({ festival }: { festival: FestivalId }) {
