@@ -1,0 +1,679 @@
+import { mkdtempSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { HELD_SECRET_MASK, addHeldSecretScrubber, redactSecretsInText } from "../../redact.ts";
+import { removeTempDir } from "../../testing/cleanup.ts";
+import {
+  captureAcpEditDiff,
+  EDIT_DIFF_BUDGET,
+  EDIT_TEXT_BUDGET,
+  myersDiffLines,
+  PRE_EDIT_FILE_LIMIT,
+  readPreEditWorkspaceFile,
+  TOOL_DIFF_MAX_CHARS,
+  TOOL_DIFF_MAX_FILES,
+  TOOL_DIFF_MAX_LINES,
+  uniqueStartLine,
+} from "./edit-diff.ts";
+import { redactWireToolDiff } from "./edit-diff-redact.ts";
+import { AcpToolTracker } from "./tool-items.ts";
+
+const tempDirs: string[] = [];
+function makeTempDir(prefix = "omb-edit-diff-"): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) removeTempDir(tempDirs.pop()!);
+});
+
+describe("myersDiffLines", () => {
+  it("computes minimal diffs with prefix/suffix trimming and aborts over budget", () => {
+    const ops = myersDiffLines(["a\n", "b\n", "c\n", "d\n"], ["a\n", "b\n", "X\n", "d\n"], 10);
+    expect(ops).toEqual([
+      { type: "equal", text: "a\n" },
+      { type: "equal", text: "b\n" },
+      { type: "delete", text: "c\n" },
+      { type: "insert", text: "X\n" },
+      { type: "equal", text: "d\n" },
+    ]);
+
+    const oldMany = Array.from({ length: 600 }, (_, i) => `old-${i}\n`);
+    const newMany = Array.from({ length: 600 }, (_, i) => `new-${i}\n`);
+    expect(myersDiffLines(oldMany, newMany, EDIT_DIFF_BUDGET)).toBeUndefined();
+  });
+});
+
+describe("uniqueStartLine", () => {
+  it("matches strictly once on whole-line boundaries within [from, to]", () => {
+    const file = ["alpha", "beta", "gamma", "beta", "delta"].join("\n");
+    expect(uniqueStartLine(file, "gamma")).toBe(3);
+    expect(uniqueStartLine(file, "beta")).toBeUndefined();
+    expect(uniqueStartLine(file, "beta", 3, 5)).toBe(4);
+    expect(uniqueStartLine(file, "gam")).toBeUndefined();
+    expect(uniqueStartLine(file, "")).toBeUndefined();
+  });
+});
+
+describe("readPreEditWorkspaceFile security invariants", () => {
+  it("reads regular files inside cwd and rejects escaping paths, symlinks, NUL bytes, oversized and binary files", () => {
+    const root = makeTempDir();
+    const outside = makeTempDir("omb-outside-");
+    mkdirSync(join(root, "src"), { recursive: true });
+    writeFileSync(join(root, "src", "app.ts"), "export const a = 1;\n");
+    writeFileSync(join(outside, "secret.txt"), "top secret\n");
+
+    const ok = readPreEditWorkspaceFile("src/app.ts", root);
+    expect(ok).toEqual({ kind: "file", text: "export const a = 1;\n", displayPath: "src/app.ts" });
+
+    expect(readPreEditWorkspaceFile("src/missing.ts", root)).toEqual({ kind: "missing", displayPath: "src/missing.ts" });
+    expect(readPreEditWorkspaceFile("src/app.ts\0bad", root)).toEqual({ kind: "outside" });
+    expect(readPreEditWorkspaceFile("../outside/secret.txt", root)).toEqual({ kind: "outside" });
+    expect(readPreEditWorkspaceFile(join(outside, "secret.txt"), root)).toEqual({ kind: "outside" });
+
+    // Reject symlink final target (even if target is inside workspace)
+    symlinkSync(join(root, "src", "app.ts"), join(root, "src", "link.ts"));
+    expect(readPreEditWorkspaceFile("src/link.ts", root)).toEqual({ kind: "outside" });
+
+    // Reject dangling symlink and directory targets
+    symlinkSync(join(root, "src", "does-not-exist.ts"), join(root, "src", "dangling.ts"));
+    expect(readPreEditWorkspaceFile("src/dangling.ts", root)).toEqual({ kind: "outside" });
+    expect(readPreEditWorkspaceFile("src", root)).toEqual({ kind: "outside" });
+
+    // Reject symlinked directory escaping workspace (existing and missing files)
+    symlinkSync(outside, join(root, "escape-dir"));
+    expect(readPreEditWorkspaceFile("escape-dir/secret.txt", root)).toEqual({ kind: "outside" });
+    expect(readPreEditWorkspaceFile("escape-dir/new-file.txt", root)).toEqual({ kind: "outside" });
+
+    // Reject binary file (NUL byte in first 8 KiB)
+    writeFileSync(join(root, "src", "image.bin"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x0d, 0x0a]));
+    expect(readPreEditWorkspaceFile("src/image.bin", root)).toEqual({ kind: "binary" });
+
+    // Reject file over PRE_EDIT_FILE_LIMIT
+    writeFileSync(join(root, "src", "huge.txt"), "x".repeat(PRE_EDIT_FILE_LIMIT + 1));
+    expect(readPreEditWorkspaceFile("src/huge.txt", root)).toEqual({ kind: "unreadable" });
+  });
+});
+
+describe("captureAcpEditDiff", () => {
+  it("places multi-chunk edits out of order with cumulative line shift and PascalCase precedence", () => {
+    const root = makeTempDir();
+    const lines = Array.from({ length: 30 }, (_, i) => `const line${i + 1} = ${i + 1};`);
+    writeFileSync(join(root, "demo.ts"), lines.join("\r\n") + "\r\n");
+
+    const diff = captureAcpEditDiff(
+      {
+        title: "Run multi_replace_file_content?",
+        kind: "edit",
+        rawInput: {
+          TargetFile: join(root, "demo.ts"),
+          target_file: join(root, "wrong.ts"),
+          ReplacementChunks: [
+            {
+              TargetContent: "const line25 = 25;",
+              target_content: "const line1 = 1;",
+              ReplacementContent: "const line25 = 250;",
+              StartLine: 20,
+              EndLine: 28,
+            },
+            {
+              TargetContent: "const line5 = 5;",
+              ReplacementContent: "const line5a = 5;\nconst line5b = 50;\nconst line5c = 500;",
+              start_line: 3,
+              end_line: 8,
+            },
+          ],
+        },
+      },
+      { cwd: root, allowDiskRead: true, status: "pending" },
+    );
+
+    expect(diff).toBeDefined();
+    expect(diff?.path).toBe("demo.ts");
+    expect(diff?.located).toBeUndefined();
+    expect(diff?.added).toBe(4);
+    expect(diff?.removed).toBe(2);
+    // First hunk at line 5 adds +2 net lines, so second hunk at old line 25 shifts to new line 27.
+    expect(diff?.patch).toContain("@@ -5,1 +5,3 @@");
+    expect(diff?.patch).toContain("@@ -25,1 +27,1 @@");
+  });
+
+  it("supports snake_case aliases, approval titles, and locations fallback", () => {
+    const root = makeTempDir();
+    writeFileSync(join(root, "notes.md"), "one\ntwo\nthree\ntwo\nfour\n");
+
+    const diff = captureAcpEditDiff(
+      {
+        title: "Running edit_file",
+        rawInput: {
+          old_string: "two",
+          new_string: "TWO",
+        },
+        locations: [{ path: join(root, "notes.md"), line: 3 }],
+      },
+      { cwd: root, allowDiskRead: true, status: "pending" },
+    );
+
+    expect(diff).toBeDefined();
+    expect(diff?.path).toBe("notes.md");
+    expect(diff?.located).toBeUndefined();
+    expect(diff?.patch).toContain("@@ -4,1 +4,1 @@");
+  });
+
+  it("emits unlocated snippet hunks when ambiguous or unreadable, and omits mixed placed/unplaced chunks", () => {
+    const root = makeTempDir();
+    writeFileSync(join(root, "dup.ts"), "dup\nunique\ndup\n");
+
+    const unplaced = captureAcpEditDiff(
+      {
+        title: "replace_file_content",
+        rawInput: {
+          target_file: "dup.ts",
+          target_content: "dup",
+          replacement_content: "updated",
+        },
+      },
+      { cwd: root, allowDiskRead: true, status: "pending" },
+    );
+    expect(unplaced?.located).toBe(false);
+    expect(unplaced?.added).toBe(1);
+    expect(unplaced?.removed).toBe(1);
+
+    const mixed = captureAcpEditDiff(
+      {
+        title: "multi_replace_file_content",
+        rawInput: {
+          TargetFile: "dup.ts",
+          ReplacementChunks: [
+            { TargetContent: "unique", ReplacementContent: "changed" },
+            { TargetContent: "dup", ReplacementContent: "ambiguous" },
+          ],
+        },
+      },
+      { cwd: root, allowDiskRead: true, status: "pending" },
+    );
+    expect(mixed).toBeUndefined();
+  });
+
+  it("applies final-newline, CRLF-only, truncated-input, and text-budget omission guards", () => {
+    const root = makeTempDir();
+    writeFileSync(join(root, "a.txt"), "hello\nworld\n");
+
+    // Final-newline mismatch on non-empty replacement
+    expect(
+      captureAcpEditDiff(
+        {
+          title: "edit_file",
+          rawInput: { path: "a.txt", old_string: "hello\n", new_string: "hello" },
+        },
+        { cwd: root, allowDiskRead: true, status: "pending" },
+      ),
+    ).toBeUndefined();
+
+    // Clearing a target without trailing newline
+    expect(
+      captureAcpEditDiff(
+        {
+          title: "edit_file",
+          rawInput: { path: "a.txt", old_string: "hello", new_string: "" },
+        },
+        { cwd: root, allowDiskRead: true, status: "pending" },
+      ),
+    ).toBeUndefined();
+
+    // Whole-line delete WITH trailing newline is allowed
+    const wholeLineDel = captureAcpEditDiff(
+      {
+        title: "edit_file",
+        rawInput: { path: "a.txt", old_string: "hello\n", new_string: "" },
+      },
+      { cwd: root, allowDiskRead: true, status: "pending" },
+    );
+    expect(wholeLineDel?.removed).toBe(1);
+    expect(wholeLineDel?.added).toBe(0);
+
+    // CRLF-only change
+    expect(
+      captureAcpEditDiff(
+        {
+          title: "edit_file",
+          rawInput: { path: "a.txt", old_string: "hello\r\n", new_string: "hello\n" },
+        },
+        { cwd: root, allowDiskRead: true, status: "pending" },
+      ),
+    ).toBeUndefined();
+
+    // Truncated input guard
+    expect(
+      captureAcpEditDiff(
+        {
+          title: "edit_file",
+          rawInput: {
+            path: "a.txt",
+            old_string: "[Earlier output truncated]\n\nhello",
+            new_string: "world",
+          },
+        },
+        { cwd: root, allowDiskRead: true, status: "pending" },
+      ),
+    ).toBeUndefined();
+
+    // Over EDIT_TEXT_BUDGET
+    expect(
+      captureAcpEditDiff(
+        {
+          title: "edit_file",
+          rawInput: { path: "a.txt", old_string: "a".repeat(EDIT_TEXT_BUDGET), new_string: "b" },
+        },
+        { cwd: root, allowDiskRead: true, status: "pending" },
+      ),
+    ).toBeUndefined();
+
+    // Empty old_string in chunk edits is omitted instead of emitting a phantom blank deletion
+    expect(
+      captureAcpEditDiff(
+        {
+          title: "edit_file",
+          rawInput: { path: "a.txt", old_string: "", new_string: "inserted" },
+        },
+        { cwd: root, allowDiskRead: true, status: "pending" },
+      ),
+    ).toBeUndefined();
+  });
+
+  it("counts and preserves hunk lines starting with '-- ' or '++ ' without confusing them for file headers", () => {
+    const root = makeTempDir();
+    const delSql = captureAcpEditDiff(
+      {
+        title: "edit_file",
+        content: [{ type: "diff", path: join(root, "query.sql"), oldText: "-- old comment\nSELECT 1;\n", newText: "SELECT 1;\n" }],
+      },
+      { cwd: root, allowDiskRead: false, status: "completed" },
+    );
+    expect(delSql).toBeDefined();
+    expect(delSql?.removed).toBe(1);
+    expect(delSql?.added).toBe(0);
+    expect(delSql?.patch).toContain("--- old comment");
+
+    const addPlus = captureAcpEditDiff(
+      {
+        title: "edit_file",
+        content: [{ type: "diff", path: join(root, "notes.txt"), oldText: "header\n", newText: "header\n++ added\n" }],
+      },
+      { cwd: root, allowDiskRead: false, status: "completed" },
+    );
+    expect(addPlus).toBeDefined();
+    expect(addPlus?.added).toBe(1);
+    expect(addPlus?.removed).toBe(0);
+    expect(addPlus?.patch).toContain("+++ added");
+  });
+
+  it("handles whole-file writes for existing files, ENOENT new files, and already-written in_progress fallback", () => {
+    const root = makeTempDir();
+    writeFileSync(join(root, "existing.ts"), "export const v = 1;\n");
+
+    const updated = captureAcpEditDiff(
+      {
+        title: "write_to_file",
+        rawInput: { TargetFile: "existing.ts", CodeContent: "export const v = 2;\n" },
+      },
+      { cwd: root, allowDiskRead: true, status: "pending" },
+    );
+    expect(updated?.isNew).toBeUndefined();
+    expect(updated?.added).toBe(1);
+    expect(updated?.removed).toBe(1);
+    expect(updated?.patch).toContain("@@ -1,1 +1,1 @@");
+
+    const created = captureAcpEditDiff(
+      {
+        title: "write_file",
+        rawInput: { path: "brand-new.ts", content: "export const fresh = true;\n" },
+      },
+      { cwd: root, allowDiskRead: true, status: "pending" },
+    );
+    expect(created?.isNew).toBe(true);
+    expect(created?.path).toBe("brand-new.ts");
+    expect(created?.added).toBe(1);
+    expect(created?.removed).toBe(0);
+
+    // Already written when arriving in_progress -> falls back to ACP diff content
+    const fallback = captureAcpEditDiff(
+      {
+        title: "write_to_file",
+        rawInput: { TargetFile: "existing.ts", CodeContent: "export const v = 1;\n" },
+        content: [{ type: "diff", path: join(root, "existing.ts"), oldText: "export const v = 0;\n", newText: "export const v = 1;\n" }],
+      },
+      { cwd: root, allowDiskRead: true, status: "in_progress" },
+    );
+    expect(fallback?.added).toBe(1);
+    expect(fallback?.removed).toBe(1);
+    expect(fallback?.patch).toContain("-export const v = 0;");
+
+    // Already written in_progress without ACP diff -> omitted
+    expect(
+      captureAcpEditDiff(
+        {
+          title: "write_to_file",
+          rawInput: { TargetFile: "existing.ts", CodeContent: "export const v = 1;\n" },
+        },
+        { cwd: root, allowDiskRead: true, status: "in_progress" },
+      ),
+    ).toBeUndefined();
+  });
+
+  it("handles standard ACP v1 diff content including new files, multi-file cap, truncation, and redaction", () => {
+    const root = makeTempDir();
+    const acpNew = captureAcpEditDiff(
+      {
+        title: "Write",
+        content: [{ type: "diff", path: join(root, "new.ts"), oldText: null, newText: "const k = 1;\nconst m = 2;\n" }],
+      },
+      { cwd: root, allowDiskRead: false, status: "completed" },
+    );
+    expect(acpNew?.isNew).toBe(true);
+    expect(acpNew?.path).toBe("new.ts");
+    expect(acpNew?.added).toBe(2);
+    expect(acpNew?.removed).toBe(0);
+
+    // Multi-file cap at TOOL_DIFF_MAX_FILES sets truncated: true
+    const many = Array.from({ length: TOOL_DIFF_MAX_FILES + 3 }, (_, i) => ({
+      type: "diff",
+      path: join(root, `f${i}.ts`),
+      oldText: null,
+      newText: `export const n = ${i};\n`,
+    }));
+    const multi = captureAcpEditDiff({ title: "Edit", content: many }, { cwd: root, allowDiskRead: false });
+    expect(multi?.added).toBe(TOOL_DIFF_MAX_FILES);
+    expect(multi?.truncated).toBe(true);
+    expect(multi?.patch).toContain("f4.ts");
+    expect(multi?.patch).not.toContain("f5.ts");
+
+    // Unchanged first entry does not steal firstPath or clear isNew
+    const skippedUnchanged = captureAcpEditDiff(
+      {
+        title: "Edit",
+        content: [
+          { type: "diff", path: join(root, "same.ts"), oldText: "same\n", newText: "same\n" },
+          { type: "diff", path: join(root, "brand-new.ts"), oldText: null, newText: "export const ok = 1;\n" },
+        ],
+      },
+      { cwd: root, allowDiskRead: false },
+    );
+    expect(skippedUnchanged?.path).toBe("brand-new.ts");
+    expect(skippedUnchanged?.isNew).toBe(true);
+
+    // Whole-line truncation by line count
+    const longNew = Array.from({ length: TOOL_DIFF_MAX_LINES + 50 }, (_, i) => `const line_${i} = ${i};`).join("\n") + "\n";
+    const truncatedByLines = captureAcpEditDiff(
+      { title: "Write", content: [{ type: "diff", path: "big.ts", oldText: null, newText: longNew }] },
+      { cwd: root, allowDiskRead: false },
+    );
+    expect(truncatedByLines?.truncated).toBe(true);
+    expect(truncatedByLines?.added).toBe(TOOL_DIFF_MAX_LINES + 50);
+    expect(truncatedByLines?.patch.split("\n").length).toBeLessThanOrEqual(TOOL_DIFF_MAX_LINES);
+    expect(truncatedByLines?.patch.length).toBeLessThanOrEqual(TOOL_DIFF_MAX_CHARS);
+
+    // Whole-line truncation by char budget (fewer than TOOL_DIFF_MAX_LINES lines)
+    const wideLines = Array.from({ length: 40 }, (_, i) => `export const wide_${i} = "${"x".repeat(260)}";`).join("\n") + "\n";
+    const truncatedByChars = captureAcpEditDiff(
+      { title: "Write", content: [{ type: "diff", path: "wide.ts", oldText: null, newText: wideLines }] },
+      { cwd: root, allowDiskRead: false },
+    );
+    expect(truncatedByChars?.truncated).toBe(true);
+    expect(truncatedByChars?.added).toBe(40);
+    expect(truncatedByChars?.patch.split("\n").length).toBeLessThan(40);
+    expect(truncatedByChars?.patch.length).toBeLessThanOrEqual(TOOL_DIFF_MAX_CHARS);
+
+    // Secret redaction (pattern + held secrets) on path and patch
+    const remove = addHeldSecretScrubber((text) => text.replaceAll("vault-inline-secret", HELD_SECRET_MASK));
+    try {
+      const secret = "ghp_" + "a".repeat(36);
+      const redacted = captureAcpEditDiff(
+        {
+          title: "Write",
+          content: [{ type: "diff", path: `dir/${secret}.txt`, oldText: null, newText: `TOKEN=${secret}\nVAULT=vault-inline-secret\n` }],
+        },
+        { cwd: root, allowDiskRead: false },
+      );
+      expect(redacted?.path).not.toContain(secret);
+      expect(redacted?.patch).not.toContain(secret);
+      expect(redacted?.patch).not.toContain("vault-inline-secret");
+      expect(redacted?.patch).toContain(HELD_SECRET_MASK);
+    } finally {
+      remove();
+    }
+  });
+
+  it("masks PEM private keys without prefix corruption across full writes, partial top/middle hunks, unclosed snippets, and repeated redaction", () => {
+    const root = makeTempDir();
+    const keyLines = Array.from({ length: 26 }, (_, i) => `MIIEowIBAAKCAQEASecretKeyPayloadLine${String(i).padStart(2, "0")}ABCDEFGHIJKLMNOP`);
+    const pemFile = [
+      "-----BEGIN RSA PRIVATE KEY-----",
+      ...keyLines,
+      "-----END RSA PRIVATE KEY-----",
+      "",
+    ].join("\n");
+
+    // Full new PEM file write: zero phantom deletions, all + prefixes intact, byte-for-byte idempotent.
+    const newPem = captureAcpEditDiff(
+      {
+        title: "write_to_file",
+        rawInput: { TargetFile: join(root, "key.pem"), CodeContent: pemFile },
+      },
+      { cwd: root, allowDiskRead: true, status: "pending" },
+    );
+    expect(newPem?.isNew).toBe(true);
+    expect(newPem?.added).toBe(28);
+    expect(newPem?.removed).toBe(0);
+    expect(newPem?.patch).toContain("+-----BEGIN RSA PRIVATE KEY-----");
+    expect(newPem?.patch).toContain("+-----END RSA PRIVATE KEY-----");
+    for (const secretLine of keyLines) expect(newPem?.patch).not.toContain(secretLine);
+    const secondPass = redactWireToolDiff(newPem!, (s) => redactSecretsInText(s));
+    expect(secondPass).toEqual(newPem);
+
+    // Write the PEM file to disk, then edit near the top and in the middle (no BEGIN/END in middle chunk).
+    writeFileSync(join(root, "key.pem"), pemFile);
+
+    const topEdit = captureAcpEditDiff(
+      {
+        title: "replace_file_content",
+        rawInput: {
+          TargetFile: "key.pem",
+          TargetContent: `-----BEGIN RSA PRIVATE KEY-----\n${keyLines[0]}\n${keyLines[1]}`,
+          ReplacementContent: `-----BEGIN RSA PRIVATE KEY-----\n${keyLines[0]}\nMIIEowIBAAKCAQEANewTopKeyLine01ABCDEFGHIJKLMNOPQRSTUV`,
+        },
+      },
+      { cwd: root, allowDiskRead: true, status: "pending" },
+    );
+    expect(topEdit).toBeDefined();
+    expect(topEdit?.patch).not.toContain(keyLines[0]!);
+    expect(topEdit?.patch).not.toContain(keyLines[1]!);
+    expect(topEdit?.patch).not.toContain("NewTopKeyLine01");
+
+    const middleEdit = captureAcpEditDiff(
+      {
+        title: "replace_file_content",
+        rawInput: {
+          TargetFile: "key.pem",
+          TargetContent: keyLines[13]!,
+          ReplacementContent: "MIIEowIBAAKCAQEANewMiddleKeyLine13ABCDEFGHIJKLMNOPQR",
+        },
+      },
+      { cwd: root, allowDiskRead: true, status: "pending" },
+    );
+    expect(middleEdit).toBeDefined();
+    expect(middleEdit?.patch).toContain("@@ -15,1 +15,1 @@");
+    expect(middleEdit?.patch).not.toContain(keyLines[13]!);
+    expect(middleEdit?.patch).not.toContain("NewMiddleKeyLine13");
+    expect(middleEdit?.patch).toContain("-«redacted ");
+    expect(middleEdit?.patch).toContain("+«redacted ");
+
+    // Unplaced snippet with unclosed BEGIN ... PRIVATE KEY masks trailing body lines.
+    const unclosedSnippet = captureAcpEditDiff(
+      {
+        title: "replace_file_content",
+        rawInput: {
+          TargetFile: "missing.pem",
+          TargetContent: "-----BEGIN PRIVATE KEY-----\nOldUnclosedSecretBodyLine",
+          ReplacementContent: "-----BEGIN PRIVATE KEY-----\nNewUnclosedSecretBodyLine",
+        },
+      },
+      { cwd: root, allowDiskRead: false, status: "pending" },
+    );
+    expect(unclosedSnippet?.located).toBe(false);
+    expect(unclosedSnippet?.patch).not.toContain("OldUnclosedSecretBodyLine");
+    expect(unclosedSnippet?.patch).not.toContain("NewUnclosedSecretBodyLine");
+  });
+
+  it("omits overlapping and duplicate placed chunks instead of emitting negative hunk headers", () => {
+    const root = makeTempDir();
+    writeFileSync(join(root, "overlap.ts"), "line1\nline2\nline3\nline4\nline5\n");
+
+    const overlapping = captureAcpEditDiff(
+      {
+        title: "multi_replace_file_content",
+        rawInput: {
+          TargetFile: "overlap.ts",
+          ReplacementChunks: [
+            { TargetContent: "line1\nline2\nline3\nline4", ReplacementContent: "collapsed" },
+            { TargetContent: "line2", ReplacementContent: "changed2" },
+          ],
+        },
+      },
+      { cwd: root, allowDiskRead: true, status: "pending" },
+    );
+    expect(overlapping).toBeUndefined();
+
+    const duplicate = captureAcpEditDiff(
+      {
+        title: "multi_replace_file_content",
+        rawInput: {
+          TargetFile: "overlap.ts",
+          ReplacementChunks: [
+            { TargetContent: "line3", ReplacementContent: "a" },
+            { TargetContent: "line3", ReplacementContent: "b" },
+          ],
+        },
+      },
+      { cwd: root, allowDiskRead: true, status: "pending" },
+    );
+    expect(duplicate).toBeUndefined();
+  });
+});
+
+describe("AcpToolTracker diff lifecycle and sticky capture", () => {
+  it("preserves pre-edit diff across post-edit updates and synthesizes delayed ACP diff without disk reads", () => {
+    const root = makeTempDir();
+    const target = join(root, "calc.ts");
+    writeFileSync(target, "line1\nline2\nline3\nline4\n");
+
+    const tracker = new AcpToolTracker();
+    const ended = new Set<string>();
+
+    const started = tracker.start(
+      "edit-1",
+      {
+        title: "edit_file",
+        kind: "edit",
+        rawInput: { path: target, old_string: "line3", new_string: "LINE_THREE" },
+      },
+      root,
+    );
+    expect(started.diff?.patch).toContain("@@ -3,1 +3,1 @@");
+
+    // Mutate file on disk; subsequent update drops rawInput -> sticky diff preserved.
+    writeFileSync(target, "line1\nline2\nLINE_THREE\nline4\n");
+    const afterUpdate = tracker.update("edit-1", { title: "edit_file" }, ended, root, "completed");
+    expect(afterUpdate).toBeNull();
+
+    // Delayed ACP diff on a tool_call that started with no diff
+    const delayedStart = tracker.start("edit-2", { title: "edit_file", kind: "edit" }, root);
+    expect(delayedStart.diff).toBeUndefined();
+    const delayedUpdate = tracker.update(
+      "edit-2",
+      {
+        title: "edit_file",
+        kind: "edit",
+        content: [{ type: "diff", path: target, oldText: "a\n", newText: "b\n" }],
+      },
+      ended,
+      root,
+      "completed",
+    );
+    expect(delayedUpdate?.diff?.path).toBe("calc.ts");
+    expect(delayedUpdate?.diff?.added).toBe(1);
+    expect(delayedUpdate?.diff?.removed).toBe(1);
+
+    // Failed edit never fabricates a diff
+    const failedStart = tracker.start(
+      "edit-3",
+      {
+        title: "edit_file",
+        kind: "edit",
+        status: "failed",
+        rawInput: { path: target, old_string: "a", new_string: "b" },
+      } as Record<string, unknown>,
+      root,
+    );
+    expect(failedStart.diff).toBeUndefined();
+  });
+
+  it("keeps pre-edit disk reads enabled on status-less tool_call_update and deduplicates disk reads per item", () => {
+    const root = makeTempDir();
+    const target = join(root, "delayed.ts");
+    writeFileSync(target, "one\ntwo\nthree\nfour\n");
+
+    const tracker = new AcpToolTracker();
+    const ended = new Set<string>();
+
+    // Start with omitted status (ACP default: pending) and no rawInput yet.
+    const started = tracker.start("d-1", { title: "edit_file", kind: "edit" }, root);
+    expect(started.diff).toBeUndefined();
+
+    // Follow-up delta provides rawInput with status === undefined (unchanged -> still pending).
+    const placed = tracker.update(
+      "d-1",
+      {
+        title: "edit_file",
+        kind: "edit",
+        rawInput: { path: target, old_string: "three", new_string: "THREE" },
+      },
+      ended,
+      root,
+      undefined,
+    );
+    expect(placed?.diff?.located).toBeUndefined();
+    expect(placed?.diff?.patch).toContain("@@ -3,1 +3,1 @@");
+
+    // Failed/omitted disk attempt marks diskReadAttempted so later pending updates never re-read post-edit disk.
+    const tracker2 = new AcpToolTracker();
+    const target2 = join(root, "once.ts");
+    writeFileSync(target2, "same\n");
+    tracker2.start(
+      "d-2",
+      {
+        title: "write_to_file",
+        kind: "edit",
+        rawInput: { TargetFile: target2, CodeContent: "same\n" },
+      },
+      root,
+    );
+    // Even if disk changes later and another status-less update arrives, diskReadAttempted stops a second disk read.
+    writeFileSync(target2, "mutated-later\n");
+    const second = tracker2.update(
+      "d-2",
+      {
+        title: "write_to_file",
+        kind: "edit",
+        rawInput: { TargetFile: target2, CodeContent: "same\n" },
+      },
+      ended,
+      root,
+      undefined,
+    );
+    expect(second).toBeNull();
+  });
+});

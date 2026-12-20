@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { HELD_SECRET_MASK, addHeldSecretScrubber } from "../redact.ts";
+import { HELD_SECRET_MASK, addHeldSecretScrubber, scrubHeldSecrets } from "../redact.ts";
 import { applyToolItemUpdate, createToolTurnMessages, patchToolActivity, startToolActivity, type ToolActivityHost } from "./tool-turn-messages.ts";
 
 it("retires only the associations owned by the ended turn or detached engine", () => {
@@ -142,4 +142,109 @@ it("preserves canonical tool identity for completion handling while upgrading ge
   startToolActivity(host, { threadId: "t1", itemId: "g1", itemType: "tool", title: "tool" }, "turn-1", "bot-1", push);
   applyToolItemUpdate(host, { threadId: "t1", itemId: "g1", itemType: "tool", title: "mcp__computer__screenshot" }, "turn-1", "bot-1");
   expect(turnMessages.takeEntry("t1", "turn-1", "g1")).toEqual({ messageId: "m-2", toolName: "mcp__computer__screenshot" });
+});
+
+it("threads and scrubs diff.path and diff.patch across startToolActivity and applyToolItemUpdate", () => {
+  const remove = addHeldSecretScrubber((text, botId) => (botId === "bot-1" ? text.replaceAll("vault-diff-secret", HELD_SECRET_MASK) : text));
+  try {
+    const token = "ghp_" + "k".repeat(36);
+    const rows: Array<{ id: string; tool?: Parameters<typeof patchToolActivity>[0] }> = [];
+    const host: ToolActivityHost = {
+      turnMessages: createToolTurnMessages(),
+      messagesFor: () => rows,
+      patchMessage: (_threadId, id, patch) => {
+        const row = rows.find((r) => r.id === id);
+        if (row) row.tool = patch.tool;
+      },
+      bridgedTitle: (_threadId, title) => title,
+      narrate: () => undefined,
+      // Production server/index.ts wires scrubHeldSecrets (held secrets only, not regex patterns).
+      scrub: scrubHeldSecrets,
+      whose: () => ({}),
+    };
+    const push = (m: { tool: Parameters<typeof patchToolActivity>[0] }) => {
+      const row = { id: `m-${rows.length + 1}`, tool: m.tool };
+      rows.push(row);
+      return { id: row.id };
+    };
+
+    startToolActivity(
+      host,
+      {
+        threadId: "t1",
+        itemId: "d1",
+        itemType: "tool",
+        title: "edit_file",
+        diff: {
+          path: `secrets/${token}/vault-diff-secret.ts`,
+          patch: `@@ -1,1 +1,1 @@\n-old\n+const s = "vault-diff-secret ${token}";`,
+          added: 1,
+          removed: 1,
+        },
+      },
+      "turn-1",
+      "bot-1",
+      push,
+    );
+    expect(rows[0]?.tool?.diff?.path).not.toContain(token);
+    expect(rows[0]?.tool?.diff?.path).not.toContain("vault-diff-secret");
+    expect(rows[0]?.tool?.diff?.patch).not.toContain(token);
+    expect(rows[0]?.tool?.diff?.patch).toContain(HELD_SECRET_MASK);
+
+    // Patching non-diff fields preserves existing.diff untouched.
+    const preserved = patchToolActivity(rows[0]!.tool!, { summary: "edit" }, "bot-1");
+    expect(preserved.diff).toEqual(rows[0]!.tool!.diff);
+
+    // Full PEM diff stays prefix-preserving and idempotent through startToolActivity and patchToolActivity.
+    const pemDiff = {
+      path: "certs/server.key",
+      patch: [
+        "@@ -0,0 +1,3 @@",
+        "+-----BEGIN RSA PRIVATE KEY-----",
+        "+MIIEowIBAAKCAQEASecretPemBodyLineValue",
+        "+-----END RSA PRIVATE KEY-----",
+      ].join("\n"),
+      added: 3,
+      removed: 0,
+      isNew: true as const,
+    };
+    startToolActivity(
+      host,
+      { threadId: "t1", itemId: "d-pem", itemType: "tool", title: "write_to_file", diff: pemDiff },
+      "turn-1",
+      "bot-1",
+      push,
+    );
+    const pemAfterStart = rows[1]?.tool?.diff;
+    expect(pemAfterStart?.patch).toContain("+-----BEGIN RSA PRIVATE KEY-----");
+    expect(pemAfterStart?.patch).toContain("+-----END RSA PRIVATE KEY-----");
+    expect(pemAfterStart?.patch).not.toContain("SecretPemBodyLineValue");
+    const pemAfterPatch = patchToolActivity(rows[1]!.tool!, { diff: pemAfterStart }, "bot-1").diff;
+    expect(pemAfterPatch).toEqual(pemAfterStart);
+
+    startToolActivity(host, { threadId: "t1", itemId: "d2", itemType: "tool", title: "edit_file" }, "turn-1", "bot-1", push);
+    expect(rows[2]?.tool?.diff).toBeUndefined();
+    applyToolItemUpdate(
+      host,
+      {
+        threadId: "t1",
+        itemId: "d2",
+        itemType: "tool",
+        diff: {
+          path: "src/app.ts",
+          patch: "@@ -1,1 +1,1 @@\n-a\n+vault-diff-secret",
+          added: 1,
+          removed: 1,
+          located: false,
+        },
+      },
+      "turn-1",
+      "bot-1",
+    );
+    expect(rows[2]?.tool?.diff?.path).toBe("src/app.ts");
+    expect(rows[2]?.tool?.diff?.located).toBe(false);
+    expect(rows[2]?.tool?.diff?.patch).toContain(HELD_SECRET_MASK);
+  } finally {
+    remove();
+  }
 });
