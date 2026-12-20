@@ -310,6 +310,26 @@ describe("the Automations list switch", () => {
       expect(setAll()).toBeNull();
     });
 
+    it("remembers a paused schedule while it is read-only during Resume all", async () => {
+      fixture.state.routines = [routine, evening];
+      mountPage();
+      answerWrites();
+      const access = (readOnly: boolean) => {
+        fixture.state.routines = [{ ...routine, enabled: false, readOnly }, ...(fixture.state.routines as unknown[]).slice(1)];
+        flushSync(() => root!.render(createElement(TriggersPage, { onBack: vi.fn(), onOpenRoom: vi.fn() })));
+      };
+      flushSync(() => setAll()!.click());
+      await vi.waitFor(() => expect(setAll()!.textContent).toBe("Resume all"));
+      access(true);
+      flushSync(() => setAll()!.click());
+      await vi.waitFor(() => expect(setAll()!.textContent).toBe("Pause all"));
+      expect(writes().slice(3)).toHaveLength(2);
+      access(false);
+      expect(setAll()!.textContent).toBe("Resume all");
+      flushSync(() => setAll()!.click());
+      await vi.waitFor(() => expect(writes().at(-1)).toEqual(["/api/routines/routine-1", true]));
+    });
+
     it("pauses every automation listed without asking, offers Undo, and Undo turns them back on", async () => {
       fixture.state.routines = [routine, evening];
       const confirm = vi.fn(() => true);

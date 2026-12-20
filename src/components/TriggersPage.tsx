@@ -269,17 +269,23 @@ function usePauseAll(listed: readonly Automation[], everyAutomation: readonly Au
   const toPause = switchable.filter((automation) => automation.enabled);
   const offer = switchable.length < 2 ? null : toResume.length ? "resume" : toPause.length ? "pause" : null;
 
-  /** Turns back on those of `ids` still off, and keeps in the list's set only the ones that could not be. Looks them up
-   * among all automations, so Undo still finds them after a search or filter change hid them from the list. */
+  const rememberWithReadOnly = (ids: readonly string[], previous: readonly string[]) => {
+    const held = latest.current.everyAutomation
+      .filter((automation) => automation.readOnly && !automation.enabled && previous.includes(automation.id) && automationStatus(automation).state !== "done")
+      .map((automation) => automation.id);
+    remember([...new Set([...held, ...ids])]);
+  };
+  /** Look across all automations so Undo still finds schedules hidden by a filter change. */
   const resume = async (ids: readonly string[]) => {
     const off = latest.current.everyAutomation.filter((automation) => !automation.readOnly && !automation.enabled && ids.includes(automation.id) && automationStatus(automation).state !== "done");
     const resumed = await latest.current.actions.setAllEnabled(off, true);
-    remember(off.map((automation) => automation.id).filter((id) => !resumed.includes(id)));
+    const failed = off.map((automation) => automation.id).filter((id) => !resumed.includes(id));
+    rememberWithReadOnly(failed, [...pausedByAll, ...ids]);
   };
   const pause = async () => {
     const paused = await actions.setAllEnabled(toPause, false);
     if (!paused.length) return;
-    remember(paused);
+    rememberWithReadOnly(paused, pausedByAll);
     showToast({
       text: paused.length === 1 ? t("automations.pausedAll.one") : t("automations.pausedAll.other", { count: paused.length }),
       undo: () => void resume(paused),
