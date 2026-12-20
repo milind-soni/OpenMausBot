@@ -287,3 +287,47 @@ test("a lost paired receipt keeps capture and upload IDs stable only for that dr
   assert.notEqual(receipts[1].captureId, receipts[2].captureId);
   assert.notDeepEqual(receipts[1].attachments, receipts[2].attachments);
 });
+
+test("signed-in captures bind approval to the selected HTTPS origin and stop on sign-out", async () => {
+  const { page, room } = fixture();
+  const controller = new AbortController();
+  const origin = "https://team.example.invalid";
+  let reads = 0;
+  let reply = { ...room, botId: "ada" };
+  const signedIn = { page, origin, signal: controller.signal, fetch: async (url, init) => {
+    reads++;
+    assert.equal(url, origin + "/api/bots/ada/point-destination");
+    assert.equal(init.redirect, "error");
+    return Response.json(reply);
+  } };
+  const gate = createPointConsent({ signedIn, parent: {}, t: key => key,
+    dialog: { showMessageBox: async () => ({ response: 1 }) } });
+  const begin = () => gate.begin(page, "ada", "active", "capture_123456789");
+  page.getURL = () => "https://elsewhere.invalid/";
+  assert.equal(await begin(), null);
+  assert.equal(reads, 0);
+  page.getURL = () => origin + "/";
+  reply.paired = true;
+  assert.equal(await begin(), null);
+  delete reply.paired;
+  const grant = await begin();
+  assert.ok(grant);
+  const transfer = await grant.take();
+  assert.ok(transfer);
+  controller.abort();
+  assert.ok(transfer.signal.aborted);
+  assert.equal(await begin(), null);
+});
+
+test("a second page on the same origin cannot approve another page's captures", async () => {
+  const { page, room } = fixture();
+  const signedIn = {
+    page, origin: new URL(page.getURL()).origin, signal: new AbortController().signal,
+    fetch: async () => Response.json({ ...room, botId: "ada" }),
+  };
+  let prompts = 0;
+  const gate = createPointConsent({ signedIn, parent: {}, t: key => key,
+    dialog: { showMessageBox: async () => { prompts++; return { response: 1 }; } } });
+  assert.equal(await gate.begin(fixture().page, "ada", "active", "capture_123456789"), null);
+  assert.equal(prompts, 0);
+});

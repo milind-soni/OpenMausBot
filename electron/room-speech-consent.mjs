@@ -40,16 +40,18 @@ export function createRoomSpeechConsent(options) {
   return createConsent(options, false);
 }
 
-export function createPointConsent({ paired, parent, dialog, t, stop }) {
+export function createPointConsent({ paired, signedIn, parent, dialog, t, stop }) {
+  if (Boolean(paired) === Boolean(signedIn)) throw new Error("Expected one capture destination");
+  const transport = paired ?? signedIn;
   const gate = createConsent({
-    paired, stop,
-    fetch: (url, init) => paired.fetch(url, init),
+    paired, signedIn, stop,
+    fetch: (url, init) => transport.fetch(url, init),
     confirm: (detail, signal) => confirmDestination(dialog, parent, t, detail, signal, true),
   }, true);
 
   let previous;
   // Main owns the draft and transport. No bytes or callbacks cross into the paired page.
-  async function send(page, draft, { upload, submit } = paired) {
+  async function send(page, draft, { upload, submit } = transport) {
     const { botId, threadId, text, pointed, pictures, deliveryId } = structuredClone(draft);
     const attempt = deliveryId && previous?.deliveryId === deliveryId && previous.botId === botId && previous.threadId === threadId
       ? previous : { deliveryId, botId, threadId, captureId: randomUUID(), uploads: [] };
@@ -79,13 +81,13 @@ export function createPointConsent({ paired, parent, dialog, t, stop }) {
   return { ...gate, send };
 }
 
-function createConsent({ fetch, paired, confirm, stop }, point) {
+function createConsent({ fetch, paired, signedIn, confirm, stop }, point) {
   let cancel;
   async function begin(page, id, threadId, callId) {
     cancel?.();
-    if (point && (!paired || typeof callId !== "string" || !/^[\w-]{16,80}$/.test(callId))) return null;
-    const connection = paired?.signal;
-    if (paired && (!connection || connection.aborted)) return null;
+    if (point && (typeof callId !== "string" || !/^[\w-]{16,80}$/.test(callId))) return null;
+    const connection = (paired ?? signedIn)?.signal;
+    if ((paired || point) && (!connection || connection.aborted)) return null;
     const controller = new AbortController();
     const { signal } = controller;
     let approved = false;
@@ -104,6 +106,7 @@ function createConsent({ fetch, paired, confirm, stop }, point) {
       const url = page.getURL();
       const { protocol, origin } = new URL(url);
       const validOrigin = paired ? origin === paired.origin && /^http:\/\/127\.0\.0\.1:\d+$/.test(origin) : protocol === "https:";
+      if (signedIn && (page !== signedIn.page || origin !== signedIn.origin || protocol !== "https:")) throw new Error("Invalid capture origin");
       if (!validOrigin || typeof id !== "string" || !/^[\w-]+$/.test(id)) throw new Error("Invalid server");
       const current = () => !signal.aborted && !page.isDestroyed() && page.getURL() === url;
       const endpoint = origin + (callId ? "/api/bots/" : "/api/groups/") + id + (point ? "/point-destination" : "/speech");
@@ -115,6 +118,7 @@ function createConsent({ fetch, paired, confirm, stop }, point) {
           signal, redirect: "error", cache: "no-store" });
         if (response.status !== 200 || response.redirected) throw new Error("Unavailable audience");
         const data = await response.json();
+        if (signedIn && data.paired !== undefined) throw new Error("Unexpected pairing");
         if (paired && data.paired !== true) throw new Error("Unconfirmed pairing");
         return snapshot(paired?.server ?? origin, id, threadId, data, Boolean(callId));
       }

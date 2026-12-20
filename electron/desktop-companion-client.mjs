@@ -330,8 +330,8 @@ export function pointTransport(origin, send) {
       const id = uploadId ?? randomUUID();
       if (typeof id !== "string" || !UPLOAD_ID.test(id)) throw new Error("Invalid upload ID");
       const target = new URL("/api/attachments?uploadId=" + id, origin);
-      const response = await send(target, { method: "POST", body: bytes, signal }, "image/jpeg");
-      if (response.status !== 201) throw new Error("Capture upload refused");
+      const response = await send(target, { method: "POST", redirect: "error", cache: "no-store", body: bytes, signal }, "image/jpeg");
+      if (response.redirected || response.status !== 201) throw new Error("Capture upload refused");
       const saved = await response.json();
       const file = typeof saved?.path === "string" ? path.win32.basename(saved.path) : null;
       if (file !== id + ".jpg" || saved.mime !== "image/jpeg" || saved.bytes !== bytes.length) {
@@ -342,8 +342,8 @@ export function pointTransport(origin, send) {
     async submit({ botId, ...draft }, signal) {
       if (typeof botId !== "string" || !/^[\w-]+$/.test(botId)) throw new Error("Invalid capture destination");
       const target = new URL("/api/bots/" + botId + "/point-destination", origin);
-      const response = await send(target, { method: "POST", body: JSON.stringify(draft), signal }, "application/json");
-      if (response.status !== 202 || (await response.json()).ok !== true) throw new Error("Capture not delivered");
+      const response = await send(target, { method: "POST", redirect: "error", cache: "no-store", body: JSON.stringify(draft), signal }, "application/json");
+      if (response.redirected || response.status !== 202 || (await response.json()).ok !== true) throw new Error("Capture not delivered");
     },
   };
 }

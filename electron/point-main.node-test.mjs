@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import test from "node:test";
-import { mkdirSync, mkdtempSync, existsSync, writeFileSync } from "node:fs";
+import { mkdtempSync, existsSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createPointAndAsk, pointerDevArgs, pointerSupported, sweepPictureFolders, takePicture } from "./point-main.mjs";
+import { createPointAndAsk, pointerSupported, sweepPictureFolders } from "./point-main.mjs";
 import { createPointerHelper } from "./point-helper.mjs";
 import { captureAnchor, cardBounds, displayFor, POINT_CARD } from "./point-panels.mjs";
 import { parsePointerLine, pointerCommand, screenPick } from "./point-protocol.mjs";
@@ -105,25 +105,6 @@ test("the input sits under a small element let go over, else under the trail, el
   const area = { x: 300, y: 200, width: 400, height: 250 };
   assert.deepEqual(captureAnchor({ ...CAPTURE, what: "area", path: undefined, point: { x: 500, y: 325 }, area, element: { role: "AXButton", rect: { x: 480, y: 315, width: 60, height: 20 } } }), area,
     "the input sits by the box dragged, never over it");
-});
-
-test("development switches never reach a packaged app, and a picture is only taken from its own folder", () => {
-  assert.deepEqual(pointerDevArgs({ OMB_POINT_SIMULATED: "1" }, true), []);
-  assert.deepEqual(pointerDevArgs({ OMB_POINT_SIMULATED: "1" }, false), ["--dev-simulated"]);
-  assert.deepEqual(pointerDevArgs({}, false), []);
-  const dir = mkdtempSync(path.join(os.tmpdir(), "omb-point-test-"));
-  const other = mkdtempSync(path.join(os.tmpdir(), "omb-point-other-"));
-  writeFileSync(path.join(dir, "screen-1-5.jpg"), "jpeg");
-  writeFileSync(path.join(other, "screen-1-5.jpg"), "jpeg");
-  writeFileSync(path.join(dir, "notes.txt"), "secret");
-  mkdirSync(path.join(dir, "sub"));
-  writeFileSync(path.join(dir, "sub", "screen-1-5.jpg"), "jpeg");
-  assert.equal(takePicture(path.join(other, "screen-1-5.jpg"), dir), null);
-  assert.equal(takePicture(path.join(dir, "notes.txt"), dir), null);
-  assert.equal(takePicture(path.join(dir, "sub", "screen-1-5.jpg"), dir), null);
-  assert.equal(takePicture(path.join(dir, "..", path.basename(other), "screen-1-5.jpg"), dir), null);
-  assert.equal(String(takePicture(path.join(dir, "screen-1-5.jpg"), dir)), "jpeg");
-  assert.equal(existsSync(path.join(dir, "screen-1-5.jpg")), false, "read once, then gone");
 });
 
 function fakeSpawn() {

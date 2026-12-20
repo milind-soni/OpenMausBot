@@ -604,3 +604,20 @@ it("rejects malformed upload IDs before sending and refuses negative capture rec
   send.mockResolvedValueOnce(Response.json({ ok: false }, { status: 202 }));
   await expect(transport.submit({ botId: "ada" })).rejects.toThrow("Capture not delivered");
 });
+
+it("rejects redirected capture receipts even when both responses look successful", async () => {
+  const send = vi.fn(async (url) => {
+    const id = url.searchParams.get("uploadId");
+    const receipt = id
+      ? Response.json({ path: id + ".jpg", mime: "image/jpeg", bytes: 1 }, { status: 201 })
+      : Response.json({ ok: true }, { status: 202 });
+    return Object.defineProperty(receipt, "redirected", { value: true });
+  });
+  const transport = pointTransport("https://example.invalid", send);
+  await expect(transport.upload(new Uint8Array([1]), {})).rejects.toThrow("Capture upload refused");
+  await expect(transport.submit({ botId: "ada" })).rejects.toThrow("Capture not delivered");
+  expect(send).toHaveBeenCalledTimes(2);
+  for (const [, init] of send.mock.calls) {
+    expect(init).toMatchObject({ redirect: "error", cache: "no-store" });
+  }
+});
