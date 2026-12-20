@@ -14,7 +14,7 @@ import { startFresh } from "../fresh-start.ts";
 import { json, readBody } from "../harness/http.ts";
 import { createRunOwners } from "../host/run-owner.ts";
 import { promptWithReply } from "../replies.ts";
-import { askToUseYourComputer, YourComputerDeclined } from "../your-computer-consent.ts";
+import { askToUseYourComputer, resolveYourComputerAsk, YourComputerDeclined } from "../your-computer-consent.ts";
 import { liveDenialMessage } from "../request-card.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { acceptedSendMatch, sendFingerprint, SendSequencer } from "../send-idempotency.ts";
@@ -254,6 +254,17 @@ describe("steering the held bot queue", () => {
 });
 
 describe("POST /api/threads/:id/respond from a desktop notification", () => {
+  it("keeps routine computer consent in the chat without a Deny action on the banner", async () => {
+    const f = await fixture();
+    const notify = vi.fn();
+    const ask = askToUseYourComputer({ store: f.store, notify }, f.bot, { threadId: f.threadId, generation: "turn", routine: true });
+    const card = f.store.messagesFor(f.threadId).at(-1)?.card;
+    expect(resolveYourComputerAsk(card!.requestId!, "allow")).toBe(true);
+    await ask;
+    expect(notify.mock.calls[0][0]).toMatchObject({ kind: "approval", threadId: f.threadId });
+    expect(notify.mock.calls[0][0]).not.toHaveProperty("denial");
+  });
+
   it("denies a computer consent prompt only from its own banner, without sending it to an engine", async () => {
     const answerRequest = vi.fn();
     const f = await fixture({

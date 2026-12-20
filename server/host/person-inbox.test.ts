@@ -174,10 +174,13 @@ describe("asks routed to a person", () => {
     expect(f.lines(inbox.threadId)[0]).toMatchObject({ inbox: { kind: "ask", from: { name: "Scout" }, origin: { threadId: "ben-private" } } });
   });
 
-  it("does nothing off a team", () => {
+  it("keeps the approval and its Deny action outside a team", () => {
     const f = fixture({ team: false });
-    const one = ask("reporter", "Reporter", "rep-main");
-    expect(f.team.route(one)).toBe(one);
+    const denial = { threadId: "rep-main", requestId: "req", messageId: "card" };
+    const one = { ...ask("reporter", "Reporter", "rep-main"), denial };
+    const routed = f.team.route(one);
+    expect(routed).toBe(one);
+    expect(routed?.denial).toEqual(denial);
   });
 });
 
