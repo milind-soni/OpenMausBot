@@ -49,7 +49,7 @@ export async function callListThreadsTool(args: Json, context: ToolCallContext):
   if (!threads.length) return { text: settled ? settled.trimStart() : "No threads yet: you have none of your own beyond this one, and you have not opened any on a teammate." };
   const first = (page - 1) * pageSize + 1;
   const last = first + threads.length - 1;
-  const more = last < total ? `\n\nShowing ${first}-${last} of ${total}. For older ones call list_threads with page ${page + 1}.` : "";
+  const more = last < total ? `\n\nShowing ${first}-${last} of ${total}. For older ones call list_threads with page ${page + 1}${groupId ? ` and group_id ${groupId}` : ""}.` : "";
   return { text: `${groupId ? "Room threads, most recently active first" : "Threads, newest first"}:\n${threads.map(threadLine).join("\n")}${more}${settled}` };
 }
 
@@ -61,7 +61,9 @@ export function closedThreadText(r: Json): string {
       if (r.alreadyClosed === true) return r.archivedNow === true ? `${title} was already closed; it is now archived, out of the room's list.` : `${title} was already closed, so nothing changed.`;
       return r.archivedNow === true
         ? `Closed and archived ${title}: it is out of the room's list, in its Archived list, with a note that you closed it.`
-        : `Closed ${title}. It stays in the room's list, folded, with a note that you closed it.${pinnedKept(r)}`;
+        : r.archived === true
+          ? `Closed ${title}. It was archived already, so it stays out of the room's list, in its Archived list, with a note that you closed it.`
+          : `Closed ${title}. It stays in the room's list, folded, with a note that you closed it.${pinnedKept(r)}`;
     }
     return r.alreadyClosed === true
       ? `#${String(r.title)} is already closed, so nothing changed.`

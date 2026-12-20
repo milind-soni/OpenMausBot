@@ -4,7 +4,7 @@ import { mainThreadChoicePatch } from "../main-thread.ts";
 import { reachablePeers } from "../peer-roster.ts";
 import { isProjectEmoji, threadTitleFrom, type BotRecord, type GroupRecord, type Store, type TaskRecord } from "../store.ts";
 import { PASS, type RouteHandler } from "./table.ts";
-import { closeRoomThreadAtTurnEnd, setRoomThreadClosed } from "../room-thread-close.ts";
+import { closeRoomThreadAtTurnEnd, closeRoomThreadNow } from "../room-thread-close.ts";
 import { conversationLanguage, serverLine } from "../server-lines.ts";
 import { WAIT_THREAD_ENDED_REASON } from "../host/archived-waits.ts";
 import { recentlySettledFor } from "../assignment-recent.ts";
@@ -45,6 +45,11 @@ export function createInternalThreadRoutes(deps: {
   ownsThread(botId: string, threadId: string): boolean;
   /** Whether the room's audience reaches this bot at all; a room it cannot read is not one it may list or close. */
   roomFeedsBot(group: GroupRecord, bot: BotRecord): boolean;
+  /** Whether the room's live work reaches this thread now: a turn operation or an open coordinator handoff, as a room's
+   * threads are reported to the app (server/index.ts publicGroupState). Left out, the stored task's own marks stand. */
+  roomThreadWorking?(groupId: string, threadId: string): boolean;
+  /** Whether this turn may reach a room thread at all: a guest-driven turn, or one outside the lineage, may not. */
+  roomThreadReach?(threadId: string): boolean;
   /** The bot's threads that may be its main thread (server/index.ts mainThreadTasks), as the person's own choice uses. */
   mainThreadTasks(botId: string): TaskRecord[];
   /** A turn that may use the lent Mac sees only owner-only conversations: a title is words too. */
@@ -81,14 +86,16 @@ export function createInternalThreadRoutes(deps: {
           return json(res, 404, { error: "no such room — call list_rooms and copy the exact id from the result" });
         }
         const shown = shownNow();
-        const rows = store.groupTasks(room.id).filter((task) => shown(task.threadId))
+        const reach = deps.roomThreadReach ?? (() => true);
+        const rows = store.groupTasks(room.id).filter((task) => reach(task.threadId) && shown(task.threadId))
           .sort((a, b) => (b.lastThreadOrderAt ?? b.updatedAt ?? b.createdAt) - (a.lastThreadOrderAt ?? a.updatedAt ?? a.createdAt));
         const threads = rows.slice(start, start + THREADS_PAGE).map((task): ThreadRow => {
           const opener = task.openedByBotId && task.openedByBotId !== from.id ? store.bot(task.openedByBotId) : undefined;
+          const working = deps.roomThreadWorking ? deps.roomThreadWorking(room.id, task.threadId) : Boolean(task.working || task.busyBotId);
           return {
             threadId: task.threadId, botId: from.id, botName: room.name, title: task.title, room: true, own: task.openedByBotId === from.id,
             state: task.closedAt === undefined && task.activity === "waiting-on-you" ? "waiting-on-you"
-              : task.working || task.busyBotId ? "running"
+              : working ? "running"
               : task.closedAt !== undefined ? "closed" : "idle",
             unread: task.unread === true, openedAt: task.lastThreadOrderAt ?? task.updatedAt ?? task.createdAt,
             ...(opener ? { openedBy: opener.name } : {}), ...(task.archivedAt !== undefined ? { archived: true } : {}), ...(task.pinned === true ? { pinned: true } : {}),
@@ -253,7 +260,7 @@ export function createInternalThreadRoutes(deps: {
     const room = store.groupByThread(threadId);
     if (room && !room.dm) {
       const task = store.groupTaskByThread(room.id, threadId);
-      if (!task || !room.memberIds.includes(from.id) || !deps.roomFeedsBot(room, from) || !shownOne(threadId)) {
+      if (!task || !room.memberIds.includes(from.id) || !deps.roomFeedsBot(room, from) || !shownOne(threadId) || (deps.roomThreadReach && !deps.roomThreadReach(threadId))) {
         return json(res, 404, { error: "this room thread is gone, or you are no longer in its room" });
       }
       if (threadId === fromThreadId) {
@@ -268,7 +275,7 @@ export function createInternalThreadRoutes(deps: {
           ? "that room thread is the person's — only the bot that opened a room thread, or a Chief of Staff over one a bot opened, may close it"
           : "that room thread is not yours to close — only the bot that opened it, or a Chief of Staff, can" });
       }
-      if (task.working || task.busyBotId || task.activity === "waiting-on-you") {
+      if ((deps.roomThreadWorking ? deps.roomThreadWorking(room.id, threadId) : Boolean(task.working || task.busyBotId)) || task.activity === "waiting-on-you") {
         return json(res, 409, { error: `#${task.title} is still working — wait for it to finish, or the person can stop it from the app` });
       }
       const archiveNow = archiveAsked && task.archivedAt === undefined && task.pinned !== true;
@@ -287,7 +294,7 @@ export function createInternalThreadRoutes(deps: {
         tool: { name: serverLine(conversationLanguage(threadId), "server.teammates.closedBy", { bot: from.name }), ok: true },
       });
       if (task.unread) store.markGroupThreadUnread(room.id, threadId, false);
-      setRoomThreadClosed(store, room.id, threadId, { kind: "bot", id: from.id, name: from.name });
+      closeRoomThreadNow(store, room.id, threadId, { kind: "bot", id: from.id, name: from.name });
       if (archiveNow) store.patchGroupTask(room.id, threadId, { archivedAt: Date.now() });
       return json(res, 200, { closed: true, room: true, closedNow: true, threadId, title: task.title, ...archived() });
     }

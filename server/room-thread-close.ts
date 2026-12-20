@@ -24,14 +24,19 @@ export function closeRoomThreadAtTurnEnd(threadId: string, bot: { id: string; na
   closesAtTurnEnd.set(threadId, { kind: "bot", id: bot.id, name: bot.name });
 }
 
+/** A close that takes effect now: the patch, and whoever is told about it, as a close settled at the end of a turn does. */
+export function closeRoomThreadNow(store: Pick<Store, "patchGroupTask">, groupId: string, threadId: string, by: RoomThreadCloser): void {
+  const closed = setRoomThreadClosed(store, groupId, threadId, by);
+  if (closed?.closedAt !== undefined) botClosed?.(threadId, by, closed.owner, closed.closedAt);
+}
+
 export function settleRoomThreadClose(store: Pick<Store, "groupTaskByThread" | "patchGroupTask">, groupId: string, threadId: string): void {
   const by = closesAtTurnEnd.get(threadId);
   if (!by) return;
   closesAtTurnEnd.delete(threadId);
   const task = store.groupTaskByThread(groupId, threadId);
   if (!task || task.closedAt !== undefined) return;
-  const closed = setRoomThreadClosed(store, groupId, threadId, by);
-  if (closed?.closedAt !== undefined) botClosed?.(threadId, by, closed.owner, closed.closedAt);
+  closeRoomThreadNow(store, groupId, threadId, by);
 }
 
 /** A person's line or a bot's reply in a closed room thread opens it again, so nothing new hides under a fold. A
