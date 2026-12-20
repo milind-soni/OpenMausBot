@@ -122,9 +122,10 @@ describe("the connected-apps inventory the Apps page reads", () => {
     later(21_000);
     fake.down = true;
     await expect(sharedConnectedInventory({})).rejects.toThrow();
+    expect(reads(), "a transient failure is retried a bounded number of times").toBe(5);
     fake.down = false;
     expect(await sharedConnectedInventory({})).toMatchObject({ complete: true });
-    expect(reads()).toBe(4);
+    expect(reads()).toBe(6);
   });
 
   it("keeps one installation's inventory from another's", async () => {

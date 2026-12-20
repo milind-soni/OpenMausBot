@@ -1,6 +1,8 @@
 {
   "native.voice.missing": "Dikte durdu. Ayarlar’dan gelişmiş modu açın. Ardından ses ayarlarından başka bir tanıma motoru seçin.",
   "settings.voice.external": "{engine} (bağlı klasör)",
+  "botPanel.jobs.title": "Bitmemiş işler",
+  "botPanel.jobs.prompt": "Kaldığın yerden devam et.",
   "grokMove.connector.title": "MausBot MCP",
   "grokMove.connector.where": "Bağlantıyı ajanınıza uzak bir MCP sunucusu olarak ekleyin. Claude Code’da şu komutu çalıştırın: claude mcp add --transport http mausbot <your link>. Grok Bot’ta Uygulamaları bağla → Özel bağlayıcı ekle bölümünü açıp bağlantıyı sunucu URL’si olarak yapıştırın.",
   "grokMove.connector.off": "Claude Code, Codex, Cursor veya Grok Bot gibi aracılarınızın görevleri {app}'ye devretmesine olanak tanır.",
@@ -12962,7 +12964,7 @@
   "serverError.secret.localService": "Yerel bir hizmet gizli bilgileri giremez. Bunu OpenMausBot’a girin.",
   "serverError.secret.cloudOwnerOnly": "Bu sırra ancak bu Bulutun sahibi girebilir.",
   "serverError.card.cloudOwnerOnly": "Bu karta yalnızca bu Bulutun sahibi cevap verebilir. Botun erişim düzeyi ne olursa olsun, başkaları tarafından başlatılan sohbetlerde her zaman önce sahibine sorulur.",
-  "serverError.secret.conversationOwnerOnly": "Bu sırrı yalnızca bu konuşmanın ait olduğu kişi girebilir.",
+  "serverError.secret.conversationOwnerOnly": "Bu hesap bu gizli bilgiyi giremez. İsteğin yöneltildiği hesapla oturum açın. Gizli bilgileri asla sohbete yapıştırmayın.",
   "serverError.secret.credentialSavingFromPhone": "bu kimlik bilgisi şu anda bir telefondan kaydediliyor",
   "serverError.secret.credentialDismissed": "bu kimlik bilgisi talebi reddedildi",
   "serverError.secret.credentialSuperseded": "bu kimlik bilgisi talebinin yerini daha yeni bir talep aldı",
