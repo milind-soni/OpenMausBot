@@ -229,6 +229,33 @@ describe("ChannelRuntime", () => {
     await runtime.stop();
   });
 
+  it("waits for a connection that is already stopping when a backup pauses the runtime", async () => {
+    const store = new ChannelStore(freshDir());
+    let release!: () => void;
+    const done = new Promise<void>((ok) => { release = ok; });
+    const adapter: ChannelAdapter = {
+      platform: "discord",
+      maxMessageLength: 20,
+      identify: async () => ({ ok: true as const, value: { platform: "discord" as const, id: "900000000000000001", username: "ScoutBot" } }),
+      send: async () => ({ ok: true as const, value: { messageId: "sent_1" } }),
+      listen: () => ({ done, stop: () => {} }),
+    };
+    const runtime = createChannelRuntime({
+      store,
+      adapters: { discord: adapter },
+      hooks: { createThread: () => "thread-1", deliver: async () => {} },
+    });
+    await runtime.connect("bot-a", "discord", DISCORD_TOKEN);
+    const disconnecting = runtime.disconnect("bot-a", "discord");
+    let paused = false;
+    const pausing = runtime.pause().then(() => { paused = true; });
+    await new Promise((ok) => setTimeout(ok, 0));
+    expect(paused).toBe(false);
+    release();
+    await Promise.all([disconnecting, pausing]);
+    expect(paused).toBe(true);
+  });
+
   it("forgets a deleted bot's connections and stored credentials", async () => {
     const store = new ChannelStore(freshDir());
     const adapter = new TestAdapter();

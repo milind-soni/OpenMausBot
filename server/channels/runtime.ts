@@ -95,6 +95,7 @@ export function createChannelRuntime(deps: ChannelRuntimeDeps) {
   };
   const active = new Map<string, ActiveConnection>();
   const states = new Map<string, ChannelConnectionState>();
+  const stopping = new Set<Promise<void>>();
   const lanes = new Map<string, Promise<unknown>>();
   const generations = new Map<string, number>();
   const now = deps.now ?? Date.now;
@@ -138,18 +139,31 @@ export function createChannelRuntime(deps: ChannelRuntimeDeps) {
       return;
     }
     active.delete(key);
+    const settled = stopListener(connection);
+    if (states.get(key) !== "error") states.set(key, terminal);
+    await settled;
+  }
+
+  /** Every stop stays tracked until its listener has fully stopped, so a pause or a shutdown also waits for a
+   * connection that another call already took out of `active`. */
+  function stopListener(connection: ActiveConnection): Promise<void> {
     connection.controller.abort();
     connection.listener?.stop();
-    if (states.get(key) !== "error") states.set(key, terminal);
-    await connection.listener?.done.catch(() => {});
+    const settled = connection.listener?.done.catch(() => {}) ?? Promise.resolve();
+    stopping.add(settled);
+    void settled.then(() => stopping.delete(settled));
+    return settled;
+  }
+
+  async function drainStopping(): Promise<void> {
+    while (stopping.size) await Promise.all(stopping);
   }
 
   function startConnection(botId: string, platform: ChannelPlatform, token: string, cursor: unknown, identity: ChannelIdentity): void {
     const key = channelKey(platform, botId);
     const existing = active.get(key);
     if (existing) {
-      existing.controller.abort();
-      existing.listener?.stop();
+      void stopListener(existing);
       active.delete(key);
     }
     const controller = new AbortController();
@@ -431,11 +445,13 @@ export function createChannelRuntime(deps: ChannelRuntimeDeps) {
     async stop(): Promise<void> {
       running = false;
       await Promise.all([...active.keys()].map((key) => stopConnection(key, "stopped")));
+      await drainStopping();
     },
 
     async pause(): Promise<void> {
       paused = true;
       await Promise.all([...active.keys()].map((key) => stopConnection(key, "stopped")));
+      await drainStopping();
     },
 
     resume(): void {

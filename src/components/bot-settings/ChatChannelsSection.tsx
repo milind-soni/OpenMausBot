@@ -125,7 +125,7 @@ function ChannelCard({ botId, channel, onChanged }: {
           disabled={busy !== null}
           onChange={(event) => setToken(event.target.value)}
           placeholder={t("channels.tokenPlaceholder.discord")}
-          className={inputCls}
+          className={`${inputCls} disabled:opacity-50`}
         />
       </label>
       <p className="text-[12px] leading-5 text-ink-secondary">{t("channels.tokenOnce")}</p>
@@ -186,15 +186,15 @@ function ChannelCard({ botId, channel, onChanged }: {
             <div className="mt-2 grid gap-2.5">
               <label className="block">
                 <span className="mb-1.5 block text-[12px] font-medium text-ink-secondary">{t("channels.allowlist.chats")}</span>
-                <input value={chats} disabled={busy !== null} onChange={(event) => setChats(event.target.value)} placeholder={t("channels.allowlist.chatsPlaceholder")} className={inputCls} />
+                <input value={chats} disabled={busy !== null} onChange={(event) => setChats(event.target.value)} placeholder={t("channels.allowlist.chatsPlaceholder")} className={`${inputCls} disabled:opacity-50`} />
               </label>
               <label className="block">
                 <span className="mb-1.5 block text-[12px] font-medium text-ink-secondary">{t("channels.allowlist.users")}</span>
-                <input value={users} disabled={busy !== null} onChange={(event) => setUsers(event.target.value)} placeholder={t("channels.allowlist.usersPlaceholder")} className={inputCls} />
+                <input value={users} disabled={busy !== null} onChange={(event) => setUsers(event.target.value)} placeholder={t("channels.allowlist.usersPlaceholder")} className={`${inputCls} disabled:opacity-50`} />
               </label>
               <label className="block">
                 <span className="mb-1.5 block text-[12px] font-medium text-ink-secondary">{t("channels.allowlist.guilds")}</span>
-                <input value={guilds} disabled={busy !== null} onChange={(event) => setGuilds(event.target.value)} placeholder={t("channels.allowlist.guildsPlaceholder")} className={inputCls} />
+                <input value={guilds} disabled={busy !== null} onChange={(event) => setGuilds(event.target.value)} placeholder={t("channels.allowlist.guildsPlaceholder")} className={`${inputCls} disabled:opacity-50`} />
               </label>
               <div className="flex items-start justify-between gap-3 rounded-lg bg-inset px-3 py-2.5">
                 <div className="min-w-0">
