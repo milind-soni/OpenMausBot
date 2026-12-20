@@ -305,6 +305,7 @@ describe("the Bot API door on the webhook receiver", () => {
       expect(await read()).toEqual(answer);
       expect(await (await download()).text()).toBe("retained");
       const file = reply.attachments![0]!;
+      if (file.kind !== "file") throw new Error("Missing file reply");
       file.name = "changed.txt";
       expect((await read()).status).toBe(502);
       expect((await download()).status).toBe(404);
@@ -770,6 +771,26 @@ describe("a key that acts as the owner", () => {
     expect((await h.call("b1", key, undefined, { method: "GET", query: "?thread=" + thread })).status).toBe(502);
     expect((await h.call("b1", key, { message: "next", thread })).status).toBe(502);
     expect(h.turns).toHaveLength(2);
+  });
+
+  it("releases the thread when dispatch reports a failed root write", async () => {
+    const writeFailed = vi.fn();
+    const h = await harness((fake, botId, prompt, opts) => {
+      if (opts.userMessage.text === "first") {
+        vi.spyOn(fake.store, "patchTask").mockImplementationOnce(() => { throw new Error("storage full"); });
+        try { opts.onGoalRoot?.("unsaved"); } catch (error) { writeFailed(error); }
+        fake.bots.get(botId)!.tasks.find(task => task.threadId === opts.threadId)!.busy = false;
+        opts.onDispatchError("storage full");
+        return;
+      }
+      opts.onGoalRoot?.("saved");
+      replies("done")(fake, botId, prompt, opts);
+    }, { rootStatus: () => "completed" });
+    const key = h.manager.enable("b1").key;
+    expect((await h.call("b1", key, { message: "first" })).status).toBe(502);
+    expect(writeFailed).toHaveBeenCalledWith(new Error("storage full"));
+    const thread = h.turns[0]!.opts.threadId;
+    expect(await h.call("b1", key, { message: "next", thread })).toEqual({ status: 200, body: { thread, reply: "done" } });
   });
 
   it("tracks the retried owner root until settlement and refuses missing outcomes", async () => {
