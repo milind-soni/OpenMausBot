@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { SKILL_FILE_MAX_BYTES } from "../../shared/skill-md.ts";
 import type { SkillsLibrarySkillUsageWire } from "../../shared/skill-usage.ts";
 import type { AppConfig } from "../config.ts";
 import { purgeImportedSkill, readImportedSkills, removeImportedSkillForBot, setImportedSkillEnabled } from "../imported-skills.ts";
@@ -223,6 +224,9 @@ export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
       if (!skillsLibraryEnabled(cfg)) return json(res, 404, { error: "skills library is not enabled" });
       const parsed = z.object({ text: z.string().min(1) }).safeParse(await readBody(req));
       if (!parsed.success) return json(res, 400, { error: "text must be the SKILL.md contents to import" });
+      if (Buffer.byteLength(parsed.data.text, "utf8") > SKILL_FILE_MAX_BYTES) {
+        return json(res, 422, { error: `SKILL.md is larger than ${SKILL_FILE_MAX_BYTES / 1024}KB` });
+      }
       const skill = parseSkillMd(parsed.data.text);
       if ("error" in skill) return json(res, 400, { error: skill.error });
       const installed = installLibrarySkill({

@@ -301,4 +301,30 @@ describe("shared/skill-md YAML frontmatter parsing", () => {
     expect("error" in parseSkillMd(oversizedManualOnly)).toBe(true);
     expect(disableModelInvocationFromSkillMd(oversizedManualOnly)).toBe(true);
   });
+
+  it("avoids quadratic comment scanning, rejects block-scalar name rewrites, keeps name/disable-model-invocation strict, and handles literal whitespace lines", () => {
+    const start = performance.now();
+    const longSpaces = `---\nname: perf-check\ndescription: a${" ".repeat(100_000)}b\n---\nBody\n`;
+    expect("error" in parseSkillMd(longSpaces)).toBe(true);
+    expect(performance.now() - start).toBeLessThan(500);
+
+    const blockName = "---\nname: |-\n  other-name\ndescription: Valid desc\n---\nBody\n";
+    expect(replaceSkillFrontmatterName(blockName, "renamed-skill")).toBeNull();
+
+    const commentedName = "---\nname: strict-name # comment\ndescription: Valid desc\n---\nBody\n";
+    expect("error" in parseSkillMd(commentedName)).toBe(true);
+
+    const blockManualFlag = "---\nname: flag-block\ndescription: Valid desc\ndisable-model-invocation: |-\n  true\n---\nBody\n";
+    expect(disableModelInvocationFromSkillMd(blockManualFlag)).toBeUndefined();
+    expect(parseSkillMd(blockManualFlag)).not.toHaveProperty("disableModelInvocation");
+
+    const commentedManualFlag = "---\nname: flag-comment\ndescription: Valid desc\ndisable-model-invocation: true # comment\n---\nBody\n";
+    expect(disableModelInvocationFromSkillMd(commentedManualFlag)).toBeUndefined();
+
+    const quotedManualFlag = '---\nname: flag-quoted\ndescription: Valid desc\ndisable-model-invocation: "true"\n---\nBody\n';
+    expect(disableModelInvocationFromSkillMd(quotedManualFlag)).toBe(true);
+
+    const literalWhitespace = "---\nname: lit-ws\ndescription: |-\n  first\n  \t\n\t\t\t\n  second\n---\nBody\n";
+    expect(readSkillFrontmatter(literalWhitespace)?.fields.description).toBe("first\n\t\n\nsecond");
+  });
 });

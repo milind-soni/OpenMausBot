@@ -150,5 +150,8 @@ describe("skills library routes through an isolated HTTP fixture", () => {
       description: "Validates changelog entries before cutting a release.",
       version: "1.4.2",
     });
+
+    const oversized = `---\nname: huge-skill\ndescription: Too large.\n---\n\n${"x".repeat(256 * 1024 + 64)}`;
+    expect((await api("POST", "/api/skills-library", { text: oversized })).status).toBe(422);
   });
 });

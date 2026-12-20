@@ -47,10 +47,10 @@ export function parseSkillTags(raw: string | undefined): string[] | undefined {
   return tags.length > 0 ? tags : undefined;
 }
 
-/** Unwraps a quoted YAML scalar (ignoring trailing `# comments`) or strips an inline YAML comment from a plain scalar. */
-function unquoteScalar(raw: string): string {
+/** Unwraps a quoted YAML scalar (ignoring trailing `# comments` when enabled) or strips an inline YAML comment from a plain scalar. */
+function unquoteScalar(raw: string, stripComments = true): string {
   const value = raw.trim();
-  if (!value || value[0] === "#") return "";
+  if (!value || (stripComments && value[0] === "#")) return "";
   if (value[0] === '"') {
     let out = "";
     for (let i = 1; i < value.length; i += 1) {
@@ -65,7 +65,7 @@ function unquoteScalar(raw: string): string {
       }
       if (c === '"') {
         const tail = value.slice(i + 1);
-        if (tail === "" || /^[ \t]+#/.test(tail)) return out;
+        if (tail === "" || (stripComments && /^[ \t]+#/.test(tail))) return out;
         return value;
       }
       out += c;
@@ -83,13 +83,14 @@ function unquoteScalar(raw: string): string {
           continue;
         }
         const tail = value.slice(i + 1);
-        if (tail === "" || /^[ \t]+#/.test(tail)) return out;
+        if (tail === "" || (stripComments && /^[ \t]+#/.test(tail))) return out;
       }
       out += c;
     }
     return value;
   }
-  const comment = value.search(/[ \t]+#/);
+  if (!stripComments) return value;
+  const comment = value.search(/[ \t]#/);
   return comment >= 0 ? value.slice(0, comment).trimEnd() : value;
 }
 
@@ -196,7 +197,9 @@ function readBlockScalar(
 
   const blockIndent = indent ?? 0;
   const contentLines = collected.slice(0, lastContent + 1).map((line) =>
-    line.trim() === "" ? "" : line.slice(blockIndent),
+    line.trim() === ""
+      ? (style === "|" && leadingSpaces(line) >= blockIndent ? line.slice(blockIndent) : "")
+      : line.slice(blockIndent),
   );
   const trailingBlanks = collected.length - 1 - lastContent;
 
@@ -283,7 +286,10 @@ export function readSkillFrontmatter(raw: string): { fields: Record<string, stri
       continue;
     }
 
-    const blockHeader = key !== "name" ? rest.match(BLOCK_SCALAR_HEADER) : null;
+    // Keep `name` and `disable-model-invocation` strictly single-line without inline `#` stripping
+    // so older binaries reading an approved SKILL.md agree on identity and model-invocation gating.
+    const strictScalar = key === "name" || key === "disable-model-invocation";
+    const blockHeader = !strictScalar ? rest.match(BLOCK_SCALAR_HEADER) : null;
     if (blockHeader) {
       const parsed = readBlockScalar(lines, i, blockHeader);
       fields[key] = parsed.value;
@@ -291,7 +297,7 @@ export function readSkillFrontmatter(raw: string): { fields: Record<string, stri
       continue;
     }
 
-    fields[key] = unquoteScalar(rest);
+    fields[key] = unquoteScalar(rest, !strictScalar);
   }
   return { fields, metadata, body: match[2] ?? "" };
 }
@@ -339,12 +345,14 @@ export function replaceSkillFrontmatterName(raw: string, nextName: string): stri
       }
       continue;
     }
-    const blockHeader = key !== "name" ? rest.match(BLOCK_SCALAR_HEADER) : null;
+    const strictScalar = key === "name" || key === "disable-model-invocation";
+    const blockHeader = !strictScalar ? rest.match(BLOCK_SCALAR_HEADER) : null;
     if (blockHeader) {
       i = readBlockScalar(lines, i, blockHeader).nextIndex;
       continue;
     }
     if (key === "name") {
+      if (BLOCK_SCALAR_HEADER.test(rest)) return null;
       lines[i] = `${kv[1]}:${kv[2] || " "}${nextName}`;
       replaced = true;
     }
