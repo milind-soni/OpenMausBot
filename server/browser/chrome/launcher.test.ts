@@ -453,6 +453,45 @@ describe("the Chrome launcher", () => {
     expect(attached.forget).toHaveBeenCalledWith("bot-1");
   });
 
+  it("runs the packaged Windows launcher in place and keeps settings in the data folder", async () => {
+    const machine = windows();
+    const resources = join(dirname(machine.dataDir), "Program Files", "resources");
+    const path = windowsLauncherPath(resources);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, "fixture");
+    const checkLauncher = vi.fn(async () => {});
+    const chrome = machine.start({ env: { OMB_RESOURCES_PATH: resources }, checkLauncher });
+    const flags = join(machine.dataDir, "browser", "chrome-launcher.args");
+    expect(chrome.env()).toMatchObject({ AGENT_BROWSER_EXECUTABLE_PATH: path, OMB_CHROME_LAUNCHER_ARGS: flags });
+    await chrome.ready(headless(path));
+    expect(checkLauncher).toHaveBeenCalledOnce();
+    expect(readFileSync(flags, "utf8").split("\r\n")[0]).toBe(machine.exe);
+    expect(existsSync(machine.windowless)).toBe(false);
+    expect(existsSync(join(dirname(path), "chrome-launcher.args"))).toBe(false);
+    rmSync(flags);
+    await chrome.ready(headless(path));
+    expect(existsSync(flags)).toBe(true);
+    rmSync(path);
+    await expect(chrome.ready(headless(path))).rejects.toThrow("Getting the browser ready");
+    expect(chrome.env()).toEqual({ AGENT_BROWSER_EXECUTABLE_PATH: machine.batch, AGENT_BROWSER_HIDE_SCROLLBARS: "0" });
+    expect(machine.built).not.toHaveBeenCalled();
+  });
+
+  it.each(["missing", "blocked"])("uses the batch fallback for a %s packaged launcher without compiling", async failure => {
+    const machine = windows();
+    const resources = join(dirname(machine.dataDir), "resources");
+    const path = windowsLauncherPath(resources);
+    if (failure === "blocked") {
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, "fixture");
+    }
+    const chrome = machine.start({ env: { OMB_RESOURCES_PATH: resources }, checkLauncher: async () => { throw new Error("blocked"); } });
+    await chrome.prepare();
+    expect(machine.built).not.toHaveBeenCalled();
+    expect(chrome.env()).toEqual({ AGENT_BROWSER_EXECUTABLE_PATH: machine.batch, AGENT_BROWSER_HIDE_SCROLLBARS: "0" });
+    expect(readFileSync(machine.batch, "utf8")).toContain(machine.exe);
+  });
+
   it("starts Chrome on Windows through a launcher that has no console, built before a bot needs it, with the same flags", async () => {
     const machine = windows();
     const chrome = machine.start();
