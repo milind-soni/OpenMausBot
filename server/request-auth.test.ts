@@ -393,13 +393,13 @@ describe("resolveRequestAuth", () => {
     expect(requestSource({ headers: carried(forged), socket: { remoteAddress: "127.0.0.1" } } as unknown as IncomingMessage)).toBe("relay-web-1");
   });
 
-  it("binds relayed speech to the device without replacing the web session", () => {
+  it.each(["speech", "point-destination"])("binds relayed %s to the device without replacing the web session", route => {
     const { token, session } = sessions.issue({ label: "paired", scopes: ["client"] });
     const check = (device: string, proof: string) => {
       const headers = webSessionHeaders(request({ authorization: `Bearer ${token}` }), device) as Record<string, string>;
       return resolveRequestAuth(request({ ...headers, "x-openmausbot-companion-device": device,
         "x-openmausbot-companion-auth": proof }, "POST"), {
-        sessions, cookieName, streamPath: "/api/events", url: new URL("https://companion-relay.invalid/api/bots/b/speech"),
+        sessions, cookieName, streamPath: "/api/events", url: new URL("https://companion-relay.invalid/api/bots/b/" + route),
         companionMutationToken: "test-relay",
       }).auth;
     };

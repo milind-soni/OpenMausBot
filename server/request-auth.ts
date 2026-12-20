@@ -10,7 +10,7 @@ export { parseCookies } from "./request-credentials.ts";
 import { BOT_PROFILE_PATCH_FIELDS } from "./bot-profile.ts";
 import { LICENSE_PROOF_HEADER } from "./license-proof.ts";
 import type { Scope, SessionRecord, SessionRegistry, TicketPurpose } from "./sessions.ts";
-import { denyReason as companionDenial, isCompanionNotice, isSpeechRoute } from "../companion/src/routes.ts";
+import { denyReason as companionDenial, isCompanionNotice, isNativeConsentRoute } from "../companion/src/routes.ts";
 import type { ServerTextParams } from "../shared/server-text.ts";
 import { userError, type UserError, type UserErrorKey } from "./user-errors.ts";
 
@@ -406,7 +406,7 @@ export const CLIENT_ALLOW: ReadonlyArray<{
   { methods: ["GET", "POST"], path: /^\/api\/threads\/[\w-]+\/messages\/[\w-]+\/file$/ },
   { methods: ["GET"], path: /^\/api\/threads\/[\w-]+\/job$/ },
   { methods: ["POST"], path: /^\/api\/threads\/[\w-]+\/job\/[\w-]+\/stop$/ },
-  { methods: ["POST"], path: /^\/api\/bots\/[\w-]+\/(?:messages|speech)$/ },
+  { methods: ["POST"], path: /^\/api\/bots\/[\w-]+\/(?:messages|speech|point-destination)$/ },
   // Only says whether a line is a stop, so the Team map knows where an @everyone line goes (routes/stop-line.ts).
   { methods: ["POST"], path: /^\/api\/stop-line$/ },
   // Suggested next lines for a conversation the caller reads and may write in, and whether they are on (routes/suggested-reply.ts).
@@ -906,7 +906,7 @@ export function resolveRequestAuth(req: IncomingMessage, options: ResolveOptions
       return deny(403, options.scopeRefusal?.(method, path) ?? userError("serverError.auth.lacksScope", { scope: needed }));
     }
     let speechDevice: string | undefined;
-    if (isSpeechRoute(method, path) && headerValue(req.headers.host) === "companion-relay.invalid") {
+    if (isNativeConsentRoute(method, path) && headerValue(req.headers.host) === "companion-relay.invalid") {
       speechDevice = headerValue(req.headers["x-openmausbot-companion-device"]);
       if (via !== "bearer" || !speechDevice || !/^[\w-]{1,128}$/.test(speechDevice) ||
           !secureTokenMatch(headerValue(req.headers["x-openmausbot-companion-auth"]), options.companionMutationToken ?? "")) {

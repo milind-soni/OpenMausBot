@@ -23,7 +23,7 @@ import type { Handoffs } from "../delta-context.ts";
 import type { OneOnOneGoals } from "../host/one-on-one-goals.ts";
 import type { ProviderRegistry } from "../harness/registry.ts";
 import { spokenLineFields } from "../live-call-record.ts";
-import { directSpeech, waitsOnCard } from "./direct-speech.ts";
+import { pointDestination, directSpeech, waitsOnCard } from "./direct-speech.ts";
 import { messageTextRefusal } from "../message-text.ts";
 import { stopReachesLiveTurn } from "../person-stops.ts";
 import type { PhoneSecretSubmissionRegistry } from "../phone-secret.ts";
@@ -62,6 +62,7 @@ type CardAnswer = { botId: string; botName?: string; threadId: string; requestId
 type Behavior = "allow" | "deny" | "answer";
 
 export interface BotMessageRouteDeps {
+  pointEnabled?(): boolean;
   speechAllowed?(auth: RequestAuth, botId: string, threadId: string): boolean;
   speechReaders?(threadId: string): Array<{ key: string; email: string; name: string }>;
   store: Pick<Store,
@@ -223,6 +224,8 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
     const { req, res, path, method, auth, json, readBody } = ctx;
     let m: RegExpMatchArray | null = null;
     const requirePinnedClientThread = pinnedClientThread(auth, req);
+    const point = path.match(/^\/api\/bots\/([\w-]+)\/point-destination$/);
+    if (point && method === "POST") return pointDestination(ctx, deps, point[1]);
     const speech = path.match(/^\/api\/bots\/([\w-]+)\/speech$/);
     if (speech && method === "POST") return directSpeech(ctx, deps, speech[1]);
     const routines = deps.routines();

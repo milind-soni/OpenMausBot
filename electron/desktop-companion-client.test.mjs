@@ -312,7 +312,11 @@ describe("desktop companion loopback relay", () => {
       const init = { method: "POST", body: "{}", signal: new AbortController().signal };
       await expect(relay.speech.fetch("https://elsewhere.invalid/api/groups/room/speech", init)).rejects.toThrow();
       await expect(relay.speech.fetch(url, { ...init, signal: AbortSignal.abort() })).rejects.toThrow();
+      const point = relay.speech.origin + "/api/bots/ada/point-destination";
+      expect((await fetch(point, init)).status).toBe(403);
       expect(received).toHaveLength(0);
+      expect((await relay.speech.fetch(point, init)).status).toBe(202);
+      expect(received.shift()).toEqual({ url: "/api/bots/ada/point-destination", body: "{}", paired: true });
       expect((await relay.speech.fetch(url, init)).status).toBe(202);
       expect(received).toEqual([{ url: "/api/groups/room/speech", body: "{}", paired: true }]);
     } finally {

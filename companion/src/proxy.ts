@@ -20,7 +20,7 @@ import {
   isBrowserControlAccess,
   isCloudDesktopAccess,
   isMessageFileDownload,
-  isSpeechRoute,
+  isNativeConsentRoute,
 } from "./routes.ts";
 import { createJsonScrubber } from "./json-scrub.ts";
 import { acceptsGzip, gzipCandidate, sendTunnelJson, varyOnEncoding } from "./tunnel-gzip.ts";
@@ -448,7 +448,7 @@ export function createProxyHandler(options: ProxyOptions) {
     const device = options.authenticate(token);
     const e2e = e2eContextOf(req.socket);
     const webPeer = webSessionPeer(e2e, req);
-    const speech = isSpeechRoute(method, path);
+    const speech = isNativeConsentRoute(method, path);
     if (webPeer) {
       if (!speech) return forwardWebSession(webSessionTarget(req), webPeer, req, res);
       const paired = () => e2e && options.speechPaired?.(webPeer, e2e.route);

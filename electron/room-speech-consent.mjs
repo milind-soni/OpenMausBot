@@ -34,10 +34,23 @@ function snapshot(server, id, threadId, data, direct) {
 }
 
 /** Main process only. The caller supplies the selected place's authenticated transport and native confirmation. */
-export function createRoomSpeechConsent({ fetch, paired, confirm, stop }) {
+export function createRoomSpeechConsent(options) {
+  return createConsent(options, false);
+}
+
+export function createPointConsent({ paired, parent, dialog, t, stop }) {
+  return createConsent({
+    paired, stop,
+    fetch: (url, init) => paired.fetch(url, init),
+    confirm: (detail, signal) => confirmDestination(dialog, parent, t, detail, signal, true),
+  }, true);
+}
+
+function createConsent({ fetch, paired, confirm, stop }, point) {
   let cancel;
   async function begin(page, id, threadId, callId) {
     cancel?.();
+    if (point && (!paired || typeof callId !== "string" || !/^[\w-]{16,80}$/.test(callId))) return null;
     const connection = paired?.signal;
     if (paired && (!connection || connection.aborted)) return null;
     const controller = new AbortController();
@@ -60,11 +73,12 @@ export function createRoomSpeechConsent({ fetch, paired, confirm, stop }) {
       const validOrigin = paired ? origin === paired.origin && /^http:\/\/127\.0\.0\.1:\d+$/.test(origin) : protocol === "https:";
       if (!validOrigin || typeof id !== "string" || !/^[\w-]+$/.test(id)) throw new Error("Invalid server");
       const current = () => !signal.aborted && !page.isDestroyed() && page.getURL() === url;
-      const endpoint = origin + (callId ? "/api/bots/" : "/api/groups/") + id + "/speech";
+      const endpoint = origin + (callId ? "/api/bots/" : "/api/groups/") + id + (point ? "/point-destination" : "/speech");
+      const payload = point ? { threadId, captureId: callId } : { threadId, callId };
       async function read() {
         if (!current()) throw new Error("Call ended");
         const response = await fetch(endpoint, {
-          ...(callId ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ threadId, callId }) } : {}),
+          ...(callId ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) } : {}),
           signal, redirect: "error", cache: "no-store" });
         if (response.status !== 200 || response.redirected) throw new Error("Unavailable audience");
         const data = await response.json();
@@ -90,6 +104,18 @@ export function createRoomSpeechConsent({ fetch, paired, confirm, stop }) {
         return null;
       }
       approved = true;
+      if (point) {
+        let taken = false;
+        return {
+          stop: close,
+          async take() {
+            if (taken) return null;
+            taken = true;
+            if (!await check() || !current()) return null;
+            return { captureId: callId, threadId, botId: id, audience: original.audience, check, signal };
+          },
+        };
+      }
       return { check, current, stop: close, signal, endpoint, threadId, callId, members: original.members, mentionsOnly: original.mentionsOnly, audience: original.audience };
     } catch {
       close();
@@ -99,17 +125,23 @@ export function createRoomSpeechConsent({ fetch, paired, confirm, stop }) {
   return { begin, stop: () => cancel?.() };
 }
 
-export async function confirmRoomSpeech(dialog, parent, t, destination, signal) {
+export function confirmRoomSpeech(dialog, parent, t, destination, signal) {
+  return confirmDestination(dialog, parent, t, destination, signal, false);
+}
+
+async function confirmDestination(dialog, parent, t, destination, signal, point) {
   if (signal.aborted || !parent || parent.isDestroyed?.()) return false;
   const { server, room, threadId, members, people } = destination;
+  const ask = point ? "native.pointConsent.ask" : destination.direct ? "native.directSpeech.ask" : "native.roomSpeech.ask";
+  const where = point ? "native.pointConsent.destination" : destination.direct ? "native.directSpeech.destination" : "native.roomSpeech.destination";
   const detail = [
-    ...(destination.paired ? [t("native.roomSpeech.paired")] : []),
-    t(destination.direct ? "native.directSpeech.destination" : "native.roomSpeech.destination", { server, room, threadId }),
+    ...(destination.paired && !point ? [t("native.roomSpeech.paired")] : []),
+    t(where, { server, room, threadId }),
     ...[...members, ...people].map(name => "• " + name),
   ].join("\n");
   const { response } = await dialog.showMessageBox(parent, {
-    type: "question", message: t(destination.direct ? "native.directSpeech.ask" : "native.roomSpeech.ask"), detail, signal,
-    buttons: [t("native.common.cancel"), t("native.roomSpeech.allow")],
+    type: "question", message: t(ask), detail, signal,
+    buttons: [t("native.common.cancel"), t(point ? "native.pointConsent.allow" : "native.roomSpeech.allow")],
     defaultId: 0, cancelId: 0,
   });
   return response === 1 && !signal.aborted;

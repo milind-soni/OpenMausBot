@@ -11825,7 +11825,7 @@ ROUTES.push(createSharedComputerRoutes({ enabled: (auth) => lendingEnabled() || 
   cloudHomeLender: CLOUD_HOME ? CLOUD_HOME_LENDER : null, principal: sessionLendingPrincipal, personKey: (session) => lendingPersonKey(session, ownHome.ownServer()), power: () => cloudPower, links: CLOUD_HOME ? deviceLinks : null, upgrades, asks: computerAsks?.asks ?? null, answerer: cardAnswererFor }));
 // `routines` is assigned at boot, so it is read per request.
 ROUTES.push(createBotMessageRoutes({
-  speechAllowed: (auth, botId, threadId) => {
+  pointEnabled: () => cfg.features?.pointAndAsk === true, speechAllowed: (auth, botId, threadId) => {
     if (auth.kind === "session" ? !sessions.isLive(auth.session.id) : !auth.companionDevice || !DESKTOP_MANAGED || CLOUD_TEAM) return false;
     const visible = visibleTo(viewerFor(auth));
     return visible.thread(threadId) && atLeast(visible.level(botId), "chat");

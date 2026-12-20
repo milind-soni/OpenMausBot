@@ -12,8 +12,8 @@ export interface RouteRequest {
   authenticated: boolean;
 }
 
-export function isSpeechRoute(method: string, path: string): boolean {
-  return (method === "POST" && /^\/api\/bots\/[\w-]+\/speech$/.test(path)) ||
+export function isNativeConsentRoute(method: string, path: string): boolean {
+  return (method === "POST" && /^\/api\/bots\/[\w-]+\/(?:speech|point-destination)$/.test(path)) ||
     ((method === "GET" || method === "POST") && /^\/api\/groups\/[\w-]+\/speech$/.test(path));
 }
 
@@ -538,7 +538,7 @@ export function denyReason({ path, method, authenticated }: RouteRequest): Denia
     return { status: 401, error: "pair this device from Remote access settings on the host computer" };
   }
 
-  if (isSpeechRoute(method, path)) return null;
+  if (isNativeConsentRoute(method, path)) return null;
   if (ALLOWED.some((route) => route.method === method && route.path.test(path))) return null;
 
   const explained = EXPLAINED.find((family) => family.path.test(path));

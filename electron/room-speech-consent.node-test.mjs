@@ -129,3 +129,66 @@ test("confirms pairing explicitly and stops if the connection changes to a sessi
   assert.equal(await call.check(), false);
   assert.equal(f.stopped.length, 1);
 });
+
+test("Show and tell confirms a paired capture separately and rechecks readers before use", async () => {
+  const { createPointConsent } = await import("./room-speech-consent.mjs");
+  const { page, room } = fixture();
+  const controller = new AbortController();
+  const origin = "http://127.0.0.1:8123";
+  page.getURL = () => origin + "/";
+  const captureId = "capture_123456789";
+  const paired = { signal: controller.signal, origin, server: "paired.invalid", fetch: async (url, init) => {
+    assert.equal(url, origin + "/api/bots/ada/point-destination");
+    assert.deepEqual(JSON.parse(init.body), { threadId: "active", captureId });
+    return Response.json({ ...room, paired: true, botId: "ada" });
+  } };
+  const prompts = [];
+  let stops = 0;
+  const gate = createPointConsent({ paired, parent: {}, t: (key, args) => key + JSON.stringify(args),
+    dialog: { showMessageBox: async (_, options) => { prompts.push(options); return { response: 1 }; } },
+    stop: () => stops++ });
+  const granted = await gate.begin(page, "ada", "active", captureId);
+  assert.ok(granted);
+  assert.equal(prompts[0].defaultId, 0);
+  assert.match(prompts[0].message, /native.pointConsent.ask/);
+  assert.match(prompts[0].detail, /paired.invalid.*Team.*active/);
+  assert.match(prompts[0].detail, /pat@example.invalid/);
+  const transfer = await granted.take();
+  assert.ok(transfer);
+  room.people = [];
+  assert.equal(await transfer.check(), false);
+  assert.equal(stops, 1);
+  assert.equal(prompts.length, 1);
+});
+
+test("disconnect during the capture prompt invalidates approval", async () => {
+  const { createPointConsent } = await import("./room-speech-consent.mjs");
+  const { page, room } = fixture();
+  const controller = new AbortController();
+  const origin = "http://127.0.0.1:8123";
+  page.getURL = () => origin + "/";
+  const paired = { signal: controller.signal, origin, server: "paired.invalid",
+    fetch: async () => Response.json({ ...room, paired: true, botId: "ada" }) };
+  const gate = createPointConsent({ paired, parent: {}, t: key => key, stop: () => {},
+    dialog: { showMessageBox: async () => { controller.abort(); return { response: 1 }; } } });
+  assert.equal(await gate.begin(page, "ada", "active", "capture_123456789"), null);
+  assert.ok(controller.signal.aborted);
+});
+
+test("a single native Send once confirmation cannot admit two concurrent captures", async () => {
+  const { createPointConsent } = await import("./room-speech-consent.mjs");
+  const { page, room } = fixture();
+  const origin = "http://127.0.0.1:8123";
+  page.getURL = () => origin + "/";
+  const paired = { signal: new AbortController().signal, origin, server: "paired.invalid",
+    fetch: async () => Response.json({ ...room, paired: true, botId: "ada" }) };
+  const gate = createPointConsent({ paired, parent: {}, t: key => key, stop: () => {},
+    dialog: { showMessageBox: async () => ({ response: 1 }) } });
+  const granted = await gate.begin(page, "ada", "active", "capture_123456789");
+  assert.ok(granted);
+  const claims = await Promise.all([granted.take(), granted.take()]);
+  assert.equal(claims.filter(Boolean).length, 1);
+  assert.equal(await granted.take(), null);
+  gate.stop();
+  assert.ok(claims.find(Boolean).signal.aborted);
+});

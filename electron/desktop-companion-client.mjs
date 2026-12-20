@@ -279,7 +279,7 @@ function companionRequest(target, options, session, onResponse) {
   return upstream;
 }
 
-const speechPath = /^\/api\/(?:bots|groups)\/[\w-]+\/speech$/;
+const nativeConsentPath = /^\/api\/(?:bots\/[\w-]+\/(?:speech|point-destination)|groups\/[\w-]+\/speech)$/;
 
 function pairedSpeech(origin, access, session) {
   return {
@@ -288,7 +288,7 @@ function pairedSpeech(origin, access, session) {
     get signal() { return session.signal; },
     async fetch(url, init) {
       const target = new URL(url);
-      if (target.origin !== origin || !speechPath.test(target.pathname) || target.search || target.hash) {
+      if (target.origin !== origin || !nativeConsentPath.test(target.pathname) || target.search || target.hash) {
         throw new Error("Invalid speech destination");
       }
       const signal = AbortSignal.any([init.signal, AbortSignal.timeout(30_000)]);
@@ -315,7 +315,7 @@ function pairedSpeech(origin, access, session) {
 
 export function proxyDesktopCompanionApi(req, res, access, session) {
   const target = desktopCompanionProxyTarget(access.endpoint, req.url);
-  if (speechPath.test(target.pathname)) return json(res, 403, { error: "Desktop confirmation required" });
+  if (nativeConsentPath.test(target.pathname)) return json(res, 403, { error: "Desktop confirmation required" });
   const headers = {
     accept: String(req.headers.accept ?? "*/*"),
     authorization: `Bearer ${access.token}`,

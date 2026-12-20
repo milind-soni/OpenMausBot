@@ -23,28 +23,46 @@ const line = target.extend({
   sendId: id,
 });
 
+function directAudience(auth: RouteContext["auth"], deps: BotMessageRouteDeps, botId: string, threadId: string,
+  caller: NonNullable<ReturnType<typeof speechCaller>>, purpose: string) {
+  const { binding, paired } = caller;
+  const bot = deps.store.bot(botId);
+  const task = deps.store.taskByThread(botId, threadId);
+  if (!bot?.name.trim() || bot.id !== botId || !task || task.archivedAt || deps.store.groupByThread(threadId) ||
+      !deps.speechAllowed?.(auth, botId, threadId) ||
+      deps.cloudGuestSendRefusal(auth, threadId) || waitsOnCard(deps.store.activePath(threadId))) return null;
+  const readers = deps.speechReaders?.(threadId);
+  if (deps.speechReaders && (!readers?.length || readers.some(p => !p.key || !p.email.trim()))) return null;
+  const people = readers?.map(({ name, email }) => ({ name, email })) ?? [];
+  const detail = { botId, name: bot.name, threadId, title: task.title, people };
+  const audience = createHash("sha256").update(JSON.stringify([binding, purpose, detail, readers?.map(p => p.key)])).digest("hex");
+  return { ...detail, audience, ...(paired ? { paired: true } : {}) };
+}
+
+const preview = target.pick({ threadId: true }).extend({ captureId: id });
+
+export async function pointDestination(ctx: RouteContext, deps: BotMessageRouteDeps, botId: string) {
+  const { auth, req, res, json, readBody } = ctx;
+  const caller = speechCaller(auth);
+  if (!caller?.paired) return json(res, 403, { error: "paired device required" });
+  const result = preview.safeParse(await readBody(req));
+  if (!result.success) return json(res, 400, { error: "invalid capture destination" });
+  const { threadId, captureId } = result.data;
+  const detail = deps.pointEnabled?.() && directAudience(auth, deps, botId, threadId, caller, "point:" + captureId);
+  if (!detail) return json(res, 409, { code: "point_unavailable" });
+  res.setHeader("Cache-Control", "no-store");
+  return json(res, 200, detail);
+}
+
 export async function directSpeech(ctx: RouteContext, deps: BotMessageRouteDeps, botId: string) {
   const { auth, req, res, json, readBody } = ctx;
   const caller = speechCaller(auth);
   if (!caller) return json(res, 403, { error: "paired device or session required" });
-  const { binding, paired } = caller;
   const result = z.union([target, line]).safeParse(await readBody(req));
   if (!result.success) return json(res, 400, { error: "invalid speech" });
   const body = result.data;
   const { threadId, callId } = body;
-  function destination() {
-    const bot = deps.store.bot(botId);
-    const task = deps.store.taskByThread(botId, threadId);
-    if (!bot?.name.trim() || bot.id !== botId || !task || task.archivedAt || deps.store.groupByThread(threadId) ||
-        !deps.speechAllowed?.(auth, botId, threadId) ||
-        deps.cloudGuestSendRefusal(auth, threadId) || waitsOnCard(deps.store.activePath(threadId))) return null;
-    const readers = deps.speechReaders?.(threadId);
-    if (deps.speechReaders && (!readers?.length || readers.some(p => !p.key || !p.email.trim()))) return null;
-    const people = readers?.map(({ name, email }) => ({ name, email })) ?? [];
-    const detail = { botId, name: bot.name, threadId, title: task.title, people };
-    const audience = createHash("sha256").update(JSON.stringify([binding, callId, detail, readers?.map(p => p.key)])).digest("hex");
-    return { ...detail, audience, ...(paired ? { paired: true } : {}) };
-  }
+  const destination = () => directAudience(auth, deps, botId, threadId, caller, callId);
   const confirmed = destination();
   if (!confirmed) return json(res, 409, { error: "speech unavailable", code: "speech_changed" });
   if (!("text" in body)) {
