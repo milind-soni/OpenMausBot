@@ -496,7 +496,10 @@ jobs:
       - name: Delete the enterprise folder
         run: rm -rf enterprise
       - run: pnpm typecheck
-      - run: pnpm exec vitest run server/enterprise.test.ts server/brand.test.ts
+      - run: pnpm exec vitest run server/enterprise.test.ts server/brand.test.ts server/license-tenants.test.ts
+      # One tenant on a real server with no enterprise layer. Only that test: the file's others need more than this
+      # bare runner sets up (its Team Cloud test is refused the install here, with or without this change).
+      - run: pnpm exec vitest run server/platform.e2e.test.ts -t "allows one tenant without a licence"
       - name: The server boots and reports the open-source edition
         run: |
           mkdir -p /tmp/omb-foss/home
