@@ -521,6 +521,24 @@ function shellQuote(value: string): string {
   return /^[A-Za-z0-9_@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
 }
 
+/** Reads an EnvironmentFile the way the executor does: a key-like line inside a quoted value belongs to that value. */
+const ENVIRONMENT_FILE_KEY_AWK = String.raw`BEGIN { q = ""; k = 1; p = ""; found = 0 }
+{
+  for (i = 1; i <= length($0); i++) {
+    c = substr($0, i, 1)
+    if (q != "") { if (q == "\"" && c == "\\") { i++; continue } if (c == q) q = ""; continue }
+    if (k) {
+      if (c == " " || c == "\t") continue
+      if (c == "#" || c == ";") { k = 0; break }
+      if (c == "=") { sub(/[ \t]+$/, "", p); if (p == key) found = 1; k = 0; p = ""; continue }
+      p = p c; continue
+    }
+    if (c == "\"" || c == "\047") q = c
+  }
+  if (q == "") { k = 1; p = "" } else { k = 0; p = "" }
+}
+END { exit found ? 0 : 1 }`;
+
 /** Inspectable plan. Tenant I/O must use the executor's privilege drop. */
 export function describeSteps(steps: FleetStep[]): string[] {
   const lines: string[] = [];
@@ -542,7 +560,7 @@ export function describeSteps(steps: FleetStep[]): string[] {
         lines.push(`grep -qxF ${shellQuote(step.line)} ${shellQuote(step.path)} || printf '\\n%s\\n' ${shellQuote(step.line)} >> ${shellQuote(step.path)}`);
         break;
       case "append-if-key-absent":
-        lines.push(`grep -qE '^[[:space:]]*${step.key}[[:space:]]*=' ${shellQuote(step.path)} || printf '\\n%s\\n' ${shellQuote(step.line)} >> ${shellQuote(step.path)}`);
+        lines.push(`awk -v key=${shellQuote(step.key)} ${shellQuote(ENVIRONMENT_FILE_KEY_AWK)} ${shellQuote(step.path)} || printf '\\n%s\\n' ${shellQuote(step.line)} >> ${shellQuote(step.path)}`);
         break;
       case "remove":
         lines.push(`rm -f ${shellQuote(step.path)}`);

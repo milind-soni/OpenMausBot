@@ -250,6 +250,30 @@ export function defaultFleetDeps(): FleetDeps {
 
 const HEALTH_TIMEOUT_MS = 60_000;
 
+/** The keys systemd's EnvironmentFile reads from `text`: leading whitespace and spaces around `=` are allowed, a line
+ * inside a quoted value belongs to that value rather than assigning anything, and a line without `=` assigns nothing. */
+function environmentFileKeys(text: string): string[] {
+  const keys: string[] = [];
+  let quote: string | null = null;
+  let atKey = true;
+  let key = "";
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index]!;
+    if (quote !== null) {
+      if (quote === '"' && char === "\\") index += 1;
+      else if (char === quote) quote = null;
+      continue;
+    }
+    if (char === "\n") { atKey = true; key = ""; continue; }
+    if (!atKey) { if (char === '"' || char === "'") quote = char; continue; }
+    if (char === " " || char === "\t") continue;
+    if (char === "#" || char === ";") { atKey = false; while (index + 1 < text.length && text[index + 1] !== "\n") index += 1; continue; }
+    if (char === "=") { keys.push(key.trimEnd()); atKey = false; key = ""; continue; }
+    key += char;
+  }
+  return keys;
+}
+
 /** Stops at the first failed step, showing only the tool's last lines, never a secret from the plan. */
 export async function executePlan(steps: FleetStep[], deps: FleetDeps, io: FleetIo): Promise<number> {
   for (const step of steps) {
@@ -265,8 +289,7 @@ export async function executePlan(steps: FleetStep[], deps: FleetDeps, io: Fleet
         break;
       case "append-if-key-absent": {
         const text = deps.readText(step.path);
-        // systemd's EnvironmentFile takes leading whitespace and spaces around `=`, and the last assignment wins.
-        if (text !== null && !text.split("\n").some((entry) => entry.trimStart().split("=", 1)[0]!.trimEnd() === step.key)) deps.appendOnce(step.path, step.line);
+        if (text !== null && !environmentFileKeys(text).includes(step.key)) deps.appendOnce(step.path, step.line);
         break;
       }
       case "remove":

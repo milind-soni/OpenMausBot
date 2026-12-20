@@ -14305,8 +14305,7 @@ const TUNNEL_SOCKET = process.env.OMB_TUNNEL_SOCKET?.trim() || null;
 let tunnelListener: ReturnType<typeof createServer> | null = null;
 if (TUNNEL_SOCKET) {
   if (process.platform !== "win32") rmSync(TUNNEL_SOCKET, { force: true });
-  const handleTunnelRequest = createTunnelRequestHandler({ webhook: webhookIngress?.handle, app: async (req, res) => { await handleRequest(req, res); } });
-  tunnelListener = createServer(IDLE_HTTP_SERVER, gzipTunnelReplies(handleTunnelRequest));
+  const handleTunnelRequest = createTunnelRequestHandler({ webhook: webhookIngress?.handle, app: async (req, res) => { await handleRequest(req, res); } }); tunnelListener = createServer(IDLE_HTTP_SERVER, gzipTunnelReplies(handleTunnelRequest));
   upgrades.attach(tunnelListener, handleRequest);
   tunnelListener.listen(TUNNEL_SOCKET, () => {
     console.log(`openmausbot tunnel listener on ${TUNNEL_SOCKET}`);
