@@ -769,3 +769,23 @@ describe("a turn the crash guard stops", () => {
     expect(dog.watching("t2")).toBe(true);
   });
 });
+
+describe("room engine cleanup without a terminal event", () => {
+  it.each(["current", "replacement", "setup"])("releases only the dispatched owner's engine (%s)", (state) => {
+    const source = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+    const start = source.indexOf("const releaseRoomVmLease =");
+    const end = source.indexOf("let roomOutcome:", start);
+    const instance = { instanceId: "gateway" };
+    const runningTurnEngines = new Map([["room", instance]]);
+    const resourceOwner = { generation: "original" };
+    const turnResourceOwners = new Map([["room", state === "replacement" ? { generation: "next" } : resourceOwner]]);
+    const code = ts.transpileModule(source.slice(start, end) + "\nreleaseRoomVmLease();",
+      { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+    vm.runInNewContext(code, {
+      threadId: "room", instance, resourceOwner, turnResourceOwners, runningTurnEngines,
+      roomVmTarget: null, roomScreenBotId: null, roomVpsBotId: null,
+      providerDispatched: state !== "setup", releaseTurnResources: vi.fn(),
+    });
+    expect(runningTurnEngines.has("room")).toBe(state !== "current");
+  });
+});
