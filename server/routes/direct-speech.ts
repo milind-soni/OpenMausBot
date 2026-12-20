@@ -1,3 +1,4 @@
+import { speechCaller } from "./speech-caller.ts";
 import { personWait } from "../../shared/person-wait.ts";
 import type { Message } from "../store.ts";
 import { createHash } from "node:crypto";
@@ -24,8 +25,9 @@ const line = target.extend({
 
 export async function directSpeech(ctx: RouteContext, deps: BotMessageRouteDeps, botId: string) {
   const { auth, req, res, json, readBody } = ctx;
-  if (auth.kind !== "session") return json(res, 403, { error: "session required" });
-  const sessionId = auth.session.id;
+  const caller = speechCaller(auth);
+  if (!caller) return json(res, 403, { error: "paired device or session required" });
+  const { binding, paired } = caller;
   const result = z.union([target, line]).safeParse(await readBody(req));
   if (!result.success) return json(res, 400, { error: "invalid speech" });
   const body = result.data;
@@ -40,8 +42,8 @@ export async function directSpeech(ctx: RouteContext, deps: BotMessageRouteDeps,
     if (deps.speechReaders && (!readers?.length || readers.some(p => !p.key || !p.email.trim()))) return null;
     const people = readers?.map(({ name, email }) => ({ name, email })) ?? [];
     const detail = { botId, name: bot.name, threadId, title: task.title, people };
-    const audience = createHash("sha256").update(JSON.stringify([sessionId, callId, detail, readers?.map(p => p.key)])).digest("hex");
-    return { ...detail, audience };
+    const audience = createHash("sha256").update(JSON.stringify([binding, callId, detail, readers?.map(p => p.key)])).digest("hex");
+    return { ...detail, audience, ...(paired ? { paired: true } : {}) };
   }
   const confirmed = destination();
   if (!confirmed) return json(res, 409, { error: "speech unavailable", code: "speech_changed" });

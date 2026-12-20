@@ -1,3 +1,4 @@
+import { speechCaller } from "./speech-caller.ts";
 import { roomSpeechAudience } from "./room-speech.ts";
 import { z } from "zod";
 import { routeRunOwners, type Actor, type RouteRunOwners } from "../host/run-owner.ts";
@@ -86,6 +87,7 @@ export interface ChannelRouteDeps {
   /** Resolves a thread owner pick against the team's people list when on Team Cloud. */
   resolveThreadOwner?(input: { id: string; name?: string; email?: string }): RoomThreadOwner | null;
   /** A Team Cloud: the people who can see a room thread, the only ones who may own it. */
+  pairedDesktop?: boolean;
   threadOwnerChoices?(threadId: string): Array<{ key: string; email: string; name: string }>;
   /** A Team Cloud: a thread's owner or closed state changed; tells whoever it concerns (team-messages.ts threadChanged). */
   threadChanged?(actor: ResolvedSender | undefined, threadId: string, before: { owner?: RoomThreadOwner; closedAt?: number }, after: { owner?: RoomThreadOwner; closedAt?: number }): void;
@@ -474,7 +476,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
     m = path.match(/^\/api\/groups\/([\w-]+)\/(messages|speech)$/);
     const speech = m?.[2] === "speech";
     if (m && speech && (method === "GET" || method === "POST")) {
-      if (auth.kind !== "session") return json(res, 403, { error: "session required" });
+      if (!speechCaller(auth)) return json(res, 403, { error: "paired device or session required" });
       if (method === "GET") {
         const group = store.group(m[1]);
         const audience = group && roomSpeechAudience(deps, auth, group);

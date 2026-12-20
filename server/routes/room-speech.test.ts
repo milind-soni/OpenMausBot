@@ -19,7 +19,7 @@ function fixture(unavailable = false) {
       groupTasks: () => [],
       bot: (id: string) => id === "a" ? { id, name: "Ana" } : id === far.id ? far : undefined,
     },
-    cfg: {}, routines: () => null, publicGroupState: () => ({ ...room, farMembers: [far] }),
+    pairedDesktop: true, cfg: {}, routines: () => null, publicGroupState: () => ({ ...room, farMembers: [far] }),
     threadOwnerChoices: () => unavailable ? undefined : people, threadShown: shown,
     groupThreadIsWorking: working, startGroupTurn: start, applyRoomHoldsFromMessage: holds,
     boardReply: board, usageTriggerFor: () => ({ kind: "user" }), messageSender: () => undefined,
@@ -27,7 +27,7 @@ function fixture(unavailable = false) {
   } as unknown as ChannelRouteDeps);
   async function request(body?: Record<string, unknown>, kind = "session", path = "/api/groups/room/speech") {
     const json = vi.fn();
-    await route({ method: body ? "POST" : "GET", path, auth: { kind, session: { id: "session" } }, res: { setHeader: vi.fn() }, req: { headers: {} },
+    await route({ method: body ? "POST" : "GET", path, auth: kind.startsWith("paired:") ? { kind: "loopback", companionDevice: kind.slice(7) } : { kind, session: { id: "session" } }, res: { setHeader: vi.fn() }, req: { headers: {} },
       json, readBody: async () => body } as unknown as Parameters<typeof route>[0]);
     const call = json.mock.calls[0];
     return { status: call?.[1] ?? 404, data: call?.[2] };
@@ -93,4 +93,17 @@ describe("confirmed room speech", () => {
     }
     expect(f.start).not.toHaveBeenCalled();
   });
+});
+
+it("requires the same paired device and room membership on the spoken turn", async () => {
+  const f = fixture();
+  const destination = await f.request(undefined, "paired:mac-one");
+  expect(destination.status).toBe(200);
+  expect(destination.data.paired).toBe(true);
+  const line = { text: "hello", threadId: "active", audience: destination.data.audience };
+  expect((await f.request(line, "paired:mac-two")).status).toBe(409);
+  expect((await f.request(line)).status).toBe(409);
+  f.room.memberIds.pop();
+  expect((await f.request(line, "paired:mac-one")).status).toBe(409);
+  expect(f.start).not.toHaveBeenCalled();
 });

@@ -67,11 +67,16 @@ const reply = (res: ServerResponse, status: number, error: string) => {
 };
 
 /** Where the harness listens, and how long it may take to answer (the proxy's own deadline for that path). */
-export type WebSessionTarget = { harnessPort: number; headersTimeoutMs: number };
+export type WebSessionTarget = { harnessPort: number; headersTimeoutMs: number; speechProof?: string };
 
 export function forwardWebSession(target: WebSessionTarget, deviceId: string, req: IncomingMessage, res: ServerResponse): void {
+  const headers = webSessionHeaders(req, deviceId);
+  if (target.speechProof) {
+    headers["x-openmausbot-companion-device"] = deviceId;
+    headers["x-openmausbot-companion-auth"] = target.speechProof;
+  }
   const upstream = httpRequest(
-    { hostname: "127.0.0.1", port: target.harnessPort, path: req.url, method: req.method, headers: webSessionHeaders(req, deviceId) },
+    { hostname: "127.0.0.1", port: target.harnessPort, path: req.url, method: req.method, headers },
     (harness) => {
       clearTimeout(deadline);
       const hop = hopByHop(harness.headers);

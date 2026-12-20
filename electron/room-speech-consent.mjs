@@ -8,12 +8,14 @@ function label(value) {
 }
 
 function snapshot(server, id, threadId, data, direct) {
+  if (data.paired !== undefined && data.paired !== true) throw new Error("Invalid pairing");
+  const connection = data.paired ? { paired: true } : {};
   if (direct) {
     if (data.botId !== id || data.threadId !== threadId || !Array.isArray(data.people) ||
         typeof data.audience !== "string" || !/^[a-f0-9]{64}$/.test(data.audience)) throw new Error("Missing speech audience");
     const people = data.people.map(person => person.name
       ? label(person.name) + " (" + label(person.email) + ")" : label(person.email));
-    const detail = { direct: true, server, room: label(data.name), threadId: data.title
+    const detail = { ...connection, direct: true, server, room: label(data.name), threadId: data.title
       ? label(data.title) + " (" + label(threadId) + ")" : label(threadId), members: [], people };
     return { detail, audience: data.audience, key: JSON.stringify([detail, data.audience]) };
   }
@@ -27,7 +29,7 @@ function snapshot(server, id, threadId, data, direct) {
   });
   const people = data.people.map(person => person.name
     ? label(person.name) + " (" + label(person.email) + ")" : label(person.email));
-  const detail = { server, room: label(data.name), threadId: label(threadId), members, people };
+  const detail = { ...connection, server, room: label(data.name), threadId: label(threadId), members, people };
   return { detail, members: data.members, mentionsOnly: data.mentionsOnly, audience: data.audience, key: JSON.stringify([data.mentionsOnly, detail, data.audience, data.members.map(m => m.id)]) };
 }
 
@@ -94,6 +96,7 @@ export async function confirmRoomSpeech(dialog, parent, t, destination, signal) 
   if (signal.aborted || !parent || parent.isDestroyed?.()) return false;
   const { server, room, threadId, members, people } = destination;
   const detail = [
+    ...(destination.paired ? [t("native.roomSpeech.paired")] : []),
     t(destination.direct ? "native.directSpeech.destination" : "native.roomSpeech.destination", { server, room, threadId }),
     ...[...members, ...people].map(name => "• " + name),
   ].join("\n");

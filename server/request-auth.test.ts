@@ -393,6 +393,21 @@ describe("resolveRequestAuth", () => {
     expect(requestSource({ headers: carried(forged), socket: { remoteAddress: "127.0.0.1" } } as unknown as IncomingMessage)).toBe("relay-web-1");
   });
 
+  it("binds relayed speech to the device without replacing the web session", () => {
+    const { token, session } = sessions.issue({ label: "paired", scopes: ["client"] });
+    const check = (device: string, proof: string) => {
+      const headers = webSessionHeaders(request({ authorization: `Bearer ${token}` }), device) as Record<string, string>;
+      return resolveRequestAuth(request({ ...headers, "x-openmausbot-companion-device": device,
+        "x-openmausbot-companion-auth": proof }, "POST"), {
+        sessions, cookieName, streamPath: "/api/events", url: new URL("https://companion-relay.invalid/api/bots/b/speech"),
+        companionMutationToken: "test-relay",
+      }).auth;
+    };
+    expect(check("mac-one", "test-relay")).toMatchObject({ kind: "session", speechDevice: "mac-one", session: { id: session.id }, scopes: ["client"] });
+    expect(check("mac-one", "wrong")).toBeNull();
+    expect(check("", "test-relay")).toBeNull();
+  });
+
   it("accepts authenticated relay mutations without exposing the desktop owner capability", () => {
     const headers = {
       host: "127.0.0.1:8799",
@@ -407,6 +422,7 @@ describe("resolveRequestAuth", () => {
       });
     for (const [method, path] of [
       ["POST", "/api/bots"], ["POST", "/api/bots/b/messages"],
+      ["GET", "/api/groups/r/speech"], ["POST", "/api/groups/r/speech"], ["POST", "/api/bots/b/speech"],
       ["POST", "/api/bots/b/read"], ["POST", "/api/bots/b/respond"],
       ["POST", "/api/bots/b/secret-cards/card/provide"],
       ["GET", "/api/events"], ["PATCH", "/api/bots/b/profile"],

@@ -5639,6 +5639,7 @@
   "server.approvals.turnAllowGrant": "die Berechtigung für diese Anfrage",
   "call.turns.answerOnScreen": "Zuhören pausiert. Antworte auf dem Bildschirm.",
   "call.turns.restartAfterAnswer": "Lege auf und starte einen neuen Anruf, um wieder zuzuhören.",
+  "native.roomSpeech.paired": "Dieser Anruf verwendet die Kopplung dieses Mac mit dem unten genannten Computer. Eine andere Kopplung erfordert eine neue Erlaubnis.",
   "native.roomSpeech.ask": "Darf dieser Mac für diesen Anruf zuhören und deine Worte an diesen Raum senden?",
   "native.roomSpeech.destination": "Server: {server}\nRaum: {room}\nChat: {threadId}\nAlle, die deine Worte lesen können:",
   "native.roomSpeech.allow": "Für diesen Anruf erlauben",

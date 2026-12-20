@@ -14351,6 +14351,7 @@
   "hindsightOffer.setUp": "Configurar",
   "call.turns.answerOnScreen": "Escuta pausada. Responda na tela.",
   "call.turns.restartAfterAnswer": "Para ouvir de novo, desligue e inicie outra chamada.",
+  "native.roomSpeech.paired": "Esta chamada usa o pareamento deste Mac com o computador abaixo. Outro pareamento exige nova permissão.",
   "native.roomSpeech.ask": "Permitir que este Mac escute e envie suas palavras para esta sala durante a chamada?",
   "native.roomSpeech.destination": "Servidor: {server}\nSala: {room}\nConversa: {threadId}\nQuem pode ler suas palavras:",
   "native.roomSpeech.allow": "Permitir nesta chamada",

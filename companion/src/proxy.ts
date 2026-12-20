@@ -20,6 +20,7 @@ import {
   isBrowserControlAccess,
   isCloudDesktopAccess,
   isMessageFileDownload,
+  isSpeechRoute,
 } from "./routes.ts";
 import { createJsonScrubber } from "./json-scrub.ts";
 import { acceptsGzip, gzipCandidate, sendTunnelJson, varyOnEncoding } from "./tunnel-gzip.ts";
@@ -446,7 +447,13 @@ export function createProxyHandler(options: ProxyOptions) {
     const device = options.authenticate(token);
     const e2e = e2eContextOf(req.socket);
     const webPeer = webSessionPeer(e2e, req);
-    if (webPeer) return forwardWebSession(webSessionTarget(req), webPeer, req, res);
+    const speech = isSpeechRoute(method, path);
+    if (webPeer) {
+      if (!speech) return forwardWebSession(webSessionTarget(req), webPeer, req, res);
+      const proof = options.mutationToken?.();
+      if (!proof) return sendJson(res, 403, { error: "paired desktop required" });
+      return forwardWebSession({ ...webSessionTarget(req), speechProof: proof }, webPeer, req, res);
+    }
     if (!e2e && listener === "lan" && device?.e2eAt && path !== "/api/health") return sendJson(res, 426, UPDATE_APP);
     const e2eDenial = e2e ? e2eRefusal(e2e, method, path, device?.id) : null;
     if (e2eDenial) return sendJson(res, 401, { error: e2eDenial });
@@ -565,14 +572,17 @@ export function createProxyHandler(options: ProxyOptions) {
     }
 
     const mutationToken = device ? options.mutationToken?.() : undefined;
+    if (speech && (!mutationToken || !e2e || e2e.peer.kind !== "device" || e2e.peer.id !== device?.id)) {
+      return sendJson(res, 403, { error: "encrypted desktop pairing required" });
+    }
     if (device && options.mutationToken && !mutationToken) {
       return sendJson(res, 503, { error: "The desktop connection is starting. Please try again shortly." });
     }
-    const memo = method === "POST" && path === "/api/tts/voice-memo";
+    const recheckPairing = method === "POST" && (speech || path === "/api/tts/voice-memo");
     const headers = forwardHeaders(req, device?.id, mutationToken ?? undefined);
     if (settings !== undefined) headers["content-length"] = String(Buffer.byteLength(settings));
     // Without a fixed length the server cannot finish reading until pairing is rechecked.
-    if (memo) delete headers["content-length"];
+    if (recheckPairing) delete headers["content-length"];
     const upstream = httpRequest(
       {
         hostname: "127.0.0.1",
@@ -863,7 +873,7 @@ export function createProxyHandler(options: ProxyOptions) {
     });
     if (settings !== undefined) {
       upstream.end(settings);
-    } else if (memo) {
+    } else if (recheckPairing) {
       req.once("end", () => {
         if (!device || options.authenticate(token)?.id !== device.id) {
           upstream.destroy();

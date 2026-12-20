@@ -118,3 +118,14 @@ test("rejects a membership change while the native prompt is open", async () => 
   });
   assert.equal(await gate.begin(page, "room", "active"), null);
 });
+
+test("confirms pairing explicitly and stops if the connection changes to a session", async () => {
+  const f = fixture();
+  f.room.paired = true;
+  const call = await f.consent.begin(f.page, "room", "active");
+  assert.ok(call);
+  assert.equal(f.prompts[0].paired, true);
+  delete f.room.paired;
+  assert.equal(await call.check(), false);
+  assert.equal(f.stopped.length, 1);
+});

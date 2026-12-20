@@ -14733,6 +14733,7 @@
   "native.cloud.copy.otherCloud": "Another account signed in, so the copy stopped.",
   "call.turns.answerOnScreen": "Listening paused. Answer on screen.",
   "call.turns.restartAfterAnswer": "To listen again, hang up and start a new call.",
+  "native.roomSpeech.paired": "This call uses this Mac’s pairing with the computer below. A different pairing requires new permission.",
   "native.roomSpeech.ask": "Let this Mac listen and send your words to this room for this call?",
   "native.roomSpeech.destination": "Server: {server}\nRoom: {room}\nThread: {threadId}\nEveryone who can read your words:",
   "native.roomSpeech.allow": "Allow for this call",

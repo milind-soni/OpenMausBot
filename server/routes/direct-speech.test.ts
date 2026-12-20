@@ -19,7 +19,7 @@ function fixture() {
   async function post(extra = {}, id = "session", kind = "session") {
     const json = vi.fn();
     const body = { threadId: "thread", callId: "call_123456789012", ...extra };
-    await route({ method: "POST", path: "/api/bots/ada/speech", auth: { kind, session: { id } },
+    await route({ method: "POST", path: "/api/bots/ada/speech", auth: kind === "paired" ? { kind: "loopback", companionDevice: id } : { kind, session: { id } },
       req: { headers: {} }, res: { setHeader: vi.fn() }, json, readBody: async () => body } as unknown as Parameters<typeof route>[0]);
     return { status: json.mock.calls[0]?.[1] ?? 404, data: json.mock.calls[0]?.[2] };
   }
@@ -61,4 +61,17 @@ it("reports a refused steer once so the caller can repeat it", async () => {
   f.acceptDirectSend.mockRejectedValueOnce(Object.assign(new Error("busy"), { status: 409, code: "speech_busy" }));
   expect(await f.post(await f.line())).toMatchObject({ status: 409, data: { code: "speech_busy" } });
   expect(f.acceptDirectSend).toHaveBeenCalledOnce();
+});
+
+it("binds direct speech to the consenting device separately from a signed-in session", async () => {
+  const f = fixture();
+  const destination = await f.post({}, "mac-one", "paired");
+  expect(destination.status).toBe(200);
+  expect(destination.data.paired).toBe(true);
+  expect(JSON.stringify(destination.data)).not.toContain("mac-one");
+  const line = { text: "hello", audience: destination.data.audience, sendId: "line_123456789012" };
+  expect((await f.post(line, "mac-two", "paired")).status).toBe(409);
+  expect((await f.post(line, "mac-one")).status).toBe(409);
+  expect(f.acceptDirectSend).not.toHaveBeenCalled();
+  expect((await f.post(line, "mac-one", "paired")).status).toBe(202);
 });

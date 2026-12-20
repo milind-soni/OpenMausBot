@@ -1,3 +1,4 @@
+import { speechCaller } from "./speech-caller.ts";
 import { createHash } from "node:crypto";
 import type { RequestAuth } from "../request-auth.ts";
 import type { GroupRecord } from "../store.ts";
@@ -5,7 +6,8 @@ import type { ChannelRouteDeps } from "./channels.ts";
 
 export function roomSpeechAudience(deps: ChannelRouteDeps, auth: RequestAuth, group: GroupRecord) {
   const { id, name, threadId, memberIds } = group;
-  if (auth.kind !== "session" || group.dm || !name.trim() || !memberIds.length ||
+  const caller = speechCaller(auth);
+  if (!caller || (auth.kind === "loopback" && !deps.pairedDesktop) || group.dm || !name.trim() || !memberIds.length ||
       !deps.threadShown?.(auth, threadId) || !deps.store.groupTaskByThread(id, threadId)) return null;
 
   const far = new Map(deps.publicGroupState(group).farMembers?.map(member => [member.id, member]));
@@ -27,7 +29,7 @@ export function roomSpeechAudience(deps: ChannelRouteDeps, auth: RequestAuth, gr
   const people = readers?.map(({ name, email }) => ({ name, email })) ?? [];
   const destination = { id, threadId, name, members, people, mentionsOnly: group.defaultResponder.kind === "mentions" };
   const audience = createHash("sha256")
-    .update(JSON.stringify([auth.session.id, destination, readers?.map(person => person.key)]))
+    .update(JSON.stringify([caller.binding, destination, readers?.map(person => person.key)]))
     .digest("hex");
-  return { ...destination, audience };
+  return { ...destination, audience, ...(caller.paired ? { paired: true } : {}) };
 }
