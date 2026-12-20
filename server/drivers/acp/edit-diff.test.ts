@@ -686,6 +686,70 @@ describe("captureAcpEditDiff", () => {
     expect(dupEndPrepend?.patch).toContain(" -----END RSA PRIVATE KEY-----");
     expect(dupEndPrepend?.patch).toContain("+const afterEndSafe = 1;");
     expect(redactWireToolDiff(dupEndPrepend!, (s) => redactSecretsInText(s))).toEqual(dupEndPrepend);
+
+    // Consecutive BEGIN markers redact secret payloads before the repeated BEGIN (multi-line, single-line, and unplaced substring) and stay idempotent.
+    const multiConsecutiveBegin = captureAcpEditDiff(
+      {
+        title: "write_to_file",
+        rawInput: {
+          TargetFile: "consecutive-multi.pem",
+          CodeContent: [
+            "-----BEGIN PRIVATE KEY-----",
+            "SecretPayload1BeforeRepeatBegin-----BEGIN PRIVATE KEY-----",
+            "SecretPayload2AfterRepeatBegin",
+            "-----END PRIVATE KEY-----",
+            "",
+          ].join("\n"),
+        },
+      },
+      { cwd: root, allowDiskRead: true, status: "pending" },
+    );
+    expect(multiConsecutiveBegin?.isNew).toBe(true);
+    expect(multiConsecutiveBegin?.patch).not.toContain("SecretPayload1BeforeRepeatBegin");
+    expect(multiConsecutiveBegin?.patch).not.toContain("SecretPayload2AfterRepeatBegin");
+    expect(multiConsecutiveBegin?.patch).toContain("+«redacted 31 chars» -----BEGIN PRIVATE KEY-----");
+    expect(redactWireToolDiff(multiConsecutiveBegin!, (s) => redactSecretsInText(s))).toEqual(multiConsecutiveBegin);
+
+    const singleLineConsecutive =
+      "-----BEGIN PRIVATE KEY-----SingleSecretPayload1-----BEGIN PRIVATE KEY-----SingleSecretPayload2\n";
+    const singleConsecutiveBegin = captureAcpEditDiff(
+      {
+        title: "write_to_file",
+        rawInput: {
+          TargetFile: "consecutive-single.pem",
+          CodeContent: singleLineConsecutive,
+        },
+      },
+      { cwd: root, allowDiskRead: true, status: "pending" },
+    );
+    expect(singleConsecutiveBegin?.isNew).toBe(true);
+    expect(singleConsecutiveBegin?.patch).not.toContain("SingleSecretPayload1");
+    expect(singleConsecutiveBegin?.patch).not.toContain("SingleSecretPayload2");
+    expect(singleConsecutiveBegin?.patch).toContain(
+      "+-----BEGIN PRIVATE KEY----- «redacted 20 chars» -----BEGIN PRIVATE KEY----- «redacted 20 chars»",
+    );
+    expect(redactWireToolDiff(singleConsecutiveBegin!, (s) => redactSecretsInText(s))).toEqual(singleConsecutiveBegin);
+
+    writeFileSync(join(root, "consecutive-single.pem"), singleLineConsecutive);
+    const unplacedBeforeRepeatBegin = captureAcpEditDiff(
+      {
+        title: "edit_file",
+        rawInput: {
+          path: "consecutive-single.pem",
+          old_string: "SingleSecretPayload1",
+          new_string: "NewSingleSecretPayload1",
+        },
+      },
+      { cwd: root, allowDiskRead: true, status: "pending" },
+    );
+    expect(unplacedBeforeRepeatBegin?.located).toBe(false);
+    expect(unplacedBeforeRepeatBegin?.patch).not.toContain("SingleSecretPayload1");
+    expect(unplacedBeforeRepeatBegin?.patch).not.toContain("NewSingleSecretPayload1");
+    expect(unplacedBeforeRepeatBegin?.patch).toContain("-«redacted 20 chars»");
+    expect(unplacedBeforeRepeatBegin?.patch).toContain("+«redacted 23 chars»");
+    expect(redactWireToolDiff(unplacedBeforeRepeatBegin!, (s) => redactSecretsInText(s))).toEqual(
+      unplacedBeforeRepeatBegin,
+    );
   });
 
   it("omits overlapping and duplicate placed chunks instead of emitting negative hunk headers", () => {

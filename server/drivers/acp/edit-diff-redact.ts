@@ -43,7 +43,7 @@ function maskPemLine(
     const marker = match[0];
     const isBegin = marker.startsWith("-----BEGIN ");
     const segment = line.slice(pos, match.index);
-    if (inPem && !isBegin) {
+    if (inPem) {
       const trimmed = segment.trim();
       out += trimmed ? (pos === 0 ? `${mask(trimmed)} ` : ` ${mask(trimmed)} `) : segment;
     } else {
@@ -106,7 +106,7 @@ function rangeHitsLinePem(line: string, start: number, end: number): boolean {
     const marker = match[0];
     const isBegin = marker.startsWith("-----BEGIN ");
     const markerEnd = match.index + marker.length;
-    if (inPem && !isBegin && start < markerEnd && end > pos) return true;
+    if (inPem && start < markerEnd && end > pos) return true;
     inPem = isBegin;
     pos = markerEnd;
   }
