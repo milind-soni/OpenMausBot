@@ -384,6 +384,26 @@ describe("a person and the bot sharing one browser", () => {
     expect(text(refused)).toContain("agent_browser_eval is refused here for now");
   });
 
+  it("keeps login evaluation on the original tab when another tab comes to the front", async () => {
+    const { service, call, target } = setup();
+    await call("agent_browser_open", { url: "https://example.com/form" });
+    const login = service.loginDeps(target);
+    await call("agent_browser_tabs", { action: "new", url: "https://example.com/other" });
+    expect(await login.engine(["eval", "document.title"])).toEqual({ result: "Sign up" });
+  });
+
+  it("retires login holds when the browser exits unexpectedly", async () => {
+    let exited!: () => void;
+    const stopped = new Promise<void>(resolve => { exited = resolve; });
+    const { service, call, target, backend } = setup({ releaseEgress: () => exited() });
+    await call("agent_browser_open", { url: "https://example.com/form" });
+    await service.withSecretInput(target, async () => ({ ok: true, text: "filled", held: { url: "https://example.com/form", ms: 60_000 } }));
+    backend.chrome.exit("killed");
+    await stopped;
+    await call("agent_browser_open", { url: "https://example.com/other" });
+    await expect(service.previewFrame("bot-a", "room")).resolves.toMatchObject({ format: "jpeg" });
+  });
+
   it("refuses a room preview while a fill_login hold is active", async () => {
     const { service, call, target } = setup();
     await call("agent_browser_open", { url: "https://example.com/form" });

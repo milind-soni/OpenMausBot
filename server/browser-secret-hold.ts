@@ -20,7 +20,7 @@ const CLEAR_RETRIES = 30;
 /** Per browser session, the page a fill left a secret on. `runClear` runs a clear in the browser's lane and says whether
  * it ran. */
 export class SecretHolds {
-  private readonly holds = new Map<string, Hold>();
+  private readonly holds = new Map<string, Set<Hold>>();
   /** Per session, how many secrets are being typed now, and the room captures running meanwhile (set once typing starts). */
   private readonly typists = new Map<string, number>();
   private readonly watching = new Map<string, Set<{ typed: boolean }>>();
@@ -31,9 +31,9 @@ export class SecretHolds {
   }
 
   hold(session: string, held: SecretHold): void {
-    this.drop(session);
+    const holds = this.active(session) ?? new Set<Hold>();
     const hold: Hold = { url: held.url, until: Date.now() + held.ms, clears: Boolean(held.clear), tab: held.tab ?? null, wholeTab: held.wholeTab };
-    this.holds.set(session, hold);
+    this.holds.set(session, holds.add(hold));
     if (held.clear) this.scheduleClear(session, hold, held.clear, held.ms);
   }
 
@@ -41,12 +41,12 @@ export class SecretHolds {
     hold.timer = setTimeout(async () => {
       hold.timer = undefined;
       const ran = await this.runClear(session, clear).catch(() => false);
-      if (this.holds.get(session) !== hold) return;
-      if (ran) this.holds.delete(session);
+      if (!this.holds.get(session)?.has(hold)) return;
+      if (ran) this.remove(session, hold);
       else if (retries < CLEAR_RETRIES) this.scheduleClear(session, hold, clear, CLEAR_RETRY_MS, retries + 1);
       else {
         // Stop reaching into the browser every second. The hold stays, now only for the page the secret was filled on:
-        // the password may still be there, so room pictures stay refused until a new hold or the browser closes.
+        // the password may still be there, so room pictures stay refused until the browser closes.
         const where = hold.wholeTab ? "an embedded login" : "a login form";
         hold.wholeTab = false;
         console.warn(`browser ${session}: could not clear a password filled in ${where} after ${CLEAR_RETRIES} retries; holding its page`);
@@ -55,22 +55,40 @@ export class SecretHolds {
     hold.timer.unref();
   }
 
+  private remove(session: string, hold: Hold): void {
+    const holds = this.holds.get(session);
+    if (holds?.delete(hold) && !holds.size) this.holds.delete(session);
+  }
+
+  private active(session: string): Set<Hold> | undefined {
+    const holds = this.holds.get(session);
+    for (const hold of holds ?? []) {
+      if (!hold.clears && Date.now() >= hold.until) this.remove(session, hold);
+    }
+    return this.holds.get(session);
+  }
+
   /** Fails closed: a page whose address cannot be read counts as the page that holds the secret. */
   async refuses(session: string, pageUrl: () => Promise<string>, tab?: string): Promise<boolean> {
-    const hold = this.holds.get(session);
-    if (!hold) return false;
-    if (!hold.clears && Date.now() >= hold.until) { this.holds.delete(session); return false; }
-    if (hold.tab !== null && tab !== undefined && tab !== hold.tab) return false;
-    if (hold.wholeTab) return true;
-    const url = await pageUrl();
-    if (!url || url.split("#", 1)[0] === hold.url.split("#", 1)[0]) return true;
-    if (!hold.clears) this.holds.delete(session);
+    const holds = this.active(session);
+    if (!holds) return false;
+    let url: string | undefined;
+    for (const hold of holds) {
+      if (hold.tab !== null && tab !== undefined && tab !== hold.tab) continue;
+      if (hold.wholeTab) return true;
+      url ??= await pageUrl();
+      if (!url || url.split("#", 1)[0] === hold.url.split("#", 1)[0]) return true;
+      if (!hold.clears && (tab ?? null) === hold.tab) this.remove(session, hold);
+    }
     return false;
   }
 
-  drop(session: string): void {
-    clearTimeout(this.holds.get(session)?.timer);
-    this.holds.delete(session);
+  drop(session: string, tab?: string): void {
+    for (const hold of this.holds.get(session) ?? []) {
+      if (tab !== undefined && hold.tab !== tab) continue;
+      clearTimeout(hold.timer);
+      this.remove(session, hold);
+    }
   }
 
   /** Typing a secret: room captures that overlap it are dropped, also when it leaves no hold. Set a hold inside `fn`. */
@@ -104,9 +122,7 @@ export class SecretHolds {
   /** A hold without a clear ends at its time, as `refuses` treats it; one with a clear lasts until the clear has run. */
   private roomRefused(session: string): boolean {
     if (this.typists.has(session)) return true;
-    const hold = this.holds.get(session);
-    if (hold && !hold.clears && Date.now() >= hold.until) this.holds.delete(session);
-    return this.holds.has(session);
+    return this.active(session) !== undefined;
   }
 
   sessions(): string[] {

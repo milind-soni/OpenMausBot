@@ -32,6 +32,33 @@ describe("a secret held on a page", () => {
     expect(await holds.refuses("s", at("https://example.com/login"), "T1")).toBe(false);
   });
 
+  it("keeps each tab protected until its own clear succeeds", async () => {
+    const holds = new SecretHolds(async (_, clear) => { await clear(); return true; });
+    const first = vi.fn(async () => {});
+    const url = "https://example.com/login";
+    holds.hold("s", { url, tab: "T1", ms: 100, clear: first });
+    holds.hold("s", { url, tab: "T2", ms: 50, clear: async () => {} });
+    await vi.advanceTimersByTimeAsync(50);
+    expect(await holds.refuses("s", at(url), "T2")).toBe(false);
+    expect(await holds.refuses("s", at(url), "T1")).toBe(true);
+    await expect(holds.roomFrame("s", async () => "image")).rejects.toThrow();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(first).toHaveBeenCalledOnce();
+    expect(await holds.roomFrame("s", async () => "image")).toBe("image");
+  });
+
+  it("releases only the closed tab and cancels its pending clear", async () => {
+    const run = vi.fn(async () => true);
+    const holds = new SecretHolds(run);
+    const url = "https://example.com/login";
+    for (const tab of ["a", "b"]) holds.hold("s", { url, tab, ms: 100, clear: async () => {} });
+    holds.drop("s", "a");
+    expect(await holds.refuses("s", at(url), "a")).toBe(false);
+    expect(await holds.refuses("s", at(url), "b")).toBe(true);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(run).toHaveBeenCalledOnce();
+  });
+
   it("counts a page whose address cannot be read as the held one", async () => {
     const holds = new SecretHolds(async () => true);
     holds.hold("s", { url: "https://example.com/login", ms: 60_000 });
@@ -122,9 +149,11 @@ describe("a secret held on a page", () => {
     expect(await holds.refuses("s", at("https://example.com/next"))).toBe(false);
     expect(await holds.refuses("s", at("https://example.com/login"))).toBe(true);
     ran = true;
-    holds.hold("s", { url: "https://example.com/login", ms: 60_000, clear });
+    const second = vi.fn(async () => undefined);
+    holds.hold("s", { url: "https://example.com/login", ms: 60_000, clear: second });
     await vi.advanceTimersByTimeAsync(60_000);
     expect(clear).toHaveBeenCalledTimes(1);
+    expect(second).toHaveBeenCalledTimes(1);
     expect(await holds.refuses("s", at("https://example.com/login"))).toBe(false);
   });
 

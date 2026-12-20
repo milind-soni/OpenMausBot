@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { RoomPreviews } from "./room-previews.ts";
+import { RoomPreviews, sameBrowser } from "./room-previews.ts";
 
 function fixture() {
   const previews = new RoomPreviews();
@@ -12,6 +12,14 @@ function fixture() {
 }
 
 describe("room previews", () => {
+  it("accepts a rebuilt launch spec but rejects a switch or close", () => {
+    const spec = { command: "chrome", args: ["profile"], env: { LANG: "en" } };
+    expect(sameBrowser(spec, structuredClone(spec))).toBe(true);
+    expect(sameBrowser(spec, { ...spec, args: ["other"] })).toBe(false);
+    expect(sameBrowser(spec, { ...spec, env: {} })).toBe(false);
+    expect(sameBrowser(spec, undefined)).toBe(false);
+  });
+
   it("only returns pixels from the current bot's registered room session", async () => {
     const { previews, turn, source, current } = fixture();
     expect(previews.available(current, source)).toBe(false);

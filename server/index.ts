@@ -433,7 +433,7 @@ import * as vps from "./vps-computer.ts";
 import { vpsConfigForBot, vpsSshAliasForBot } from "./vps-hosts.ts"; import { vpsContainerExec } from "./vps-exec.ts"; import { createVpsIdleHost } from "./host/vps-idle.ts";
 import { ROUTINE_RESTARTED, RoutineManager, type Routine, type RoutineRun, type RoutineRunOn, type RoutineRunTrigger } from "./routines.ts"; import { routineRunModel, routineThreadModel, type RoutineModelChecks } from "./routine-input.ts"; import { runTurnLive } from "./routine-turn-live.ts"; import { batchSaves, flushLaterSaves } from "./save-batch.ts"; import { restartCutStop } from "./memory-freeze-restart.ts";
 import { CalendarCallManager, type CalendarCall } from "./calendar-calls.ts";
-import { audienceBrowserSuffix } from "./browser/audience.ts"; import { RoomPreviews } from "./browser/room-previews.ts"; import { roomPreviewRoutes } from "./routes/room-previews.ts";
+import { audienceBrowserSuffix } from "./browser/audience.ts"; import { RoomPreviews, sameBrowser } from "./browser/room-previews.ts"; import { roomPreviewRoutes } from "./routes/room-previews.ts";
 import { BROWSER_UPLOAD_TOOL, attachesToChrome, browserRuntimeEnv } from "./browser-runtime.ts";
 import { BrowserUploadRefusal, uploadableFiles } from "./browser-upload.ts";
 import { listSignedInSites, signOutOfSites } from "./browser-sites.ts";
@@ -12882,8 +12882,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           const { session, spec } = browser, { threadId, generation } = internalCapability;
           const owner = turnResourceOwners.get(threadId), group = store.groupByThread(threadId);
           const audience = group && teamHost.roomBrowserAudience(group.id, threadId, () => true);
-          if (owner?.generation === generation && audience && !attachesToChrome(spec.env) && usedBrowserSessions.get(session) === spec) {
-            roomPreviews.register(owner, { botId: bot.id, session, audience, unchanged: () => usedBrowserSessions.get(session) === spec,
+          if (owner?.generation === generation && audience && !attachesToChrome(spec.env) && sameBrowser(spec, usedBrowserSessions.get(session))) {
+            roomPreviews.register(owner, { botId: bot.id, session, audience, unchanged: () => sameBrowser(spec, usedBrowserSessions.get(session)),
               capture: () => browserRuntime.previewFrame(session, () => browserFrame(spec, session), spec, "room") });
           }
         }

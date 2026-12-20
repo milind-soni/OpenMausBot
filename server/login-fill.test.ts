@@ -473,7 +473,29 @@ describe("a login the site refuses is cleared from the page", () => {
     };
     const outcome = await fill();
     expect(outcome.ok).toBe(false);
+    expect(outcome.held?.clear).toBeTypeOf("function");
     expect(outcome.text).not.toContain("cleared from the page");
+  });
+
+  it.each(["verification", "write"])("keeps a clear after %s fails following password entry", async (failure) => {
+    const { page, fill } = setup("https://example.com/login", LOGIN_FORM, [{ host: "example.com", username: "alice" }]);
+    const insert = page.insertText.bind(page);
+    page.insertText = async text => {
+      await insert(text);
+      if (text === PASSWORD && failure === "write") throw new Error("Missing acknowledgement");
+    };
+    const engine = page.engine.bind(page);
+    page.engine = async args => {
+      if (args[0] === "eval" && /let cleared = 0|const out = \{\}/.test(args[1]!)) return null;
+      return engine(args);
+    };
+    const outcome = await fill();
+    expect(outcome.ok).toBe(false);
+    expect(page.field("#password").value).toBe(PASSWORD);
+    expect(outcome.held?.clear).toBeTypeOf("function");
+    page.engine = engine;
+    await outcome.held!.clear!();
+    expect(page.field("#password").value).toBe("");
   });
 
   it("never submits twice when the site answers with its login form again", async () => {
@@ -541,6 +563,19 @@ describe("filling without submitting", () => {
     await outcome.held!.clear!();
     expect(page.field("#password").value).toBe("");
     expect(page.window.document.querySelectorAll("[data-omb-login]")).toHaveLength(0);
+  });
+
+  it.each([false, true])("keeps markers if an input handler restores a password (embedded %s)", async (inside) => {
+    const child = inside ? embedded("https://accounts.example.com/login") : undefined;
+    const { page, fill } = setup("https://app.example.com/login", child ? "<h1>Sign in</h1>" : LOGIN_FORM,
+      [{ host: "example.com", username: "alice" }], { submit: false, frames: async () => child ? [child.frame] : [] });
+    const outcome = await fill();
+    const password = (child?.page ?? page).field("#password");
+    password.addEventListener("change", () => { password.value = PASSWORD; }, { once: true });
+    await expect(outcome.held!.clear!()).rejects.toThrow("Could not clear");
+    expect(password.value).toBe(PASSWORD);
+    await outcome.held!.clear!();
+    expect(password.value).toBe("");
   });
 
   it("keeps the hold when the page cannot be cleared, instead of reporting it cleared", async () => {

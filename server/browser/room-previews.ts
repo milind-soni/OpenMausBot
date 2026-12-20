@@ -1,4 +1,11 @@
+import { isDeepStrictEqual } from "node:util";
 import type { TurnOwner } from "../turn-resources.ts";
+
+type Launch = { command: string; args?: readonly string[]; env: Record<string, string> };
+
+export function sameBrowser(used: Launch, current: Launch | undefined): boolean {
+  return isDeepStrictEqual(used, current);
+}
 
 type Target = { botId: string; audience: `room:${string}`; session: string };
 /** `unchanged` says the browser the tool call used is still the one in place; a capture taken across a change is dropped. */
