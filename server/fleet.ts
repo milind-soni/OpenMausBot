@@ -136,6 +136,7 @@ export type FleetStep =
   | { kind: "mkdir"; path: string; mode: number; owner?: string }
   | { kind: "write"; path: string; content: string; mode: number; owner?: string }
   | { kind: "append-once"; path: string; line: string }
+  | { kind: "append-if-key-absent"; path: string; key: string; line: string }
   | { kind: "remove"; path: string }
   | { kind: "run"; argv: string[]; why: string }
   | { kind: "health"; url: string; why: string }
@@ -475,10 +476,20 @@ export function deletePlan(input: { registry: FleetRegistry; slug: string; keepD
   };
 }
 
-export function upgradePlan(input: { registry: FleetRegistry }): FleetStep[] {
-  const running = Object.values(input.registry.workspaces).filter((workspace) => workspace.status === "running").sort((a, b) => a.slug.localeCompare(b.slug));
+export function upgradePlan(input: { registry: FleetRegistry; layout?: FleetLayout }): FleetStep[] {
+  const layout = input.layout ?? fleetLayout();
+  const workspaces = Object.values(input.registry.workspaces).sort((a, b) => a.slug.localeCompare(b.slug));
+  const running = workspaces.filter((workspace) => workspace.status === "running");
   return [
     { kind: "run", argv: ["npm", "install", "-g", "openmausbot@latest"], why: "install the release every workspace runs from" },
+    ...workspaces
+      .filter((workspace) => workspace.status === "running" || workspace.status === "suspended")
+      .map((workspace) => ({
+        kind: "append-if-key-absent" as const,
+        path: join(layout.instancesDir, `${workspace.slug}.env`),
+        key: "OMB_WEBHOOK_PUBLIC_URL",
+        line: `OMB_WEBHOOK_PUBLIC_URL=https://${workspace.host}`,
+      })),
     ...running.map((workspace) => ({ kind: "run" as const, argv: ["systemctl", "restart", `openmausbot@${workspace.slug}.service`], why: `restart ${workspace.slug} on the new release` })),
     ...running.map((workspace) => ({ kind: "health" as const, url: `http://127.0.0.1:${workspace.port}/api/health`, why: `wait for ${workspace.slug}` })),
   ];
@@ -529,6 +540,9 @@ export function describeSteps(steps: FleetStep[]): string[] {
         break;
       case "append-once":
         lines.push(`grep -qxF ${shellQuote(step.line)} ${shellQuote(step.path)} || printf '\\n%s\\n' ${shellQuote(step.line)} >> ${shellQuote(step.path)}`);
+        break;
+      case "append-if-key-absent":
+        lines.push(`grep -q '^${step.key}=' ${shellQuote(step.path)} || printf '\\n%s\\n' ${shellQuote(step.line)} >> ${shellQuote(step.path)}`);
         break;
       case "remove":
         lines.push(`rm -f ${shellQuote(step.path)}`);

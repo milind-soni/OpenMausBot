@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   advertisedWebhookBase,
   createTunnelRequestHandler,
+  doorBaseUrl,
   listenWebhookIngress,
   MAX_WEBHOOK_BODY_BYTES,
   webhookPublicUrlForEdge,
@@ -338,11 +339,23 @@ describe("advertised base URL", () => {
     const proxied = await listenWebhookIngress(manager, { port: 0, publicBaseUrl: "https://bots.example.com/" });
     try {
       expect(proxied.baseUrl).toBe("https://bots.example.com");
+      expect(proxied.localBaseUrl).toBe(`http://127.0.0.1:${proxied.port}`);
       expect(proxied.host).toBe("127.0.0.1");
       const credential = webhookCredential(proxied.baseUrl, endpointId, secret);
       expect(credential.endpointUrl).toBe(`https://bots.example.com/hooks/${endpointId}`);
       const health = await fetch(`http://127.0.0.1:${proxied.port}/health`);
       expect(health.status).toBe(200);
+    } finally {
+      await new Promise<void>((resolve) => proxied.server.close(() => resolve()));
+    }
+  });
+
+  it("keeps a door's base on the receiver while the tunnel carries hook deliveries only", async () => {
+    const proxied = await listenWebhookIngress(manager, { port: 0, publicBaseUrl: "https://bots.example.com/" });
+    try {
+      expect(doorBaseUrl(proxied, true)).toBe(`http://127.0.0.1:${proxied.port}`);
+      expect(doorBaseUrl(proxied, false)).toBe("https://bots.example.com");
+      expect(doorBaseUrl(null, true)).toBeUndefined();
     } finally {
       await new Promise<void>((resolve) => proxied.server.close(() => resolve()));
     }

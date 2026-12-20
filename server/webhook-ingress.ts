@@ -19,6 +19,8 @@ export interface WebhookIngress {
   host: string;
   port: number;
   baseUrl: string;
+  /** The receiver's own address, for a service the public edge does not forward. */
+  localBaseUrl: string;
 }
 
 export function json(res: ServerResponse, status: number, body: JsonValue): void {
@@ -290,14 +292,21 @@ export async function listenWebhookIngress(
       throw error;
     }
   }
+  const local = `http://${host}:${address.data.port}`;
   return {
     server,
     handle: receive,
     ...(socketServer ? { socketServer } : {}),
     host,
     port: address.data.port,
-    baseUrl: advertised ?? `http://${host}:${address.data.port}`,
+    baseUrl: advertised ?? local,
+    localBaseUrl: local,
   };
+}
+
+/** The base a door on this receiver advertises: the tunnel forwards hook deliveries only, so its doors stay on loopback. */
+export function doorBaseUrl(ingress: WebhookIngress | null, servesTunnel: boolean): string | undefined {
+  return servesTunnel ? ingress?.localBaseUrl : ingress?.baseUrl;
 }
 
 export function webhookCredential(baseUrl: string, endpointId: string, secret: string) {

@@ -197,7 +197,13 @@ describe("plans", () => {
       expect(() => deletePlan({ registry: incomplete, slug: "acme", keepData: false, layout })).toThrow("operator recovery");
     }
     const two = createPlan({ registry: created.registry, slug: "globex", seed: { admins: ["g@x.test"], members: [] }, now, layout }).registry;
-    expect(argvOf(upgradePlan({ registry: suspendPlan({ registry: two, slug: "globex", layout }).registry }))).toEqual(["npm install -g openmausbot@latest", "systemctl restart openmausbot@acme.service"]);
+    const upgrade = upgradePlan({ registry: suspendPlan({ registry: two, slug: "globex", layout }).registry, layout });
+    expect(argvOf(upgrade)).toEqual(["npm install -g openmausbot@latest", "systemctl restart openmausbot@acme.service"]);
+    expect(upgrade.filter((step) => step.kind === "append-if-key-absent")).toEqual([
+      { kind: "append-if-key-absent", path: "/etc/openmausbot/instances/acme.env", key: "OMB_WEBHOOK_PUBLIC_URL", line: "OMB_WEBHOOK_PUBLIC_URL=https://acme.agentada.cc" },
+      { kind: "append-if-key-absent", path: "/etc/openmausbot/instances/globex.env", key: "OMB_WEBHOOK_PUBLIC_URL", line: "OMB_WEBHOOK_PUBLIC_URL=https://globex.agentada.cc" },
+    ]);
+    expect(describeSteps(upgrade)).toContain("grep -q '^OMB_WEBHOOK_PUBLIC_URL=' /etc/openmausbot/instances/globex.env || printf '\\n%s\\n' OMB_WEBHOOK_PUBLIC_URL=https://globex.agentada.cc >> /etc/openmausbot/instances/globex.env");
   });
 
   it("seeds only the trusted portal gateway and reserves the portal hostname", () => {

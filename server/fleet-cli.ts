@@ -263,6 +263,11 @@ export async function executePlan(steps: FleetStep[], deps: FleetDeps, io: Fleet
       case "append-once":
         deps.appendOnce(step.path, step.line);
         break;
+      case "append-if-key-absent": {
+        const text = deps.readText(step.path);
+        if (text !== null && !text.split("\n").some((entry) => entry.startsWith(`${step.key}=`))) deps.appendOnce(step.path, step.line);
+        break;
+      }
       case "remove":
         deps.remove(step.path);
         break;
@@ -397,7 +402,7 @@ export function planFleetAction(input: FleetInput, deps: FleetDeps): FleetStep[]
       return deletePlan({ registry, slug: input.slug, keepData: input.keepData, layout }).steps;
     }
     case "upgrade":
-      return upgradePlan({ registry: loadRegistry(layout, deps) });
+      return upgradePlan({ registry: loadRegistry(layout, deps), layout });
     case "list":
       return [];
   }
