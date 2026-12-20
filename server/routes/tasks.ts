@@ -9,6 +9,7 @@ import type { hostedModelPolicy } from "../hosted-models.ts";
 import type { PhoneSecretSubmissionRegistry } from "../phone-secret.ts";
 import { ownerOrAdmin, type RequestAuth } from "../request-auth.ts";
 import { taskCreationKey } from "../send-idempotency.ts";
+import { askedStrictModel, strictModelOf } from "../strict-model.ts";
 import type { RoutineManager } from "../routines.ts";
 import type { SkillReview } from "../skill-review.ts";
 import type { ThreadTitleGate } from "../host/thread-titles.ts";
@@ -211,6 +212,10 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
     if (m && method === "POST") {
       const body = await readBody(req);
       if (!body || typeof body !== "object" || Array.isArray(body)) return json(res, 400, { error: "body must be a JSON object" });
+      const asked = askedStrictModel(body.strictModel);
+      if (!asked.ok) return json(res, 400, { error: asked.error });
+      const strictSelection = asked.value ? checkedModelSelection(asked.value, undefined, true) : undefined;
+      if (strictSelection && !strictSelection.ok) return json(res, strictSelection.status, { error: strictSelection.error });
       if (body.prepare !== undefined && (body.prepare !== true || body.select !== false || body.cwd !== undefined || body.approvalMode !== undefined)) {
         return json(res, 400, { error: "prepare takes select false and no cwd or approvalMode" });
       }
@@ -246,6 +251,9 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
         existing = undefined;
       }
       if (existing) {
+        if (asked.value && (existing.strictModel?.instanceId !== asked.value.instanceId || existing.strictModel?.model !== asked.value.model)) {
+          return json(res, 409, { error: "that sendId already made a conversation bound to another model" });
+        }
         const refusal = cloudThreadRefusal(auth, existing.threadId);
         if (refusal) return json(res, 403, { error: refusal });
         if (body.prepare === true) return json(res, 200, { prepared: deps.prepared?.threads.has(existing.threadId) ? existing.threadId : null });
@@ -263,12 +271,13 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
       if (body.projectId !== undefined && (typeof body.projectId !== "string" || !store.project(bot.id, body.projectId))) {
         return json(res, 400, { error: "projectId must belong to this bot" });
       }
-      const start = deps.newThreadStart(bot), startsOn = start.modelSelection && checkedModelSelection(start.modelSelection).ok ? start.modelSelection : undefined;
+      const start = deps.newThreadStart(bot), startsOn = strictSelection?.ok ? strictSelection.selection : start.modelSelection && checkedModelSelection(start.modelSelection).ok ? start.modelSelection : undefined;
       const level = startsOn && start.approvalMode === "ask" ? "ask" : body.approvalMode;
       // Who opened it decides who may answer its cards on a shared workspace, and on a team who sees it at all.
       const task = store.createTask(bot.id, typeof body.title === "string" ? body.title : undefined, body.select !== false, body.projectId, undefined, level, startsOn, cwd,
         (created) => { if (body.prepare === true) deps.prepared?.threads.add(bot.id, created.threadId); if (auth.kind === "session") threadStarters.set(created.threadId, actorKey(auth)); }, key);
       if (!task) return json(res, 500, { error: "couldn't create that task" });
+      if (asked.value) store.patchTask(bot.id, task.threadId, { strictModel: asked.value });
       if (body.quiet === true) store.patchTask(bot.id, task.threadId, { quiet: true });
       madeThread(bot.id, task.threadId);
       if (body.prepare === true) return json(res, 201, { prepared: task.threadId });
@@ -322,7 +331,7 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
       if (!body || typeof body !== "object" || Array.isArray(body)) return json(res, 400, { error: "body must be a JSON object" });
       const current = store.projectBotForTask(m[1], m[2]);
       if (!current) return json(res, 404, { error: "no such task" });
-      const allowed = new Set(["title", "projectId", "modelSelection", "updateBotDefault", "resetApprovalToAsk", "approvalMode", "autoApprove", "requireAvailableModel", "pinnedMessageId", "acknowledgeLocalAuto", "archivedAt", "pinned", "snoozedUntil", "surface", "refreshPermissions", "link"]);
+      const allowed = new Set(["title", "projectId", "modelSelection", "updateBotDefault", "resetApprovalToAsk", "approvalMode", "autoApprove", "requireAvailableModel", "pinnedMessageId", "acknowledgeLocalAuto", "archivedAt", "pinned", "snoozedUntil", "surface", "refreshPermissions", "link", "strictModel"]);
       if (Object.keys(body).some((key) => !allowed.has(key))) return json(res, 400, { error: "unsupported thread setting" });
       const notYours = cloudThreadRefusal(auth, m[2]);
       if (notYours) return json(res, 403, { error: notYours });
@@ -338,6 +347,11 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
       for (const key of ["requireAvailableModel", "acknowledgeLocalAuto", "updateBotDefault", "resetApprovalToAsk"] as const) {
         if (body[key] !== undefined && typeof body[key] !== "boolean") return json(res, 400, { error: `${key} must be a boolean` });
       }
+      const bound = strictModelOf(store.taskByThread(m[1], m[2]));
+      if (bound && body.modelSelection !== undefined && body.strictModel !== null) {
+        return json(res, 409, { error: `This conversation is bound to ${bound.model} on ${bound.instanceId}. Clear the binding (strictModel: null) to change its model.` });
+      }
+      if (body.strictModel !== undefined && body.strictModel !== null) return json(res, 400, { error: "strictModel can only be cleared here; bind a conversation when it is created" });
       if (body.requireAvailableModel === true && body.modelSelection === undefined) return json(res, 400, { error: "requireAvailableModel requires modelSelection" });
       if (body.updateBotDefault === true && body.modelSelection === undefined) return json(res, 400, { error: "updateBotDefault requires modelSelection" });
       if (body.resetApprovalToAsk === true && (body.modelSelection === undefined ||
@@ -382,6 +396,7 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
         return json(res, 200, { task: wireTask(task, store.bot(profile.id)!.modelSelection), bot: publicBot(store.bot(profile.id)!) } satisfies TaskResponse);
       }
       const patch: Parameters<typeof store.patchTask>[2] = {};
+      if (body.strictModel === null) patch.strictModel = undefined;
       if (body.projectId !== undefined) {
         if (body.projectId === null) patch.projectId = undefined;
         else if (typeof body.projectId === "string" && store.project(current.id, body.projectId)) patch.projectId = body.projectId;
