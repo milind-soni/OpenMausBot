@@ -108,9 +108,11 @@ describe("post-turn hook through real turns", () => {
   }, 60_000);
 
   afterEach(async () => {
-    console.info(JSON.stringify(session.info));
-    await session.close();
-    await receiver.close();
+    try {
+      if (session) { console.info(JSON.stringify(session.info)); await session.close(); }
+    } finally {
+      await receiver.close();
+    }
   });
 
   const control = (args: string[]) => runControlOmb([...args, "--url", session.info.url]) as Promise<any>;
