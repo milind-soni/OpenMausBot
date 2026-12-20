@@ -15,7 +15,7 @@ const E = at(`${EXPIRES}T00:00:00Z`);
 const REFRESH = "https://cloud.example.test/api/cloud/licence/refresh";
 
 /** What the stand-in layer's renewal reports, and what core handed it. */
-interface Fake { started: number; stopped: number; status: unknown; options?: { licence(): string | null; accept(key: string): Promise<boolean>; saveState(text: string): Promise<void>; loadState(): Promise<string | null> } }
+interface Fake { started: number; stopped: number; status: unknown; options?: { licence(): string | null; accept(key: string, presented: string): Promise<boolean>; saveState(text: string): Promise<void>; loadState(): Promise<string | null> } }
 const fake = (): Fake => (globalThis as unknown as { __renewal: Fake }).__renewal;
 
 const dirs: string[] = [];
@@ -95,18 +95,46 @@ describe("what renewal hands core", () => {
     writeFileSync(join(data, "license.key"), licence());
     await loadEnterpriseLayer({ dir: fakeLayer(), dataDir: data, env: {} });
     const renewed = licence({ issued: "2027-02-01", expiresAt: "2027-03-07", iat: 2 });
-    expect(await fake().options!.accept(renewed)).toBe(true);
+    expect(await fake().options!.accept(renewed, licence())).toBe(true);
     expect(readFileSync(join(data, "license.key"), "utf8").trim()).toBe(renewed);
     expect(licenseState()).toMatchObject({ valid: true, expiresAt: "2027-03-07", source: "file" });
     expect(fake().options!.licence()).toBe(renewed);
     // An earlier licence written the same way is never taken in place of the one in force.
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    expect(await fake().options!.accept(licence())).toBe(false);
+    expect(await fake().options!.accept(licence(), renewed)).toBe(false);
     expect(licenseState()).toMatchObject({ expiresAt: "2027-03-07" });
     warn.mockRestore();
     // Its state file: written and read back in the data folder.
     await fake().options!.saveState('{"lastAttemptAt":1}');
+    expect(readFileSync(join(data, "license.renewal"), "utf8").trim()).toBe('{"lastAttemptAt":1}');
+    await fake().options!.saveState('{"lastAttemptAt":1}');
     expect(await fake().options!.loadState()).toBe('{"lastAttemptAt":1}');
+  });
+});
+
+describe("a file put in license.key during a request", () => {
+  it("is not overwritten when it is now in force (a later licence installed by hand); an earlier or broken one loses to the renewal as any file would", async () => {
+    writeFileSync(join(data, "license.key"), licence());
+    await loadEnterpriseLayer({ dir: fakeLayer(), dataDir: data, env: {} });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    // By hand, during the request: a later licence. The renewed one (issued before it) is not written over it.
+    const byHand = licence({ issued: "2027-02-02", expiresAt: "2027-06-01", iat: 3, refresh: undefined });
+    writeFileSync(join(data, "license.key"), byHand);
+    expect(await fake().options!.accept(licence({ issued: "2027-02-01", expiresAt: "2027-03-07", iat: 2 }), licence())).toBe(false);
+    expect(readFileSync(join(data, "license.key"), "utf8").trim()).toBe(byHand);
+    expect(licenseState()).toMatchObject({ expiresAt: "2027-06-01" });
+    expect(readFileSync(join(data, "license.last-good"), "utf8").trim()).toBe(byHand);
+    // An earlier licence put back by hand: the renewal, issued later, wins, as a file issued later always does.
+    await loadEnterpriseLayer({ dir: join(tmpdir(), "omb-enterprise-absent"), licenseKey: undefined });
+    rmSync(join(data, "license.last-good"));
+    writeFileSync(join(data, "license.key"), licence());
+    await loadEnterpriseLayer({ dir: fakeLayer(), dataDir: data, env: {} });
+    writeFileSync(join(data, "license.key"), licence({ issued: "2026-12-01", iat: 0 }));
+    const renewed = licence({ issued: "2027-02-01", expiresAt: "2027-03-07", iat: 2 });
+    expect(await fake().options!.accept(renewed, licence())).toBe(true);
+    expect(readFileSync(join(data, "license.key"), "utf8").trim()).toBe(renewed);
+    expect(readFileSync(join(data, "license.last-good"), "utf8").trim()).toBe(renewed);
+    warn.mockRestore();
   });
 });
 
@@ -170,6 +198,21 @@ describe("the grace rule", () => {
     await loadEnterpriseLayer({ dir: fakeLayer(), licenseKey: licence(), env: {} });
     expect(graceDaysInForce()).toBe(14);
     expect(entitled("whitelabel")).toBe(true);
+  });
+  it("keeps 14 days when the answer time is ahead of this clock (set back since), or this clock was more than a day ahead of the issuer's", async () => {
+    await load();
+    vi.setSystemTime(E + 2 * DAY);
+    fake().status = answered(E + 60_000);
+    expect(graceDaysInForce()).toBe(0);
+    // Answered "in the future": a clock set back since. Not relied on.
+    fake().status = answered(E + 5 * DAY);
+    expect(graceDaysInForce()).toBe(14);
+    expect(entitled("whitelabel")).toBe(true);
+    // Answered after the expiry by this clock, but this clock was 5 days ahead of the issuer's: not relied on.
+    fake().status = { ...answered(E + 60_000), clockAheadMs: 5 * DAY };
+    expect(graceDaysInForce()).toBe(14);
+    fake().status = { ...answered(E + 60_000), clockAheadMs: 60 * 60_000 };
+    expect(graceDaysInForce()).toBe(0);
   });
   it("never more than 14 days, and a malformed graceDays reads as absent", async () => {
     await load({ graceDays: 30 });

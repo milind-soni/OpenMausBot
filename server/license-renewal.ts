@@ -7,10 +7,16 @@ import { z } from "zod";
 
 import { LICENSE_FILE, readLicenseFile, RENEWAL_FILE, writeLicenseFile } from "./license-source.ts";
 
+const DAY_MS = 24 * 60 * 60_000;
+/** A clock this far ahead of the issuer's makes "after the expiry" unreliable: the long grace is kept. */
+export const RENEWAL_CLOCK_AHEAD_MS = DAY_MS;
+/** An answer time this far in this server's future (a clock set back since) is not relied on. */
+const FUTURE_SLACK_MS = 5 * 60_000;
+
 /** What the layer's startLicenseRenewal takes and gives (enterprise/server/renewal.ts). */
 export type StartRenewal = (options: {
   licence(): string | null;
-  accept(key: string): Promise<boolean>;
+  accept(key: string, presented: string): Promise<boolean>;
   loadState(): Promise<string | null>;
   saveState(text: string): Promise<void>;
   log(line: string): void;
@@ -23,6 +29,8 @@ export const renewalStatusSchema = z.object({
   lastAnsweredAt: z.number().nullable(),
   failingSince: z.number().nullable(),
   detail: z.string().max(300).nullable(),
+  /** How far this server's clock was ahead of the issuer's at the last answer (ms); absent or null when unknown. */
+  clockAheadMs: z.number().nullable().optional(),
 });
 type RenewalStatus = z.infer<typeof renewalStatusSchema>;
 
@@ -44,8 +52,14 @@ export function startRenewal(options: { start: StartRenewal; dataDir: string; en
   const { dataDir } = options;
   running = options.start({
     licence: options.licence,
-    // As a pasted file: license.key, replaced in one step, then the same re-read and the same "issued later wins" rule.
-    accept: async (key) => {
+    // As a pasted file: license.key, replaced in one step, then the same re-read and the same "issued later wins" rule. A file
+    // someone put there meanwhile (by hand, or the connector) is read first, and kept if it is what is in force after that.
+    accept: async (key, presented) => {
+      const onDisk = await readLicenseFile(dataDir, LICENSE_FILE);
+      if (onDisk.state === "present" && onDisk.key !== presented && onDisk.key !== key) {
+        await options.refresh();
+        if (options.held() !== presented) return false;
+      }
       await writeLicenseFile(dataDir, key, LICENSE_FILE);
       await options.refresh();
       return options.held() === key;
@@ -75,11 +89,16 @@ function status(): RenewalStatus | null {
  * issuer has answered (renewed, nothing newer, or refused) at or after that expiry, so the server knows there is no renewal
  * for it. Anywhere else (renewal off or not running here, not heard back since the expiry: an outage on either side, a server
  * that was switched off, the first moments after a restart) the grace stays 14 days, so a paying customer is never cut off
- * early because a renewal could not arrive. A non-payer gains at most one request interval (4 hours) after the expiry.
+ * early because a renewal could not arrive. A non-payer gains at most one request interval (4 hours) after the expiry. Also
+ * kept long: an answer time ahead of this clock, or this clock more than RENEWAL_CLOCK_AHEAD_MS ahead of the issuer's.
  */
-export function graceDaysAllowed(expiresAt: number | null): boolean {
+export function graceDaysAllowed(expiresAt: number | null, now: number = Date.now()): boolean {
   const known = status();
-  return Boolean(known && expiresAt !== null && known.lastAnsweredAt !== null && known.lastAnsweredAt >= expiresAt);
+  if (!known || expiresAt === null || known.lastAnsweredAt === null) return false;
+  // An answer time in the future (this clock was set back since) or a clock well ahead of the issuer's: keep the long grace.
+  if (known.lastAnsweredAt > now + FUTURE_SLACK_MS) return false;
+  if (known.clockAheadMs != null && known.clockAheadMs > RENEWAL_CLOCK_AHEAD_MS) return false;
+  return known.lastAnsweredAt >= expiresAt;
 }
 
 /** For /api/license while the licence in force carries `refresh`: when renewal last asked, and what came of it. */

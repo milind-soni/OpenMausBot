@@ -1,4 +1,5 @@
 import { mkdtempSync, rmSync } from "node:fs";
+import { createServer as createTcpServer, type Server as TcpServer } from "node:net";
 import { createServer, type Server } from "node:https";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -15,7 +16,11 @@ describe("where a renewal may connect", () => {
   it("public addresses only", () => {
     for (const address of ["8.8.8.8", "1.1.1.1", "2606:4700::1111", "::ffff:8.8.8.8"]) expect(publicAddress(address), address).toBe(true);
     for (const address of ["127.0.0.1", "10.1.2.3", "172.16.0.1", "172.31.255.255", "192.168.1.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "224.0.0.1", "255.255.255.255",
-      "::1", "::", "fe80::1", "fd00::1", "fc00::5", "ff02::1", "::ffff:127.0.0.1", "::ffff:10.0.0.1", "2001:db8::1", "not an address"]) expect(publicAddress(address), address).toBe(false);
+      "::1", "::", "fe80::1", "fd00::1", "fc00::5", "ff02::1", "::ffff:127.0.0.1", "::ffff:10.0.0.1", "2001:db8::1", "not an address",
+      // Prefixes that carry an IPv4 address inside, site-local, and IPv4-compatible.
+      "64:ff9b::a00:1", "64:ff9b::7f00:1", "64:ff9b:1::1", "2002:a00:1::1", "2002:7f00:1::1", "2001:0:4136:e378:8000:63bf:3fff:fdd2", "fec0::1", "::10.0.0.1", "::127.0.0.1", "::8.8.8.8"]) {
+      expect(publicAddress(address), address).toBe(false);
+    }
   });
   it("https URLs only, with nothing but an address", () => {
     expect(renewalUrl("https://cloud.example.test/api/cloud/licence/refresh")).toBeInstanceOf(URL);
@@ -75,7 +80,7 @@ describe.skipIf(!makeTestTls)("over https", () => {
     if (!tls) return context.skip();
     seen.length = 0;
     respond = (_req, res) => { res.setHeader("content-type", "application/json"); res.end('{"status":"newer","licence":"omb1.new.sig"}'); };
-    expect(await postLicence(`${base}/api/cloud/licence/refresh`, LICENCE, local())).toEqual({ kind: "answered", answer: { status: "newer", licence: "omb1.new.sig" } });
+    expect(await postLicence(`${base}/api/cloud/licence/refresh`, LICENCE, local())).toMatchObject({ kind: "answered", answer: { status: "newer", licence: "omb1.new.sig" }, serverDate: expect.any(Number) });
     expect(seen).toHaveLength(1);
     expect(seen[0]).toMatchObject({ method: "POST", url: "/api/cloud/licence/refresh", body: LICENCE });
     // No user agent, cookie or anything about this server: the headers a POST of text needs, and no more.
@@ -105,5 +110,66 @@ describe.skipIf(!makeTestTls)("over https", () => {
     if (!tls) return context.skip();
     respond = (_req, res) => res.end('{"status":"current"}');
     expect(await postLicence(`${base}/x`, LICENCE, { allowPrivate: true, resolve: async () => [{ address: "127.0.0.1", family: 4 }] })).toMatchObject({ kind: "unreachable" });
+  });
+});
+
+// The network failing in every way a customer's may: never a throw, never an uncaught socket error (which the server's crash
+// guard would treat as fatal), always "unreachable".
+describe("when the network fails", () => {
+  const uncaught: unknown[] = [];
+  const onUncaught = (error: unknown) => { uncaught.push(error); };
+  beforeAll(() => { process.on("uncaughtException", onUncaught); });
+  afterAll(() => { process.off("uncaughtException", onUncaught); });
+  const settle = () => new Promise((done) => setTimeout(done, 200));
+  const via = (address: string, extra: object = {}) => ({ allowPrivate: true, timeoutMs: 3_000, resolve: async () => [{ address, family: address.includes(":") ? 6 : 4 }], ...extra });
+
+  it("no route to the resolved address (the case that crashed a server before): unreachable, nothing uncaught", async () => {
+    for (const address of ["100::1", "0.0.0.1"]) {
+      let reply: unknown;
+      await expect((async () => { reply = await postLicence("https://renew.example.test/x", LICENCE, via(address)); })()).resolves.toBeUndefined();
+      expect(reply, address).toMatchObject({ kind: "unreachable" });
+    }
+    await settle();
+    expect(uncaught).toEqual([]);
+  });
+
+  async function tcp(onConnection: (socket: import("node:net").Socket) => void): Promise<{ server: TcpServer; port: number }> {
+    const server = createTcpServer(onConnection);
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    return { server, port: (server.address() as AddressInfo).port };
+  }
+  const close = (server: TcpServer) => new Promise<void>((done) => server.close(() => done()));
+
+  it("refused, reset and half-open connections: unreachable, nothing uncaught", async () => {
+    // Refused: a port nobody listens on.
+    const closed = await tcp(() => {});
+    await close(closed.server);
+    expect(await postLicence(`https://renew.example.test:${closed.port}/x`, LICENCE, via("127.0.0.1"))).toMatchObject({ kind: "unreachable", why: "the connection failed (ECONNREFUSED)" });
+    // Reset: accepted, then torn down at once.
+    const reset = await tcp((socket) => socket.resetAndDestroy());
+    expect(await postLicence(`https://renew.example.test:${reset.port}/x`, LICENCE, via("127.0.0.1"))).toMatchObject({ kind: "unreachable" });
+    await close(reset.server);
+    // Half-open: accepted, never a TLS answer.
+    const held: import("node:net").Socket[] = [];
+    const silent = await tcp((socket) => { held.push(socket); socket.on("error", () => {}); });
+    expect(await postLicence(`https://renew.example.test:${silent.port}/x`, LICENCE, via("127.0.0.1", { timeoutMs: 1_500 }))).toMatchObject({ kind: "unreachable", why: "no answer within 2 seconds" });
+    for (const socket of held) socket.destroy();
+    await close(silent.server);
+    // A name that never resolves within the deadline.
+    expect(await postLicence("https://renew.example.test/x", LICENCE, { timeoutMs: 1_200, resolve: () => new Promise(() => {}) })).toMatchObject({ kind: "unreachable", why: "no answer within 1 seconds" });
+    // A resolver that throws.
+    expect(await postLicence("https://renew.example.test/x", LICENCE, { resolve: () => { throw new Error("no resolver"); } })).toMatchObject({ kind: "unreachable" });
+    await settle();
+    expect(uncaught).toEqual([]);
+  });
+
+  it("tries the next address when the connection to one fails", async (context) => {
+    if (!tls) return context.skip();
+    respond = (_req, res) => res.end('{"status":"current"}');
+    const port = new URL(base).port;
+    const reply = await postLicence(`https://localhost:${port}/x`, LICENCE, { ca: tls.cert, allowPrivate: true, timeoutMs: 5_000, resolve: async () => [{ address: "::1", family: 6 }, { address: "127.0.0.1", family: 4 }] });
+    expect(reply).toMatchObject({ kind: "answered", answer: { status: "current" } });
+    await settle();
+    expect(uncaught).toEqual([]);
   });
 });

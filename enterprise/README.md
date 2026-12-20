@@ -61,33 +61,46 @@ the licence's `notice`.
 
 ## Automatic renewal
 
-A licence that carries `refresh` (the SDK plan's do) renews itself: when
-the subscription is paid again, the new licence reaches the server without
-anyone installing a file. Only on a server that reads `license.key` (a
-Docker or Podman server install, a checkout, npm). Never on a desktop, a
+A licence that carries `refresh` (the SDK plan's do) can renew itself:
+when the subscription is paid again, the new licence reaches the server
+without anyone installing a file. Only on a server that reads `license.key`
+(a Docker or Podman server install, a checkout, npm). Never on a desktop, a
 Cloud home or a hosted workspace, never for a licence without `refresh`,
-and never with this folder deleted.
+and never with this folder deleted. A licence set in `OMB_LICENSE_KEY`
+that carries `refresh` is renewed too: the renewed licence is written to
+`license.key` and wins as the later issue; the variable itself is not
+changed.
 
 What is sent: the licence in force, as the body of one HTTPS `POST` to the
-address in its own `refresh` claim. Nothing else: no host name, user
-counts, usage or other data. The answer is a newer licence, "nothing newer",
-or a refusal.
+address in its own `refresh` claim. The licence names the company, the
+subscription and the server id; the issuer also sees the address the
+request comes from. Nothing else is sent: no host name, user counts or
+usage. The answer is a newer licence, "nothing newer", `blocked` (the
+payment was refunded or disputed, or the issuer stopped the licence), or
+anything else, which counts as no answer.
 
 When: about once a day; every 4 hours from 3 days before the licence
-expires until 14 days after it; a failed request is retried after 15
-minutes, then 30, and so on, never more often than that. Never more than 8
-requests in 24 hours, restarts included. After those 14 days it stops
-asking until a new licence is installed.
+expires until 14 days after it; a failed request (or any answer but those
+three) is retried after 15 minutes, then 30, and so on, never more often
+than the stage's own interval. At most 8 requests in 24 hours while the
+data folder can be written (the count is kept there, in
+`license.renewal`, with times and outcomes, never a licence). After those
+14 days it stops asking until a new licence is installed.
 
-Only HTTPS, only to the host in the licence, only to a public address. It
-does not follow redirects, reads at most 16 KB and gives up after 20
-seconds. A licence that comes back is checked as a file is: the same
-signature check, the same customer and subscription as the licence in
-force, and issued after it. Then it is written to `license.key` and read
-like a pasted file, without a restart. A refusal or a failure never removes
-or shortens the licence in force. Each change of outcome is logged once.
-The state between restarts is in `license.renewal` in the data folder:
-times and outcomes, never a licence.
+Only HTTPS, only to the host in the licence, only to public addresses
+(each address the name resolves to is checked, and the connection goes to
+an address checked; up to three are tried). It does not follow redirects,
+does not use a proxy (`HTTPS_PROXY` is ignored), reads at most 16 KB and
+gives up after 20 seconds, the name lookup included. A server that reaches
+the internet only through a proxy does not renew by itself: install each
+renewed licence by hand. A licence that comes back is checked as a file
+is: the same signature check, the same subscription as the licence in
+force, and issued after it (a company name corrected on it is fine). Then
+it is written to `license.key` and read like a pasted file, without a
+restart; a file someone put there during the request is read first and
+kept if it is then the licence in force. Nothing here removes the licence
+in force or makes it expire sooner, and no failure of the request can stop
+the server. Each change of outcome is logged once.
 
 Turn it off with `OMB_LICENSE_REFRESH=off`. Then install each renewed
 licence by hand, as before. A firewall must allow outbound HTTPS (port 443)
@@ -96,11 +109,15 @@ plan).
 
 **Grace with `graceDays`.** A licence may ask for a shorter grace than 14
 days (`graceDays`, 0 to 14). The server gives it only once automatic
-renewal has asked after the licence expired and the issuer answered (so
-there is no renewal to fetch). Until then (an outage on either side, a
-server that was switched off, the first seconds after a restart) the grace
-is 14 days, so a renewal that could not arrive never cuts a paying customer
-off early. With renewal off the grace is always 14 days.
+renewal has asked after the licence expired and the issuer answered
+"nothing newer" or `blocked`. Then the licensed features stop at the end
+of that shorter grace, possibly at once. Until such an answer (an outage
+on either side, a server that was switched off, the first seconds after a
+restart, an answer time ahead of the server's clock, or a clock more than
+a day ahead of the issuer's) the grace is 14 days. With renewal off it is
+always 14 days. A subscription cancelled and bought again is a new
+subscription: its first licence must be installed by hand, and the old
+one is answered "nothing newer" after it expires.
 
 `GET /api/edition` reports the outcome:
 

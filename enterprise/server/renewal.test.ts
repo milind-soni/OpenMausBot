@@ -66,12 +66,12 @@ describe("when a request is due", () => {
 });
 
 describe("what is taken", () => {
-  it("only a licence for the same customer and subscription, issued after the one in force", () => {
+  it("only a licence for the same subscription, issued after the one in force; a corrected company name on it is fine", () => {
     const current = { v: 1, customer: "A", features: [], issued: "2027-01-01", expires: "2027-02-04", sub: "sub_1", iat: 10 } as LicenseClaims;
     expect(renewalRefusal({ ...current, issued: "2027-02-01", iat: 20 }, current)).toBeNull();
     expect(renewalRefusal({ ...current, iat: 11 }, current)).toBeNull();
+    expect(renewalRefusal({ ...current, iat: 20, customer: "A Ltd (corrected)" }, current)).toBeNull();
     expect(renewalRefusal(null, current)).toMatch(/does not verify/);
-    expect(renewalRefusal({ ...current, iat: 20, customer: "B" }, current)).toMatch(/another customer/);
     expect(renewalRefusal({ ...current, iat: 20, sub: "sub_2" }, current)).toMatch(/another subscription/);
     expect(renewalRefusal({ ...current, iat: 20, sub: undefined }, current)).toMatch(/another subscription/);
     expect(renewalRefusal(current, current)).toMatch(/not issued after/);
@@ -81,7 +81,7 @@ describe("what is taken", () => {
 });
 
 /** A renewal over a fake clock, a fake endpoint and an in-memory licence.key and state file. */
-function harness(options: { licence: string; x: string; replies?: (RenewalReply | ((licence: string) => RenewalReply))[]; accept?: (key: string) => boolean; state?: string | null; now: number }) {
+function harness(options: { licence: string; x: string; replies?: (RenewalReply | ((licence: string) => RenewalReply))[]; accept?: (key: string) => boolean; state?: string | null; now: number; post?: RenewalOptions["post"] }) {
   let clock = options.now;
   let inForce: string | null = options.licence;
   let kept: string | null = options.state ?? null;
@@ -89,23 +89,24 @@ function harness(options: { licence: string; x: string; replies?: (RenewalReply 
   const lines: string[] = [];
   const replies = [...(options.replies ?? [])];
   const accepted: string[] = [];
+  const presentedTo: string[] = [];
   const config: RenewalOptions = {
     licence: () => inForce,
-    accept: async (key) => { accepted.push(key); const ok = options.accept ? options.accept(key) : true; if (ok) inForce = key; return ok; },
+    accept: async (key, presented) => { presentedTo.push(presented); accepted.push(key); const ok = options.accept ? options.accept(key) : true; if (ok) inForce = key; return ok; },
     loadState: async () => kept,
     saveState: async (text) => { kept = text; },
     log: (line) => lines.push(line),
     now: () => clock,
     random: () => 0.5,
     publicKeys: [options.x],
-    post: async (url, licence) => {
+    post: options.post ?? (async (url, licence) => {
       sent.push({ url, licence, at: clock });
       const next = replies.length > 1 ? replies.shift()! : replies[0] ?? { kind: "unreachable", why: "no reply set" };
       return typeof next === "function" ? next(licence) : next;
-    },
+    }),
   };
   const renewal = startLicenseRenewal(config);
-  return { renewal, sent, lines, accepted, kept: () => kept, setNow: (now: number) => { clock = now; }, advance: (ms: number) => { clock += ms; }, setLicence: (key: string | null) => { inForce = key; }, config };
+  return { renewal, sent, lines, accepted, presentedTo, kept: () => kept, setNow: (now: number) => { clock = now; }, advance: (ms: number) => { clock += ms; }, setLicence: (key: string | null) => { inForce = key; }, config };
 }
 
 describe("a renewal", () => {
@@ -116,6 +117,7 @@ describe("a renewal", () => {
     await h.renewal.tick();
     expect(h.sent).toEqual([{ url: REFRESH, licence: first, at: at("2027-02-01T12:00:00Z") }]);
     expect(h.accepted).toEqual([renewed]);
+    expect(h.presentedTo).toEqual([first]);
     expect(h.renewal.status()).toMatchObject({ lastResult: "renewed", lastAnsweredAt: at("2027-02-01T12:00:00Z"), failingSince: null, nextAt: at("2027-02-02T12:00:00Z") });
     expect(h.lines).toEqual(["licence renewal: installed the renewed licence from cloud.example.test"]);
     // Not due: nothing sent.
@@ -128,10 +130,10 @@ describe("a renewal", () => {
     h.renewal.stop();
   });
 
-  it("never takes a licence for another customer or subscription, an earlier one, a forged one, or one core did not take", async () => {
+  it("never takes a licence for another subscription, an earlier one, a forged one, or one core did not take", async () => {
     vi.useFakeTimers();
     const sign = signer(), other = signer(), first = sign.issue({ iat: 2_000 });
-    const bad = [sign.issue({ customer: "Someone Else", iat: 3_000 }), sign.issue({ sub: "sub_2", iat: 3_000 }), sign.issue({ iat: 1_500 }), first,
+    const bad = [sign.issue({ sub: "sub_2", iat: 3_000 }), sign.issue({ sub: undefined, iat: 3_000 }), sign.issue({ iat: 1_500 }), first,
       other.issue({ iat: 3_000 }), `${sign.issue({ iat: 3_000 }).slice(0, -4)}AAAA`];
     for (const licence of bad) {
       const h = harness({ licence: first, x: sign.x, now: at("2027-02-01T12:00:00Z"), replies: [{ kind: "answered", answer: { status: "newer", licence } }] });
@@ -148,25 +150,84 @@ describe("a renewal", () => {
     refusedByCore.renewal.stop();
   });
 
-  it("records a refusal as an answer; stops asking for a licence refused for good, keeps asking daily while it is blocked", async () => {
+  it("only `blocked` is a refusal; `unknown`, `too_old`, `not_sdk` or one it doesn't know are no answer: it keeps asking, with backoff, after restarts too", async () => {
     vi.useFakeTimers();
     const sign = signer(), first = sign.issue();
-    const gone = harness({ licence: first, x: sign.x, now: at("2027-01-10T12:00:00Z"), replies: [{ kind: "answered", answer: { status: "refused", reason: "unknown" } }] });
-    await gone.renewal.tick();
-    expect(gone.renewal.status()).toMatchObject({ lastResult: "refused", detail: "unknown", lastAnsweredAt: at("2027-01-10T12:00:00Z"), refusedFor: "iat:1000" });
-    gone.setNow(at("2027-02-20T00:00:00Z"));
-    await gone.renewal.tick();
-    expect(gone.sent).toHaveLength(1);
-    // A new licence installed by hand is asked about again.
-    gone.setLicence(sign.issue({ issued: "2027-02-19", expires: "2027-03-25", iat: 1_100 }));
-    await gone.renewal.tick();
-    expect(gone.sent).toHaveLength(2);
-    gone.renewal.stop();
+    for (const reason of ["unknown", "too_old", "not_sdk", "something_new"]) {
+      const h = harness({ licence: first, x: sign.x, now: at("2027-01-10T12:00:00Z"), replies: [{ kind: "answered", answer: { status: "refused", reason } }] });
+      await h.renewal.tick();
+      expect(h.renewal.status(), reason).toMatchObject({ lastResult: "unreachable", detail: `the issuer answered "${reason}"`, lastAnsweredAt: null, failingSince: at("2027-01-10T12:00:00Z"),
+        nextAt: at("2027-01-10T12:15:00Z") });
+      h.advance(RENEWAL_FIRST_RETRY_MS);
+      await h.renewal.tick();
+      expect(h.sent, reason).toHaveLength(2);
+      h.renewal.stop();
+      // A restart keeps asking.
+      const again = harness({ licence: first, x: sign.x, now: at("2027-01-10T13:00:00Z"), replies: [{ kind: "answered", answer: { status: "current" } }], state: h.kept() });
+      await again.renewal.tick();
+      expect(again.sent, reason).toHaveLength(1);
+      expect(again.renewal.status()).toMatchObject({ lastResult: "current", lastAnsweredAt: at("2027-01-10T13:00:00Z") });
+      again.renewal.stop();
+    }
     const blocked = harness({ licence: first, x: sign.x, now: at("2027-01-10T12:00:00Z"), replies: [{ kind: "answered", answer: { status: "refused", reason: "blocked" } }] });
     await blocked.renewal.tick();
-    expect(blocked.renewal.status()).toMatchObject({ lastResult: "refused", detail: "blocked", refusedFor: null, nextAt: at("2027-01-11T12:00:00Z") });
-    expect(blocked.lines).toEqual(["licence renewal: cloud.example.test will not renew this licence (blocked); install a new licence file to keep the licensed features after it expires"]);
+    expect(blocked.renewal.status()).toMatchObject({ lastResult: "refused", detail: "blocked", lastAnsweredAt: at("2027-01-10T12:00:00Z"), nextAt: at("2027-01-11T12:00:00Z") });
+    expect(blocked.lines).toEqual(["licence renewal: cloud.example.test will not renew this licence (its payment was refunded or disputed, or the issuer stopped it); the licensed features stop when it expires"]);
+    blocked.setNow(at("2027-01-11T12:00:00Z"));
+    await blocked.renewal.tick();
+    expect(blocked.sent).toHaveLength(2);
     blocked.renewal.stop();
+  });
+
+  it("can never take the server down: a request, a save, a load or core's write that throws is a failed request, logged once and retried later", async () => {
+    vi.useFakeTimers();
+    const sign = signer(), first = sign.issue(), renewed = sign.issue({ issued: "2027-02-01", iat: 2_000 });
+    const throwing = harness({ licence: first, x: sign.x, now: at("2027-01-10T12:00:00Z"), post: async () => { throw new Error("boom"); } });
+    await expect(throwing.renewal.tick()).resolves.toBeUndefined();
+    expect(throwing.renewal.status()).toMatchObject({ lastResult: "unreachable", detail: "the renewal failed (boom)", failingSince: at("2027-01-10T12:00:00Z"),
+      nextAt: at("2027-01-10T12:15:00Z"), lastAttemptAt: at("2027-01-10T12:00:00Z") });
+    expect(JSON.parse(throwing.kept()!)).toMatchObject({ lastAttemptAt: at("2027-01-10T12:00:00Z"), recent: [at("2027-01-10T12:00:00Z")] });
+    expect(throwing.lines).toEqual(["licence renewal: the renewal failed (boom); the licence in force keeps working, and the server tries again"]);
+    throwing.renewal.stop();
+    const accepting = harness({ licence: first, x: sign.x, now: at("2027-01-10T12:00:00Z"), replies: [{ kind: "answered", answer: { status: "newer", licence: renewed } }],
+      accept: () => { throw new Error("disk full"); } });
+    await expect(accepting.renewal.tick()).resolves.toBeUndefined();
+    expect(accepting.renewal.status()).toMatchObject({ lastResult: "unreachable", detail: "the licence it sent could not be saved (disk full)" });
+    accepting.renewal.stop();
+    const config = harness({ licence: first, x: sign.x, now: at("2027-01-10T12:00:00Z") }).config;
+    const broken = startLicenseRenewal({ ...config, loadState: () => { throw new Error("unreadable"); }, saveState: () => { throw new Error("read-only"); }, licence: () => { throw new Error("odd"); } });
+    await expect(broken.tick()).resolves.toBeUndefined();
+    expect(broken.status()).toMatchObject({ lastResult: "unreachable" });
+    broken.stop();
+  });
+
+  it("saves the attempt before the request goes out, so a server that died during it does not ask again at its next start", async () => {
+    vi.useFakeTimers();
+    const sign = signer(), first = sign.issue();
+    let release!: () => void;
+    const h = harness({ licence: first, x: sign.x, now: at("2027-01-10T12:00:00Z"), post: () => new Promise((done) => { release = () => done({ kind: "answered", answer: { status: "current" } }); }) });
+    const running = h.renewal.tick();
+    await vi.waitFor(() => expect(h.kept()).not.toBeNull());
+    const saved = JSON.parse(h.kept()!);
+    expect(saved).toMatchObject({ lastAttemptAt: at("2027-01-10T12:00:00Z"), recent: [at("2027-01-10T12:00:00Z")], nextAt: at("2027-01-10T12:15:00Z") });
+    // A restart now (the first one never answered): nothing is sent before that time.
+    const restarted = harness({ licence: first, x: sign.x, now: at("2027-01-10T12:01:00Z"), state: h.kept() });
+    await restarted.renewal.tick();
+    expect(restarted.sent).toEqual([]);
+    restarted.renewal.stop();
+    release();
+    await running;
+    h.renewal.stop();
+  });
+
+  it("keeps how far its clock is from the issuer's (the answer's Date), for core's grace rule", async () => {
+    vi.useFakeTimers();
+    const sign = signer();
+    const h = harness({ licence: sign.issue(), x: sign.x, now: at("2027-01-10T12:00:00Z"), replies: [{ kind: "answered", answer: { status: "current" }, serverDate: at("2027-01-05T12:00:00Z") }] });
+    await h.renewal.tick();
+    expect(h.renewal.status()).toMatchObject({ clockAheadMs: 5 * DAY });
+    expect(renewalStatusSchema.safeParse(h.renewal.status()).success).toBe(true);
+    h.renewal.stop();
   });
 
   it("logs each change of outcome once, keeps failingSince across failures, and backs off", async () => {
@@ -215,7 +276,7 @@ describe("a renewal", () => {
     h.renewal.stop();
     // Junk on disk starts afresh.
     expect(readRenewalState("not json")).toMatchObject({ lastAttemptAt: null, recent: [] });
-    expect(readRenewalState(JSON.stringify({ lastResult: "won", recent: ["x", 5], failingSince: "soon" }))).toMatchObject({ lastResult: null, recent: [5], failingSince: null });
+    expect(readRenewalState(JSON.stringify({ lastResult: "won", recent: ["x", 5], failingSince: "soon", refusedFor: "iat:1" }))).toMatchObject({ lastResult: null, recent: [5], failingSince: null });
   });
 
   it("sends nothing for a licence without `refresh`, with a refresh address that is not https, or past the window", async () => {
