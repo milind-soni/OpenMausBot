@@ -47,8 +47,10 @@ describe("assignmentLevel", () => {
       expect(level({ chief: "auto", driverKind: "codex" })).toEqual({ level: "auto", source: "chief" });
       expect(level({ chief: "edits", driverKind: "codex" })).toEqual({ level: "ask", source: "engine_cap" });
       expect(level({ chief: "full", driverKind: "antigravityAgent" })).toEqual({ level: "full", source: "chief" });
-      expect(level({ chief: "auto", driverKind: "antigravityAgent" })).toEqual({ level: "edits", source: "engine_cap" });
+      expect(level({ chief: "auto", driverKind: "antigravityAgent" })).toEqual({ level: "auto", source: "chief" });
       expect(level({ chief: "edits", driverKind: "antigravityAgent" })).toEqual({ level: "edits", source: "chief" });
+      expect(level({ chief: "auto", driverKind: "geminiAgent" })).toEqual({ level: "edits", source: "engine_cap" });
+      expect(level({ chief: "edits", driverKind: "geminiAgent" })).toEqual({ level: "edits", source: "chief" });
       for (const driverKind of ["opencodeGo", "openai-compat", "groq", "kimiAgent", "piAgent", undefined]) {
         expect(level({ chief: "full", driverKind })).toEqual({ level: "full", source: "chief" });
         expect(level({ chief: "auto", driverKind })).toEqual({ level: "ask", source: "engine_cap" });
@@ -57,9 +59,9 @@ describe("assignmentLevel", () => {
     });
 
     it("says engine_cap whenever the cap lowered the inherited level, down to own included", () => {
-      expect(level({ own: "edits", chief: "auto", driverKind: "antigravityAgent" })).toEqual({ level: "edits", source: "engine_cap" });
+      expect(level({ own: "edits", chief: "auto", driverKind: "geminiAgent" })).toEqual({ level: "edits", source: "engine_cap" });
       expect(level({ own: "edits", chief: "auto", driverKind: "kimiAgent" })).toEqual({ level: "edits", source: "engine_cap" });
-      expect(level({ own: "ask", chief: "auto", driverKind: "antigravityAgent" })).toEqual({ level: "edits", source: "engine_cap" });
+      expect(level({ own: "ask", chief: "auto", driverKind: "geminiAgent" })).toEqual({ level: "edits", source: "engine_cap" });
       expect(level({ own: "auto", chief: "full", driverKind: "antigravityAgent" })).toEqual({ level: "full", source: "chief" });
       expect(level({ own: "auto", chief: "full", driverKind: "kimiAgent" })).toEqual({ level: "full", source: "chief" });
     });

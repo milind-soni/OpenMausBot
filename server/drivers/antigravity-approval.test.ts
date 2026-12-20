@@ -286,6 +286,20 @@ describe("antigravityAllowsAlone security matrix", () => {
         autoActive,
       ),
     ).toBe(false);
+
+    // Omitted arguments on use_tool use call-time {} semantics (resolving trigger -> manage_trigger, not create_trigger).
+    const createOnlyTrigger = {
+      approvalMode: "auto",
+      integrations: { agents: STDIO },
+      toolScope: { allow: ["mcp:agents:use_tool", "mcp:agents:create_trigger"] },
+    };
+    expect(
+      antigravityAllowsAlone(
+        createOnlyTrigger,
+        { title: "MCP Tool use_tool?", rawInput: { ServerName: "agents", ToolName: "use_tool", Arguments: { name: "trigger" } } },
+        autoActive,
+      ),
+    ).toBe(false);
   });
 
   it("honours live approvalModeNow changes and keeps edits/ask/full semantics", () => {

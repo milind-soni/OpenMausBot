@@ -177,7 +177,7 @@ function isSafeMountedBuiltinMcpRequest(turn: AntigravityApprovalTurn, toolCall:
   }
   if (!mounted.has(server as SafeBuiltinMcpServer)) return false;
   if (CONTROL_TOOLS.has(`${server}:${tool}`)) return false;
-  if (turn.toolScope !== undefined && !allowsTool(turn.toolScope, { kind: "mcp", server, name: tool }, toolArgs)) {
+  if (turn.toolScope !== undefined && !allowsTool(turn.toolScope, { kind: "mcp", server, name: tool }, toolArgs ?? {})) {
     return false;
   }
   if (server === "agents" && tool === USE_TOOL) {
@@ -191,7 +191,7 @@ function isSafeMountedBuiltinMcpRequest(turn: AntigravityApprovalTurn, toolCall:
       CONTROL_TOOLS.has(`agents:${target}`) ||
       isOutboundTool(`mcp__agents__${target}`) ||
       (turn.toolScope !== undefined &&
-        !allowsTool(turn.toolScope, { kind: "mcp", server: "agents", name: target }, plainRecord(toolArgs?.arguments)))
+        !allowsTool(turn.toolScope, { kind: "mcp", server: "agents", name: target }, plainRecord(toolArgs?.arguments) ?? {}))
     ) {
       return false;
     }
