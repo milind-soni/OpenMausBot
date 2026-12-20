@@ -260,7 +260,7 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
  * ones it turned off and that are still off. One the person switches by hand is theirs again. Shown for two or more
  * automations with a switch. */
 function usePauseAll(listed: readonly Automation[], everyAutomation: readonly Automation[], list: string, actions: AutomationActions) {
-  const [pausedByAll, remember] = usePausedByAll(list);
+  const [pausedByAll, remember, latestPaused] = usePausedByAll(list);
   const [toast, showToast] = useUndoToast();
   const latest = useRef({ everyAutomation, actions });
   latest.current = { everyAutomation, actions };
@@ -277,14 +277,21 @@ function usePauseAll(listed: readonly Automation[], everyAutomation: readonly Au
   };
   /** Look across all automations so Undo still finds schedules hidden by a filter change. */
   const resume = async (ids: readonly string[]) => {
-    const off = latest.current.everyAutomation.filter((automation) => !automation.readOnly && !automation.enabled && ids.includes(automation.id) && automationStatus(automation).state !== "done");
-    const resumed = await latest.current.actions.setAllEnabled(off, true);
-    rememberPaused([], [...pausedByAll, ...ids].filter((id) => !resumed.includes(id)));
+    const tracked = new Set(latestPaused().filter((id) => ids.includes(id)));
+    const off = latest.current.everyAutomation.filter((automation) => !automation.enabled && tracked.has(automation.id) && automationStatus(automation).state !== "done");
+    const writable = off.filter((automation) => !automation.readOnly);
+    const resumed = await latest.current.actions.setAllEnabled(writable, true);
+    rememberPaused([], latestPaused().filter((id) => !resumed.includes(id)));
+    if (resumed.length === writable.length && off.length > writable.length) {
+      const skipped = latest.current.everyAutomation.filter((automation) =>
+        !automation.enabled && off.some((item) => item.readOnly && item.id === automation.id));
+      if (skipped.length) latest.current.actions.setError([t("automations.status.paused"), ...skipped.map((item) => item.name)].join(" · "));
+    }
   };
   const pause = async () => {
     const paused = await actions.setAllEnabled(toPause, false);
     if (!paused.length) return;
-    rememberPaused(paused, pausedByAll);
+    rememberPaused(paused, latestPaused());
     showToast({
       text: paused.length === 1 ? t("automations.pausedAll.one") : t("automations.pausedAll.other", { count: paused.length }),
       undo: () => void resume(paused),

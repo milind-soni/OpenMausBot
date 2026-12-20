@@ -354,6 +354,39 @@ describe("the Automations list switch", () => {
       expect(statuses()).toEqual({ "routine-1": "working", "routine-2": "working", "hook-1": "working" });
     });
 
+    it("Undo respects a manual pause even after leaving and returning to the same switch state", async () => {
+      fixture.state.routines = [routine, evening];
+      mountPage();
+      answerWrites();
+      flushSync(() => setAll()!.click());
+      await vi.waitFor(() => expect(setAll()!.textContent).toBe("Resume all"));
+      for (const status of ["working", "paused"]) {
+        await vi.waitFor(() => expect(toggle("Morning summary").disabled).toBe(false));
+        flushSync(() => toggle("Morning summary").click());
+        await vi.waitFor(() => expect(statuses()["routine-1"]).toBe(status));
+      }
+      const before = writes().length;
+      flushSync(() => undo()!.click());
+      await vi.waitFor(() => expect(statuses()["hook-1"]).toBe("working"));
+      expect(statuses()["routine-1"]).toBe("paused");
+      expect(setAll()!.textContent).toBe("Pause all");
+      expect(writes().slice(before)).toHaveLength(2);
+    });
+
+    it("Undo reports the schedule that became read-only and leaves it paused", async () => {
+      fixture.state.routines = [routine, evening];
+      mountPage();
+      answerWrites();
+      flushSync(() => setAll()!.click());
+      await vi.waitFor(() => expect(setAll()!.textContent).toBe("Resume all"));
+      fixture.state.routines = [{ ...routine, enabled: false, readOnly: true }, { ...evening, enabled: false }];
+      flushSync(() => root!.render(createElement(TriggersPage, { onBack: vi.fn(), onOpenRoom: vi.fn() })));
+      flushSync(() => undo()!.click());
+      await vi.waitFor(() => expect(statuses()["hook-1"]).toBe("working"));
+      expect(writes().slice(3)).toHaveLength(2);
+      expect(container.querySelector("[role=alert]")?.textContent).toContain("Morning summary");
+    });
+
     it("resumes only what it paused: one already paused stays off", async () => {
       fixture.state.routines = [routine, { ...evening, enabled: false, nextRunAt: null }];
       mountPage();
