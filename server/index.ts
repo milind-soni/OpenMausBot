@@ -9377,8 +9377,8 @@ type GroupTurnOrchestration = {
   coordination?: { id: string; settle: (outcome: HostTurnResult) => void };
   goalRunId?: string;
 };
-
-const independentChiefResult = (child: HandoffView, parent: HandoffView) => isPrivateChiefResult(child, parent, () => chiefLevel(store.bot(parent.botId)));
+// Restart recovery can report a handoff before the rest of this module initializes.
+function independentChiefResult(child: HandoffView, parent: HandoffView) { return isPrivateChiefResult(child, parent, () => chiefLevel(store.bot(parent.botId))); }
 
 function teammateReportContext(requestId: string, readerBotId?: string): string {
   const node = coordinator.node(requestId);
