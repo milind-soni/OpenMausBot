@@ -808,7 +808,7 @@ describe("what a routine does about what it missed while offline", () => {
     await vi.waitFor(() => expect(onSavedRoutine).toHaveBeenCalled());
     const [path, init] = fixture.api.mock.calls.at(-1) as unknown as [string, { method: string; body: string }];
     expect([path, init.method]).toEqual([`/api/routines/${routine.id}`, "PATCH"]);
-    expect(JSON.parse(init.body)).toMatchObject({ misfire: "skip" });
-    expect(JSON.parse(init.body)).not.toHaveProperty("catchUpMaxMinutes");
+    // The reset is explicit: the server keeps a window the patch leaves out, so switching to Skip has to clear it.
+    expect(JSON.parse(init.body)).toMatchObject({ misfire: "skip", catchUpMaxMinutes: null });
   });
 });

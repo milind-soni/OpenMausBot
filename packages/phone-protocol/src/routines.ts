@@ -362,7 +362,7 @@ export interface RoutineInput {
   /** `null` removes it on updates; omission preserves it. */
   modelSelection?: ModelSelection | null;
   runOnStartup?: boolean;
-  /** Omission preserves it on updates; a routine created without it skips what it missed. */
+  /** Omission preserves it on updates; a routine created without it catches up the newest run it missed, within twelve hours. */
   misfire?: "skip" | "catch_up" | null;
   /** `null` clears it back to twelve hours; omission preserves it. Kept only with `misfire: "catch_up"`. */
   catchUpMaxMinutes?: number | null;

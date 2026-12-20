@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { CATCH_UP_MS, CATCH_UP_STAGGER_MS, CATCH_UP_STAGGER_STEPS, catchUpWindowMs, passedOccurrences, planOccurrence, skipsLateScript, staggered, willCatchUp } from "./routine-catch-up.ts";
+import { CATCH_UP_MS, CATCH_UP_STAGGER_MS, CATCH_UP_STAGGER_STEPS, catchUpWindowMs, passedOccurrences, planOccurrence, runsDueOccurrence, skipsLateScript, staggered, willCatchUp } from "./routine-catch-up.ts";
 import { nextOccurrence, type RoutineSchedule } from "./routine-schedules.ts";
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
@@ -131,8 +131,17 @@ describe("what a routine does about what it missed while offline", () => {
     expect(willCatchUp(due, START + 14 * HOUR)).toBe(false);
     expect(willCatchUp({ ...due, misfire: "skip" }, START + 2 * HOUR)).toBe(false);
     expect(willCatchUp({ ...due, nextRunAt: null }, START + 2 * HOUR)).toBe(false);
+    // What the scheduler runs is the newest occurrence passed, as the plan decides it, not the oldest one still due.
+    expect(runsDueOccurrence(due, START + 2 * HOUR)).toBe(true);
+    expect(runsDueOccurrence(due, START + 14 * HOUR)).toBe(true);
+    expect(runsDueOccurrence({ ...due, catchUpMaxMinutes: 30 }, START + 2 * HOUR + 45 * MINUTE)).toBe(false);
+    expect(runsDueOccurrence({ ...due, misfire: "skip" }, START + 2 * HOUR)).toBe(false);
+    expect(runsDueOccurrence({ ...due, misfire: "skip" }, START + HOUR + 90_000)).toBe(true);
+    expect(runsDueOccurrence({ ...due, misfire: "skip" }, START + 2 * HOUR, true)).toBe(true);
+    expect(runsDueOccurrence({ ...due, nextRunAt: null }, START + 2 * HOUR)).toBe(false);
     expect(skipsLateScript({ ...due, script: { code: "x" } }, START + 2 * HOUR)).toBe(false);
     expect(skipsLateScript({ ...due, script: { code: "x" }, misfire: "skip" }, START + 2 * HOUR)).toBe(true);
+    expect(skipsLateScript({ ...due, script: { code: "x" }, misfire: "skip" }, START + 2 * HOUR, true)).toBe(false);
     expect(skipsLateScript({ ...due, misfire: "skip" }, START + 2 * HOUR)).toBe(false);
   });
 });

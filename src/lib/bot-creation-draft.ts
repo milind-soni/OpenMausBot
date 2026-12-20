@@ -14,6 +14,8 @@ const routineTemplate = (routine: Routine): BotRoutineTemplate => ({
   enabled: routine.enabled, runOn: routine.runOn, durationMinutes: routine.durationMinutes,
   timeoutMinutes: routine.timeoutMinutes, overlap: routine.overlap,
   attachments: routine.attachments,
+  ...(routine.misfire ? { misfire: routine.misfire } : {}),
+  ...(routine.misfire === "catch_up" && routine.catchUpMaxMinutes ? { catchUpMaxMinutes: routine.catchUpMaxMinutes } : {}),
 });
 
 export class BotCreationDraft {

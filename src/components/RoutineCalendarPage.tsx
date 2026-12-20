@@ -485,7 +485,7 @@ export function EventEditor({
           schedule: nextSchedule,
           durationMinutes,
           timeoutMinutes,
-          overlap, ...(existingRoutine?.checks ? { accounts: Object.keys(checkAccounts).length ? checkAccounts : null } : {}), misfire, ...(misfire === "catch_up" && catchUpMaxMinutes ? { catchUpMaxMinutes } : {}),
+          overlap, ...(existingRoutine?.checks ? { accounts: Object.keys(checkAccounts).length ? checkAccounts : null } : {}), misfire, ...(misfire === "catch_up" && catchUpMaxMinutes ? { catchUpMaxMinutes } : existingRoutine ? { catchUpMaxMinutes: null } : {}),
           continuity: routineTarget === "bot" && recurrence !== "none" && continuity,
           sameConversation: showSameConversation ? sameConversation
             : !allowsSameConversation && existingRoutine?.sameConversation ? false : undefined,
