@@ -1,0 +1,309 @@
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import type { ProviderInstance } from "../../contracts.ts";
+import type { SessionSlashCommand } from "../../../shared/runtime-events.ts";
+import { removeTempDir } from "../../testing/cleanup.ts";
+import { recordEvents, type EventRecorder } from "../../testing/events.ts";
+import { createAcpDriver, type AcpSupport } from "./core.ts";
+import { parseAvailableCommandsUpdate, receiveAvailableCommands, sameSessionCommands } from "./session-commands.ts";
+
+const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "testing", "fake-acp-cli.ts");
+
+const TEST_SUPPORT: AcpSupport = {
+  driverKind: "sessionCommandsTest",
+  displayName: "Session Commands Test",
+  models: { default: "m-one", options: [{ id: "m-one", label: "One" }] },
+  defaultCli: "fake-session-commands",
+  nativeSource: "test.acp",
+  loginNote: "never reached",
+  spawnArgs: () => [],
+  pickAuthMethod: () => null,
+  authFailure: "continue",
+  isAuthenticated: () => true,
+};
+
+const TestDriver = createAcpDriver(TEST_SUPPORT);
+const ResumeTestDriver = createAcpDriver({
+  ...TEST_SUPPORT,
+  driverKind: "sessionCommandsResumeTest",
+  resumeMethod: "resume",
+});
+
+describe("parseAvailableCommandsUpdate", () => {
+  it("returns null for unrelated or malformed updates", () => {
+    expect(parseAvailableCommandsUpdate(null)).toBeNull();
+    expect(parseAvailableCommandsUpdate({ sessionUpdate: "agent_message_chunk" })).toBeNull();
+    expect(parseAvailableCommandsUpdate({ sessionUpdate: "available_commands_update", availableCommands: "bad" })).toBeNull();
+  });
+
+  it("parses ACP v1 and v2 input hints, null inputs, and strips a single accidental leading slash", () => {
+    const parsed = parseAvailableCommandsUpdate({
+      sessionUpdate: "available_commands_update",
+      availableCommands: [
+        { name: "/plan", description: "  Plan a task \n step by step ", input: { hint: "goal" } },
+        { name: "run-workflow", description: "Run workflow", input: { type: "text", hint: " <script> " } },
+        { name: "boost", description: "Deep mode", input: null },
+        { name: "grill-me", description: "Interview", input: { type: "unknown", hint: "ignored" } },
+        { name: "usage" },
+      ],
+    });
+    expect(parsed).toEqual([
+      { name: "plan", description: "Plan a task step by step", input: { hint: "goal" } },
+      { name: "run-workflow", description: "Run workflow", input: { hint: "<script>" } },
+      { name: "boost", description: "Deep mode" },
+      { name: "grill-me", description: "Interview" },
+      { name: "usage", description: "" },
+    ]);
+  });
+
+  it("rejects empty, double-slash, whitespace, control-char, $-prefixed, and >128-char names", () => {
+    const parsed = parseAvailableCommandsUpdate({
+      sessionUpdate: "available_commands_update",
+      availableCommands: [
+        { name: "", description: "empty" },
+        { name: "/", description: "slash only" },
+        { name: "//double", description: "double slash" },
+        { name: "has space", description: "space" },
+        { name: "tab\there", description: "tab" },
+        { name: "ctrl\x07char", description: "ctrl" },
+        { name: "$variable", description: "dollar" },
+        { name: "a".repeat(129), description: "too long" },
+        { name: "a".repeat(128), description: "exact max" },
+        { name: "ok_cmd:1", description: "valid" },
+      ],
+    });
+    expect(parsed).toEqual([
+      { name: "a".repeat(128), description: "exact max" },
+      { name: "ok_cmd:1", description: "valid" },
+    ]);
+  });
+
+  it("bounds description (<=512), hint (<=256), list length (<=256), and dedupes case-insensitively first-wins", () => {
+    const raw = [
+      { name: "Plan", description: "D".repeat(600), input: { hint: "H".repeat(300) } },
+      { name: "plan", description: "duplicate lower" },
+      { name: "PLAN", description: "duplicate upper" },
+      ...Array.from({ length: 300 }, (_, i) => ({ name: `cmd-${i}`, description: `desc ${i}` })),
+    ];
+    const parsed = parseAvailableCommandsUpdate({
+      sessionUpdate: "available_commands_update",
+      availableCommands: raw,
+    })!;
+    expect(parsed).toHaveLength(256);
+    expect(parsed[0]).toEqual({
+      name: "Plan",
+      description: "D".repeat(512),
+      input: { hint: "H".repeat(256) },
+    });
+    expect(parsed.some((c) => c.name === "plan" || c.name === "PLAN")).toBe(false);
+  });
+});
+
+describe("receiveAvailableCommands", () => {
+  it("guards mismatched sessionId when session.sessionId is set, allows before sessionId is known", () => {
+    const emitted: SessionSlashCommand[][] = [];
+    const session: { sessionId: string | null; commands?: ReadonlySet<string>; availableCommands?: readonly SessionSlashCommand[] } = {
+      sessionId: null,
+    };
+    const update = {
+      sessionUpdate: "available_commands_update",
+      availableCommands: [{ name: "boost", description: "Deep thinking" }],
+    };
+    expect(receiveAvailableCommands(session, "s-1", update, (cmds) => emitted.push(cmds))).toBe(true);
+    expect(emitted).toHaveLength(1);
+    expect(session.commands?.has("boost")).toBe(true);
+
+    session.sessionId = "s-1";
+    const otherUpdate = {
+      sessionUpdate: "available_commands_update",
+      availableCommands: [{ name: "other", description: "Wrong session" }],
+    };
+    expect(receiveAvailableCommands(session, "s-2", otherUpdate, (cmds) => emitted.push(cmds))).toBe(false);
+    expect(emitted).toHaveLength(1);
+    expect(session.commands?.has("boost")).toBe(true);
+    expect(session.commands?.has("other")).toBe(false);
+  });
+
+  it("emits only when normalized list changes and supports empty clear", () => {
+    const emitted: SessionSlashCommand[][] = [];
+    const session: { sessionId: string | null; commands?: ReadonlySet<string>; availableCommands?: readonly SessionSlashCommand[] } = {
+      sessionId: "s-1",
+    };
+    const update = {
+      sessionUpdate: "available_commands_update",
+      availableCommands: [{ name: "steer", description: "Steer turn" }],
+    };
+    receiveAvailableCommands(session, "s-1", update, (cmds) => emitted.push(cmds));
+    receiveAvailableCommands(session, "s-1", update, (cmds) => emitted.push(cmds));
+    expect(emitted).toHaveLength(1);
+    expect(sameSessionCommands(session.availableCommands, [{ name: "steer", description: "Steer turn" }])).toBe(true);
+
+    const clear = { sessionUpdate: "available_commands_update", availableCommands: [] };
+    receiveAvailableCommands(session, "s-1", clear, (cmds) => emitted.push(cmds));
+    receiveAvailableCommands(session, "s-1", clear, (cmds) => emitted.push(cmds));
+    expect(emitted).toEqual([[{ name: "steer", description: "Steer turn" }], []]);
+    expect(session.commands?.size).toBe(0);
+  });
+});
+
+describe("ACP driver session.commands over fake-acp-cli", () => {
+  let scratch: string;
+  let instance: ProviderInstance;
+  let recorder: EventRecorder;
+
+  const savedEnv = new Map<string, string | undefined>();
+  const setEnv = (key: string, value: string | undefined) => {
+    if (!savedEnv.has(key)) savedEnv.set(key, process.env[key]);
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  };
+
+  beforeEach(() => {
+    scratch = mkdtempSync(join(tmpdir(), "omb-acp-cmds-"));
+  });
+
+  afterEach(async () => {
+    await instance?.dispose();
+    for (const [k, v] of savedEnv) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    savedEnv.clear();
+    removeTempDir(scratch);
+  });
+
+  async function create(driver = TestDriver) {
+    instance = await driver.create({
+      instanceId: "acp-cmds-test",
+      displayName: "Session Commands Test",
+      environment: {},
+      enabled: true,
+      config: { cli: FAKE_CLI, fullAuto: false },
+    });
+    recorder = recordEvents(instance.adapter);
+  }
+
+  it("emits session.commands on session/new (preserving across session.started) and clears on sessionReset", async () => {
+    setEnv("FAKE_ACP_AVAILABLE_COMMANDS", JSON.stringify([
+      { name: "boost", description: "Deep reasoning", input: { type: "text", hint: "task" } },
+      { name: "/run-workflow", description: "Run workflow", input: { hint: "script" } },
+    ]));
+    await create();
+
+    const first = await instance.adapter.sendTurn({ threadId: "t-cmds", text: "hello" });
+    await recorder.until((e) => e.type === "turn.completed" && e.turnId === first.turnId);
+
+    const cmdEvents = recorder.events.filter((e) => e.type === "session.commands");
+    expect(cmdEvents).toHaveLength(1);
+    expect(cmdEvents[0]).toMatchObject({
+      type: "session.commands",
+      threadId: "t-cmds",
+      commands: [
+        { name: "boost", description: "Deep reasoning", input: { hint: "task" } },
+        { name: "run-workflow", description: "Run workflow", input: { hint: "script" } },
+      ],
+    });
+    const startedIdx = recorder.events.findIndex((e) => e.type === "session.started");
+    expect(startedIdx).toBeGreaterThan(-1);
+
+    // Reset with empty commands clears previous commands.
+    setEnv("FAKE_ACP_AVAILABLE_COMMANDS", JSON.stringify([]));
+    const second = await instance.adapter.sendTurn({ threadId: "t-cmds", text: "fresh", sessionReset: true });
+    await recorder.until((e) => e.type === "turn.completed" && e.turnId === second.turnId);
+
+    const allCmdEvents = recorder.events.filter((e) => e.type === "session.commands");
+    expect(allCmdEvents.at(-1)).toMatchObject({ type: "session.commands", threadId: "t-cmds", commands: [] });
+  });
+
+  it("emits session.commands on session/load and skips _meta.isReplay updates", async () => {
+    const rpcFile = join(scratch, "rpc-load.json");
+    const updatesFile = join(scratch, "updates.json");
+    writeFileSync(updatesFile, JSON.stringify([
+      {
+        _meta: { isReplay: true },
+        update: {
+          sessionUpdate: "available_commands_update",
+          availableCommands: [{ name: "replayed-stale", description: "Should be ignored" }],
+        },
+      },
+    ]));
+    setEnv("FAKE_ACP_AGENT_NAME", "test-agent");
+    setEnv("FAKE_ACP_RPC_DUMP", rpcFile);
+    setEnv("FAKE_ACP_UPDATES_FILE", updatesFile);
+    setEnv("FAKE_ACP_AVAILABLE_COMMANDS", JSON.stringify([
+      { name: "teamwork", description: "Multi-agent run" },
+    ]));
+    await create();
+
+    const loaded = await instance.adapter.sendTurn({
+      threadId: "t-load",
+      text: "continue",
+      resumeCursor: "existing-session",
+    });
+    await recorder.until((e) => e.type === "turn.completed" && e.turnId === loaded.turnId);
+
+    const rpcs = JSON.parse(readFileSync(rpcFile, "utf8")) as string[];
+    expect(rpcs).toContain("session/load");
+    const cmdEvents = recorder.events.filter((e) => e.type === "session.commands");
+    expect(cmdEvents).toContainEqual(
+      expect.objectContaining({
+        type: "session.commands",
+        threadId: "t-load",
+        commands: [{ name: "teamwork", description: "Multi-agent run" }],
+      }),
+    );
+    expect(cmdEvents.some((e) => e.type === "session.commands" && e.commands.some((c) => c.name === "replayed-stale"))).toBe(false);
+  });
+
+  it("emits session.commands on session/resume", async () => {
+    const rpcFile = join(scratch, "rpc-resume.json");
+    setEnv("FAKE_ACP_AGENT_NAME", "test-agent");
+    setEnv("FAKE_ACP_RPC_DUMP", rpcFile);
+    setEnv("FAKE_ACP_AVAILABLE_COMMANDS", JSON.stringify([
+      { name: "grill-me", description: "Interactive design interview", input: { type: "text", hint: "topic" } },
+    ]));
+    await create(ResumeTestDriver);
+
+    const resumed = await instance.adapter.sendTurn({
+      threadId: "t-resume",
+      text: "continue",
+      resumeCursor: "existing-session",
+    });
+    await recorder.until((e) => e.type === "turn.completed" && e.turnId === resumed.turnId);
+
+    const rpcs = JSON.parse(readFileSync(rpcFile, "utf8")) as string[];
+    expect(rpcs).toContain("session/resume");
+    expect(recorder.events.filter((e) => e.type === "session.commands")).toContainEqual(
+      expect.objectContaining({
+        type: "session.commands",
+        threadId: "t-resume",
+        commands: [{ name: "grill-me", description: "Interactive design interview", input: { hint: "topic" } }],
+      }),
+    );
+  });
+
+  it("preserves hermes-steer command advertisement when FAKE_ACP_AVAILABLE_COMMANDS is unset", async () => {
+    setEnv("FAKE_ACP_MODE", "hermes-steer");
+    setEnv("FAKE_ACP_HERMES_COMMANDS", "help,steer,queue");
+    await create();
+
+    const turn = await instance.adapter.sendTurn({ threadId: "t-hermes", text: "hi" });
+    await recorder.until((e) => e.type === "turn.completed" && e.turnId === turn.turnId);
+
+    expect(recorder.events.filter((e) => e.type === "session.commands")).toContainEqual(
+      expect.objectContaining({
+        type: "session.commands",
+        threadId: "t-hermes",
+        commands: [
+          { name: "help", description: "help" },
+          { name: "steer", description: "steer" },
+          { name: "queue", description: "queue" },
+        ],
+      }),
+    );
+  });
+});

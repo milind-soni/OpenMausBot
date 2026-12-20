@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { activeLocale, loadLocale, setLocale, t } from "./i18n";
 import {
+  assembleComposerSlashCommands,
   composerSlashTrigger,
   goalTextFromComposer,
   scheduleTextFromComposer,
   replaceComposerSlashTrigger,
+  sessionSlashCommands,
   skillSlashCommands,
   slashCommandMatches,
   newThreadPrompt,
@@ -195,5 +197,158 @@ describe("sharedSlashSkills", () => {
     expect(sharedSlashSkills([[standup, release, notes], [notes, { ...standup, description: "Other text." }], [standup, notes]])).toEqual([standup, notes]);
     expect(sharedSlashSkills([[standup], []])).toEqual([]);
     expect(sharedSlashSkills([])).toEqual([]);
+  });
+});
+
+describe("session slash commands and collision handling", () => {
+  const ANTIGRAVITY_COMMANDS = [
+    { name: "goal", description: "Single-turn goal" },
+    { name: "boost", description: "Deep reasoning mode", input: { hint: "task" } },
+    { name: "swarm", description: "Shared-board swarm" },
+    { name: "burst", description: "Legacy burst alias" },
+    { name: "teamwork", description: "Multi-agent teamwork", input: { hint: "goal" } },
+    { name: "run-workflow", description: "Run a workflow script", input: { hint: "script" } },
+    { name: "plan", description: "Plan before coding" },
+    { name: "grill-me", description: "Interactive design interview" },
+    { name: "compact", description: "Compact context" },
+    { name: "new", description: "New conversation" },
+    { name: "schedule", description: "Schedule a task" },
+    { name: "browser", description: "Browse the web" },
+    { name: "learn", description: "Persist a learned rule" },
+    { name: "usage", description: "Show usage summary" },
+    { name: "byb", description: "Collides with /btw alias" },
+    { name: "openmausbot-agy", description: "Staged enabled skill echoed by agent" },
+  ];
+
+  it("deduplicates active built-ins, aliases, burst, /new, and enabled skills in 1:1 chats while surfacing non-colliding AI commands", () => {
+    const rows = assembleComposerSlashCommands({
+      query: "",
+      atStart: true,
+      inGroup: false,
+      isDm: false,
+      supportsAgents: true,
+      canFork: true,
+      canSide: true,
+      canRefine: true,
+      threadCommands: [
+        { kind: "command", id: "new", label: "/new", description: "Start a new conversation" },
+        { kind: "command", id: "archive", label: "/archive", description: "Archive" },
+        { kind: "command", id: "delete", label: "/delete", description: "Delete" },
+        { kind: "command", id: "compact", label: "/compact", description: "Compact" },
+        { kind: "command", id: "context", label: "/context", description: "Context" },
+      ],
+      skills: [{ name: "openmausbot-agy", description: "Staged skill" }],
+      sessionCommands: ANTIGRAVITY_COMMANDS,
+    });
+
+    const sessionIds = rows.filter((row) => row.kind === "session").map((row) => row.id);
+    expect(sessionIds).toEqual([
+      "boost",
+      "teamwork",
+      "run-workflow",
+      "plan",
+      "grill-me",
+      "schedule",
+      "browser",
+      "learn",
+      "usage",
+    ]);
+    expect(rows.filter((row) => row.kind === "skill").map((row) => row.id)).toEqual(["openmausbot-agy"]);
+  });
+
+  it("hides session commands in multi-bot rooms and mid-message", () => {
+    const inRoom = assembleComposerSlashCommands({
+      query: "",
+      atStart: true,
+      inGroup: true,
+      isDm: false,
+      supportsAgents: true,
+      canFork: false,
+      canSide: true,
+      canRefine: false,
+      threadCommands: [],
+      skills: [],
+      sessionCommands: ANTIGRAVITY_COMMANDS,
+    });
+    expect(inRoom.some((row) => row.kind === "session")).toBe(false);
+
+    const midMessage = assembleComposerSlashCommands({
+      query: "boost",
+      atStart: false,
+      inGroup: false,
+      isDm: false,
+      supportsAgents: true,
+      canFork: false,
+      canSide: true,
+      canRefine: false,
+      threadCommands: [],
+      skills: [],
+      sessionCommands: ANTIGRAVITY_COMMANDS,
+    });
+    expect(midMessage.some((row) => row.kind === "session")).toBe(false);
+  });
+
+  it("supports hyphen-word prefix search and keeps sections contiguous on exact matches", () => {
+    const workflow = assembleComposerSlashCommands({
+      query: "workflow",
+      atStart: true,
+      inGroup: false,
+      isDm: false,
+      supportsAgents: false,
+      canFork: false,
+      canSide: false,
+      canRefine: false,
+      threadCommands: [],
+      skills: [],
+      sessionCommands: ANTIGRAVITY_COMMANDS,
+    });
+    expect(workflow.map((row) => row.label)).toEqual(["/run-workflow"]);
+
+    const me = assembleComposerSlashCommands({
+      query: "me",
+      atStart: true,
+      inGroup: false,
+      isDm: false,
+      supportsAgents: false,
+      canFork: false,
+      canSide: false,
+      canRefine: false,
+      threadCommands: [],
+      skills: [],
+      sessionCommands: ANTIGRAVITY_COMMANDS,
+    });
+    expect(me.filter((row) => row.kind === "session").map((row) => row.label)).toEqual(["/grill-me"]);
+
+    // Exact match within a section must not split or repeat section kinds.
+    const sections = assembleComposerSlashCommands({
+      query: "plan",
+      atStart: true,
+      inGroup: false,
+      isDm: false,
+      supportsAgents: false,
+      canFork: false,
+      canSide: false,
+      canRefine: false,
+      threadCommands: [],
+      skills: [{ name: "plan-review", description: "Review a plan" }],
+      sessionCommands: [
+        { name: "plan-draft", description: "Draft plan" },
+        { name: "plan", description: "Plan steps" },
+      ],
+    });
+    const kinds = sections.map((row) => row.kind);
+    const transitions = kinds.filter((kind, i) => i === 0 || kinds[i - 1] !== kind);
+    expect(new Set(transitions).size).toBe(transitions.length);
+    expect(sections.filter((row) => row.kind === "session").map((row) => row.id)).toEqual(["plan", "plan-draft"]);
+  });
+
+  it("maps input hints onto session slash command entries", () => {
+    expect(sessionSlashCommands([
+      { name: "boost", description: "Deep mode", input: { hint: "task" } },
+      { name: "usage", description: "Usage" },
+    ])).toEqual([
+      { kind: "session", id: "boost", label: "/boost", description: "Deep mode", hint: "task" },
+      { kind: "session", id: "usage", label: "/usage", description: "Usage" },
+    ]);
   });
 });

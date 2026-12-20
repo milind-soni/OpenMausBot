@@ -42,6 +42,7 @@ vi.mock("@/state/api", async (importOriginal) => {
 
 import { Composer } from "./Composer";
 import { currentSideQuestion, resetSideQuestion } from "@/state/side-question";
+import { noteSessionCommandsEvent, resetSessionCommands } from "@/state/session-commands";
 
 const bot: Bot = {
   id: "slash-bot", threadId: "slash-thread", name: "Atlas", title: "", description: "",
@@ -72,6 +73,7 @@ describe("the / menu in the composer", () => {
 
   afterEach(() => {
     resetSideQuestion();
+    resetSessionCommands();
     sideApi.mockReset();
     flushSync(() => root.unmount());
     container.remove();
@@ -591,5 +593,130 @@ describe("the / menu in the composer", () => {
     expect(options()).toEqual([]);
     fill("see https://x.test/");
     expect(options()).toEqual([]);
+  });
+
+  it("shows AI session commands in their own section, deduplicates collisions, renders hints, and inserts without auto-submitting", () => {
+    flushSync(() => {
+      noteSessionCommandsEvent({
+        eventId: "e-cmd",
+        provider: "antigravity",
+        providerInstanceId: ENGINE,
+        threadId: bot.threadId,
+        createdAt: "2026-12-19T21:00:00.000Z",
+        type: "session.commands",
+        commands: [
+          { name: "goal", description: "Collides with built-in" },
+          { name: "standup", description: "Collides with enabled skill" },
+          { name: "boost", description: "Deep reasoning mode", input: { hint: "task" } },
+          { name: "run-workflow", description: "Run a workflow", input: { hint: "script" } },
+        ],
+      });
+      // session.started arriving after session.commands must never clear them.
+      noteSessionCommandsEvent({
+        eventId: "e-start",
+        provider: "antigravity",
+        providerInstanceId: ENGINE,
+        threadId: bot.threadId,
+        createdAt: "2026-12-19T21:00:01.000Z",
+        type: "session.started",
+        sessionId: "s-1",
+      });
+    });
+
+    fill("/");
+    const sections = [...document.body.querySelectorAll<HTMLElement>("[data-command-section]")].map((el) => el.textContent);
+    expect(sections).toEqual(["Commands", "Skills", "Claude"]);
+    expect(labels()).toContain("/boost");
+    expect(labels()).toContain("/run-workflow");
+    // Collisions with built-in /goal and skill /standup appear only once.
+    expect(labels().filter((label) => label === "/goal")).toHaveLength(1);
+    expect(labels().filter((label) => label === "/standup")).toHaveLength(1);
+
+    const boostRow = options().find((el) => el.querySelector(".truncate")?.textContent === "/boost")!;
+    expect(boostRow.textContent).toContain("task");
+    expect(boostRow.textContent).toContain("Deep reasoning mode");
+
+    // Keyboard ArrowDown walks across Commands -> Skills -> AI commands cleanly.
+    const navInput = fill("/");
+    const total = options().length;
+    for (let i = 0; i < total - 1; i++) press(navInput, "ArrowDown");
+    expect(options().at(-1)?.getAttribute("aria-selected")).toBe("true");
+    expect(options().at(-1)?.querySelector(".truncate")?.textContent).toBe("/run-workflow");
+
+    // Hyphen search matches /run-workflow and picks it cleanly without auto-submitting.
+    const input = fill("/workflow");
+    expect(labels()).toEqual(["/run-workflow"]);
+    press(input, "Enter");
+    expect(input.value).toBe("/run-workflow ");
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it("clears AI session commands on engine switch, session.exited, and hides them in multi-bot rooms", () => {
+    flushSync(() => {
+      noteSessionCommandsEvent({
+        eventId: "e-cmd",
+        provider: "antigravity",
+        providerInstanceId: ENGINE,
+        threadId: bot.threadId,
+        createdAt: "2026-12-19T21:00:00.000Z",
+        type: "session.commands",
+        commands: [{ name: "boost", description: "Deep reasoning" }],
+      });
+    });
+
+    fill("/boost");
+    expect(labels()).toEqual(["/boost"]);
+
+    // Switching bot to another engine clears stale commands immediately.
+    const switchedBot: Bot = { ...bot, modelSelection: { instanceId: "other-engine", model: "other" } };
+    flushSync(() => root.render(createElement(Composer, { bot: switchedBot })));
+    fill("/boost");
+    expect(labels()).toEqual([]);
+
+    // Switching back restores them until session.exited clears them.
+    flushSync(() => root.render(createElement(Composer, { bot })));
+    fill("/boost");
+    expect(labels()).toEqual(["/boost"]);
+
+    flushSync(() => {
+      noteSessionCommandsEvent({
+        eventId: "e-exit",
+        provider: "antigravity",
+        providerInstanceId: ENGINE,
+        threadId: bot.threadId,
+        createdAt: "2026-12-19T21:00:02.000Z",
+        type: "session.exited",
+        reason: "idle",
+      });
+    });
+    fill("/boost");
+    expect(labels()).toEqual([]);
+
+    // Multi-bot rooms never surface session commands.
+    const room: Group = {
+      id: "room-1",
+      name: "Team",
+      threadId: bot.threadId,
+      memberIds: [bot.id],
+      messages: [],
+      defaultResponder: { kind: "member", botId: bot.id },
+      bulletin: "",
+      unread: false,
+      createdAt: 1,
+    };
+    flushSync(() => {
+      noteSessionCommandsEvent({
+        eventId: "e-cmd-2",
+        provider: "antigravity",
+        providerInstanceId: ENGINE,
+        threadId: room.threadId,
+        createdAt: "2026-12-19T21:00:03.000Z",
+        type: "session.commands",
+        commands: [{ name: "boost", description: "Deep reasoning" }],
+      });
+      root.render(createElement(Composer, { group: room, members: [bot] }));
+    });
+    fill("/boost", 6, `group:${room.id}:${room.threadId}`);
+    expect(labels()).toEqual([]);
   });
 });

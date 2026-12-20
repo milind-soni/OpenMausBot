@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { SKILL_FILE_MAX_BYTES } from "../../shared/skill-md.ts";
+import type { SessionSlashCommand } from "../../shared/runtime-events.ts";
 import type { SkillsLibrarySkillUsageWire } from "../../shared/skill-usage.ts";
 import type { AppConfig } from "../config.ts";
 import { purgeImportedSkill, readImportedSkills, removeImportedSkillForBot, setImportedSkillEnabled } from "../imported-skills.ts";
@@ -42,6 +43,7 @@ export interface BotSkillsRouteDeps {
   readBotSkillFile(bot: BotRecord, name: string): string | null;
   toggleWorkspaceSkill(bot: BotRecord, name: string, enabled: boolean): SkillListing | null;
   stagedSkillListing(staged: StagedSkillWrite): Omit<StagedSkillWrite, "files" | "baseSha256" | "baseAppliedStageId">;
+  sessionCommands?(botId: string, threadId: string): SessionSlashCommand[];
   team: boolean;
 }
 
@@ -75,9 +77,11 @@ export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
       if (!bot) return json(res, 404, { error: "no such bot" });
       // The thread names a folder on disk: only one of this bot's own threads may pick it.
       const asked = url.searchParams.get("threadId");
+      const ownsThread = Boolean(asked && (asked === bot.threadId || store.taskByThread(bot.id, asked)));
       const threadId = asked && store.taskByThread(bot.id, asked) ? asked : bot.threadId;
       const orphans: OrphanSkillSummary[] = listBotOrphanSkillDirs(bot.id)
         .map(({ name, hasSkillMd, fileCount, unsafe }) => ({ name, hasSkillMd, fileCount, unsafe }));
+      const sessionCommands = ownsThread && deps.sessionCommands ? deps.sessionCommands(bot.id, asked!) : undefined;
       if (skillsLibraryEnabled(cfg)) {
         const { skills, library } = listBotSkillsWithOrigin(bot, bot.assignedSkills);
         const names = new Set(skills.map((skill) => skill.name));
@@ -87,6 +91,7 @@ export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
           assignedSkills: store.bot(m[1])!.assignedSkills,
           staged: listStagedSkillWrites(m[1]).map(stagedSkillListing),
           ...(orphans.length ? { orphans } : {}),
+          ...(sessionCommands ? { sessionCommands } : {}),
         });
       }
       const skills = listBotSkills(bot, threadId);
@@ -96,6 +101,7 @@ export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
         skills: [...withAllBotsOffer(bot, auth, skills), ...burgers],
         staged: listStagedSkillWrites(m[1]).map(stagedSkillListing),
         ...(orphans.length ? { orphans } : {}),
+        ...(sessionCommands ? { sessionCommands } : {}),
       });
     }
     if (m && method === "POST") {

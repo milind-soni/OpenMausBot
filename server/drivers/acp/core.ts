@@ -29,7 +29,7 @@ import { formatQuietLimit, lastSeenPhrase, LIMIT_WORDS, promptIdleTimeoutMs, typ
 import { acpMissingSession, retryTransient, transientEntityNotFoundBackoff } from "./rpc-error.ts"; import { busyOf } from "../../harness/probe-hold.ts"; import { sessionNewRetried } from "./busy-start.ts";
 import { readSessionReport } from "./session-reports.ts";
 import { promptTokenUsage } from "./prompt-usage.ts";
-import { advertisedCommands, deliverAcpImageSteer, turnAnswers, turnSteering, type AcpSteerSupport } from "./steer.ts";
+import { deliverAcpImageSteer, turnAnswers, turnSteering, type AcpSteerSupport } from "./steer.ts"; import { receiveAvailableCommands } from "./session-commands.ts";
 import { pickSessionModel, receiveConfigOptionUpdate, SessionModelControls, type AcpModelSelection } from "./session-model-controls.ts";
 import { currentModeUpdateId, readSessionModes, withSessionMode, type AcpSessionModes } from "./session-modes.ts";
 import { probeAcpVersion } from "./version-probe.ts"; import { engineHomes } from "../../engine-homes/engine-homes.ts"; import { apiKeyAccount } from "./api-key-account.ts";
@@ -468,11 +468,11 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
       };
 
       const nativeLogMessage = (msg: any): unknown => acpNativeLogMessage(msg, support.sanitizeToolPayload === true);
-      const base = (threadId: string, turnId: string) => ({
+      const base = (threadId: string, turnId?: string) => ({
         eventId: newEventId(),
         provider: DRIVER_KIND,
         threadId,
-        turnId,
+        ...(turnId !== undefined ? { turnId } : {}),
         createdAt: new Date().toISOString(),
       });
 
@@ -681,7 +681,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           if (msg.method !== "session/update") { const message = session.current && support.chatNotice?.(msg); if (message) emit({ ...base(threadId, session.current!.turnId), type: "runtime.notice", message }); return; }
           const p = msg.params ?? {};
           if (p._meta?.isReplay === true) return;
-          session.commands = advertisedCommands(p.update) ?? session.commands;
+          receiveAvailableCommands(session, p.sessionId, p.update, (commands) => emit({ ...base(threadId, session.current?.turnId), type: "session.commands", commands }));
           const updatedModeId = currentModeUpdateId(p.update); if (updatedModeId && (!p.sessionId || p.sessionId === session.sessionId)) { session.modeVersion += 1; session.appliedConfig.clear(); session.sessionConfigResult = { ...withSessionMode(session.sessionConfigResult, updatedModeId), notifiedModeId: updatedModeId }; return; }
           const current = session.current;
           if (p.update?.sessionUpdate === "config_option_update" && (support.modelVariants || (!current && support.selectModel))) {
@@ -931,7 +931,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
 
         if (turn.sessionReset) {
           closeSession(threadId, "reset");
-          sessionAllows.delete(threadId);
+          sessionAllows.delete(threadId); emit({ ...base(threadId, turnId), type: "session.commands", commands: [] });
         }
         const pooled = sessions.get(threadId);
         let session: AcpSession;

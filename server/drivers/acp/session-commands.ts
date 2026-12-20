@@ -1,0 +1,114 @@
+import type { SessionSlashCommand } from "../../../shared/runtime-events.ts";
+
+const MAX_COMMANDS = 256;
+const MAX_NAME_LEN = 128;
+const MAX_DESCRIPTION_LEN = 512;
+const MAX_HINT_LEN = 256;
+
+function hasControlOrWhitespace(text: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code <= 0x20 || code === 0x7f) return true;
+  }
+  return /\s/.test(text);
+}
+
+function cleanText(text: string, maxLen: number): string {
+  let out = "";
+  let pendingSpace = false;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    const ch = text[i]!;
+    if (code <= 0x20 || code === 0x7f || /\s/.test(ch)) {
+      if (out.length > 0) pendingSpace = true;
+      continue;
+    }
+    if (pendingSpace) {
+      if (out.length >= maxLen) break;
+      out += " ";
+      pendingSpace = false;
+    }
+    if (out.length >= maxLen) break;
+    out += ch;
+  }
+  return out;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function normalizeHint(rawInput: unknown): { hint: string } | undefined {
+  if (!isRecord(rawInput)) return undefined;
+  // ACP v1 sends `{ hint }`; ACP v2 sends `{ type: "text", hint }`.
+  if (rawInput.type !== undefined && rawInput.type !== "text") return undefined;
+  if (typeof rawInput.hint !== "string") return undefined;
+  const hint = cleanText(rawInput.hint, MAX_HINT_LEN);
+  return hint ? { hint } : undefined;
+}
+
+export function parseAvailableCommandsUpdate(update: unknown): SessionSlashCommand[] | null {
+  if (!isRecord(update) || update.sessionUpdate !== "available_commands_update" || !Array.isArray(update.availableCommands)) {
+    return null;
+  }
+  const seen = new Set<string>();
+  const result: SessionSlashCommand[] = [];
+  for (const item of update.availableCommands) {
+    if (result.length >= MAX_COMMANDS) break;
+    if (!isRecord(item) || typeof item.name !== "string") continue;
+    const stripped = item.name.startsWith("/") ? item.name.slice(1) : item.name;
+    if (
+      !stripped ||
+      stripped.length > MAX_NAME_LEN ||
+      stripped.startsWith("/") ||
+      stripped.startsWith("$") ||
+      hasControlOrWhitespace(stripped)
+    ) continue;
+    const key = stripped.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const description = typeof item.description === "string" ? cleanText(item.description, MAX_DESCRIPTION_LEN) : "";
+    const input = normalizeHint(item.input);
+    result.push(input ? { name: stripped, description, input } : { name: stripped, description });
+  }
+  return result;
+}
+
+export function sameSessionCommands(
+  a: readonly SessionSlashCommand[] | undefined,
+  b: readonly SessionSlashCommand[],
+): boolean {
+  if (!a || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const left = a[i]!;
+    const right = b[i]!;
+    if (left.name !== right.name || left.description !== right.description || left.input?.hint !== right.input?.hint) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export interface AcpCommandSessionState {
+  sessionId: string | null;
+  commands?: ReadonlySet<string>;
+  availableCommands?: readonly SessionSlashCommand[];
+}
+
+export function receiveAvailableCommands(
+  session: AcpCommandSessionState,
+  updateSessionId: unknown,
+  update: unknown,
+  emit: (commands: SessionSlashCommand[]) => void,
+): boolean {
+  const parsed = parseAvailableCommandsUpdate(update);
+  if (parsed === null) return false;
+  if (typeof updateSessionId === "string" && updateSessionId && session.sessionId && updateSessionId !== session.sessionId) {
+    return false;
+  }
+  session.commands = new Set(parsed.map((command) => command.name));
+  if (sameSessionCommands(session.availableCommands, parsed)) return true;
+  session.availableCommands = parsed;
+  emit(parsed);
+  return true;
+}
