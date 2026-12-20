@@ -8248,7 +8248,7 @@ async function beginTurn(
       // A routine run starts fresh, and a webhook is untrusted: neither pulls earlier conversations in.
       const recallConversations = commsDepth === 0 && !coordinationNode && !opts?.automationSource && !opts?.unattended && !apiFenced;
       // A person's edited message reruns the turn with editedMessageId set, so personLine is false there; the lookup still belongs to that person's own message.
-      const lookupPersonLine = personLine || Boolean(opts?.editedMessageId && !opts?.coordination && !opts?.cardContinuation && !opts?.automationSource && !opts?.compactOnly && !opts?.computerSelectionContinuation && !commsDepth && !opts?.peerAsk && !userMessage.peerAsk);
+      const lookupPersonLine = personLine || Boolean(opts?.editedMessageId && !opts?.coordination && !opts?.cardContinuation && !opts?.automationSource && !opts?.compactOnly && !opts?.computerSelectionContinuation && !commsDepth && !opts?.peerAsk && !userMessage.peerAsk && !userMessage.automated);
       const recalled = [autoRecallPrompt(bot, threadId, resolvedImages.text, { conversations: recallConversations, userName: userNameFor(threadId) }),
         externalContext && recallConversations && lookupPersonLine && requestOrigin.kind === "user" && !confined && !guestConfined && !linkLimited && directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId)
           ? await externalContext(bot.id, resolvedImages.text) : "",
@@ -9343,6 +9343,7 @@ type GroupMemberTurnOutcome = GoalStepOutcome;
 type GroupTurnOrchestration = {
   roomHandoffId?: string;
   resumed?: boolean;
+  lookupPersonStarted?: boolean;
   systemInstructions: string;
   turnInstructions?: string;
   liveRoster?: string;
@@ -9979,9 +9980,12 @@ async function runClaimedGroupMemberTurn(
 
   // Never launch a replacement into a stopped handshake's pre-id window.
   await pendingCancelledProviderHandshakes.waitForClear(threadId);
-  const roomLookup = externalContext && operation?.personStarted && !hop && !orchestration?.roomHandoffId && !cardContinuation &&
-    !roomGuestConfined && !roomLinkLimited && !isCancelled?.() && workOrigin(latestUser).kind === "user"
-    ? await externalContext(bot.id, latestUser?.text ?? "", group.id) : "";
+  const roomRequest = operation?.requestMessageId
+    ? store.activePath(threadId).find((message) => message.id === operation.requestMessageId) ?? latestUser
+    : latestUser;
+  const roomLookup = externalContext && (operation?.personStarted || orchestration?.lookupPersonStarted) && !hop && !orchestration?.roomHandoffId && !cardContinuation &&
+    !roomGuestConfined && !roomLinkLimited && !isCancelled?.() && workOrigin(roomRequest).kind === "user"
+    ? await externalContext(bot.id, roomRequest?.text ?? "", group.id, operation?.cancellation.signal) : "";
   const heldBeforeDispatch = roomHeld(store.group(group.id), bot.id);
   if (
     heldBeforeDispatch ||
@@ -9990,14 +9994,17 @@ async function runClaimedGroupMemberTurn(
     groupSpeakers.get(threadId) !== roomSpeaker ||
     !store.roomActivities.of(bot.id, threadId).busy
   ) {
-    groupSpeakers.delete(threadId);
-    const remaining = activeGroupSpeaker(group.id);
-    markGroupThreadUnreadAfterTurn(store, group.id, threadId, remaining?.botId ?? null);
-    if (store.bot(bot.id)?.busy) {
-      store.setActivity(bot.id, "idle", threadId);
+    const ownsSpeaker = groupSpeakers.get(threadId) === roomSpeaker;
+    if (ownsSpeaker) {
+      groupSpeakers.delete(threadId);
+      const remaining = activeGroupSpeaker(group.id);
+      markGroupThreadUnreadAfterTurn(store, group.id, threadId, remaining?.botId ?? null);
+      if (store.bot(bot.id)?.busy) {
+        store.setActivity(bot.id, "idle", threadId);
+      }
+      watchdog.settle(threadId);
+      heldInterrupts.delete(`${threadId}:${bot.id}`);
     }
-    watchdog.settle(threadId);
-    heldInterrupts.delete(`${threadId}:${bot.id}`);
     if (heldBeforeDispatch && !isCancelled?.()) {
       if (orchestration) {
         orchestration.result.outcome = "unavailable";
@@ -10451,6 +10458,7 @@ async function runGroupGoalStep(args: {
           followMentions: false,
           result,
           goalRunId: run.runId,
+          lookupPersonStarted: args.operation.personStarted === true,
           onClaimed: () => {
             if (claimed) return;
             claimed = true;
