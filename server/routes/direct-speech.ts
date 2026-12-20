@@ -75,10 +75,11 @@ export async function pointDestination(ctx: RouteContext, deps: BotMessageRouteD
   if ((pointed && !pointed.ok) || names.length !== body.attachments.length || (!body.text && !names.length && !body.pointed.some(p => p.kind === "demonstration"))) {
     return json(res, 400, { error: "invalid capture" });
   }
+  const files = body.attachments.map(upload => upload + ".jpg");
+  const uploadsAvailable = () => files.every(file => deps.ownsPointUpload?.(auth, file) && attachmentExists(file));
+  if (!uploadsAvailable()) return json(res, 409, { code: "point_missing" });
   const parts = [body.text];
-  for (const [index, upload] of body.attachments.entries()) {
-    const file = upload + ".jpg";
-    if (!deps.ownsPointUpload?.(auth, file) || !attachmentExists(file)) return json(res, 409, { code: "point_missing" });
+  for (const [index, file] of files.entries()) {
     parts.push(`<attached-image path="${escapeAttribute(join(ATTACHMENTS_DIR, file))}" name="${escapeAttribute(names[index]!)}" />`);
   }
   try {
@@ -86,7 +87,7 @@ export async function pointDestination(ctx: RouteContext, deps: BotMessageRouteD
       botId, threadId, text: parts.filter(Boolean).join("\n\n"), sendId: captureId, personPresent: true,
       trigger: deps.usageTriggerFor(auth), sender: deps.messageSender(auth),
       ...(pointed ? { app: { context: pointed.block, pointed: pointed.refs } } : {}),
-      remotePointAllowed: () => !req.aborted && !res.destroyed && destination()?.audience === body.audience,
+      remotePointAllowed: () => !req.aborted && !res.destroyed && destination()?.audience === body.audience && uploadsAvailable(),
     });
     if ("queued" in receipt) return json(res, 409, { code: "point_busy" });
     return json(res, 202, { ok: true });

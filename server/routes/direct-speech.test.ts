@@ -163,7 +163,13 @@ it.each(["paired", "session"])("checks the %s sender's JPEG and escapes its pict
     expect(f.ownsPointUpload).toHaveBeenCalledWith(expect.objectContaining(sender), upload + ".jpg");
     f.ownsPointUpload.mockReturnValue(true);
     expect((await post(draft)).status).toBe(202);
-    const { text } = f.acceptDirectSend.mock.calls[0][0];
+    const { text, remotePointAllowed } = f.acceptDirectSend.mock.calls[0][0];
+    expect(remotePointAllowed?.()).toBe(true);
+    f.ownsPointUpload.mockReturnValue(false);
+    expect(remotePointAllowed?.()).toBe(false);
+    f.ownsPointUpload.mockReturnValue(true);
+    deleteAttachment(image.path);
+    expect(remotePointAllowed?.()).toBe(false);
     expect(text).toContain(upload + '.jpg" name="a&quot;b.jpg" />');
   } finally {
     deleteAttachment(image.path);
