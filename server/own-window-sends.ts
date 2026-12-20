@@ -1,6 +1,6 @@
 // The lines the desktop app's own window sent, noted at the one route that can tell. In the desktop app a change reaches
-// the server only with the window's private capability (request-auth.ts DESKTOP_OWNER_HEADER), so a bot's shell on this
-// machine can never send such a line. Bound to the thread and the words, like typed-sends.ts, so a bot that reads a
+// the server only with the window's private capability (request-auth.ts DESKTOP_OWNER_HEADER), or with the companion's
+// token for a phone paired with it (request-auth.ts companionDevice), so a bot's shell on this machine can never send such a line. Bound to the thread and the words, like typed-sends.ts, so a bot that reads a
 // sendId in a transcript cannot lend it to words of its own. In memory on purpose: after a restart a line is nobody's
 // again, which only takes the owner's lent computers away.
 import { createHash } from "node:crypto";

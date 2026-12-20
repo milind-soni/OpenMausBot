@@ -313,8 +313,11 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       // Security invariant: another bot's thread answers like a missing one, before anything reads a widget in it.
       if (pressed && !store.taskByThread(bot.id, threadId)) return json(res, 409, { error: "the bot switched tasks before it could receive the message" });
       const phone = fromPhone(auth);
+      // The desktop app's own window, or a phone paired with its companion: in the desktop app a loopback change needs the
+      // window's private capability, or the companion's token for one paired phone (request-auth.ts companionDevice).
+      const ownersOwnSend = DESKTOP_MANAGED && auth.kind === "loopback";
       // A phone's send without an id gets one, so the turn it starts can be known as the phone's.
-      const sendId = parseSendId(body.sendId) ?? (phone ? randomUUID() : undefined);
+      const sendId = parseSendId(body.sendId) ?? (phone || (ownersOwnSend && auth.companionDevice) ? randomUUID() : undefined);
       const press = pressed ? prepareWidgetPress(store, threadId, body.widgetAction, sendId) : null;
       if (press && !press.ok) return json(res, press.status, { error: press.error });
       const answered = press ? serverPress(bot, threadId, press.messageId, press.action, auth) : null;
@@ -428,10 +431,8 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       const personPresent = auth.kind === "session" || DESKTOP_MANAGED;
       if (personPresent && sendId && !guarded && !press && !appSent) noteTypedSend(threadId, sendId, text);
       const notedSession = auth.kind === "session" && sendId ? noteSendingSession(threadId, sendId, auth.session.id) : false;
-      // The desktop app's own window: in the desktop app a loopback change needs its private capability.
       // Only a new line the send itself adds: a repeat or a collision must not lend the proof to a line already there or waiting.
-      const ownWindowSend = DESKTOP_MANAGED && auth.kind === "loopback" && !auth.companionDevice && sendId && !guarded && !press && !appSent
-        && !retried;
+      const ownWindowSend = ownersOwnSend && sendId && !guarded && !press && !appSent && !retried;
       if (pressKey) pressesInFlight.set(pressKey, sendId);
       const ownWindowSettled = ownWindowSend ? ownWindowSendStarting(threadId, sendId, text) : undefined;
       try {
