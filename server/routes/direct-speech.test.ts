@@ -21,10 +21,11 @@ function fixture() {
     cloudGuestSendRefusal: () => null, cloudThreadRefusal: () => "cannot edit", acceptDirectSend,
     messageSender: () => undefined, usageTriggerFor: () => ({ kind: "owner" }),
   } as unknown as BotMessageRouteDeps);
-  async function post(extra = {}, id = "session", kind = "session", point = false) {
+  async function post(extra = {}, id = "session", kind = "session", point = false, speechDevice?: string) {
     const json = vi.fn();
     const body = { threadId: "thread", ...(point ? { captureId: "call_123456789012" } : { callId: "call_123456789012" }), ...extra };
-    await route({ method: "POST", path: point ? "/api/bots/ada/point-destination" : "/api/bots/ada/speech", auth: kind === "paired" ? { kind: "loopback", companionDevice: id } : { kind, session: { id } },
+    const auth = kind === "paired" ? { kind: "loopback", companionDevice: id } : { kind, session: { id }, speechDevice };
+    await route({ method: "POST", path: point ? "/api/bots/ada/point-destination" : "/api/bots/ada/speech", auth,
       req: { headers: {} }, res: { setHeader: vi.fn() }, json, readBody: async () => body } as unknown as Parameters<typeof route>[0]);
     return { status: json.mock.calls[0]?.[1] ?? 404, data: json.mock.calls[0]?.[2] };
   }
@@ -126,9 +127,30 @@ it("admits a screen pick only for the confirmed device, capture and readers", as
   expect(f.acceptDirectSend).toHaveBeenCalledOnce();
 });
 
-it("resolves only the sender's JPEG and keeps the picture name inside its attribute", async () => {
+it("binds a paired Mac capture to its session and rechecks access at dispatch", async () => {
   const f = fixture();
-  const post = (body = {}) => f.post(body, "mac", "paired", true);
+  const post = (body = {}, session = "first", device = "mac") => f.post(body, session, "session", true, device);
+  const { audience } = (await post()).data;
+  const pick = { kind: "screen", what: "spot", display: { width: 640, height: 480 }, point: { x: 2, y: 3 } };
+  const draft = { audience, text: "read", pointed: [pick], attachments: [] };
+  expect((await post(draft, "second")).status).toBe(409);
+  expect((await post(draft, "first", "other-mac")).status).toBe(409);
+  expect((await f.post(draft, "first", "session", true)).status).toBe(403);
+  expect(f.acceptDirectSend).not.toHaveBeenCalled();
+  expect((await post(draft)).status).toBe(202);
+  const [input] = f.acceptDirectSend.mock.calls[0];
+  expect(input.remotePointAllowed?.()).toBe(true);
+  f.allowed.mockReturnValue(false);
+  expect(input.remotePointAllowed?.()).toBe(false);
+  expect((await post(draft)).status).toBe(409);
+  expect(f.acceptDirectSend).toHaveBeenCalledOnce();
+});
+
+it.each(["paired", "session"])("checks the %s sender's JPEG and escapes its picture name", async kind => {
+  const f = fixture();
+  const post = (body = {}) => kind === "paired"
+    ? f.post(body, "mac", "paired", true)
+    : f.post(body, "first", "session", true, "mac");
   const { audience } = (await post()).data;
   const upload = randomUUID();
   const image = saveImage(Buffer.from("test picture"), "image/jpeg", upload);
@@ -137,7 +159,8 @@ it("resolves only the sender's JPEG and keeps the picture name inside its attrib
     const draft = { audience, text: "read", pointed: [pick], attachments: [upload] };
     expect((await post(draft)).status).toBe(409);
     expect(f.acceptDirectSend).not.toHaveBeenCalled();
-    expect(f.ownsPointUpload).toHaveBeenCalledWith(expect.objectContaining({ companionDevice: "mac" }), upload + ".jpg");
+    const sender = kind === "paired" ? { companionDevice: "mac" } : { session: { id: "first" }, speechDevice: "mac" };
+    expect(f.ownsPointUpload).toHaveBeenCalledWith(expect.objectContaining(sender), upload + ".jpg");
     f.ownsPointUpload.mockReturnValue(true);
     expect((await post(draft)).status).toBe(202);
     const { text } = f.acceptDirectSend.mock.calls[0][0];
