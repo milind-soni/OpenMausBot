@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { createRoomSpeechConsent } from "./room-speech-consent.mjs";
+import { createPointConsent, createRoomSpeechConsent } from "./room-speech-consent.mjs";
 
 function fixture() {
   const page = Object.assign(new EventEmitter(), {
@@ -131,7 +131,6 @@ test("confirms pairing explicitly and stops if the connection changes to a sessi
 });
 
 test("Show and tell confirms a paired capture separately and rechecks readers before use", async () => {
-  const { createPointConsent } = await import("./room-speech-consent.mjs");
   const { page, room } = fixture();
   const controller = new AbortController();
   const origin = "http://127.0.0.1:8123";
@@ -162,7 +161,6 @@ test("Show and tell confirms a paired capture separately and rechecks readers be
 });
 
 test("disconnect during the capture prompt invalidates approval", async () => {
-  const { createPointConsent } = await import("./room-speech-consent.mjs");
   const { page, room } = fixture();
   const controller = new AbortController();
   const origin = "http://127.0.0.1:8123";
@@ -176,7 +174,6 @@ test("disconnect during the capture prompt invalidates approval", async () => {
 });
 
 test("a single native Send once confirmation cannot admit two concurrent captures", async () => {
-  const { createPointConsent } = await import("./room-speech-consent.mjs");
   const { page, room } = fixture();
   const origin = "http://127.0.0.1:8123";
   page.getURL = () => origin + "/";
@@ -191,4 +188,84 @@ test("a single native Send once confirmation cannot admit two concurrent capture
   assert.equal(await granted.take(), null);
   gate.stop();
   assert.ok(claims.find(Boolean).signal.aborted);
+});
+
+function captureTransfer() {
+  const { page, room } = fixture();
+  const origin = "http://127.0.0.1:8123";
+  page.getURL = () => origin + "/";
+  const connection = new AbortController();
+  const paired = { signal: connection.signal, origin, server: "paired.invalid",
+    fetch: async () => Response.json({ ...room, paired: true, botId: "ada" }) };
+  const gate = createPointConsent({ paired, parent: {}, t: key => key, stop: () => {},
+    dialog: { showMessageBox: async () => ({ response: 1 }) } });
+  const draft = { botId: "ada", threadId: "active", text: "original", pictures: [new Uint8Array([1]), new Uint8Array([2])] };
+  return { page, room, gate, draft, connection };
+}
+
+test("native capture sends only the draft present before confirmation", async () => {
+  const f = captureTransfer();
+  const pictures = [];
+  const sent = [];
+  const pending = f.gate.send(f.page, f.draft, {
+    upload: async bytes => { pictures.push(bytes[0]); return pictures.length; },
+    submit: async message => { sent.push(message); },
+  });
+  f.draft.text = "replacement";
+  f.draft.pictures[0][0] = 9;
+  f.draft.botId = "other";
+  assert.equal(await pending, true);
+  assert.deepEqual(pictures, [1, 2]);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].botId, "ada");
+  assert.equal(sent[0].text, "original");
+  assert.equal(sent[0].audience, f.room.audience);
+  assert.deepEqual(sent[0].attachments, [1, 2]);
+  assert.equal(f.page.listenerCount("destroyed"), 0);
+});
+
+for (const change of ["readers", "disconnect", "navigation", "after last upload"]) {
+  test("native capture stops before more bytes or submission on " + change, async () => {
+    const f = captureTransfer();
+    let uploads = 0;
+    const ok = await f.gate.send(f.page, f.draft, {
+      upload: async () => {
+        uploads++;
+        if (change === "disconnect") f.connection.abort();
+        else if (change === "navigation") f.page.emit("did-start-navigation");
+        else if (change === "readers" || uploads === 2) f.room.people = [];
+        return uploads;
+      },
+      submit: async () => assert.fail("destination changed"),
+    });
+    assert.equal(ok, false);
+    assert.equal(uploads, change === "after last upload" ? 2 : 1);
+    assert.equal(f.page.listenerCount("destroyed"), 0);
+  });
+}
+
+test("failed upload releases the capture and never submits a partial draft", async () => {
+  const f = captureTransfer();
+  let active;
+  await assert.rejects(f.gate.send(f.page, f.draft, {
+    upload: async (_, destination, signal) => {
+      active = signal;
+      assert.equal(destination.audience, f.room.audience);
+      throw new Error("upload failed");
+    },
+    submit: async () => assert.fail("incomplete"),
+  }), /upload failed/);
+  assert.ok(active.aborted);
+  assert.equal(f.page.listenerCount("destroyed"), 0);
+});
+
+test("cancel during upload aborts the pending request", async () => {
+  const f = captureTransfer();
+  assert.equal(await f.gate.send(f.page, f.draft, {
+    upload: async (_, __, signal) => {
+      f.gate.stop();
+      assert.ok(signal.aborted);
+    },
+    submit: async () => assert.fail("cancelled"),
+  }), false);
 });

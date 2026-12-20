@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 const teardown = ["did-start-navigation", "destroyed", "render-process-gone"];
 
 function label(value) {
@@ -39,11 +41,37 @@ export function createRoomSpeechConsent(options) {
 }
 
 export function createPointConsent({ paired, parent, dialog, t, stop }) {
-  return createConsent({
+  const gate = createConsent({
     paired, stop,
     fetch: (url, init) => paired.fetch(url, init),
     confirm: (detail, signal) => confirmDestination(dialog, parent, t, detail, signal, true),
   }, true);
+
+  // Main owns the draft and transport. No bytes or callbacks cross into the paired page.
+  async function send(page, draft, { upload, submit }) {
+    const { botId, threadId, text, pointed, pictures } = structuredClone(draft);
+    const captureId = randomUUID();
+    const grant = await gate.begin(page, botId, threadId, captureId);
+    if (!grant) return false;
+    try {
+      const transfer = await grant.take();
+      if (!transfer) return false;
+      const { signal, audience, check } = transfer;
+      const destination = { botId, threadId, captureId, audience };
+      const attachments = [];
+      for (const bytes of pictures) {
+        if (attachments.length && !await check()) return false;
+        if (signal.aborted) return false;
+        attachments.push(await upload(bytes, { ...destination }, signal));
+      }
+      if (!await check() || signal.aborted) return false;
+      await submit({ ...destination, text, pointed, attachments }, signal);
+      return true;
+    } finally {
+      grant.stop();
+    }
+  }
+  return { ...gate, send };
 }
 
 function createConsent({ fetch, paired, confirm, stop }, point) {
