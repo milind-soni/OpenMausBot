@@ -187,13 +187,28 @@ test("Show and tell is separate from Home and never gives the Cloud local voice 
 
 test("the app menu's Point at something follows the destination's helper, and leaving it rebuilds the menu", async () => {
   const h = setup();
-  assert.equal(h.places.running(), false);
+  assert.equal(h.places.menuAction(), null);
   await h.places.sync();
-  assert.equal(h.places.running(), true);
-  h.places.pointAt();
+  assert.equal(typeof h.places.menuAction(), "function");
+  h.places.menuAction()();
   assert.equal(h.made[0].pointed, true);
   h.places.navigating();
-  assert.equal(h.places.running(), false);
+  assert.equal(h.places.menuAction(), null);
   assert.equal(h.menus, 1);
+  h.places.close();
+});
+
+test("a stale Point menu action cannot target either side of a destination switch", async () => {
+  const h = setup();
+  await h.places.sync();
+  const click = h.places.menuAction();
+  h.active = null;
+  h.away = false;
+  click();
+  await h.places.sync();
+  click();
+  assert.deepEqual(h.made.map(point => point.pointed), [undefined, undefined]);
+  h.places.menuAction()();
+  assert.equal(h.made[1].pointed, true);
   h.places.close();
 });

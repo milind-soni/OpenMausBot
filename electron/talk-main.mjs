@@ -111,7 +111,7 @@ export function installTalk({ dialog, ipcMain, localOnly, localOrHome, BrowserWi
               openAccessibility: () => privacySettings("accessibility"), openScreenRecording: () => privacySettings("screen"), openExternal,
               localVoice: voice, speech: mic, voiceInUse: () => callPresence.active(), changed: logged("menu", menuChanged) }),
           });
-          pointMenu = () => (point?.running() ? () => point?.pointAt() : null);
+          pointMenu = () => point?.menuAction() ?? null;
           void point.sync();
         } catch (error) {
           point = null;

@@ -154,8 +154,13 @@ export function createPointPlaces({ here, remote, away, origin, request, cloudFe
       else void sync();
     },
     cancel: () => current?.point?.cancel(),
-    running: () => current?.point?.running?.() === true,
-    pointAt: () => current?.point?.pointAt?.(),
+    menuAction() {
+      const run = current;
+      if (!run || !live(run) || !run.point?.running?.()) return null;
+      return () => {
+        if (live(run) && run.point?.running?.()) run.point.pointAt();
+      };
+    },
     close() {
       closed = true;
       cookies?.off("changed", changed);
