@@ -34,10 +34,10 @@ export function RoutineList({ routines, runs, bots, pausedBots, heldBots, loadin
       const latest = latestRoutineRun(routine.id, runs);
       const said = latest && (latest.attention ? "attention" : latest.error ? "error" : latest.output ? "output" : null);
       const bot = bots?.find((candidate) => candidate.id === routine.botId);
-      const switched = onToggle !== undefined && !routineFinished(routine);
+      const switched = onToggle !== undefined && !routine.readOnly && !routineFinished(routine);
       return <article key={routine.id} className="rounded-xl border border-hairline/40 bg-card p-3.5" aria-label={routine.name}>
         <div className="flex items-start gap-2">
-          <button type="button" onClick={() => onOpen(routine)} className="min-w-0 flex-1 text-left hover:text-accent">
+          <button type="button" disabled={routine.readOnly} onClick={() => onOpen(routine)} className="min-w-0 flex-1 text-left hover:text-accent">
             <span className="block truncate text-[13px] font-semibold text-ink">{routine.name}</span>
             <span className="mt-1 block text-[12px] leading-relaxed text-ink-secondary">{bot && `${bot.name} · `}{scheduleLabel(routine.schedule)}</span>
           </button>

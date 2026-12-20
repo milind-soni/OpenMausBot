@@ -208,6 +208,16 @@ describe("live frames for a member", () => {
   });
   const seen = (): StreamSeen => ({ bots: new Set(["pub", "corp"]), groups: new Set(["room-pub"]) });
 
+  it("filters extra bots in live schedules without changing the saved targets", () => {
+    const routine = { id: "r", botId: "pub", botIds: ["pub", "hr"] };
+    const frame = { kind: "routine", routine };
+    expect(frameForMember(frame, context(new VisibleSet(bots, groups, BOB)), seen())).toEqual({
+      kind: "routine", routine: { ...routine, botIds: ["pub"], readOnly: true },
+    });
+    expect(frameForMember(frame, context(new VisibleSet(bots, groups, ADA)), seen())).toBe(frame);
+    expect(routine.botIds).toEqual(["pub", "hr"]);
+  });
+
   it("drops every frame about a hidden bot, thread or room", () => {
     const bob = new VisibleSet(bots, groups, BOB);
     const ctx = context(bob);

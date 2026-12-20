@@ -221,7 +221,7 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
                           {!!automation.noStartStreak && <div className="mt-1 text-[13px] text-warning" data-automation-no-start="">{t("routines.noStartStreak", { count: automation.noStartStreak })}</div>}
                           {!open && actions.error && actions.errorFor?.endsWith(`:${automation.id}`) && <p role="alert" className="mt-1 text-[12px] text-danger">{actions.error}</p>}
                         </div>
-                        {status.state !== "done" && <Switch checked={automation.enabled} disabled={actions.busy === `toggle:${automation.id}` || actions.busy === SET_ALL_BUSY} title={actions.busy ? t("common.busy") : undefined} aria-label={t("automations.toggle", { name: automation.name })} onClick={() => { setAll.forget(automation.id); void actions.toggle(automation); }} className="relative z-10 mt-0.5 shrink-0" />}
+                        {!automation.readOnly && status.state !== "done" && <Switch checked={automation.enabled} disabled={actions.busy === `toggle:${automation.id}` || actions.busy === SET_ALL_BUSY} title={actions.busy ? t("common.busy") : undefined} aria-label={t("automations.toggle", { name: automation.name })} onClick={() => { setAll.forget(automation.id); void actions.toggle(automation); }} className="relative z-10 mt-0.5 shrink-0" />}
                       </li>
                     );
                   })}
@@ -246,7 +246,7 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
       {newText !== null && (
         <NewAutomation initialText={newText} preferredBotId={activeDepartment !== "all" ? departmentBots[0]?.id : undefined} onClose={() => setNewText(null)} onSetUpYourself={(kind, botId) => { setNewText(null); setEditing({ kind, botId }); }} />
       )}
-      {editing?.kind === "schedule" && (editRoutine || !editing.id) && <RoutineEditor routine={editRoutine} bots={schedulableBots(editorBots, team, editRoutine?.botId)} initialBotId={editing.botId} plain onClose={() => setEditing(null)} />}
+      {editing?.kind === "schedule" && !editRoutine?.readOnly && (editRoutine || !editing.id) && <RoutineEditor routine={editRoutine} bots={schedulableBots(editorBots, team, editRoutine?.botId)} initialBotId={editing.botId} plain onClose={() => setEditing(null)} />}
       {editing?.kind === "webhook" && (editWebhook || !editing.id) && (
         <WebhookEditor webhook={editWebhook} bots={editorBots} initialBotId={editing.botId} onClose={() => setEditing(null)} onCredential={(credential, id) => { saveWebhookCredential(webhookCredentialStore(), id, credential); setOpenId(id); }} />
       )}
@@ -264,7 +264,7 @@ function usePauseAll(listed: readonly Automation[], everyAutomation: readonly Au
   const [toast, showToast] = useUndoToast();
   const latest = useRef({ everyAutomation, actions });
   latest.current = { everyAutomation, actions };
-  const switchable = listed.filter((automation) => automationStatus(automation).state !== "done");
+  const switchable = listed.filter((automation) => !automation.readOnly && automationStatus(automation).state !== "done");
   const toResume = switchable.filter((automation) => !automation.enabled && pausedByAll.includes(automation.id));
   const toPause = switchable.filter((automation) => automation.enabled);
   const offer = switchable.length < 2 ? null : toResume.length ? "resume" : toPause.length ? "pause" : null;
@@ -272,7 +272,7 @@ function usePauseAll(listed: readonly Automation[], everyAutomation: readonly Au
   /** Turns back on those of `ids` still off, and keeps in the list's set only the ones that could not be. Looks them up
    * among all automations, so Undo still finds them after a search or filter change hid them from the list. */
   const resume = async (ids: readonly string[]) => {
-    const off = latest.current.everyAutomation.filter((automation) => !automation.enabled && ids.includes(automation.id) && automationStatus(automation).state !== "done");
+    const off = latest.current.everyAutomation.filter((automation) => !automation.readOnly && !automation.enabled && ids.includes(automation.id) && automationStatus(automation).state !== "done");
     const resumed = await latest.current.actions.setAllEnabled(off, true);
     remember(off.map((automation) => automation.id).filter((id) => !resumed.includes(id)));
   };

@@ -1,5 +1,5 @@
 import type { IncomingMessage } from "node:http";
-import { routineForViewer, routineRunVisible, routineVisible, type VisibleSet } from "../bot-visibility.ts";
+import { hasHiddenRoutineBots, routineForViewer, routineRunVisible, routineVisible, type VisibleSet } from "../bot-visibility.ts";
 import { standInAmong } from "../host/stand-in-guard.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { routineModelRefusal, type RoutineModelChecks } from "../routine-input.ts";
@@ -91,11 +91,14 @@ export function createRoutineRoutes(deps: RoutineRouteDeps): RouteHandler {
     if (path === "/api/routines/wake" && method === "GET") {
       return json(res, 200, deps.moveFrozen() ? { hold: false } : routines.wakeHold());
     }
+    const readOnly = (routine: Routine | undefined) => routine && hasHiddenRoutineBots(routine, visible);
+    const refuseChange = () => json(res, 403, { error: "This routine is read-only." });
     const eventMatch = path.match(/^\/api\/routines\/([\w-]+)\/(events|simulate)$/);
     if (eventMatch && method === "POST") {
       const event = await readBody(req as IncomingMessage);
       const routine = routines.routineById(eventMatch[1]!);
       if (!routine || !routineVisible(routine, visible)) return json(res, 404, { error: "no such routine" });
+      if (readOnly(routine)) return refuseChange();
       const refused = routineBodyRefusal(routine, routine);
       if (refused) return json(res, refused.status, { error: refused.error });
       if (eventMatch[2] === "simulate") return json(res, 200, await simulateAutomation(routine, event));
@@ -103,6 +106,7 @@ export function createRoutineRoutes(deps: RoutineRouteDeps): RouteHandler {
     }
     let routineMatch = path.match(/^\/api\/routines\/([\w-]+)\/run$/);
     if (routineMatch && method === "POST") {
+      if (readOnly(routines.routineHeld(routineMatch[1]!))) return refuseChange();
       const run = routines.runNow(routineMatch[1]!);
       if (run && (deps.cloudHome ? deps.cloudOwnerSession(auth) : deps.ownerOrAdmin(auth))) deps.recordOwnerStartedRun(run.id);
       return run ? json(res, 201, { run }) : json(res, 404, { error: "no such routine" });
@@ -111,10 +115,11 @@ export function createRoutineRoutes(deps: RoutineRouteDeps): RouteHandler {
     if (routineMatch && method === "PATCH") {
       const id = routineMatch[1]!;
       const body = await readBody(req as IncomingMessage);
-      const refused = routineBodyRefusal(body, routines.listRoutines().find((candidate) => candidate.id === id));
+      const before = routines.routineById(id);
+      if (readOnly(before)) return refuseChange();
+      const refused = routineBodyRefusal(body, before);
       if (refused) return json(res, refused.status, { error: refused.error });
       const authors = deps.cloudRoutineAuthors ?? deps.phonesRoutineAuthors;
-      const before = authors ? routines.listRoutines().find((candidate) => candidate.id === id) : undefined;
       const wasOwners = Boolean(before && authors?.authored(before.id, before));
       const previous = deps.cloudRoutineAuthors?.writer(id);
       const ownerWriterOnly = deps.cloudOwnerKey !== null && previous === deps.cloudOwnerKey && !deps.cloudRoutineAuthors?.recorded(id);
@@ -135,6 +140,7 @@ export function createRoutineRoutes(deps: RoutineRouteDeps): RouteHandler {
     }
     if (routineMatch && method === "DELETE") {
       const id = routineMatch[1]!;
+      if (readOnly(routines.routineHeld(id))) return refuseChange();
       const removed = routines.remove(id);
       if (removed) (deps.cloudRoutineAuthors ?? deps.phonesRoutineAuthors)?.remove(id);
       return removed ? json(res, 200, { ok: true }) : json(res, 404, { error: "no such routine" });
@@ -144,6 +150,10 @@ export function createRoutineRoutes(deps: RoutineRouteDeps): RouteHandler {
     }
     const runMatch = path.match(/^\/api\/routine-runs\/([\w-]+)\/(cancel|seen)$/);
     if (runMatch && method === "POST") {
+      if (runMatch[2] === "cancel") {
+        const saved = routines.runById(runMatch[1]!);
+        if (saved && readOnly(routines.routineHeld(saved.routineId))) return refuseChange();
+      }
       const run = runMatch[2] === "cancel"
         ? await routines.cancelRun(runMatch[1]!)
         : routines.markSeen(runMatch[1]!);

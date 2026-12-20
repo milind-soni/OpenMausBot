@@ -213,6 +213,13 @@ describe("the Automations list switch", () => {
 
   beforeEach(() => { fixture.state.routines = [routine]; });
 
+  it("shows the schedule without actions when some assigned bots are hidden", () => {
+    const [automation] = automationsFrom({ routines: [{ ...routine, readOnly: true }] as never, webhooks: [], runs: [] });
+    const panel = mount(createElement(AutomationPanel, { automation: automation!, sentence: "A schedule", onClose: vi.fn(), onEdit: vi.fn(), onDeleted: vi.fn() }));
+    expect(panel.querySelector("h2")!.textContent).toBe(routine.name);
+    for (const label of ["Run now", "Pause", "Edit", "Delete"]) expect([...panel.querySelectorAll("button")].some((item) => item.textContent?.trim() === label)).toBe(false);
+  });
+
   it.each([
     ["a schedule", "Morning summary", "routine-1", "/api/routines/routine-1", (enabled: boolean) => ({ enabled }), (enabled: boolean) => ({ routine: { ...routine, enabled, nextRunAt: enabled ? now + 3_600_000 : null, updatedAt: now + (enabled ? 2 : 1) } })],
     ["another app's", "Sales form leads", "hook-1", "/api/webhooks/hook-1", (enabled: boolean) => ({ enabled, verificationPending: false }), (enabled: boolean) => ({ webhook: { ...webhook, enabled } })],
@@ -294,6 +301,14 @@ describe("the Automations list switch", () => {
     const evening = { ...routine, id: "routine-2", name: "Evening digest" };
     const statuses = () => Object.fromEntries([...container.querySelectorAll<HTMLElement>("[data-automation]")].map((item) => [item.dataset.automation, item.dataset.automationStatus]));
     afterEach(() => { sessionStorage.clear(); vi.unstubAllGlobals(); });
+
+    it("excludes read-only schedules from Pause all", () => {
+      fixture.state.routines = [{ ...routine, readOnly: true }, evening];
+      fixture.state.webhooks = [];
+      mountPage();
+      expect(container.querySelectorAll("[data-automation]")).toHaveLength(2);
+      expect(setAll()).toBeNull();
+    });
 
     it("pauses every automation listed without asking, offers Undo, and Undo turns them back on", async () => {
       fixture.state.routines = [routine, evening];
