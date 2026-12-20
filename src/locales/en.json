@@ -14730,5 +14730,14 @@
   "native.cloud.copy.unavailable": "This computer's bots can't be copied to My Cloud right now. Check that My Cloud is ready, then try again.",
   "native.cloud.copy.failed": "The copy to My Cloud stopped. Try again.",
   "native.cloud.copy.cutShort": "The app closed before the copy finished. Copy again to send the rest.",
-  "native.cloud.copy.otherCloud": "Another account signed in, so the copy stopped."
+  "native.cloud.copy.otherCloud": "Another account signed in, so the copy stopped.",
+  "call.turns.answerOnScreen": "Listening paused. Answer on screen.",
+  "call.turns.restartAfterAnswer": "To listen again, hang up and start a new call.",
+  "native.roomSpeech.ask": "Let this Mac listen and send your words to this room for this call?",
+  "native.roomSpeech.destination": "Server: {server}\nRoom: {room}\nThread: {threadId}\nEveryone who can read your words:",
+  "native.roomSpeech.allow": "Allow for this call",
+  "call.group.repeatBusy": "The room was busy. Your words weren’t sent. Please repeat them.",
+  "native.directSpeech.ask": "Let this Mac listen and send your words to this bot for this call?",
+  "native.directSpeech.destination": "Server: {server}\nBot: {room}\nConversation: {threadId}\nEveryone who can read your words:",
+  "call.turns.repeatBusy": "The bot was busy. Your words weren’t sent. Please repeat them."
 }

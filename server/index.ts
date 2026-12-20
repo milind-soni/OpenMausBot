@@ -89,7 +89,9 @@ import { landTurnFiles, parkedFilesKey, settleParkedFiles, takeParkedFiles, type
 import { createReplyVoiceNotes } from "./host/reply-voice-notes.ts";
 import { runtimeRequestCardFields } from "./request-card.ts";
 import { TurnAllowStore, turnAllowKeyForRequest } from "./turn-allow.ts";
-import { priorDirectSend, recordDirectSteer, sendDirectSteer, settleRecordedSteers, type DirectApp, type DirectSendInput, type DirectSendReceipt } from "./direct-send.ts";
+import { atLeast } from "../shared/bot-access.ts";
+import { captureSpeechTarget, refuseSpeech } from "./direct-speech.ts";
+import { DirectSendRefused, deliverDirect, priorDirectSend, recordDirectSteer, sendDirectSteer, settleRecordedSteers, type DirectApp, type DirectSendInput, type DirectSendReceipt } from "./direct-send.ts";
 import { finishedWithoutSummaryLine, ROOM_SUMMARY_REASK, roomTurnNarrationIds, roomTurnReply } from "./room-reply.ts";
 import { chosenPlace, pickComputer } from "./computer-selection.ts";
 import * as boat from "./boat.ts"; import { keyHint, keyStatus, nestedKeyStatus, withoutKeyHints } from "./key-hint.ts";
@@ -7036,40 +7038,17 @@ function drainQueuedSendsNow() {
   );
 }
 
-async function startOrQueueDirectMessage(botId: string, threadId: string, text: string, replyTo?: ReplyTarget, sendId?: string, sender?: ResolvedSender, trigger?: UsageTrigger, via?: "call", callId?: string, dataContext?: DataContext, app?: DirectApp, mentions?: string[], apps?: string[]) {
-  const decision = admit("direct", {}, {
-    atCapacity: botAtThreadCapacity(botId, threadId),
-    threadBusy: threadBusy(botId, threadId),
-    groupTurn: roomTurnHolds(activeGroupTurnForBot(botId, threadId), threadId, true),
-    parksBehindCoordination: parksBehindCoordination(botId, threadId),
-  });
-  if (decision.action === "queue") {
-    const queued = queueSteeredMessage(botId, threadId, text, {
-      replyToId: replyTo?.id,
-      sendId,
-      dataContext, fromApp: app?.fromApp, pointedRefs: app?.pointed, mentions,
-      reason: decision.reason,
-      prompt: (app?.context ?? "") + appMentionPrompt(apps) + personPrompt(threadId, sender, promptWithReply(promptWithDataContext(text, dataContext), replyTo, userNameFor(threadId))),
-      sender,
-      trigger,
-      via,
-      callId,
-      reaction: replyTo?.reactedWith,
-    });
-    return { ok: true as const, queued: true as const, queueId: queued.id, threadId, at: queued.queuedAt, reason: decision.reason, why: waitWords.queued(threadId, decision.reason) };
-  }
-  const message = await startTurn(botId, text, { threadId, replyTo, sendId, sender, trigger, via, callId, dataContext, app, mentions, apps, allowRoomTurnElsewhere: true });
-  return { ok: true as const, threadId, message };
-}
-
-class DirectSendRefused extends Error {
-  readonly status: number;
-  readonly body: Record<string, unknown>;
-  constructor(status: number, body: Record<string, unknown>) {
-    super(typeof body.error === "string" ? body.error : "send refused");
-    this.status = status;
-    this.body = body;
-  }
+function startOrQueueDirectMessage(botId: string, threadId: string, text: string, replyTo?: ReplyTarget, sendId?: string, sender?: ResolvedSender, trigger?: UsageTrigger, via?: "call", callId?: string, dataContext?: DataContext, app?: DirectApp, mentions?: string[], apps?: string[], immediate = false) {
+  return deliverDirect({
+    state: {
+      atCapacity: botAtThreadCapacity(botId, threadId),
+      threadBusy: threadBusy(botId, threadId),
+      groupTurn: roomTurnHolds(activeGroupTurnForBot(botId, threadId), threadId, true),
+      parksBehindCoordination: parksBehindCoordination(botId, threadId),
+    },
+    start: startTurn, why: waitWords.queued,
+    prompt: () => (app?.context ?? "") + appMentionPrompt(apps) + personPrompt(threadId, sender, promptWithReply(promptWithDataContext(text, dataContext), replyTo, userNameFor(threadId))),
+  }, { botId, threadId, text, replyTo, sendId, sender, trigger, via, callId, dataContext, app, mentions, apps }, immediate);
 }
 
 function directSendRefusal(botId: string, threadId: string): DirectSendRefused | null { const restarting = restartHold.refusal(); if (restarting) return new DirectSendRefused(409, { error: restarting, code: "restarting" }); const standIn = store.standIns.get(botId); if (standIn) return new DirectSendRefused(409, { error: botMoveRefusal(standIn)!, code: "moved" });
@@ -7091,6 +7070,11 @@ async function acceptDirectSend(
   const { botId, threadId, text, sendId, replyTo, sender, trigger, via, callId, dataContext, personPresent, app, followUp, mentions, apps, admin } = input, lead = (app?.context ?? "") + appMentionPrompt(apps);
   const refused = directSendRefusal(botId, threadId);
   if (refused) throw refused;
+  const speech = input.remoteSpeechAllowed && captureSpeechTarget(() => ({
+    busy: store.taskByThread(botId, threadId)?.busy === true,
+    request: directRequestOwners.get(threadId),
+    turn: liveTurnByThread.get(threadId),
+  }), input.remoteSpeechAllowed);
   return sendSequencer.run(
     sendId ? `bot:${botId}:${threadId}:${sendId}` : undefined,
     sendFingerprint(text, replyTo?.id),
@@ -7115,7 +7099,14 @@ async function acceptDirectSend(
 
       if (guardedStart) return guardedStart(currentAtStart); const planPaused = starterCaps.pausedText(botId, threadLanguage(threadId), threadId, false); if (planPaused) throw Object.assign(new Error(planPaused), { status: 409, code: BOT_PAUSED_CODE }); // a person's message never joins a paused bot's routine run (PAUSED_RUN_ROUTINE_TURNS_ONLY)
 
-      const typedStop = await stopOnTypedCommand({ botId, threadId, text, trigger, personPresent, fromApp: Boolean(app) && !app?.onlyTab, busy: currentAtStart.busy === true, row: { replyToId: replyTo?.id, sendId, sender, ...spokenLineFields(via, callId) }, by: { ...(sender?.id ? { person: sender.id } : {}), admin: admin === true } });
+      if (speech) {
+        if (via !== "call" || !callId || !personPresent || directSendRefusal(botId, threadId)) refuseSpeech();
+        if (speech.check() === "start") {
+          return startOrQueueDirectMessage(botId, threadId, text, replyTo, sendId, sender, trigger, via, callId, dataContext, app, mentions, apps, true);
+        }
+        if (!currentAtStart.busy || runOwners.arrival(threadId, sender, personPresent && Boolean(sender?.id)) === "queue") refuseSpeech();
+      }
+      const typedStop = !speech && await stopOnTypedCommand({ botId, threadId, text, trigger, personPresent, fromApp: Boolean(app) && !app?.onlyTab, busy: currentAtStart.busy === true, row: { replyToId: replyTo?.id, sendId, sender, ...spokenLineFields(via, callId) }, by: { ...(sender?.id ? { person: sender.id } : {}), admin: admin === true } });
       if (typedStop) return typedStop;
       if (currentAtStart.busy) {
         const personsOwn = personPresent && !app?.fromApp && (trigger.kind === "user" || trigger.kind === "owner"), queuedPrompt = lead + personPrompt(threadId, sender, promptWithReply(promptWithDataContext(text, dataContext), replyTo, userNameFor(threadId))); if (runOwners.arrival(threadId, sender, personPresent && Boolean(sender?.id)) === "queue") { const queued = queueSteeredMessage(currentAtStart.id, threadId, text, { replyToId: replyTo?.id, sendId, dataContext, fromApp: app?.fromApp, pointedRefs: app?.pointed, mentions, prompt: queuedPrompt, sender, trigger, via, callId, first: personPresent && Boolean(sender?.id) }); return { ok: true as const, queued: true as const, threadId, queueId: queued.id, at: queued.queuedAt }; }
@@ -7141,6 +7132,7 @@ async function acceptDirectSend(
         const chose = busyAdmission.action === "queue" ? busyAdmission.chose : undefined;
         if (busyAdmission.action === "steer" && instance?.adapter.steer) {
           const prompt = withAttachmentContents(lead + personPrompt(threadId, sender, promptWithReply(promptWithDataContext(steerInput.text, dataContext), replyTo, userNameFor(threadId))), !supportsWorkspaceFiles(instance.driverKind) || guestDrivenTurns.has(threadId));
+          if (speech && (!stillCurrent() || carriesImages)) refuseSpeech();
           const steer = instance.adapter.steer.bind(instance.adapter);
           delivered = await sendDirectSteer(input, () => steerInput.images.length > 0 && instance.adapter.capabilities.steerImages
             ? steer(threadId, prompt, steerInput.images)
@@ -7161,7 +7153,7 @@ async function acceptDirectSend(
           if (stillCurrent()) {
             if (personPresent) clearUnattended(threadId);
             signInSettle.answerInChat(botId, threadId);
-            if (personsOwn) personFirst.wait(threadId, {
+            if (personsOwn && !speech) personFirst.wait(threadId, {
               current: stillCurrent,
               requeue: confirmed ? (note) => void queueSteeredMessage(current.id, threadId, text, {
                 prompt: note ? `${queuedPrompt}\n\n${note}` : queuedPrompt, rowId: message.id, first: true, queuedAt: message.at,
@@ -7171,6 +7163,7 @@ async function acceptDirectSend(
           }
           return { ok: true as const, steered: true as const, threadId, message };
         }
+        if (speech) refuseSpeech();
         if (!current.busy) {
           return startOrQueueDirectMessage(botId, threadId, text, replyTo, sendId, sender, trigger, via, callId, dataContext, app, mentions, apps);
         }
@@ -11832,6 +11825,12 @@ ROUTES.push(createSharedComputerRoutes({ enabled: (auth) => lendingEnabled() || 
   cloudHomeLender: CLOUD_HOME ? CLOUD_HOME_LENDER : null, principal: sessionLendingPrincipal, personKey: (session) => lendingPersonKey(session, ownHome.ownServer()), power: () => cloudPower, links: CLOUD_HOME ? deviceLinks : null, upgrades, asks: computerAsks?.asks ?? null, answerer: cardAnswererFor }));
 // `routines` is assigned at boot, so it is read per request.
 ROUTES.push(createBotMessageRoutes({
+  speechAllowed: (auth, botId, threadId) => {
+    if (auth.kind !== "session" || !sessions.isLive(auth.session.id)) return false;
+    const visible = visibleTo(viewerFor(auth));
+    return visible.thread(threadId) && atLeast(visible.level(botId), "chat");
+  },
+  speechReaders: CLOUD_TEAM ? teamMessages.ownerChoices : undefined,
   store, registry, handoffs, liveTurn: (threadId) => liveTurns.running(threadId), phoneSecretSubmissions, directTurnDispatchClaims, groupSpeakers,
   routines: () => routines, reviewSkillsNow: (botId, threadId, focus, later) => skillReviewEnabled(cfg) ? skillReview.reviewNow(botId, threadId, focus, later) : null, reviewSkillsLine: (botId, threadId, state) => { store.appendMessage(threadId, { role: "bot", kind: "text", text: serverLine(threadLanguage(threadId), state === "started" ? "server.skillReview.started" : state === "nothing" ? "server.skillReview.nothing" : state === "queued" ? "server.skillReview.queued" : "server.skillReview.failed"), from: { botId, name: store.bot(botId)?.name ?? "" } } as Parameters<typeof store.appendMessage>[1]); },
   fromPhone: phones.fromPhone, notePhoneSend: phones.noteSend,

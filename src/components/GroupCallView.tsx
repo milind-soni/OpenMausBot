@@ -7,17 +7,20 @@ import { useAdvancedMode } from "@/lib/interface-mode";
 import { useDesktopCapabilities } from "./DesktopCapabilities";
 
 import { GroupCall } from "./lazy-views";
+import { turnsCallKey } from "./TurnsCallGuard";
 
 /** `fill` (Simple composer): a round button in that colour, with its glyph in `ink`. */
 export function GroupCallButton({ group, members, placement, fill, ink }: { group: Group; members: Bot[]; placement?: CallButtonPlacement; fill?: string; ink?: string }) {
   const { capabilities, ready } = useDesktopCapabilities();
   if (group.dm) return null;
-  if (ready && !capabilities.dictation.available) return null;
+  const nativeRoom = Boolean(globalThis.window?.ogb?.roomSpeech);
+  if (ready && !nativeRoom && !capabilities.dictation.available) return null;
   return (
     <CallTargetButton
       placement={placement}
       fill={fill}
       ink={ink}
+      nativeRoom={nativeRoom}
       targetId={group.id}
       targetName={groupDisplayName(group)}
       voices={members.map((member) => member.voice)}
@@ -37,5 +40,5 @@ export function RoomHeaderCallButton({ group, members }: { group: Group; members
 export function GroupCallOverlay({ group, members }: { group: Group; members: Bot[] }) {
   const active = useOnCall() === group.id;
   if (!active) return null;
-  return <GroupCall key={group.threadId ?? "turns"} group={group} members={members} />;
+  return <GroupCall key={turnsCallKey(group.id, group.threadId)} group={group} members={members} />;
 }

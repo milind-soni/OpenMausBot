@@ -119,7 +119,7 @@ if (typeof window !== "undefined") {
 }
 /** A page's typed array can arrive from another realm, where `instanceof Uint8Array` is false. */
 const iconBytes = (value) => (ArrayBuffer.isView(value) ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength) : undefined);
-const REMOTE_SAFE = new Set(["platform", "app", "getCapabilities", "onCapabilitiesChanged", "applySkin", "setUnreadCount", "permStatus", "workspaces", "rail", "cloudAdd", "cloudPlan", "cloudSendPage", "placesTogether", "accountSheet", "desktopNotices", "desktopNotifications", "desktopAnalytics", "desktopLanguage", "updatesConsent", "windowControls", "onOpenAppSettings", "windowFrame", "softwareRendering", "appUpdate", "lendComputer"]);
+const REMOTE_SAFE = new Set(["roomSpeech", "platform", "app", "getCapabilities", "onCapabilitiesChanged", "applySkin", "setUnreadCount", "permStatus", "workspaces", "rail", "cloudAdd", "cloudPlan", "cloudSendPage", "placesTogether", "accountSheet", "desktopNotices", "desktopNotifications", "desktopAnalytics", "desktopLanguage", "updatesConsent", "windowControls", "onOpenAppSettings", "windowFrame", "softwareRendering", "appUpdate", "lendComputer"]);
 /** My Cloud's own page once it is the person's home (main checks the sender again): it is this app's page then. */
 const HOME_PAGE = ["home", "onChatLink", "localApps", "onPackageInstall", "exportDiagnostics", "openLogsFolder", "openAtLogin", "callActive"];
 function mainConfirms(channel) {
@@ -197,6 +197,11 @@ function hear(channel, take = (value) => value) {
     ipcRenderer.on(channel, handler);
     return () => ipcRenderer.removeListener(channel, handler);
   };
+}
+
+function roomSpeechAvailable() {
+  if (isLocalPage || process.platform !== "darwin") return false;
+  try { return ipcRenderer.sendSync("room-speech:available") === true; } catch { return false; }
 }
 
 const bridge = {
@@ -391,6 +396,20 @@ const bridge = {
     input: (serial, payload) =>
       ipcRenderer.invoke("android-device:input", serial, payload).then(() => undefined),
   },
+  ...(roomSpeechAvailable() ? {
+    roomSpeech: {
+      begin: (key, room, thread, direct) => navigator.userActivation?.isActive === true
+        ? ipcRenderer.invoke("room-speech:call", direct === true ? "direct" : "begin", key, room, thread) : Promise.resolve(false),
+      listen: (key, endpointMs) => ipcRenderer.invoke("room-speech:call", "listen", key, null, null, endpointMs),
+      pause: key => ipcRenderer.invoke("room-speech:call", "pause", key),
+      stop: key => ipcRenderer.invoke("room-speech:call", "stop", key),
+      subscribe: (key, report) => {
+        const listener = (_event, target, status) => { if (key === target) report(status); };
+        ipcRenderer.on("room-speech:status", listener);
+        return () => ipcRenderer.removeListener("room-speech:status", listener);
+      },
+    },
+  } : {}),
   speechStart: (options) => ipcRenderer.invoke("speech:start", options),
   speechStop: () => ipcRenderer.invoke("speech:stop"),
   speechFinish: () => ipcRenderer.invoke("speech:finish"),

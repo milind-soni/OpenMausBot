@@ -1,0 +1,96 @@
+import { cancelChannelMessage, queuedChannelSends, restoreChannelMessages } from "../channel-queue.ts";
+import { describe, expect, it, vi } from "vitest";
+import { SendSequencer } from "../send-idempotency.ts";
+import { createChannelRoutes, type ChannelRouteDeps } from "./channels.ts";
+
+function fixture(unavailable = false) {
+  const room = { id: "room", name: "Launch", defaultResponder: { kind: "everyone" }, threadId: "active", memberIds: ["a", "link-b"] };
+  const far = { id: "link-b", name: "Bee", place: "Lab", state: "ok" };
+  const people = [{ key: "person", name: "Pat", email: "pat@example.invalid" }];
+  const working = vi.fn(() => false);
+  const start = vi.fn(() => ({ id: "posted" }));
+  const holds = vi.fn();
+  const board = vi.fn();
+  const shown = vi.fn(() => true);
+  const route = createChannelRoutes({
+    store: {
+      group: () => room,
+      groupTaskByThread: () => ({}),
+      groupTasks: () => [],
+      bot: (id: string) => id === "a" ? { id, name: "Ana" } : id === far.id ? far : undefined,
+    },
+    cfg: {}, routines: () => null, publicGroupState: () => ({ ...room, farMembers: [far] }),
+    threadOwnerChoices: () => unavailable ? undefined : people, threadShown: shown,
+    groupThreadIsWorking: working, startGroupTurn: start, applyRoomHoldsFromMessage: holds,
+    boardReply: board, usageTriggerFor: () => ({ kind: "user" }), messageSender: () => undefined,
+    resolveReplyTarget: () => undefined, sendSequencer: new SendSequencer(),
+  } as unknown as ChannelRouteDeps);
+  async function request(body?: Record<string, unknown>, kind = "session", path = "/api/groups/room/speech") {
+    const json = vi.fn();
+    await route({ method: body ? "POST" : "GET", path, auth: { kind, session: { id: "session" } }, res: { setHeader: vi.fn() }, req: { headers: {} },
+      json, readBody: async () => body } as unknown as Parameters<typeof route>[0]);
+    const call = json.mock.calls[0];
+    return { status: call?.[1] ?? 404, data: call?.[2] };
+  }
+  async function line() {
+    const { status, data } = await request();
+    expect(status).toBe(200);
+    expect(data).toMatchObject({ name: "Launch", members: [{ name: "Ana" }, { name: "Bee", place: "Lab" }], people: [{ name: "Pat" }] });
+    expect(data.people[0]).not.toHaveProperty("key");
+    return { text: "hello", threadId: "active", audience: data.audience };
+  }
+  return { room, far, people, shown, working, start, holds, board, request, line };
+}
+
+describe("confirmed room speech", () => {
+  it("refuses a team room when the reader list is unavailable", async () => {
+    expect((await fixture(true).request()).status).toBe(409);
+  });
+  it("posts immediately to the confirmed audience", async () => {
+    const f = fixture();
+    expect((await f.request(await f.line())).status).toBe(202);
+    expect(f.start).toHaveBeenCalledOnce();
+  });
+  it("drops busy speech before applying holds, resuming a board or queuing", async () => {
+    const f = fixture();
+    f.working.mockReturnValue(true);
+    expect(await f.request(await f.line())).toMatchObject({ status: 409, data: { code: "speech_busy" } });
+    expect(f.start).not.toHaveBeenCalled();
+    expect(f.holds).not.toHaveBeenCalled();
+    expect(f.board).not.toHaveBeenCalled();
+  });
+  it("restores only the typed line after a busy send", async () => {
+    const f = fixture();
+    f.working.mockReturnValue(true);
+    await f.request(await f.line());
+    const typed = await f.request({ text: "typed" }, "session", "/api/groups/room/messages");
+    expect(typed.data.queued).toBe(true);
+    restoreChannelMessages();
+    expect(queuedChannelSends("active")).toBe(1);
+    expect(cancelChannelMessage("room", typed.data.queueId)).toBe(true);
+    expect(queuedChannelSends("active")).toBe(0);
+  });
+  it.each(["thread", "person", "bot", "link", "missing", "hidden", "offline"])("rejects a changed %s", async change => {
+    const f = fixture();
+    const line = await f.line();
+    if (change === "thread") f.room.threadId = "other";
+    if (change === "person") f.people[0]!.key = "different";
+    if (change === "bot") f.room.memberIds.shift();
+    if (change === "link") f.far.place = "other";
+    if (change === "missing") f.room.memberIds.push("unknown");
+    if (change === "hidden") f.shown.mockReturnValue(false);
+    if (change === "offline") f.far.state = "off";
+    expect((await f.request(line)).status).toBe(409);
+    expect(f.start).not.toHaveBeenCalled();
+    expect(f.holds).not.toHaveBeenCalled();
+  });
+  it("requires a session, an explicit target and no retry or goal fields", async () => {
+    const f = fixture();
+    expect((await f.request(undefined, "loopback")).status).toBe(403);
+    const line = await f.line();
+    for (const extra of [{ threadId: undefined }, { audience: null }, { sendId: "retry" }, { mode: "goal" }]) {
+      expect((await f.request({ ...line, ...extra })).status).toBe(400);
+    }
+    expect(f.start).not.toHaveBeenCalled();
+  });
+});

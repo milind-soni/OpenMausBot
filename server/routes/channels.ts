@@ -1,3 +1,4 @@
+import { roomSpeechAudience } from "./room-speech.ts";
 import { z } from "zod";
 import { routeRunOwners, type Actor, type RouteRunOwners } from "../host/run-owner.ts";
 import type { ResolvedSender, RoomTaskCreateResponse, RoomTaskUpdateResponse, RoomUpdateResponse, WireGroup } from "../../shared/wire.ts";
@@ -470,11 +471,26 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       if (markedRemoved) broadcast({ kind: "departmentMeta", departmentMeta: readDepartmentMeta() });
       return json(res, 200, { ok: true });
     }
-    m = path.match(/^\/api\/groups\/([\w-]+)\/messages$/);
+    m = path.match(/^\/api\/groups\/([\w-]+)\/(messages|speech)$/);
+    const speech = m?.[2] === "speech";
+    if (m && speech && (method === "GET" || method === "POST")) {
+      if (auth.kind !== "session") return json(res, 403, { error: "session required" });
+      if (method === "GET") {
+        const group = store.group(m[1]);
+        const audience = group && roomSpeechAudience(deps, auth, group);
+        if (!audience) return json(res, 409, { error: "room audience unavailable", code: "speech_changed" });
+        res.setHeader("Cache-Control", "no-store");
+        return json(res, 200, audience);
+      }
+    }
     if (m && method === "POST") {
       const body = await readBody(req);
       if (!body || typeof body !== "object" || Array.isArray(body)) {
         return json(res, 400, { error: "body must be a JSON object" });
+      }
+      if (speech && (typeof body.threadId !== "string" || typeof body.audience !== "string" ||
+          Object.keys(body).some(key => !["text", "threadId", "audience", "mentions"].includes(key)))) {
+        return json(res, 400, { error: "invalid room speech" });
       }
       const textRefused = messageTextRefusal(body.text);
       if (textRefused) return json(res, 400, { error: textRefused });
@@ -557,6 +573,12 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
           }
           const current = store.group(group.id);
           if (!current) throw Object.assign(new Error("no such group"), { status: 404 });
+          if (speech) {
+            const live = roomSpeechAudience(deps, auth, current);
+            if (!live || live.threadId !== threadId || live.audience !== body.audience) {
+              return { code: "speech_changed", error: "room audience changed" };
+            }
+          }
           const ownsTarget = current.threadId === threadId || store.groupTasks(current.id).some((task) => task.threadId === threadId);
           if (!ownsTarget) {
             throw Object.assign(new Error("no such thread in channel"), {
@@ -577,11 +599,18 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
             ? sameNameRefusalForBots(text, members, mentions, current.name, "sent")
             : sameNameRefusal(text, members, mentions, conversationLanguage(threadId));
           if (sameName) throw Object.assign(new Error(sameName), { status: 409 });
+          const admission = () => {
+            const threadWorking = groupThreadIsWorking(current.id, threadId) || channelQueueHeld(current.id, threadId);
+            return admit("room", {}, { roomWorking: threadWorking, threadWorking });
+          };
+          const immediate = speech ? admission() : undefined;
+          if (immediate && immediate.action !== "start") {
+            return { code: "speech_busy", error: "room busy" };
+          }
           if (channelMode === "chat" && !owners.stopRefusal(auth, threadId)) applyRoomHoldsFromMessage(current.id, text, mentions);
           const board = channelMode === "chat" && !via && (trigger.kind === "user" || trigger.kind === "owner") ? deps.boardReply?.(current.id, threadId, text) ?? null : null;
           const lineText = board?.text ?? text, lineMentions = board ? [...new Set([...(mentions ?? []), board.botId])] : mentions;
-          const threadWorking = groupThreadIsWorking(current.id, threadId) || channelQueueHeld(current.id, threadId);
-          const decision = admit("room", {}, { roomWorking: threadWorking, threadWorking });
+          const decision = immediate ?? admission();
           if (decision.action === "queue") {
             const queued = queueChannelMessage(current.id, threadId, lineText, {
               replyToId: replyTo?.id,
@@ -601,6 +630,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
           return { ok: true as const, threadId, message };
         },
       );
+      if ("error" in receipt) return json(res, 409, receipt);
       return json(res, 202, receipt);
     }
     m = path.match(/^\/api\/groups\/([\w-]+)\/queue\/([\w-]+)$/);

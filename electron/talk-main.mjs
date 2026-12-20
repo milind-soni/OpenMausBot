@@ -1,3 +1,4 @@
+import { installRoomSpeech } from "./room-speech-main.mjs";
 import { spawn } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
@@ -29,8 +30,9 @@ export const pointAtMenu = () => pointMenu();
  * the same terms as the talk shortcut: `privacySettings(pane)` opens a System Settings pane, `openExternal(url)` a web
  * link in the person's browser, `systemPreferences` is Electron's.
  */
-export function installTalk({ dialog, ipcMain, localOnly, localOrHome, BrowserWindow, appleSpeech, windowsSpeech = false, speech, language = () => "", packaged, devUrl, nativeImage, iconPath, openLink, reveal, log, fetch = globalThis.fetch, t = nativeText.englishText.t,
+export function installTalk({ dialog, ipcMain, localOnly, localOrHome, BrowserWindow, appleSpeech, windowsSpeech = false, speech, roomSpeech, language = () => "", packaged, devUrl, nativeImage, iconPath, openLink, reveal, log, fetch = globalThis.fetch, t = nativeText.englishText.t,
   privacySettings = () => false, openExternal = () => {}, systemPreferences = null, platform = process.platform, systemVersion = () => process.getSystemVersion?.() ?? "", resourcesPath = process.resourcesPath, pointerHelper = null, userData = null }) {
+  const room = appleSpeech && platform === "darwin" && roomSpeech ? installRoomSpeech({ ...roomSpeech, ipcMain, speech, nativeImage, t }) : null;
   const callPresence = createCallPresence();
   let point = null, voice = null;
   // The page's microphone listens through the Mac's or Windows' own speech helper; the talk shortcut stays Mac only.
@@ -145,7 +147,9 @@ export function installTalk({ dialog, ipcMain, localOnly, localOrHome, BrowserWi
     /** Listening, or an ask on its way that has not been answered yet. */
     busy: () => session?.busy() ?? false,
     relabel: () => panel?.relabel(),
+    stopRoomSpeech: () => room?.stop(),
     close() {
+      logged("close", () => room?.stop())();
       logged("close", () => session?.close())();
       logged("close", () => shortcut?.close())();
       logged("close", () => point?.close())();

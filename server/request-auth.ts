@@ -410,7 +410,7 @@ export const CLIENT_ALLOW: ReadonlyArray<{
   { methods: ["GET", "POST"], path: /^\/api\/threads\/[\w-]+\/messages\/[\w-]+\/file$/ },
   { methods: ["GET"], path: /^\/api\/threads\/[\w-]+\/job$/ },
   { methods: ["POST"], path: /^\/api\/threads\/[\w-]+\/job\/[\w-]+\/stop$/ },
-  { methods: ["POST"], path: /^\/api\/bots\/[\w-]+\/messages$/ },
+  { methods: ["POST"], path: /^\/api\/bots\/[\w-]+\/(?:messages|speech)$/ },
   // Only says whether a line is a stop, so the Team map knows where an @everyone line goes (routes/stop-line.ts).
   { methods: ["POST"], path: /^\/api\/stop-line$/ },
   // Suggested next lines for a conversation the caller reads and may write in, and whether they are on (routes/suggested-reply.ts).
@@ -478,6 +478,7 @@ export const CLIENT_ALLOW: ReadonlyArray<{
   { methods: ["POST"], path: /^\/api\/groups$/ },
   { methods: ["POST"], path: /^\/api\/groups\/(?:default|cross-department)$/ },
   { methods: ["POST"], path: /^\/api\/groups\/[\w-]+\/messages$/ },
+  { methods: ["GET", "POST"], path: /^\/api\/groups\/[\w-]+\/speech$/ },
   { methods: ["GET"], path: /^\/api\/groups\/[\w-]+\/tasks\/[\w-]+\/owners$/ }, // names only, of people who see the thread
   { methods: ["POST"], path: /^\/api\/groups\/[\w-]+\/interrupt$/ },
   { methods: ["POST"], path: /^\/api\/groups\/[\w-]+\/members\/[\w-]+\/compact$/ },

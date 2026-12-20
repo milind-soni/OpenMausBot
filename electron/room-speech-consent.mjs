@@ -1,0 +1,106 @@
+const teardown = ["did-start-navigation", "destroyed", "render-process-gone"];
+
+function label(value) {
+  if (typeof value !== "string" || !value.trim() || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value)) {
+    throw new Error("Invalid speech destination");
+  }
+  return value;
+}
+
+function snapshot(server, id, threadId, data, direct) {
+  if (direct) {
+    if (data.botId !== id || data.threadId !== threadId || !Array.isArray(data.people) ||
+        typeof data.audience !== "string" || !/^[a-f0-9]{64}$/.test(data.audience)) throw new Error("Missing speech audience");
+    const people = data.people.map(person => person.name
+      ? label(person.name) + " (" + label(person.email) + ")" : label(person.email));
+    const detail = { direct: true, server, room: label(data.name), threadId: data.title
+      ? label(data.title) + " (" + label(threadId) + ")" : label(threadId), members: [], people };
+    return { detail, audience: data.audience, key: JSON.stringify([detail, data.audience]) };
+  }
+  if (typeof data.mentionsOnly !== "boolean" || data.id !== id || data.threadId !== threadId || !Array.isArray(data.members) || !data.members.length ||
+      !Array.isArray(data.people) || typeof data.audience !== "string" || !/^[a-f0-9]{64}$/.test(data.audience)) {
+    throw new Error("Missing speech audience");
+  }
+  const members = data.members.map(member => {
+    const linked = label(member.id).startsWith("link-");
+    return linked ? label(member.name) + " (" + label(member.place) + ")" : label(member.name);
+  });
+  const people = data.people.map(person => person.name
+    ? label(person.name) + " (" + label(person.email) + ")" : label(person.email));
+  const detail = { server, room: label(data.name), threadId: label(threadId), members, people };
+  return { detail, members: data.members, mentionsOnly: data.mentionsOnly, audience: data.audience, key: JSON.stringify([data.mentionsOnly, detail, data.audience, data.members.map(m => m.id)]) };
+}
+
+/** Main process only. The caller supplies the selected place's authenticated transport and native confirmation. */
+export function createRoomSpeechConsent({ fetch, confirm, stop }) {
+  let cancel;
+  async function begin(page, id, threadId, callId) {
+    cancel?.();
+    const controller = new AbortController();
+    const { signal } = controller;
+    let approved = false;
+    function close() {
+      if (signal.aborted) return;
+      if (cancel === close) cancel = undefined;
+      for (const event of teardown) page.off(event, close);
+      controller.abort();
+      if (approved) stop();
+    }
+    cancel = close;
+    for (const event of teardown) page.on(event, close);
+    try {
+      const url = page.getURL();
+      const { protocol, origin } = new URL(url);
+      if (protocol !== "https:" || typeof id !== "string" || !/^[\w-]+$/.test(id)) throw new Error("Invalid server");
+      const current = () => !signal.aborted && !page.isDestroyed() && page.getURL() === url;
+      const endpoint = origin + (callId ? "/api/bots/" : "/api/groups/") + id + "/speech";
+      async function read() {
+        if (!current()) throw new Error("Call ended");
+        const response = await fetch(endpoint, {
+          ...(callId ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ threadId, callId }) } : {}),
+          signal, redirect: "error", cache: "no-store" });
+        if (response.status !== 200 || response.redirected) throw new Error("Unavailable audience");
+        return snapshot(origin, id, threadId, await response.json(), Boolean(callId));
+      }
+      const original = await read();
+      async function check() {
+        try {
+          if ((await read()).key === original.key && current()) return true;
+        } catch {
+          // A lost connection invalidates consent just like a changed audience.
+        }
+        close();
+        return false;
+      }
+      if (!current() || await confirm(original.detail, signal) !== true || !await check()) {
+        close();
+        return null;
+      }
+      if (!current()) {
+        close();
+        return null;
+      }
+      approved = true;
+      return { check, current, stop: close, signal, endpoint, threadId, callId, members: original.members, mentionsOnly: original.mentionsOnly, audience: original.audience };
+    } catch {
+      close();
+      return null;
+    }
+  }
+  return { begin, stop: () => cancel?.() };
+}
+
+export async function confirmRoomSpeech(dialog, parent, t, destination, signal) {
+  if (signal.aborted || !parent || parent.isDestroyed?.()) return false;
+  const { server, room, threadId, members, people } = destination;
+  const detail = [
+    t(destination.direct ? "native.directSpeech.destination" : "native.roomSpeech.destination", { server, room, threadId }),
+    ...[...members, ...people].map(name => "• " + name),
+  ].join("\n");
+  const { response } = await dialog.showMessageBox(parent, {
+    type: "question", message: t(destination.direct ? "native.directSpeech.ask" : "native.roomSpeech.ask"), detail, signal,
+    buttons: [t("native.common.cancel"), t("native.roomSpeech.allow")],
+    defaultId: 0, cancelId: 0,
+  });
+  return response === 1 && !signal.aborted;
+}

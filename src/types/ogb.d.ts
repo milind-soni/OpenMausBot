@@ -407,6 +407,13 @@ const __APP_VERSION__: string;
         frame(serial: string): Promise<{ serial: string; dataUrl: string }>;
         input(serial: string, payload: AndroidDeviceInput): Promise<void>;
       };
+      roomSpeech?: {
+        begin(key: string, room: string, thread: string, direct?: boolean): Promise<boolean>;
+        listen(key: string, endpointMs: number): Promise<boolean>;
+        pause(key: string): Promise<boolean>;
+        stop(key: string): Promise<boolean>;
+        subscribe(key: string, report: (status: "sent" | "busy" | "address" | "ended") => void): () => void;
+      };
       /** Start native dictation. Call mode supplies endpointMs so silence
        * finalizes a turn; composer dictation omits it and remains manual. */
       speechStart(options?: { endpointMs?: number }): Promise<void>;

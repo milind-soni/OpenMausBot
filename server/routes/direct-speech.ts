@@ -1,0 +1,66 @@
+import { personWait } from "../../shared/person-wait.ts";
+import type { Message } from "../store.ts";
+import { createHash } from "node:crypto";
+import { z } from "zod";
+import type { BotMessageRouteDeps } from "./bot-messages.ts";
+import type { RouteContext } from "./table.ts";
+
+const WAITING_CARD_KINDS: ReadonlySet<string> = new Set(["question", "approval", "password", "sign-in"]);
+
+/** A question, approval, sign-in or credential request still open in this conversation. */
+export const waitsOnCard = (messages: readonly Message[]): boolean =>
+  messages.some((message) => {
+    const wait = personWait(message);
+    return wait !== null && WAITING_CARD_KINDS.has(wait.kind);
+  });
+
+const id = z.string().regex(/^[\w-]{16,80}$/);
+const target = z.object({ threadId: z.string().regex(/^[\w-]+$/), callId: id }).strict();
+const line = target.extend({
+  audience: z.string().regex(/^[a-f0-9]{64}$/),
+  text: z.string().trim().min(1).max(16000).refine(text => !text.includes("\0")),
+  sendId: id,
+});
+
+export async function directSpeech(ctx: RouteContext, deps: BotMessageRouteDeps, botId: string) {
+  const { auth, req, res, json, readBody } = ctx;
+  if (auth.kind !== "session") return json(res, 403, { error: "session required" });
+  const sessionId = auth.session.id;
+  const result = z.union([target, line]).safeParse(await readBody(req));
+  if (!result.success) return json(res, 400, { error: "invalid speech" });
+  const body = result.data;
+  const { threadId, callId } = body;
+  function destination() {
+    const bot = deps.store.bot(botId);
+    const task = deps.store.taskByThread(botId, threadId);
+    if (!bot?.name.trim() || bot.id !== botId || !task || task.archivedAt || deps.store.groupByThread(threadId) ||
+        !deps.speechAllowed?.(auth, botId, threadId) ||
+        deps.cloudGuestSendRefusal(auth, threadId) || waitsOnCard(deps.store.activePath(threadId))) return null;
+    const readers = deps.speechReaders?.(threadId);
+    if (deps.speechReaders && (!readers?.length || readers.some(p => !p.key || !p.email.trim()))) return null;
+    const people = readers?.map(({ name, email }) => ({ name, email })) ?? [];
+    const detail = { botId, name: bot.name, threadId, title: task.title, people };
+    const audience = createHash("sha256").update(JSON.stringify([sessionId, callId, detail, readers?.map(p => p.key)])).digest("hex");
+    return { ...detail, audience };
+  }
+  const confirmed = destination();
+  if (!confirmed) return json(res, 409, { error: "speech unavailable", code: "speech_changed" });
+  if (!("text" in body)) {
+    res.setHeader("Cache-Control", "no-store");
+    return json(res, 200, confirmed);
+  }
+  if (body.audience !== confirmed.audience) return json(res, 409, { error: "speech destination changed", code: "speech_changed" });
+  try {
+    const receipt = await deps.acceptDirectSend({
+      botId, threadId, text: body.text, callId, via: "call", sendId: body.sendId,
+      trigger: deps.usageTriggerFor(auth), sender: deps.messageSender(auth), personPresent: true,
+      remoteSpeechAllowed: () => !req.aborted && !res.destroyed && destination()?.audience === body.audience,
+    });
+    if ("queued" in receipt) return json(res, 409, { code: "speech_busy" });
+    return json(res, 202, { ok: true, unconfirmed: receipt.message.steerUnconfirmed === true });
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "speech_busy") return json(res, 409, { code: "speech_busy" });
+    if (error instanceof deps.DirectSendRefused) return json(res, error.status, error.body);
+    throw error;
+  }
+}

@@ -1,9 +1,10 @@
 import { groupDisplayName } from "@/lib/group-name";
 // Half-duplex like CallView: the native recognizer has no echo cancellation. Replies are queued so a fast second member
 // never cuts off the first.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { callKey, currentCall, deferCallCleanup, endCall, newSince } from "@/lib/call";
+import { callKey, currentCall, endCall, newSince } from "@/lib/call";
+import { useRoomSpeech } from "@/lib/use-room-speech";
 import { useCallLevel } from "@/lib/call-level";
 import { routeSpokenGroupMessage } from "@/lib/group-call";
 import { normalizeState } from "@/lib/mascot";
@@ -19,6 +20,7 @@ import { callPauseMs } from "../../shared/live-call";
 import { isRoutineApproval, isSkillApproval, pendingApprovals, spokenApprovalPrompt } from "./PendingApproval";
 import { titledCard } from "./ApprovalCard";
 import { chineseConsent, NO, YES } from "../../shared/call-consent";
+import { TurnsCallGuard } from "./TurnsCallGuard";
 import { TurnsCallBar } from "./TurnsCallBar";
 import type { KeyId } from "./keys/key-catalog";
 
@@ -35,11 +37,23 @@ function questionIn(messages: Message[]): Message | undefined {
   );
 }
 
-export default function GroupCall({ group, members }: { group: Group; members: Bot[] }) {
+type GroupCallProps = { group: Group; members: Bot[] };
+
+export default function GroupCall(props: GroupCallProps) {
+  const { group } = props;
+  return (
+    <TurnsCallGuard name={groupDisplayName(group)} room={group} id={group.id} threadId={group.threadId} messages={group.messages}>
+      <ActiveGroupCall {...props} />
+    </TurnsCallGuard>
+  );
+}
+
+function ActiveGroupCall({ group, members }: GroupCallProps) {
   const config = useStoreSelector((state) => state.config);
   const dispatch = useStoreDispatch();
   // One bridge for the whole call: a voice change mid-call must not stop or hear through another.
-  const [bridge] = useState(() => speechBridge(config));
+  const [nativeRoom] = useState(() => globalThis.window?.ogb?.roomSpeech);
+  const [bridge] = useState(() => nativeRoom ? undefined : speechBridge(config));
   const speech = useSpeech();
   const initialPhase: Phase = group.working || group.busyBotId ? "working" : "listening";
   const [phase, setPhase] = useState<Phase>(initialPhase);
@@ -97,6 +111,8 @@ export default function GroupCall({ group, members }: { group: Group; members: B
 
   const endpointMs = useRef(callPauseMs(config?.tts?.callPauseMs));
   endpointMs.current = callPauseMs(config?.tts?.callPauseMs);
+
+  useRoomSpeech(nativeRoom, group.id, group.threadId, phase === "listening" && !muted, endpointMs, setNote);
 
   const hush = useCallback(() => {
     void bridge?.speechStop();
@@ -182,14 +198,13 @@ export default function GroupCall({ group, members }: { group: Group; members: B
     listen();
   }, [dispatch, group.id, listen]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     alive.current = true;
     return () => {
       alive.current = false;
       queueGeneration.current += 1;
       sayGeneration.current += 1;
       if (listenTimer.current) clearTimeout(listenTimer.current);
-      deferCallCleanup(group.id, () => alive.current);
     };
   }, [group.id]);
 
@@ -463,7 +478,7 @@ export default function GroupCall({ group, members }: { group: Group; members: B
     <TurnsCallBar
       callId={group.id}
       label={t("call.turns.with", { name: groupDisplayName(group) })}
-      keysHint={t("call.group.keysHint", { keys: pushToTalkKeys() })}
+      keysHint={nativeRoom ? t("call.live.hangUp") : t("call.group.keysHint", { keys: pushToTalkKeys() })}
       avatar={face ? <BotAvatar bot={face} state={faceState} size={24} /> : null}
       name={groupDisplayName(group)}
       phase={phase}

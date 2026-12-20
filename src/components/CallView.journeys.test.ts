@@ -55,17 +55,18 @@ let pageMic: "allowed" | "refused" | undefined;
 let liveKey: string;
 let microphone: "allowed" | "refused";
 
-function desktopApp(platform: Platform, page: "this-computer" | "my-cloud"): { bridge: Bridge; desktop: Desktop } {
+function desktopApp(platform: Platform, page: "this-computer" | "my-cloud", roomSpeech = false): { bridge: Bridge; desktop: Desktop } {
   let bridge: Bridge | undefined;
   runInNewContext(PRELOAD, {
     process: { platform, argv: [`--omb-local-origin=${LOCAL_ORIGIN}`] },
+    navigator: { userActivation: { isActive: false } },
     location: { origin: page === "this-computer" ? LOCAL_ORIGIN : CLOUD_ORIGIN },
     TextEncoder,
     localStorage: { getItem: () => null },
     require: () => ({
       webUtils: {},
       contextBridge: { exposeInMainWorld: (_name: string, value: Bridge) => { bridge = value; } },
-      ipcRenderer: { on() {}, removeListener() {}, send() {}, invoke: async (channel: string, ...args: unknown[]) => answer(channel, args) },
+      ipcRenderer: { sendSync: (channel: string) => roomSpeech && channel === "room-speech:available", on() {}, removeListener() {}, send() {}, invoke: async (channel: string, ...args: unknown[]) => answer(channel, args) },
     }),
   });
   const capabilities = desktopCapabilities({ platform, remote: page === "my-cloud", env: {}, homeDir: "/Users/ada" });
@@ -364,6 +365,19 @@ describe("calling a bot off the Mac", () => {
     setCallMode("turns");
     chat(THIS_COMPUTER);
     expect(callButton()?.getAttribute("aria-label")).toBe("Call Ada");
+  });
+
+  it("offers a selected Mac room without granting general speech or starting without a gesture", async () => {
+    const remote = desktopApp("darwin", "my-cloud", true);
+    open(remote);
+    roomHeader(CLOUD);
+    expect(callButton()?.getAttribute("aria-label")).toBe("Call Standup");
+    expect(remote.bridge.speechStart).toBeUndefined();
+    expect(remote.bridge.onSpeechTranscript).toBeUndefined();
+    expect(await remote.bridge.roomSpeech!.begin("sample", "room", "thread")).toBe(false);
+    expect(invoked.some(({ channel }) => channel === "room-speech:call")).toBe(false);
+    expect(desktopApp("win32", "my-cloud", true).bridge.roomSpeech).toBeUndefined();
+    expect(desktopApp("darwin", "this-computer", true).bridge.roomSpeech).toBeUndefined();
   });
 
   it("shows a room's call button only on this computer's own page, and asks for a Fish Audio key on Linux", () => {

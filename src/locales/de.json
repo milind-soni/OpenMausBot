@@ -5636,5 +5636,14 @@
   "hostedMcp.partner": "Partner",
   "approval.action.allowTurn": "Für diese Anfrage erlauben",
   "approval.action.allowTurnHint": "Dieses Werkzeug bis zum Ende des aktuellen Durchlaufs erlauben; es wird nichts gespeichert",
-  "server.approvals.turnAllowGrant": "die Berechtigung für diese Anfrage"
+  "server.approvals.turnAllowGrant": "die Berechtigung für diese Anfrage",
+  "call.turns.answerOnScreen": "Zuhören pausiert. Antworte auf dem Bildschirm.",
+  "call.turns.restartAfterAnswer": "Lege auf und starte einen neuen Anruf, um wieder zuzuhören.",
+  "native.roomSpeech.ask": "Darf dieser Mac für diesen Anruf zuhören und deine Worte an diesen Raum senden?",
+  "native.roomSpeech.destination": "Server: {server}\nRaum: {room}\nChat: {threadId}\nAlle, die deine Worte lesen können:",
+  "native.roomSpeech.allow": "Für diesen Anruf erlauben",
+  "call.group.repeatBusy": "Der Raum war beschäftigt. Deine Worte wurden nicht gesendet. Bitte wiederhole sie.",
+  "native.directSpeech.ask": "Darf dieser Mac für diesen Anruf zuhören und deine Worte an diesen Bot senden?",
+  "native.directSpeech.destination": "Server: {server}\nBot: {room}\nChat: {threadId}\nAlle, die deine Worte lesen können:",
+  "call.turns.repeatBusy": "Der Bot war beschäftigt. Deine Worte wurden nicht gesendet. Bitte wiederhole sie."
 }
