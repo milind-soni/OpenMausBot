@@ -37100,7 +37100,8 @@
       "approval.fileOnce": "2ce4561c8ee3cfa83f6f8c36635a05ff1f26b46c65bc5aec4c9ecc8cb35a0f74",
       "serverError.emailDraft.sendTooLarge": "2026d8e88e771a5492c8099972deb82a459f7f21184c47ee438a6b7006d849d7",
       "botPanel.avatar.christmas": "a09948e8f60826341f088092969bdc3cef5820892945890434f80d3a92f8da4b",
-      "skins.tagline.christmas": "8d7e00718823a7a592e379d3360629ac9451dff345e181bef8e046e78fc18250"
+      "skins.tagline.christmas": "8d7e00718823a7a592e379d3360629ac9451dff345e181bef8e046e78fc18250",
+      "skins.tagline.christmas-day": "d76c8922165284d4784caf196ed9b32a5936c6d932ae696f96fba008f82f134c"
     },
     "pt-br": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -51454,7 +51455,8 @@
       "approval.fileOnce": "2ce4561c8ee3cfa83f6f8c36635a05ff1f26b46c65bc5aec4c9ecc8cb35a0f74",
       "serverError.emailDraft.sendTooLarge": "2026d8e88e771a5492c8099972deb82a459f7f21184c47ee438a6b7006d849d7",
       "botPanel.avatar.christmas": "a09948e8f60826341f088092969bdc3cef5820892945890434f80d3a92f8da4b",
-      "skins.tagline.christmas": "8d7e00718823a7a592e379d3360629ac9451dff345e181bef8e046e78fc18250"
+      "skins.tagline.christmas": "8d7e00718823a7a592e379d3360629ac9451dff345e181bef8e046e78fc18250",
+      "skins.tagline.christmas-day": "d76c8922165284d4784caf196ed9b32a5936c6d932ae696f96fba008f82f134c"
     },
     "zh": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -64659,7 +64661,8 @@
       "approval.fileOnce": "2ce4561c8ee3cfa83f6f8c36635a05ff1f26b46c65bc5aec4c9ecc8cb35a0f74",
       "serverError.emailDraft.sendTooLarge": "2026d8e88e771a5492c8099972deb82a459f7f21184c47ee438a6b7006d849d7",
       "botPanel.avatar.christmas": "a09948e8f60826341f088092969bdc3cef5820892945890434f80d3a92f8da4b",
-      "skins.tagline.christmas": "8d7e00718823a7a592e379d3360629ac9451dff345e181bef8e046e78fc18250"
+      "skins.tagline.christmas": "8d7e00718823a7a592e379d3360629ac9451dff345e181bef8e046e78fc18250",
+      "skins.tagline.christmas-day": "d76c8922165284d4784caf196ed9b32a5936c6d932ae696f96fba008f82f134c"
     },
     "zh-tw": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -79130,7 +79133,8 @@
       "approval.fileOnce": "2ce4561c8ee3cfa83f6f8c36635a05ff1f26b46c65bc5aec4c9ecc8cb35a0f74",
       "serverError.emailDraft.sendTooLarge": "2026d8e88e771a5492c8099972deb82a459f7f21184c47ee438a6b7006d849d7",
       "botPanel.avatar.christmas": "a09948e8f60826341f088092969bdc3cef5820892945890434f80d3a92f8da4b",
-      "skins.tagline.christmas": "8d7e00718823a7a592e379d3360629ac9451dff345e181bef8e046e78fc18250"
+      "skins.tagline.christmas": "8d7e00718823a7a592e379d3360629ac9451dff345e181bef8e046e78fc18250",
+      "skins.tagline.christmas-day": "d76c8922165284d4784caf196ed9b32a5936c6d932ae696f96fba008f82f134c"
     },
     "uk": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -105947,7 +105951,8 @@
       "approval.fileOnce": "2ce4561c8ee3cfa83f6f8c36635a05ff1f26b46c65bc5aec4c9ecc8cb35a0f74",
       "serverError.emailDraft.sendTooLarge": "2026d8e88e771a5492c8099972deb82a459f7f21184c47ee438a6b7006d849d7",
       "botPanel.avatar.christmas": "a09948e8f60826341f088092969bdc3cef5820892945890434f80d3a92f8da4b",
-      "skins.tagline.christmas": "8d7e00718823a7a592e379d3360629ac9451dff345e181bef8e046e78fc18250"
+      "skins.tagline.christmas": "8d7e00718823a7a592e379d3360629ac9451dff345e181bef8e046e78fc18250",
+      "skins.tagline.christmas-day": "d76c8922165284d4784caf196ed9b32a5936c6d932ae696f96fba008f82f134c"
     },
     "pl": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -136615,7 +136620,8 @@
       "approval.fileOnce": "2ce4561c8ee3cfa83f6f8c36635a05ff1f26b46c65bc5aec4c9ecc8cb35a0f74",
       "serverError.emailDraft.sendTooLarge": "2026d8e88e771a5492c8099972deb82a459f7f21184c47ee438a6b7006d849d7",
       "botPanel.avatar.christmas": "a09948e8f60826341f088092969bdc3cef5820892945890434f80d3a92f8da4b",
-      "skins.tagline.christmas": "8d7e00718823a7a592e379d3360629ac9451dff345e181bef8e046e78fc18250"
+      "skins.tagline.christmas": "8d7e00718823a7a592e379d3360629ac9451dff345e181bef8e046e78fc18250",
+      "skins.tagline.christmas-day": "d76c8922165284d4784caf196ed9b32a5936c6d932ae696f96fba008f82f134c"
     },
     "ko": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -158729,7 +158735,8 @@
       "chat.emailDraft.openInGmail": "9a2245449f7df9046cf44021c8e760240759206596d40db7b407ef6f88aefe2b",
       "serverError.emailDraft.sendTooLarge": "2026d8e88e771a5492c8099972deb82a459f7f21184c47ee438a6b7006d849d7",
       "botPanel.avatar.christmas": "a09948e8f60826341f088092969bdc3cef5820892945890434f80d3a92f8da4b",
-      "skins.tagline.christmas": "8d7e00718823a7a592e379d3360629ac9451dff345e181bef8e046e78fc18250"
+      "skins.tagline.christmas": "8d7e00718823a7a592e379d3360629ac9451dff345e181bef8e046e78fc18250",
+      "skins.tagline.christmas-day": "d76c8922165284d4784caf196ed9b32a5936c6d932ae696f96fba008f82f134c"
     },
     "fa": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -176066,7 +176073,8 @@
       "approval.fileOnce": "2ce4561c8ee3cfa83f6f8c36635a05ff1f26b46c65bc5aec4c9ecc8cb35a0f74",
       "serverError.emailDraft.sendTooLarge": "2026d8e88e771a5492c8099972deb82a459f7f21184c47ee438a6b7006d849d7",
       "botPanel.avatar.christmas": "a09948e8f60826341f088092969bdc3cef5820892945890434f80d3a92f8da4b",
-      "skins.tagline.christmas": "8d7e00718823a7a592e379d3360629ac9451dff345e181bef8e046e78fc18250"
+      "skins.tagline.christmas": "8d7e00718823a7a592e379d3360629ac9451dff345e181bef8e046e78fc18250",
+      "skins.tagline.christmas-day": "d76c8922165284d4784caf196ed9b32a5936c6d932ae696f96fba008f82f134c"
     },
     "nl": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -190661,7 +190669,8 @@
       "native.cloud.copy.cutShort": "4c715a5893a30ebe46df61803e18b11ab25ba1347af3ac44702c7be97bb9aefa",
       "native.cloud.copy.otherCloud": "4b1a0f02bc271a38f15a61f7879f4e6a5ac12d459086735ec90de2de9d1579ab",
       "botPanel.avatar.christmas": "a09948e8f60826341f088092969bdc3cef5820892945890434f80d3a92f8da4b",
-      "skins.tagline.christmas": "8d7e00718823a7a592e379d3360629ac9451dff345e181bef8e046e78fc18250"
+      "skins.tagline.christmas": "8d7e00718823a7a592e379d3360629ac9451dff345e181bef8e046e78fc18250",
+      "skins.tagline.christmas-day": "d76c8922165284d4784caf196ed9b32a5936c6d932ae696f96fba008f82f134c"
     }
   }
 }

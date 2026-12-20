@@ -81,3 +81,12 @@ export const FESTIVAL_IDS = Object.keys(FESTIVALS) as FestivalId[];
 export function isFestival(value: unknown): value is FestivalId {
   return typeof value === "string" && Object.hasOwn(FESTIVALS, value);
 }
+
+/** Skins that dress the bots for a festival other than their own id: Christmas Day is Christmas's light skin. */
+const FESTIVAL_SKINS: Record<string, FestivalId> = { "christmas-day": "christmas" };
+
+/** The festival a skin dresses the bots for, or null for an everyday skin. */
+export function festivalOf(skin: unknown): FestivalId | null {
+  if (isFestival(skin)) return skin;
+  return typeof skin === "string" && Object.hasOwn(FESTIVAL_SKINS, skin) ? FESTIVAL_SKINS[skin]! : null;
+}

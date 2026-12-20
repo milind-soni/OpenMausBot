@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { BOT_BODY_IDS, FESTIVAL_IDS, FESTIVALS, botBodyId, botBodySchema, isCarvedBody, isFestival, isObjectBody } from "./bot-body.ts";
+import { BOT_BODY_IDS, FESTIVAL_IDS, FESTIVALS, botBodyId, botBodySchema, festivalOf, isCarvedBody, isFestival, isObjectBody } from "./bot-body.ts";
 import { CARVED_BODY_IDS } from "./carved-bodies.ts";
 import { MASCOT_BODY_IDS } from "./mascot-bodies.ts";
 import { OBJECT_BODY_IDS } from "./object-bodies.ts";
@@ -36,6 +36,11 @@ describe("bot bodies", () => {
     expect(FESTIVAL_IDS.flatMap((festival) => FESTIVALS[festival].bodies)).toEqual([...CARVED_BODY_IDS]);
     expect(isFestival("diwali")).toBe(true);
     expect(isFestival("christmas")).toBe(true);
+    expect(isFestival("christmas-day")).toBe(false);
+    expect(festivalOf("christmas-day")).toBe("christmas");
+    expect(festivalOf("diwali")).toBe("diwali");
+    expect(festivalOf("midnight")).toBeNull();
+    expect(festivalOf("toString")).toBeNull();
     expect(isFestival("midnight")).toBe(false);
     expect(isFestival("toString")).toBe(false);
   });

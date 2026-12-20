@@ -1324,6 +1324,64 @@
   --identity-chrome: #B3BAC4;
 }
 
+[data-skin="christmas-day"] {
+  --code-color-scheme: light;
+  --color-app: #f8fbfc;
+  --color-panel: #eef4f6;
+  --color-raised: #e2eaee;
+  --color-raised-hover: #f6dfe0;
+  --color-card: #eef3f5;
+  --color-inset: #e5ecef;
+  --color-control: #d9e2e6;
+  --color-hairline: #c8d4d9;
+
+  --color-ink: #13201f;
+  --color-ink-secondary: #3d4b4d;
+  --color-ink-tertiary: #4f5d60;
+
+  --color-accent: #c62a31;
+  --color-accent-border: #d3353c;
+  --color-accent-text: #b0252b;
+  --color-focus: #c62a31;
+  --color-accent-ink: #ffffff;
+  --color-composer: #ffffff;
+  --color-composer-ring: #dde6ea;
+  --color-menu: #ffffff;
+  --color-menu-hover: color-mix(in srgb, var(--color-raised) 70%, transparent);
+  --color-menu-active: var(--color-raised);
+  --color-bubble-user: #e3ebee;
+  --color-bubble-user-ink: #13201f;
+
+  --color-success: #1a7a48;
+  --color-danger: #c02b3a;
+  --color-danger-ink: #ffffff;
+  --color-success-ink: #ffffff;
+  --color-warning: #8a5a00;
+  --color-scrollbar: #c1ced3;
+  --color-maus-line: #56656a;
+
+  --font-sans: "Geist Variable", -apple-system, BlinkMacSystemFont,
+    "Segoe UI", system-ui, sans-serif;
+  --tracking-ui: 0.012em;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+  --radius-xs: 2px; --radius-sm: 4px; --radius-md: 6px;
+  --radius-2xl: 16px; --radius-3xl: 24px; --radius-4xl: 32px;
+  --color-edge: color-mix(in srgb, var(--color-ink) 8%, transparent);
+  --identity-green: #00854c;
+  --identity-blue: #1f70e3;
+  --identity-red: #d53840;
+  --identity-orange: #b25d15;
+  --identity-purple: #8057C8;
+  --identity-cyan: #0b7e98;
+  --identity-pink: #d23378;
+  --identity-yellow: #906f1a;
+  --identity-teal: #018274;
+  --identity-coral: #d63920;
+  --identity-silver: #6d747f;
+  --identity-chrome: #687587;
+}
+
 [data-skin="aurora"] {
   --code-color-scheme: dark;
   --color-app: #0b0c0b;
@@ -3947,6 +4005,61 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
   }
 }
 
+/* Christmas Day: the same snow, in blue-grey, over two mountain layers pinned to the bottom
+   right. The near mountain's right face runs straight from its peak at (380, 30) to
+   (900, 210) in its 900x240 drawing; the sled starts at the pane's bottom-right corner and
+   is translated along that line, tilted to its 19.1deg slope. */
+@scope ([data-skin="christmas-day"]:not([data-skin-preview])) to ([data-skin]) {
+  main.bg-app {
+    isolation: isolate;
+    overflow: clip;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 900 240'%3E%3Cpath fill='%23d6e3ea' d='M0 240L0 196L180 118L262 146L380 30L900 210L900 240Z'/%3E%3Cpath fill='%23ffffff' d='M380 30L438 50L426 64L410 57L396 72L381 60L366 70L352 56Z'/%3E%3Cpath fill='%23ffffff' d='M180 118L214 133L204 140L192 135L180 144L168 136L156 140L152 130Z'/%3E%3Cpath fill='%23b5cbbf' d='M58 196L74 224H65.2L70.8 236H45.2L50.8 224H42Z'/%3E%3Cpath fill='%23b5cbbf' d='M88 210L99.2 229.6H93.04L96.96000000000001 238H79.03999999999999L82.96 229.6H76.8Z'/%3E%3Cpath fill='%23b5cbbf' d='M642 204L655.6 227.8H648.12L652.88 238H631.12L635.88 227.8H628.4Z'/%3E%3Cpath fill='%23b5cbbf' d='M670 216L679.6 232.8H674.32L677.68 240H662.32L665.68 232.8H660.4Z'/%3E%3C/svg%3E"), url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 600 160'%3E%3Cpath fill='%23e6eef2' d='M0 160L0 112L70 62L130 96L210 42L300 102L360 72L450 112L520 56L600 112L600 160Z'/%3E%3C/svg%3E");
+    background-repeat: no-repeat, repeat-x;
+    background-position: 100% 100%, 0 100%;
+    background-size: 900px 240px, 600px 160px;
+  }
+  main.bg-app::before,
+  main.bg-app::after {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    pointer-events: none;
+  }
+  main.bg-app::before {
+    inset: -480px 0 0 0;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 240 240'%3E%3Cg fill='%238fa9ba' fill-opacity='.5'%3E%3Ccircle cx='0.0' cy='107.3' r='2.0'/%3E%3Ccircle cx='10.8' cy='206.5' r='2.1'/%3E%3Ccircle cx='124.2' cy='112.2' r='2.2'/%3E%3Ccircle cx='67.6' cy='52.4' r='2.5'/%3E%3Ccircle cx='33.7' cy='91.3' r='2.3'/%3E%3Ccircle cx='198.4' cy='91.8' r='1.7'/%3E%3Ccircle cx='52.2' cy='176.5' r='2.3'/%3E%3Ccircle cx='133.1' cy='114.9' r='1.9'/%3E%3Ccircle cx='73.9' cy='191.1' r='1.6'/%3E%3C/g%3E%3C/svg%3E"), url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 160 160'%3E%3Cg fill='%238fa9ba' fill-opacity='.32'%3E%3Ccircle cx='30.9' cy='92.2' r='1.2'/%3E%3Ccircle cx='2.2' cy='61.5' r='1.3'/%3E%3Ccircle cx='83.5' cy='15.5' r='1.2'/%3E%3Ccircle cx='153.4' cy='51.3' r='1.3'/%3E%3Ccircle cx='3.0' cy='114.8' r='1.3'/%3E%3Ccircle cx='151.9' cy='45.9' r='0.9'/%3E%3Ccircle cx='127.9' cy='151.7' r='1.2'/%3E%3Ccircle cx='160.0' cy='128.1' r='1.1'/%3E%3Ccircle cx='40.8' cy='98.5' r='0.8'/%3E%3Ccircle cx='152.3' cy='133.1' r='1.0'/%3E%3C/g%3E%3C/svg%3E");
+    background-size: 240px 240px, 160px 160px;
+    animation: christmas-snow 36s linear infinite;
+  }
+  main.bg-app::after {
+    left: 100%;
+    top: 100%;
+    width: 80px;
+    height: 60px;
+    transform-origin: 0 100%;
+    background: no-repeat center / contain url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 48'%3E%3Cpath d='M3 44H52Q60 44 61 36M14 38V44M42 38V44' fill='none' stroke='%235b4636' stroke-width='2.4' stroke-linecap='round'/%3E%3Cpath fill='%238a5a3c' d='M5 28H52L56 20H59L56 34Q55 38 50 38H9Q5 38 5 34Z'/%3E%3Cpath fill='%236b4a35' d='M6 28C4 20 8 14 14 14S22 20 20 28Z'/%3E%3Cpath fill='%23c62a31' d='M20 29C20 17 25 13 31 13S41 18 41 29Z'/%3E%3Cpath fill='%232b2522' d='M20 23H41V26H20Z'/%3E%3Ccircle cx='31' cy='10' r='5' fill='%23f4cfb4'/%3E%3Cpath fill='%23ffffff' d='M26 10Q31 19 36 10Q31 13 26 10Z'/%3E%3Cpath fill='%23c62a31' d='M25.5 8Q28 0 35 3L38 7Q31 5 25.5 8Z'/%3E%3Ccircle cx='38.5' cy='6.5' r='2.2' fill='%23ffffff'/%3E%3Cpath fill='%23ffffff' d='M25 7.5H36.5V9.5H25Z'/%3E%3C/svg%3E");
+    opacity: 0;
+    animation: christmas-sled 30s infinite;
+    animation-delay: -3s;
+  }
+}
+
+@keyframes christmas-sled {
+  0% { opacity: 0; transform: translate(-500px, -258px) rotate(19.1deg); animation-timing-function: ease-in; }
+  3% { opacity: 1; }
+  30% { opacity: 1; transform: translate(20px, -78px) rotate(19.1deg); }
+  30.01%, 100% { opacity: 0; transform: translate(20px, -78px) rotate(19.1deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-skin="christmas-day"] main.bg-app::before {
+    animation: none;
+  }
+  [data-skin="christmas-day"] main.bg-app::after {
+    display: none;
+  }
+}
+
 /* Fixed to the window, so the band runs on unbroken from one pane to the next. Its dots are drawn at one CSS pixel
    each, so the field scales up pixelated; the pane's contents scale as usual. */
 @scope ([data-skin="aurora"]:not([data-skin-preview])) to ([data-skin]) {
@@ -4158,7 +4271,7 @@ button:disabled.bg-danger {
   --radius-menu: 12px;
   --menu-shadow: 0 14px 32px -10px rgb(0 0 0 / 0.7), 0 2px 8px rgb(0 0 0 / 0.35);
 }
-:is([data-skin="atelier"], [data-skin="lagoon"], [data-skin="linen"], [data-skin="meadow"], [data-skin="pop"]) {
+:is([data-skin="atelier"], [data-skin="lagoon"], [data-skin="linen"], [data-skin="meadow"], [data-skin="pop"], [data-skin="christmas-day"]) {
   --menu-shadow: 0 8px 24px -6px rgb(0 0 0 / 0.12), 0 1px 2px rgb(0 0 0 / 0.04);
 }
 :is([data-skin="daylight"], [data-skin="classic-daylight"]) {
