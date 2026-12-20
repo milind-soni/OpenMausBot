@@ -469,7 +469,7 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
               const wasLive = Boolean(registry.get(instanceId));
               const instances = persistableInstanceConfigs(cfg);
               await refreshEndpoint(instances[instanceId]);
-              if (!sameEngineEntry(endpoint, instances[instanceId])) await persistProviderInstance(instanceId, instances);
+              if (!wasLive || !sameEngineEntry(endpoint, instances[instanceId])) await persistProviderInstance(instanceId, instances);
               if (wasLive && !registry.get(instanceId)) {
                 let restored = true;
                 try {

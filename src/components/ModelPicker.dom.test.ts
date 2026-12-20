@@ -123,9 +123,11 @@ it("requests Claude gateway discovery on Refresh, never on opening the picker", 
   render();
   await openWith("click");
   expect(fixture.refreshModels).not.toHaveBeenCalledWith("claude", true);
+  fixture.refreshModels.mockRejectedValueOnce(new Error("Gateway busy"));
   menu()!.querySelector<HTMLButtonElement>("[data-model-refresh]")!.click();
   await settle();
   expect(fixture.refreshModels).toHaveBeenLastCalledWith("claude", true);
+  expect(fixture.dispatch).toHaveBeenCalledWith({ type: "error", message: "Gateway busy" });
 });
 
 describe("choosing a model with the keyboard", () => {

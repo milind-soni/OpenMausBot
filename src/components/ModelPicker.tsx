@@ -341,7 +341,9 @@ export function ModelPicker({
     setRefreshingId(instanceId);
     void refreshInstances()
       .then(() => discover ? refreshInstanceModels(instanceId, true) : refreshInstanceModels(instanceId))
-      .catch(() => {})
+      .catch((error) => {
+        if (discover) storeDispatch({ type: "error", message: error instanceof Error ? error.message : String(error) });
+      })
       .finally(() => {
         refreshingRef.current = false;
         setRefreshingId(null);
