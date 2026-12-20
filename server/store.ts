@@ -1,10 +1,10 @@
 import { existsSync, mkdirSync, rmSync, unlinkSync } from "node:fs";
 import { join } from "node:path"; import { isDeepStrictEqual } from "node:util";
 
-import { writeFileAtomic } from "./atomic.ts"; import { BOTS_FILE, persistedPin, type RegistryDurability, type RegistryStore } from "./registry-store.ts"; import { createRegistry } from "./registry-dual.ts"; import { discardNativeLog } from "./drivers/native.ts";
+import { writeFileAtomic } from "./atomic.ts"; import { persistedPin, type RegistryDurability, type RegistryStore } from "./registry-store.ts"; import { createRegistry } from "./registry-dual.ts"; import { discardNativeLog } from "./drivers/native.ts";
 import { commitRegistryChange, deferrablePatch, keptRevocation, saveRegistryFor, touchesPermissions } from "./registry-save.ts";
 import { rosterOrEmpty } from "./registry-stop.ts";
-import { parseToolScope, toolScopeWidens } from "../shared/tool-scope.ts"; import { grantScopedApps } from "../shared/connector-scopes.ts"; import { dropRetiredApps } from "./retired-apps.ts";
+import { parseToolScope, toolScopeWidens } from "../shared/tool-scope.ts"; import { grantScopedApps } from "../shared/connector-scopes.ts"; import { dropRetiredApps } from "./retired-apps.ts"; import { applyBotConnectorAccessPatch, type BotConnectorAccessPatch } from "./bot-connector-access.ts";
 import { reorderInPlace } from "../shared/bot-order.ts"; import { trimOutboundPolicy } from "../shared/outbound.ts";
 import { botOwner, chiefConflict, chiefScope, ownerEmail } from "../shared/bot-owner.ts"; import { reshowWhenMoved } from "../shared/default-bot.ts";
 import { ensureSections, readSections, changeEmptySection, reorderSectionNames } from "./section-context.ts"; import { grantNewDepartments } from "./department-grants.ts";
@@ -114,7 +114,7 @@ const ASK_NOW = { approvalMode: "ask" as const, autoApprove: false, alwaysAllow:
 const TASK_PATCH_FIELDS = [
   "title", "titleMode", "projectId", "modelSelection", "approvalMode", "autoApprove", "alwaysAllow",
   "unread", "heldUnread", "lastReadMessageId", "rewound", "archivedAt", "pinned", "pinnedMessageId", "resumeCursors", "lastInstanceId", "cwd",
-  "routineRunId", "surface", "surfaceSource", "snoozedUntil", "link", "linkAuto", "appliedCompactionId", "contextFloor", "lastContextModel", "usage", "setupRequest", "botApi", "botApiAsOwner", "outside", "quiet",
+  "routineRunId", "surface", "surfaceSource", "snoozedUntil", "link", "linkAuto", "appliedCompactionId", "contextFloor", "lastContextModel", "usage", "setupRequest", "botApi", "botApiAsOwner", "botApiPlatform", "outside", "quiet",
 ] as const satisfies readonly (keyof TaskRecord)[];
 export type TaskPatch = Partial<Pick<TaskRecord, typeof TASK_PATCH_FIELDS[number]>>;
 
@@ -261,9 +261,9 @@ export class Store {
   newBotSharing: NewBotSharingRule = sharedUnlessRestricted;
   private listeners = new Set<(change: StoreChange) => void>();
   readonly taskTitleChanges = new WeakMap<TaskRecord, symbol>(); private readonly threadOwners = createThreadOwnerIndex<{ threadId: string; updatedAt?: number; lastThreadOrderAt?: number }>();
-  private registeringInitialSections = true;
-  /** Where bots, rooms and their threads are saved (server/registry-store.ts). */
-  private readonly registry: RegistryStore = createRegistry(() => this);
+  private registeringInitialSections = true; private readonly registry: RegistryStore = createRegistry(() => this);
+  /** A roster file was there and could not be read: its empty list is not a new place, so nothing seeds or recovers over it. */
+  readonly botsUnreadable: boolean; readonly groupsUnreadable: boolean;
   /** A room turn's activity, per room thread: clearing one must not clear another thread's or a task's. */
   readonly roomActivities = new RoomActivities();
 
@@ -284,14 +284,14 @@ export class Store {
     this.personName = personName;
     mkdirSync(DATA_DIR, { recursive: true });
     // An unreadable bots.json must never read as "every member was deleted".
-    const roster = rosterOrEmpty(() => this.registry.loadBots());
-    const botsLoaded = roster.loaded;
-    this.bots = roster.list;
+    const roster = rosterOrEmpty(() => this.registry.loadBots()); const botsLoaded = roster.loaded;
+    this.botsUnreadable = !botsLoaded && !roster.missing; this.bots = roster.list;
     this.desktopReceipts = takeDesktopReceipts(this.bots);
-    this.groups = rosterOrEmpty(() => this.registry.loadGroups()).list;
+    const groupsRoster = rosterOrEmpty(() => this.registry.loadGroups(), true);
+    this.groupsUnreadable = !groupsRoster.loaded && !groupsRoster.missing; this.groups = groupsRoster.list;
     this.rememberSections([...this.bots, ...this.groups].map((record) => record.section));
     // Before the grant recovery below sets a thread to Ask: that Ask is not the legacy default's.
-    const legacyWork = repairLegacyWorkThreads(DATA_DIR, this.bots, botsLoaded || !existsSync(BOTS_FILE)); let botsMigrated = Boolean(legacyWork?.changed);
+    const legacyWork = repairLegacyWorkThreads(DATA_DIR, this.bots, !this.botsUnreadable); let botsMigrated = Boolean(legacyWork?.changed);
     const browserProfileAliases = loadBrowserProfileIdAliases();
     const chiefSectionsSeen = new Set<string>();
     let groupsMigrated = false;
@@ -408,7 +408,7 @@ export class Store {
       delete b.approvePeerComms;
       botsMigrated = true;
     }
-    if (recoverThreadGrantsOnce(DATA_DIR, this.bots)) botsMigrated = true;
+    if (!this.botsUnreadable && recoverThreadGrantsOnce(DATA_DIR, this.bots)) botsMigrated = true;
     const botIds = new Set(this.bots.map((b) => b.id));
     for (const g of this.groups) {
       g.busyBotId = null;
@@ -455,8 +455,8 @@ export class Store {
       if (migrateGroupTaskRead(g, active)) groupsMigrated = true;
     }
     if (groupsMigrated) this.saveGroups();
-    const clearModelCopies = !existsSync(THREAD_MODEL_COPIES_CLEARED) && (botsLoaded || !existsSync(BOTS_FILE));
-    const fillAskedAts = !existsSync(ASKED_AT_FILLED) && (botsLoaded || !existsSync(BOTS_FILE));
+    const clearModelCopies = !existsSync(THREAD_MODEL_COPIES_CLEARED) && !this.botsUnreadable;
+    const fillAskedAts = !existsSync(ASKED_AT_FILLED) && !this.botsUnreadable;
     for (const b of this.bots) {
       if (b.projects?.some((project) => "modelSelection" in project)) {
         b.projects = b.projects.map(({ id, name, emoji }) => ({ id, name, ...(isProjectEmoji(emoji) ? { emoji } : {}) }));
@@ -1464,7 +1464,7 @@ export class Store {
     this.emit({ type: "bot", botId: id });
     return bot;
   }
-
+  patchBotsConnectorAccess(changes: ReadonlyArray<{ id: string; patch: BotConnectorAccessPatch }>): BotRecord[] { return applyBotConnectorAccessPatch({ bots: this.bots, own: (id) => this.own(id), saveBots: (bots) => this.saveBots(bots), emit: (change) => this.emit(change) }, changes); }
   clearVoiceSelections(): BotRecord[] {
     const changed = this.bots.filter((bot) => bot.voice !== undefined && bot.voice !== "");
     if (!changed.length) return [];
@@ -2217,7 +2217,7 @@ export class Store {
     return { bot, deleted, missing };
   }
 
-  needsSeed() { return this.bots.length === 0; }
+  needsSeed() { return this.bots.length === 0 && !this.botsUnreadable; }
 
   /** A new place's first bot is its MausBot and its Chief; a Team Cloud's (`defaultBot: false`) is the team's Chief only. */
   seedIfEmpty({ defaultBot = true, intro }: { defaultBot?: boolean; intro?: DefaultBotIntro } = {}) {

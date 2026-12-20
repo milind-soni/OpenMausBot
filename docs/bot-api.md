@@ -135,6 +135,19 @@ Each call is kept with the bot's API settings and shown on the card (count, last
 call, recent calls) to those who can manage the key. Refused calls roll up into
 one row per burst. Neither ever holds the key.
 
+## Embedded platform installations
+
+For user sessions, approvals and resumable workflows on top of a bot, see
+[Embed OpenMausBot](platform.md). Once an admin binds a bot to a tenant there,
+its card shows the switch on but no command, key, **New key** or **Acts as
+me**, and `…/messages` answers `403`: the installation is managed through its
+admin endpoint. When the teammate who made the bot's key or provisioned the
+installation leaves, and on an installation without a tenant also on **New
+key** or **Acts as me**, the installation's credentials are revoked and it is
+put on hold with its history kept. Turn off **Acts as me** before an admin issues new credentials with `recover`.
+Switching the Bot API off also revokes an installation without a tenant and puts
+it on hold with its history kept; switch the Bot API back on before `recover`.
+
 ## Bot to bot across servers
 
 A bot on one OpenMausBot server can hand work to a bot on another, over

@@ -90,6 +90,68 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(seen.sdkMcpServers).toEqual(["ogb"]);
   });
 
+  it.each(["0", "1"])("uses HTTP only for fully allowed built-ins on a scoped turn (OMB_OWN_MCP_HTTP=%s)", async (http) => {
+    vi.stubEnv(OWN_MCP_HTTP_ENV, http);
+    await fx.create();
+    const dump = join(fx.scratch, "scoped.json");
+    process.env.FAKE_CLAUDE_DUMP = dump;
+    const env = { OMB_HARNESS_URL: "http://127.0.0.1:1" };
+    const data = { command: process.execPath, args: ["/fake/harness-mcp-proxy.js", "data"], env: { ...env, OMB_MCP_TOKEN_DATA: "data-cap" } };
+    const toolScope = { deny: ["mcp:browser:click", "mcp:email:*"] };
+    await fx.instance.adapter.sendTurn({
+      threadId: "scoped", text: "hi", toolScope,
+      integrations: {
+        agents: { command: process.execPath, args: ["/fake/agents-proxy.js"], env: { ...env, OMB_COMMS_TOKEN: "agents-cap", OMB_AGENTS_TOOL_BRIDGE: "1" } },
+        data,
+        browser: { command: process.execPath, args: ["/fake/harness-mcp-proxy.js", "browser"], env: { ...env, OMB_MCP_TOKEN_BROWSER: "browse-cap" } },
+        email: { command: process.execPath, args: ["/fake/harness-mcp-proxy.js", "email"], env: { ...env, OMB_MCP_TOKEN_EMAIL: "mail-cap" } },
+        phone: { command: process.execPath, args: ["/fake/phone-proxy.js"], env },
+        localComputer: { command: process.execPath, args: ["/fake/local-computer-proxy.js"], env, scope: "local-computer" },
+        custom: { device: { command: process.execPath, args: ["/fake/harness-mcp-proxy.js", "device"], env: { ...env, OMB_MCP_TOKEN_DEVICE: "other-cap" } } },
+      },
+    });
+    await fx.recorder.until((event) => event.type === "turn.completed");
+    const seen = JSON.parse(readFileSync(dump, "utf8"));
+    const servers = seen.mcpConfig.mcpServers;
+    expect(servers.email).toBeUndefined();
+    expect(JSON.stringify(seen.argv)).not.toMatch(/(?:data|agents|browse|mail|other)-cap/);
+    for (const name of ["browser", "phone", "computer", "device", ...(http === "0" ? ["agents", "data"] : [])]) {
+      expect(servers[name].args[0]).toContain("mcp-gate");
+      expect(JSON.parse(servers[name].env.OMB_GATE_TOOL_SCOPE)).toEqual(toolScope);
+    }
+    if (http === "1") {
+      expect(servers.data).toEqual({ type: "http", url: env.OMB_HARNESS_URL + "/api/internal/mcp-http/data", headers: { authorization: "Bearer data-cap" } });
+      expect(servers.agents).toMatchObject({ type: "http", alwaysLoad: true, headers: { authorization: "Bearer agents-cap" } });
+      expect(JSON.parse(Buffer.from(servers.agents.headers["x-omb-agents-env"], "base64url").toString())).toMatchObject({ OMB_AGENTS_TOOL_BRIDGE: "0", [DEFER_TOOLS_ENV]: "1" });
+      expect((seen.env.NO_PROXY ?? seen.env.no_proxy).split(",")).toContain("127.0.0.1");
+    }
+  });
+
+  it("replaces a warm HTTP mount when an allow list narrows and restores it when widened", async () => {
+    vi.stubEnv(OWN_MCP_HTTP_ENV, "1");
+    await fx.create();
+    const dump = join(fx.scratch, "scope-change.json");
+    process.env.FAKE_CLAUDE_DUMP = dump;
+    const turn = async (allow: string[], deny: string[] = []) => {
+      const { turnId } = await fx.instance.adapter.sendTurn({
+        threadId: "scope-change", text: "hi", toolScope: { allow: ["native:*", ...allow], deny },
+        integrations: { browser: { command: process.execPath, args: ["/fake/harness-mcp-proxy.js", "browser"],
+          env: { OMB_HARNESS_URL: "http://127.0.0.1:1", OMB_MCP_TOKEN_BROWSER: "browser-cap" } } },
+      });
+      await fx.recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
+      return JSON.parse(readFileSync(dump, "utf8"));
+    };
+    const all = await turn(["mcp:browser:*"]);
+    expect(all.mcpConfig.mcpServers.browser.type).toBe("http");
+    expect((await turn(["mcp:browser:*"])).pid).toBe(all.pid);
+    const some = await turn(["mcp:browser:click"]);
+    expect(some.pid).not.toBe(all.pid);
+    expect(some.mcpConfig.mcpServers.browser.args[0]).toContain("mcp-gate");
+    const denied = await turn(["mcp:browser:*"], ["mcp:browser:click"]);
+    expect(JSON.parse(denied.mcpConfig.mcpServers.browser.env.OMB_GATE_TOOL_SCOPE).deny).toEqual(["mcp:browser:click"]);
+    expect((await turn(["mcp:browser:*"])).mcpConfig.mcpServers.browser.type).toBe("http");
+  });
+
   it("rewrites the hook token file only when the bearer changes", async () => {
     await fx.create();
     const threadId = "t-hook-token";
