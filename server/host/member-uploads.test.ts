@@ -51,3 +51,34 @@ describe("who may discard an uploaded file", () => {
     expect(owners.owns(phone("s1"), "s.png")).toBe(false);
   });
 });
+
+describe("capture upload ownership", () => {
+  it("binds a capture to its uploading session while preserving member discard across sessions and restarts", () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "omb-capture-"));
+    made.push(dataDir);
+    const first = session("first");
+    const second = session("second");
+    if (first.kind !== "session" || second.kind !== "session") throw new Error("expected sessions");
+    for (const auth of [first, second]) {
+      Object.assign(auth.session, { email: "member@example.test", membershipAuthority: "team" });
+    }
+    const owners = uploadsFor(createUploadOwners(dataDir), true);
+    owners.note(first, "capture.jpg");
+    expect(owners.owns(second, "capture.jpg")).toBe(true);
+    expect(owners.ownsPoint(second, "capture.jpg")).toBe(false);
+    expect(owners.ownsPoint({ ...first, speechDevice: "mac" }, "capture.jpg")).toBe(true);
+    const restarted = uploadsFor(createUploadOwners(dataDir), true);
+    expect(restarted.owns(first, "capture.jpg")).toBe(true);
+    expect(restarted.ownsPoint(first, "capture.jpg")).toBe(false);
+  });
+
+  it("requires the same paired device and rejects local uploads", () => {
+    const owners = uploads();
+    owners.note(phone("mac"), "capture.jpg");
+    expect(owners.ownsPoint(phone("mac"), "capture.jpg")).toBe(true);
+    expect(owners.ownsPoint(phone("other"), "capture.jpg")).toBe(false);
+    owners.note(desktop, "capture.jpg");
+    expect(owners.ownsPoint(desktop, "capture.jpg")).toBe(false);
+    expect(owners.ownsPoint(phone("mac"), "capture.jpg")).toBe(false);
+  });
+});
