@@ -2685,6 +2685,21 @@ describe("an interrupted assignment before its first action", () => {
     expect(w.host.reports.filter(r => r.child.id === node.id)).toHaveLength(1);
   });
 
+  it.each<[string, Partial<Outcome>]>([
+    ["unknown activity", { evidence: {} }],
+    ["a command", { evidence: { toolCalls: 0, commands: 1 } }],
+    ["a changed file", { evidence: { toolCalls: 0, filesChanged: ["draft.md"] } }],
+    ["a send", { evidence: { toolCalls: 0, outward: ["send"] } }],
+    ["an unanswered approval", { approvalAsk: "Send now?" }],
+    ["a silent engine", { cleanEngineExit: false }],
+  ])("does not repeat work after %s", async (_, change) => {
+    const w = world(() => ({ ...exit, ...change }));
+    const { node } = send(w, chief, "gen-1", undefined, builder, "Build");
+    w.coordinator.tick(); await flush();
+    expect(w.coordinator.node(node.id)).toMatchObject({ status: "failed", executions: 1 });
+    expect(w.host.runs).toHaveLength(1);
+  });
+
   it("stops after one attempt and never retries a turn with tool calls", async () => {
     const w = world(node => node.botId === "builder" ? exit : { ...exit, evidence: { toolCalls: 1 } });
     const first = send(w, chief, "gen-1", undefined, builder, "Build").node;
