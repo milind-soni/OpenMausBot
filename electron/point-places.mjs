@@ -26,13 +26,18 @@ function destination({ account, active, page, paired }, remote, away) {
 }
 
 function same(a, b) {
-  return a === b || Boolean(a && b && a.paired === b.paired && a.connection === b.connection && a.local === b.local && a.owner === b.owner && a.origin === b.origin && a.frame === b.frame && a.page === b.page);
+  return a === b || Boolean(a && b && a.selection === b.selection && a.paired === b.paired && a.connection === b.connection && a.local === b.local && a.owner === b.owner && a.origin === b.origin && a.frame === b.frame && a.page === b.page);
 }
 
 /** One pointer helper and one panel per destination. Leaving it retires the whole pair, including pending pictures. */
 export function createPointPlaces({ here, remote, away, origin, request, cloudFetch, cookies, make, openLink, reveal, unavailable, changed: menuChanged = () => {} }) {
   let current = null, closed = false;
-  const read = () => destination(here(), remote, away);
+  const read = () => {
+    const place = here();
+    if (place.selection === null || place.selection?.aborted) return null;
+    const target = destination(place, remote, away);
+    return target && { ...target, selection: place.selection };
+  };
   const live = run => !closed && current === run && same(run.target, read());
 
   function retire() {
@@ -69,7 +74,6 @@ export function createPointPlaces({ here, remote, away, origin, request, cloudFe
         return;
       }
       if (target.paired) {
-        target.connection.addEventListener("abort", () => { if (current === run) retire(); }, { once: true, signal: run.abort.signal });
         if (!await target.paired.pointEnabled(run.abort.signal) || !available()) return;
         run.point = make({
           origin: () => target.origin, available, pairedTarget: target,
@@ -115,6 +119,9 @@ export function createPointPlaces({ here, remote, away, origin, request, cloudFe
     if (!target) return;
     const run = { target, abort: new AbortController(), point: null };
     current = run;
+    for (const signal of [target.selection, target.connection]) {
+      signal?.addEventListener("abort", () => { if (current === run) retire(); }, { once: true, signal: run.abort.signal });
+    }
     run.ready = connect(run).finally(() => { run.ready = null; });
     return run.ready;
   }

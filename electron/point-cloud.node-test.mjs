@@ -3,6 +3,7 @@ import { CLOUD, LOCAL } from "./fixtures/home-window-world.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
+import { createPlaceSwitch } from "./place-switch.mjs";
 import { createPointPlaces } from "./point-places.mjs";
 
 const origin = "https://mine.example.test";
@@ -19,7 +20,7 @@ function setup() {
   h.event = { sender: page, senderFrame: page.mainFrame };
   page.mainFrame.send = (...args) => h.links.push(args);
   h.places = createPointPlaces({
-    here: () => ({ account, active: h.active, page: h.page, paired: h.paired }),
+    here: () => ({ account, active: h.active, page: h.page, paired: h.paired, selection: h.rail?.selectionSignal() }),
     remote: () => h.remote, away: () => h.away,
     origin: () => "http://localhost:8799", request: (...args) => h.local.push(args),
     cookies: h.cookies,
@@ -40,6 +41,26 @@ function setup() {
   });
   return h;
 }
+
+test("switching places retires capture even when the same cloud page stays open", async () => {
+  const h = setup();
+  h.rail = createPlaceSwitch({ changed: () => { void h.places.sync(); } });
+  await h.places.sync();
+  const old = h.made[0];
+  const click = h.places.menuAction();
+  assert.equal(typeof click, "function");
+  await h.rail.ask("computer", async () => {
+    assert.equal(old.available(), false);
+    assert.equal(old.closed, true);
+    assert.equal(h.places.allows(h.event), false);
+    assert.equal(h.places.menuAction(), null);
+  });
+  await h.places.sync();
+  click();
+  assert.equal(old.pointed, undefined);
+  assert.equal(h.made[1].available(), true);
+  h.places.close();
+});
 
 test("only the owner's active primary My Cloud gets the pointer and the signed-in feature switch", async () => {
   const h = setup();
@@ -242,4 +263,26 @@ test("paired Show and tell starts off, uses the encrypted place, and retires on 
 test("a paired Mac requires user activation before changing the capture switch", async () => {
   const remote = preload(LOCAL, { pairedElsewhere: true });
   await assert.rejects(remote.bridge.pointAndAsk.set(true));
+});
+
+test("late paired permission cannot start capture after a return to the same page", async () => {
+  const h = setup();
+  h.rail = createPlaceSwitch();
+  h.active = null;
+  h.remote = true;
+  const origin = "http://127.0.0.1:8798";
+  h.page.mainFrame.url = origin + "/";
+  const permission = Promise.withResolvers();
+  let request;
+  h.paired = { origin, signal: new AbortController().signal, pointEnabled: signal => { request = signal; return permission.promise; } };
+  const pending = h.places.sync();
+  assert.equal(request.aborted, false);
+  await h.rail.ask("computer", async () => { assert.equal(request.aborted, true); });
+  permission.resolve(true);
+  await pending;
+  assert.equal(h.made.length, 0);
+  await h.places.sync();
+  assert.equal(h.made.length, 1);
+  assert.equal(h.made[0].initial, false);
+  h.places.close();
 });
