@@ -1018,6 +1018,7 @@ describe("saving the newer sections", () => {
       signIn: { admins: ["admin@example.com"] },
       defaultModelSelection: { instanceId: "codex", model: "fixture-model" },
       automaticRecovery: { enabled: false },
+      postTurnHook: { url: "https://hooks.example.test/usage" },
       cacheKeepWarm: { enabled: true, windowMinutes: 30 },
       newBotDefaults: { profile: { name: "Fixture Bot" } },
       newBots: { effort: "high" },
