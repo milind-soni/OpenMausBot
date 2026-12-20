@@ -88,7 +88,7 @@ it("fails closed on shared computers", async () => {
 });
 
 /** A server that keeps its bots in memory and answers the platform route as `platform` says. */
-function provisioning(platform: (body: any) => Response, bot: Partial<{ canTakeCalls: boolean; enabled: boolean }> = {}) {
+function provisioning(platform: (body: any) => Response, bot: Partial<{ canTakeCalls: boolean; enabled: boolean; stuckOn: boolean; keyless: boolean }> = {}) {
   const bots = new Map<string, { enabled: boolean }>();
   const calls: string[] = [];
   const fetch = async (url: string | URL | Request, init?: RequestInit) => {
@@ -103,8 +103,9 @@ function provisioning(platform: (body: any) => Response, bot: Partial<{ canTakeC
     if (method === "DELETE") { bots.delete(id); return Response.json({ ok: true }); }
     if (path.endsWith("/platform")) return platform(body);
     if (method === "GET") return Response.json({ enabled: bots.get(id)!.enabled, canTakeCalls: bot.canTakeCalls ?? true, included: true, actsAsOwner: false });
+    if (!body.enabled && bot.stuckOn) return Response.json({ error: "tenant_bound" }, { status: 409 });
     bots.get(id)!.enabled = body.enabled;
-    return Response.json(body.enabled ? { key: "omb_bot-api-key" } : {});
+    return Response.json(body.enabled && !bot.keyless ? { key: "omb_bot-api-key" } : {});
   };
   return { bots, calls, admin: createAdminClient({ endpoint, token, fetch }) };
 }
@@ -196,4 +197,17 @@ it("turns a refused tenant into a TenantLimitError that says what to do, and rem
   expect(deletes).toEqual([]);
   const other = createAdminClient({ endpoint, token, fetch: async () => Response.json({ error: "tenant_limit" }, { status: 409 }) });
   await expect(other.bots.rotate("bot00001", "south")).rejects.toSatisfy((error: unknown) => error instanceof AdminError && !(error instanceof TenantLimitError));
+});
+
+it("names a bot left behind on any refusal, never deleting one whose Bot API stayed on, and leaves on a Bot API it did not switch on", async () => {
+  const stuck = provisioning(() => Response.json({ error: "tenant_mismatch" }, { status: 409 }), { stuckOn: true });
+  const left = await stuck.admin.bots.provision(input).catch((error: unknown) => error);
+  expect(left).toBeInstanceOf(AdminError);
+  expect(left).not.toBeInstanceOf(TenantLimitError);
+  expect(left).toMatchObject({ code: "tenant_mismatch", leftBehind: { botId: "north-sales", error: { status: 409, code: "tenant_bound" } } });
+  expect(stuck.calls.some((call) => call.startsWith("DELETE"))).toBe(false);
+
+  const quiet = provisioning(() => Response.json({ error: "tenant_mismatch" }, { status: 409 }), { keyless: true });
+  await expect(quiet.admin.bots.provision(input)).rejects.toMatchObject({ code: "tenant_mismatch", leftBehind: { botId: "north-sales" } });
+  expect(quiet.calls.filter((call) => call.endsWith("bot-api false"))).toEqual([]);
 });

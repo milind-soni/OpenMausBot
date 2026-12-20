@@ -1099,13 +1099,20 @@ make_folders() { # folder...
 # there naming the admin origin's Host matches no site). From another machine it is reached through an SSH tunnel. Off,
 # neither file is left and COMPOSE_FILE does not name it.
 admin_port() { # origin: its port when it is http://127.0.0.1:PORT, a port from 1024 to 65535; else nothing
+  case "$1" in http://127.0.0.1:*) ;; *) return 0 ;; esac
   port=${1#http://127.0.0.1:}
   port=${port%/}
-  case "$1:$port" in
-    http://127.0.0.1:*:[1-9][0-9][0-9][0-9] | http://127.0.0.1:*:[1-9][0-9][0-9][0-9][0-9]) ;;
-    *) return 0 ;;
-  esac
-  [ "$port" -ge 1024 ] && [ "$port" -le 65535 ] && printf '%s' "$port"
+  case "$port" in [1-9][0-9][0-9][0-9] | [1-9][0-9][0-9][0-9][0-9]) ;; *) return 0 ;; esac
+  if [ "$port" -ge 1024 ] && [ "$port" -le 65535 ]; then printf '%s' "$port"; fi
+}
+
+# The admin origin's port must be free on this server, or Caddy, and so the public site, could not start. Held by this
+# install's own Caddy is fine.
+check_admin_port() {
+  [ -n "$ADMIN_PORT" ] && command -v ss >/dev/null 2>&1 || return 0
+  [ -n "$(listener_on "$ADMIN_PORT")" ] || return 0
+  if [ "$DOCKER_STATE" = ready ] && [ -n "$(docker ps -q --filter "label=com.docker.compose.project=$PROJECT" --filter "publish=$ADMIN_PORT" 2>/dev/null)" ]; then return 0; fi
+  fail "Port $ADMIN_PORT, which OMB_PLATFORM_ADMIN_ORIGIN names, is already in use on this server. Pick another port for it, or stop what uses this one, then run this again. Nothing was changed."
 }
 
 write_admin_edge() {
@@ -1146,16 +1153,28 @@ COMPOSE
 
 # The openmausbot command, run in the server's container, where the platform's tenant installation calls are answered:
 #   sudo /opt/openmausbot/openmausbot platform provision BOT --tenant T --name NAME --out keys.json
-# For `platform`, --out FILE is a file here: the keys come out of the container on its standard output, never a terminal.
+# For a platform command that issues keys, --out FILE is required and is a file here: the keys come out of the container
+# on its standard output into that file, never to a terminal.
+COMMAND_PLACED=""
 write_command() {
+  # Never over something of someone else's: a folder, or a file this installer did not write.
+  if [ -d "$INSTALL_DIR/openmausbot" ] || { [ -e "$INSTALL_DIR/openmausbot" ] && ! grep -qF "Written by MausBot's installer" "$INSTALL_DIR/openmausbot" 2>/dev/null; }; then
+    note "$INSTALL_DIR/openmausbot is something else of yours, so the openmausbot command was not placed there."
+    return
+  fi
+  COMMAND_PLACED=yes
   write_file "$INSTALL_DIR/openmausbot" 755 <<'COMMAND'
 #!/bin/sh
 # Written by MausBot's installer (deploy/install.sh), and written again each time it runs: the openmausbot command, run
-# in this server's container. For `platform`, --out FILE is a file on this machine, which only its owner can read.
+# in this server's container. A platform command that issues keys needs --out FILE, a file on this machine that only
+# its owner can read: through this command the keys never go to standard output, so never to a terminal or a log.
 set -eu
+here=$(dirname "$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")")
 out=""
 force=""
+keys=""
 if [ "${1:-}" = platform ]; then
+  case "${2:-}" in provision | install | rotate | recover) keys=yes ;; esac
   next=""
   for arg do
     shift
@@ -1164,26 +1183,29 @@ if [ "${1:-}" = platform ]; then
       --out) next=out ;;
       --out=*) out=${arg#--out=}; set -- "$@" --out=-; continue ;;
       --force) force=yes ;;
+      --help | -h) keys="" ;;
     esac
     set -- "$@" "$arg"
   done
 fi
-case "$out" in "" | - | /*) ;; *) out="$PWD/$out" ;; esac
-cd "$(dirname "$0")"
-if [ -n "$out" ] && [ "$out" != - ]; then
-  if [ -e "$out" ] && [ -z "$force" ]; then
-    echo "error: $out already exists" >&2
-    echo "hint: pass --force to replace it" >&2
-    exit 2
-  fi
+refuse() { echo "error: $1" >&2; echo "hint: $2" >&2; exit 2; }
+if [ -n "$keys" ]; then
+  case "$out" in "" | -) refuse "the new keys go to a file here, never to standard output" "pass --out FILE" ;; esac
+  case "$out" in /*) ;; *) out="$PWD/$out" ;; esac
+  [ ! -d "$out" ] || refuse "$out is a folder" "name a file for the keys"
+  if { [ -e "$out" ] || [ -L "$out" ]; } && [ -z "$force" ]; then refuse "$out already exists" "pass --force to replace it"; fi
   umask 077
-  status=0
-  docker compose exec -T omb openmausbot "$@" >"$out.partial" || status=$?
-  if [ "$status" != 0 ]; then rm -f "$out.partial"; exit "$status"; fi
-  mv -f "$out.partial" "$out"
-  echo "They are in $out, which only its owner can read." >&2
+  partial=$(mktemp "$out.XXXXXX")
+  trap 'rm -f "$partial"' EXIT
+  trap 'rm -f "$partial"; exit 130' HUP INT TERM
+  cd "$here"
+  docker compose exec -T omb openmausbot "$@" >"$partial"
+  mv -f "$partial" "$out"
+  trap - EXIT HUP INT TERM
+  echo "They are now in $out, which only its owner can read." >&2
   exit 0
 fi
+cd "$here"
 if [ -t 0 ] && [ -t 1 ]; then exec docker compose exec omb openmausbot "$@"; fi
 exec docker compose exec -T omb openmausbot "$@"
 COMMAND
@@ -1279,7 +1301,7 @@ finish() {
   else
     say "To update later, run this command again."
   fi
-  say "The openmausbot command on this server, in its container: sudo $INSTALL_DIR/openmausbot help"
+  if [ -n "$COMMAND_PLACED" ]; then say "The openmausbot command on this server, in its container: sudo $INSTALL_DIR/openmausbot help"; fi
   if [ -n "$ADMIN_PORT" ]; then say "The platform's admin origin answers on this server only: $ADMIN_ORIGIN"; fi
   say ""
   say "Settings: $INSTALL_DIR/.env    Your data: $INSTALL_DIR/data    Run this command again to repair."
@@ -1289,17 +1311,27 @@ run_install() {
   need_root "--domain ${DOMAIN:-maus.example.com}"
   if [ -z "$DOMAIN" ]; then DOMAIN=$(env_value DOMAIN); fi
   [ -n "$DOMAIN" ] || fail "Say which name people will open, like this: $(command_line '--domain maus.example.com')"
-  if [ -z "$ADMIN_ORIGIN" ]; then ADMIN_ORIGIN=$(env_value OMB_PLATFORM_ADMIN_ORIGIN); fi
+  # Given on the command line, a value this installer cannot serve stops it; one already in .env (an earlier page gave
+  # other examples) is left there, unused, and the run goes on.
+  admin_from_env=""
+  if [ -z "$ADMIN_ORIGIN" ]; then ADMIN_ORIGIN=$(env_value OMB_PLATFORM_ADMIN_ORIGIN); admin_from_env=yes; fi
   if [ -n "$ADMIN_ORIGIN" ]; then
     ADMIN_PORT=$(admin_port "$ADMIN_ORIGIN")
-    [ -n "$ADMIN_PORT" ] || fail "OMB_PLATFORM_ADMIN_ORIGIN must be http://127.0.0.1:PORT here, with a port from 1024 to 65535: this server answers its admin origin on its own loopback only. Fix it in $INSTALL_DIR/.env or on the command line, then run this again."
-    ADMIN_ORIGIN="http://127.0.0.1:$ADMIN_PORT"
+    if [ -n "$ADMIN_PORT" ]; then
+      ADMIN_ORIGIN="http://127.0.0.1:$ADMIN_PORT"
+    elif [ -n "$admin_from_env" ]; then
+      note "OMB_PLATFORM_ADMIN_ORIGIN in $INSTALL_DIR/.env is not http://127.0.0.1:PORT, the only admin origin this installer serves, so the server does not get it. Change it to that form, or delete the line."
+      ADMIN_ORIGIN=""
+    else
+      fail "OMB_PLATFORM_ADMIN_ORIGIN must be http://127.0.0.1:PORT here, with a port from 1024 to 65535: this server answers its admin origin on its own loopback only. Fix it on the command line, then run this again."
+    fi
   fi
   preflight
   if [ "$FAILED" != 0 ]; then
     report_docker_missing
     fail "This server is not ready: fix the $FAILED line(s) marked FIX above, then run this again. Nothing was changed."
   fi
+  check_admin_port
   if [ "$DOCKER_STATE" = missing ]; then offer_docker; fi
   install_server
   report_licence
