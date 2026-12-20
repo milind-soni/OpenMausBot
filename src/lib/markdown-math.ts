@@ -87,6 +87,9 @@ function isSumOfCompactVariableRuns(body: string): boolean {
   const tokens = body.trim().split(/[+\s]+/);
   if (!tokens.every(isCompactVariableRun)) return false;
   const factors = tokens.slice(1).filter((_token, index) => index % 2 === 0);
+  if (factors.length > 1 && factors.every((factor) => /^[A-Z][a-z]$/.test(factor)) && new Set(factors).size > 1) {
+    return false;
+  }
   return !(factors.length > 1 && factors.every((factor) => /^[A-Z][a-z]+$/.test(factor)) && new Set(factors).size === 1);
 }
 

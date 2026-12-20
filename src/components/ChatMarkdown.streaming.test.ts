@@ -356,6 +356,7 @@ describe("a reply's Markdown while it streams", () => {
     ["API key", "API url", true],
     ["sign in", "sign up", true],
     ["Go up", "Go in", true],
+    ["Go up", "Do it", true],
   ] as const)("classifies %s and %s consistently while the next display streams (%#)", async (left, right, keepList) => {
     await ensureChatKatex();
     for (const eol of ["\n", "\r\n"]) {
