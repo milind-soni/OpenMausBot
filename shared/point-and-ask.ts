@@ -86,6 +86,7 @@ export type PointCardMessage =
   | { kind: "voice-error"; value: { reason: "permission" | "download" | "transcription" } }
   | { kind: "picture"; value: PointPictureView }
   | { kind: "access"; value: { screenRecording: boolean; asked: boolean } }
+  | { kind: "visible"; value: undefined }
   /** The input closed: the next capture starts afresh. */
   | { kind: "reset"; value: undefined };
 
@@ -101,6 +102,8 @@ export type PointCapturesBridge = (callback: (message: PointMainMessage) => bool
 export interface PointCardBridge {
   paired?: {
     scope: string;
+    list?(): Promise<false | Array<{ id: string; name: string; chiefOfStaff?: boolean; defaultBot?: { person?: string }; tasks: Array<{ threadId: string }> }>>;
+    create?(botId: string, sendId: string): Promise<string | false>;
     send(draft: {
       deliveryId: string; botId: string; threadId: string; text: string; pictures: Uint8Array[];
       pointed: Array<import("./screen-pick").ScreenPick | import("./demonstration").DemonstrationPick>;

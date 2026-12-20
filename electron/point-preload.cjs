@@ -4,7 +4,7 @@ const paired = typeof process !== "undefined" && process.argv?.includes("--paire
 
 // A paired reset discards pending input but keeps permission and voice model progress. Each listener stops only itself: React
 // can end an earlier subscription after a newer one began, which must not leave the page deaf.
-const CHANNELS = ["point-card:capture", "point-card:picture", "point-card:access", "point-card:reset", "point-card:words", "point-card:voice-ready", "point-card:voice-error", "point-card:recording"];
+const CHANNELS = ["point-card:visible", "point-card:capture", "point-card:picture", "point-card:access", "point-card:reset", "point-card:words", "point-card:voice-ready", "point-card:voice-error", "point-card:recording"];
 let waiting = [];
 const listeners = new Set();
 for (const channel of CHANNELS) {

@@ -111,8 +111,15 @@ function savedThreads(key: string): Record<string, string> {
 
 /** The bot's own Show and tell conversation, asked again each time: made quiet the first time (its turns end without
  * a "done" notice or an unread mark), and named for the feature, never for what was pointed at. */
-export async function pointThreadFor(bot: Pick<PointBot, "id" | "tasks">, sendId: string, signal?: AbortSignal, key = POINT_THREADS_KEY): Promise<PointThread> {
+export async function pointThreadFor(bot: Pick<PointBot, "id" | "tasks">, sendId: string, signal?: AbortSignal, key = POINT_THREADS_KEY,
+  paired?: import("../../shared/point-and-ask").PointCardBridge["paired"]): Promise<PointThread> {
   signal?.throwIfAborted();
+  if (paired?.list || paired?.create) {
+    const threadId = await paired.create?.(bot.id, sendId);
+    signal?.throwIfAborted();
+    if (!threadId) throw new PointSendCancelled();
+    return { botId: bot.id, threadId };
+  }
   const saved = savedThreads(key)[bot.id];
   if (saved && bot.tasks?.some((task) => task.threadId === saved)) return { botId: bot.id, threadId: saved };
   const made = await api<{ task?: { threadId?: string } }>(`/api/bots/${encodeURIComponent(bot.id)}/tasks`, {

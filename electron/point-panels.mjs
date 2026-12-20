@@ -87,6 +87,7 @@ export function createPointCard({ BrowserWindow, screen, url, cloud = false, pai
     delivery = undefined;
     paired?.stop();
   }
+  let announced = false;
   let loadedFrame = null;
   let measuredFrame = null;
   function accepts(page, measuring = false) {
@@ -151,10 +152,15 @@ export function createPointCard({ BrowserWindow, screen, url, cloud = false, pai
       if (openedAt !== null) log(`point input shown ${now() - openedAt} ms after its capture arrived`);
       openedAt = null;
     }
+    if (paired?.picker && !announced && win.isVisible()) {
+      announced = true;
+      deliver("point-card:visible");
+    }
     seen();
   }
 
   function create() {
+    announced = false;
     measuredFrame = loadedFrame = null;
     loaded = false;
     drawn = false;
@@ -221,6 +227,7 @@ export function createPointCard({ BrowserWindow, screen, url, cloud = false, pai
     contents.on("did-start-loading", () => {
       if (win !== target) return;
       stopDelivery();
+      announced = false;
       measuredFrame = loadedFrame = null;
       loaded = false;
       drawn = false;
@@ -294,6 +301,7 @@ export function createPointCard({ BrowserWindow, screen, url, cloud = false, pai
   function close() {
     stopDelivery();
     const wasOpen = shown;
+    announced = false;
     shown = false;
     anchor = null;
     side = null;

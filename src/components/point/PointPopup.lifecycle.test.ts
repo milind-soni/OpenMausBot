@@ -347,3 +347,35 @@ it("keeps a declined paired capture editable instead of locking it for retry", a
   expect(host.querySelectorAll("[data-point-line=user]")).toHaveLength(0);
   expect(posts("/messages")).toHaveLength(0);
 });
+
+it("waits for the visible signed-in card and never uses local bots, threads or events", async () => {
+  await act(async () => { root.unmount(); });
+  calls.list = [];
+  const first = deferred<typeof BOTS.bots>();
+  const paired = {
+    scope: "b".repeat(64), cancel: vi.fn(), send: vi.fn(async () => true),
+    list: vi.fn(async () => BOTS.bots).mockReturnValueOnce(first.promise),
+    create: vi.fn(async () => "signed-thread"),
+  };
+  root = createRoot(host);
+  await act(async () => { root.render(createElement(PointPopup, { bridge: { ...bridge, paired } })); });
+  await capture(110);
+  expect(calls.list).toEqual([]);
+  expect(paired.list).not.toHaveBeenCalled();
+  await say({ kind: "visible", value: undefined });
+  await say({ kind: "reset", value: undefined });
+  await capture(111);
+  await say({ kind: "visible", value: undefined });
+  first.resolve([{ id: "stale", name: "Old", tasks: [] }]);
+  await settle();
+  expect(paired.list).toHaveBeenCalledTimes(2);
+  await say({ kind: "picture", value: { id: 111, error: "no-access" } });
+  await type("Ask Scout");
+  await send();
+  expect(paired.create).toHaveBeenCalledWith("scout", expect.any(String));
+  expect(paired.send).toHaveBeenCalledWith(expect.objectContaining({ botId: "scout", threadId: "signed-thread" }));
+  expect(FakeEvents.made).toEqual([]);
+  expect(calls.list).toEqual([]);
+  expect(localStorage.getItem(POINT_BOT_KEY + "." + paired.scope)).toBeNull();
+  expect(localStorage.getItem(POINT_THREADS_KEY + "." + paired.scope)).toBeNull();
+});

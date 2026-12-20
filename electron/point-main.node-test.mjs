@@ -982,6 +982,7 @@ test("signed-in choices and delivery belong to the visible measured input frame"
   h.helper().say(CAPTURE);
   assert.equal(await list(event), false);
   page.emit("ipc-message", event, "point-card:size", { width: 300, height: 76 });
+  assert.equal(page.sent.filter(([name]) => name === "point-card:visible").length, 1);
   assert.equal(await create({ senderFrame: { ...frame } }, "one", "id"), false);
   assert.equal(calls.length, 0);
   assert.deepEqual(await list(event), ["one"]);
