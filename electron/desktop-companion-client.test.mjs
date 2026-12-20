@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   DESKTOP_COMPANION_FIELD,
+  pointTransport,
   MANAGED_COMPANION_HOST_SUFFIXES,
   NEXT_MANAGED_COMPANION_HOST_SUFFIX,
   desktopCompanionAccess,
@@ -301,7 +302,9 @@ describe("desktop companion loopback relay", () => {
       received.push({ url: req.url, body, paired: req.headers.authorization === `Bearer ${token}` });
       if (req.url.startsWith("/api/attachments?")) {
         expect(req.headers["content-type"]).toBe("image/jpeg");
-        res.writeHead(201).end(JSON.stringify({ mime: "image/jpeg", bytes: body.length }));
+        const id = new URL(req.url, "http://localhost").searchParams.get("uploadId");
+        const path = body === "wrong" ? "/uploads/other.jpg" : "/uploads/" + id + ".jpg";
+        res.writeHead(201).end(JSON.stringify({ path, mime: "image/jpeg", bytes: body.length }));
         return;
       }
       res.writeHead(202).end('{"ok":true}');
@@ -324,6 +327,8 @@ describe("desktop companion loopback relay", () => {
       const upload = await relay.speech.upload(bytes, {}, init.signal);
       expect(upload).toMatch(/^[a-f0-9-]{36}$/);
       expect(received.shift()).toEqual({ url: "/api/attachments?uploadId=" + upload, body: "\x01\x02", paired: true });
+      await expect(relay.speech.upload(Buffer.from("wrong"), {}, init.signal)).rejects.toThrow("Invalid capture receipt");
+      expect(received.shift().body).toBe("wrong");
       const draft = { botId: "ada", captureId: "test", attachments: [upload] };
       await relay.speech.submit(draft, init.signal);
       expect(received.shift()).toEqual({ url: "/api/bots/ada/point-destination", body: JSON.stringify({ captureId: "test", attachments: [upload] }), paired: true });
@@ -549,7 +554,8 @@ it.each([false, true])("sends a confirmed capture through the paired stream (rea
     const bytes = Buffer.concat(chunks);
     if (req.url.startsWith("/api/attachments?")) {
       pictures.push({ bytes, id: new URL(req.url, "http://localhost").searchParams.get("uploadId") });
-      res.writeHead(201).end(JSON.stringify({ mime: "image/jpeg", bytes: bytes.length }));
+      const path = "C:\\uploads\\" + pictures.at(-1).id + ".jpg";
+      res.writeHead(201).end(JSON.stringify({ path, mime: "image/jpeg", bytes: bytes.length }));
       return;
     }
     const body = JSON.parse(bytes.toString());
@@ -585,4 +591,16 @@ it.each([false, true])("sends a confirmed capture through the paired stream (rea
   } finally {
     relay.close();
   }
+});
+
+it("rejects malformed upload IDs before sending and refuses negative capture receipts", async () => {
+  const send = vi.fn();
+  const transport = pointTransport("https://example.invalid", send);
+  const bytes = new Uint8Array([1]);
+  await expect(transport.upload(bytes, { uploadId: "-".repeat(36) })).rejects.toThrow("Invalid upload ID");
+  expect(send).not.toHaveBeenCalled();
+  send.mockResolvedValueOnce(new Response(null, { status: 403 }));
+  await expect(transport.upload(bytes, {})).rejects.toThrow("Capture upload refused");
+  send.mockResolvedValueOnce(Response.json({ ok: false }, { status: 202 }));
+  await expect(transport.submit({ botId: "ada" })).rejects.toThrow("Capture not delivered");
 });

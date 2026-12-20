@@ -317,15 +317,26 @@ function pairedSpeech(origin, access, session) {
       const response = await send(new URL("/api/config", origin), { signal }, "application/json");
       return response.status === 200 && (await response.json()).features?.pointAndAsk === true;
     },
+    ...pointTransport(origin, send),
+  };
+}
+
+const UPLOAD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export function pointTransport(origin, send) {
+  return {
     async upload(bytes, { uploadId }, signal) {
       if (!(bytes instanceof Uint8Array) || !bytes.length) throw new Error("Missing capture");
       const id = uploadId ?? randomUUID();
-      if (!DEVICE_ID.test(id)) throw new Error("Invalid upload ID");
+      if (typeof id !== "string" || !UPLOAD_ID.test(id)) throw new Error("Invalid upload ID");
       const target = new URL("/api/attachments?uploadId=" + id, origin);
       const response = await send(target, { method: "POST", body: bytes, signal }, "image/jpeg");
       if (response.status !== 201) throw new Error("Capture upload refused");
       const saved = await response.json();
-      if (saved.mime !== "image/jpeg" || saved.bytes !== bytes.length) throw new Error("Invalid capture receipt");
+      const file = typeof saved?.path === "string" ? path.win32.basename(saved.path) : null;
+      if (file !== id + ".jpg" || saved.mime !== "image/jpeg" || saved.bytes !== bytes.length) {
+        throw new Error("Invalid capture receipt");
+      }
       return id;
     },
     async submit({ botId, ...draft }, signal) {
