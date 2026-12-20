@@ -168,7 +168,7 @@ function WordPages({ layout, name, fill }: { layout: Document; name: string; fil
     }
   };
   const lead = useContext(FilePreviewLead);
-  const zoomBar = <div className="flex items-center gap-1 text-[12px] text-ink-secondary" onKeyDown={onKeyDown}>
+  const zoomBar = <div className="flex items-center gap-1 text-[12px] text-ink-secondary">
     <button type="button" className="table-action" aria-label={t("pdf.zoomOut")} title={t("pdf.zoomOut")} disabled={zoom <= ZOOM_STEPS[0]!} onClick={() => changeZoom(-1)}><Minus size={14} /></button>
     <button type="button" className="table-action min-w-11 px-1 tabular-nums" aria-label={t("pdf.fitWidth")} title={t("pdf.fitWidth")} onClick={() => setZoom(1)}>{Math.round(zoom * 100)}%</button>
     <button type="button" className="table-action" aria-label={t("pdf.zoomIn")} title={t("pdf.zoomIn")} disabled={zoom >= ZOOM_STEPS[ZOOM_STEPS.length - 1]!} onClick={() => changeZoom(1)}><Plus size={14} /></button>

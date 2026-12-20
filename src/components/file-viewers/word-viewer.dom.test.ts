@@ -189,6 +189,37 @@ describe("Word preview toolbar", () => {
     expect(row.textContent).toContain("110%");
   });
 
+  it.each([{ ctrlKey: true }, { metaKey: true }])("steps zoom once for %j plus on a portaled toolbar button", async (modifier) => {
+    class LayoutWorker {
+      onmessage: ((event: MessageEvent<{ html?: string }>) => void) | null = null;
+      onerror: ((event: ErrorEvent) => void) | null = null;
+      postMessage() {
+        queueMicrotask(() => this.onmessage?.({ data: { html: "<p>The north shore stays closed until the dock is fixed.</p>" } } as MessageEvent<{ html?: string }>));
+      }
+      terminate() {}
+    }
+    vi.stubGlobal("Worker", LayoutWorker);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(Uint8Array.from(sampleDocx()))));
+    await act(async () => root.render(createElement(FilePreviewContent, {
+      kind: "word", path: "/workspace/lake-survey.docx", shownPath: "/workspace/lake-survey.docx", name: "lake-survey.docx", message, fill: true,
+    })));
+    const zoomIn = await vi.waitFor(() => {
+      const button = host.querySelector<HTMLButtonElement>('button[aria-label="Zoom in"]');
+      expect(button).not.toBeNull();
+      return button!;
+    }, { timeout: 10_000 });
+    const fit = host.querySelector<HTMLButtonElement>('button[aria-label="Fit to width"]')!;
+    expect(fit.textContent).toBe("100%");
+    await act(async () => {
+      zoomIn.dispatchEvent(new KeyboardEvent("keydown", { key: "+", bubbles: true, cancelable: true, ...modifier }));
+    });
+    expect(fit.textContent).toBe("110%");
+    await act(async () => {
+      zoomIn.dispatchEvent(new KeyboardEvent("keydown", { key: "-", bubbles: true, cancelable: true, ...modifier }));
+    });
+    expect(fit.textContent).toBe("100%");
+  });
+
   it("hides zoom controls when page layout falls back to Mammoth", async () => {
     class LayoutWorker {
       onmessage: ((event: MessageEvent<{ html?: string }>) => void) | null = null;
