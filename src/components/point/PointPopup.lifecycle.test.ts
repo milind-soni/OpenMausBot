@@ -352,7 +352,9 @@ it("waits for the visible signed-in card and never uses local bots, threads or e
   await act(async () => { root.unmount(); });
   calls.list = [];
   const first = deferred<typeof BOTS.bots>();
+  const late = deferred<{ messages: { id: string; text: string }[]; state: "idle" }>();
   const paired = {
+    replies: vi.fn(async () => ({ messages: [{ id: "one", text: "Remote response" }], state: "idle" as const })),
     scope: "b".repeat(64), cancel: vi.fn(), send: vi.fn(async () => true),
     list: vi.fn(async () => BOTS.bots).mockReturnValueOnce(first.promise),
     create: vi.fn(async () => "signed-thread"),
@@ -374,6 +376,16 @@ it("waits for the visible signed-in card and never uses local bots, threads or e
   await send();
   expect(paired.create).toHaveBeenCalledWith("scout", expect.any(String));
   expect(paired.send).toHaveBeenCalledWith(expect.objectContaining({ botId: "scout", threadId: "signed-thread" }));
+  expect(host.textContent).toContain("Remote response");
+  paired.replies.mockReturnValueOnce(late.promise);
+  await type("Follow up");
+  await send();
+  expect(paired.replies).toHaveBeenCalledTimes(2);
+  await say({ kind: "reset", value: undefined });
+  late.resolve({ messages: [{ id: "two", text: "Stale response" }], state: "idle" });
+  await settle();
+  expect(host.textContent).not.toContain("Stale response");
+  expect(host.textContent).not.toContain("Remote response");
   expect(FakeEvents.made).toEqual([]);
   expect(calls.list).toEqual([]);
   expect(localStorage.getItem(POINT_BOT_KEY + "." + paired.scope)).toBeNull();

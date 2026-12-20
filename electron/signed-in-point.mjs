@@ -116,18 +116,23 @@ export async function signedInPicker({ page, origin, selected, signal, title, pa
     async replies(delivery) {
       const sent = confirmed;
       if (!sent || sent.delivery !== delivery || delivery.aborted || !current()) return false;
+      const status = await request(`/api/bots/${sent.botId}?messages=0`, undefined, 8000, delivery);
+      if (confirmed !== sent || status?.bot?.id !== sent.botId || !Array.isArray(status.bot.tasks)) return false;
+      const task = status.bot.tasks.find(each => each?.threadId === sent.threadId);
+      if (!task) return false;
       const page = await request(`/api/threads/${sent.threadId}/messages?limit=100`, undefined, 8000, delivery);
       if (confirmed !== sent || !Array.isArray(page?.messages)) return false;
       const start = page.messages.findIndex(row => row?.role === "user" && row.sendId === sent.captureId);
       if (start < 0) return false;
+      let state = task.activity === "waiting-on-you" ? "needs-you" : task.busy ? "working" : "idle";
       const replies = [];
       for (const row of page.messages.slice(start + 1)) {
-        if (row?.role === "user") break;
+        if (row?.role === "user") { state = "idle"; break; }
         if (row?.role === "bot" && row.kind === "text" && typeof row.id === "string" && typeof row.text === "string") {
           replies.push({ id: row.id, text: row.text });
         }
       }
-      return replies;
+      return { state, messages: replies };
     },
     async send(draft, delivery) {
       if (!delivery || delivery.aborted) return false;
@@ -141,7 +146,7 @@ export async function signedInPicker({ page, origin, selected, signal, title, pa
         const consent = createPointConsent({ signedIn, parent, dialog, t, attempts });
         if (!await consent.send(page, draft) || signedIn.signal.aborted || !current()) return false;
         const { threadId, captureId } = attempts.last;
-        confirmed = { threadId, captureId, delivery };
+        confirmed = { botId: draft.botId, threadId, captureId, delivery };
         return true;
       } finally {
         if (sending === attempt) sending = undefined;

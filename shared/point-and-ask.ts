@@ -102,7 +102,7 @@ export type PointCapturesBridge = (callback: (message: PointMainMessage) => bool
 export interface PointCardBridge {
   paired?: {
     scope: string;
-    replies?(): Promise<false | Array<{ id: string; text: string }>>;
+    replies?(): Promise<false | { state: "idle" | "working" | "needs-you"; messages: Array<{ id: string; text: string }> }>;
     list?(): Promise<false | Array<{ id: string; name: string; chiefOfStaff?: boolean; defaultBot?: { person?: string }; tasks: Array<{ threadId: string }> }>>;
     create?(botId: string, sendId: string): Promise<string | false>;
     send(draft: {

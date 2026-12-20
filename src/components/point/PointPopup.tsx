@@ -224,6 +224,7 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
     const mine = generation.current;
     const live = () => generation.current === mine;
     const lineId = `sent-${pending.delivery.id}`;
+    if (picker) stopListening();
     setSending(true);
     setRetrying(false);
     setMenu(false);
@@ -242,7 +243,8 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
       setWords(now => now.trim() === pending.words ? "" : now.trimStart().startsWith(pending.words) ? now.trimStart().slice(pending.words.length).trimStart() : now);
       intake.set(intake.current.current.filter(each => !pending.captures.some(sent => sent.id === each.id)));
       if (pending.recording && intake.recording?.id === pending.recording.id) intake.setRecording(null);
-      if (picker) setTalk(now => ({ ...now, reply: IDLE }));
+      if (picker?.replies) conversation.follow(where, picker.replies);
+      else if (picker) setTalk(now => ({ ...now, reply: IDLE }));
       else void conversation.recover();
     } catch (error) {
       if (!live()) return;
@@ -302,7 +304,7 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
   const field = (placeholder: string, focus: boolean) => (
     <PointField value={words} readOnly={sending || retrying} onChange={value => { if (!attempt.current) setWords(value); }} onKeyDown={keys} autoFocus={focus} placeholder={placeholder} label={t("point.card.inputAria")} />
   );
-  const controls = <PointSendControls retrying={retrying} working={reply.state === "working" && !sending} onStop={picker ? cancelDelivery : conversation.stop} canSend={canSend} onSend={() => void send()} button={button} listening={voice.listening} onMic={sending || retrying ? undefined : () => voice.toggle(words)} />;
+  const controls = <PointSendControls retrying={retrying} working={!picker && reply.state === "working" && !sending} onStop={conversation.stop} canSend={canSend} onSend={() => void send()} button={button} listening={voice.listening} onMic={sending || retrying ? undefined : () => voice.toggle(words)} />;
   const menuView = (
     <PointMenu onClose={() => setMenu(false)} disabled={sending || retrying} bots={bots ?? []} current={bot?.id ?? null} avatarOf={(each) => avatar(each, 22)} canOpen={chat && !picker}
       onPick={chooseBot} onOpenInApp={() => { if (thread && !picker) bridge.openInApp(thread.botId, thread.threadId); }} />

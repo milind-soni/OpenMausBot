@@ -444,10 +444,13 @@ test("closing the popup cancels a recipient lookup without ending the sign-in", 
 test("picker replies belong to the confirmed send and expire on close or refresh", async () => {
   const { options, owner } = fixture();
   const { page, botId, threadId } = options;
-  let capture, reads = 0;
+  let capture, reads = 0, started, laterUser = true;
   let pending;
   page.session.fetch = async (url, init) => {
     if (url.endsWith("/api/bots?messages=0")) return Response.json({ bots: [{ id: botId, name: "Ada", tasks: [{ threadId }] }] });
+    if (url === origin + "/api/bots/" + botId + "?messages=0") {
+      return Response.json({ bot: { id: botId, tasks: [{ threadId, busy: true }] } });
+    }
     if (init.method === "POST") {
       const body = JSON.parse(init.body);
       if (!body.attachments) return Response.json({ botId, threadId, people: [], name: "Team", audience: "a".repeat(64) });
@@ -456,11 +459,11 @@ test("picker replies belong to the confirmed send and expire on close or refresh
     }
     assert.equal(url, origin + "/api/threads/active/messages?limit=100");
     reads++;
-    if (pending) return pending.promise;
+    if (pending) { started.resolve(); return pending.promise; }
     const bot = { role: "bot", kind: "text", text: "answer", id: "reply", metadata: {} };
     return Response.json({ messages: [
       { ...bot, id: "old" }, { role: "user", sendId: capture },
-      { ...bot, kind: "tool" }, bot, { role: "user" }, { ...bot, id: "other" },
+      { ...bot, kind: "tool" }, bot, ...(laterUser ? [{ role: "user" }, { ...bot, id: "other" }] : []),
     ] });
   };
   const picker = await signedInPicker({ ...options, parent: {}, t: key => key, dialog: {
@@ -473,18 +476,24 @@ test("picker replies belong to the confirmed send and expire on close or refresh
   assert.equal(await picker.send(draft, popup.signal), true);
   assert.equal(await picker.replies(owner.signal), false);
   assert.equal(reads, 0);
-  assert.deepEqual(await picker.replies(popup.signal), [{ id: "reply", text: "answer" }]);
+  assert.deepEqual(await picker.replies(popup.signal), { state: "idle", messages: [{ id: "reply", text: "answer" }] });
+  laterUser = false;
+  assert.deepEqual(await picker.replies(popup.signal), { state: "working", messages: [{ id: "reply", text: "answer" }] });
   const sent = capture;
   capture = "not-this-send";
   assert.equal(await picker.replies(popup.signal), false);
   capture = sent;
+  started = Promise.withResolvers();
   pending = Promise.withResolvers();
   const superseded = picker.replies(popup.signal);
+  await started.promise;
   assert.equal(await picker.send(draft, popup.signal), true);
   pending.resolve(Response.json({ messages: [{ role: "user", sendId: sent }] }));
   assert.equal(await superseded, false);
+  started = Promise.withResolvers();
   pending = Promise.withResolvers();
   const late = picker.replies(popup.signal);
+  await started.promise;
   await picker.list(popup.signal);
   pending.resolve(Response.json({ messages: [] }));
   await assert.rejects(late, { name: "AbortError" });
@@ -492,6 +501,6 @@ test("picker replies belong to the confirmed send and expire on close or refresh
   assert.equal(await picker.send(draft, popup.signal), true);
   popup.abort();
   assert.equal(await picker.replies(popup.signal), false);
-  assert.equal(reads, 4);
+  assert.equal(reads, 5);
   owner.abort();
 });
