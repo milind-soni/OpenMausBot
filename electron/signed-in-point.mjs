@@ -1,9 +1,10 @@
 import { pointTransport } from "./desktop-companion-client.mjs";
 import { signInChanged, snapshotSignIns } from "./place-sign-in.mjs";
 
-export async function signedInPoint({ page, origin, botId, threadId, selected, signal }) {
-  if (![botId, threadId].every(id => typeof id === "string" && /^[\w-]+$/.test(id))) return null;
-  if (!signal || signal.aborted || !selected(botId, threadId) || !URL.canParse(origin) ||
+const validId = id => typeof id === "string" && /^[\w-]+$/.test(id);
+
+async function signedInSession({ page, origin, selected, signal }) {
+  if (!signal || signal.aborted || !selected() || !URL.canParse(origin) ||
       !origin.startsWith("https://") || new URL(origin).origin !== origin) return null;
   function appFrame() {
     try {
@@ -31,7 +32,7 @@ export async function signedInPoint({ page, origin, botId, threadId, selected, s
     for (const event of teardown) page.off(event, revoke);
   }, { once: true });
   function current() {
-    if (!lifetime.aborted && selected(botId, threadId) && appFrame() === frame) return true;
+    if (!lifetime.aborted && selected() && appFrame() === frame) return true;
     revoke();
     return false;
   }
@@ -45,6 +46,76 @@ export async function signedInPoint({ page, origin, botId, threadId, selected, s
     controller.abort();
     throw error;
   }
+  return { lifetime, current, revoke };
+}
+
+export async function signedInPicker({ page, origin, selected, signal, title }) {
+  const session = await signedInSession({ page, origin, selected, signal });
+  if (!session) return null;
+  const { lifetime, current } = session;
+  const recipients = new Map();
+  let generation = new AbortController();
+  async function request(path, body, timeout, delivery) {
+    if (!current()) throw new Error("Capture destination changed");
+    const deadline = AbortSignal.any([lifetime, generation.signal, AbortSignal.timeout(timeout), ...(delivery ? [delivery] : [])]);
+    deadline.throwIfAborted();
+    const response = await page.session.fetch(origin + path, {
+      method: body ? "POST" : "GET", signal: deadline, redirect: "error", cache: "no-store",
+      credentials: "include", headers: { Origin: origin, Accept: "application/json", ...(body && { "Content-Type": "application/json" }) },
+      body: body && JSON.stringify(body),
+    });
+    deadline.throwIfAborted();
+    if (!current() || !response.ok || response.redirected) throw new Error("Capture destination unavailable");
+    const data = await response.json();
+    deadline.throwIfAborted();
+    if (!current()) throw new Error("Capture destination changed");
+    return data;
+  }
+  return {
+    async list() {
+      generation.abort();
+      const mine = new AbortController();
+      generation = mine;
+      recipients.clear();
+      const { bots } = await request("/api/bots?messages=0", undefined, 8000);
+      if (mine !== generation || !Array.isArray(bots)) throw new Error("Capture recipients changed");
+      const choices = bots.filter(bot => validId(bot?.id) && typeof bot.name === "string" && (!bot.hidden || bot.defaultBot))
+        .map(bot => ({
+          id: bot.id, name: bot.name,
+          ...(bot.chiefOfStaff && { chiefOfStaff: true }),
+          ...(bot.defaultBot && { defaultBot: {} }),
+          tasks: Array.isArray(bot.tasks) ? bot.tasks.filter(task => validId(task?.threadId)).map(({ threadId }) => ({ threadId })) : [],
+        }));
+      for (const bot of choices) recipients.set(bot.id, new Set(bot.tasks.map(task => task.threadId)));
+      return choices;
+    },
+    async create(botId, sendId, delivery) {
+      const mine = generation;
+      if (!recipients.has(botId) || typeof sendId !== "string" ||
+          !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(sendId)) {
+        throw new Error("Invalid capture recipient");
+      }
+      const result = await request(`/api/bots/${botId}/tasks`, { select: false, quiet: true, sendId, title }, 15000, delivery);
+      delivery?.throwIfAborted();
+      if (mine !== generation || !validId(result?.task?.threadId)) throw new Error("Capture conversation unavailable");
+      recipients.get(botId).add(result.task.threadId);
+      return result.task.threadId;
+    },
+    async target(botId, threadId, delivery) {
+      if (!delivery || delivery.aborted || !current() || !recipients.get(botId)?.has(threadId)) return null;
+      return signedInPoint({
+        page, origin, botId, threadId, selected: current,
+        signal: AbortSignal.any([lifetime, generation.signal, delivery]),
+      });
+    },
+  };
+}
+
+export async function signedInPoint({ page, origin, botId, threadId, selected, signal }) {
+  if (![botId, threadId].every(validId)) return null;
+  const session = await signedInSession({ page, origin, signal, selected: () => selected(botId, threadId) });
+  if (!session) return null;
+  const { lifetime, current, revoke } = session;
   function checkRecipient(matches) {
     if (matches) return;
     revoke();
