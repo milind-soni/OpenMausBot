@@ -1,6 +1,6 @@
 # @mausbot/sdk
 
-Typed ESM client using standard Fetch. Requires Node 22 or newer. Prereleases are published under the npm dist-tag `next` (`npm install @mausbot/sdk@next`). [Setup and sample](https://github.com/milind-soni/OpenMausBot/blob/main/docs/platform.md) · [Type definitions](https://github.com/milind-soni/OpenMausBot/blob/main/packages/mausbot-sdk/src/index.ts)
+Typed ESM client using standard Fetch. Requires Node 22 or newer. The package is ESM only: `require("@mausbot/sdk")` fails with `ERR_PACKAGE_PATH_NOT_EXPORTED`, so CommonJS code loads it with `await import("@mausbot/sdk")`. Its type declarations use `fetch` and `AbortSignal` types, so TypeScript needs the `DOM` lib or `@types/node`. Prereleases are published under the npm dist-tag `next` (`npm install @mausbot/sdk@next`). [Setup and sample](https://github.com/milind-soni/OpenMausBot/blob/main/docs/platform.md) · [Type definitions](https://github.com/milind-soni/OpenMausBot/blob/main/packages/mausbot-sdk/src/index.ts)
 
 Create a backend with `createPlatformClient({ endpoint, tenant, token: key })`. Use `createSessionClient({ endpoint, tenant, token })` with a scoped token. Both accept an optional `fetch` implementation. Pass `{ signal }` in the last options argument to abort a request. Aborting does not cancel the run.
 
