@@ -544,7 +544,7 @@ export class WebhookManager {
       delivery: patch.delivery ?? trigger.delivery,
       groupId: patch.groupId === undefined ? trigger.groupId : patch.groupId,
       enabled: patch.enabled ?? trigger.enabled,
-      verificationPending: patch.verificationPending ?? trigger.verificationPending,
+      verificationPending: trigger.verificationPending,
       eventTypes: patch.eventTypes ?? trigger.eventTypes,
       payloadFilter: patch.payloadFilter === undefined ? trigger.payloadFilter : patch.payloadFilter,
       maxPendingRuns: patch.maxPendingRuns === undefined ? trigger.maxPendingRuns : patch.maxPendingRuns,

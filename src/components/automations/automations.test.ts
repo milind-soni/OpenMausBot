@@ -120,7 +120,7 @@ describe("+ New", () => {
     await vi.waitFor(() => expect(container.textContent).toContain("Review new pull requests"));
     const recipeButton = [...container.querySelectorAll("button")].find((candidate) => candidate.textContent?.includes("Review new pull requests"));
     flushSync(() => recipeButton!.click());
-    expect(container.textContent).toContain("GitHub → Settings → Webhooks");
+    expect(container.textContent).toContain("the repository's webhooks settings page on GitHub");
     const target = container.querySelector<HTMLInputElement>('input[placeholder="owner/repository"]')!;
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(target, "acme/widgets");
     flushSync(() => target.dispatchEvent(new Event("input", { bubbles: true })));

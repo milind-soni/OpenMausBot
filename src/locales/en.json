@@ -14725,7 +14725,7 @@
   "triggerRecipe.target.repository": "Repository",
   "triggerRecipe.target.branch": "Repository and branch",
   "triggerRecipe.target.channel": "Slack channel",
-  "triggerRecipe.guide.github": "You need admin access to the repository. You'll add the address and secret in GitHub → Settings → Webhooks and select the listed events.",
+  "triggerRecipe.guide.github": "You need admin access to the repository. You'll add the address and secret on the repository's webhooks settings page on GitHub and select the listed events.",
   "triggerRecipe.guide.slack": "Connect Slack under Apps first and let the bot read the selected channel. OpenMausBot checks the live Slack event catalog before creating the paused draft.",
   "automations.recipes.open": "Use a recipe",
   "automations.recipes.title": "Choose a trigger recipe",
@@ -14736,7 +14736,7 @@
   "automations.recipes.instructionsPlaceholder": "Anything the bot should know beyond the recipe",
   "automations.recipes.create": "Create paused draft",
   "automations.recipes.creating": "Creating…",
-  "automations.recipes.webhookNext": "Open in Automations to copy the address and secret, then add them in GitHub → Settings → Webhooks.",
+  "automations.recipes.webhookNext": "Open in Automations to copy the address and secret, then add them on the repository's webhooks settings page on GitHub.",
   "automations.recipes.done": "The automation is paused. Verify it, then turn it on in Automations.",
   "automations.recipes.openTrigger": "Open in Automations",
   "automations.recipes.close": "Close"

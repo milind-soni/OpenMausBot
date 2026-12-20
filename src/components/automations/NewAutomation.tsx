@@ -56,6 +56,8 @@ export function NewAutomation({ initialText = "", preferredBotId, onClose, onSet
   const [creating, setCreating] = useState(false);
   const [recipeError, setRecipeError] = useState<string | null>(null);
   const [result, setResult] = useState<{ verification: string; kind: string; triggerId: string } | null>(null);
+  // A remote client may read the recipes but not create one, and cannot open the webhook it would make.
+  const recipesAllowed = window.ogb?.remoteClient?.active !== true;
   const dialogRef = useRef<HTMLDivElement>(null);
   useModalDialog(dialogRef, onClose);
   const bot = bots.find((candidate) => candidate.id === botId);
@@ -206,7 +208,7 @@ export function NewAutomation({ initialText = "", preferredBotId, onClose, onSet
             )}
             <div className="mt-4 flex items-center justify-between gap-2">
               <div className="flex items-center gap-3">
-                <button type="button" onClick={() => void openRecipes()} className="rounded-lg px-2 py-1.5 text-[13px] text-accent hover:bg-accent/10">{t("automations.recipes.open")}</button>
+                {recipesAllowed && <button type="button" onClick={() => void openRecipes()} className="rounded-lg px-2 py-1.5 text-[13px] text-accent hover:bg-accent/10">{t("automations.recipes.open")}</button>}
                 <button type="button" onClick={() => setYourself(true)} className="rounded-lg px-2 py-1.5 text-[13px] text-ink-secondary underline-offset-2 hover:text-ink hover:underline">{t("automations.newBox.yourself")}</button>
               </div>
               <button type="button" disabled={!text.trim() || !bot} onClick={send} className="flex items-center gap-2 rounded-xl bg-accent px-4 py-2 text-[13px] font-medium text-accent-ink hover:brightness-110 disabled:opacity-40"><Send size={14} />{t("automations.newBox.send")}</button>

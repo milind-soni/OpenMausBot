@@ -668,7 +668,7 @@ export class AppTriggerManager {
   }
 
   private pollable(): boolean {
-    return this.options.service().available && this.triggers.some((trigger) => trigger.enabled && trigger.remote.triggerId);
+    return this.options.service().available && this.triggers.some((trigger) => trigger.remote.triggerId && (trigger.enabled || trigger.verificationPending));
   }
 
   private async reconcileNow(): Promise<void> {

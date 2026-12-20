@@ -36,8 +36,26 @@ function channelField(event: AppEventType): string | undefined {
 }
 
 function recipePrompt(recipe: TriggerRecipe, target: string, custom: string): string {
-  const base = custom.trim() || recipe.instructions;
+  const notes = custom.trim();
+  const base = notes ? `${recipe.instructions}\n\n${notes}` : recipe.instructions;
   return `${base}\n\nScope (${recipe.provider === "github" ? "repository or branch" : "channel"}): ${target}`;
+}
+
+/** `owner/repository` and the branch after a colon; a target that names no repository filters nothing, so no event is lost. */
+function splitTarget(target: string): { repository: string; branch: string } {
+  const colon = target.indexOf(":");
+  const repository = (colon === -1 ? target : target.slice(0, colon)).trim();
+  const branch = colon === -1 ? "" : target.slice(colon + 1).trim();
+  return { repository: /^[\w.-]+\/[\w.-]+$/.test(repository) ? repository : "", branch };
+}
+
+/** What a delivery's payload must carry before it may start a run, so an event the recipe excludes never becomes one. */
+function recipePayloadFilter(recipe: TriggerRecipe, target: string): Record<string, string> | undefined {
+  const filter: Record<string, string> = { ...recipe.payloadFilter };
+  const { repository, branch } = splitTarget(target);
+  if (repository) filter["repository.full_name"] = repository;
+  if (branch && recipe.scope === "repository-branch") filter.ref = `refs/heads/${branch}`;
+  return Object.keys(filter).length ? filter : undefined;
 }
 
 export function createTriggerRecipeRoutes(deps: TriggerRecipeRouteDeps): RouteHandler {
@@ -62,6 +80,7 @@ export function createTriggerRecipeRoutes(deps: TriggerRecipeRouteDeps): RouteHa
     const instructions = recipePrompt(recipe, target, prompt);
 
     if (recipe.kind === "webhook") {
+      const payloadFilter = recipePayloadFilter(recipe, target);
       const created = deps.webhooks.create({
         name: recipe.defaultName,
         prompt: instructions,
@@ -70,6 +89,7 @@ export function createTriggerRecipeRoutes(deps: TriggerRecipeRouteDeps): RouteHa
         enabled: false,
         verificationPending: true,
         eventTypes: [...(recipe.eventTypes ?? [])],
+        ...(payloadFilter ? { payloadFilter } : {}),
       });
       return json(res, 201, {
         recipe,

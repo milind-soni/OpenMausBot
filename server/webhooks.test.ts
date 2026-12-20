@@ -743,6 +743,15 @@ describe("turning a webhook back on, Run now, and a deleted bot's webhooks", () 
     expect(h.manager.update(webhook.id, { enabled: true })).toMatchObject({ enabled: true });
   });
 
+  it("does not let one update clear the verification a later update would turn on", () => {
+    const h = harness();
+    const { webhook } = h.manager.create({
+      name: "Verify before on", prompt: "Review it", botId: "maus-1", enabled: false, verificationPending: true,
+    });
+    expect(h.manager.update(webhook.id, { verificationPending: false })).toMatchObject({ verificationPending: true });
+    expect(() => h.manager.update(webhook.id, { enabled: true })).toThrow("Send one sample event");
+  });
+
   it("removes a deleted bot's webhooks for good, with their calls, and cancels their queued work", () => {
     const h = harness();
     const { webhook, secret } = create(h.manager);
