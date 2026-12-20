@@ -2,46 +2,84 @@ import type { WireToolDiff } from "../../../shared/wire-tool.ts";
 import { mask } from "../../redact.ts";
 
 const PEM_BEGIN_RE = /-----BEGIN [A-Z ]*PRIVATE KEY-----/;
-const PEM_END_RE = /-----END [A-Z ]*PRIVATE KEY-----/;
-const SINGLE_LINE_PEM_RE = /(-----BEGIN [A-Z ]*PRIVATE KEY-----)([\s\S]*?)(-----END [A-Z ]*PRIVATE KEY-----)/g;
+const PEM_MARKER_RE = /-----(?:BEGIN|END) [A-Z ]*PRIVATE KEY-----/g;
 const HUNK_HEADER_RE = /^(@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@)(.*)$/;
-
-function maskInlinePem(line: string): string {
-  return line.replace(SINGLE_LINE_PEM_RE, (_full, begin: string, body: string, end: string) => {
-    const trimmed = body.trim();
-    return trimmed ? `${begin} ${mask(trimmed)} ${end}` : `${begin}${body}${end}`;
-  });
-}
 
 function maskBodyLine(body: string): string {
   return body.trim().length === 0 ? body : mask(body);
 }
 
-/** Returns 1-based flags marking lines strictly inside a PEM private key body (including unclosed tails). */
+function nextPemState(line: string, inPem: boolean): boolean {
+  if (!line.includes("PRIVATE KEY-----")) return inPem;
+  PEM_MARKER_RE.lastIndex = 0;
+  let state = inPem;
+  let match: RegExpExecArray | null;
+  while ((match = PEM_MARKER_RE.exec(line)) !== null) {
+    state = match[0].startsWith("-----BEGIN ");
+  }
+  return state;
+}
+
+function maskPemLine(
+  line: string,
+  initialInPem: boolean,
+): { text: string; inPem: boolean; hasMarker: boolean; maskedFullLine: boolean } {
+  if (!line.includes("PRIVATE KEY-----")) {
+    return {
+      text: initialInPem ? maskBodyLine(line) : line,
+      inPem: initialInPem,
+      hasMarker: false,
+      maskedFullLine: initialInPem,
+    };
+  }
+  PEM_MARKER_RE.lastIndex = 0;
+  let inPem = initialInPem;
+  let pos = 0;
+  let out = "";
+  let hasMarker = false;
+  let match: RegExpExecArray | null;
+  while ((match = PEM_MARKER_RE.exec(line)) !== null) {
+    hasMarker = true;
+    const marker = match[0];
+    const isBegin = marker.startsWith("-----BEGIN ");
+    const segment = line.slice(pos, match.index);
+    if (inPem && !isBegin) {
+      const trimmed = segment.trim();
+      out += trimmed ? (pos === 0 ? `${mask(trimmed)} ` : ` ${mask(trimmed)} `) : segment;
+    } else {
+      out += segment;
+    }
+    out += marker;
+    inPem = isBegin;
+    pos = match.index + marker.length;
+  }
+  if (!hasMarker) {
+    return {
+      text: initialInPem ? maskBodyLine(line) : line,
+      inPem: initialInPem,
+      hasMarker: false,
+      maskedFullLine: initialInPem,
+    };
+  }
+  const tail = line.slice(pos);
+  if (inPem) {
+    const trimmed = tail.trim();
+    out += trimmed ? ` ${mask(trimmed)}` : tail;
+  } else {
+    out += tail;
+  }
+  return { text: out, inPem, hasMarker: true, maskedFullLine: false };
+}
+
+/** Returns 1-based flags marking lines entered inside a PEM private key body (including unclosed tails and closing END lines). */
 export function pemBodyLineFlags(text: string, initialInPem = false): boolean[] {
   const flags: boolean[] = [false];
   if (text === "") return flags;
   const lines = (text.endsWith("\n") ? text.slice(0, -1) : text).split("\n");
   let inPem = initialInPem;
   for (const line of lines) {
-    const hasBegin = PEM_BEGIN_RE.test(line);
-    const hasEnd = PEM_END_RE.test(line);
-    if (hasBegin && hasEnd) {
-      flags.push(false);
-      inPem = false;
-      continue;
-    }
-    if (hasBegin) {
-      flags.push(false);
-      inPem = true;
-      continue;
-    }
-    if (hasEnd) {
-      flags.push(false);
-      inPem = false;
-      continue;
-    }
     flags.push(inPem);
+    inPem = nextPemState(line, inPem);
   }
   return flags;
 }
@@ -53,26 +91,26 @@ export function inPemBeforeLine(text: string | undefined, startLine: number): bo
   const limit = Math.min(startLine - 1, lines.length);
   let inPem = false;
   for (let i = 0; i < limit; i++) {
-    const line = lines[i]!;
-    const hasBegin = PEM_BEGIN_RE.test(line);
-    const hasEnd = PEM_END_RE.test(line);
-    if (hasBegin && hasEnd) inPem = false;
-    else if (hasBegin) inPem = true;
-    else if (hasEnd) inPem = false;
+    inPem = nextPemState(lines[i]!, inPem);
   }
   return inPem;
 }
 
-function rangeOverlapsInlinePemBody(line: string, start: number, end: number): boolean {
-  if (!PEM_BEGIN_RE.test(line) || !PEM_END_RE.test(line)) return false;
-  SINGLE_LINE_PEM_RE.lastIndex = 0;
+function rangeHitsLinePem(line: string, start: number, end: number): boolean {
+  if (!line.includes("PRIVATE KEY-----")) return false;
+  PEM_MARKER_RE.lastIndex = 0;
+  let inPem = false;
+  let pos = 0;
   let match: RegExpExecArray | null;
-  while ((match = SINGLE_LINE_PEM_RE.exec(line)) !== null) {
-    const bodyStart = match.index + match[1]!.length;
-    const bodyEnd = bodyStart + match[2]!.length;
-    if (start < bodyEnd && end > bodyStart) return true;
+  while ((match = PEM_MARKER_RE.exec(line)) !== null) {
+    const marker = match[0];
+    const isBegin = marker.startsWith("-----BEGIN ");
+    const markerEnd = match.index + marker.length;
+    if (inPem && !isBegin && start < markerEnd && end > pos) return true;
+    inPem = isBegin;
+    pos = markerEnd;
   }
-  return false;
+  return inPem && start < line.length && end > pos;
 }
 
 /** True when any occurrence of `snippet` in `fileText` touches a PEM private key body. */
@@ -104,7 +142,7 @@ export function snippetHitsPemBody(fileText: string | undefined, snippet: string
       if (rawLine !== undefined) {
         const lineMatchStart = pos - scanLineStart;
         const lineMatchEnd = Math.min(matchEnd, scanLineStart + rawLine.length) - scanLineStart;
-        if (rangeOverlapsInlinePemBody(rawLine, lineMatchStart, lineMatchEnd)) return true;
+        if (rangeHitsLinePem(rawLine, lineMatchStart, lineMatchEnd)) return true;
       }
       const nl = fileText.indexOf("\n", pos);
       if (nl === -1 || nl >= matchEnd - 1) break;
@@ -132,27 +170,30 @@ export function maskHunkPemLines(
     if (prefix === "-") {
       const inPem = oldPemFlags[oldLine] === true;
       oldLine++;
-      return inPem ? `-${maskBodyLine(body)}` : `-${maskInlinePem(body)}`;
+      return `-${maskPemLine(body, inPem).text}`;
     }
     if (prefix === "+") {
       const inPem = newPemFlags[newLine] === true;
       newLine++;
-      return inPem ? `+${maskBodyLine(body)}` : `+${maskInlinePem(body)}`;
+      return `+${maskPemLine(body, inPem).text}`;
     }
     if (prefix === " ") {
       const inPem = oldPemFlags[oldLine] === true || newPemFlags[newLine] === true;
       oldLine++;
       newLine++;
-      return inPem ? ` ${maskBodyLine(body)}` : ` ${maskInlinePem(body)}`;
+      return ` ${maskPemLine(body, inPem).text}`;
     }
     return line;
   });
 }
 
-function scrubSingleLine(body: string, scrub: (text: string) => string): string {
-  const inlineMasked = PEM_BEGIN_RE.test(body) && PEM_END_RE.test(body) ? maskInlinePem(body) : body;
-  const scrubbed = scrub(inlineMasked);
+function scrubText(body: string, scrub: (text: string) => string): string {
+  const scrubbed = scrub(body);
   return scrubbed.includes("\n") ? scrubbed.replaceAll("\n", " ") : scrubbed;
+}
+
+function scrubSingleLine(body: string, scrub: (text: string) => string): string {
+  return scrubText(maskPemLine(body, false).text, scrub);
 }
 
 /** Prefix-preserving, idempotent unified-diff redactor: masks secrets and multi-line PEM blocks without altering hunk counts. */
@@ -207,68 +248,36 @@ export function redactDiffPatch(patch: string, scrub: (text: string) => string):
 
     const prefix = line[0];
     const body = line.slice(1);
-    const hasBegin = PEM_BEGIN_RE.test(body);
-    const hasEnd = PEM_END_RE.test(body);
 
     if (prefix === "-") {
       if (oldRemaining > 0) oldRemaining--;
-      if (hasBegin && hasEnd) {
-        inOldPem = false;
-        out.push(`-${scrubSingleLine(body, scrub)}`);
-      } else if (hasBegin) {
-        inOldPem = true;
-        out.push(`-${scrubSingleLine(body, scrub)}`);
-      } else if (hasEnd) {
-        inOldPem = false;
-        out.push(`-${scrubSingleLine(body, scrub)}`);
-      } else if (inOldPem) {
-        out.push(`-${maskBodyLine(body)}`);
-      } else {
-        out.push(`-${scrubSingleLine(body, scrub)}`);
-      }
+      const masked = maskPemLine(body, inOldPem);
+      inOldPem = masked.inPem;
+      out.push(`-${masked.maskedFullLine ? masked.text : scrubText(masked.text, scrub)}`);
       continue;
     }
 
     if (prefix === "+") {
       if (newRemaining > 0) newRemaining--;
-      if (hasBegin && hasEnd) {
-        inNewPem = false;
-        out.push(`+${scrubSingleLine(body, scrub)}`);
-      } else if (hasBegin) {
-        inNewPem = true;
-        out.push(`+${scrubSingleLine(body, scrub)}`);
-      } else if (hasEnd) {
-        inNewPem = false;
-        out.push(`+${scrubSingleLine(body, scrub)}`);
-      } else if (inNewPem) {
-        out.push(`+${maskBodyLine(body)}`);
-      } else {
-        out.push(`+${scrubSingleLine(body, scrub)}`);
-      }
+      const masked = maskPemLine(body, inNewPem);
+      inNewPem = masked.inPem;
+      out.push(`+${masked.maskedFullLine ? masked.text : scrubText(masked.text, scrub)}`);
       continue;
     }
 
     if (prefix === " " || line === "") {
       if (oldRemaining > 0) oldRemaining--;
       if (newRemaining > 0) newRemaining--;
-      const text = line === "" ? "" : body;
-      if (hasBegin && hasEnd) {
-        inOldPem = false;
-        inNewPem = false;
-        out.push(line === "" ? "" : ` ${scrubSingleLine(text, scrub)}`);
-      } else if (hasBegin) {
-        inOldPem = true;
-        inNewPem = true;
-        out.push(` ${scrubSingleLine(text, scrub)}`);
-      } else if (hasEnd) {
-        inOldPem = false;
-        inNewPem = false;
-        out.push(` ${scrubSingleLine(text, scrub)}`);
-      } else if (inOldPem || inNewPem) {
-        out.push(line === "" ? "" : ` ${maskBodyLine(text)}`);
-      } else {
-        out.push(line === "" ? "" : ` ${scrubSingleLine(text, scrub)}`);
+      if (line === "") {
+        out.push("");
+        continue;
       }
+      const masked = maskPemLine(body, inOldPem || inNewPem);
+      if (masked.hasMarker) {
+        inOldPem = masked.inPem;
+        inNewPem = masked.inPem;
+      }
+      out.push(` ${masked.maskedFullLine ? masked.text : scrubText(masked.text, scrub)}`);
       continue;
     }
 

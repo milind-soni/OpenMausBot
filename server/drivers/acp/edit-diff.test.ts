@@ -615,6 +615,77 @@ describe("captureAcpEditDiff", () => {
     expect(inlineSubstringEdit?.patch).not.toContain("NewInlineSecretBodySegment678");
     expect(inlineSubstringEdit?.patch).toContain("-«redacted ");
     expect(inlineSubstringEdit?.patch).toContain("+«redacted ");
+
+    // Single-line PEM substring anchored on BEGIN masks trailing secret bytes and stays idempotent.
+    const beginAnchoredEdit = captureAcpEditDiff(
+      {
+        title: "edit_file",
+        rawInput: {
+          path: "inline-key.txt",
+          old_string: "-----BEGIN PRIVATE KEY-----InlineSecretBodySegment12345",
+          new_string: "-----BEGIN PRIVATE KEY-----NewBeginAnchoredSecret67890",
+        },
+      },
+      { cwd: root, allowDiskRead: true, status: "pending" },
+    );
+    expect(beginAnchoredEdit?.located).toBe(false);
+    expect(beginAnchoredEdit?.patch).toContain("------BEGIN PRIVATE KEY----- «redacted ");
+    expect(beginAnchoredEdit?.patch).toContain("+-----BEGIN PRIVATE KEY----- «redacted ");
+    expect(beginAnchoredEdit?.patch).not.toContain("InlineSecretBodySegment12345");
+    expect(beginAnchoredEdit?.patch).not.toContain("NewBeginAnchoredSecret67890");
+    expect(redactWireToolDiff(beginAnchoredEdit!, (s) => redactSecretsInText(s))).toEqual(beginAnchoredEdit);
+
+    // Single-line PEM substring anchored on END masks leading secret bytes and stays idempotent.
+    const endAnchoredEdit = captureAcpEditDiff(
+      {
+        title: "edit_file",
+        rawInput: {
+          path: "inline-key.txt",
+          old_string: "InlineSecretBodySegment12345-----END PRIVATE KEY-----",
+          new_string: "NewEndAnchoredSecret67890-----END PRIVATE KEY-----",
+        },
+      },
+      { cwd: root, allowDiskRead: true, status: "pending" },
+    );
+    expect(endAnchoredEdit?.located).toBe(false);
+    expect(endAnchoredEdit?.patch).toContain("-----END PRIVATE KEY-----");
+    expect(endAnchoredEdit?.patch).toContain("-«redacted ");
+    expect(endAnchoredEdit?.patch).toContain("+«redacted ");
+    expect(endAnchoredEdit?.patch).not.toContain("InlineSecretBodySegment12345");
+    expect(endAnchoredEdit?.patch).not.toContain("NewEndAnchoredSecret67890");
+    expect(redactWireToolDiff(endAnchoredEdit!, (s) => redactSecretsInText(s))).toEqual(endAnchoredEdit);
+
+    // Duplicate END marker prepending a new secret body line redacts the inserted secret without over-redacting after END.
+    writeFileSync(
+      join(root, "two-keys.pem"),
+      [
+        "-----BEGIN RSA PRIVATE KEY-----",
+        "MIIEowIBAAKCAQEAFirstKeyBodyLine01XXXXXXXXXXXXXXXXXX",
+        "-----END RSA PRIVATE KEY-----",
+        "-----BEGIN RSA PRIVATE KEY-----",
+        "MIIEowIBAAKCAQEASecondKeyBodyLine02YYYYYYYYYYYYYYYYY",
+        "-----END RSA PRIVATE KEY-----",
+        "const trailingSafe = true;",
+        "",
+      ].join("\n"),
+    );
+    const dupEndPrepend = captureAcpEditDiff(
+      {
+        title: "edit_file",
+        rawInput: {
+          path: "two-keys.pem",
+          old_string: "-----END RSA PRIVATE KEY-----",
+          new_string: "MIIEowIBAAKCAQEAInsertedAboveEndSecretZZZZZZZZZZZZZZ\n-----END RSA PRIVATE KEY-----\nconst afterEndSafe = 1;",
+        },
+      },
+      { cwd: root, allowDiskRead: true, status: "pending" },
+    );
+    expect(dupEndPrepend?.located).toBe(false);
+    expect(dupEndPrepend?.patch).not.toContain("InsertedAboveEndSecret");
+    expect(dupEndPrepend?.patch).toContain("+«redacted ");
+    expect(dupEndPrepend?.patch).toContain(" -----END RSA PRIVATE KEY-----");
+    expect(dupEndPrepend?.patch).toContain("+const afterEndSafe = 1;");
+    expect(redactWireToolDiff(dupEndPrepend!, (s) => redactSecretsInText(s))).toEqual(dupEndPrepend);
   });
 
   it("omits overlapping and duplicate placed chunks instead of emitting negative hunk headers", () => {
