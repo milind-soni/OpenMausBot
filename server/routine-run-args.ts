@@ -40,14 +40,16 @@ const argsRuns = new Set<string>();
 
 export function holdArgsRun(runId: string): void { argsRuns.add(runId); }
 
-/** Whether this routine still has a run of its own args waiting to start, so its scheduled tick waits for it. */
-export function argsRunHeld(runs: readonly RoutineRun[], routineId: string): boolean {
+/** The routines that still have a run of their own args waiting to start, so their scheduled tick waits for it. Read
+ * once per scheduler pass; a hold whose run is gone or no longer queued is dropped as it goes. */
+export function heldArgsRoutines(runs: readonly RoutineRun[]): Set<string> {
+  const held = new Set<string>();
   for (const id of argsRuns) {
     const run = runs.find((candidate) => candidate.id === id);
     if (!run || run.status !== "queued") { argsRuns.delete(id); continue; }
-    if (run.routineId === routineId) return true;
+    held.add(run.routineId);
   }
-  return false;
+  return held;
 }
 
 /** The args a Run now's body asks for; `provided` is false for a body that names none. */
