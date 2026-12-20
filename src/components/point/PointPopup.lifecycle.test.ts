@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PointCardBridge, PointCardMessage } from "../../../shared/point-and-ask";
 import type { ScreenPick } from "../../../shared/screen-pick";
-import { POINT_BOT_KEY } from "@/lib/point-chat";
+import { POINT_BOT_KEY, POINT_THREADS_KEY } from "@/lib/point-chat";
 import { ApiError } from "@/state/api";
 import { forgetStops } from "@/lib/stop-turn";
 import { setLocale } from "@/lib/i18n";
@@ -203,6 +203,29 @@ describe("capture and send lifecycle regressions", () => {
     expect(made).toHaveLength(2);
     expect(made[1].sendId).toBe(made[0].sendId);
     expect(JSON.parse(String(posts("/messages")[0]!.init!.body)).sendId).toBe(made[0].sendId);
+  });
+  it("keeps the newer conversation when a reset cancels task creation", async () => {
+    answers();
+    const original = calls.answer!;
+    const older = deferred<unknown>();
+    calls.answer = (path, init) => path.endsWith("/tasks") ? older.promise : original(path, init);
+    await settle();
+    await capture(105);
+    await say({ kind: "picture", value: { id: 105, error: "no-access" } });
+    await type("old ask");
+    await send();
+    expect(posts("/tasks")).toHaveLength(1);
+    await say({ kind: "reset", value: undefined });
+    calls.answer = original;
+    await capture(106);
+    await say({ kind: "picture", value: { id: 106, error: "no-access" } });
+    await type("new ask");
+    await send();
+    const saved = () => JSON.parse(localStorage.getItem(POINT_THREADS_KEY) ?? "{}");
+    expect(saved()).toEqual({ scout: "review-thread" });
+    await act(async () => { older.resolve({ task: { threadId: "obsolete" } }); });
+    expect(saved()).toEqual({ scout: "review-thread" });
+    expect(posts("/messages")).toHaveLength(1);
   });
   it("keeps the recipient fixed until task creation and delivery finish", async () => {
     const made = deferred<unknown>();

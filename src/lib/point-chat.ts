@@ -108,6 +108,7 @@ function savedThreads(): Record<string, string> {
 /** The bot's own Show and tell conversation, asked again each time: made quiet the first time (its turns end without
  * a "done" notice or an unread mark), and named for the feature, never for what was pointed at. */
 export async function pointThreadFor(bot: Pick<PointBot, "id" | "tasks">, sendId: string, signal?: AbortSignal): Promise<PointThread> {
+  signal?.throwIfAborted();
   const saved = savedThreads()[bot.id];
   if (saved && bot.tasks?.some((task) => task.threadId === saved)) return { botId: bot.id, threadId: saved };
   const made = await api<{ task?: { threadId?: string } }>(`/api/bots/${encodeURIComponent(bot.id)}/tasks`, {
@@ -115,6 +116,7 @@ export async function pointThreadFor(bot: Pick<PointBot, "id" | "tasks">, sendId
     body: JSON.stringify({ select: false, quiet: true, sendId, title: t("point.thread.title") }),
     timeoutMs: 15_000, signal,
   });
+  signal?.throwIfAborted();
   const threadId = made.task?.threadId;
   if (!threadId) throw new Error("no conversation");
   try {
