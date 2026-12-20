@@ -112,6 +112,12 @@ describe("what a routine does about what it missed while offline", () => {
     expect(policy(interval(60), START + HOUR, START + HOUR + 90_000, "skip")).toMatchObject({ scheduledFor: START + HOUR, fields: {}, late: false });
   });
 
+  it("runs a limit reset however late, even when the scheduler only got to it late", () => {
+    const reset = { type: "limit_reset", engine: "claude", repeat: "every_reset", at: START } as RoutineSchedule;
+    expect(policy(reset, START, START + 13 * HOUR, "catch_up", undefined, true)).toMatchObject({ scheduledFor: START, fields: {} });
+    expect(runsDueOccurrence({ schedule: reset, nextRunAt: START, misfire: "catch_up" }, START + 13 * HOUR, true)).toBe(true);
+  });
+
   it("runs the newest missed occurrence only while it is inside the window the routine chose", () => {
     const daily = cron("0 9 * * *"), first = Date.parse("2026-11-16T09:00:00Z");
     expect(policy(daily, first, first + 30 * MINUTE, "catch_up", 30).fields).toEqual({});

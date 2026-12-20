@@ -40,13 +40,21 @@ export function willCatchUp(routine: MisfireRoutine, now: number): boolean {
   return windowMs !== null && routine.nextRunAt != null && routine.nextRunAt <= now && now - routine.nextRunAt <= windowMs;
 }
 
+/** The age limit for the occurrence this routine is due for: its own window when it was found late, the ordinary
+ * twelve hours when a pass only got to it late, and none at all for a limit reset, which is a state, not a moment. */
+function dueWindowMs(routine: MisfireRoutine, late: boolean, heldUp: boolean): number | null {
+  const own = catchUpWindowMs(routine);
+  if (own === Infinity) return own;
+  return late && !heldUp ? own : CATCH_UP_MS;
+}
+
 /** Whether the scheduler runs this routine's due occurrence now, by the rule `planOccurrence` applies: the newest
  * occurrence passed decides, and a pass that only got to it late (`heldUp`) skips nothing. */
 export function runsDueOccurrence(routine: MisfireRoutine, now: number, heldUp = false): boolean {
   if (routine.nextRunAt == null || routine.nextRunAt > now) return false;
   const first = routine.nextRunAt, late = now - first > CATCH_UP_LATE_MS;
   const { latest } = late ? passedOccurrences(routine.schedule, first, now) : { latest: first };
-  const windowMs = late && !heldUp ? catchUpWindowMs(routine) : CATCH_UP_MS;
+  const windowMs = dueWindowMs(routine, late, heldUp);
   if (late && !heldUp && windowMs === null) return false;
   return !(windowMs !== null && now - latest > windowMs);
 }
@@ -126,7 +134,7 @@ export function planOccurrence(routine: MisfireRoutine, now: number, cloud: bool
   const first = routine.nextRunAt!, why: DownWhy = heldUp ? "routines.server.part.heldUp" : cloud ? "routines.server.part.cloudDown" : "routines.server.part.computerOff";
   const late = now - first > CATCH_UP_LATE_MS;
   const { latest, count } = late ? passedOccurrences(routine.schedule, first, now) : { latest: first, count: 1 };
-  const windowMs = late && !heldUp ? catchUpWindowMs(routine) : CATCH_UP_MS;
+  const windowMs = dueWindowMs(routine, late, heldUp);
   // A pass that only got to it late was at work, not a computer that slept: the person asked for none of that to be skipped.
   if (late && !heldUp && windowMs === null) {
     return { scheduledFor: first, first, through: latest, count, late: false, fields: missedFields(count, first, latest, why, now, false) };
