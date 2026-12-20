@@ -571,7 +571,7 @@ describe("filling without submitting", () => {
       [{ host: "example.com", username: "alice" }], { submit: false, frames: async () => child ? [child.frame] : [] });
     const outcome = await fill();
     const password = (child?.page ?? page).field("#password");
-    password.addEventListener("change", () => { password.value = PASSWORD; }, { once: true });
+    (child?.page ?? page).window.document.querySelector("#password")!.addEventListener("change", () => { password.value = PASSWORD; }, { once: true });
     await expect(outcome.held!.clear!()).rejects.toThrow("Could not clear");
     expect(password.value).toBe(PASSWORD);
     await outcome.held!.clear!();
