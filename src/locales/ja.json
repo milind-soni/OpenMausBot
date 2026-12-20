@@ -1,6 +1,8 @@
 {
   "native.voice.missing": "音声入力を停止しました。設定で詳細モードをオンにしてから、音声設定で別の認識エンジンを選んでください。",
   "settings.voice.external": "{engine}（リンク済みフォルダ）",
+  "botPanel.jobs.title": "未完了のタスク",
+  "botPanel.jobs.prompt": "中断したところから続けてください。",
   "connectedWorkspaces.localTitle": "このコンピューターの環境",
   "connectedWorkspaces.missing": "見つかりません",
   "connectedWorkspaces.current": "使用中",
@@ -11063,7 +11065,7 @@
   "serverError.secret.localService": "ローカルサービスからはシークレットを入力できません。OpenMausBot で入力してください。",
   "serverError.secret.cloudOwnerOnly": "このシークレットを入力できるのは、この Cloud のオーナーのみです。",
   "serverError.card.cloudOwnerOnly": "このカードに回答できるのは、この Cloud のオーナーのみです。ほかの人が始めたチャットでは、ボットのアクセスレベルにかかわらず、必ず先にオーナーに確認します。",
-  "serverError.secret.conversationOwnerOnly": "このシークレットを入力できるのは、この会話の持ち主のみです。",
+  "serverError.secret.conversationOwnerOnly": "このアカウントではこの機密情報を入力できません。リクエストの宛先のアカウントでサインインしてください。機密情報はチャットに貼り付けないでください。",
   "serverError.secret.credentialSavingFromPhone": "この認証情報は現在スマートフォンから保存中です",
   "serverError.secret.credentialDismissed": "この認証情報のリクエストは閉じられました",
   "serverError.secret.credentialSuperseded": "この認証情報のリクエストは新しいリクエストに置き換えられました",
