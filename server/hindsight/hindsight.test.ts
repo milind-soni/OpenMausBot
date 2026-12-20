@@ -67,6 +67,16 @@ describe("key check", () => {
   });
 });
 
+it("keeps both private and group turns out of Hindsight when the bot's memory is off", async () => {
+  const bot = { id: "iris", name: "Iris", memoryEnabled: false };
+  const fetchImpl = answer(200, { results: [{ text: "remembered" }] });
+  const turn = { person: "Where is the venue?", bot: "Pier 7." };
+  expect(await recallHindsight(KEY, bot, turn.person, fetchImpl)).toBe("");
+  await retainHindsight(KEY, bot, turn, new Date(), fetchImpl);
+  await retainHindsight(KEY, bot, { ...turn, person: "", room: [{ by: "person", name: "Person", text: turn.person }] }, new Date(), fetchImpl);
+  expect(fetchImpl).not.toHaveBeenCalled();
+});
+
 describe("recall", () => {
   it("asks the bot's bank about the message and renders the memories as one block", async () => {
     const fetchImpl = answer(200, { results: [
