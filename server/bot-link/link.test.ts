@@ -70,7 +70,7 @@ function place(label: string, bots: Bot[], version?: number) {
   let run: Run = async (node) => ({ ok: true, text: `${node.botId} did: ${node.text}` });
   /** Rooms of this place, their words, and the receipts that make a line posted under one key one line: all three are
    * what the store keeps on disk, so they outlive `boot()`. */
-  type Line = { id: string; role: "user" | "bot"; kind: string; text?: string; from?: { botId: string; name: string }; tool?: { name: string; ok?: boolean }; via?: "api"; relayed?: boolean; webhookPost?: unknown; peerPost?: { unattended?: boolean } };
+  type Line = { id: string; turnId?: string; role: "user" | "bot"; kind: string; text?: string; from?: { botId: string; name: string }; tool?: { name: string; ok?: boolean }; via?: "api"; relayed?: boolean; webhookPost?: unknown; peerPost?: { unattended?: boolean } };
   const groups: Array<{ id: string; name: string; threadId: string; memberIds: string[]; dm: boolean }> = [];
   const replies: Parameters<NonNullable<LinkedRoomsDeps["follow"]>>[] = [];
   const words = new Map<string, Line[]>(), receipts = new Set<string>(), followed: string[] = [];
@@ -1059,6 +1059,44 @@ describe("the link between a computer and its Cloud", () => {
     expect(reserveRoomReply(b)).toBe(false);
     expect(computer.rooms.recoverRoot("missing", room.threadId, missing)).toBeUndefined();
     expect(reserveRoomReply(missing)).toBe(false);
+  });
+
+  it("keeps an empty contributor from borrowing a queued allowance after restart", async () => {
+    const { computer, cloud } = await two();
+    const room = computer.room("Launch", [onCloud("cloud-analyst"), "local-writer"]);
+    await cloud.unplug();
+    await until(() => !computer.link.online(), "offline");
+    computer.say(room.id, "@Analyst first");
+    const op = {};
+    computer.rooms.recoverRoot("missing", room.threadId, op);
+    computer.say(room.id, "@Analyst second", 0, {}, op);
+    computer.say(room.id, "@Analyst third");
+    await computer.restart();
+    cloud.engine(async () => ({ ok: true, text: "@Writer check" }));
+    await cloud.listen(cloud.port);
+    computer.dialer.start();
+    await until(() => computer.said(room.id).includes("Analyst: @Writer check"), "answer posted");
+    expect(computer.followed).toEqual([]);
+  });
+
+  it("restores a queued mention from the triggering local reply after restart", async () => {
+    const { computer, cloud } = await two();
+    const analyst = onCloud("cloud-analyst");
+    const room = computer.room("Launch", [analyst, "local-writer"]);
+    await cloud.unplug();
+    await until(() => !computer.link.online(), "offline");
+    computer.post(room.id, { role: "user", kind: "text", text: "@Writer start" });
+    const from = { botId: "local-writer", name: "Writer" };
+    computer.post(room.id, { role: "bot", kind: "text", text: "@Analyst help", from, turnId: "local" });
+    const op = {};
+    for (let i = 0; i < 11; i++) expect(reserveRoomReply(op)).toBe(true);
+    computer.rooms.memberTurn(room as never, room.threadId, { id: analyst } as never, 1, undefined, op, { botId: from.botId, turnId: "local" });
+    await computer.restart();
+    cloud.engine(async () => ({ ok: true, text: "@Writer check" }));
+    await cloud.listen(cloud.port);
+    computer.dialer.start();
+    await until(() => computer.said(room.id).includes("Analyst: @Writer check"), "answer posted");
+    expect(computer.followed).toHaveLength(1);
   });
 
   it("merges a fresh request after restart with a verified waiting turn", async () => {

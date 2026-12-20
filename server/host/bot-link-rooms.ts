@@ -299,7 +299,7 @@ export function createLinkedRooms(deps: LinkedRoomsDeps) {
      * Security: `from`, the place of the far member whose answer named this one. A member of another place takes no turn
      * for it: there the turn would arrive as this place's own work, though a third place's words started it.
      */
-    memberTurn(group: GroupRecord, threadId: string, member: BotRecord, hop: number, from?: string, operation: object = {}, sourceId?: string): boolean {
+    memberTurn(group: GroupRecord, threadId: string, member: BotRecord, hop: number, from?: string, operation: object = {}, source?: string | { botId: string; turnId?: string }): boolean {
       const address = parseLinked(member.id);
       const stays = from !== undefined && address && address.peer !== from ? LINK_NOT_PASSED_ON : deps.stays?.(threadId);
       if (stays) { note(threadId, member.id, "server.rooms.linkedNotSent", { output: inARoom(stays) }); return true; }
@@ -316,13 +316,16 @@ export function createLinkedRooms(deps: LinkedRoomsDeps) {
       const roots = budgetsFor(operation);
       for (const root of roots) root.persist = save;
       const path = store.activePath(threadId);
+      const sourceId = typeof source === "object"
+        ? source.turnId && path.findLast(line => line.role === "bot" && line.kind === "text" && line.turnId === source.turnId && line.from?.botId === source.botId)?.id
+        : source;
       if (waiting) {
         // What is said now joins the turn that waits, and that turn is as near to the person as its nearest line: a line
         // the person writes into a turn that an answer's mention began is followed by its own mentions again.
         const turn = turnFor(waiting, sourceId);
         if (turn?.budgets) {
           turn.source = sourceId;
-          turn.budgets = [...new Set([...turn.budgets, ...roots])];
+          turn.budgets = turn.budgets.length && roots.length ? [...new Set([...turn.budgets, ...roots])] : [];
           turn.hop = Math.min(hop, turn.hop);
           if (!save()) {
             delete turn.budgets;
