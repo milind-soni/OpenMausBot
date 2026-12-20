@@ -960,6 +960,7 @@ test("closing the paired window during a send cancels it and discards its captur
 test("signed-in choices and delivery belong to the visible measured input frame", async () => {
   const calls = [];
   const picker = {
+    canOpen(value, signal) { return value.threadId === "active" && signal === calls[2]; },
     replies(signal) { return signal === calls[2] ? ["answer"] : false; },
     list(signal) { calls.push(signal); return ["one"]; },
     create(bot, id, signal) { calls.push(signal); return [bot, id]; },
@@ -993,8 +994,14 @@ test("signed-in choices and delivery belong to the visible measured input frame"
   assert.equal(await replies({ senderFrame: { ...frame } }), false);
   assert.deepEqual(await replies(event), ["answer"]);
   assert.equal(calls[2].aborted, false);
+  const open = threadId => page.emit("ipc-message", event, "point-card:open-in-app", { botId: "one", threadId });
+  open("wrong");
+  open("active");
+  assert.deepEqual(h.links, ["openmausbot://thread/active?bot=one"]);
   page.emit("ipc-message", event, "point-card:cancel-send");
   assert.equal(calls[2].aborted, true);
+  open("active");
+  assert.equal(h.links.length, 1);
   await card.invoke(event, "again");
   assert.equal(calls[3].aborted, false);
   let finish;

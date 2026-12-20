@@ -120,6 +120,10 @@ export async function signedInPicker({ page, origin, selected, signal, title, pa
       return result.task.threadId;
     },
     target,
+    canOpen(value, delivery) {
+      return !!confirmed && confirmed.delivery === delivery && !delivery.aborted && current() &&
+        value?.botId === confirmed.botId && value.threadId === confirmed.threadId;
+    },
     async replies(delivery) {
       const sent = confirmed;
       if (!sent || sent.delivery !== delivery || delivery.aborted || !current()) return false;

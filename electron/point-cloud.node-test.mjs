@@ -315,6 +315,9 @@ test("a selected signed-in server gets a local popup with only the confirmed pic
   assert.equal(point.request, undefined);
   assert.equal(point.cloudPage, undefined);
   assert.equal(point.pairedTarget, undefined);
+  const link = "openmausbot://thread/active?bot=one";
+  point.openLink(link);
+  assert.deepEqual(h.links, [["chat:open", link]]);
   assert.equal(h.places.allows(h.event), false);
   assert.equal(h.places.allowsPicker(h.event), true);
   assert.equal(h.places.allowsPicker({ ...h.event, senderFrame: {} }), false);
@@ -325,6 +328,8 @@ test("a selected signed-in server gets a local popup with only the confirmed pic
   assert.ok(h.calls.every(([url, init]) => new URL(url).origin === other && init.redirect === "error"));
   assert.deepEqual(h.local, []);
   await h.rail.ask("computer", async () => assert.equal(point.closed, true));
+  point.openLink(link);
+  assert.equal(h.links.length, 1);
   assert.equal(point.available(), false);
   h.places.close();
 });
@@ -360,6 +365,7 @@ test("switching away during signed-in permission lookup discards the late answer
 
 test("signed-in settings require activation without exposing captures or local voice", async () => {
   const { bridge } = preload(CLOUD, { picker: true });
+  assert.equal(typeof bridge.onChatLink, "function");
   assert.equal(bridge.pointCaptures, undefined);
   assert.equal(bridge.pointAndAsk.voice, undefined);
   await assert.rejects(bridge.pointAndAsk.set(true));

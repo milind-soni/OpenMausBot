@@ -264,6 +264,8 @@ export function createPointCard({ BrowserWindow, screen, url, cloud = false, pai
     });
     contents.on("ipc-message", (_event, channel, value) => {
       if (win !== target || !acceptsMessage(contents, _event, channel === "point-card:size")) return;
+      if (channel === "point-card:open-in-app" && paired?.picker &&
+          (!readyToShow() || !target.isVisible() || !paired.picker.canOpen(value, delivery?.signal))) return;
       if (channel === "point-card:cancel-send") stopDelivery();
       else if (channel === "point-card:retain" && Array.isArray(value?.ids) && Number.isSafeInteger(value.through)) {
         const kept = new Set(value.ids.filter(id => Number.isSafeInteger(id) && id > 0));

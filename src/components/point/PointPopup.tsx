@@ -318,7 +318,7 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
             ? <img src={lines.find((line) => line.role === "user")!.icon!} alt="" className="size-6 shrink-0" />
             : <span aria-hidden="true" className="size-5 shrink-0 rounded-[6px] bg-ink/[0.08]" />}
           bubble={bubble} menuOpen={menu} menu={menuView} onMenu={() => setMenu((open) => !open)} onClose={() => bridge.close()}
-          onDrag={(dx, dy) => bridge.drag(dx, dy)} onOpenInApp={() => { if (thread && !picker) bridge.openInApp(thread.botId, thread.threadId); }}
+          onDrag={(dx, dy) => bridge.drag(dx, dy)} onOpenInApp={() => { if (thread) bridge.openInApp(thread.botId, thread.threadId); }}
           chips={<>{conversation.disconnected ? <p role="status" className="text-[12px] text-ink-secondary">{t("point.chat.reconnecting")}</p> : null}{conversation.stopError ? <p role="alert" className="text-[12px] text-danger">{t("point.chat.stopFailed")}</p> : null}{chips}{picture}{hint ? <div className="px-1 text-[12px] text-ink-tertiary">{t("point.chat.addHint")}</div> : null}</>}
           composer={(
             <div className="flex items-end gap-2">

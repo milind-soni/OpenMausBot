@@ -57,6 +57,11 @@ export function createPointPlaces({ here, remote, away, origin, pickerOptions, r
   async function connect(run) {
     const { target } = run;
     const available = () => live(run);
+    function openRemote(link) {
+      if (!available()) return;
+      target.frame.send("chat:open", link);
+      reveal();
+    }
     const fetchJson = async (path, init = {}) => {
       if (!available()) throw new Error("Show and tell destination changed");
       const result = await cloudFetch(target.origin + path, {
@@ -82,11 +87,7 @@ export function createPointPlaces({ here, remote, away, origin, pickerOptions, r
         if (!await target.paired.pointEnabled(run.abort.signal) || !available()) return;
         run.point = make({
           origin: () => target.origin, available, pairedTarget: target,
-          openLink(link) {
-            if (!available()) return;
-            target.frame.send("chat:open", link);
-            reveal();
-          },
+          openLink: openRemote,
         });
         run.point.start(false);
         return;
@@ -99,7 +100,7 @@ export function createPointPlaces({ here, remote, away, origin, pickerOptions, r
         picker.signal.addEventListener("abort", () => { if (current === run) retire(); }, { once: true });
         if (!await picker.enabled() || !available()) return;
         run.scope = randomBytes(32).toString("hex");
-        run.point = make({ origin, available, paired: { scope: run.scope, picker } });
+        run.point = make({ origin, available, openLink: openRemote, paired: { scope: run.scope, picker } });
         run.point.start(false);
         return;
       }
@@ -111,11 +112,7 @@ export function createPointPlaces({ here, remote, away, origin, pickerOptions, r
       if (!available() || typeof config?.features?.pointAndAsk !== "boolean") return;
       run.point = make({
         origin: () => target.origin, available, cloudPage: target.page,
-        openLink(link) {
-          if (!available()) return;
-          target.frame.send("chat:open", link);
-          reveal();
-        },
+        openLink: openRemote,
         async request(path, init) {
           if (path !== "/api/config" || init.method !== "PATCH" || !await owner()) throw new Error("My Cloud is unavailable");
           const saved = await fetchJson(path, init);

@@ -474,6 +474,10 @@ test("picker replies belong to the confirmed send and expire on close or refresh
   await picker.list(popup.signal);
   assert.equal(await picker.replies(popup.signal), false);
   assert.equal(await picker.send(draft, popup.signal), true);
+  assert.equal(picker.canOpen(draft, popup.signal), true);
+  assert.equal(picker.canOpen({ ...draft, botId: "other" }, popup.signal), false);
+  assert.equal(picker.canOpen({ ...draft, threadId: "other" }, popup.signal), false);
+  assert.equal(picker.canOpen(draft, owner.signal), false);
   assert.equal(await picker.replies(owner.signal), false);
   assert.equal(reads, 0);
   assert.deepEqual(await picker.replies(popup.signal), { state: "idle", messages: [{ id: "reply", text: "answer" }] });
@@ -501,6 +505,7 @@ test("picker replies belong to the confirmed send and expire on close or refresh
   assert.equal(await picker.send(draft, popup.signal), true);
   popup.abort();
   assert.equal(await picker.replies(popup.signal), false);
+  assert.equal(picker.canOpen(draft, popup.signal), false);
   assert.equal(reads, 5);
   owner.abort();
 });
