@@ -182,9 +182,9 @@ function finishedReply(lines: readonly Message[], thread: string): Extract<BotAp
 }
 
 function replyFingerprint(thread: string, root: string, source: Message, lines: Message[]) {
-  const identity = (line: Message) => [line.id, line.kind, line.text, line.attachments];
-  return createHash("sha256").update(JSON.stringify([thread, root, identity(source),
-    lines.filter(line => line.role === "bot").map(identity)])).digest("hex");
+  const reply = finishedReply(lines, thread);
+  const paths = reply.attachments?.map(({ message, index }) => lines.find(line => line.id === message)?.attachments?.[index]?.path);
+  return createHash("sha256").update(JSON.stringify([root, source.id, source.kind, source.text, source.attachments, reply, paths])).digest("hex");
 }
 
 function replySegment(lines: readonly Message[], afterId: string): Message[] {

@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync }
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { startFresh } from "./fresh-start.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const saveGate = vi.hoisted(() => ({ hold: null as null | (() => void), release: null as null | (() => void), savedPath: "" }));
@@ -300,6 +301,18 @@ describe("the Bot API door on the webhook receiver", () => {
       expect(await read()).toEqual(answer);
       expect(await (await download()).text()).toBe("retained");
       expect((await next.call("b1", nextKey, undefined, { method: "GET", query: `?thread=${thread}&request_id=x&request_id=y` })).status).toBe(404);
+      expect(startFresh(next.fake.store, "b1", thread)?.kind).toBe("compaction");
+      expect(await read()).toEqual(answer);
+      expect(await (await download()).text()).toBe("retained");
+      const file = reply.attachments![0]!;
+      file.name = "changed.txt";
+      expect((await read()).status).toBe(502);
+      expect((await download()).status).toBe(404);
+      file.name = "result.txt";
+      file.path = join(ATTACHMENTS_DIR, "different.txt");
+      expect((await read()).status).toBe(502);
+      file.path = path;
+      expect(await read()).toEqual(answer);
       reply.text = "edited";
       expect((await read()).status).toBe(502);
       expect((await download()).status).toBe(404);
