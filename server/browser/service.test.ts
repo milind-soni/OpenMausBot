@@ -412,15 +412,15 @@ describe("a person and the bot sharing one browser", () => {
   });
 
   it("drops a room preview whose capture overlapped fill_login typing", async () => {
-    const { service, call, target, backend } = setup();
+    const { service, call, target } = setup();
     await call("agent_browser_open", { url: "https://example.com/form" });
-    backend.chrome.delay = (method) => (method === "Page.captureScreenshot" ? 200 : 0);
-    const preview = service.previewFrame("bot-a", "room");
-    preview.catch(() => {});
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    await service.withSecretInput(target, async () => ({ ok: false, text: "not filled" }));
-    await expect(preview).rejects.toThrow("A filled secret may still be on the page.");
-    backend.chrome.delay = () => 0;
+    const page = service.profile(target).active()!.page;
+    const screenshot = page.screenshot.bind(page);
+    vi.spyOn(page, "screenshot").mockImplementationOnce(async options => {
+      await service.withSecretInput(target, async () => ({ ok: false, text: "not filled" }));
+      return screenshot(options);
+    });
+    await expect(service.previewFrame("bot-a", "room")).rejects.toThrow("A filled secret may still be on the page.");
     await expect(service.previewFrame("bot-a", "room")).resolves.toMatchObject({ format: "jpeg" });
   });
 });
