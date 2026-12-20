@@ -4028,8 +4028,8 @@ const handedLines: HandedLineDeps | undefined = CLOUD_TEAM ? undefined : { store
         const swapped = parent && ownThreads.own(parent, node) ? ownThreads.swapRefusal(bot, node.threadId) : null; if (swapped) { finish({ ok: false, text: swapped }); return; }
         void startTurn(bot.id, turnText, {
           threadId: node.threadId, cardContinuation: true, commsDepth: MAX_COMMS_DEPTH, continuesRun: composed.turn !== "first",
-          requestMessageId: directRequestOwners.get(node.threadId)?.generations.has(node.rootId)
-            ? directRequestOwners.get(node.threadId)?.messageId : undefined,
+          requestMessageId: resumed && node.sourceMessageId && store.activePath(node.threadId).some(line => line.id === node.sourceMessageId && line.role === "user" && !line.requestCancelled) ? node.sourceMessageId
+            : directRequestOwners.get(node.threadId)?.generations.has(node.rootId) ? directRequestOwners.get(node.threadId)?.messageId : undefined,
           origin: actingPeople.handedOrigin(coordinator.node(node.rootId)?.origin ?? OUTSIDE, node.id),
           unattended: isUnattended(bot.id, node.threadId),
           coordination: { id: node.id, resumed, settle: finish },
@@ -4591,9 +4591,9 @@ function settleTrackedRequest(threadId: string, incoming: ReadonlySet<string> = 
   const newest = coordinator.newestRoot(threadId, owner.generations);
   if (newest && newest.status !== "completed") return;
   const path = store.activePath(threadId).filter(message => !incoming.has(message.id));
-  const source = path.findLast(message => message.role === "user" && !message.peopleOnly);
-  if (source?.id !== owner.messageId || source.requestCancelled || source.requestPending !== true) return;
-  const messages = path.slice(path.indexOf(source) + 1);
+  const lastUser = path.findLast(message => message.role === "user" && !message.peopleOnly), original = newest?.sourceMessageId === owner.messageId && lastUser?.id !== owner.messageId;
+  const source = original ? path.find(message => message.id === owner.messageId && message.role === "user" && !message.peopleOnly) : lastUser; if (source?.id !== owner.messageId || source.requestCancelled || source.requestPending !== true) return;
+  const messages = path.slice(path.indexOf(source) + 1).filter(message => !original || message.requestMessageId === source.id || message.turnId === owner.turnId);
   const terminal = messages.findLast(message => message.turnTerminal && message.role === "bot" && message.kind === "text");
   if (messages.some(requestNeedsInput) || terminal?.requestMessageId !== source.id || !terminal.turnSucceeded ||
       terminal.turnId !== owner.turnId || messages.findLast(message => message.turnId)?.turnId !== terminal.turnId ||
@@ -7590,7 +7590,7 @@ async function beginTurn(
   const requestGenerations = requestMessageId && previousRequest?.messageId === requestMessageId
     ? previousRequest.generations : new Set<string>();
   if (requestGenerations.size >= 500) { requestGenerations.clear(); requestMessageId = undefined; }
-  requestGenerations.add(dispatchClaimId);
+  requestGenerations.add(dispatchClaimId); if (requestMessageId && opts?.coordination?.resumed && coordinator.node(opts.coordination.id)?.sourceMessageId === requestMessageId) requestGenerations.add(opts.coordination.id);
   // A continuation keeps its request's origin and never re-reads a stored line, which cannot say a routine or webhook wrote it.
   const continuation = Boolean(opts?.cardContinuation || opts?.computerSelectionContinuation);
   const continued = continuedOrigin(previousRequest, requestMessageId, opts?.cardContinuation);
@@ -7617,7 +7617,7 @@ async function beginTurn(
     const opener = handoffOpener({ botId: bot.id, threadId }, threadId);
     coordinator.beginTurn({ id: dispatchClaimId, address: { botId: bot.id, threadId }, brief: resolvedImages.text,
       level: approvalModeForTurn(bot, commsDepth > 0, threadId), ...(opener ? { opener } : {}), origin: requestOrigin,
-      ...(opts?.goalRunId ? { goalRunId: opts.goalRunId } : {}) });
+      ...(requestMessageId ? { sourceMessageId: requestMessageId } : {}), ...(opts?.goalRunId ? { goalRunId: opts.goalRunId } : {}) });
     opts?.onGoalRoot?.(dispatchClaimId);
   }
   if (!opts?.computerSelectionContinuation && !opts?.cardContinuation && !opts?.automationSource && !opts?.unattended &&

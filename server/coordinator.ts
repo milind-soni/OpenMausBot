@@ -84,6 +84,8 @@ export interface HandoffView {
   hasPendingAmendments?: true;
   continuation?: { note: string; handoffPath?: string; count: number };
   goalRunId?: string;
+  /** The original message of a direct person request, assigned by the host. */
+  sourceMessageId?: string;
 }
 
 export interface BeginTurnRequest {
@@ -94,6 +96,8 @@ export interface BeginTurnRequest {
   opener?: HandoffOpener;
   origin?: WorkOrigin;
   goalRunId?: string;
+  /** The original message of a direct person request, assigned by the host. */
+  sourceMessageId?: string;
 }
 
 /** `cap` continues the same node in place (a step cap, a seat it could not get); `cards` parks it on the person. */

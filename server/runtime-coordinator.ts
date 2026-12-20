@@ -124,6 +124,7 @@ export function view(a: Assignment, parent?: Assignment): HandoffView {
   if (a.pendingAmendments?.length) node.hasPendingAmendments = true;
   if (a.continuation !== undefined) node.continuation = { ...a.continuation };
   if (a.goalRunId !== undefined) node.goalRunId = a.goalRunId;
+  if (a.sourceMessageId !== undefined) node.sourceMessageId = a.sourceMessageId;
   if (a.parentId !== undefined) node.parentId = a.parentId;
   if (groupId !== undefined) node.groupId = groupId;
   if (a.batchKey !== undefined) node.requestBatchKey = a.batchKey;
@@ -448,6 +449,7 @@ export class RuntimeCoordinator implements Coordinator {
       level: req.level,
       ...(opener?.requester.kind === "external_runtime" ? { reply: "poll" as const } : {}),
       ...(req.goalRunId ? { goalRunId: req.goalRunId } : {}),
+      ...(!address.groupId && !opener && req.origin?.kind === "user" && req.sourceMessageId ? { sourceMessageId: req.sourceMessageId } : {}),
     });
     return this.project(row);
   }

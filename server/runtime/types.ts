@@ -111,6 +111,8 @@ export interface Assignment {
   /** A root that is one step of a room goal run (the run's id): it neither parks nor continues in
    * place and is not run again after a restart. Never changed after begin. */
   goalRunId?: string;
+  /** The originating direct-chat message, only on its host-created root. */
+  sourceMessageId?: string;
   status: Status;
   outcome?: Outcome;
   outcomeDetail?: string;
