@@ -120,8 +120,7 @@ import { hostTimeZone, takesTurnClock, turnClockLine, withTurnClock } from "./tu
 import { createMemoryUpkeep, dreamConversations, upkeepEnabled } from "./memory-upkeep.ts"; import { activeHindsightKey, hindsightMcpServers, hindsightStatus, recallHindsight, retainHindsight } from "./hindsight/hindsight.ts";
 import { createCacheKeepWarm, keepWarmBusy, type KeepWarmStatus, type KeepWarmTarget } from "./cache-keepwarm.ts";
 import { createSkillReview, REVIEW_SOURCE, turnToolSteps } from "./skill-review.ts"; import { reviewSignal } from "./review-signals.ts"; import { createRoutineReviewGate, reviewApplyLevel } from "./routine-review-gate.ts";
-import { createSideJobs, helperSelection } from "./side-jobs.ts";
-import { startupRefreshNow } from "./startup-model-catalog.ts";
+import { createSideJobs, helperSelection } from "./side-jobs.ts"; import { startupRefreshNow } from "./startup-model-catalog.ts";
 import type { CaptureTurn, RoomLine } from "./memory-capture.ts";
 import { createAboutMe } from "./about-me.ts"; import { createPersonPreference } from "./host/person-preference.ts";
 import { botMemoryUpdate, ownersOwnAsk } from "./memory-forget.ts";
@@ -659,8 +658,7 @@ import { createConnectorCards } from "./host/connector-cards.ts";
 import { createLoginMailCodes } from "./host/login-mail-codes.ts"; import { startEngineSessionSweep } from "./host/engine-session-sweep.ts"; import { createLateToolResults } from "./host/late-tool-results.ts"; import { internalBodyRefusal } from "./host/internal-body-ids.ts";
 import { onThreadMade, onThreadSeen, personAsks as personAskAt, sawThread } from "./thread-presence.ts"; import { bearerForGrants, createEnginePrestart, prestartClosed } from "./engine-prestart.ts"; import { createPreparedThreads } from "./prepared-threads.ts"; import { prestartAllowed } from "./drivers/session-idle.ts"; import { createWarmSummaryHost, HARNESS_IDLE_FRACTION } from "./host/warm-summary-host.ts";
 
-let PORT = Number(process.env.OMB_PORT || process.env.OGB_PORT || 8799), WEBHOOK_PORT = Number(process.env.OMB_WEBHOOK_PORT || PORT + 1);
-if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65_535 || !Number.isInteger(WEBHOOK_PORT) || WEBHOOK_PORT < 1 || WEBHOOK_PORT > 65_535) { console.error(`OMB_PORT and OMB_WEBHOOK_PORT must be whole ports between 1 and 65535`); process.exit(1); }
+let PORT = Number(process.env.OMB_PORT || process.env.OGB_PORT || 8799), WEBHOOK_PORT = Number(process.env.OMB_WEBHOOK_PORT || PORT + 1); if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65_535 || !Number.isInteger(WEBHOOK_PORT) || WEBHOOK_PORT < 1 || WEBHOOK_PORT > 65_535) { console.error(`OMB_PORT and OMB_WEBHOOK_PORT must be whole ports between 1 and 65535`); process.exit(1); }
 const WEBHOOK_PUBLIC_URL = process.env.OMB_WEBHOOK_PUBLIC_URL || undefined;
 const STATIC_DIR = process.env.OMB_STATIC_DIR || null; let limitResetDeps: LimitResetRouteDeps | undefined; const continueAfterLimit = createContinueAfterLimit({ cfg: () => cfg, limits: () => limitResetDeps, botOfThread: (threadId) => store.botByThread(threadId)?.id, botName: (botId) => store.bot(botId)?.name, engineOf: (botId, threadId) => runningTurnEngines.get(threadId)?.instanceId ?? turnSelection(botId, threadId)?.instanceId }); // limitResetDeps: set once the routines are up
 
@@ -753,8 +751,7 @@ const onePassword = new OnePasswordLogins({
 });
 if (logins.onePasswordToken()) void onePassword.refresh();
 const bitwardenVault = createBitwardenVault({ dataDir: DATA_DIR, credentials: () => logins.bitwardenCredentials() }), botLogins = new BotLogins(logins, onePassword, () => store.bots, (value, bots) => heldSecrets.remember(value, "password", bots), bitwardenVault, createBitwardenSecrets({ credentials: () => logins.bitwardenSecretsCredentials() })); const mcpKeys = createMcpKeys({ store: logins, linked: { fresh: () => botLogins.fresh(), byId: (id) => botLogins.linkedById(id) } });
-let SESSION_COOKIE: string;
-const HOSTED_WORKSPACE = hostedWorkspaceConfigured();
+let SESSION_COOKIE: string; const HOSTED_WORKSPACE = hostedWorkspaceConfigured();
 let workspaceAccess: WorkspaceAccess | null = null;
 const DESKTOP_MANAGED = process.env.OMB_DESKTOP_PARENT === "1";
 const SHARED_WORKSPACE_FULL_ACCESS = sharedWorkspaceFullAccessConfigured();
@@ -2218,8 +2215,7 @@ function hasDirectDispatch(botId: string): boolean {
 
 /** Must match what startTurn admits for a direct thread. */
 function canAdmitDirectTurn(botId: string, threadId: string): boolean {
-  // The bot box decision lands inside bootServer; a turn admitted before it resolves would spawn unboxed.
-  return botBoxReady && admit("peer", {}, {
+  return botBoxReady && admit("peer", {}, { // the bot box decision lands inside bootServer; a turn admitted before it resolves would spawn unboxed
     threadBusy: threadBusy(botId, threadId),
     atCapacity: botAtThreadCapacity(botId, undefined, true),
     groupTurn: Boolean(activeGroupTurnForBot(botId)),
@@ -9295,9 +9291,8 @@ ROUTES.push(createPerfDiagnosticsRoutes({ text: perf.text, bots: perf.bots, stor
   threadTitle: (botId, threadId) => store.bot(botId) && !store.bot(botId)!.hidden ? store.taskByThread(botId, threadId)?.title ?? null : null,
   created: (id, auth) => cloudRoutineAuthors?.wrote(id, auth?.kind === "session" ? actorKey(auth) : CLOUD_NOBODY_KEY) }; ROUTES.push(createLimitResetRoutes(limitResetDeps));
 
-let webhookIngress: WebhookIngress | null = null;
 // "starting" until onBoundState publishes the live status the moment the listener binds.
-let liveIngressStatus = startingIngressStatus, phoneRelay: ReturnType<typeof startPhoneRelay> = null; const webhookIngressStatus = () => liveIngressStatus();
+let webhookIngress: WebhookIngress | null = null, liveIngressStatus = startingIngressStatus, phoneRelay: ReturnType<typeof startPhoneRelay> = null; const webhookIngressStatus = () => liveIngressStatus();
 const claimWebhookRequest = () => { cloudPower?.arrived("/hooks", {}); moveFreeze.assertTurns(); return workspaceMaintenance.request(); };
 const automationQueues = createQueueHost({ dataDir: DATA_DIR, baseUrl: () => webhookIngress?.baseUrl, claimRequest: claimWebhookRequest, next: botApi.door }); ROUTES.push(automationQueues.routes);
 ROUTES.push(createTeamFilesRoutes({ files: teamFilesHost.files, actor: (auth) => auth.kind === "session" && auth.session.email ? { person: personKey(auth.session), admin: auth.scopes.includes("admin") } : null, personName: (person) => teamHost.personName(person), botName: (botId) => store.bot(botId)?.name })); ROUTES.push(createWebhookRoutes({ webhooks, ingress: webhookIngressStatus, visible: (auth) => visibleTo(viewerFor(auth)) }), botApi.routes, createRemoteTeammateRoutes({ teammates: remoteTeammates }));
@@ -9305,8 +9300,7 @@ ROUTES.push(createTeamFilesRoutes({ files: teamFilesHost.files, actor: (auth) =>
 const RUNTIME_KEEP_MS = 30 * 24 * 60 * 60_000;
 let runtimePrunedAt = 0, botBoxReady = false;
 handoffTicks.start({ pace: () => enginesRead || parkedNodesToReconcile.size > 0 ? "busy" : coordinator.pace(), tick: () => {
-  // Recovered reports must see the engine's resume capability and the resolved bot box; an earlier spawn would run unboxed.
-  if (enginesRead || !botBoxReady) return;
+  if (enginesRead || !botBoxReady) return; // recovered reports must see the engine's resume capability and the resolved bot box; an earlier spawn would run unboxed
   try {
     if (Date.now() - runtimePrunedAt >= 24 * 60 * 60_000) {
       // The first tick is the boot: answer roots whose cards were acted on while down, before anything dispatches.
@@ -11686,8 +11680,7 @@ async function persistProviderInstance(instanceId: string, instances: NonNullabl
     const live = registry.get(instanceId);
     if (live) {
       bus.attach([live]);
-      // The caller answers with a describe of the engine it just changed: its
-      // model list is already being read, and an early answer reports none.
+      // The caller answers with a describe of the engine it just changed: its model list is already being read, and an early answer reports none.
       if (live.startupModelRefresh) await startupRefreshNow(live.startupModelRefresh);
     }
   } else await registry.dispose(instanceId);
@@ -14224,8 +14217,7 @@ const pruneDecisionLog = () => {
 pruneDecisionLog();
 setInterval(pruneDecisionLog, 6 * 60 * 60_000).unref();
 setInterval(() => { const freed = roomSpeakers.forgetStale() > 0; if (freed) drainQueuedSends(); try { if (freed || channelQueueRecoveryPending()) drainQueuedChannelSends(); } catch (error) { console.warn("channel-queue: periodic drain failed", error); } }, 15_000).unref();
-let workspaceAccessTimer: NodeJS.Timeout | null = null;
-const brandAtStart = loadBrand(); console.log(describeBrand(brandAtStart)); setNoticeProduct(productName(brandAtStart)); setNoticePlan(!SELF_HOSTED || DESKTOP_MANAGED);
+let workspaceAccessTimer: NodeJS.Timeout | null = null; const brandAtStart = loadBrand(); console.log(describeBrand(brandAtStart)); setNoticeProduct(productName(brandAtStart)); setNoticePlan(!SELF_HOSTED || DESKTOP_MANAGED);
 
 // Before any row below settles: an interrupted dispatch's words come back with a review notice, never to a model a second time.
 followupAtBoot("");
@@ -14279,15 +14271,12 @@ if (CLOUD_HOME) registerCloudPower(cloudPower = createCloudPower({ dataDir: DATA
 
 botLink.start(); let pausedSent = starterAwake.paused().join(); store.onChange((change) => { if (change.type === "bot.deleted") botHolds.forget("bot", change.botId); if (change.type !== "bot" && change.type !== "bot.deleted") return; const paused = starterAwake.paused().join(); if (paused !== pausedSent) { pausedSent = paused; broadcast({ kind: "config", ...configStatus() }); } });
 const bound = await bootServer({ server, host: listenHost(server), port: PORT,
-  // The receiver follows the resolved main port unless the caller named one:
-  // the harness and the launcher pair the two ports themselves.
+  // The receiver follows the resolved main port unless the caller named one; the harness and the launcher pair the two ports themselves.
   webhookPort: process.env.OMB_WEBHOOK_PORT ? WEBHOOK_PORT : undefined,
   // A supervised child must stay on the port its parent polls; an unpinned server walks to a free port.
-  pinned: process.env.OMB_PORT_PINNED === "1" || DESKTOP_MANAGED, assignPort: (candidate) => { PORT = candidate; },
-  onBoundState: (state) => void ({ sessionCookie: SESSION_COOKIE, workspaceAccess, workspaceAccessTimer, webhookIngressStatus: liveIngressStatus } = state),
+  pinned: process.env.OMB_PORT_PINNED === "1" || DESKTOP_MANAGED, assignPort: (candidate) => { PORT = candidate; }, onBoundState: (state) => void ({ sessionCookie: SESSION_COOKIE, workspaceAccess, workspaceAccessTimer, webhookIngressStatus: liveIngressStatus } = state),
   onListening: async () => {
-  // On a Cloud home every bot turn runs in the bot box: it starts on the bound port, before any engine this callback brings up.
-  await startBotBoxAtBoot({ dataDir: DATA_DIR, port: PORT }); if (companyShutdown) return; botBoxReady = true;
+  await startBotBoxAtBoot({ dataDir: DATA_DIR, port: PORT }); if (companyShutdown) return; botBoxReady = true; // on a Cloud home every bot turn runs in the bot box: it starts on the bound port, before any engine this callback brings up
   utilityParentPort?.seal(); companyRuntimeReady(); cloudHealth?.speed.ready(); signInTrace?.recover(); void tailnetShare.start(process.env); void lanShare.start();
   publishListenUrl(server, DATA_DIR); launchListening(); startThreadRows(); // thread rows (registry-dual.ts): after listening, never on the way to it
   personWaits.boot(); handoffRequests.boot(); browserSweep.start(); startCloudTeamPolicy({ cloudHome: CLOUD_HOME, dataDir: DATA_DIR, managed: managedPolicy, sessions }); if (CLOUD_TEAM) { let rosterModels: { engine: string; id: string; label: string }[] = []; const readModels = () => void registry.describe({ known: true }).then((all) => { rosterModels = selectableInstances<SelectableInstance>(all).filter((one) => one.enabled !== false).flatMap((one) => one.models.options.filter((option) => !option.custom).map((option) => ({ engine: one.driverKind, id: option.id, label: option.label || option.id }))); }, () => {}); readModels(); setTeamModels(() => { readModels(); return rosterModels; }); } startCloudTeamRoster({ cloudHome: CLOUD_HOME, sessions }); moveFreeze.hold(() => appTriggers.start(), () => void appTriggers.stop()); startCloudHomeConnectedApps({ cloudHome: CLOUD_HOME !== null, dataDir: DATA_DIR, cloudGrant: CLOUD_ENV.OMB_CLOUD_CONNECTED_APPS_GRANT, ownKey: () => composio.connectionMode(cfg) === "self-hosted", apply: (access) => { composio.setManagedBrokerAccess(access); broadcast({ kind: "config", ...configStatus() }); } });
@@ -14306,8 +14295,7 @@ const bound = await bootServer({ server, host: listenHost(server), port: PORT,
   limitClock.start(); burst.recover(); handoffStatus.changed();
   moveFreeze.hold(telegram.start, telegram.stop); moveFreeze.hold(() => memoryUpkeep.start(), () => memoryUpkeep.stop());
   },
-  environmentId: ENVIRONMENT_ID, sessions, closeSessionStreams, extensionOrigins: () => EXTENSION_ORIGINS,
-  environment: () => environmentDescriptor({ environmentId: ENVIRONMENT_ID, ...TEAM_LABEL, desktopManaged: DESKTOP_MANAGED }), webhooks,
+  environmentId: ENVIRONMENT_ID, sessions, closeSessionStreams, extensionOrigins: () => EXTENSION_ORIGINS, environment: () => environmentDescriptor({ environmentId: ENVIRONMENT_ID, ...TEAM_LABEL, desktopManaged: DESKTOP_MANAGED }), webhooks,
   webhookSocketPath: process.env.OMB_WEBHOOK_SOCKET?.trim() || undefined, webhookPublicUrl: WEBHOOK_PUBLIC_URL, webhookClaimRequest: claimWebhookRequest, webhookDoor: automationQueues.door,
 });
 PORT = bound.port; WEBHOOK_PORT = bound.webhookPort; webhookIngress = bound.webhookIngress;
@@ -14324,8 +14312,7 @@ if (TUNNEL_SOCKET) {
   });
 }
 // `serve --relay`: phones through MausBot Relay, each encrypted stream answered here as a remote request.
-phoneRelay = startPhoneRelay({ env: process.env, dataDir: DATA_DIR, sessions, handle: handleRequest, upgrades, version: serverVersion(), publicOrigin: publicUrl,
-  serverName: () => cfg.computerName || environmentDescriptor({ environmentId: ENVIRONMENT_ID, ...TEAM_LABEL, desktopManaged: DESKTOP_MANAGED }).label,
+phoneRelay = startPhoneRelay({ env: process.env, dataDir: DATA_DIR, sessions, handle: handleRequest, upgrades, version: serverVersion(), publicOrigin: publicUrl, serverName: () => cfg.computerName || environmentDescriptor({ environmentId: ENVIRONMENT_ID, ...TEAM_LABEL, desktopManaged: DESKTOP_MANAGED }).label,
   refusal: CLOUD_HOME ? "a MausBot Cloud home" : HOSTED_WORKSPACE ? "a hosted workspace" : DESKTOP_MANAGED ? "the desktop app, whose companion carries phones" : null });
 
 /** A root the runtime holds is the runtime's to account for at the next start: a line here, with Retry, would start the job a second time. */
