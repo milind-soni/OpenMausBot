@@ -203,7 +203,7 @@ describe("plans", () => {
       { kind: "append-if-key-absent", path: "/etc/openmausbot/instances/acme.env", key: "OMB_WEBHOOK_PUBLIC_URL", line: "OMB_WEBHOOK_PUBLIC_URL=https://acme.agentada.cc" },
       { kind: "append-if-key-absent", path: "/etc/openmausbot/instances/globex.env", key: "OMB_WEBHOOK_PUBLIC_URL", line: "OMB_WEBHOOK_PUBLIC_URL=https://globex.agentada.cc" },
     ]);
-    expect(describeSteps(upgrade)).toContain("grep -q '^OMB_WEBHOOK_PUBLIC_URL=' /etc/openmausbot/instances/globex.env || printf '\\n%s\\n' OMB_WEBHOOK_PUBLIC_URL=https://globex.agentada.cc >> /etc/openmausbot/instances/globex.env");
+    expect(describeSteps(upgrade)).toContain("grep -qE '^[[:space:]]*OMB_WEBHOOK_PUBLIC_URL[[:space:]]*=' /etc/openmausbot/instances/globex.env || printf '\\n%s\\n' OMB_WEBHOOK_PUBLIC_URL=https://globex.agentada.cc >> /etc/openmausbot/instances/globex.env");
   });
 
   it("seeds only the trusted portal gateway and reserves the portal hostname", () => {

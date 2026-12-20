@@ -265,7 +265,8 @@ export async function executePlan(steps: FleetStep[], deps: FleetDeps, io: Fleet
         break;
       case "append-if-key-absent": {
         const text = deps.readText(step.path);
-        if (text !== null && !text.split("\n").some((entry) => entry.startsWith(`${step.key}=`))) deps.appendOnce(step.path, step.line);
+        // systemd's EnvironmentFile takes leading whitespace and spaces around `=`, and the last assignment wins.
+        if (text !== null && !text.split("\n").some((entry) => entry.trimStart().split("=", 1)[0]!.trimEnd() === step.key)) deps.appendOnce(step.path, step.line);
         break;
       }
       case "remove":

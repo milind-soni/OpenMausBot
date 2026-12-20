@@ -542,7 +542,7 @@ export function describeSteps(steps: FleetStep[]): string[] {
         lines.push(`grep -qxF ${shellQuote(step.line)} ${shellQuote(step.path)} || printf '\\n%s\\n' ${shellQuote(step.line)} >> ${shellQuote(step.path)}`);
         break;
       case "append-if-key-absent":
-        lines.push(`grep -q '^${step.key}=' ${shellQuote(step.path)} || printf '\\n%s\\n' ${shellQuote(step.line)} >> ${shellQuote(step.path)}`);
+        lines.push(`grep -qE '^[[:space:]]*${step.key}[[:space:]]*=' ${shellQuote(step.path)} || printf '\\n%s\\n' ${shellQuote(step.line)} >> ${shellQuote(step.path)}`);
         break;
       case "remove":
         lines.push(`rm -f ${shellQuote(step.path)}`);
