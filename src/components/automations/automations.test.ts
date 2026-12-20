@@ -310,7 +310,7 @@ describe("the Automations list switch", () => {
       expect(setAll()).toBeNull();
     });
 
-    it("remembers a paused schedule while it is read-only during Resume all", async () => {
+    it.each(["during", "after"])("remembers a skipped schedule when access returns %s Resume all", async (when) => {
       fixture.state.routines = [routine, evening];
       mountPage();
       answerWrites();
@@ -322,9 +322,13 @@ describe("the Automations list switch", () => {
       await vi.waitFor(() => expect(setAll()!.textContent).toBe("Resume all"));
       access(true);
       flushSync(() => setAll()!.click());
-      await vi.waitFor(() => expect(setAll()!.textContent).toBe("Pause all"));
+      if (when === "during") access(false);
+      await vi.waitFor(() => expect(statuses()["hook-1"]).toBe("working"));
+      if (when === "after") {
+        await vi.waitFor(() => expect(setAll()!.textContent).toBe("Pause all"));
+        access(false);
+      }
       expect(writes().slice(3)).toHaveLength(2);
-      access(false);
       expect(setAll()!.textContent).toBe("Resume all");
       flushSync(() => setAll()!.click());
       await vi.waitFor(() => expect(writes().at(-1)).toEqual(["/api/routines/routine-1", true]));

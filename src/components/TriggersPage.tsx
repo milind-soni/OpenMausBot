@@ -269,9 +269,9 @@ function usePauseAll(listed: readonly Automation[], everyAutomation: readonly Au
   const toPause = switchable.filter((automation) => automation.enabled);
   const offer = switchable.length < 2 ? null : toResume.length ? "resume" : toPause.length ? "pause" : null;
 
-  const rememberWithReadOnly = (ids: readonly string[], previous: readonly string[]) => {
+  const rememberPaused = (ids: readonly string[], previous: readonly string[]) => {
     const held = latest.current.everyAutomation
-      .filter((automation) => automation.readOnly && !automation.enabled && previous.includes(automation.id) && automationStatus(automation).state !== "done")
+      .filter((automation) => !automation.enabled && previous.includes(automation.id) && automationStatus(automation).state !== "done")
       .map((automation) => automation.id);
     remember([...new Set([...held, ...ids])]);
   };
@@ -279,13 +279,12 @@ function usePauseAll(listed: readonly Automation[], everyAutomation: readonly Au
   const resume = async (ids: readonly string[]) => {
     const off = latest.current.everyAutomation.filter((automation) => !automation.readOnly && !automation.enabled && ids.includes(automation.id) && automationStatus(automation).state !== "done");
     const resumed = await latest.current.actions.setAllEnabled(off, true);
-    const failed = off.map((automation) => automation.id).filter((id) => !resumed.includes(id));
-    rememberWithReadOnly(failed, [...pausedByAll, ...ids]);
+    rememberPaused([], [...pausedByAll, ...ids].filter((id) => !resumed.includes(id)));
   };
   const pause = async () => {
     const paused = await actions.setAllEnabled(toPause, false);
     if (!paused.length) return;
-    rememberWithReadOnly(paused, pausedByAll);
+    rememberPaused(paused, pausedByAll);
     showToast({
       text: paused.length === 1 ? t("automations.pausedAll.one") : t("automations.pausedAll.other", { count: paused.length }),
       undo: () => void resume(paused),
