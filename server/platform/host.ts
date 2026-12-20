@@ -8,6 +8,7 @@ import { parseJson, type JsonValue } from "../schema.ts";
 import { bearerSecret, header, json, readRawBody, type IngressDoor } from "../webhook-ingress.ts";
 import { advance, dueStatus, identifier, initialStatus, PlatformError, proposalSchema, refuse, scopeFields, signal } from "./actions.ts";
 import { openJournal, type Entry, type Journal } from "./journal.ts";
+import { journalPresent, refuseNewTenant, tenantsHeld } from "./tenants.ts";
 
 const sessionSchema = z.strictObject({
   ...scopeFields,
@@ -140,6 +141,8 @@ export function createPlatformHost(deps: PlatformDeps) {
     if (existing && action === "disable" && journal().work(existing.id).some(entry => entry.run.status === "executing")) {
       refuse(409, "reconcile_before_disable");
     }
+    // Only a tenant new here is counted against the licence; nothing awaits between this count and the install.
+    if (action === "enable") refuseNewTenant(tenants(), tenant);
     if (existing && action === "enable" && existing.monitorHash && journal().protection(existing.id)?.generation !== generation(existing)) {
       refuse(409, "credential_mismatch");
     }
@@ -148,6 +151,9 @@ export function createPlatformHost(deps: PlatformDeps) {
     if (existing && result.key) invalidate(existing.id);
     return result;
   }
+
+  /** The tenants with an installation here; counting them never makes a journal. */
+  const tenants = () => tenantsHeld(manager, closed ? undefined : storage ?? (journalPresent(deps.home) ? journal() : undefined));
 
   const door: IngressDoor = async (req, res, url) => {
     const matched = pathPattern.exec(url.pathname);
@@ -440,5 +446,6 @@ export function createPlatformHost(deps: PlatformDeps) {
       sessions.clear();
       metrics.clear();
     },
+    tenants,
   };
 }
