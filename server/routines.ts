@@ -31,7 +31,7 @@ import { failsLikeLastOutcome, outcomesNewestFirst } from "./routine-outcomes.ts
 import { busyWait, markStop, RunClock, runOverLimit, SlowStops, withBoundedStops, type StopState } from "./routine-bounds.ts"; import { keepUnreadableAside, readRoutineFile, UNREADABLE_RETRY_MS } from "./routine-file.ts";
 import { noStartAlert, turnBackOn } from "./routine-no-start.ts"; import { afterRunSpacing, failureSpacingAlert, runSpacing } from "./routine-failure-spacing.ts"; import { blockingRun, recordSkip, type RoutineSkips } from "./routine-skips.ts";
 import { restartRetryAt, startupDecision } from "./routine-restarts.ts"; import { routineHealthOf, type RoutineHealth } from "./routine-health.ts"; import { Occurrences, ROUTINE_TURN_GONE } from "./routine-occurrences.ts"; import type { Occurrence } from "./routine-ledger.ts";
-import { CATCH_UP_MS, planOccurrence, settleRestored, staggered } from "./routine-catch-up.ts"; import { evictRuns } from "./routine-run-history.ts"; import { RunWatch } from "./routine-run-watch.ts"; import { scheduleSection, type ScheduleSection } from "./routine-schedule-report.ts";
+import { planOccurrence, settleRestored, skipsLateScript, staggered, willCatchUp } from "./routine-catch-up.ts"; import { evictRuns } from "./routine-run-history.ts"; import { RunWatch } from "./routine-run-watch.ts"; import { scheduleSection, type ScheduleSection } from "./routine-schedule-report.ts";
 import { eventReceipt, EVENT_RETRY_WINDOW_MS, MAX_EVENT_RECEIPTS, type EventRunReceipt } from "./routine-event-receipts.ts"; import { waitsToWakeAgain, wakeGiveUp, wakeRetry, wakeRetryEnded, type WakeRetryMark } from "./routine-wake-retry.ts";
 import { attachmentPathsOf } from "./routine-attachments.ts"; import { cloneRoutine, cloneRun, routinesWithHealth, routineWithHealth, runHeldById } from "./routine-list.ts";
 import { loadInstalledPackage, matchingRequestReceipt, rememberRequest } from "./routine-load.ts";
@@ -71,7 +71,7 @@ export interface Routine extends RoutineTroubleCode {
   continuity?: boolean; sameConversation?: boolean;
   modelSelection?: ModelSelection;
   overlap?: "skip" | "queue";
-  runOnStartup?: boolean; pushLine?: string;
+  runOnStartup?: boolean; pushLine?: string; misfire?: "skip" | "catch_up"; catchUpMaxMinutes?: number;
   checks?: RoutineCheck[]; accounts?: RoutineCheckAccounts; access?: RoutineAccess; deliver?: RoutineDelivery;
   /** Runs on each tick in place of checks (routine-script.ts). */
   script?: RoutineScript;
@@ -177,7 +177,7 @@ export interface RoutineInput {
   continuity?: boolean; sameConversation?: boolean;
   modelSelection?: ModelSelection | null;
   overlap?: "skip" | "queue";
-  runOnStartup?: boolean; pushLine?: string | null;
+  runOnStartup?: boolean; pushLine?: string | null; misfire?: "skip" | "catch_up" | null; catchUpMaxMinutes?: number | null;
   checks?: RoutineCheck[] | null; accounts?: RoutineCheckAccounts | null; access?: RoutineAccess | null; deliver?: RoutineDelivery | null;
   script?: RoutineScriptInput | null;
   resultsThreadId?: string | null; computer?: RoutineComputer | null;
@@ -582,7 +582,7 @@ export class RoutineManager {
       continuity: patch.continuity ?? routine.continuity, sameConversation: patch.sameConversation ?? routine.sameConversation,
       modelSelection: Object.hasOwn(patch, "modelSelection") ? patch.modelSelection : routine.modelSelection,
       overlap: Object.hasOwn(patch, "overlap") ? patch.overlap : routine.overlap,
-      runOnStartup: patch.runOnStartup ?? routine.runOnStartup, pushLine: Object.hasOwn(patch, "pushLine") ? patch.pushLine : routine.pushLine,
+      runOnStartup: patch.runOnStartup ?? routine.runOnStartup, misfire: Object.hasOwn(patch, "misfire") ? patch.misfire : routine.misfire, catchUpMaxMinutes: Object.hasOwn(patch, "catchUpMaxMinutes") ? patch.catchUpMaxMinutes : routine.catchUpMaxMinutes, pushLine: Object.hasOwn(patch, "pushLine") ? patch.pushLine : routine.pushLine,
       checks: Object.hasOwn(patch, "checks") ? patch.checks : routine.checks, accounts: Object.hasOwn(patch, "accounts") ? patch.accounts : routine.accounts,
       script: Object.hasOwn(patch, "script") ? patch.script : undefined,
       access: Object.hasOwn(patch, "access") ? patch.access : routine.access,
@@ -952,7 +952,7 @@ export class RoutineManager {
       (routine.schedule.type !== "interval" || routine.schedule.endsAt === undefined || now <= routine.schedule.endsAt));
     const free = new Map(flagged.map((routine) => [routine.id, freeLaneBots(routine, this.runs)]));
     const marked = flagged.filter((routine) =>
-      !(routine.nextRunAt != null && routine.nextRunAt <= now && now - routine.nextRunAt <= CATCH_UP_MS) && free.get(routine.id)!.length > 0);
+      !willCatchUp(routine, now) && free.get(routine.id)!.length > 0);
     if (marked.length === 0 && launchId === undefined) return true;
     const previousLaunchId = this.startupLaunchId, decision = startupDecision(launchId, previousLaunchId, now), runs: RoutineRun[] = [], allocations: ResultsThreadAllocation[] = [];
     try {
@@ -1007,7 +1007,7 @@ export class RoutineManager {
         : now >= this.bootedAt + CHECK_BOOT_HOLD_MS && [routine.nextRunAt, routine.wakeAt].some((at) => at != null && at <= now));
       // An unanswered wait gives way to its routine's next occurrence, which would otherwise be skipped behind it.
       for (const routine of this.routines.filter(isDue)) {
-        if (codeFirst(routine) || runsOnce(routine.schedule) || now - routine.nextRunAt! > CATCH_UP_MS) continue;
+        if (codeFirst(routine) || runsOnce(routine.schedule) || !willCatchUp(routine, now)) continue;
         const stale = this.runs.filter((run) => run.routineId === routine.id && supersededBy(routine.nextRunAt!, run, this.options.handedOffWorkLive));
         for (const run of stale) await this.cancelRun(run.id, ROUTINE_SUPERSEDED);
       }
@@ -1020,7 +1020,7 @@ export class RoutineManager {
           for (const routine of dueRoutines) {
             // A routine with checks never misses: however late, one check reads everything since the last.
             if (codeFirst(routine)) {
-              if (!this.checking.has(routine.id)) checks.push({ id: routine.id, hold: checkHold(this.runs, routine.id, now) });
+              if (!this.checking.has(routine.id) && !skipsLateScript(routine, now)) checks.push({ id: routine.id, hold: checkHold(this.runs, routine.id, now) });
               if (routine.nextRunAt != null && routine.nextRunAt <= now) this.advancePastOccurrence(routine, now, routine.nextRunAt);
               delete routine.wakeAt;
               continue;

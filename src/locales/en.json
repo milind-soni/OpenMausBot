@@ -14673,5 +14673,12 @@
   "native.cloud.copy.unavailable": "This computer's bots can't be copied to My Cloud right now. Check that My Cloud is ready, then try again.",
   "native.cloud.copy.failed": "The copy to My Cloud stopped. Try again.",
   "native.cloud.copy.cutShort": "The app closed before the copy finished. Copy again to send the rest.",
-  "native.cloud.copy.otherCloud": "Another account signed in, so the copy stopped."
+  "native.cloud.copy.otherCloud": "Another account signed in, so the copy stopped.",
+  "routines.server.missedTooLateMinutes": "Missed because {why} until more than {minutes} minutes after its time",
+  "routines.misfireLabel": "Missed while offline",
+  "routines.misfireSkip": "Skip missed runs",
+  "routines.misfireCatchUp": "Run once when back online",
+  "routines.misfireSkipHelp": "A run whose time passed while this computer was asleep or OpenMausBot was off is not made up; the next scheduled run is the next one.",
+  "routines.misfireCatchUpHelp": "The newest run whose time passed while this computer was asleep or OpenMausBot was off runs once when it is back, if it is not too old.",
+  "routines.misfireMaxDelayLabel": "Only if missed less than"
 }
