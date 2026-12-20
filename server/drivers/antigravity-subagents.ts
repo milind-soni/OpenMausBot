@@ -1,0 +1,806 @@
+// Antigravity ACP live subagent and swarm launch projection.
+// Launch classification, forwarded child-call matching, and swarm tool presentation
+// are adapted from T3 Code (pingdotgg/t3code@6764796ffcc, MIT; see third_party/t3-code/LICENSE).
+import type { SubagentEntry } from "../../shared/subagents.ts";
+import { redactSecretsInText } from "../../shared/redact.ts";
+import { toolDetailPreview } from "../tool-summary.ts";
+import { acpToolDetailFields } from "./acp/tool-items.ts";
+import type { AcpTurnObserver, AcpTurnObserverEvent, AcpTurnObserverFactory } from "./acp/turn-observer.ts";
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const LABELED_UUID_PATTERN = /(?:conversation[_ ]?id|session[_ ]?id|agent[_ ]?id)["']?\s*[:=]\s*["']?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/gi;
+
+const MAX_SWARM_ADD_LAUNCHES = 64;
+const MAX_LIVE_TEXT = 4_000;
+const MAX_TITLE_CHARS = 240;
+
+const ANTIGRAVITY_SUBAGENT_TITLES = new Set([
+  "Running start_subagent",
+  "Run start_subagent?",
+  "Running invoke_subagent",
+  "Run invoke_subagent?",
+  "Run invoke_subagent",
+]);
+
+export type AntigravitySwarmToolName = "swarm" | "post_message" | "read_board" | "swarm_wait";
+
+const ANTIGRAVITY_SWARM_TOOLS = new Set<AntigravitySwarmToolName>([
+  "swarm",
+  "post_message",
+  "read_board",
+  "swarm_wait",
+]);
+
+const LEGACY_SWARM_TITLE_TO_TOOL = new Map<string, AntigravitySwarmToolName>([
+  ["Running swarm", "swarm"],
+  ["Run swarm?", "swarm"],
+  ["Run swarm", "swarm"],
+  ["Running post_message", "post_message"],
+  ["Run post_message?", "post_message"],
+  ["Run post_message", "post_message"],
+  ["Running read_board", "read_board"],
+  ["Run read_board?", "read_board"],
+  ["Run read_board", "read_board"],
+  ["Running swarm_wait", "swarm_wait"],
+  ["Run swarm_wait?", "swarm_wait"],
+  ["Run swarm_wait", "swarm_wait"],
+]);
+
+const FORWARDED_CHILD_UPDATES = new Set(["tool_call", "tool_call_update", "tool_call_content_chunk"]);
+
+export interface AntigravityToolCallSnapshot {
+  kind?: unknown;
+  title?: unknown;
+  status?: unknown;
+  rawInput?: unknown;
+  rawOutput?: unknown;
+  content?: unknown;
+  locations?: unknown;
+  _meta?: unknown;
+}
+
+export interface AntigravityChildLaunch {
+  role: string;
+  prompt: string;
+  subagentType?: string;
+  model?: string;
+  handle?: string;
+}
+
+export interface AntigravityChildSessionBinding {
+  conversationId: string;
+  name?: string;
+  model?: string;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function short(value: unknown, max = 200): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed ? redactSecretsInText(trimmed).slice(0, max) : undefined;
+}
+
+function cleanHandle(value: unknown): string {
+  return typeof value === "string" ? value.trim().replace(/^@/, "") : "";
+}
+
+function cleanChannel(value: unknown): string {
+  return typeof value === "string" ? value.trim().replace(/^#/, "") : "";
+}
+
+function isSwarmToolName(value: unknown): value is AntigravitySwarmToolName {
+  return typeof value === "string" && ANTIGRAVITY_SWARM_TOOLS.has(value as AntigravitySwarmToolName);
+}
+
+export function isAntigravityConversationId(value: string): boolean {
+  return UUID_PATTERN.test(value);
+}
+
+/**
+ * `agy acp` forwards concurrent child subagent tool calls onto the root session with
+ * `toolCallId = "<childConversationId>:<toolCallId>"` (or nested `<childUUID>:<grandchildUUID>:<callId>`).
+ * Splits on the first `:` when the prefix is a conversation UUID distinct from `sessionId` and the suffix is non-empty.
+ */
+export function splitAntigravityChildToolCallId(
+  toolCallId: string,
+  sessionId: string | null | undefined,
+): { childSessionId: string; childToolCallId: string } | undefined {
+  const separator = toolCallId.indexOf(":");
+  if (separator <= 0) return undefined;
+  const suffix = toolCallId.slice(separator + 1);
+  if (suffix.trim().length === 0) return undefined;
+  const prefix = toolCallId.slice(0, separator);
+  if (!isAntigravityConversationId(prefix)) return undefined;
+  if (sessionId && prefix.toLowerCase() === sessionId.trim().toLowerCase()) return undefined;
+  return { childSessionId: prefix, childToolCallId: suffix };
+}
+
+export function antigravityChildToolSessionId(
+  toolCallId: string,
+  sessionId: string | null | undefined,
+): string | undefined {
+  return splitAntigravityChildToolCallId(toolCallId, sessionId)?.childSessionId;
+}
+
+export function isAntigravityForwardedChildToolUpdate(
+  update: Record<string, unknown>,
+  sessionId: string | null | undefined,
+): boolean {
+  if (typeof update.sessionUpdate !== "string" || !FORWARDED_CHILD_UPDATES.has(update.sessionUpdate)) return false;
+  if (typeof update.toolCallId !== "string") return false;
+  return antigravityChildToolSessionId(update.toolCallId, sessionId) !== undefined;
+}
+
+function readToolMeta(toolCall: AntigravityToolCallSnapshot, rawParams?: Record<string, unknown>): unknown {
+  if (toolCall._meta !== undefined) return toolCall._meta;
+  if (rawParams && isRecord(rawParams.update) && rawParams.update._meta !== undefined) return rawParams.update._meta;
+  return rawParams?._meta;
+}
+
+export function identifyAntigravitySwarmToolCall(
+  toolCall: AntigravityToolCallSnapshot,
+  rawParams?: Record<string, unknown>,
+): { tool: AntigravitySwarmToolName; action?: string; mcp: boolean } | undefined {
+  const meta = readToolMeta(toolCall, rawParams);
+  const mcp = isRecord(meta) && meta.is_mcp_tool_call === true;
+  const antigravity = isRecord(meta) ? meta.antigravity : undefined;
+  const swarmMeta = isRecord(antigravity) ? antigravity.swarm : undefined;
+  const metaTool = isRecord(swarmMeta) ? swarmMeta.tool : undefined;
+  const title = typeof toolCall.title === "string" ? toolCall.title.trim() : undefined;
+  const tool = isSwarmToolName(metaTool)
+    ? metaTool
+    : title !== undefined
+      ? LEGACY_SWARM_TITLE_TO_TOOL.get(title)
+      : undefined;
+  if (tool === undefined) return undefined;
+  const kind = toolCall.kind;
+  if ((tool === "swarm" || tool === "post_message") && kind !== undefined && kind !== "other") return undefined;
+  if (tool === "read_board" && kind !== undefined && kind !== "other" && kind !== "read") return undefined;
+  if (tool === "swarm_wait" && kind !== undefined && kind !== "other" && kind !== "think") return undefined;
+  const metaAction = isRecord(swarmMeta) && typeof swarmMeta.action === "string" ? swarmMeta.action.trim() : undefined;
+  const inputAction = isRecord(toolCall.rawInput) && typeof toolCall.rawInput.action === "string"
+    ? toolCall.rawInput.action.trim()
+    : undefined;
+  const action = metaAction || inputAction;
+  return { tool, ...(action ? { action } : {}), mcp };
+}
+
+export function formatAntigravitySwarmToolPresentation(
+  tool: AntigravitySwarmToolName,
+  action: string | undefined,
+  rawInput: unknown,
+): { kind: "other" | "think"; title: string } {
+  const input = isRecord(rawInput) ? rawInput : undefined;
+  switch (tool) {
+    case "swarm": {
+      const name = cleanHandle(input?.name);
+      switch (action?.toLowerCase()) {
+        case "add": {
+          const tasks = Array.isArray(input?.tasks) ? input.tasks.length : 0;
+          const n = typeof input?.n === "number" && Number.isFinite(input.n) ? Math.trunc(input.n) : 0;
+          const count = Math.min(Math.max(tasks, n), MAX_SWARM_ADD_LAUNCHES);
+          if (count > 1 && name.length > 0) {
+            return { kind: "other", title: `Add ${count} swarm workers (@${name}-1..${count})`.slice(0, MAX_TITLE_CHARS) };
+          }
+          if (count > 1) return { kind: "other", title: `Add ${count} swarm workers` };
+          return { kind: "other", title: (name.length > 0 ? `Add swarm worker @${name}` : "Add swarm worker").slice(0, MAX_TITLE_CHARS) };
+        }
+        case "kill":
+          return { kind: "other", title: (name.length > 0 ? `Stop swarm worker @${name}` : "Stop swarm worker").slice(0, MAX_TITLE_CHARS) };
+        case "status":
+          return { kind: "other", title: "Check swarm status" };
+        case "models":
+          return { kind: "other", title: "List swarm models" };
+        case "model": {
+          const model = typeof input?.model === "string" ? input.model.trim() : "";
+          if (name.length > 0 && model.length > 0) {
+            return { kind: "other", title: `Switch @${name} model to ${model}`.slice(0, MAX_TITLE_CHARS) };
+          }
+          if (name.length > 0) return { kind: "other", title: `Switch swarm model for @${name}`.slice(0, MAX_TITLE_CHARS) };
+          if (model.length > 0) return { kind: "other", title: `Switch swarm model to ${model}`.slice(0, MAX_TITLE_CHARS) };
+          return { kind: "other", title: "Switch swarm model" };
+        }
+        case "title": {
+          const title = typeof input?.title === "string" ? input.title.trim() : "";
+          return { kind: "other", title: (title.length > 0 ? `Set swarm title "${title}"` : "Set swarm title").slice(0, MAX_TITLE_CHARS) };
+        }
+        case "channel": {
+          const op = typeof input?.op === "string" ? input.op.trim() : "";
+          const channel = cleanChannel(input?.channel);
+          if (op.length > 0 && channel.length > 0) {
+            return { kind: "other", title: `Swarm channel ${op} #${channel}`.slice(0, MAX_TITLE_CHARS) };
+          }
+          return { kind: "other", title: (op.length > 0 ? `Swarm channel ${op}` : "Manage swarm channels").slice(0, MAX_TITLE_CHARS) };
+        }
+        case "join": {
+          const swarm = typeof input?.swarm === "string" ? input.swarm.trim() : "";
+          return { kind: "other", title: (swarm.length > 0 ? `Join swarm ${swarm}` : "Join swarm").slice(0, MAX_TITLE_CHARS) };
+        }
+        default:
+          return { kind: "other", title: "Run swarm" };
+      }
+    }
+    case "post_message": {
+      const channel = cleanChannel(input?.channel);
+      return {
+        kind: "other",
+        title: (channel.length > 0 && channel !== "main" ? `Post to #${channel}` : "Post to swarm board").slice(0, MAX_TITLE_CHARS),
+      };
+    }
+    case "read_board": {
+      if (input?.status === true) return { kind: "other", title: "Read swarm status" };
+      const channel = cleanChannel(input?.channel);
+      return {
+        kind: "other",
+        title: (channel.length > 0 && channel !== "main" && channel !== "*" ? `Read #${channel}` : "Read swarm board").slice(0, MAX_TITLE_CHARS),
+      };
+    }
+    case "swarm_wait":
+      return { kind: "think", title: "Wait for swarm board" };
+  }
+}
+
+export function classifyAntigravitySubagentToolCall(
+  toolCall: AntigravityToolCallSnapshot,
+  rawParams?: Record<string, unknown>,
+): "subagent" | "mcp" | undefined {
+  if (toolCall.kind !== undefined && toolCall.kind !== "other") return undefined;
+  const swarm = identifyAntigravitySwarmToolCall(toolCall, rawParams);
+  if (swarm !== undefined) {
+    if (swarm.tool !== "swarm") return undefined;
+    if (swarm.mcp) return "mcp";
+    return swarm.action?.toLowerCase() === "add" ? "subagent" : undefined;
+  }
+  const title = typeof toolCall.title === "string" ? toolCall.title.trim() : undefined;
+  if (title === undefined || !ANTIGRAVITY_SUBAGENT_TITLES.has(title)) return undefined;
+  const meta = readToolMeta(toolCall, rawParams);
+  return isRecord(meta) && meta.is_mcp_tool_call === true ? "mcp" : "subagent";
+}
+
+function decodeSingleInvokeLaunch(value: unknown): AntigravityChildLaunch | undefined {
+  if (!isRecord(value)) return undefined;
+  if (typeof value.Role !== "string" || typeof value.Prompt !== "string") return undefined;
+  const subagentType = short(value.TypeName, 100);
+  const model = short(value.Model ?? value.model, 100);
+  return {
+    role: value.Role,
+    prompt: value.Prompt,
+    ...(subagentType ? { subagentType } : {}),
+    ...(model ? { model } : {}),
+  };
+}
+
+function decodeSwarmAddLaunches(input: unknown, fallbackAction?: string): AntigravityChildLaunch[] | undefined {
+  const record = isRecord(input) ? input : undefined;
+  const action = (typeof record?.action === "string" ? record.action.trim() : undefined) || fallbackAction?.trim();
+  if (!action || action.toLowerCase() !== "add") return undefined;
+  const baseName = cleanHandle(record?.name);
+  const brief = typeof record?.brief === "string" ? record.brief.trim() : "";
+  const tasks = Array.isArray(record?.tasks)
+    ? record.tasks.filter((task): task is string => typeof task === "string")
+    : [];
+  const requestedCount = typeof record?.n === "number" && Number.isFinite(record.n) ? Math.trunc(record.n) : 0;
+  const count = Math.min(Math.max(tasks.length, requestedCount, 1), MAX_SWARM_ADD_LAUNCHES);
+  const roleLabel = typeof record?.role === "string" ? record.role.trim() : "";
+  const roleSuffix = roleLabel.length > 0 && roleLabel !== "worker" ? ` (${roleLabel})` : "";
+  const model = short(record?.model, 100);
+
+  if (count === 1) {
+    const task = tasks[0]?.trim() ?? "";
+    const prompt = brief.length > 0 && task.length > 0 ? `${brief}\n\n${task}` : brief || task;
+    return [
+      {
+        role: baseName.length > 0 ? `@${baseName}${roleSuffix}` : `Swarm worker${roleSuffix}`,
+        prompt,
+        subagentType: "swarm",
+        ...(model ? { model } : {}),
+        ...(baseName ? { handle: baseName } : {}),
+      },
+    ];
+  }
+
+  return Array.from({ length: count }, (_, index) => {
+    const task = tasks[index]?.trim() ?? "";
+    const prompt = brief.length > 0 && task.length > 0 ? `${brief}\n\n${task}` : task || brief;
+    const handle = baseName.length > 0 ? `${baseName}-${index + 1}` : undefined;
+    const role = handle ? `@${handle}${roleSuffix}` : `Swarm worker ${index + 1}${roleSuffix}`;
+    return {
+      role,
+      prompt,
+      subagentType: "swarm",
+      ...(model ? { model } : {}),
+      ...(handle ? { handle } : {}),
+    };
+  });
+}
+
+export function antigravitySubagentLaunches(input: unknown, fallbackSwarmAction?: string): AntigravityChildLaunch[] | undefined {
+  if (isRecord(input) && Array.isArray(input.Subagents) && input.Subagents.length > 0) {
+    const batch: AntigravityChildLaunch[] = [];
+    for (const entry of input.Subagents) {
+      const parsed = decodeSingleInvokeLaunch(entry);
+      if (!parsed) return undefined;
+      batch.push(parsed);
+    }
+    return batch;
+  }
+  const single = decodeSingleInvokeLaunch(input);
+  if (single) return [single];
+  return decodeSwarmAddLaunches(input, fallbackSwarmAction);
+}
+
+function bindingFromObject(value: Record<string, unknown>): AntigravityChildSessionBinding | undefined {
+  const idCandidate =
+    value.conversation_id ?? value.conversationId ?? value.session_id ?? value.sessionId ?? value.agent_id ?? value.agentId;
+  if (typeof idCandidate !== "string") return undefined;
+  const trimmed = idCandidate.trim();
+  if (!isAntigravityConversationId(trimmed)) return undefined;
+  const name = cleanHandle(value.name);
+  const model = short(value.model, 100);
+  return {
+    conversationId: trimmed,
+    ...(name ? { name } : {}),
+    ...(model ? { model } : {}),
+  };
+}
+
+function collectTextParts(value: unknown, out: string[]): void {
+  if (typeof value === "string") {
+    if (value.trim()) out.push(value);
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) collectTextParts(item, out);
+    return;
+  }
+  if (!isRecord(value)) return;
+  if (typeof value.text === "string" && value.text) out.push(value.text);
+  if (typeof value.delta === "string" && value.delta) out.push(value.delta);
+  if (value.content !== undefined) collectTextParts(value.content, out);
+}
+
+export function extractAntigravityChildSessionBindings(
+  rawOutput: unknown,
+  content?: unknown,
+): AntigravityChildSessionBinding[] {
+  const found: AntigravityChildSessionBinding[] = [];
+  const seen = new Set<string>();
+  const add = (binding: AntigravityChildSessionBinding | undefined) => {
+    if (!binding) return;
+    const key = binding.conversationId.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    found.push(binding);
+  };
+
+  const inspect = (value: unknown): void => {
+    if (typeof value === "string") {
+      const trimmed = value.trim();
+      if (isAntigravityConversationId(trimmed)) {
+        add({ conversationId: trimmed });
+        return;
+      }
+      if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+        try {
+          inspect(JSON.parse(trimmed));
+          return;
+        } catch {}
+      }
+      for (const match of trimmed.matchAll(LABELED_UUID_PATTERN)) {
+        if (match[1]) add({ conversationId: match[1] });
+      }
+      return;
+    }
+    if (Array.isArray(value)) {
+      for (const item of value) inspect(item);
+      return;
+    }
+    if (!isRecord(value)) return;
+    add(bindingFromObject(value));
+    for (const listKey of ["workers", "subagents", "agents"] as const) {
+      if (Array.isArray(value[listKey])) {
+        for (const item of value[listKey]) inspect(item);
+      }
+    }
+    for (const idListKey of ["conversation_ids", "conversationIds"] as const) {
+      if (Array.isArray(value[idListKey])) {
+        for (const id of value[idListKey]) {
+          if (typeof id === "string" && isAntigravityConversationId(id.trim())) {
+            add({ conversationId: id.trim() });
+          }
+        }
+      }
+    }
+  };
+
+  inspect(rawOutput);
+  if (content !== undefined) {
+    const texts: string[] = [];
+    collectTextParts(content, texts);
+    for (const text of texts) inspect(text);
+  }
+  return found;
+}
+
+function extractOutputModel(rawOutput: unknown): string | undefined {
+  if (isRecord(rawOutput)) return short(rawOutput.model, 100);
+  if (typeof rawOutput === "string" && rawOutput.trim().startsWith("{")) {
+    try {
+      const parsed = JSON.parse(rawOutput);
+      if (isRecord(parsed)) return short(parsed.model, 100);
+    } catch {}
+  }
+  return undefined;
+}
+
+function extractChunkText(update: Record<string, unknown>): string {
+  const parts: string[] = [];
+  if (typeof update.delta === "string") parts.push(update.delta);
+  if (typeof update.text === "string") parts.push(update.text);
+  if (update.content !== undefined) collectTextParts(update.content, parts);
+  return parts.join("");
+}
+
+function isSwarmFallbackTitle(title: unknown, tool: AntigravitySwarmToolName): boolean {
+  if (typeof title !== "string" || !title.trim()) return true;
+  const trimmed = title.trim();
+  return LEGACY_SWARM_TITLE_TO_TOOL.has(trimmed) || trimmed === tool;
+}
+
+interface MergedParentCall {
+  toolCallId: string;
+  kind?: unknown;
+  title?: unknown;
+  status?: unknown;
+  rawInput?: unknown;
+  rawOutput?: unknown;
+  content?: unknown;
+  locations?: unknown;
+  _meta?: unknown;
+  swarmFormatted?: boolean;
+}
+
+interface TrackedAgent {
+  agentId: string;
+  parentItemId: string;
+  handle?: string;
+  model?: string;
+  childSessionId?: string;
+  launchStatus: "pending" | "in_progress" | "completed" | "failed";
+  settled: boolean;
+  liveText: string;
+  toolNames: Map<string, string>;
+}
+
+interface LaunchGroup {
+  parentItemId: string;
+  kind: "subagent" | "swarm";
+  agents: TrackedAgent[];
+}
+
+export function createAntigravitySubagentTracker(
+  emit: (event: AcpTurnObserverEvent) => void,
+  currentSessionId?: () => string | null,
+): AcpTurnObserver {
+  const calls = new Map<string, MergedParentCall>();
+  const launches = new Map<string, LaunchGroup>();
+  const agentByChildSession = new Map<string, TrackedAgent>();
+  const agentByHandle = new Map<string, TrackedAgent>();
+  const pendingForwarded = new Map<string, Array<{ childToolCallId: string; update: Record<string, any> }>>();
+  const activeOrder: TrackedAgent[] = [];
+
+  const bindChildSession = (childSessionId: string, agent: TrackedAgent): void => {
+    const key = childSessionId.toLowerCase();
+    if (agentByChildSession.get(key) === agent) return;
+    agent.childSessionId = childSessionId;
+    agentByChildSession.set(key, agent);
+    const queued = pendingForwarded.get(key);
+    if (queued) {
+      pendingForwarded.delete(key);
+      for (const item of queued) applyForwardedUpdate(agent, item.childToolCallId, item.update);
+    }
+  };
+
+  const applyForwardedUpdate = (agent: TrackedAgent, childToolCallId: string, update: Record<string, any>): void => {
+    if (agent.settled) return;
+    if (update.sessionUpdate === "tool_call_content_chunk") {
+      const chunk = extractChunkText(update);
+      if (!chunk) return;
+      const next = (agent.liveText + redactSecretsInText(chunk)).slice(-MAX_LIVE_TEXT);
+      agent.liveText = next;
+      emit({ type: "subagent.updated", agentId: agent.agentId, liveText: next });
+      return;
+    }
+
+    const isStart = update.sessionUpdate === "tool_call";
+    const fields = acpToolDetailFields(update);
+    const previousName = agent.toolNames.get(childToolCallId);
+    const hasExplicitTitle = typeof update.title === "string" && update.title.trim().length > 0;
+    const resolvedName =
+      hasExplicitTitle || (fields.title && fields.title !== "tool")
+        ? fields.title
+        : previousName ?? (isStart ? "tool" : undefined);
+    if (resolvedName) agent.toolNames.set(childToolCallId, resolvedName);
+
+    const output = update.rawOutput !== undefined || update.content !== undefined
+      ? toolDetailPreview(update.rawOutput ?? update.content)
+      : undefined;
+    const status = update.status;
+    const ok = status === "completed" ? true : status === "failed" ? false : undefined;
+
+    const entry: Extract<SubagentEntry, { kind: "tool" }> = {
+      kind: "tool",
+      itemId: childToolCallId,
+      ...(resolvedName !== undefined ? { name: resolvedName } : {}),
+      ...(fields.input !== undefined ? { input: fields.input } : {}),
+      ...(output !== undefined ? { output } : {}),
+      ...(ok !== undefined ? { ok } : {}),
+    };
+
+    const hasEntryDetail =
+      isStart ||
+      entry.name !== undefined ||
+      entry.input !== undefined ||
+      entry.output !== undefined ||
+      entry.ok !== undefined;
+    const clearLive = ok !== undefined && agent.liveText.length > 0;
+    if (clearLive) agent.liveText = "";
+    if (!hasEntryDetail && !clearLive) return;
+
+    emit({
+      type: "subagent.updated",
+      agentId: agent.agentId,
+      ...(hasEntryDetail ? { entries: [entry] } : {}),
+      ...(clearLive ? { liveText: "" } : {}),
+    });
+  };
+
+  const unmappedRunningAgents = (): TrackedAgent[] =>
+    activeOrder.filter((agent) => !agent.settled && agent.childSessionId === undefined);
+
+  const flushPendingToUnmapped = (onlyCompletedLaunches: boolean): void => {
+    if (pendingForwarded.size === 0) return;
+    for (const childKey of pendingForwarded.keys()) {
+      const candidates = unmappedRunningAgents().filter(
+        (agent) => !onlyCompletedLaunches || agent.launchStatus === "completed",
+      );
+      const target = candidates[0];
+      if (!target) break;
+      bindChildSession(childKey, target);
+    }
+  };
+
+  const startLaunchGroup = (
+    parentItemId: string,
+    kind: "subagent" | "swarm",
+    specs: readonly AntigravityChildLaunch[],
+    status: TrackedAgent["launchStatus"],
+  ): LaunchGroup => {
+    const agents: TrackedAgent[] = specs.map((spec, index) => {
+      const agentId = specs.length === 1 ? parentItemId : `${parentItemId}#${index + 1}`;
+      const description = short(spec.role) ?? spec.subagentType ?? (kind === "swarm" ? "Swarm worker" : "Subagent");
+      const prompt = spec.prompt.trim() ? toolDetailPreview(spec.prompt) : undefined;
+      const tracked: TrackedAgent = {
+        agentId,
+        parentItemId,
+        ...(spec.handle ? { handle: spec.handle } : {}),
+        ...(spec.model ? { model: spec.model } : {}),
+        launchStatus: status,
+        settled: false,
+        liveText: "",
+        toolNames: new Map(),
+      };
+      activeOrder.push(tracked);
+      if (spec.handle) agentByHandle.set(spec.handle.toLowerCase(), tracked);
+      emit({
+        type: "subagent.started",
+        agentId,
+        parentItemId,
+        description,
+        ...(spec.subagentType ? { subagentType: spec.subagentType } : {}),
+        ...(spec.model ? { model: spec.model } : {}),
+        ...(prompt !== undefined ? { prompt } : {}),
+      });
+      return tracked;
+    });
+    const group: LaunchGroup = { parentItemId, kind, agents };
+    launches.set(parentItemId, group);
+    return group;
+  };
+
+  const finishAgent = (agent: TrackedAgent, status: "done" | "failed", output?: string): void => {
+    if (agent.settled) return;
+    agent.settled = true;
+    agent.liveText = "";
+    emit({
+      type: "subagent.completed",
+      agentId: agent.agentId,
+      status,
+      ...(output !== undefined ? { output } : {}),
+    });
+  };
+
+  const bindLaunchOutput = (group: LaunchGroup, merged: MergedParentCall): void => {
+    const bindings = extractAntigravityChildSessionBindings(merged.rawOutput, merged.content);
+    const topModel = extractOutputModel(merged.rawOutput);
+
+    for (const [index, binding] of bindings.entries()) {
+      const matched =
+        (binding.name
+          ? group.agents.find((agent) => agent.handle?.toLowerCase() === binding.name!.toLowerCase())
+          : undefined) ??
+        group.agents[index] ??
+        group.agents.find((agent) => agent.childSessionId === undefined);
+      if (!matched) continue;
+      bindChildSession(binding.conversationId, matched);
+      const nextModel = binding.model ?? topModel;
+      if (nextModel && nextModel !== matched.model && !matched.settled) {
+        matched.model = nextModel;
+        emit({ type: "subagent.updated", agentId: matched.agentId, model: nextModel });
+      }
+    }
+
+    if (bindings.length === 0 && topModel) {
+      for (const agent of group.agents) {
+        if (topModel !== agent.model && !agent.settled) {
+          agent.model = topModel;
+          emit({ type: "subagent.updated", agentId: agent.agentId, model: topModel });
+        }
+      }
+    }
+  };
+
+  const mergeParentCall = (update: Record<string, any>): MergedParentCall | undefined => {
+    if (typeof update.toolCallId !== "string" || !update.toolCallId) return undefined;
+    const prev = calls.get(update.toolCallId);
+    const merged: MergedParentCall = {
+      toolCallId: update.toolCallId,
+      kind: update.kind ?? prev?.kind,
+      title: update.title ?? prev?.title,
+      status: update.status ?? prev?.status,
+      rawInput: update.rawInput !== undefined ? update.rawInput : prev?.rawInput,
+      rawOutput: update.rawOutput !== undefined ? update.rawOutput : prev?.rawOutput,
+      content: update.content !== undefined ? update.content : prev?.content,
+      locations: update.locations !== undefined ? update.locations : prev?.locations,
+      _meta: update._meta !== undefined ? update._meta : prev?._meta,
+      swarmFormatted: prev?.swarmFormatted,
+    };
+    calls.set(update.toolCallId, merged);
+    return merged;
+  };
+
+  return {
+    onUpdate(update, meta) {
+      const sessionId = meta.sessionId ?? currentSessionId?.() ?? null;
+      const updateType = update.sessionUpdate;
+      if (typeof updateType !== "string") return update;
+
+      if (FORWARDED_CHILD_UPDATES.has(updateType) && typeof update.toolCallId === "string") {
+        const split = splitAntigravityChildToolCallId(update.toolCallId, sessionId);
+        if (split) {
+          const childKey = split.childSessionId.toLowerCase();
+          let agent = agentByChildSession.get(childKey);
+          if (!agent) {
+            const unmapped = unmappedRunningAgents();
+            if (unmapped.length === 1) {
+              bindChildSession(split.childSessionId, unmapped[0]!);
+              agent = unmapped[0]!;
+            } else {
+              const completedUnmapped = unmapped.find((candidate) => candidate.launchStatus === "completed");
+              if (completedUnmapped) {
+                bindChildSession(split.childSessionId, completedUnmapped);
+                agent = completedUnmapped;
+              } else if (unmapped.length > 1) {
+                const queue = pendingForwarded.get(childKey) ?? [];
+                queue.push({ childToolCallId: split.childToolCallId, update });
+                pendingForwarded.set(childKey, queue);
+                return null;
+              }
+            }
+          }
+          if (agent) applyForwardedUpdate(agent, split.childToolCallId, update);
+          return null;
+        }
+      }
+
+      if (updateType !== "tool_call" && updateType !== "tool_call_update") return update;
+      const merged = mergeParentCall(update);
+      if (!merged) return update;
+
+      const swarm = identifyAntigravitySwarmToolCall(merged, meta.rawParams);
+      let outgoing = update;
+      if (swarm && !swarm.mcp) {
+        const shouldRewrite =
+          merged.swarmFormatted === true ||
+          isSwarmFallbackTitle(update.title, swarm.tool) ||
+          isSwarmFallbackTitle(merged.title, swarm.tool);
+        if (shouldRewrite) {
+          const presentation = formatAntigravitySwarmToolPresentation(swarm.tool, swarm.action, merged.rawInput);
+          merged.swarmFormatted = true;
+          outgoing = {
+            ...update,
+            title: presentation.title,
+            ...(presentation.kind === "think" ? { kind: "think" } : {}),
+          };
+        }
+        if (swarm.tool === "swarm" && swarm.action?.toLowerCase() === "kill" && merged.status === "completed") {
+          const killedName = isRecord(merged.rawInput) ? cleanHandle(merged.rawInput.name) : "";
+          const killedAgent = killedName ? agentByHandle.get(killedName.toLowerCase()) : undefined;
+          if (killedAgent && !killedAgent.settled) finishAgent(killedAgent, "done");
+        }
+      }
+
+      const classification = classifyAntigravitySubagentToolCall(merged, meta.rawParams);
+      if (classification !== "subagent") return outgoing;
+
+      const launchKind: "subagent" | "swarm" = swarm?.tool === "swarm" ? "swarm" : "subagent";
+      const status: TrackedAgent["launchStatus"] =
+        merged.status === "failed"
+          ? "failed"
+          : merged.status === "completed"
+            ? "completed"
+            : merged.status === "in_progress"
+              ? "in_progress"
+              : "pending";
+
+      let group = launches.get(merged.toolCallId);
+      if (!group) {
+        const parsed = antigravitySubagentLaunches(merged.rawInput, swarm?.tool === "swarm" ? swarm.action : undefined);
+        if (parsed && parsed.length > 0) {
+          group = startLaunchGroup(merged.toolCallId, launchKind, parsed, status);
+        } else if (status === "completed" || status === "failed") {
+          group = startLaunchGroup(
+            merged.toolCallId,
+            launchKind,
+            [{
+              role: launchKind === "swarm" ? "Swarm worker" : "Subagent",
+              prompt: "",
+              ...(launchKind === "swarm" ? { subagentType: "swarm" } : {}),
+            }],
+            status,
+          );
+        }
+      }
+
+      if (!group) return outgoing;
+
+      for (const agent of group.agents) {
+        if (status === "failed" || (agent.launchStatus !== "completed" && agent.launchStatus !== "failed")) {
+          agent.launchStatus = status;
+        }
+      }
+      bindLaunchOutput(group, merged);
+
+      if (status === "failed") {
+        const errorOutput = toolDetailPreview(merged.rawOutput ?? merged.content);
+        for (const agent of group.agents) finishAgent(agent, "failed", errorOutput);
+      } else if (status === "completed") {
+        flushPendingToUnmapped(true);
+      }
+
+      return outgoing;
+    },
+
+    onSettle({ ok, stopReason }) {
+      flushPendingToUnmapped(false);
+      const turnSucceeded = ok && stopReason === null;
+      for (const agent of activeOrder) {
+        if (agent.settled) continue;
+        const status: "done" | "failed" = turnSucceeded && agent.launchStatus === "completed" ? "done" : "failed";
+        finishAgent(agent, status);
+      }
+      calls.clear();
+      launches.clear();
+      agentByChildSession.clear();
+      agentByHandle.clear();
+      pendingForwarded.clear();
+      activeOrder.length = 0;
+    },
+  };
+}
+
+export const antigravityTurnObserver: AcpTurnObserverFactory = ({ emit, sessionId }) =>
+  createAntigravitySubagentTracker(emit, sessionId);

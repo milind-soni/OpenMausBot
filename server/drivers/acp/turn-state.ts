@@ -12,6 +12,7 @@ import type { AcpTurnSteering } from "./steer.ts";
 import { isOwnScreenToolName } from "../../mcp-tool-images.ts";
 import type { ToolCallDetails } from "./tool-call-details.ts";
 import type { AcpToolTracker } from "./tool-items.ts";
+import type { AcpTurnObserver } from "./turn-observer.ts";
 
 export type AcpAskFinish = (
   behavior: string,
@@ -57,6 +58,7 @@ export interface AcpTurn {
   flushAssistantText: () => void;
   receiveModelVariants: (result: any) => void;
   steering?: AcpTurnSteering;
+  observer?: AcpTurnObserver;
 }
 
 export interface AcpSession {

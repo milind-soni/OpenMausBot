@@ -1798,9 +1798,8 @@ describe("Antigravity driver over shared ACP", () => {
     const onTools = onEvents.filter((event) => event.type === "item.started" && event.itemType === "tool") as Array<{ title?: string; itemId?: string }>;
     expect(onTools.map((tool) => tool.title)).toEqual([
       "Plan: 1 of 2 done — Ship patch",
-      "Run update_steps",
     ]);
-    expect(onTools[1]?.itemId).toBe(`${childSession}:steps_child`);
+    expect(onTools.some((tool) => tool.itemId === `${childSession}:steps_child`)).toBe(false);
     expect(onEvents.find((event) => event.type === "item.completed" && event.itemType === "assistant_text")).toMatchObject({ text: "Done." });
 
     vi.stubEnv("OMB_ACP_PLAN_LINES", "0");
@@ -1808,7 +1807,7 @@ describe("Antigravity driver over shared ACP", () => {
     await recorder.until((event) => event.type === "turn.completed" && event.turnId === disabled.turnId);
     const offTools = recorder.events
       .filter((event) => event.turnId === disabled.turnId && event.type === "item.started" && event.itemType === "tool") as Array<{ title?: string; itemId?: string }>;
-    expect(offTools.map((tool) => tool.itemId)).toEqual(["steps_1", `${childSession}:steps_child`]);
+    expect(offTools.map((tool) => tool.itemId)).toEqual(["steps_1"]);
     expect(offTools.every((tool) => tool.title === "Run update_steps")).toBe(true);
   });
 
@@ -1858,5 +1857,122 @@ describe("Antigravity driver over shared ACP", () => {
       rmSync(join(DATA_DIR, "skill-state", botA), { recursive: true, force: true });
       rmSync(join(DATA_DIR, "skill-state", botB), { recursive: true, force: true });
     }
+  });
+
+  it("projects Antigravity invoke_subagent launches and suppresses forwarded child updates from the parent feed", async () => {
+    ensureDirs();
+    const fake = fakeRuntime();
+    const instanceId = "antigravity-subagents";
+    const tokenDirectory = join(antigravityProfileDirectory(instanceId), "antigravity-acp");
+    mkdirSync(tokenDirectory, { recursive: true });
+    writeFileSync(join(tokenDirectory, "acp_token.json"), "{}", { mode: 0o600 });
+    instance = await AntigravityDriver.create({
+      instanceId,
+      displayName: undefined,
+      environment: {
+        FAKE_ACP_MODE: "agy-subagents",
+        FAKE_ACP_AUTH_METHOD: "oauth-personal",
+        FAKE_ACP_MODELS: "gemini-3.8-flash-high",
+        FAKE_ACP_MODES: "default,yolo",
+      },
+      enabled: true,
+      config: { cli: fake.executable, fullAuto: true },
+    });
+    recorder = recordEvents(instance.adapter);
+    await instance.adapter.sendTurn({ threadId: "thread-subagents", text: "research it", cwd: fake.directory, approvalMode: "full" });
+    const completed = await recorder.until((event) => event.type === "turn.completed");
+    expect(completed).toMatchObject({ ok: true });
+
+    const started = recorder.events.filter((event) => event.type === "subagent.started");
+    expect(started).toHaveLength(1);
+    expect(started[0]).toMatchObject({
+      agentId: "sub-launch-1",
+      parentItemId: "sub-launch-1",
+      description: "Codebase Researcher",
+      subagentType: "research",
+      model: "flash",
+    });
+    expect(JSON.stringify(started[0])).not.toContain("sk-live-secret-9999");
+
+    const updated = recorder.events.filter((event) => event.type === "subagent.updated");
+    expect(updated.some((event) => event.agentId === "sub-launch-1" && event.liveText === "reading lines 1-40")).toBe(true);
+    expect(updated.some((event) =>
+      event.agentId === "sub-launch-1"
+      && event.entries?.some((entry) => entry.kind === "tool" && entry.itemId === "child-read-1" && entry.ok === true),
+    )).toBe(true);
+    expect(updated.some((event) =>
+      event.agentId === "sub-launch-1"
+      && event.entries?.some((entry) => entry.kind === "tool" && entry.itemId === "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee:gc-search-1" && entry.ok === true),
+    )).toBe(true);
+
+    const subCompletedIndex = recorder.events.findIndex((event) => event.type === "subagent.completed" && event.agentId === "sub-launch-1");
+    const turnCompletedIndex = recorder.events.findIndex((event) => event.type === "turn.completed");
+    expect(subCompletedIndex).toBeGreaterThan(-1);
+    expect(subCompletedIndex).toBeLessThan(turnCompletedIndex);
+    expect(recorder.events[subCompletedIndex]).toMatchObject({ status: "done" });
+
+    // Parent feed keeps the native launch call and the MCP call, never the forwarded child/grandchild calls.
+    const parentToolIds = recorder.events
+      .filter((event): event is Extract<typeof event, { type: "item.started" }> => event.type === "item.started" && event.itemType === "tool")
+      .map((event) => event.itemId);
+    expect(parentToolIds).toEqual(["sub-launch-1", "mcp-sub-1"]);
+  });
+
+  it("projects Antigravity swarm add workers, formats swarm parent tool titles, and suppresses worker tool noise", async () => {
+    ensureDirs();
+    const fake = fakeRuntime();
+    const instanceId = "antigravity-swarm";
+    const tokenDirectory = join(antigravityProfileDirectory(instanceId), "antigravity-acp");
+    mkdirSync(tokenDirectory, { recursive: true });
+    writeFileSync(join(tokenDirectory, "acp_token.json"), "{}", { mode: 0o600 });
+    instance = await AntigravityDriver.create({
+      instanceId,
+      displayName: undefined,
+      environment: {
+        FAKE_ACP_MODE: "agy-swarm",
+        FAKE_ACP_AUTH_METHOD: "oauth-personal",
+        FAKE_ACP_MODELS: "gemini-3.8-flash-high",
+        FAKE_ACP_MODES: "default,yolo",
+      },
+      enabled: true,
+      config: { cli: fake.executable, fullAuto: true },
+    });
+    recorder = recordEvents(instance.adapter);
+    await instance.adapter.sendTurn({ threadId: "thread-swarm", text: "run swarm", cwd: fake.directory, approvalMode: "full" });
+    expect(await recorder.until((event) => event.type === "turn.completed")).toMatchObject({ ok: true });
+
+    const started = recorder.events.filter((event) => event.type === "subagent.started");
+    expect(started).toMatchObject([
+      { agentId: "swarm-add-1#1", parentItemId: "swarm-add-1", description: "@worker-1", subagentType: "swarm" },
+      { agentId: "swarm-add-1#2", parentItemId: "swarm-add-1", description: "@worker-2", subagentType: "swarm" },
+    ]);
+
+    const updated = recorder.events.filter((event) => event.type === "subagent.updated");
+    expect(updated.some((event) => event.agentId === "swarm-add-1#1" && event.model === "gemini-4-neon-high")).toBe(true);
+    expect(updated.some((event) => event.agentId === "swarm-add-1#2" && event.model === "gemini-4-neon-medium")).toBe(true);
+    expect(updated.some((event) =>
+      event.agentId === "swarm-add-1#1"
+      && event.entries?.some((entry) => entry.kind === "tool" && entry.itemId === "w1-read" && entry.ok === true),
+    )).toBe(true);
+    expect(updated.some((event) =>
+      event.agentId === "swarm-add-1#2"
+      && event.entries?.some((entry) => entry.kind === "tool" && entry.itemId === "w2-test" && entry.ok === true),
+    )).toBe(true);
+
+    const finished = recorder.events.filter((event) => event.type === "subagent.completed");
+    expect(finished).toMatchObject([
+      { agentId: "swarm-add-1#1", status: "done" },
+      { agentId: "swarm-add-1#2", status: "done" },
+    ]);
+
+    const parentTools = recorder.events.filter(
+      (event): event is Extract<typeof event, { type: "item.started" }> => event.type === "item.started" && event.itemType === "tool",
+    );
+    expect(parentTools.map((event) => ({ itemId: event.itemId, title: event.title }))).toEqual([
+      { itemId: "swarm-add-1", title: "Add 2 swarm workers (@worker-1..2)" },
+      { itemId: "board-read-1", title: "Read #ops" },
+      { itemId: "board-wait-1", title: "Wait for swarm board" },
+      { itemId: "swarm-kill-1", title: "Stop swarm worker @worker-1" },
+    ]);
   });
 });

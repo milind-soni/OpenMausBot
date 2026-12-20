@@ -1,0 +1,484 @@
+import { describe, expect, it } from "vitest";
+import type { RuntimeEvent } from "../contracts.ts";
+import { createSubagentMessages } from "../host/subagent-messages.ts";
+import type { Message } from "../store.ts";
+import type { AcpTurnObserverEvent } from "./acp/turn-observer.ts";
+import {
+  antigravityChildToolSessionId,
+  antigravitySubagentLaunches,
+  classifyAntigravitySubagentToolCall,
+  createAntigravitySubagentTracker,
+  extractAntigravityChildSessionBindings,
+  formatAntigravitySwarmToolPresentation,
+  identifyAntigravitySwarmToolCall,
+  isAntigravityForwardedChildToolUpdate,
+  splitAntigravityChildToolCallId,
+} from "./antigravity-subagents.ts";
+
+const ROOT_SESSION = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const CHILD_A = "11111111-2222-4333-8444-555555555555";
+const CHILD_B = "22222222-3333-4444-8555-666666666666";
+const GRANDCHILD = "bbbbbbbb-cccc-4ddd-8eee-ffffffffffff";
+
+describe("antigravity forwarded child call matching", () => {
+  it("matches valid child UUID prefixes distinct from the root session and handles nested grandchildren", () => {
+    expect(splitAntigravityChildToolCallId(`${CHILD_A}:call-1`, ROOT_SESSION)).toEqual({
+      childSessionId: CHILD_A,
+      childToolCallId: "call-1",
+    });
+    expect(splitAntigravityChildToolCallId(`${CHILD_A}:${GRANDCHILD}:gc-1`, ROOT_SESSION)).toEqual({
+      childSessionId: CHILD_A,
+      childToolCallId: `${GRANDCHILD}:gc-1`,
+    });
+    expect(antigravityChildToolSessionId(`${CHILD_A}:call-1`, ROOT_SESSION)).toBe(CHILD_A);
+
+    // Same UUID as root session (case-insensitive) is a root planner step, not a child.
+    expect(splitAntigravityChildToolCallId(`${ROOT_SESSION.toUpperCase()}:12`, ROOT_SESSION)).toBeUndefined();
+    expect(splitAntigravityChildToolCallId("not-a-uuid:call-1", ROOT_SESSION)).toBeUndefined();
+    expect(splitAntigravityChildToolCallId(`${CHILD_A}:`, ROOT_SESSION)).toBeUndefined();
+    expect(splitAntigravityChildToolCallId(`${CHILD_A}:   `, ROOT_SESSION)).toBeUndefined();
+    expect(splitAntigravityChildToolCallId("plain-id", ROOT_SESSION)).toBeUndefined();
+  });
+
+  it("matches only tool_call, tool_call_update, and tool_call_content_chunk", () => {
+    for (const sessionUpdate of ["tool_call", "tool_call_update", "tool_call_content_chunk"]) {
+      expect(isAntigravityForwardedChildToolUpdate({ sessionUpdate, toolCallId: `${CHILD_A}:c1` }, ROOT_SESSION)).toBe(true);
+    }
+    expect(isAntigravityForwardedChildToolUpdate({ sessionUpdate: "agent_message_chunk", toolCallId: `${CHILD_A}:c1` }, ROOT_SESSION)).toBe(false);
+    expect(isAntigravityForwardedChildToolUpdate({ sessionUpdate: "tool_call", toolCallId: `${ROOT_SESSION}:1` }, ROOT_SESSION)).toBe(false);
+  });
+});
+
+describe("antigravity subagent and swarm classification", () => {
+  it.each([
+    "Running start_subagent",
+    "Run start_subagent?",
+    "Running invoke_subagent",
+    "Run invoke_subagent?",
+    "Run invoke_subagent",
+  ])("classifies %s as native subagent unless MCP or non-other kind", (title) => {
+    expect(classifyAntigravitySubagentToolCall({ title, kind: "other" })).toBe("subagent");
+    expect(classifyAntigravitySubagentToolCall({ title })).toBe("subagent");
+    expect(classifyAntigravitySubagentToolCall({ title, kind: "read" })).toBeUndefined();
+    expect(classifyAntigravitySubagentToolCall({ title, kind: "other", _meta: { is_mcp_tool_call: true } })).toBe("mcp");
+  });
+
+  it("classifies native swarm add via metadata or legacy title and excludes MCP and non-add actions", () => {
+    expect(classifyAntigravitySubagentToolCall({
+      kind: "other",
+      title: "Custom",
+      _meta: { antigravity: { swarm: { tool: "swarm", action: "ADD" } } },
+    })).toBe("subagent");
+    expect(classifyAntigravitySubagentToolCall({
+      kind: "other",
+      title: "Run swarm?",
+      rawInput: { action: "add", name: "alpha" },
+    })).toBe("subagent");
+    expect(classifyAntigravitySubagentToolCall({
+      kind: "other",
+      title: "Running swarm",
+      rawInput: { action: "status" },
+    })).toBeUndefined();
+    expect(classifyAntigravitySubagentToolCall({
+      kind: "other",
+      title: "Running swarm",
+      _meta: { is_mcp_tool_call: true },
+      rawInput: { action: "add", name: "alpha" },
+    })).toBe("mcp");
+    expect(identifyAntigravitySwarmToolCall({ kind: "think", title: "Running swarm_wait" })).toEqual({
+      tool: "swarm_wait",
+      mcp: false,
+    });
+    expect(identifyAntigravitySwarmToolCall({ kind: "read", title: "Run read_board" })).toEqual({
+      tool: "read_board",
+      mcp: false,
+    });
+  });
+
+  it("expands invoke_subagent flat, legacy batch, and swarm add inputs (capping swarm at 64)", () => {
+    expect(antigravitySubagentLaunches({ TypeName: "research", Role: "Codebase Researcher", Prompt: "Find callers", Model: "flash" })).toEqual([
+      { role: "Codebase Researcher", prompt: "Find callers", subagentType: "research", model: "flash" },
+    ]);
+
+    expect(antigravitySubagentLaunches({
+      Subagents: [
+        { Role: "A", Prompt: "Do A" },
+        { Role: "B", Prompt: "Do B", TypeName: "self" },
+      ],
+    })).toEqual([
+      { role: "A", prompt: "Do A" },
+      { role: "B", prompt: "Do B", subagentType: "self" },
+    ]);
+
+    expect(antigravitySubagentLaunches({ action: "add", name: "@alpha", role: "verifier", brief: "Verify build" })).toEqual([
+      { role: "@alpha (verifier)", prompt: "Verify build", subagentType: "swarm", handle: "alpha" },
+    ]);
+
+    expect(antigravitySubagentLaunches({ action: "add", name: "worker", brief: "Shared brief", tasks: ["Slice 1", "Slice 2"] })).toEqual([
+      { role: "@worker-1", prompt: "Shared brief\n\nSlice 1", subagentType: "swarm", handle: "worker-1" },
+      { role: "@worker-2", prompt: "Shared brief\n\nSlice 2", subagentType: "swarm", handle: "worker-2" },
+    ]);
+
+    // Action supplied from _meta when omitted from rawInput.
+    expect(antigravitySubagentLaunches({ name: "solo", brief: "Run check" }, "add")).toEqual([
+      { role: "@solo", prompt: "Run check", subagentType: "swarm", handle: "solo" },
+    ]);
+
+    // Untrusted huge n is capped at 64.
+    const capped = antigravitySubagentLaunches({ action: "add", name: "fan", n: 500, brief: "Work" });
+    expect(capped).toHaveLength(64);
+    expect(capped?.[0]?.role).toBe("@fan-1");
+    expect(capped?.[63]?.role).toBe("@fan-64");
+  });
+
+  it("formats readable parent titles for swarm board, wait, status, and worker actions", () => {
+    expect(formatAntigravitySwarmToolPresentation("swarm", "add", { name: "@alpha" })).toEqual({ kind: "other", title: "Add swarm worker @alpha" });
+    expect(formatAntigravitySwarmToolPresentation("swarm", "add", { name: "w", n: 3 })).toEqual({ kind: "other", title: "Add 3 swarm workers (@w-1..3)" });
+    expect(formatAntigravitySwarmToolPresentation("swarm", "add", { name: "w", n: 999 })).toEqual({ kind: "other", title: "Add 64 swarm workers (@w-1..64)" });
+    expect(formatAntigravitySwarmToolPresentation("swarm", "kill", { name: "@alpha" })).toEqual({ kind: "other", title: "Stop swarm worker @alpha" });
+    expect(formatAntigravitySwarmToolPresentation("swarm", "status", {})).toEqual({ kind: "other", title: "Check swarm status" });
+    expect(formatAntigravitySwarmToolPresentation("swarm", "models", {})).toEqual({ kind: "other", title: "List swarm models" });
+    expect(formatAntigravitySwarmToolPresentation("swarm", "model", { name: "alpha", model: "pro" })).toEqual({ kind: "other", title: "Switch @alpha model to pro" });
+    expect(formatAntigravitySwarmToolPresentation("swarm", "title", { title: "Release" })).toEqual({ kind: "other", title: 'Set swarm title "Release"' });
+    expect(formatAntigravitySwarmToolPresentation("swarm", "channel", { op: "create", channel: "#qa" })).toEqual({ kind: "other", title: "Swarm channel create #qa" });
+    expect(formatAntigravitySwarmToolPresentation("swarm", "join", { swarm: "s1" })).toEqual({ kind: "other", title: "Join swarm s1" });
+    expect(formatAntigravitySwarmToolPresentation("post_message", undefined, { channel: "#ops" })).toEqual({ kind: "other", title: "Post to #ops" });
+    expect(formatAntigravitySwarmToolPresentation("post_message", undefined, { channel: "main" })).toEqual({ kind: "other", title: "Post to swarm board" });
+    expect(formatAntigravitySwarmToolPresentation("read_board", undefined, { status: true })).toEqual({ kind: "other", title: "Read swarm status" });
+    expect(formatAntigravitySwarmToolPresentation("read_board", undefined, { channel: "#ops" })).toEqual({ kind: "other", title: "Read #ops" });
+    expect(formatAntigravitySwarmToolPresentation("read_board", undefined, { channel: "*" })).toEqual({ kind: "other", title: "Read swarm board" });
+    expect(formatAntigravitySwarmToolPresentation("swarm_wait", undefined, {})).toEqual({ kind: "think", title: "Wait for swarm board" });
+  });
+
+  it("extracts child session bindings from objects, worker lists, JSON strings, and labeled text", () => {
+    expect(extractAntigravityChildSessionBindings({ conversation_id: CHILD_A, name: "@alpha", model: "pro" })).toEqual([
+      { conversationId: CHILD_A, name: "alpha", model: "pro" },
+    ]);
+    expect(extractAntigravityChildSessionBindings(`Launched subagent conversationId: ${CHILD_B}`)).toEqual([
+      { conversationId: CHILD_B },
+    ]);
+    expect(extractAntigravityChildSessionBindings(JSON.stringify({ workers: [{ conversation_id: CHILD_A, name: "w1" }, { conversation_id: CHILD_B, name: "w2" }] }))).toEqual([
+      { conversationId: CHILD_A, name: "w1" },
+      { conversationId: CHILD_B, name: "w2" },
+    ]);
+  });
+});
+
+describe("createAntigravitySubagentTracker", () => {
+  it("tracks invoke_subagent through launch completion, routes and suppresses forwarded child updates, and completes cleanly on turn settle", () => {
+    const events: AcpTurnObserverEvent[] = [];
+    const observer = createAntigravitySubagentTracker((event) => events.push(event), () => ROOT_SESSION);
+    const meta = { sessionId: ROOT_SESSION };
+
+    // 1. Launch starts
+    const launch = observer.onUpdate!({
+      sessionUpdate: "tool_call",
+      toolCallId: "inv-1",
+      kind: "other",
+      title: "Running invoke_subagent",
+      status: "in_progress",
+      rawInput: { TypeName: "research", Role: "Codebase Researcher", Prompt: "Inspect auth token=sk-live-secret-1234", Model: "flash" },
+    }, meta);
+    expect(launch).not.toBeNull();
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      type: "subagent.started",
+      agentId: "inv-1",
+      parentItemId: "inv-1",
+      description: "Codebase Researcher",
+      subagentType: "research",
+      model: "flash",
+    });
+    expect(JSON.stringify(events[0])).not.toContain("sk-live-secret-1234");
+
+    // 2. Launch call completes immediately while child continues running -> must NOT emit subagent.completed yet
+    const launchDone = observer.onUpdate!({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "inv-1",
+      status: "completed",
+      rawOutput: { conversationId: CHILD_A },
+    }, meta);
+    expect(launchDone).not.toBeNull();
+    expect(events.some((event) => event.type === "subagent.completed")).toBe(false);
+
+    // 3. Forwarded child tool_call -> routed via subagent.updated and suppressed from parent feed
+    const childStart = observer.onUpdate!({
+      sessionUpdate: "tool_call",
+      toolCallId: `${CHILD_A}:tc-1`,
+      kind: "read",
+      title: "Read server/index.ts",
+      status: "in_progress",
+      rawInput: { path: "server/index.ts" },
+    }, meta);
+    expect(childStart).toBeNull();
+    expect(events.at(-1)).toMatchObject({
+      type: "subagent.updated",
+      agentId: "inv-1",
+      entries: [{ kind: "tool", itemId: "tc-1", name: "Read server/index.ts" }],
+    });
+
+    // 4. Forwarded child content chunk -> updates liveText and is suppressed
+    const childChunk = observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_A}:tc-1`,
+      content: { type: "text", text: "scanning lines..." },
+    }, meta);
+    expect(childChunk).toBeNull();
+    expect(events.at(-1)).toEqual({
+      type: "subagent.updated",
+      agentId: "inv-1",
+      liveText: "scanning lines...",
+    });
+
+    // 5. Forwarded child tool_call_update -> merges output & ok, clears liveText, suppressed
+    const childEnd = observer.onUpdate!({
+      sessionUpdate: "tool_call_update",
+      toolCallId: `${CHILD_A}:tc-1`,
+      status: "completed",
+      rawOutput: { lines: 42 },
+    }, meta);
+    expect(childEnd).toBeNull();
+    expect(events.at(-1)).toMatchObject({
+      type: "subagent.updated",
+      agentId: "inv-1",
+      entries: [{ kind: "tool", itemId: "tc-1", name: "Read server/index.ts", ok: true }],
+      liveText: "",
+    });
+
+    // 6. Nested grandchild tool call -> routes into CHILD_A with grandchild suffix and suppressed
+    const grandchild = observer.onUpdate!({
+      sessionUpdate: "tool_call",
+      toolCallId: `${CHILD_A}:${GRANDCHILD}:gc-1`,
+      kind: "search",
+      title: "Search symbols",
+      status: "completed",
+    }, meta);
+    expect(grandchild).toBeNull();
+    expect(events.at(-1)).toMatchObject({
+      type: "subagent.updated",
+      agentId: "inv-1",
+      entries: [{ kind: "tool", itemId: `${GRANDCHILD}:gc-1`, name: "Search symbols", ok: true }],
+    });
+
+    // 7. Turn settles cleanly -> emits subagent.completed done
+    observer.onSettle!({ ok: true, stopReason: null });
+    expect(events.at(-1)).toEqual({
+      type: "subagent.completed",
+      agentId: "inv-1",
+      status: "done",
+    });
+  });
+
+  it("buffers forwarded updates arriving before rawOutput binds parallel launches and flushes to the exact subagent", () => {
+    const events: AcpTurnObserverEvent[] = [];
+    const observer = createAntigravitySubagentTracker((event) => events.push(event), () => ROOT_SESSION);
+    const meta = { sessionId: ROOT_SESSION };
+
+    observer.onUpdate!({
+      sessionUpdate: "tool_call",
+      toolCallId: "inv-a",
+      kind: "other",
+      title: "Run invoke_subagent",
+      status: "in_progress",
+      rawInput: { Role: "Alpha", Prompt: "Check A" },
+    }, meta);
+    observer.onUpdate!({
+      sessionUpdate: "tool_call",
+      toolCallId: "inv-b",
+      kind: "other",
+      title: "Run invoke_subagent",
+      status: "in_progress",
+      rawInput: { Role: "Beta", Prompt: "Check B" },
+    }, meta);
+
+    // Child B starts streaming BEFORE either launch call returns rawOutput.
+    expect(observer.onUpdate!({
+      sessionUpdate: "tool_call",
+      toolCallId: `${CHILD_B}:early-1`,
+      title: "Early B tool",
+      status: "completed",
+    }, meta)).toBeNull();
+    expect(events.filter((event) => event.type === "subagent.updated")).toHaveLength(0);
+
+    // inv-b returns CHILD_B -> buffered update flushes directly to inv-b!
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "inv-b",
+      status: "completed",
+      rawOutput: { conversation_id: CHILD_B },
+    }, meta);
+    expect(events.filter((event) => event.type === "subagent.updated")).toEqual([
+      {
+        type: "subagent.updated",
+        agentId: "inv-b",
+        entries: [{ kind: "tool", itemId: "early-1", name: "Early B tool", ok: true }],
+      },
+    ]);
+  });
+
+  it("fails immediately on failed launch and marks running children failed when turn errors or is cancelled", () => {
+    const events: AcpTurnObserverEvent[] = [];
+    const observer = createAntigravitySubagentTracker((event) => events.push(event), () => ROOT_SESSION);
+    const meta = { sessionId: ROOT_SESSION };
+
+    observer.onUpdate!({
+      sessionUpdate: "tool_call",
+      toolCallId: "inv-fail",
+      kind: "other",
+      title: "Running invoke_subagent",
+      status: "in_progress",
+      rawInput: { Role: "Failing", Prompt: "Boom" },
+    }, meta);
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "inv-fail",
+      status: "failed",
+      rawOutput: "Agent type not found",
+    }, meta);
+    expect(events.at(-1)).toEqual({
+      type: "subagent.completed",
+      agentId: "inv-fail",
+      status: "failed",
+      output: "Agent type not found",
+    });
+
+    observer.onUpdate!({
+      sessionUpdate: "tool_call",
+      toolCallId: "inv-cancel",
+      kind: "other",
+      title: "Running invoke_subagent",
+      status: "completed",
+      rawInput: { Role: "Running", Prompt: "Wait" },
+    }, meta);
+    observer.onSettle!({ ok: true, stopReason: "cancelled" });
+    expect(events.at(-1)).toEqual({
+      type: "subagent.completed",
+      agentId: "inv-cancel",
+      status: "failed",
+    });
+  });
+
+  it("defers subagent.started when initial pending launch lacks rawInput, and suppresses unmatched forwarded updates", () => {
+    const events: AcpTurnObserverEvent[] = [];
+    const observer = createAntigravitySubagentTracker((event) => events.push(event), () => ROOT_SESSION);
+    const meta = { sessionId: ROOT_SESSION };
+
+    // Unmatched forwarded update with zero active launches is suppressed.
+    expect(observer.onUpdate!({
+      sessionUpdate: "tool_call",
+      toolCallId: `${CHILD_A}:stray`,
+      title: "Stray child call",
+    }, meta)).toBeNull();
+    expect(events).toHaveLength(0);
+
+    // Pending launch without rawInput yet.
+    observer.onUpdate!({
+      sessionUpdate: "tool_call",
+      toolCallId: "inv-late",
+      kind: "other",
+      title: "Run invoke_subagent?",
+      status: "pending",
+    }, meta);
+    expect(events).toHaveLength(0);
+
+    // Follow-up update supplies rawInput without repeating title.
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "inv-late",
+      status: "completed",
+      rawInput: { Role: "Late Role", Prompt: "Late prompt" },
+    }, meta);
+    expect(events).toEqual([
+      {
+        type: "subagent.started",
+        agentId: "inv-late",
+        parentItemId: "inv-late",
+        description: "Late Role",
+        prompt: "Late prompt",
+      },
+    ]);
+  });
+
+  it("integrates with createSubagentMessages so done records survive turn.completed with merged entries", () => {
+    const messages: Message[] = [];
+    let seq = 0;
+    const store = {
+      messagesFor: () => messages,
+      appendMessage: (_threadId: string, msg: Omit<Message, "id" | "at">) => {
+        const next = { ...msg, id: `m-${++seq}`, at: Date.now() } as Message;
+        messages.push(next);
+        return next;
+      },
+      patchMessage: (_threadId: string, id: string, patch: Partial<Message>): Message | null => {
+        const index = messages.findIndex((m) => m.id === id);
+        if (index < 0) return null;
+        const updated = { ...messages[index]!, ...patch };
+        messages[index] = updated;
+        return updated;
+      },
+    };
+    const subagentMessages = createSubagentMessages(store);
+    const emit = (payload: AcpTurnObserverEvent | { type: "turn.completed"; ok: boolean; stopReason: string | null; cost: null }) => {
+      subagentMessages.onEvent({
+        eventId: `e-${++seq}`,
+        provider: "antigravityAgent",
+        threadId: "t-1",
+        turnId: "turn-1",
+        createdAt: new Date().toISOString(),
+        ...payload,
+      } as RuntimeEvent);
+    };
+
+    const observer = createAntigravitySubagentTracker((event) => emit(event), () => ROOT_SESSION);
+    const meta = { sessionId: ROOT_SESSION };
+    observer.onUpdate!({
+      sessionUpdate: "tool_call",
+      toolCallId: "swarm-1",
+      kind: "other",
+      title: "Running swarm",
+      status: "in_progress",
+      rawInput: { action: "add", name: "alpha", brief: "Inspect module" },
+    }, meta);
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "swarm-1",
+      status: "completed",
+      rawOutput: { conversation_id: CHILD_A, name: "alpha", model: "gemini-4-neon-high" },
+    }, meta);
+    observer.onUpdate!({
+      sessionUpdate: "tool_call",
+      toolCallId: `${CHILD_A}:read-1`,
+      title: "Read file",
+      rawInput: { path: "server/index.ts" },
+    }, meta);
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_update",
+      toolCallId: `${CHILD_A}:read-1`,
+      status: "completed",
+      rawOutput: { lines: 10 },
+    }, meta);
+
+    observer.onSettle!({ ok: true, stopReason: null });
+    emit({ type: "turn.completed", ok: true, stopReason: null, cost: null });
+
+    expect(messages).toHaveLength(1);
+    expect(messages[0]?.subagent).toMatchObject({
+      agentId: "swarm-1",
+      parentItemId: "swarm-1",
+      description: "@alpha",
+      subagentType: "swarm",
+      model: "gemini-4-neon-high",
+      status: "done",
+      entries: [
+        {
+          kind: "tool",
+          itemId: "read-1",
+          name: "Read file",
+          input: JSON.stringify({ path: "server/index.ts" }, null, 2),
+          output: JSON.stringify({ lines: 10 }, null, 2),
+          ok: true,
+        },
+      ],
+    });
+  });
+});
