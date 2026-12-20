@@ -81,6 +81,12 @@ export function createPointCard({ BrowserWindow, screen, url, cloud = false, pai
    * that loads again is told again, and so is the next capture after a reset. */
   let alert = null;
   const live = () => win && !win.isDestroyed();
+  let delivery;
+  function stopDelivery() {
+    delivery?.abort();
+    delivery = undefined;
+    paired?.stop();
+  }
   let loadedFrame = null;
   let measuredFrame = null;
   function accepts(page, measuring = false) {
@@ -176,16 +182,29 @@ export function createPointCard({ BrowserWindow, screen, url, cloud = false, pai
         nodeIntegration: false,
         spellcheck: false,
         backgroundThrottling: false,
-        ...(paired ? { additionalArguments: ["--paired-point", `--point-scope=${paired.scope}`] } : {}),
+        ...(paired ? { additionalArguments: ["--paired-point", ...(paired.picker ? ["--signed-in-point"] : []), `--point-scope=${paired.scope}`] } : {}),
         preload: fileURLToPath(new URL("./point-preload.cjs", import.meta.url)),
       },
     });
     const contents = target.webContents;
     if (paired) {
-      contents.ipc.handle("point-card:send", (event, draft) => {
-        if (win !== target || !loaded || !shown || !drawn || !target.isVisible() || !acceptsMessage(contents, event)) return false;
-        return paired.send(draft);
-      });
+      const allowed = event => win === target && live() && loaded && shown && drawn &&
+        target.isVisible() && acceptsMessage(contents, event);
+      const picker = paired.picker;
+      if (picker) {
+        const invoke = async (event, call) => {
+          if (!allowed(event)) return false;
+          const { signal } = delivery ??= new AbortController();
+          const result = await call(signal);
+          return !signal.aborted && allowed(event) ? result : false;
+        };
+        contents.ipc.handle("point-card:list", event => invoke(event, signal => picker.list(signal)));
+        contents.ipc.handle("point-card:create", (event, botId, sendId) =>
+          invoke(event, signal => picker.create(botId, sendId, signal)));
+        contents.ipc.handle("point-card:send", (event, draft) => invoke(event, signal => picker.send(draft, signal)));
+      } else {
+        contents.ipc.handle("point-card:send", (event, draft) => allowed(event) && paired.send(draft));
+      }
     }
     addTalkPanel(target);
     target.excludedFromShownWindowsMenu = true;
@@ -201,7 +220,7 @@ export function createPointCard({ BrowserWindow, screen, url, cloud = false, pai
     if (cloud) contents.on("will-redirect", event => event.preventDefault());
     contents.on("did-start-loading", () => {
       if (win !== target) return;
-      paired?.stop();
+      stopDelivery();
       measuredFrame = loadedFrame = null;
       loaded = false;
       drawn = false;
@@ -237,7 +256,7 @@ export function createPointCard({ BrowserWindow, screen, url, cloud = false, pai
     });
     contents.on("ipc-message", (_event, channel, value) => {
       if (win !== target || !acceptsMessage(contents, _event, channel === "point-card:size")) return;
-      if (channel === "point-card:cancel-send") paired?.stop();
+      if (channel === "point-card:cancel-send") stopDelivery();
       else if (channel === "point-card:retain" && Array.isArray(value?.ids) && Number.isSafeInteger(value.through)) {
         const kept = new Set(value.ids.filter(id => Number.isSafeInteger(id) && id > 0));
         for (const id of told.keys()) if (id <= value.through && !kept.has(id)) told.delete(id);
@@ -273,7 +292,7 @@ export function createPointCard({ BrowserWindow, screen, url, cloud = false, pai
   }
 
   function close() {
-    paired?.stop();
+    stopDelivery();
     const wasOpen = shown;
     shown = false;
     anchor = null;

@@ -423,3 +423,20 @@ test("a second picker send supersedes a pending confirmation even with a shared 
   owner.abort();
   assert.equal(cookies.listenerCount("changed"), 0);
 });
+
+test("closing the popup cancels a recipient lookup without ending the sign-in", async () => {
+  const { options, owner } = fixture();
+  const picker = await signedInPicker({ ...options, title: "Show and tell" });
+  const popup = new AbortController();
+  const pending = Promise.withResolvers();
+  let request;
+  options.page.session.fetch = async (_url, init) => { request = init.signal; return pending.promise; };
+  const lookup = picker.list(popup.signal);
+  popup.abort();
+  assert.equal(request.aborted, true);
+  pending.resolve(Response.json({ bots: [{ id: "ada", name: "Ada" }] }));
+  await assert.rejects(lookup, { name: "AbortError" });
+  options.page.session.fetch = async () => Response.json({ bots: [] });
+  assert.deepEqual(await picker.list(), []);
+  owner.abort();
+});

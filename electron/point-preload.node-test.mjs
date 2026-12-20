@@ -4,15 +4,15 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 
-function input(paired = true) {
+function input(paired = true, signedIn = false) {
   const ipcRenderer = new EventEmitter();
   let bridge;
   const contextBridge = { exposeInMainWorld(_name, api) { bridge = api; } };
   runInNewContext(readFileSync(new URL("./point-preload.cjs", import.meta.url), "utf8"), {
-    require: () => ({ contextBridge, ipcRenderer }), process: { argv: paired ? ["--paired-point", "--point-scope=" + "a".repeat(64)] : [] },
+    require: () => ({ contextBridge, ipcRenderer }), process: { argv: paired ? ["--paired-point", ...(signedIn ? ["--signed-in-point"] : []), "--point-scope=" + "a".repeat(64)] : [] },
   });
   const emit = (kind, value) => ipcRenderer.emit("point-card:" + kind, {}, value);
-  return { bridge, emit };
+  return { bridge, emit, ipcRenderer };
 }
 
 test("a paired input drops buffered capture data on reset but keeps permission and download updates", () => {
@@ -109,4 +109,14 @@ test("an unpaired panel still delivers its complete event history in order", () 
   const stop = bridge.listen(({ kind }) => seen.push(kind));
   stop();
   assert.deepEqual(seen, events);
+});
+
+test("only signed-in inputs expose recipient lookup and thread creation", () => {
+  assert.equal(input(false).bridge.paired, undefined);
+  assert.equal(input().bridge.paired.list, undefined);
+  assert.equal(input().bridge.paired.create, undefined);
+  const { bridge, ipcRenderer } = input(true, true);
+  ipcRenderer.invoke = (...args) => args;
+  assert.deepEqual(bridge.paired.list(), ["point-card:list"]);
+  assert.deepEqual(bridge.paired.create("one", "id"), ["point-card:create", "one", "id"]);
 });

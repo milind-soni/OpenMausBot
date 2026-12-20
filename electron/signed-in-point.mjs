@@ -82,12 +82,12 @@ export async function signedInPicker({ page, origin, selected, signal, title, pa
     });
   }
   return {
-    async list() {
+    async list(delivery) {
       generation.abort();
       const mine = new AbortController();
       generation = mine;
       recipients.clear();
-      const { bots } = await request("/api/bots?messages=0", undefined, 8000);
+      const { bots } = await request("/api/bots?messages=0", undefined, 8000, delivery);
       if (mine !== generation || !Array.isArray(bots)) throw new Error("Capture recipients changed");
       const choices = bots.filter(bot => validId(bot?.id) && typeof bot.name === "string" && (!bot.hidden || bot.defaultBot))
         .map(bot => ({

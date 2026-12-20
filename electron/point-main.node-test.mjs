@@ -162,7 +162,7 @@ function harness({ paired = null, cloudPage = null, flag = true, available = tru
       Object.assign(this, { options, destroyed: false, visible: false, bounds: null, focused: 0, protectedContent: false, shown: 0 });
       this.events = new EventEmitter();
       this.webContents = Object.assign(new EventEmitter(), { sent: [], send: (...message) => this.webContents.sent.push(message), setWindowOpenHandler: handler => { this.webContents.windowOpen = handler; }, reloads: 0, reload: () => { this.webContents.reloads += 1; } });
-      this.webContents.ipc = { handle: (name, handler) => { this.invoke = handler; } };
+      this.webContents.ipc = { handle: (name, handler) => { (this.handlers ??= {})[name] = handler; if (name === "point-card:send") this.invoke = handler; } };
       h.windows.push(this);
     }
     on(...args) { this.events.on(...args); }
@@ -954,5 +954,51 @@ test("closing the paired window during a send cancels it and discards its captur
   const next = capture();
   assert.notEqual(next, first);
   assert.equal(next.webContents.sent.filter(([name]) => name === "point-card:capture").length, 1);
+  h.point.close();
+});
+
+test("signed-in choices and delivery belong to the visible measured input frame", async () => {
+  const calls = [];
+  const picker = {
+    list(signal) { calls.push(signal); return ["one"]; },
+    create(bot, id, signal) { calls.push(signal); return [bot, id]; },
+    send(_draft, signal) { calls.push(signal); return true; },
+  };
+  const h = harness({ paired: { picker, stop() {} } });
+  h.point.start(true);
+  await h.point.set(true);
+  await settle();
+  h.helper().say({ type: "ready", protocol: 3, accessibility: true, screenRecording: true });
+  const card = h.card();
+  const page = card.webContents;
+  const frame = { url: card.url };
+  page.mainFrame = frame;
+  page.getURL = () => frame.url;
+  const event = { senderFrame: frame };
+  const list = card.handlers["point-card:list"];
+  const create = card.handlers["point-card:create"];
+  page.emit("did-finish-load");
+  assert.equal(await list(event), false);
+  h.helper().say(CAPTURE);
+  assert.equal(await list(event), false);
+  page.emit("ipc-message", event, "point-card:size", { width: 300, height: 76 });
+  assert.equal(await create({ senderFrame: { ...frame } }, "one", "id"), false);
+  assert.equal(calls.length, 0);
+  assert.deepEqual(await list(event), ["one"]);
+  assert.deepEqual(await create(event, "one", "id"), ["one", "id"]);
+  assert.equal(await card.invoke(event, "draft"), true);
+  assert.equal(calls[2].aborted, false);
+  page.emit("ipc-message", event, "point-card:cancel-send");
+  assert.equal(calls[2].aborted, true);
+  await card.invoke(event, "again");
+  assert.equal(calls[3].aborted, false);
+  let finish;
+  picker.list = () => new Promise(resolve => { finish = resolve; });
+  const pending = list(event);
+  page.emit("did-start-loading");
+  finish(["stale"]);
+  assert.equal(await pending, false);
+  assert.equal(calls[3].aborted, true);
+  assert.equal(await list(event), false);
   h.point.close();
 });
