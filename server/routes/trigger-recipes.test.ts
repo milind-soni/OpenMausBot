@@ -41,7 +41,7 @@ function fixture(catalog?: AppEventCatalog) {
 describe("trigger recipes", () => {
   it("lists the built-in GitHub and Slack recipes without creating anything", async () => {
     const f = fixture();
-    expect(requiredScope("GET", "/api/trigger-recipes")).toBe("client");
+    expect(requiredScope("GET", "/api/trigger-recipes")).toBe("admin");
     expect(requiredScope("POST", "/api/trigger-recipes")).toBe("admin");
     const answer = await f.call("GET");
     expect(answer).toMatchObject({ status: 200 });
