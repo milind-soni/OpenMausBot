@@ -12,13 +12,19 @@ describe("roomPostThread", () => {
   it("starts a thread of its own for each post, leaving the room's current thread as it is", () => {
     const store = storeWith();
     expect(roomPostThread(store as never, room, false)).toBe("thread-new");
-    expect(store.createGroupTask).toHaveBeenCalledWith(room.id, undefined, false);
+    expect(store.createGroupTask).toHaveBeenCalledWith(room.id, undefined, false, undefined, undefined);
   });
 
   it("makes the post's thread the current one when the person archived the current thread", () => {
     const store = storeWith(1);
     expect(roomPostThread(store as never, room, false)).toBe("thread-new");
-    expect(store.createGroupTask).toHaveBeenCalledWith(room.id, undefined, true);
+    expect(store.createGroupTask).toHaveBeenCalledWith(room.id, undefined, true, undefined, undefined);
+  });
+
+  it("records the posting bot as the thread's opener", () => {
+    const store = storeWith();
+    expect(roomPostThread(store as never, room, false, "bot-7")).toBe("thread-new");
+    expect(store.createGroupTask).toHaveBeenCalledWith(room.id, undefined, false, undefined, "bot-7");
   });
 
   it("opens no unconfined thread for a confined poster", () => {

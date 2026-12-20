@@ -12950,6 +12950,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       if (await dispatchRoutes([createInternalThreadRoutes({
         store, coordinator, from: internalSender, fromThreadId: internalCapability.threadId,
         ownsThread: (botId, threadId) => Boolean(connectorThread(botId, threadId)), mainThreadTasks,
+        roomFeedsBot,
         shown: (id) => turnSeesThread(internalCapability.threadId, !CLOUD_TEAM && cloudLendingView(internalCapability))(id), shownIn: () => turnSeesThread(internalCapability.threadId, !CLOUD_TEAM && cloudLendingView(internalCapability)),
         prepared: preparedThreads.hidden, threadBusy, queuedThreadPosition, queuedReason: queuedStatus, readBody: readInternalBody,
       }), createToolTimingRoute(usageTrace, internalCapability.threadId)], { req, res, url, path, method, auth, json, readBody })) return;
@@ -13545,6 +13546,10 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         const groupId = String(body.groupId ?? "").trim();
         const message = String(body.message ?? "").trim();
         const attachVoiceNote = body.attachVoiceNote === true;
+        const askedThreadId = typeof body.roomThreadId === "string" ? body.roomThreadId.trim() : "";
+        if (body.roomThreadId !== undefined && typeof body.roomThreadId !== "string") {
+          return json(res, 400, { error: "roomThreadId must be a thread id from post_to_room or list_threads, or left out" });
+        }
         if (body.attachVoiceNote !== undefined && typeof body.attachVoiceNote !== "boolean") {
           return json(res, 400, { error: "attachVoiceNote must be true or false" });
         }
@@ -13567,6 +13572,14 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         }
         const eligibility = roomPostEligibility(from, room, fromThreadId);
         if (!eligibility.ok) return json(res, eligibility.status, { error: eligibility.error });
+        if (askedThreadId) {
+          const askedTask = store.groupTaskByThread(room.id, askedThreadId);
+          if (!askedTask || !turnSeesThread(fromThreadId, !CLOUD_TEAM && cloudLendingView(internalCapability))(askedThreadId)) {
+            return json(res, 404, { error: "no such thread in that room — call list_threads with group_id for the ones you can see" });
+          }
+          if (cloudGuestDriven(fromThreadId) || !outsideLineage.mayReach(fromThreadId, askedThreadId)) return json(res, 403, { error: OUTSIDE_STAYS_HERE });
+          if (askedTask.archivedAt !== undefined) return json(res, 409, { error: "that room thread is archived — post without thread_id to start a new one" });
+        }
         const sameName = roomPostRefusal(body.mentionIds, message, room, (id) => store.bot(id)); if (sameName) return json(res, sameName.status, { error: sameName.error });
         // The budget is read BEFORE any approval card and CHARGED only on the path that actually appends.
         const askBudget = (bot: BotRecord, group: GroupRecord) => {
@@ -13617,7 +13630,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
               parked.filter((attachment) => attachment.kind !== "audio"),
             );
         }
-        const freshThreadId = roomPostThread(store, room, cloudGuestDriven(fromThreadId)), postThreadId = freshThreadId ?? room.threadId, posted = store.appendMessage(postThreadId, {
+        const freshThreadId = askedThreadId ? undefined : roomPostThread(store, room, cloudGuestDriven(fromThreadId), poster.id), postThreadId = askedThreadId || freshThreadId || room.threadId, posted = store.appendMessage(postThreadId, {
           role: "bot",
           kind: "text",
           text: message,
@@ -13637,7 +13650,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         };
         if (owner.group) chip.from = { botId: poster.id, name: poster.name, color: poster.color };
         store.appendMessage(fromThreadId, chip); automationReports.postedElsewhere(fromRun); // a run's room post is its report
-        return json(res, 201, { ok: true, messageId: posted.id, roomName: room.name, attachedVoiceNote });
+        return json(res, 201, { ok: true, messageId: posted.id, threadId: postThreadId, roomName: room.name, attachedVoiceNote });
       }
       // start_thread never activates: a bot must not move what the person is looking at.
       if (method === "POST" && path === "/api/internal/threads") {

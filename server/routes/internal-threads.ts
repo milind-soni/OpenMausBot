@@ -2,9 +2,9 @@ import { chiefTidies } from "../chief-of-staff.ts";
 import type { Coordinator, HandoffView } from "../coordinator.ts";
 import { mainThreadChoicePatch } from "../main-thread.ts";
 import { reachablePeers } from "../peer-roster.ts";
-import { isProjectEmoji, threadTitleFrom, type BotRecord, type Store, type TaskRecord } from "../store.ts";
+import { isProjectEmoji, threadTitleFrom, type BotRecord, type GroupRecord, type Store, type TaskRecord } from "../store.ts";
 import { PASS, type RouteHandler } from "./table.ts";
-import { closeRoomThreadAtTurnEnd } from "../room-thread-close.ts";
+import { closeRoomThreadAtTurnEnd, setRoomThreadClosed } from "../room-thread-close.ts";
 import { conversationLanguage, serverLine } from "../server-lines.ts";
 import { WAIT_THREAD_ENDED_REASON } from "../host/archived-waits.ts";
 import { recentlySettledFor } from "../assignment-recent.ts";
@@ -22,15 +22,29 @@ interface ThreadRow {
   openedBy?: string;
   /** The person's sidebar no longer shows it. */
   archived?: true;
+  /** A thread of a room, listed for its `group_id`; `pinned`: the person keeps it above the room's list. */
+  room?: true;
+  pinned?: true;
+}
+
+/** The bot that opened a room thread. A thread made before `openedByBotId` existed counts as its first bot line's author
+ * only when no person ever wrote in it: a thread the person opened is the person's, whatever a bot posted after. */
+function roomThreadOpener(task: { openedByBotId?: string }, messages: readonly { role: string; peerPost?: unknown; from?: { botId?: string } }[]): string | undefined {
+  if (task.openedByBotId !== undefined) return task.openedByBotId;
+  const first = messages[0];
+  if (!first || messages.some((message) => message.role === "user")) return undefined;
+  return first.role === "bot" && first.peerPost !== undefined ? first.from?.botId : undefined;
 }
 
 /** Only dispatch inside the internal capability gate: `from` and `fromThreadId` come from the caller's capability. */
 export function createInternalThreadRoutes(deps: {
-  store: Pick<Store, "bot" | "bots" | "tasks" | "taskByThread" | "appendMessage" | "patchTask" | "setTaskClosedBy" | "renameTask" | "patchBot" | "groupByThread" | "groupTaskByThread" | "patchGroupTask" | "createProject">;
+  store: Pick<Store, "bot" | "bots" | "tasks" | "taskByThread" | "appendMessage" | "patchTask" | "setTaskClosedBy" | "renameTask" | "patchBot" | "group" | "groupTasks" | "groupByThread" | "groupTaskByThread" | "patchGroupTask" | "markGroupThreadUnread" | "messagesFor" | "createProject">;
   coordinator: Pick<Coordinator, "threadActivity" | "awaitingAnswer" | "activeDirect" | "releaseParkedIn" | "requestedFrom">;
   from: BotRecord;
   fromThreadId: string;
   ownsThread(botId: string, threadId: string): boolean;
+  /** Whether the room's audience reaches this bot at all; a room it cannot read is not one it may list or close. */
+  roomFeedsBot(group: GroupRecord, bot: BotRecord): boolean;
   /** The bot's threads that may be its main thread (server/index.ts mainThreadTasks), as the person's own choice uses. */
   mainThreadTasks(botId: string): TaskRecord[];
   /** A turn that may use the lent Mac sees only owner-only conversations: a title is words too. */
@@ -57,6 +71,31 @@ export function createInternalThreadRoutes(deps: {
       if (!deps.ownsThread(from.id, fromThreadId)) {
         return json(res, 403, { error: "source conversation does not belong to sender" });
       }
+      const askedPage = Number(url.searchParams.get("page"));
+      const page = Number.isSafeInteger(askedPage) && askedPage > 0 ? askedPage : 1;
+      const start = (page - 1) * THREADS_PAGE;
+      const groupId = url.searchParams.get("groupId")?.trim() ?? "";
+      if (groupId) {
+        const room = store.group(groupId);
+        if (!room || room.dm || !room.memberIds.includes(from.id) || !deps.roomFeedsBot(room, from)) {
+          return json(res, 404, { error: "no such room — call list_rooms and copy the exact id from the result" });
+        }
+        const shown = shownNow();
+        const rows = store.groupTasks(room.id).filter((task) => shown(task.threadId))
+          .sort((a, b) => (b.lastThreadOrderAt ?? b.updatedAt ?? b.createdAt) - (a.lastThreadOrderAt ?? a.updatedAt ?? a.createdAt));
+        const threads = rows.slice(start, start + THREADS_PAGE).map((task): ThreadRow => {
+          const opener = task.openedByBotId && task.openedByBotId !== from.id ? store.bot(task.openedByBotId) : undefined;
+          return {
+            threadId: task.threadId, botId: from.id, botName: room.name, title: task.title, room: true, own: task.openedByBotId === from.id,
+            state: task.closedAt === undefined && task.activity === "waiting-on-you" ? "waiting-on-you"
+              : task.working || task.busyBotId ? "running"
+              : task.closedAt !== undefined ? "closed" : "idle",
+            unread: task.unread === true, openedAt: task.lastThreadOrderAt ?? task.updatedAt ?? task.createdAt,
+            ...(opener ? { openedBy: opener.name } : {}), ...(task.archivedAt !== undefined ? { archived: true } : {}), ...(task.pinned === true ? { pinned: true } : {}),
+          };
+        });
+        return json(res, 200, { threads, total: rows.length, page, pageSize: THREADS_PAGE, recentlySettled: [] });
+      }
       const visible: { bot: BotRecord; task: TaskRecord; openedAt: number; openedBy?: string }[] = [];
       const shown = shownNow();
       const peers = reachablePeers(store.bots, from);
@@ -76,9 +115,6 @@ export function createInternalThreadRoutes(deps: {
         }
       }
       visible.sort((a, b) => b.openedAt - a.openedAt);
-      const asked = Number(url.searchParams.get("page"));
-      const page = Number.isSafeInteger(asked) && asked > 0 ? asked : 1;
-      const start = (page - 1) * THREADS_PAGE;
       const selected = visible.slice(start, start + THREADS_PAGE);
       if (selected.length === 0) return json(res, 200, { threads: [], total: visible.length, page, pageSize: THREADS_PAGE, recentlySettled });
       const pageThreads = new Map<string, Set<string>>();
@@ -214,12 +250,46 @@ export function createInternalThreadRoutes(deps: {
     const closeBody = await deps.readBody() as { archive?: unknown } | null;
     if (closeBody?.archive !== undefined && typeof closeBody.archive !== "boolean") return json(res, 400, { error: "archive must be true or false, or left out" });
     const archiveAsked = closeBody?.archive === true;
-    const room = threadId === fromThreadId ? store.groupByThread(threadId) : undefined;
+    const room = store.groupByThread(threadId);
     if (room && !room.dm) {
       const task = store.groupTaskByThread(room.id, threadId);
-      if (!task || !room.memberIds.includes(from.id)) return json(res, 404, { error: "this room thread is gone, or you are no longer in its room" });
-      if (task.closedAt === undefined) closeRoomThreadAtTurnEnd(threadId, from);
-      return json(res, 200, { closed: true, room: true, threadId, title: task.title, ...(task.closedAt !== undefined ? { alreadyClosed: true } : {}) });
+      if (!task || !room.memberIds.includes(from.id) || !deps.roomFeedsBot(room, from) || !shownOne(threadId)) {
+        return json(res, 404, { error: "this room thread is gone, or you are no longer in its room" });
+      }
+      if (threadId === fromThreadId) {
+        if (archiveAsked) return json(res, 400, { error: "you cannot archive the room thread you are speaking in — finish your turn instead" });
+        if (task.closedAt === undefined) closeRoomThreadAtTurnEnd(threadId, from);
+        return json(res, 200, { closed: true, room: true, threadId, title: task.title, ...(task.closedAt !== undefined ? { alreadyClosed: true } : {}) });
+      }
+      const openerId = roomThreadOpener(task, store.messagesFor(threadId));
+      const opener = openerId ? store.bot(openerId) : undefined;
+      if (openerId !== from.id && !(opener && chiefTidies(from, { openedBy: { botId: opener.id, name: opener.name, at: task.createdAt } }, opener, opener))) {
+        return json(res, 403, { error: openerId === undefined
+          ? "that room thread is the person's — only the bot that opened a room thread, or a Chief of Staff over one a bot opened, may close it"
+          : "that room thread is not yours to close — only the bot that opened it, or a Chief of Staff, can" });
+      }
+      if (task.working || task.busyBotId || task.activity === "waiting-on-you") {
+        return json(res, 409, { error: `#${task.title} is still working — wait for it to finish, or the person can stop it from the app` });
+      }
+      const archiveNow = archiveAsked && task.archivedAt === undefined && task.pinned !== true;
+      const archived = () => ({
+        archived: archiveNow || store.groupTaskByThread(room.id, threadId)?.archivedAt !== undefined,
+        ...(archiveNow ? { archivedNow: true } : {}), ...(archiveAsked && task.pinned === true ? { pinned: true } : {}),
+      });
+      if (task.closedAt !== undefined) {
+        if (archiveNow) store.patchGroupTask(room.id, threadId, { archivedAt: Date.now() });
+        return json(res, 200, { closed: true, room: true, closedNow: true, alreadyClosed: true, threadId, title: task.title, ...archived() });
+      }
+      store.appendMessage(threadId, {
+        role: "bot",
+        kind: "activity",
+        from: { botId: from.id, name: from.name, color: from.color },
+        tool: { name: serverLine(conversationLanguage(threadId), "server.teammates.closedBy", { bot: from.name }), ok: true },
+      });
+      if (task.unread) store.markGroupThreadUnread(room.id, threadId, false);
+      setRoomThreadClosed(store, room.id, threadId, { kind: "bot", id: from.id, name: from.name });
+      if (archiveNow) store.patchGroupTask(room.id, threadId, { archivedAt: Date.now() });
+      return json(res, 200, { closed: true, room: true, closedNow: true, threadId, title: task.title, ...archived() });
     }
     const owner = [from, ...reachablePeers(store.bots, from)].find((bot) => store.taskByThread(bot.id, threadId));
     const task = owner ? store.taskByThread(owner.id, threadId) : undefined;
