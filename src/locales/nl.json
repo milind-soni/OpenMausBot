@@ -11736,7 +11736,7 @@
   "serverError.secret.localService": "Een lokale dienst kan geen geheim invoeren. Voer het in OpenMausBot in.",
   "serverError.secret.cloudOwnerOnly": "Alleen de eigenaar van deze Cloud kan dit geheim invoeren.",
   "serverError.card.cloudOwnerOnly": "Alleen de eigenaar van deze Cloud kan deze kaart beantwoorden. Chats die door anderen zijn gestart, vragen het altijd eerst aan de eigenaar, ongeacht het toegangsniveau van de bot.",
-  "serverError.secret.conversationOwnerOnly": "Alleen de persoon van wie dit gesprek is, kan dit geheim invoeren.",
+  "serverError.secret.conversationOwnerOnly": "Dit account kan dit geheim niet invoeren. Meld je aan met het account waarvoor het verzoek is bedoeld. Plak nooit geheimen in de chat.",
   "serverError.secret.credentialSavingFromPhone": "deze inloggegevens worden op dit moment vanaf een telefoon bewaard",
   "serverError.secret.credentialDismissed": "dit verzoek om inloggegevens is gesloten",
   "serverError.secret.credentialSuperseded": "dit verzoek om inloggegevens is vervangen door een nieuwer verzoek",
