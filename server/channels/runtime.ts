@@ -96,6 +96,7 @@ export function createChannelRuntime(deps: ChannelRuntimeDeps) {
   const active = new Map<string, ActiveConnection>();
   const states = new Map<string, ChannelConnectionState>();
   const lanes = new Map<string, Promise<unknown>>();
+  const generations = new Map<string, number>();
   const now = deps.now ?? Date.now;
   let running = true;
   let paused = false;
@@ -203,7 +204,7 @@ export function createChannelRuntime(deps: ChannelRuntimeDeps) {
     for (const { botId, platform } of deps.store.listConnected()) startStoredListener(botId, platform);
   }
 
-  async function threadFor(botId: string, platform: ChannelPlatform, conversation: ChannelConversation, message: ChannelInboundMessage): Promise<string | null> {
+  async function threadFor(botId: string, platform: ChannelPlatform, conversation: ChannelConversation, message: ChannelInboundMessage, owned: () => boolean): Promise<string | null> {
     const key = conversationKey(conversation.id, conversation.topicId);
     const account = deps.store.get(botId, platform);
     const existing = account?.conversations[key]?.threadId;
@@ -213,19 +214,21 @@ export function createChannelRuntime(deps: ChannelRuntimeDeps) {
         try {
           alive = await deps.hooks.threadExists(botId, existing);
         } catch (error) {
-          noteFailure(botId, platform, unexpectedChannelFailure(error, [account?.token ?? ""]));
+          if (owned()) noteFailure(botId, platform, unexpectedChannelFailure(error, [account?.token ?? ""]));
           throw error;
         }
       }
+      if (!owned()) return null;
       if (alive) return existing;
     }
     let created: string | null;
     try {
       created = await deps.hooks.createThread({ botId, platform, conversation, message, suggestedTitle: suggestedThreadTitle(conversation) });
     } catch (error) {
-      noteFailure(botId, platform, unexpectedChannelFailure(error, [account?.token ?? ""]));
+      if (owned()) noteFailure(botId, platform, unexpectedChannelFailure(error, [account?.token ?? ""]));
       throw error;
     }
+    if (!owned()) return null;
     if (!created) return null;
     deps.store.setConversation(botId, platform, key, {
       conversationId: conversation.id,
@@ -238,7 +241,8 @@ export function createChannelRuntime(deps: ChannelRuntimeDeps) {
 
   async function receive(connection: ActiveConnection, message: ChannelInboundMessage): Promise<void> {
     const { botId, platform, token, key: connectionKey } = connection;
-    if (active.get(connectionKey) !== connection) return;
+    const owned = () => active.get(connectionKey) === connection && deps.store.get(botId, platform)?.token === token;
+    if (!owned()) return;
     const account = deps.store.get(botId, platform);
     if (!account?.token || account.token !== token) return;
     const keys = dedupKeys(message);
@@ -253,7 +257,8 @@ export function createChannelRuntime(deps: ChannelRuntimeDeps) {
       return;
     }
 
-    const threadId = await threadFor(botId, platform, message.conversation, message);
+    const threadId = await threadFor(botId, platform, message.conversation, message, owned);
+    if (!owned()) return;
     if (!threadId) {
       deps.store.recordError(botId, platform, "Could not create a conversation thread for this message.", now());
       deps.store.remember(botId, platform, keys);
@@ -273,9 +278,11 @@ export function createChannelRuntime(deps: ChannelRuntimeDeps) {
     try {
       await deps.hooks.deliver(delivery);
     } catch (error) {
+      if (!owned()) return;
       const failure = noteFailure(botId, platform, unexpectedChannelFailure(error, [token]), token);
       throw new Error(failure.message);
     }
+    if (!owned()) return;
     deps.store.remember(botId, platform, keys, {
       key: conversation,
       patch: {
@@ -360,6 +367,8 @@ export function createChannelRuntime(deps: ChannelRuntimeDeps) {
     async connect(botId: string, platform: ChannelPlatform, token: string): Promise<ChannelConnectResult> {
       const adapter = adapterOf(platform);
       const trimmed = token.trim();
+      const key = channelKey(platform, botId);
+      const generation = generations.get(key) ?? 0;
       let identified;
       try {
         identified = await adapter.identify(trimmed);
@@ -367,11 +376,17 @@ export function createChannelRuntime(deps: ChannelRuntimeDeps) {
         const failure = safeFailure(unexpectedChannelFailure(error, [trimmed]), trimmed);
         return { ok: false, error: failure, view: view(botId, platform) };
       }
+      if ((generations.get(key) ?? 0) !== generation) {
+        return { ok: false, error: channelFailure("This account was disconnected while it was being connected.", { retryable: false }), view: view(botId, platform) };
+      }
       if (!identified.ok) {
         return { ok: false, error: safeFailure(identified.error, trimmed), view: view(botId, platform) };
       }
       const existing = active.get(channelKey(platform, botId));
       if (existing) await stopConnection(existing.key);
+      if ((generations.get(key) ?? 0) !== generation) {
+        return { ok: false, error: channelFailure("This account was disconnected while it was being connected.", { retryable: false }), view: view(botId, platform) };
+      }
       deps.store.setCredentials(botId, platform, { token: trimmed, identity: identified.value });
       if (running && !paused) startStoredListener(botId, platform);
       return { ok: true, view: view(botId, platform) };
@@ -379,6 +394,7 @@ export function createChannelRuntime(deps: ChannelRuntimeDeps) {
 
     async disconnect(botId: string, platform: ChannelPlatform): Promise<ChannelRuntimeView> {
       adapterOf(platform);
+      generations.set(channelKey(platform, botId), (generations.get(channelKey(platform, botId)) ?? 0) + 1);
       await stopConnection(channelKey(platform, botId));
       deps.store.remove(botId, platform);
       states.delete(channelKey(platform, botId));
@@ -387,6 +403,7 @@ export function createChannelRuntime(deps: ChannelRuntimeDeps) {
 
     async forgetBot(botId: string): Promise<void> {
       for (const platform of ["discord"] as const) {
+        generations.set(channelKey(platform, botId), (generations.get(channelKey(platform, botId)) ?? 0) + 1);
         await stopConnection(channelKey(platform, botId));
         states.delete(channelKey(platform, botId));
         deps.store.remove(botId, platform);
@@ -424,6 +441,11 @@ export function createChannelRuntime(deps: ChannelRuntimeDeps) {
     resume(): void {
       paused = false;
       if (running) startAll();
+    },
+
+    /** The backup pause is over; a move freeze still decides when the listeners may start. */
+    clearPause(): void {
+      paused = false;
     },
 
     send,

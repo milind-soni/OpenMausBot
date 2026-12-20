@@ -169,7 +169,7 @@ export function parseDiscordMessage(raw: unknown, identity: ChannelIdentity): Ch
   const referencedAuthor = message.referenced_message?.author ? String(message.referenced_message.author.id) : undefined;
   const repliedToBot = referencedAuthor === identity.id;
   const mentionsBot = tagMention || listedMention || repliedToBot;
-  const text = rawText.replace(mentionPattern, "").replace(/[ \t]{2,}/gu, " ").trim();
+  const text = rawText.replace(mentionPattern, "").trim();
   if (!text) return null;
 
   const guildId = message.guild_id === null || message.guild_id === undefined ? undefined : String(message.guild_id);
@@ -226,6 +226,7 @@ export function createDiscordAdapter(options: DiscordAdapterOptions = {}): Chann
     path: string,
     body?: Record<string, unknown>,
     signal?: AbortSignal,
+    bodyRequired = false,
   ): Promise<ChannelResult<unknown>> {
     const timeout = AbortSignal.timeout(Math.max(1, requestTimeoutMs));
     const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
@@ -248,7 +249,12 @@ export function createDiscordAdapter(options: DiscordAdapterOptions = {}): Chann
     if (response.status !== 204) {
       try {
         raw = await response.json();
-      } catch {}
+      } catch {
+        if (bodyRequired) {
+          if (signal?.aborted) return { ok: false, error: channelFailure("Discord request stopped.", { retryable: false, secrets: [token] }) };
+          if (timeout.aborted) return { ok: false, error: channelFailure("Discord could not be reached.", { retryable: true, secrets: [token] }) };
+        }
+      }
     }
     if (response.ok) return { ok: true, value: raw };
 
@@ -286,7 +292,7 @@ export function createDiscordAdapter(options: DiscordAdapterOptions = {}): Chann
     if (!DISCORD_TOKEN_PATTERN.test(token)) {
       return { ok: false, error: channelFailure("That doesn't look like a Discord bot token.", { retryable: false, secrets: [token] }) };
     }
-    const answer = await request(token, "GET", "/users/@me", undefined, signal);
+    const answer = await request(token, "GET", "/users/@me", undefined, signal, true);
     if (!answer.ok) return { ok: false, error: answer.error };
     const me = meSchema.safeParse(answer.value);
     if (!me.success) return { ok: false, error: channelFailure("Discord answered without a bot user.", { retryable: false }) };
@@ -483,9 +489,10 @@ export function createDiscordAdapter(options: DiscordAdapterOptions = {}): Chann
             await work();
           }).catch((error: unknown) => {
             if (lifecycle.signal.aborted || closed) return;
+            closed = true;
             const failure = unexpectedChannelFailure(error, [input.token]);
-            input.onError?.(failure);
-            emitStatus("reconnecting", failure);
+            try { input.onError?.(failure); } catch {}
+            try { emitStatus("reconnecting", failure); } catch {}
             ws.terminate();
           });
         };
@@ -572,7 +579,7 @@ export function createDiscordAdapter(options: DiscordAdapterOptions = {}): Chann
           clearHello();
           stopHeartbeat();
           if (lifecycle.signal.aborted) {
-            settle({ kind: "stopped" });
+            void chain.finally(() => settle({ kind: "stopped" }));
             return;
           }
           void chain.finally(() => {
@@ -591,7 +598,7 @@ export function createDiscordAdapter(options: DiscordAdapterOptions = {}): Chann
             try {
               if (dirty || connected || resetSession) persist();
             } catch (error: unknown) {
-              input.onError?.(unexpectedChannelFailure(error, [input.token]));
+              try { input.onError?.(unexpectedChannelFailure(error, [input.token])); } catch {}
             }
             if (FATAL_CLOSE_CODES.has(code) && !clearSession) {
               settle({ kind: "fatal", error: fatalCloseFailure(code) });

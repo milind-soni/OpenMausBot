@@ -78,7 +78,7 @@ export function BotSettingsDialog({ bot, overlay = false }: {
   const placed = isPlaceId(bot.id);
   const sections = BOT_SECTIONS
     .filter((entry) => entry.id !== "slack" || slackUrl !== null)
-    .filter((entry) => entry.id !== "channels" || ownerOrAdmin === true)
+    .filter((entry) => entry.id !== "channels" || (ownerOrAdmin === true && !placed))
     .filter((entry) => entry.id !== "visibility" || (!window.ogb && ownerOrAdmin === true && !teamName))
     .filter((entry) => entry.id !== "vault" || (showsVault && !placed))
     // A bot of another place: its voices and call service are its place's settings for every bot, on its own page.

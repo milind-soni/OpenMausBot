@@ -47,6 +47,24 @@ describe("channel reply relay", () => {
     expect(f.listeners.size).toBe(0);
   });
 
+  it("retries a reply Discord refused whole, and never resends one it partly accepted", async () => {
+    const refused = fixture();
+    refused.reply.mockResolvedValueOnce({ ok: false, error: { message: "rate limited", retryable: true, retryAfterMs: 0 }, messageIds: [], parts: 2 } as never);
+    refused.reply.mockResolvedValueOnce({ ok: true, messageIds: ["sent-2"], parts: 2 } as never);
+    const message = { id: "m-1", role: "bot", kind: "text", text: "Done.", turnTerminal: true, at: 1 };
+    refused.emit({ type: "message.patch", threadId: "thread-1", message } as never);
+    await vi.waitFor(() => expect(refused.reply).toHaveBeenCalledTimes(2));
+    refused.emit({ type: "message.patch", threadId: "thread-1", message: { ...message, turnSucceeded: true } } as never);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(refused.reply).toHaveBeenCalledTimes(2);
+
+    const partial = fixture();
+    partial.reply.mockResolvedValueOnce({ ok: false, error: { message: "rate limited", retryable: true, retryAfterMs: 0 }, messageIds: ["sent-1"], parts: 2 } as never);
+    partial.emit({ type: "message.patch", threadId: "thread-1", message } as never);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(partial.reply).toHaveBeenCalledTimes(1);
+  });
+
   it("does not relay when no external conversation is linked", () => {
     const f = fixture(false);
     f.emit({ type: "message.patch", threadId: "thread-1", message: { id: "m-1", role: "bot", kind: "text", text: "Done", turnTerminal: true } as never });

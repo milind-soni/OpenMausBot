@@ -261,6 +261,22 @@ export function ChatChannelsSection({ bot }: { bot: Pick<Bot, "id"> }) {
     return () => { active = false; };
   }, [bot.id]);
 
+  const loaded = channels !== null;
+  // The Gateway reports readiness after the connect call returns, so the status is re-read while the section is open.
+  useEffect(() => {
+    if (!loaded) return;
+    let active = true;
+    const timer = setInterval(() => {
+      api<{ channels: ChatChannelView[] }>(`/api/bots/${bot.id}/channels`).then((answer) => {
+        if (!active) return;
+        const next = { ...EMPTY };
+        for (const channel of answer.channels) next[channel.platform] = channel;
+        setChannels(next);
+      }).catch(() => {});
+    }, 5_000);
+    return () => { active = false; clearInterval(timer); };
+  }, [bot.id, loaded]);
+
   if (error) {
     return (
       <div className="flex flex-col gap-2 rounded-xl bg-card p-4" data-chat-channels>
