@@ -241,7 +241,9 @@ export function createPointCard({ BrowserWindow, screen, url, cloud = false, pai
       } else onMessage(channel, value);
     });
     target.on("closed", () => {
-      if (win === target) win = null;
+      if (win !== target) return;
+      win = null;
+      if (paired && shown) close();
     });
     target.loadURL(url()).catch(error => log(`point input did not load: ${error?.message ?? error}`));
     // Electron: a window's media source id is "window:<CGWindowID>:0"; the helper leaves that window out of pictures.

@@ -979,3 +979,32 @@ test("only the live paired input main frame can request a capture send", async (
   h.point.close();
   assert.equal(calls.at(-1), "stop");
 });
+
+test("closing the paired window during a send cancels it and discards its captures", async () => {
+  let pending = false;
+  const paired = { send: () => { pending = true; }, stop: () => { pending = false; } };
+  const h = harness({ paired });
+  h.point.start(false);
+  await h.point.set(true);
+  await settle();
+  h.helper().say({ type: "ready", protocol: 3, accessibility: true, screenRecording: true });
+  function capture() {
+    h.helper().say(CAPTURE);
+    const card = h.card();
+    const page = card.webContents;
+    page.mainFrame = { url: card.url };
+    page.getURL = () => card.url;
+    page.emit("did-finish-load");
+    return card;
+  }
+  const first = capture();
+  first.invoke({ senderFrame: first.webContents.mainFrame }, "draft");
+  assert.equal(pending, true);
+  first.destroy();
+  first.events.emit("closed");
+  assert.equal(pending, false);
+  const next = capture();
+  assert.notEqual(next, first);
+  assert.equal(next.webContents.sent.filter(([name]) => name === "point-card:capture").length, 1);
+  h.point.close();
+});
