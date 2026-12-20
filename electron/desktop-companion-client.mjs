@@ -1,5 +1,5 @@
 // The device credential stays in Electron's encrypted document; this loopback relay injects the bearer and strips browser-only headers.
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import { createServer } from "node:http";
 import { request as httpRequest } from "node:http";
@@ -305,6 +305,8 @@ function pairedSpeech(origin, access, session) {
   return {
     origin,
     server: new URL(access.endpoint).host,
+    // The loopback port can serve another pairing after a reconnect.
+    pointScope: createHash("sha256").update(JSON.stringify([access.endpoint, access.deviceId])).digest("hex"),
     get signal() { return session.signal; },
     async fetch(url, init) {
       const target = new URL(url);

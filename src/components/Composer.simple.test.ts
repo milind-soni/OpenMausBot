@@ -81,7 +81,7 @@ function expectBotButton(button: HTMLElement | null, color: Bot["color"]) {
 const sendButton = () => container.querySelector<HTMLButtonElement>('button[aria-label="Send message"]');
 
 /** This Mac app's own Show and tell bridge, as the Settings switch uses it. */
-function pointBridge(start: { available: boolean; enabled: boolean }) {
+function pointBridge(start: { available: boolean; enabled: boolean; paired?: boolean; pointScope?: string }) {
   let now = { ...start, accessibility: true };
   const bridge = { state: vi.fn(async () => now), set: vi.fn(async (enabled: boolean) => (now = { ...now, enabled })) };
   vi.stubGlobal("ogb", { pointAndAsk: bridge });
@@ -133,6 +133,19 @@ describe("the Simple composer in a bot chat", () => {
     expect(localStorage.getItem("openmausbot.pointBot.v1")).toBe(bot.id);
     expect(container.querySelector("[data-show-and-tell-hint]")?.textContent).toBe("Hold ⌃⌥ and point at anything");
     expect(document.body.querySelector("[role=dialog]")).toBeNull();
+  });
+
+  it("chooses the composer bot only for its pairing", async () => {
+    const pointScope = "a".repeat(64);
+    pointBridge({ available: true, enabled: false, paired: true, pointScope });
+    localStorage.setItem("openmausbot.pointBot.v1", "previous");
+    render({ bot });
+    await settle();
+    openPlus();
+    click(item("show-and-tell"));
+    await settle();
+    expect(localStorage.getItem("openmausbot.pointBot.v1." + pointScope)).toBe(bot.id);
+    expect(localStorage.getItem("openmausbot.pointBot.v1")).toBe("previous");
   });
 
   it("leaves Show and tell out where it cannot run, and in a room", async () => {

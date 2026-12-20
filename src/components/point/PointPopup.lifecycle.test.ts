@@ -91,6 +91,30 @@ describe("capture and send lifecycle regressions", () => {
   function answers() {
     calls.answer = (path) => Promise.resolve(path.startsWith("/api/bots?") ? BOTS : path.endsWith("/tasks") ? { task: { threadId: "review-thread" } } : path.startsWith("/api/attachments") ? { path: "image.jpg", mime: "image/jpeg", bytes: 3 } : {});
   }
+  it("isolates paired recipients and threads when the relay reuses a port", async () => {
+    await act(async () => { root.unmount(); });
+    localStorage.setItem(POINT_BOT_KEY, "old");
+    const previous = JSON.stringify({ scout: "other-thread" });
+    localStorage.setItem(POINT_THREADS_KEY, previous);
+    const sendDraft = vi.fn(async () => true);
+    const remote = { ...bridge, paired: { send: sendDraft, cancel: vi.fn(), scope: "a".repeat(64) } };
+    const bots = [{ id: "scout", name: "Scout", tasks: [{ threadId: "other-thread" }] }, { id: "old", name: "Other" }];
+    calls.answer = async path => path.startsWith("/api/bots?") ? { bots } :
+      path.endsWith("/tasks") ? { task: { threadId: "new-thread" } } : {};
+    root = createRoot(host);
+    await act(async () => { root.render(createElement(PointPopup, { bridge: remote })); });
+    await settle();
+    await capture(107);
+    await say({ kind: "picture", value: { id: 107, error: "no-access" } });
+    await type("Ask Scout");
+    await send();
+    expect(sendDraft).toHaveBeenCalledWith(expect.objectContaining({ botId: "scout", threadId: "new-thread" }));
+    expect(posts("/messages")).toHaveLength(0);
+    expect(localStorage.getItem(POINT_BOT_KEY)).toBe("old");
+    expect(localStorage.getItem(POINT_THREADS_KEY)).toBe(previous);
+    expect(localStorage.getItem(POINT_BOT_KEY + "." + remote.paired.scope)).toBe("scout");
+    expect(JSON.parse(localStorage.getItem(POINT_THREADS_KEY + "." + remote.paired.scope)!)).toEqual({ scout: "new-thread" });
+  });
   it("stops a pending upload from posting after a refresh removes the recipient", async () => {
     answers();
     await settle();

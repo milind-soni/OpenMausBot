@@ -33,6 +33,7 @@ const number = (value) => (typeof value === "number" && Number.isFinite(value) ?
 contextBridge.exposeInMainWorld("pointCard", {
   ...(paired ? {
     paired: {
+      scope: process.argv.find(arg => /^--point-scope=[a-f0-9]{64}$/.test(arg))?.split("=")[1] ?? crypto.randomUUID(),
       send: draft => ipcRenderer.invoke("point-card:send", draft),
       cancel: () => ipcRenderer.send("point-card:cancel-send"),
     },

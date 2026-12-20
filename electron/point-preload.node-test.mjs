@@ -9,7 +9,7 @@ function input(paired = true) {
   let bridge;
   const contextBridge = { exposeInMainWorld(_name, api) { bridge = api; } };
   runInNewContext(readFileSync(new URL("./point-preload.cjs", import.meta.url), "utf8"), {
-    require: () => ({ contextBridge, ipcRenderer }), process: { argv: paired ? ["--paired-point"] : [] },
+    require: () => ({ contextBridge, ipcRenderer }), process: { argv: paired ? ["--paired-point", "--point-scope=" + "a".repeat(64)] : [] },
   });
   const emit = (kind, value) => ipcRenderer.emit("point-card:" + kind, {}, value);
   return { bridge, emit };
@@ -17,6 +17,7 @@ function input(paired = true) {
 
 test("a paired input drops buffered capture data on reset but keeps permission and download updates", () => {
   const { bridge, emit } = input();
+  assert.equal(bridge.paired.scope, "a".repeat(64));
   emit("access", { screenRecording: true });
   emit("voice-ready", { percent: 40, megabytes: 147 });
   emit("voice-error", { reason: "failed" });

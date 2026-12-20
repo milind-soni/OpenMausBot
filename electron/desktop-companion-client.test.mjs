@@ -317,6 +317,7 @@ describe("desktop companion loopback relay", () => {
     };
     const relay = await startDesktopCompanionRelay({ access, session, ports: [0] });
     try {
+      expect(relay.speech.pointScope).toMatch(/^[a-f0-9]{64}$/);
       const url = relay.speech.origin + "/api/groups/room/speech";
       expect((await fetch(url)).status).toBe(403);
       const init = { method: "POST", body: "{}", signal: new AbortController().signal };

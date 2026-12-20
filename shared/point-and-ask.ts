@@ -3,6 +3,7 @@ export interface PointAndAskState {
   /** The Mac app offers the switch locally and on the owner's My Cloud. */
   available: boolean;
   paired?: boolean;
+  pointScope?: string;
   enabled: boolean;
   /** macOS lets this app use Accessibility, which the hold needs. */
   accessibility: boolean;
@@ -99,6 +100,7 @@ export type PointCapturesBridge = (callback: (message: PointMainMessage) => bool
 /** `window.pointCard`, the input page's own bridge (electron/point-preload.cjs). */
 export interface PointCardBridge {
   paired?: {
+    scope: string;
     send(draft: {
       deliveryId: string; botId: string; threadId: string; text: string; pictures: Uint8Array[];
       pointed: Array<import("./screen-pick").ScreenPick | import("./demonstration").DemonstrationPick>;

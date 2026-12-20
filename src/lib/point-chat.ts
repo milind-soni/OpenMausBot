@@ -15,6 +15,10 @@ export const POINT_BOT_KEY = "openmausbot.pointBot.v1";
 /** Each bot's Show and tell conversation, by bot id. */
 export const POINT_THREADS_KEY = "openmausbot.pointThreads.v1";
 
+export function pointBotKey(scope?: string): string {
+  return scope ? `${POINT_BOT_KEY}.${scope}` : POINT_BOT_KEY;
+}
+
 export interface PointBot {
   id: string;
   name: string;
@@ -39,17 +43,17 @@ export function pointBot<T extends PointBot>(bots: readonly T[], last: string | 
     ?? null;
 }
 
-export function readPointBot(): string | null {
+export function readPointBot(key = POINT_BOT_KEY): string | null {
   try {
-    return globalThis.localStorage?.getItem(POINT_BOT_KEY) || null;
+    return globalThis.localStorage?.getItem(key) || null;
   } catch {
     return null;
   }
 }
 
-export function rememberPointBot(id: string): void {
+export function rememberPointBot(id: string, key = POINT_BOT_KEY): void {
   try {
-    globalThis.localStorage?.setItem(POINT_BOT_KEY, id);
+    globalThis.localStorage?.setItem(key, id);
   } catch {
     // A page without storage asks the default bot next time.
   }
@@ -96,9 +100,9 @@ export interface PointThread {
   threadId: string;
 }
 
-function savedThreads(): Record<string, string> {
+function savedThreads(key: string): Record<string, string> {
   try {
-    const saved = JSON.parse(globalThis.localStorage?.getItem(POINT_THREADS_KEY) ?? "{}") as unknown;
+    const saved = JSON.parse(globalThis.localStorage?.getItem(key) ?? "{}") as unknown;
     return saved && typeof saved === "object" && !Array.isArray(saved) ? saved as Record<string, string> : {};
   } catch {
     return {};
@@ -107,9 +111,9 @@ function savedThreads(): Record<string, string> {
 
 /** The bot's own Show and tell conversation, asked again each time: made quiet the first time (its turns end without
  * a "done" notice or an unread mark), and named for the feature, never for what was pointed at. */
-export async function pointThreadFor(bot: Pick<PointBot, "id" | "tasks">, sendId: string, signal?: AbortSignal): Promise<PointThread> {
+export async function pointThreadFor(bot: Pick<PointBot, "id" | "tasks">, sendId: string, signal?: AbortSignal, key = POINT_THREADS_KEY): Promise<PointThread> {
   signal?.throwIfAborted();
-  const saved = savedThreads()[bot.id];
+  const saved = savedThreads(key)[bot.id];
   if (saved && bot.tasks?.some((task) => task.threadId === saved)) return { botId: bot.id, threadId: saved };
   const made = await api<{ task?: { threadId?: string } }>(`/api/bots/${encodeURIComponent(bot.id)}/tasks`, {
     method: "POST",
@@ -120,7 +124,7 @@ export async function pointThreadFor(bot: Pick<PointBot, "id" | "tasks">, sendId
   const threadId = made.task?.threadId;
   if (!threadId) throw new Error("no conversation");
   try {
-    globalThis.localStorage?.setItem(POINT_THREADS_KEY, JSON.stringify({ ...savedThreads(), [bot.id]: threadId }));
+    globalThis.localStorage?.setItem(key, JSON.stringify({ ...savedThreads(key), [bot.id]: threadId }));
   } catch {
     // Without storage the next ask makes another one.
   }

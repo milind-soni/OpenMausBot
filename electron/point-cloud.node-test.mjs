@@ -242,7 +242,7 @@ test("paired Show and tell starts off, uses the encrypted place, and retires on 
   h.remote = true;
   const origin = "http://127.0.0.1:8798";
   h.page.mainFrame.url = origin + "/";
-  h.paired = { origin, signal: connection.signal, pointEnabled: async () => true };
+  h.paired = { origin, pointScope: "a".repeat(64), signal: connection.signal, pointEnabled: async () => true };
   await h.places.sync();
   const point = h.made[0];
   assert.equal(point.initial, false);
@@ -250,6 +250,7 @@ test("paired Show and tell starts off, uses the encrypted place, and retires on 
   assert.equal(h.places.allows(h.event), true);
   assert.equal(h.places.allows({ ...h.event, senderFrame: {} }), false);
   assert.equal((await h.places.state()).paired, true);
+  assert.equal((await h.places.state()).pointScope, h.paired.pointScope);
   assert.equal(point.available(), true);
   connection.abort();
   assert.equal(point.closed, true);

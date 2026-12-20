@@ -14,7 +14,7 @@ import { recordingLabel } from "./RecordingReview";
 import { t } from "@/lib/i18n";
 import { userBubbleStyle } from "@/lib/user-bubble-tone";
 import { useColorUserBubbles } from "@/lib/user-bubble-preference";
-import { PointSendCancelled, POINT_BOT_KEY, pointBot, pointDelivery, pointThreadFor, rememberPointBot, sendPoint, type PointBot, type PointCapture, type PointDelivery, type PointRecording, type PointThread } from "@/lib/point-chat";
+import { PointSendCancelled, pointBotKey, POINT_THREADS_KEY, readPointBot, pointBot, pointDelivery, pointThreadFor, rememberPointBot, sendPoint, type PointBot, type PointCapture, type PointDelivery, type PointRecording, type PointThread } from "@/lib/point-chat";
 import { api, ApiError } from "@/state/api";
 import type { PointCardBridge, PointCardMessage } from "../../../shared/point-and-ask";
 import type { MausColor } from "@/lib/mascot";
@@ -46,6 +46,11 @@ function pillWidth(words: string, chips: number): number {
  * own quiet Show and tell conversation, and the reply streams in. Each opening is its own exchange: closing drops
  * whatever an earlier send still brings back. */
 export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
+  const scope = bridge.paired?.scope;
+  const botKey = pointBotKey(scope);
+  const threadsKey = scope ? `${POINT_THREADS_KEY}.${scope}` : POINT_THREADS_KEY;
+  const preferred = useCallback((list: PointBot[]) =>
+    scope ? pointBot(list, readPointBot(botKey), null) : pointBot(list), [scope, botKey]);
   const intake = usePointCaptures(bridge);
   const { captures, recording } = intake;
   const [words, setWords] = useState("");
@@ -76,11 +81,11 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
   useLayoutEffect(() => {
     if (hasDraft) return;
     const heard = (event: StorageEvent) => {
-      if (event.key === POINT_BOT_KEY && !attempt.current) setBotId(pointBot(bots ?? [])?.id ?? null);
+      if (event.key === botKey && !attempt.current) setBotId(preferred(bots ?? [])?.id ?? null);
     };
     window.addEventListener("storage", heard);
     return () => window.removeEventListener("storage", heard);
-  }, [bots, hasDraft]);
+  }, [bots, hasDraft, botKey, preferred]);
 
   const stopListening = conversation.close;
   const listen = conversation.listen;
@@ -109,9 +114,9 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
         setRetrying(false);
       }
       setBots(list);
-      setBotId(current => current ?? pointBot(list)?.id ?? null);
+      setBotId(current => current ?? preferred(list)?.id ?? null);
     }, () => {}).finally(() => { botRead.current.pending = false; });
-  }, [cancelDelivery, stopListening, setTalk]);
+  }, [cancelDelivery, stopListening, setTalk, preferred]);
 
   const reset = useCallback(() => {
     cancelDelivery();
@@ -128,8 +133,8 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
     setApp(null);
     setPreview(null);
     botRead.current.at = 0;
-    setBotId(pointBot(bots ?? [])?.id ?? null);
-  }, [bots, cancelDelivery, stopListening, voice.stop, intake.clear, setTalk]);
+    setBotId(preferred(bots ?? [])?.id ?? null);
+  }, [bots, cancelDelivery, stopListening, voice.stop, intake.clear, setTalk, preferred]);
 
   useEffect(() => {
     window.addEventListener("pagehide", reset);
@@ -208,13 +213,13 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
     setMenu(false);
     setTalk(now => ({ lines: now.lines.some(line => line.id === lineId) ? now.lines : [...now.lines, { id: lineId, role: "user", text: pending.words || (pending.recording ? recordingLabel(pending.recording.pick) : ""), app: pending.captures[0]?.app ?? app, icon: pending.captures[0]?.icon ?? null }], reply: { state: "working", streaming: "" } }));
     try {
-      const where = pending.where ?? (thread?.botId === pending.bot.id ? thread : await pointThreadFor(pending.bot, pending.delivery.id, pending.delivery.abort.signal));
+      const where = pending.where ?? (thread?.botId === pending.bot.id ? thread : await pointThreadFor(pending.bot, pending.delivery.id, pending.delivery.abort.signal, threadsKey));
       pending.where = where;
       if (!live()) return;
       setThread(where);
       await listen(where);
       if (!live()) return;
-      rememberPointBot(pending.bot.id);
+      rememberPointBot(pending.bot.id, botKey);
       await sendPoint(where, pending.words, pending.captures, pending.delivery, pending.recording, bridge.paired);
       if (!live()) return;
       attempt.current = null;
@@ -245,7 +250,7 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
     generation.current += 1;
     setBotId(next.id);
     setMenu(false);
-    rememberPointBot(next.id);
+    rememberPointBot(next.id, botKey);
     // Another bot is another conversation: what was said here stays in this one.
     if (thread && next.id !== thread.botId) { stopListening(); setThread(null); setTalk({ lines: [], reply: IDLE }); setSending(false); }
   };

@@ -110,7 +110,7 @@ export function installTalk({ dialog, ipcMain, localOnly, localOrHome, BrowserWi
             make: destination => {
               const target = destination.pairedTarget;
               const gate = target && createPointConsent({ paired: target.paired, parent: roomSpeech.parent(), dialog, t });
-              const paired = gate && { stop: gate.stop, send: draft => gate.send(target.page, draft) };
+              const paired = gate && { scope: target.paired.pointScope, stop: gate.stop, send: draft => gate.send(target.page, draft) };
               return createPointAndAsk({ BrowserWindow, screen, ...destination, paired, t, log, packaged, helperPath,
                 isTrusted: () => systemPreferences?.isTrustedAccessibilityClient(false) === true,
                 openAccessibility: () => privacySettings("accessibility"), openScreenRecording: () => privacySettings("screen"), openExternal,

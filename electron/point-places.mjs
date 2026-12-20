@@ -150,7 +150,7 @@ export function createPointPlaces({ here, remote, away, origin, request, cloudFe
       if (!run) return POINT_AND_ASK_UNAVAILABLE;
       await ready;
       if (!live(run)) return POINT_AND_ASK_UNAVAILABLE;
-      if (run.target.paired) return run.point ? { ...run.point.state(), paired: true } : POINT_AND_ASK_UNAVAILABLE;
+      if (run.target.paired) return run.point ? { ...run.point.state(), paired: true, pointScope: run.target.paired.pointScope } : POINT_AND_ASK_UNAVAILABLE;
       return run.point?.state() ?? { ...POINT_AND_ASK_UNAVAILABLE, available: true };
     },
     async set(enabled) {

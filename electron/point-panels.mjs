@@ -176,7 +176,7 @@ export function createPointCard({ BrowserWindow, screen, url, cloud = false, pai
         nodeIntegration: false,
         spellcheck: false,
         backgroundThrottling: false,
-        ...(paired ? { additionalArguments: ["--paired-point"] } : {}),
+        ...(paired ? { additionalArguments: ["--paired-point", `--point-scope=${paired.scope}`] } : {}),
         preload: fileURLToPath(new URL("./point-preload.cjs", import.meta.url)),
       },
     });

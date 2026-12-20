@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { t } from "@/lib/i18n";
-import { rememberPointBot } from "@/lib/point-chat";
+import { pointBotKey, rememberPointBot } from "@/lib/point-chat";
 
 /** How long the gesture's hint stays beside the + after Show and tell is chosen. */
 const HINT_MS = 6_000;
@@ -35,7 +35,7 @@ export function useShowAndTell(botId: string | undefined): { select: () => void;
       .then((state) => {
         if (!state.available) return state;
         if (state.enabled) return bridge.set(false);
-        rememberPointBot(botId);
+        if (!state.paired || state.pointScope) rememberPointBot(botId, pointBotKey(state.pointScope));
         return bridge.set(true);
       })
       .then((state) => {
