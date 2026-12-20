@@ -17,8 +17,10 @@ import {
   locateAntigravityConversationDb,
   openAntigravityDbReadOnly,
   protoBytes,
+  protoNested,
   protoNumber,
   protoText,
+  protoTimestampMs,
   sameAntigravityFile,
   type ProtoFields,
 } from "./antigravity-sqlite.ts";
@@ -37,6 +39,7 @@ export interface AntigravityUsageCandidate {
   readonly cachedInput: number;
   readonly output: number;
   readonly reasoning: number;
+  readonly timestampMs: number | null;
   readonly keys: readonly string[];
 }
 
@@ -44,17 +47,19 @@ const DEFAULT_WAIT: AntigravityTokenWait = { times: 2, ms: 25 };
 const MAX_ROWS_PER_TABLE = 2048;
 const MAX_TURN_DECODE_BYTES = 16 * 1024 * 1024;
 
-// Native Antigravity protobuf tags for generation metadata, step metadata, retries, and usage messages.
+// Native Antigravity protobuf tags for generation metadata, step metadata, retries, timestamps, and usage messages.
 const ROOT_FIELDS: ReadonlySet<number> = new Set([1]);
-const GEN_FIELDS: ReadonlySet<number> = new Set([4, 17]);
-const STEP_FIELDS: ReadonlySet<number> = new Set([9, 28]);
+const GEN_FIELDS: ReadonlySet<number> = new Set([4, 9, 17]);
+const STEP_FIELDS: ReadonlySet<number> = new Set([1, 8, 9, 28]);
 const RETRY_FIELDS: ReadonlySet<number> = new Set([2]);
+const TIME_WRAPPER_FIELDS: ReadonlySet<number> = new Set([4]);
+const TIMESTAMP_FIELDS: ReadonlySet<number> = new Set([1, 2]);
 const USAGE_FIELDS: ReadonlySet<number> = new Set([2, 3, 4, 5, 7, 9, 10, 11, 12]);
 const DEDUPE_ID_FIELDS = [11, 12, 7] as const;
 
 const none: AntigravityPromptTokensCheck = async () => null;
 
-function candidateFromUsage(usage: ProtoFields): AntigravityUsageCandidate | null {
+function candidateFromUsage(usage: ProtoFields, timestampMs: number | null): AntigravityUsageCandidate | null {
   const uncachedInput = protoNumber(usage, 2);
   const rawOutput = protoNumber(usage, 3);
   const cacheCreation = protoNumber(usage, 4);
@@ -69,10 +74,10 @@ function candidateFromUsage(usage: ProtoFields): AntigravityUsageCandidate | nul
     const id = protoText(usage, field);
     if (id) keys.push(`${field}:${id}`);
   }
-  return { uncachedInput, cacheCreation, cachedInput, output, reasoning, keys };
+  return { uncachedInput, cacheCreation, cachedInput, output, reasoning, timestampMs, keys };
 }
 
-/** Decodes primary and retry usage records from a single `gen_metadata.data` (`step = false`) or `steps.metadata` (`step = true`) blob. */
+/** Decodes retry and primary usage records (retries first, then primary) from a single `gen_metadata.data` (`step = false`) or `steps.metadata` (`step = true`) blob. */
 export function decodeAntigravityUsageBlob(bytes: Uint8Array, step: boolean): AntigravityUsageCandidate[] {
   const root = decodeProtoFields(bytes, step ? STEP_FIELDS : ROOT_FIELDS);
   let data: ProtoFields;
@@ -83,18 +88,22 @@ export function decodeAntigravityUsageBlob(bytes: Uint8Array, step: boolean): An
     if (outer === undefined) return [];
     data = decodeProtoFields(outer, GEN_FIELDS);
   }
+  const timestampMs = step
+    ? protoTimestampMs(protoNested(data, 8, TIMESTAMP_FIELDS)) ?? protoTimestampMs(protoNested(data, 1, TIMESTAMP_FIELDS))
+    : protoTimestampMs(protoNested(protoNested(data, 9, TIME_WRAPPER_FIELDS), 4, TIMESTAMP_FIELDS));
   const usages: ProtoFields[] = [];
-  const primary = protoBytes(data, step ? 9 : 4);
-  // Copy embedded usage bytes so decoded slices never retain the full row blob.
-  if (primary !== undefined) usages.push(decodeProtoFields(primary.slice(), USAGE_FIELDS));
+  // Emit retries before primary so chronological tie-breaking always selects the final primary call.
   for (const retry of data.get(step ? 28 : 17) ?? []) {
     if (!(retry instanceof Uint8Array)) throw new Error("Invalid retry metadata");
     const retryUsage = protoBytes(decodeProtoFields(retry, RETRY_FIELDS), 2);
+    // Copy embedded usage bytes so decoded slices never retain the full row blob.
     if (retryUsage !== undefined) usages.push(decodeProtoFields(retryUsage.slice(), USAGE_FIELDS));
   }
+  const primary = protoBytes(data, step ? 9 : 4);
+  if (primary !== undefined) usages.push(decodeProtoFields(primary.slice(), USAGE_FIELDS));
   const out: AntigravityUsageCandidate[] = [];
   for (const usage of usages) {
-    const candidate = candidateFromUsage(usage);
+    const candidate = candidateFromUsage(usage, timestampMs);
     if (candidate !== null) out.push(candidate);
   }
   return out;
@@ -106,12 +115,19 @@ interface UsageGroup {
   cachedInput: number;
   output: number;
   reasoning: number;
+  timestampMs: number | null;
   parent: number;
   size: number;
   owner: number;
 }
 
-/** Deduplicates calls across `gen_metadata` and `steps` by shared request IDs and sums per-turn totals. */
+function mergeTimestamp(left: number | null, right: number | null): number | null {
+  if (left === null) return right;
+  if (right === null) return left;
+  return Math.min(left, right);
+}
+
+/** Deduplicates calls across `steps` and `gen_metadata` by shared request IDs and sums per-turn totals. */
 export function summarizeAntigravityUsage(candidates: readonly AntigravityUsageCandidate[]): AntigravityPromptTokens | null {
   if (candidates.length === 0) return null;
   const identities = new Map<string, number>();
@@ -138,6 +154,7 @@ export function summarizeAntigravityUsage(candidates: readonly AntigravityUsageC
     target.cachedInput = Math.max(target.cachedInput, source.cachedInput);
     target.output = Math.max(target.output, source.output);
     target.reasoning = Math.max(target.reasoning, source.reasoning);
+    target.timestampMs = mergeTimestamp(target.timestampMs, source.timestampMs);
     target.owner = Math.min(target.owner, source.owner);
     target.size += source.size;
     source.parent = a;
@@ -151,6 +168,7 @@ export function summarizeAntigravityUsage(candidates: readonly AntigravityUsageC
       cachedInput: candidate.cachedInput,
       output: candidate.output,
       reasoning: candidate.reasoning,
+      timestampMs: candidate.timestampMs,
       parent: index,
       size: 1,
       owner: index,
@@ -165,7 +183,8 @@ export function summarizeAntigravityUsage(candidates: readonly AntigravityUsageC
   for (const [index, group] of groups.entries()) {
     if (group.parent === index) deduplicated.push(group);
   }
-  deduplicated.sort((a, b) => a.owner - b.owner);
+  const allTimestamped = deduplicated.every((group) => group.timestampMs !== null);
+  deduplicated.sort((a, b) => (allTimestamped ? a.timestampMs! - b.timestampMs! : 0) || a.owner - b.owner);
   let input = 0;
   let cachedInput = 0;
   let output = 0;
@@ -188,13 +207,14 @@ export function summarizeAntigravityUsage(candidates: readonly AntigravityUsageC
   };
 }
 
-function queryBoundedBlobs(
+function iterateBoundedBlobs(
   db: DatabaseSync,
   table: "gen_metadata" | "steps",
   column: "data" | "metadata",
   afterRowId: number,
-): Array<{ blob?: unknown }> {
-  // typeof() and length() inspect SQLite record headers without reading oversized blobs or non-blobs into memory.
+): IterableIterator<{ blob?: unknown }> {
+  // typeof() and length() inspect SQLite record headers without reading oversized blobs or non-blobs into memory, and
+  // iterate() streams one row at a time so at most a single <= 1 MiB blob is live before the turn byte cap applies.
   return db
     .prepare(
       `SELECT CASE WHEN typeof(${column}) = 'blob' AND length(${column}) <= ? THEN ${column} ELSE NULL END AS blob
@@ -203,7 +223,7 @@ function queryBoundedBlobs(
        ORDER BY rowid ASC
        LIMIT ?`,
     )
-    .all(ANTIGRAVITY_MAX_STEP_BYTES, afterRowId, MAX_ROWS_PER_TABLE) as Array<{ blob?: unknown }>;
+    .iterate(ANTIGRAVITY_MAX_STEP_BYTES, afterRowId, MAX_ROWS_PER_TABLE) as IterableIterator<{ blob?: unknown }>;
 }
 
 interface SnapshotWatermarks {
@@ -225,7 +245,7 @@ function readWatermarks(file: string): SnapshotWatermarks {
 type TurnReadOutcome =
   | { readonly kind: "unsupported" }
   | { readonly kind: "empty" }
-  | { readonly kind: "rows"; readonly tokens: AntigravityPromptTokens | null };
+  | { readonly kind: "rows"; readonly tokens: AntigravityPromptTokens };
 
 function readTurnUsage(file: string, watermarks: SnapshotWatermarks): TurnReadOutcome {
   return openAntigravityDbReadOnly(
@@ -235,22 +255,33 @@ function readTurnUsage(file: string, watermarks: SnapshotWatermarks): TurnReadOu
       const hasSteps = antigravityTableColumns(db, "steps").has("metadata");
       if (!hasGen && !hasSteps) return { kind: "unsupported" };
       const candidates: AntigravityUsageCandidate[] = [];
-      let rawRowCount = 0;
       let remainingBytes = MAX_TURN_DECODE_BYTES;
       const scan = (table: "gen_metadata" | "steps", column: "data" | "metadata", afterRowId: number, step: boolean) => {
-        for (const row of queryBoundedBlobs(db, table, column, afterRowId)) {
-          rawRowCount++;
-          if (!(row.blob instanceof Uint8Array) || row.blob.byteLength > remainingBytes) continue;
-          remainingBytes -= row.blob.byteLength;
-          try {
-            for (const candidate of decodeAntigravityUsageBlob(row.blob, step)) candidates.push(candidate);
-          } catch {}
+        const iter = iterateBoundedBlobs(db, table, column, afterRowId);
+        let done = false;
+        try {
+          while (remainingBytes > 0) {
+            const next = iter.next();
+            if (next.done) {
+              done = true;
+              break;
+            }
+            const blob = next.value.blob;
+            if (!(blob instanceof Uint8Array)) continue;
+            if (blob.byteLength > remainingBytes) break;
+            remainingBytes -= blob.byteLength;
+            try {
+              for (const candidate of decodeAntigravityUsageBlob(blob, step)) candidates.push(candidate);
+            } catch {}
+          }
+        } finally {
+          if (!done) iter.return?.();
         }
       };
-      if (hasGen) scan("gen_metadata", "data", watermarks.genMaxRowId, false);
       if (hasSteps) scan("steps", "metadata", watermarks.stepsMaxRowId, true);
-      if (rawRowCount === 0) return { kind: "empty" };
-      return { kind: "rows", tokens: summarizeAntigravityUsage(candidates) };
+      if (hasGen) scan("gen_metadata", "data", watermarks.genMaxRowId, false);
+      const tokens = summarizeAntigravityUsage(candidates);
+      return tokens === null ? { kind: "empty" } : { kind: "rows", tokens };
     },
     { snapshot: true },
   );
@@ -280,7 +311,7 @@ export async function watchAntigravityPromptTokens(
         return none;
       }
     }
-    const identity = located.file?.info;
+    let identity = located.file?.info;
     return async () => {
       try {
         const attempts = Math.max(0, wait.times);
@@ -290,6 +321,7 @@ export async function watchAntigravityPromptTokens(
           if (after === undefined || !sameAntigravityFile(identity, after.info) || after.info.size > ANTIGRAVITY_MAX_LOG_BYTES) {
             return null;
           }
+          identity ??= after.info;
           const outcome = readTurnUsage(after.path, watermarks);
           if (outcome.kind === "rows") return outcome.tokens;
           if (outcome.kind === "unsupported") return null;

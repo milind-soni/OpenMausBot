@@ -12,8 +12,10 @@ import { lstat, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
+import { ANTIGRAVITY_APP_DATA_DIR } from "./antigravity-profile-paths.ts";
+
 export const ANTIGRAVITY_NATIVE_SESSION_ID = /^[\w-]+$/;
-export const ANTIGRAVITY_CONVERSATION_SEGMENTS = ["antigravity-acp", "conversations"] as const;
+export const ANTIGRAVITY_CONVERSATION_SEGMENTS = [ANTIGRAVITY_APP_DATA_DIR, "conversations"] as const;
 // A conversation log or single step/metadata blob past these sizes is skipped so turns stay bounded.
 export const ANTIGRAVITY_MAX_LOG_BYTES = 256 * 1024 * 1024;
 export const ANTIGRAVITY_MAX_STEP_BYTES = 1024 * 1024;

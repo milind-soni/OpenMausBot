@@ -91,15 +91,32 @@ function encodeUsage(spec: UsageSpec): Uint8Array {
   return concatBytes(parts);
 }
 
-function encodeGenMetadata(primary?: UsageSpec, retries: readonly UsageSpec[] = []): Uint8Array {
+function encodeTimestamp(timestampMs: number): Uint8Array {
+  const seconds = Math.floor(timestampMs / 1000);
+  const nanos = (timestampMs % 1000) * 1_000_000;
+  return concatBytes([pbVarint(1, seconds), ...(nanos > 0 ? [pbVarint(2, nanos)] : [])]);
+}
+
+function encodeGenMetadata(
+  primary?: UsageSpec,
+  retries: readonly UsageSpec[] = [],
+  timestampMs?: number,
+): Uint8Array {
   const inner: Uint8Array[] = [];
   if (primary) inner.push(pbBytes(4, encodeUsage(primary)));
+  if (timestampMs !== undefined) inner.push(pbBytes(9, pbBytes(4, encodeTimestamp(timestampMs))));
   for (const retry of retries) inner.push(pbBytes(17, pbBytes(2, encodeUsage(retry))));
   return pbBytes(1, concatBytes(inner));
 }
 
-function encodeStepMetadata(primary?: UsageSpec, retries: readonly UsageSpec[] = []): Uint8Array {
+function encodeStepMetadata(
+  primary?: UsageSpec,
+  retries: readonly UsageSpec[] = [],
+  timestampMs?: number,
+  timestampField: 1 | 8 = 8,
+): Uint8Array {
   const parts: Uint8Array[] = [];
+  if (timestampMs !== undefined) parts.push(pbBytes(timestampField, encodeTimestamp(timestampMs)));
   if (primary) parts.push(pbBytes(9, encodeUsage(primary)));
   for (const retry of retries) parts.push(pbBytes(28, pbBytes(2, encodeUsage(retry))));
   return concatBytes(parts);
@@ -184,35 +201,49 @@ describe("antigravity-sqlite protobuf helpers", () => {
 });
 
 describe("decodeAntigravityUsageBlob and summarizeAntigravityUsage", () => {
-  it("decodes gen_metadata and steps primary + retry usages with output/reasoning/input/contextTokens formulas", () => {
+  it("decodes gen_metadata and steps retry + primary usages with output/reasoning/input/contextTokens formulas", () => {
     const genBlob = encodeGenMetadata(
       { uncachedInput: 100, cacheCreation: 50, cachedInput: 200, rawOutput: 40, thinking: 30, completion: 25, id11: "call-1" },
       [{ uncachedInput: 10, rawOutput: 90, thinking: 20, completion: 10, id12: "retry-1" }],
+      1_700_000_001_500,
     );
     const genCandidates = decodeAntigravityUsageBlob(genBlob, false);
     expect(genCandidates).toHaveLength(2);
-    // Primary: output = max(40, 30 + 25) = 55, reasoning = min(55, 30) = 30.
-    expect(genCandidates[0]).toEqual({
-      uncachedInput: 100,
-      cacheCreation: 50,
-      cachedInput: 200,
-      output: 55,
-      reasoning: 30,
-      keys: ["11:call-1"],
-    });
+    // Retries emit before primary so primary always wins contextTokens tie-breaking.
     // Retry: output = max(90, 20 + 10) = 90, reasoning = min(90, 20) = 20.
-    expect(genCandidates[1]).toEqual({
+    expect(genCandidates[0]).toEqual({
       uncachedInput: 10,
       cacheCreation: 0,
       cachedInput: 0,
       output: 90,
       reasoning: 20,
+      timestampMs: 1_700_000_001_500,
       keys: ["12:retry-1"],
+    });
+    // Primary: output = max(40, 30 + 25) = 55, reasoning = min(55, 30) = 30.
+    expect(genCandidates[1]).toEqual({
+      uncachedInput: 100,
+      cacheCreation: 50,
+      cachedInput: 200,
+      output: 55,
+      reasoning: 30,
+      timestampMs: 1_700_000_001_500,
+      keys: ["11:call-1"],
+    });
+    // Single row with retry + primary selects primary (100+50+200+55 = 405), not retry (100).
+    expect(summarizeAntigravityUsage(genCandidates)).toEqual({
+      input: 360,
+      output: 145,
+      cachedInput: 200,
+      reasoning: 50,
+      contextTokens: 405,
     });
 
     const stepBlob = encodeStepMetadata(
       { uncachedInput: 300, rawOutput: 60, id7: "step-call" },
       [{ uncachedInput: 0, cacheCreation: 0, cachedInput: 0, rawOutput: 0 }], // zero-token entry skipped
+      1_700_000_002_000,
+      1,
     );
     const stepCandidates = decodeAntigravityUsageBlob(stepBlob, true);
     expect(stepCandidates).toHaveLength(1);
@@ -222,6 +253,7 @@ describe("decodeAntigravityUsageBlob and summarizeAntigravityUsage", () => {
       cachedInput: 0,
       output: 60,
       reasoning: 0,
+      timestampMs: 1_700_000_002_000,
       keys: ["7:step-call"],
     });
 
@@ -233,6 +265,20 @@ describe("decodeAntigravityUsageBlob and summarizeAntigravityUsage", () => {
       cachedInput: 200,
       reasoning: 50,
       contextTokens: 360,
+    });
+  });
+
+  it("selects primary over retry in a single steps row for contextTokens", () => {
+    const stepBlob = encodeStepMetadata(
+      { uncachedInput: 500, cachedInput: 100, rawOutput: 80, id11: "primary" },
+      [{ uncachedInput: 50, rawOutput: 10, id12: "retry" }],
+      1_700_000_010_000,
+    );
+    expect(summarizeAntigravityUsage(decodeAntigravityUsageBlob(stepBlob, true))).toEqual({
+      input: 650,
+      output: 90,
+      cachedInput: 100,
+      contextTokens: 680,
     });
   });
 
@@ -327,6 +373,62 @@ describe("watchAntigravityPromptTokens", () => {
     expect(await minimal({})).toBeNull();
   });
 
+  it("orders contextTokens across steps and gen_metadata for steps-only retries and cross-table timestamps", async () => {
+    const { directory, conversations } = makeProfile();
+
+    // Step 0 steps-only retry + Step 1 call in both tables picks Step 1 for contextTokens.
+    const stepOrderCheck = await watchAntigravityPromptTokens({ GEMINI_HOME: directory }, "step-order", NO_WAIT);
+    writeDb(join(conversations, "step-order.db"), {
+      stepRows: [
+        { idx: 0, metadata: encodeStepMetadata(undefined, [{ uncachedInput: 90, rawOutput: 10, id12: "step0-retry" }]) },
+        { idx: 1, metadata: encodeStepMetadata({ uncachedInput: 800, cachedInput: 200, rawOutput: 150, id11: "step1-primary" }) },
+      ],
+      genRows: [
+        { idx: 0, data: encodeGenMetadata({ uncachedInput: 800, cachedInput: 200, rawOutput: 150, id11: "step1-primary" }) },
+      ],
+    });
+    expect(await stepOrderCheck({})).toEqual({
+      input: 1090,
+      output: 160,
+      cachedInput: 200,
+      contextTokens: 1150,
+    });
+
+    // Cross-table timestamp ordering: earlier call only in steps, later call only in gen_metadata -> picks gen_metadata.
+    const stepsEarlier = await watchAntigravityPromptTokens({ GEMINI_HOME: directory }, "ts-steps-first", NO_WAIT);
+    writeDb(join(conversations, "ts-steps-first.db"), {
+      stepRows: [
+        { idx: 0, metadata: encodeStepMetadata({ uncachedInput: 200, rawOutput: 20, id11: "early-step" }, [], 1_700_000_100_000) },
+      ],
+      genRows: [
+        { idx: 0, data: encodeGenMetadata({ uncachedInput: 900, rawOutput: 50, id11: "late-gen" }, [], 1_700_000_200_000) },
+      ],
+    });
+    expect(await stepsEarlier({})).toEqual({
+      input: 1100,
+      output: 70,
+      cachedInput: 0,
+      contextTokens: 950,
+    });
+
+    // Reverse cross-table timestamp ordering: earlier call only in gen_metadata, later call only in steps -> picks steps.
+    const genEarlier = await watchAntigravityPromptTokens({ GEMINI_HOME: directory }, "ts-gen-first", NO_WAIT);
+    writeDb(join(conversations, "ts-gen-first.db"), {
+      stepRows: [
+        { idx: 0, metadata: encodeStepMetadata({ uncachedInput: 750, rawOutput: 50, id11: "late-step" }, [], 1_700_000_400_000) },
+      ],
+      genRows: [
+        { idx: 0, data: encodeGenMetadata({ uncachedInput: 150, rawOutput: 10, id11: "early-gen" }, [], 1_700_000_300_000) },
+      ],
+    });
+    expect(await genEarlier({})).toEqual({
+      input: 900,
+      output: 60,
+      cachedInput: 0,
+      contextTokens: 800,
+    });
+  });
+
   it("reads active uncheckpointed WAL frames and retries briefly when 0 new rows appear on attempt 0", async () => {
     const { directory, conversations } = makeProfile();
     const dbPath = join(conversations, "wal-session.db");
@@ -358,6 +460,60 @@ describe("watchAntigravityPromptTokens", () => {
     } finally {
       writer.close();
     }
+  });
+
+  it("keeps retrying WAL flush when steps already has a USER_INPUT NULL-metadata row before gen_metadata arrives", async () => {
+    const { directory, conversations } = makeProfile();
+    const dbPath = join(conversations, "wal-user-input.db");
+
+    writeDb(dbPath, {
+      wal: true,
+      createGen: true,
+      stepRows: [{ idx: 0, metadata: null }],
+    });
+
+    const check = await watchAntigravityPromptTokens({ GEMINI_HOME: directory }, "wal-user-input", { times: 3, ms: 15 });
+
+    const writer = new DatabaseSync(dbPath);
+    try {
+      writer.exec("PRAGMA wal_autocheckpoint = 0");
+      // Turn start writes USER_INPUT (metadata = NULL) into steps before attempt 0.
+      writer.prepare("INSERT INTO steps (idx, step_type, step_payload, metadata) VALUES (1, 14, X'', NULL)").run();
+      setTimeout(() => {
+        writer.prepare("INSERT INTO gen_metadata (idx, data) VALUES (?, ?)").run(
+          0,
+          encodeGenMetadata({ uncachedInput: 450, cachedInput: 150, rawOutput: 75, id11: "late-wal-gen" }),
+        );
+      }, 10);
+      expect(await check({})).toEqual({
+        input: 600,
+        output: 75,
+        cachedInput: 150,
+        contextTokens: 675,
+      });
+    } finally {
+      writer.close();
+    }
+  });
+
+  it("pins the Turn-1 inode on attempt 0 and rejects a DB swapped between retry attempts", async () => {
+    const { directory, conversations } = makeProfile();
+    const dbPath = join(conversations, "turn1-swap.db");
+    const swapPath = join(conversations, "turn1-swap.tmp");
+
+    // DB does not exist before Turn 1.
+    const check = await watchAntigravityPromptTokens({ GEMINI_HOME: directory }, "turn1-swap", { times: 3, ms: 15 });
+
+    // Attempt 0 sees the Turn-1 DB with only a NULL-metadata step and pins its inode.
+    writeDb(dbPath, { createGen: true, stepRows: [{ idx: 0, metadata: null }] });
+    setTimeout(() => {
+      writeDb(swapPath, {
+        genRows: [{ idx: 0, data: encodeGenMetadata({ uncachedInput: 999, rawOutput: 99, id11: "swapped" }) }],
+      });
+      renameSync(swapPath, dbPath);
+    }, 5);
+
+    expect(await check({})).toBeNull();
   });
 
   it("rejects invalid session IDs, missing GEMINI_HOME, mid-turn DB replacement, oversized DB/blobs, non-blobs, corrupt DB, and malformed protobuf", async () => {
