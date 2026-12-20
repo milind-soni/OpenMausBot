@@ -236,7 +236,7 @@ describe("readCodexModelCatalog", () => {
     expect(decodeCodexSelection("gpt-page-two")).toMatchObject({ serviceTier: "default" });
   });
 
-  it("reads per-model supportedReasoningEfforts so only supporting models advertise ultra", async () => {
+  it("reads per-model supportedReasoningEfforts so only supporting models advertise persistent", async () => {
     chmodSync(FAKE_CLI, 0o755);
     const catalog = await readCodexModelCatalog(
       { HOME: join(tmpdir(), "omb-codex-app-server-efforts"), PATH: process.env.PATH, FAKE_CODEX_TIERS: "1", FAKE_CODEX_EFFORTS: "1" },
@@ -250,12 +250,12 @@ describe("readCodexModelCatalog", () => {
         {
           id: "gpt-fake-default",
           label: "GPT Fake Default",
-          effortLevels: ["low", "medium", "high", "xhigh", "max", "ultra"],
+          effortLevels: ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"],
         },
         {
           id: "gpt-fake-default+priority",
           label: "GPT Fake Default · Fast",
-          effortLevels: ["low", "medium", "high", "xhigh", "max", "ultra"],
+          effortLevels: ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"],
         },
         {
           id: "gpt-page-two",
@@ -289,7 +289,7 @@ name = "oMLX"
       id: encodeCodexSelection("omlx", "gpt-fake-default"),
       label: "gpt-fake-default (oMLX)",
       custom: true,
-      effortLevels: ["low", "medium", "high", "xhigh", "max", "ultra"],
+      effortLevels: ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"],
     });
     expect(catalog.options).toContainEqual({
       id: encodeCodexSelection("omlx", "gpt-page-two"),
