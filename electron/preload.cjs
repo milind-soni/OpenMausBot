@@ -146,6 +146,7 @@ const onOwnHomePage = !isLocalPage && !onHomePage && mainConfirms("own-home:page
 const pointCloud = !isLocalPage && !desktopRemoteClient && process.platform === "darwin" && mainConfirms("point-and-ask:cloud");
 const remoteKeys = isLocalPage ? REMOTE_SAFE : new Set([
   ...REMOTE_SAFE,
+  ...(!pointCloud && !desktopRemoteClient && process.platform === "darwin" && mainConfirms("point-and-ask:picker") ? ["pointAndAsk"] : []),
   ...(pointCloud ? ["pointAndAsk", "pointCaptures", "onChatLink"] : []),
   ...(mainConfirms("update:offered") ? ["updater"] : []),
   ...(onHomePage ? HOME_PAGE : onOwnHomePage ? OWN_HOME_PAGE : []),

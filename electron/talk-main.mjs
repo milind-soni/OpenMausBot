@@ -68,11 +68,12 @@ export function installTalk({ dialog, ipcMain, localOnly, localOrHome, BrowserWi
   const pointOnly = (channel, handler) => {
     const local = localOnly(channel, handler);
     return (event, ...args) => {
-      if (point?.allows(event)) return handler(event, ...args);
+      if (point?.allows(event) || point?.allowsPicker(event)) return handler(event, ...args);
       if (point && !point.local()) return POINT_AND_ASK_UNAVAILABLE;
       return local(event, ...args);
     };
   };
+  ipcMain.on?.("point-and-ask:picker", event => { event.returnValue = point?.allowsPicker(event) === true; });
   ipcMain.on?.("point-and-ask:cloud", event => { event.returnValue = point?.allows(event) === true; });
   ipcMain.handle("point-and-ask:state", pointOnly("point-and-ask:state", () => point?.state() ?? POINT_AND_ASK_UNAVAILABLE));
   ipcMain.handle("point-and-ask:set", pointOnly("point-and-ask:set", (_event, change) => point?.set(change?.enabled) ?? POINT_AND_ASK_UNAVAILABLE));
@@ -107,10 +108,11 @@ export function installTalk({ dialog, ipcMain, localOnly, localOrHome, BrowserWi
       if (platform === "darwin" && pointerSupported(systemVersion())) {
         try {
           point = createPointPlaces({ here: pointPlace, remote, away, origin, request, cloudFetch, cookies, unavailable, openLink, reveal, changed: logged("menu", menuChanged),
+            pickerOptions: () => ({ parent: roomSpeech.parent(), dialog, t, title: t("point.thread.title") }),
             make: destination => {
               const target = destination.pairedTarget;
               const gate = target && createPointConsent({ paired: target.paired, parent: roomSpeech.parent(), dialog, t });
-              const paired = gate && { scope: target.paired.pointScope, stop: gate.stop, send: draft => gate.send(target.page, draft) };
+              const paired = destination.paired ?? (gate && { scope: target.paired.pointScope, stop: gate.stop, send: draft => gate.send(target.page, draft) });
               return createPointAndAsk({ BrowserWindow, screen, ...destination, paired, t, log, packaged, helperPath,
                 isTrusted: () => systemPreferences?.isTrustedAccessibilityClient(false) === true,
                 openAccessibility: () => privacySettings("accessibility"), openScreenRecording: () => privacySettings("screen"), openExternal,

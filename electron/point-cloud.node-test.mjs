@@ -287,3 +287,96 @@ test("late paired permission cannot start capture after a return to the same pag
   assert.equal(h.made[0].initial, false);
   h.places.close();
 });
+
+function connected() {
+  const h = setup();
+  h.active = { kind: "remote", id: "server", origin: other };
+  h.rail = createPlaceSwitch();
+  h.page.mainFrame.url = other + "/";
+  h.page.isDestroyed = () => false;
+  h.cookie.domain = new URL(other).hostname;
+  h.page.session = { cookies: h.cookies, fetch: async (url, init) => {
+    h.calls.push([url, init]);
+    if (url.endsWith("/session")) return Response.json(h.session);
+    if (url.endsWith("/config")) return Response.json({ features: { pointAndAsk: h.flag } });
+    return Response.json({ bots: [] });
+  } };
+  h.session = { kind: "session" };
+  return h;
+}
+
+test("a selected signed-in server gets a local popup with only the confirmed picker", async () => {
+  const h = connected();
+  await h.places.sync();
+  assert.equal(h.made.length, 1);
+  const point = h.made[0];
+  assert.equal(point.initial, false);
+  assert.equal(point.origin(), "http://localhost:8799");
+  assert.equal(point.request, undefined);
+  assert.equal(point.cloudPage, undefined);
+  assert.equal(point.pairedTarget, undefined);
+  assert.equal(h.places.allows(h.event), false);
+  assert.equal(h.places.allowsPicker(h.event), true);
+  assert.equal(h.places.allowsPicker({ ...h.event, senderFrame: {} }), false);
+  const state = await h.places.state();
+  assert.equal(state.paired, true);
+  assert.match(state.pointScope, /^[a-f0-9]{64}$/);
+  assert.deepEqual(await point.paired.picker.list(new AbortController().signal), []);
+  assert.ok(h.calls.every(([url, init]) => new URL(url).origin === other && init.redirect === "error"));
+  assert.deepEqual(h.local, []);
+  await h.rail.ask("computer", async () => assert.equal(point.closed, true));
+  assert.equal(point.available(), false);
+  h.places.close();
+});
+
+test("signed-in capture requires the current session, enabled server and selected HTTPS frame", async () => {
+  for (const change of [
+    h => h.session = { kind: "token" }, h => h.session = session, h => h.flag = false,
+    h => h.cookies.get = async () => [], h => h.rail = null,
+    h => h.page.mainFrame.url = origin + "/",
+    h => { h.active.origin = "http://plain.example.test"; h.page.mainFrame.url = h.active.origin + "/"; },
+  ]) {
+    const h = connected();
+    change(h);
+    assert.equal((await h.places.state()).available, false);
+    assert.equal(h.made.length + h.local.length, 0);
+    h.places.close();
+  }
+});
+
+test("switching away during signed-in permission lookup discards the late answer", async () => {
+  const h = connected();
+  const started = Promise.withResolvers(), answer = Promise.withResolvers();
+  h.page.session.fetch = async () => { started.resolve(); return answer.promise; };
+  const ready = h.places.sync();
+  await Promise.race([started.promise, ready]);
+  assert.equal(h.places.allowsPicker(h.event), true);
+  await h.rail.ask("computer", async () => {});
+  answer.resolve(Response.json(h.session));
+  await ready;
+  assert.equal(h.made.length, 0);
+  h.places.close();
+});
+
+test("signed-in settings require activation without exposing captures or local voice", async () => {
+  const { bridge } = preload(CLOUD, { picker: true });
+  assert.equal(bridge.pointCaptures, undefined);
+  assert.equal(bridge.pointAndAsk.voice, undefined);
+  await assert.rejects(bridge.pointAndAsk.set(true));
+  const clicked = preload(CLOUD, { picker: true, activation: true });
+  await clicked.bridge.pointAndAsk.set(true);
+  assert.equal(clicked.invoked[0][0], "point-and-ask:set");
+});
+
+test("replacing the signed-in session retires its capture and pending menu action", async () => {
+  const h = connected();
+  await h.places.sync();
+  const point = h.made[0];
+  const click = h.places.menuAction();
+  h.cookies.emit("changed", {}, { ...h.cookie, value: "different" }, "explicit", false);
+  assert.equal(point.closed, true);
+  assert.equal(point.available(), false);
+  click();
+  assert.equal(point.pointed, undefined);
+  h.places.close();
+});

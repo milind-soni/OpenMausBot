@@ -85,7 +85,7 @@ export function createPointCard({ BrowserWindow, screen, url, cloud = false, pai
   function stopDelivery() {
     delivery?.abort();
     delivery = undefined;
-    paired?.stop();
+    paired?.stop?.();
   }
   let announced = false;
   let loadedFrame = null;

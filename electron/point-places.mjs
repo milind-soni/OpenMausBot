@@ -1,3 +1,5 @@
+import { randomBytes } from "node:crypto";
+import { signedInPicker } from "./signed-in-point.mjs";
 import { signInChanged, snapshotSignIns } from "./place-sign-in.mjs";
 import { cloudPageSenderAllowed } from "./cloud-home.mjs";
 import { POINT_AND_ASK_UNAVAILABLE } from "./point-main.mjs";
@@ -16,26 +18,29 @@ function destination({ account, active, page, paired }, remote, away) {
   if (!active) return away() ? null : { local: true };
   const origin = account?.homeTarget()?.origin;
   const owner = account?.state()?.account?.id;
-  if (!owner || !origin || active.origin !== origin || !page || page.isDestroyed?.()) return null;
+  if (!page || page.isDestroyed?.()) return null;
   try {
     const frame = page.mainFrame;
     const url = new URL(frame.url);
-    if (url.protocol === "https:" && url.origin === origin && url.pathname === "/") return { origin, owner, page, frame };
+    if (url.protocol !== "https:" || url.origin !== active.origin || url.pathname !== "/") return null;
+    if (active.origin === origin) return owner ? { origin, owner, page, frame } : null;
+    if (active.kind === "remote" && active.id) return { server: active.id, origin: url.origin, page, frame };
   } catch {}
   return null;
 }
 
 function same(a, b) {
-  return a === b || Boolean(a && b && a.selection === b.selection && a.paired === b.paired && a.connection === b.connection && a.local === b.local && a.owner === b.owner && a.origin === b.origin && a.frame === b.frame && a.page === b.page);
+  return a === b || Boolean(a && b && a.server === b.server && a.selection === b.selection && a.paired === b.paired && a.connection === b.connection && a.local === b.local && a.owner === b.owner && a.origin === b.origin && a.frame === b.frame && a.page === b.page);
 }
 
 /** One pointer helper and one panel per destination. Leaving it retires the whole pair, including pending pictures. */
-export function createPointPlaces({ here, remote, away, origin, request, cloudFetch, cookies, make, openLink, reveal, unavailable, changed: menuChanged = () => {} }) {
+export function createPointPlaces({ here, remote, away, origin, pickerOptions, request, cloudFetch, cookies, make, openLink, reveal, unavailable, changed: menuChanged = () => {} }) {
   let current = null, closed = false;
   const read = () => {
     const place = here();
     if (place.selection === null || place.selection?.aborted) return null;
     const target = destination(place, remote, away);
+    if (target?.server && !place.selection) return null;
     return target && { ...target, selection: place.selection };
   };
   const live = run => !closed && current === run && same(run.target, read());
@@ -86,6 +91,18 @@ export function createPointPlaces({ here, remote, away, origin, request, cloudFe
         run.point.start(false);
         return;
       }
+      if (target.server) {
+        const picker = await signedInPicker({
+          ...pickerOptions?.(), page: target.page, origin: target.origin, selected: available, signal: run.abort.signal,
+        });
+        if (!picker || !available()) return;
+        picker.signal.addEventListener("abort", () => { if (current === run) retire(); }, { once: true });
+        if (!await picker.enabled() || !available()) return;
+        run.scope = randomBytes(32).toString("hex");
+        run.point = make({ origin, available, paired: { scope: run.scope, picker } });
+        run.point.start(false);
+        return;
+      }
       const signedIn = await cookies.get({ url: target.origin });
       if (!available()) return;
       run.signIns = snapshotSignIns(signedIn);
@@ -127,7 +144,7 @@ export function createPointPlaces({ here, remote, away, origin, request, cloudFe
   }
 
   function changed(_event, cookie, cause, removed) {
-    if (current?.target.paired) return;
+    if (current?.target.paired || current?.target.server) return;
     const origin = current?.target.origin;
     if (!origin || !signInChanged(origin, current.signIns, cookie, cause, removed)) return;
     retire();
@@ -137,9 +154,13 @@ export function createPointPlaces({ here, remote, away, origin, request, cloudFe
   return {
     sync,
     navigating() { if (current?.target.origin) retire(); },
+    allowsPicker(event) {
+      const target = destination(here(), remote, away);
+      return !closed && Boolean(target?.server) && event?.sender === target.page && event.senderFrame === target.frame;
+    },
     allows(event) {
       const target = read();
-      return !closed && Boolean(target?.origin) && cloudPageSenderAllowed(event, {
+      return !closed && !target?.server && Boolean(target?.origin) && cloudPageSenderAllowed(event, {
         contents: target.page, homeOrigin: target.origin, activeOrigin: target.origin,
       });
     },
@@ -150,7 +171,7 @@ export function createPointPlaces({ here, remote, away, origin, request, cloudFe
       if (!run) return POINT_AND_ASK_UNAVAILABLE;
       await ready;
       if (!live(run)) return POINT_AND_ASK_UNAVAILABLE;
-      if (run.target.paired) return run.point ? { ...run.point.state(), paired: true, pointScope: run.target.paired.pointScope } : POINT_AND_ASK_UNAVAILABLE;
+      if (run.target.paired || run.target.server) return run.point ? { ...run.point.state(), paired: true, pointScope: run.scope ?? run.target.paired.pointScope } : POINT_AND_ASK_UNAVAILABLE;
       return run.point?.state() ?? { ...POINT_AND_ASK_UNAVAILABLE, available: true };
     },
     async set(enabled) {

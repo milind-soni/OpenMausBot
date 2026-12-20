@@ -82,6 +82,13 @@ export async function signedInPicker({ page, origin, selected, signal, title, pa
     });
   }
   return {
+    signal: lifetime,
+    async enabled() {
+      const auth = await request("/api/auth/session", undefined, 5000);
+      if (auth?.kind !== "session" || auth.cloudHome || auth.cloudGuest) return false;
+      const config = await request("/api/config", undefined, 5000);
+      return config?.features?.pointAndAsk === true && current();
+    },
     async list(delivery) {
       confirmed = undefined;
       generation.abort();
