@@ -433,8 +433,7 @@ import * as vps from "./vps-computer.ts";
 import { vpsConfigForBot, vpsSshAliasForBot } from "./vps-hosts.ts"; import { vpsContainerExec } from "./vps-exec.ts"; import { createVpsIdleHost } from "./host/vps-idle.ts";
 import { ROUTINE_RESTARTED, RoutineManager, type Routine, type RoutineRun, type RoutineRunOn, type RoutineRunTrigger } from "./routines.ts"; import { routineRunModel, routineThreadModel, type RoutineModelChecks } from "./routine-input.ts"; import { runTurnLive } from "./routine-turn-live.ts"; import { batchSaves, flushLaterSaves } from "./save-batch.ts"; import { restartCutStop } from "./memory-freeze-restart.ts";
 import { CalendarCallManager, type CalendarCall } from "./calendar-calls.ts";
-import { audienceBrowserSuffix } from "./browser/audience.ts"; import { RoomPreviews, sameBrowser } from "./browser/room-previews.ts"; import { roomPreviewRoutes } from "./routes/room-previews.ts";
-import { BROWSER_UPLOAD_TOOL, attachesToChrome, browserRuntimeEnv } from "./browser-runtime.ts";
+import { BROWSER_UPLOAD_TOOL, browserRuntimeEnv } from "./browser-runtime.ts";
 import { BrowserUploadRefusal, uploadableFiles } from "./browser-upload.ts";
 import { listSignedInSites, signOutOfSites } from "./browser-sites.ts";
 import { HeldSecrets, TEAM_READER, VaultStore } from "./vault-store.ts";
@@ -617,7 +616,7 @@ import { createThreadModelRoutes } from "./routes/thread-models.ts";
 import { createUndoRoutes } from "./routes/undo.ts";
 import { createDesktopViewer } from "./routes/desktop-viewer.ts";
 import { createUpgrades } from "./routes/upgrades.ts";
-import { createBrowserViewerRoutes } from "./routes/browser-viewers.ts";
+import { createBrowserViews } from "./host/browser-views.ts";
 import { desktopViewerTargets, localVmSetupCommandsForAuth, localVmViewerStatus } from "./desktop-viewer-targets.ts";
 import { viewerTargetId } from "../shared/desktop-viewer.ts";
 import { createComputerPreviews } from "./computer-previews.ts";
@@ -12168,44 +12167,20 @@ ROUTES.push(createStatusRoutes({
 }));
 
 ROUTES.push(desktopViewer.route, phoneScreen.route);
-const roomPreviews = new RoomPreviews();
-if (CLOUD_TEAM) ROUTES.push(roomPreviewRoutes({
-  previews: roomPreviews, speakers: () => groupSpeakers,
-  match(auth, { groupId, threadId, botId }) {
-    if (auth.kind !== "session" || !sessions.isLive(auth.session.id) || groupSpeakers.get(threadId)?.botId !== botId) return;
-    const group = store.groupByThread(threadId), owner = turnResourceOwners.get(threadId);
-    if (!group || group.id !== groupId || group.dm || !group.memberIds.includes(botId) || !owner || activeInternalGenerationByThread.get(threadId) !== owner.generation) return;
-    const visible = visibleTo(viewerFor(auth));
-    if (!visible.group(groupId) || !visible.bot(botId)) return;
-    const audience = teamHost.roomBrowserAudience(groupId, threadId, id => visible.thread(id));
-    const bot = store.bot(botId);
-    if (!audience || !bot || bot.browser === false || bot.computer === "off" || !builtInBrowserEnabled(cfg) || usesMyChrome(bot.browserProfile) || usesMausBot(bot.browserProfile)) return;
-    const session = bot.browserProfile === "guest" ? temporaryBrowserSessions.get(botId + audienceBrowserSuffix(audience)) : currentBrowserSession(botId, bot.browserProfile, audience);
-    if (bot.browserProfile !== "guest" && !session?.endsWith(audienceBrowserSuffix(audience))) return;
-    if (!session || browserRuntime.heldBy(session) || !turnResources.owns(`browser:${session}`, owner)) return;
-    return { owner, session, audience };
+const browserViews = createBrowserViews({
+  team: Boolean(CLOUD_TEAM), store, cfg, sessions, teamHost, groupSpeakers, turnResourceOwners, activeInternalGenerationByThread, turnResources,
+  visible: auth => visibleTo(viewerFor(auth)),
+  browser: { browserIntegration, currentBrowserSession, browserRuntime, browserFrame, temporaryBrowserSessions, usedBrowserSessions, usesMyChrome, usesMausBot },
+  viewer: {
+    upgrades, viewers: browserLive, dataDir: DATA_DIR, person: (auth) => (auth.kind === "session" ? actorKey(auth) : "local-owner"),
+    audience: (auth, threadId) => teamHost.viewerBrowserAudience({ threadId, sees: (id) => visibleTo(viewerFor(auth)).thread(id), person: auth.kind === "session" ? actorKey(auth) : null }),
+    authorize: async (req, auth) => !HOSTED_WORKSPACE || auth.kind !== "session" ? null
+      : workspaceAccess ? workspaceAccess.authorize(req, auth) : { status: 503, error: "Workspace sign-in is unavailable." },
+    restartRefusal: (session) => browserRestartRefusal(browserRuntime.interrupted(session), store.bots.filter((candidate) => candidate.busy
+      && browserSessionsOf(candidate.id, candidate.browserProfile).includes(session)).map((candidate) => ({ waitingOnBrowser: computerControl.snapshot(candidate.id).help?.place === "browser" }))),
   },
-}));
-ROUTES.push(createBrowserViewerRoutes({
-  upgrades, viewers: browserLive, dataDir: DATA_DIR, person: (auth) => (auth.kind === "session" ? actorKey(auth) : "local-owner"),
-  audience: (auth, threadId) => teamHost.viewerBrowserAudience({ threadId, sees: (id) => visibleTo(viewerFor(auth)).thread(id), person: auth.kind === "session" ? actorKey(auth) : null }),
-  browser: async (botId, audience) => {
-    const bot = store.bot(botId);
-    if (!bot) return { status: 404, error: "no such bot" };
-    if (!builtInBrowserEnabled(cfg) || bot.browser === false) return { status: 409, error: "Enable this bot's browser in its profile first." };
-    const browser = await browserIntegration(bot.id, bot.browserProfile, undefined, audience);
-    return browser ? { botId: bot.id, session: browser.session, spec: browser.spec } : { status: 503, error: "Install the browser first." };
-  },
-  authorize: async (req, auth) => !HOSTED_WORKSPACE || auth.kind !== "session" ? null
-    : workspaceAccess ? workspaceAccess.authorize(req, auth) : { status: 503, error: "Workspace sign-in is unavailable." },
-  current: (botId, session, auth, audience) => {
-    const current = store.bot(botId);
-    return !!current && current.browser !== false && builtInBrowserEnabled(cfg) && currentBrowserSession(current.id, current.browserProfile, audience) === session
-      && (auth.kind !== "session" || (sessions.isLive(auth.session.id) && visibleTo(viewerFor(auth)).bot(botId)));
-  },
-  restartRefusal: (session) => browserRestartRefusal(browserRuntime.interrupted(session), store.bots.filter((candidate) => candidate.busy
-    && browserSessionsOf(candidate.id, candidate.browserProfile).includes(session)).map((candidate) => ({ waitingOnBrowser: computerControl.snapshot(candidate.id).help?.place === "browser" }))),
-}));
+});
+ROUTES.push(...browserViews.routes);
 const internalToolRoutes = createInternalToolRoutes({ botUsage: { dataDir: DATA_DIR, guestDriven: cloudGuestDriven, caps: () => cfg.usageCaps, onPlan: (id) => registry.lastSnapshot(id)?.billing === "subscription", readableFrom: (threadId) => readableByThreadAudience(threadId, threadReadableFrom(threadId)), crossThreadReads: () => Boolean(CLOUD_HOME || ownHome.ownServer()), canReadCapTotals: () => Boolean(ownHome.ownServer() || (CLOUD_PERSONAL && cloudHome?.solo())) && !sessions.hasChatOnlyAccess(), knownThread: (botId, threadId) => Boolean(connectorThread(botId, threadId)) }, engineLimits: { instances: () => registry.instances(), configs: () => instanceConfigs(cfg), status: (instanceId) => registry.knownSnapshot(instanceId), load: (accounts) => loadPlanUsage({ accounts, cli: planUsageFromEngines((id) => registry.get(id)) }), audienceOf: (threadId) => teamHost.audienceOf(threadId), guestDriven: cloudGuestDriven, dataDir: DATA_DIR }, helpers: { decider, extractor }, whatChanged: { dataDir: DATA_DIR, attachmentsDir: ATTACHMENTS_DIR, messages: (threadId) => store.messagesFor(threadId) }, notifications: { bot: (id) => store.bot(id), team: sharedMembership, broadcast }, xResearch: { credential: () => researchCredential(cfg.treg?.key), botEnabled: (botId) => store.bot(botId)?.xResearch !== false, cloudHome: CLOUD_HOME !== null, researchOff: () => researchAvailability.refused() }, appPublisher }); const waitRoutes = createWaitRoutes({ enqueueEvent: (id, event) => routines!.enqueueEvent(id, event), waits: botWaits, cloudHome: Boolean(CLOUD_HOME), sleeps: Boolean(CLOUD_HOME) && CLOUD_TEAM === null }); ROUTES.push(createXConnectorRoutes({ credential: () => researchCredential(cfg.treg?.key), included: () => xCredential(), unavailable: () => xResearchStatus().unavailable === true }));
 
 // Live calls: the client holds the WebRTC audio; the key never leaves the harness, which creates the session.
@@ -12878,15 +12853,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           }
         }, { ...stepContext(bot, internalCapability, () => liveTurnByThread.get(internalCapability.threadId) ?? null), signal: abort.signal });
         requireActiveInternalCapability(); if (body.method === "tools/call") browserSeats.used(internalCapability, browser.session);
-        if (CLOUD_TEAM && body.method === "tools/call" && result && typeof result === "object" && !("isError" in result && result.isError) && !usesMyChrome(turnProfile) && !usesMausBot(turnProfile)) {
-          const { session, spec } = browser, { threadId, generation } = internalCapability;
-          const owner = turnResourceOwners.get(threadId), group = store.groupByThread(threadId);
-          const audience = group && teamHost.roomBrowserAudience(group.id, threadId, () => true);
-          if (owner?.generation === generation && audience && !attachesToChrome(spec.env) && sameBrowser(spec, usedBrowserSessions.get(session))) {
-            roomPreviews.register(owner, { botId: bot.id, session, audience, unchanged: () => sameBrowser(spec, usedBrowserSessions.get(session)),
-              capture: () => browserRuntime.previewFrame(session, () => browserFrame(spec, session), spec, "room") });
-          }
-        }
+        if (body.method === "tools/call") browserViews.record(internalCapability, bot.id, turnProfile, browser, result);
         return json(res, 200, { result });
       }
       // The turn's capability names its Boat; the Boat credential stays here.
