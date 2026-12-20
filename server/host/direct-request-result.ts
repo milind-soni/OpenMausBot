@@ -2,7 +2,13 @@ import type { WireMessage as Message } from "../../shared/wire.ts";
 import { guardedRequestPath, requestNeedsInput } from "../guarded-requests.ts";
 import { slimMessage } from "./message-pages.ts";
 
-type RequestTurn = { messageId?: string; turnId: string | null; stopped?: boolean };
+export type ReportAnchor = Readonly<{ nodeId: string; messageId: string }>;
+type RequestTurn = { messageId?: string; turnId: string | null; stopped?: boolean; reportAnchor?: ReportAnchor };
+
+export function resumedReportAnchor(activePath: Message[], nodeId: string, messageId: string): ReportAnchor | undefined {
+  return activePath.some(line => line.id === messageId && line.role === "user" && !line.peopleOnly && !line.requestCancelled)
+    ? { nodeId, messageId } : undefined;
+}
 
 export function buildGuardedRequestSnapshot(
   transcript: Message[], activeLeafId: string | null, sendId: string, current: () => {
@@ -37,14 +43,17 @@ export function buildGuardedRequestSnapshot(
 
 /** A durable completion fence, not a replay queue: an earlier handoff must not become a final after a crash. */
 export function trackedRequestCompletion(
-  activePath: Message[], incoming: ReadonlySet<string>, owner: RequestTurn, sourceMessageId?: string,
+  activePath: Message[], incoming: ReadonlySet<string>, owner: RequestTurn, root?: { id: string; status: string; sourceMessageId?: string },
 ) {
-  if (!owner.messageId) return;
+  const { reportAnchor } = owner;
+  const receiptId = reportAnchor?.messageId ?? owner.messageId;
+  if (!receiptId || (root && root.status !== "completed") ||
+      (reportAnchor && (root?.id !== reportAnchor.nodeId || root.sourceMessageId !== receiptId))) return;
   const path = activePath.filter(message => !incoming.has(message.id));
   const lastUser = path.findLast(message => message.role === "user" && !message.peopleOnly);
-  const original = sourceMessageId === owner.messageId && lastUser?.id !== owner.messageId;
-  const source = original ? path.find(message => message.id === owner.messageId && message.role === "user" && !message.peopleOnly) : lastUser;
-  if (source?.id !== owner.messageId || source.requestCancelled || source.requestPending !== true) return;
+  const original = root?.sourceMessageId === receiptId && lastUser?.id !== receiptId;
+  const source = original ? path.find(message => message.id === receiptId && message.role === "user" && !message.peopleOnly) : lastUser;
+  if (source?.id !== receiptId || source.requestCancelled || source.requestPending !== true) return;
   const messages = path.slice(path.indexOf(source) + 1).filter(message => !original || message.requestMessageId === source.id || message.turnId === owner.turnId);
   const terminal = messages.findLast(message => message.turnTerminal && message.role === "bot" && message.kind === "text");
   if (messages.some(requestNeedsInput) || terminal?.requestMessageId !== source.id || !terminal.turnSucceeded ||

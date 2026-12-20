@@ -344,7 +344,7 @@ describe("opening a bot with threads hidden", () => {
   it("lands on a search hit in another thread by the switch alone, with the whole thread", async () => {
     await threadsShown(false);
     await landOnSearchHit({
-      botId: "scout", name: "Scout", threadId: "finished", messageId: "hit", role: "bot", kind: "text", at: 3,
+      botId: "scout", threadId: "finished", messageId: "hit",
       snippet: "the side job is done", matchStart: 4, matchLength: 8, onActivePath: true,
     }, state, dispatch, false);
     await settle();
