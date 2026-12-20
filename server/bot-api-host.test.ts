@@ -106,7 +106,7 @@ async function harness(script: Script, options: { rootStatus?: (id: string) => s
   const host = createBotApiHost({
     store: fake.store,
     manager,
-    rootStatus: options.rootStatus,
+    rootStatus: options.rootStatus ?? (() => "completed"),
     awaitingTeammates: options.awaitingTeammates,
     waitMs: options.waitMs ?? 5_000,
     startTurn: async (botId, prompt, opts) => {
@@ -115,6 +115,7 @@ async function harness(script: Script, options: { rootStatus?: (id: string) => s
       task.busy = true;
       const settle = opts.onSettled;
       opts.onSettled = (outcome) => { task.busy = false; settle(outcome); };
+      if (!options.rootStatus) opts.onGoalRoot?.(opts.userMessage.id);
       script(fake, botId, prompt, opts);
     },
     threadBusy: (botId, threadId) => fake.bots.get(botId)?.tasks.find((task) => task.threadId === threadId)?.busy === true,
@@ -271,6 +272,63 @@ describe("the Bot API door on the webhook receiver", () => {
     expect((await fetch(url + "?thread=" + thread + "&request_id=unknown", { headers })).status).toBe(404);
   });
 
+  it("keeps a verified reply and its attachment after cleanup without an earlier read", async () => {
+    let status: string | undefined = "completed";
+    const path = join(ATTACHMENTS_DIR, "bot-api-retained.txt");
+    mkdirSync(ATTACHMENTS_DIR, { recursive: true });
+    writeFileSync(path, "retained");
+    try {
+      const first = await harness((fake, _botId, _prompt, opts) => {
+        opts.onGoalRoot?.("successful-root");
+        fake.store.appendMessage(opts.threadId, { role: "bot", kind: "text", text: "here",
+          attachments: [{ kind: "file", path, mime: "text/plain", name: "result.txt" }] });
+        opts.onSettled({ ok: true, text: "here" });
+      }, { rootStatus: () => status });
+      const key = (await first.app("POST", "/api/bots/b1/bot-api", { enabled: true })).body.key as string;
+      const answer = await first.call("b1", key, { message: "hi" });
+      const thread = answer.body.thread as string;
+      status = undefined;
+      const next = await harness(replies("unused"), { rootStatus: () => status });
+      next.fake.bots.get("b1")!.tasks = JSON.parse(JSON.stringify(first.fake.bots.get("b1")!.tasks));
+      const messages = structuredClone(first.fake.messages.get(thread)!);
+      next.fake.messages.set(thread, messages);
+      const nextKey = (await next.app("POST", "/api/bots/b1/bot-api", { enabled: true })).body.key as string;
+      const read = () => next.call("b1", nextKey, undefined, { method: "GET", query: `?thread=${thread}` });
+      const reply = messages.at(-1)!;
+      const download = () => fetch(`${next.base}/hooks/api/bots/b1/messages?thread=${thread}&message_id=${reply.id}&attachment_index=0`,
+        { headers: { authorization: `Bearer ${nextKey}` } });
+      expect(await read()).toEqual(answer);
+      expect(await (await download()).text()).toBe("retained");
+      expect((await next.call("b1", nextKey, undefined, { method: "GET", query: `?thread=${thread}&request_id=x&request_id=y` })).status).toBe(404);
+      reply.text = "edited";
+      expect((await read()).status).toBe(502);
+      expect((await download()).status).toBe(404);
+      reply.text = "here";
+      next.fake.store.patchTask("b1", thread, { botApiRoot: undefined });
+      expect((await read()).status).toBe(502);
+      expect((await download()).status).toBe(404);
+    } finally { deleteAttachment(path); }
+  });
+
+  it("records the delegated reply when its root completes before cleanup", async () => {
+    let status: string | undefined = "running";
+    const h = await harness((_fake, _botId, _prompt, opts) => {
+      opts.onGoalRoot?.("delegated");
+      opts.onSettled({ ok: false, stalled: true, text: "" });
+    }, { owner: { available: () => true }, rootStatus: () => status });
+    const key = h.manager.enable("b1").key;
+    h.manager.setActsAsOwner("b1", true);
+    const thread = (await h.call("b1", key, { message: "Delegate" })).body.thread as string;
+    h.fake.store.appendMessage(thread, { role: "bot", kind: "text", text: "Finished" });
+    status = "completed";
+    h.host.rememberReply("b1", thread);
+    status = undefined;
+    const read = () => h.call("b1", key, undefined, { method: "GET", query: "?thread=" + thread });
+    expect(await read()).toEqual({ status: 200, body: { thread, reply: "Finished" } });
+    h.fake.messages.get(thread)!.pop();
+    expect((await read()).status).toBe(502);
+  });
+
   it("downloads only the advertised attachment, preserving literal path characters", async () => {
     const png = Buffer.from(PNG_1X1, "base64");
     const stored = await saveImageUpload(png, "image/png");
@@ -326,7 +384,8 @@ describe("the Bot API door on the webhook receiver", () => {
     expect(first.status).toBe(200);
     expect(first.body).toEqual({ reply: "Hello from Scout", thread: expect.any(String) });
     const threadId = first.body.thread as string;
-    expect(h.fake.bots.get("b1")!.tasks).toEqual([{ threadId, title: "Who are you? ❤\ufe0f", busy: false, approvalMode: "ask", botApi: true, outside: true }]);
+    expect(h.fake.bots.get("b1")!.tasks).toEqual([{ threadId, title: "Who are you? ❤\ufe0f", busy: false, approvalMode: "ask", botApi: true, outside: true,
+      botApiRoot: { id: "m2", messageId: "m2", previous: [], verifiedReply: expect.any(String) } }]);
     const [turn] = h.turns;
     expect(turn!.opts).toMatchObject({ threadId, automationSource: "api", unattended: true });
     expect(turn!.opts.userMessage).toMatchObject({ role: "user", text: "Who are you? ❤\ufe0f", via: "api" });
@@ -926,7 +985,7 @@ describe("Retry in the app on a line a caller sent", () => {
     expect(h.turns.at(-1)!.prompt).not.toContain("on their behalf at your level");
   });
 
-  it("puts the conversation back on the branch the person was reading when the turn is refused, and the status answers the refused line with no reply", async () => {
+  it("puts the conversation back on the branch the person was reading when the turn is refused, and refuses to verify the rejected retry", async () => {
     const h = await harness(replies("Done"));
     const key = (await h.app("POST", "/api/bots/b1/bot-api", { enabled: true })).body.key as string;
     const threadId = (await h.call("b1", key, { message: "Hi" })).body.thread as string;
@@ -938,7 +997,7 @@ describe("Retry in the app on a line a caller sent", () => {
     await expect(refusing.retry("b1", threadId, sent)).rejects.toBe(refused);
     expect(h.fake.store.activeLeaf(threadId)).toBe(leaf);
     expect(h.fake.bots.get("b1")!.tasks[0]!).not.toHaveProperty("rewound", true);
-    expect(await h.call("b1", key, undefined, { method: "GET", query: `?thread=${threadId}` })).toEqual({ status: 200, body: { reply: "", thread: threadId } });
+    expect(await h.call("b1", key, undefined, { method: "GET", query: `?thread=${threadId}` })).toMatchObject({ status: 502 });
   });
 });
 

@@ -90,7 +90,7 @@ export interface TaskRecord extends Omit<WireTask, TaskWireDerivedKeys> {
   surfaceSource?: "user" | "auto";
   /** Epoch ms a person last wrote here: never a teammate, routine, webhook, the bot itself or a Slack relay. */
   askedAt?: number;
-  botApiRoot?: { messageId: string; id: string; failed?: true; previous?: Array<{ messageId: string; id: string; failed?: true }> };
+  botApiRoot?: { messageId: string; id: string; verifiedReply?: string; failed?: true; previous?: Array<{ messageId: string; id: string; verifiedReply?: string; failed?: true }> };
 }
 
 export type TaskWirePrivateKeys = "resumeCursors" | "lastInstanceId" | "handedMessages" | "appliedCompactionId" | "contextFloor" | "lastContextModel" | "surfaceSource" | "askedAt" | "botApiRoot";

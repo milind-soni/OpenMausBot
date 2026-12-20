@@ -77,7 +77,9 @@ Check that the response echoes the same header before using the reply. A read
 without `request_id` follows the latest API message in the conversation.
 
 The thread retains up to 64 request references. An unknown reference returns
-`404`. Failed, cancelled or expired work returns `502`. Pending work returns
+`404`. A verified reply and its attachments remain readable after assignment cleanup
+while the original request and reply are unchanged and the reference is retained.
+Failed, cancelled or unverified work returns `502`. Pending work returns
 `202`. A remote teammate that cannot verify a delayed reply stops without
 resending the work. Before sending work, remote teammates check for request ID
 support with an authenticated read. If the check fails, no work is sent.

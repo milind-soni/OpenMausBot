@@ -12,6 +12,7 @@ import { DATA_DIR } from "./config.ts";
 import { createPlatformHost } from "./platform/host.ts";
 import { registerTenantSources } from "./license-tenants.ts";
 import { PlatformError, refuse } from "./platform/actions.ts";
+import { createHash } from "node:crypto";
 import { dirname, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { pathToFileURL } from "node:url";
@@ -180,6 +181,12 @@ function finishedReply(lines: readonly Message[], thread: string): Extract<BotAp
   return { reply: replyText(lines), thread, ...(attachments.length ? { attachments } : {}) };
 }
 
+function replyFingerprint(thread: string, root: string, source: Message, lines: Message[]) {
+  const identity = (line: Message) => [line.id, line.kind, line.text, line.attachments];
+  return createHash("sha256").update(JSON.stringify([thread, root, identity(source),
+    lines.filter(line => line.role === "bot").map(identity)])).digest("hex");
+}
+
 function replySegment(lines: readonly Message[], afterId: string): Message[] {
   const start = lines.findIndex(line => line.id === afterId);
   if (start < 0) return [];
@@ -231,6 +238,23 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     return "working";
   }
 
+  function rememberReply(botId: string, threadId: string) {
+    const task = deps.store.taskByThread(botId, threadId);
+    const root = currentRoot(task);
+    if (!task?.botApi || task.botApiPlatform || !root || root.verifiedReply || outcome(root) !== "completed") return;
+    const messages = deps.store.messagesFor(threadId);
+    const source = messages.find(line => line.id === root.messageId && line.role === "user" && line.via === "api");
+    if (!source) return;
+    const lines = replySegment(messages, source.id);
+    if (pendingCard(lines) || (!replyText(lines) && !replyAttachments(lines).length)) return;
+    const verifiedReply = replyFingerprint(threadId, root.id, source, lines);
+    try {
+      deps.store.patchTask(botId, threadId, { botApiRoot: { ...root, verifiedReply } });
+    } catch {
+      console.warn("Bot API could not save the verified reply reference");
+    }
+  }
+
   function working(botId: string, threadId: string) {
     if (deps.threadBusy(botId, threadId)) return true;
     const task = deps.store.taskByThread(botId, threadId);
@@ -242,7 +266,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
   function recordRoot(botId: string, threadId: string, messageId: string) {
     return (id: string) => {
       const last = currentRoot(deps.store.taskByThread(botId, threadId));
-      const previous = last ? [{ id: last.id, messageId: last.messageId, failed: last.failed }, ...(last.previous ?? [])]
+      const previous = last ? [{ id: last.id, messageId: last.messageId, failed: last.failed, verifiedReply: last.verifiedReply }, ...(last.previous ?? [])]
         .filter(entry => entry.messageId !== messageId).slice(0, REQUEST_HISTORY_LIMIT - 1) : [];
       deps.store.patchTask(botId, threadId, { botApiRoot: { id, messageId, previous } });
     };
@@ -250,6 +274,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
 
   function finishCall(botId: string, threadId: string, messageId: string, owned: boolean, result: TurnOutcome) {
     markRunning(botId, threadId, false);
+    if (result.ok && !result.cap && !result.stalled) rememberReply(botId, threadId);
     // Caps and outside stalls leave the coordinator root open for its own cleanup.
     if (!result.cap && !(result.stalled && !owned)) return;
     const task = deps.store.taskByThread(botId, threadId);
@@ -496,7 +521,10 @@ export function createBotApiHost(deps: BotApiHostDeps) {
         }
         if (requested !== null) res.setHeader("x-bot-api-request", requested);
         const lines = source ? replySegment(messages, source.id) : [];
-        const status = root && outcome(root);
+        const current = root && outcome(root);
+        const verified = root?.verifiedReply && source && !root.failed && !deps.rootStatus?.(root.id)
+          && root.verifiedReply === replyFingerprint(threadId, root.id, source, lines);
+        const status = verified ? "completed" : current;
         const approval = pendingCard(lines);
         const busy = status === "working" || ((requested === null || root === latest) && working(botId, threadId));
         if (url.searchParams.has("message_id") || url.searchParams.has("attachment_index")) {
@@ -505,7 +533,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
           const index = rawIndex !== null && /^\d{1,3}$/.test(rawIndex) ? Number(rawIndex) : -1;
           const grant = replyAttachments(lines).find(a => a.message === message && a.index === index);
           const attachment = lines.find(line => line.id === message)?.attachments?.[index];
-          if (!grant || !attachment || busy || approval || status === "failed") {
+          if (!grant || !attachment || busy || approval || status !== "completed") {
             json(res, 404, { error: "no such reply attachment" }); return true;
           }
           try {
@@ -523,7 +551,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
           return true;
         }
         if (approval || busy) json(res, 202, { thread: threadId, status: approval ? "needs_approval" : "working" });
-        else if (status === "failed") json(res, 502, { error: COULD_NOT_ANSWER });
+        else if (status !== "completed") json(res, 502, { error: COULD_NOT_ANSWER });
         else json(res, 200, finishedReply(lines, threadId));
         return true;
       }
@@ -670,5 +698,5 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     }
   };
 
-  return { manager, door, routes, retry, working, close: platform.close };
+  return { manager, door, routes, retry, working, rememberReply, close: platform.close };
 }

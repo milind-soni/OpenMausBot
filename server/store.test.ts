@@ -389,7 +389,7 @@ describe("Store", () => {
   it("keeps the owner API request and root together across restart and off the wire", () => {
     const store = new Store(selection);
     const bot = store.createBot({}, { seedMessages: false });
-    const botApiRoot = { messageId: "request", id: "root", previous: [{ messageId: "before", id: "older" }] };
+    const botApiRoot = { messageId: "request", id: "root", verifiedReply: "saved", previous: [{ messageId: "before", id: "older" }] };
     store.patchTask(bot.id, bot.threadId, { botApi: true, botApiAsOwner: true, botApiRoot });
     const task = new Store(selection).taskByThread(bot.id, bot.threadId)!;
     expect(task.botApiRoot).toEqual(botApiRoot);
