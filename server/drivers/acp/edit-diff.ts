@@ -6,7 +6,7 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpat
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { WireToolDiff } from "../../../shared/wire-tool.ts";
 import { redactSecretsInText } from "../../redact.ts";
-import { inPemBeforeLine, maskHunkPemLines, pemBodyLineFlags, redactDiffPatch } from "./edit-diff-redact.ts";
+import { inPemBeforeLine, maskHunkPemLines, pemBodyLineFlags, redactDiffPatch, snippetHitsPemBody } from "./edit-diff-redact.ts";
 import type { ToolCallFields } from "./tool-call-details.ts";
 
 export const PRE_EDIT_FILE_LIMIT = 1024 * 1024;
@@ -757,6 +757,8 @@ function synthesizeFromChunks(input: {
     budget -= changedLineCount(rawHunks);
     if (budget < 0) return OMITTED;
 
+    const normOld = normalizeEol(chunk.oldText);
+    const normNew = normalizeEol(chunk.newText);
     let start: number | undefined;
     if (input.allowDiskRead && input.cwd) {
       if (!fileRead) {
@@ -770,13 +772,11 @@ function synthesizeFromChunks(input: {
           displayPath = disk.displayPath;
         }
       }
-      start = uniqueStartLine(fileText, normalizeEol(chunk.oldText), chunk.startLine, chunk.endLine);
+      start = uniqueStartLine(fileText, normOld, chunk.startLine, chunk.endLine);
     }
 
-    const normOld = normalizeEol(chunk.oldText);
-    const normNew = normalizeEol(chunk.newText);
     if (start === undefined) {
-      snippets.push(...maskHunksWithText(rawHunks, normOld, normNew, false));
+      snippets.push(...maskHunksWithText(rawHunks, normOld, normNew, snippetHitsPemBody(fileText, normOld)));
     } else {
       const startsInPem = inPemBeforeLine(fileText, start);
       const maskedHunks = maskHunksWithText(rawHunks, normOld, normNew, startsInPem);

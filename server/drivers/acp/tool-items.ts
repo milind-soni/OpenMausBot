@@ -58,26 +58,41 @@ export function acpToolDetailFields(fields: ToolCallFields): AcpToolDetailFields
   return { title, ...(summary !== undefined ? { summary } : {}), ...(input !== undefined ? { input } : {}) };
 }
 
+function isTerminalStatus(status: string): boolean {
+  return status === "completed" || status === "failed";
+}
+
 /** Tracks started ACP tool items so follow-up tool_call_update payloads enrich without downgrading or repeating after completion. */
 export class AcpToolTracker {
   private readonly shown = new Map<string, AcpToolDetailFields>();
   private readonly statuses = new Map<string, string>();
   private readonly diskReadAttempted = new Set<string>();
 
+  private clear(itemId: string): void {
+    this.shown.delete(itemId);
+    this.statuses.delete(itemId);
+    this.diskReadAttempted.delete(itemId);
+  }
+
   start(itemId: string, fields: ToolCallFields, cwd?: string): AcpToolDetailFields {
+    this.diskReadAttempted.delete(itemId);
     const rawStatus = (fields as { status?: unknown }).status;
     const effectiveStatus = typeof rawStatus === "string" && rawStatus ? rawStatus : "pending";
-    this.statuses.set(itemId, effectiveStatus);
-    const allowDiskRead = effectiveStatus !== "completed" && effectiveStatus !== "failed";
+    const terminal = isTerminalStatus(effectiveStatus);
     const base = acpToolDetailFields(fields);
     const diff = captureAcpEditDiff(fields, {
       cwd,
-      allowDiskRead,
+      allowDiskRead: !terminal,
       status: effectiveStatus,
       onDiskRead: () => this.diskReadAttempted.add(itemId),
     });
     const details: AcpToolDetailFields = { ...base, ...(diff !== undefined ? { diff } : {}) };
-    this.shown.set(itemId, details);
+    if (terminal) {
+      this.clear(itemId);
+    } else {
+      this.statuses.set(itemId, effectiveStatus);
+      this.shown.set(itemId, details);
+    }
     return details;
   }
 
@@ -88,11 +103,15 @@ export class AcpToolTracker {
     cwd?: string,
     status?: unknown,
   ): AcpToolUpdateEvent | null {
-    if (ended.has(itemId)) return null;
+    if (ended.has(itemId)) {
+      this.clear(itemId);
+      return null;
+    }
     const previous = this.shown.get(itemId);
     if (!previous) return null;
     const effectiveStatus = typeof status === "string" && status ? status : (this.statuses.get(itemId) ?? "pending");
-    if (typeof status === "string" && status) this.statuses.set(itemId, status);
+    const terminal = isTerminalStatus(effectiveStatus);
+    if (!terminal && typeof status === "string" && status) this.statuses.set(itemId, status);
     const candidate = acpToolDetailFields(fields);
     const summary = candidate.summary ?? previous.summary;
     const input = candidate.input ?? previous.input;
@@ -114,14 +133,16 @@ export class AcpToolTracker {
       });
       if (captured !== undefined) diff = captured;
     }
-    if (title === previous.title && summary === previous.summary && input === previous.input && diff === previous.diff) return null;
+    const unchanged = title === previous.title && summary === previous.summary && input === previous.input && diff === previous.diff;
+    if (terminal) this.clear(itemId);
+    if (unchanged) return null;
     const next: AcpToolDetailFields = {
       title,
       ...(summary !== undefined ? { summary } : {}),
       ...(input !== undefined ? { input } : {}),
       ...(diff !== undefined ? { diff } : {}),
     };
-    this.shown.set(itemId, next);
+    if (!terminal) this.shown.set(itemId, next);
     return { type: "item.updated", itemType: "tool", itemId, ...next };
   }
 }

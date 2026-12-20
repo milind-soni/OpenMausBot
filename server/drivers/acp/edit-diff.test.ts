@@ -526,6 +526,95 @@ describe("captureAcpEditDiff", () => {
     expect(unclosedSnippet?.located).toBe(false);
     expect(unclosedSnippet?.patch).not.toContain("OldUnclosedSecretBodyLine");
     expect(unclosedSnippet?.patch).not.toContain("NewUnclosedSecretBodyLine");
+
+    // Substring-in-PEM chunk edit (unplaced because it is not a whole line) still redacts using in-memory fileText.
+    const pemSubstring = keyLines[13]!.slice(6, 28);
+    const substringEdit = captureAcpEditDiff(
+      {
+        title: "edit_file",
+        rawInput: {
+          path: "key.pem",
+          old_string: pemSubstring,
+          new_string: "NewSubstringSecretBytes99",
+        },
+      },
+      { cwd: root, allowDiskRead: true, status: "pending" },
+    );
+    expect(substringEdit).toBeDefined();
+    expect(substringEdit?.located).toBe(false);
+    expect(substringEdit?.patch).not.toContain(pemSubstring);
+    expect(substringEdit?.patch).not.toContain("NewSubstringSecretBytes99");
+    expect(substringEdit?.patch).toContain("-«redacted ");
+    expect(substringEdit?.patch).toContain("+«redacted ");
+
+    // Duplicate-line-in-PEM chunk edit (unplaced because it matches more than once) still redacts both sides.
+    const dupLine = "MIIEowIBAAKCAQEADuplicatePemLineXXXXXXXXXXXXXXXXXXXX";
+    writeFileSync(
+      join(root, "dup-key.pem"),
+      [
+        "label = safe-value",
+        "-----BEGIN RSA PRIVATE KEY-----",
+        dupLine,
+        dupLine,
+        "-----END RSA PRIVATE KEY-----",
+        "",
+      ].join("\n"),
+    );
+    const duplicatePemEdit = captureAcpEditDiff(
+      {
+        title: "edit_file",
+        rawInput: {
+          path: "dup-key.pem",
+          old_string: dupLine,
+          new_string: "MIIEowIBAAKCAQEAReplacedDuplicatePemLineYYYYYYYYYYYY",
+        },
+      },
+      { cwd: root, allowDiskRead: true, status: "pending" },
+    );
+    expect(duplicatePemEdit).toBeDefined();
+    expect(duplicatePemEdit?.located).toBe(false);
+    expect(duplicatePemEdit?.patch).not.toContain(dupLine);
+    expect(duplicatePemEdit?.patch).not.toContain("ReplacedDuplicatePemLine");
+    expect(duplicatePemEdit?.patch).toContain("-«redacted ");
+    expect(duplicatePemEdit?.patch).toContain("+«redacted ");
+
+    // Non-PEM substring edit in a file that also contains a PEM key stays readable.
+    const safeSubstringEdit = captureAcpEditDiff(
+      {
+        title: "edit_file",
+        rawInput: {
+          path: "dup-key.pem",
+          old_string: "safe-value",
+          new_string: "other-value",
+        },
+      },
+      { cwd: root, allowDiskRead: true, status: "pending" },
+    );
+    expect(safeSubstringEdit?.located).toBe(false);
+    expect(safeSubstringEdit?.patch).toContain("-safe-value");
+    expect(safeSubstringEdit?.patch).toContain("+other-value");
+
+    // Substring edit inside a single-line PEM block also redacts both sides.
+    writeFileSync(
+      join(root, "inline-key.txt"),
+      'const k = "-----BEGIN PRIVATE KEY-----InlineSecretBodySegment12345-----END PRIVATE KEY-----";\n',
+    );
+    const inlineSubstringEdit = captureAcpEditDiff(
+      {
+        title: "edit_file",
+        rawInput: {
+          path: "inline-key.txt",
+          old_string: "InlineSecretBodySegment12345",
+          new_string: "NewInlineSecretBodySegment678",
+        },
+      },
+      { cwd: root, allowDiskRead: true, status: "pending" },
+    );
+    expect(inlineSubstringEdit?.located).toBe(false);
+    expect(inlineSubstringEdit?.patch).not.toContain("InlineSecretBodySegment12345");
+    expect(inlineSubstringEdit?.patch).not.toContain("NewInlineSecretBodySegment678");
+    expect(inlineSubstringEdit?.patch).toContain("-«redacted ");
+    expect(inlineSubstringEdit?.patch).toContain("+«redacted ");
   });
 
   it("omits overlapping and duplicate placed chunks instead of emitting negative hunk headers", () => {
@@ -675,5 +764,144 @@ describe("AcpToolTracker diff lifecycle and sticky capture", () => {
       undefined,
     );
     expect(second).toBeNull();
+  });
+
+  it("cleans up tracked state on terminal status, ended items, and restarted itemIds", () => {
+    const root = makeTempDir();
+    const target = join(root, "cleanup.ts");
+    writeFileSync(target, "one\ntwo\nthree\n");
+
+    const tracker = new AcpToolTracker();
+    const internal = tracker as unknown as {
+      shown: Map<string, unknown>;
+      statuses: Map<string, string>;
+      diskReadAttempted: Set<string>;
+    };
+    const ended = new Set<string>();
+
+    // Terminal start (completed / failed) returns details without retaining entries.
+    const terminalCompleted = tracker.start(
+      "term-start-ok",
+      {
+        title: "edit_file",
+        kind: "edit",
+        status: "completed",
+        content: [{ type: "diff", path: target, oldText: "one\n", newText: "ONE\n" }],
+      } as Record<string, unknown>,
+      root,
+    );
+    expect(terminalCompleted.diff?.path).toBe("cleanup.ts");
+    expect(internal.shown.has("term-start-ok")).toBe(false);
+    expect(internal.statuses.has("term-start-ok")).toBe(false);
+    expect(internal.diskReadAttempted.has("term-start-ok")).toBe(false);
+
+    tracker.start(
+      "term-start-fail",
+      {
+        title: "edit_file",
+        kind: "edit",
+        status: "failed",
+        rawInput: { path: target, old_string: "one", new_string: "ONE" },
+      } as Record<string, unknown>,
+      root,
+    );
+    expect(internal.shown.has("term-start-fail")).toBe(false);
+    expect(internal.statuses.has("term-start-fail")).toBe(false);
+    expect(internal.diskReadAttempted.has("term-start-fail")).toBe(false);
+
+    // Terminal update when unchanged (returns null) still clears all maps/sets.
+    const s1 = tracker.start(
+      "term-upd-unchanged",
+      {
+        title: "edit_file",
+        kind: "edit",
+        rawInput: { path: target, old_string: "two", new_string: "TWO" },
+      },
+      root,
+    );
+    expect(s1.diff?.patch).toContain("@@ -2,1 +2,1 @@");
+    expect(internal.shown.has("term-upd-unchanged")).toBe(true);
+    expect(internal.diskReadAttempted.has("term-upd-unchanged")).toBe(true);
+    expect(tracker.update("term-upd-unchanged", { title: "edit_file" }, ended, root, "completed")).toBeNull();
+    expect(internal.shown.has("term-upd-unchanged")).toBe(false);
+    expect(internal.statuses.has("term-upd-unchanged")).toBe(false);
+    expect(internal.diskReadAttempted.has("term-upd-unchanged")).toBe(false);
+
+    // Terminal update when returning an item.updated event computes it first, then clears all maps/sets.
+    tracker.start("term-upd-changed", { title: "edit_file", kind: "edit" }, root);
+    const updated = tracker.update(
+      "term-upd-changed",
+      {
+        title: "edit_file",
+        kind: "edit",
+        content: [{ type: "diff", path: target, oldText: "three\n", newText: "THREE\n" }],
+      },
+      ended,
+      root,
+      "completed",
+    );
+    expect(updated?.diff?.patch).toContain("+THREE");
+    expect(internal.shown.has("term-upd-changed")).toBe(false);
+    expect(internal.statuses.has("term-upd-changed")).toBe(false);
+    expect(internal.diskReadAttempted.has("term-upd-changed")).toBe(false);
+
+    // Terminal failed update also clears all maps/sets.
+    tracker.start(
+      "term-upd-failed",
+      {
+        title: "edit_file",
+        kind: "edit",
+        rawInput: { path: target, old_string: "one", new_string: "ONE" },
+      },
+      root,
+    );
+    expect(tracker.update("term-upd-failed", { title: "edit_file" }, ended, root, "failed")).toBeNull();
+    expect(internal.shown.has("term-upd-failed")).toBe(false);
+    expect(internal.statuses.has("term-upd-failed")).toBe(false);
+    expect(internal.diskReadAttempted.has("term-upd-failed")).toBe(false);
+
+    // ended.has(itemId) cleans up retained state.
+    tracker.start(
+      "ended-item",
+      {
+        title: "edit_file",
+        kind: "edit",
+        rawInput: { path: target, old_string: "one", new_string: "ONE" },
+      },
+      root,
+    );
+    ended.add("ended-item");
+    expect(tracker.update("ended-item", { title: "edit_file" }, ended, root, "pending")).toBeNull();
+    expect(internal.shown.has("ended-item")).toBe(false);
+    expect(internal.statuses.has("ended-item")).toBe(false);
+    expect(internal.diskReadAttempted.has("ended-item")).toBe(false);
+
+    // Re-calling start() clears stale diskReadAttempted so a fresh pre-edit disk read succeeds.
+    writeFileSync(target, "same\n");
+    tracker.start(
+      "reused-id",
+      {
+        title: "write_to_file",
+        kind: "edit",
+        rawInput: { TargetFile: target, CodeContent: "same\n" },
+      },
+      root,
+    );
+    expect(internal.diskReadAttempted.has("reused-id")).toBe(true);
+    tracker.start("reused-id", { title: "edit_file", kind: "edit" }, root);
+    expect(internal.diskReadAttempted.has("reused-id")).toBe(false);
+    const freshPlaced = tracker.update(
+      "reused-id",
+      {
+        title: "edit_file",
+        kind: "edit",
+        rawInput: { path: target, old_string: "same", new_string: "UPDATED" },
+      },
+      ended,
+      root,
+      undefined,
+    );
+    expect(freshPlaced?.diff?.located).toBeUndefined();
+    expect(freshPlaced?.diff?.patch).toContain("@@ -1,1 +1,1 @@");
   });
 });

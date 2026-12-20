@@ -63,6 +63,60 @@ export function inPemBeforeLine(text: string | undefined, startLine: number): bo
   return inPem;
 }
 
+function rangeOverlapsInlinePemBody(line: string, start: number, end: number): boolean {
+  if (!PEM_BEGIN_RE.test(line) || !PEM_END_RE.test(line)) return false;
+  SINGLE_LINE_PEM_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = SINGLE_LINE_PEM_RE.exec(line)) !== null) {
+    const bodyStart = match.index + match[1]!.length;
+    const bodyEnd = bodyStart + match[2]!.length;
+    if (start < bodyEnd && end > bodyStart) return true;
+  }
+  return false;
+}
+
+/** True when any occurrence of `snippet` in `fileText` touches a PEM private key body. */
+export function snippetHitsPemBody(fileText: string | undefined, snippet: string): boolean {
+  if (!fileText || !snippet || !PEM_BEGIN_RE.test(fileText)) return false;
+  const flags = pemBodyLineFlags(fileText);
+  const lines = (fileText.endsWith("\n") ? fileText.slice(0, -1) : fileText).split("\n");
+  let searchFrom = 0;
+  let cursor = 0;
+  let line = 1;
+  let lineStart = 0;
+
+  while (searchFrom <= fileText.length - snippet.length) {
+    const idx = fileText.indexOf(snippet, searchFrom);
+    if (idx === -1) return false;
+    while (cursor < idx) {
+      if (fileText.charCodeAt(cursor) === 10) {
+        line++;
+        lineStart = cursor + 1;
+      }
+      cursor++;
+    }
+    let scanLine = line;
+    let scanLineStart = lineStart;
+    const matchEnd = idx + snippet.length;
+    for (let pos = idx; pos < matchEnd; ) {
+      if (flags[scanLine] === true) return true;
+      const rawLine = lines[scanLine - 1];
+      if (rawLine !== undefined) {
+        const lineMatchStart = pos - scanLineStart;
+        const lineMatchEnd = Math.min(matchEnd, scanLineStart + rawLine.length) - scanLineStart;
+        if (rangeOverlapsInlinePemBody(rawLine, lineMatchStart, lineMatchEnd)) return true;
+      }
+      const nl = fileText.indexOf("\n", pos);
+      if (nl === -1 || nl >= matchEnd - 1) break;
+      pos = nl + 1;
+      scanLine++;
+      scanLineStart = pos;
+    }
+    searchFrom = idx + 1;
+  }
+  return false;
+}
+
 /** Masks PEM private key body lines inside a hunk while keeping diff prefixes and line counts intact. */
 export function maskHunkPemLines(
   hunk: { oldStart: number; newStart: number; lines: readonly string[] },
