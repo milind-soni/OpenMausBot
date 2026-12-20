@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,6 +9,8 @@ import { ensureDirs, instanceConfigs, openCodeProviderKeys } from "../../config.
 import type { ProviderInstance } from "../../contracts.ts";
 import { PROVIDER_CREDENTIAL_ENV, WORKSPACE_CREDENTIAL_ENV } from "../../credential-env.ts";
 import { boxEnvironment, boxEnvironmentAllows, spawnAllowEnv } from "../../bot-box/env.ts";
+import { signInMasks } from "../../bot-box/sign-in-masks.ts";
+import { homedSpawn } from "../../engine-homes/layout.ts";
 import { engineCapabilities } from "../../runtime/capabilities.ts";
 import { recordEvents, type EventRecorder } from "../../testing/events.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
@@ -92,6 +94,25 @@ describe("A0 Lite ACP driver", () => {
     for (const key of ["A0_API_KEY", "VENICE_API_KEY", "DEEPSEEK_API_KEY", "TOGETHER_API_KEY", "BEDROCK_API_KEY"]) {
       expect(boxEnvironment(env, new Set(), new Set(spawnAllowEnv({}, env, ["MISTRAL_API_KEY"]))), key).not.toHaveProperty(key);
     }
+  });
+
+  it("hides A0 Lite's own key file from every other engine's box, and keeps it for A0 Lite's", () => {
+    const home = join(scratch, "home"), dataDir = join(home, ".openmausbot"), keys = join(home, ".a0lite", "config", ".a0lite", ".env");
+    mkdirSync(dirname(keys), { recursive: true });
+    mkdirSync(dataDir, { recursive: true });
+    writeFileSync(keys, "VENICE_API_KEY=fixture\n");
+    const real = realpathSync(keys);
+    expect(signInMasks({ home, dataDir, env: { HOME: home }, engine: "ompAgent" }).masked).toContain(real);
+    const own = signInMasks({ home, dataDir, env: { HOME: home }, engine: "a0liteAgent" });
+    expect(own.own).toContain(real);
+    expect(own.masked).not.toContain(real);
+    // A Team Cloud audience's engine home gets the team's file where A0 Lite looks for it, A0LITE_HOME included.
+    const audience = join(scratch, "audience");
+    expect(homedSpawn({ HOME: home }, { dataDir, serverHome: home, home: audience }).shared)
+      .toContainEqual({ source: join(home, ".a0lite", "config", ".a0lite", ".env"), target: join(audience, ".a0lite", "config", ".a0lite", ".env") });
+    const custom = join(home, "a0-instance");
+    expect(homedSpawn({ HOME: home, A0LITE_HOME: custom }, { dataDir, serverHome: home, home: audience }).shared)
+      .toContainEqual({ source: join(custom, "config", ".a0lite", ".env"), target: join(audience, "a0-instance", "config", ".a0lite", ".env") });
   });
 
   it("reads its version from `a0lite info`, since it has no --version", async () => {

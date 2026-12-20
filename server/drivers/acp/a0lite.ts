@@ -47,7 +47,7 @@ export function resolveA0LiteModels(
   config: Pick<AcpConfig, "cli">,
   allowEnv?: readonly string[],
 ): Promise<ModelCatalog> {
-  return discoverAcpModels(env, config.cli, SPAWN_ARGS, { ...DISCOVERY, allowEnv });
+  return discoverAcpModels(env, config.cli, SPAWN_ARGS, { ...DISCOVERY, allowEnv, engine: "a0liteAgent" });
 }
 
 /** `a0lite info`'s first line, `A0 Lite: 0.16.0, on Python 3.13.1`, without the colours a terminal would get. */
