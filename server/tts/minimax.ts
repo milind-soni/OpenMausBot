@@ -5,10 +5,9 @@ import { DEFAULT_MINIMAX_MODEL, miniMaxVoiceId, type MiniMaxRegion } from "../..
 
 const hosts: Record<MiniMaxRegion, string> = { global: "https://api.minimax.io", cn: "https://api.minimaxi.com" };
 const status = z.object({ status_code: z.number() });
-const voice = z.object({ voice_id: z.string().min(1), voice_name: z.string().optional(), description: z.union([z.string(), z.array(z.string())]).optional() });
+const voice = z.object({ voice_id: z.string().min(1), voice_name: z.string().nullish(), description: z.union([z.string(), z.array(z.string())]).nullish() });
 const voices = z.object({
-  system_voice: z.array(voice).optional(), voice_cloning: z.array(voice).optional(), voice_generation: z.array(voice).optional(),
-  has_more: z.boolean().optional(), next_cursor: z.string().nullish(),
+  system_voice: z.array(voice).nullish(), voice_cloning: z.array(voice).nullish(), voice_generation: z.array(voice).nullish(),
 });
 const synthesis = z.object({ data: z.object({ audio: z.string().min(2).regex(/^[0-9a-f]+$/i).refine((value) => value.length % 2 === 0) }) });
 
@@ -56,21 +55,15 @@ export async function verifyKey(key: string, region: MiniMaxRegion): Promise<Ver
 }
 
 export async function listVoices(key: string, region: MiniMaxRegion, search?: { query?: string; current?: string }): Promise<Voice[]> {
+  // The mainland API rejects voice_type=all with page_size (status 2013).
+  const catalog = voices.safeParse(await request("/v1/get_voice", key, region, { voice_type: "all" }));
+  if (!catalog.success) throw new Error("MiniMax returned an invalid voice list.");
   const result = new Map<string, Voice>();
-  const seen = new Set<string>();
-  let cursor: string | undefined;
-  do {
-    const page = voices.safeParse(await request("/v1/get_voice", key, region, { voice_type: "all", page_size: 100, ...(cursor ? { cursor } : {}) }));
-    if (!page.success) throw new Error("MiniMax returned an invalid voice list.");
-    for (const item of [...page.data.system_voice ?? [], ...page.data.voice_cloning ?? [], ...page.data.voice_generation ?? []]) {
-      const id = miniMaxVoiceId(region, item.voice_id);
-      const description = Array.isArray(item.description) ? item.description.join(" ") : item.description;
-      result.set(id, { id, label: item.voice_name || item.voice_id, ...(description ? { description } : {}) });
-    }
-    cursor = page.data.has_more ? page.data.next_cursor ?? undefined : undefined;
-    if (page.data.has_more && (!cursor || seen.has(cursor) || seen.size >= 25)) throw new Error("MiniMax did not finish listing voices.");
-    if (cursor) seen.add(cursor);
-  } while (cursor);
+  for (const item of [...catalog.data.system_voice ?? [], ...catalog.data.voice_cloning ?? [], ...catalog.data.voice_generation ?? []]) {
+    const id = miniMaxVoiceId(region, item.voice_id);
+    const description = Array.isArray(item.description) ? item.description.join(" ") : item.description;
+    result.set(id, { id, label: item.voice_name || item.voice_id, ...(description ? { description } : {}) });
+  }
   const query = search?.query?.trim().toLowerCase();
   return [...result.values()].filter((item) => !query || item.id === search?.current || `${item.label} ${item.id} ${item.description ?? ""}`.toLowerCase().includes(query));
 }

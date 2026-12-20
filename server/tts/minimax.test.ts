@@ -39,12 +39,12 @@ describe("MiniMax speech", () => {
     expect(voiceReady({ tts: { provider: "minimax", minimaxCnKey: "other-region" } }, "minimax:global:stock")).toBe(false);
   });
 
-  it("lists stock and custom voices with paging, and verifies the regional credentials", async () => {
+  it("lists stock and custom voices without paginating the mainland all-voices request, and verifies regional credentials", async () => {
     const fetcher = vi.fn(async (_url: string, init: RequestInit) => {
       const body = JSON.parse(String(init.body));
       if (body.voice_type === "voice_cloning") return Response.json({ ...status, voice_cloning: [] });
-      return body.cursor ? Response.json({ ...status, voice_generation: [{ voice_id: "designed" }], has_more: false })
-        : Response.json({ ...status, system_voice: [{ voice_id: "stock", voice_name: "Stock" }], voice_cloning: [{ voice_id: "clone" }], has_more: true, next_cursor: "next" });
+      expect(body).toEqual({ voice_type: "all" });
+      return Response.json({ ...status, system_voice: [{ voice_id: "stock", voice_name: "Stock" }], voice_cloning: [{ voice_id: "clone" }], voice_generation: [{ voice_id: "designed" }] });
     });
     vi.stubGlobal("fetch", fetcher);
     expect(await listVoices(config)).toEqual([{ id: "minimax:cn:stock", label: "Stock" }, { id: "minimax:cn:clone", label: "clone" }, { id: "minimax:cn:designed", label: "designed" }]);
