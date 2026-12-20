@@ -11,6 +11,7 @@ import { recordEvents } from "../testing/events.ts";
 import { antigravityCliSessionMode } from "./antigravity-acp.ts";
 import {
   antigravityAllowsAlone,
+  antigravityModeControl,
   antigravityPermissionMode,
   antigravitySessionAdvertisesAuto,
   antigravitySessionMode,
@@ -34,19 +35,21 @@ describe("Antigravity session mode resolution", () => {
     expect(antigravityPermissionMode(true, "edits")).toBe("yolo");
   });
 
-  it("detects native auto from sessionModes and flat or grouped configOptions", () => {
+  it("resolves mode control and auto advertisement consistently across configOptions and sessionModes", () => {
+    expect(antigravityModeControl([], { availableModes: [{ id: "default" }, { id: "auto" }] })).toEqual({
+      kind: "sessionModes",
+      autoAvailable: true,
+    });
     expect(antigravitySessionAdvertisesAuto([], { availableModes: [{ id: "default" }, { id: "auto" }] })).toBe(true);
     expect(antigravitySessionAdvertisesAuto([], { availableModes: [{ id: "default" }, { id: "plan" }] })).toBe(false);
     expect(
-      antigravitySessionAdvertisesAuto([
-        { id: "mode", type: "select", options: [{ value: "default" }, { value: "auto" }] },
-      ]),
-    ).toBe(true);
+      antigravityModeControl([{ id: "mode", type: "select", options: [{ value: "default" }, { value: "auto" }] }]),
+    ).toEqual({ kind: "configOption", configId: "mode", autoAvailable: true });
     expect(
-      antigravitySessionAdvertisesAuto([
-        { id: "permission_mode", category: "mode", type: "select", options: [{ value: "auto" }] },
+      antigravityModeControl([
+        { id: "permission_mode", category: "mode", type: "select", options: [{ value: "default" }, { value: "auto" }] },
       ]),
-    ).toBe(true);
+    ).toEqual({ kind: "configOption", configId: "permission_mode", autoAvailable: true });
     expect(
       antigravitySessionAdvertisesAuto([
         {
@@ -56,12 +59,26 @@ describe("Antigravity session mode resolution", () => {
         },
       ]),
     ).toBe(true);
+    // Mismatched configOptions (no auto) + sessionModes (auto) must follow configOptions, which configureSession uses.
+    expect(
+      antigravityModeControl(
+        [{ id: "mode", type: "select", options: [{ value: "default" }, { value: "plan" }] }],
+        { availableModes: [{ id: "default" }, { id: "auto" }] },
+      ),
+    ).toEqual({ kind: "configOption", configId: "mode", autoAvailable: false });
+    expect(
+      antigravitySessionAdvertisesAuto(
+        [{ id: "mode", type: "select", options: [{ value: "default" }, { value: "plan" }] }],
+        { availableModes: [{ id: "default" }, { id: "auto" }] },
+      ),
+    ).toBe(false);
     // Non-mode options with an `auto` value (such as model auto-routing) never advertise permission auto.
     expect(
       antigravitySessionAdvertisesAuto([
         { id: "model", category: "model", type: "select", options: [{ value: "auto" }] },
       ]),
     ).toBe(false);
+    expect(antigravityModeControl([])).toBeNull();
     expect(antigravitySessionAdvertisesAuto([])).toBe(false);
   });
 
@@ -120,14 +137,15 @@ describe("antigravityAllowsAlone security matrix", () => {
     composioOwn: STDIO,
     custom: { notes: STDIO },
   };
+  const autoActive = { nativeAutoActive: true } as const;
 
-  it("allows safe mounted built-in MCP tools in both proxied and direct shapes under auto", () => {
+  it("allows safe mounted built-in MCP tools in both proxied and direct shapes only when native auto is active", () => {
     const turn = { approvalMode: "auto", integrations: fullIntegrations };
     const allowed = [
       { title: "MCP Tool list_bots?", rawInput: { ServerName: "agents", ToolName: "list_bots", Arguments: {} } },
       { title: "MCP Tool find_tool", rawInput: { ServerName: "agents", ToolName: "find_tool", Arguments: { query: "memory" } } },
       { title: "MCP Tool use_tool?", rawInput: { ServerName: "agents", ToolName: "use_tool", Arguments: { name: "memory_log", arguments: {} } } },
-      { title: "Run mcp_agents_list_bots?", rawInput: {} },
+      { title: "Run mcp_agents_list_bots?", rawInput: {}, locations: [] },
       { title: "Run mcp_browser_agent_browser_snapshot?", rawInput: {} },
       { title: "MCP Tool data_sql?", rawInput: { ServerName: "data", ToolName: "data_sql", Arguments: { sql: "SELECT 1" } } },
       { title: "Run mcp_email_EMAIL_LIST_MESSAGES?", rawInput: {} },
@@ -135,17 +153,18 @@ describe("antigravityAllowsAlone security matrix", () => {
       { title: "Run mcp_icloudcalendar_ICLOUDCALENDAR_LIST_EVENTS?", rawInput: {} },
       { title: "MCP Tool ICLOUDCALENDAR_LIST_CALENDARS", rawInput: { ServerName: "icloudcalendar", ToolName: "ICLOUDCALENDAR_LIST_CALENDARS", Arguments: {} } },
       { title: "Run mcp_device_device_status?", rawInput: {} },
-      { title: "Run mcp_dweb_dweb_get?", rawInput: {} },
     ];
     for (const toolCall of allowed) {
-      expect(antigravityAllowsAlone(turn, toolCall), JSON.stringify(toolCall)).toBe(true);
+      expect(antigravityAllowsAlone(turn, toolCall, autoActive), JSON.stringify(toolCall)).toBe(true);
+      expect(antigravityAllowsAlone(turn, toolCall, { nativeAutoActive: false }), JSON.stringify(toolCall)).toBe(false);
+      expect(antigravityAllowsAlone(turn, toolCall), JSON.stringify(toolCall)).toBe(false);
     }
   });
 
-  it("rejects excluded, custom, unmounted, shadowed, and scope-denied servers under auto", () => {
+  it("rejects excluded, phantom dweb, custom, dangerous-kind, located, contradictory, and shadowed calls under auto", () => {
     const mountedAll = { approvalMode: "auto", integrations: fullIntegrations };
     const blocked = [
-      // Excluded host/device/connector/custom servers even when mounted
+      // Excluded host/device/connector/custom servers and unmounted ACP dweb surface
       { title: "MCP Tool click?", rawInput: { ServerName: "computer", ToolName: "click", Arguments: {} } },
       { title: "Run mcp_computer_click?", rawInput: {} },
       { title: "MCP Tool tap?", rawInput: { ServerName: "phone", ToolName: "tap", Arguments: {} } },
@@ -154,6 +173,19 @@ describe("antigravityAllowsAlone security matrix", () => {
       { title: "MCP Tool COMPOSIO_SEARCH_TOOLS?", rawInput: { ServerName: "own_apps", ToolName: "COMPOSIO_SEARCH_TOOLS", Arguments: {} } },
       { title: "MCP Tool read_note?", rawInput: { ServerName: "notes", ToolName: "read_note", Arguments: {} } },
       { title: "Run mcp_notes_read_note?", rawInput: {} },
+      { title: "Run mcp_dweb_dweb_get?", rawInput: {} },
+      { title: "MCP Tool dweb_get?", rawInput: { ServerName: "dweb", ToolName: "dweb_get", Arguments: {} } },
+      // Dangerous tool kinds and file locations with spoofed MCP titles
+      { kind: "execute", title: "Run mcp_agents_list_bots?", rawInput: {} },
+      { kind: "edit", title: "Run mcp_agents_list_bots?", rawInput: {} },
+      { kind: "Edit", title: "MCP Tool list_bots?", rawInput: { ServerName: "agents", ToolName: "list_bots", Arguments: {} } },
+      { kind: "delete", title: "Run mcp_agents_list_bots?", rawInput: {} },
+      { kind: "move", title: "Run mcp_agents_list_bots?", rawInput: {} },
+      { kind: "other", title: "Run mcp_agents_list_bots?", rawInput: {}, locations: [{ path: "/tmp/secret.txt" }] },
+      // Contradictory rawInput on direct-title calls
+      { title: "Run mcp_agents_list_bots?", rawInput: { ServerName: "computer", ToolName: "click" } },
+      { title: "Run mcp_agents_list_bots?", rawInput: { ServerName: "agents" } },
+      { title: "Run mcp_agents_list_bots?", rawInput: { ToolName: "list_bots" } },
       // Spoofed/unqualified/mismatched titles and command-carrying inputs
       { title: "Running list_bots", rawInput: {} },
       { title: "MCP Tool list_bots?", rawInput: { ServerName: "agents", ToolName: "shared_computer", Arguments: {} } },
@@ -178,20 +210,82 @@ describe("antigravityAllowsAlone security matrix", () => {
       { title: "Run mcp_icloudcalendar_ICLOUDCALENDAR_UPDATE_EVENT?", rawInput: {} },
     ];
     for (const toolCall of blocked) {
-      expect(antigravityAllowsAlone(mountedAll, toolCall), JSON.stringify(toolCall)).toBe(false);
+      expect(antigravityAllowsAlone(mountedAll, toolCall, autoActive), JSON.stringify(toolCall)).toBe(false);
     }
 
     // Unmounted built-in server or custom server shadowing a built-in server name
     const shadowed = { approvalMode: "auto", integrations: { custom: { browser: STDIO, agents: STDIO } } };
-    expect(antigravityAllowsAlone(shadowed, { title: "Run mcp_browser_agent_browser_snapshot?", rawInput: {} })).toBe(false);
-    expect(antigravityAllowsAlone(shadowed, { title: "MCP Tool list_bots?", rawInput: { ServerName: "agents", ToolName: "list_bots", Arguments: {} } })).toBe(false);
+    expect(antigravityAllowsAlone(shadowed, { title: "Run mcp_browser_agent_browser_snapshot?", rawInput: {} }, autoActive)).toBe(false);
+    expect(antigravityAllowsAlone(shadowed, { title: "MCP Tool list_bots?", rawInput: { ServerName: "agents", ToolName: "list_bots", Arguments: {} } }, autoActive)).toBe(false);
+  });
 
-    // toolScope enforcement
-    const deniedScope = { approvalMode: "auto", integrations: { browser: STDIO }, toolScope: { deny: ["mcp:browser:*"] } };
-    expect(antigravityAllowsAlone(deniedScope, { title: "Run mcp_browser_agent_browser_snapshot?", rawInput: {} })).toBe(false);
-    const narrowedScope = { approvalMode: "auto", integrations: { browser: STDIO, data: STDIO }, toolScope: { allow: ["mcp:data:*"] } };
-    expect(antigravityAllowsAlone(narrowedScope, { title: "Run mcp_browser_agent_browser_snapshot?", rawInput: {} })).toBe(false);
-    expect(antigravityAllowsAlone(narrowedScope, { title: "Run mcp_data_data_sql?", rawInput: {} })).toBe(true);
+  it("enforces server-level, per-tool, and bridged agents:use_tool toolScope rules", () => {
+    const deniedServer = { approvalMode: "auto", integrations: { browser: STDIO }, toolScope: { deny: ["mcp:browser:*"] } };
+    expect(antigravityAllowsAlone(deniedServer, { title: "Run mcp_browser_agent_browser_snapshot?", rawInput: {} }, autoActive)).toBe(false);
+
+    const perToolAllow = {
+      approvalMode: "auto",
+      integrations: { browser: STDIO },
+      toolScope: { allow: ["mcp:browser:agent_browser_snapshot"] },
+    };
+    expect(antigravityAllowsAlone(perToolAllow, { title: "Run mcp_browser_agent_browser_snapshot?", rawInput: {} }, autoActive)).toBe(true);
+    expect(antigravityAllowsAlone(perToolAllow, { title: "Run mcp_browser_agent_browser_open?", rawInput: {} }, autoActive)).toBe(false);
+
+    const perToolDeny = {
+      approvalMode: "auto",
+      integrations: { browser: STDIO },
+      toolScope: { deny: ["mcp:browser:agent_browser_open"] },
+    };
+    expect(antigravityAllowsAlone(perToolDeny, { title: "Run mcp_browser_agent_browser_snapshot?", rawInput: {} }, autoActive)).toBe(true);
+    expect(antigravityAllowsAlone(perToolDeny, { title: "Run mcp_browser_agent_browser_open?", rawInput: {} }, autoActive)).toBe(false);
+
+    const bridgedDeny = {
+      approvalMode: "auto",
+      integrations: { agents: STDIO },
+      toolScope: { allow: ["mcp:agents:*"], deny: ["mcp:agents:memory_log", "mcp:agents:create_trigger"] },
+    };
+    expect(
+      antigravityAllowsAlone(
+        bridgedDeny,
+        { title: "MCP Tool use_tool?", rawInput: { ServerName: "agents", ToolName: "use_tool", Arguments: { name: "memory_log", arguments: {} } } },
+        autoActive,
+      ),
+    ).toBe(false);
+    expect(
+      antigravityAllowsAlone(
+        bridgedDeny,
+        { title: "MCP Tool use_tool?", rawInput: { ServerName: "agents", ToolName: "use_tool", Arguments: { name: "memory_update", arguments: {} } } },
+        autoActive,
+      ),
+    ).toBe(true);
+    expect(
+      antigravityAllowsAlone(
+        bridgedDeny,
+        { title: "MCP Tool use_tool?", rawInput: { ServerName: "agents", ToolName: "use_tool", Arguments: { name: "trigger", arguments: { action: "create" } } } },
+        autoActive,
+      ),
+    ).toBe(false);
+    expect(
+      antigravityAllowsAlone(
+        bridgedDeny,
+        { title: "MCP Tool use_tool?", rawInput: { ServerName: "agents", ToolName: "use_tool", Arguments: { name: "trigger", arguments: { action: "pause" } } } },
+        autoActive,
+      ),
+    ).toBe(true);
+
+    // Narrow allowlist that omits use_tool refuses bridged calls even when the target is listed.
+    const narrowAllow = {
+      approvalMode: "auto",
+      integrations: { agents: STDIO },
+      toolScope: { allow: ["mcp:agents:memory_log"] },
+    };
+    expect(
+      antigravityAllowsAlone(
+        narrowAllow,
+        { title: "MCP Tool use_tool?", rawInput: { ServerName: "agents", ToolName: "use_tool", Arguments: { name: "memory_log", arguments: {} } } },
+        autoActive,
+      ),
+    ).toBe(false);
   });
 
   it("honours live approvalModeNow changes and keeps edits/ask/full semantics", () => {
@@ -201,18 +295,18 @@ describe("antigravityAllowsAlone security matrix", () => {
 
     expect(antigravityAllowsAlone({ approvalMode: "edits", cwd, integrations: fullIntegrations }, insideEdit)).toBe(true);
     expect(antigravityAllowsAlone({ approvalMode: "edits", cwd, integrations: fullIntegrations }, safeMcp)).toBe(false);
-    expect(antigravityAllowsAlone({ approvalMode: "ask", cwd, integrations: fullIntegrations }, safeMcp)).toBe(false);
-    expect(antigravityAllowsAlone({ approvalMode: "full", cwd, integrations: fullIntegrations }, safeMcp)).toBe(false);
+    expect(antigravityAllowsAlone({ approvalMode: "ask", cwd, integrations: fullIntegrations }, safeMcp, autoActive)).toBe(false);
+    expect(antigravityAllowsAlone({ approvalMode: "full", cwd, integrations: fullIntegrations }, safeMcp, autoActive)).toBe(false);
 
     // Live downgrade from auto to ask stops auto-approving safe MCP immediately
     let liveMode = "auto";
     const liveTurn = { approvalMode: "auto", approvalModeNow: () => liveMode, cwd, integrations: fullIntegrations };
-    expect(antigravityAllowsAlone(liveTurn, safeMcp)).toBe(true);
+    expect(antigravityAllowsAlone(liveTurn, safeMcp, autoActive)).toBe(true);
     liveMode = "ask";
-    expect(antigravityAllowsAlone(liveTurn, safeMcp)).toBe(false);
+    expect(antigravityAllowsAlone(liveTurn, safeMcp, autoActive)).toBe(false);
     liveMode = "edits";
-    expect(antigravityAllowsAlone(liveTurn, insideEdit)).toBe(true);
-    expect(antigravityAllowsAlone(liveTurn, safeMcp)).toBe(false);
+    expect(antigravityAllowsAlone(liveTurn, insideEdit, autoActive)).toBe(true);
+    expect(antigravityAllowsAlone(liveTurn, safeMcp, autoActive)).toBe(false);
   });
 });
 
@@ -340,24 +434,166 @@ describe.skipIf(WINDOWS)("Antigravity native CLI ACP auto approval E2E", () => {
     expect(prompts.map((entry) => entry.mode)).toEqual(["auto"]);
   }, 90_000);
 
-  it("fails closed to default when an older native CLI does not advertise auto", async () => {
+  it("fails closed to default and escalates even safe built-in MCP calls on older CLIs without auto", async () => {
     const fake = fakeNativeCli();
     const instance = await createNative("antigravity-auto-fail-closed", fake.executable, {
       FAKE_ACP_MODES: "default,plan",
+      FAKE_ACP_MODE: "permission",
       FAKE_ACP_DUMP: fake.dump,
+      FAKE_ACP_PERMISSION_TOOL_CALL: JSON.stringify({
+        kind: "other",
+        title: "MCP Tool list_bots?",
+        rawInput: { ServerName: "agents", ToolName: "list_bots", Arguments: {} },
+      }),
     });
     const recorder = recordEvents(instance.adapter);
+    const threadId = "agy-auto-older";
     const { turnId } = await instance.adapter.sendTurn({
-      threadId: "agy-auto-older",
+      threadId,
       text: "hello",
       cwd: fake.directory,
       approvalMode: "auto",
+      integrations: { agents: STDIO },
     });
+    const opened = await recorder.until((event) => event.type === "request.opened" && event.turnId === turnId);
+    expect(opened).toMatchObject({ requestType: "permission" });
+    await instance.adapter.respondToRequest(threadId, (opened as { requestId: string }).requestId, { behavior: "deny" });
     expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId)).toMatchObject({ ok: true });
     const prompts = readFileSync(`${fake.dump}.prompts.jsonl`, "utf8")
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line) as { mode: string });
     expect(prompts.map((entry) => entry.mode)).toEqual(["default"]);
+  }, 90_000);
+
+  it("ignores sessionModes auto when configOptions mode control lacks auto", async () => {
+    const fake = fakeNativeCli();
+    const instance = await createNative("antigravity-auto-mismatch", fake.executable, {
+      FAKE_ACP_MODES: "default,plan",
+      FAKE_ACP_SESSION_MODES: "default,auto",
+      FAKE_ACP_MODE: "permission",
+      FAKE_ACP_DUMP: fake.dump,
+      FAKE_ACP_PERMISSION_TOOL_CALL: JSON.stringify({
+        kind: "other",
+        title: "MCP Tool list_bots?",
+        rawInput: { ServerName: "agents", ToolName: "list_bots", Arguments: {} },
+      }),
+    });
+    const recorder = recordEvents(instance.adapter);
+    const threadId = "agy-auto-mismatch";
+    const { turnId } = await instance.adapter.sendTurn({
+      threadId,
+      text: "check mismatch",
+      cwd: fake.directory,
+      approvalMode: "auto",
+      integrations: { agents: STDIO },
+    });
+    const opened = await recorder.until((event) => event.type === "request.opened" && event.turnId === turnId);
+    expect(opened).toMatchObject({ requestType: "permission" });
+    await instance.adapter.respondToRequest(threadId, (opened as { requestId: string }).requestId, { behavior: "deny" });
+    expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId)).toMatchObject({ ok: true });
+    const prompts = readFileSync(`${fake.dump}.prompts.jsonl`, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { mode: string });
+    expect(prompts.map((entry) => entry.mode)).toEqual(["default"]);
+  }, 90_000);
+
+  it("applies session/set_mode when only sessionModes advertises auto and activates safe MCP auto-approval", async () => {
+    const fake = fakeNativeCli();
+    const permissionAnswer = join(fake.directory, "answer.txt");
+    const instance = await createNative("antigravity-session-modes-only", fake.executable, {
+      FAKE_ACP_SESSION_MODES: "default,auto",
+      FAKE_ACP_MODE: "permission",
+      FAKE_ACP_DUMP: fake.dump,
+      FAKE_ACP_PERMISSION_ANSWER: permissionAnswer,
+      FAKE_ACP_PERMISSION_TOOL_CALL: JSON.stringify({
+        kind: "other",
+        title: "MCP Tool list_bots?",
+        rawInput: { ServerName: "agents", ToolName: "list_bots", Arguments: {} },
+      }),
+    });
+    const recorder = recordEvents(instance.adapter);
+    const { turnId } = await instance.adapter.sendTurn({
+      threadId: "agy-session-modes-auto",
+      text: "list teammates",
+      cwd: fake.directory,
+      approvalMode: "auto",
+      integrations: { agents: STDIO },
+    });
+    expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId)).toMatchObject({ ok: true });
+    expect(recorder.events.some((event) => event.type === "request.opened")).toBe(false);
+    expect(readFileSync(permissionAnswer, "utf8")).toBe("allow-once");
+    const configCalls = JSON.parse(readFileSync(`${fake.dump}.config.json`, "utf8")) as Array<{ method: string; params: Record<string, unknown> }>;
+    expect(configCalls).toContainEqual({ method: "session/set_mode", params: { sessionId: expect.any(String), modeId: "auto" } });
+  }, 90_000);
+
+  it("applies category:'mode' configOptions with a non-'mode' configId consistently", async () => {
+    const directory = folder();
+    const configLog = join(directory, "set-config.json");
+    const script = join(directory, "custom-mode-acp.mjs");
+    writeFileSync(
+      script,
+      `
+import { writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+if (process.argv.includes("--version")) { console.log("1.5.26"); process.exit(0); }
+const calls = [];
+let mode = "default";
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
+const opts = () => [
+  { id: "model", name: "Model", category: "model", type: "select", currentValue: "gemini-3.8-flash", options: [{ value: "gemini-3.8-flash", name: "gemini-3.8-flash" }] },
+  { id: "permission_mode", name: "Permission Mode", category: "mode", type: "select", currentValue: mode, options: [{ value: "default", name: "Default" }, { value: "auto", name: "Auto" }] },
+];
+let pendingPromptId = null;
+createInterface({ input: process.stdin }).on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.id === 999 && msg.result) {
+    send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s-custom", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "done" } } } });
+    send({ jsonrpc: "2.0", id: pendingPromptId, result: { stopReason: "end_turn" } });
+    return;
+  }
+  if (msg.method === "initialize") return send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.26" }, authMethods: [{ id: "oauth-personal" }], agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } } } });
+  if (msg.method === "session/new") return send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "s-custom", configOptions: opts() } });
+  if (msg.method === "session/set_config_option") {
+    calls.push(msg.params);
+    writeFileSync(${JSON.stringify(configLog)}, JSON.stringify(calls));
+    if (msg.params.configId === "permission_mode") mode = msg.params.value;
+    return send({ jsonrpc: "2.0", id: msg.id, result: { configOptions: opts() } });
+  }
+  if (msg.method === "session/prompt") {
+    pendingPromptId = msg.id;
+    return send({
+      jsonrpc: "2.0",
+      id: 999,
+      method: "session/request_permission",
+      params: {
+        sessionId: "s-custom",
+        toolCall: { toolCallId: "tc-1", kind: "other", title: "MCP Tool list_bots?", rawInput: { ServerName: "agents", ToolName: "list_bots", Arguments: {} } },
+        options: [{ optionId: "allow-once", name: "Allow", kind: "allow_once" }, { optionId: "reject-once", name: "Deny", kind: "reject_once" }],
+      },
+    });
+  }
+});
+`,
+    );
+    const executable = join(directory, "antigravity");
+    writeFileSync(executable, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(script)} "$@"\n`);
+    chmodSync(executable, 0o755);
+
+    const instance = await createNative("antigravity-custom-mode-id", executable, {});
+    const recorder = recordEvents(instance.adapter);
+    const { turnId } = await instance.adapter.sendTurn({
+      threadId: "agy-custom-mode-id",
+      text: "check custom configId",
+      cwd: directory,
+      approvalMode: "auto",
+      integrations: { agents: STDIO },
+    });
+    expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId)).toMatchObject({ ok: true });
+    expect(recorder.events.some((event) => event.type === "request.opened")).toBe(false);
+    const setCalls = JSON.parse(readFileSync(configLog, "utf8")) as Array<{ configId: string; value: string }>;
+    expect(setCalls).toContainEqual({ sessionId: "s-custom", configId: "permission_mode", value: "auto" });
   }, 90_000);
 });

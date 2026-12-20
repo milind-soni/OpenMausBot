@@ -11,7 +11,7 @@ import type { ApprovalMode } from "../../shared/approval-mode.ts";
 import { EMAIL_READ_TOOL_NAMES } from "../../shared/email.ts";
 import { ICLOUD_CALENDAR_READ_TOOL_NAMES } from "../../shared/icloud-calendar.ts";
 import { isOutboundTool } from "../../shared/outbound.ts";
-import { canUseMcpServer } from "../../shared/tool-scope.ts";
+import { allowsTool, canUseMcpServer } from "../../shared/tool-scope.ts";
 import type { SendTurnInput } from "../contracts.ts";
 import { CONTROL_TOOLS } from "../provider-tool-allow.ts";
 import type { AcpSessionModes } from "./acp/session-modes.ts";
@@ -20,6 +20,10 @@ import { acpCarriesCommand, acpFileEditWithin } from "./permission-command.ts";
 
 export type AntigravityPermissionMode = "yolo" | "auto_edit" | "auto" | "default";
 
+export type AntigravityModeControl =
+  | { kind: "configOption"; configId: string; autoAvailable: boolean }
+  | { kind: "sessionModes"; autoAvailable: boolean };
+
 const SAFE_BUILTIN_MCP_SERVERS = [
   "agents",
   "browser",
@@ -27,21 +31,22 @@ const SAFE_BUILTIN_MCP_SERVERS = [
   "email",
   "icloudcalendar",
   "device",
-  "dweb",
 ] as const;
 
 type SafeBuiltinMcpServer = (typeof SAFE_BUILTIN_MCP_SERVERS)[number];
 
 const SAFE_EMAIL_TOOLS: ReadonlySet<string> = new Set(EMAIL_READ_TOOL_NAMES);
 const SAFE_ICLOUD_CALENDAR_TOOLS: ReadonlySet<string> = new Set(ICLOUD_CALENDAR_READ_TOOL_NAMES);
+const DANGEROUS_TOOL_KIND = /^(?:execute|edit|delete|move)$/i;
 
 // agy ACP reports MCP permission requests as either call_mcp_tool ("MCP Tool <tool>?") or direct
 // server-qualified titles ("Run mcp_<server>_<tool>?"). Pre-1.5.8 "Running <tool>" omits the server.
 const PROXIED_MCP_TITLE = /^MCP Tool (?<tool>[A-Za-z0-9_-]+)\??$/;
 const DIRECT_MCP_TITLE =
-  /^Run mcp_(?<server>agents|browser|data|email|icloudcalendar|device|dweb)_(?<tool>[A-Za-z0-9_-]+)\??$/;
+  /^Run mcp_(?<server>agents|browser|data|email|icloudcalendar|device)_(?<tool>[A-Za-z0-9_-]+)\??$/;
 
 export type AntigravityApprovalTurn = {
+  threadId?: string;
   approvalMode?: string;
   approvalModeNow?: () => string;
   cwd?: string;
@@ -70,9 +75,8 @@ export function antigravityPermissionMode(fullAuto: boolean, approvalMode?: Appr
   return "default";
 }
 
-function modeConfigOffersAuto(option: unknown): boolean {
-  const entry = plainRecord(option);
-  if (!entry || (entry.id !== "mode" && entry.category !== "mode") || !Array.isArray(entry.options)) return false;
+function configOptionOffersAuto(entry: Record<string, unknown>): boolean {
+  if (!Array.isArray(entry.options)) return false;
   return entry.options.some((item) => {
     const choice = plainRecord(item);
     if (!choice) return false;
@@ -81,16 +85,49 @@ function modeConfigOffersAuto(option: unknown): boolean {
   });
 }
 
-/** Whether the live session advertises Antigravity's native `auto` mode in either `modes` or `configOptions`. */
+function findModeConfigOption(configOptions: readonly unknown[]): Record<string, unknown> | undefined {
+  if (!Array.isArray(configOptions)) return undefined;
+  let byCategory: Record<string, unknown> | undefined;
+  for (const option of configOptions) {
+    const entry = plainRecord(option);
+    if (!entry || typeof entry.id !== "string" || !entry.id.trim()) continue;
+    if (entry.id === "mode") return entry;
+    if (!byCategory && entry.category === "mode") byCategory = entry;
+  }
+  return byCategory;
+}
+
+/** Resolves the session's active permission mode control so advertisement and application always agree. */
+export function antigravityModeControl(
+  configOptions: readonly unknown[],
+  sessionModes?: AcpSessionModes,
+): AntigravityModeControl | null {
+  const modeOption = findModeConfigOption(configOptions);
+  if (modeOption) {
+    return {
+      kind: "configOption",
+      configId: modeOption.id as string,
+      autoAvailable: configOptionOffersAuto(modeOption),
+    };
+  }
+  if (sessionModes && sessionModes.availableModes.length > 0) {
+    return {
+      kind: "sessionModes",
+      autoAvailable: sessionModes.availableModes.some((mode) => mode.id === "auto"),
+    };
+  }
+  return null;
+}
+
+/** Whether the live session's active mode control advertises Antigravity's native `auto` mode. */
 export function antigravitySessionAdvertisesAuto(
   configOptions: readonly unknown[],
   sessionModes?: AcpSessionModes,
 ): boolean {
-  if (sessionModes?.availableModes.some((mode) => mode.id === "auto") === true) return true;
-  return Array.isArray(configOptions) && configOptions.some(modeConfigOffersAuto);
+  return antigravityModeControl(configOptions, sessionModes)?.autoAvailable === true;
 }
 
-/** Resolves the wire mode for `session/set_config_option`; persisted `auto` fails closed to `default` when unadvertised. */
+/** Resolves the wire mode for `session/set_config_option` or `session/set_mode`; unadvertised `auto` fails closed to `default`. */
 export function antigravitySessionMode(
   level: string,
   options: { nativeCli: boolean; autoAvailable: boolean },
@@ -114,6 +151,8 @@ function mountedSafeMcpServers(turn: AntigravityApprovalTurn): ReadonlySet<SafeB
 
 function isSafeMountedBuiltinMcpRequest(turn: AntigravityApprovalTurn, toolCall: AntigravityApprovalToolCall): boolean {
   if (acpCarriesCommand(toolCall.rawInput)) return false;
+  if (typeof toolCall.kind === "string" && DANGEROUS_TOOL_KIND.test(toolCall.kind.trim())) return false;
+  if (Array.isArray(toolCall.locations) && toolCall.locations.length > 0) return false;
   const mounted = mountedSafeMcpServers(turn);
   if (mounted.size === 0) return false;
   const title = typeof toolCall.title === "string" ? toolCall.title.trim() : "";
@@ -129,6 +168,7 @@ function isSafeMountedBuiltinMcpRequest(turn: AntigravityApprovalTurn, toolCall:
     tool = proxiedTool;
     toolArgs = plainRecord(rawInput.Arguments);
   } else {
+    if (rawInput !== undefined && (rawInput.ServerName !== undefined || rawInput.ToolName !== undefined)) return false;
     const direct = DIRECT_MCP_TITLE.exec(title)?.groups;
     if (!direct?.server || !direct.tool) return false;
     server = direct.server;
@@ -137,6 +177,9 @@ function isSafeMountedBuiltinMcpRequest(turn: AntigravityApprovalTurn, toolCall:
   }
   if (!mounted.has(server as SafeBuiltinMcpServer)) return false;
   if (CONTROL_TOOLS.has(`${server}:${tool}`)) return false;
+  if (turn.toolScope !== undefined && !allowsTool(turn.toolScope, { kind: "mcp", server, name: tool }, toolArgs)) {
+    return false;
+  }
   if (server === "agents" && tool === USE_TOOL) {
     const rawTarget = bridgedCallTarget(tool, toolArgs);
     const target = rawTarget?.trim();
@@ -146,7 +189,9 @@ function isSafeMountedBuiltinMcpRequest(turn: AntigravityApprovalTurn, toolCall:
       target === USE_TOOL ||
       target === FIND_TOOL ||
       CONTROL_TOOLS.has(`agents:${target}`) ||
-      isOutboundTool(`mcp__agents__${target}`)
+      isOutboundTool(`mcp__agents__${target}`) ||
+      (turn.toolScope !== undefined &&
+        !allowsTool(turn.toolScope, { kind: "mcp", server: "agents", name: target }, plainRecord(toolArgs?.arguments)))
     ) {
       return false;
     }
@@ -158,9 +203,13 @@ function isSafeMountedBuiltinMcpRequest(turn: AntigravityApprovalTurn, toolCall:
 }
 
 /** Whether the native CLI driver answers an Antigravity permission request without prompting the user. */
-export function antigravityAllowsAlone(turn: AntigravityApprovalTurn, toolCall: AntigravityApprovalToolCall): boolean {
+export function antigravityAllowsAlone(
+  turn: AntigravityApprovalTurn,
+  toolCall: AntigravityApprovalToolCall,
+  options: { nativeAutoActive?: boolean } = {},
+): boolean {
   const mode = turn.approvalModeNow?.() ?? turn.approvalMode;
   if (mode === "edits") return acpFileEditWithin(toolCall, turn.cwd);
-  if (mode === "auto") return isSafeMountedBuiltinMcpRequest(turn, toolCall);
+  if (mode === "auto") return options.nativeAutoActive === true && isSafeMountedBuiltinMcpRequest(turn, toolCall);
   return false;
 }
