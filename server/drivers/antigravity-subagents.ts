@@ -174,6 +174,10 @@ export function formatAntigravitySwarmToolPresentation(
   rawInput: unknown,
 ): { kind: "other" | "think"; title: string } {
   const input = isRecord(rawInput) ? rawInput : undefined;
+  const bound = (kind: "other" | "think", title: string): { kind: "other" | "think"; title: string } => ({
+    kind,
+    title: redactSecretsInText(title).slice(0, MAX_TITLE_CHARS),
+  });
   switch (tool) {
     case "swarm": {
       const name = cleanHandle(input?.name);
@@ -183,63 +187,53 @@ export function formatAntigravitySwarmToolPresentation(
           const n = typeof input?.n === "number" && Number.isFinite(input.n) ? Math.trunc(input.n) : 0;
           const count = Math.min(Math.max(tasks, n), MAX_SWARM_ADD_LAUNCHES);
           if (count > 1 && name.length > 0) {
-            return { kind: "other", title: `Add ${count} swarm workers (@${name}-1..${count})`.slice(0, MAX_TITLE_CHARS) };
+            return bound("other", `Add ${count} swarm workers (@${name}-1..${count})`);
           }
-          if (count > 1) return { kind: "other", title: `Add ${count} swarm workers` };
-          return { kind: "other", title: (name.length > 0 ? `Add swarm worker @${name}` : "Add swarm worker").slice(0, MAX_TITLE_CHARS) };
+          if (count > 1) return bound("other", `Add ${count} swarm workers`);
+          return bound("other", name.length > 0 ? `Add swarm worker @${name}` : "Add swarm worker");
         }
         case "kill":
-          return { kind: "other", title: (name.length > 0 ? `Stop swarm worker @${name}` : "Stop swarm worker").slice(0, MAX_TITLE_CHARS) };
+          return bound("other", name.length > 0 ? `Stop swarm worker @${name}` : "Stop swarm worker");
         case "status":
-          return { kind: "other", title: "Check swarm status" };
+          return bound("other", "Check swarm status");
         case "models":
-          return { kind: "other", title: "List swarm models" };
+          return bound("other", "List swarm models");
         case "model": {
           const model = typeof input?.model === "string" ? input.model.trim() : "";
-          if (name.length > 0 && model.length > 0) {
-            return { kind: "other", title: `Switch @${name} model to ${model}`.slice(0, MAX_TITLE_CHARS) };
-          }
-          if (name.length > 0) return { kind: "other", title: `Switch swarm model for @${name}`.slice(0, MAX_TITLE_CHARS) };
-          if (model.length > 0) return { kind: "other", title: `Switch swarm model to ${model}`.slice(0, MAX_TITLE_CHARS) };
-          return { kind: "other", title: "Switch swarm model" };
+          if (name.length > 0 && model.length > 0) return bound("other", `Switch @${name} model to ${model}`);
+          if (name.length > 0) return bound("other", `Switch swarm model for @${name}`);
+          if (model.length > 0) return bound("other", `Switch swarm model to ${model}`);
+          return bound("other", "Switch swarm model");
         }
         case "title": {
           const title = typeof input?.title === "string" ? input.title.trim() : "";
-          return { kind: "other", title: (title.length > 0 ? `Set swarm title "${title}"` : "Set swarm title").slice(0, MAX_TITLE_CHARS) };
+          return bound("other", title.length > 0 ? `Set swarm title "${title}"` : "Set swarm title");
         }
         case "channel": {
           const op = typeof input?.op === "string" ? input.op.trim() : "";
           const channel = cleanChannel(input?.channel);
-          if (op.length > 0 && channel.length > 0) {
-            return { kind: "other", title: `Swarm channel ${op} #${channel}`.slice(0, MAX_TITLE_CHARS) };
-          }
-          return { kind: "other", title: (op.length > 0 ? `Swarm channel ${op}` : "Manage swarm channels").slice(0, MAX_TITLE_CHARS) };
+          if (op.length > 0 && channel.length > 0) return bound("other", `Swarm channel ${op} #${channel}`);
+          return bound("other", op.length > 0 ? `Swarm channel ${op}` : "Manage swarm channels");
         }
         case "join": {
           const swarm = typeof input?.swarm === "string" ? input.swarm.trim() : "";
-          return { kind: "other", title: (swarm.length > 0 ? `Join swarm ${swarm}` : "Join swarm").slice(0, MAX_TITLE_CHARS) };
+          return bound("other", swarm.length > 0 ? `Join swarm ${swarm}` : "Join swarm");
         }
         default:
-          return { kind: "other", title: "Run swarm" };
+          return bound("other", "Run swarm");
       }
     }
     case "post_message": {
       const channel = cleanChannel(input?.channel);
-      return {
-        kind: "other",
-        title: (channel.length > 0 && channel !== "main" ? `Post to #${channel}` : "Post to swarm board").slice(0, MAX_TITLE_CHARS),
-      };
+      return bound("other", channel.length > 0 && channel !== "main" ? `Post to #${channel}` : "Post to swarm board");
     }
     case "read_board": {
-      if (input?.status === true) return { kind: "other", title: "Read swarm status" };
+      if (input?.status === true) return bound("other", "Read swarm status");
       const channel = cleanChannel(input?.channel);
-      return {
-        kind: "other",
-        title: (channel.length > 0 && channel !== "main" && channel !== "*" ? `Read #${channel}` : "Read swarm board").slice(0, MAX_TITLE_CHARS),
-      };
+      return bound("other", channel.length > 0 && channel !== "main" && channel !== "*" ? `Read #${channel}` : "Read swarm board");
     }
     case "swarm_wait":
-      return { kind: "think", title: "Wait for swarm board" };
+      return bound("think", "Wait for swarm board");
   }
 }
 
@@ -509,7 +503,7 @@ export function createAntigravitySubagentTracker(
     if (update.sessionUpdate === "tool_call_content_chunk") {
       const chunk = extractChunkText(update);
       if (!chunk) return;
-      const next = (agent.liveText + redactSecretsInText(chunk)).slice(-MAX_LIVE_TEXT);
+      const next = redactSecretsInText(agent.liveText + chunk).slice(-MAX_LIVE_TEXT);
       agent.liveText = next;
       emit({ type: "subagent.updated", agentId: agent.agentId, liveText: next });
       return;
@@ -525,9 +519,7 @@ export function createAntigravitySubagentTracker(
         : previousName ?? (isStart ? "tool" : undefined);
     if (resolvedName) agent.toolNames.set(childToolCallId, resolvedName);
 
-    const output = update.rawOutput !== undefined || update.content !== undefined
-      ? toolDetailPreview(update.rawOutput ?? update.content)
-      : undefined;
+    const output = toolDetailPreview(update.rawOutput) ?? toolDetailPreview(update.content);
     const status = update.status;
     const ok = status === "completed" ? true : status === "failed" ? false : undefined;
 
@@ -623,8 +615,11 @@ export function createAntigravitySubagentTracker(
     });
   };
 
-  const bindLaunchOutput = (group: LaunchGroup, merged: MergedParentCall): void => {
-    const bindings = extractAntigravityChildSessionBindings(merged.rawOutput, merged.content);
+  const bindLaunchOutput = (group: LaunchGroup, merged: MergedParentCall, sessionId: string | null): void => {
+    const rootKey = sessionId?.trim().toLowerCase();
+    const bindings = extractAntigravityChildSessionBindings(merged.rawOutput, merged.content).filter(
+      (binding) => !rootKey || binding.conversationId.toLowerCase() !== rootKey,
+    );
     const topModel = extractOutputModel(merged.rawOutput);
 
     for (const [index, binding] of bindings.entries()) {
@@ -653,19 +648,21 @@ export function createAntigravitySubagentTracker(
     }
   };
 
-  const mergeParentCall = (update: Record<string, any>): MergedParentCall | undefined => {
+  const mergeParentCall = (update: Record<string, any>, rawParams?: Record<string, unknown>): MergedParentCall | undefined => {
     if (typeof update.toolCallId !== "string" || !update.toolCallId) return undefined;
     const prev = calls.get(update.toolCallId);
+    const nextTitle = typeof update.title === "string" && update.title.trim().length > 0 ? update.title : undefined;
+    const nextMeta = update._meta !== undefined ? update._meta : rawParams?._meta;
     const merged: MergedParentCall = {
       toolCallId: update.toolCallId,
       kind: update.kind ?? prev?.kind,
-      title: update.title ?? prev?.title,
+      title: nextTitle ?? prev?.title,
       status: update.status ?? prev?.status,
       rawInput: update.rawInput !== undefined ? update.rawInput : prev?.rawInput,
       rawOutput: update.rawOutput !== undefined ? update.rawOutput : prev?.rawOutput,
       content: update.content !== undefined ? update.content : prev?.content,
       locations: update.locations !== undefined ? update.locations : prev?.locations,
-      _meta: update._meta !== undefined ? update._meta : prev?._meta,
+      _meta: nextMeta !== undefined ? nextMeta : prev?._meta,
       swarmFormatted: prev?.swarmFormatted,
     };
     calls.set(update.toolCallId, merged);
@@ -707,15 +704,16 @@ export function createAntigravitySubagentTracker(
       }
 
       if (updateType !== "tool_call" && updateType !== "tool_call_update") return update;
-      const merged = mergeParentCall(update);
+      const merged = mergeParentCall(update, meta.rawParams);
       if (!merged) return update;
 
       const swarm = identifyAntigravitySwarmToolCall(merged, meta.rawParams);
       let outgoing = update;
       if (swarm && !swarm.mcp) {
+        const updateTitle = typeof update.title === "string" && update.title.trim().length > 0 ? update.title : undefined;
         const shouldRewrite =
           merged.swarmFormatted === true ||
-          isSwarmFallbackTitle(update.title, swarm.tool) ||
+          (updateTitle !== undefined && isSwarmFallbackTitle(updateTitle, swarm.tool)) ||
           isSwarmFallbackTitle(merged.title, swarm.tool);
         if (shouldRewrite) {
           const presentation = formatAntigravitySwarmToolPresentation(swarm.tool, swarm.action, merged.rawInput);
@@ -772,10 +770,10 @@ export function createAntigravitySubagentTracker(
           agent.launchStatus = status;
         }
       }
-      bindLaunchOutput(group, merged);
+      bindLaunchOutput(group, merged, sessionId);
 
       if (status === "failed") {
-        const errorOutput = toolDetailPreview(merged.rawOutput ?? merged.content);
+        const errorOutput = toolDetailPreview(merged.rawOutput) ?? toolDetailPreview(merged.content);
         for (const agent of group.agents) finishAgent(agent, "failed", errorOutput);
       } else if (status === "completed") {
         flushPendingToUnmapped(true);

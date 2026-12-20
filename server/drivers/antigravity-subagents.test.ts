@@ -148,6 +148,13 @@ describe("antigravity subagent and swarm classification", () => {
     expect(formatAntigravitySwarmToolPresentation("read_board", undefined, { channel: "#ops" })).toEqual({ kind: "other", title: "Read #ops" });
     expect(formatAntigravitySwarmToolPresentation("read_board", undefined, { channel: "*" })).toEqual({ kind: "other", title: "Read swarm board" });
     expect(formatAntigravitySwarmToolPresentation("swarm_wait", undefined, {})).toEqual({ kind: "think", title: "Wait for swarm board" });
+
+    // Redacts secrets in swarm tool inputs before slicing to MAX_TITLE_CHARS.
+    const secret = "ghp_1234567890abcdefghijklmnopqrstuvwxyz1234";
+    const padded = `${"x".repeat(210)} ${secret}`;
+    const formatted = formatAntigravitySwarmToolPresentation("swarm", "title", { title: padded });
+    expect(formatted.title).not.toContain("ghp_1234567890");
+    expect(formatted.title.length).toBeLessThanOrEqual(240);
   });
 
   it("extracts child session bindings from objects, worker lists, JSON strings, and labeled text", () => {
@@ -480,5 +487,164 @@ describe("createAntigravitySubagentTracker", () => {
         },
       ],
     });
+  });
+
+  it("preserves custom non-fallback swarm titles when follow-up updates omit title or send empty title", () => {
+    const events: AcpTurnObserverEvent[] = [];
+    const observer = createAntigravitySubagentTracker((event) => events.push(event), () => ROOT_SESSION);
+    const meta = { sessionId: ROOT_SESSION };
+
+    const started = observer.onUpdate!({
+      sessionUpdate: "tool_call",
+      toolCallId: "swarm-custom",
+      kind: "other",
+      title: "Custom Swarm Launch Title",
+      status: "in_progress",
+      _meta: { antigravity: { swarm: { tool: "swarm", action: "add" } } },
+      rawInput: { action: "add", name: "alpha", brief: "Audit" },
+    }, meta);
+    expect(started?.title).toBe("Custom Swarm Launch Title");
+
+    const updatedOmitted = observer.onUpdate!({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "swarm-custom",
+      status: "in_progress",
+    }, meta);
+    expect(updatedOmitted?.title).toBeUndefined();
+
+    const updatedEmpty = observer.onUpdate!({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "swarm-custom",
+      title: "   ",
+      status: "completed",
+    }, meta);
+    expect(updatedEmpty?.title).toBe("   ");
+    expect(events.filter((event) => event.type === "subagent.started")).toHaveLength(1);
+  });
+
+  it("excludes root sessionId from bindLaunchOutput so only real child session IDs bind", () => {
+    const events: AcpTurnObserverEvent[] = [];
+    const observer = createAntigravitySubagentTracker((event) => events.push(event), () => ROOT_SESSION);
+    const meta = { sessionId: ROOT_SESSION };
+
+    observer.onUpdate!({
+      sessionUpdate: "tool_call",
+      toolCallId: "swarm-root-filter",
+      kind: "other",
+      title: "Running swarm",
+      status: "in_progress",
+      rawInput: { action: "add", name: "alpha", brief: "Work" },
+    }, meta);
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "swarm-root-filter",
+      status: "completed",
+      rawOutput: {
+        sessionId: ROOT_SESSION,
+        workers: [{ conversation_id: CHILD_A, name: "alpha" }],
+      },
+    }, meta);
+
+    // Forwarded child update for CHILD_A must route to swarm-root-filter (not fail due to ROOT_SESSION binding).
+    expect(observer.onUpdate!({
+      sessionUpdate: "tool_call",
+      toolCallId: `${CHILD_A}:step-1`,
+      title: "Check files",
+      status: "completed",
+    }, meta)).toBeNull();
+    expect(events.some((event) =>
+      event.type === "subagent.updated"
+      && event.agentId === "swarm-root-filter"
+      && event.entries?.some((entry) => entry.kind === "tool" && entry.itemId === "step-1"),
+    )).toBe(true);
+  });
+
+  it("preserves envelope rawParams._meta and ignores empty follow-up titles when merging parent calls", () => {
+    const events: AcpTurnObserverEvent[] = [];
+    const observer = createAntigravitySubagentTracker((event) => events.push(event), () => ROOT_SESSION);
+
+    // Envelope-level is_mcp_tool_call on tool_call must stay remembered on follow-up tool_call_update without _meta.
+    observer.onUpdate!({
+      sessionUpdate: "tool_call",
+      toolCallId: "mcp-env-1",
+      kind: "other",
+      title: "Running invoke_subagent",
+      status: "pending",
+    }, { sessionId: ROOT_SESSION, rawParams: { _meta: { is_mcp_tool_call: true } } });
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "mcp-env-1",
+      status: "completed",
+      rawInput: { Role: "MCP", Prompt: "Not native" },
+    }, { sessionId: ROOT_SESSION });
+    expect(events).toHaveLength(0);
+
+    // Empty string update.title must not clobber Running invoke_subagent on failure/completion.
+    observer.onUpdate!({
+      sessionUpdate: "tool_call",
+      toolCallId: "inv-empty-title",
+      kind: "other",
+      title: "Running invoke_subagent",
+      status: "in_progress",
+      rawInput: { Role: "Worker", Prompt: "Run check" },
+    }, { sessionId: ROOT_SESSION });
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "inv-empty-title",
+      title: "",
+      status: "failed",
+      rawOutput: {},
+      content: [{ type: "content", content: { type: "text", text: "Launch denied by policy" } }],
+    }, { sessionId: ROOT_SESSION });
+    expect(events.at(-1)).toMatchObject({
+      type: "subagent.completed",
+      agentId: "inv-empty-title",
+      status: "failed",
+    });
+    expect(JSON.stringify(events.at(-1))).toContain("Launch denied by policy");
+  });
+
+  it("redacts secrets split across consecutive child liveText chunks and falls back to content when rawOutput is empty", () => {
+    const events: AcpTurnObserverEvent[] = [];
+    const observer = createAntigravitySubagentTracker((event) => events.push(event), () => ROOT_SESSION);
+    const meta = { sessionId: ROOT_SESSION };
+
+    observer.onUpdate!({
+      sessionUpdate: "tool_call",
+      toolCallId: "inv-chunks",
+      kind: "other",
+      title: "Running invoke_subagent",
+      status: "completed",
+      rawInput: { Role: "Chunker", Prompt: "Stream output" },
+      rawOutput: { conversationId: CHILD_A },
+    }, meta);
+
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_A}:c1`,
+      content: { type: "text", text: "token=ghp_1234567890" },
+    }, meta);
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_A}:c1`,
+      content: { type: "text", text: "abcdefghijklmnopqrstuvwxyz1234" },
+    }, meta);
+    const liveEvent = events.at(-1);
+    expect(liveEvent).toMatchObject({ type: "subagent.updated", agentId: "inv-chunks" });
+    expect(JSON.stringify(liveEvent)).not.toContain("ghp_1234567890abcdefghijklmnopqrstuvwxyz1234");
+
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_update",
+      toolCallId: `${CHILD_A}:c1`,
+      status: "completed",
+      rawOutput: "",
+      content: [{ type: "text", text: "fallback child output" }],
+    }, meta);
+    expect(events.at(-1)).toMatchObject({
+      type: "subagent.updated",
+      agentId: "inv-chunks",
+      liveText: "",
+    });
+    expect(JSON.stringify(events.at(-1))).toContain("fallback child output");
   });
 });
