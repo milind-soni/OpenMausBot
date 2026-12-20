@@ -42,6 +42,8 @@ export interface DirectSendInput {
   apps?: string[];
   /** The sender is the team's Owner or an Admin, so a typed stop may end someone else's run. */
   admin?: boolean;
+  /** RBAC role of the paired session that initiated this message (resolved live via RoleStore). */
+  sessionRole?: string;
 }
 
 export type DirectSendReceipt =

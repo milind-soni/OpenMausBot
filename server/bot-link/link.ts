@@ -26,7 +26,8 @@
 // turns at their level, and a grant is read when each turn starts. Turning the link off on the computer ends all of it.
 import type { CoordinateBotsCall, Coordinator, CoordinatorHost, HandoffView, HostTurnResult } from "../coordinator.ts";
 import type { PassedFile } from "../host/handoff-files.ts";
-import { withTargetsHere, type CoordinateResult, type PeerDeliveryReceipt } from "../peer-delivery.ts";
+import { foldName, withTargetsHere, type CoordinateResult, type PeerDeliveryReceipt } from "../peer-delivery.ts";
+import { isIdStart } from "../peer-roster.ts";
 import type { Level } from "../runtime/types.ts";
 import { redactSecretsInText } from "../redact.ts";
 import { receiveFrames } from "./ack-batch.ts"; import { bothPlaces } from "./both-places.ts";
@@ -130,8 +131,16 @@ export interface BotLinkDeps {
   paused?(bot: LocalBot): boolean;
   /** What is kept from crossing because someone but the person started it (owner-lineage.ts). Absent: nothing is. */
   lineage?: Pick<OwnerLineage, "recorded">;
+  /** Optional RBAC peer allowlist check for `(fromBotId, targetId, threadId, sessionRole)`. */
+  peerAllowed?(fromBotId: string, targetId: string, threadId?: string, sessionRole?: string): boolean;
   /** A place was linked, or linked again. */
   linked?(peer: string): void;
+}
+
+export interface LinkPeerAsker {
+  botId: string;
+  threadId?: string;
+  peerAllowed?(fromBotId: string, targetId: string, threadId?: string, sessionRole?: string): boolean;
 }
 
 export interface CoordinateContext {
@@ -145,6 +154,8 @@ export interface CoordinateContext {
   problem?: string;
   /** Security: why this conversation's work is not sent to another place (owner-lineage.ts `turn`), or null. */
   notOwners?: string | null;
+  /** Optional RBAC peer allowlist check for `(fromBotId, targetId, threadId, sessionRole)`. */
+  peerAllowed?(fromBotId: string, targetId: string, threadId?: string, sessionRole?: string): boolean;
   handed(nodeId: string): void;
 }
 
@@ -562,13 +573,60 @@ export function createBotLink(deps: BotLinkDeps) {
     return { botId: linkedId(remote.peer, remote.bot.id), botName: remote.bot.name, outcome, detail: detail.slice(0, 400), ...more };
   }
 
+  const allowsPeer = (
+    fromBotId: string,
+    targetId: string,
+    threadId?: string,
+    extra?: (fromBotId: string, targetId: string, threadId?: string, sessionRole?: string) => boolean,
+    sessionRole?: string,
+  ): boolean =>
+    (deps.peerAllowed ? deps.peerAllowed(fromBotId, targetId, threadId, sessionRole) : true)
+    && (extra ? extra(fromBotId, targetId, threadId, sessionRole) : true);
+
   /** coordinate_bots for targets that live in another place; the rest go on as they always did (`local`). */
   async function coordinate(call: CoordinateBotsCall, context: CoordinateContext, local: (call: CoordinateBotsCall) => Promise<CoordinateResult>): Promise<CoordinateResult> {
     if (!state || context.external) return local(call);
+    const hasPeerFilter = Boolean(deps.peerAllowed || context.peerAllowed);
+    const isAllowed = (targetId: string) => allowsPeer(context.sender.id, targetId, context.address.threadId, context.peerAllowed);
     const byName = deps.bots().filter((bot) => !movedAway(bot) && !bot.hidden);
-    for (const raw of call.botIds) { const shared = bothPlaces({ raw, here: byName, peers: state.peers, placeName }) ?? sharedName(raw); if (shared) return { status: 403, body: { error: shared } }; }
+    const allowedHere = hasPeerFilter ? byName.filter((bot) => bot.id === context.sender.id || isAllowed(bot.id)) : byName;
+    const allowedPeers = hasPeerFilter
+      ? Object.fromEntries(Object.entries(state.peers).map(([peer, known]) => [
+        peer,
+        { ...known, bots: known.bots.filter((bot) => isAllowed(linkedId(peer, bot.id))) },
+      ]))
+      : state.peers;
+    const matchesAllowedLocal = (raw: string): boolean => {
+      const wanted = raw.trim();
+      const lower = wanted.toLowerCase();
+      const named = foldName(wanted);
+      return allowedHere.some((bot) =>
+        bot.id.toLowerCase() === lower
+        || (isIdStart(wanted) && bot.id.toLowerCase().startsWith(lower))
+        || (Boolean(named) && foldName(bot.name) === named));
+    };
+    const sharedNameFor = (raw: string): string | null => {
+      if (!hasPeerFilter) return sharedName(raw);
+      const matches = candidates(raw).filter((remote) => !remote.bot.paused && isAllowed(linkedId(remote.peer, remote.bot.id)));
+      if (matches.length < 2) return null;
+      const listed = matches.slice(0, 12).map((remote) => `${remote.bot.name} on ${placeName(remote.peer)} (id ${linkedId(remote.peer, remote.bot.id)})`).join("; ");
+      return `${matches.length} bots of the person's other places are named "${raw.trim().slice(0, 120)}", so nothing was sent: ${listed}${matches.length > 12 ? `; and ${matches.length - 12} more` : ""}. Send it again with the id of the one you mean.`;
+    };
+    const resolveFor = (raw: string): Remote | undefined => {
+      if (!hasPeerFilter) return resolve(raw);
+      if (matchesAllowedLocal(raw)) return undefined;
+      const all = candidates(raw);
+      if (all.length === 0) return undefined;
+      const permitted = all.filter((remote) => isAllowed(linkedId(remote.peer, remote.bot.id)));
+      if (permitted.length > 0) {
+        const awake = permitted.length > 1 ? permitted.filter((remote) => !remote.bot.paused) : permitted;
+        return awake.length === 1 ? awake[0] : undefined;
+      }
+      return all[0];
+    };
+    for (const raw of call.botIds) { const shared = bothPlaces({ raw, here: allowedHere, peers: allowedPeers, placeName }) ?? sharedNameFor(raw); if (shared) return { status: 403, body: { error: shared } }; }
     const away = new Map<string, Remote>();
-    for (const raw of call.botIds) { const remote = resolve(raw); if (remote) away.set(raw, remote); }
+    for (const raw of call.botIds) { const remote = resolveFor(raw); if (remote) away.set(raw, remote); }
     if (away.size === 0) return local(call);
     const here = call.botIds.filter((raw) => !away.has(raw));
     const receipts: PeerDeliveryReceipt[] = [];
@@ -579,6 +637,12 @@ export function createBotLink(deps: BotLinkDeps) {
     const rootId = (context.parentId ? coordinator.node(context.parentId)?.rootId : undefined) ?? context.generation;
     for (const remote of targets) {
       const place = placeName(remote.peer), linked = linkedId(remote.peer, remote.bot.id);
+      if (!isAllowed(linked)) {
+        const denied = "That teammate is not reachable in this role.";
+        refused.push(denied);
+        receipts.push({ botId: linked, outcome: "failed", detail: denied });
+        continue;
+      }
       const unsupported = unsupportedHere(call, context, place) ?? context.notOwners ?? staysHere(rootId, remote.peer);
       if (unsupported) { refused.push(unsupported); receipts.push(receipt(remote, "failed", unsupported)); continue; }
       const threadId = `${linked}:${call.thread === "new" ? `${context.generation}:${receipts.length}` : context.address.threadId}`;
@@ -654,6 +718,9 @@ export function createBotLink(deps: BotLinkDeps) {
           : `The link to the person's other place was turned off while ${nameOf(node.botId)} worked on this, so its result will not come back.`;
         const left = deps.rooms?.problem(node);
         if (left) return left;
+        if (parent && deps.peerAllowed && !deps.peerAllowed(parent.botId, node.botId, parent.threadId, parent.sessionRole ?? node.sessionRole)) {
+          return "That teammate is not reachable in this role.";
+        }
         if (!remoteOf(node.botId)) return "That bot's place is no longer linked, or the bot is no longer there.";
         const peer = peerOf(node);
         return isOnline(peer) ? undefined : givenUp(node, peer);
@@ -750,11 +817,24 @@ export function createBotLink(deps: BotLinkDeps) {
       : (() => { const ended = [...new Set(readEnded().map((one) => one.origin))]; return { on: false as const, ...(ended.length ? { ended } : {}) }; })()),
     /** Every bot of every linked place, with its address here. `kind`: what that place is, as this place recorded it when
      * the link was made. */
-    linked: () => Object.entries(state?.peers ?? {}).flatMap(([peer, known]) => known.bots.map((bot) => ({ id: linkedId(peer, bot.id), peer, place: known.place, kind: kindOf(peer), online: isOnline(peer), bot }))),
-    reachableElsewhere: table.reachableElsewhere,
+    linked: (asker?: LinkPeerAsker) => Object.entries(state?.peers ?? {}).flatMap(([peer, known]) => known.bots
+      .filter((bot) => !asker || allowsPeer(asker.botId, linkedId(peer, bot.id), asker.threadId, asker.peerAllowed))
+      .map((bot) => ({ id: linkedId(peer, bot.id), peer, place: known.place, kind: kindOf(peer), online: isOnline(peer), bot }))),
+    reachableElsewhere: (asker?: LinkPeerAsker) => {
+      if (!asker || (!deps.peerAllowed && !asker.peerAllowed)) return table.reachableElsewhere();
+      if (!state) return "";
+      const far = Object.entries(state.peers).flatMap(([peer, known]) => known.bots
+        .filter((bot) => !bot.paused && allowsPeer(asker.botId, linkedId(peer, bot.id), asker.threadId, asker.peerAllowed))
+        .map((bot) => ({ peer, bot })));
+      if (!far.length) return "";
+      const places = [...new Set(far.map(({ peer }) => placeName(peer)))].join(", ");
+      const listed = far.slice(0, 12).map(({ peer, bot }) => `${bot.name} on ${placeName(peer)} (id ${linkedId(peer, bot.id)})`).join(", ");
+      return `Through the link to ${places} you can also reach: ${listed}${far.length > 12 ? `, and ${far.length - 12} more` : ""}.`;
+    },
     /** On a computer: the Cloud was woken for work a person waits on as often as an hour allows; it is woken again by itself in `ms`. */
     wakeLater(peer: string, ms: number): void { if (ms > 0) wakeLater.set(peer, now() + ms); else wakeLater.delete(peer); },
-    agents: table.agents,
+    agents: (asker?: LinkPeerAsker) => table.agents()
+      .filter((one) => !asker || allowsPeer(asker.botId, one.id, asker.threadId, asker.peerAllowed)),
     /** This place asks another from now on: it keeps that place's address, its sign-in there and the account that was for.
      * A Cloud is the first link where this place has none or asks in it already; every other place is a link of its own.
      * The same place at the same address keeps its bots and work. Answers why not, or null. */

@@ -133,6 +133,8 @@ export interface RoutineRequestCardData {
   threadId: string;
   createdAt: number;
   operation: RoutineRequestOperation;
+  /** RBAC role active when this confirmation card was proposed, if restricted. */
+  proposedByRole?: string;
   /** Written after a successful confirmation. */
   appliedAt?: number;
   resultId?: string;

@@ -1,3 +1,7 @@
+import { mkdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+
+import { writeFileAtomic } from "./atomic.ts";
 import { conversationLanguage, serverLine } from "./server-lines.ts";
 import { waitNoticeText } from "./wait-notice-text.ts";
 import { redactParams } from "../shared/redact.ts";
@@ -5,7 +9,7 @@ import type { Notification } from "../shared/notification.ts";
 import { buildNotification } from "./notify.ts";
 import type { RoutineManager, RoutineRun } from "./routines.ts";
 import type { BotRecord, Store } from "./store.ts";
-import type { WaitManager, WaitManagerOptions, WaitSetBy } from "./waits.ts";
+import type { WaitManager, WaitManagerOptions, WaitRecord, WaitSetBy } from "./waits.ts";
 
 export interface WaitHostDeps {
   store: Pick<Store, "appendMessage" | "patchMessage" | "patchTask" | "messagesFor" | "bot">;
@@ -18,7 +22,13 @@ export interface WaitHostDeps {
   enqueueEvent?(automationId: string, event: unknown, botId: string): void;
   cloudHome: boolean;
   now?: () => number;
+  /** Optional directory for persisting wait-level sessionRole metadata across restarts. */
+  dataDir?: string;
+  /** Optional resolver for the active RBAC role of the turn/thread setting a wait. */
+  sessionRoleFor?(botId: string, threadId: string): string | undefined;
 }
+
+export type WaitRecordWithRole = WaitRecord & { sessionRole?: string };
 
 /** The chat a wait's follow-up run works in: the one it was asked in, never on a Cloud home or in a room. */
 export function waitRunChat(
@@ -128,10 +138,59 @@ export function cancelWaitFromCard(
   return false;
 }
 
-export function createWaitHost(deps: WaitHostDeps): Pick<WaitManagerOptions, "sourceAlive" | "botBusy" | "post" | "followUp" | "showCard" | "settleCard"> {
+const WAIT_ROLES_FILE = "wait-roles.json";
+
+function loadWaitRoles(file: string | null): Map<string, string> {
+  const roles = new Map<string, string>();
+  if (!file) return roles;
+  try {
+    const parsed = JSON.parse(readFileSync(file, "utf8")) as { version?: unknown; roles?: unknown };
+    if (parsed && typeof parsed === "object" && parsed.roles && typeof parsed.roles === "object" && !Array.isArray(parsed.roles)) {
+      for (const [id, role] of Object.entries(parsed.roles as Record<string, unknown>)) {
+        if (typeof id === "string" && id && typeof role === "string" && role.trim()) {
+          roles.set(id, role.trim());
+        }
+      }
+    }
+  } catch {
+    // Missing or unreadable sidecar starts empty.
+  }
+  return roles;
+}
+
+const cleanRole = (value: unknown): string | undefined =>
+  typeof value === "string" && value.trim() ? value.trim() : undefined;
+
+export function createWaitHost(deps: WaitHostDeps): Pick<WaitManagerOptions, "sourceAlive" | "botBusy" | "post" | "followUp" | "showCard" | "settleCard"> & {
+  recordSessionRole(waitId: string, sessionRole: string | undefined): void;
+  sessionRoleOf(waitId: string): string | undefined;
+} {
   const { store } = deps;
   const now = deps.now ?? Date.now;
+  const rolesFile = deps.dataDir && deps.dataDir !== ":memory:" ? join(deps.dataDir, WAIT_ROLES_FILE) : null;
+  const waitRoles = loadWaitRoles(rolesFile);
+
+  const saveWaitRoles = () => {
+    if (!rolesFile) return;
+    try {
+      mkdirSync(dirname(rolesFile), { recursive: true });
+      writeFileAtomic(rolesFile, JSON.stringify({ version: 1, roles: Object.fromEntries(waitRoles) }), { mode: 0o600 });
+    } catch {
+      // Best-effort persistence for optional sidecar.
+    }
+  };
+
+  const recordSessionRole = (waitId: string, sessionRole: string | undefined) => {
+    const role = cleanRole(sessionRole);
+    if (!role) return;
+    if (waitRoles.get(waitId) === role) return;
+    waitRoles.set(waitId, role);
+    saveWaitRoles();
+  };
+
   return {
+    recordSessionRole,
+    sessionRoleOf: (waitId) => waitRoles.get(waitId),
     sourceAlive: (botId, threadId) => store.bot(botId) !== null && deps.directChat(botId, threadId),
     botBusy: (botId) => {
       const bot = store.bot(botId);
@@ -150,11 +209,12 @@ export function createWaitHost(deps: WaitHostDeps): Pick<WaitManagerOptions, "so
       if (notice.status === "fired") deps.notify(buildNotification("wait", bot, wait.threadId, notice.text, { avatarUrl: bot.avatarUrl }));
       return true;
     },
-    followUp(wait) {
+    followUp(wait: WaitRecordWithRole) {
       if (wait.automationId) {
         if (!deps.enqueueEvent) throw new Error("Event automations are unavailable");
         return deps.enqueueEvent(wait.automationId, { id: `wait:${wait.id}`, type: "wait.fired", data: { waitId: wait.id, label: wait.label, condition: { ...wait.condition }, result: wait.ending?.text ?? null } }, wait.botId);
       }
+      const sessionRole = cleanRole(wait.sessionRole) ?? waitRoles.get(wait.id) ?? cleanRole(deps.sessionRoleFor?.(wait.botId, wait.threadId));
       deps.enqueue({
         webhookId: `wait:${wait.id}`,
         webhookName: wait.label,
@@ -167,12 +227,15 @@ export function createWaitHost(deps: WaitHostDeps): Pick<WaitManagerOptions, "so
         ...(wait.setBy ? { waitSetBy: wait.setBy } : {}),
         ...(wait.lends ? { waitLends: true } : {}),
         ...(deps.cloudHome ? {} : { resultsThreadId: wait.threadId }),
+        ...(sessionRole ? { sessionRole } : {}),
       });
     },
-    showCard(wait) {
+    showCard(wait: WaitRecordWithRole) {
       const bot = store.bot(wait.botId);
       if (!bot) return undefined;
       const action = wait.followUp ?? serverLine(conversationLanguage(wait.threadId), "server.routines.card.savedAction");
+      const sessionRole = cleanRole(wait.sessionRole) ?? cleanRole(deps.sessionRoleFor?.(wait.botId, wait.threadId));
+      if (sessionRole) recordSessionRole(wait.id, sessionRole);
       const message = store.appendMessage(wait.threadId, {
         role: "bot",
         kind: "options",
@@ -191,6 +254,7 @@ export function createWaitHost(deps: WaitHostDeps): Pick<WaitManagerOptions, "so
       return message.id;
     },
     settleCard(wait, how) {
+      if (waitRoles.delete(wait.id)) saveWaitRoles();
       if (wait.cardMessageId) settleWaitCard(store, wait.threadId, wait.cardMessageId, how);
     },
   };

@@ -205,7 +205,7 @@ function replacePage(
   return store.patchMessage(threadId, existing.id, { text: pageFallback(made.title, page), app: payload });
 }
 
-export type McpAppAccess = (row: Message & { app: AppPayload }, threadId: string) => { can: AppCan; blocked?: AppDocument["blocked"] };
+export type McpAppAccess = (row: Message & { app: AppPayload }, threadId: string, sessionRole?: string) => { can: AppCan; blocked?: AppDocument["blocked"] };
 
 const MCP_READ_ONLY: McpAppAccess = (row) => ({
   can: { serverTools: false, serverResources: false, message: true, openLinks: true, modelContext: true },
@@ -229,6 +229,8 @@ export function appDocument(args: {
   /** An earlier version of a bot's page; the current one when omitted. */
   rev?: number;
   mcpAccess?: McpAppAccess;
+  /** RBAC role of the viewer's session, if any. */
+  sessionRole?: string;
   /** Where a folder page's files load from: the web origin the client reaches this app at, and the files route. */
   files?: { origin: string; folder(target: { threadId: string; messageId: string; doc: string }): string };
 }): AppDocument | null {
@@ -248,7 +250,7 @@ export function appDocument(args: {
       ...(stored.data?.uses?.length ? { uses: stored.data.uses } : {}), ...(stored.data?.connectors?.length ? { connectors: stored.data.connectors } : {}) });
   }
   if (!stored.data?.tool) return null;
-  const access: ReturnType<McpAppAccess> = room ? { can: ROOM_CAN } : (args.mcpAccess ?? MCP_READ_ONLY)(row, args.threadId);
+  const access: ReturnType<McpAppAccess> = room ? { can: ROOM_CAN } : (args.mcpAccess ?? MCP_READ_ONLY)(row, args.threadId, args.sessionRole);
   return mcpAppDocument({
     messageId: row.id, rev, html: stored.html,
     network: { connect: stored.data.network?.connect ?? [], resources: stored.data.network?.resources ?? [] },
@@ -481,7 +483,7 @@ export interface ChatApps {
   }): AgentCardResult | Promise<AgentCardResult>;
   /** `origin`: the web origin the client reaches this app at, which a folder page's files load from. `viewer`: who asked,
    * whose own token those files load with. */
-  appDocument(threadId: string, messageId: string, rev?: number, origin?: string, viewer?: PageFilesViewer): AppDocument | null;
+  appDocument(threadId: string, messageId: string, rev?: number, origin?: string, viewer?: PageFilesViewer, sessionRole?: string): AppDocument | null;
   publishablePage(threadId: string, messageId: string, rev?: number): PublishablePage;
   showPublishedPage(args: { threadId: string; card: PublishedPage; bundle: PageBundle; bot: { id: string; name: string; color: MausColor } }): string | null;
   /** The folder pages' files route, ahead of the sign-in gate: true when the request was its own. */
@@ -768,8 +770,9 @@ export function createChatApps(deps: {
       const result = createAppCard({ ...args, store: deps.store, docs });
       return result instanceof Promise ? result.then((done) => watchIfLive(args.threadId, done)) : watchIfLive(args.threadId, result);
     },
-    appDocument: (threadId, messageId, rev, origin, viewer) => appDocument({ store: deps.store, docs, threadId, messageId, ...(rev !== undefined ? { rev } : {}),
+    appDocument: (threadId, messageId, rev, origin, viewer, sessionRole) => appDocument({ store: deps.store, docs, threadId, messageId, ...(rev !== undefined ? { rev } : {}),
       ...(apps.mcpAccess ? { mcpAccess: apps.mcpAccess } : {}),
+      ...(sessionRole !== undefined ? { sessionRole } : {}),
       ...(origin ? { files: { origin, folder: (target) => files.folder(target, { key: viewer?.key ?? "", allowed: () => stillShown(target) && (viewer?.allowed() ?? true) }) } } : {}) }),
     publishablePage: (threadId, messageId, rev) => publishablePage({ store: deps.store, docs, threadId, messageId, ...(rev !== undefined ? { rev } : {}) }),
     showPublishedPage: (args) => showPublishedPage({ ...args, store: deps.store, docs }),

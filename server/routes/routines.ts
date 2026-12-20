@@ -2,6 +2,7 @@ import type { IncomingMessage } from "node:http";
 import { routineForViewer, routineRunVisible, routineVisible, type VisibleSet } from "../bot-visibility.ts";
 import { standInAmong } from "../host/stand-in-guard.ts";
 import type { RequestAuth } from "../request-auth.ts";
+import { isRestrictedRole, narrowRole } from "../roles.ts";
 import { routineModelRefusal, type RoutineModelChecks } from "../routine-input.ts";
 import { routineLendRefusal } from "../routine-lending.ts";
 import { simulateAutomation } from "../simulate-automation.ts";
@@ -56,6 +57,7 @@ export function createRoutineRoutes(deps: RoutineRouteDeps): RouteHandler {
   return async ({ req, res, url, path, method, auth, json, readBody }: RouteContext) => {
     const visible = deps.visibleFor(auth);
     const routines = deps.routines();
+    const callerRole = auth.kind === "session" ? auth.session?.role : undefined;
     if (path === "/api/routines" && method === "GET") {
       return json(res, 200, {
         routines: routines.listRoutines().filter((routine) => routineVisible(routine, visible)).map((routine) => routineForViewer(routine, visible)),
@@ -82,7 +84,12 @@ export function createRoutineRoutes(deps: RoutineRouteDeps): RouteHandler {
       const refused = routineBodyRefusal(body);
       if (refused) return json(res, refused.status, { error: refused.error });
       const writer = auth.kind === "session" ? deps.actorKey(auth) : deps.cloudNobodyKey;
-      const routine = deps.withRoutineWriter(writer, () => routines.create(deps.teamRoutines.justMe(auth, body) as never));
+      const createOptions = isRestrictedRole(callerRole) ? { createdByRole: callerRole } : undefined;
+      const routine = deps.withRoutineWriter(writer, () =>
+        createOptions
+          ? routines.create(deps.teamRoutines.justMe(auth, body) as never, undefined, createOptions)
+          : routines.create(deps.teamRoutines.justMe(auth, body) as never),
+      );
       if (deps.cloudRoutineAuthors && deps.cloudOwnerSession(auth)) deps.cloudRoutineAuthors.record(routine.id, routine);
       deps.cloudRoutineAuthors?.wrote(routine.id, writer);
       if (deps.ownerOrAdmin(auth)) deps.phonesRoutineAuthors?.record(routine.id, routine);
@@ -103,7 +110,14 @@ export function createRoutineRoutes(deps: RoutineRouteDeps): RouteHandler {
     }
     let routineMatch = path.match(/^\/api\/routines\/([\w-]+)\/run$/);
     if (routineMatch && method === "POST") {
-      const run = routines.runNow(routineMatch[1]!);
+      const id = routineMatch[1]!;
+      const existing = routines.listRoutines().find((candidate) => candidate.id === id);
+      if (!existing || !routineVisible(existing, visible)) return json(res, 404, { error: "no such routine" });
+      const narrowed = narrowRole(existing.createdByRole, callerRole);
+      if (!narrowed.ok) return json(res, 403, { error: narrowed.error });
+      const run = narrowed.role !== undefined
+        ? routines.runNow(id, { overrideRole: narrowed.role })
+        : routines.runNow(id);
       if (run && (deps.cloudHome ? deps.cloudOwnerSession(auth) : deps.ownerOrAdmin(auth))) deps.recordOwnerStartedRun(run.id);
       return run ? json(res, 201, { run }) : json(res, 404, { error: "no such routine" });
     }
@@ -111,10 +125,15 @@ export function createRoutineRoutes(deps: RoutineRouteDeps): RouteHandler {
     if (routineMatch && method === "PATCH") {
       const id = routineMatch[1]!;
       const body = await readBody(req as IncomingMessage);
-      const refused = routineBodyRefusal(body, routines.listRoutines().find((candidate) => candidate.id === id));
+      const existing = routines.listRoutines().find((candidate) => candidate.id === id);
+      if (!existing || !routineVisible(existing, visible)) return json(res, 404, { error: "no such routine" });
+      if (isRestrictedRole(callerRole) && (!existing.createdByRole || existing.createdByRole !== callerRole)) {
+        return json(res, 403, { error: "Cannot modify a routine owned by another role." });
+      }
+      const refused = routineBodyRefusal(body, existing);
       if (refused) return json(res, refused.status, { error: refused.error });
       const authors = deps.cloudRoutineAuthors ?? deps.phonesRoutineAuthors;
-      const before = authors ? routines.listRoutines().find((candidate) => candidate.id === id) : undefined;
+      const before = authors ? existing : undefined;
       const wasOwners = Boolean(before && authors?.authored(before.id, before));
       const previous = deps.cloudRoutineAuthors?.writer(id);
       const ownerWriterOnly = deps.cloudOwnerKey !== null && previous === deps.cloudOwnerKey && !deps.cloudRoutineAuthors?.recorded(id);
@@ -124,7 +143,11 @@ export function createRoutineRoutes(deps: RoutineRouteDeps): RouteHandler {
         : previous === deps.cloudOutsideKey && !(body && typeof body === "object" && "prompt" in body) ? previous
         : auth.kind === "session" && (!deps.cloudOwnerSession(auth) || (deps.cloudTeam && previous === deps.cloudOutsideKey)) ? deps.actorKey(auth)
           : previous && !deps.cloudOwnerPerson(previous) ? previous : deps.cloudNobodyKey;
-      const routine = deps.withRoutineWriter(writer, () => routines.update(id, deps.teamRoutines.justMe(auth, body, id) as never));
+      const routine = deps.withRoutineWriter(writer, () =>
+        isRestrictedRole(callerRole)
+          ? routines.update(id, deps.teamRoutines.justMe(auth, body, id) as never, undefined, { createdByRole: callerRole })
+          : routines.update(id, deps.teamRoutines.justMe(auth, body, id) as never),
+      );
       if (routine) deps.phonesRoutineEdited(auth, routine, wasOwners || Boolean(body && typeof body === "object" && "prompt" in body));
       if (routine && deps.cloudRoutineAuthors) {
         if (!deps.cloudOwnerSession(auth)) deps.cloudRoutineAuthors.forget(routine.id);
@@ -135,18 +158,37 @@ export function createRoutineRoutes(deps: RoutineRouteDeps): RouteHandler {
     }
     if (routineMatch && method === "DELETE") {
       const id = routineMatch[1]!;
+      const existing = routines.listRoutines().find((candidate) => candidate.id === id);
+      if (!existing || !routineVisible(existing, visible)) return json(res, 404, { error: "no such routine" });
+      if (isRestrictedRole(callerRole) && (!existing.createdByRole || existing.createdByRole !== callerRole)) {
+        return json(res, 403, { error: "Cannot delete a routine owned by another role." });
+      }
       const removed = routines.remove(id);
       if (removed) (deps.cloudRoutineAuthors ?? deps.phonesRoutineAuthors)?.remove(id);
       return removed ? json(res, 200, { ok: true }) : json(res, 404, { error: "no such routine" });
     }
     if (path === "/api/routine-runs/seen-all" && method === "POST") {
-      return json(res, 200, { runs: routines.markAllSeen((run) => routineVisible(run, visible)) });
+      return json(res, 200, { runs: routines.markAllSeen((run) => routineRunVisible(run, visible)) });
     }
     const runMatch = path.match(/^\/api\/routine-runs\/([\w-]+)\/(cancel|seen)$/);
     if (runMatch && method === "POST") {
+      const runId = runMatch[1]!;
+      if (!visible.everything || isRestrictedRole(callerRole)) {
+        const targetRun = routines.listRuns().find((candidate) => candidate.id === runId);
+        if (!targetRun || !routineRunVisible(targetRun, visible)) {
+          return json(res, 404, { error: "no such active run" });
+        }
+        if (runMatch[2] === "cancel" && isRestrictedRole(callerRole)) {
+          const owner = routines.listRoutines().find((candidate) => candidate.id === targetRun.routineId);
+          const ownerRole = owner?.createdByRole ?? targetRun.sessionRole;
+          if (!ownerRole || ownerRole !== callerRole) {
+            return json(res, 403, { error: "Cannot cancel a routine run owned by another role." });
+          }
+        }
+      }
       const run = runMatch[2] === "cancel"
-        ? await routines.cancelRun(runMatch[1]!)
-        : routines.markSeen(runMatch[1]!);
+        ? await routines.cancelRun(runId)
+        : routines.markSeen(runId);
       return run ? json(res, 200, { run }) : json(res, 404, { error: "no such active run" });
     }
     return PASS;

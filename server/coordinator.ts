@@ -1,3 +1,7 @@
+import { mkdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+
+import { writeFileAtomic } from "./atomic.ts";
 import { RuntimeCoordinator } from "./runtime-coordinator.ts";
 import type { WorkOrigin } from "./peer-provenance.ts";
 import type { LegacyThreadResolver } from "./runtime/import-legacy.ts";
@@ -80,6 +84,8 @@ export interface HandoffView {
   cards?: string[];
   continuation?: { note: string; handoffPath?: string; count: number };
   goalRunId?: string;
+  /** RBAC role of the session that started this turn or its root handoff chain. */
+  sessionRole?: string;
 }
 
 export interface BeginTurnRequest {
@@ -90,6 +96,8 @@ export interface BeginTurnRequest {
   opener?: HandoffOpener;
   origin?: WorkOrigin;
   goalRunId?: string;
+  /** RBAC role of the session that started this turn. */
+  sessionRole?: string;
 }
 
 /** `cap` continues the same node in place (a step cap, a seat it could not get); `cards` parks it on the person. */
@@ -127,6 +135,8 @@ export interface HandoffOptions {
   doneWhen?: string;
   /** The target is a new thread of the requester's own bot (start_thread with report_back). */
   ownThread?: boolean;
+  /** RBAC role carried on this handoff node; defaults to parent's or root's persisted sessionRole. */
+  sessionRole?: string;
 }
 
 export type RoomAddress = Pick<HandoffView, "groupId" | "threadId" | "botId">;
@@ -305,6 +315,180 @@ export const sameTurnReturns = (reply: Reply | undefined): string =>
   : reply === "poll" ? "read its result with assignment_status"
   : "its result returns to this conversation and resumes you";
 
+const COORDINATOR_ROLES_FILE = "coordinator-roles.json";
+const ROLE_PRUNE_INTERVAL_MS = 60 * 60_000;
+
+function loadCoordinatorRoles(file: string | null): Map<string, string> {
+  const roles = new Map<string, string>();
+  if (!file) return roles;
+  try {
+    const parsed = JSON.parse(readFileSync(file, "utf8")) as { version?: unknown; roles?: unknown };
+    if (parsed && typeof parsed === "object" && parsed.roles && typeof parsed.roles === "object" && !Array.isArray(parsed.roles)) {
+      for (const [id, role] of Object.entries(parsed.roles as Record<string, unknown>)) {
+        if (typeof id === "string" && id && typeof role === "string" && role.trim()) {
+          roles.set(id, role.trim());
+        }
+      }
+    }
+  } catch {
+    // Missing or unreadable sidecar starts empty.
+  }
+  return roles;
+}
+
 export function createCoordinator(options: CoordinatorOptions): Coordinator {
-  return new RuntimeCoordinator(options);
+  const rolesFile = options.dataDir === ":memory:" ? null : join(options.dataDir, COORDINATOR_ROLES_FILE);
+  const roles = loadCoordinatorRoles(rolesFile);
+  const now = options.now ?? Date.now;
+  const log = options.log ?? ((line: string) => console.error("coordinator:", line));
+  let lastPrunedAt = 0;
+
+  const persistRoles = () => {
+    if (!rolesFile) return;
+    try {
+      mkdirSync(dirname(rolesFile), { recursive: true });
+      writeFileAtomic(rolesFile, JSON.stringify({ version: 1, roles: Object.fromEntries(roles) }), { mode: 0o600 });
+    } catch (error) {
+      log(`could not persist coordinator roles: ${String(error)}`);
+    }
+  };
+
+  const roleFor = (node: Pick<HandoffView, "id" | "parentId" | "rootId">): string | undefined =>
+    roles.get(node.id)
+    ?? (node.parentId ? roles.get(node.parentId) : undefined)
+    ?? roles.get(node.rootId);
+
+  const attachRole = (node: HandoffView): HandoffView => {
+    const role = node.sessionRole ?? roleFor(node);
+    return role ? { ...node, sessionRole: role } : node;
+  };
+  const attachRoleOpt = (node: HandoffView | undefined): HandoffView | undefined => (node ? attachRole(node) : undefined);
+
+  const host = options.host;
+  const wrappedHost: CoordinatorHost = {
+    validate: (node, parent) => host.validate(attachRole(node), attachRoleOpt(parent)),
+    busy: (node) => host.busy(attachRole(node)),
+    ...(host.holdReason ? { holdReason: (node) => host.holdReason!(attachRole(node)) } : {}),
+    run: (node, resumed, signal, composed) => host.run(attachRole(node), resumed, signal, composed),
+    report: (child, parent) => host.report(attachRole(child), attachRoleOpt(parent)),
+    changed: (groupIds, directThreadIds) => host.changed(groupIds, directThreadIds),
+    names: (node, parent) => host.names(attachRole(node), attachRoleOpt(parent)),
+    park: (node, question, restored) => host.park(attachRole(node), question, restored),
+    ...(host.answersDelegates ? { answersDelegates: (node, requester, level, question) => host.answersDelegates!(attachRole(node), attachRole(requester), level, question) } : {}),
+    ...(host.remind ? { remind: (node, closesAt) => host.remind!(attachRole(node), closesAt) } : {}),
+    ...(host.usageLimited ? { usageLimited: (node, child, limit) => host.usageLimited!(attachRole(node), attachRole(child), limit) } : {}),
+    levelOf: (target, source) => host.levelOf(target, attachRoleOpt(source)),
+    chiefOf: (address) => host.chiefOf(address),
+    ...(host.outward ? { outward: (node) => host.outward!(attachRole(node)) } : {}),
+    ...(host.away ? { away: (node) => host.away!(attachRole(node)) } : {}),
+    ...(host.shareAnswer ? { shareAnswer: (first, joiner) => host.shareAnswer!(attachRole(first), attachRole(joiner)) } : {}),
+    ...(host.joined ? { joined: (node, first) => host.joined!(attachRole(node), attachRole(first)) } : {}),
+    ...(host.statusReply ? { statusReply: (requesterBotId, prompt, signal) => host.statusReply!(requesterBotId, prompt, signal) } : {}),
+  };
+
+  const inner = new RuntimeCoordinator({ ...options, host: wrappedHost });
+
+  const pruneStaleRoles = () => {
+    let changed = false;
+    for (const id of roles.keys()) {
+      if (!inner.has(id)) {
+        roles.delete(id);
+        changed = true;
+      }
+    }
+    if (changed) persistRoles();
+  };
+
+  return {
+    node: (id) => attachRoleOpt(inner.node(id)),
+    answersTo: (id) => inner.answersTo(id),
+    has: (id) => inner.has(id),
+    all: () => inner.all().map(attachRole),
+    newestRoot: (threadId, ids) => attachRoleOpt(inner.newestRoot(threadId, ids)),
+    inThread: (threadId, filter) => inner.inThread(threadId, filter).map(attachRole),
+    active: () => inner.active().map(attachRole),
+    threadActivity: (threads) => {
+      const activity = inner.threadActivity(threads);
+      const queued = new Map<string, Map<string, HandoffView>>();
+      for (const [threadId, byBot] of activity.queued) {
+        const enriched = new Map<string, HandoffView>();
+        for (const [botId, node] of byBot) enriched.set(botId, attachRole(node));
+        queued.set(threadId, enriched);
+      }
+      return { awaitingAnswer: activity.awaitingAnswer, activeDirect: activity.activeDirect, queued };
+    },
+    children: (id) => inner.children(id).map(attachRole),
+    enqueue: (source, generation, parentId, target, text, opts) => {
+      const explicitRole = opts?.sessionRole?.trim() || undefined;
+      const parentNode = inner.node(parentId ?? generation);
+      const inheritedRole = explicitRole
+        ?? (parentNode ? roleFor(parentNode) : (parentId ? roles.get(parentId) : undefined) ?? roles.get(generation));
+      const result = inner.enqueue(source, generation, parentId, target, text, opts);
+      if (inheritedRole && roles.get(result.node.id) !== inheritedRole) {
+        roles.set(result.node.id, inheritedRole);
+        persistRoles();
+      }
+      return { node: attachRole(result.node), duplicate: result.duplicate };
+    },
+    status: (id) => inner.status(id),
+    job: (threadId, since, botId) => inner.job(threadId, since, botId),
+    requestedFrom: (threadId, since) => inner.requestedFrom(threadId, since),
+    poll: (owner) => {
+      const polled = inner.poll(owner);
+      return { items: polled.items, assignments: polled.assignments.map(attachRole) };
+    },
+    outstandingFor: (threadId) => inner.outstandingFor(threadId).map(attachRole),
+    runningIn: (threadId) => inner.runningIn(threadId).map(attachRole),
+    beginTurn: (req) => {
+      const role = req.sessionRole?.trim() || undefined;
+      const existed = inner.has(req.id);
+      const row = inner.beginTurn(req);
+      if (role && (!existed || !roles.has(row.id))) {
+        roles.set(row.id, role);
+        persistRoles();
+      }
+      return attachRole(row);
+    },
+    endTurn: (id, result) => inner.endTurn(id, result),
+    answerNode: (id, text, by) => inner.answerNode(id, text, by),
+    answeredByBot: (id) => inner.answeredByBot(id),
+    wentToPerson: (id) => inner.wentToPerson(id),
+    recordBotAnswer: (id, botId) => inner.recordBotAnswer(id, botId),
+    answerRoot: (id, text) => inner.answerRoot(id, text),
+    parkedFor: (botId) => inner.parkedFor(botId).map(attachRole),
+    parkedDirect: (threadId) => attachRoleOpt(inner.parkedDirect(threadId)),
+    followCard: (threadId, from, to) => inner.followCard(threadId, from, to),
+    releaseParked: (id, reason) => inner.releaseParked(id, reason),
+    releaseParkedIn: (threadId, reason) => inner.releaseParkedIn(threadId, reason),
+    prune: (before) => {
+      const removed = inner.prune(before);
+      if (removed > 0 || roles.size > 0) pruneStaleRoles();
+      return removed;
+    },
+    sharedRequest: (node) => inner.sharedRequest(node),
+    cancelRoom: (groupId, threadId, reason, status) => inner.cancelRoom(groupId, threadId, reason, status),
+    cancelDirect: (threadId, reason) => inner.cancelDirect(threadId, reason),
+    activeDirect: (threadId, besidesQuestions) => inner.activeDirect(threadId, besidesQuestions),
+    assignerOf: (threadId) => attachRoleOpt(inner.assignerOf(threadId)),
+    outstandingDirect: (threadId) => inner.outstandingDirect(threadId).map(attachRole),
+    awaitingTeammateThreads: () => inner.awaitingTeammateThreads(),
+    liveEdges: () => inner.liveEdges(),
+    stopAwaitingDirect: (threadId, reason) => inner.stopAwaitingDirect(threadId, reason),
+    stopHandoff: (id) => inner.stopHandoff(id),
+    continuesAfterRestart: (threadId) => inner.continuesAfterRestart(threadId),
+    note: (id) => inner.note(id),
+    tick: () => {
+      inner.tick();
+      if (roles.size > 0 && now() - lastPrunedAt >= ROLE_PRUNE_INTERVAL_MS) {
+        lastPrunedAt = now();
+        pruneStaleRoles();
+      }
+    },
+    pace: () => inner.pace(),
+    close: () => inner.close(),
+    progress: (threadId) => inner.progress(threadId),
+    held: (threadId, why) => inner.held(threadId, why),
+    answer: (threadId, text) => inner.answer(threadId, text),
+    awaitingAnswer: (threadId) => inner.awaitingAnswer(threadId),
+  };
 }

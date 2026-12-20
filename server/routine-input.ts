@@ -13,7 +13,56 @@ import { parseMentionPicks } from "../shared/room-mentions.ts";
 import type { RoutineScript } from "../shared/routines.ts";
 import type { ModelSelection } from "../shared/wire.ts";
 import type { Routine, RoutineInput } from "./routines.ts";
+import type { RoutineRequestCommitFor } from "./routine-request-receipt.ts";
 import { userErrorThrown } from "./user-errors.ts";
+
+export interface RoutineCreateOptions {
+  /** Server-set RBAC role of the creating session; never populated from client JSON. */
+  createdByRole?: string;
+}
+
+export interface RoutineUpdateOptions {
+  /** Server-set RBAC role update (null clears it, undefined preserves existing). */
+  createdByRole?: string | null;
+}
+
+export interface RoutineRunNowOptions {
+  /** Optional caller RBAC role; narrowed with `routine.createdByRole` when both are present. */
+  overrideRole?: string;
+}
+
+export const cleanRoutineRole = (role: unknown): string | undefined =>
+  typeof role === "string" && role.trim() ? role.trim() : undefined;
+
+/** Effective role for a routine run: narrows rather than widening when both override and creator roles are present. */
+export function resolveRoutineRole(overrideRole: unknown, createdByRole: unknown): string | undefined {
+  const override = cleanRoutineRole(overrideRole);
+  const creator = cleanRoutineRole(createdByRole);
+  if (!override) return creator;
+  if (!creator) return override;
+  if (override === "admin" && creator !== "admin") return creator;
+  if (creator === "admin" && override !== "admin") return override;
+  return override;
+}
+
+/** Applies an explicit server-side `createdByRole` update onto a routine record. */
+export function applyRoutineRoleUpdate(routine: Pick<Routine, "createdByRole">, options?: RoutineUpdateOptions): void {
+  if (!options || !Object.hasOwn(options, "createdByRole")) return;
+  const nextRole = cleanRoutineRole(options.createdByRole);
+  if (nextRole) routine.createdByRole = nextRole;
+  else delete routine.createdByRole;
+}
+
+/** Normalizes the overloaded `(requestOrOptions, options)` parameters of `RoutineManager.runNow`. */
+export function parseRunNowArgs(
+  requestOrOptions?: RoutineRequestCommitFor<"run_now"> | RoutineRunNowOptions,
+  options?: RoutineRunNowOptions,
+): { request?: RoutineRequestCommitFor<"run_now">; overrideRole?: string } {
+  const isRequest = Boolean(requestOrOptions && "action" in requestOrOptions && "requestId" in requestOrOptions);
+  const request = isRequest ? requestOrOptions as RoutineRequestCommitFor<"run_now"> : undefined;
+  const opts = isRequest || requestOrOptions === undefined ? options : requestOrOptions as RoutineRunNowOptions;
+  return { request, overrideRole: cleanRoutineRole(opts?.overrideRole) };
+}
 
 type Refusal = { status: number; error: string };
 
@@ -91,8 +140,9 @@ export function turnOnOneConversation(routines: Routine[]): number {
 
 /** `kept`: the script an update leaves as it is, kept exactly as saved and approved: never read again from its code, so
  * a rename or a pause neither approves code edited on disk nor fails on a script that can't be read. `creating`: a left-out
- * sameConversation takes the default; an edit's never does, as a routine saved without it may be one the person turned off. */
-export function sanitizeInput(input: RoutineInput, after: number, kept?: RoutineScript, creating = false): Omit<Routine, "id" | "createdAt" | "updatedAt" | "nextRunAt"> {
+ * sameConversation takes the default; an edit's never does, as a routine saved without it may be one the person turned off.
+ * Security: `createdByRole` is never read from untrusted `RoutineInput`; it is set only via server-side options on RoutineManager. */
+export function sanitizeInput(input: RoutineInput, after: number, kept?: RoutineScript, creating = false): Omit<Routine, "id" | "createdAt" | "updatedAt" | "nextRunAt" | "createdByRole"> {
   const name = String(input.name ?? "").trim().slice(0, 80);
   const prompt = String(input.prompt ?? "").trim().slice(0, 20_000);
   const botId = String(input.botId ?? "").trim();

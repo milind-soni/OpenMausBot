@@ -1,7 +1,8 @@
 import { mkdtempSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { runPair, type CliOptions } from "./cli.ts";
+import { parseArgs, runPair, type CliOptions } from "./cli.ts";
+import { formatSessions, pairingBlock, relayPairingBlock } from "./cli-pairing.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 
 const mocks = vi.hoisted(() => ({
@@ -208,5 +209,88 @@ describe("pair --ttl", () => {
     const posted = fetchMock.mock.calls.find(([, init]) => init?.method === "POST");
     expect(JSON.parse(String(posted![1]!.body))).toEqual({ ttlMs: 86_400_000 });
     expect(printed()).toMatch(/until tomorrow /);
+  });
+});
+
+describe("RBAC role CLI parsing and formatting", () => {
+  it.each(["", "INVALID", "__proto__", "constructor", "prototype"])(
+    "parseArgs rejects invalid or reserved --role %j",
+    (badRole) => {
+      const parsed = parseArgs(["pair", "--role", badRole]);
+      expect(parsed).toEqual({ error: expect.stringContaining("--role") });
+    },
+  );
+
+  it.each([
+    ["--chat-only"],
+    ["--client"],
+    ["--phone"],
+    ["--phone", "android"],
+  ])("parseArgs rejects --role admin combined with %s", (...flags) => {
+    const parsed = parseArgs(["pair", "--role", "admin", ...flags]);
+    expect(parsed).toEqual({ error: expect.stringContaining("--role admin") });
+  });
+
+  it("parseArgs accepts valid --role names", () => {
+    expect(parseArgs(["pair", "--role", "shop"])).toMatchObject({ command: "pair", role: "shop" });
+    expect(parseArgs(["pair", "--role", "admin"])).toMatchObject({ command: "pair", role: "admin" });
+  });
+
+  it("pairingBlock and relayPairingBlock include role in rendered output when provided", () => {
+    const now = 1_700_000_000_000;
+    const expiresAt = now + 300_000;
+
+    const withRole = pairingBlock({
+      code,
+      expiresAt,
+      chatOnly: true,
+      link: `${advertisedOrigin}/pair#code=${code}`,
+      role: "shop",
+      prefix: "openmausbot",
+      now,
+    });
+    expect(withRole).toContain("chat and approvals · role: shop");
+
+    const withoutRole = pairingBlock({
+      code,
+      expiresAt,
+      chatOnly: true,
+      link: `${advertisedOrigin}/pair#code=${code}`,
+      prefix: "openmausbot",
+      now,
+    });
+    expect(withoutRole).not.toContain("role:");
+
+    const relayBody = {
+      inviteUrl: "openmausbot://pair?relay=1&e2e=abc",
+      expiresAt,
+      relay: { grant: "ok", relay: "connected", phones: 1, maxPhones: 5 },
+    };
+    const relayExplicitRole = relayPairingBlock(relayBody, true, "openmausbot", now, "shop");
+    expect(relayExplicitRole).toContain("chat and approvals · role: shop");
+
+    const relayBodyRole = relayPairingBlock({ ...relayBody, role: "support" }, true, "openmausbot", now);
+    expect(relayBodyRole).toContain("chat and approvals · role: support");
+
+    const relayNoRole = relayPairingBlock(relayBody, true, "openmausbot", now);
+    expect(relayNoRole).not.toBeNull();
+    expect(relayNoRole).not.toContain("role:");
+  });
+
+  it("formatSessions shows (<role>) in the scope column for role-scoped sessions and leaves unscoped sessions unchanged", () => {
+    const now = 1_700_000_000_000;
+    const expiresAt = now + 86_400_000;
+    const output = formatSessions([
+      { id: "s1", label: "Kiosk", scopes: ["client"], role: "shop", lastSeenAt: now, expiresAt },
+      { id: "s2", label: "Admin Tab", scopes: ["admin", "client"], role: "admin", lastSeenAt: now, expiresAt },
+      { id: "s3", label: "Phone", scopes: ["client"], lastSeenAt: now, expiresAt },
+      { id: "s4", label: "Laptop", scopes: ["admin", "client"], lastSeenAt: now, expiresAt },
+    ], now);
+    const lines = output.split("\n");
+    const rowFor = (id: string) => lines.find((line) => line.startsWith(`${id} `)) ?? "";
+    expect(rowFor("s1")).toContain("client (shop)");
+    expect(rowFor("s2")).toContain("admin (admin)");
+    expect(rowFor("s3")).toMatch(/Phone\s+client\s+just now/);
+    expect(rowFor("s4")).toMatch(/Laptop\s+admin\s+just now/);
   });
 });

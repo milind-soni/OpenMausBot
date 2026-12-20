@@ -272,7 +272,7 @@ export function resolveTeammate<T extends RosterMember>(
   const byId = botById(bots.filter(bot => !wider?.hides(bot)), wanted);
   if (byId === "ambiguous") return { error: `More than one bot's id starts with "${shown}", so nothing was sent — call list_bots and copy the exact id from the result` };
   if (byId) return { id: byId.id, byName: false };
-  const reachable = reachablePeers(bots, from, wider?.reaches);
+  const reachable = reachablePeers(bots, from, wider?.reaches).filter((bot) => !wider?.hides(bot));
   const matches = reachable.filter(bot => fold(bot.name) === name);
   if (matches.length === 1) return { id: matches[0]!.id, byName: true };
   if (matches.length > 1) {

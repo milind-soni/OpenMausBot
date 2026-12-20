@@ -18,16 +18,20 @@ import type { McpProbeResult } from "../mcp-probe.ts";
 import { publicMcpUrl, type HostLookup } from "../mcp-public-url.ts";
 import { isRemoteMcpServer, parseMcpServerMutation, parseStoredMcpServer, type StoredMcpServer, type StoredRemoteMcpServer, type StoredStdioMcpServer } from "../mcp-registry.ts";
 import { serverLine, type ServerLineKey } from "../server-lines.ts";
+import { isRestrictedRole } from "../roles.ts";
 import type { BotRecord } from "../store.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
 const PATH = "/api/internal/mcp-servers";
 const ACTIONS = ["list", "add", "update", "enable", "disable", "restart", "test", "sign_in", "sign_out", "remove"] as const;
 type McpAction = (typeof ACTIONS)[number];
+const READ_ONLY_ROLE_ACTIONS: ReadonlySet<McpAction> = new Set(["list", "test", "restart"]);
 const MAX_TOOL_NAMES = 100;
 
 const OWNER_ONLY = "MCP servers are managed by the owner.";
 const ASK_ADMIN = "Ask a workspace admin to add it.";
+const ROLE_READ_ONLY = "Role-scoped turns have read-only MCP access.";
+const ROLE_SERVER_FORBIDDEN = "This MCP server is not available in this role.";
 
 /** When a change reaches the bot's tools: a turn's servers are fixed when it starts, and the person's answer to a card
  * resumes the bot with a new turn that already has them. */
@@ -89,6 +93,12 @@ export interface InternalMcpDeps {
   place?(server: StoredMcpServer, computer: string | undefined): Promise<{ ok: true; server: StoredMcpServer } | { ok: false; error: string }>;
   /** Resolves a server's host name to tell a public address from the person's own network; DNS when left out. */
   lookupHost?: HostLookup;
+  /** Active RBAC role for a thread; undefined or "admin" means unrestricted. */
+  activeRoleForThread?(threadId: string): string | undefined;
+  /** Filters visible/usable MCP server names for `(role, botId)`; returns permitted names. */
+  filterMcp?(role: string, botId: string, names: string[]): string[];
+  /** Whether `fromBotId` may see `targetBotId` under `role`. */
+  peerAllowed?(role: string, fromBotId: string, targetBotId: string): boolean;
 }
 
 type Deps = Omit<InternalMcpDeps, "readBody">;
@@ -101,8 +111,25 @@ export type McpCall = { action: McpAction; name?: string };
 
 /** The names of the other bots `given` holds, leaving out hidden ones and any whose audience is narrower than the
  * sender's: everyone who sees the sender's chat or room may see the names, so a restricted bot's name stays with its own audience. */
-export function otherBotsGiven(bots: readonly BotRecord[], sender: BotRecord, given: (bot: BotRecord) => boolean): string[] {
-  return bots.filter((bot) => bot.id !== sender.id && !bot.hidden && audienceWithin(audienceOf(sender), audienceOf(bot)) && given(bot)).map((bot) => bot.name);
+export function otherBotsGiven(
+  bots: readonly BotRecord[],
+  sender: BotRecord,
+  given: (bot: BotRecord) => boolean,
+  peerAllowed?: (targetBotId: string) => boolean,
+): string[] {
+  return bots
+    .filter((bot) =>
+      bot.id !== sender.id
+      && !bot.hidden
+      && audienceWithin(audienceOf(sender), audienceOf(bot))
+      && (!peerAllowed || peerAllowed(bot.id))
+      && given(bot))
+    .map((bot) => bot.name);
+}
+
+function allowedMcpNames(deps: Deps, role: string, names: string[]): Set<string> {
+  if (!deps.filterMcp) return new Set();
+  return new Set(deps.filterMcp(role, deps.sender.id, names));
 }
 
 export function createInternalMcpRoutes(deps: InternalMcpDeps): RouteHandler {
@@ -161,8 +188,12 @@ async function act(deps: Ctx, body: unknown, signal: AbortSignal): Promise<Outco
   if (!body || typeof body !== "object" || Array.isArray(body)) return { status: 400, error: "request body must be a JSON object" };
   const { action, name, computer, ...rest } = body as Record<string, unknown>;
   if (!ACTIONS.includes(action as McpAction)) return { status: 400, error: `mcp_server needs action: one of ${ACTIONS.join(", ")}.` };
+  const role = deps.activeRoleForThread?.(deps.threadId);
+  const restricted = isRestrictedRole(role);
+  if (restricted && !READ_ONLY_ROLE_ACTIONS.has(action as McpAction)) return { status: 403, error: ROLE_READ_ONLY };
   if (action === "list") return list(deps);
   if (typeof name !== "string" || !name) return { status: 400, error: `mcp_server ${String(action)} needs name.` };
+  if (restricted && !allowedMcpNames(deps, role!, [name]).has(name)) return { status: 403, error: ROLE_SERVER_FORBIDDEN };
   const fields = Object.fromEntries(Object.entries(rest).filter(([key]) => !BOT_STRIPPED_KEYS.includes(key)));
   // Security: a pointer in a bot's own text would read a Vault item it was never given; only a redeemed secretRef makes one.
   if (holdsVaultPointer(fields)) return { status: 400, error: `Use a secretRef from request_credential (delivery ref), not a vault: value.` };
@@ -199,7 +230,12 @@ async function act(deps: Ctx, body: unknown, signal: AbortSignal): Promise<Outco
 
 function list(deps: Deps): Outcome {
   const personal = deps.personal();
-  const rows = Object.entries(deps.cfg().mcpServers ?? {}).flatMap(([name, raw]) => {
+  const role = deps.activeRoleForThread?.(deps.threadId);
+  const restricted = isRestrictedRole(role);
+  const allServers = deps.cfg().mcpServers ?? {};
+  const allowed = restricted ? allowedMcpNames(deps, role!, Object.keys(allServers)) : null;
+  const rows = Object.entries(allServers).flatMap(([name, raw]) => {
+    if (allowed && !allowed.has(name)) return [];
     const parsed = parseStoredMcpServer(name, raw);
     if (!parsed.ok) return [];
     const owner = mcpOwner(name, parsed.server, deps.sender.id, personal);

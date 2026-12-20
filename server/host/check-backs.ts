@@ -36,6 +36,8 @@ const recordSchema = z.object({
   /** The owner's line whose turn set it while that turn could use the lent computer: its wake may ask them on a card
    * (host/lending-lifts.ts). Set only by the harness. */
   ownerLine: id.optional(),
+  /** RBAC role of the session whose turn scheduled this check-back; propagated when it fires. */
+  sessionRole: z.string().trim().min(1).max(128).optional(),
   lineMessageId: id.optional(),
   /** Set and saved right before the turn is asked for. */
   startingAt: z.number().optional(),
@@ -47,6 +49,7 @@ export type CheckBackRecord = z.infer<typeof recordSchema>;
 export interface NewCheckBack {
   botId: string; threadId: string; note: string; condition?: string; dueAt: number; zone: string; origin: WorkOrigin; ownerLine?: string;
   lends?: boolean;
+  sessionRole?: string;
 }
 export type CreateResult = { ok: true; record: CheckBackRecord } | { ok: false; error: string };
 
@@ -202,10 +205,11 @@ export function createCheckBacks(deps: CheckBackDeps) {
       const refused = refusal(input, at);
       if (refused) return { ok: false, error: refused };
       const { lends: _lends, ...origin } = input.origin as WorkOrigin & { lends?: true };
+      const sessionRole = input.sessionRole?.trim().slice(0, 128) || undefined;
       const record: CheckBackRecord = {
         id: randomUUID(), botId: input.botId, threadId: input.threadId, note: input.note.slice(0, NOTE_MAX),
         ...(input.condition ? { condition: input.condition.slice(0, CONDITION_MAX) } : {}),
-        dueAt: input.dueAt, createdAt: at, zone: input.zone, origin: (input.lends && !deps.guests?.() && origin.kind === "user" && origin.person ? { ...origin, lends: true } : origin) as WorkOrigin, ...(input.ownerLine ? { ownerLine: input.ownerLine } : {}),
+        dueAt: input.dueAt, createdAt: at, zone: input.zone, origin: (input.lends && !deps.guests?.() && origin.kind === "user" && origin.person ? { ...origin, lends: true } : origin) as WorkOrigin, ...(input.ownerLine ? { ownerLine: input.ownerLine } : {}), ...(sessionRole ? { sessionRole } : {}),
       };
       commit(() => { records.push(record); });
       drawLine(record, lineOf(record, "pending"));

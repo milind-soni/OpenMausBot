@@ -68,7 +68,7 @@ export interface BurstProposal {
   modelName: string;
 }
 
-export type BurstRefusal = { refused: string };
+export type BurstRefusal = { refused: string; status?: number };
 
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();

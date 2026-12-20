@@ -343,6 +343,75 @@ describe("a teammate named by the start of its id or its id in another case", ()
   });
 });
 
+describe("resolveTeammate with wider.hides (RBAC F-18)", () => {
+  const allowedId = "11111111-1111-4111-8111-111111111111";
+  const hiddenId = "22222222-2222-4222-8222-222222222222";
+  const twinAllowedId = "33333333-3333-4333-8333-333333333333";
+  const twinHiddenId = "44444444-4444-4444-8444-444444444444";
+
+  it("excludes wider.hides bots from teammateChoices so unknown-name errors never leak hidden names or UUIDs", () => {
+    const bots: RosterMember[] = [
+      self,
+      { id: allowedId, name: "Quill", title: "Writer", section: "Work" },
+      { id: hiddenId, name: "VaultKeeper", title: "Secret Admin", section: "Work" },
+    ];
+    const wider = {
+      // Even if reaches() were permissive, hides() must take precedence.
+      reaches: () => true,
+      hides: (bot: RosterMember) => bot.id === hiddenId,
+      refusal: () => null,
+    };
+
+    const unknown = resolveTeammate(bots, self, "Nobody", undefined, undefined, wider);
+    expect(unknown).toMatchObject({ error: expect.stringContaining(`Quill (id ${allowedId})`) });
+    expect("error" in unknown && unknown.error).not.toContain("VaultKeeper");
+    expect("error" in unknown && unknown.error).not.toContain(hiddenId);
+
+    const byHiddenName = resolveTeammate(bots, self, "VaultKeeper", undefined, undefined, wider);
+    expect(byHiddenName).toMatchObject({ error: expect.stringContaining('No bot with id or name "VaultKeeper"') });
+    expect("error" in byHiddenName && byHiddenName.error).not.toContain(hiddenId);
+    expect("error" in byHiddenName && byHiddenName.error).not.toContain(`VaultKeeper (id ${hiddenId})`);
+
+    const byHiddenId = resolveTeammate(bots, self, hiddenId, undefined, undefined, wider);
+    expect(byHiddenId).toMatchObject({ error: expect.stringContaining(`No bot with id or name "${hiddenId}"`) });
+    expect("error" in byHiddenId && byHiddenId.error).not.toContain("VaultKeeper");
+  });
+
+  it("excludes wider.hides bots from sharedNameChoices and avoids false ambiguity with hidden same-named bots", () => {
+    const botsWithTwoVisibleAndOneHidden: RosterMember[] = [
+      self,
+      { id: allowedId, name: "Quill", title: "Copywriter", section: "Work" },
+      { id: twinAllowedId, name: "Quill", title: "Editor", section: "Work" },
+      { id: twinHiddenId, name: "Quill", title: "Classified Director", section: "Work" },
+    ];
+    const hideTwin = {
+      reaches: () => false,
+      hides: (bot: RosterMember) => bot.id === twinHiddenId,
+      refusal: () => null,
+    };
+
+    const ambiguous = resolveTeammate(botsWithTwoVisibleAndOneHidden, self, "Quill", undefined, undefined, hideTwin);
+    expect(ambiguous).toMatchObject({
+      error: expect.stringContaining('2 teammates you can reach are named "Quill"'),
+    });
+    expect("error" in ambiguous && ambiguous.error).toContain(`Copywriter (id ${allowedId})`);
+    expect("error" in ambiguous && ambiguous.error).toContain(`Editor (id ${twinAllowedId})`);
+    expect("error" in ambiguous && ambiguous.error).not.toContain("Classified Director");
+    expect("error" in ambiguous && ambiguous.error).not.toContain(twinHiddenId);
+
+    // When only one visible bot shares the name with a hidden bot, resolve directly without revealing the hidden twin.
+    const oneVisibleOneHidden: RosterMember[] = [
+      self,
+      { id: allowedId, name: "Quill", title: "Copywriter", section: "Work" },
+      { id: twinHiddenId, name: "Quill", title: "Classified Director", section: "Work" },
+    ];
+    expect(resolveTeammate(oneVisibleOneHidden, self, "Quill", undefined, undefined, hideTwin)).toEqual({
+      id: allowedId,
+      byName: true,
+    });
+  });
+});
+
 describe("peerRosterSystemPrompt", () => {
   it("names every reachable teammate, its department and how to reach them, granting no new authority", () => {
     const prompt = peerRosterSystemPrompt(reachablePeers(fleet, self), self);

@@ -1,6 +1,10 @@
 // Burst mode's host: the lane's threads are ordinary threads of the bot, started through the same turn start any turn uses,
 // so a burst thread gets the memory gate, the budget check and every other guard of a normal turn. The seam for a thread's
 // own computer is `openThread`: each part is one thread with one model today, and the same place can ask for a computer.
+import { mkdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+
+import { writeFileAtomic } from "../atomic.ts";
 import { fastModelFor } from "../turn-route.ts";
 import { buildNotification, summarize, type NotifyBot } from "../notify.ts";
 import type { BurstCardData, BurstPhase } from "../../shared/burst.ts";
@@ -9,11 +13,12 @@ import { redactSecretsInText } from "../../shared/redact.ts";
 import type { ModelSelection } from "../../shared/wire.ts";
 import type { ModelCatalog } from "../contracts.ts";
 import { burstLimits, type BurstLimits } from "../burst/limits.ts";
-import { createBurstManager, type BurstManager, type BurstTurnOutcome } from "../burst/manager.ts";
+import { createBurstManager, type BurstManager, type BurstProposal, type BurstRefusal, type BurstTurnOutcome } from "../burst/manager.ts";
 import { openBurstStore, type BurstRecord, type BurstStore } from "../burst/store.ts";
 import type { HostTurnResult } from "../coordinator.ts";
 import type { WorkOrigin } from "../peer-provenance.ts";
 import { serverLine, type ServerLineKey } from "../server-lines.ts";
+import { isRestrictedRole, narrowRole } from "../roles.ts";
 import type { BotRecord, Message, Store } from "../store.ts";
 import type { NewThreadLevel } from "../task-record.ts";
 
@@ -33,10 +38,14 @@ export interface BurstTurnOptions {
   cardContinuation?: true;
   requestMessageId?: string;
   origin?: WorkOrigin;
+  /** RBAC role carried by this burst's originating session, propagated to both child workers and merge turns. */
+  sessionRole?: string;
   allowRoomTurnElsewhere: true;
   onSettled: (outcome: HostTurnResult) => void;
   onDispatchError: (message: string) => void;
 }
+
+export type BurstHostProposal = BurstProposal & { sessionRole?: string };
 
 export interface BurstHostDeps {
   dataDir: string;
@@ -64,11 +73,91 @@ export interface BurstHostDeps {
 }
 
 const outcomeOf = (result: HostTurnResult): BurstTurnOutcome => ({ ok: result.ok && !result.stalled, text: result.text, asked: Boolean(result.cards?.ids.length) });
+const BURST_ROLES_FILE = "burst-roles.json";
 
-export function createBurstHost(deps: BurstHostDeps): BurstManager & { model(bot: BotRecord, threadId: string): { selection: ModelSelection; name: string } } {
+function loadBurstRoles(file: string | null): Map<string, string> {
+  const roles = new Map<string, string>();
+  if (!file) return roles;
+  try {
+    const parsed = JSON.parse(readFileSync(file, "utf8")) as { version?: unknown; roles?: unknown };
+    if (parsed && typeof parsed === "object" && parsed.roles && typeof parsed.roles === "object" && !Array.isArray(parsed.roles)) {
+      for (const [id, role] of Object.entries(parsed.roles as Record<string, unknown>)) {
+        if (typeof id === "string" && id && typeof role === "string" && role.trim()) {
+          roles.set(id, role.trim());
+        }
+      }
+    }
+  } catch {
+    // Missing or unreadable sidecar starts empty.
+  }
+  return roles;
+}
+
+export function createBurstHost(deps: BurstHostDeps): Omit<BurstManager, "propose" | "run" | "cancel" | "retryFailed" | "edit"> & {
+  propose(input: BurstHostProposal): BurstCardData | BurstRefusal;
+  run(id: string, opts?: { sessionRole?: string }): BurstCardData | BurstRefusal;
+  cancel(id: string, opts?: { sessionRole?: string }): BurstCardData | BurstRefusal;
+  retryFailed(id: string, opts?: { sessionRole?: string }): BurstCardData | BurstRefusal;
+  edit(id: string, plan: { instructions?: string; items?: readonly string[] }, opts?: { sessionRole?: string }): BurstCardData | BurstRefusal;
+  sessionRole(burstId: string): string | undefined;
+  model(bot: BotRecord, threadId: string): { selection: ModelSelection; name: string };
+} {
   const { store } = deps;
   const burstStore: BurstStore = openBurstStore(deps.dataDir);
+  const rolesFile = deps.dataDir === ":memory:" ? null : join(deps.dataDir, BURST_ROLES_FILE);
+  const burstRoles = loadBurstRoles(rolesFile);
   const limits = (): BurstLimits => burstLimits({ cloudHome: deps.cloudHome, tier: deps.tier(), maxParallel: deps.maxParallel() });
+
+  const saveBurstRoles = () => {
+    if (!rolesFile) return;
+    try {
+      mkdirSync(dirname(rolesFile), { recursive: true });
+      writeFileAtomic(rolesFile, JSON.stringify({ version: 1, roles: Object.fromEntries(burstRoles) }), { mode: 0o600 });
+    } catch (error) {
+      deps.log?.(`could not persist burst roles: ${String(error)}`);
+    }
+  };
+
+  const pruneBurstRoles = () => {
+    let changed = false;
+    for (const id of burstRoles.keys()) {
+      if (!burstStore.get(id)) {
+        burstRoles.delete(id);
+        changed = true;
+      }
+    }
+    if (changed) saveBurstRoles();
+  };
+
+  const recordBurstRole = (burstId: string, rawRole: string | undefined) => {
+    const role = rawRole?.trim() || undefined;
+    if (!role || !isRestrictedRole(role)) return;
+    const existing = burstRoles.get(burstId);
+    // Narrow rather than widen if a non-admin role is already recorded.
+    if (existing && isRestrictedRole(existing) && existing !== role) return;
+    if (existing === role) return;
+    burstRoles.set(burstId, role);
+    saveBurstRoles();
+  };
+
+  const authorizeRole = (
+    id: string,
+    callerRole: string | undefined,
+    action: "run" | "retry" | "edit" | "cancel",
+  ): { ok: true; role?: string } | { ok: false; refusal: BurstRefusal } => {
+    if (!burstStore.get(id)) return { ok: true };
+    const rawExisting = burstRoles.get(id);
+    const existing = isRestrictedRole(rawExisting) ? rawExisting : undefined;
+    const caller = isRestrictedRole(callerRole) ? callerRole : undefined;
+    if (caller && (!existing || existing !== caller)) {
+      return { ok: false, refusal: { refused: `Cannot ${action} a burst owned by another role.`, status: 403 } };
+    }
+    const narrowed = narrowRole(existing, caller);
+    if (!narrowed.ok) {
+      return { ok: false, refusal: { refused: narrowed.error, status: 403 } };
+    }
+    return { ok: true, ...(narrowed.role ? { role: narrowed.role } : {}) };
+  };
 
   function cardLine(burst: BurstRecord, card: BurstCardData): string {
     const language = deps.language(burst.threadId);
@@ -91,7 +180,8 @@ export function createBurstHost(deps: BurstHostDeps): BurstManager & { model(bot
     startChild(burst, child, text, done) {
       const bot = store.bot(burst.botId);
       if (!bot) return Promise.reject(new Error("The bot is no longer here."));
-      return deps.startTurn(bot.id, text, { threadId: child.threadId, peerAsk: { botId: bot.id, name: bot.name }, origin: deps.origin(burst), allowRoomTurnElsewhere: true,
+      const sessionRole = burstRoles.get(burst.id);
+      return deps.startTurn(bot.id, text, { threadId: child.threadId, peerAsk: { botId: bot.id, name: bot.name }, origin: deps.origin(burst), ...(sessionRole ? { sessionRole } : {}), allowRoomTurnElsewhere: true,
         onSettled: (result) => { done(outcomeOf(result)); }, onDispatchError: (message) => { done({ ok: false, text: message }); } }).then(() => undefined);
     },
     stopChild(burst, child) {
@@ -100,7 +190,8 @@ export function createBurstHost(deps: BurstHostDeps): BurstManager & { model(bot
     async startMerge(burst, text, done) {
       if (!store.bot(burst.botId)) throw new Error("The bot is no longer here.");
       if (deps.threadBusy(burst.botId, burst.threadId)) return false;
-      await deps.startTurn(burst.botId, text(), { threadId: burst.threadId, cardContinuation: true, ...(burst.cardMessageId ? { requestMessageId: burst.cardMessageId } : {}), origin: deps.origin(burst), allowRoomTurnElsewhere: true,
+      const sessionRole = burstRoles.get(burst.id);
+      await deps.startTurn(burst.botId, text(), { threadId: burst.threadId, cardContinuation: true, ...(burst.cardMessageId ? { requestMessageId: burst.cardMessageId } : {}), origin: deps.origin(burst), ...(sessionRole ? { sessionRole } : {}), allowRoomTurnElsewhere: true,
         onSettled: (result) => { done(outcomeOf(result)); }, onDispatchError: (message) => { done({ ok: false, text: message }); } });
       return true;
     },
@@ -133,12 +224,52 @@ export function createBurstHost(deps: BurstHostDeps): BurstManager & { model(bot
     ...(deps.log ? { log: deps.log } : {}),
   });
 
-  return Object.assign(manager, {
+  return {
+    ...manager,
+    propose(input: BurstHostProposal): BurstCardData | BurstRefusal {
+      const result = manager.propose(input);
+      if (!("refused" in result) && isRestrictedRole(input.sessionRole)) recordBurstRole(result.burstId, input.sessionRole);
+      return result;
+    },
+    run(id: string, opts?: { sessionRole?: string }): BurstCardData | BurstRefusal {
+      const check = authorizeRole(id, opts?.sessionRole, "run");
+      if (!check.ok) return check.refusal;
+      if (check.role) recordBurstRole(id, check.role);
+      return manager.run(id);
+    },
+    cancel(id: string, opts?: { sessionRole?: string }): BurstCardData | BurstRefusal {
+      const check = authorizeRole(id, opts?.sessionRole, "cancel");
+      if (!check.ok) return check.refusal;
+      return manager.cancel(id);
+    },
+    retryFailed(id: string, opts?: { sessionRole?: string }): BurstCardData | BurstRefusal {
+      const check = authorizeRole(id, opts?.sessionRole, "retry");
+      if (!check.ok) return check.refusal;
+      if (check.role) recordBurstRole(id, check.role);
+      return manager.retryFailed(id);
+    },
+    edit(id: string, plan: { instructions?: string; items?: readonly string[] }, opts?: { sessionRole?: string }): BurstCardData | BurstRefusal {
+      const check = authorizeRole(id, opts?.sessionRole, "edit");
+      if (!check.ok) return check.refusal;
+      return manager.edit(id, plan);
+    },
+    recover(): void {
+      manager.recover();
+      if (burstRoles.size > 0) pruneBurstRoles();
+    },
+    prune(before: number): number {
+      const removed = manager.prune(before);
+      if (removed > 0 || burstRoles.size > 0) pruneBurstRoles();
+      return removed;
+    },
+    sessionRole(burstId: string): string | undefined {
+      return burstRoles.get(burstId);
+    },
     model(bot: BotRecord, threadId: string) {
       const selection = deps.defaultModel(bot, threadId);
       return { selection, name: deps.modelName(selection) };
     },
-  });
+  };
 }
 
 export type BurstHost = ReturnType<typeof createBurstHost>;

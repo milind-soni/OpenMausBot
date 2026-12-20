@@ -15,7 +15,9 @@ import { deskRecording } from "./desk-record.ts";
 import type { DeskSnapshot } from "./desk.ts";
 import { applyEdit, editUndo, insertFix } from "./edit.ts";
 import type { RunHistory } from "./history.ts";
+import type { VisibleSet } from "../bot-visibility.ts";
 import type { RequestAuth } from "../request-auth.ts";
+import { isRestrictedRole } from "../roles.ts";
 import { PASS, type RouteHandler } from "../routes/table.ts";
 import { findWorkflowSkill, listWorkflowSkills, readWorkflowSkill, removeWorkflowSkill, renameWorkflowSkill, replaceWorkflowSkill, saveWorkflowSkill, saverOf } from "./store.ts";
 
@@ -35,6 +37,8 @@ export interface SkillBurgerRouteDeps {
   summarize?(botId: string, prompt: string): Promise<string | null | undefined>;
   /** What this person may do with a bot: a Team Cloud member edits a bot's own burgers only where they can edit the bot. */
   levelOf?(auth: RequestAuth, botId: string): "none" | "view" | "chat" | "edit";
+  /** Optional VisibleSet lookup: when `!visible.everything`, skills tied to hidden bots (or botless skills for members) are excluded. */
+  visibleFor?(auth: RequestAuth): Pick<VisibleSet, "everything" | "member" | "bot" | "level">;
   /** The person making the request (a Team Cloud member's key), or null for this computer's own owner. */
   actorOf?(auth: RequestAuth): string | null;
   /** A teammate a run handed work to, by the id or name it used: its name and role now. */
@@ -126,7 +130,10 @@ function createDecisionCache(limit = 200) {
 export function createSkillBurgerRoutes(deps: SkillBurgerRouteDeps): RouteHandler {
   const decisionsFor = createDecisionCache();
   const admin = (auth: RequestAuth) => auth.scopes.includes("admin");
-  const level = (auth: RequestAuth, botId: string) => (admin(auth) ? "edit" : deps.levelOf?.(auth, botId) ?? "none");
+  const level = (auth: RequestAuth, botId: string) =>
+    admin(auth)
+      ? "edit"
+      : deps.levelOf?.(auth, botId) ?? (deps.visibleFor ? deps.visibleFor(auth).level(botId) : "none");
   /** Whoever can chat with the bot that made a run may add it for everyone. */
   const mayAdd = (auth: RequestAuth, botId: string) => level(auth, botId) === "chat" || level(auth, botId) === "edit";
   /** Only whoever saved a burger, or an admin, renames it, removes it or changes its steps. */
@@ -140,13 +147,29 @@ export function createSkillBurgerRoutes(deps: SkillBurgerRouteDeps): RouteHandle
     return draftWorkflow(messages, { ...(summary ? { summary } : {}), ...(deps.teammate ? { teammate: deps.teammate } : {}), ...(desk ? { desk } : {}) });
   };
   return async ({ req, res, url, path, method, auth, json, readBody }) => {
+    const visible = deps.visibleFor?.(auth);
+    const callerRole = auth.kind === "session" ? auth.session?.role : undefined;
+    const restricted = isRestrictedRole(callerRole);
+    const canSeeBot = (botId: string): boolean => (visible ? visible.bot(botId) : level(auth, botId) !== "none");
+    const skillVisible = (skillBotId: string | undefined): boolean => {
+      if (visible) {
+        if (visible.everything) return true;
+        return skillBotId ? visible.bot(skillBotId) : !visible.member;
+      }
+      if (admin(auth)) return true;
+      if (restricted) return Boolean(skillBotId && level(auth, skillBotId) !== "none");
+      return true;
+    };
+    const hideMissing = Boolean((visible && !visible.everything && visible.member) || restricted);
+    const skillMeta = (skillName: string) => listWorkflowSkills(deps.root).find((skill) => skill.name === skillName);
+
     if (path === SKILL_BURGER_DRAFT_PATH) {
       // The card's view of the finished run: the same draft a save writes, so its step ids are the ones saved.
       if (method !== "POST") return json(res, 405, { error: "Use POST." });
       const body = summaryBody.safeParse(await readBody(req));
       if (!body.success) return json(res, 400, { error: "Send botId and threadId." });
       const { botId, threadId } = body.data;
-      if (!deps.owns(botId, threadId) || !deps.sees(auth, threadId)) return json(res, 404, { error: "No such conversation." });
+      if (!deps.owns(botId, threadId) || !deps.sees(auth, threadId) || !skillVisible(botId)) return json(res, 404, { error: "No such conversation." });
       const messages = deps.messages(threadId);
       const draft = drafted(threadId, messages);
       return json(res, 200, { draft: draft ? draftView(draft.workflow, draft.layers, messages) : null });
@@ -156,7 +179,7 @@ export function createSkillBurgerRoutes(deps: SkillBurgerRouteDeps): RouteHandle
       const body = summaryBody.safeParse(await readBody(req));
       if (!body.success) return json(res, 400, { error: "Send botId and threadId." });
       const { botId, threadId } = body.data;
-      if (!deps.owns(botId, threadId) || !deps.sees(auth, threadId)) return json(res, 404, { error: "No such conversation." });
+      if (!deps.owns(botId, threadId) || !deps.sees(auth, threadId) || !skillVisible(botId)) return json(res, 404, { error: "No such conversation." });
       const messages = deps.messages(threadId);
       const layers = burgerLayers(messages).filter((layer) => layer.status === "done");
       const ask = askOf(messages);
@@ -175,7 +198,13 @@ export function createSkillBurgerRoutes(deps: SkillBurgerRouteDeps): RouteHandle
     if (path !== SKILL_BURGERS_PATH && !path.startsWith(`${SKILL_BURGERS_PATH}/`)) return PASS;
     const botIds = deps.botIds();
     if (path === SKILL_BURGERS_PATH) {
-      if (method === "GET") return json(res, 200, { skills: listWorkflowSkills(deps.root).map((skill) => ({ ...skill, canChange: mayChange(auth, skill.name) })) });
+      if (method === "GET") {
+        return json(res, 200, {
+          skills: listWorkflowSkills(deps.root)
+            .filter((skill) => skillVisible(skill.botId))
+            .map((skill) => ({ ...skill, canChange: mayChange(auth, skill.name) })),
+        });
+      }
       if (method !== "POST") return json(res, 405, { error: "Use GET or POST." });
       const body = saveBody.safeParse(await readBody(req));
       if (!body.success) return json(res, 400, { error: "Send botId and threadId." });
@@ -184,11 +213,12 @@ export function createSkillBurgerRoutes(deps: SkillBurgerRouteDeps): RouteHandle
       if ("workflow" in body.data) {
         // Undo of a removal: whoever removed it may put it back.
         const { workflow, name, botId } = body.data;
-        if (!admin(auth) && !(botId && mayAdd(auth, botId))) return json(res, 403, { error: NOT_YOURS });
+        if (!admin(auth) && !(botId && skillVisible(botId) && mayAdd(auth, botId))) return json(res, 403, { error: NOT_YOURS });
+        if (visible && !visible.everything && !skillVisible(botId)) return json(res, 403, { error: NOT_YOURS });
         saved = saveWorkflowSkill({ workflow, name, origin: botId, savedBy, botIds, root: deps.root });
       } else {
         const { botId, threadId, summary, name, skip, inputs } = body.data;
-        if (!deps.owns(botId, threadId) || !deps.sees(auth, threadId)) return json(res, 404, { error: "No such conversation." });
+        if (!deps.owns(botId, threadId) || !deps.sees(auth, threadId) || !skillVisible(botId)) return json(res, 404, { error: "No such conversation." });
         if (!mayAdd(auth, botId)) return json(res, 403, { error: CANT_ADD });
         const messages = deps.messages(threadId);
         const draft = drafted(threadId, messages, summary);
@@ -208,10 +238,12 @@ export function createSkillBurgerRoutes(deps: SkillBurgerRouteDeps): RouteHandle
       if (!body.success) return json(res, 400, { error: "Send the run and the step it fixed." });
       const { runBotId, threadId, run, step } = body.data;
       const burger = name.slice(0, -"/fix".length);
-      if (!deps.owns(runBotId, threadId) || !deps.sees(auth, threadId)) return json(res, 404, { error: "No such conversation." });
+      if (!deps.owns(runBotId, threadId) || !deps.sees(auth, threadId) || !skillVisible(runBotId)) return json(res, 404, { error: "No such conversation." });
+      const meta = skillMeta(burger);
+      if (meta ? !skillVisible(meta.botId) : hideMissing) return json(res, 404, { error: "No such skill." });
       if (!mayChange(auth, burger)) return json(res, 403, { error: NOT_YOURS });
       const found = readWorkflowSkill(burger, deps.root);
-      const sha256 = listWorkflowSkills(deps.root).find((skill) => skill.name === burger)?.sha256;
+      const sha256 = meta?.sha256;
       if (!found || !sha256) return json(res, 404, { error: "No such skill." });
       const layers = fixLayers(deps.messages(threadId), run);
       if (!layers.length) return json(res, 422, { error: "The bot did nothing to fix it that could be saved." });
@@ -228,10 +260,12 @@ export function createSkillBurgerRoutes(deps: SkillBurgerRouteDeps): RouteHandle
       if (!body.success) return json(res, 400, { error: "Send the run, its decide step and the case." });
       const { runBotId, threadId, run, decide, case: chosen } = body.data;
       const burger = name.slice(0, -"/paths".length);
-      if (!deps.owns(runBotId, threadId) || !deps.sees(auth, threadId)) return json(res, 404, { error: "No such conversation." });
+      if (!deps.owns(runBotId, threadId) || !deps.sees(auth, threadId) || !skillVisible(runBotId)) return json(res, 404, { error: "No such conversation." });
+      const meta = skillMeta(burger);
+      if (meta ? !skillVisible(meta.botId) : hideMissing) return json(res, 404, { error: "No such skill." });
       if (!mayChange(auth, burger)) return json(res, 403, { error: NOT_YOURS });
       const found = readWorkflowSkill(burger, deps.root);
-      const sha256 = listWorkflowSkills(deps.root).find((skill) => skill.name === burger)?.sha256;
+      const sha256 = meta?.sha256;
       if (!found || !sha256) return json(res, 404, { error: "No such skill." });
       const layers = judgementLayers(deps.messages(threadId), run);
       if (!layers.length) return json(res, 422, { error: "The bot did nothing for this case that could be saved." });
@@ -246,22 +280,29 @@ export function createSkillBurgerRoutes(deps: SkillBurgerRouteDeps): RouteHandle
     if (method === "GET" && name.endsWith("/runs")) {
       // A burger's recent runs, by the bots this person can see.
       const burger = name.slice(0, -"/runs".length);
-      const visible = new Set(admin(auth) ? botIds : botIds.filter((botId) => level(auth, botId) !== "none"));
-      return json(res, 200, { runs: deps.history?.list(burger, visible) ?? [] });
+      const meta = skillMeta(burger);
+      if (meta ? !skillVisible(meta.botId) : hideMissing) return json(res, 404, { error: "No such skill." });
+      const visibleBots = new Set(visible ? botIds.filter((botId) => visible.bot(botId)) : (admin(auth) ? botIds : botIds.filter((botId) => level(auth, botId) !== "none")));
+      return json(res, 200, { runs: deps.history?.list(burger, visibleBots) ?? [] });
     }
     if (method === "GET") {
       const runner = url.searchParams.get("runner");
+      const meta = skillMeta(name);
       if (runner) {
-        if (level(auth, runner) === "none") return json(res, 404, { error: "No such skill." });
+        if (!canSeeBot(runner)) return json(res, 404, { error: "No such skill." });
+        if (meta && !skillVisible(meta.botId)) return json(res, 404, { error: "No such skill." });
         const found = findWorkflowSkill(runner, name, deps.root);
         return found ? json(res, 200, { workflow: found.workflow }) : json(res, 404, { error: "No such skill." });
       }
+      if (meta ? !skillVisible(meta.botId) : hideMissing) return json(res, 404, { error: "No such skill." });
       const found = readWorkflowSkill(name, deps.root);
       return found ? json(res, 200, found) : json(res, 404, { error: "No such skill." });
     }
     if (method === "PATCH") {
       const body = patchBody.safeParse(await readBody(req));
       if (!body.success) return json(res, 400, { error: "Send rename or undo." });
+      const meta = skillMeta(name);
+      if (meta ? !skillVisible(meta.botId) : hideMissing) return json(res, 404, { error: "No such skill." });
       if (!mayChange(auth, name)) return json(res, 403, { error: NOT_YOURS });
       if ("undo" in body.data) {
         const kept = editUndo.take(body.data.undo);
@@ -276,6 +317,8 @@ export function createSkillBurgerRoutes(deps: SkillBurgerRouteDeps): RouteHandle
       return json(res, 200, { skill: result });
     }
     if (method === "DELETE") {
+      const meta = skillMeta(name);
+      if (meta ? !skillVisible(meta.botId) : hideMissing) return json(res, 404, { error: "No such skill." });
       if (!mayChange(auth, name)) return json(res, 403, { error: NOT_YOURS });
       const removed = removeWorkflowSkill(name, url.searchParams.get("sha256") ?? undefined, deps.root);
       if ("stale" in removed) return stale();

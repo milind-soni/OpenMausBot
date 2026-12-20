@@ -52,6 +52,8 @@ export interface ConnectorCaller {
   audit: { label: string; key: string; threadId?: string };
   /** What the person reads the caller as, in a refusal: "this page" unless given. */
   what?: string;
+  /** RBAC role of the caller's session, if any. */
+  sessionRole?: string;
 }
 
 /** One installation of the connected apps: this computer's or the team's, or a person's own. */
@@ -85,7 +87,12 @@ export interface OpenedServer {
 }
 
 export interface GateServers {
-  open(bot: GateBot, person: string | null, name: string): Promise<{ ok: true; server: OpenedServer } | { ok: false; reason: "not-granted" | "not-connected"; label: string }>;
+  open(
+    bot: GateBot,
+    person: string | null,
+    name: string,
+    opts?: { threadId?: string; sessionRole?: string },
+  ): Promise<{ ok: true; server: OpenedServer } | { ok: false; reason: "not-granted" | "not-connected"; label: string }>;
 }
 
 export interface ConnectorGateDeps {
@@ -302,7 +309,10 @@ export function createConnectorGate(deps: ConnectorGateDeps): ConnectorGate {
     const bot = deps.bot(caller.botId);
     const toolGranted = (one: GateBot | undefined) => Boolean(one && canUseMcpServer(one.toolScope, name) && allowsTool(one.toolScope, { kind: "mcp", server: name, name: tool }));
     if (!deps.servers || !bot || !toolGranted(bot)) return refusal("not-granted", 403, `${bot?.name ?? "This bot"} is not allowed ${tool} on ${name}. The person can allow it in its tool settings.`);
-    const opened = await deps.servers.open(bot, caller.person, name);
+    const opened = await deps.servers.open(bot, caller.person, name, {
+      ...(caller.audit.threadId ? { threadId: caller.audit.threadId } : {}),
+      ...(caller.sessionRole ? { sessionRole: caller.sessionRole } : {}),
+    });
     if (!opened.ok) {
       return opened.reason === "not-granted"
         ? refusal("not-granted", 403, `${bot.name} does not use ${opened.label}.`)
@@ -369,7 +379,12 @@ export function createConnectorGate(deps: ConnectorGateDeps): ConnectorGate {
     const bot = deps.bot(caller.botId);
     return Promise.all(caller.declared.map(async (group): Promise<ConnectorListing> => {
       if ("server" in group) {
-        const opened = bot && deps.servers ? await deps.servers.open(bot, caller.person, group.server).catch(() => null) : null;
+        const opened = bot && deps.servers
+          ? await deps.servers.open(bot, caller.person, group.server, {
+            ...(caller.audit.threadId ? { threadId: caller.audit.threadId } : {}),
+            ...(caller.sessionRole ? { sessionRole: caller.sessionRole } : {}),
+          }).catch(() => null)
+          : null;
         return { server: group.server, label: opened?.ok ? opened.server.label : opened?.label ?? group.server, connected: opened?.ok === true, tools: [...group.tools] };
       }
       const installation = deps.apps?.configured() ? deps.apps.installation(caller.person, group.connector) : null;

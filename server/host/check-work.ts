@@ -52,7 +52,11 @@ export interface CheckWorkDeps {
   /** The checks are over: a thread nothing ran in is removed, any other closed. */
   closeCheck(place: Place, ran: boolean): void;
   /** Starts a harness turn that is no person's message: usage caps and thread limits apply; it throws when refused. */
-  run(botId: string, threadId: string, text: string, kind: "check" | "fix", settled: (outcome: HostTurnResult) => void): Promise<unknown>;
+  run(botId: string, threadId: string, text: string, kind: "check" | "fix", settled: (outcome: HostTurnResult) => void, sessionRole?: string): Promise<unknown>;
+  /** Whether `fromBotId` may open a checker thread on `targetBotId` for `threadId` (e.g. RBAC peer scoping). */
+  peerAllowed?(fromBotId: string, targetBotId: string, threadId: string, sessionRole?: string): boolean;
+  /** Optional resolver for the active RBAC role of a thread when not passed directly to `turnBegan` / `answered`. */
+  sessionRoleFor?(botId: string, threadId: string): string | undefined;
   interrupt(botId: string, threadId: string): Promise<void> | void;
   /** The job is done: the notice and unread mark the first answer's end held back, once. `restarted`: the app restarted
    * since it held them, so nothing is held any more and the notice goes out regardless. */
@@ -103,6 +107,7 @@ interface Flow {
   ended: boolean;
   closing?: { key: ServerLineKey; params: Record<string, string | number>; ok: boolean } | null;
   finished: boolean;
+  sessionRole?: string;
   cancelTimer: () => void;
 }
 
@@ -144,6 +149,7 @@ export function checkWorkFile(path: string): CheckWorkDeps["saved"] {
 export function createCheckWork(deps: CheckWorkDeps) {
   const flows = new Map<string, Flow>();
   const typedTurns = new Map<string, boolean>();
+  const turnRoles = new Map<string, string | undefined>();
 
   const persist = () => deps.saved.write([...flows.values()].map((flow) => ({ botId: flow.botId, threadId: flow.threadId, answer: flow.answer })));
   const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error)).split("\n", 1)[0]!.slice(0, 240);
@@ -190,11 +196,18 @@ export function createCheckWork(deps: CheckWorkDeps) {
     const ran = flow.ran;
     if (kind === "check") flow.ran = true;
     try {
-      await deps.run(place.botId, place.threadId, text, kind, (outcome) => {
-        if (flow.running?.place.threadId === place.threadId) flow.running = undefined;
-        if (flow.ended) return finalize(flow);
-        then(outcome);
-      });
+      await deps.run(
+        place.botId,
+        place.threadId,
+        text,
+        kind,
+        (outcome) => {
+          if (flow.running?.place.threadId === place.threadId) flow.running = undefined;
+          if (flow.ended) return finalize(flow);
+          then(outcome);
+        },
+        ...(flow.sessionRole ? [flow.sessionRole] as const : [] as const),
+      );
     } catch (error) {
       flow.ran = ran;
       flow.running = undefined;
@@ -225,6 +238,9 @@ export function createCheckWork(deps: CheckWorkDeps) {
     const worker = deps.bot(flow.botId);
     if (!worker?.checkWork) return notChecked(flow, deps.line(flow.threadId, "server.checkWork.turnedOff"));
     if (flow.checker && !deps.bot(flow.checker.id)) return notChecked(flow, deps.line(flow.threadId, "server.checkWork.checkerRemoved"));
+    if (flow.checker && flow.checker.id !== flow.botId && deps.peerAllowed && !deps.peerAllowed(flow.botId, flow.checker.id, flow.threadId, flow.sessionRole)) {
+      return notChecked(flow, deps.line(flow.threadId, "server.checkWork.couldNotStart", { checker: flow.checker.name || flow.checker.id, reason: "peer not allowed for this role" }));
+    }
     flow.round += 1;
     if (!flow.check) {
       const opened = await deps.openCheck(worker, flow.checker, flow.threadId);
@@ -306,9 +322,10 @@ export function createCheckWork(deps: CheckWorkDeps) {
     threads: (): string[] => [...flows.keys()],
     /** Every turn's start in a bot's conversation. A person's or other outside turn ends a check under way there: the
      * conversation moved on, so it closes with no line. */
-    turnBegan(threadId: string, turn: { typed: boolean; internal: boolean }): void {
+    turnBegan(threadId: string, turn: { typed: boolean; internal: boolean; sessionRole?: string }): void {
       if (turn.internal) return;
       typedTurns.set(threadId, turn.typed);
+      turnRoles.set(threadId, turn.sessionRole?.trim() || undefined);
       const flow = flows.get(threadId);
       if (flow) end(flow, null);
     },
@@ -327,7 +344,7 @@ export function createCheckWork(deps: CheckWorkDeps) {
     },
     /** A turn ended well in `botId`'s conversation: an answer to a line the person typed in the bot's own chat starts
      * its checks. Answers true when it did. */
-    answered(botId: string | undefined, threadId: string, turnId: string): boolean {
+    answered(botId: string | undefined, threadId: string, turnId: string, options?: { sessionRole?: string }): boolean {
       const bot = botId ? deps.bot(botId) : undefined;
       if (!bot?.checkWork || typedTurns.get(threadId) !== true) return false;
       const t = deps.turn;
@@ -343,11 +360,12 @@ export function createCheckWork(deps: CheckWorkDeps) {
       const lastLine = answer.split("\n").map((line) => line.trim()).filter(Boolean).at(-1) ?? "";
       if (!answer || lastLine.endsWith("?") || (!answerFiles.length && answer.length < CHECK_WORK_MIN_CHARS)) return false;
       const parsed = splitTranscriptAttachments(request.text ?? "", true, false);
+      const sessionRole = options?.sessionRole?.trim() || turnRoles.get(threadId) || deps.sessionRoleFor?.(bot.id, threadId)?.trim() || undefined;
       const flow: Flow = {
         botId: bot.id, threadId, requestId: request.id, request: parsed.display,
         files: [...[...parsed.images, ...parsed.files].map((file) => ({ path: file.path, name: file.name })), ...filesOf([request])],
         checker: bot.checkWork.checker ? deps.bot(bot.checkWork.checker) ?? { id: bot.checkWork.checker, name: "" } : null,
-        round: 0, answer, answerFiles, changes: [], ran: false, ended: false, finished: false, cancelTimer: () => {},
+        round: 0, answer, answerFiles, changes: [], ran: false, ended: false, finished: false, ...(sessionRole ? { sessionRole } : {}), cancelTimer: () => {},
       };
       flows.set(threadId, flow);
       persist();

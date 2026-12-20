@@ -12,6 +12,7 @@ import { mcpOAuthRedirectUri, type McpOAuthManager } from "../mcp-oauth.ts";
 import type { LentMcp } from "../lent-mcp.ts";
 import { listMcpServers } from "../mcp-registry.ts";
 import type { RequestAuth } from "../request-auth.ts";
+import { isRestrictedRole } from "../roles.ts";
 import { applyMcpChange, otherBotsGiven, showMcpActivity, type InternalMcpDeps } from "../routes/internal-mcp.ts";
 import type { BotRecord, Store } from "../store.ts";
 import { workspaceDir } from "../workspace.ts";
@@ -45,6 +46,12 @@ export interface McpChatDeps {
   threadVisible(auth: RequestAuth, threadId: string): boolean;
   /** MCP servers that run on a computer lent here. Built after this module, so read when used. */
   lending?(): Pick<LentMcp, "place" | "principal" | "given">;
+  /** Active RBAC role for a thread; undefined or "admin" means unrestricted. */
+  activeRoleForThread?(threadId: string): string | undefined;
+  /** Filters visible/usable MCP server names for `(role, botId)`; returns permitted names. */
+  filterMcp?(role: string, botId: string, names: string[]): string[];
+  /** Whether `fromBotId` may see `targetBotId` under `role`. */
+  peerAllowed?(role: string, fromBotId: string, targetBotId: string): boolean;
 }
 
 const mcpServerUrl = (server: object) => ("url" in server && typeof server.url === "string" ? server.url : undefined);
@@ -110,11 +117,23 @@ export function createMcpChat(deps: McpChatDeps) {
       language: () => threadLanguage(threadId),
       usedBy: (name) => {
         const lent = deps.lending?.();
-        return otherBotsGiven(store.bots, sender, (bot) =>
-          (mcpServersHost.given(bot).includes(name) || Boolean(lent?.given(bot).includes(name))) && canUseMcpServer(bot.toolScope, name));
+        const role = deps.activeRoleForThread?.(threadId);
+        const restricted = isRestrictedRole(role);
+        const peerAllowed = restricted
+          ? (targetBotId: string) => targetBotId === sender.id || (deps.peerAllowed ? deps.peerAllowed(role!, sender.id, targetBotId) : false)
+          : undefined;
+        return otherBotsGiven(
+          store.bots,
+          sender,
+          (bot) => (mcpServersHost.given(bot).includes(name) || Boolean(lent?.given(bot).includes(name))) && canUseMcpServer(bot.toolScope, name),
+          peerAllowed,
+        );
       },
       requestApproval: ({ action, name, subtitle, targetHash, fields }) => mcpRequests.propose({ action, name, botId: sender.id, threadId, targetHash }, subtitle, fields, from),
       requestSignIn: (name, server) => mcpSignInCards.request({ bot: sender, threadId, ...(from ? { from } : {}) }, name, server),
+      ...(deps.activeRoleForThread ? { activeRoleForThread: deps.activeRoleForThread } : {}),
+      ...(deps.filterMcp ? { filterMcp: deps.filterMcp } : {}),
+      ...(deps.peerAllowed ? { peerAllowed: deps.peerAllowed } : {}),
       ...lentDeps(sender, threadId, generation),
     };
   }

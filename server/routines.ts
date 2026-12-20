@@ -37,7 +37,7 @@ import { attachmentPathsOf } from "./routine-attachments.ts"; import { cloneRout
 import { loadInstalledPackage, matchingRequestReceipt, rememberRequest } from "./routine-load.ts";
 import { applyHolds, holdCauses, type AppliedHolds } from "./routine-holds.ts";
 import { cancelUnfinishedRuns, interruptRunTurns } from "./routine-stops.ts"; import { refuseKeptComputer } from "./routine-computer.ts";
-import { sanitizeInput, turnOnOneConversation } from "./routine-input.ts"; import { dropRoutineBot, earliestLanePlan, occurrenceRoutineId, freeLaneBots, lanesPaused, occurrenceRow, onLane, routineBots, updatedRoutineBots } from "./routine-lanes.ts";
+import { applyRoutineRoleUpdate, cleanRoutineRole, parseRunNowArgs, resolveRoutineRole, sanitizeInput, turnOnOneConversation, type RoutineCreateOptions, type RoutineRunNowOptions, type RoutineUpdateOptions } from "./routine-input.ts"; import { dropRoutineBot, earliestLanePlan, occurrenceRoutineId, freeLaneBots, lanesPaused, occurrenceRow, onLane, routineBots, updatedRoutineBots } from "./routine-lanes.ts";
 import { applyCheckResult, codedLine, keptRunOutput, nothingNewLine, routineLine, runLineFields, type RoutineLine, type RoutineLineCodes, type RoutineTroubleCode } from "./routine-lines.ts";
 import { checkHold, CHECK_BOOT_HOLD_MS, codeFirst, type CheckHold } from "./routine-check-pacing.ts";
 import type { RoutineScriptInput } from "./routine-script.ts";
@@ -92,6 +92,7 @@ export interface Routine extends RoutineTroubleCode {
   resultsThreadId?: string;
   lastReportedThreadId?: string;
   installedPackage?: RoutinePackageStamp;
+  createdByRole?: string; // Server-set RBAC role of the creating session; never client-editable.
   nextRunAt: number | null;
   createdAt: number;
   updatedAt: number;
@@ -156,9 +157,12 @@ export interface RoutineRun extends RoutineLineCodes, RoutineOwnerMark, WakeRetr
   access?: RoutineAccess;
   deliver?: RoutineDelivery; pushLine?: string;
   checkKey?: string;
+  sessionRole?: string; // Effective RBAC role carried into this run's execution turn.
   createdAt: number;
   seenAt?: number;
 }
+
+export type { RoutineCreateOptions, RoutineUpdateOptions, RoutineRunNowOptions };
 
 export type { RoutineRequestCommit, RoutineRequestOwner, RoutineRequestReceipt } from "./routine-request-receipt.ts";
 
@@ -216,23 +220,8 @@ export interface RoutineManagerOptions {
   eventResultsThread?: (event: { webhookId: string; webhookName: string; botId: string; eventSource?: "app" | "wait"; waitSetBy?: "owner" | "person" }) => string | undefined;
   frozenResultsThread?: (botId: string, threadId: string) => boolean;
   discardResultsThread?: (botId: string, threadId: string) => void;
-  startTurn: (
-    botId: string,
-    threadId: string,
-    prompt: string,
-    runOn: RoutineRunOn,
-    triggerSource: RoutineRunTrigger,
-    onDispatchError: (message: string) => void, runId: string,
-  ) => Promise<void>;
-  startGoal?: (
-    groupId: string | undefined,
-    threadId: string,
-    prompt: string,
-    coordinatorBotId: string,
-    runId: string,
-    onDispatchError: (message: string) => void,
-    target: RoutineTarget, mentions?: string[],
-  ) => Promise<void>;
+  startTurn: (botId: string, threadId: string, prompt: string, runOn: RoutineRunOn, triggerSource: RoutineRunTrigger, onDispatchError: (message: string) => void, runId: string, sessionRole?: string) => Promise<void>;
+  startGoal?: (groupId: string | undefined, threadId: string, prompt: string, coordinatorBotId: string, runId: string, onDispatchError: (message: string) => void, target: RoutineTarget, mentions?: string[], sessionRole?: string) => Promise<void>;
   interruptTurn?: (botId: string, threadId: string) => Promise<void>;
   interruptGoal?: (
     groupId: string | undefined,
@@ -511,7 +500,7 @@ export class RoutineManager {
     return cloneRun(run);
   }
 
-  create(input: RoutineInput, request?: RoutineRequestCommitFor<"create">): Routine {
+  create(input: RoutineInput, request?: RoutineRequestCommitFor<"create">, options?: RoutineCreateOptions): Routine {
     this.assertWritable();
     if (request) {
       const receipt = this.matchingRoutineRequestReceipt(request);
@@ -529,12 +518,13 @@ export class RoutineManager {
     if (clean.schedule.type === "interval" && clean.enabled && nextRunAt === null) {
       throw new Error("This interval has no future runs. Choose a later end date or turn it off.");
     }
+    const createdByRole = cleanRoutineRole(options?.createdByRole);
     const routine: Routine = {
       id: randomUUID(),
       ...clean,
       ...(request ? { useLentComputer: undefined } : {}),
       // Only a confirmed chat card supplies `request`: the calendar API cannot pick an arbitrary transcript.
-      sourceThreadId: request?.threadId,
+      sourceThreadId: request?.threadId, ...(createdByRole ? { createdByRole } : {}),
       nextRunAt,
       createdAt: at,
       updatedAt: at,
@@ -551,11 +541,7 @@ export class RoutineManager {
   /** Routines and runs another server holds, under their own ids: `apply` edits the lists, which are saved whole or not at all. */
   adopt(apply: (held: { routines: Routine[]; runs: RoutineRun[] }) => Routine[]): void { this.assertWritable(); let changed: Routine[] = []; this.commitMutation(() => { changed = apply({ routines: this.routines, runs: this.runs }); }); for (const routine of changed) this.emitRoutine(routine); }
 
-  update(
-    id: string,
-    patch: Partial<RoutineInput>,
-    request?: RoutineRequestCommitFor<"update" | "pause" | "resume">,
-  ): Routine | null {
+  update(id: string, patch: Partial<RoutineInput>, request?: RoutineRequestCommitFor<"update" | "pause" | "resume">, options?: RoutineUpdateOptions): Routine | null {
     this.assertWritable();
     if (request) {
       const receipt = this.matchingRoutineRequestReceipt(request);
@@ -622,6 +608,7 @@ export class RoutineManager {
       if (Object.hasOwn(patch, "timeoutMinutes") && patch.timeoutMinutes == null) {
         delete routine.timeoutMinutes;
       }
+      applyRoutineRoleUpdate(routine, options);
       if (patch.enabled === false) stopped = cancelUnfinishedRuns(this.runs, routine.id, this.now(), "paused");
       if (request) this.rememberRoutineRequest(request, routine.id, now);
     }, discardResults);
@@ -699,8 +686,9 @@ export class RoutineManager {
     if (changed) this.saveLater();
   }
 
-  runNow(id: string, request?: RoutineRequestCommitFor<"run_now">): RoutineRun | null {
+  runNow(id: string, requestOrOptions?: RoutineRequestCommitFor<"run_now"> | RoutineRunNowOptions, options?: RoutineRunNowOptions): RoutineRun | null {
     if (this.closing) return null;
+    const { request, overrideRole } = parseRunNowArgs(requestOrOptions, options);
     if (request) {
       const receipt = this.matchingRoutineRequestReceipt(request);
       if (receipt) {
@@ -714,7 +702,8 @@ export class RoutineManager {
     const allocations: ResultsThreadAllocation[] = [], others: RoutineRun[] = [];
     const previousDestination = routine.resultsThreadId;
     this.commitMutation(() => {
-      run = this.newRun(routine, this.now(), true, allocations, request?.threadId ?? routine.sourceThreadId); for (const botId of routineBots(routine).slice(1)) others.push(this.newRun(routine, this.now(), true, allocations, undefined, botId));
+      run = this.newRun(routine, this.now(), true, allocations, request?.threadId ?? routine.sourceThreadId, routine.botId, overrideRole);
+      for (const botId of routineBots(routine).slice(1)) others.push(this.newRun(routine, this.now(), true, allocations, undefined, botId, overrideRole));
       if (request) run.sourceThreadId = request.threadId;
       if (request) this.rememberRoutineRequest(request, run.id, this.now());
     }, () => this.discardResultsThreads(allocations));
@@ -738,6 +727,7 @@ export class RoutineManager {
     eventSource?: "app" | "wait"; waitSetBy?: "owner" | "person"; waitLends?: boolean; sameConversation?: boolean; byPerson?: boolean;
     /** Where the run reports, instead of the event's own results chat. */
     resultsThreadId?: string;
+    sessionRole?: string; // Optional RBAC role propagated from the originating wait or trigger.
   }): { id: string } {
     this.assertWritable();
     const existing = this.webhookRunReceipt(input.webhookId, input.deliveryId);
@@ -745,11 +735,12 @@ export class RoutineManager {
     if (this.targetMissing({ target: "bot", botId: input.botId })) {
       throw Object.assign(new Error("The assigned MAUS no longer exists"), { status: 410 });
     }
+    const sessionRole = cleanRoutineRole(input.sessionRole);
     const run: RoutineRun = {
       id: randomUUID(), routineId: input.webhookId, routineName: input.webhookName, prompt: input.prompt, target: "bot",
       botId: input.botId, runOn: input.runOn, scheduledFor: input.receivedAt, status: "queued", manual: false,
       triggerSource: "webhook", webhookId: input.webhookId, deliveryId: input.deliveryId, attachments: [], createdAt: this.now(),
-      resultsThreadId: input.resultsThreadId ?? this.options.eventResultsThread?.(input), ...(input.eventSource ? { eventSource: input.eventSource } : {}), ...(input.eventSource === "wait" && input.waitSetBy ? { waitSetBy: input.waitSetBy } : {}), ...(input.eventSource === "wait" && input.waitLends ? { waitLends: true as const } : {}), ...(input.sameConversation ? { sameConversation: true } : {}), ...(input.byPerson ? { byPerson: true } : {}),
+      resultsThreadId: input.resultsThreadId ?? this.options.eventResultsThread?.(input), ...(input.eventSource ? { eventSource: input.eventSource } : {}), ...(input.eventSource === "wait" && input.waitSetBy ? { waitSetBy: input.waitSetBy } : {}), ...(input.eventSource === "wait" && input.waitLends ? { waitLends: true as const } : {}), ...(input.sameConversation ? { sameConversation: true } : {}), ...(input.byPerson ? { byPerson: true } : {}), ...(sessionRole ? { sessionRole } : {}),
     };
     this.commitEvent(run, input.deliveryId, () => { this.runs.push(run); });
     return cloneRun(run);
@@ -1138,6 +1129,7 @@ export class RoutineManager {
             continue;
           }
           const triggerSource = run.triggerSource ?? (run.manual ? "manual" : "schedule");
+          const effectiveRole = resolveRoutineRole(run.sessionRole, owner?.createdByRole);
           if (run.target !== "bot") {
             if (!this.options.startGoal) {
               this.failThread(task.threadId, "Room goal routines are unavailable");
@@ -1150,7 +1142,7 @@ export class RoutineManager {
               run.botId,
               run.id,
               (message) => this.failThread(task.threadId, message, { cause: "refused" }),
-              run.target, owner?.mentions,
+              run.target, owner?.mentions, ...(effectiveRole !== undefined ? [effectiveRole] as const : [] as const),
             );
           } else {
             await this.options.startTurn(
@@ -1159,7 +1151,7 @@ export class RoutineManager {
               startPrompt(run, prompt, composeExecutionPrompt({ id: run.routineId, name: run.routineName, trigger: triggerSource, runOn: run.runOn ?? "maus" }, prompt, run.attachments, continuityCarry(run, this.routines, this.runs)), (first) => this.options.promptSaid?.(task.threadId, first) === true),
               run.runOn ?? "maus",
               triggerSource,
-              (message) => this.failThread(task.threadId, message, { cause: "refused" }), run.id,
+              (message) => this.failThread(task.threadId, message, { cause: "refused" }), run.id, ...(effectiveRole !== undefined ? [effectiveRole] as const : [] as const),
             );
           }
         } catch (error) {
@@ -1429,8 +1421,10 @@ export class RoutineManager {
   private missingTargetMessage(target: RoutineTarget): string { return target === "room-goal" ? "The assigned room or coordinator no longer exists" : target === "room-message" ? "The assigned room or responder no longer exists" : "The assigned bot no longer exists";
   }
 
-  private newRun(routine: Routine, scheduledFor: number, manual: boolean, allocations: ResultsThreadAllocation[], sourceThreadId = routine.sourceThreadId, botId = routine.botId): RoutineRun {
+  private newRun(routine: Routine, scheduledFor: number, manual: boolean, allocations: ResultsThreadAllocation[], sourceThreadId = routine.sourceThreadId, botId = routine.botId, overrideRole?: string): RoutineRun {
     const run = allocateRun(routine, scheduledFor, manual, allocations, sourceThreadId, botId, this.options.resolveResultsThread, this.now());
+    const sessionRole = resolveRoutineRole(overrideRole, routine.createdByRole);
+    if (sessionRole) run.sessionRole = sessionRole;
     this.runs.push(run);
     return run;
   }
