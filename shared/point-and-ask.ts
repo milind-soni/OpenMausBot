@@ -100,7 +100,7 @@ export type PointCapturesBridge = (callback: (message: PointMainMessage) => bool
 export interface PointCardBridge {
   paired?: {
     send(draft: {
-      botId: string; threadId: string; text: string; pictures: Uint8Array[];
+      deliveryId: string; botId: string; threadId: string; text: string; pictures: Uint8Array[];
       pointed: Array<import("./screen-pick").ScreenPick | import("./demonstration").DemonstrationPick>;
     }): Promise<boolean>;
     cancel(): void;

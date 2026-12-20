@@ -269,3 +269,21 @@ test("cancel during upload aborts the pending request", async () => {
     submit: async () => assert.fail("cancelled"),
   }), false);
 });
+
+test("a lost paired receipt keeps capture and upload IDs stable only for that draft", async () => {
+  const f = captureTransfer();
+  const receipts = [];
+  const transfer = {
+    upload: async (_, { uploadId }) => uploadId,
+    submit: async draft => { receipts.push(draft); if (receipts.length === 1) throw new Error("receipt lost"); },
+  };
+  f.draft.deliveryId = "first";
+  await assert.rejects(f.gate.send(f.page, f.draft, transfer), /receipt lost/);
+  await f.gate.send(f.page, f.draft, transfer);
+  assert.deepEqual(receipts[0], receipts[1]);
+  assert.equal(new Set(receipts[1].attachments).size, 2);
+  f.draft.deliveryId = "second";
+  await f.gate.send(f.page, f.draft, transfer);
+  assert.notEqual(receipts[1].captureId, receipts[2].captureId);
+  assert.notDeepEqual(receipts[1].attachments, receipts[2].attachments);
+});

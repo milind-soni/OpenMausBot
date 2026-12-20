@@ -25,6 +25,7 @@ const BOTS = { bots: [{ id: "scout", name: "Scout", tasks: [] }] };
 
 let hear: ((message: PointCardMessage) => void) | null;
 let host: HTMLDivElement;
+let bridge: PointCardBridge;
 let root: Root;
 
 class FakeEvents {
@@ -69,7 +70,7 @@ beforeEach(() => {
   calls.answer = (path) => Promise.resolve(path.startsWith("/api/bots?") ? BOTS : {});
   hear = null;
   localStorage.clear();
-  const bridge: PointCardBridge = {
+  bridge = {
     listen: (callback) => { hear = callback; return () => { hear = null; }; },
     close: vi.fn(), size: vi.fn(), mode: vi.fn(), drag: vi.fn(), look: vi.fn(), allowScreen: vi.fn(), openInApp: vi.fn(), dictate: vi.fn(),
   };
@@ -285,4 +286,17 @@ it("releases a missing screenshot after the bounded wait", async () => {
     expect(host.querySelector<HTMLButtonElement>("[data-point-send]")!.disabled).toBe(false);
     expect(host.textContent).toContain("picture");
   } finally { vi.useRealTimers(); }
+});
+
+it("keeps a declined paired capture editable instead of locking it for retry", async () => {
+  const confirm = vi.fn(async () => false);
+  bridge.paired = { send: confirm, cancel: vi.fn() };
+  calls.answer = path => Promise.resolve(path.startsWith("/api/bots?") ? BOTS : path.endsWith("/tasks") ? { task: { threadId: "paired" } } : {});
+  await settle();
+  await type("change this");
+  await send();
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(host.querySelector<HTMLTextAreaElement>("[data-point-field]")!.readOnly).toBe(false);
+  expect(host.querySelectorAll("[data-point-line=user]")).toHaveLength(0);
+  expect(posts("/messages")).toHaveLength(0);
 });

@@ -47,10 +47,14 @@ export function createPointConsent({ paired, parent, dialog, t, stop }) {
     confirm: (detail, signal) => confirmDestination(dialog, parent, t, detail, signal, true),
   }, true);
 
+  let previous;
   // Main owns the draft and transport. No bytes or callbacks cross into the paired page.
   async function send(page, draft, { upload, submit } = paired) {
-    const { botId, threadId, text, pointed, pictures } = structuredClone(draft);
-    const captureId = randomUUID();
+    const { botId, threadId, text, pointed, pictures, deliveryId } = structuredClone(draft);
+    const attempt = deliveryId && previous?.deliveryId === deliveryId && previous.botId === botId && previous.threadId === threadId
+      ? previous : { deliveryId, botId, threadId, captureId: randomUUID(), uploads: [] };
+    previous = attempt;
+    const { captureId } = attempt;
     const grant = await gate.begin(page, botId, threadId, captureId);
     if (!grant) return false;
     try {
@@ -62,7 +66,8 @@ export function createPointConsent({ paired, parent, dialog, t, stop }) {
       for (const bytes of pictures) {
         if (attachments.length && !await check()) return false;
         if (signal.aborted) return false;
-        attachments.push(await upload(bytes, { ...destination }, signal));
+        const uploadId = attempt.uploads[attachments.length] ??= randomUUID();
+        attachments.push(await upload(bytes, { ...destination, uploadId }, signal));
       }
       if (!await check() || signal.aborted) return false;
       await submit({ ...destination, text, pointed, attachments }, signal);

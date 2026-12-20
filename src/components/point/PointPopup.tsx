@@ -14,7 +14,7 @@ import { recordingLabel } from "./RecordingReview";
 import { t } from "@/lib/i18n";
 import { userBubbleStyle } from "@/lib/user-bubble-tone";
 import { useColorUserBubbles } from "@/lib/user-bubble-preference";
-import { POINT_BOT_KEY, pointBot, pointDelivery, pointThreadFor, rememberPointBot, sendPoint, type PointBot, type PointCapture, type PointDelivery, type PointRecording, type PointThread } from "@/lib/point-chat";
+import { PointSendCancelled, POINT_BOT_KEY, pointBot, pointDelivery, pointThreadFor, rememberPointBot, sendPoint, type PointBot, type PointCapture, type PointDelivery, type PointRecording, type PointThread } from "@/lib/point-chat";
 import { api, ApiError } from "@/state/api";
 import type { PointCardBridge, PointCardMessage } from "../../../shared/point-and-ask";
 import type { MausColor } from "@/lib/mascot";
@@ -224,7 +224,7 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
       void conversation.recover();
     } catch (error) {
       if (!live()) return;
-      if (error instanceof ApiError && error.status >= 400 && error.status < 500 && ![408, 429].includes(error.status)) {
+      if (error instanceof PointSendCancelled || (error instanceof ApiError && error.status >= 400 && error.status < 500 && ![408, 429].includes(error.status))) {
         attempt.current = null;
         setTalk(now => ({ ...now, lines: now.lines.filter(line => line.id !== lineId) }));
       }

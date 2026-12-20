@@ -317,9 +317,10 @@ function pairedSpeech(origin, access, session) {
       const response = await send(new URL("/api/config", origin), { signal }, "application/json");
       return response.status === 200 && (await response.json()).features?.pointAndAsk === true;
     },
-    async upload(bytes, _destination, signal) {
+    async upload(bytes, { uploadId }, signal) {
       if (!(bytes instanceof Uint8Array) || !bytes.length) throw new Error("Missing capture");
-      const id = randomUUID();
+      const id = uploadId ?? randomUUID();
+      if (!DEVICE_ID.test(id)) throw new Error("Invalid upload ID");
       const target = new URL("/api/attachments?uploadId=" + id, origin);
       const response = await send(target, { method: "POST", body: bytes, signal }, "image/jpeg");
       if (response.status !== 201) throw new Error("Capture upload refused");

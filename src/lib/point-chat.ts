@@ -174,6 +174,8 @@ async function recordingParts(recording: PointRecording, delivery: PointDelivery
   return { images, pick: { ...recording.pick, steps: recording.pick.steps.map(({ picture, ...step }) => (picture && sent.has(picture) ? { ...step, picture } : step)) } };
 }
 
+export class PointSendCancelled extends Error {}
+
 export async function sendPoint(thread: PointThread, words: string, captures: readonly PointCapture[], delivery: PointDelivery, recording: PointRecording | null = null,
   paired?: import("../../shared/point-and-ask").PointCardBridge["paired"]): Promise<void> {
   if (paired) {
@@ -201,7 +203,7 @@ export async function sendPoint(thread: PointThread, words: string, captures: re
     const cancel = () => paired.cancel();
     signal.addEventListener("abort", cancel, { once: true });
     try {
-      if (!await paired.send({ ...thread, text: words, pointed, pictures })) throw new Error("Capture not sent");
+      if (!await paired.send({ ...thread, deliveryId: delivery.id, text: words, pointed, pictures })) throw new PointSendCancelled();
       signal.throwIfAborted();
     } finally {
       signal.removeEventListener("abort", cancel);
