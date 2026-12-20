@@ -37,7 +37,7 @@ export type VoiceAction = "state" | "install" | "cancel" | "remove" | "use";
 /** `window.ogb.pointAndAsk` on the local page or the owner's My Cloud. Only the local page has voice controls. */
 export interface PointAndAskBridge {
   state(): Promise<PointAndAskState>;
-  set(enabled: boolean): Promise<PointAndAskState>;
+  set(enabled: boolean, pointScope?: string): Promise<PointAndAskState>;
   /** Show and tell's local voice models; null when Show and tell is not running here. `use` with no id: the system's
    * recognizer. */
   voice?(action: VoiceAction, id?: string | null): Promise<VoiceState | null>;

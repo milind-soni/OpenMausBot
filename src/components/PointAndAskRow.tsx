@@ -20,7 +20,8 @@ export function PointAndAskRow() {
   if (!bridge || !state?.available || !listed) return null;
   const change = () => {
     setBusy(true); setFailed(false);
-    void bridge.set(!state.enabled).then(setState, () => setFailed(true)).finally(() => setBusy(false));
+    const saving = state.pointScope ? bridge.set(!state.enabled, state.pointScope) : bridge.set(!state.enabled);
+    void saving.then(setState, () => setFailed(true)).finally(() => setBusy(false));
   };
   return (
     <SettingRow title={t("settings.point.title")} subtitle={t("settings.point.subtitle")}

@@ -81,3 +81,12 @@ it("lets the paired Mac opt in without automatically enabling capture", async ()
   expect(toggle()?.getAttribute("aria-checked")).toBe("false");
   expect(bridge.set).not.toHaveBeenCalled();
 });
+
+it("keeps the original selection across repeated Show and tell changes", async () => {
+  const pointScope = "b".repeat(64);
+  current = { ...current, paired: true, pointScope };
+  await show();
+  await act(async () => { toggle().click(); });
+  await act(async () => { toggle().click(); });
+  expect(bridge.set.mock.calls).toEqual([[false, pointScope], [true, pointScope]]);
+});

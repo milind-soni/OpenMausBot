@@ -76,7 +76,7 @@ export function installTalk({ dialog, ipcMain, localOnly, localOrHome, BrowserWi
   ipcMain.on?.("point-and-ask:picker", event => { event.returnValue = point?.allowsPicker(event) === true; });
   ipcMain.on?.("point-and-ask:cloud", event => { event.returnValue = point?.allows(event) === true; });
   ipcMain.handle("point-and-ask:state", pointOnly("point-and-ask:state", () => point?.state() ?? POINT_AND_ASK_UNAVAILABLE));
-  ipcMain.handle("point-and-ask:set", pointOnly("point-and-ask:set", (_event, change) => point?.set(change?.enabled) ?? POINT_AND_ASK_UNAVAILABLE));
+  ipcMain.handle("point-and-ask:set", pointOnly("point-and-ask:set", (_event, change) => point?.set(change?.enabled, change?.pointScope) ?? POINT_AND_ASK_UNAVAILABLE));
   ipcMain.handle("local-voice", localOnly("local-voice", (_event, ask) => voice?.act(String(ask?.action ?? ""), typeof ask?.id === "string" ? ask.id : null) ?? null));
   ipcMain.handle("call:active", localOrHome("call:active", (event, active) => {
     callPresence.set(event.sender, active === true);

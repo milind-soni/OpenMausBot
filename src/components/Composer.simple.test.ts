@@ -137,15 +137,29 @@ describe("the Simple composer in a bot chat", () => {
 
   it("chooses the composer bot only for its pairing", async () => {
     const pointScope = "a".repeat(64);
-    pointBridge({ available: true, enabled: false, paired: true, pointScope });
+    const bridge = pointBridge({ available: true, enabled: false, paired: true, pointScope });
     localStorage.setItem("openmausbot.pointBot.v1", "previous");
     render({ bot });
     await settle();
     openPlus();
     click(item("show-and-tell"));
     await settle();
+    expect(bridge.set).toHaveBeenCalledWith(true, pointScope);
     expect(localStorage.getItem("openmausbot.pointBot.v1." + pointScope)).toBe(bot.id);
     expect(localStorage.getItem("openmausbot.pointBot.v1")).toBe("previous");
+  });
+
+  it("ignores an open Show and tell menu after a server switch", async () => {
+    const bridge = pointBridge({ available: true, enabled: false, paired: true, pointScope: "a".repeat(64) });
+    render({ bot });
+    await settle();
+    openPlus();
+    const pointScope = "b".repeat(64);
+    bridge.state.mockResolvedValueOnce({ available: true, enabled: false, accessibility: true, paired: true, pointScope });
+    click(item("show-and-tell"));
+    await settle();
+    expect(bridge.set).not.toHaveBeenCalled();
+    expect(localStorage.getItem("openmausbot.pointBot.v1." + pointScope)).toBeNull();
   });
 
   it("leaves Show and tell out where it cannot run, and in a room", async () => {

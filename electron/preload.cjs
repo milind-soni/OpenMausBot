@@ -425,8 +425,8 @@ const bridge = {
   },
   ...(process.platform === "darwin" ? { pointAndAsk: {
     state: () => ipcRenderer.invoke("point-and-ask:state"),
-    set: (enabled) => (isLocalPage && !desktopRemoteClient) || navigator.userActivation?.isActive === true
-      ? ipcRenderer.invoke("point-and-ask:set", { enabled: enabled === true }) : Promise.reject(new Error("Choose Show and tell.")),
+    set: (enabled, pointScope) => (isLocalPage && !desktopRemoteClient) || navigator.userActivation?.isActive === true
+      ? ipcRenderer.invoke("point-and-ask:set", { enabled: enabled === true, ...(typeof pointScope === "string" && { pointScope }) }) : Promise.reject(new Error("Choose Show and tell.")),
     ...(isLocalPage ? { voice: (action, id) => ipcRenderer.invoke("local-voice", { action: String(action), id: typeof id === "string" ? id : null }) } : {}),
   } } : {}),
   callActive: (active) => ipcRenderer.invoke("call:active", active === true).then(() => undefined),

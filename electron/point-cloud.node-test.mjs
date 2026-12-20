@@ -252,7 +252,23 @@ test("paired Show and tell starts off, uses the encrypted place, and retires on 
   assert.equal((await h.places.state()).paired, true);
   assert.equal((await h.places.state()).pointScope, h.paired.pointScope);
   assert.equal(point.available(), true);
+  const changes = [];
+  const started = Promise.withResolvers(), pending = Promise.withResolvers();
+  point.set = async enabled => {
+    changes.push(enabled);
+    if (!enabled) { started.resolve(); return pending.promise; }
+    return { available: true, enabled };
+  };
+  assert.equal((await h.places.set(true, "b".repeat(64))).available, false);
+  const saved = await h.places.set(true, h.paired.pointScope);
+  assert.equal(saved.paired, true);
+  assert.equal(saved.pointScope, h.paired.pointScope);
+  const saving = h.places.set(false, saved.pointScope);
+  await Promise.race([started.promise, saving]);
+  assert.deepEqual(changes, [true, false]);
   connection.abort();
+  pending.resolve({ available: true, enabled: false });
+  assert.equal((await saving).available, false);
   assert.equal(point.closed, true);
   assert.equal(point.available(), false);
   assert.equal(h.places.allows(h.event), false);
@@ -370,7 +386,9 @@ test("signed-in settings require activation without exposing captures or local v
   assert.equal(bridge.pointAndAsk.voice, undefined);
   await assert.rejects(bridge.pointAndAsk.set(true));
   const clicked = preload(CLOUD, { picker: true, activation: true });
-  await clicked.bridge.pointAndAsk.set(true);
+  const scope = "b".repeat(64);
+  await clicked.bridge.pointAndAsk.set(true, scope);
+  assert.equal(clicked.invoked[0][1].pointScope, scope);
   assert.equal(clicked.invoked[0][0], "point-and-ask:set");
 });
 
@@ -384,5 +402,45 @@ test("replacing the signed-in session retires its capture and pending menu actio
   assert.equal(point.available(), false);
   click();
   assert.equal(point.pointed, undefined);
+  h.places.close();
+});
+
+test("a Show and tell click from an earlier selection cannot enable its replacement", async () => {
+  const h = connected();
+  const first = await h.places.state();
+  await h.rail.ask("computer", async () => {});
+  const second = await h.places.state();
+  assert.ok(second.pointScope);
+  assert.notEqual(first.pointScope, second.pointScope);
+  const changes = [];
+  h.made.at(-1).set = async enabled => {
+    changes.push(enabled);
+    return { available: true, enabled };
+  };
+  assert.equal((await h.places.set(true, first.pointScope)).available, false);
+  assert.equal((await h.places.set(true)).available, false);
+  assert.deepEqual(changes, []);
+  const saved = await h.places.set(true, second.pointScope);
+  assert.equal(saved.pointScope, second.pointScope);
+  assert.equal(saved.enabled, true);
+  assert.deepEqual(changes, [true]);
+  h.places.close();
+});
+
+test("a paired connection without a device scope cannot enable Show and tell", async () => {
+  const h = setup();
+  const origin = "http://127.0.0.1:8798";
+  h.active = null;
+  h.remote = true;
+  h.page.mainFrame.url = origin + "/";
+  h.paired = { origin, signal: new AbortController().signal, pointEnabled: async () => true };
+  await h.places.sync();
+  const changes = [];
+  if (h.made.length) h.made[0].set = async enabled => {
+    changes.push(enabled);
+    return { available: true, enabled };
+  };
+  assert.equal((await h.places.set(true)).available, false);
+  assert.deepEqual(changes, []);
   h.places.close();
 });

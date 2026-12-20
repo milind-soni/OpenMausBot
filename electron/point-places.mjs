@@ -171,16 +171,21 @@ export function createPointPlaces({ here, remote, away, origin, pickerOptions, r
       if (run.target.paired || run.target.server) return run.point ? { ...run.point.state(), paired: true, pointScope: run.scope ?? run.target.paired.pointScope } : POINT_AND_ASK_UNAVAILABLE;
       return run.point?.state() ?? { ...POINT_AND_ASK_UNAVAILABLE, available: true };
     },
-    async set(enabled) {
+    async set(enabled, scope) {
       const run = current;
       if (!run || !live(run)) return POINT_AND_ASK_UNAVAILABLE;
       await run.ready;
       if (!live(run)) return POINT_AND_ASK_UNAVAILABLE;
+      const expected = run.scope ?? run.target.paired?.pointScope;
+      if (scope !== expected || ((run.target.server || run.target.paired) && !expected)) return POINT_AND_ASK_UNAVAILABLE;
       if (run.target.local) return run.point.set(enabled);
       if (run.saving) return run.saving;
       try {
         if (run.point) {
-          run.saving = run.point.set(enabled);
+          run.saving = run.point.set(enabled).then(state => {
+            if (!live(run)) return POINT_AND_ASK_UNAVAILABLE;
+            return expected ? { ...state, paired: true, pointScope: expected } : state;
+          });
           return await run.saving;
         }
       } catch {
