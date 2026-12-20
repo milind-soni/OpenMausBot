@@ -399,7 +399,7 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS, place, roster = NO
           <SettingsField label={t("backup.confirmPassword")}>
             <input type="password" autoComplete="new-password" minLength={12} maxLength={1024} required disabled={disabled} value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} className={SETTINGS_INPUT} />
           </SettingsField>
-          <label className="flex cursor-pointer items-start gap-2.5 text-[13px] leading-[18px] text-ink">
+          <label className="flex cursor-pointer items-start gap-2 text-[13px] leading-[18px] text-ink">
             <input
               type="checkbox"
               data-backup-core-only=""

@@ -924,8 +924,8 @@ export function applyPendingWorkspaceRestore(dataDir: string, { checked = false,
     const previous = readJournal(journalFile);
     if (previous.phase === "applying") {
       rollback(dataDir, previous);
-      writeJson(journalFile, { ...previous, phase: "rolled-back" });
       rmSync(pendingFile, { force: true });
+      writeJson(journalFile, { ...previous, phase: "rolled-back" });
       return { restored: false, rolledBack: true, id: previous.id, safetyCopyPath: join(root, `safety-${previous.id}`) };
     }
     if (previous.phase === "committed" && existsSync(pendingFile)) {
@@ -951,7 +951,6 @@ export function applyPendingWorkspaceRestore(dataDir: string, { checked = false,
   const staged = join(jobPath(dataDir, pending.id), "staged");
   const manifest = checked ? validateManifest(privateJson(join(staged, "manifest.json"))) : validateStaged(staged); onChecked();
   const prepared = prepareRestore(dataDir, pending.id, manifest);
-  folder(join(safetyCopyPath, "data"));
   const coreOnlyRestore = manifest.summary.scope === "core-only";
   const journal: RestoreJournal = {
     id: pending.id, phase: "applying",
@@ -962,18 +961,19 @@ export function applyPendingWorkspaceRestore(dataDir: string, { checked = false,
   for (const name of [...journal.existing, ...journal.incoming]) {
     if (!validRelative(name) || name.includes("/") || preserved(name) || (coreOnlyRestore && coreOnlyKeptDir(name))) throw new Error("Unsafe workspace restore target.");
   }
-  writeJson(join(safetyCopyPath, "manifest.json"), { id: pending.id, createdAt: new Date().toISOString(), originalEntries: journal.existing });
-  if (existsSync(join(root, "last-restore.json"))) writeJson(join(safetyCopyPath, "previous-restore.json"), privateJson(join(root, "last-restore.json")));
   writeJson(journalFile, journal);
   try {
+    folder(join(safetyCopyPath, "data"));
+    writeJson(join(safetyCopyPath, "manifest.json"), { id: pending.id, createdAt: new Date().toISOString(), originalEntries: journal.existing });
+    if (existsSync(join(root, "last-restore.json"))) writeJson(join(safetyCopyPath, "previous-restore.json"), privateJson(join(root, "last-restore.json")));
     for (const name of journal.existing) renameSync(join(dataDir, name), join(safetyCopyPath, "data", name));
     for (const name of journal.incoming) if (entryExists(join(prepared, name))) renameSync(join(prepared, name), join(dataDir, name));
     finishRestore(dataDir, pending.id, false);
     writeJson(journalFile, { ...journal, phase: "committed" });
   } catch (error) {
     rollback(dataDir, journal);
-    writeJson(journalFile, { ...journal, phase: "rolled-back" });
     rmSync(pendingFile, { force: true });
+    writeJson(journalFile, { ...journal, phase: "rolled-back" });
     throw new Error("The workspace restore failed and the previous workspace was recovered.", { cause: error });
   }
   return finishRestore(dataDir, pending.id);

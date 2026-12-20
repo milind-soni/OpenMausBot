@@ -1429,5 +1429,21 @@ describe("encrypted full workspace backups", () => {
     commitPendingWorkspaceRestore(coreSource, sameMachineStaged.id);
     expect(applyPendingWorkspaceRestore(coreSource)).toMatchObject({ restored: true });
     expect(readFileSync(join(coreSource, "vm-homes", "bot-vm", "provider-auth", "creds.json"), "utf8")).toBe('{"token":"local"}');
+
+    // Crash after writing restore-journal.json (phase: "applying") before creating safety-<id>/data rolls back cleanly and clears pending-restore.json.
+    const crashTarget = directory();
+    writeFileSync(join(crashTarget, "note.txt"), "keep-original");
+    const crashStaged = await stageWorkspaceBackup(crashTarget, coreExport.path, { password: PASSWORD });
+    commitPendingWorkspaceRestore(crashTarget, crashStaged.id);
+    json(join(crashTarget, ".backups", "restore-journal.json"), {
+      id: crashStaged.id,
+      phase: "applying",
+      existing: ["note.txt"],
+      incoming: ["config.json"],
+    });
+    expect(applyPendingWorkspaceRestore(crashTarget)).toMatchObject({ restored: false, rolledBack: true, id: crashStaged.id });
+    expect(existsSync(join(crashTarget, ".backups", "pending-restore.json"))).toBe(false);
+    expect(readJson(join(crashTarget, ".backups", "restore-journal.json"))).toMatchObject({ id: crashStaged.id, phase: "rolled-back" });
+    expect(readFileSync(join(crashTarget, "note.txt"), "utf8")).toBe("keep-original");
   });
 });
