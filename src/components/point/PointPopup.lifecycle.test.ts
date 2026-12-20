@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PointCardBridge, PointCardMessage } from "../../../shared/point-and-ask";
 import type { ScreenPick } from "../../../shared/screen-pick";
+import { POINT_BOT_KEY } from "@/lib/point-chat";
 import { ApiError } from "@/state/api";
 import { forgetStops } from "@/lib/stop-turn";
 import { setLocale } from "@/lib/i18n";
@@ -89,6 +90,29 @@ describe("capture and send lifecycle regressions", () => {
   function answers() {
     calls.answer = (path) => Promise.resolve(path.startsWith("/api/bots?") ? BOTS : path.endsWith("/tasks") ? { task: { threadId: "review-thread" } } : path.startsWith("/api/attachments") ? { path: "image.jpg", mime: "image/jpeg", bytes: 3 } : {});
   }
+  it.each(["empty", "capture", "text"])("applies a changed default only before drafting (%s)", async (draft) => {
+    answers();
+    const original = calls.answer!;
+    calls.answer = (path, init) => path.startsWith("/api/bots?")
+      ? Promise.resolve({ bots: [...BOTS.bots, { id: "other", name: "Other", tasks: [] }] })
+      : original(path, init);
+    await settle();
+    await say({ kind: "reset", value: undefined });
+    await capture(111);
+    await say({ kind: "picture", value: { id: 111, error: "no-access" } });
+    if (draft !== "capture") {
+      await say({ kind: "reset", value: undefined });
+      if (draft === "text") await type("This is for Scout");
+    }
+    await act(async () => {
+      localStorage.setItem(POINT_BOT_KEY, "other");
+      window.dispatchEvent(new StorageEvent("storage", { key: POINT_BOT_KEY, newValue: "other" }));
+    });
+    if (draft !== "text") await type("What is here?");
+    await send();
+    const expected = draft === "empty" ? "other" : "scout";
+    expect(posts("/messages").map(call => call.path)).toEqual([`/api/bots/${expected}/messages`]);
+  });
   it.each(["unmount", "pagehide"])("cancels a capture on %s during upload", async (event) => {
     answers();
     const original = calls.answer!;

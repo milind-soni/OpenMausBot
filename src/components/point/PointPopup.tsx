@@ -63,10 +63,8 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
   const [app, setApp] = useState<string | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const generation = useRef(0);
-  const openThread = useRef<PointThread | null>(null);
   const attempt = useRef<{ delivery: PointDelivery; bot: PointBot; words: string; captures: PointCapture[]; recording: PointRecording | null; where?: PointThread } | null>(null);
   const [retrying, setRetrying] = useState(false);
-  useEffect(() => { openThread.current = thread; }, [thread]);
   const voice = usePointVoice({ bridge, setWords });
   const colorMine = useColorUserBubbles();
   // The chat opens with the person's own line, before the conversation is known.
@@ -85,11 +83,15 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
   }, []);
 
   // Show and tell in the app's window names the bot a point asks: the next exchange asks it, never one already open.
-  useEffect(() => {
-    const heard = (event: StorageEvent) => { if (event.key === POINT_BOT_KEY && !openThread.current && !attempt.current) setBot((current) => pointBot(bots ?? []) ?? current); };
+  const hasDraft = Boolean(thread || captures.length || recording || words || voice.listening);
+  useLayoutEffect(() => {
+    if (hasDraft) return;
+    const heard = (event: StorageEvent) => {
+      if (event.key === POINT_BOT_KEY && !attempt.current) setBot((current) => pointBot(bots ?? []) ?? current);
+    };
     window.addEventListener("storage", heard);
     return () => window.removeEventListener("storage", heard);
-  }, [bots]);
+  }, [bots, hasDraft]);
 
   const stopListening = conversation.close;
   const listen = conversation.listen;
