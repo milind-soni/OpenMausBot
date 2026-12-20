@@ -952,7 +952,10 @@ test("only the live paired input main frame can request a capture send", async (
   const calls = [];
   const paired = { send: async draft => { calls.push(draft); return true; }, stop: () => calls.push("stop") };
   const h = harness({ paired });
-  h.point.start();
+  h.point.start(true);
+  assert.equal(h.point.running(), false);
+  await h.point.set(true);
+  assert.deepEqual(h.requests, []);
   await settle();
   h.helper().say({ type: "ready", protocol: 3, accessibility: true, screenRecording: true });
   const card = h.card();

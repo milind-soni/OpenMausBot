@@ -311,6 +311,7 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
 
   return {
     start(initial) {
+      if (paired) { known = true; return; }
       if (!cloudPage || typeof initial !== "boolean") return reread();
       flag = initial;
       known = true;
@@ -320,6 +321,12 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
     state: () => (available() ? { available: true, enabled: known && flag, accessibility: accessibility || isTrusted() } : POINT_AND_ASK_UNAVAILABLE),
     async set(enabled) {
       if (!available() || typeof enabled !== "boolean") return this.state();
+      if (paired) {
+        flag = enabled;
+        known = true;
+        apply();
+        return this.state();
+      }
       const response = await request("/api/config", {
         method: "PATCH",
         headers: { "content-type": "application/json", accept: "application/json" },

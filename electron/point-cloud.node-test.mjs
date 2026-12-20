@@ -19,7 +19,7 @@ function setup() {
   h.event = { sender: page, senderFrame: page.mainFrame };
   page.mainFrame.send = (...args) => h.links.push(args);
   h.places = createPointPlaces({
-    here: () => ({ account, active: h.active, page: h.page }),
+    here: () => ({ account, active: h.active, page: h.page, paired: h.paired }),
     remote: () => h.remote, away: () => h.away,
     origin: () => "http://localhost:8799", request: (...args) => h.local.push(args),
     cookies: h.cookies,
@@ -211,4 +211,34 @@ test("a stale Point menu action cannot target either side of a destination switc
   h.places.menuAction()();
   assert.equal(h.made[1].pointed, true);
   h.places.close();
+});
+
+test("paired Show and tell starts off, uses the encrypted place, and retires on disconnect", async () => {
+  const h = setup();
+  const connection = new AbortController();
+  h.active = null;
+  h.remote = true;
+  const origin = "http://127.0.0.1:8798";
+  h.page.mainFrame.url = origin + "/";
+  h.paired = { origin, signal: connection.signal, pointEnabled: async () => true };
+  await h.places.sync();
+  const point = h.made[0];
+  assert.equal(point.initial, false);
+  assert.equal(point.origin(), origin);
+  assert.equal(h.places.allows(h.event), true);
+  assert.equal(h.places.allows({ ...h.event, senderFrame: {} }), false);
+  assert.equal((await h.places.state()).paired, true);
+  assert.equal(point.available(), true);
+  connection.abort();
+  assert.equal(point.closed, true);
+  assert.equal(point.available(), false);
+  assert.equal(h.places.allows(h.event), false);
+  assert.deepEqual(h.local, []);
+  assert.deepEqual(h.calls, []);
+  h.places.close();
+});
+
+test("a paired Mac requires user activation before changing the capture switch", async () => {
+  const remote = preload(LOCAL, { pairedElsewhere: true });
+  await assert.rejects(remote.bridge.pointAndAsk.set(true));
 });

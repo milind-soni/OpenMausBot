@@ -14,7 +14,7 @@ export function PointAndAskRow() {
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     let live = true;
-    void bridge?.state().then((next) => { if (live) { setState(next); setListed(next.enabled); } }).catch(() => {});
+    void bridge?.state().then((next) => { if (live) { setState(next); setListed(next.enabled || next.paired === true); } }).catch(() => {});
     return () => { live = false; };
   }, [bridge]);
   if (!bridge || !state?.available || !listed) return null;

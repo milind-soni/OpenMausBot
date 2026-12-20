@@ -2,6 +2,7 @@
 export interface PointAndAskState {
   /** The Mac app offers the switch locally and on the owner's My Cloud. */
   available: boolean;
+  paired?: boolean;
   enabled: boolean;
   /** macOS lets this app use Accessibility, which the hold needs. */
   accessibility: boolean;

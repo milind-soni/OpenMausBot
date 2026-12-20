@@ -2806,7 +2806,7 @@ app.whenReady().then(async () => { launchRecord.mark("ready"); quietCloudFetch.i
     },
     onLanguage: language => { if (nativeText.set(language)) { applyNativeLanguage(); talk.relabel(); } }, onShown: (language, sender) => { if (isPlacePage(sender) && nativeText.follow(language)) { applyNativeLanguage(); talk.relabel(); } },
     page: event => senderIsLocal(event) ? "local" : cloudPageAsking(event) ?? (workspaceSenderAllowed(event, placePage(), environmentsState, rendererOrigin()) ? "server" : null) });
-  talk.start({ pointPlace: () => ({ account: cloudAccount, active: activeRemote(environmentsState), page: placePage() }),
+  talk.start({ pointPlace: () => ({ account: cloudAccount, active: activeRemote(environmentsState), page: placePage(), paired: desktopRemoteAccess && !desktopShutdownStarted ? desktopCompanionRelay?.speech : null }),
     cookies: session.defaultSession.cookies, cloudFetch: (...args) => session.defaultSession.fetch(...args),
     unavailable: () => void dialog.showMessageBox({ type: "info", message: nativeT("native.cloud.notReady") }),
     globalShortcut, screen, prefs: desktopPrefs, remote: () => Boolean(desktopRemoteAccess), away: () => homeWindow.current().kind !== "computer" && !homeWindow.profile(), starting: () => !serverReady, localRequest: localServerRequest, dataDir: () => runningDataDir, origin: rendererOrigin, menuChanged: refreshApplicationMenu });

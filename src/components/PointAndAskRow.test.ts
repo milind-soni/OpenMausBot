@@ -74,3 +74,10 @@ describe("PointAndAskRow", () => {
     expect(host.querySelector('[role="alert"]')?.textContent).toBe("Could not change this. Try again.");
   });
 });
+
+it("lets the paired Mac opt in without automatically enabling capture", async () => {
+  current = { ...current, enabled: false, paired: true };
+  await show();
+  expect(toggle()?.getAttribute("aria-checked")).toBe("false");
+  expect(bridge.set).not.toHaveBeenCalled();
+});

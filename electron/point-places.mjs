@@ -3,8 +3,16 @@ import { cloudPageSenderAllowed } from "./cloud-home.mjs";
 import { POINT_AND_ASK_UNAVAILABLE } from "./point-main.mjs";
 
 // A saved address or a server designated as home is not proof of ownership.
-function destination({ account, active, page }, remote, away) {
-  if (remote()) return null;
+function destination({ account, active, page, paired }, remote, away) {
+  if (remote()) {
+    if (active || !paired?.signal || paired.signal.aborted || !page || page.isDestroyed?.()) return null;
+    try {
+      const frame = page.mainFrame;
+      const url = new URL(frame.url);
+      if (url.origin !== paired.origin || !/^http:\/\/127\.0\.0\.1:\d+$/.test(url.origin) || url.pathname !== "/") return null;
+      return { paired, connection: paired.signal, origin: url.origin, page, frame };
+    } catch { return null; }
+  }
   if (!active) return away() ? null : { local: true };
   const origin = account?.homeTarget()?.origin;
   const owner = account?.state()?.account?.id;
@@ -21,7 +29,7 @@ function destination({ account, active, page }, remote, away) {
 const fingerprint = cookie => createHash("sha256").update(cookie.value).digest("hex");
 
 function same(a, b) {
-  return a === b || Boolean(a && b && a.local === b.local && a.owner === b.owner && a.origin === b.origin && a.frame === b.frame && a.page === b.page);
+  return a === b || Boolean(a && b && a.paired === b.paired && a.connection === b.connection && a.local === b.local && a.owner === b.owner && a.origin === b.origin && a.frame === b.frame && a.page === b.page);
 }
 
 /** One pointer helper and one panel per destination. Leaving it retires the whole pair, including pending pictures. */
@@ -63,6 +71,20 @@ export function createPointPlaces({ here, remote, away, origin, request, cloudFe
         run.point.start();
         return;
       }
+      if (target.paired) {
+        target.connection.addEventListener("abort", () => { if (current === run) retire(); }, { once: true, signal: run.abort.signal });
+        if (!await target.paired.pointEnabled(run.abort.signal) || !available()) return;
+        run.point = make({
+          origin: () => target.origin, available, pairedTarget: target,
+          openLink(link) {
+            if (!available()) return;
+            target.frame.send("chat:open", link);
+            reveal();
+          },
+        });
+        run.point.start(false);
+        return;
+      }
       const signedIn = await cookies.get({ url: target.origin });
       if (!available()) return;
       run.signIns = new Map(signedIn.filter(c => c.name.startsWith("omb_session_")).map(c => [c.name, fingerprint(c)]));
@@ -101,6 +123,7 @@ export function createPointPlaces({ here, remote, away, origin, request, cloudFe
   }
 
   function changed(_event, cookie, cause, removed) {
+    if (current?.target.paired) return;
     const origin = current?.target.origin;
     if (!origin || !cookie?.name?.startsWith("omb_session_")) return;
     const domain = cookie.domain?.replace(/^\./, "");
@@ -126,6 +149,7 @@ export function createPointPlaces({ here, remote, away, origin, request, cloudFe
       if (!run) return POINT_AND_ASK_UNAVAILABLE;
       await ready;
       if (!live(run)) return POINT_AND_ASK_UNAVAILABLE;
+      if (run.target.paired) return run.point ? { ...run.point.state(), paired: true } : POINT_AND_ASK_UNAVAILABLE;
       return run.point?.state() ?? { ...POINT_AND_ASK_UNAVAILABLE, available: true };
     },
     async set(enabled) {

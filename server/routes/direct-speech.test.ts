@@ -146,3 +146,13 @@ it("resolves only the sender's JPEG and keeps the picture name inside its attrib
     deleteAttachment(image.path);
   }
 });
+
+it("accepts confirmed follow-up words in the same panel without another screenshot", async () => {
+  const f = fixture();
+  const post = (body = {}) => f.post(body, "mac", "paired", true);
+  const { audience } = (await post()).data;
+  const draft = { audience, text: "", pointed: [], attachments: [] };
+  expect((await post(draft)).status).toBe(400);
+  expect((await post({ ...draft, text: "what else?" })).status).toBe(202);
+  expect(f.acceptDirectSend.mock.calls[0][0]).toMatchObject({ text: "what else?", threadId: "thread" });
+});

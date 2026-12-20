@@ -51,7 +51,7 @@ const preview = target.pick({ threadId: true }).extend({ captureId: id });
 const capture = preview.extend({
   audience: line.shape.audience,
   text: z.string().trim().max(16000).refine(text => !text.includes("\0")),
-  pointed: z.array(z.union([screenPickSchema, demonstrationPickSchema])).min(1).max(POINT_LIMITS.perMessage),
+  pointed: z.array(z.union([screenPickSchema, demonstrationPickSchema])).max(POINT_LIMITS.perMessage),
   attachments: z.array(z.string().uuid()),
 });
 
@@ -69,10 +69,10 @@ export async function pointDestination(ctx: RouteContext, deps: BotMessageRouteD
   const body = result.data;
   if (!("audience" in body)) return json(res, 200, detail);
   if (detail.audience !== body.audience) return json(res, 409, { code: "point_changed" });
-  const pointed = preparePointed(deps.store, threadId, body.pointed);
+  const pointed = body.pointed.length ? preparePointed(deps.store, threadId, body.pointed) : null;
   const names = body.pointed.flatMap(pick => pick.kind === "screen" ? [pick.picture] : pick.steps.map(step => step.picture))
     .filter((name): name is string => !!name);
-  if (!pointed?.ok || names.length !== body.attachments.length || (!body.text && !names.length && !body.pointed.some(p => p.kind === "demonstration"))) {
+  if ((pointed && !pointed.ok) || names.length !== body.attachments.length || (!body.text && !names.length && !body.pointed.some(p => p.kind === "demonstration"))) {
     return json(res, 400, { error: "invalid capture" });
   }
   const parts = [body.text];
@@ -84,7 +84,8 @@ export async function pointDestination(ctx: RouteContext, deps: BotMessageRouteD
   try {
     const receipt = await deps.acceptDirectSend({
       botId, threadId, text: parts.filter(Boolean).join("\n\n"), sendId: captureId, personPresent: true,
-      trigger: deps.usageTriggerFor(auth), sender: deps.messageSender(auth), app: { context: pointed.block, pointed: pointed.refs },
+      trigger: deps.usageTriggerFor(auth), sender: deps.messageSender(auth),
+      ...(pointed ? { app: { context: pointed.block, pointed: pointed.refs } } : {}),
       remotePointAllowed: () => !req.aborted && !res.destroyed && destination()?.audience === body.audience,
     });
     if ("queued" in receipt) return json(res, 409, { code: "point_busy" });

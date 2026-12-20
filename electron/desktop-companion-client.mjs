@@ -313,6 +313,10 @@ function pairedSpeech(origin, access, session) {
       }
       return send(target, init, "application/json");
     },
+    async pointEnabled(signal) {
+      const response = await send(new URL("/api/config", origin), { signal }, "application/json");
+      return response.status === 200 && (await response.json()).features?.pointAndAsk === true;
+    },
     async upload(bytes, _destination, signal) {
       if (!(bytes instanceof Uint8Array) || !bytes.length) throw new Error("Missing capture");
       const id = randomUUID();

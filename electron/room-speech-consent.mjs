@@ -90,7 +90,7 @@ function createConsent({ fetch, paired, confirm, stop }, point) {
       for (const event of teardown) page.off(event, close);
       connection?.removeEventListener("abort", close);
       controller.abort();
-      if (approved) stop();
+      if (approved) stop?.();
     }
     cancel = close;
     connection?.addEventListener("abort", close, { once: true });

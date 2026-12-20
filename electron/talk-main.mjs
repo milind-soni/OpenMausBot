@@ -1,3 +1,4 @@
+import { createPointConsent } from "./room-speech-consent.mjs";
 import { installRoomSpeech } from "./room-speech-main.mjs";
 import { spawn } from "node:child_process";
 import os from "node:os";
@@ -106,10 +107,15 @@ export function installTalk({ dialog, ipcMain, localOnly, localOrHome, BrowserWi
       if (platform === "darwin" && pointerSupported(systemVersion())) {
         try {
           point = createPointPlaces({ here: pointPlace, remote, away, origin, request, cloudFetch, cookies, unavailable, openLink, reveal, changed: logged("menu", menuChanged),
-            make: destination => createPointAndAsk({ BrowserWindow, screen, ...destination, t, log, packaged, helperPath,
-              isTrusted: () => systemPreferences?.isTrustedAccessibilityClient(false) === true,
-              openAccessibility: () => privacySettings("accessibility"), openScreenRecording: () => privacySettings("screen"), openExternal,
-              localVoice: voice, speech: mic, voiceInUse: () => callPresence.active(), changed: logged("menu", menuChanged) }),
+            make: destination => {
+              const target = destination.pairedTarget;
+              const gate = target && createPointConsent({ paired: target.paired, parent: roomSpeech.parent(), dialog, t });
+              const paired = gate && { stop: gate.stop, send: draft => gate.send(target.page, draft) };
+              return createPointAndAsk({ BrowserWindow, screen, ...destination, paired, t, log, packaged, helperPath,
+                isTrusted: () => systemPreferences?.isTrustedAccessibilityClient(false) === true,
+                openAccessibility: () => privacySettings("accessibility"), openScreenRecording: () => privacySettings("screen"), openExternal,
+                localVoice: voice, speech: mic, voiceInUse: () => callPresence.active(), changed: logged("menu", menuChanged) });
+            },
           });
           pointMenu = () => point?.menuAction() ?? null;
           void point.sync();
