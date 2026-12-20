@@ -21,17 +21,27 @@ const credential = {
 };
 
 describe("webhook credential storage", () => {
-  it("keeps a one-time private URL available after the panel remounts", () => {
+  it("keeps a one-time private URL available after the panel remounts", async () => {
     const store = memoryStore();
-    saveWebhookCredential(store, "hook-1", credential);
-    expect(loadWebhookCredentials(store)).toEqual({ "hook-1": credential });
+    await saveWebhookCredential(store, "hook-1", credential);
+    expect(await loadWebhookCredentials(store)).toEqual({ "hook-1": credential });
   });
 
-  it("ignores malformed entries and removes deleted webhooks", () => {
+  it("ignores malformed entries and removes deleted webhooks", async () => {
     const store = memoryStore();
     store.setItem("omb-webhook-credentials", JSON.stringify({ broken: { url: 3 }, "hook-1": credential }));
-    expect(loadWebhookCredentials(store)).toEqual({ "hook-1": credential });
-    removeWebhookCredential(store, "hook-1");
-    expect(loadWebhookCredentials(store)).toEqual({});
+    expect(await loadWebhookCredentials(store)).toEqual({ "hook-1": credential });
+    await removeWebhookCredential(store, "hook-1");
+    expect(await loadWebhookCredentials(store)).toEqual({});
+  });
+
+  it("round-trips through encrypted storage", async () => {
+    const store = memoryStore();
+    await saveWebhookCredential(store, "hook-2", credential);
+    const raw = store.getItem("omb-webhook-credentials");
+    // Stored ciphertext must not contain the plaintext secret or url.
+    expect(raw).not.toContain("whsec_demo");
+    expect(raw).not.toContain("hooks/wh_demo");
+    expect(await loadWebhookCredentials(store)).toEqual({ "hook-2": credential });
   });
 });

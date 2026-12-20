@@ -62,7 +62,7 @@ export function useAutomationActions() {
     return attempt(`delete:${automation.id}`, async () => {
       await api(`/api/webhooks/${automation.id}`, { method: "DELETE" });
       dispatch({ type: "webhookDeleted", webhookId: automation.id });
-      removeWebhookCredential(webhookCredentialStore(), automation.id);
+      await removeWebhookCredential(webhookCredentialStore(), automation.id);
     });
   };
 
@@ -75,14 +75,14 @@ export function useAutomationActions() {
     let credential: WebhookCredential | undefined;
     if (!replace) {
       credential = await api(`/api/webhooks/${webhookId}/address`).then((response) => response.credential as WebhookCredential, () => undefined)
-        ?? loadWebhookCredentials(webhookCredentialStore())[webhookId];
-      if (credential) saveWebhookCredential(webhookCredentialStore(), webhookId, credential);
+        ?? (await loadWebhookCredentials(webhookCredentialStore()))[webhookId];
+      if (credential) await saveWebhookCredential(webhookCredentialStore(), webhookId, credential);
     }
     if (!credential) {
       const response = await api(`/api/webhooks/${webhookId}/rotate`, { method: "POST" });
       credential = response.credential as WebhookCredential;
       dispatch({ type: "webhookPatched", webhook: response.webhook });
-      saveWebhookCredential(webhookCredentialStore(), webhookId, credential);
+      await saveWebhookCredential(webhookCredentialStore(), webhookId, credential);
     }
     if (await copyText(credential.url) !== "copied") throw new Error(t("automations.address.copyAddressFailed"));
     setCopied(webhookId);
