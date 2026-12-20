@@ -81,15 +81,28 @@ export function createPointCard({ BrowserWindow, screen, url, cloud = false, pai
    * that loads again is told again, and so is the next capture after a reset. */
   let alert = null;
   const live = () => win && !win.isDestroyed();
-  function accepts(page) {
+  let loadedFrame = null;
+  let measuredFrame = null;
+  function accepts(page, measuring = false) {
     if (!active()) return false;
-    if (!cloud) return true;
-    try { return page.getURL() === url() && page.mainFrame.url === url(); } catch { return false; }
+    try {
+      if (paired && (loadedFrame ? page.mainFrame !== loadedFrame : !measuring)) return false;
+      return !cloud || (page.getURL() === url() && page.mainFrame.url === url());
+    } catch { return false; }
+  }
+  function acceptsMessage(page, event, measuring = false) {
+    if (!accepts(page, measuring)) return false;
+    if (!cloud && !paired) return true;
+    try {
+      const sender = event?.senderFrame;
+      return !!sender && sender === page.mainFrame;
+    } catch { return false; }
   }
   const deliver = (channel, value) => {
     if (live() && loaded && accepts(win.webContents)) win.webContents.send(channel, value);
   };
-  const seen = () => { if (alert && live() && loaded && drawn && shown && win.isVisible()) alert = null; };
+  const readyToShow = () => live() && loaded && drawn && shown && (!paired || accepts(win.webContents));
+  const seen = () => { if (alert && readyToShow() && win.isVisible()) alert = null; };
 
   const send = (channel, value) => {
     if (channel === "point-card:access") access = [channel, value];
@@ -124,7 +137,7 @@ export function createPointCard({ BrowserWindow, screen, url, cloud = false, pai
 
   /** Shown once the page has drawn (it says its size), so an open input is never an empty window. */
   function present() {
-    if (!live() || !loaded || !drawn || !shown) return;
+    if (!readyToShow()) return;
     if (drawWatch) { clearTimer(drawWatch); drawWatch = null; }
     if (!win.isVisible()) {
       win.showInactive();
@@ -136,6 +149,7 @@ export function createPointCard({ BrowserWindow, screen, url, cloud = false, pai
   }
 
   function create() {
+    measuredFrame = loadedFrame = null;
     loaded = false;
     drawn = false;
     const target = new BrowserWindow({
@@ -169,7 +183,7 @@ export function createPointCard({ BrowserWindow, screen, url, cloud = false, pai
     const contents = target.webContents;
     if (paired) {
       contents.ipc.handle("point-card:send", (event, draft) => {
-        if (win !== target || !loaded || !shown || !accepts(contents) || event.senderFrame !== contents.mainFrame) return false;
+        if (win !== target || !loaded || !shown || !drawn || !target.isVisible() || !acceptsMessage(contents, event)) return false;
         return paired.send(draft);
       });
     }
@@ -188,11 +202,16 @@ export function createPointCard({ BrowserWindow, screen, url, cloud = false, pai
     contents.on("did-start-loading", () => {
       if (win !== target) return;
       paired?.stop();
+      measuredFrame = loadedFrame = null;
       loaded = false;
       drawn = false;
     });
     contents.on("did-finish-load", () => {
       if (win !== target) return;
+      if (paired) {
+        try { loadedFrame = contents.mainFrame; } catch { drop(); return; }
+        drawn = drawn && measuredFrame === loadedFrame;
+      }
       if (!accepts(contents)) { drop(); return; }
       loaded = true;
       for (const [channel, value] of [...(access ? [access] : []), ...[...told.values()].flatMap(events => [...events]), ...(alert ? [alert] : [])]) deliver(channel, value);
@@ -217,7 +236,7 @@ export function createPointCard({ BrowserWindow, screen, url, cloud = false, pai
       if (win === target && shown && !mode.busy) close();
     });
     contents.on("ipc-message", (_event, channel, value) => {
-      if (win !== target || !accepts(contents) || (cloud && _event.senderFrame !== contents.mainFrame)) return;
+      if (win !== target || !acceptsMessage(contents, _event, channel === "point-card:size")) return;
       if (channel === "point-card:cancel-send") paired?.stop();
       else if (channel === "point-card:retain" && Array.isArray(value?.ids) && Number.isSafeInteger(value.through)) {
         const kept = new Set(value.ids.filter(id => Number.isSafeInteger(id) && id > 0));
@@ -235,6 +254,7 @@ export function createPointCard({ BrowserWindow, screen, url, cloud = false, pai
         const width = Number(value?.width), height = Number(value?.height);
         if (!Number.isFinite(width) || !Number.isFinite(height)) return;
         size = { width: Math.round(Math.min(Math.max(width, 120), POINT_CARD.maxWidth)), height: Math.round(Math.min(Math.max(height, 40), POINT_CARD.maxHeight)) };
+        if (paired) measuredFrame = contents.mainFrame;
         drawn = true;
         place();
         present();
@@ -289,7 +309,7 @@ export function createPointCard({ BrowserWindow, screen, url, cloud = false, pai
       if (alert) deliver(...alert);
       // macOS can take the panel off screen while Electron still calls it visible (a screen recorder, a Space change):
       // each capture puts it back in front.
-      if (live() && loaded && drawn && win.isVisible()) { win.showInactive(); win.moveTop(); }
+      if (readyToShow() && win.isVisible()) { win.showInactive(); win.moveTop(); }
       present();
       // A page that has not drawn by now is stuck (a development server that reloaded under it): it loads again and is
       // told everything again.
