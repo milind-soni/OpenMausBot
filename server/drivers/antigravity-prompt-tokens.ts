@@ -40,6 +40,7 @@ export interface AntigravityUsageCandidate {
   readonly output: number;
   readonly reasoning: number;
   readonly timestampMs: number | null;
+  readonly isPrimary: boolean;
   readonly keys: readonly string[];
 }
 
@@ -59,7 +60,11 @@ const DEDUPE_ID_FIELDS = [11, 12, 7] as const;
 
 const none: AntigravityPromptTokensCheck = async () => null;
 
-function candidateFromUsage(usage: ProtoFields, timestampMs: number | null): AntigravityUsageCandidate | null {
+function candidateFromUsage(
+  usage: ProtoFields,
+  timestampMs: number | null,
+  isPrimary: boolean,
+): AntigravityUsageCandidate | null {
   const uncachedInput = protoNumber(usage, 2);
   const rawOutput = protoNumber(usage, 3);
   const cacheCreation = protoNumber(usage, 4);
@@ -74,7 +79,7 @@ function candidateFromUsage(usage: ProtoFields, timestampMs: number | null): Ant
     const id = protoText(usage, field);
     if (id) keys.push(`${field}:${id}`);
   }
-  return { uncachedInput, cacheCreation, cachedInput, output, reasoning, timestampMs, keys };
+  return { uncachedInput, cacheCreation, cachedInput, output, reasoning, timestampMs, isPrimary, keys };
 }
 
 /** Decodes retry and primary usage records (retries first, then primary) from a single `gen_metadata.data` (`step = false`) or `steps.metadata` (`step = true`) blob. */
@@ -91,19 +96,19 @@ export function decodeAntigravityUsageBlob(bytes: Uint8Array, step: boolean): An
   const timestampMs = step
     ? protoTimestampMs(protoNested(data, 8, TIMESTAMP_FIELDS)) ?? protoTimestampMs(protoNested(data, 1, TIMESTAMP_FIELDS))
     : protoTimestampMs(protoNested(protoNested(data, 9, TIME_WRAPPER_FIELDS), 4, TIMESTAMP_FIELDS));
-  const usages: ProtoFields[] = [];
+  const usages: Array<{ readonly usage: ProtoFields; readonly isPrimary: boolean }> = [];
   // Emit retries before primary so chronological tie-breaking always selects the final primary call.
   for (const retry of data.get(step ? 28 : 17) ?? []) {
     if (!(retry instanceof Uint8Array)) throw new Error("Invalid retry metadata");
     const retryUsage = protoBytes(decodeProtoFields(retry, RETRY_FIELDS), 2);
     // Copy embedded usage bytes so decoded slices never retain the full row blob.
-    if (retryUsage !== undefined) usages.push(decodeProtoFields(retryUsage.slice(), USAGE_FIELDS));
+    if (retryUsage !== undefined) usages.push({ usage: decodeProtoFields(retryUsage.slice(), USAGE_FIELDS), isPrimary: false });
   }
   const primary = protoBytes(data, step ? 9 : 4);
-  if (primary !== undefined) usages.push(decodeProtoFields(primary.slice(), USAGE_FIELDS));
+  if (primary !== undefined) usages.push({ usage: decodeProtoFields(primary.slice(), USAGE_FIELDS), isPrimary: true });
   const out: AntigravityUsageCandidate[] = [];
-  for (const usage of usages) {
-    const candidate = candidateFromUsage(usage, timestampMs);
+  for (const { usage, isPrimary } of usages) {
+    const candidate = candidateFromUsage(usage, timestampMs, isPrimary);
     if (candidate !== null) out.push(candidate);
   }
   return out;
@@ -116,6 +121,7 @@ interface UsageGroup {
   output: number;
   reasoning: number;
   timestampMs: number | null;
+  isPrimary: boolean;
   parent: number;
   size: number;
   owner: number;
@@ -124,7 +130,7 @@ interface UsageGroup {
 function mergeTimestamp(left: number | null, right: number | null): number | null {
   if (left === null) return right;
   if (right === null) return left;
-  return Math.min(left, right);
+  return Math.max(left, right);
 }
 
 /** Deduplicates calls across `steps` and `gen_metadata` by shared request IDs and sums per-turn totals. */
@@ -155,6 +161,7 @@ export function summarizeAntigravityUsage(candidates: readonly AntigravityUsageC
     target.output = Math.max(target.output, source.output);
     target.reasoning = Math.max(target.reasoning, source.reasoning);
     target.timestampMs = mergeTimestamp(target.timestampMs, source.timestampMs);
+    target.isPrimary = target.isPrimary || source.isPrimary;
     target.owner = Math.min(target.owner, source.owner);
     target.size += source.size;
     source.parent = a;
@@ -169,6 +176,7 @@ export function summarizeAntigravityUsage(candidates: readonly AntigravityUsageC
       output: candidate.output,
       reasoning: candidate.reasoning,
       timestampMs: candidate.timestampMs,
+      isPrimary: candidate.isPrimary,
       parent: index,
       size: 1,
       owner: index,
@@ -184,7 +192,13 @@ export function summarizeAntigravityUsage(candidates: readonly AntigravityUsageC
     if (group.parent === index) deduplicated.push(group);
   }
   const allTimestamped = deduplicated.every((group) => group.timestampMs !== null);
-  deduplicated.sort((a, b) => (allTimestamped ? a.timestampMs! - b.timestampMs! : 0) || a.owner - b.owner);
+  deduplicated.sort(
+    (a, b) =>
+      (allTimestamped
+        ? (a.timestampMs! - b.timestampMs!) || (Number(a.isPrimary) - Number(b.isPrimary))
+        : 0) ||
+      (a.owner - b.owner),
+  );
   let input = 0;
   let cachedInput = 0;
   let output = 0;

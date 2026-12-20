@@ -218,6 +218,7 @@ describe("decodeAntigravityUsageBlob and summarizeAntigravityUsage", () => {
       output: 90,
       reasoning: 20,
       timestampMs: 1_700_000_001_500,
+      isPrimary: false,
       keys: ["12:retry-1"],
     });
     // Primary: output = max(40, 30 + 25) = 55, reasoning = min(55, 30) = 30.
@@ -228,6 +229,7 @@ describe("decodeAntigravityUsageBlob and summarizeAntigravityUsage", () => {
       output: 55,
       reasoning: 30,
       timestampMs: 1_700_000_001_500,
+      isPrimary: true,
       keys: ["11:call-1"],
     });
     // Single row with retry + primary selects primary (100+50+200+55 = 405), not retry (100).
@@ -254,6 +256,7 @@ describe("decodeAntigravityUsageBlob and summarizeAntigravityUsage", () => {
       output: 60,
       reasoning: 0,
       timestampMs: 1_700_000_002_000,
+      isPrimary: true,
       keys: ["7:step-call"],
     });
 
@@ -367,10 +370,12 @@ describe("watchAntigravityPromptTokens", () => {
     });
     expect(await genOnly({})).toEqual({ input: 200, output: 50, cachedInput: 0, contextTokens: 250 });
 
-    // minimal steps table without metadata column
-    const minimal = await watchAntigravityPromptTokens({ GEMINI_HOME: directory }, "steps-minimal", NO_WAIT);
+    // minimal steps table without metadata column exits immediately without sleeping for retries
+    const minimal = await watchAntigravityPromptTokens({ GEMINI_HOME: directory }, "steps-minimal", { times: 3, ms: 200 });
     writeDb(join(conversations, "steps-minimal.db"), { stepsWithoutMetadata: true });
+    const startedAt = Date.now();
     expect(await minimal({})).toBeNull();
+    expect(Date.now() - startedAt).toBeLessThan(150);
   });
 
   it("orders contextTokens across steps and gen_metadata for steps-only retries and cross-table timestamps", async () => {
@@ -426,6 +431,72 @@ describe("watchAntigravityPromptTokens", () => {
       output: 60,
       cachedInput: 0,
       contextTokens: 800,
+    });
+  });
+
+  it("keeps primary ahead of failed retries across skewed steps/gen_metadata timestamps", async () => {
+    const { directory, conversations } = makeProfile();
+
+    // steps has [retry, primary] at T2 and gen_metadata mirrors [primary] at T1 < T2 -> selects primary.
+    const stepsLater = await watchAntigravityPromptTokens({ GEMINI_HOME: directory }, "skew-steps-later", NO_WAIT);
+    writeDb(join(conversations, "skew-steps-later.db"), {
+      stepRows: [
+        {
+          idx: 0,
+          metadata: encodeStepMetadata(
+            { uncachedInput: 600, cachedInput: 100, rawOutput: 80, id11: "primary-a" },
+            [{ uncachedInput: 50, rawOutput: 10, id12: "retry-a" }],
+            1_700_000_200_000,
+          ),
+        },
+      ],
+      genRows: [
+        {
+          idx: 0,
+          data: encodeGenMetadata(
+            { uncachedInput: 600, cachedInput: 100, rawOutput: 80, id11: "primary-a" },
+            [],
+            1_700_000_100_000,
+          ),
+        },
+      ],
+    });
+    expect(await stepsLater({})).toEqual({
+      input: 750,
+      output: 90,
+      cachedInput: 100,
+      contextTokens: 780,
+    });
+
+    // steps has [primary] at T1 and gen_metadata has [retry, primary] at T2 >= T1 -> selects primary.
+    const genLater = await watchAntigravityPromptTokens({ GEMINI_HOME: directory }, "skew-gen-later", NO_WAIT);
+    writeDb(join(conversations, "skew-gen-later.db"), {
+      stepRows: [
+        {
+          idx: 0,
+          metadata: encodeStepMetadata(
+            { uncachedInput: 500, cachedInput: 50, rawOutput: 70, id11: "primary-b" },
+            [],
+            1_700_000_300_000,
+          ),
+        },
+      ],
+      genRows: [
+        {
+          idx: 0,
+          data: encodeGenMetadata(
+            { uncachedInput: 500, cachedInput: 50, rawOutput: 70, id11: "primary-b" },
+            [{ uncachedInput: 40, rawOutput: 15, id12: "retry-b" }],
+            1_700_000_400_000,
+          ),
+        },
+      ],
+    });
+    expect(await genLater({})).toEqual({
+      input: 590,
+      output: 85,
+      cachedInput: 50,
+      contextTokens: 620,
     });
   });
 
@@ -502,7 +573,7 @@ describe("watchAntigravityPromptTokens", () => {
     const swapPath = join(conversations, "turn1-swap.tmp");
 
     // DB does not exist before Turn 1.
-    const check = await watchAntigravityPromptTokens({ GEMINI_HOME: directory }, "turn1-swap", { times: 3, ms: 15 });
+    const check = await watchAntigravityPromptTokens({ GEMINI_HOME: directory }, "turn1-swap", { times: 3, ms: 30 });
 
     // Attempt 0 sees the Turn-1 DB with only a NULL-metadata step and pins its inode.
     writeDb(dbPath, { createGen: true, stepRows: [{ idx: 0, metadata: null }] });
