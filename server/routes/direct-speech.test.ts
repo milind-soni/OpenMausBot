@@ -5,7 +5,7 @@ import { createBotMessageRoutes, type BotMessageRouteDeps } from "./bot-messages
 import { randomUUID } from "node:crypto";
 import { saveImage, deleteAttachment } from "../attachments.ts";
 
-function fixture() {
+function fixture(cloudHome = false) {
   const ownsPointUpload = vi.fn(() => false);
   const bot = { id: "ada", name: "Ada" };
   const people = [{ key: "key", name: "Pat", email: "pat@example.invalid" }];
@@ -16,15 +16,15 @@ function fixture() {
     return { ok: true, threadId: input.threadId, steered: true, message: { id: "sent" } };
   });
   const route = createBotMessageRoutes({
-    ownsPointUpload, store: { bot: () => bot, taskByThread: () => ({}), groupByThread: () => undefined, activePath: () => [] },
+    cloudHome, ownsPointUpload, store: { bot: () => bot, taskByThread: () => ({}), groupByThread: () => undefined, activePath: () => [] },
     DirectSendRefused: class extends Error {}, routines: () => null, pointEnabled: enabled, speechAllowed: allowed, speechReaders: () => people,
     cloudGuestSendRefusal: () => null, cloudThreadRefusal: () => "cannot edit", acceptDirectSend,
     messageSender: () => undefined, usageTriggerFor: () => ({ kind: "owner" }),
   } as unknown as BotMessageRouteDeps);
-  async function post(extra = {}, id = "session", kind = "session", point = false, speechDevice?: string) {
+  async function post(extra = {}, id = "session", kind = "session", point = false, speechDevice?: string, via = "bearer", session = {}) {
     const json = vi.fn();
     const body = { threadId: "thread", ...(point ? { captureId: "call_123456789012" } : { callId: "call_123456789012" }), ...extra };
-    const auth = kind === "paired" ? { kind: "loopback", companionDevice: id } : { kind, session: { id }, speechDevice };
+    const auth = kind === "paired" ? { kind: "loopback", companionDevice: id } : { kind, session: { id, ...session }, speechDevice, via };
     await route({ method: "POST", path: point ? "/api/bots/ada/point-destination" : "/api/bots/ada/speech", auth,
       req: { headers: {} }, res: { setHeader: vi.fn() }, json, readBody: async () => body } as unknown as Parameters<typeof route>[0]);
     return { status: json.mock.calls[0]?.[1] ?? 404, data: json.mock.calls[0]?.[2] };
@@ -106,6 +106,33 @@ it("previews a paired Show and tell destination without granting a speech send",
   expect(f.acceptDirectSend).not.toHaveBeenCalled();
 });
 
+it("keeps guest, installation and primary My Cloud cookies off the connected server path", async () => {
+  for (const session of [{ audience: "guest" }, { installation: "linked" }]) {
+    expect((await fixture().post({}, "first", "session", true, undefined, "cookie", session)).status).toBe(403);
+  }
+  expect((await fixture(true).post({}, "first", "session", true, undefined, "cookie")).status).toBe(403);
+});
+
+it("binds Show and tell to the signed-in cookie session and the readers who were confirmed", async () => {
+  const f = fixture();
+  const post = (body = {}, session = "first") => f.post(body, session, "session", true, undefined, "cookie");
+  const preview = await post();
+  expect(preview.status).toBe(200);
+  expect(preview.data.paired).toBeUndefined();
+  const draft = { audience: preview.data.audience, text: "read", pointed: [], attachments: [] };
+  expect((await post(draft, "second")).status).toBe(409);
+  expect((await f.post(draft, "first", "session", true, "mac")).status).toBe(409);
+  expect((await f.post(draft, "first", "session", true)).status).toBe(403);
+  expect((await f.post(draft, "first", "session", true, undefined, "ticket")).status).toBe(403);
+  expect(f.acceptDirectSend).not.toHaveBeenCalled();
+  expect((await post(draft)).status).toBe(202);
+  const [input] = f.acceptDirectSend.mock.calls[0];
+  f.people[0].key = "different";
+  expect(input.remotePointAllowed?.()).toBe(false);
+  expect((await post(draft)).status).toBe(409);
+  expect(f.acceptDirectSend).toHaveBeenCalledOnce();
+});
+
 it("admits a screen pick only for the confirmed device, capture and readers", async () => {
   const f = fixture();
   const post = (body = {}, device = "mac") => f.post(body, device, "paired", true);
@@ -146,10 +173,11 @@ it("binds a paired Mac capture to its session and rechecks access at dispatch", 
   expect(f.acceptDirectSend).toHaveBeenCalledOnce();
 });
 
-it.each(["paired", "session"])("checks the %s sender's JPEG and escapes its picture name", async kind => {
+it.each(["paired", "session", "cookie"])("checks the %s sender's JPEG and escapes its picture name", async kind => {
   const f = fixture();
   const post = (body = {}) => kind === "paired"
     ? f.post(body, "mac", "paired", true)
+    : kind === "cookie" ? f.post(body, "first", "session", true, undefined, "cookie")
     : f.post(body, "first", "session", true, "mac");
   const { audience } = (await post()).data;
   const upload = randomUUID();
@@ -159,7 +187,7 @@ it.each(["paired", "session"])("checks the %s sender's JPEG and escapes its pict
     const draft = { audience, text: "read", pointed: [pick], attachments: [upload] };
     expect((await post(draft)).status).toBe(409);
     expect(f.acceptDirectSend).not.toHaveBeenCalled();
-    const sender = kind === "paired" ? { companionDevice: "mac" } : { session: { id: "first" }, speechDevice: "mac" };
+    const sender = kind === "paired" ? { companionDevice: "mac" } : { session: { id: "first" }, speechDevice: kind === "cookie" ? undefined : "mac" };
     expect(f.ownsPointUpload).toHaveBeenCalledWith(expect.objectContaining(sender), upload + ".jpg");
     f.ownsPointUpload.mockReturnValue(true);
     expect((await post(draft)).status).toBe(202);

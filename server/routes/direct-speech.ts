@@ -58,7 +58,9 @@ const capture = preview.extend({
 export async function pointDestination(ctx: RouteContext, deps: BotMessageRouteDeps, botId: string) {
   const { auth, req, res, json, readBody } = ctx;
   const caller = speechCaller(auth);
-  if (!caller?.paired) return json(res, 403, { error: "paired device required" });
+  const signedIn = auth.kind === "session" && auth.via === "cookie" && !auth.session.installation &&
+    auth.session.audience !== "guest" && !deps.cloudHome;
+  if (!caller || (!caller.paired && !signedIn)) return json(res, 403, { error: "paired device or signed-in desktop required" });
   const result = z.union([preview, capture]).safeParse(await readBody(req));
   if (!result.success) return json(res, 400, { error: "invalid capture destination" });
   const { threadId, captureId } = result.data;
