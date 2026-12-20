@@ -2,7 +2,18 @@ import { pointTransport } from "./desktop-companion-client.mjs";
 import { signInChanged, snapshotSignIns } from "./place-sign-in.mjs";
 
 export async function signedInPoint({ page, origin, selected, signal }) {
-  if (!signal || signal.aborted || new URL(origin).origin !== origin || !origin.startsWith("https://") || !selected()) return null;
+  if (!signal || signal.aborted || !selected() || !URL.canParse(origin) ||
+      !origin.startsWith("https://") || new URL(origin).origin !== origin) return null;
+  function appFrame() {
+    try {
+      if (page.isDestroyed()) return null;
+      const frame = page.mainFrame;
+      const url = new URL(frame.url);
+      return url.origin === origin && url.pathname === "/" ? frame : null;
+    } catch { return null; }
+  }
+  const frame = appFrame();
+  if (!frame) return null;
   const { cookies } = page.session;
   const controller = new AbortController();
   const lifetime = AbortSignal.any([signal, controller.signal]);
@@ -19,7 +30,9 @@ export async function signedInPoint({ page, origin, selected, signal }) {
     for (const event of teardown) page.off(event, revoke);
   }, { once: true });
   function current() {
-    return !lifetime.aborted && !page.isDestroyed() && selected() && new URL(page.getURL()).origin === origin;
+    if (!lifetime.aborted && selected() && appFrame() === frame) return true;
+    revoke();
+    return false;
   }
   try {
     sessions = snapshotSignIns(await cookies.get({ url: origin }));
