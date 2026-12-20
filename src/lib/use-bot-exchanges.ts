@@ -12,6 +12,7 @@ const RETRY_MS = [2_000, 5_000, 15_000];
 
 export interface BotExchanges {
   exchanges: BotExchangeEntry[];
+  job?: JobRead;
   /** Stops one hand-off (`POST /api/threads/:threadId/job/:assignmentId/stop`); an `ApiError` carries a refusal. */
   stop(id: string): Promise<void>;
 }
@@ -69,7 +70,7 @@ export function useBotExchanges(threadId: string | undefined, since: number | un
   const teammate = t("chat.botExchange.teammate");
   const job = read?.key === key ? read.job : null;
   const exchanges = useMemo(() => job ? exchangesOf(job, teammate) : [], [job, teammate]);
-  return useMemo(() => ({ exchanges, stop }), [exchanges, stop]);
+  return useMemo(() => ({ exchanges, stop, ...(job ? { job } : {}) }), [exchanges, stop, job]);
 }
 
 /** An exchange opened from an earlier request, which the read from the person's latest message no longer covers. The

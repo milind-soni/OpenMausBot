@@ -48,6 +48,18 @@ Accepted handoffs survive a failed source provider turn; explicit Stop,
 deleted conversations and revoked routes keep their existing cancellation
 behavior. This does not remove task capacity limits.
 
+In Simple mode, open the sidebar of the Chief's main conversation. Each
+delegated request appears once under Activity with the title already generated
+for its work and its current state. Ordinary chat and one-way notices do not
+make topics. Recent finished work is folded. Open a topic to return to its
+original request in the same conversation without opening the worker's thread.
+A request made before its chat anchor was saved opens the Chief conversation
+without guessing a message to jump to.
+
+The scripted Chief fixture sends twenty Chinese messages with mixed questions,
+updates and independent work. It verifies ordering and that the chosen updates
+reach only their intended assignments, not a live model's interpretation.
+
 A restart (quit, update, Cloud rollout or crash) never ends a job silently.
 At the next start (the runtime's restart policy, `server/runtime/runtime.ts` `open()`, docs/runtime-contract.md §5):
 

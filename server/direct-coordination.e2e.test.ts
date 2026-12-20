@@ -1050,6 +1050,10 @@ it("runs a message sent while a teammate works, keeps the assignment, and names 
     expect.objectContaining({ requestMessageId: original.id }),
   ]);
   expect(told(resumed)).toContain("Finish reporting this original request");
+  const job = await f.api(`/api/threads/${f.chief.activeTaskId}/job?since=0`);
+  expect(job.nodes.find((node: any) => node.id === assignment.parentId)).toMatchObject({
+    personRoot: true, sourceMessageId: original.id, status: "completed",
+  });
 }), 60_000);
 
 it("parks a message behind outstanding teammate work when the bot opts in, then runs it after", () => fixture(async f => {
@@ -1473,16 +1477,16 @@ it("drains twenty Chief chat messages together without stopping, losing, or dupl
   const visible = async () => (await f.messages(chat)).filter((line: any) => line.role === "bot" && line.kind === "text").map((line: any) => line.text);
   const job = (bot: string) => f.nodes().find((n: any) => n.parentId && n.botId === bot);
   const numbered = [
-    "Is the office open Sunday?", "For the catalog, add a regional column.",
-    "How many rows are expected?", "Independently check last month's inventory.",
-    "Use the final inventory ledger, not the draft.", "Keep the catalog title short.",
-    "Which date is next Monday?", "The inventory check is read-only.",
-    "Use metric units in the catalog.", "What does SKU mean?",
-    "The inventory includes returns.", "Save catalog as CSV.",
-    "Any difference between gross and net?", "Leave zero-quantity rows in the inventory.",
-    "Use UTF-8 for the catalog.", "Can a spreadsheet open CSV?",
-    "Inventory should include anomalies.", "What does the blank cell mean?",
-    "For the catalog, don't reorder the rows.", "Make that one blue.",
+    "星期天办公室开门吗？", "目录加一列地区。",
+    "预计多少行？", "另外单独核对上个月的库存。",
+    "库存用最终台账，不要用草稿。", "目录标题短一点。",
+    "下周一是几号？", "库存只能查，不要改。",
+    "目录用公制。", "SKU 是什么意思？",
+    "库存要把退货也算上。", "目录保存为 CSV。",
+    "毛重和净重有什么区别？", "库存里数量为零的行保留。",
+    "目录用 UTF-8 编码。", "表格软件能打开 CSV 吗？",
+    "库存报告标出异常。", "空白单元格是什么意思？",
+    "目录不要重新排序。", "那个改成蓝色。",
   ];
   try {
     f.plan[f.chief.id] = { script: [
@@ -1513,13 +1517,13 @@ it("drains twenty Chief chat messages together without stopping, losing, or dupl
         { arguments: { bot_ids: [f.specialist.id], thread: "new", message: "Check last month's inventory, read-only" },
           capture: { inventoryThread: '"threadId"\\s*:\\s*"([^"]+)"' } },
         { arguments: { bot_ids: [f.specialist.id], thread: "{{inventoryThread}}", amend: true, message: "Inventory update: final ledger only; include returns, zero quantities and anomalies." } },
-      ], reply: "SKU means stock keeping unit. Which job should use blue?" });
+      ], reply: "SKU 是库存单位。你想把哪个任务的内容改成蓝色？" });
     f.save();
     for (const [index, text] of numbered.entries()) {
       expect((await send(text, `chief-inbox-test-message-${index}`, index % 2 ? "queue" : undefined)).queued).toBe(true);
     }
     writeFileSync(chiefGate, "ready");
-    await expect.poll(visible, { timeout: 25_000 }).toContain("SKU means stock keeping unit. Which job should use blue?");
+    await expect.poll(visible, { timeout: 25_000 }).toContain("SKU 是库存单位。你想把哪个任务的内容改成蓝色？");
     expect(job(f.lead.id)?.status).toBe("running");
     await expect.poll(() => job(f.specialist.id)?.status, { timeout: 20_000 }).toBe("running");
     const b = job(f.specialist.id);
