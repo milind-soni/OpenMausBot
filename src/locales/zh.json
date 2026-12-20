@@ -13199,5 +13199,14 @@
   "native.menu.pointAt": "指向某处",
   "hindsightOffer.title": "让你的机器人拥有长期记忆",
   "hindsightOffer.body": "我们的合作伙伴 Hindsight 会记住每次聊天中的要点，让你的机器人从上次停下的地方继续。",
-  "hindsightOffer.setUp": "设置"
+  "hindsightOffer.setUp": "设置",
+  "voice.minimax.keyPlaceholder": "粘贴 MiniMax API 密钥",
+  "voice.minimax.region": "MiniMax 区域",
+  "voice.minimax.global": "国际",
+  "voice.minimax.cn": "中国大陆",
+  "voice.minimax.model": "MiniMax 语音模型",
+  "voice.minimax.voiceId": "自定义音色 ID",
+  "keys.label.minimaxTts": "MiniMax TTS API 密钥（国际）",
+  "keys.label.minimaxCnTts": "MiniMax TTS API 密钥（中国大陆）",
+  "keys.purpose.minimaxTts": "用于朗读回复、语音留言和轮流通话的 MiniMax 音色"
 }

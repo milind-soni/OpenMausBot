@@ -14730,5 +14730,14 @@
   "native.cloud.copy.unavailable": "This computer's bots can't be copied to My Cloud right now. Check that My Cloud is ready, then try again.",
   "native.cloud.copy.failed": "The copy to My Cloud stopped. Try again.",
   "native.cloud.copy.cutShort": "The app closed before the copy finished. Copy again to send the rest.",
-  "native.cloud.copy.otherCloud": "Another account signed in, so the copy stopped."
+  "native.cloud.copy.otherCloud": "Another account signed in, so the copy stopped.",
+  "voice.minimax.keyPlaceholder": "Paste your MiniMax API key",
+  "voice.minimax.region": "MiniMax region",
+  "voice.minimax.global": "International",
+  "voice.minimax.cn": "Mainland China",
+  "voice.minimax.model": "MiniMax speech model",
+  "voice.minimax.voiceId": "Custom voice ID",
+  "keys.label.minimaxTts": "MiniMax TTS API key (International)",
+  "keys.label.minimaxCnTts": "MiniMax TTS API key (China)",
+  "keys.purpose.minimaxTts": "MiniMax voices for spoken replies, voice notes and Take turns calls"
 }

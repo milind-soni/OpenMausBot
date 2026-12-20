@@ -110,6 +110,15 @@ beforeAll(async () => {
       }
       return reply(200, { text: "hello from deepseek", request_id: "fixture", duration_ms: 1000 });
     }
+    if (url === "/minimax/v1/get_voice" || url === "/minimax-cn/v1/get_voice") {
+      const prefix = url.startsWith("/minimax-cn") ? "Bearer fx-minimaxCnTts-" : "Bearer fx-minimaxTts-";
+      if (req.headers.authorization !== "Bearer fixture-minimax-cn" && !req.headers.authorization?.startsWith(prefix)) return reply(401, {});
+      return reply(200, { base_resp: { status_code: 0 }, voice_cloning: [{ voice_id: "fixture-clone" }] });
+    }
+    if (url === "/minimax-cn/v1/t2a_v2") {
+      if (req.headers.authorization !== "Bearer fixture-minimax-cn") return reply(401, {});
+      return reply(200, { base_resp: { status_code: 0 }, data: { audio: "494433" } });
+    }
     if (url.startsWith("/cartesia/voices")) {
       if (!req.headers.authorization?.startsWith("Bearer fx-cartesiaTts-") || !req.headers["cartesia-version"]) return reply(401, {});
       return reply(200, { data: [], has_more: false });
@@ -138,6 +147,8 @@ beforeAll(async () => {
     globalThis.fetch = (input, init) => {
       const url = new URL(String(input));
       if (url.origin === "https://api.cartesia.ai") return realFetch(${JSON.stringify(`${origin}/cartesia`)} + url.pathname + url.search, init);
+      if (url.origin === "https://api.minimax.io") return realFetch(${JSON.stringify(`${origin}/minimax`)} + url.pathname + url.search, init);
+      if (url.origin === "https://api.minimaxi.com") return realFetch(${JSON.stringify(`${origin}/minimax-cn`)} + url.pathname + url.search, init);
       return realFetch(input, init);
     };`)}`;
   server = spawn(process.execPath, ["--import", cartesiaStub, ...verificationServerArgs(env)], { cwd: fileURLToPath(ROOT), env, stdio: ["ignore", log, log] });
@@ -162,7 +173,7 @@ it("saves every kind of credential, reads it back and shows it masked to its las
   setLocale("en");
   expect(saveds.map((entry) => entry.id)).toEqual([
     "openai", "anthropic", "xai", "openrouter", "mistral", "minimax", "cerebras", "groq", "greenference", "modelgo", "meta", "deepseek", "opencodeGo", "openaiCompat",
-    "liveKey", "elevenlabs", "geminiTts", "fishAudio", "cartesiaTts", "box", "composio", "treg", "postiz", "hindsight", "jev", "openrouterHelper", "workersAi", "imageOpenai", "imageCustom",
+    "liveKey", "elevenlabs", "geminiTts", "fishAudio", "cartesiaTts", "minimaxTts", "minimaxCnTts", "box", "composio", "treg", "postiz", "hindsight", "jev", "openrouterHelper", "workersAi", "imageOpenai", "imageCustom",
   ]);
   for (const storage of ["", "?secretStorage=external"]) {
     for (const entry of saveds) {
@@ -190,7 +201,7 @@ it("saves every kind of credential, reads it back and shows it masked to its las
     }
   }
   expect(stubCalls).toEqual(expect.arrayContaining([
-    "GET /v1/default/banks", "GET /sandboxes", "POST /composio/tool_router/session", "GET /eleven/voices", "GET /fish/model", "GET /cartesia/voices", "POST /jev/v1/systemone", "POST /alpha/decisions", "POST /postiz/mcp",
+    "GET /v1/default/banks", "GET /sandboxes", "POST /composio/tool_router/session", "GET /eleven/voices", "GET /fish/model", "GET /cartesia/voices", "POST /minimax/v1/get_voice", "POST /minimax-cn/v1/get_voice", "POST /jev/v1/systemone", "POST /alpha/decisions", "POST /postiz/mcp",
   ]));
 }, hostTimeout(180_000));
 
@@ -260,4 +271,22 @@ it("speaks and hears through DeepSeek with the existing DeepSeek key on the isol
   expect(await (await hear(pcmWav(1))).json()).toMatchObject({ errorKey: "serverError.voice.fishKeyRequired" });
   expect(readFileSync(fixture.info.logPath, "utf8")).not.toContain("fixture-deepseek-secret");
   console.log(JSON.stringify({ deepseekSpeech: "passed", fixture: fixture.info }));
+});
+
+it("configures MiniMax in the isolated harness and returns MP3 from the existing speech route", async () => {
+  const configured = await call("PUT", "/api/config", { tts: { provider: "minimax", minimaxRegion: "cn", minimaxCnKey: "fixture-minimax-cn", voice: "minimax:cn:fixture-clone" } });
+  expect(configured.status).toBe(200);
+  expect(configured.body.tts).toMatchObject({ provider: "minimax", minimaxRegion: "cn", configured: true, ready: true });
+  expect(JSON.stringify(configured.body)).not.toContain("fixture-minimax-cn");
+  expect((await call("GET", "/api/tts/voices")).body.voices).toEqual([{ id: "minimax:cn:fixture-clone", label: "fixture-clone" }]);
+  const response = await fetch(`${fixture.info.url}/api/tts/speak`, {
+    method: "POST", headers: { "content-type": "application/json", origin: fixture.info.url },
+    body: JSON.stringify({ text: "Hello", voiceId: "minimax:cn:fixture-clone" }),
+  });
+  expect(response.status).toBe(200);
+  expect(response.headers.get("content-type")).toBe("audio/mpeg");
+  expect(Buffer.from(await response.arrayBuffer()).toString("ascii")).toBe("ID3");
+  expect((await call("PUT", "/api/config", { tts: { minimaxRegion: "global" } })).body.tts).toMatchObject({ configured: false, ready: false, voice: "" });
+  expect((await call("PUT", "/api/config", { tts: { minimaxRegion: "cn" } })).body.tts).toMatchObject({ configured: true, ready: false, voice: "" });
+  expect(readFileSync(fixture.info.logPath, "utf8")).not.toContain("fixture-minimax-cn");
 });

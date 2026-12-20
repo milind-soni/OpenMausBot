@@ -27,7 +27,7 @@ export const SPEECH_MESSAGES = {
 
 const PROVIDER_NAMES: Record<VoiceProvider, string> = {
   elevenlabs: "ElevenLabs", fish: "Fish Audio", system: "system", chatterbox: "Chatterbox", xai: "Grok",
-  gemini: "Gemini", openai: "OpenAI", deepseek: "DeepSeek", cartesia: "Cartesia",
+  gemini: "Gemini", openai: "OpenAI", deepseek: "DeepSeek", cartesia: "Cartesia", minimax: "MiniMax",
 };
 const EXTENSIONS = [...new Set(Object.values(AUDIO_FORMATS).map((format) => format.extension))];
 const requestSchema = z.object({

@@ -20,6 +20,13 @@ describe("workspace credential migration", () => {
     expect(result.config.imageGen).toEqual({ provider: "custom", customUrl: "http://127.0.0.1:4000/v1", customModel: "local/image" });
     expect(workspaceCredentialEnv(result.credentials)).toEqual({ OMB_OPENAI_IMAGE_KEY: "openai-only", OMB_CUSTOM_IMAGE_KEY: "router-only" });
   });
+  it("keeps MiniMax TTS credentials in distinct regional slots, apart from the agent API key", () => {
+    const result = migrateWorkspaceCredentials({ tts: { provider: "minimax", minimaxRegion: "cn", minimaxKey: "global-fixture", minimaxCnKey: "cn-fixture" }, minimax: { key: "agent-fixture" } }, {});
+    expect(result.config.tts).toEqual({ provider: "minimax", minimaxRegion: "cn" });
+    expect(result.credentials).toMatchObject({ minimaxTtsKey: "global-fixture", minimaxCnTtsKey: "cn-fixture", minimaxApiKey: "agent-fixture" });
+    expect(workspaceCredentialEnv(result.credentials)).toMatchObject({ OMB_MINIMAX_TTS_API_KEY: "global-fixture", OMB_MINIMAX_CN_TTS_API_KEY: "cn-fixture", OMB_MINIMAX_API_KEY: "agent-fixture" });
+  });
+
   it("moves every plaintext secret into the store and deletes the field", () => {
     const config = {
       xai: { key: "xai-secret", url: "https://api.example.test/v1" },

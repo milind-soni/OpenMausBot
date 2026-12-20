@@ -11,6 +11,8 @@ import * as deepseek from "./deepseek.ts";
 import * as systemVoices from "./system-voices.ts";
 
 import * as cartesia from "./cartesia.ts";
+import * as minimax from "./minimax.ts";
+import { DEFAULT_MINIMAX_MODEL, isMiniMaxVoice, miniMaxVoiceValue } from "../../shared/minimax-voice.ts";
 import { voiceProviders, type VoiceProvider } from "./config.ts";
 export type { VoiceProvider } from "./config.ts";
 
@@ -32,6 +34,9 @@ export class NoVoiceConfigured extends Error {
 const elevenLabs = (cfg: AppConfig) => voiceCredential(cfg.tts?.key);
 const geminiKey = (cfg: AppConfig) => connectionKey(cfg, "gemini");
 /** A bot's voice from another provider's catalog speaks in the workspace's DeepSeek voice. */
+const miniMaxRegion = (cfg: AppConfig) => cfg.tts?.minimaxRegion ?? "global";
+const miniMaxKey = (cfg: AppConfig) => miniMaxRegion(cfg) === "cn" ? cfg.tts?.minimaxCnKey : cfg.tts?.minimaxKey;
+const miniMaxVoice = (cfg: AppConfig, voiceId?: string) => miniMaxVoiceValue(voiceId, miniMaxRegion(cfg)) ?? (isMiniMaxVoice(cfg.tts?.voice) ? miniMaxVoiceValue(cfg.tts?.voice, miniMaxRegion(cfg)) : cfg.tts?.voice);
 const deepseekVoice = (cfg: AppConfig, voiceId?: string) => (deepseek.isDeepSeekVoice(voiceId) ? voiceId : cfg.tts?.voice ?? "");
 
 /**
@@ -53,6 +58,7 @@ export function voiceProvider(cfg: AppConfig): VoiceProvider {
 export function providerConfigured(cfg: AppConfig): boolean {
   const provider = voiceProvider(cfg);
   if (provider === "gemini") return Boolean(geminiKey(cfg));
+  if (provider === "minimax") return Boolean(miniMaxKey(cfg));
   if (provider === "cartesia") return Boolean(cfg.tts?.cartesiaKey);
   if (provider === "openai") return Boolean(cfg.openai?.key);
   if (provider === "deepseek") return Boolean(cfg.deepseek?.key);
@@ -71,6 +77,7 @@ export function providerConfigured(cfg: AppConfig): boolean {
 export function voiceConfigured(cfg: AppConfig): boolean {
   const provider = voiceProvider(cfg);
   if (provider === "gemini") return Boolean(geminiKey(cfg) && gemini.isSupportedVoice(cfg.tts?.voice));
+  if (provider === "minimax") return Boolean(miniMaxKey(cfg) && miniMaxVoice(cfg));
   if (provider === "cartesia") return Boolean(cfg.tts?.cartesiaKey && cfg.tts?.voice);
   if (provider === "openai") return Boolean(cfg.openai?.key && cfg.tts?.voice);
   if (provider === "deepseek") return Boolean(cfg.deepseek?.key && deepseek.isDeepSeekVoice(cfg.tts?.voice));
@@ -92,6 +99,8 @@ export function voiceConfigured(cfg: AppConfig): boolean {
 export function voiceReady(cfg: AppConfig, voiceId?: string): boolean {
   const provider = voiceProvider(cfg);
   if (provider === "gemini") return Boolean(geminiKey(cfg) && gemini.isSupportedVoice(voiceId || cfg.tts?.voice));
+  if (provider === "minimax") return Boolean(miniMaxKey(cfg) && miniMaxVoice(cfg, voiceId));
+  if (isMiniMaxVoice(voiceId)) voiceId = undefined;
   if (provider === "cartesia") return Boolean(cfg.tts?.cartesiaKey && (voiceId || cfg.tts?.voice));
   if (provider === "openai") return Boolean(cfg.openai?.key && (voiceId || cfg.tts?.voice));
   if (provider === "deepseek") return Boolean(cfg.deepseek?.key && deepseek.isDeepSeekVoice(deepseekVoice(cfg, voiceId)));
@@ -125,6 +134,7 @@ export function describeVoice(cfg: AppConfig) {
     provider,
     baseUrl: cfg.tts?.baseUrl ?? "",
     model: provider === "gemini" ? (cfg.tts?.model || gemini.DEFAULT_GEMINI_MODEL) : provider === "chatterbox" ? (cfg.tts?.model ?? "") : "",
+    ...(provider === "minimax" ? { minimaxRegion: miniMaxRegion(cfg), minimaxModel: cfg.tts?.minimaxModel ?? DEFAULT_MINIMAX_MODEL, ...(cfg.tts?.minimaxSynthesis ? { minimaxSynthesis: cfg.tts.minimaxSynthesis } : {}) } : {}),
     ...(provider === "fish" ? {
       fishModel: cfg.tts?.fishModel ?? fish.DEFAULT_FISH_MODEL,
       ...(cfg.tts?.fishSynthesis ? { fishSynthesis: cfg.tts.fishSynthesis } : {}),
@@ -144,7 +154,8 @@ export function describeVoice(cfg: AppConfig) {
  * @param key The API key to test.
  * @returns Result indicating whether the key is valid.
  */
-export function verifyKey(provider: "elevenlabs" | "fish" | "gemini" | "cartesia", key: string) {
+export function verifyKey(provider: "elevenlabs" | "fish" | "gemini" | "cartesia" | "minimax" | "minimax-cn", key: string) {
+  if (provider === "minimax" || provider === "minimax-cn") return minimax.verifyKey(key, provider === "minimax-cn" ? "cn" : "global");
   if (provider === "cartesia") return cartesia.verifyKey(key);
   if (provider === "fish") return fish.verifyKey(key);
   if (provider === "gemini") return gemini.verifyKey(key);
@@ -164,6 +175,10 @@ export async function listVoices(
   search?: fish.VoiceSearch,
 ): Promise<elevenlabs.Voice[]> {
   const provider = voiceProvider(cfg);
+  if (provider === "minimax") {
+    const key = miniMaxKey(cfg);
+    return key ? minimax.listVoices(key, miniMaxRegion(cfg), search) : [];
+  }
   if (provider === "cartesia") return cfg.tts?.cartesiaKey ? cartesia.listVoices(cfg.tts.cartesiaKey, search) : [];
   if (provider === "gemini") return geminiKey(cfg) ? gemini.listVoices() : [];
   if (provider === "openai") return cfg.openai?.key ? openai.listVoices() : [];
@@ -208,6 +223,14 @@ export async function addSharedVoice(cfg: AppConfig, publicOwnerId: string, voic
  */
 export function speak(cfg: AppConfig, text: string, voiceId?: string, run?: systemVoices.Runner, signal?: AbortSignal) {
   const provider = voiceProvider(cfg);
+  if (provider === "minimax") {
+    const key = miniMaxKey(cfg);
+    if (!key) throw new NoVoiceConfigured("key", "Add a MiniMax API key in Voice settings.");
+    const voice = miniMaxVoice(cfg, voiceId);
+    if (!voice) throw new NoVoiceConfigured("voice");
+    return minimax.synthesize(text, voice, key, miniMaxRegion(cfg), cfg.tts?.minimaxModel, signal, cfg.tts?.minimaxSynthesis);
+  }
+  if (isMiniMaxVoice(voiceId)) voiceId = undefined;
   if (provider === "cartesia") {
     const key = cfg.tts?.cartesiaKey;
     if (!key) throw new NoVoiceConfigured("key", "Add a Cartesia API key in Voice settings.");

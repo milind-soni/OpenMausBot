@@ -115,13 +115,13 @@ describe("VoiceSettings", () => {
     expect(onPatch).toHaveBeenCalledExactlyOnceWith({ voicePlaybackRate: null });
   });
 
-  it("offers Cartesia beside the other voice providers", async () => {
+  it("offers MiniMax beside the other voice providers", async () => {
     fixture.api.mockResolvedValue({ voices: [] });
     await render(bot("pepper"), vi.fn());
     const radios = [...host.querySelectorAll<HTMLElement>('[role="radiogroup"] [role="radio"]')];
-    expect(radios.map((radio) => radio.textContent)).toEqual(["ElevenLabs", "Fish Audio", "OpenAI", "Grok (xAI)", "Gemini", "Built-in Mac voices", "Chatterbox (local)", "DeepSeek", "Cartesia"]);
+    expect(radios.map((radio) => radio.textContent)).toEqual(["ElevenLabs", "Fish Audio", "OpenAI", "Grok (xAI)", "Gemini", "Built-in Mac voices", "Chatterbox (local)", "DeepSeek", "Cartesia", "MiniMax"]);
     expect(radios.map((radio) => radio.className.match(/col-span-\d/)?.[0])).toEqual([
-      "col-span-1", "col-span-1", "col-span-1", "col-span-1", "col-span-1", "col-span-1", "col-span-1", "col-span-1", "col-span-1",
+      "col-span-1", "col-span-1", "col-span-1", "col-span-1", "col-span-1", "col-span-1", "col-span-1", "col-span-1", "col-span-1", "col-span-1",
     ]);
   });
 
@@ -203,6 +203,29 @@ describe("Cartesia voice settings", () => {
     await act(async () => clone.click());
     expect(onPatch).toHaveBeenCalledExactlyOnceWith({ voice: "cartesia-voice" });
     expect(fixture.api).not.toHaveBeenCalledWith("/api/tts/voices/add", expect.anything());
+  });
+});
+
+describe("MiniMax voice settings", () => {
+  it("uses the China key field and accepts a manual voice ID without a catalog result", async () => {
+    fixture.config = { tts: { provider: "minimax", minimaxRegion: "cn", configured: true, voice: "" } };
+    fixture.api.mockResolvedValue({ voices: [] });
+    const onPatch = vi.fn();
+    await render(bot("pepper"), onPatch);
+    const key = host.querySelector<HTMLInputElement>('input[aria-label="MiniMax key"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(key, "fixture-cn-key");
+      key.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => host.querySelector<HTMLButtonElement>('input[aria-label="MiniMax key"] + button')!.click());
+    expect(fixture.api).toHaveBeenCalledWith("/api/config", { method: "PUT", body: JSON.stringify({ tts: { minimaxCnKey: "fixture-cn-key" } }) });
+    const input = host.querySelector<HTMLInputElement>('input[aria-label="Custom voice ID"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "new-clone");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => host.querySelector<HTMLButtonElement>('input[aria-label="Custom voice ID"] + button')!.click());
+    expect(onPatch).toHaveBeenCalledWith({ voice: "minimax:cn:new-clone" });
   });
 });
 
