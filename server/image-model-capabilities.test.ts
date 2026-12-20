@@ -18,9 +18,40 @@ const answer = {
 
 describe("image model capabilities", () => {
   it("reads a model's shapes, resolution tiers and file types from the catalog", () => {
-    expect(parseImageCatalog(answer).get("meta/muse-image-2")).toEqual({ aspect: ["1:1", "3:4"], resolution: ["1K", "4K"], outputFormat: ["png", "webp"], maxReferences: 10 });
+    expect(parseImageCatalog(answer).get("meta/muse-image-2")).toEqual({
+      aspect: ["1:1", "3:4"],
+      resolution: ["1K", "4K"],
+      outputFormat: ["png", "webp"],
+      maxReferences: 10,
+      parameters: answer.data[0]!.supported_parameters,
+    });
+    expect(parseImageCatalog({ data: [{ id: "recraft/remove-background", supported_parameters: {} }] }).get("recraft/remove-background")).toEqual({
+      aspect: undefined,
+      resolution: undefined,
+      outputFormat: undefined,
+      maxReferences: null,
+      parameters: {},
+    });
     expect(parseImageCatalog({}).size).toBe(0);
     expect(parseImageCatalog({ data: [{ name: "no id" }] }).size).toBe(0);
+  });
+
+  it("does not start the retry backoff when the caller aborts the read", async () => {
+    clearImageCatalogCache();
+    const controller = new AbortController();
+    controller.abort();
+    const fetchMock = vi.fn(async () => {
+      throw new DOMException("aborted", "AbortError");
+    });
+    expect(await openrouterImageCapabilities("meta/muse-image-2", fetchMock, controller.signal)).toBeNull();
+    const recover = vi.fn(async () => new Response(JSON.stringify(answer)));
+    expect(await openrouterImageCapabilities("meta/muse-image-2", recover)).toMatchObject({ aspect: ["1:1", "3:4"] });
+    expect(recover).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves omitted catalog parameter lists to OpenRouter instead of refusing them", () => {
+    const capabilities = { aspect: undefined, resolution: undefined, outputFormat: undefined, maxReferences: null };
+    expect(capabilitiesProblem(capabilities, { aspect: "3:4", resolution: "4K", outputFormat: "webp" })).toBeNull();
   });
 
   it("reads the catalog once and keeps that read for later calls", async () => {

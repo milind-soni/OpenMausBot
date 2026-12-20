@@ -181,10 +181,48 @@ describe("image edits", () => {
     expect(form.has("size")).toBe(false);
   });
 
-  it("refuses models that are not GPT-Image-2.6 before any request", async () => {
+  it("refuses markup edits on models that are not GPT-Image-2.6 before any request", async () => {
     const fetchMock = vi.fn(async () => imageResponse());
-    await expect(generateImage(cfg("gpt-image-2"), { prompt: "x", edit: { image: png(8, 8, 2) } }, { fetchImpl: fetchMock })).rejects.toThrow(/GPT-Image-2.6/);
+    await expect(generateImage(cfg("gpt-image-2"), { prompt: "x", edit: { image: png(8, 8, 2), markup: png(8, 8, 6) } }, { fetchImpl: fetchMock })).rejects.toThrow(/GPT-Image-2.6/);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("routes plain edits without markup through reference-capable providers", async () => {
+    clearImageCatalogCache();
+    const fetchMock = vi.fn<typeof fetch>(async (url) => String(url).includes("/images/models")
+      ? new Response(JSON.stringify({ data: [{ id: "meta/muse-image-2", supported_parameters: { input_references: { max: 10 } } }] }))
+      : imageResponse());
+    const image = png(64, 64, 2);
+    await generateImage(
+      { openrouter: { key: "or-key" }, imageGen: { primary: { provider: "openrouter", model: "meta/muse-image-2" } } },
+      { prompt: "make the sky dusk", edit: { image }, params: { seed: 7, model: "evil", prompt: "evil" } },
+      { fetchImpl: fetchMock },
+    );
+    const [url, init] = fetchMock.mock.calls.at(-1)!;
+    const sent = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    expect(String(url)).toBe("https://openrouter.ai/api/v1/images");
+    expect(sent.model).toBe("meta/muse-image-2");
+    expect(sent.prompt).toBe("make the sky dusk");
+    expect(sent.seed).toBe(7);
+    expect(Array.isArray(sent.input_references)).toBe(true);
+    expect((sent.input_references as unknown[]).length).toBe(1);
+  });
+
+  it("uses model-specific aspect ratios for Gemini image models", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => geminiResponse());
+    await expect(generateImage(
+      { tts: { geminiKey: "g" }, imageGen: { primary: { provider: "gemini", model: "gemini-2.5-flash-image" } } },
+      { prompt: "tall banner", aspect: "1:4" },
+      { fetchImpl: fetchMock },
+    )).rejects.toThrow(/does not take the shape 1:4/);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    await generateImage(
+      { tts: { geminiKey: "g" }, imageGen: { primary: { provider: "gemini", model: "gemini-3.1-flash-image" } } },
+      { prompt: "tall banner", aspect: "1:4" },
+      { fetchImpl: fetchMock },
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("explains a markup that cannot be used", () => {

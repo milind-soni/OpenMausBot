@@ -47,10 +47,23 @@ export interface ImageRequest {
   draft?: boolean;
   /** An animated GIF, from a GPT-Image-2.6 model only. */
   gif?: { frames?: number; frameDurationMs?: number };
-  /** Changes `image` instead of making a new one; `markup` is a transparent PNG of marks drawn over it. GPT-Image-2.6 only. */
+  /** Changes `image` instead of making a new one; `markup` is a transparent PNG of marks drawn over it (GPT-Image-2.6 only). */
   edit?: { image: ImageInput; markup?: ImageInput };
   /** Images the new one is made from, such as a logo, a product shot or a character, in the order given. */
   references?: readonly ImageInput[];
+  /** Optional provider-specific parameters passed through without rewriting the wire contract. */
+  params?: Record<string, string | number | boolean | null>;
+}
+
+const RESERVED_PARAMS = new Set(["model", "prompt", "input_references", "images", "image", "markup", "response_format", "n"]);
+
+function extraParams(params: ImageRequest["params"]): Record<string, string | number | boolean | null> {
+  if (!params) return {};
+  const out: Record<string, string | number | boolean | null> = {};
+  for (const [key, value] of Object.entries(params)) {
+    if (!RESERVED_PARAMS.has(key) && value !== undefined) out[key] = value;
+  }
+  return out;
 }
 
 const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
@@ -126,7 +139,7 @@ const geminiGenerateContent = (base: string, auth?: (key: string) => Record<stri
   url: (slot) => `${base}/models/${encodeURIComponent(slot.model)}:generateContent`,
   body: (_plain, references, request) => ({
     contents: [{ parts: [{ text: request.prompt }, ...references.map((image) => ({ inlineData: { mimeType: image.mime, data: image.bytes.toString("base64") } }))] }],
-    generationConfig: { responseModalities: ["TEXT", "IMAGE"], imageConfig: { aspectRatio: request.aspect ?? "1:1", ...(request.resolution && { imageSize: request.resolution }) } },
+    generationConfig: { responseModalities: ["TEXT", "IMAGE"], imageConfig: { ...extraParams(request.params), aspectRatio: request.aspect ?? "1:1", ...(request.resolution && { imageSize: request.resolution }) } },
   }),
   ...(auth ? { auth } : {}),
   // A thinking model may also return draft images as thought parts; the final image is the last other one.
@@ -180,13 +193,17 @@ interface ImageOptions {
 const noExtras = { resolution: [], outputFormat: [] } as const;
 /** xAI's documented ratios (docs.x.ai image generation): the Imagine models take these and 1k or 2k. */
 const XAI_OPTIONS: ImageOptions = { aspect: ["1:1", "3:4", "4:3", "9:16", "16:9", "2:3", "3:2", "9:19.5", "19.5:9", "9:20", "20:9", "1:2", "2:1"], resolution: ["1K", "2K"], outputFormat: [], maxReferences: 5 };
-/** Gemini's imageConfig presets (ai.google.dev image generation): 14 ratios; the size is the model's. */
-const GEMINI_ASPECTS: readonly string[] = ["1:1", "1:4", "1:8", "2:3", "3:2", "3:4", "4:1", "4:3", "4:5", "5:4", "8:1", "9:16", "16:9", "21:9"];
+/** Gemini's imageConfig presets (ai.google.dev image generation): 3.1 Flash Image adds the 1:4, 4:1, 1:8 and 8:1 ratios. */
+const GEMINI_BASE_ASPECTS: readonly string[] = ["1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"];
+const GEMINI_31_FLASH_ASPECTS: readonly string[] = ["1:1", "1:4", "1:8", "2:3", "3:2", "3:4", "4:1", "4:3", "4:5", "5:4", "8:1", "9:16", "16:9", "21:9"];
 /** Gemini's imageSize is a model's own: 2.5 Flash Image is fixed at 1K, the 3.x models take tiers. */
 function geminiResolutions(model: string): readonly string[] {
   if (model === "gemini-2.5-flash-image") return [];
   if (model === "gemini-3.1-flash-image") return ["512", "1K", "2K", "4K"];
   return model.startsWith("gemini-3") ? ["1K", "2K", "4K"] : [];
+}
+function geminiAspects(model: string): readonly string[] {
+  return model === "gemini-3.1-flash-image" ? GEMINI_31_FLASH_ASPECTS : GEMINI_BASE_ASPECTS;
 }
 
 const PROVIDERS: Record<ImageProvider, ImageProviderEntry> = {
@@ -272,7 +289,7 @@ const PROVIDERS: Record<ImageProvider, ImageProviderEntry> = {
 const GEMINI_IMAGE_MODELS: ImageProviderEntry = {
   ...PROVIDERS.gemini,
   native: PROVIDERS.gemini.references,
-  optionsFor: (model) => ({ ...PROVIDERS.gemini.options, aspect: GEMINI_ASPECTS, resolution: geminiResolutions(model), outputFormat: [] }),
+  optionsFor: (model) => ({ ...PROVIDERS.gemini.options, aspect: geminiAspects(model), resolution: geminiResolutions(model), outputFormat: [] }),
 };
 const geminiImageModel = (model: string) => model.startsWith("gemini-");
 
@@ -457,20 +474,28 @@ export async function generateImageWith(
   const provider = slot.provider === "modelgo" ? await modelgoImages(slot.model, Boolean(request.references?.length), fetchImpl)
     : slot.provider === "gemini" && geminiImageModel(slot.model) ? GEMINI_IMAGE_MODELS : PROVIDERS[slot.provider];
   const { edit } = request;
-  const references = request.references?.length ? request.references : undefined;
+  const gpt26 = supportsImageComplexity(slot);
+  const nativeEdit = Boolean(edit && gpt26 && provider.editUrl);
+  const references = edit && !nativeEdit
+    ? [edit.image, ...(request.references ?? [])]
+    : request.references?.length ? request.references : undefined;
   // What the model can be asked for: OpenRouter publishes it, the other providers declare it on their entry.
   // OpenRouter is asked only for something beyond the shapes every model has always taken, and an unreadable
   // catalog refuses nothing: OpenRouter clamps or refuses it itself.
-  const beyondBasics = Boolean(request.resolution || request.outputFormat || (request.aspect && !BASE_ASPECTS.includes(request.aspect)) || request.references?.length);
+  const beyondBasics = Boolean(request.resolution || request.outputFormat || (request.aspect && !BASE_ASPECTS.includes(request.aspect)) || references?.length);
   if (slot.provider === "openrouter" || beyondBasics) {
     const options = slot.provider === "openrouter"
       ? beyondBasics ? await openrouterImageCapabilities(slot.model, fetchImpl, cancel) : null
       : provider.optionsFor?.(slot.model) ?? provider.options;
-    const problem = capabilitiesProblem(options, { aspect: request.aspect, resolution: request.resolution, outputFormat: request.outputFormat, references: request.references?.length });
+    const problem = capabilitiesProblem(options, { aspect: request.aspect, resolution: request.resolution, outputFormat: request.outputFormat, references: references?.length });
     if (problem) fail(problem, 400, true);
   }
   const wire = provider.native ?? (references && provider.references);
-  if (references && !wire) {
+  if (edit?.markup && !nativeEdit) fail("Markup editing needs a GPT-Image-2.6 model (Sunburst or Flare) on OpenAI", 409, true);
+  if (edit && !nativeEdit && !wire) {
+    fail(`${provider.name} cannot edit images; ${REFERENCE_PROVIDERS} can`, 409, true);
+  }
+  if (!edit && references && !wire) {
     fail(`${provider.name} cannot make an image from reference images; ${REFERENCE_PROVIDERS} can`, 409, true);
   }
   if (slot.provider === "higgsfield") {
@@ -479,7 +504,6 @@ export async function generateImageWith(
   }
 
   const apiKey = imageProviderKey(cfg, slot.provider);
-  const gpt26 = supportsImageComplexity(slot);
   if (request.gif && !gpt26) fail("Animated GIFs need a GPT-Image-2.6 model (Sunburst or Flare) on OpenAI", 409, true);
   if (request.gif && request.outputFormat) fail("An animated GIF takes no output_format; leave it out.", 400, true);
   const complexity = gpt26 ? cfg.imageGen?.complexity : undefined;
@@ -487,15 +511,16 @@ export async function generateImageWith(
   const gif = request.gif && {
     output_format: "gif", ...(frames && { frame_count: frames }), ...(frameDurationMs && { frame_duration_ms: frameDurationMs }),
   };
-  if (edit && !(gpt26 && provider.editUrl)) fail("Editing an image needs a GPT-Image-2.6 model (Sunburst or Flare) on OpenAI", 409, true);
   const { size: generatedSize, ...params } = provider.body(request);
-  const url = wire ? wire.url(slot) : (edit && provider.editUrl) || provider.url(cfg);
+  const extras = extraParams(request.params);
+  const url = wire ? wire.url(slot) : (nativeEdit && provider.editUrl) || provider.url(cfg);
   const body = {
-    model: slot.model, prompt: request.prompt, ...(edit ? params : { ...params, size: generatedSize }),
+    ...extras,
+    model: slot.model, prompt: request.prompt, ...(nativeEdit ? params : { ...params, size: generatedSize }),
     ...(complexity && { complexity }), ...gif,
   };
   const payload = wire ? wire.body(body, references ?? [], request)
-    : edit ? multipart(body, [["image", edit.image, "image"], ...edit.markup ? [["markup", edit.markup, "markup.png"] as const] : []])
+    : nativeEdit && edit ? multipart(body, [["image", edit.image, "image"], ...edit.markup ? [["markup", edit.markup, "markup.png"] as const] : []])
     : body;
   const headers: Record<string, string> = payload instanceof FormData ? {} : { "content-type": "application/json" };
   if (apiKey) Object.assign(headers, wire?.auth ? wire.auth(apiKey) : { authorization: `Bearer ${apiKey}` });

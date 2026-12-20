@@ -84,8 +84,9 @@ with `attach_file` only when it is the result you asked for.
 | --- | --- | --- | --- |
 | OpenAI | 1:1, 16:9, 9:16 | - | png, jpeg, webp |
 | Grok (xAI) | 1:1, 3:4, 4:3, 9:16, 16:9, 2:3, 3:2, 1:2, 2:1, 9:19.5, 19.5:9, 9:20, 20:9 | 1K, 2K | - |
-| Gemini, its Gemini 3 image models | 1:1, 1:4, 1:8, 2:3, 3:2, 3:4, 4:1, 4:3, 4:5, 5:4, 8:1, 9:16, 16:9, 21:9 | 1K, 2K, 4K (512 too on 3.1 Flash Image) | - |
-| Gemini, gemini-2.5-flash-image | the same 14 shapes | fixed at 1K: leave resolution out | - |
+| Gemini, gemini-3.1-flash-image | 1:1, 1:4, 1:8, 2:3, 3:2, 3:4, 4:1, 4:3, 4:5, 5:4, 8:1, 9:16, 16:9, 21:9 | 512, 1K, 2K, 4K | - |
+| Gemini, gemini-3-pro-image | 1:1, 2:3, 3:2, 3:4, 4:3, 4:5, 5:4, 9:16, 16:9, 21:9 | 1K, 2K, 4K | - |
+| Gemini, gemini-2.5-flash-image | 1:1, 2:3, 3:2, 3:4, 4:3, 4:5, 5:4, 9:16, 16:9, 21:9 | fixed at 1K: leave resolution out | - |
 | Gemini, any other model | 1:1, 16:9, 9:16 | - | - |
 | OpenRouter | the model's own catalog | the model's own catalog | the model's own catalog |
 | ModelGo | 1:1, 16:9, 9:16 | - | - |
@@ -94,11 +95,20 @@ with `attach_file` only when it is the result you asked for.
 
 OpenRouter publishes what each model takes at
 `https://openrouter.ai/api/v1/images/models`; the server reads it once an hour.
-When the server knows what the model takes (OpenRouter's catalog, or the fixed
-list for the other providers), a value it does not take is refused before any
-request is sent, and the refusal names what it does take. When the catalog
-cannot be read, nothing is refused locally: OpenRouter clamps or refuses the
-value itself.
+Preflight validation is best-effort: when the server knows what the model takes
+(OpenRouter's catalog, or the fixed list for the other providers), a value it
+does not take is refused before any request is sent, and the refusal names what
+it does take. Basic OpenRouter requests skip the catalog read, and when the
+catalog cannot be read or omits a field, nothing is refused locally: OpenRouter
+clamps or refuses the value itself.
+
+Both `generate_image` and `edit_image` also accept an optional `params` object
+for provider-specific fields (for example `quality`, `background`, `seed` or
+`thinking_level`); reserved wire keys (`model`, `prompt`, `input_references`,
+`images`, `image`, `markup`, `response_format`, `n`) are ignored. Plain
+`edit_image` calls work on any connected reference-capable model (OpenAI, xAI,
+Gemini, OpenRouter or ModelGo); transparent `markup` masks still require
+GPT-Image-2.6 on OpenAI.
 
 ## Reference images
 
@@ -109,7 +119,8 @@ Each path is in the bot's working folder or is an image attached in the same
 conversation, by you or by a bot, such as an image the bot made earlier.
 Attachments are read only, and a bot cannot read an attachment from another
 conversation. Each reference is a PNG, JPEG or WebP of up to 10 MB. A missing
-path, any other file type, or a fifth reference is refused before any request,
+path, any other file type, more than ten references (or more than a lower
+provider-specific limit, such as five on xAI) is refused before any request,
 and nothing counts toward the daily cap.
 
 Each provider gets the references in its own request shape:

@@ -22,14 +22,19 @@ export const IMAGE_TOOL_DEFINITIONS = [
   {
     name: "edit_image",
     description:
-      "Change an image from an instruction, optionally guided by a markup PNG. The person sees the result in the chat once made. Needs GPT-Image-2.6 on OpenAI.",
+      "Change an image from an instruction. Works on any connected reference-capable model; a transparent markup PNG requires GPT-Image-2.6 on OpenAI. The person sees the result in the chat once made.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
         prompt: { type: "string", minLength: 1, maxLength: IMAGE_PROMPT_MAX_CHARS, description: "What to change, in English. Refer to the marks if there is a markup." },
         image: { type: "string", minLength: 1, maxLength: 1000, description: "Path of the PNG, JPEG or WebP to change: in your working folder, or attached in this chat." },
-        markup: { type: "string", minLength: 1, maxLength: 1000, description: "Path of a transparent PNG at the image's exact size, with marks (circles, arrows, scribbles) where to change." },
+        markup: { type: "string", minLength: 1, maxLength: 1000, description: "Path of a transparent PNG at the image's exact size, with marks where to change (GPT-Image-2.6 on OpenAI only)." },
+        aspect: { type: "string", maxLength: 10, description: "Shape such as 1:1, 16:9 or 3:4 when supported by the model." },
+        resolution: { type: "string", maxLength: 10, description: "Size tier such as 1K, 2K or 4K when supported by the model." },
+        output_format: { type: "string", enum: ["png", "jpeg", "webp"], description: "File type when supported by the model." },
+        provider: { type: "string", enum: ["openai", "xai", "gemini", "openrouter", "modelgo", "higgsfield", "custom"], description: "Only when the person named one." },
+        params: { type: "object", additionalProperties: true, description: "Optional provider-specific parameters passed through as supported by the selected model." },
         save_as: SAVE_AS,
       },
       required: ["prompt", "image"],
@@ -50,8 +55,9 @@ export const IMAGE_TOOL_DEFINITIONS = [
         format: { type: "string", enum: ["gif"], description: "gif makes an animated GIF; only GPT-Image-2.6 models on OpenAI can." },
         frames: { type: "integer", minimum: 2, maximum: 16, description: "GIF frame count; 9 when omitted." },
         frameDurationMs: { type: "integer", minimum: 20, maximum: 2000, description: "GIF milliseconds per frame; 200 when omitted." },
-        provider: { type: "string", enum: ["openai", "xai", "gemini", "openrouter", "higgsfield", "custom"], description: "Only when the person named one; it must be their base or backup." },
+        provider: { type: "string", enum: ["openai", "xai", "gemini", "openrouter", "modelgo", "higgsfield", "custom"], description: "Only when the person named one; it must be their base or backup." },
         references: { type: "array", items: { type: "string", minLength: 1, maxLength: 1000 }, minItems: 1, maxItems: IMAGE_MAX_REFERENCES, description: `Paths of up to ${IMAGE_MAX_REFERENCES} PNG, JPEG or WebP images to work from (a logo, a product, a character): in your working folder, or attached in this chat.` },
+        params: { type: "object", additionalProperties: true, description: "Optional provider-specific parameters passed through as supported by the selected model." },
         save_as: SAVE_AS,
       },
       required: ["prompt"],
