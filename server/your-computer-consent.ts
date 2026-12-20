@@ -106,10 +106,16 @@ export function askToUseYourComputer(
       const task = store.projectBotForTask(bot.id, owner.threadId);
       if (task?.busy) store.setTaskActivity(bot.id, owner.threadId, "waiting-on-you");
       bus.notify?.(buildNotification("approval", bot, owner.threadId, title, {
+        denial: { threadId: owner.threadId, requestId, messageId: message.id },
         avatarUrl: bot.avatarUrl, ...(room && !room.dm ? { group: { id: room.id, name: room.name } } : {}),
       }));
     }
   });
+}
+
+export function yourComputerAskMessage(threadId: string, requestId: string): string | undefined {
+  const entry = pending.get(requestId);
+  return entry?.threadId === threadId ? entry.messageId : undefined;
 }
 
 /** True when it settled one of these asks; call before handing an answer to the engine. */

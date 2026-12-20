@@ -1,3 +1,4 @@
+import { resolveYourComputerAsk, yourComputerAskMessage } from "./your-computer-consent.ts";
 import type { RequestOutcome } from "./contracts.ts";
 import type { BotRecord, Message, Store } from "./store.ts";
 import type { RuntimeEvent } from "../shared/runtime-events.ts";
@@ -62,11 +63,29 @@ export async function denyNotification(
   deps: RequestAnswers & { store: Pick<Store, "messagesFor" | "bot" | "botByThread">; botForThread(botId: string, threadId: string): BotRecord | null },
   threadId: string, requestId: string, behavior: string, messageId: string,
 ): Promise<RequestOutcome> {
-  const liveId = deps.liveRequestMessage(threadId, requestId);
+  const consentId = yourComputerAskMessage(threadId, requestId);
+  const liveId = consentId ?? deps.liveRequestMessage(threadId, requestId);
   const message = liveDenialMessage(deps.store.messagesFor(threadId), liveId, requestId, messageId, behavior);
   if (!message) return "unavailable";
+  if (consentId) return message.card?.yourComputer && resolveYourComputerAsk(requestId, "deny") ? "rejected" : "unavailable";
+  if (message.card?.yourComputer) return "unavailable";
   const owner = message.from ? deps.store.bot(message.from.botId) : deps.store.botByThread(threadId);
   const instanceId = owner ? deps.botForThread(owner.id, threadId)?.modelSelection.instanceId : undefined;
   return deps.answerRequest(threadId, instanceId ?? "", requestId, "deny", "Denied by the user.",
     owner ? { id: owner.id, name: owner.name } : undefined, false, false, false, messageId);
+}
+
+/**
+ * One response at a time for each open request. An engine can drop its pending entry before the provider takes the
+ * decision, so a second response (a banner Deny while the in-chat answer is on its way) would see "unavailable" and
+ * dismiss a card that the first response still owns. The second response gets "unavailable" and changes nothing.
+ */
+export function oneAnswerPerRequest(): (threadId: string, requestId: string, answer: () => Promise<RequestOutcome>) => Promise<RequestOutcome> {
+  const inFlight = new Set<string>();
+  return async (threadId, requestId, answer) => {
+    const key = JSON.stringify([threadId, requestId]);
+    if (inFlight.has(key)) return "unavailable";
+    inFlight.add(key);
+    try { return await answer(); } finally { inFlight.delete(key); }
+  };
 }

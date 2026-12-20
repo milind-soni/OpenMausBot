@@ -14,6 +14,7 @@ import { startFresh } from "../fresh-start.ts";
 import { json, readBody } from "../harness/http.ts";
 import { createRunOwners } from "../host/run-owner.ts";
 import { promptWithReply } from "../replies.ts";
+import { askToUseYourComputer, YourComputerDeclined } from "../your-computer-consent.ts";
 import { liveDenialMessage } from "../request-card.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { acceptedSendMatch, sendFingerprint, SendSequencer } from "../send-idempotency.ts";
@@ -253,6 +254,30 @@ describe("steering the held bot queue", () => {
 });
 
 describe("POST /api/threads/:id/respond from a desktop notification", () => {
+  it("denies a computer consent prompt only from its own banner, without sending it to an engine", async () => {
+    const answerRequest = vi.fn();
+    const f = await fixture({
+      requestBehavior: (value: string) => value,
+      cardAnswerRefusal: () => null,
+      answeringCardAs: async (_auth: unknown, _thread: string, _request: string, work: () => Promise<unknown>) => await work(),
+      liveRequestMessage: () => undefined,
+      answerRequest,
+    });
+    const notify = vi.fn();
+    const ask = askToUseYourComputer({ store: f.store, notify }, f.bot, { threadId: f.threadId, generation: "turn" });
+    const declined = expect(ask).rejects.toBeInstanceOf(YourComputerDeclined);
+    const { threadId, requestId, messageId } = notify.mock.calls[0][0].denial;
+    expect(threadId).toBe(f.threadId);
+    const tap = { requestId, behavior: "deny", notificationMessageId: messageId };
+    expect((await f.respond({ ...tap, behavior: "allow" })).body.outcome).toBe("unavailable");
+    expect((await f.respond({ ...tap, notificationMessageId: "old" })).body.outcome).toBe("unavailable");
+    expect((await f.respond(tap)).body.outcome).toBe("rejected");
+    await declined;
+    expect(f.store.messagesFor(threadId).find((m) => m.id === messageId)?.card?.answered).toBe("deny");
+    expect((await f.respond(tap)).body.outcome).toBe("unavailable");
+    expect(answerRequest).not.toHaveBeenCalled();
+  });
+
   it("only denies the exact live permission card, even if a provider reuses its request ID", async () => {
     let liveId: string | undefined;
     const resolveAccessRequest = vi.fn(() => ({ status: 200, body: { outcome: "rejected" } }));
