@@ -453,6 +453,14 @@ describe("the Chrome launcher", () => {
     expect(attached.forget).toHaveBeenCalledWith("bot-1");
   });
 
+  it("builds the Windows launcher from source when unpackaged Electron supplies a resources path", async () => {
+    const machine = windows();
+    const chrome = machine.start({ env: { OMB_RESOURCES_PATH: join(machine.dataDir, "resources"), OMB_DESKTOP_PACKAGED: "0" } });
+    await chrome.prepare();
+    expect(machine.built).toHaveBeenCalledExactlyOnceWith(machine.windowless);
+    expect(chrome.env()).toEqual({ AGENT_BROWSER_EXECUTABLE_PATH: machine.windowless, AGENT_BROWSER_HIDE_SCROLLBARS: "0" });
+  });
+
   it("runs the packaged Windows launcher in place and keeps settings in the data folder", async () => {
     const machine = windows();
     const resources = join(dirname(machine.dataDir), "Program Files", "resources");
@@ -460,7 +468,7 @@ describe("the Chrome launcher", () => {
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, "fixture");
     const checkLauncher = vi.fn(async () => {});
-    const chrome = machine.start({ env: { OMB_RESOURCES_PATH: resources }, checkLauncher });
+    const chrome = machine.start({ env: { OMB_RESOURCES_PATH: resources, OMB_DESKTOP_PACKAGED: "1" }, checkLauncher });
     const flags = join(machine.dataDir, "browser", "chrome-launcher.args");
     expect(chrome.env()).toMatchObject({ AGENT_BROWSER_EXECUTABLE_PATH: path, OMB_CHROME_LAUNCHER_ARGS: flags });
     await chrome.ready(headless(path));
@@ -485,7 +493,7 @@ describe("the Chrome launcher", () => {
       mkdirSync(dirname(path), { recursive: true });
       writeFileSync(path, "fixture");
     }
-    const chrome = machine.start({ env: { OMB_RESOURCES_PATH: resources }, checkLauncher: async () => { throw new Error("blocked"); } });
+    const chrome = machine.start({ env: { OMB_RESOURCES_PATH: resources, OMB_DESKTOP_PACKAGED: "1" }, checkLauncher: async () => { throw new Error("blocked"); } });
     await chrome.prepare();
     expect(machine.built).not.toHaveBeenCalled();
     expect(chrome.env()).toEqual({ AGENT_BROWSER_EXECUTABLE_PATH: machine.batch, AGENT_BROWSER_HIDE_SCROLLBARS: "0" });

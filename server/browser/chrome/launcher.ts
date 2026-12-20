@@ -98,8 +98,9 @@ export class ChromeLauncher implements BrowserLaunch {
     this.language = options.language;
     this.host = options.host ?? chromeHost({ dataDir: options.dataDir, env, platform, arch: options.arch });
     this.sidecars = options.sidecars ?? new IdentitySidecars();
-    this.windowless = platform === "win32" && options.wrapper !== false ? windowsLauncherPath(env.OMB_RESOURCES_PATH || options.dataDir) : null;
-    if (this.windowless && env.OMB_RESOURCES_PATH) {
+    const resources = env.OMB_DESKTOP_PACKAGED === "1" ? env.OMB_RESOURCES_PATH : undefined;
+    this.windowless = platform === "win32" && options.wrapper !== false ? windowsLauncherPath(resources || options.dataDir) : null;
+    if (this.windowless && resources) {
       this.packagedFlags = windowsLauncherFlagsPath(options.dataDir);
       this.unbuildable = !existsSync(this.windowless);
     }
