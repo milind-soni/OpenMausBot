@@ -733,4 +733,48 @@ describe.skipIf(WINDOWS)("a native CLI set as the engine's own path", () => {
     expect(await asked("full-other-kind", "full", () => ({ kind: "other", rawInput: { CommandLine: "rm -rf ~" }, title: "Tool" })))
       .toMatchObject({ card: true, commandLine: "rm -rf ~" });
   }, 90_000);
+
+  it("sends _meta.antigravity.eagerMcpServers only for mounted agents on native CLI >= 1.5.26", async () => {
+    const harness = "http://127.0.0.1:4101";
+    const agents = { command: process.execPath, args: ["/app/dist-server/agents-proxy.js"], env: { OMB_HARNESS_URL: harness, OMB_COMMS_TOKEN: "synthetic-comms", OMB_BOT_ID: "b1", OMB_THREAD_ID: "t1" } };
+    const browser = { command: process.execPath, args: ["/app/dist-server/browser-proxy.js"], env: { OMB_HARNESS_URL: harness, OMB_BROWSER_TOKEN: "synthetic-browser", OMB_BOT_ID: "b1", OMB_THREAD_ID: "t1" } };
+
+    for (const [version, integrations, expectedMeta] of [
+      ["1.5.26", { agents, browser }, { antigravity: { systemPrompt: { append: RULES }, eagerMcpServers: ["agents"] } }],
+      ["1.6.1", { browser }, { antigravity: { systemPrompt: { append: RULES } } }],
+      ["1.5.25", { agents, browser }, { antigravity: { systemPrompt: { append: RULES } } }],
+    ] as const) {
+      const fake = cli();
+      const rpc = join(fake.directory, "rpc.jsonl");
+      const instance = await create(`antigravity-cli-eager-${version}-${Object.keys(integrations).join("-")}`, fake.executable, {
+        FAKE_ACP_MODES: "default,plan",
+        FAKE_ACP_AGENT_VERSION: version,
+        FAKE_ACP_CAPABILITIES_META: JSON.stringify({ antigravity: { systemPrompt: { append: true } } }),
+        FAKE_ACP_RPC_APPEND_FILE: rpc,
+      });
+      const recorder = recordEvents(instance.adapter);
+      const first = await instance.adapter.sendTurn({
+        threadId: `eager-${version}`, text: "hello", cwd: fake.directory, system: RULES, systemStable: RULES, systemVolatile: "", integrations,
+      });
+      expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === first.turnId)).toMatchObject({ ok: true });
+      const sessionId = (recorder.events.find((event) => event.type === "session.started") as { sessionId: string }).sessionId;
+
+      const revised = `${RULES} Also terse.`;
+      const second = await instance.adapter.sendTurn({
+        threadId: `eager-${version}`, text: "again", cwd: fake.directory, resumeCursor: sessionId, system: revised, systemStable: revised, systemVolatile: "", integrations,
+      });
+      expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === second.turnId)).toMatchObject({ ok: true });
+
+      const calls = readFileSync(rpc, "utf8").trim().split("\n")
+        .map((line) => JSON.parse(line) as { method: string; cwd: string; meta?: unknown })
+        .filter((call) => call.cwd === realpathSync(fake.directory) && (call.method === "session/new" || call.method === "session/resume"));
+      expect(calls).toEqual([
+        expect.objectContaining({ method: "session/new", meta: expectedMeta }),
+        expect.objectContaining({
+          method: "session/resume",
+          meta: { antigravity: { ...expectedMeta.antigravity, systemPrompt: { append: revised } } },
+        }),
+      ]);
+    }
+  }, 90_000);
 });

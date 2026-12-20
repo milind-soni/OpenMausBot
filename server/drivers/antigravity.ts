@@ -1,9 +1,14 @@
 // Google Antigravity through its official ACP server: managed runtime, isolated Google profile,
 // model/mode configuration and OAuth.
+//
+// Read-only clientFileSystem (`writeTextFile: false`) adapted from pingdotgg/t3code@6764796ffcc,
+// MIT License, Copyright (c) 2026 T3 Tools Inc. (full text in third_party/t3-code/LICENSE),
+// apps/server/src/provider/acp/AntigravityAcpSupport.ts:184-188.
 import type { ChildProcess } from "node:child_process";
 import type { ApprovalMode } from "../../shared/approval-mode.ts";
 import { dirname } from "node:path";
 import { stageAntigravitySkills } from "./antigravity-skills.ts";
+import { createAntigravityUpdateStepsFilter } from "./antigravity-plan-updates.ts";
 import { antigravityProfileBox, antigravitySessionOutputDirectory } from "./antigravity-profile-paths.ts";
 import type {
   DriverCreateInput,
@@ -99,13 +104,14 @@ export function cleanAntigravityTextStart(delta: string): string {
 }
 
 /** The escaping can open any text run, so cleanAntigravityTextStart applies to the first text chunk
- * after anything that is not one. */
-export function antigravityUpdateFilter(): (update: Record<string, any>) => Record<string, any> | null {
+ * after anything that is not one — including suppressed `update_steps` updates rewritten into plans. */
+export function antigravityUpdateFilter(): (update: Record<string, any>, sessionId?: string) => Record<string, any> | null {
   let runStart = true;
-  return (update) => {
+  const planUpdate = createAntigravityUpdateStepsFilter();
+  return (update, sessionId) => {
     if (update.sessionUpdate !== "agent_message_chunk" || update.content?.type === "image") {
       runStart = true;
-      return update;
+      return planUpdate(update, sessionId);
     }
     const text = update.content?.text;
     if (typeof text !== "string" || !text || !runStart) return update;
@@ -229,7 +235,8 @@ const support: AcpSupport = {
     // failed on an undecodable media part is not resumed.
     failure: (line) => antigravityHarnessFailure(support.displayName, line),
   },
-  clientFileSystem: true,
+  // Advertising writes swaps the agent's diff edits for whole-file client_edit_file.
+  clientFileSystem: { readTextFile: true, writeTextFile: false },
   // Only the native CLI takes them; agy_acp_server keeps its stdio proxies.
   ownMcpOverHttp: "advertised",
   takesUnadvertisedHttpMcp: antigravityCliTakesHttpMcp,
@@ -296,9 +303,9 @@ const support: AcpSupport = {
     },
   },
   processStarted: (child, instanceId) => launched.get(instanceId)?.nativeCli === true ? trackNative(instanceId, child) : runtimeProcesses.track(instanceId, child),
-  sessionSetupParams: (initialized, system) => {
+  sessionSetupParams: (initialized, system, mcpServers) => {
     refuseAntigravityTooOld(initialized);
-    return antigravitySessionSetup(initialized, system);
+    return antigravitySessionSetup(initialized, system, mcpServers);
   },
   sessionSystemPrompt: (initialized, instanceId) => launched.get(instanceId)?.nativeCli === true && antigravityTakesSystemPrompt(initialized),
   // One model family's quota is not the account's: Gemini and the models that share another allowance keep running.
