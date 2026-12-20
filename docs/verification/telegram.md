@@ -26,6 +26,12 @@ Send `/status` to check pending work, `/new` to start fresh once the current wor
 - Send an [Ogg Opus voice note](https://core.telegram.org/bots/api#voice) up to two minutes and 4 MiB. The connector converts it to mono 16 kHz WAV in memory and sends the transcript to the bot. Photos use [getFile](https://core.telegram.org/bots/api#getfile) with the usual 10 MiB image limit. Other files are unsupported.
 - With a voice configured, send `/voice on` in private to hear answers up to 500 characters. Text arrives first. MP3 uses [sendVoice](https://core.telegram.org/bots/api#sendvoice), WAV arrives as a file. Use `/voice off` to stop. Group answers are text only.
 
+## Replies and progress
+
+- Standard Markdown bold is rendered as Telegram bold entities. Code, unsupported formatting and links are not interpreted as arbitrary Telegram markup.
+- While a Telegram request is active, the connector renews the typing indicator. In a private chat it can also use [ephemeral Telegram drafts](https://core.telegram.org/bots/api#sendmessagedraft) for the parent bot’s completed text fragments and a generic coordination status. With Check before done enabled or a handoff outstanding, preliminary text is not previewed. A provider that emits only a final text item may show typing until its reply is ready. Older Bot API servers fall back to typing.
+- The parent bot’s final response is sent as a regular message. Drafts do not contain raw model deltas, teammate transcripts, activity cards, tools, or approvals. Groups and topics receive typing and final text, not private draft previews; group access controls are unchanged.
+
 ## Availability, recovery and disconnect
 
 - The connector uses outbound [long polling](https://core.telegram.org/bots/api#getupdates) while pairing or linked. It needs no public webhook or Composio key. It cannot wake a sleeping server. A bot with a webhook is refused without changing its settings. If another consumer is polling, use a dedicated bot.

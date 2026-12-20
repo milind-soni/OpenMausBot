@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { IMAGE_MAX_BYTES } from "./attachments.ts";
+import type { TelegramEntity } from "./telegram-format.ts";
 import type { TelegramIssue } from "../shared/telegram.ts";
 
 export const telegramToken = z.string().trim().regex(/^\d{5,16}:[a-zA-Z0-9_-]{30,80}$/);
@@ -39,11 +40,11 @@ export function telegramChunks(text: string) {
 }
 
 export function telegramApi(token: string, signal: AbortSignal, request = fetch) {
-  async function call(method: string, body: Record<string, unknown> | FormData, timeout = 12_000) {
+  async function call(method: string, body: Record<string, unknown> | FormData, timeout = 12_000, cancelled?: AbortSignal) {
     try {
       const res = await request("https://api.telegram.org/bot" + token + "/" + method, {
         method: "POST", redirect: "error", headers: body instanceof FormData ? undefined : { "content-type": "application/json" },
-        signal: AbortSignal.any([signal, AbortSignal.timeout(timeout)]), body: body instanceof FormData ? body : JSON.stringify(body),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(timeout), ...(cancelled ? [cancelled] : [])]), body: body instanceof FormData ? body : JSON.stringify(body),
       });
       const parsed = response.safeParse(await res.json());
       if (!parsed.success) throw new TelegramError("network");
@@ -103,11 +104,14 @@ export function telegramApi(token: string, signal: AbortSignal, request = fetch)
       data.set(wav ? "document" : "voice", new Blob([new Uint8Array(audio.bytes)], { type: audio.mime }), wav ? "MausBot.wav" : "MausBot.mp3");
       await call(wav ? "sendDocument" : "sendVoice", data, 30_000);
     },
-    async send(chatId: number, text: string, topic?: number) {
-      await call("sendMessage", { chat_id: chatId, text, message_thread_id: topic, link_preview_options: { is_disabled: true } });
+    async send(chatId: number, text: string, topic?: number, entities?: TelegramEntity[]) {
+      await call("sendMessage", { chat_id: chatId, text, entities, message_thread_id: topic, link_preview_options: { is_disabled: true } });
     },
-    async typing(chatId: number, topic?: number) {
-      await call("sendChatAction", { chat_id: chatId, message_thread_id: topic, action: "typing" });
+    async draft(chatId: number, id: number, text: string, entities: TelegramEntity[] | undefined, cancelled: AbortSignal) {
+      await call("sendMessageDraft", { chat_id: chatId, draft_id: id, text, entities }, 4_000, cancelled);
+    },
+    async typing(chatId: number, topic: number | undefined, cancelled: AbortSignal) {
+      await call("sendChatAction", { chat_id: chatId, message_thread_id: topic, action: "typing" }, 4_000, cancelled);
     },
   };
 }

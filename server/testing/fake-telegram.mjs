@@ -32,6 +32,7 @@ globalThis.fetch = async (input, init) => {
       const updates = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : [];
       return ok(updates.filter(item => item.update_id >= body.offset).slice(0, body.limit));
     }
+    case "sendMessageDraft": return ok(true);
     case "sendVoice":
     case "sendChatAction":
     case "sendMessage":
