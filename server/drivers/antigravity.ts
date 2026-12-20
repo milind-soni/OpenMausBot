@@ -1,10 +1,13 @@
 // Google Antigravity through its official ACP server: managed runtime, isolated Google profile,
 // model/mode configuration and OAuth.
 import type { ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { mkdir, rm } from "node:fs/promises";
 import type { ApprovalMode } from "../../shared/approval-mode.ts";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { stageAntigravitySkills } from "./antigravity-skills.ts";
-import { antigravityProfileBox, antigravitySessionOutputDirectory } from "./antigravity-profile-paths.ts";
+import { extractLogFileArg, readAntigravityProfileMcpNames, waitForAntigravityProfileMcpServers } from "./antigravity-mcp-ready.ts";
+import { ANTIGRAVITY_APP_DATA_DIR, antigravityProfileBox, antigravitySessionOutputDirectory } from "./antigravity-profile-paths.ts";
 import type {
   DriverCreateInput,
   ModelCatalog,
@@ -137,6 +140,7 @@ export function antigravitySignInError(error: unknown): boolean {
 
 const managedAsset = resolveAntigravityReleaseAsset();
 const runtimeProcesses = new AntigravityProcesses();
+const profileMcpWaited = new WeakSet<ChildProcess>();
 /** Every model id an account here has been offered, beside the bundled catalog's. */
 const offeredModels = new Set<string>();
 /** The runtime each instance's turns were last started on, known before it answers initialize. */
@@ -248,13 +252,21 @@ const support: AcpSupport = {
 
   resolveCommand: async (env, config, instanceId) => {
     const runtime = await resolveAntigravityRuntime(config.cli, env);
-    if (runtime.harnessPath === null) await nativeSignOutDone(instanceId);
-    launched.set(instanceId, { version: runtime.version, nativeCli: runtime.harnessPath === null });
+    const nativeCli = runtime.harnessPath === null;
+    if (nativeCli) await nativeSignOutDone(instanceId);
+    launched.set(instanceId, { version: runtime.version, nativeCli });
     const profile = await prepareAntigravityProfile({ instanceId, runtime, baseEnv: env });
     if (profile.tempDirectory) scheduleAntigravityTempSweep(instanceId);
+    let ephemeralArgs: string[] | undefined;
+    if (nativeCli && (await readAntigravityProfileMcpNames(profile.directory)).length > 0) {
+      const logDir = join(profile.directory, ANTIGRAVITY_APP_DATA_DIR, "logs");
+      await mkdir(logDir, { recursive: true, mode: 0o700 });
+      ephemeralArgs = ["--log-file", join(logDir, `acp-${randomUUID()}.log`)];
+    }
     return {
       command: runtime.executablePath,
       args: antigravityLaunchArgs(runtime, profile.directory),
+      ...(ephemeralArgs ? { ephemeralArgs } : {}),
       env: profile.environment,
       ...antigravityProfileBox(profile.directory),
     };
@@ -295,7 +307,17 @@ const support: AcpSupport = {
       noteAntigravitySignInRequired(antigravityTokenPath(instanceId));
     },
   },
-  processStarted: (child, instanceId) => launched.get(instanceId)?.nativeCli === true ? trackNative(instanceId, child) : runtimeProcesses.track(instanceId, child),
+  processStarted: (child, instanceId) => {
+    const nativeCli = launched.get(instanceId)?.nativeCli === true;
+    if (nativeCli) trackNative(instanceId, child);
+    else runtimeProcesses.track(instanceId, child);
+    const logFile = nativeCli ? extractLogFileArg(child.spawnargs) : null;
+    if (logFile) {
+      const cleanup = () => { void rm(logFile, { force: true }).catch(() => {}); };
+      if (child.exitCode !== null) cleanup();
+      else child.once("exit", cleanup);
+    }
+  },
   sessionSetupParams: (initialized, system) => {
     refuseAntigravityTooOld(initialized);
     return antigravitySessionSetup(initialized, system);
@@ -341,7 +363,7 @@ const support: AcpSupport = {
     }
   },
 
-  configureSession: async ({ request, sessionId, instanceId, config, turn, configOptions, applied }) => {
+  configureSession: async ({ request, sessionId, instanceId, config, turn, configOptions, applied, child }) => {
     const nativeCli = launched.get(instanceId)?.nativeCli === true;
     if (!Array.isArray(configOptions) || !configOptions.some(option => option?.id === "mode")) {
       // The native CLI answers by the turn's level only in `default`; with no mode to confirm, nothing says it is there.
@@ -351,17 +373,37 @@ const support: AcpSupport = {
     const level = antigravityPermissionMode(config.fullAuto, turn.approvalMode);
     const wanted = nativeCli ? antigravityCliSessionMode(level) : level;
     // A mode this live session confirmed, and still reports, is not sent again.
-    if (applied?.holds("mode", wanted, reportedConfigValue(configOptions, "mode"))) return;
-    const result = await request("session/set_config_option", {
-      sessionId,
-      configId: "mode",
-      value: wanted,
-    });
-    const mode = Array.isArray(result?.configOptions)
-      ? result.configOptions.find((option: any) => option?.id === "mode")?.currentValue
-      : undefined;
-    if (mode !== wanted) throw (applied?.clear(), new Error(`Antigravity did not apply ${wanted} permission mode.`));
-    applied?.accepted("mode", wanted);
+    if (!applied?.holds("mode", wanted, reportedConfigValue(configOptions, "mode"))) {
+      const result = await request("session/set_config_option", {
+        sessionId,
+        configId: "mode",
+        value: wanted,
+      });
+      const mode = Array.isArray(result?.configOptions)
+        ? result.configOptions.find((option: any) => option?.id === "mode")?.currentValue
+        : undefined;
+      if (mode !== wanted) throw (applied?.clear(), new Error(`Antigravity did not apply ${wanted} permission mode.`));
+      applied?.accepted("mode", wanted);
+    }
+    if (nativeCli && child && !profileMcpWaited.has(child)) {
+      profileMcpWaited.add(child);
+      const logFile = extractLogFileArg(child.spawnargs);
+      if (logFile) {
+        const abort = new AbortController();
+        const onExit = () => abort.abort();
+        if (child.exitCode !== null) abort.abort();
+        else child.once("exit", onExit);
+        try {
+          await waitForAntigravityProfileMcpServers({
+            profileDirectory: antigravityProfileDirectory(instanceId),
+            logFile,
+            signal: abort.signal,
+          });
+        } finally {
+          child.off("exit", onExit);
+        }
+      }
+    }
   },
 };
 
