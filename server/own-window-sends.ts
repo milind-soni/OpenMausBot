@@ -7,11 +7,12 @@
 // window's other powers such as a linked Chrome or standing approvals (ownWindowLine).
 import { createHash } from "node:crypto";
 
-import { createPhoneSends } from "./phones/sends.ts";
+import { createPhoneSends, type PhoneSends } from "./phones/sends.ts";
 
-const sends = createPhoneSends();
 /** Where a noted send came from: the desktop app's own window, or the phone paired with its companion. */
 export type OwnSendFrom = "window" | "companion";
+// Kept apart, so a paired phone's many sends never push out the proof of a send from the window.
+const sends: Record<OwnSendFrom, PhoneSends> = { window: createPhoneSends(), companion: createPhoneSends() };
 
 const proof = (from: OwnSendFrom, threadId: string, sendId: string, text: string): string =>
   createHash("sha256").update(JSON.stringify([from === "window" ? "own-window" : "companion", threadId, sendId, text])).digest("base64");
@@ -32,7 +33,7 @@ export function ownWindowSendStarting(threadId: string, sendId: string, text: st
     const left = inFlight.get(key)! - 1;
     if (left) inFlight.set(key, left);
     else inFlight.delete(key);
-    if (accepted) sends.note(key);
+    if (accepted) sends[from].note(key);
   };
 }
 
@@ -42,7 +43,7 @@ function noted(from: OwnSendFrom, threadId: string, line: Line | undefined): boo
   if (!line || line.role !== "user" || line.sender || line.peerAsk || line.relayed || line.via !== undefined || line.aside) return false;
   if (line.sendId === undefined || line.text === undefined) return false;
   const key = proof(from, threadId, line.sendId, line.text);
-  return sends.has(key) || inFlight.has(key);
+  return sends[from].has(key) || inFlight.has(key);
 }
 
 /** A person's line the desktop app's own window sent: no signed-in sender, relay, app or bot wrote it. */

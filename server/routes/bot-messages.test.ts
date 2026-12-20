@@ -15,7 +15,7 @@ import { json, readBody } from "../harness/http.ts";
 import { createRunOwners } from "../host/run-owner.ts";
 import { promptWithReply } from "../replies.ts";
 import type { RequestAuth } from "../request-auth.ts";
-import { acceptedSendMatch, sendFingerprint, SendSequencer } from "../send-idempotency.ts";
+import { acceptedSendMatch, directSendKey, sendFingerprint, SendSequencer } from "../send-idempotency.ts";
 import { _queuedCount, drainSteeredMessages, queuedSteeredMessage, queueSteeredMessage } from "../steer-queue.ts";
 import { Store, type Message } from "../store.ts";
 import { sendingSession } from "../sending-sessions.ts";
@@ -73,7 +73,7 @@ async function fixture(over: Partial<Record<keyof BotMessageRouteDeps, unknown>>
     state.accepted.push(input);
     if (guardedStart) return guardedStart(store.projectBotForTask(input.botId, input.threadId)!);
     state.prompts.push(promptWithReply(input.text, input.replyTo));
-    return sequencer.run(input.sendId ? `bot:${input.botId}:${input.threadId}:${input.sendId}` : undefined, sendFingerprint(input.text, input.replyTo?.id), async () => {
+    return sequencer.run(input.sendId ? directSendKey(input.botId, input.threadId, input.sendId) : undefined, sendFingerprint(input.text, input.replyTo?.id), async () => {
       if (state.hold) await state.hold;
       if (state.refuse) throw state.refuse;
       if (input.sendId) {
@@ -130,6 +130,7 @@ async function fixture(over: Partial<Record<keyof BotMessageRouteDeps, unknown>>
     relayedReaction: (...args: Parameters<BotMessageRouteDeps["relayedReaction"]>) => { state.relayed.push(args); },
     fromPhone: () => state.fromPhone,
     notePhoneSend: (sendId: string) => { state.phoneSends.push(sendId); },
+    directSendPending: (botId: string, thread: string, sendId: string) => sequencer.pending(directSendKey(botId, thread, sendId)),
     pressRecords: () => state.records,
     serverPress: (_bot: unknown, thread: string, messageId: string, action: { type: string }) => {
       state.serverPresses.push({ threadId: thread, messageId, type: action.type });
@@ -1144,6 +1145,24 @@ describe("POST /api/bots/:id/messages from the desktop app's own window", () => 
     expect(sent.status, JSON.stringify(sent.body)).toBe(202);
     expect(sent.body.message.sendId).toEqual(expect.any(String));
     expect(ownersLine(threadId, sent.body.message)).toBe(true);
+  });
+
+  it("notes no proof for a send that only joins a press still being accepted", async () => {
+    for (const headers of [{ "x-test-companion": "phone-1" }, {}] as Record<string, string>[]) {
+      const { threadId, state, post, show } = await fixture();
+      const widgetId = show("routineForm");
+      let release = () => {};
+      state.hold = new Promise<void>((done) => { release = done; });
+      const pressing = post({ threadId, sendId: SEND, widgetAction: { messageId: widgetId, ref: "confirm", values: { days: "mon,tue,wed,thu,fri,sat,sun", report: "discord:releases" } } });
+      await vi.waitFor(() => expect(state.accepted).toHaveLength(1));
+      const joining = post({ threadId, sendId: SEND, text: state.accepted[0]!.text, replyToId: widgetId }, "", headers);
+      await vi.waitFor(() => expect(state.accepted).toHaveLength(2));
+      release();
+      const [pressed, joined] = await Promise.all([pressing, joining]);
+      expect([pressed.status, joined.status], JSON.stringify(joined.body)).toEqual([202, 202]);
+      expect(joined.body.message.id, "one line, the press's").toBe(pressed.body.message.id);
+      expect(ownersLine(threadId, pressed.body.message), JSON.stringify(headers)).toBe(false);
+    }
   });
 
   it("does not note a companion send on a headless server", async () => {

@@ -55,4 +55,11 @@ describe("lines the desktop app's own window sent", () => {
     expect(ownersLine(threadId, { ...line, sendId: windowSend })).toBe(true);
     expect(ownWindowLine(threadId, { ...line, sendId: windowSend })).toBe(true);
   });
+
+  it("keeps a window send's proof however many companion sends follow", () => {
+    const threadId = randomUUID(), sendId = randomUUID(), text = "list my lent PC";
+    ownWindowSendStarting(threadId, sendId, text)(true);
+    for (let i = 0; i < 600; i += 1) ownWindowSendStarting(threadId, randomUUID(), text, "companion")(true);
+    expect(ownWindowLine(threadId, { role: "user", sendId, text })).toBe(true);
+  });
 });
