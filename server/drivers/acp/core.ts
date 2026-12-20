@@ -1038,7 +1038,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         if (retryOf === undefined) emit({ ...base(threadId, turnId), type: "turn.started" });
         session.current = current;
         const retryTurn = (next: SendTurnInput, ready?: Promise<void>, close?: string, cancelReady?: () => void) => {
-          acknowledge(); state.settled = true; session.current = null; current.stopQuietWatch?.();
+          acknowledge(); state.settled = true; session.current = null; current.stopQuietWatch?.(); settleAcpTurnObserver(current.observer, { ok: false, stopReason: "retry" });
           if (current.interruptTimer) clearTimeout(current.interruptTimer);
           const preparing = new AcpRetryPreparation(active, threadId, turnId,
             () => { cancelReady?.(); if (sessions.get(threadId) === session) closeSession(threadId, "retry-preparation"); },

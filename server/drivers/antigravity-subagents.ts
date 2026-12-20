@@ -1,8 +1,15 @@
 // Antigravity ACP live subagent and swarm launch projection.
-// Launch classification, forwarded child-call matching, and swarm tool presentation
-// are adapted from T3 Code (pingdotgg/t3code@6764796ffcc, MIT; see third_party/t3-code/LICENSE).
+//
+// Adapted from pingdotgg/t3code@6764796ffcc, MIT License, Copyright (c) 2026
+// T3 Tools Inc. (full text in third_party/t3-code/LICENSE); modified:
+//   - apps/server/src/provider/acp/AntigravityProtocol.ts (forwarded child tool
+//     session matching, subagent/swarm classification, and swarm tool titles);
+//   - apps/server/src/provider/acp/AntigravityChildWork.ts (invoke_subagent and
+//     swarm add launch argument expansion);
+//   - apps/server/src/orchestration-v2/Adapters/AntigravityAdapter.ts (subagent
+//     launch status and failure output mapping).
 import type { SubagentEntry } from "../../shared/subagents.ts";
-import { redactSecretsInText } from "../../shared/redact.ts";
+import { redactSecretsInPrefix, redactSecretsInText } from "../../shared/redact.ts";
 import { toolDetailPreview } from "../tool-summary.ts";
 import { acpToolDetailFields } from "./acp/tool-items.ts";
 import type { AcpTurnObserver, AcpTurnObserverEvent, AcpTurnObserverFactory } from "./acp/turn-observer.ts";
@@ -12,7 +19,11 @@ const LABELED_UUID_PATTERN = /(?:conversation[_ ]?id|session[_ ]?id|agent[_ ]?id
 
 const MAX_SWARM_ADD_LAUNCHES = 64;
 const MAX_LIVE_TEXT = 4_000;
+const MAX_RAW_LIVE_TEXT = MAX_LIVE_TEXT * 2;
 const MAX_TITLE_CHARS = 240;
+const MAX_TRACKED_CALLS = 256;
+const MAX_PENDING_CHILD_SESSIONS = 32;
+const MAX_PENDING_UPDATES_PER_CHILD = 64;
 
 const ANTIGRAVITY_SUBAGENT_TITLES = new Set([
   "Running start_subagent",
@@ -314,7 +325,7 @@ function decodeSwarmAddLaunches(input: unknown, fallbackAction?: string): Antigr
 export function antigravitySubagentLaunches(input: unknown, fallbackSwarmAction?: string): AntigravityChildLaunch[] | undefined {
   if (isRecord(input) && Array.isArray(input.Subagents) && input.Subagents.length > 0) {
     const batch: AntigravityChildLaunch[] = [];
-    for (const entry of input.Subagents) {
+    for (const entry of input.Subagents.slice(0, MAX_SWARM_ADD_LAUNCHES)) {
       const parsed = decodeSingleInvokeLaunch(entry);
       if (!parsed) return undefined;
       batch.push(parsed);
@@ -444,6 +455,20 @@ function isSwarmFallbackTitle(title: unknown, tool: AntigravitySwarmToolName): b
   return LEGACY_SWARM_TITLE_TO_TOOL.has(trimmed) || trimmed === tool;
 }
 
+function mergeToolMeta(prev: unknown, next: unknown): unknown {
+  if (next === undefined) return prev;
+  if (isRecord(prev) && isRecord(next)) {
+    return {
+      ...prev,
+      ...next,
+      ...(isRecord(prev.antigravity) && isRecord(next.antigravity)
+        ? { antigravity: { ...prev.antigravity, ...next.antigravity } }
+        : {}),
+    };
+  }
+  return next;
+}
+
 interface MergedParentCall {
   toolCallId: string;
   kind?: unknown;
@@ -455,6 +480,7 @@ interface MergedParentCall {
   locations?: unknown;
   _meta?: unknown;
   swarmFormatted?: boolean;
+  formattedPresentation?: { kind: "other" | "think"; title: string };
 }
 
 interface TrackedAgent {
@@ -466,6 +492,7 @@ interface TrackedAgent {
   launchStatus: "pending" | "in_progress" | "completed" | "failed";
   settled: boolean;
   liveText: string;
+  rawLiveText: string;
   toolNames: Map<string, string>;
 }
 
@@ -486,9 +513,30 @@ export function createAntigravitySubagentTracker(
   const pendingForwarded = new Map<string, Array<{ childToolCallId: string; update: Record<string, any> }>>();
   const activeOrder: TrackedAgent[] = [];
 
+  const enqueuePendingForwarded = (childKey: string, childToolCallId: string, update: Record<string, any>): void => {
+    let queue = pendingForwarded.get(childKey);
+    if (!queue) {
+      if (pendingForwarded.size >= MAX_PENDING_CHILD_SESSIONS) return;
+      queue = [];
+      pendingForwarded.set(childKey, queue);
+    }
+    if (queue.length >= MAX_PENDING_UPDATES_PER_CHILD) return;
+    queue.push({ childToolCallId, update });
+  };
+
   const bindChildSession = (childSessionId: string, agent: TrackedAgent): void => {
     const key = childSessionId.toLowerCase();
-    if (agentByChildSession.get(key) === agent) return;
+    const prevOwner = agentByChildSession.get(key);
+    if (prevOwner === agent) return;
+    if (prevOwner && prevOwner !== agent) {
+      prevOwner.childSessionId = undefined;
+    }
+    if (agent.childSessionId) {
+      const staleKey = agent.childSessionId.toLowerCase();
+      if (staleKey !== key && agentByChildSession.get(staleKey) === agent) {
+        agentByChildSession.delete(staleKey);
+      }
+    }
     agent.childSessionId = childSessionId;
     agentByChildSession.set(key, agent);
     const queued = pendingForwarded.get(key);
@@ -503,7 +551,8 @@ export function createAntigravitySubagentTracker(
     if (update.sessionUpdate === "tool_call_content_chunk") {
       const chunk = extractChunkText(update);
       if (!chunk) return;
-      const next = redactSecretsInText(agent.liveText + chunk).slice(-MAX_LIVE_TEXT);
+      agent.rawLiveText = (agent.rawLiveText + chunk).slice(-MAX_RAW_LIVE_TEXT);
+      const next = redactSecretsInPrefix(agent.rawLiveText).slice(-MAX_LIVE_TEXT);
       agent.liveText = next;
       emit({ type: "subagent.updated", agentId: agent.agentId, liveText: next });
       return;
@@ -517,11 +566,12 @@ export function createAntigravitySubagentTracker(
       hasExplicitTitle || (fields.title && fields.title !== "tool")
         ? fields.title
         : previousName ?? (isStart ? "tool" : undefined);
-    if (resolvedName) agent.toolNames.set(childToolCallId, resolvedName);
 
     const output = toolDetailPreview(update.rawOutput) ?? toolDetailPreview(update.content);
     const status = update.status;
     const ok = status === "completed" ? true : status === "failed" ? false : undefined;
+    if (ok !== undefined) agent.toolNames.delete(childToolCallId);
+    else if (resolvedName) agent.toolNames.set(childToolCallId, resolvedName);
 
     const entry: Extract<SubagentEntry, { kind: "tool" }> = {
       kind: "tool",
@@ -538,8 +588,11 @@ export function createAntigravitySubagentTracker(
       entry.input !== undefined ||
       entry.output !== undefined ||
       entry.ok !== undefined;
-    const clearLive = ok !== undefined && agent.liveText.length > 0;
-    if (clearLive) agent.liveText = "";
+    const clearLive = ok !== undefined && (agent.liveText.length > 0 || agent.rawLiveText.length > 0);
+    if (clearLive) {
+      agent.liveText = "";
+      agent.rawLiveText = "";
+    }
     if (!hasEntryDetail && !clearLive) return;
 
     emit({
@@ -553,13 +606,18 @@ export function createAntigravitySubagentTracker(
   const unmappedRunningAgents = (): TrackedAgent[] =>
     activeOrder.filter((agent) => !agent.settled && agent.childSessionId === undefined);
 
-  const flushPendingToUnmapped = (onlyCompletedLaunches: boolean): void => {
+  const hasPendingUnmappedLaunch = (unmapped: readonly TrackedAgent[]): boolean =>
+    unmapped.some((agent) => agent.launchStatus === "pending" || agent.launchStatus === "in_progress");
+
+  const flushPendingToUnmapped = (onlyWhenAllLaunchesSettled: boolean): void => {
     if (pendingForwarded.size === 0) return;
     for (const childKey of pendingForwarded.keys()) {
-      const candidates = unmappedRunningAgents().filter(
-        (agent) => !onlyCompletedLaunches || agent.launchStatus === "completed",
-      );
-      const target = candidates[0];
+      const unmapped = unmappedRunningAgents();
+      if (unmapped.length === 0) break;
+      if (onlyWhenAllLaunchesSettled && unmapped.length > 1 && hasPendingUnmappedLaunch(unmapped)) break;
+      const target = onlyWhenAllLaunchesSettled
+        ? unmapped.find((agent) => agent.launchStatus === "completed")
+        : unmapped[0];
       if (!target) break;
       bindChildSession(childKey, target);
     }
@@ -583,6 +641,7 @@ export function createAntigravitySubagentTracker(
         launchStatus: status,
         settled: false,
         liveText: "",
+        rawLiveText: "",
         toolNames: new Map(),
       };
       activeOrder.push(tracked);
@@ -607,6 +666,8 @@ export function createAntigravitySubagentTracker(
     if (agent.settled) return;
     agent.settled = true;
     agent.liveText = "";
+    agent.rawLiveText = "";
+    agent.toolNames.clear();
     emit({
       type: "subagent.completed",
       agentId: agent.agentId,
@@ -623,11 +684,12 @@ export function createAntigravitySubagentTracker(
     const topModel = extractOutputModel(merged.rawOutput);
 
     for (const [index, binding] of bindings.entries()) {
+      const byIndex = group.agents[index];
       const matched =
         (binding.name
           ? group.agents.find((agent) => agent.handle?.toLowerCase() === binding.name!.toLowerCase())
           : undefined) ??
-        group.agents[index] ??
+        (byIndex?.childSessionId === undefined ? byIndex : undefined) ??
         group.agents.find((agent) => agent.childSessionId === undefined);
       if (!matched) continue;
       bindChildSession(binding.conversationId, matched);
@@ -651,8 +713,12 @@ export function createAntigravitySubagentTracker(
   const mergeParentCall = (update: Record<string, any>, rawParams?: Record<string, unknown>): MergedParentCall | undefined => {
     if (typeof update.toolCallId !== "string" || !update.toolCallId) return undefined;
     const prev = calls.get(update.toolCallId);
+    if (!prev && calls.size >= MAX_TRACKED_CALLS) {
+      const oldest = calls.keys().next().value;
+      if (oldest !== undefined) calls.delete(oldest);
+    }
     const nextTitle = typeof update.title === "string" && update.title.trim().length > 0 ? update.title : undefined;
-    const nextMeta = update._meta !== undefined ? update._meta : rawParams?._meta;
+    const mergedMeta = mergeToolMeta(mergeToolMeta(prev?._meta, rawParams?._meta), update._meta);
     const merged: MergedParentCall = {
       toolCallId: update.toolCallId,
       kind: update.kind ?? prev?.kind,
@@ -662,11 +728,20 @@ export function createAntigravitySubagentTracker(
       rawOutput: update.rawOutput !== undefined ? update.rawOutput : prev?.rawOutput,
       content: update.content !== undefined ? update.content : prev?.content,
       locations: update.locations !== undefined ? update.locations : prev?.locations,
-      _meta: nextMeta !== undefined ? nextMeta : prev?._meta,
+      _meta: mergedMeta,
       swarmFormatted: prev?.swarmFormatted,
+      formattedPresentation: prev?.formattedPresentation,
     };
     calls.set(update.toolCallId, merged);
     return merged;
+  };
+
+  const trimCompletedPayloads = (merged: MergedParentCall): void => {
+    if (merged.status !== "completed" && merged.status !== "failed") return;
+    merged.rawInput = undefined;
+    merged.rawOutput = undefined;
+    merged.content = undefined;
+    merged.locations = undefined;
   };
 
   return {
@@ -685,15 +760,16 @@ export function createAntigravitySubagentTracker(
             if (unmapped.length === 1) {
               bindChildSession(split.childSessionId, unmapped[0]!);
               agent = unmapped[0]!;
-            } else {
-              const completedUnmapped = unmapped.find((candidate) => candidate.launchStatus === "completed");
-              if (completedUnmapped) {
-                bindChildSession(split.childSessionId, completedUnmapped);
-                agent = completedUnmapped;
-              } else if (unmapped.length > 1) {
-                const queue = pendingForwarded.get(childKey) ?? [];
-                queue.push({ childToolCallId: split.childToolCallId, update });
-                pendingForwarded.set(childKey, queue);
+            } else if (unmapped.length > 1) {
+              if (!hasPendingUnmappedLaunch(unmapped)) {
+                const completedUnmapped = unmapped.find((candidate) => candidate.launchStatus === "completed");
+                if (completedUnmapped) {
+                  bindChildSession(split.childSessionId, completedUnmapped);
+                  agent = completedUnmapped;
+                }
+              }
+              if (!agent) {
+                enqueuePendingForwarded(childKey, split.childToolCallId, update);
                 return null;
               }
             }
@@ -716,8 +792,11 @@ export function createAntigravitySubagentTracker(
           (updateTitle !== undefined && isSwarmFallbackTitle(updateTitle, swarm.tool)) ||
           isSwarmFallbackTitle(merged.title, swarm.tool);
         if (shouldRewrite) {
-          const presentation = formatAntigravitySwarmToolPresentation(swarm.tool, swarm.action, merged.rawInput);
+          const presentation = merged.rawInput !== undefined || !merged.formattedPresentation
+            ? formatAntigravitySwarmToolPresentation(swarm.tool, swarm.action, merged.rawInput)
+            : merged.formattedPresentation;
           merged.swarmFormatted = true;
+          merged.formattedPresentation = presentation;
           outgoing = {
             ...update,
             title: presentation.title,
@@ -732,7 +811,10 @@ export function createAntigravitySubagentTracker(
       }
 
       const classification = classifyAntigravitySubagentToolCall(merged, meta.rawParams);
-      if (classification !== "subagent") return outgoing;
+      if (classification !== "subagent") {
+        trimCompletedPayloads(merged);
+        return outgoing;
+      }
 
       const launchKind: "subagent" | "swarm" = swarm?.tool === "swarm" ? "swarm" : "subagent";
       const status: TrackedAgent["launchStatus"] =
@@ -763,7 +845,10 @@ export function createAntigravitySubagentTracker(
         }
       }
 
-      if (!group) return outgoing;
+      if (!group) {
+        trimCompletedPayloads(merged);
+        return outgoing;
+      }
 
       for (const agent of group.agents) {
         if (status === "failed" || (agent.launchStatus !== "completed" && agent.launchStatus !== "failed")) {
@@ -775,9 +860,11 @@ export function createAntigravitySubagentTracker(
       if (status === "failed") {
         const errorOutput = toolDetailPreview(merged.rawOutput) ?? toolDetailPreview(merged.content);
         for (const agent of group.agents) finishAgent(agent, "failed", errorOutput);
+        flushPendingToUnmapped(true);
       } else if (status === "completed") {
         flushPendingToUnmapped(true);
       }
+      trimCompletedPayloads(merged);
 
       return outgoing;
     },

@@ -74,7 +74,8 @@ export interface AcpDriverHooks {
    * changes inside the live session, throwing LiveSwitchRefused when the agent refuses; a reused session then restarts. */
   spawnContractArgs?(config: AcpConfig, turn: SendTurnInput): string[];
   /** Per-turn observer invoked on post-filter session updates and before turn completion, letting a driver emit
-   * canonical subagent events, suppress forwarded child tool updates, or normalize parent tool presentation. */
+   * canonical subagent events, suppress forwarded child tool updates, or normalize parent tool presentation.
+   * Must not throw. */
   turnObserver?: AcpTurnObserverFactory;
 }
 
