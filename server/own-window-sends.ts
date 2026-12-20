@@ -1,15 +1,20 @@
 // The lines the desktop app's own window sent, noted at the one route that can tell. In the desktop app a change reaches
-// the server only with the window's private capability (request-auth.ts DESKTOP_OWNER_HEADER), or with the companion's
-// token for a phone paired with it (request-auth.ts companionDevice), so a bot's shell on this machine can never send such a line. Bound to the thread and the words, like typed-sends.ts, so a bot that reads a
+// the server only with the window's private capability (request-auth.ts DESKTOP_OWNER_HEADER), so a bot's shell on this
+// machine can never send such a line. Bound to the thread and the words, like typed-sends.ts, so a bot that reads a
 // sendId in a transcript cannot lend it to words of its own. In memory on purpose: after a restart a line is nobody's
-// again, which only takes the owner's lent computers away.
+// again, which only takes the owner's lent computers away. A phone paired with the desktop's companion (request-auth.ts
+// companionDevice) is noted apart: its lines count as the owner's for lent computers only (ownersLine), never for the
+// window's other powers such as a linked Chrome or standing approvals (ownWindowLine).
 import { createHash } from "node:crypto";
 
 import { createPhoneSends } from "./phones/sends.ts";
 
 const sends = createPhoneSends();
-const proof = (threadId: string, sendId: string, text: string): string =>
-  createHash("sha256").update(JSON.stringify(["own-window", threadId, sendId, text])).digest("base64");
+/** Where a noted send came from: the desktop app's own window, or the phone paired with its companion. */
+export type OwnSendFrom = "window" | "companion";
+
+const proof = (from: OwnSendFrom, threadId: string, sendId: string, text: string): string =>
+  createHash("sha256").update(JSON.stringify([from === "window" ? "own-window" : "companion", threadId, sendId, text])).digest("base64");
 
 const inFlight = new Map<string, number>();
 
@@ -17,8 +22,8 @@ const inFlight = new Map<string, number>();
  * A send from the window, known from before it is accepted: the turn it starts may set up (and read its line) before
  * the send answers. The answer settles it: kept for a send that was accepted, gone for one that was refused.
  */
-export function ownWindowSendStarting(threadId: string, sendId: string, text: string): (accepted: boolean) => void {
-  const key = proof(threadId, sendId, text);
+export function ownWindowSendStarting(threadId: string, sendId: string, text: string, from: OwnSendFrom = "window"): (accepted: boolean) => void {
+  const key = proof(from, threadId, sendId, text);
   inFlight.set(key, (inFlight.get(key) ?? 0) + 1);
   let settled = false;
   return (accepted) => {
@@ -33,10 +38,19 @@ export function ownWindowSendStarting(threadId: string, sendId: string, text: st
 
 type Line = { role?: string; text?: string; sendId?: string; sender?: unknown; peerAsk?: unknown; relayed?: boolean; via?: string; aside?: unknown };
 
-/** A person's line the desktop app's own window sent: no signed-in sender, relay, app or bot wrote it. */
-export function ownWindowLine(threadId: string, line: Line | undefined): boolean {
+function noted(from: OwnSendFrom, threadId: string, line: Line | undefined): boolean {
   if (!line || line.role !== "user" || line.sender || line.peerAsk || line.relayed || line.via !== undefined || line.aside) return false;
   if (line.sendId === undefined || line.text === undefined) return false;
-  const key = proof(threadId, line.sendId, line.text);
+  const key = proof(from, threadId, line.sendId, line.text);
   return sends.has(key) || inFlight.has(key);
+}
+
+/** A person's line the desktop app's own window sent: no signed-in sender, relay, app or bot wrote it. */
+export function ownWindowLine(threadId: string, line: Line | undefined): boolean {
+  return noted("window", threadId, line);
+}
+
+/** For lent computers only: a line the window sent, or one the phone paired with the desktop's companion sent. */
+export function ownersLine(threadId: string, line: Line | undefined): boolean {
+  return noted("window", threadId, line) || noted("companion", threadId, line);
 }

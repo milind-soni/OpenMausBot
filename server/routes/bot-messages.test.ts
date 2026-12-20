@@ -19,7 +19,7 @@ import { acceptedSendMatch, sendFingerprint, SendSequencer } from "../send-idemp
 import { _queuedCount, drainSteeredMessages, queuedSteeredMessage, queueSteeredMessage } from "../steer-queue.ts";
 import { Store, type Message } from "../store.ts";
 import { sendingSession } from "../sending-sessions.ts";
-import { ownWindowLine } from "../own-window-sends.ts";
+import { ownersLine, ownWindowLine } from "../own-window-sends.ts";
 import { typedWords } from "../typed-sends.ts";
 import { USER_ERROR } from "../user-errors.ts";
 import { BROWSER_PAGE_SOURCE, BROWSER_TAB_SOURCE } from "../browser-page.ts";
@@ -1130,11 +1130,12 @@ describe("POST /api/bots/:id/messages from the desktop app's own window", () => 
     expect(ownWindowLine(threadId, line)).toBe(false);
   });
 
-  it("notes a send from a phone paired with the desktop's companion, like the window's own", async () => {
+  it("notes a send from a phone paired with the desktop's companion as the owner's for lent computers only", async () => {
     const { threadId, post } = await fixture();
     const sent = await post({ threadId, sendId: SEND, text: words }, "", { "x-test-companion": "phone-1" });
     expect(sent.status, JSON.stringify(sent.body)).toBe(202);
-    expect(ownWindowLine(threadId, sent.body.message)).toBe(true);
+    expect(ownersLine(threadId, sent.body.message)).toBe(true);
+    expect(ownWindowLine(threadId, sent.body.message), "not the window's linked Chrome or standing approvals").toBe(false);
   });
 
   it("gives a companion phone's send without an id one, so its line is still known as the owner's", async () => {
@@ -1142,14 +1143,14 @@ describe("POST /api/bots/:id/messages from the desktop app's own window", () => 
     const sent = await post({ threadId, text: words }, "", { "x-test-companion": "phone-1" });
     expect(sent.status, JSON.stringify(sent.body)).toBe(202);
     expect(sent.body.message.sendId).toEqual(expect.any(String));
-    expect(ownWindowLine(threadId, sent.body.message)).toBe(true);
+    expect(ownersLine(threadId, sent.body.message)).toBe(true);
   });
 
   it("does not note a companion send on a headless server", async () => {
     const { threadId, post } = await fixture({}, false);
     const sent = await post({ threadId, sendId: SEND, text: words }, "", { "x-test-companion": "phone-1" });
     expect(sent.status, JSON.stringify(sent.body)).toBe(202);
-    expect(ownWindowLine(threadId, sent.body.message)).toBe(false);
+    expect(ownersLine(threadId, sent.body.message)).toBe(false);
   });
 
   it("does not note a bare loopback send on a headless server, where it may be a bot's shell", async () => {

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 
-import { ownWindowLine, ownWindowSendStarting } from "./own-window-sends.ts";
+import { ownersLine, ownWindowLine, ownWindowSendStarting } from "./own-window-sends.ts";
 
 describe("lines the desktop app's own window sent", () => {
   it("knows a noted line by its thread, send and words, and nothing else", () => {
@@ -41,5 +41,18 @@ describe("lines the desktop app's own window sent", () => {
     first(true);
     first(false);
     expect(ownWindowLine(threadId, line)).toBe(true);
+  });
+
+  it("keeps a companion phone's line apart: the owner's for lent computers, never the window's own", () => {
+    const threadId = randomUUID(), sendId = randomUUID(), text = "list my lent PC";
+    const line = { role: "user", sendId, text };
+    ownWindowSendStarting(threadId, sendId, text, "companion")(true);
+    expect(ownersLine(threadId, line)).toBe(true);
+    expect(ownWindowLine(threadId, line)).toBe(false);
+    expect(ownersLine(threadId, { ...line, sender: { name: "Guest", id: "p_guest" } })).toBe(false);
+    const windowSend = randomUUID();
+    ownWindowSendStarting(threadId, windowSend, text)(true);
+    expect(ownersLine(threadId, { ...line, sendId: windowSend })).toBe(true);
+    expect(ownWindowLine(threadId, { ...line, sendId: windowSend })).toBe(true);
   });
 });
