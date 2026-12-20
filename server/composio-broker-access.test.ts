@@ -24,7 +24,10 @@ describe("eraseManagedBrokerInstallation", () => {
     await expect(eraseManagedBrokerInstallation(clearStored)).resolves.toEqual({ sharedUserKept: false });
     const [url, init] = fetchMock.mock.calls[0]!;
     expect(url).toBe("https://broker.example/v1/installation");
-    expect(init).toMatchObject({ method: "DELETE", redirect: "error", headers: { authorization: `Bearer ${access.token}` } });
+    expect(init).toMatchObject({ method: "DELETE", redirect: "error" });
+    const headers = new Headers(init.headers);
+    expect(headers.get("authorization")).toBe(`Bearer ${access.token}`);
+    expect(headers.get("connection")).toBe("close");
     expect(brokerAccess()).toBeNull();
     expect(clearStored).toHaveBeenCalledOnce();
   });

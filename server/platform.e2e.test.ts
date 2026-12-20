@@ -1,17 +1,26 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { launchVerificationServer } from "../scripts/control-omb.ts";
-import { createAdminClient, createMonitorClient, createPlatformClient, createSessionClient, createTenantRouter } from "../packages/mausbot-sdk/src/index.ts";
+import { createAdminClient, createMonitorClient, createPlatformClient, createSessionClient, createTenantRouter, TenantLimitError } from "../packages/mausbot-sdk/src/index.ts";
 import { CLOUD_HOST, launchCloudSendFixture } from "../scripts/testing/cloud-send-fixture.ts";
+import { removeTempDir } from "./testing/cleanup.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
+import { tenantLicence } from "./testing/tenant-licence.ts";
 
 const context = { subject: "staff-27", resource: "case-18" };
 const request = { idempotencyKey: "case-18-message-1" };
 
-async function setup(mode: "happy" | "hang") {
-  const fixture = await launchVerificationServer({ ...process.env, FAKE_CLAUDE_VERSION: "2.1.284", FAKE_CLAUDE_MODE: mode });
+/** The tests that need more than one tenant sign a test licence the enterprise layer verifies: skipped without the folder. */
+const layer = existsSync(join(import.meta.dirname, "..", "enterprise", "server", "index.ts"));
+
+/** `tenants`: a test licence allowing that many tenants; without it the server allows the one that needs no licence. */
+async function setup(mode: "happy" | "hang", tenants?: number) {
+  const licence = tenants === undefined ? undefined : tenantLicence(tenants);
+  const launched = await launchVerificationServer({ ...process.env, FAKE_CLAUDE_VERSION: "2.1.284", FAKE_CLAUDE_MODE: mode }, undefined, undefined,
+    undefined, licence);
+  const fixture = { ...launched, close: async () => { try { await launched.close(); } finally { if (licence) await removeTempDir(licence.dir); } } };
   const { url } = fixture.info;
   const admin = async (path: string, body?: object, status = 200) => {
     const res = await fetch(url + path, { method: body ? "POST" : "GET", headers: { origin: url, "content-type": "application/json" },
@@ -35,6 +44,54 @@ async function setup(mode: "happy" | "hang") {
     return { fixture, admin, bots, create };
   } catch (error) { await fixture.close(); throw error; }
 }
+
+it("allows one tenant without a licence and tells the SDK what a second one needs", async () => {
+  const { fixture, admin, create } = await setup("happy");
+  try {
+    await create("North", "north");
+    await create("North two", "north");
+    const { bot } = await admin("/api/bots", { name: "South" }, 201);
+    await admin("/api/bots/" + bot.id + "/bot-api", { enabled: true });
+    expect(await admin("/api/bots/" + bot.id + "/bot-api/platform", { action: "enable", tenant: "south" }, 409))
+      .toEqual({ error: "tenant_licence_required", limit: 1, used: 1 });
+    // Installations without a tenant are one tenant together: beside a named one they need a licence too.
+    expect(await admin("/api/bots/" + bot.id + "/bot-api/platform", { action: "enable" }, 409))
+      .toEqual({ error: "tenant_licence_required", limit: 1, used: 1 });
+    expect(await admin("/api/license")).toMatchObject({ tenants: null, tenantsUsed: 1 });
+    const label = "SDK operator";
+    const { code } = await admin("/api/auth/pairing", { label, scopes: ["admin", "client"], tokenTtlMs: 3_600_000 });
+    const { token } = await admin("/api/auth/pair", { label, code });
+    const sdk = createAdminClient({ endpoint: fixture.info.url, token });
+    const refused = await sdk.bots.provision({ id: "south0001", name: "South", tenant: "south" }).catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(TenantLimitError);
+    expect(refused).toMatchObject({ status: 409, code: "tenant_licence_required", limit: 1, used: 1 });
+    expect((refused as Error).message).toBe("This server allows one tenant without a licence. To add another tenant, add a licence key that allows more.");
+    // The bot provision made for the refused tenant goes again.
+    expect((await sdk.bots.list()).some(item => item.id === "south0001")).toBe(false);
+    await expect(sdk.bots.provision({ id: "north0003", name: "North three", tenant: "north" })).resolves.toMatchObject({ bot: { id: "north0003" } });
+  } finally { await fixture.close(); }
+}, hostTimeout(120_000));
+
+it.skipIf(!layer)("admits exactly one of two new tenants installed at once with one place left", async () => {
+  const { fixture, admin, create } = await setup("happy", 2);
+  try {
+    await create("North", "north");
+    const paths = [];
+    for (const name of ["East", "West"]) {
+      const { bot } = await admin("/api/bots", { name }, 201);
+      await admin("/api/bots/" + bot.id + "/bot-api", { enabled: true });
+      paths.push("/api/bots/" + bot.id + "/bot-api/platform");
+    }
+    const answers = await Promise.all(paths.map(async (path, at) => {
+      const res = await fetch(fixture.info.url + path, { method: "POST", headers: { origin: fixture.info.url, "content-type": "application/json" },
+        body: JSON.stringify({ action: "enable", tenant: at ? "west" : "east" }) });
+      return { status: res.status, body: await res.json() as Record<string, unknown> };
+    }));
+    expect(answers.map(answer => answer.status).sort()).toEqual([200, 409]);
+    expect(answers.find(answer => answer.status === 409)!.body).toEqual({ error: "tenant_limit", limit: 2, used: 2 });
+    expect(await admin("/api/license")).toMatchObject({ valid: true, tenants: 2, tenantsUsed: 2 });
+  } finally { await fixture.close(); }
+}, hostTimeout(120_000));
 
 it("runs the public SDK against two isolated installations and resumes only a scoped conversation", async () => {
   const { fixture, admin, create, bots } = await setup("happy");
@@ -163,8 +220,8 @@ it("limits a Team Cloud installation to admins and accepts the installation key 
   } finally { await fixture.close?.(); }
 }, hostTimeout(180_000));
 
-it("routes identical subject, resource and request IDs to different tenant bots and denies cross-tenant reads", async () => {
-  const { fixture, create, admin } = await setup("happy");
+it.skipIf(!layer)("routes identical subject, resource and request IDs to different tenant bots and denies cross-tenant reads", async () => {
+  const { fixture, create, admin } = await setup("happy", 2);
   try {
     const north = await create("North", "north");
     const south = await create("South", "south");
@@ -212,8 +269,8 @@ it("routes identical subject, resource and request IDs to different tenant bots 
   } finally { await fixture.close(); }
 }, hostTimeout(120_000));
 
-it("provisions bots, controls same-tenant handoffs and runs private headless jobs", async () => {
-  const { fixture, admin: bootstrap } = await setup("happy");
+it.skipIf(!layer)("provisions bots, controls same-tenant handoffs and runs private headless jobs", async () => {
+  const { fixture, admin: bootstrap } = await setup("happy", 2);
   try {
     const label = "SDK operator";
     const { code } = await bootstrap("/api/auth/pairing", { label, scopes: ["admin", "client"], tokenTtlMs: 3_600_000 });
