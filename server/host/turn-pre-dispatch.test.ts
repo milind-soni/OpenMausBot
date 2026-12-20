@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { prepareCheckpointAndBrowser, prepareTurnMounts } from "./turn-pre-dispatch.ts";
+import { markSharedCheckpoints, prepareCheckpointAndBrowser, prepareTurnMounts } from "./turn-pre-dispatch.ts";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -10,6 +10,15 @@ function deferred<T>() {
 }
 
 describe("pre-dispatch mounts", () => {
+  it("marks a sibling turn on the same folder shared whether or not this turn's snapshot settled", () => {
+    const sibling = { cwd: "/work", shared: false };
+    const elsewhere = { cwd: "/other", shared: false };
+    expect(markSharedCheckpoints([sibling, elsewhere], "/work")).toBe(1);
+    expect(sibling.shared).toBe(true);
+    expect(elsewhere.shared).toBe(false);
+    expect(markSharedCheckpoints([sibling, elsewhere], "/free")).toBe(0);
+  });
+
   it("starts connected apps and custom MCP sign-in together", async () => {
     const apps = deferred<string>();
     const customMcp = deferred<string>();

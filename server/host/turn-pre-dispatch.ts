@@ -1,3 +1,10 @@
+/** A turn that shares its folder with another running turn cannot tell their files apart, so neither is kept. */
+export function markSharedCheckpoints<Entry extends { cwd: string; shared: boolean }>(entries: Iterable<Entry>, cwd: string): number {
+  const sharing = [...entries].filter((other) => other.cwd === cwd);
+  for (const other of sharing) other.shared = true;
+  return sharing.length;
+}
+
 export async function prepareTurnMounts<Apps, CustomMcp>(
   apps?: () => Promise<Apps>,
   customMcp?: () => Promise<CustomMcp>,

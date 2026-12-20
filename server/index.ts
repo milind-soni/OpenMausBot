@@ -210,7 +210,7 @@ import { chosenBackups, recoveryCapabilityError, startupBackups } from "./automa
 import { createQuotaSwitchHost } from "./host/quota-switch.ts"; import { activityAfterSignInBlock } from "./host/sign-in-activity.ts"; import { createCloudSignInRows } from "./host/cloud-sign-in-rows.ts"; import { createSignInResumeHost, signInWait } from "./host/sign-in-resume.ts"; import { ownRequest, quotaSwitchEnabled } from "./quota-switch.ts"; import { createPeerLimitResend, withLimitNote } from "./host/peer-limit-resend.ts"; import { createRoomLimitTakeover } from "./host/room-limit-takeover.ts";
 import { decodeGeneratedImage } from "./generated-image.ts";
 import { createMcpServersHost } from "./host/mcp-servers-host.ts"; import { createMcpKeys } from "./vault/mcp-keys.ts"; import { createLimitTakeover, signedOutStop } from "./host/limit-takeover.ts";
-import { prepareCheckpointAndBrowser, prepareTurnMounts } from "./host/turn-pre-dispatch.ts";
+import { markSharedCheckpoints, prepareCheckpointAndBrowser, prepareTurnMounts } from "./host/turn-pre-dispatch.ts";
 import {
   isRemoteMcpServer, mcpServerProblemFor,
   parseStoredMcpServer,
@@ -8121,10 +8121,9 @@ async function beginTurn(
       });
       if (!prepared) throw new DirectTurnSetupCancelled("turn stopped during pre-dispatch");
       forgetTurnCheckpoint(threadId);
-      if (prepared.before && checkpointCwd) {
-        // A turn that shares its folder with another running turn cannot tell their files apart, so neither is kept.
-        const sharing = [...turnCheckpoints.values()].filter((other) => other.cwd === checkpointCwd); for (const other of sharing) other.shared = true;
-        turnCheckpoints.set(threadId, { botId: bot.id, cwd: checkpointCwd, hash: prepared.before, pin: dispatchClaimId, shared: sharing.length > 0 });
+      if (checkpointCwd) {
+        const sharing = markSharedCheckpoints(turnCheckpoints.values(), checkpointCwd);
+        if (prepared.before) turnCheckpoints.set(threadId, { botId: bot.id, cwd: checkpointCwd, hash: prepared.before, pin: dispatchClaimId, shared: sharing > 0 });
       }
       // Setup can outlive a soul save; the prompt and setup mode use the bot as it is after both pre-dispatch jobs settle.
       const liveBot = store.bot(bot.id);
