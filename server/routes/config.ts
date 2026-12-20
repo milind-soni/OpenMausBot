@@ -56,6 +56,7 @@ import { vpsHostLimitProblem } from "../vps-host-limits.ts";
 import { refusalBody, userError, userErrorFields } from "../user-errors.ts";
 import type { ServerErrorBody } from "../../shared/server-text.ts";
 import type { Postiz } from "../postiz/service.ts";
+import { checkHindsightKey } from "../hindsight/hindsight.ts";
 import { patchMayChangeEngineStatus } from "./config-engine-effect.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
@@ -556,6 +557,11 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
       }
       const postizRefusal = await postiz?.configCheck(patch);
       if (postizRefusal) return json(res, postizRefusal.status, { error: postizRefusal.error, code: postizRefusal.code, ...userErrorFields(postizRefusal) });
+      const hindsightKey = patch.hindsight?.key?.trim();
+      if (hindsightKey) {
+        const check = await checkHindsightKey(hindsightKey);
+        if (!check.ok) return json(res, 400, { error: check.message, code: check.reason === "rejected" ? "key_rejected" : "hindsight_unreachable" });
+      }
       const newBoatToken = patch.box?.token;
       if (newBoatToken?.trim()) {
         const check = await boat.verifyToken(newBoatToken);
@@ -756,6 +762,7 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
           if (persisted.live?.key !== undefined) persisted.live.key = "";
           if (persisted.treg?.key !== undefined) persisted.treg.key = "";
           if (persisted.postiz?.key !== undefined) persisted.postiz.key = "";
+          if (persisted.hindsight?.key !== undefined) persisted.hindsight.key = "";
           saveConfig(persisted);
           configWriteCommitted = true;
           savedVpsNotice = vpsNotice;

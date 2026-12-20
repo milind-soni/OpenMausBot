@@ -1,6 +1,7 @@
 import { userErrorThrown } from "./user-errors.ts";
 import { z } from "zod";
 import { profilePatchSchema, fitsOnOneLine } from "./bot-profile.ts";
+import { templateModel } from "../shared/new-bot-defaults.ts";
 import { EFFORT_LEVELS, MAUS_COLOR_NAMES } from "../shared/wire.ts";
 import { isModelVariant } from "./contracts.ts";
 import { normalizeCronSchedule } from "../shared/routine-schedule.ts";
@@ -116,7 +117,7 @@ export const botSkillTemplateSchema = z.object({
 }).strict();
 
 export const newBotDefaultsSchema = z.object({
-  profile: botDefaultsProfileSchema.default({}),
+  profile: botDefaultsProfileSchema.refine(profile => profile.modelSelection?.effort !== "persistent").default({}),
   memory: z.record(z.string().regex(/^(?:MEMORY\.md|memory\/[a-zA-Z0-9_-]+\.md)$/),
     z.string().refine(value => Buffer.byteLength(value, "utf8") <= 262_144, "Memory file exceeds 256 KiB"))
     .refine(value => Object.keys(value).length <= 100, "At most 100 memory files").default({}),
@@ -129,6 +130,14 @@ export type NewBotDefaults = z.infer<typeof newBotDefaultsSchema>;
 export type BotDefaultsProfile = NewBotDefaults["profile"];
 export type BotRoutineTemplate = NewBotDefaults["routines"][number];
 export type BotSkillTemplate = NewBotDefaults["skills"][number];
+
+export function withTemplateModel(saved: unknown, selection: z.infer<typeof botDefaultModelSchema>) {
+  const defaults = newBotDefaultsSchema.parse(saved);
+  return newBotDefaultsSchema.parse({
+    ...defaults,
+    profile: { ...defaults.profile, modelSelection: templateModel(selection) },
+  });
+}
 
 /** The first thing wrong, as one sentence: a field's own message, else which field is not valid. */
 function settingsError(error: z.ZodError): Error {

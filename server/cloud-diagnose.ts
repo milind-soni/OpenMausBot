@@ -4,7 +4,8 @@
 //
 // Cost: the storage figures are the last storage pass (perf/disk-usage.ts, never a new pass here); the only walk is
 // perf/diagnose-walk.ts under its own hard budget, which returns partial figures marked `incomplete` rather than run long.
-// A read within DIAGNOSE_REUSE_MS of the last one is answered with that one (`reused`), so a burst of reads walks once.
+// A read within DIAGNOSE_REUSE_MS of the last one is answered with that one (`reused`), whatever move window it asks (its
+// `moveDamage` says which window it counted), so a burst of reads walks once.
 //
 // Privacy invariant: category and bucket names from fixed lists, process kinds (server, engine:<kind>, browser, ...) never their
 // arguments, failure codes from the health ledger, numbers and times. Never a file name, a path, a bot's name, a title, content
@@ -15,6 +16,7 @@ import { dirname } from "node:path";
 import type { CloudHealth } from "./cloud-health.ts";
 import { diagnoseWalk, type DiagnoseFs, type DiagnoseWalkResult } from "./perf/diagnose-walk.ts";
 import type { StorageReport } from "./perf/disk-usage.ts";
+import type { MoveWindow } from "./perf/move-damage.ts";
 import { DIAGNOSE_GROWTH_WINDOWS, type Growth, type StorageHistory } from "./perf/storage-history.ts";
 
 export const CLOUD_DIAGNOSE_PATH = "/api/cloud/diagnose";
@@ -46,7 +48,7 @@ export function createCloudDiagnose(deps: DiagnoseDeps) {
   const now = deps.now ?? Date.now;
   let last: { at: number; report: DiagnoseReport } | null = null, running: Promise<DiagnoseReport> | null = null;
 
-  const build = async (): Promise<DiagnoseReport> => {
+  const build = async (moveWindow: MoveWindow | null): Promise<DiagnoseReport> => {
     const started = now();
     const health = deps.health.report(null);
     let storage: StorageReport | null = null;
@@ -55,7 +57,7 @@ export function createCloudDiagnose(deps: DiagnoseDeps) {
     const home = deps.home ?? dirname(deps.dataDir);
     let walk: DiagnoseWalkResult | null = null;
     try {
-      walk = await diagnoseWalk([{ path: home, scope: "home" }, { path: deps.dataDir, scope: "data" }], { ...deps.walk, ...(deps.fs ? { fs: deps.fs } : {}), now });
+      walk = await diagnoseWalk([{ path: home, scope: "home" }, { path: deps.dataDir, scope: "data" }], { ...deps.walk, ...(deps.fs ? { fs: deps.fs } : {}), now, ...(moveWindow ? { moveWindow } : {}) });
     } catch { walk = null; }
     const failures = [...deps.health.ledger.read(null).incidents].sort((a, b) => b.lastAt - a.lastAt).slice(0, DIAGNOSE_FAILURES)
       .flatMap((row) => (code(row.code) ? [{ kind: row.kind, code: row.code, engine: code(row.engine), count: row.count, firstAt: row.firstAt, lastAt: row.lastAt }] : []));
@@ -93,11 +95,13 @@ export function createCloudDiagnose(deps: DiagnoseDeps) {
   };
 
   return {
-    /** The report, or the last one when it is younger than DIAGNOSE_REUSE_MS; concurrent reads share one build. */
-    async read(): Promise<DiagnoseReport> {
+    /** The report, or the last one (whatever window it was made for) when it is younger than DIAGNOSE_REUSE_MS; concurrent reads
+     * share one build, so a burst of reads walks once whatever they ask. `moveWindow` (the Admin's, already checked: move-damage.ts
+     * `parseMoveWindow`): the walk also counts that move's files; a reused report says which window it counted, if any. */
+    async read(moveWindow: MoveWindow | null = null): Promise<DiagnoseReport> {
       if (last && now() - last.at < DIAGNOSE_REUSE_MS) return { ...last.report, reused: true };
       if (running) return running;
-      running = build().then((report) => { last = { at: now(), report }; return report; }).finally(() => { running = null; });
+      running = build(moveWindow).then((report) => { last = { at: now(), report }; return report; }).finally(() => { running = null; });
       return running;
     },
   };
